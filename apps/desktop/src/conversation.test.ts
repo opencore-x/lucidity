@@ -7,6 +7,28 @@ import { orbStateForTurn, toolLineLabel } from '@lucidity/shared/chat-activity';
 const first = '01900000-0000-7000-8000-000000000001', second = '01900000-0000-7000-8000-000000000002';
 const run = (frames: WorkspaceRun['frames'], terminated = false): WorkspaceRun => ({ requestId: first, prompt: 'Started on mobile', frames, terminated });
 
+test('code-result counts arrive after done and survive history replay without keeping the diff', () => {
+  const completed = run([{ seq: 1, type: 'done', text: 'Updated the layout.' }], true);
+  assert.equal(conversationView('workspace', [completed]).messages.at(-1)?.changes, undefined);
+  const result = { seq: 2, type: 'code_result', changes: { added: 133, removed: 12, files: ['app.tsx'] }, diff: 'raw diff stays out of the renderer' };
+  const live = mergeRun(completed, run([result], true));
+  const replay = run([...completed.frames, result], true);
+  const liveView = conversationView('workspace', [live]);
+  assert.deepEqual(liveView, conversationView('workspace', [replay]));
+  assert.deepEqual(liveView.messages.at(-1)?.changes, { added: 133, removed: 12 });
+  assert.equal(JSON.stringify(liveView).includes('raw diff'), false);
+  assert.equal(liveView.messages[0].changes, undefined, 'counts belong to the reply, not the prompt');
+});
+
+test('saved mobile changes include zero counts, while absent or invalid counts stay hidden', () => {
+  const legacy = [{ id: 'legacy', role: 'lucid' as const, text: 'Saved reply', changes: { added: 0, removed: 9, files: [] } }];
+  assert.deepEqual(conversationView('workspace', [], legacy).messages[0].changes, { added: 0, removed: 9 });
+  for (const changes of [undefined, null, {}, { added: -1, removed: 2 }, { added: '1', removed: 2 }, { added: 1, removed: NaN }]) {
+    const saved = run([{ seq: 1, type: 'done', text: 'No count available' }, { seq: 2, type: 'code_result', changes }], true);
+    assert.equal(conversationView('workspace', [saved]).messages.at(-1)?.changes, undefined);
+  }
+});
+
 test('delivery and shell overlays preserve accepted instructions between streamed segments', () => {
   const instructionId = '01900000-0010-7000-8000-000000000001';
   const current: ConversationRun = { ...run([{ seq: 1, type: 'delta', text: 'Before instruction' },

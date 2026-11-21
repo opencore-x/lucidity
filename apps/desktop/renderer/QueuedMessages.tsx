@@ -1,6 +1,6 @@
 import { useId, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { ArrowUp, File, FileImage, FileText, LoaderCircle, Pause, Pencil, Play, Trash2 } from 'lucide-react';
+import { ArrowUp, ChevronDown, ChevronUp, File, FileImage, FileText, LoaderCircle, Pause, Pencil, Play, Trash2 } from 'lucide-react';
 import type { QueuedPrompt, Workspace } from '../src/protocol';
 import { IconButton } from './ui';
 import { BATCH_OFF } from './batchMode';
@@ -39,6 +39,8 @@ export function QueuedMessages({ workspace, workspaces, onOpenWorkspace, onActio
   onAction: (action: QueueAction, promptId: string) => Promise<void>;
 }) {
   const tooltipId = useId();
+  const queueContentId = useId();
+  const [expanded, setExpanded] = useState(true);
   const [tooltip, setTooltip] = useState<{ left: number; top: number }>();
   const showTooltip = (element: HTMLElement) => {
     const rect = element.getBoundingClientRect();
@@ -76,7 +78,7 @@ export function QueuedMessages({ workspace, workspaces, onOpenWorkspace, onActio
   const delivery = workspace.queue.find(prompt => prompt.delivery && !prompt.delivery.retryable)?.delivery;
   const received = workspace.queue.filter(prompt => !prompt.pending && !prompt.delivery).length;
 
-  return <div className="queue" aria-busy={workspace.queueChecking || !!pending || changingBatch || changingPause}>
+  return <div className="queue" data-collapsed={!expanded || undefined} aria-busy={workspace.queueChecking || !!pending || changingBatch || changingPause}>
     <div className="queue-heading"><span className="queue-heading-status" role="status">
       {delivery ? delivery.label : workspace.queueChecking ? 'Updating queue…' : workspace.queuePaused ? 'Paused queue' : 'Up next'}
       {received > 0 && ` · ${received}`}
@@ -106,9 +108,15 @@ export function QueuedMessages({ workspace, workspaces, onOpenWorkspace, onActio
           {changingPause ? <LoaderCircle size={15} className="queue-action-spinner" />
             : workspace.queueManuallyPaused ? <Play size={15} /> : <Pause size={15} />}
         </IconButton>
+        <button type="button" className="icon-button queue-toggle" aria-label={expanded ? 'Hide queued messages' : 'Show queued messages'}
+          title={expanded ? 'Hide queued messages' : 'Show queued messages'} aria-expanded={expanded} aria-controls={queueContentId}
+          onClick={() => setExpanded(value => !value)}>
+          {expanded ? <ChevronDown size={15} aria-hidden="true" /> : <ChevronUp size={15} aria-hidden="true" />}
+        </button>
       </div>
       {tooltip && createPortal(<div id={tooltipId} role="tooltip" className="queue-batch-tooltip" style={tooltip}>{batchHint}</div>, document.body)}
     </div>
+    <div className="queue-messages" id={queueContentId} hidden={!expanded}>
     {workspace.queue.map(prompt => <div className={`queue-message${prompt.agentHandoff ? ' agent-handoff' : ''}`} aria-busy={prompt.pending || pending?.id === prompt.id}
       data-pending={pending?.id === prompt.id || undefined} key={prompt.id}>
       <div className="queue-message-content">{prompt.agentHandoff && <AgentMessageLabel handoff={prompt.agentHandoff} workspaces={workspaces} onOpenWorkspace={onOpenWorkspace} />}
@@ -150,5 +158,6 @@ export function QueuedMessages({ workspace, workspaces, onOpenWorkspace, onActio
         </span>
       </div>
     </div>)}
+    </div>
   </div>;
 }

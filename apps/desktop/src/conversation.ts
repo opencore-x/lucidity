@@ -72,11 +72,20 @@ function timestamp(id: string): number | undefined {
   return /^[a-f0-9]{8}-[a-f0-9]{4}-7/i.test(id) ? Number.parseInt(id.replaceAll('-', '').slice(0, 12), 16) : undefined;
 }
 
+function lineChanges(value: unknown): Message['changes'] {
+  if (!value || typeof value !== 'object') return undefined;
+  const { added, removed } = value as Record<string, unknown>;
+  if (typeof added !== 'number' || !Number.isSafeInteger(added) || added < 0 ||
+      typeof removed !== 'number' || !Number.isSafeInteger(removed) || removed < 0) return undefined;
+  return { added, removed };
+}
+
 /** Render durable history and live events identically. The daemon owns the
  * conversation; this projection contains no executor or executable queue. */
 export function conversationView(workspaceId: string, runs: ConversationRun[], legacy: WorkspaceSnapshot['legacyMessages'] = [], fallback: Provider = 'claude') {
   const messages: Message[] = legacy.map((message) => ({ id: message.id,
     role: message.role === 'lucid' ? 'assistant' : message.role, text: message.text, canReply: message.role !== 'notice' && !!message.text.trim(),
+    changes: message.role === 'lucid' ? lineChanges(message.changes) : undefined,
     provider: message.provider === 'claude' || message.provider === 'codex' ? message.provider : undefined,
     at: typeof message.at === 'number' ? message.at : undefined }));
   const queue: QueuedPrompt[] = [], approvals: Approval[] = [];
@@ -89,6 +98,7 @@ export function conversationView(workspaceId: string, runs: ConversationRun[], l
     let failure: string | undefined, progress: string | undefined, blocked = false, paused = false;
     let timing: import('@lucidity/shared').TurnTiming = {};
     let compacting = false;
+    let changes: Message['changes'];
     let queueAction: unknown, freshStart = false, interrupted = false;
     const pending = new Map<string, Approval>();
     let tools: ToolMark[] = [];
@@ -116,6 +126,7 @@ export function conversationView(workspaceId: string, runs: ConversationRun[], l
         provider = sessionProvider(resume) ?? provider;
       }
       timing = applyTurnTiming(timing, frame);
+      if (frame.type === 'code_result') changes = lineChanges(frame.changes);
       if (frame.type === 'compaction') compacting = frame.phase === 'start';
       if (frame.type === 'queue_state') {
         state = frame.state === 'running' ? 'running' : 'queued';
@@ -166,7 +177,7 @@ export function conversationView(workspaceId: string, runs: ConversationRun[], l
       messages.push(...segments);
       if (!waiting && queueAction !== 'steer') messages.push({ id: `${run.requestId}:reply`, role: 'assistant', text, provider, at, ...timing, canReply: run.terminated && !!text.trim(),
         compacting: !run.terminated && state === 'running' && compacting,
-        live: !run.terminated && state === 'running', stopped: state === 'cancelled', tools });
+        live: !run.terminated && state === 'running', stopped: state === 'cancelled', tools, changes });
       if (failure) messages.push({ id: `${run.requestId}:error`, role: 'notice', text: failure, at });
       if (freshStart) messages.push({ id: `${run.requestId}:fresh`, role: 'notice', text: 'The provider started a new conversation without its previous session memory.', at });
     }

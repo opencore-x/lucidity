@@ -44,6 +44,7 @@ export interface Message {
   finishedAt?: number;
   stopped?: boolean;
   tools?: ToolMark[];
+  changes?: { added: number; removed: number };
   images?: MessageImage[];
   shell?: ShellCommand;
   fileNames?: string[];

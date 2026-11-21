@@ -25,6 +25,7 @@ import {
   lineLimit,
   disabled,
   accessibilityLabel,
+  accessibilityElement,
   accessibilityIdentifier,
   accessibilityHint,
   accessibilityValue,
@@ -33,7 +34,7 @@ import {
 } from '@/lib/ui/modifiers';
 import type { AskMessage } from '@/hooks/useLucidAsk';
 import { useVisibleQueue } from '@/hooks/useVisibleQueue';
-import { streamingTurnOf, promptFor, canSteerQueued, useQueuedActions } from './lucidChatShared';
+import { streamingTurnOf, promptFor, attachmentCountFor, canSteerQueued, useQueuedActions } from './lucidChatShared';
 
 /** Pending messages only. The current run already has its place in the transcript. */
 export function QueueStrip({
@@ -105,6 +106,8 @@ export function QueueStrip({
         ]}>
           {queued.map((message, index) => {
             const canSend = !!running && !running.observed && canSteerQueued(messages, message.id) && pending === null;
+            const attachments = attachmentCountFor(messages, message.id);
+            const attachmentLabel = `${attachments} ${attachments === 1 ? 'attachment' : 'attachments'}`;
             return (
               <VStack key={message.id} spacing={4} modifiers={message.agentHandoff ? [padding({ all: 6 }), strokeBorder({ color: '#C7A33E', shape: 'roundedRectangle', cornerRadius: 10, style: { lineWidth: 1 } })] : []}>
                 {index > 0 ? <Divider /> : null}
@@ -114,6 +117,16 @@ export function QueueStrip({
                     alignment="leading"
                     spacing={3}
                     modifiers={[frame({ maxWidth: Infinity, alignment: 'leading' })]}>
+                    {attachments > 0 ? (
+                      <HStack spacing={4} modifiers={[
+                        accessibilityElement('combine'),
+                        accessibilityLabel(attachmentLabel),
+                        accessibilityIdentifier(`queue-attachments-${message.id}`),
+                      ]}>
+                        <Image systemName="paperclip" size={13} color={muted} />
+                        <Text modifiers={[font({ size: 12 }), foregroundStyle(muted)]}>{attachmentLabel}</Text>
+                      </HStack>
+                    ) : null}
                     <Text modifiers={[font({ size: 14 }), lineLimit(2)]}>
                       {promptFor(messages, message.id)}
                     </Text>

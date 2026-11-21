@@ -32,6 +32,39 @@ test('queued attachments have readable labels even without a caption', () => {
   assert.doesNotMatch(render([{ id: 'text', text: 'No attachment' }]), /queue-attachments/);
 });
 
+test('collapsing the queue keeps its live header and controls without changing queued work', async () => {
+  (globalThis as any).IS_REACT_ACT_ENVIRONMENT = true;
+  const workspace = { id: 'one', writable: true, canSend: true, canPauseQueue: true,
+    queue: [{ id: 'first', text: 'First follow-up' }] } as Workspace;
+  const calls: string[] = [];
+  const props = { workspace, batchMode: false, onBatchMode: async () => { calls.push('batch'); },
+    onAction: async () => { calls.push('action'); }, onQueuePaused: async () => { calls.push('pause'); } };
+  let renderer!: ReactTestRenderer;
+  const toggle = () => renderer.root.findByProps({ className: 'icon-button queue-toggle' });
+  const content = () => renderer.root.findByProps({ className: 'queue-messages' });
+  try {
+    await act(async () => { renderer = create(createElement(QueuedMessages, props)); });
+    const originalRow = renderer.root.findByProps({ className: 'queue-message' });
+    assert.equal(toggle().props['aria-expanded'], true);
+    assert.equal(toggle().props['aria-controls'], content().props.id);
+    await act(async () => { toggle().props.onClick(); });
+    assert.equal(content().props.hidden, true);
+    assert.equal(toggle().props['aria-expanded'], false);
+    await act(async () => { renderer.update(createElement(QueuedMessages, { ...props, workspace: {
+      ...workspace, queuePaused: true, queueManuallyPaused: true,
+      queue: [...workspace.queue, { id: 'second', text: 'New follow-up' }],
+    } })); });
+    assert.equal(content().props.hidden, true, 'new messages do not reopen a hidden queue');
+    assert.match(renderer.root.findByProps({ className: 'queue-heading-status' }).children.join(''), /Paused queue · 2/);
+    assert.equal(renderer.root.findAllByType('button').some(button => button.props['aria-label'] === 'Resume queue'), true);
+    assert.ok(renderer.root.findByProps({ role: 'switch' }), 'Batch stays reachable in the header');
+    await act(async () => { toggle().props.onClick(); });
+    assert.equal(content().props.hidden, false);
+    assert.equal(renderer.root.findAllByProps({ className: 'queue-message' })[0], originalRow, 'previews stay mounted across collapse');
+    assert.deepEqual(calls, [], 'collapse only changes presentation');
+  } finally { await act(async () => renderer?.unmount()); }
+});
+
 test('queued actions serialize before rerender, retain messages until confirmed and allow retry', async () => {
   (globalThis as any).IS_REACT_ACT_ENVIRONMENT = true;
   const workspace = { id: 'one', writable: true, canSend: true, hasActiveTurn: true, canSteerQueued: true, canEditQueued: true, canPauseQueue: true, queuePaused: false,
@@ -51,7 +84,7 @@ test('queued actions serialize before rerender, retain messages until confirmed 
     const removeOther = buttons('Remove queued message')[1].props.onClick;
     await act(async () => { send(); send(); removeOther(); });
     assert.deepEqual(requests, ['steerQueued:first'], 'same-tick repeat clicks cannot start another action');
-    assert.ok(renderer.root.findAllByType('button').every(b => b.props.disabled));
+    assert.ok(renderer.root.findAllByType('button').filter(b => b.props['aria-expanded'] === undefined).every(b => b.props.disabled));
     assert.equal(renderer.root.findByProps({ className: 'queue' }).props['aria-busy'], true);
     assert.equal(renderer.root.findAllByProps({ className: 'queue-message' }).length, 2);
     await act(async () => { finish(); });
@@ -144,7 +177,7 @@ test('queue pause waits for confirmation, serializes clicks and exposes resume b
     const click = button('Pause queue').props.onClick;
     await act(async () => { click(); click(); });
     assert.deepEqual(calls, [true]);
-    assert.ok(renderer.root.findAllByType('button').every(b => b.props.disabled));
+    assert.ok(renderer.root.findAllByType('button').filter(b => b.props['aria-expanded'] === undefined).every(b => b.props.disabled));
     await act(async () => { finish(); });
     assert.ok(button('Pause queue'), 'a failed parent request keeps the confirmed state');
     await act(async () => { renderer.update(createElement(QueuedMessages, { ...props,
