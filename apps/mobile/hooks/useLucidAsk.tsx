@@ -1351,10 +1351,11 @@ function useLucidAskState() {
     const active = stoppableTurn(sessionsRef.current[session] ?? []);
     const client = clientRef.current;
     if (!client || !active?.requestId) throw new Error('There is no active turn to influence. Your draft is kept.');
-    await client.steer(active.requestId, text);
+    const requestId = await client.steer(active.requestId, text);
     setSessions(previous => ({ ...previous, [session]: [
       ...(previous[session] ?? []),
-      anchorSteering({ id: `u-${nextStamp()}`, role: 'user', text }, active),
+      ...((previous[session] ?? []).some(message => message.requestId === requestId) ? [] :
+        [anchorSteering({ id: `u-${nextStamp()}`, requestId, role: 'user', text }, active)]),
     ] }));
   }, []);
 

@@ -1,7 +1,7 @@
 import { computerIssue } from './workbenchNotices.js';
 import { uuidv7 } from 'uuidv7';
 import { createHash } from 'node:crypto';
-import { computerAvailability, sessionProvider, sessionPreferences, CodeRequestSchema, WorkspaceModelPreferencesSchema, WorkspaceSnapshotSchema, WorkspaceIOCommandSchema, WORKSPACE_IO_READ_ACTIONS, ShellCommandSchema, ShellReceiptSchema, DOCTOR_SHELL_FEATURES, type DoctorRequest, type DoctorProgress,
+import { computerAvailability, sessionProvider, sessionPreferences, CodeRequestSchema, ControlResponseSchema, WorkspaceModelPreferencesSchema, WorkspaceSnapshotSchema, WorkspaceIOCommandSchema, WORKSPACE_IO_READ_ACTIONS, ShellCommandSchema, ShellReceiptSchema, DOCTOR_SHELL_FEATURES, type DoctorRequest, type DoctorProgress,
   type HarnessRequestInput, type HarnessResponse, type WorkspaceCommand,
   type WorkspaceRun, type WorkspaceSnapshot as SavedWorkspace, type WorkerWorkspace, type WorkspaceIOOperation, type WorkspaceIOCommand, type ShellCommand } from '@lucidity/shared';
 import { RoomRequestTimeoutError, type RoomClient, type RoomClientEvent, type RoomFrame } from '@lucidity/shared/room-client';
@@ -40,6 +40,7 @@ interface Conversation {
   shellLoading?: Promise<void>;
   shellReadAt?: number;
   project?: ReturnType<typeof createConversationProjector>;
+  pendingSteering?: { targetId: string; instruction: NonNullable<ConversationRun['steering']>[number] };
 }
 interface Receipt { resolve(): void; reject(error: Error): void; timer: ReturnType<typeof setTimeout> }
 type Repo = Extract<HarnessResponse, { kind: 'repos' }>['repos'][number];
@@ -256,8 +257,13 @@ export class RemoteWorkbench {
   private project(entry: Conversation) {
     const pending = [...this.deliveries.values()].filter(item => item.workspaceId === entry.workspace.id);
     entry.project ??= createConversationProjector(entry.workspace.id);
-    const view = entry.project([...entry.runs.values()].filter(run => !this.deliveries.has(run.requestId)), entry.legacy, entry.workspace.provider);
+    const steering = entry.pendingSteering;
+    const view = entry.project([...entry.runs.values()].filter(run => !this.deliveries.has(run.requestId)).map(run =>
+      steering?.targetId === run.requestId && !run.steering?.some(item => item.id === steering.instruction.id)
+        ? mergeRun(run, { ...run, steering: [steering.instruction] }) : run), entry.legacy, entry.workspace.provider);
     const computer = this.connection.view.presence?.computer?.name || 'your computer';
+    if (steering) view.messages = view.messages.map(message => message.id === `${steering.instruction.id}:user`
+      ? { ...message, delivery: { id: steering.instruction.id, retryable: false, label: `Sending to ${computer}…` } } : message);
     const overlays: typeof view.messages = [];
     for (const item of pending) {
       if (isShellDelivery(item)) {
@@ -882,6 +888,14 @@ export class RemoteWorkbench {
     this.frame(event.frame);
   }
   private frame(frame: RoomFrame): void {
+    if (frame.kind === 'control' && frame.accepted && frame.historyScope) {
+      const parsed = ControlResponseSchema.safeParse(frame);
+      const scope = parsed.success ? parsed.data.historyScope : undefined;
+      if (scope && (scope.workerId || scope.mode === 'in-place')) {
+        const entry = this.entries.get(this.workspaceId(scope.repoId, scope.workerId));
+        if (entry) this.scheduleHistory(entry);
+      }
+    }
     if (frame.kind === 'workspace-update' && frame.computerId === this.connection.view.presence?.computer?.id) {
       const parsed = WorkspaceSnapshotSchema.safeParse(frame.snapshot);
       if (parsed.success && this.config) this.applyList(parsed.data);
@@ -1323,14 +1337,23 @@ export class RemoteWorkbench {
       if (!text || text.length > 8000) throw new Error('Write a message of up to 8,000 characters.');
       if (this.queueControls.has(entry)) throw new Error('Wait for the current message action to finish.');
       const id = uuidv7(), targetId = view.activeId;
+      const instruction = { id, prompt: text, images, imageCount: images?.length, imageOnly,
+        afterSeq: Number(entry.runs.get(targetId)?.frames.at(-1)?.seq ?? 0) };
+      entry.pendingSteering = { targetId, instruction };
       this.queueControls.add(entry);
+      this.publish();
       try {
         const response = await this.request({ id, kind: 'steer', targetId, prompt: text, imageOnly, ...(images ? { images } : {}) });
         if (response.kind !== 'control' || !response.accepted)
           throw new Error(response.kind === 'control' ? response.message ?? 'This turn cannot accept a correction now.' : 'Unexpected steering response.');
         const run = entry.runs.get(targetId)!;
-        entry.runs.set(targetId, mergeRun(run, { ...run, steering: [{ id, prompt: text, images, imageCount: images?.length, imageOnly }] }));
-      } finally { this.queueControls.delete(entry); }
+        const saved = run.steering?.find(item => item.id === id);
+        entry.runs.set(targetId, mergeRun(run, { ...run, steering: [{ ...instruction,
+          afterSeq: Number(run.frames.slice().reverse().find(frame => !['done', 'error', 'cancelled'].includes(String(frame.type)))?.seq ?? 0), ...saved }] }));
+      } catch (error) {
+        // A concurrent history read can confirm delivery even if its control reply was lost.
+        if (!entry.runs.get(targetId)?.steering?.some(item => item.id === id)) throw error;
+      } finally { entry.pendingSteering = undefined; this.queueControls.delete(entry); this.publish(); }
     } else if (method === 'stop') {
       this.requireControl(entry); const view = this.project(entry);
       const targetId = view.activeId;

@@ -9,6 +9,7 @@ import {
   passiveRoomRequest,
   type DeviceActivity,
   HarnessStreamEventSchema,
+  ControlResponseSchema,
   VideoUploadReceiptSchema,
   RecallResponseSchema,
   type VideoUploadCommand,
@@ -1243,7 +1244,8 @@ export class LucidRoomClient {
       | { kind: 'progress-check'; targetId: string }
       | { kind: 'steer'; targetId: string; prompt: string }
       | { kind: 'queue-control'; targetId: string; action: 'cancel' | 'steer'; activeId?: string }
-      | { kind: 'permission'; targetId: string; approvalId: string; decision: 'allow' | 'deny' }
+      | { kind: 'permission'; targetId: string; approvalId: string; decision: 'allow' | 'deny' },
+    id = uuidv7(),
   ): Promise<void> {
     if (this.status !== 'open')
       return Promise.reject(new Error('Reconnect to Lucid before sending a live control.'));
@@ -1254,11 +1256,12 @@ export class LucidRoomClient {
         onError: (message) => reject(new Error(message)),
         onControl: (result) =>
           result.accepted ? resolve() : reject(new Error(result.message ?? 'The turn has ended.')),
-      });
+      }, undefined, id);
     });
   }
-  steer(targetId: string, prompt: string): Promise<void> {
-    return this.control({ kind: 'steer', targetId, prompt });
+  steer(targetId: string, prompt: string): Promise<string> {
+    const id = uuidv7();
+    return this.control({ kind: 'steer', targetId, prompt }, id).then(() => id);
   }
   controlQueued(targetId: string, action: 'cancel' | 'steer', activeId?: string): Promise<void> {
     return this.control({ kind: 'queue-control', targetId, action, activeId });
@@ -1890,6 +1893,11 @@ export class LucidRoomClient {
   }
 
   private dispatchResponse(resp: HarnessResponse): void {
+    if (resp.kind === 'control' && resp.accepted && resp.historyScope) {
+      const parsed = ControlResponseSchema.safeParse(resp);
+      if (parsed.success && parsed.data.historyScope)
+        for (const listener of this.codeHistoryListeners) listener(parsed.data.historyScope);
+    }
     const cb = this.pending.get(resp.requestId);
     if (!cb) return;
     this.recoverIfLost(resp.requestId);

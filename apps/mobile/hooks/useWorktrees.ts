@@ -589,13 +589,13 @@ export function useWorktrees() {
     const active = lane && stoppableTurn(lane.messages);
     const client = getSharedRoomClient();
     if (!client || !active?.requestId) throw new Error('This worktree has no running turn. Your draft is kept.');
-    await client.steer(active.requestId, text);
+    const requestId = await client.steer(active.requestId, text);
     setState(previous => {
       const current = previous.workers[workerId];
-      if (!current) return previous;
+      if (!current || current.messages.some(message => message.requestId === requestId)) return previous;
       return { ...previous, workers: { ...previous.workers, [workerId]: { ...current, messages: [
         ...current.messages,
-        anchorSteering({ id: uuidv7(), role: 'user', text }, active),
+        anchorSteering({ id: uuidv7(), requestId, role: 'user', text }, active),
       ] } } };
     });
   }, []);

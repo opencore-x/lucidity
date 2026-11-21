@@ -1667,3 +1667,24 @@ test('live and replayed timing callbacks retain the daemon clock', async t => {
   socket().message({ type: 'done', text: 'Done', requestId: sent.id, at: 70_000 });
   assert.deepEqual(frames.map(frame => frame.at), [10_000, 70_000]);
 });
+
+test('accepted remote steering invalidates its conversation without another turn or control transfer', async t => {
+  const { client, socket } = await makeClient();
+  t.after(() => client.close()); socket().open();
+  const scopes: unknown[] = [];
+  client.subscribeCodeHistory(scope => scopes.push(scope));
+  const before = socket().sent.length;
+  const frame = { kind: 'control', requestId: '01900000-0000-7000-8000-000000000081', accepted: true,
+    historyScope: { kind: 'code', repoId: 'repo', mode: 'in-place' } };
+  socket().message(frame);
+  assert.deepEqual(scopes, [frame.historyScope]);
+  socket().message({ ...frame, accepted: false });
+  socket().message({ ...frame, historyScope: { kind: 'ask', repoId: 'repo' } });
+  socket().message({ ...frame, historyScope: undefined });
+  assert.equal(scopes.length, 1);
+  assert.equal(socket().sent.length, before, 'notification itself only schedules a read');
+  const sending = client.steer('01900000-0000-7000-8000-000000000082', 'Correction');
+  const request = JSON.parse(socket().sent.at(-1)!);
+  socket().message({ ...frame, requestId: request.id });
+  assert.equal(await sending, request.id, 'local echoes use the durable steering identity');
+});

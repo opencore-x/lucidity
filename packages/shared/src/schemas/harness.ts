@@ -793,6 +793,8 @@ export const ControlResponseSchema = HarnessResponseBase.extend({
   kind: z.literal('control'),
   accepted: z.boolean(),
   message: z.string().optional(),
+  /** Accepted live input changed this conversation without creating a new turn. */
+  historyScope: z.object({ kind: z.literal('code'), repoId: z.string(), workerId: z.string().optional(), mode: z.string().optional() }).optional(),
   queuedDraft: z.object({ text: z.string(), images: z.array(HarnessImageSchema).optional(), files: z.array(HarnessFileSchema).max(FILE_MAX_COUNT).optional(),
     uploadedFiles: z.array(FileUploadMetadataSchema).max(FILE_MAX_COUNT).optional() }).optional(),
 });

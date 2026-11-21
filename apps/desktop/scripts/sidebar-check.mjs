@@ -197,7 +197,13 @@ try {
     devices: [ { ...connection.view.device, connected: true }, { id: 'ipad', name: 'iPad', kind: 'tablet', connected: true }, { id: 'iphone', name: 'iPhone', kind: 'phone', connected: false } ] });
   const publishConnection = () => { for (const response of clients) response.write(`data: ${JSON.stringify({ type: 'connection', connection: connection.view })}\n\n`); };
   publishConnection();
-  await until(() => evaluate(`document.querySelector('.computer-controller')?.textContent === 'iPad'`));
+  await until(() => evaluate(`document.querySelector('.computer-badge-name')?.textContent === 'iPad'`));
+  assert.equal(await evaluate(`document.querySelectorAll('.computer-badge .popover-trigger svg').length`), 1, 'only the active device icon appears');
+  assert.equal(await evaluate(`!!document.querySelector('.computer-badge-icon .lucide-tablet')`), true);
+  connection.view.presence.controllerId = 'iphone'; publishConnection();
+  await until(() => evaluate(`document.querySelector('.computer-badge-name')?.textContent === 'iPhone'`));
+  assert.equal(await evaluate(`!!document.querySelector('.computer-badge-icon .lucide-smartphone')`), true);
+  connection.view.presence.controllerId = 'ipad'; publishConnection();
   await click('.computer-badge .popover-trigger');
   assert.equal(await evaluate(`Boolean(document.querySelector('.computer-explanation'))`), false);
   assert.equal(await evaluate(`document.querySelectorAll('.control-devices li').length`), 3);
@@ -224,6 +230,7 @@ try {
   await writeFile(path.join(output, 'device-menu.png'), Buffer.from((await call('Page.captureScreenshot', { format: 'png' })).data, 'base64'));
   await click('.computer-devices > .primary-button');
   await until(() => evaluate(`document.querySelector('.computer-badge').classList.contains('control-moved')`));
+  assert.equal(await evaluate(`document.querySelector('.computer-badge-name').textContent`), 'Office Mac', 'the active desktop keeps its manually chosen name');
   assert.equal(await evaluate(`getComputedStyle(document.querySelector('.computer-badge .popover-trigger'), '::after').animationName`), 'control-shimmer');
   await call('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'reduce' }] });
   assert.equal(await evaluate(`getComputedStyle(document.querySelector('.computer-badge .popover-trigger'), '::after').display`), 'none');

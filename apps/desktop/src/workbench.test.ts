@@ -64,6 +64,7 @@ async function fixture(navigation = false, imagePreviews = false, resume = 'cano
   let steeringAvailable = true, draftsAvailable = true, imageSteeringAvailable = true;
   let cancelHandler: ((targetId: string) => void) | undefined;
   let holdQueueControl: ((finish: (accepted: boolean, message?: string) => void) => void) | undefined;
+  let holdSteer: ((finish: (accepted: boolean) => void) => void) | undefined;
   let muteQueuePush = false;
   const presence = (readOnly = true) => ({ type: 'presence' as const, readOnly, daemonConnected: true,
     runtime: { protocol: 1, features: ['code', ...(repliesAvailable ? ['message-replies'] : []), 'file-attachments', ...(imageUploadsAvailable ? ['file-upload', 'image-uploads'] : []), 'models', 'workspace-io', 'queue-control', 'queue-status', ...(queuePauseAvailable ? ['queue-pause'] : []), ...(deliverySupport ? ['durable-delivery'] : []), ...(shellSupport ? ['shell-commands', 'shell-receipts'] : []), ...(draftsAvailable ? ['queue-draft'] : []), ...(steeringAvailable ? ['steer'] : []), ...(imageSteeringAvailable ? ['steer-images'] : []), ...(imagePreviews ? ['image-preview'] : [])], permissions: ['coding'], defaults: { chat: 'claude' as const, code: 'claude' as const }, providers },
@@ -224,9 +225,13 @@ async function fixture(navigation = false, imagePreviews = false, resume = 'cano
         append(request.targetId, { type: 'approval_resolved', id: request.approvalId }); reply({ kind: 'control', accepted: true });
       }
       if (request.kind === 'steer') {
-        const run = runs.get(request.targetId);
-        if (run) run.steering = [...(run.steering ?? []), { id: request.id, prompt: request.prompt, afterSeq: Number(run.frames.at(-1)?.seq ?? 0) }];
-        reply({ kind: 'control', accepted: true });
+        const finish = (accepted: boolean) => {
+          const run = runs.get(request.targetId);
+          if (accepted && run) run.steering = [...(run.steering ?? []), { id: request.id, prompt: request.prompt, afterSeq: Number(run.frames.at(-1)?.seq ?? 0) }];
+          broadcast({ kind: 'control', requestId: request.id, accepted, message: accepted ? undefined : 'Steering rejected',
+            ...(accepted ? { historyScope: { kind: 'code', repoId: 'repo', mode: 'in-place' } } : {}) });
+        };
+        if (holdSteer) holdSteer(finish); else finish(true);
       }
       if (request.kind === 'queue-control') {
         if (request.action === 'draft') {
@@ -285,6 +290,7 @@ async function fixture(navigation = false, imagePreviews = false, resume = 'cano
       broadcast({ kind: 'workspace-update', computerId: computer, snapshot: { workers, scope: workspaceScope() } });
     },
     holdQueueControl: (hold: NonNullable<typeof holdQueueControl>) => { holdQueueControl = hold; },
+    holdSteer: (hold: NonNullable<typeof holdSteer>) => { holdSteer = hold; },
     muteQueuePush: () => { muteQueuePush = true; },
     setImageUploadsAvailable: () => { imageUploadsAvailable = true; broadcast(presence(false)); },
     setDraftsAvailable: (value: boolean) => { draftsAvailable = value; broadcast(presence(false)); },
@@ -1799,6 +1805,7 @@ test('composer steering targets one active turn without adding executable work',
     const activeId = f.requests.find(r => r.kind === 'code')!.id;
     await d.workbench.call('send', { workspaceId, text: 'Later work' });
     const queue = structuredClone(d.current().queue);
+    const second = f.desktop(); await until(() => !!second.current() && !second.current().historyLoading);
     f.append(String(activeId), { type: 'delta', text: 'Original progress' });
     await until(() => d.current().messages.some(m => m.text === 'Original progress'));
     await d.workbench.call('steer', { workspaceId, text: 'Use the existing component' });
@@ -1811,7 +1818,7 @@ test('composer steering targets one active turn without adding executable work',
     assert.equal(f.requests.filter(r => r.kind === 'code').length, 2);
     await d.workbench.refresh();
     assert.equal(d.current().messages.filter(m => m.text === correction.prompt).length, 1);
-    const second = f.desktop(); await until(() => !!second.current() && !second.current().historyLoading);
+    await until(() => second.current().messages.some(m => m.text === correction.prompt));
     assert.equal(second.current().messages.filter(m => m.text === correction.prompt).length, 1, 'another client recovers the accepted instruction');
     assert.deepEqual(second.current().messages.slice(-4).map(m => m.text), ['Current work', 'Original progress', correction.prompt, 'Corrected progress']);
     await assert.rejects(second.workbench.call('steer', { workspaceId, text: 'Not in control' }), /Use on this device/);
@@ -2879,4 +2886,37 @@ test('notification recovery probes work admission with a read, never retrying a 
     assert.deepEqual(await d.workbench.call('notificationHealth'), { available: false });
     assert.equal(requests.length, 2);
   } finally { await f.close(); }
+});
+
+for (const accepted of [true, false]) test(`steering appears before its ${accepted ? 'acceptance' : 'rejection'} and leaves no duplicate`, async () => {
+  const f = await fixture();
+  let finish: ((accepted: boolean) => void) | undefined;
+  try {
+    const d = f.desktop(); await until(() => !!d.current() && !d.current().historyLoading);
+    d.client.takeControl(); await until(() => !!d.current().canSend);
+    const workspaceId = d.current().id;
+    await d.workbench.call('send', { workspaceId, text: 'Current work' });
+    const targetId = String(f.requests.find(r => r.kind === 'code')!.id);
+    f.append(targetId, { type: 'delta', text: 'Before' });
+    await until(() => d.current().messages.some(m => m.text === 'Before'));
+    f.holdSteer(release => { finish = release; });
+    const sending = d.workbench.call('steer', { workspaceId, text: 'Correction', images: [{ mediaType: 'image/png', dataBase64: 'aGVsbG8=' }] });
+    const outcome = accepted ? sending : assert.rejects(sending, /Steering rejected/);
+    await until(() => !!finish);
+    await until(() => d.current().messages.some(m => m.text === 'Correction' && !!m.delivery));
+    const pending = d.current().messages.find(m => m.text === 'Correction')!;
+    assert.equal(pending.delivery?.label, 'Sending to Fixture host…');
+    assert.equal(pending.images?.[0]?.dataUrl, 'data:image/png;base64,aGVsbG8=');
+    assert.equal(d.current().queue.length, 0);
+    await d.workbench.refresh();
+    assert.equal(d.current().messages.filter(m => m.text === 'Correction').length, 1, 'stale history cannot erase or duplicate pending steering');
+    f.append(targetId, { type: 'delta', text: 'After' });
+    await until(() => d.current().messages.some(m => m.text === 'After'));
+    finish!(accepted); await outcome;
+    assert.equal(d.current().messages.some(m => !!m.delivery), false);
+    assert.equal(d.current().messages.filter(m => m.text === 'Correction').length, Number(accepted));
+    if (!accepted) assert.ok(d.current().messages.some(m => m.text === 'BeforeAfter'), 'rejection rejoins the original reply');
+    await d.workbench.refresh();
+    assert.equal(d.current().messages.filter(m => m.text === 'Correction').length, Number(accepted));
+  } finally { finish?.(false); await f.close(); }
 });
