@@ -1700,6 +1700,10 @@ test('queued steering rejects observers, other conversations, held queues, old h
     await until(() => d.current().queuePaused);
     assert.equal(d.current().canSteerQueued, false);
     await assert.rejects(d.workbench.call('steerQueued', { workspaceId, promptId }), /Review/);
+    f.append(promptId, { type: 'queue_state', state: 'queued', blockedBy: activeId, paused: true });
+    await until(() => !!d.current().queueManuallyPaused);
+    assert.equal(d.current().canSteerQueued, false, 'manual pause does not hide a review hold');
+    await assert.rejects(d.workbench.call('steerQueued', { workspaceId, promptId }), /Review/);
     f.append(promptId, { type: 'queue_state', state: 'queued' });
     await until(() => !!d.current().canSteerQueued);
     f.setSteeringAvailable(false); await until(() => !d.current().canSteerQueued);
@@ -2772,7 +2776,7 @@ test('queue pause is acknowledged, survives history reload and rejects conflicti
     assert.equal(observer.current().queueManuallyPaused, true, 'fresh clients get the durable state');
     assert.equal(observer.current().canPauseQueue, false);
     await assert.rejects(observer.workbench.call('setQueuePaused', { workspaceId, paused: false }), /Use on this device|control/i);
-    await assert.rejects(d.workbench.call('steerQueued', { workspaceId, promptId: queuedId }), /Resume the queue/);
+    assert.equal(d.current().canSteerQueued, true, 'manual sending stays available while paused');
     f.holdQueueControl(release => release(false, 'Try again'));
     await assert.rejects(d.workbench.call('setQueuePaused', { workspaceId, paused: false }), /Try again/);
     assert.equal(d.current().queueManuallyPaused, true);
@@ -2781,6 +2785,28 @@ test('queue pause is acknowledged, survives history reload and rejects conflicti
     f.setQueuePauseAvailable(false);
     await until(() => !d.current().canPauseQueue);
     await assert.rejects(d.workbench.call('setQueuePaused', { workspaceId, paused: true }), /Update Lucidity/);
+  } finally { await f.close(); }
+});
+
+test('manual queued sending preserves the pause and the remaining queue', async () => {
+  const f = await fixture();
+  try {
+    const d = f.desktop(); await until(() => !!d.current() && !d.current().historyLoading);
+    d.client.takeControl(); await until(() => !!d.current().canSend);
+    const workspaceId = d.current().id;
+    await d.workbench.call('send', { workspaceId, text: 'Current work' });
+    await d.workbench.call('send', { workspaceId, text: 'Keep waiting' });
+    await d.workbench.call('setQueuePaused', { workspaceId, paused: true });
+    assert.equal(d.current().canSend, true, 'the composer can still submit new messages');
+    await d.workbench.call('send', { workspaceId, text: 'Send this correction now' });
+    const [waiting, selected] = d.current().queue;
+    assert.equal(d.current().canSteerQueued, true);
+    await d.workbench.call('steerQueued', { workspaceId, promptId: selected.id });
+    assert.deepEqual(d.current().queue.map(prompt => prompt.id), [waiting.id]);
+    assert.equal(d.current().queueManuallyPaused, true);
+    assert.equal(d.current().queueBlocked, false);
+    assert.equal(d.current().messages.filter(message => message.text === selected.text).length, 1);
+    assert.deepEqual(f.requests.filter(request => request.kind === 'queue-control').map(request => request.action), ['pause', 'steer']);
   } finally { await f.close(); }
 });
 

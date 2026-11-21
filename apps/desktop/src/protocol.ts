@@ -82,6 +82,7 @@ export interface Workspace {
   queue: QueuedPrompt[];
   queuePaused: boolean;
   queueManuallyPaused?: boolean;
+  queueBlocked?: boolean;
   queueChecking?: boolean;
   canPauseQueue?: boolean;
   status: TurnStatus;
