@@ -997,8 +997,8 @@ export function ChatSurface({
   scheme: 'dark' | 'light';
   dark: boolean;
   suggestions?: Suggestion[];
-  /** Caller-supplied session controls floated just above the composer on the right, so they ride
-   *  up with the keyboard. Several stack into a column, last one nearest the composer. */
+  /** Session controls on the right: a row above the visible composer, or a column while the
+   *  composer is tucked away. */
   fab?: React.ReactNode;
   /** When set it REPLACES the messages/suggestions block; the composer, fabs, keyboard, and
    *  bottom reserve are untouched. A replacement view rides in here so the worktree screen keeps the
@@ -1047,6 +1047,7 @@ export function ChatSurface({
   // latched composer height keeps the reserve constant through a hide/show, instead of resizing
   // the transcript's content underneath an in-progress scroll.
   const [fabStackHeight, setFabStackHeight] = React.useState(FAB_DIAMETER);
+  const [sessionFabsWidth, setSessionFabsWidth] = React.useState(FAB_DIAMETER);
   const [composerHeight, setComposerHeight] = React.useState(BOTTOM_RESERVE_MIN - FAB_DIAMETER);
 
   // With no composer or fabs docked there's nothing to reserve space for — keeping the 154pt
@@ -1365,7 +1366,7 @@ export function ChatSurface({
   });
   const slideRight = fabSlide.interpolate({
     inputRange: [0, 1],
-    outputRange: [0, FAB_HIDE_OFFSET],
+    outputRange: [0, sessionFabsWidth + 16],
   });
 
   // ---------------------------------------------------------------------------
@@ -1517,7 +1518,15 @@ export function ChatSurface({
               <View style={styles.grow} pointerEvents="none" />
               <Animated.View
                 pointerEvents={fabHidden ? 'none' : 'box-none'}
-                style={[styles.fabColumnTrailing, { transform: [{ translateX: slideRight }] }]}>
+                onLayout={(e) => {
+                  const width = e.nativeEvent.layout.width;
+                  setSessionFabsWidth((w) => (Math.abs(w - width) > 1 ? width : w));
+                }}
+                style={[
+                  styles.fabColumnTrailing,
+                  !composerHidden && styles.fabInline,
+                  { transform: [{ translateX: slideRight }] },
+                ]}>
                 {fab}
               </Animated.View>
             </Animated.View>
@@ -1777,6 +1786,7 @@ const styles = StyleSheet.create({
   fabRow: { flexDirection: 'row', alignItems: 'flex-end' },
   fabColumn: { alignItems: 'flex-start', gap: 12, paddingLeft: 16 },
   fabColumnTrailing: { alignItems: 'flex-end', gap: 12, paddingRight: 16 },
+  fabInline: { flexDirection: 'row', alignItems: 'center' },
   fab: {
     width: FAB_DIAMETER,
     height: FAB_DIAMETER,

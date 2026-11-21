@@ -553,11 +553,9 @@ export default function CodeScreen() {
             }
             fab={
               activeRepo ? (
-                // Stacked top→bottom by ChatSurface's fab column: the session switcher, then the
-                // session's own controls nearest the thumb. GitHub used to be a third circle on
-                // top; it's a section inside the actions menu now. The column stays visible and
-                // rides the keyboard (and slides away on scroll), so nothing here fights the
-                // composer or transcript.
+                // ChatSurface places these side by side above the visible composer, or stacks
+                // them while it is tucked away. Keep them unwrapped so both layouts can arrange
+                // the individual menus.
                 <>
                   <WorkspaceMenu
                     repoId={activeRepo}
