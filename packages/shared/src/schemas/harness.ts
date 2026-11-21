@@ -962,10 +962,8 @@ export const HarnessStreamEventSchema = z.discriminatedUnion('type', [
     }).optional(),
     summary: z.string().optional(),
     mode: z.enum(WORKSPACE_MODES).optional(),
-    // In-place only: the branch the phone expected this turn to land on, echoed back ONLY
-    // when the Mac's live branch had drifted from it (a stale phone cache). The turn still
-    // ran — on `branch` — so the phone shows a quiet "checkout moved" notice on the bubble
-    // instead of the old dead-end rejection that made the user re-send.
+    // Historical provenance for in-place turns whose expected branch was stale.
+    // Routine checkout changes are not user-facing warnings.
     movedFrom: z.string().optional(),
     checkpointWarning: z.string().optional(),
   }),

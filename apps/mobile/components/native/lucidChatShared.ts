@@ -156,11 +156,6 @@ export function messagesToMarkdown(messages: AskMessage[]): string {
       lines.push('> ⚠️ reply was cut off before Lucid finished', '');
     if (msg.freshStart)
       lines.push('> ♻️ started a fresh thread — earlier context was unavailable', '');
-    if (msg.movedFrom)
-      lines.push(
-        `> ↪ checkout had moved — ran on \`${msg.branch ?? 'live'}\`, not \`${msg.movedFrom}\``,
-        ''
-      );
 
     for (const seg of buildSegments(msg.text, msg.tools ?? [])) {
       if (seg.type === 'tools') {

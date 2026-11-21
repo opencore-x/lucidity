@@ -131,9 +131,7 @@ export interface AskMessage {
    *  memoryless one — so this reply has no memory of earlier turns. Surfaced as a small
    *  note on the bubble so a silent context reset (the #107 wipe) is never invisible. */
   freshStart?: boolean;
-  /** In-place only: the Mac's checkout had drifted off the branch the composer showed, so this
-   *  turn ran on `branch` instead of `movedFrom`. Surfaced as a quiet note on the bubble — the
-   *  daemon no longer refuses the turn (nothing is committed in-place), it just says it moved. */
+  /** Historical branch provenance for in-place turns; routine checkout changes are not warnings. */
   movedFrom?: string;
   checkpointWarning?: string;
   /** Coding progress retained for the working disclosure, excluding the final answer in `text`. */

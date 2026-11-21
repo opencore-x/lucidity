@@ -187,7 +187,7 @@ export async function runCodeTurn(
   }
 
   // The phone's repo list is a cache, so expectedBranch can be stale. Continue on
-  // the live checkout and flag movedFrom for the phone's non-blocking notice. The
+  // the live checkout and retain movedFrom as historical branch provenance. The
   // in-place workflow tells the agent to inspect that branch before editing and
   // committing; it must not switch branches to match stale phone state.
   deps.onWorkspace?.({ branch: ws.branch });

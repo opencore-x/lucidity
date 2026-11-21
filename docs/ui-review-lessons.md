@@ -8,6 +8,13 @@ A missing response is not proof that an operation failed. Background history and
 
 The 21 November mobile sync review found that applying the first page early still left later refreshes waiting behind the archive. Keep head reads independent, reuse loaded cursor ranges, and test invalidations during both failed reads and the microtask that releases a completed read. An observer read also must not mark legacy import complete: preserve its original resume separately, recheck identity before writing, and reconcile uncertain imports from saved history. The regression fixtures cover these races without claiming physical-phone acceptance.
 
+## Keep routine checkout changes out of replies
+
+The 21 November phone report showed routine checkout drift as a persistent amber
+warning above a successful reply. Keep branch provenance in the saved result,
+but omit this non-actionable notice from both native renderers and copied/exported
+transcripts. Removing only new events would leave the same noise in saved history.
+
 ## Verify status events through the durable transport
 
 The 20 November compaction report exposed a missing daemon stream-event entry. Mobile accepted the unsequenced event, while desktop correctly ignored it; neither client could restore it from history. Renderer and executor tests alone missed this. Test new turn statuses through the real daemon socket, including sequence numbers, persistence before delivery, and reconnecting while the status is active.

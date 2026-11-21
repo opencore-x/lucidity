@@ -773,13 +773,6 @@ const LucidBubble = React.memo(function LucidBubble({
           </Text>
         ) : null}
         {msg.checkpointWarning ? <Text style={styles.warnNote}>{msg.checkpointWarning}</Text> : null}
-        {msg.movedFrom ? (
-          // The Mac's checkout had drifted off the branch the composer showed, so the turn ran
-          // where the repo actually is now. A quiet heads-up — nothing was committed either way.
-          <Text style={styles.warnNote}>
-            {`↪ Your checkout had moved — ran on ${msg.branch ?? 'the live branch'}, not ${msg.movedFrom}.`}
-          </Text>
-        ) : null}
         {msg.text ? <MarkdownView content={revealed} dark={dark} /> : null}
         {msg.artifacts?.length ? <ArtifactCards artifacts={msg.artifacts} dark={dark} /> : null}
         {!isActiveTurn(msg) ? (
