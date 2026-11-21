@@ -104,7 +104,8 @@ const chat = chatFixture(owner, event => { for (const response of clients) respo
 const linkedComment = { id: uuidv7(), taskId: rows[0].id, userId: owner, source: 'user', authorKind: 'human', authorName: 'Sam Rivera', content: 'A linked task discussion.', createdAt: now, updatedAt: now };
 comments.push(linkedComment);
 chat.history.push({ ...chat.quoted, id: uuidv7(), content: 'Please check the navigation task.', taskId: rows[0].id, commentId: linkedComment.id });
-const bridge = `const listeners = new Set(); new EventSource('/events').onmessage = event => { for (const listener of listeners) listener(JSON.parse(event.data)); };
+// These fixtures exercise an existing account; onboarding has its own acceptance check.
+const bridge = `localStorage.setItem('desktop-onboarding:fixture', 'done'); const listeners = new Set(); new EventSource('/events').onmessage = event => { for (const listener of listeners) listener(JSON.parse(event.data)); };
 window.lucidityCode = { platform: 'darwin', subscribe(listener) { listeners.add(listener); return () => listeners.delete(listener); },
 async request(method, input) { const response = await fetch('/bridge', { method: 'POST', body: JSON.stringify({method, input}) });
 const result = await response.json(); if (!response.ok) throw Error(result.error); return result; } };`;
@@ -367,6 +368,7 @@ try {
   connection.view = { ...connection.view, auth: 'signed-out', account: undefined };
   for (const response of clients) response.write(`data: ${JSON.stringify({ type: 'connection', connection: connection.view })}\n\n`);
   await until(() => evaluate(`!document.querySelector('.chat-workspace')`));
+  await evaluate(`localStorage.setItem('desktop-onboarding:${chat.bob.id}', 'done')`);
   chat.switchAccount(); connection.view = { ...connection.view, auth: 'signed-in', account: { id: chat.bob.id, name: chat.bob.name, email: 'sam@example.test' } };
   for (const response of clients) response.write(`data: ${JSON.stringify({ type: 'connection', connection: connection.view })}\n\n`);
   await waitFor('.mode-switcher'); await mode('Chat'); await waitFor('.chat-conversation'); await click('.chat-conversation'); await waitFor('.chat-message');
