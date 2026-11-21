@@ -70,8 +70,7 @@ export function QueueStrip({
       {open ? (
         <View style={{ paddingLeft: 14, paddingRight: 6, paddingBottom: 4, gap: 2 }}>
           {queued.map((message, index) => {
-            const textOnly = canSteerQueued(messages, message.id);
-            const canSend = !!running && !running.observed && textOnly && pending === null;
+            const canSend = !!running && !running.observed && canSteerQueued(messages, message.id) && pending === null;
             const canChange = pending === null && message.state === 'queued';
             const actions: MenuAction[] = [
               ...(onEdit && message.agentHandoff?.kind !== 'team-request'
