@@ -1020,9 +1020,8 @@ export function ChatSurface({
   scheme: 'dark' | 'light';
   dark: boolean;
   suggestions?: Suggestion[];
-  /** One or more SwiftUI `Menu`s (no Host — they render inside this surface's Host) floated just
-   *  above the composer on the right, so they ride up with the keyboard. Several stack into a
-   *  column, last one nearest the composer. */
+  /** SwiftUI `Menu`s (no Host) on the right: a row above the visible composer, or a column
+   *  while the composer is tucked away. */
   fab?: React.ReactNode;
   /** SwiftUI @expo/ui content ONLY (renders inside this surface's Host, like `fab` and the
    *  suggestion pills — no RN nodes, no inner Host). When set it REPLACES the messages/suggestions
@@ -1091,6 +1090,7 @@ export function ChatSurface({
   // the transcript's content underneath an in-progress scroll. No feedback loop either way: the
   // reserve lives in the ScrollView's content and these views are its siblings in the ZStack.
   const [fabStackHeight, setFabStackHeight] = React.useState(FAB_DIAMETER);
+  const [sessionFabsWidth, setSessionFabsWidth] = React.useState(FAB_DIAMETER);
   const [composerHeight, setComposerHeight] = React.useState(BOTTOM_RESERVE_MIN - FAB_DIAMETER);
 
   const keyboardUp = useDockedKeyboard(bottomInset);
@@ -1098,6 +1098,12 @@ export function ChatSurface({
   // queue and image draft share a phone's remaining height. Only the menu
   // containers change layout; the composer keeps its native field and focus.
   const FabStack = keyboardUp && !wide ? HStack : VStack;
+  const SessionFabStack = composerHidden ? VStack : HStack;
+  // Wide layouts keep the left controls in the margin. The right menus need their own
+  // clearance above the composer now that they form a row instead of a narrow side column.
+  const fabClearance = wide
+    ? (fab ? FAB_DIAMETER + BOTTOM_STACK_SPACING : 0)
+    : fabStackHeight + BOTTOM_STACK_SPACING;
   const liftInset = keyboardUp ? 0 : bottomInset;
   const navbarHasStop = useChatStopStore((state) => state.onStop !== null);
   const stopInNavbar = wide && bottomInset > 0 && !keyboardUp && navbarHasStop;
@@ -1113,7 +1119,7 @@ export function ChatSurface({
     ? BOTTOM_RESERVE_GAP
     : Math.max(
         BOTTOM_RESERVE_MIN,
-        (wide ? 0 : fabStackHeight + BOTTOM_STACK_SPACING) + composerHeight + BOTTOM_RESERVE_GAP
+        fabClearance + composerHeight + BOTTOM_RESERVE_GAP
       ) + bottomInset;
   // Focusing the composer straight from the transcript tap handler races its own re-render: the
   // field still carries `disabled(true)` at that instant, and SwiftUI drops a focus on a disabled
@@ -1432,7 +1438,7 @@ export function ChatSurface({
         </React.Profiler>
         {messages.length === 0 && !transcriptOverride && emptyTip && !keyboardUp ? (
           <CodeEmptyState tip={emptyTip} scheme={scheme} topInset={topInset} gutter={gutter}
-            bottomInset={readOnly ? 24 : composerHeight + liftInset + 24 + (wide ? 0 : fabStackHeight + BOTTOM_STACK_SPACING)} />
+            bottomInset={readOnly ? 24 : composerHeight + liftInset + 24 + fabClearance} />
         ) : null}
         {/* FAB row + composer, bottom-anchored so SwiftUI lifts them together above the keyboard.
             While scrolling history the full composer slides down + fades; it's never fully gone and
@@ -1446,12 +1452,12 @@ export function ChatSurface({
               padding({ bottom: liftInset }),
               animation(Animation.easeInOut({ duration: 0.25 }), liftInset),
             ]}>
-            {/* Keep the same view tree when resizing: drafts, focus and native menus survive.
-                Wide layouts place controls beside the composer; phones retain the row above it. */}
+            {/* Keep the composer mounted when the controls change arrangement so drafts and
+                focus survive. Wide layouts retain the left controls in the margin. */}
             <VStack spacing={0}>
               {/* This reserve must compress before the input. A fixed height plus a queue,
                   attachment and multiline draft can exceed the keyboard-safe proposal. */}
-              <Spacer minLength={0} modifiers={[frame({ maxHeight: wide ? 0 : fabStackHeight + 12 })]} />
+              <Spacer minLength={0} modifiers={[frame({ maxHeight: fabClearance })]} />
               <VStack
                 spacing={0}
                 modifiers={[
@@ -1534,17 +1540,23 @@ export function ChatSurface({
                 )}
               </FabStack>
               <Spacer />
-              <FabStack
+              <SessionFabStack
                 spacing={12}
                 alignment="center"
                 modifiers={[
-                  padding({ trailing: 16 }),
-                  offset({ x: fabHidden ? FAB_HIDE_OFFSET : 0 }),
+                  padding({ trailing: 16 + (wide ? gutter : 0) }),
+                  offset({
+                    x: fabHidden ? sessionFabsWidth + 16 : 0,
+                    y: wide ? -(composerHeight + BOTTOM_STACK_SPACING) : 0,
+                  }),
                   disabled(fabHidden),
                   animation(Animation.easeInOut({ duration: 0.22 }), fabHidden),
+                  onGeometryChange(({ width }) => {
+                    setSessionFabsWidth((w) => (Math.abs(w - width) > 1 ? width : w));
+                  }),
                 ]}>
                 {fab}
-              </FabStack>
+              </SessionFabStack>
             </HStack>
           </ZStack>
         )}
