@@ -4,7 +4,7 @@ import { createHash } from 'node:crypto';
 import { mkdtemp, mkdir, writeFile, readFile, readdir, rm, symlink } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { assembleDesktopRelease, verifyInstaller } from './release-assets.mjs';
+import { assembleDesktopRelease, assembleWindowsTester, verifyInstaller } from './release-assets.mjs';
 import { updateMetadataName } from './installer-config.mjs';
 
 const hash = value => createHash('sha512').update(value).digest('base64');
@@ -117,4 +117,31 @@ test('validates updater metadata independently of the artifact receipt', async t
     await writeFile(path.join(f.inputs[0], metadataName), original);
     await changeReceipt(f.inputs[0], receipt => { receipt.files.find(file => file.path === metadataName).sha512 = hash(original); });
   }
+});
+
+
+test('tester assembly isolates public assets and cannot enter the stable assembler', async t => {
+  const f = await fixture(t);
+  const dir = f.inputs[2];
+  await assert.rejects(assembleWindowsTester(dir, f.output), /explicitly enrolled/);
+  const artifact = JSON.parse(await readFile(path.join(dir, 'artifact.json'), 'utf8'));
+  for (const file of artifact.files) {
+    let contents = await readFile(path.join(dir, file.path));
+    const next = file.path.replace('Lucidity-Code-', 'Lucidity-Code-Tester-').replace('stable-', 'tester-');
+    if (file.path.endsWith('.yml')) contents = Buffer.from(contents.toString().replaceAll('Lucidity-Code-', 'Lucidity-Code-Tester-'));
+    await writeFile(path.join(dir, next), contents);
+    file.path = next; file.sha512 = hash(contents);
+  }
+  artifact.channel = 'windows-tester'; artifact.signing = 'test-only';
+  await writeFile(path.join(dir, 'artifact.json'), JSON.stringify(artifact));
+  await assert.rejects(assembleDesktopRelease(f.inputs, f.output), /Tester artifacts/);
+  const manifest = await assembleWindowsTester(dir, f.output);
+  assert.equal(manifest.tag, 'windows-tester');
+  assert.equal(manifest.prerelease, true);
+  assert.equal(manifest.assets.length, 3);
+  assert.equal((await readdir(f.output)).length, 5);
+  assert.ok(manifest.assets.every(f => !f.name.startsWith('stable-')));
+  await assert.rejects(assembleWindowsTester(dir, f.output), { code: 'EEXIST' });
+  await changeReceipt(dir, r => { r.signing = 'distribution'; });
+  await assert.rejects(verifyInstaller(dir, { allowUnsignedTest: true }), /Tester artifacts/);
 });

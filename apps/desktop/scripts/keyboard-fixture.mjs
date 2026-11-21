@@ -79,6 +79,8 @@ async function run() {
       dispatched.push(command); window.webContents.send('code:event', { type: 'command', command });
     })));
     await window.loadURL(`http://127.0.0.1:${server.address().port}`);
+    await until(`!!document.querySelector('.onboarding')`);
+    await click('.onboarding-later');
     await until(`!!document.querySelector('.composer-editor')`);
     if (process.env.LUCIDITY_HANDLES_ONLY) { await checkHandles({ window, chat, connection, root, evaluate, until, click, key, primary }); return; }
     await until(`!!document.querySelector('.file-tree') || document.body.textContent.includes('a.txt')`);

@@ -5,13 +5,14 @@ import { createRequire } from 'node:module';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { z } from 'zod';
-import { updateMetadataName } from './installer-config.mjs';
+import { updateMetadataName, WINDOWS_TESTER_DOWNLOADS } from './installer-config.mjs';
 
 // Parse the same YAML format as the pinned updater.
 const require = createRequire(import.meta.url);
 const { load, JSON_SCHEMA } = createRequire(require.resolve('electron-updater'))('js-yaml');
 const hashSchema = z.string().regex(/^[A-Za-z0-9+/]{86}==$/);
 const artifactSchema = z.object({
+  channel: z.literal('windows-tester').optional(),
   releaseId: z.string(), platform: z.enum(['macos', 'windows']), arch: z.enum(['arm64', 'x64']),
   version: z.string().regex(/^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/),
   electronVersion: z.string(), commit: z.string().regex(/^[a-f0-9]{40}$/), tree: z.string().regex(/^[a-f0-9]{40}$/),
@@ -39,12 +40,15 @@ async function sha512(file) {
 export async function verifyInstaller(directory, { allowUnsignedTest = false } = {}) {
   const artifact = artifactSchema.parse(JSON.parse(await boundedText(path.join(directory, 'artifact.json'))));
   const { platform, arch, version, tree } = artifact;
+  const tester = artifact.channel === 'windows-tester';
+  if (tester && (!allowUnsignedTest || artifact.signing !== 'test-only' || platform !== 'windows' || arch !== 'x64'))
+    throw Error('Tester artifacts are only valid for the unsigned Windows x64 tester channel');
   if (artifact.signing !== 'distribution' && !allowUnsignedTest) throw Error('Unsigned test installers cannot enter a distribution release');
   if (artifact.releaseId !== `${platform}-${arch}-${version}-${tree.slice(0, 20)}`) throw Error('Installer release identity does not match its source');
   const os = platform === 'macos' ? 'darwin' : 'win32';
-  const base = `Lucidity-Code-${version}-${os}-${arch}`;
+  const base = `Lucidity-Code-${tester ? "Tester-" : ""}${version}-${os}-${arch}`;
   const binaries = (platform === 'macos' ? ['zip', 'dmg'] : ['exe']).map(ext => `${base}.${ext}`);
-  const metadataName = updateMetadataName(os, arch);
+  const metadataName = updateMetadataName(os, arch, tester);
   const expected = new Set([...binaries, ...binaries.map(name => `${name}.blockmap`), metadataName]);
   if (artifact.files.length !== expected.size || new Set(artifact.files.map(file => file.path)).size !== expected.size ||
       artifact.files.some(file => !expected.has(file.path))) throw Error('Installer receipt must contain exactly its binaries, blockmaps and updater metadata');
@@ -111,9 +115,36 @@ export async function assembleDesktopRelease(directories, destination) {
   }
 }
 
+/** Explicitly authorized Windows trials only. Never assembles a stable/latest release. */
+export async function assembleWindowsTester(directory, destination) {
+  const release = await verifyInstaller(path.resolve(directory), { allowUnsignedTest: true });
+  if (release.artifact.channel !== 'windows-tester') throw Error('Expected an explicitly enrolled Windows tester installer');
+  const output = path.resolve(destination);
+  await mkdir(output);
+  try {
+    for (const file of release.files) {
+      const target = path.join(output, file.path);
+      await copyFile(file.source, target, constants.COPYFILE_EXCL);
+      if (await sha512(target) !== file.sha512) throw Error(`Copied tester checksum mismatch: ${file.path}`);
+    }
+    const assets = release.files.map(({ path: name, sha512, size }) => ({ name, sha512, size }));
+    const manifest = { schema: 1, channel: 'windows-tester', tag: 'windows-tester', prerelease: true,
+      version: release.artifact.version, commit: release.artifact.commit, tree: release.artifact.tree,
+      releaseId: release.artifact.releaseId, url: WINDOWS_TESTER_DOWNLOADS + release.installer, assets };
+    await writeFile(path.join(output, `tester-${manifest.version}.json`), JSON.stringify(manifest, null, 2) + '\n', { flag: 'wx' });
+    await writeFile(path.join(output, `SHA512SUMS-${manifest.version}`), assets.map(file =>
+      `${Buffer.from(file.sha512, 'base64').toString('hex')}  ${file.name}\n`).join(''), { flag: 'wx' });
+    return manifest;
+  } catch (error) {
+    await rm(output, { recursive: true, force: true });
+    throw error;
+  }
+}
+
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
-  const [output, ...inputs] = process.argv.slice(2);
-  if (!output || inputs.length !== 3) throw Error('Usage: node scripts/release-assets.mjs OUTPUT MAC_ARM64 MAC_X64 WINDOWS_X64');
-  const release = await assembleDesktopRelease(inputs, output);
+  const tester = process.argv[2] === '--windows-tester';
+  const [output, ...inputs] = process.argv.slice(tester ? 3 : 2);
+  if (!output || inputs.length !== (tester ? 1 : 3)) throw Error('Usage: node scripts/release-assets.mjs [--windows-tester] OUTPUT INSTALLER...');
+  const release = tester ? await assembleWindowsTester(inputs[0], output) : await assembleDesktopRelease(inputs, output);
   console.log(`Assembled ${release.tag} at ${path.resolve(output)}. Not published; exact-candidate approval and native upgrade acceptance are still required.`);
 }

@@ -636,6 +636,8 @@ working and failure states above the composer at enlarged zoom.
 
 The 19 November desktop Chat review caught history loading that doubled the browser's scroll adjustment and jumped toward the latest messages. Preserve both scroll height and scroll position before loading an older page, then restore their delta after rendering and disable automatic scroll anchoring for that container. A hidden, unfocused or scrolled-up thread must not clear incoming unread counts. The production-renderer [chat acceptance check](../apps/desktop/scripts/chat-check.mjs) verifies those states alongside account switching, private replies and the retained Code/Tasks drafts. Check the real toolbar and composer at narrow widths and enlarged app zoom; a correct split view alone does not prove the entire window fits. Use native Electron zoom for the final check; CSS body zoom does not change viewport units the same way. The [native keyboard fixture](../apps/desktop/scripts/keyboard-fixture.mjs) checks the production preload/menu, Chat keyboard input and composer bounds at 100% and 130%.
 
+The 21 November onboarding review found a full-window screen collapsing to content height because its ancestor had no explicit height. Use fixed insets for first-run screens outside the workbench, and verify both tall and compact window bounds. The [onboarding browser check](../apps/desktop/scripts/onboarding-check.mjs) checks those bounds alongside local/remote selection and reconnect behavior.
+
 ## Resolve the condition, not just the connection
 
 The 19 November desktop notification review found a computer update represented
@@ -751,3 +753,12 @@ instruction. Show local image previews during persistence, but exercise the
 reconnect retry path while the save is held to prove nothing dispatches early.
 Pre-uploaded image references must retain vision bytes with the accepted turn,
 so temporary upload expiry cannot remove history previews or queued drafts.
+
+## Give compound fields one input focus frame
+
+The Windows Profile review found overlapping yellow frames: the handle wrapper's
+focus treatment and Settings' generic input outline. Scope the input reset to
+the compound field while retaining visible keyboard focus on its save button.
+An actionable-looking trailing tick should perform the save, with an accessible
+name and disabled state, rather than duplicating a separate bottom action.
+Exercise this inside Settings as well as onboarding; their focus rules differ.

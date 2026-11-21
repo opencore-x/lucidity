@@ -266,7 +266,7 @@ function FileTree({
   );
 }
 
-export function App({ active = true, modeSwitcher, personalContent, onActivateCode }: { active?: boolean; modeSwitcher?: (openSettings: () => void) => ReactNode; personalContent?: ReactNode; onActivateCode?: () => void } = {}) {
+export function App({ active = true, modeSwitcher, personalContent, onActivateCode, onSetup }: { active?: boolean; modeSwitcher?: (openSettings: () => void, setupComputer?: () => void) => ReactNode; personalContent?: ReactNode; onActivateCode?: () => void; onSetup?: () => void } = {}) {
   useEffect(() => {
     let lastInput = -Infinity;
     const report = (state: 'input' | 'foreground' | 'background') => {
@@ -888,6 +888,15 @@ export function App({ active = true, modeSwitcher, personalContent, onActivateCo
         }
       : undefined;
 
+  function setupComputer() {
+    void act(async () => {
+      localStorage.setItem('workbench', JSON.stringify(latestUI.current));
+      flushPersonalDrafts();
+      await flushBuffers();
+      onSetup?.();
+    });
+  }
+
   const sidebarControls = <>
     <IconButton label="Toggle worktrees · ⌘B" onClick={() => updateUI({ left: !ui.left })}>
       {ui.left ? <PanelLeftClose size={17} /> : <PanelLeftOpen size={17} />}
@@ -910,7 +919,7 @@ export function App({ active = true, modeSwitcher, personalContent, onActivateCo
     >
       <header className="titlebar">
         <div className="titlebar-sidebar">
-          {modeSwitcher?.(() => setModal('appearance')) ?? <div className="brand" role="img" aria-label="Lucidity Code" title="Lucidity Code"><BrandMark size={14} /></div>}
+          {modeSwitcher?.(() => setModal('appearance'), onSetup ? setupComputer : undefined) ?? <div className="brand" role="img" aria-label="Lucidity Code" title="Lucidity Code"><BrandMark size={14} /></div>}
         </div>
         <div className="window-actions">
           {active && ws && <>

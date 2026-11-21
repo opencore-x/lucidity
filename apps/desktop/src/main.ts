@@ -30,13 +30,17 @@ import { applicationMenu } from './menu.js';
 import { FileDeliveryStore } from './deliveryStore.js';
 import { developmentOrigin } from './development.js';
 import { browserLink } from './messageLinks.js';
+import { applicationIdentity } from './applicationIdentity.js';
+import { RepositoryFolders } from './repositoryFolders.js';
+import { LocalWorkspaceReader } from './localWorkspace.js';
 
 declare const __LUCIDITY_CODE_RELEASE_ID__: string | null;
-app.setName('Lucidity Code');
+const identity = applicationIdentity(app.isPackaged, app.getName());
+app.setName(identity.name);
 if (process.env.LUCIDITY_CODE_DATA)
   app.setPath('userData', path.resolve(process.env.LUCIDITY_CODE_DATA));
 else
-  app.setPath('userData', path.join(app.getPath('appData'), 'Lucidity Code'));
+  app.setPath('userData', path.join(app.getPath('appData'), identity.profile));
 if (!app.requestSingleInstanceLock()) app.exit(0);
 protocol.registerSchemesAsPrivileged([
   {
@@ -287,6 +291,15 @@ app.whenReady().then(async () => {
       if (method === 'reviewDevices') { await connection.devices.reviewed((input as { through: string }).through); await connection.listDevices(); return; }
       if (method === 'renameDevice') return connection.renameDevice((input as { name: string })?.name);
       if (method === 'chooseRepository') return openRepository();
+      if (method === 'addRepositoryFolders') {
+        const local = new LocalWorkspaceReader();
+        const folders = new RepositoryFolders({ view: () => connection.view,
+          choose: async () => (await dialog.showOpenDialog(window!, { title: 'Add repository folders', buttonLabel: 'Add repositories', properties: ['openDirectory', 'multiSelections'] })).filePaths,
+          add: (id, paths) => local.addRepositories(id, paths) });
+        const result = await folders.choose();
+        if (result.length) await workbench.refresh();
+        return result;
+      }
       if (method === 'openExternal')
         return openExternal((input as { url?: unknown })?.url);
       if (typeof method === 'string' && taskMethods.has(method)) return tasks.call(method, input);

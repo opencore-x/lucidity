@@ -9,7 +9,7 @@ import './desktopShell.css';
 
 type Mode = 'code' | 'tasks' | 'chat';
 const modes = [['code', 'Code', Code2], ['tasks', 'Tasks', ListTodo], ['chat', 'Chat', MessageCircle]] as const;
-export function DesktopShell({ accountId }: { accountId: string }) {
+export function DesktopShell({ accountId, onSetup }: { accountId: string; onSetup?: () => void }) {
   const [mode, setMode] = useState<Mode>(() => {
     try { const saved = localStorage.getItem(`desktop-mode:${accountId}`); return saved === 'tasks' || saved === 'chat' ? saved : 'code'; } catch { return 'code'; }
   });
@@ -20,12 +20,12 @@ export function DesktopShell({ accountId }: { accountId: string }) {
     setMode(next); setVisited(current => new Set([...current, next]));
     try { localStorage.setItem(`desktop-mode:${accountId}`, next); } catch { /* current mode still works */ }
   };
-  return <AccountProfileProvider accountId={accountId}><App active={mode === 'code'} onActivateCode={() => select('code')}
-    modeSwitcher={openSettings => <div className="mode-navigation">
+  return <AccountProfileProvider accountId={accountId}><App onSetup={onSetup} active={mode === 'code'} onActivateCode={() => select('code')}
+    modeSwitcher={(openSettings, setupComputer) => <div className="mode-navigation">
       <nav className="mode-switcher" aria-label="Workspace mode">{modes.map(([key, label, Icon]) =>
         <button key={key} aria-pressed={mode === key} onClick={() => select(key)}><Icon size={key === 'chat' ? 14 : 15} /><span>{label}</span>{key === 'chat' && unread > 0 && <span className="chat-mode-unread" aria-label={`${unread} unread messages`}>{unread > 99 ? '99+' : unread}</span>}</button>)}</nav>
       <Popover label="More options" className="mode-more" trigger={<EllipsisVertical size={17} />}>
-        {close => <button className="mode-menu-item" onClick={() => { close(); openSettings(); }}><Settings2 size={15} /><span>Settings</span></button>}
+        {close => <><button className="mode-menu-item" onClick={() => { close(); openSettings(); }}><Settings2 size={15} /><span>Settings</span></button>{setupComputer && <button className="mode-menu-item" onClick={() => { close(); setupComputer(); }}><Code2 size={15} /><span>Set up a computer</span></button>}</>}
       </Popover>
     </div>}
     personalContent={<>

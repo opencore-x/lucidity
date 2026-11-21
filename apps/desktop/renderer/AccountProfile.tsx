@@ -1,5 +1,5 @@
 import { createContext, useCallback, useContext, useEffect, useId, useRef, useState, type ReactNode } from 'react';
-import { ArrowRight, AtSign, Check, LoaderCircle, MessageCircle } from 'lucide-react';
+import { AtSign, Check, LoaderCircle, MessageCircle } from 'lucide-react';
 import { HandleSchema, handleCandidates, normalizeHandle } from '@lucidity/shared';
 import type { ChatRequests } from '../src/chatService';
 import { api, errorText } from './api';
@@ -139,6 +139,7 @@ export function HandleEditor({ me, onSaved, onSkip, onBusy, inputRef }: {
   const current = verdict?.handle === canonical ? verdict : undefined;
   const available = validation.success && current?.available === true && !error;
   const checking = validation.success && !unchanged && !current && !error;
+  const saveLabel = busy ? 'Saving handle…' : unchanged ? 'Handle saved' : me.handle ? 'Save handle' : 'Use this handle';
   const hint = error || (!raw ? '3–20 characters. Letters, numbers and underscores.' : !validation.success ? validation.error.issues[0].message
     : unchanged ? 'This is your current handle.' : checking ? 'Checking availability…' : current?.available ? `@${canonical} is available` : current ? current.reason ?? 'That handle is taken. Try another.' : '');
   const save = async () => {
@@ -158,12 +159,13 @@ export function HandleEditor({ me, onSaved, onSkip, onBusy, inputRef }: {
       <div className={`handle-input ${available ? 'available' : ''}`}><span aria-hidden="true">@</span><input id={id} ref={inputRef} value={raw} placeholder="yourname" autoComplete="off" autoCapitalize="none" spellCheck={false} maxLength={40} disabled={busy}
         aria-describedby={`${id}-hint`} aria-invalid={!!raw && (!validation.success || !!error || current?.available === false)}
         onChange={event => { typed.current = true; setRaw(event.target.value); setVerdict(undefined); setError(''); setSaved(false); }} />
-        {checking || busy ? <LoaderCircle size={16} className="handle-spinner" aria-hidden="true" /> : available || unchanged ? <Check size={16} aria-hidden="true" /> : null}</div>
+        <button className="handle-save" type="submit" disabled={!available || unchanged || busy} aria-label={saveLabel} title={saveLabel}>
+          {checking || busy ? <LoaderCircle size={18} className="handle-spinner" aria-hidden="true" /> : <Check size={18} aria-hidden="true" />}
+        </button></div>
       <div id={`${id}-hint`} className={`handle-hint ${error || (!!raw && !validation.success) || current?.available === false ? 'bad' : available ? 'good' : ''}`} role="status">{saved && unchanged ? 'Your handle is saved across Lucidity.' : hint}
         {error && <button type="button" onClick={() => { setError(''); setVerdict(undefined); setRetry(value => value + 1); }}>Check again</button>}</div>
       <p className="handle-explanation">{me.handle ? 'Changing your handle frees your old one immediately. Old profile links may lead to someone else.' : 'People can find and message you with this. You can change it later in Settings.'}</p>
     </div>
-    <div className="handle-actions"><button className="handle-save" type="submit" disabled={!available || unchanged || busy}>{busy ? 'Saving…' : me.handle ? 'Save handle' : 'Use this handle'}{!busy && <ArrowRight size={16} />}</button>
-      {onSkip && <button type="button" className="handle-skip" disabled={busy} onClick={onSkip}>Set up later</button>}</div>
+    {onSkip && <div className="handle-actions"><button type="button" className="handle-skip" disabled={busy} onClick={onSkip}>Set up later</button></div>}
   </form>;
 }

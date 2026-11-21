@@ -1,0 +1,29 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { needsOnboarding, onboardingComputer } from './onboarding.js';
+import type { ConnectionView } from './protocol.js';
+
+test('onboarding completion and migration stay scoped to the signed-in account', () => {
+  const values = new Map<string, string>();
+  const storage = { getItem: (key: string) => values.get(key) ?? null };
+  assert.equal(needsOnboarding('new', storage), true);
+  for (const key of ['desktop-onboarding', 'desktop-mode', 'handle-offered']) {
+    values.clear(); values.set(`${key}:existing`, key === 'desktop-onboarding' ? 'done' : 'code');
+    assert.equal(needsOnboarding('existing', storage), false);
+    assert.equal(needsOnboarding('new', storage), true);
+  }
+  assert.equal(needsOnboarding('new', { getItem() { throw Error('storage unavailable'); } }), true);
+});
+
+test('setup only advances for the chosen host with a live compatible connection', () => {
+  const view = { auth: 'signed-in', connected: true, localComputerId: 'local', presence: { computer: { id: 'remote', name: 'Studio PC' }, daemonConnected: true, readOnly: false } } as ConnectionView;
+  assert.equal(onboardingComputer(view, 'local').ready, false);
+  assert.equal(onboardingComputer(view, 'remote').writable, true);
+  for (const patch of [{ connected: false }, { workReady: false }, { presence: null }]) {
+    assert.equal(onboardingComputer({ ...view, ...patch }, 'remote').ready, false);
+  }
+  assert.equal(onboardingComputer({ ...view, presence: { ...view.presence!, readOnly: true } }, 'remote').writable, false);
+  assert.equal(onboardingComputer({ ...view, presence: { ...view.presence!, daemonConnected: false } }, 'remote').ready, false);
+  assert.equal(onboardingComputer({ ...view, localComputerId: 'remote' }, 'local').writable, true);
+  assert.equal(onboardingComputer({ ...view, localComputerId: 'remote' }, 'remote').ready, false);
+});
