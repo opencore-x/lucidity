@@ -220,6 +220,12 @@ export function promptFor(messages: AskMessage[], lucidId: string): string {
   return prev?.role === 'user' && prev.text.trim() ? prev.text.trim() : 'Photo';
 }
 
+export function attachmentCountFor(messages: AskMessage[], lucidId: string): number {
+  const at = messages.findIndex((message) => message.id === lucidId);
+  const prompt = at > 0 ? messages[at - 1] : undefined;
+  return prompt?.role === 'user' ? prompt.images?.length ?? 0 : 0;
+}
+
 /** One control at a time: editing, deleting and steering must not race each other. */
 export function useQueuedActions(actions: {
   edit?: (id: string) => Promise<void>;
