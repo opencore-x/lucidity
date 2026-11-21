@@ -256,7 +256,7 @@ try {
               return r.left >= toolbar.left && r.right <= toolbar.right && r.right <= innerWidth && button.contains(document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2));
             });
           })()`);
-          assert.deepEqual(controls, [true, true, true, true], 'middle toolbar controls remain visible with either sidebar hidden');
+          assert.deepEqual(controls, [true, true, true], 'Quick Open and both sidebar controls remain visible with either sidebar hidden');
           assert.equal(await evaluate(`document.querySelector('.conversation-tab-label > span:first-child').textContent`), 'repo');
           assert.equal(await evaluate(`document.querySelector('.conversation-tab-context').textContent`), 'Main·main');
           if (!left && !right) await screenshot(`focused-${width}-${zoom}`);
