@@ -20,6 +20,7 @@ import { MessageReference, type MessageTag } from './MessageTag';
 import { MessageImages } from './MessageImages';
 import { ImagePreview, isImage } from './ImagePreview';
 import { clearFileResources, imageKey, imagePreviews } from './fileResources';
+import { activityOverviews } from './activityResources';
 import { useWorkspaceFiles } from './useWorkspaceFiles';
 import { ConversationActivity } from './ConversationActivity';
 import { useWorkbenchError } from './useWorkbenchError';
@@ -451,7 +452,7 @@ export function App({ active = true, modeSwitcher, personalContent, onActivateCo
       if (event.type === 'connection') {
         connectionChanged = true;
         updateErrorConnection(event.connection);
-        if (event.connection.auth !== 'signed-in') clearFileResources();
+        if (event.connection.auth !== 'signed-in') { clearFileResources(); activityOverviews.clear(); }
       }
       if (event.type === 'snapshot') setSnapshot(event.snapshot);
       if (event.type === 'hostError') setError(event.message, event.workspaceId, { background: true, code: event.code });
