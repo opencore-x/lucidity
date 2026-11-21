@@ -125,6 +125,11 @@ final class CodeKeyboardUITests: XCTestCase {
       XCTAssertGreaterThanOrEqual(image.frame.minY, app.navigationBars.firstMatch.frame.maxY)
       XCTAssertTrue(send.isHittable)
       XCTAssertTrue(image.isHittable)
+      let attachments = app.descendants(matching: .any).matching(identifier: "composer-attachments").firstMatch
+      let controls = app.descendants(matching: .any).matching(identifier: "composer-controls").firstMatch
+      XCTAssertTrue(attachments.exists && controls.exists, app.debugDescription)
+      XCTAssertLessThanOrEqual(attachments.frame.maxY, field.frame.minY, "Draft must start below attachments: \(app.debugDescription)")
+      XCTAssertLessThanOrEqual(field.frame.maxY, controls.frame.minY, "Draft must end above controls: \(app.debugDescription)")
       send.tap()
       let sentText = text.trimmingCharacters(in: .whitespacesAndNewlines)
       XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label == %@", sentText)).firstMatch.waitForExistence(timeout: 10))

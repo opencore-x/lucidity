@@ -420,7 +420,10 @@ export const LucidComposer = React.forwardRef<
   // Shrink the preview chips so a full row (up to MAX_IMAGES) fits the field instead of overflowing
   // it — a fixed THUMB times 6 runs past the column. Cap at THUMB for a few photos; below that split
   // the available width (16pt field padding each side, 8pt gaps). Never below 40pt to keep the ✕ tappable.
-  const { width: windowWidth } = useWindowDimensions();
+  const { width: windowWidth, fontScale } = useWindowDimensions();
+  // Keep the editor's line budget usable at Dynamic Type sizes without asking the
+  // keyboard-safe stack to squeeze its glyphs into a shorter layout frame.
+  const codeDraftLines = Math.max(2, Math.floor(6 / Math.max(1, fontScale)));
   const thumbSize = images.length
     ? Math.max(
         40,
@@ -661,7 +664,11 @@ export const LucidComposer = React.forwardRef<
         </HStack> : null}
         {images.length > 0 ? (
           // Attached-photo strip above the field: each thumbnail carries a corner ✕ to drop it.
-          <HStack spacing={8} modifiers={[frame({ maxWidth: Infinity, alignment: 'leading' })]}>
+          <HStack spacing={8} modifiers={[
+            frame({ maxWidth: Infinity, alignment: 'leading' }),
+            accessibilityElement('contain'),
+            accessibilityIdentifier('composer-attachments'),
+          ]}>
             {images.map((img) => (
               <ZStack key={img.uri} alignment="topTrailing">
                 <VStack spacing={3}>
@@ -743,8 +750,9 @@ export const LucidComposer = React.forwardRef<
             modifiers={[
               textFieldStyle('plain'),
               disabledModifier(disabled),
-              // Reserve two lines for Code drafts, growing to six before scrolling internally.
-              role === 'code' ? lineLimit({ min: 2, max: 6 }) : lineLimit(),
+              // Reserve two lines; larger text uses fewer visible lines before scrolling.
+              role === 'code' ? lineLimit({ min: 2, max: codeDraftLines }) : lineLimit(),
+              ...(role === 'code' ? [fixedSize({ horizontal: false, vertical: true })] : []),
               frame({ maxWidth: Infinity, minHeight: CONTROL_BOX }),
               padding({ all: 4 }),
               // Handle hardware Return natively so Shift+Return cannot also submit the draft.
@@ -761,7 +769,11 @@ export const LucidComposer = React.forwardRef<
             </HStack>
           ) : null
         ) : (
-          <HStack spacing={8} alignment="center" modifiers={[frame({ maxWidth: Infinity })]}>
+          <HStack spacing={8} alignment="center" modifiers={[
+            frame({ maxWidth: Infinity }),
+            accessibilityElement('contain'),
+            accessibilityIdentifier('composer-controls'),
+          ]}>
             {attachDisabled ? (
               // Cap reached (or a reply streaming): an inert, greyed + keeps the row's shape.
               <Image systemName="plus.circle.fill" size={28} color={MUTED_GRAY} />
