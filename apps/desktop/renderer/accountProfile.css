@@ -9,21 +9,20 @@
 .handle-identity .person-avatar { flex-shrink: 0; }
 .handle-watermark { margin-left: auto; flex-shrink: 0; color: var(--muted); opacity: .45; }
 .handle-fields label { display: block; margin-bottom: 9px; font-size: 13px; font-weight: 600; }
-.handle-input { display: flex; align-items: center; gap: 7px; border: 1px solid var(--line); border-radius: 10px; padding: 0 14px; min-height: 48px; background: var(--surface, #191919); }
+.handle-input { display: flex; align-items: center; gap: 7px; border: 1px solid var(--line); border-radius: 10px; padding: 0 4px 0 14px; min-height: 48px; background: var(--surface, #191919); }
 .handle-input:focus-within { border-color: #e6c65a; box-shadow: 0 0 0 2px #e5c54b12; }
 .handle-input > span { font-size: 20px; color: var(--muted); }
 .handle-input input { min-width: 0; width: 100%; background: none; border: 0; outline: 0; padding: 12px 0; font: inherit; font-size: 17px; color: inherit; }
-.handle-input input:focus { outline: 0; }
-.handle-input > svg { flex-shrink: 0; color: var(--muted); }
-.handle-input.available > svg { color: #89b99a; }
+.handle-editor .handle-input input:focus { outline: 0; box-shadow: none; }
 .handle-hint { min-height: 32px; padding-top: 9px; font-size: 12px; line-height: 1.5; color: var(--muted); overflow-wrap: anywhere; }
 .handle-hint.good { color: #89b99a; }
 .handle-hint.bad { color: #ef9c96; }
 .handle-hint button { margin-left: 8px; text-decoration: underline; }
 .handle-explanation { font-size: 13px; color: var(--muted); line-height: 1.6; margin: 12px 0 24px; }
 .handle-actions { display: flex; flex-direction: column; gap: 8px; }
-.handle-save { display: flex; align-items: center; justify-content: center; gap: 10px; min-height: 42px; border-radius: 9px; background: #e6c65a; color: #191919; font-weight: 600; }
-.handle-save:disabled { opacity: .4; cursor: default; }
+.handle-save { display: flex; flex: 0 0 40px; align-items: center; justify-content: center; height: 40px; padding: 0; border-radius: 7px; background: #e6c65a; color: #191919; }
+.handle-editor .handle-save:focus-visible { outline: 2px solid var(--text); outline-offset: -3px; }
+.handle-save:disabled { opacity: .4; cursor: default; background: none; color: var(--muted); }
 .handle-skip { color: var(--muted); min-height: 36px; }
 .handle-gate { flex: 1; min-width: 0; min-height: 0; width: 100%; overflow: auto; display: flex; flex-direction: column; padding: 40px 32px 32px; }
 .handle-gate-content { width: min(100%, 420px); flex-shrink: 0; margin: auto; }

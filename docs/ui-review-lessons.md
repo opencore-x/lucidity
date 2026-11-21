@@ -753,3 +753,12 @@ instruction. Show local image previews during persistence, but exercise the
 reconnect retry path while the save is held to prove nothing dispatches early.
 Pre-uploaded image references must retain vision bytes with the accepted turn,
 so temporary upload expiry cannot remove history previews or queued drafts.
+
+## Give compound fields one input focus frame
+
+The Windows Profile review found overlapping yellow frames: the handle wrapper's
+focus treatment and Settings' generic input outline. Scope the input reset to
+the compound field while retaining visible keyboard focus on its save button.
+An actionable-looking trailing tick should perform the save, with an accessible
+name and disabled state, rather than duplicating a separate bottom action.
+Exercise this inside Settings as well as onboarding; their focus rules differ.
