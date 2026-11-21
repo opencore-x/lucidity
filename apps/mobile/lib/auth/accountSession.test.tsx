@@ -1,16 +1,32 @@
 import * as React from 'react';
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { createRequire } from 'node:module';
 import { create, act, type ReactTestRenderer } from 'react-test-renderer';
 import { useQueryClient, type QueryClient } from '@tanstack/react-query';
 import { AccountSessionProvider } from './AccountSessionProvider';
 import { sessionFetch } from './requestSession';
-import { resetAccountUi } from './resetAccountUi';
 import { useSheetStore } from '../../stores/sheetStore';
 import { useRequestSheetStore } from '../../stores/requestSheetStore';
 import { useTeamsStore } from '../../stores/teamsStore';
 import { useToastStore } from '../../stores/toastStore';
 import type { Task } from '@lucidity/shared';
+
+// Keep the real account reset and Zustand stores; only native keychain I/O is
+// replaced in this Node test. Handle onboarding added this native dependency.
+const require = createRequire(import.meta.url);
+const secureStorePath = require.resolve('expo-secure-store');
+const saved = new Map<string, string>();
+require.cache[secureStorePath] = {
+  id: secureStorePath, filename: secureStorePath, loaded: true,
+  exports: {
+    getItemAsync: async (key: string) => saved.get(key) ?? null,
+    setItemAsync: async (key: string, value: string) => { saved.set(key, value); },
+    deleteItemAsync: async (key: string) => { saved.delete(key); },
+  },
+} as NodeModule;
+const { resetAccountUi }: typeof import('./resetAccountUi') = require('./resetAccountUi');
+const { useHandlePromptStore }: typeof import('../../stores/handlePromptStore') = require('../../stores/handlePromptStore');
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -53,6 +69,8 @@ test('switching accounts remounts consumers with no previous identity, organizat
   useSheetStore.getState().openSheet({ id: 'private-task', title: 'Private task' } as Task);
   useRequestSheetStore.getState().openNew('private-org', { title: 'Private request' });
   useTeamsStore.getState().selectOrganization('private-org');
+  useHandlePromptStore.getState().activate('alice');
+  useHandlePromptStore.getState().open();
   let undos = 0;
   useToastStore.getState().showToast('Undo Alice completion', () => { undos++; });
   await act(async () => {
@@ -64,6 +82,8 @@ test('switching accounts remounts consumers with no previous identity, organizat
   assert.deepEqual(sheetTasks, [null, null]);
   assert.equal(useRequestSheetStore.getState().draft, null);
   assert.equal(useTeamsStore.getState().organizationId, null);
+  assert.equal(useHandlePromptStore.getState().accountId, null);
+  assert.equal(useHandlePromptStore.getState().isPresented, false);
   assert.equal(useToastStore.getState().visible, false);
   assert.equal(useToastStore.getState().onUndo, null);
   useToastStore.getState().handleUndo();

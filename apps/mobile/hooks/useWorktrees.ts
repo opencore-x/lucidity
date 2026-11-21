@@ -1,3 +1,4 @@
+import { hasTurnBody, needsReplyRecovery, prepareTurnReplay } from '@/lib/turnRecovery';
 import { reconcileWorktrees, type WorktreeNotice } from '@/lib/worktree-sync';
 import type { WorkspaceSnapshot, WorktreeOperation } from '@lucidity/shared';
 import { attachmentEcho } from '@/lib/attachmentPayload';
@@ -11,7 +12,7 @@ import { pendingSwitch, switchFields, PROVIDER_NAMES, otherProvider } from '@/li
 import { computerAvailability, sessionProvider, withArtifact, type ComputerProvider } from '@lucidity/shared';
 import { useWorktreeAttentionStore } from '@/stores/worktreeAttentionStore';
 import { workerNeedsAttention, workerReceipt } from '@/lib/workerAttention';
-import { anchorSteering, settleQueuedMessage, canResendTurn, createSendingTurn, interruptTurn, stoppableTurn } from '@/lib/chat-transcript';
+import { anchorSteering, settleQueuedMessage, appendTurnDeltas, canResendTurn, createSendingTurn, interruptTurn, stoppableTurn } from '@/lib/chat-transcript';
 import { useComputerStore } from '@/stores/computerStore';
 import {
   useComputerDraftStore,
@@ -177,7 +178,8 @@ export function useWorktrees() {
   // Replies are keyed by message ID, so queued follow-ups cannot receive the active
   // worker's output. These same callbacks recover each receipt after a phone restart.
   const workerTurnCallbacks = React.useCallback(
-    (workerId: string, messageId: string): AskCallbacks => {
+    (workerId: string, messageId: string, resetOnFirstFrame = false): AskCallbacks => {
+      const prepare = prepareTurnReplay(resetOnFirstFrame);
       const patch = (
         fn: (message: AskMessage) => AskMessage,
         remove?: 'cancel' | 'steer',
@@ -224,10 +226,12 @@ export function useWorktrees() {
           delete submittedRef.current[workerId];
         activeFollowups.current.delete(workerId);
       };
+      const framePatch = (seq: number | undefined, fn: (message: AskMessage) => AskMessage) =>
+        patch(m => seq !== undefined && seq <= (m.lastSeq ?? 0) ? m : fn(prepare(m)));
       return {
         onQueueState: (state, seq, held) => {
           if (state === 'running') activeFollowups.current.add(workerId);
-          patch((m) => ({
+          framePatch(seq, (m) => ({
             ...m,
             state: state === 'running' ? 'streaming' : 'queued',
             note: held?.message,
@@ -237,18 +241,12 @@ export function useWorktrees() {
         },
         onSession: (resume, seq) => {
           patchWorker(workerId, { resume });
-          patch((m) => ({ ...m, lastSeq: seq ?? m.lastSeq }));
+          framePatch(seq, (m) => ({ ...m, lastSeq: seq ?? m.lastSeq }));
         },
         onDelta: (text, seq) =>
-          patch((m) => ({
-            ...m,
-            text: m.text + text,
-            state: 'streaming',
-            note: undefined,
-            lastSeq: seq ?? m.lastSeq,
-          })),
+          patch((m) => appendTurnDeltas(m, [{ text, seq }], prepare)),
         onArtifact: (artifact, seq) =>
-          patch((m) => ({
+          framePatch(seq, (m) => ({
             ...m,
             artifacts: withArtifact(m.artifacts, artifact),
             state: 'streaming',
@@ -257,7 +255,7 @@ export function useWorktrees() {
           })),
         onToolCall: (name, phase, seq) => {
           if (phase === 'start')
-            patch((m) => ({
+            framePatch(seq, (m) => ({
               ...m,
               state: 'streaming',
               lastSeq: seq ?? m.lastSeq,
@@ -266,7 +264,7 @@ export function useWorktrees() {
         },
         onCodeResult: (diff, branch, mode, movedFrom, seq, checkpointWarning, changes) => {
           patchWorker(workerId, { diff: '', branch });
-          patch((m) => compactDiff({
+          framePatch(seq, (m) => compactDiff({
             ...m,
             diff,
             ...(changes ? { changes } : {}),
@@ -278,9 +276,9 @@ export function useWorktrees() {
           }));
         },
         onCodingProgress: (progress, seq) =>
-          patch((m) => ({ ...m, progress, state: 'streaming', note: undefined, lastSeq: seq ?? m.lastSeq })),
+          framePatch(seq, (m) => ({ ...m, progress, state: 'streaming', note: undefined, lastSeq: seq ?? m.lastSeq })),
         onApproval: (approval, seq) =>
-          patch((m) => ({
+          framePatch(seq, (m) => ({
             ...m,
             lastSeq: seq ?? m.lastSeq,
             approvals: [
@@ -289,7 +287,7 @@ export function useWorktrees() {
             ],
           })),
         onApprovalResolved: (id, seq) =>
-          patch((m) => ({
+          framePatch(seq, (m) => ({
             ...m,
             lastSeq: seq ?? m.lastSeq,
             approvals: m.approvals?.filter((a) => a.id !== id),
@@ -297,7 +295,7 @@ export function useWorktrees() {
         onDone: (full, meta) => {
           settled();
           if (meta.sessionId) patchWorker(workerId, { resume: meta.sessionId });
-          patch((m) => ({
+          framePatch(meta.seq, (m) => ({
             ...m,
             text: full || m.text,
             log: workingLogText(m.log ?? m.text, full || m.text),
@@ -328,6 +326,7 @@ export function useWorktrees() {
     [patchWorker],
   );
 
+  const healedOnce = React.useRef<Set<string>>(new Set());
   const recoverWorkerTurns = React.useCallback((onlyMissing = false) => {
     const client = getSharedRoomClient();
     if (!client?.availability('pull').canSend) return;
@@ -342,15 +341,18 @@ export function useWorktrees() {
           message.role !== 'lucid' ||
           !message.requestId ||
           (onlyMissing && client.hasSubscription(message.requestId)) ||
-          !['sending', 'queued', 'streaming', 'interrupted'].includes(
-            message.state ?? '',
-          )
+          !needsReplyRecovery(message)
         )
           continue;
+        if (message.state === 'incomplete' || message.state === 'done' || message.state === 'cancelled') {
+          const key = JSON.stringify([lane.computerId, workerId, message.requestId]);
+          if (healedOnce.current.has(key)) continue;
+          healedOnce.current.add(key);
+        }
         client.pull(
           message.requestId,
           message.lastSeq ?? 0,
-          workerTurnCallbacks(workerId, message.id),
+          workerTurnCallbacks(workerId, message.id, !message.lastSeq && hasTurnBody(message)),
         );
       }
     }
@@ -359,7 +361,7 @@ export function useWorktrees() {
   // Only a connection or computer change needs to recover existing subscriptions;
   // pulling on every heartbeat falsely marks a healthy reply as interrupted.
   React.useEffect(() => {
-    if (hydrated && canRecover) recoverWorkerTurns();
+    if (hydrated && canRecover) { healedOnce.current.clear(); recoverWorkerTurns(); }
   }, [computerId, canRecover, hydrated, recoverWorkerTurns]);
   // Same once-a-minute look as the main chat, for a worktree turn nothing is subscribed to.
   React.useEffect(() => {
@@ -370,7 +372,7 @@ export function useWorktrees() {
   React.useEffect(() => { recoverWorkerTurns(true); }, [receiptKey, recoverWorkerTurns]);
   React.useEffect(() => {
     const subscription = AppState.addEventListener('change', (status) => {
-      if (status === 'active') recoverWorkerTurns();
+      if (status === 'active') { healedOnce.current.clear(); recoverWorkerTurns(); }
       if (status === 'background' && hydratedRef.current)
         void saveWorktrees({ workers: stateRef.current.workers, selectedWorktrees: stateRef.current.selectedWorktrees }, accountId ?? '');
     });

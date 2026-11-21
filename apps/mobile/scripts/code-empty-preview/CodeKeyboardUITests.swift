@@ -101,6 +101,48 @@ final class CodeKeyboardUITests: XCTestCase {
     }
   }
 
+  func testQueuedImageAndMultilineDraftClearKeyboard() {
+    continueAfterFailure = false
+    let app = XCUIApplication(bundleIdentifier: "com.lucidity.app.dev")
+    app.launchArguments = ["-RCT_jsLocation", "localhost:4381"]
+    app.launch()
+    XCTAssertTrue(app.buttons["Queued image"].waitForExistence(timeout: 90))
+    for appearance in ["dark", "light"] {
+      app.buttons["Queued image"].tap()
+      let image = app.buttons["Remove photo"]
+      XCTAssertTrue(image.waitForExistence(timeout: 15), app.debugDescription)
+      let field = app.textFields.firstMatch
+      field.tap()
+      let text = String(repeating: "Keep this image with the queued draft. ", count: 7)
+      field.typeText(text)
+      let keyboard = app.keyboards.firstMatch
+      XCTAssertTrue(keyboard.waitForExistence(timeout: 10))
+      let send = app.buttons["Send message"]
+      XCTAssertTrue(send.waitForExistence(timeout: 5))
+      capture(app, "queued-image-\(appearance)-keyboard")
+      XCTAssertLessThanOrEqual(send.frame.maxY, keyboard.frame.minY - 44, app.debugDescription)
+      XCTAssertLessThanOrEqual(image.frame.maxY, keyboard.frame.minY - 44)
+      XCTAssertGreaterThanOrEqual(image.frame.minY, app.navigationBars.firstMatch.frame.maxY)
+      XCTAssertTrue(send.isHittable)
+      XCTAssertTrue(image.isHittable)
+      let floatingControls = app.descendants(matching: .any).matching(identifier: "chat-floating-controls").firstMatch
+      XCTAssertTrue(floatingControls.exists, app.debugDescription)
+      XCTAssertGreaterThanOrEqual(floatingControls.frame.minY, app.navigationBars.firstMatch.frame.maxY,
+        "Floating controls must clear the header: \(app.debugDescription)")
+      let attachments = app.descendants(matching: .any).matching(identifier: "composer-attachments").firstMatch
+      let controls = app.descendants(matching: .any).matching(identifier: "composer-controls").firstMatch
+      XCTAssertTrue(attachments.exists && controls.exists, app.debugDescription)
+      XCTAssertLessThanOrEqual(attachments.frame.maxY, field.frame.minY, "Draft must start below attachments: \(app.debugDescription)")
+      XCTAssertLessThanOrEqual(field.frame.maxY, controls.frame.minY, "Draft must end above controls: \(app.debugDescription)")
+      send.tap()
+      let sentText = text.trimmingCharacters(in: .whitespacesAndNewlines)
+      XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label == %@", sentText)).firstMatch.waitForExistence(timeout: 10))
+      XCTAssertTrue(image.waitForNonExistence(timeout: 5), "The attachment draft must clear after sending")
+      app.navigationBars.buttons.element(boundBy: 0).tap()
+      app.buttons["Appearance"].tap()
+    }
+  }
+
   private func verifySend(_ app: XCUIApplication, text: String, capture: String) {
     let field = app.textFields.firstMatch
     XCTAssertTrue(field.waitForExistence(timeout: 15), app.debugDescription)

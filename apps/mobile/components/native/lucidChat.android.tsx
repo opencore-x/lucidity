@@ -485,11 +485,8 @@ const UserBubble = React.memo(function UserBubble({
   );
 });
 
-/** The status line for a turn that was interrupted, cut off, or errored. An 'interrupted' turn
- *  is actively recovering — the client is reconnecting and/or pulling the tail from the daemon's
- *  turn log — so it keeps the thinking orb; once settled ('incomplete'/'error') it reads as a calm
- *  amber note, never the loud red failure text we used to flash. Any partial reply is rendered
- *  above it, unchanged. */
+/** Keep cached output readable while automatic reads recover missing frames.
+ * Only a confirmed execution error gets warning styling. */
 function TurnStatus({
   state,
   note,
@@ -501,11 +498,14 @@ function TurnStatus({
   hasBody: boolean;
   elapsed: number;
 }) {
+  if (state === 'incomplete') {
+    return <Text style={styles.statusText}>Waiting to sync messages…</Text>;
+  }
   if (state === 'interrupted') {
     return (
       <View style={styles.inlineRow}>
         <WorkingGlyph />
-        <Text style={[styles.statusText, styles.grow]}>Reconnecting to finish Lucid’s reply…</Text>
+        <Text style={[styles.statusText, styles.grow]}>Fetching messages…</Text>
         <ElapsedLabel secs={elapsed} />
       </View>
     );
@@ -693,9 +693,8 @@ const LucidBubble = React.memo(function LucidBubble({
   // content is rendered normally (markdown), followed by a calm TurnStatus line.
   const abnormal =
     msg.state === 'interrupted' || msg.state === 'incomplete' || msg.state === 'error';
-  // Once a turn has SETTLED as unrecoverable (auto-recovery gave up, or a real error), offer a
-  // one-tap re-send of the prompt behind it. Not during 'interrupted' — that's still trying to
-  // reconnect/recover on its own, so a manual resend would race it.
+  // Missing output is recovered by reads, never by replaying the prompt.
+  // Keep explicit failure/review actions separate from connection recovery.
   const resendButton =
     msg.errorCode === 'interrupted_unknown' && msg.requestId && onReview ? (
       <Pressable accessibilityRole="button" onPress={() => onReview(msg.requestId!)} style={styles.resend}><Text style={[styles.resendLabel, { color: ANDROID_ACCENT[scheme] }]}>Review interrupted work</Text></Pressable>

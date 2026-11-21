@@ -1,3 +1,4 @@
+import { hasTurnBody, needsReplyRecovery, restoreCachedTurn } from '@/lib/turnRecovery';
 import { applyTurnTiming } from '@lucidity/shared';
 import { attachmentEcho } from '@/lib/attachmentPayload';
 import { restoreVideoDraft } from '@/lib/videoDraft';
@@ -181,53 +182,14 @@ type TurnInvoke = (
 /** How long streamed tokens accumulate before one commit (~25 repaints/sec). */
 const DELTA_FLUSH_MS = 40;
 
-// Reconcile in-flight turns in a persisted transcript on hydrate. On a cold relaunch there
-// is no live socket backing a turn, and the relay's replay buffer has likely expired, so a
-// turn frozen mid-stream ('streaming') or interrupted ('interrupted') can't resume. Rather
-// than discard the partial reply, SETTLE it as 'incomplete' (a cut-off answer) so what Lucid
-// did say survives as history — dropping it only when it's empty (nothing to show, and a
-// stop button that would cancel a long-finished request). An 'error' turn with no content is
-// a stale failure → dropped; one that carried partial text is kept. done/cancelled are kept.
-// A turn that was mid-flight when the app was killed can be RECOVERED on relaunch: the daemon
-// write-ahead-logs every frame keyed by the request id and keeps it 24h, so if we kept the room
-// requestId we can PULL the tail and finish the turn (see the recovery effect below). Past this
-// age the log is surely pruned, so settle it instead of trying. Matches the daemon's turn-log
-// retention (TURN_LOG_MAX_AGE_MS).
-const RECOVER_MAX_AGE_MS = 24 * 60 * 60 * 1000;
-
-function healOrphanedTurns(
-  sessions: Record<string, AskMessage[]>,
-  now: number = Date.now()
-): Record<string, AskMessage[]> {
-  const out: Record<string, AskMessage[]> = {};
-  for (const [key, msgs] of Object.entries(sessions)) {
-    out[key] = msgs.flatMap((m) => {
-      if (m.role !== 'lucid') return [m];
-      const hasBody = !!m.text || !!m.artifacts?.length || !!(m.tools && m.tools.length);
-      // A queued turn never reached the wire, and the closure that would have sent it died with
-      // the process — so there's nothing to recover and nothing to pull. Settle it as a failure
-      // that says so, rather than leaving a bubble that waits forever for a turn no one will run.
-      // The prompt stays in the transcript above it, so Resend is the way to actually send it.
-      if (m.state === 'queued' && !m.requestId) {
-        return [{ ...m, state: 'incomplete' as const, note: 'Not sent — Lucidity restarted.' }];
-      }
-      if (['sending', 'queued', 'streaming', 'interrupted'].includes(m.state ?? '')) {
-        // Keep waiting turns in the queue and mark started replies as interrupted, retaining
-        // requestId + lastSeq so the post-hydrate effect can PULL the daemon's turn log.
-        // `l-<ts>` ids carry the turn's start time, so an orphan whose log has surely
-        // been pruned skips straight to the settled 'incomplete' (or is dropped when it never
-        // streamed anything).
-        const startedAt = Number(m.id.slice(2));
-        const recoverable =
-          !!m.requestId && Number.isFinite(startedAt) && now - startedAt < RECOVER_MAX_AGE_MS;
-        if (recoverable) return [interruptTurn(m)];
-        return hasBody ? [{ ...m, state: 'incomplete' as const, requestId: undefined }] : [];
-      }
-      if (m.state === 'error' && !hasBody) return [];
-      return [m];
-    });
-  }
-  return out;
+// Preserve receipts and partial output while the automatic read paths catch up.
+function healOrphanedTurns(sessions: Record<string, AskMessage[]>, now = Date.now()): Record<string, AskMessage[]> {
+  return Object.fromEntries(Object.entries(sessions).map(([key, messages]) => [key,
+    messages.flatMap(message => {
+      const restored = restoreCachedTurn(message, now);
+      return restored ? [restored] : [];
+    }),
+  ]));
 }
 
 /**
@@ -344,6 +306,7 @@ function useLucidAskState() {
   // without going stale): the current daemon presence, and the latest `syncInflightTurns`.
   const daemonConnectedRef = React.useRef(daemonConnected);
   daemonConnectedRef.current = daemonConnected;
+  const healedOnce = React.useRef<Set<string>>(new Set());
   const syncInflightTurnsRef = React.useRef<(onlyMissing?: boolean) => void>(() => {});
 
   // Settings lives outside LucidProvider, so the global default rides the env store rather
@@ -445,6 +408,7 @@ function useLucidAskState() {
     const sub = AppState.addEventListener('change', (state) => {
       const client = clientRef.current;
       if (state === 'active') {
+        healedOnce.current.clear();
         client?.resumeForeground();
         // Ankit's auto-heal-on-visible-blank: a dead/"Stopped"/blank bubble should heal itself on
         // return, not only after a reconnect. If the socket SURVIVED the background (a short lock)
@@ -870,21 +834,8 @@ function useLucidAskState() {
     [makeCallbacks]
   );
 
-  // ── Automatic turn recovery (durable pull) ────────────────────────────────────────────────
-  // An interrupted turn — a mid-turn phone reconnect, an app relaunch, an API restart, or a
-  // daemon-side socket drop — is recovered by PULLING its tail from the daemon's durable turn
-  // log (#…), never by re-running it. The daemon write-ahead-logs every frame keyed by the
-  // request id (kept 24h), so `client.pull(requestId, sinceSeq)` replays everything after the
-  // seq we already have — including the terminal `done` if it finished while we were away, or a
-  // synthesized terminal if the run died. A pull re-fetches produced output, so it's safe even
-  // for a coding turn; the "Reconnecting to finish Lucid's reply…" spinner covers the wait, and
-  // the turn only settles 'incomplete' (with a one-tap Resend) when the daemon says the log is
-  // gone or the Mac stays offline past the grace window. Resend stays MANUAL — re-running is the
-  // one path that could duplicate edits.
-  // A settled reply-less turn we've already tried to heal once this session — so a turn that's
-  // genuinely blank (an empty done, a deliberate stop) isn't re-pulled on every foreground. An
-  // 'interrupted' turn is exempt: it's actively recovering and legitimately retries each trigger.
-  const healedOnce = React.useRef<Set<string>>(new Set());
+  // Read already-produced output, including partially received replies. A failed settled read
+  // gets one attempt per foreground/connection; workspace head refresh continues independently.
   const syncInflightTurns = React.useCallback((onlyMissing = false) => {
     const client = clientRef.current;
     if (!client) return;
@@ -896,24 +847,12 @@ function useLucidAskState() {
         if (m.observed) continue;
         if (m.role !== 'lucid' || !m.requestId) continue;
         if (onlyMissing && client.hasSubscription(m.requestId)) continue;
-        const hasBody = !!m.text || !!m.artifacts?.length || !!(m.tools && m.tools.length);
-        // Ankit's principle — if the user can SEE a turn with no answer, so can the code, and it
-        // should pull the reply without being asked. That's an 'interrupted' turn still recovering,
-        // or a SETTLED turn showing nothing: a body-less 'done' (the reply vanished under a green
-        // dot), an empty 'cancelled' ("Stopped"), or an 'incomplete' cut-off. A pull re-fetches
-        // produced output and never re-runs, so one the Mac actually finished fills in, and one
-        // that's genuinely gone settles 'incomplete' with a Resend — safe even for a coding turn.
-        const blank =
-          ['sending', 'queued', 'streaming', 'interrupted'].includes(m.state ?? '') ||
-          ((m.state === 'cancelled' || m.state === 'incomplete' || m.state === 'done') && !hasBody);
-        if (!blank) continue;
-        // Only within the daemon's 24h log window (past it the tail is pruned — a pull can't help).
-        const startedAt = Number(m.id.slice(2)); // `l-<ts>`
-        if (!['sending', 'queued', 'streaming', 'interrupted'].includes(m.state ?? '') &&
-            !(Number.isFinite(startedAt) && now - startedAt < RECOVER_MAX_AGE_MS)) continue;
+        if (!needsReplyRecovery(m, now)) continue;
+        const hasBody = hasTurnBody(m);
         if (!['sending', 'queued', 'streaming', 'interrupted'].includes(m.state ?? '')) {
-          if (healedOnce.current.has(m.requestId)) continue;
-          healedOnce.current.add(m.requestId);
+          const key = JSON.stringify([context?.computerId, session, m.requestId]);
+          if (healedOnce.current.has(key)) continue;
+          healedOnce.current.add(key);
         }
         const sinceSeq = m.lastSeq ?? 0;
         // sinceSeq 0 with existing body = a pre-lastSeq orphan → wipe-then-rebuild from seq 1;
@@ -935,7 +874,10 @@ function useLucidAskState() {
   // when the daemon re-joins after being offline (presence flips true). `client.pull` dedups a
   // pull already in flight, so re-firing is a safe retry.
   React.useEffect(() => {
-    if (hydrated && status === 'open' && daemonConnected) syncInflightTurns();
+    if (hydrated && status === 'open' && daemonConnected) {
+      healedOnce.current.clear();
+      syncInflightTurns();
+    }
   }, [hydrated, status, daemonConnected, syncInflightTurns]);
   React.useEffect(() => {
     if (hydrated && status === 'open' && daemonConnected) syncInflightTurns(true);

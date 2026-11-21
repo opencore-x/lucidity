@@ -205,7 +205,7 @@ test('queued worker input survives a restart as an explicit unsent message witho
   );
   assert.equal(restored.resume, 'provider-session');
   assert.equal(restored.messages.at(-2)!.text, 'next change');
-  assert.equal(restored.messages.at(-1)!.state, 'incomplete');
+  assert.equal(restored.messages.at(-1)!.state, 'error');
   assert.match(restored.messages.at(-1)!.note!, /not sent/);
   assert.ok(
     !restored.messages.some(
