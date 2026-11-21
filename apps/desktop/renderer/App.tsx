@@ -24,7 +24,7 @@ import { useWorkspaceFiles } from './useWorkspaceFiles';
 import { ConversationActivity } from './ConversationActivity';
 import { useWorkbenchError } from './useWorkbenchError';
 import { MAX_COMPOSER_IMAGES, prepareComposerImage, type ComposerImage } from './composerImages';
-import { isComposerImage, isComposerDocument, prepareComposerFile, type ComposerAttachment } from './composerFiles';
+import { isComposerImage, isComposerDocument, isUploadedDocument, isInlineDocument, prepareComposerFile, uploadComposerFile, type ComposerAttachment } from './composerFiles';
 import { ChatActivity } from './ChatActivity';
 import { ChatAurora } from './ChatAurora';
 import { workspaceAurora } from './workspaceStatus';
@@ -790,7 +790,7 @@ export function App({ active = true, modeSwitcher, personalContent, onActivateCo
       const prepared: ComposerAttachment[] = [];
       for (const file of files) {
         if (isComposerImage(file)) prepared.push(await prepareComposerImage(file));
-        else prepared.push(await prepareComposerFile(file));
+        else prepared.push(await prepareComposerFile(file, largeFile => uploadComposerFile(largeFile, command => api.request('stageDocument', { workspaceId: id, command }))));
       }
       setImages(current => ({ ...current, [id]: [...(current[id] ?? []), ...prepared] }));
       const photos = prepared.filter((item): item is ComposerImage => !isComposerDocument(item));
@@ -844,7 +844,8 @@ export function App({ active = true, modeSwitcher, personalContent, onActivateCo
     sending.current = true;
     setBusy(true);
     const input = { workspaceId: id, text: sentText, replyTo: tag?.source,
-      files: sentFiles.map(({ name, mediaType, dataBase64 }) => ({ name, mediaType, dataBase64 })),
+      files: sentFiles.filter(isInlineDocument).map(({ name, mediaType, dataBase64 }) => ({ name, mediaType, dataBase64 })),
+      uploadedFiles: sentFiles.filter(isUploadedDocument),
       images: attachedImages.map(({ name, mediaType, dataBase64 }) => ({ name, mediaType, dataBase64 })) };
     // The workbench publishes the pending turn before the computer acknowledges it.
     // Move this draft out of the editor now; keep the captured payload for rollback.
@@ -1503,7 +1504,8 @@ export function App({ active = true, modeSwitcher, personalContent, onActivateCo
                             setUI(current => ({ ...current, drafts: { ...current.drafts, [id]: result.text } }));
                             setImages(current => ({ ...current, [id]: [...(result.images ?? []).map((image, index) => ({
                               ...image, id: crypto.randomUUID(), name: image.name || `Image ${index + 1}`,
-                            })), ...(result.files ?? []).map(file => ({ ...file, kind: 'file' as const, id: crypto.randomUUID() }))] }));
+                            })), ...(result.files ?? []).map(file => ({ ...file, kind: 'file' as const, id: crypto.randomUUID() })),
+                              ...(result.uploadedFiles ?? []).map(file => ({ ...file, kind: 'file' as const, id: crypto.randomUUID() }))] }));
                             requestAnimationFrame(() => { if (activeWorkspace.current === id) textarea.current?.focus(); });
                           } finally {
                             editingQueue.current = undefined;

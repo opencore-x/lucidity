@@ -1,4 +1,4 @@
-import { FileUploadIdSchema, FileUploadCommandSchema, FileUploadReceiptSchema } from '../fileUploads.js';
+import { FileUploadIdSchema, FileUploadCommandSchema, FileUploadReceiptSchema, FileUploadMetadataSchema } from '../fileUploads.js';
 import { AgentMessageSchema } from '../agentMessages.js';
 import { RepositoryRequestSchema } from '../repositoryRequests.js';
 import { HarnessFileSchema, FILE_MAX_COUNT } from '../files.js';
@@ -450,6 +450,8 @@ export const QueueControlRequestSchema = HarnessRequestBase.extend({
   action: z.enum(['cancel', 'steer', 'draft', 'pause', 'resume']),
   /** Only return document bytes to clients that explicitly support restoring them. */
   includeFiles: z.boolean().optional(),
+  /** Restore uploaded documents by verified metadata, without downloading their bytes. */
+  includeUploadedFiles: z.boolean().optional(),
   activeId: z.uuidv7().optional(),
 });
 export const PermissionRequestSchema = HarnessRequestBase.extend({
@@ -791,7 +793,8 @@ export const ControlResponseSchema = HarnessResponseBase.extend({
   kind: z.literal('control'),
   accepted: z.boolean(),
   message: z.string().optional(),
-  queuedDraft: z.object({ text: z.string(), images: z.array(HarnessImageSchema).optional(), files: z.array(HarnessFileSchema).max(FILE_MAX_COUNT).optional() }).optional(),
+  queuedDraft: z.object({ text: z.string(), images: z.array(HarnessImageSchema).optional(), files: z.array(HarnessFileSchema).max(FILE_MAX_COUNT).optional(),
+    uploadedFiles: z.array(FileUploadMetadataSchema).max(FILE_MAX_COUNT).optional() }).optional(),
 });
 /** Provider catalog metadata. Optional fields keep older daemon replies readable. */
 export const AgentModelOptionSchema = z.object({
@@ -959,10 +962,8 @@ export const HarnessStreamEventSchema = z.discriminatedUnion('type', [
     }).optional(),
     summary: z.string().optional(),
     mode: z.enum(WORKSPACE_MODES).optional(),
-    // In-place only: the branch the phone expected this turn to land on, echoed back ONLY
-    // when the Mac's live branch had drifted from it (a stale phone cache). The turn still
-    // ran — on `branch` — so the phone shows a quiet "checkout moved" notice on the bubble
-    // instead of the old dead-end rejection that made the user re-send.
+    // Historical provenance for in-place turns whose expected branch was stale.
+    // Routine checkout changes are not user-facing warnings.
     movedFrom: z.string().optional(),
     checkpointWarning: z.string().optional(),
   }),

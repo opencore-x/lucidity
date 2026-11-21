@@ -797,14 +797,6 @@ const LucidBubble = React.memo(function LucidBubble({
             {msg.checkpointWarning}
           </UIText>
         ) : null}
-        {msg.movedFrom ? (
-          // The Mac's checkout had drifted off the branch the composer showed, so the turn ran
-          // where the repo actually is now. A quiet heads-up — nothing was committed either way.
-          <UIText modifiers={[foregroundStyle('#FF9F0A'), font({ size: 12 }), fullWidthLeading]}>
-            ↪ Your checkout had moved — ran on {msg.branch ?? 'the live branch'}, not{' '}
-            {msg.movedFrom}.
-          </UIText>
-        ) : null}
         {msg.text ? <MarkdownView content={revealed} dark={dark} /> : null}
         {msg.artifacts?.length ? (
           // Keep attachment taps out of the transcript's reveal-composer gesture.

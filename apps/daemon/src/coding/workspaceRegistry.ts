@@ -919,7 +919,7 @@ export class WorkspaceRegistry {
       ...agentMetadata(request),
       ...(request.kind === 'code' && request.replyTo ? { replyTo: request.replyTo } : {}),
       ...imageMetadata(request.kind === 'code' ? { images: this.store.images(request), imageOnly: request.imageOnly } : undefined),
-      ...(request.kind === 'code' && request.files?.length ? { fileNames: request.files.map(file => file.name) } : {}),
+      ...(this.store.fileNames(request).length ? { fileNames: this.store.fileNames(request) } : {}),
       steering: [...Object.entries(this.store.get<Record<string, string>>('overview-steering', request.id) ?? {})
         .map(([id, prompt]) => ({ id, prompt,
           ...imageMetadata(this.store.get<{ images: HarnessImage[]; imageOnly?: boolean }>('steering-images', id)),

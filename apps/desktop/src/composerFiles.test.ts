@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { FILE_MAX_BYTES } from '@lucidity/shared';
-import { prepareComposerFile, isComposerImage } from '../renderer/composerFiles';
+import { FILE_MAX_BYTES, FILE_UPLOAD_MAX_BYTES } from '@lucidity/shared';
+import { prepareComposerFile, isComposerImage, isUploadedDocument } from '../renderer/composerFiles';
 
 test('documents preserve PDF, binary and UTF-8 bytes without trusting a filesystem path', async () => {
   for (const [name, type, bytes] of [
@@ -12,6 +12,7 @@ test('documents preserve PDF, binary and UTF-8 bytes without trusting a filesyst
     const file = new File([bytes], name, { type });
     assert.equal(isComposerImage(file), false);
     const prepared = await prepareComposerFile(file);
+    assert.ok(!isUploadedDocument(prepared));
     assert.deepEqual(new Uint8Array(Buffer.from(prepared.dataBase64, 'base64')), bytes);
     assert.equal(prepared.mediaType, type || 'application/octet-stream');
     assert.equal(prepared.name, name);
@@ -21,6 +22,19 @@ test('documents preserve PDF, binary and UTF-8 bytes without trusting a filesyst
 test('invalid or oversized attachments fail before entering the draft', async () => {
   await assert.rejects(prepareComposerFile(new File([], 'empty.pdf')), /empty/);
   await assert.rejects(prepareComposerFile(new File(['x'], '../escape.txt')), /filename/);
-  await assert.rejects(prepareComposerFile({ name: 'large.pdf', size: FILE_MAX_BYTES + 1 } as File), /10 MB/);
+  await assert.rejects(prepareComposerFile({ name: 'large.pdf', size: FILE_UPLOAD_MAX_BYTES + 1 } as File), /100 MB/);
+  await assert.rejects(prepareComposerFile({ name: 'large.pdf', size: FILE_MAX_BYTES + 1 } as File), /updated computer/);
   assert.equal(isComposerImage(new File(['x'], 'photo.png', { type: 'image/png' })), true);
+});
+
+test('documents above the inline limit through exactly 100 MB use prepared references', async () => {
+  for (const size of [FILE_MAX_BYTES + 1, FILE_UPLOAD_MAX_BYTES]) {
+    const file = { name: 'All Model PCB & Meter Detail.ppt', type: 'application/vnd.ms-powerpoint', size,
+      arrayBuffer: () => assert.fail('Large files must not be read whole into an inline message') } as unknown as File;
+    const document = { fileId: crypto.randomUUID(), name: file.name, mediaType: file.type, size, md5: 'a'.repeat(32), identity: 'account/computer' };
+    const prepared = await prepareComposerFile(file, async selected => { assert.equal(selected, file); return document; });
+    assert.ok(isUploadedDocument(prepared));
+    assert.equal(prepared.fileId, document.fileId);
+    assert.ok(!('dataBase64' in prepared));
+  }
 });

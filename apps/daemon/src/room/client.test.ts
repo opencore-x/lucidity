@@ -21,6 +21,8 @@ import { LaneQueue } from '../queue.js';
 import { WorkAdmission } from '../updates/admission.js';
 import { DurableTurnQueue } from './turnQueue.js';
 import type { WorkspaceRegistry } from '../coding/workspaceRegistry.js';
+import { FileStore } from '../files/store.js';
+import { createHash } from 'node:crypto';
 
 // A shared turn-log store on a throwaway dir. Most tests inject their own `send`, which
 // bypasses the WAL entirely, so this stays empty for them; the `pull` tests build their
@@ -77,6 +79,40 @@ test('queued draft requests return original attachments without cancelling or ru
   await dispatchRequest(JSON.stringify({ ...request, id: rid(1402), senderKind: 'agent' }), deps);
   assert.equal((sent.at(-1) as any).accepted, false);
   assert.match((sent.at(-1) as any).message, /human client/);
+});
+
+test('uploaded document drafts keep references, reject old clients, and replay acceptance without rereading expired uploads', async () => {
+  const logs = tmpStore(), { deps, sent } = harness({}, logs);
+  const root = mkdtempSync(join(tmpdir(), 'queued-documents-'));
+  after(() => rmSync(root, { recursive: true, force: true }));
+  deps.files = new FileStore(root);
+  const queue = new DurableTurnQueue({ dir: logs.queueDirectory(), logs, lanes: new LaneQueue(), sendRaw: frame => sent.push(frame),
+    execute: async () => assert.fail('Draft recovery cannot run a turn') });
+  queue.stop(); deps.turnQueue = queue;
+  const bytes = Buffer.from('PowerPoint document');
+  const metadata = { fileId: rid(1450), name: 'Models.ppt', mediaType: 'application/vnd.ms-powerpoint', size: bytes.length,
+    md5: createHash('md5').update(bytes).digest('hex') };
+  await deps.files.command({ action: 'start', ...metadata });
+  const request = { id: rid(1451), kind: 'code', repoId: 'repo', prompt: 'Read this presentation', queue: true, stream: true, uploadedFiles: [metadata.fileId] };
+  await dispatchRequest(JSON.stringify(request), deps);
+  assert.equal(logs.runtime.command(request.id), undefined, 'unfinished files are not accepted');
+  await deps.files.command({ action: 'chunk', fileId: metadata.fileId, offset: 0, base64: bytes.toString('base64') });
+  await deps.files.command({ action: 'finish', fileId: metadata.fileId });
+  await dispatchRequest(JSON.stringify(request), deps);
+  assert.deepEqual(logs.runtime.fileNames(logs.runtime.command(request.id)!), ['Models.ppt']);
+  const draft = { id: rid(1452), kind: 'queue-control', action: 'draft', targetId: request.id, includeFiles: true };
+  await dispatchRequest(JSON.stringify(draft), deps);
+  assert.equal((sent.at(-1) as any).accepted, false, 'old clients cannot silently drop documents');
+  await dispatchRequest(JSON.stringify({ ...draft, includeUploadedFiles: true }), deps);
+  assert.deepEqual((sent.at(-1) as any).queuedDraft.uploadedFiles, [metadata]);
+  assert.equal(logs.read(request.id).terminated, false, 'draft lookup leaves the queued original intact');
+  rmSync(root, { recursive: true, force: true });
+  sent.length = 0;
+  await dispatchRequest(JSON.stringify(request), deps);
+  assert.equal((sent[0] as any).type, 'accepted', 'an already accepted retry does not depend on temporary upload storage');
+  await dispatchRequest(JSON.stringify({ ...draft, includeUploadedFiles: true }), deps);
+  assert.equal((sent.at(-1) as any).accepted, false);
+  assert.equal(logs.read(request.id).terminated, false, 'an unavailable attachment cannot erase the original');
 });
 
 test('editor controls return correlated results and require a human client', async () => {

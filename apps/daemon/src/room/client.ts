@@ -367,7 +367,10 @@ async function dispatchParsedRequest(req: HarnessRequest, deps: DispatchDeps): P
         );
       if (req.action === 'draft') {
         if (req.senderKind !== 'human') throw new Error('Editing queued messages requires a human client.');
-        send({ kind: 'control', requestId: req.id, accepted: true, queuedDraft: deps.turnQueue.draft(req.targetId, req.includeFiles) });
+        const { uploadedFiles: fileIds, ...draft } = deps.turnQueue.draft(req.targetId, req.includeFiles, req.includeUploadedFiles);
+        if (fileIds?.length && !deps.files) throw new Error('File uploads are unavailable on this computer.');
+        const uploadedFiles = fileIds?.length ? await deps.files!.metadata(fileIds) : undefined;
+        send({ kind: 'control', requestId: req.id, accepted: true, queuedDraft: { ...draft, ...(uploadedFiles ? { uploadedFiles } : {}) } });
         return;
       }
       await deps.turnQueue.control(req.targetId, req.action, req.activeId);
@@ -629,12 +632,15 @@ async function dispatchParsedRequest(req: HarnessRequest, deps: DispatchDeps): P
       const uploadedImages = req.kind === 'code' && req.uploadedImages?.length && !deps.turnLogs.runtime.command(req.id)
         ? await (deps.files ? deps.files.images(req.uploadedImages) : Promise.reject(new Error('Update the computer to send prepared images.')))
         : undefined;
+      const uploadedFiles = req.kind === 'code' && req.uploadedFiles?.length && !deps.turnLogs.runtime.command(req.id)
+        ? await (deps.files ? deps.files.metadata(req.uploadedFiles) : Promise.reject(new Error('Update the computer to send prepared files.')))
+        : undefined;
       if (req.kind === 'code' && req.expectedConversationRevision !== undefined && !deps.turnLogs.runtime.command(req.id)) {
         const workspace = deps.workspaces?.editorWorkspace({ repoId: req.repoId, workerId: req.workerId, checkout: req.mode === 'in-place' }, true);
         if (!workspace || workspace.revision !== req.expectedConversationRevision)
           throw new Error('This conversation changed before your message arrived. Remove the saved message and send it in the current conversation.');
       }
-      deps.turnQueue.enqueue(req, uploadedImages);
+      deps.turnQueue.enqueue(req, uploadedImages, uploadedFiles);
     } catch (error) {
       send({
         type: 'error',

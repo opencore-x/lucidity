@@ -3,7 +3,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { chmodSync, mkdirSync } from 'node:fs';
 import { EventEmitter } from 'node:events';
 import { dirname } from 'node:path';
-import { HarnessImageSchema, type HarnessImage, type HarnessRequest, type RunReview } from '@lucidity/shared';
+import { FileUploadMetadataSchema, HarnessImageSchema, type FileUploadMetadata, type HarnessImage, type HarnessRequest, type RunReview } from '@lucidity/shared';
 import type { TurnFrame, TurnState } from './turnLog.js';
 import { RecallIndex } from './recall/index.js';
 
@@ -109,14 +109,26 @@ export class RuntimeStore {
     return [...(inline ?? []), ...uploaded];
   }
 
-  /** The command, vision bytes and first replayable receipt are one durable operation. */
-  accept(request: HarnessRequest, queuedEntry?: unknown, uploadedImages?: HarnessImage[]): { duplicate: boolean; frames: TurnFrame[] } {
+  fileNames(request: HarnessRequest): string[] {
+    if (request.kind !== 'code') return [];
+    return [...(request.files?.map(file => file.name) ?? []),
+      ...(this.get<FileUploadMetadata[]>('request-files', request.id)?.map(file => file.name) ?? [])];
+  }
+
+  /** The command, attachment data and first replayable receipt are one durable operation. */
+  accept(request: HarnessRequest, queuedEntry?: unknown, uploadedImages?: HarnessImage[], uploadedFiles?: FileUploadMetadata[]): { duplicate: boolean; frames: TurnFrame[] } {
     return this.transaction(() => {
       const payload = canonical(request);
       const old = this.db.prepare('SELECT command, cursor FROM runs WHERE id=?').get(request.id);
       if (old?.command && old.command !== payload)
         throw new Error('This request ID already belongs to different input.');
       if (old) return { duplicate: true, frames: this.read(request.id).frames };
+      if (uploadedFiles) {
+        const files = FileUploadMetadataSchema.array().max(6).parse(uploadedFiles);
+        if (request.kind !== 'code' || JSON.stringify(files.map(file => file.fileId)) !== JSON.stringify(request.uploadedFiles))
+          throw new Error('Finish uploading all files before sending.');
+        this.set('request-files', request.id, files);
+      }
       if (request.kind === 'code' && request.uploadedImages?.length) {
         const images = HarnessImageSchema.array().max(6).parse(uploadedImages);
         if (images.length !== request.uploadedImages.length) throw new Error('Finish uploading all images before sending.');

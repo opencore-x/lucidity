@@ -36,6 +36,7 @@ test('PDF above 10 MB resumes after restart, deduplicates chunks and is verified
   const bytes = Buffer.alloc(11 * 1024 * 1024, 0x61), meta = start(bytes);
   await store.command(meta);
   await assert.rejects(store.context([meta.fileId]), /Finish uploading/);
+  await assert.rejects(store.metadata([meta.fileId]), /incomplete/);
   const first = { action: 'chunk' as const, fileId: meta.fileId, offset: 0,
     base64: bytes.subarray(0, FILE_UPLOAD_CHUNK_BYTES).toString('base64') };
   await store.command(first);
@@ -54,6 +55,8 @@ test('PDF above 10 MB resumes after restart, deduplicates chunks and is verified
   assert.deepEqual(await readFile(join(root, meta.fileId, 'content.pdf')), bytes);
   assert.equal((await stat(join(root, meta.fileId, 'content.pdf'))).mode & 0o777, 0o600);
   assert.match(await restarted.context([meta.fileId]), /Report.pdf/);
+  const { action: _action, ...metadata } = meta;
+  assert.deepEqual(await restarted.metadata([meta.fileId]), [metadata], 'editing returns metadata without computer paths or document bytes');
   const other = await fixture(t);
   await assert.rejects(other.store.context([meta.fileId]), /no longer/);
 });
