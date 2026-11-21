@@ -907,7 +907,7 @@ export function App({ active = true, modeSwitcher, personalContent, onActivateCo
           '--terminal-height': `${ui.terminalHeight}px`,
         } as React.CSSProperties
       }
-      className={`workbench ${api?.platform === 'darwin' ? 'mac' : ''} ${fullscreen ? 'fullscreen' : ''} ${ui.left ? '' : 'sidebar-collapsed'}`}
+      className={`workbench ${api?.platform === 'darwin' ? 'mac' : api?.platform === 'win32' ? 'windows' : ''} ${fullscreen ? 'fullscreen' : ''} ${ui.left ? '' : 'sidebar-collapsed'}`}
     >
       <header className="titlebar">
         <div className="titlebar-sidebar">

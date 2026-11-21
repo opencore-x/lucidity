@@ -1733,10 +1733,10 @@ kbd {
   :root { --overlay-border: #777; }
 }
 
-:root:has(.workbench.mac), .workbench.mac { background: transparent; }
-.mac .sidebar { background: #20202040; border-right: 1px solid #ffffff08; }
+:root:has(.workbench:is(.mac, .windows)), .workbench:is(.mac, .windows) { background: transparent; }
+:is(.mac, .windows) .sidebar { background: #20202040; border-right: 1px solid #ffffff08; }
 @media (prefers-reduced-transparency: reduce), (prefers-contrast: more) {
-  .mac .sidebar { background: #202020; }
+  :is(.mac, .windows) .sidebar { background: #202020; }
   .composer-input, .queue { background: #252525; backdrop-filter: none; border-color: #777; }
   .queue-actions::before, .workspace-row > .sidebar-row-actions::before { left: 0; background: #252525; backdrop-filter: none; mask-image: none; }
   .workspace-row > .sidebar-row-actions::before { background: #383838; }
