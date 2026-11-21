@@ -112,6 +112,7 @@ const rendererMethods = new Set([
   'read',
   'imagePreview',
   'prepareImages',
+  'stageDocument',
   'messageImage',
   'pastedText',
   'save',

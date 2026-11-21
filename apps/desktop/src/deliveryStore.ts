@@ -4,12 +4,14 @@ import path from 'node:path';
 import { z } from 'zod';
 import { CodeRequestSchema } from '@lucidity/shared';
 import type { CredentialEncryption } from './auth.js';
+import { UploadedDocumentSchema } from './documentTypes.js';
 
 const CodeDeliverySchema = z.object({
   identity: z.string(), workspaceId: z.string(), revision: z.string(),
   request: CodeRequestSchema, error: z.string().optional(),
   submittedWhileIdle: z.boolean().optional(),
   previewImages: CodeRequestSchema.shape.images,
+  uploadedDocuments: UploadedDocumentSchema.array().max(6).optional(),
 });
 export type Delivery = z.infer<typeof CodeDeliverySchema>;
 const ShellDeliverySchema = z.object({

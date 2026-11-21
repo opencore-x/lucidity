@@ -59,6 +59,7 @@ async function fixture(navigation = false, imagePreviews = false, resume = 'cano
   let repliesAvailable = true, queuePauseAvailable = true;
   let imageUploadsAvailable = false;
   const uploadedSizes = new Map<string, number>();
+  const uploadedMetadata = new Map<string, any>();
   let replySourceAvailable = true;
   let steeringAvailable = true, draftsAvailable = true, imageSteeringAvailable = true;
   let cancelHandler: ((targetId: string) => void) | undefined;
@@ -80,6 +81,7 @@ async function fixture(navigation = false, imagePreviews = false, resume = 'cano
     if (request.kind === 'code') requestDigests.set(id, createHash('sha256').update(JSON.stringify(CodeRequestSchema.parse(request))).digest('hex'));
     runs.set(id, { requestId: id, prompt: String(request.prompt), replyTo: request.replyTo as WorkspaceRun['replyTo'], frames: [], terminated: false,
       ...(Array.isArray(request.files) ? { fileNames: request.files.map(file => file.name) } : {}),
+      ...(Array.isArray(request.uploadedFiles) ? { fileNames: request.uploadedFiles.map(id => uploadedMetadata.get(id)?.name) } : {}),
       ...(request.handoff ? { handoff: { from: (request.handoff as { from: 'claude' | 'codex' }).from, to: request.provider as 'claude' | 'codex' } } : {}) });
     if (request.recoveryOf) {
       runs.get(String(request.recoveryOf))!.reviewedContinuationId = id;
@@ -104,7 +106,11 @@ async function fixture(navigation = false, imagePreviews = false, resume = 'cano
       if (request.kind === 'getConfig') reply({ kind: 'config', config: settings });
       if (request.kind === 'file-upload') {
         const command = request.command as any;
-        if (command.action === 'start') uploadedSizes.set(command.fileId, command.size);
+        if (command.action === 'start') {
+          uploadedSizes.set(command.fileId, command.size);
+          const { action: _action, ...metadata } = command;
+          uploadedMetadata.set(command.fileId, metadata);
+        }
         reply({ kind: 'file-upload', receipt: { fileId: command.fileId, offset: uploadedSizes.get(command.fileId), ready: true } });
         return;
       }
@@ -225,7 +231,8 @@ async function fixture(navigation = false, imagePreviews = false, resume = 'cano
       if (request.kind === 'queue-control') {
         if (request.action === 'draft') {
           const original = requests.find(r => r.kind === 'code' && r.id === request.targetId);
-          reply({ kind: 'control', accepted: !!original, queuedDraft: original ? { text: original.prompt, images: original.images, files: original.files } : undefined });
+          reply({ kind: 'control', accepted: !!original, queuedDraft: original ? { text: original.prompt, images: original.images, files: original.files,
+            ...(request.includeUploadedFiles && Array.isArray(original.uploadedFiles) ? { uploadedFiles: original.uploadedFiles.map(id => uploadedMetadata.get(id)) } : {}) } : undefined });
           return;
         }
         const finish = (accepted: boolean, message?: string) => {
@@ -2170,6 +2177,50 @@ test('document messages retain bytes and filenames through queueing and draft re
     await assert.rejects(d.workbench.call('steer', input), /Press Enter/);
     await assert.rejects(d.workbench.call('send', { ...input, files: Array(6).fill(files[0]), images: [{ mediaType: 'image/png', dataBase64: 'eA==' }] }), /up to 6/);
     assert.equal(f.requests.length, before, 'invalid attachments never reach the computer');
+  } finally { await f.close(); }
+});
+
+test('uploaded documents survive the outbox, reopening and queue editing without downloading bytes', async () => {
+  const f = await fixture(true, false, 'canonical-phone-session', false, true);
+  const store = new MemoryDeliveryStore();
+  try {
+    const d = f.desktop('owner', undefined, undefined, store); await until(() => !!d.current() && !d.current().historyLoading);
+    d.client.takeControl(); await until(() => !!d.current().canSend);
+    f.setImageUploadsAvailable(); await until(() => d.client.presence?.runtime?.features.includes('file-upload') === true);
+    const workspaceId = d.current().id;
+    const { fileId } = await d.workbench.call('stageDocument', { workspaceId, command: { action: 'start', name: 'Models.ppt', mediaType: 'application/vnd.ms-powerpoint', size: 3 } }) as { fileId: string };
+    await d.workbench.call('stageDocument', { workspaceId, command: { action: 'chunk', fileId, offset: 0, base64: 'YWJj' } });
+    const { document } = await d.workbench.call('stageDocument', { workspaceId, command: { action: 'finish', fileId } }) as { document: import('./documentTypes.js').UploadedDocument };
+    await d.workbench.call('send', { workspaceId, text: 'Working' });
+    await until(() => !!d.current().hasActiveTurn && !!d.current().canSend);
+    f.holdAcceptance();
+    await d.workbench.call('send', { workspaceId, text: '', uploadedFiles: [document] });
+    await until(() => f.requests.filter(r => r.kind === 'code').length >= 2);
+    const request = f.requests.filter(r => r.kind === 'code').at(-1)!;
+    assert.deepEqual(request.uploadedFiles, [fileId]);
+    assert.equal(request.files, undefined);
+    assert.equal(request.prompt, 'Please read the attached files.');
+    assert.deepEqual(d.current().queue.at(-1)?.fileNames, ['Models.ppt']);
+    const saved = await store.list(JSON.stringify(['owner', 'host-one']));
+    assert.deepEqual((saved[0] as any).uploadedDocuments, [document]);
+    d.workbench.close(); d.client.close();
+    const reopened = f.desktop('owner', undefined, undefined, store);
+    await until(() => !!reopened.current()?.queue.some(q => q.id === request.id));
+    assert.deepEqual(reopened.current().queue.at(-1)?.fileNames, ['Models.ppt']);
+    f.resumeAcceptance(); reopened.client.takeControl();
+    await until(() => !!reopened.current()?.queue.some(q => q.id === request.id && !q.pending));
+    reopened.workbench.close(); reopened.client.close();
+    const third = f.desktop('owner'); await until(() => !!third.current() && !third.current().historyLoading);
+    third.client.takeControl(); await until(() => !!third.current().canSend);
+    const before = f.requests.length;
+    const draft = await third.workbench.call('editQueued', { workspaceId, promptId: String(request.id) }) as { uploadedFiles: unknown };
+    assert.deepEqual(draft.uploadedFiles, [document]);
+    const editing = f.requests.slice(before);
+    assert.ok(editing.some(r => r.kind === 'queue-control' && r.includeUploadedFiles === true));
+    assert.ok(!editing.some(r => r.kind === 'file-upload' && (r.command as any).action !== 'start'), 'edit only verifies existing metadata');
+    await assert.rejects(third.workbench.call('send', { workspaceId, text: 'Wrong account', uploadedFiles: [{ ...document, identity: 'other' }] }), /different computer or account/);
+    await assert.rejects(third.workbench.call('send', { workspaceId, text: '/clear', uploadedFiles: [document] }), /normal message/);
+    await assert.rejects(third.workbench.call('send', { workspaceId, text: 'Too many', uploadedFiles: Array(6).fill(document), images: [{ mediaType: 'image/png', dataBase64: 'eA==' }] }), /up to 6/);
   } finally { await f.close(); }
 });
 

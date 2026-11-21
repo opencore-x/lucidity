@@ -6,12 +6,14 @@ import { readFile, writeFile, mkdtemp, mkdir, rm } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import path from 'node:path';
 import { RemoteWorkbench } from '../src/workbench.ts';
+import { FileStore } from '../../daemon/src/files/store.ts';
 
 const chrome = process.argv[2] ?? '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome';
 const dist = path.resolve(process.argv[3] ?? fileURLToPath(new URL('../dist', import.meta.url)));
 const output = fileURLToPath(new URL('../../../.context/composer-check', import.meta.url));
 await mkdir(output, { recursive: true });
 const profile = await mkdtemp(path.join(output, 'browser-'));
+const uploadedFiles = new FileStore(path.join(profile, 'uploads'));
 const clients = new Set();
 let receive;
 let rejectSend = false;
@@ -85,6 +87,7 @@ connection.client = { watchTurn() {}, unwatchTurn() {}, send(request) {
   };
   if (holdAcceptance) confirmSend = confirm; else confirm();
 }, async request(request) {
+  if (request.kind === 'file-upload') return { kind: 'file-upload', receipt: await uploadedFiles.command(request.command) };
   if (request.kind === 'mcp-status') return new Promise((resolve, reject) => mcpRequests.push({ request,
     resolve: servers => resolve({ kind: 'mcp-status', provider: request.provider, servers }), reject }));
   if (request.kind === 'workspace-io') {
@@ -1213,6 +1216,30 @@ try {
   await until(() => evaluate(`!document.querySelector('[aria-label="Stopping…"]') && !document.querySelector('[aria-label="Stop agent"]')`));
   queuedRuns = queuedRuns.filter(run => run.requestId !== stoppingId);
   console.log('PASS: one Stop press immediately shows pending feedback, disables repeats and waits for terminal confirmation.');
+
+  connection.view.presence.runtime = { ...connection.view.presence.runtime,
+    features: [...(connection.view.presence.runtime?.features ?? []), 'file-upload', 'file-attachments'] };
+  workbench.reconcile(); await workbench.refresh();
+  await evaluate(`document.querySelector('.composer-editor').focus(); window.getSelection().selectAllChildren(document.querySelector('.composer-editor'))`);
+  await call('Input.insertText', { text: 'Review this presentation' });
+  const presentation = path.join(output, 'All Model PCB & Meter Detail.ppt');
+  await writeFile(presentation, Buffer.alloc(11 * 1024 * 1024, 0x61));
+  await drop([presentation]);
+  await until(() => evaluate(`document.querySelector('.composer-editor [data-attachment-kind="file"]')?.textContent.includes('All Model PCB')`));
+  await until(async () => !(await measure()).disabled);
+  const beforeDocument = sent.length;
+  await evaluate(`document.querySelector('.send-button').click()`);
+  await until(() => sent.length > beforeDocument);
+  const documentRequest = sent.at(-1);
+  assert.equal(documentRequest.files, undefined, 'large document bytes never enter the chat request');
+  assert.equal(documentRequest.uploadedFiles?.length, 1);
+  const [documentMetadata] = await uploadedFiles.metadata(documentRequest.uploadedFiles);
+  assert.equal(documentMetadata.size, 11 * 1024 * 1024);
+  assert.equal(documentMetadata.name, path.basename(presentation));
+  assert.ok(JSON.stringify(documentRequest).length < 2000);
+  await until(async () => (await measure()).draft === '');
+  assert.equal(await evaluate(`document.querySelector('.composer-editor [data-attachment-kind="file"]')`), null);
+  console.log('PASS: an 11 MB PowerPoint dropped into the real renderer uploads in chunks and sends a small verified reference.');
 
   const beforeDoctor = sent.length;
   let repair;

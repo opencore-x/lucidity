@@ -5,6 +5,7 @@ import type { Approval, Message, Provider, QueuedPrompt, TurnStatus } from './pr
 
 export interface ConversationRun extends WorkspaceRun {
   files?: import('@lucidity/shared').HarnessFile[];
+  uploadedDocuments?: import('./documentTypes.js').UploadedDocument[];
   images?: HarnessImage[];
   steering?: (NonNullable<WorkspaceRun['steering']>[number] & { images?: HarnessImage[] })[];
   submittedWhileIdle?: boolean;

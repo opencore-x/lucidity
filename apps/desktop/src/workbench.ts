@@ -10,6 +10,8 @@ import { conversationView, createConversationProjector, insertConversationOverla
 import { ArchiveDoctor } from './archiveDoctor.js';
 import { RecoveryRead } from './recoveryRead.js';
 import { ImageUploads } from './imageUploads.js';
+import { DocumentUploads } from './documentUploads.js';
+import { UploadedDocumentSchema, type UploadedDocument } from './documentTypes.js';
 import { McpInventoryCache } from './mcpInventory.js';
 import type { ConnectionView, HostEvent, Snapshot, Workspace, Provider, Requests } from './protocol.js';
 
@@ -46,6 +48,12 @@ type Repo = Extract<HarnessResponse, { kind: 'repos' }>['repos'][number];
  * executable queues belong to the paired daemon, including while this is closed. */
 export class RemoteWorkbench {
   private identity?: string;
+  private documentUploads = new DocumentUploads(() => this.closed ? undefined : this.identity, async command => {
+    if (!this.ready || !this.online || this.connection.view.presence?.readOnly !== false) throw new Error('The connection changed. Reconnect before uploading.');
+    const response = await this.request({ id: uuidv7(), kind: 'file-upload', command });
+    if (response.kind !== 'file-upload') throw new Error('Unexpected file upload response.');
+    return response.receipt;
+  });
   private imageUploads = new ImageUploads(() => this.closed ? undefined : this.identity, async command => {
     const response = await this.request({ id: uuidv7(), kind: 'file-upload', command });
     if (response.kind !== 'file-upload') throw new Error('Unexpected image upload response.');
@@ -113,6 +121,7 @@ export class RemoteWorkbench {
     this.shellPoll.unref?.();
   }
   close(): void {
+    this.documentUploads.clear();
     this.closed = true;
     this.clearRecovery();
     this.historyPreloadQueue = [];
@@ -188,7 +197,7 @@ export class RemoteWorkbench {
       for (const timer of this.deliveryTimers.values()) clearTimeout(timer);
       this.deliveryTimers.clear(); this.deliveries.clear(); this.deliveriesLoaded = undefined;
       for (const stop of this.stops.values()) stop.finish(new Error('The signed-in account or paired computer changed.'));
-      this.epoch++; this.identity = identity; this.entries.clear(); this.runOwners.clear();
+      this.epoch++; this.identity = identity; this.documentUploads.clear(); this.entries.clear(); this.runOwners.clear();
       this.historyPreloadQueue = [];
       this.mcp.clear();
       this.activeId = undefined; this.creatingWorker = undefined; this.config = undefined; this.repos = []; this.listRevision = -1; this.listing = undefined;
@@ -265,7 +274,7 @@ export class RemoteWorkbench {
       const { request } = item;
       const previewImages = item.previewImages ?? request.images;
       const projected = conversationView(entry.workspace.id, [{ requestId: request.id, prompt: request.prompt, replyTo: request.replyTo,
-        files: request.files, images: previewImages, imageOnly: request.imageOnly, fileNames: request.files?.map(file => file.name),
+        files: request.files, images: previewImages, imageOnly: request.imageOnly, fileNames: [...(request.files?.map(file => file.name) ?? []), ...(item.uploadedDocuments?.map(file => file.name) ?? [])],
         frames: [], terminated: false, submittedWhileIdle: item.submittedWhileIdle ?? !request.afterRequestId }], [], entry.workspace.provider);
       const delivery = { id: request.id, retryable: !!item.error,
         label: item.error || (!this.online ? `Waiting for ${computer} to reconnect` : !this.ready ? 'Waiting for your computer to be ready'
@@ -389,7 +398,8 @@ export class RemoteWorkbench {
       entry.workspace.opened = true;
       if (isShellDelivery(item)) { this.scheduleDelivery(item); continue; }
       entry.runs.set(item.request.id, { requestId: item.request.id, prompt: item.request.prompt, replyTo: item.request.replyTo, frames: [], terminated: false,
-        files: item.request.files, images: item.previewImages ?? item.request.images, imageOnly: item.request.imageOnly, fileNames: item.request.files?.map(file => file.name),
+        files: item.request.files, uploadedDocuments: item.uploadedDocuments, images: item.previewImages ?? item.request.images, imageOnly: item.request.imageOnly,
+        fileNames: [...(item.request.files?.map(file => file.name) ?? []), ...(item.uploadedDocuments?.map(file => file.name) ?? [])],
         submittedWhileIdle: item.submittedWhileIdle ?? !item.request.afterRequestId, localDraft: true });
       this.runOwners.set(item.request.id, entry);
       this.scheduleDelivery(item);
@@ -961,13 +971,13 @@ export class RemoteWorkbench {
       // the relay's asynchronous presence update, so do not reuse stale health.
     }
   }
-  private async send(entry: Conversation, text: string, imageInput?: unknown, fileInput?: unknown, replyInput?: unknown): Promise<string> {
+  private async send(entry: Conversation, text: string, imageInput?: unknown, fileInput?: unknown, replyInput?: unknown, uploadedInput?: unknown): Promise<string> {
     if (this.sending.has(entry) || this.hasDelivery(entry)) throw new Error('This message is still being sent.');
     this.sending.add(entry); this.publish();
-    try { return await this.sendTurn(entry, text, imageInput, fileInput, replyInput); }
+    try { return await this.sendTurn(entry, text, imageInput, fileInput, replyInput, uploadedInput); }
     finally { this.sending.delete(entry); this.publish(); }
   }
-  private async sendTurn(entry: Conversation, text: string, imageInput?: unknown, fileInput?: unknown, replyInput?: unknown): Promise<string> {
+  private async sendTurn(entry: Conversation, text: string, imageInput?: unknown, fileInput?: unknown, replyInput?: unknown, uploadedInput?: unknown): Promise<string> {
     this.requireControl(entry);
     if (!this.ready || !entry.loaded) throw new Error('Wait for the saved conversation to reconnect before sending.');
     const replyTo = CodeRequestSchema.shape.replyTo.parse(replyInput);
@@ -984,12 +994,19 @@ export class RemoteWorkbench {
     const documents = CodeRequestSchema.shape.files.safeParse(fileInput);
     if (!documents.success) throw new Error('Attach up to 6 files, each up to 10 MB, with valid filenames.');
     const files = documents.data?.length ? documents.data : undefined;
-    if ((images?.length ?? 0) + (files?.length ?? 0) > 6) throw new Error('Attach up to 6 files and images per message.');
+    const uploadedDocuments = UploadedDocumentSchema.array().max(6).optional().parse(uploadedInput);
+    if ((images?.length ?? 0) + (files?.length ?? 0) + (uploadedDocuments?.length ?? 0) > 6) throw new Error('Attach up to 6 files and images per message.');
+    if (uploadedDocuments?.length) {
+      if (!this.connection.view.presence?.runtime?.features.includes('file-upload')) throw new Error('Update Lucidity on your computer to send large files.');
+      await this.documentUploads.verify(uploadedDocuments);
+      this.requireControl(entry);
+    }
     if (files && !this.connection.view.presence?.runtime?.features.includes('file-attachments'))
       throw new Error('Update Lucidity on your paired computer to send documents.');
-    if (files && text.trim().startsWith('/')) throw new Error('Send documents with a normal message, not a slash command.');
-    const imageOnly = !text.trim() && !!images && !files;
-    if (!text.trim() && files) text = 'Please read the attached files.';
+    const hasFiles = !!files || !!uploadedDocuments?.length;
+    if (hasFiles && text.trim().startsWith('/')) throw new Error('Send documents with a normal message, not a slash command.');
+    const imageOnly = !text.trim() && !!images && !hasFiles;
+    if (!text.trim() && hasFiles) text = 'Please read the attached files.';
     if (imageOnly) text = 'Please look at the attached images.';
     if (!text.trim() || text.length > 8000) throw new Error('Write a message of up to 8,000 characters.');
     // Ordinary turns use the live conversation and the daemon's canonical session.
@@ -1030,19 +1047,20 @@ export class RemoteWorkbench {
     if (handoff && previous) throw new Error('Wait for the current queue to finish before switching providers.');
     const uploadedImages = images && this.connection.view.presence?.runtime?.features.includes('image-uploads') ? this.imageUploads.ready(images) : undefined;
     const request: HarnessRequestInput = { id, kind: 'code', stream: true, repoId: entry.workspace.repoId!,
-      workerId: entry.workspace.workerId, mode: entry.workspace.mode, prompt: text, images: uploadedImages ? undefined : images, uploadedImages, files, imageOnly, replyTo, queue: true,
+      workerId: entry.workspace.workerId, mode: entry.workspace.mode, prompt: text, images: uploadedImages ? undefined : images, uploadedImages, files,
+      uploadedFiles: uploadedDocuments?.map(file => file.fileId), imageOnly, replyTo, queue: true,
       expectedBranch: entry.workspace.isolated ? undefined : entry.workspace.branch || undefined,
       ...(this.connection.view.presence?.runtime?.features.includes('durable-delivery') ? { expectedConversationRevision: entry.revision ?? '0' } : {}),
       afterRequestId: recovery ? undefined : previous?.requestId, ...(provider ? { provider, handoff } : {}),
       ...(recovery ? { recoveryOf: interrupted, recoveryReviewId: recovery.reviewId } : {}) };
     const submittedWhileIdle = !!recovery || (!previous && view.queue.length === 0 && !view.queuePaused);
     entry.runs.set(id, { requestId: id, prompt: text, replyTo, images, imageCount: images?.length, imageOnly, frames: [], terminated: false, submittedWhileIdle, localDraft: true,
-      ...(files ? { files, fileNames: files.map(file => file.name) } : {}),
+      ...(hasFiles ? { files, uploadedDocuments, fileNames: [...(files?.map(file => file.name) ?? []), ...(uploadedDocuments?.map(file => file.name) ?? [])] } : {}),
       ...(handoff && provider ? { handoff: { from, to: provider } } : {}) });
     this.runOwners.set(id, entry);
     if (this.connection.view.presence?.runtime?.features.includes('durable-delivery')) {
       const delivery: Delivery = { identity: this.identity!, workspaceId: entry.workspace.id, revision: entry.revision ?? '0',
-        request: CodeRequestSchema.parse(request), submittedWhileIdle, ...(uploadedImages ? { previewImages: images } : {}) };
+        request: CodeRequestSchema.parse(request), submittedWhileIdle, uploadedDocuments, ...(uploadedImages ? { previewImages: images } : {}) };
       this.savingDeliveries.add(id); this.deliveries.set(id, delivery); this.publish();
       try { await this.deliveryStore.put(delivery); }
       catch {
@@ -1125,6 +1143,12 @@ export class RemoteWorkbench {
         await this.imageUploads.prepare(CodeRequestSchema.shape.images.parse(args.images) ?? []);
       return;
     }
+    else if (method === 'stageDocument') {
+      this.requireControl(entry);
+      if (!this.ready || !this.connection.view.presence?.runtime?.features.includes('file-upload'))
+        throw new Error('Connect to an updated computer to attach files over 10 MB.');
+      return this.documentUploads.stage(args.command as import('./documentTypes.js').DocumentStageCommand);
+    }
     else if (method === 'olderHistory') await this.history(entry, true);
     else if (method === 'discardDelivery') {
       const delivery = this.deliveries.get(String(args.id));
@@ -1198,7 +1222,7 @@ export class RemoteWorkbench {
       if (!result.messageImage) throw new Error('This image is unavailable.');
       return result.messageImage;
     }
-    else if (method === 'send') { if (typeof args.text !== 'string') throw new Error('Write a message.'); await this.send(entry, args.text, args.images, args.files, args.replyTo); }
+    else if (method === 'send') { if (typeof args.text !== 'string') throw new Error('Write a message.'); await this.send(entry, args.text, args.images, args.files, args.replyTo, args.uploadedFiles); }
     else if (method === 'renameWorkspace') {
       this.requireControl();
       if (!entry.workspace.isolated) throw new Error('Main keeps its name.');
@@ -1282,7 +1306,7 @@ export class RemoteWorkbench {
       }
     } else if (method === 'steer') {
       this.requireControl(entry);
-      if (args.files !== undefined && (!Array.isArray(args.files) || args.files.length))
+      if ((args.files !== undefined && (!Array.isArray(args.files) || args.files.length)) || (args.uploadedFiles !== undefined && (!Array.isArray(args.uploadedFiles) || args.uploadedFiles.length)))
         throw new Error('Documents cannot be sent into a running turn. Press Enter to queue this message with its files.');
       const view = this.project(entry);
       let text = typeof args.text === 'string' ? args.text.trim() : '';
@@ -1346,19 +1370,22 @@ export class RemoteWorkbench {
       }
       this.queueControls.add(entry);
       try {
-        let draft: Extract<HarnessResponse, { kind: 'control' }>['queuedDraft'];
+        let draft: { text: string; images?: import('@lucidity/shared').HarnessImage[]; files?: import('@lucidity/shared').HarnessFile[]; uploadedFiles?: UploadedDocument[] } | undefined;
         if (method === 'editQueued') {
           if (!this.ready || !this.connection.view.presence?.runtime?.features.includes('queue-draft'))
             throw new Error('Update Lucidity on your paired computer to edit queued messages.');
           const local = entry.runs.get(String(args.promptId));
           if (local?.localDraft && !local.replyTo && !local.agentHandoff) {
-            draft = { text: local.imageOnly ? '' : local.prompt, images: local.images, files: local.files };
+            draft = { text: local.imageOnly ? '' : local.prompt, images: local.images, files: local.files, uploadedFiles: local.uploadedDocuments };
           } else {
-            const prepared = await this.request({ id: uuidv7(), kind: 'queue-control', targetId: String(args.promptId), action: 'draft', includeFiles: true });
+            const identity = this.identity!;
+            const prepared = await this.request({ id: uuidv7(), kind: 'queue-control', targetId: String(args.promptId), action: 'draft', includeFiles: true, includeUploadedFiles: true });
             if (prepared.kind !== 'control' || !prepared.accepted || !prepared.queuedDraft)
               throw new Error(prepared.kind === 'control' ? prepared.message ?? 'The queued draft could not be restored.' : 'Unexpected draft response.');
-            draft = prepared.queuedDraft;
+            if (identity !== this.identity || this.entries.get(entry.workspace.id) !== entry) throw new Error('The connection changed. Reopen the conversation.');
+            draft = { ...prepared.queuedDraft, uploadedFiles: prepared.queuedDraft.uploadedFiles?.map(file => ({ ...file, identity })) };
           }
+          if (draft.uploadedFiles?.length) await this.documentUploads.verify(draft.uploadedFiles);
           this.requireControl(entry);
         }
         const response = await this.queueControl(entry, { id: uuidv7(), kind: 'queue-control', targetId: String(args.promptId),
