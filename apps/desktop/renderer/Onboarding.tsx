@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
-import { ArrowLeft, ArrowRight, Check, FolderOpen, Laptop, Monitor, Radio } from 'lucide-react';
+import { ArrowLeft, ArrowRight, Check, FolderOpen, Laptop, Monitor, Network } from 'lucide-react';
 import type { ConnectionView } from '../src/protocol';
 import { needsOnboarding, onboardingComputer, type ComputerChoice } from '../src/onboarding';
 import { DesktopShell } from './DesktopShell';
@@ -52,12 +52,18 @@ export function Onboarding({ connection, onFinish }: { connection: ConnectionVie
         <span className="onboarding-eyebrow">{step + 1} / 3</span>
         <h2 tabIndex={-1} ref={heading}>{step === 0 ? 'Where will you work?' : step === 1 ? choice === 'local' ? 'Make this computer yours.' : 'Your work is already there.' : 'Keep your folders your way.'}</h2>
         {step === 0 && <>
-          <p className="onboarding-lead">Choose where your agents run and your code lives. You can revisit setup anytime.</p>
+          <p className="onboarding-lead">Choose the computer that holds your code and runs your agents.</p>
           <div className="onboarding-options">
-            <button onClick={() => { setChoice('local'); setStep(1); }}><Laptop size={25} /><span><strong>Use this computer</strong><small>Work with repositories on this {api.platform === 'win32' ? 'PC' : 'computer'}, and continue from your phone.</small></span><ArrowRight size={18} /></button>
-            <button onClick={() => { setChoice('remote'); setStep(1); }}><Radio size={25} /><span><strong>Connect to another computer</strong><small>Control an already paired computer. Your code and agents stay there.</small></span><ArrowRight size={18} /></button>
+            <button onClick={() => { setChoice('local'); setStep(1); }}>
+              <span className="onboarding-option-icon" aria-hidden="true"><Laptop size={38} strokeWidth={1.5} /><ArrowRight size={18} /></span>
+              <span><strong>This computer</strong><small>Work with local repositories. Continue from your phone anytime.</small></span>
+            </button>
+            <button onClick={() => { setChoice('remote'); setStep(1); }}>
+              <span className="onboarding-option-icon" aria-hidden="true"><Network size={38} strokeWidth={1.5} /><ArrowRight size={18} /></span>
+              <span><strong>Another computer</strong><small>Connect to a paired computer. Your code and agents stay there.</small></span>
+            </button>
           </div>
-          <button className="onboarding-later" onClick={onFinish}>Just explore Lucidity for now</button>
+          <button className="onboarding-later" onClick={onFinish}>Explore first, set up later</button>
         </>}
         {step === 1 && <>
           <p className="onboarding-lead">{choice === 'local' ? 'Lucidity uses a separate background agent, so closing the desktop app won’t interrupt work on a configured computer.' : 'Sign in with the same account on both devices. Your repositories and agents stay on the paired computer.'}</p>

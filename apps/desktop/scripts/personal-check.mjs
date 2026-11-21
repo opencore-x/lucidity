@@ -168,7 +168,7 @@ try {
   showWorkspace = true; await workbench.refresh(); await waitFor('.composer-editor');
   await text('.composer-editor', 'Keep this Code draft');
   await click('.mode-more .popover-trigger'); await button('Set up a computer'); await waitFor('.onboarding');
-  await button('Just explore Lucidity for now'); await waitFor('.composer-editor');
+  await button('Explore first, set up later'); await waitFor('.composer-editor');
   assert.equal(await evaluate(`document.querySelector('.composer-editor').getAttribute('data-draft')`), 'Keep this Code draft', 'setup preserves an unsent coding draft');
   assert.deepEqual(await evaluate(`[...document.querySelectorAll('.mode-switcher button')].map(button => button.querySelector('span').textContent)`), ['Code', 'Tasks', 'Chat']);
   assert.equal(await evaluate(`!!document.querySelector('.titlebar .brand')`), false);
