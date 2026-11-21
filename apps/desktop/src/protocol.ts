@@ -176,6 +176,7 @@ export interface Requests extends ChatRequests, TaskRequests, NotesRequests, Com
   shellStart: { input: { workspaceId: string; command: string }; output: Snapshot };
   shellStop: { input: { workspaceId: string; id: string }; output: Snapshot };
   windowState: { input: void; output: { fullscreen: boolean } };
+  applicationMenu: { input: { id: 'file' | 'edit' | 'view' | 'window'; x: number; y: number }; output: void };
   connection: { input: void; output: ConnectionView };
   signIn: { input: void; output: ConnectionView };
   signOut: { input: void; output: ConnectionView };

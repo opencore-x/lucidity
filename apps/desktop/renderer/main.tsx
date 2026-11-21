@@ -5,6 +5,9 @@ import { CodeThemeProvider } from './CodeTheme';
 import { InterfaceFontProvider } from './InterfaceFont';
 import { AuroraPreferencesProvider } from './AuroraPreferences';
 import './styles.css';
+import { api } from './api';
+import { WindowsTitlebar } from './WindowsTitlebar';
+if (api.platform === 'win32') document.documentElement.dataset.windowsChrome = '';
 class ErrorBoundary extends React.Component<
   { children: React.ReactNode },
   { error: string }
@@ -33,7 +36,7 @@ void Promise.allSettled([
 ]).then(() => {
   createRoot(document.getElementById('root')!).render(
     <ErrorBoundary>
-      <InterfaceFontProvider><CodeThemeProvider><AuroraPreferencesProvider><SignInGate /></AuroraPreferencesProvider></CodeThemeProvider></InterfaceFontProvider>
+      <InterfaceFontProvider><CodeThemeProvider><AuroraPreferencesProvider><WindowsTitlebar /><SignInGate /></AuroraPreferencesProvider></CodeThemeProvider></InterfaceFontProvider>
     </ErrorBoundary>,
   );
 });

@@ -12,18 +12,18 @@ export function applicationMenu(platform: string, dispatch: (command: DesktopCom
       { type: 'separator' as const }, { role: 'hide' as const }, { role: 'hideOthers' as const }, { role: 'unhide' as const },
       { type: 'separator' as const }, { role: 'quit' as const },
     ] }] : []),
-    { label: 'File', submenu: [
+    { id: 'application-file', label: 'File', submenu: [
       command('openRepository'), command('quickOpen'), command('save'),
       { type: 'separator' }, command('closeTab'), command('reopenTab'),
       ...(platform === 'darwin' ? [] : [{ type: 'separator' as const }, command('settings'), { role: 'quit' as const }]),
     ] },
-    { role: 'editMenu' },
-    { label: 'View', submenu: [
+    { id: 'application-edit', role: 'editMenu' },
+    { id: 'application-view', label: 'View', submenu: [
       command('search'), command('toggleSidebar'), command('toggleInspector'), command('toggleTerminal'),
       { type: 'separator' }, { role: 'toggleDevTools' },
       { role: 'resetZoom' }, { role: 'zoomIn' }, { role: 'zoomOut' }, { role: 'togglefullscreen' },
     ] },
-    { role: 'windowMenu', submenu: [
+    { id: 'application-window', role: 'windowMenu', submenu: [
       command('nextTab'), command('previousTab'),
       { type: 'separator' }, { role: 'minimize' }, { role: 'zoom' },
       ...(platform === 'darwin' ? [{ type: 'separator' as const }, { role: 'front' as const }] : []),
