@@ -163,6 +163,7 @@ export type SaveResult =
   | { ok: true; file: FileContent }
   | { ok: false; disk: FileContent | null };
 export interface Requests extends ChatRequests, TaskRequests, NotesRequests, ComputerSettingsRequests, PeopleRequests, RepositoryRequestMethods {
+  addRepositoryFolders: { input: void; output: { id: string; path: string }[] };
   stageDocument: { input: { workspaceId: string; command: import('./documentTypes.js').DocumentStageCommand }; output: { fileId: string; document?: import('./documentTypes.js').UploadedDocument } };
   prepareImages: { input: { workspaceId: string; images: HarnessImage[] }; output: void };
   providerMcpStatus: { input: { workspaceId: string; refresh?: boolean }; output: import('@lucidity/shared').AgentMcpServer[] };

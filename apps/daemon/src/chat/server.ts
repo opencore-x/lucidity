@@ -37,7 +37,7 @@ export interface ChatServerDeps {
   signal?: AbortSignal;
   automations?: AutomationService;
   workspaces?: WorkspaceRegistry;
-  editor?: { computerId: string; read(command: WorkspaceIOCommand): Promise<unknown> };
+  editor?: { computerId: string; read(command: WorkspaceIOCommand): Promise<unknown>; addRepositories?(input: unknown): unknown };
   config: DaemonConfig;
   executor: AgentExecutor;
   token: string;
@@ -99,7 +99,7 @@ export function createChatServer(deps: ChatServerDeps): Server {
     }
     if (
       req.method !== 'POST' ||
-      !['/chat', '/automations', '/recall', '/worktrees', '/editor/read', '/agents', '/maintenance'].includes(req.url ?? '')
+      !['/chat', '/automations', '/recall', '/worktrees', '/editor/read', '/editor/repositories', '/agents', '/maintenance'].includes(req.url ?? '')
     ) {
       res.writeHead(404);
       res.end('not found');
@@ -143,7 +143,7 @@ export function createChatServer(deps: ChatServerDeps): Server {
       }
       return;
     }
-    if (req.url === '/editor/read') {
+    if (req.url === '/editor/read' || req.url === '/editor/repositories') {
       res.setHeader('Content-Type', 'application/json');
       res.setHeader('Cache-Control', 'no-store');
       if (!deps.editor) { res.writeHead(404); res.end('{}'); return; }
@@ -151,6 +151,13 @@ export function createChatServer(deps: ChatServerDeps): Server {
         res.writeHead(403); res.end('{}'); return;
       }
       try {
+        if (req.url === '/editor/repositories') {
+          if (!deps.editor.addRepositories) { res.writeHead(404); res.end('{}'); return; }
+          const input = JSON.parse(await readBody(req));
+          const execute = async () => deps.editor!.addRepositories!(input);
+          const result = deps.admission ? await deps.admission.run(execute) : await execute();
+          res.writeHead(200); res.end(JSON.stringify({ computerId: deps.editor.computerId, result })); return;
+        }
         const command = WorkspaceIOCommandSchema.parse(JSON.parse(await readBody(req)));
         if (!WORKSPACE_IO_READ_ACTIONS.has(command.operation.action)) {
           res.writeHead(403); res.end('{}'); return;
