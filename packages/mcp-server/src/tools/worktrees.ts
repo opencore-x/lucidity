@@ -3,7 +3,7 @@ import { registerSummaryTools } from './summary.js';
 import { randomUUID } from 'node:crypto';
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { z } from 'zod';
-import { localDaemonRequest } from '../localDaemon.js';
+import { localDaemonRequest, localDaemonToolError } from '../localDaemon.js';
 
 export function registerWorktreeTools(server: McpServer) {
   registerSummaryTools(server);
@@ -18,7 +18,7 @@ export function registerWorktreeTools(server: McpServer) {
         const result = await localDaemonRequest('worktrees', { action: 'suggest-title', requestId: titleRequestId, title });
         return { content: [{ type: 'text' as const, text: JSON.stringify(result) }] };
       } catch (error) {
-        return { isError: true, content: [{ type: 'text' as const, text: (error as Error).message }] };
+        return localDaemonToolError(error);
       }
     });
   server.tool('get_worktrees',
@@ -27,7 +27,7 @@ export function registerWorktreeTools(server: McpServer) {
       try {
         return { content: [{ type: 'text' as const, text: JSON.stringify(await localDaemonRequest('worktrees', { action: 'list' })) }] };
       } catch (error) {
-        return { isError: true, content: [{ type: 'text' as const, text: String((error as Error).message) }] };
+        return localDaemonToolError(error);
       }
     });
   server.tool('create_worktree',
@@ -43,7 +43,7 @@ export function registerWorktreeTools(server: McpServer) {
         const result = await localDaemonRequest('worktrees', { action: 'create', repoId: repo_id, workerId: worker_id, title });
         return { content: [{ type: 'text' as const, text: JSON.stringify(result) }] };
       } catch (error) {
-        return { isError: true, content: [{ type: 'text' as const, text: String((error as Error).message) }] };
+        return localDaemonToolError(error);
       }
     });
   server.tool('manage_worktree',
@@ -57,7 +57,7 @@ export function registerWorktreeTools(server: McpServer) {
         });
         return { content: [{ type: 'text' as const, text: JSON.stringify(result) }] };
       } catch (error) {
-        return { isError: true, content: [{ type: 'text' as const, text: String((error as Error).message) }] };
+        return localDaemonToolError(error);
       }
     });
 }

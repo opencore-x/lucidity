@@ -1,7 +1,7 @@
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { z } from 'zod';
 import { ChatAttachmentSchema, type ChatAttachment } from '@lucidity/shared';
-import { localDaemonRequest } from '../localDaemon.js';
+import { localDaemonRequest, localDaemonToolError } from '../localDaemon.js';
 
 /** Hand a file to the computer's attachment store; the daemon validates the path against its coding folders. */
 export async function importAttachment(
@@ -25,7 +25,7 @@ export function registerArtifactTools(server: McpServer, request?: Parameters<ty
         const receipt = await importAttachment({ path, caption }, request);
         return { content: [{ type: 'text' as const, text: JSON.stringify(receipt) }], structuredContent: receipt };
       } catch (error) {
-        return { isError: true, content: [{ type: 'text' as const, text: error instanceof Error ? error.message : 'Could not attach this file.' }] };
+        return localDaemonToolError(error);
       }
     });
 }

@@ -1,4 +1,4 @@
-import { localDaemonRequest } from '../localDaemon.js';
+import { localDaemonRequest, localDaemonToolError } from '../localDaemon.js';
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { z } from 'zod';
 
@@ -103,16 +103,7 @@ async function reply(body: unknown) {
       ],
     };
   } catch (error) {
-    return {
-      isError: true,
-      content: [
-        {
-          type: 'text' as const,
-          text:
-            error instanceof Error ? error.message : 'Automation unavailable',
-        },
-      ],
-    };
+    return localDaemonToolError(error);
   }
 }
 export function registerAutomationTools(server: McpServer) {

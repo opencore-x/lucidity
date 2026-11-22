@@ -1,6 +1,6 @@
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { z } from 'zod';
-import { localDaemonRequest } from '../localDaemon.js';
+import { localDaemonRequest, localDaemonToolError } from '../localDaemon.js';
 
 export function registerSummaryTools(server: McpServer) {
   const requestId = process.env.LUCIDITY_SUMMARY_REQUEST_ID;
@@ -9,7 +9,7 @@ export function registerSummaryTools(server: McpServer) {
     try {
       return { content: [{ type: 'text' as const, text: JSON.stringify(await localDaemonRequest('worktrees', { ...body, requestId })) }] };
     } catch (error) {
-      return { isError: true, content: [{ type: 'text' as const, text: (error as Error).message }] };
+      return localDaemonToolError(error);
     }
   };
   server.tool('get_summary_context',
