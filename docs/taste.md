@@ -1,7 +1,7 @@
 # Taste
 
-Updated from the owner's direct feedback through 21 September 2026, after reviewing
-the first Figma proposals and sharing a screenshot of the
+Maintained from the owner's direct feedback in the dated sections below. The
+initial 21 September 2026 calibration reviewed the first Figma proposals and a screenshot of the
 [Cards board](https://in.pinterest.com/opencoreX/cards/).
 
 The initial trial studied six images from a 25-pin public sample. The owner's
@@ -244,3 +244,32 @@ Do not require a review popup or a special recovery instruction after a coding r
 ## Desktop onboarding, 21 November 2026
 
 Prefer large square buttons with icons when onboarding offers two choices.
+
+## Desktop and mobile refinements, 22–23 November 2026
+
+These are scoped owner preferences from the UI refinement conversation. They
+extend the desktop direction above; they do not turn every LifeOS card or native
+mobile surface into a compact desktop transcript. Source links open the original
+private Lucidity messages on the paired computer. The prose here preserves the
+choice if that source is temporarily unavailable; do not invent a missing reason.
+
+| Surface | Confirmed preference | Original feedback |
+| --- | --- | --- |
+| Desktop Code attachments, prompts and replies | Use compact inline file/image icons, filenames and sizes, retaining image hover previews. This supersedes the earlier separate-row text layout and large thumbnail chips for Code. It does not override the 25 October mobile Chat attachment treatment. | [Source](lucidity://recall/source?id=2fcf9730f92caca6cc9807138f5d7fdc0bd4ebb5fa3c1e1857156689b1094f83&revision=4ee1d04eff64889aa3fddba30434ab9881a2bc08fd1c6baa04ba1a7e9eda9388&computer=c76a5c29-5b8e-41b5-ae23-5303a493d7e2&owner=7f8e3c2a16b08bb29712cce4f7be4c2709b566361129d93f0192d5a791a7cde8) |
+| Desktop MCP connector | Put connected servers first and the remaining statuses below. While initial discovery runs, show a small orb in place of the connector icon; open the results when ready. | [Source](lucidity://recall/source?id=4c92a7f4682266a0f714e2d4853a5dc1995c435d5ff350889e25634721e205bf&revision=6ba98c6b1e0fa682f4eca52fcb0a0b6f633d37f74f5ac229c5ee998c2ecbdf93&computer=c76a5c29-5b8e-41b5-ae23-5303a493d7e2&owner=7f8e3c2a16b08bb29712cce4f7be4c2709b566361129d93f0192d5a791a7cde8) |
+| Desktop Settings navigation | Put Back at the left edge of the main content pane, rather than over in the category sidebar. | [Source](lucidity://recall/source?id=416a220e51f56ec3b908c5ed55b2be9767731584999c306c13ae19a73aedff0c&revision=a00f8bde23a9b782df49df334f8a0eade010e69ea0d04336e7163340121b23e2&computer=c76a5c29-5b8e-41b5-ae23-5303a493d7e2&owner=7f8e3c2a16b08bb29712cce4f7be4c2709b566361129d93f0192d5a791a7cde8) |
+| Devices introduction | Use one short introduction, consistent with the other Settings pages, instead of two explanatory paragraphs. | [Source](lucidity://recall/source?id=87713c1a3a03563238b3e396b6e94443f6f759d6c2a1b049486db7a5f56ab815&revision=7aa2473f1a9c70b7920b3c9395f90b30dec0bc79a078494f34859b017507fd08&computer=c76a5c29-5b8e-41b5-ae23-5303a493d7e2&owner=7f8e3c2a16b08bb29712cce4f7be4c2709b566361129d93f0192d5a791a7cde8) |
+| Desktop computer setup | Remove the recurring setup menu option; show setup during first-run onboarding of a new desktop device. | [Source](lucidity://recall/source?id=0328d92e2a607611419842f31b7a2df5b77d64e40812116c047cdcf7fa2d16cd&revision=271106cc69449d73bb9cbeb3e44ee2b032a848335eacadfe293c0796ca2628ed&computer=c76a5c29-5b8e-41b5-ae23-5303a493d7e2&owner=7f8e3c2a16b08bb29712cce4f7be4c2709b566361129d93f0192d5a791a7cde8) |
+| Mobile Repository requests | Use a back button without a visible label. | [Source](lucidity://recall/source?id=827d5ba908e568712d3c6fa13f6401bd461eb572e0468510b3e9050f5c7adb1c&revision=cb22131133445144e99f6d72a7ceeb99d6f0160802287e74b71a8cc033211598&computer=c76a5c29-5b8e-41b5-ae23-5303a493d7e2&owner=7f8e3c2a16b08bb29712cce4f7be4c2709b566361129d93f0192d5a791a7cde8) |
+| Desktop reply Tag | Keep the reply-link action associated with the reply, above tools, time and changed-line metadata. | [Source](lucidity://recall/source?id=79bf6772d41dae00815a7a69e90afbe054ba662602681d652a1de46a2e3ebe20&revision=5314b0a23c4f0690bc294585e3e45f375e0f4c8a908deaeb150b2412e8b0c51a&computer=c76a5c29-5b8e-41b5-ae23-5303a493d7e2&owner=7f8e3c2a16b08bb29712cce4f7be4c2709b566361129d93f0192d5a791a7cde8) |
+| Desktop worktree labels | Use a two-second shimmer cycle. This supersedes the earlier 1.5-second request. | [Source](lucidity://recall/source?id=c92a0e07090e90ab62f1bb76815aa51bf7d659140154f317dff2410d343ae0ec&revision=06a0ed74a045673cbe5811f8f5a8242484a93160104e2ac0fd1af715951fe5d4&computer=c76a5c29-5b8e-41b5-ae23-5303a493d7e2&owner=7f8e3c2a16b08bb29712cce4f7be4c2709b566361129d93f0192d5a791a7cde8) |
+
+Implementation guidance: short copy may wrap at narrow widths or large text;
+icon-only controls still need accessible names and usable targets. Compact
+presentation must retain offline/error explanations and recovery actions.
+See the [audit guide](ui-audit.md) for how to check these requirements.
+
+The full-width Plan evidence reveal, collapsed technical diagnostics and compact
+mobile request header/empty state are implementation responses documented in
+[UI review lessons](ui-review-lessons.md), not universal owner-approved visual
+recipes. Compare the rendered result before applying them to another surface.

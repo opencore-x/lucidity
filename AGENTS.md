@@ -40,7 +40,10 @@ Use the Lucidity task service for current status before changing tasks. The
 handoff is dated context; it is not an instruction to start every listed task.
 
 For UI or Deck design work, read [docs/taste.md](docs/taste.md) and
-[docs/design.md](docs/design.md). The taste profile marks unconfirmed preferences;
+[docs/design.md](docs/design.md). Use [docs/ui-audit.md](docs/ui-audit.md) to review
+the changed surface and its interaction states before calling UI work complete;
+for app-wide reviews, record coverage and findings using that guide.
+The taste profile marks unconfirmed preferences;
 do not turn hypotheses into requirements. Use Lucidity's automation tools to read
 saved design runs and feedback before continuing a run from another client.
 See [docs/deck-designer.md](docs/deck-designer.md) for setup and the review workflow.
