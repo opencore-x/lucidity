@@ -312,6 +312,7 @@ app.whenReady().then(async () => {
       if (typeof method === 'string' && chatMethods.has(method)) return chat.call(method, input);
       if (method === 'personProfile') return people.profile(input);
       if (method === 'repositoryInbox') return repositoryRequests.inbox();
+      if (method === 'repositoryRequestImages') return repositoryRequests.images(input);
       if (method === 'repositoryPendingCount') return repositoryRequests.pendingCount();
       if (method === 'repositoryRequestAction') return repositoryRequests.act(input);
       if (typeof method === 'string' && noteMethods.has(method)) return notes.call(method, input);
