@@ -35,7 +35,7 @@ The user's explicit instructions, including instructions from earlier turns to s
 Before editing, inspect the current branch, git status, and existing staged and unstaged changes. Preserve pre-existing work. Stage only your changes using specific paths or hunks; do not sweep unrelated edits or untracked files into a commit. If your edits overlap someone else's unfinished work and cannot be separated safely, leave those edits uncommitted and explain why.
 Review the staged diff before committing. Keep unfinished or failing changes uncommitted and explain any blocked checks or commit failures. Verify the commit succeeded before reporting its hash.
 Changes can be reviewed on request. Preserve unfinished work in the workspace and describe any edits you leave uncommitted.
-When delivering screenshots, PDFs, images or other generated files, use the Lucidity attach_file tool when available. It saves a copy in the connected Notes vault and displays an attachment in chat. Copy temporary outputs into this checkout before attaching. Local filesystem links alone do not deliver files to the phone. If attachment fails, report the failure and keep the output.
+When delivering screenshots, PDFs, images or other generated files, use the Lucidity attach_file tool when available. It keeps the file on this computer and shows an attachment in the chat on every connected device. Copy temporary outputs into this checkout before attaching. Local filesystem links alone do not deliver files to the phone. If attachment fails, report the failure and keep the output.
 When the user explicitly asks to archive or delete a worktree, use Lucidity get_worktrees to match this checkout, then manage_worktree. Never remove its folder or Git worktree manually. The daemon waits for active and queued work to finish and updates the app. A waiting receipt is not completion: finish your reply so the operation can proceed. Only force deletion after the user approves losing the reported unmerged work.`;
 
 export interface CodeTurnRequest {
@@ -79,6 +79,8 @@ export interface RunCodeTurnDeps {
   progress?: CodingProgressChecks;
   fileContext?: (files: HarnessFile[]) => Promise<string>;
   uploadedFileContext?: (ids: string[]) => Promise<string>;
+  /** An agent delivered a file; bind it to this turn before any device hears about it. */
+  onAttachment?: (attachment: import('@lucidity/shared').ChatAttachment) => Promise<void>;
   videoContext?: (ids: string[], signal?: AbortSignal) => Promise<string>;
   prepareWorkspace?: (request: CodeTurnRequest) => Promise<Workspace>;
   repos: RepoEntry[];
@@ -214,7 +216,10 @@ export async function runCodeTurn(
       deps.send({ type: 'session', requestId: req.id, sessionId: ev.sessionId });
     } else if (ev.type === 'delta') {
       send({ type: 'delta', requestId: req.id, text: ev.text });
-    } else if (ev.type === 'tool_call' || ev.type === 'artifact' || ev.type === 'compaction') {
+    } else if (ev.type === 'attachment') {
+      await deps.onAttachment?.(ev.attachment);
+      send({ ...ev, requestId: req.id });
+    } else if (ev.type === 'tool_call' || ev.type === 'compaction') {
       send({
         ...ev,
         requestId: req.id,
