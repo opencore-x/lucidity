@@ -1,13 +1,13 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { Archive, ChevronDown, ChevronRight, FolderOpen, Folders, GitBranch, House, Inbox, LoaderCircle, Megaphone, Pencil, Plus, RefreshCw, Search, X } from 'lucide-react';
+import { Archive, ChevronDown, ChevronRight, FolderOpen, Folders, Inbox, LoaderCircle, Megaphone, Pencil, Plus, RefreshCw, Search, X } from 'lucide-react';
 import type { Workspace } from '../src/protocol';
 import type { RepositoryPendingCount } from '@lucidity/shared';
 import { IconButton, Modal } from './ui';
-import { workspaceNeedsAttention, workspaceStatusLabel } from './workspaceStatus';
+import { workspaceIsWorking, workspaceNeedsAttention, workspaceStatusLabel } from './workspaceStatus';
 import { RepositoryAvatar } from './RepositoryAvatar';
 import { useWorkspaceMotion } from './useWorkspaceMotion';
-import { WorktreeTitle } from './WorktreeTitle';
+import { WorkspaceLabel } from './WorkspaceLabel';
 import { api, errorText } from './api';
 import { orderedIds, useSidebarReorder } from './useSidebarReorder';
 import { RepositoryFoldersButton } from './RepositoryFoldersButton';
@@ -138,11 +138,7 @@ export function RepositorySidebar({ workspaces, selected, collapsed, repositoryO
                     }
                   }}
                   onClick={() => onSelect(item)}>
-                  {item.isolated ? <GitBranch size={14} aria-hidden="true" /> : <House size={14} aria-hidden="true" />}
-                  {item.isolated ? <WorktreeTitle name={worktreeName(item)} /> : <span className="worktree-title main-worktree-label" aria-hidden="true">
-                    <span>Main</span>
-                    {item.branch && <><span className="main-branch-separator">·</span><span className="main-branch"><GitBranch size={13} /><span>{item.branch}</span></span></>}
-                  </span>}
+                  <WorkspaceLabel name={worktreeName(item)} isolated={!!item.isolated} branch={item.branch} working={workspaceIsWorking(item)} />
                 </button>
                 {(item.isolated || !hasWorktrees) && <div className="sidebar-row-actions">
                   {item.isolated && <IconButton label={`Refresh name for ${worktreeName(item)}`} title="Refresh name from conversation"

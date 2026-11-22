@@ -4,6 +4,7 @@ import { SignInGate } from './SignInGate';
 import { CodeThemeProvider } from './CodeTheme';
 import { InterfaceFontProvider } from './InterfaceFont';
 import { AuroraPreferencesProvider } from './AuroraPreferences';
+import { WorktreeActivityProvider } from './WorktreeActivityPreferences';
 import './styles.css';
 import { api } from './api';
 import { WindowsTitlebar } from './WindowsTitlebar';
@@ -36,7 +37,7 @@ void Promise.allSettled([
 ]).then(() => {
   createRoot(document.getElementById('root')!).render(
     <ErrorBoundary>
-      <InterfaceFontProvider><CodeThemeProvider><AuroraPreferencesProvider><WindowsTitlebar /><SignInGate /></AuroraPreferencesProvider></CodeThemeProvider></InterfaceFontProvider>
+      <InterfaceFontProvider><CodeThemeProvider><AuroraPreferencesProvider><WorktreeActivityProvider><WindowsTitlebar /><SignInGate /></WorktreeActivityProvider></AuroraPreferencesProvider></CodeThemeProvider></InterfaceFontProvider>
     </ErrorBoundary>,
   );
 });
