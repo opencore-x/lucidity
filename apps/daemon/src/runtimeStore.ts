@@ -3,7 +3,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { chmodSync, mkdirSync } from 'node:fs';
 import { EventEmitter } from 'node:events';
 import { dirname } from 'node:path';
-import { FileUploadMetadataSchema, HarnessImageSchema, type FileUploadMetadata, type HarnessImage, type HarnessRequest, type RunReview } from '@lucidity/shared';
+import { ChatAttachmentSchema, FileUploadMetadataSchema, HarnessImageSchema, type ChatAttachment, type FileUploadMetadata, type HarnessImage, type HarnessRequest, type RunReview } from '@lucidity/shared';
 import type { TurnFrame, TurnState } from './turnLog.js';
 import { RecallIndex } from './recall/index.js';
 
@@ -103,7 +103,7 @@ export class RuntimeStore {
   /** Accepted image bytes outlive the temporary upload cache. */
   images(request: HarnessRequest): HarnessImage[] | undefined {
     const inline = 'images' in request ? request.images : undefined;
-    if (request.kind !== 'code' || !request.uploadedImages?.length) return inline;
+    if ((request.kind !== 'code' && request.kind !== 'ask') || !request.uploadedImages?.length) return inline;
     const uploaded = this.get<HarnessImage[]>('request-images', request.id);
     if (uploaded?.length !== request.uploadedImages.length) throw new Error('The saved image attachments are unavailable.');
     return [...(inline ?? []), ...uploaded];
@@ -115,8 +115,22 @@ export class RuntimeStore {
       ...(this.get<FileUploadMetadata[]>('request-files', request.id)?.map(file => file.name) ?? [])];
   }
 
+  /** The references a request's devices show, as accepted; deletions rewrite them. */
+  attachments(requestId: string): ChatAttachment[] {
+    return this.get<ChatAttachment[]>('request-attachments', requestId) ?? [];
+  }
+  markAttachmentDeleted(attachmentId: string, requestIds: string[]): void {
+    this.transaction(() => {
+      for (const id of requestIds) {
+        const list = this.get<ChatAttachment[]>('request-attachments', id);
+        if (list?.some(item => item.id === attachmentId))
+          this.set('request-attachments', id, list.map(item => item.id === attachmentId ? { ...item, deleted: true as const, preview: undefined } : item));
+      }
+    });
+  }
+
   /** The command, attachment data and first replayable receipt are one durable operation. */
-  accept(request: HarnessRequest, queuedEntry?: unknown, uploadedImages?: HarnessImage[], uploadedFiles?: FileUploadMetadata[]): { duplicate: boolean; frames: TurnFrame[] } {
+  accept(request: HarnessRequest, queuedEntry?: unknown, uploadedImages?: HarnessImage[], uploadedFiles?: FileUploadMetadata[], attachments?: ChatAttachment[]): { duplicate: boolean; frames: TurnFrame[] } {
     return this.transaction(() => {
       const payload = canonical(request);
       const old = this.db.prepare('SELECT command, cursor FROM runs WHERE id=?').get(request.id);
@@ -129,7 +143,7 @@ export class RuntimeStore {
           throw new Error('Finish uploading all files before sending.');
         this.set('request-files', request.id, files);
       }
-      if (request.kind === 'code' && request.uploadedImages?.length) {
+      if ((request.kind === 'code' || request.kind === 'ask') && request.uploadedImages?.length) {
         const images = HarnessImageSchema.array().max(6).parse(uploadedImages);
         if (images.length !== request.uploadedImages.length) throw new Error('Finish uploading all images before sending.');
         this.set('request-images', request.id, images);
@@ -144,6 +158,8 @@ export class RuntimeStore {
           throw new Error('A current review is required before continuing this interrupted turn.');
         this.set('run-reviews', source.id, { ...review, continuedAt: new Date().toISOString(), instruction: request.prompt });
       }
+      const references = attachments?.length ? ChatAttachmentSchema.array().max(12).parse(attachments) : undefined;
+      if (references) this.set('request-attachments', request.id, references);
       this.db.prepare('INSERT INTO runs (id,command,conversation,updated) VALUES (?,?,?,?)')
         .run(request.id, payload, conversationKey(request), Date.now());
       const scope = {
@@ -152,7 +168,7 @@ export class RuntimeStore {
         ...('workerId' in request ? { workerId: request.workerId } : {}),
         ...('mode' in request ? { mode: request.mode } : {}),
       };
-      const frames = [this.appendInside(request.id, { type: 'accepted', requestId: request.id, scope })];
+      const frames = [this.appendInside(request.id, { type: 'accepted', requestId: request.id, scope, ...(references ? { attachments: references } : {}) })];
       if (queuedEntry) {
         this.set('queue', request.id, queuedEntry);
         frames.push(this.appendInside(request.id, { type: 'queue_state', requestId: request.id, state: 'queued' }));

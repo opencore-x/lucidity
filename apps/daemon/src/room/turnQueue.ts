@@ -6,7 +6,7 @@ import {
   unlinkSync,
 } from 'node:fs';
 import { join } from 'node:path';
-import { HarnessRequestSchema, type FileUploadMetadata, type HarnessRequest } from '@lucidity/shared';
+import { HarnessRequestSchema, type ChatAttachment, type FileUploadMetadata, type HarnessRequest } from '@lucidity/shared';
 import type { TurnLogStore } from '../turnLog.js';
 import { LaneQueue } from '../queue.js';
 import type { WorkAdmission } from '../updates/admission.js';
@@ -171,7 +171,7 @@ export class DurableTurnQueue {
         ...(entry.blockedBy ? { blockedBy: entry.blockedBy, message: 'Held for review of the interrupted turn.' } : {}),
       });
   }
-  enqueue(request: Request, uploadedImages?: Request['images'], uploadedFiles?: FileUploadMetadata[]): void {
+  enqueue(request: Request, uploadedImages?: Request['images'], uploadedFiles?: FileUploadMetadata[], attachments?: ChatAttachment[]): void {
     if (!request.stream)
       throw new Error('Queued turns require streaming replies.');
     const existing = this.entries.get(request.id);
@@ -216,7 +216,7 @@ export class DurableTurnQueue {
         );
     }
     const entry: Entry = { request, state: 'queued' };
-    const accepted = this.deps.logs.runtime.accept(request, entry, uploadedImages, uploadedFiles);
+    const accepted = this.deps.logs.runtime.accept(request, entry, uploadedImages, uploadedFiles, attachments);
     this.entries.set(request.id, entry);
     for (const frame of accepted.frames) this.deps.sendRaw(frame);
     if (this.paused(request)) this.confirm(request.id);

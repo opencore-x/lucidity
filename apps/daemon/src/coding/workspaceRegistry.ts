@@ -920,6 +920,7 @@ export class WorkspaceRegistry {
       ...(request.kind === 'code' && request.replyTo ? { replyTo: request.replyTo } : {}),
       ...imageMetadata(request.kind === 'code' ? { images: this.store.images(request), imageOnly: request.imageOnly } : undefined),
       ...(this.store.fileNames(request).length ? { fileNames: this.store.fileNames(request) } : {}),
+      ...(this.store.attachments(request.id).length ? { attachments: this.store.attachments(request.id) } : {}),
       steering: [...Object.entries(this.store.get<Record<string, string>>('overview-steering', request.id) ?? {})
         .map(([id, prompt]) => ({ id, prompt,
           ...imageMetadata(this.store.get<{ images: HarnessImage[]; imageOnly?: boolean }>('steering-images', id)),

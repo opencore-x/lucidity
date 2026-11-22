@@ -1,6 +1,6 @@
-import type { FileStore } from '../files/store.js';
+import type { AttachmentStore } from '../attachments/store.js';
 import type { CodingProgressChecks } from '../coding/progress.js';
-import type { HarnessFile, WorkspaceIOCommand } from '@lucidity/shared';
+import type { ChatAttachment, FileUploadMetadata, HarnessFile, WorkspaceIOCommand } from '@lucidity/shared';
 import { recallCommand, type RecallBackend } from '../recall/command.js';
 import type { VideoStore } from '../video/store.js';
 import { publishDurably } from './durablePublish.js';
@@ -148,7 +148,7 @@ export interface DispatchDeps {
   recallService?: RecallBackend;
   admission?: WorkAdmission;
   videos?: VideoStore;
-  files?: FileStore;
+  attachments?: AttachmentStore;
   workspaces?: WorkspaceRegistry;
   speech?: Pick<SpeechService, 'transcribe'>;
   captures?: Pick<VoiceCaptureService, 'submit' | 'status'>;
@@ -244,6 +244,32 @@ function sendStreamEvent(
 }
 
 /**
+ * Resolve a new request's uploads before acceptance: vision bytes for prepared images, metadata
+ * for documents, and the references every device will show. Videos are adopted into the
+ * attachment store so they outlive the video cache. An already accepted request resolves nothing,
+ * so a replayed acceptance never rereads an upload that may have expired since.
+ */
+async function resolveAttachments(req: HarnessRequest, deps: DispatchDeps): Promise<
+  { images?: HarnessImage[]; files?: FileUploadMetadata[]; attachments: ChatAttachment[]; ids: string[] } | undefined> {
+  if ((req.kind !== 'code' && req.kind !== 'ask') || deps.turnLogs.runtime.command(req.id)) return undefined;
+  const imageIds = req.uploadedImages ?? [];
+  const fileIds = req.kind === 'code' ? req.uploadedFiles ?? [] : [];
+  const videoIds = req.kind === 'code' ? req.videos ?? [] : [];
+  if (!imageIds.length && !fileIds.length && !videoIds.length) return undefined;
+  const store = deps.attachments;
+  if (!store) throw new Error('Update Lucidity on your computer to send attachments.');
+  const images = imageIds.length ? await store.images(imageIds) : undefined;
+  const files = fileIds.length ? await store.metadata(fileIds) : undefined;
+  for (const id of videoIds) {
+    if (!deps.videos) throw new Error('Update Lucidity on your computer to attach videos.');
+    const clip = await deps.videos.resolve(id);
+    await store.adopt({ id, path: clip.path, name: clip.name });
+  }
+  const ids = [...imageIds, ...fileIds, ...videoIds];
+  return { images, files, attachments: await store.references(ids), ids };
+}
+
+/**
  * Route one raw wire message to the harness and emit the reply. Pure of any
  * socket/reconnect concern so it is unit-testable with a fake harness + a
  * capturing `send`. Unparseable input is dropped (no id to correlate a reply);
@@ -281,7 +307,7 @@ export async function dispatchRequest(
   const execute = () => dispatchParsedRequest(req, deps);
   if (!deps.admission) return execute();
   try {
-    const control = ['pull', 'cancel', 'permission', 'steer', 'queue-control', 'progress-check'].includes(req.kind)
+    const control = ['pull', 'cancel', 'permission', 'steer', 'queue-control', 'progress-check', 'attachment-read'].includes(req.kind)
       || (req.kind === 'workspace-io' && ['terminalRead', 'terminalWrite', 'terminalResize', 'stopRun', 'shellList', 'shellStop'].includes(req.command.operation.action))
       || (req.kind === 'automation' && req.command.action === 'cancel');
     if (control) await deps.admission.control(execute);
@@ -369,8 +395,8 @@ async function dispatchParsedRequest(req: HarnessRequest, deps: DispatchDeps): P
       if (req.action === 'draft') {
         if (req.senderKind !== 'human') throw new Error('Editing queued messages requires a human client.');
         const { uploadedFiles: fileIds, ...draft } = deps.turnQueue.draft(req.targetId, req.includeFiles, req.includeUploadedFiles);
-        if (fileIds?.length && !deps.files) throw new Error('File uploads are unavailable on this computer.');
-        const uploadedFiles = fileIds?.length ? await deps.files!.metadata(fileIds) : undefined;
+        if (fileIds?.length && !deps.attachments) throw new Error('File uploads are unavailable on this computer.');
+        const uploadedFiles = fileIds?.length ? await deps.attachments!.metadata(fileIds) : undefined;
         send({ kind: 'control', requestId: req.id, accepted: true, queuedDraft: { ...draft, ...(uploadedFiles ? { uploadedFiles } : {}) } });
         return;
       }
@@ -503,10 +529,28 @@ async function dispatchParsedRequest(req: HarnessRequest, deps: DispatchDeps): P
       ...(target?.kind === 'code' ? { historyScope: { kind: 'code', repoId: target.repoId, workerId: target.workerId, mode: target.mode } } : {}) });
     return;
   }
+  if (req.kind === 'attachment-read' || req.kind === 'attachment-delete') {
+    try {
+      const store = deps.attachments;
+      if (!store) throw new Error('Update Lucidity on your computer to open attachments.');
+      // Bound to a retained request on this computer; an id alone opens nothing.
+      const retained = (id: string) => !!deps.turnLogs.runtime.command(id) || deps.turnLogs.read(id).exists;
+      if (req.kind === 'attachment-read') {
+        send({ kind: 'attachment-read', requestId: req.id, result: await store.read(req.command, retained) });
+      } else {
+        const { attachment, refs } = await store.delete(req.command, retained);
+        deps.turnLogs.runtime.markAttachmentDeleted(attachment.id, refs);
+        send({ kind: 'attachment-delete', requestId: req.id, attachment });
+      }
+    } catch (error) {
+      send({ type: 'error', requestId: req.id, message: error instanceof Error ? error.message : 'Attachment request failed.' });
+    }
+    return;
+  }
   if (req.kind === 'file-upload') {
     try {
-      if (!deps.files) throw new Error('Update Lucidity on your computer to upload files.');
-      send({ kind: 'file-upload', requestId: req.id, receipt: await deps.files.command(req.command) });
+      if (!deps.attachments) throw new Error('Update Lucidity on your computer to upload files.');
+      send({ kind: 'file-upload', requestId: req.id, receipt: await deps.attachments.command(req.command) });
     } catch (error) {
       send({ type: 'error', requestId: req.id, message: error instanceof Error ? error.message : 'File upload failed.' });
     }
@@ -633,18 +677,14 @@ async function dispatchParsedRequest(req: HarnessRequest, deps: DispatchDeps): P
     try {
       if (!deps.turnQueue)
         throw new Error('Update Lucidity on your computer to queue messages.');
-      const uploadedImages = req.kind === 'code' && req.uploadedImages?.length && !deps.turnLogs.runtime.command(req.id)
-        ? await (deps.files ? deps.files.images(req.uploadedImages) : Promise.reject(new Error('Update the computer to send prepared images.')))
-        : undefined;
-      const uploadedFiles = req.kind === 'code' && req.uploadedFiles?.length && !deps.turnLogs.runtime.command(req.id)
-        ? await (deps.files ? deps.files.metadata(req.uploadedFiles) : Promise.reject(new Error('Update the computer to send prepared files.')))
-        : undefined;
+      const resolved = await resolveAttachments(req, deps);
       if (req.kind === 'code' && req.expectedConversationRevision !== undefined && !deps.turnLogs.runtime.command(req.id)) {
         const workspace = deps.workspaces?.editorWorkspace({ repoId: req.repoId, workerId: req.workerId, checkout: req.mode === 'in-place' }, true);
         if (!workspace || workspace.revision !== req.expectedConversationRevision)
           throw new Error('This conversation changed before your message arrived. Remove the saved message and send it in the current conversation.');
       }
-      deps.turnQueue.enqueue(req, uploadedImages, uploadedFiles);
+      deps.turnQueue.enqueue(req, resolved?.images, resolved?.files, resolved?.attachments);
+      if (resolved) await deps.attachments!.bind(resolved.ids, req.id);
     } catch (error) {
       send({
         type: 'error',
@@ -663,10 +703,9 @@ async function dispatchParsedRequest(req: HarnessRequest, deps: DispatchDeps): P
   ) {
     try {
       deps.turnLogs.read(req.id); // Adopt legacy receipts before admission.
-      const uploadedImages = req.kind === 'code' && req.uploadedImages?.length && !deps.turnLogs.runtime.command(req.id)
-        ? await (deps.files ? deps.files.images(req.uploadedImages) : Promise.reject(new Error('Update the computer to send prepared images.')))
-        : undefined;
-      const receipt = deps.turnLogs.runtime.accept(req, undefined, uploadedImages);
+      const resolved = await resolveAttachments(req, deps);
+      const receipt = deps.turnLogs.runtime.accept(req, undefined, resolved?.images, resolved?.files, resolved?.attachments);
+      if (resolved && !receipt.duplicate) await deps.attachments!.bind(resolved.ids, req.id);
       for (const frame of receipt.frames) deps.sendRaw(frame);
       if (receipt.duplicate || inFlight?.has(req.id)) return;
     } catch (error) {
@@ -707,7 +746,7 @@ async function dispatchParsedRequest(req: HarnessRequest, deps: DispatchDeps): P
           provider: req.resume ? undefined : req.provider,
           projectPlan: req.projectPlan,
           dayPlan: req.dayPlan,
-          images: req.images,
+          images: deps.turnLogs.runtime.images(req),
           requestId: req.id,
           onApproval: deps.controls
             ? (approval: import('@lucidity/runtime').ExecutorApproval) =>
@@ -995,7 +1034,7 @@ export interface RoomClientOptions {
   };
   admission?: WorkAdmission;
   videos?: VideoStore;
-  files?: FileStore;
+  attachments?: AttachmentStore;
   workspaces?: WorkspaceRegistry;
   speech?: SpeechService;
   capturesDir?: string;
@@ -1351,7 +1390,7 @@ export function startRoomClient(opts: RoomClientOptions): RoomClientHandle {
       getConfig,
       speech: opts.speech,
       videos: opts.videos,
-      files: opts.files,
+      attachments: opts.attachments,
       captures,
       automations: opts.automations,
       setConfig: setConfig
