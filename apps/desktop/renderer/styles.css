@@ -1053,7 +1053,6 @@ kbd {
 .composer-mcp-count { color: var(--muted); font-size: 12px; white-space: nowrap; }
 .composer-mcp-status { flex-shrink: 0; color: var(--muted); }
 .composer-mcp-status.connected { color: #4baf79; }
-.composer-mcp-loading { display: flex; align-items: center; flex-direction: column; padding: 8px 0 12px; gap: 8px; color: var(--muted); font-size: 12px; }
 .composer-mcp-empty { color: var(--muted); font-size: 12px; line-height: 1.6; margin: 10px 0; overflow-wrap: anywhere; }
 .chat-activity { display: flex; align-items: center; gap: 7px; min-height: 26px; color: var(--muted); font-size: 15px; }
 .tool-label, .tool-summary { font: 12px/1.6 var(--font-code); overflow-wrap: anywhere; color: var(--muted); }
