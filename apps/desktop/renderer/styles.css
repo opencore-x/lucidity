@@ -2107,7 +2107,7 @@ kbd {
   display:inline-block; max-width:100%; overflow:hidden; text-overflow:ellipsis; vertical-align:bottom;
   background:linear-gradient(110deg, #c6c6c6 40%, #fff 50%, #c6c6c6 60%) 100% 0 / 250% 100%;
   background-clip:text; -webkit-text-fill-color:transparent;
-  animation:worktree-text-shimmer 5s ease-in-out infinite; animation-play-state:inherit;
+  animation:worktree-text-shimmer 1.5s ease-in-out infinite; animation-play-state:inherit;
 }
 .workspace-label-shimmer .worktree-title { animation-play-state:inherit; }
 @keyframes worktree-text-shimmer { 0% { background-position:100% 0; } 60%, 100% { background-position:0% 0; } }
