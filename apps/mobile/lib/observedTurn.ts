@@ -1,6 +1,6 @@
 import { applyTurnTiming } from '@lucidity/shared';
 import { compactDiff } from './diffChanges';
-import { withArtifact, type HarnessStreamEvent } from '@lucidity/shared';
+import { withArtifact, withAttachment, type HarnessStreamEvent } from '@lucidity/shared';
 import type { AskMessage } from '@/hooks/useLucidAsk';
 
 /** Unidentified output waits for canonical history instead of entering the wrong chat. */
@@ -15,6 +15,17 @@ export function observeTurn(
   event: HarnessStreamEvent,
   seq?: number
 ): AskMessage[] {
+  if (event.type === 'accepted' && event.attachments?.length) {
+    const id = `observed-user-${event.requestId}`;
+    const previous = messages.find(message => message.id === id);
+    if (seq && previous?.lastSeq && seq <= previous.lastSeq) return messages;
+    const message: AskMessage = {
+      ...previous, id, role: 'user', text: previous?.text ?? '', state: 'done',
+      requestId: event.requestId, observed: true, lastSeq: seq ?? previous?.lastSeq,
+      attachments: event.attachments.reduce(withAttachment, previous?.attachments ?? []),
+    };
+    return previous ? messages.map(current => current.id === id ? message : current) : [...messages, message];
+  }
   if (
     ![
       'queue_state',
@@ -22,7 +33,7 @@ export function observeTurn(
       'delta',
       'session',
       'tool_call',
-      'artifact',
+      'artifact', 'attachment',
       'done',
       'error',
       'cancelled',
@@ -53,6 +64,7 @@ export function observeTurn(
   if (event.type === 'compaction') message.compacting = event.phase === 'start';
   if (['done', 'error', 'cancelled'].includes(event.type)) message.compacting = false;
   if (event.type === 'delta') message.text += event.text;
+  if (event.type === 'attachment') message.attachments = withAttachment(message.attachments, event.attachment);
   if (event.type === 'artifact') message.artifacts = withArtifact(message.artifacts, event.artifact);
   if (event.type === 'done')
     message = { ...message, text: event.text || message.text, state: 'done', approvals: undefined };

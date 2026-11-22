@@ -72,6 +72,7 @@ function fixture() {
     '@/lib/videoUpload': { transferVideos },
     '@/lib/fileUpload': { transferFiles },
     '@/lib/draftUploads': { DraftUploads },
+    '@/lib/imagePreupload': { prepareImagesForSend: async () => {} },
     '@/lib/roomClient': { getSharedRoomClient: () => client },
     '@/stores/computerStore': { useComputerStore: computerStore },
     '@/stores/computerDraftStore': { useComputerDraftStore: draftStore },

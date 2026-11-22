@@ -1,3 +1,4 @@
+import { prepareImagesForSend } from '@/lib/imagePreupload';
 import { attachmentKind } from '@/lib/attachmentPayload';
 import * as React from 'react';
 import { Alert } from 'react-native';
@@ -141,7 +142,7 @@ export function useVideoAttachment(
     [cancel, draftKey, account, computerId]
   );
 
-  async function pick(source: 'gallery' | 'files', code: boolean) {
+  async function pick(source: 'gallery' | 'files', _code: boolean) {
     if (operation.current || images.length >= MAX_IMAGES) return;
     const client = getSharedRoomClient();
     const computerId = useComputerStore.getState().presence?.computer?.id;
@@ -165,7 +166,7 @@ export function useVideoAttachment(
       if (source === 'files') {
         const DocumentPicker = await import('expo-document-picker');
         const result = await DocumentPicker.getDocumentAsync({
-          type: code ? '*/*' : 'image/*',
+          type: '*/*',
           multiple: true,
           copyToCacheDirectory: true,
         });
@@ -177,7 +178,7 @@ export function useVideoAttachment(
         }));
       } else {
         const result = await ImagePicker.launchImageLibraryAsync({
-          mediaTypes: code ? ['images', 'videos'] : ['images'],
+          mediaTypes: ['images', 'videos'],
           allowsMultipleSelection: true,
           selectionLimit: MAX_IMAGES - images.length,
           videoExportPreset: ImagePicker.VideoExportPreset.Passthrough,
@@ -205,7 +206,6 @@ export function useVideoAttachment(
             if (!image) throw new Error('This image could not be read.');
             picked.push(image);
           } else if (kind === 'file') {
-            if (!code) throw new Error('Documents are supported in coding chats.');
             if (!computerId) throw new Error('Connect to your computer before attaching files.');
             const info = await FileSystem.getInfoAsync(asset.uri, {
               md5: true,
@@ -232,7 +232,6 @@ export function useVideoAttachment(
               dataBase64: '',
             });
           } else {
-            if (!code) throw new Error('Videos are supported in coding chats.');
             if (!NativeVideo)
               throw new Error('Video attachments need the latest native app build.');
             if (!client || !computerId || !client.availability('video-upload').canSend)
@@ -314,8 +313,17 @@ export function useVideoAttachment(
     const pending = uploads.current;
     if (!pending || operation.current || sending.current) return false;
     sending.current = true;
+    const activeAccount = account, activeComputer = computerId;
+    const assertScope = () => {
+      if (!activeAccount || activeAccount !== useComputerDraftStore.getState().account ||
+        activeAccount !== useComputerStore.getState().account || activeComputer !== useComputerStore.getState().presence?.computer?.id)
+        throw new Error('The paired computer or account changed. Review your draft.');
+    };
     try {
+      assertScope();
+      await prepareImagesForSend(selected);
       await pending.wait(selected.filter((image) => image.upload || image.video));
+      assertScope();
       if (pending !== uploads.current || selected !== currentImages.current)
         throw new Error('The attachments changed. Review your draft and send again.');
       return true;
