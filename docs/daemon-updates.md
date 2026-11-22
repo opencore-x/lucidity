@@ -110,9 +110,9 @@ The service pins its supervisor to the verified initial runtime, which must be r
 
 ## Remaining integration and release work
 
-- Run the managed archive checks directly on available machines. Docker Desktop is available locally for Linux runtime checks; a systemd VM is still needed for Linux service lifecycle acceptance, and a Windows environment is still needed for native Windows coverage. No CI run or push is needed for local checks.
+- Run the managed archive checks directly on available machines. Docker Desktop is available locally for Linux runtime checks; a systemd VM is still needed for Linux service lifecycle acceptance, and the Windows PC is available for native checks. No CI run or push is needed for local checks.
 - Validate native service installation, restart, interruption and recovery on supported operating systems. Validate Windows background installation and implement a supervisor upgrade/migration path before claiming that coverage.
-- Exercise packaged providers with active work, authenticated relay reconnect and replacement. The passing packaged test keeps work paused and uses synthetic release versions; preserve uncertain work without replay.
+- Exercise packaged providers with active work, authenticated relay reconnect and replacement. The default packaged test keeps work paused; the optional active-shell check below covers drain and receipt replay. Both use synthetic versions; active AI queues and uncertain-work recovery still need acceptance.
 - Assign immutable native/OTA release IDs through release automation and test actual support declarations using frozen released-client fixtures, including persisted-state compatibility. Validate full phone navigation, Android native status, account changes and reconnects against the hosted relay before enrollment.
 - Integrate the local signing tool into the explicit publication workflow after acceptance. Provision signing keys, feed hosting, key rotation and release channel enrollment. The managed candidate workflow intentionally cannot publish.
 - Ship the API control/readiness endpoint, then validate our own computers, testers and wider rollout. Implementation does not authorize publication, deployment or restarting the active user service.
@@ -123,7 +123,7 @@ The workflow delegates to ordinary scripts, so the checks can run locally. On ma
 
 For Linux, run the same managed archive script inside Docker with only scripts, the public package manifest and candidate archive mounted read-only. Do not mount the checkout's credentials, home directory or live state. This exercises Linux npm installation, process ownership, authenticated readiness, replacement and rollback. A plain container does not establish user-systemd service behavior. Linux arm64 and Linux x64 are separate results; emulated x64 is recorded as emulated. Run the native service checks in a disposable systemd VM or Linux test machine when available.
 
-Windows needs a Windows VM or machine for process/SQLite/file-lock behavior and the eventual background service integration. macOS mocks and a Linux container do not establish Windows support. The archive test can run there directly with Node and npm; CI is optional orchestration. Until that environment is available, retain the Windows gap explicitly rather than enabling untested automatic installation.
+Windows needs a Windows VM or machine for process/SQLite/file-lock behavior and the eventual background service integration. macOS mocks and a Linux container do not establish Windows support. The archive test can run there directly with Node and npm; CI is optional orchestration. The Windows PC now passes the active-shell runtime check below. This does not establish installed-service lifecycle acceptance for the same candidate.
 
 Independent work can continue now: extend packaged acceptance from paused startup/replacement to controlled active-work drain, queued-work retention, updater interruption and reconnect; freeze actual client/state compatibility fixtures; and exercise the phone banner and mixed iPhone/iPad releases against a disposable local API/relay. Finish supervisor migration and native Windows background acceptance as separate changes. Production signing/feed setup, API deployment and tester bootstrap follow acceptance, not merely passing synthetic fixtures.
 
@@ -140,3 +140,29 @@ docker run --rm --platform linux/amd64 \
   --env TEST_NPM_CLI=/usr/local/lib/node_modules/npm/bin/npm-cli.js \
   node:24-bookworm-slim node scripts/verify-managed-runtime.mjs
 ```
+
+
+## Native active-shell acceptance, 22 November 2026
+
+`npm run verify:managed -- --active-work` passed on macOS arm64 (Node 22.17.0)
+and Windows x64 (Node 22.23.5). Both used managed archive SHA-256
+`1ae95bbae98adef0351e76c2cf1d1926472f278d5234f00e7ca9745a53c7e12b`,
+built from dev `1556305c` plus the runtime-link fix committed as `44bb07d3`.
+The synthetic fixtures were 0.9.6, 0.9.7 and intentionally broken 0.9.8.
+
+- A real shell command remains active while replacement waits for work to drain.
+- A new command receives `daemon_updating` during the switch.
+- The command's completed receipt survives replacement and failed-start rollback.
+- Repeating its original ID returns the receipt without executing the command again.
+- Isolated state and authenticated local-relay readiness survive both transitions;
+  all test children stop and their temporary installations are removed.
+
+The Windows run first exposed npm junctions pointing at their old staging paths.
+Publication now validates every link and retargets absolute internal links before
+moving the slot; escaping links remain rejected. Directory-link relocation,
+containment and retention checks pass alongside the daemon build.
+
+These are controlled shell commands, not real provider turns or queued AI work.
+No production service, feed, enrollment or account was changed. Login/reboot,
+updater interruption, installed supervisor migration, historical client/state
+compatibility and a complete managed pilot remain open in Lucidity task #524.
