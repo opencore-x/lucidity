@@ -123,11 +123,49 @@ The desktop skips its NSIS updater when Electron reports
 including when an old `app-update.yml` is present. Store delivery must manage
 updates for that installation; this guard does not create a Store package.
 
-The pinned electron-builder 26.18.0 schema has an `appx` target and no `msix`
-configuration. The [MSIX documentation](https://www.electron.build/docs/msix/)
-currently describes the unreleased v27 target. Do not upgrade the packaging
-dependency or rename an installer extension to claim MSIX support. A Store
-packaging change still needs the assigned Partner Center identity/publisher,
-native package validation, daemon setup/permissions acceptance and migration of
-the existing desktop profile. Store certification, signing and a real Store
-install/upgrade remain unverified.
+The pinned electron-builder 26.18.0 supports APPX. Microsoft accepts both
+[APPX and MSIX submissions](https://learn.microsoft.com/en-us/windows/apps/publish/publish-your-app/msix/app-package-requirements)
+and signs Store-delivered packages after certification. Use the supported APPX
+target without changing the packaging dependency or renaming an extension.
+
+On Windows, convert an existing audited, stable unpacked candidate:
+
+```sh
+corepack pnpm --filter @lucidity/desktop package:store ABSOLUTE_WIN_UNPACKED IDENTITY_JSON NEW_OUTPUT_DIRECTORY
+```
+
+`IDENTITY_JSON` must contain exactly `identityName`, `publisher`,
+`publisherDisplayName` and `packageVersion`. Copy identity fields from Partner
+Center after reserving the app; a display name or business D-U-N-S number is not
+the package publisher identity. The Store version is separate from the retained
+application's semver: it has four numeric components, a nonzero major, each at
+most 65535, and a reserved final component of zero. For example, the test package
+uses `1.0.0.0` while retaining desktop `0.1.2` unchanged. Choose the production
+version explicitly and increase it for subsequent Store submissions.
+
+The command refuses tester payloads, existing output directories and output
+inside the input candidate. It audits the ASAR, hashes the input tree, generates
+Lucidity tiles, packages without signing or publishing, then verifies the actual
+APPX identity and every embedded input file. It accounts for URI-encoded ZIP
+entry names. `store-artifact.json` records source identity, input hashes and
+packaging-script hashes; `acceptance.json` is written only after verification.
+The verifier runs a PowerShell command body without modifying execution policy.
+No certificate is imported and no application is installed.
+
+The assigned Partner Center identity, daemon setup/permissions acceptance and
+migration of the existing desktop profile remain required. Store certification,
+signing and a real Store install/upgrade remain unverified. A synthetic acceptance
+identity cannot be submitted as Lucidity's production identity.
+
+Native Windows packaging passed on 23 November 2026 for the unchanged
+`a8b70e37` desktop candidate, using `OpenCore.Lucidity.Acceptance`,
+`CN=Lucidity Acceptance` and Store version `1.0.0.0`. The verified package is
+`%LOCALAPPDATA%\LucidityAcceptance\store-appx-a8b70e37-v4\Lucidity-Store-1.0.0.0-x64.appx`,
+SHA-256 `aed064c642dbba174992997731faa4a386124087d99d56bb5d32f4ac7ec34dd9`.
+All 76 embedded input files matched their hashes; the manifest, four Lucidity
+tiles, block map and absent package signature passed inspection. The combined
+installer/Store configuration suite passed all 15 tests. The generic local pnpm
+wrapper could not fetch registry signatures, so the same test files were run
+directly with Node. Native packaging used the existing pinned Windows dependencies.
+Log: `.context/windows-transfer/store-appx-a8b70e37-v4.log`. This is structural
+package acceptance, not Windows installation or Store certification.

@@ -25,8 +25,9 @@ both Mac and Windows, including relay loss during active work and after replacem
 These are isolated-account checks, detailed below. Next gates are production
 feed/trust and immutable client enrollment, unattended runtime delivery, native
 installed-account upgrades, other providers, reboot and mixed-device acceptance.
-Microsoft company verification and Store packaging are
-still pending. Signed/notarized Mac and unsigned Windows desktop candidates are
+An unsigned APPX conversion and embedded-file verification now pass on Windows;
+Microsoft company verification, the assigned Store identity and installed-package
+acceptance are still pending. Signed/notarized Mac and unsigned Windows desktop candidates are
 recorded in [desktop distribution](desktop-distribution.md). No production daemon
 was replaced or restarted by these checks. Avoid further large Mac builds while
 disk space is constrained; use Windows for applicable native checks.
