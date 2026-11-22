@@ -15,7 +15,14 @@ export interface RpcMessage {
   method?: string;
   params?: Record<string, unknown>;
   result?: unknown;
-  error?: { message: string };
+  error?: { message: string; code?: number };
+}
+/** Retain transport evidence without requiring callers to log provider text. */
+export class CodexRpcError extends Error {
+  constructor(message: string, readonly method: string,
+    readonly failure: 'rejected' | 'timeout' | 'disconnected', readonly code?: number) {
+    super(message);
+  }
 }
 export interface CodexConnection {
   readonly pid?: number;
@@ -52,6 +59,7 @@ export class CodexRpc implements CodexConnection {
   private pending = new Map<
     number,
     {
+      method: string;
       resolve: (value: unknown) => void;
       reject: (error: Error) => void;
       timer: ReturnType<typeof setTimeout>;
@@ -120,7 +128,8 @@ export class CodexRpc implements CodexConnection {
         if (!pending) return;
         this.pending.delete(Number(message.id));
         clearTimeout(pending.timer);
-        if (message.error) pending.reject(new Error(message.error.message));
+        if (message.error) pending.reject(new CodexRpcError(message.error.message, pending.method, 'rejected',
+          Number.isSafeInteger(message.error.code) ? message.error.code : undefined));
         else pending.resolve(message.result);
       } else if (message.method && !this.closed && !this.idle)
         this.events.push(message);
@@ -142,14 +151,15 @@ export class CodexRpc implements CodexConnection {
     if (!this.closed) this.write({ id, result });
   }
   request<T>(method: string, params: unknown): Promise<T> {
-    if (this.closed) return Promise.reject(new Error('Codex is disconnected.'));
+    if (this.closed) return Promise.reject(new CodexRpcError('Codex is disconnected.', method, 'disconnected'));
     const id = ++this.sequence;
     return new Promise<T>((resolve, reject) => {
       const timer = setTimeout(() => {
         this.pending.delete(id);
-        reject(new Error(`Codex ${method} timed out.`));
+        reject(new CodexRpcError(`Codex ${method} timed out.`, method, 'timeout'));
       }, 60_000);
       this.pending.set(id, {
+        method,
         resolve: (value) => resolve(value as T),
         reject,
         timer,
@@ -159,7 +169,7 @@ export class CodexRpc implements CodexConnection {
       } catch (error) {
         clearTimeout(timer);
         this.pending.delete(id);
-        reject(error);
+        reject(new CodexRpcError(error instanceof Error ? error.message : 'Codex write failed.', method, 'disconnected'));
       }
     });
   }
@@ -168,7 +178,7 @@ export class CodexRpc implements CodexConnection {
     this.closed = true;
     for (const entry of this.pending.values()) {
       clearTimeout(entry.timer);
-      entry.reject(error);
+      entry.reject(new CodexRpcError(error.message, entry.method, 'disconnected'));
     }
     this.pending.clear();
     this.events.end(error);

@@ -1,6 +1,20 @@
 import { uuidv7 } from 'uuidv7';
 import { createHash } from 'node:crypto';
-import { TurnNotRunningError, type AgentExecutor, type ExecutorApproval, type ExecutorImage } from '@lucidity/runtime';
+import { CodexRpcError, TurnNotRunningError, type AgentExecutor, type ExecutorApproval, type ExecutorImage, type SteeringState } from '@lucidity/runtime';
+
+export interface SteeringEvent {
+  requestId: string;
+  controlId?: string;
+  provider: string;
+  at: string;
+  durationMs: number;
+  stateBefore: SteeringState;
+  stateAfter: SteeringState;
+  outcome: 'accepted' | 'not_running' | 'failed';
+  failure?: 'rejected' | 'timeout' | 'disconnected' | 'aborted' | 'unknown';
+  rpcMethod?: 'turn/steer' | 'other';
+  rpcCode?: number;
+}
 
 /** Human decisions are scoped to an active request and expire when it ends. */
 export class AgentControls {
@@ -15,17 +29,42 @@ export class AgentControls {
       result: Promise<{ accepted: boolean; message?: string }>;
     }
   >();
-  constructor(private readonly providers: AgentExecutor[]) {}
+  constructor(private readonly providers: AgentExecutor[], private readonly onSteer?: (event: SteeringEvent) => void) {}
 
-  async steer(requestId: string, prompt: string, images?: ExecutorImage[]): Promise<void> {
+  async steer(requestId: string, prompt: string, images?: ExecutorImage[], controlId?: string): Promise<void> {
     // The two providers own disjoint request maps. A missing request is rejected;
     // it is never converted into a fresh task.
     const outcomes = await Promise.allSettled(
-      this.providers.map(
-        (p) =>
-          p.steer?.(requestId, prompt, images) ??
-          Promise.reject(new TurnNotRunningError()),
-      ),
+      this.providers.map(async (p) => {
+        const started = performance.now();
+        // Logging and optional diagnostics must never change delivery semantics.
+        const state = (): SteeringState => {
+          try { return p.steeringState?.(requestId) ?? 'unknown'; }
+          catch { return 'unknown'; }
+        };
+        const stateBefore = state();
+        const report = (details: Pick<SteeringEvent, 'outcome' | 'failure' | 'rpcMethod' | 'rpcCode'>) => {
+          try {
+            this.onSteer?.({ requestId, controlId, provider: p.name, at: new Date().toISOString(),
+              durationMs: Math.round(performance.now() - started), stateBefore, stateAfter: state(), ...details });
+          } catch { /* A diagnostic sink cannot reject an accepted correction. */ }
+        };
+        try {
+          if (!p.steer) throw new TurnNotRunningError();
+          await p.steer(requestId, prompt, images);
+          report({ outcome: 'accepted' });
+        } catch (error) {
+          // Never emit prompts, image data, raw error messages or provider payloads.
+          report(error instanceof TurnNotRunningError ? { outcome: 'not_running' } : {
+            outcome: 'failed',
+            ...(error instanceof CodexRpcError ? {
+              failure: error.failure, rpcMethod: error.method === 'turn/steer' ? 'turn/steer' : 'other',
+              rpcCode: Number.isSafeInteger(error.code) ? error.code : undefined,
+            } : { failure: error instanceof Error && error.name === 'AbortError' ? 'aborted' : 'unknown' }),
+          });
+          throw error;
+        }
+      }),
     );
     if (outcomes.some((r) => r.status === 'fulfilled')) return;
     const failure = outcomes.find(r => r.status === 'rejected' && !(r.reason instanceof TurnNotRunningError));

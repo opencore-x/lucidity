@@ -227,6 +227,7 @@ export class ClaudeAgentExecutor implements AgentExecutor {
     this.sessions = new RetainedSessions((s) => s.close(), (s) => s.isConnected, options.sessionRetention, options.onSessionEvent);
   }
 
+  steeringState(requestId: string) { return this.turns.state(requestId); }
   steer(requestId: string, text: string, images?: ExecutorRunInput['images']) {
     return this.turns.steer(requestId, text, images);
   }

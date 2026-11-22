@@ -237,6 +237,7 @@ export class CodexExecutor implements AgentExecutor {
       await rpc.close();
     }
   }
+  steeringState(requestId: string) { return this.turns.state(requestId); }
   steer(requestId: string, text: string, images?: ExecutorRunInput['images']) {
     return this.turns.steer(requestId, text, images);
   }

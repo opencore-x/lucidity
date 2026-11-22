@@ -219,7 +219,8 @@ async function main(): Promise<void> {
     ),
     codex: new HealthAwareExecutor(new OwnedExecutor(new RecoveryExecutor(new CodexExecutor(sessionOptions('codex')), 'codex', turnLogs?.runtime), 'codex', ownership)),
   };
-  const controls = new AgentControls(Object.values(providers));
+  const controls = new AgentControls(Object.values(providers), event =>
+    console.info('[steering]', JSON.stringify(event)));
   const fallbackOptions = { fallbackContext: (input: import('@lucidity/runtime').ExecutorRunInput) =>
     turnLogs ? providerFallbackContext(turnLogs.runtime, input) : undefined };
   const executor = new ProviderRouter(providers, () => ({

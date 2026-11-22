@@ -1,6 +1,6 @@
 import { parseAgentCommand } from '@lucidity/shared';
 import { randomUUID } from 'node:crypto';
-import type { ExecutorRunInput } from './types.js';
+import type { ExecutorRunInput, SteeringState } from './types.js';
 
 export class TurnNotRunningError extends Error {
   constructor() { super('This turn is no longer running. Queue a new message instead.'); }
@@ -17,7 +17,7 @@ export class LiveTurns {
   private disposed = false;
   private turns = new Map<
     string,
-    { abort: () => void; steer: (text: string, images?: ExecutorRunInput['images']) => Promise<void>; settled: Promise<void> }
+    { abort: () => void; steer: (text: string, images?: ExecutorRunInput['images']) => Promise<void>; settled: Promise<void>; state: () => SteeringState }
   >();
 
   open(input: ExecutorRunInput, steer: (text: string, images?: ExecutorRunInput['images']) => Promise<void>, options: { waitForReady?: boolean } = {}) {
@@ -26,10 +26,12 @@ export class LiveTurns {
     if (id && this.turns.has(id))
       throw new Error('This request is already running.');
     const controller = new AbortController();
-    let ready!: () => void;
-    const readiness = new Promise<void>(resolve => { ready = resolve; });
+    let releaseReady!: () => void;
+    let isReady = false;
+    const readiness = new Promise<void>(resolve => { releaseReady = resolve; });
+    const ready = () => { isReady = true; releaseReady(); };
     if (!options.waitForReady) ready();
-    const abort = () => { controller.abort(); ready(); };
+    const abort = () => { controller.abort(); releaseReady(); };
     if (input.signal?.aborted) abort();
     else input.signal?.addEventListener('abort', abort, { once: true });
     let timedOut = false;
@@ -43,7 +45,7 @@ export class LiveTurns {
       if (timedOut) throw new Error('The agent turn timed out.');
       if (controller.signal.aborted) throw abortError();
     };
-    this.turns.set(id, { abort, settled, steer: async (text, images) => {
+    this.turns.set(id, { abort, settled, state: () => controller.signal.aborted ? 'stopped' : isReady ? 'active' : 'starting', steer: async (text, images) => {
       await readiness;
       check();
       await steer(text, images);
@@ -60,6 +62,10 @@ export class LiveTurns {
         settle();
       },
     };
+  }
+
+  state(id: string): SteeringState {
+    return this.turns.get(id)?.state() ?? 'not_running';
   }
 
   async steer(id: string, text: string, images?: ExecutorRunInput['images']): Promise<void> {

@@ -66,6 +66,7 @@ for (const finish of ['ready', 'abort', 'close'] as const) test(`starting correc
   const turns = new LiveTurns();
   const received: string[] = [];
   const turn = turns.open({ requestId: 'starting', userPrompt: 'work' }, async text => { received.push(text); }, { waitForReady: true });
+  assert.equal(turns.state('starting'), 'starting');
   let settled = false;
   const correction = turns.steer('starting', 'Keep the original design');
   void correction.then(() => { settled = true; }, () => { settled = true; });
@@ -78,10 +79,13 @@ for (const finish of ['ready', 'abort', 'close'] as const) test(`starting correc
     else turn.close();
     if (finish === 'ready') {
       await correction;
+      assert.equal(turns.state('starting'), 'active');
       assert.deepEqual(received, ['Keep the original design']);
     } else {
       await assert.rejects(correction, { name: 'AbortError' });
+      assert.equal(turns.state('starting'), finish === 'abort' ? 'stopped' : 'not_running');
       assert.deepEqual(received, []);
     }
   } finally { turn.close(); }
+  assert.equal(turns.state('starting'), 'not_running');
 });
