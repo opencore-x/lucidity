@@ -2,6 +2,16 @@
 
 I caught these mistakes while reviewing the recovery and saved-workflow screens in [PR #444](https://github.com/opencore-x/lucidity/pull/444) on 6 October 2026. The first implementation worked, but it needed a separate native design pass. Keep improving this guide when a review exposes another repeatable mistake. These are implementation lessons; confirmed aesthetic preferences stay in [taste.md](taste.md), and dated screenshots stay in [the native UI reference](design-references/lucidity-ui.md).
 
+## Keep installation identity separate from display branding
+
+The 22 November desktop rename review found stable and tester installers both
+creating `Lucidity.lnk`. Separate app IDs and profiles do not isolate shortcuts:
+NSIS creates, renames and removes links by their shared Desktop/Start Menu paths.
+Keep those filenames distinct even when both applications display Lucidity, and
+derive the tester profile from the bundled package identity before renaming the
+running app. Configuration checks cover the collision; native upgrade, pinning
+and uninstall checks are still required before publishing a renamed installer.
+
 ## Recover operation timeouts before asking the user to investigate
 
 A missing response is not proof that an operation failed. Background history and shell reads should retry quietly while preserving loaded content. For queue changes, reconcile live events or saved queue state without replaying the mutation; an unchanged queue or a successful unrelated read is not confirmation. Keep pending status in the queue, stop recovery on scope changes, and surface explicit refusals or conflicting terminal outcomes. Exercise lost acknowledgement plus lost push, reconnect, draft restoration and stale recovery completion.

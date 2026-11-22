@@ -42,7 +42,8 @@ export function installerConfig({ desktop, application, output, electronVersion,
       ...(platform === 'win32' && !unsignedTest ? { signtoolOptions: { publisherName: publisher.trim() } } : {}),
     },
     nsis: { oneClick: true, perMachine: false, allowElevation: false, deleteAppDataOnUninstall: false,
-      shortcutName: 'Lucidity' },
+      // These filenames share a directory even though the channels have separate app IDs.
+      shortcutName: windowsTester ? 'Lucidity (Tester)' : 'Lucidity' },
     mac: {
       target: ['dmg', 'zip'], icon: path.join(desktop, 'assets/icon.icns'),
       category: 'public.app-category.developer-tools', hardenedRuntime: true,
