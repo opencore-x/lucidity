@@ -9,6 +9,7 @@ import {
   VideoUploadReceiptSchema,
 } from '../videos.js';
 import { ArtifactSchema } from '../artifacts.js';
+import { AttachmentDeleteCommandSchema, AttachmentReadCommandSchema, AttachmentReadResultSchema, ChatAttachmentSchema } from '../chatAttachments.js';
 import { z } from 'zod';
 import { AiUsageSchema } from '../aiUsage.js';
 import { ConversationSourceSchema, WorkspaceCommandSchema, WorkspaceSnapshotSchema } from '../workspaces.js';
@@ -101,6 +102,8 @@ export const AskRequestSchema = HarnessRequestBase.extend({
   dayPlan: DayPlanningContextSchema.optional(),
   /** Photos attached to the question (vision). Optional; absent on a text-only ask. */
   images: harnessImagesField,
+  /** Prepared vision inputs uploaded before Send, resolved and retained on acceptance. */
+  uploadedImages: z.array(FileUploadIdSchema).max(FILE_MAX_COUNT).optional(),
   /** Claude Code session id to continue (conversation continuity via --resume). */
   resume: z.string().optional(),
   provider: providerField,
@@ -533,6 +536,8 @@ export const AttentionRequestSchema = HarnessRequestBase.extend({
 
 export const HarnessRequestSchema = z.discriminatedUnion('kind', [
   HarnessRequestBase.extend({ kind: z.literal('file-upload'), command: FileUploadCommandSchema }),
+  HarnessRequestBase.extend({ kind: z.literal('attachment-read'), command: AttachmentReadCommandSchema }),
+  HarnessRequestBase.extend({ kind: z.literal('attachment-delete'), command: AttachmentDeleteCommandSchema }),
   HarnessRequestBase.extend({ kind: z.literal('video-upload'), command: VideoUploadCommandSchema }),
   HarnessRequestBase.extend({ kind: z.literal('workspaces'), command: WorkspaceCommandSchema }),
   HarnessRequestBase.extend({ kind: z.literal('workspace-io'), command: WorkspaceIOCommandSchema }),
@@ -846,6 +851,8 @@ export const McpStatusResponseSchema = HarnessResponseBase.extend({
 
 export const HarnessResponseSchema = z.discriminatedUnion('kind', [
   HarnessResponseBase.extend({ kind: z.literal('file-upload'), receipt: FileUploadReceiptSchema }),
+  HarnessResponseBase.extend({ kind: z.literal('attachment-read'), result: AttachmentReadResultSchema }),
+  HarnessResponseBase.extend({ kind: z.literal('attachment-delete'), attachment: ChatAttachmentSchema }),
   HarnessResponseBase.extend({ kind: z.literal('video-upload'), receipt: VideoUploadReceiptSchema }),
   HarnessResponseBase.extend({ kind: z.literal('workspaces'), snapshot: WorkspaceSnapshotSchema }),
   HarnessResponseBase.extend({ kind: z.literal('workspace-io'), result: z.unknown() }),
@@ -894,6 +901,8 @@ export const HarnessStreamEventSchema = z.discriminatedUnion('type', [
   z.object({ type: z.literal('compaction'), requestId: z.uuidv7(), phase: z.enum(['start', 'end']) }),
   CodingProgressEventSchema,
   z.object({ type: z.literal('artifact'), requestId: z.uuidv7(), artifact: ArtifactSchema }),
+  /** An agent delivered a file through attach_file; the bytes live in the computer's attachment store. */
+  z.object({ type: z.literal('attachment'), requestId: z.uuidv7(), attachment: ChatAttachmentSchema }),
   z.object({
     type: z.literal('queue_state'),
     requestId: z.uuidv7(),
@@ -908,6 +917,8 @@ export const HarnessStreamEventSchema = z.discriminatedUnion('type', [
     requestId: z.uuidv7(),
     scope: z.object({ kind: z.string(), repoId: z.string().optional(),
       workerId: z.string().optional(), mode: z.string().optional() }).optional(),
+    /** The request's uploads, resolved: uploadedImages, then uploadedFiles, then videos. */
+    attachments: z.array(ChatAttachmentSchema).max(12).optional(),
   }),
   z.object({
     type: z.literal('session'),
