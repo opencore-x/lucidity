@@ -65,3 +65,10 @@ test('references travel in accepted frames, attachment frames, Code history and 
   assert.equal(HarnessRequestSchema.safeParse({ id: requestId, kind: 'ask', prompt: 'What is this?', uploadedImages: [attachment.id] }).success, true);
   assert.equal(HarnessRequestSchema.safeParse({ id: requestId, kind: 'ask', prompt: 'x', uploadedImages: Array(7).fill(attachment.id) }).success, false);
 });
+
+test('replayed live references cannot undo a tombstone or reorder other attachments', () => {
+  const second = { ...attachment, id: '0192f3a0-0000-7000-8000-000000000002' };
+  const deleted = { ...attachment, deleted: true as const };
+  assert.deepEqual(withAttachment([deleted, second], attachment), [deleted, second]);
+  assert.deepEqual(withAttachment([attachment, second], deleted), [deleted, second]);
+});

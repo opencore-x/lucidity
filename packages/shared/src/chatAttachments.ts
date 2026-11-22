@@ -90,5 +90,8 @@ export function attachmentFromToolResult(content: unknown): ChatAttachment | und
 }
 
 export function withAttachment(attachments: ChatAttachment[] = [], attachment: ChatAttachment): ChatAttachment[] {
-  return [...attachments.filter((item) => item.id !== attachment.id), attachment];
+  const previous = attachments.find(item => item.id === attachment.id);
+  // A stale accepted frame or late upload receipt cannot resurrect deleted content.
+  const next = previous?.deleted && !attachment.deleted ? previous : attachment;
+  return previous ? attachments.map(item => item.id === next.id ? next : item) : [...attachments, next];
 }
