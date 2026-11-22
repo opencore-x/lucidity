@@ -20,9 +20,12 @@ real provider/account/AI queue readiness. Commit `571d24ad` adds native Windows
 coverage for the desktop's signed-capability recovery with a lost shell reply;
 that focused test passed on both OSes.
 
-Next gates are production feed/trust and immutable client enrollment, unattended
-runtime delivery, native installed-account upgrades, real AI queues, reboot and
-mixed-device acceptance. Microsoft company verification and Store packaging are
+Real Codex queue continuation, replacement and broken-start rollback now pass on
+both Mac and Windows, including relay loss during active work and after replacement.
+These are isolated-account checks, detailed below. Next gates are production
+feed/trust and immutable client enrollment, unattended runtime delivery, native
+installed-account upgrades, other providers, reboot and mixed-device acceptance.
+Microsoft company verification and Store packaging are
 still pending. Signed/notarized Mac and unsigned Windows desktop candidates are
 recorded in [desktop distribution](desktop-distribution.md). No production daemon
 was replaced or restarted by these checks. Avoid further large Mac builds while
@@ -247,7 +250,9 @@ Both turns completed in the same provider session, and saved receipts replayed
 after reconnect and rollback without resubmitting the prompts. The run exited 0
 and removed its fixture. Log:
 `.context/windows-transfer/managed-ai-reconnect-d4e7c7c5.log`.
-This additional AI reconnect scenario has not been run on macOS.
+The same scenario also passed on macOS arm64, Node 22.17.0, with the same archive.
+The process exited 0 and removed the successful fixture and temporary login copy.
+Mac log: `.context/managed-ai-reconnect-mac-d4e7c7c5.log`.
 
 The preceding archive failed the Windows continuation with a provider-readiness
 error: restored work started before asynchronous provider discovery finished.
