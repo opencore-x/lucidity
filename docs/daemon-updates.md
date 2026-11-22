@@ -290,6 +290,15 @@ contained an expired access token; the failed fixture's credential copy was
 confirmed removed. The earlier Windows Claude pass remains evidence only for
 that run. Log: `.context/windows-transfer/managed-claude-cold-restart-d4e7c7c5.log`.
 
+The existing opt-in `desktop-live.integration.ts` also passed with both Codex
+and Claude on the Mac against checkout `ff34826b`. Each run verified three
+requests and exactly three executions across mobile → desktop → mobile protocol
+clients, including closing both clients during the first turn and recreating the
+daemon/provider before continuing the same provider session. Logs:
+`.context/desktop-live-{codex,claude}-ff34826b.log`. These are local socket clients
+with isolated queue/history, not physical phone/desktop UI, historical released
+client versions or production relay authorization acceptance.
+
 The preceding archive failed the Windows continuation with a provider-readiness
 error: restored work started before asynchronous provider discovery finished.
 The fix keeps accepted work queued and cancellable during discovery, then uses
