@@ -1,0 +1,171 @@
+import * as React from 'react';
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { act, create, type ReactTestRenderer } from 'react-test-renderer';
+import { readFileSync } from 'node:fs';
+import { URL } from 'node:url';
+import { runInNewContext } from 'node:vm';
+import ts from 'typescript';
+import * as shared from '@lucidity/shared';
+import { uuidv7 } from 'uuidv7';
+import { DraftUploads } from '../lib/draftUploads';
+import { transferFiles } from '../lib/fileUpload';
+import { transferVideos } from '../lib/videoUpload';
+import type { ComposerImage } from '../lib/imageAttachments';
+
+(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+
+function fixture() {
+  let account = 'owner';
+  const alerts: string[] = [],
+    calls: string[] = [];
+  let release!: () => void;
+  const blocked = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const client = {
+    availability: () => ({ canSend: true }),
+    uploadFile: async (command: any) => {
+      calls.push(command.action);
+      if (command.action === 'start') await blocked;
+      return {
+        fileId: command.fileId,
+        offset: command.action === 'start' ? 0 : 5,
+        ready: command.action === 'finish',
+      };
+    },
+  };
+  const computerState = () => ({
+    account,
+    presence: { computer: { id: 'mac' } },
+  });
+  const draftState = () => ({ account });
+  const computerStore = Object.assign((select: any) => select(computerState()), {
+    getState: computerState,
+  });
+  const draftStore = Object.assign((select: any) => select(draftState()), {
+    getState: draftState,
+  });
+  const modules: Record<string, unknown> = {
+    react: React,
+    'react-native': {
+      Alert: {
+        alert: (_title: string, message: string) => alerts.push(message),
+      },
+    },
+    'expo-image-picker': {},
+    'expo-file-system/legacy': {
+      EncodingType: { Base64: 'base64' },
+      getInfoAsync: async () => ({
+        exists: true,
+        size: 5,
+        md5: 'a'.repeat(32),
+      }),
+      readAsStringAsync: async () => 'aGVsbG8=',
+    },
+    uuidv7: { uuidv7 },
+    '@lucidity/shared': shared,
+    '@/modules/video-attachments': { default: null },
+    '@/lib/imageAttachments': { MAX_IMAGES: 6 },
+    '@/lib/attachmentPayload': {},
+    '@/lib/documentValidation': {},
+    '@/lib/videoUpload': { transferVideos },
+    '@/lib/fileUpload': { transferFiles },
+    '@/lib/draftUploads': { DraftUploads },
+    '@/lib/roomClient': { getSharedRoomClient: () => client },
+    '@/stores/computerStore': { useComputerStore: computerStore },
+    '@/stores/computerDraftStore': { useComputerDraftStore: draftStore },
+  };
+  const exports = {} as typeof import('./useVideoAttachment');
+  runInNewContext(
+    ts.transpileModule(readFileSync(new URL('./useVideoAttachment.ts', import.meta.url), 'utf8'), {
+      compilerOptions: {
+        module: ts.ModuleKind.CommonJS,
+        target: ts.ScriptTarget.ES2022,
+      },
+    }).outputText,
+    {
+      exports,
+      require: (name: string) => {
+        assert.ok(name in modules, name);
+        return modules[name];
+      },
+      setInterval,
+      clearInterval,
+    }
+  );
+  const images: ComposerImage[] = [
+    {
+      uri: 'file://document.pdf',
+      dataBase64: '',
+      mediaType: 'image/jpeg',
+      upload: {
+        uri: 'file://document.pdf',
+        fileId: uuidv7(),
+        computerId: 'mac',
+        name: 'document.pdf',
+        mediaType: 'application/pdf',
+        size: 5,
+        md5: 'a'.repeat(32),
+      },
+    },
+  ];
+  let hook!: ReturnType<typeof exports.useVideoAttachment>, root!: ReactTestRenderer;
+  function Probe() {
+    hook = exports.useVideoAttachment('draft', () => {}, images);
+    return null;
+  }
+  return {
+    images,
+    calls,
+    alerts,
+    release,
+    hook: () => hook,
+    mount: async () => {
+      await act(async () => {
+        root = create(React.createElement(React.StrictMode, null, React.createElement(Probe)));
+      });
+    },
+    unmount: async () => {
+      await act(async () => root.unmount());
+    },
+    changeAccount: () => {
+      account = 'someone-else';
+    },
+  };
+}
+
+test('documents pre-upload on mount without locking the composer and Send waits for that upload', async () => {
+  const f = fixture();
+  await f.mount();
+  assert.deepEqual(f.calls, ['start']);
+  assert.equal(f.hook().busy, false);
+  let sending!: Promise<boolean>;
+  await act(async () => {
+    sending = f.hook().upload(f.images);
+  });
+  await act(async () => {
+    f.release();
+    assert.equal(await sending, true);
+  });
+  assert.deepEqual(f.calls, ['start', 'chunk', 'finish']);
+  assert.equal(f.alerts.length, 0);
+  await f.unmount();
+});
+
+test('account changes cannot turn a late upload acknowledgement into an accepted send', async () => {
+  const f = fixture();
+  await f.mount();
+  let sending!: Promise<boolean>;
+  await act(async () => {
+    sending = f.hook().upload(f.images);
+  });
+  f.changeAccount();
+  await act(async () => {
+    f.release();
+    assert.equal(await sending, false);
+  });
+  assert.deepEqual(f.calls, ['start']);
+  assert.match(f.alerts[0]!, /account changed/);
+  await f.unmount();
+});

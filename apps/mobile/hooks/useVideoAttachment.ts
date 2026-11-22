@@ -10,6 +10,7 @@ import { VIDEO_MAX_CLIPS, FILE_UPLOAD_MAX_BYTES, FileUploadMetadataSchema } from
 import { validateDocumentInfo } from '@/lib/documentValidation';
 import { transferVideos } from '@/lib/videoUpload';
 import { transferFiles } from '@/lib/fileUpload';
+import { DraftUploads } from '@/lib/draftUploads';
 import { getSharedRoomClient } from '@/lib/roomClient';
 import { useComputerStore } from '@/stores/computerStore';
 import { useComputerDraftStore } from '@/stores/computerDraftStore';
@@ -20,12 +21,114 @@ export function useVideoAttachment(
   images: ComposerImage[]
 ) {
   const [status, setStatus] = React.useState('');
+  const [uploadStatus, setUploadStatus] = React.useState('');
+  const account = useComputerDraftStore((state) => state.account);
+  const computerId = useComputerStore((state) => state.presence?.computer?.id);
+  const currentImages = React.useRef(images);
+  React.useLayoutEffect(() => {
+    currentImages.current = images;
+  }, [images]);
+  const sending = React.useRef(false);
+  const uploads = React.useRef<DraftUploads<ComposerImage> | null>(null);
+  const uploadOwners = React.useRef(new WeakMap<ComposerImage, string>());
+  React.useEffect(() => {
+    const draftUploads = new DraftUploads<ComposerImage>(
+      (image) => {
+        if (account && !uploadOwners.current.has(image)) uploadOwners.current.set(image, account);
+        return image.upload?.fileId ?? image.video!.id;
+      },
+      async (image, check, progress) => {
+        const client = getSharedRoomClient();
+        const assertActive = () => {
+          check();
+          const state = useComputerStore.getState();
+          if (
+            !client ||
+            client !== getSharedRoomClient() ||
+            !account ||
+            uploadOwners.current.get(image) !== account ||
+            state.account !== account ||
+            account !== useComputerDraftStore.getState().account ||
+            computerId !== state.presence?.computer?.id ||
+            (image.upload ?? image.video)?.computerId !== computerId
+          )
+            throw new Error('The paired computer or account changed. Attach these files again.');
+        };
+        assertActive();
+        const file = image.upload;
+        const video = image.video;
+        if (file) {
+          const availability = client!.availability('file-upload');
+          if (!availability.canSend) throw new Error(availability.detail);
+          await transferFiles([file], {
+            assertActive,
+            request: (command) => client!.uploadFile(command),
+            validate: async (item) => {
+              const info = await FileSystem.getInfoAsync(item.uri, {
+                md5: true,
+              });
+              if (!info.exists || info.size !== item.size || info.md5 !== item.md5)
+                throw new Error('A local file is missing or changed. Attach it again.');
+            },
+            read: (item, position, length) =>
+              FileSystem.readAsStringAsync(item.uri, {
+                encoding: FileSystem.EncodingType.Base64,
+                position,
+                length,
+              }),
+            progress: (_index, _total, fraction) =>
+              progress(
+                fraction === 1
+                  ? `Checking ${file.name}…`
+                  : `Uploading ${file.name}… ${Math.round(fraction * 100)}%`
+              ),
+          });
+        } else if (video) {
+          const availability = client!.availability('video-upload');
+          if (!availability.canSend) throw new Error(availability.detail);
+          await transferVideos([video], {
+            assertActive,
+            request: (command) => client!.uploadVideo(command),
+            validate: async (item) => {
+              const info = await FileSystem.getInfoAsync(item.uri);
+              if (!info.exists || info.size !== item.size)
+                throw new Error('A local video is missing or changed. Attach it again.');
+            },
+            read: (item, position, length) =>
+              FileSystem.readAsStringAsync(item.uri, {
+                encoding: FileSystem.EncodingType.Base64,
+                position,
+                length,
+              }),
+            progress: (_index, _total, fraction) =>
+              progress(
+                fraction === 1
+                  ? `Checking ${video.name}…`
+                  : `Uploading ${video.name}… ${Math.round(fraction * 100)}%`
+              ),
+          });
+        }
+        assertActive();
+      },
+      setUploadStatus
+    );
+    uploads.current = draftUploads;
+    draftUploads.select(currentImages.current.filter((image) => image.upload || image.video));
+    return () => {
+      draftUploads.dispose();
+      if (uploads.current === draftUploads) uploads.current = null;
+    };
+  }, [account, computerId, draftKey]);
+  React.useEffect(() => {
+    uploads.current?.select(images.filter((image) => image.upload || image.video));
+  }, [images]);
   const operation = React.useRef<{
     id: string;
     cancelled: boolean;
     preparing: boolean;
   } | null>(null);
   const cancel = React.useCallback(() => {
+    uploads.current?.cancel();
     if (operation.current) {
       operation.current.cancelled = true;
       if (operation.current.preparing) NativeVideo?.cancel(operation.current.id);
@@ -35,7 +138,7 @@ export function useVideoAttachment(
     () => () => {
       cancel();
     },
-    [cancel, draftKey]
+    [cancel, draftKey, account, computerId]
   );
 
   async function pick(source: 'gallery' | 'files', code: boolean) {
@@ -52,7 +155,13 @@ export function useVideoAttachment(
     const picked: ComposerImage[] = [];
     const errors: string[] = [];
     try {
-      let assets: { uri: string; name: string; mime: string; width?: number; height?: number }[];
+      let assets: {
+        uri: string;
+        name: string;
+        mime: string;
+        width?: number;
+        height?: number;
+      }[];
       if (source === 'files') {
         const DocumentPicker = await import('expo-document-picker');
         const result = await DocumentPicker.getDocumentAsync({
@@ -98,9 +207,12 @@ export function useVideoAttachment(
           } else if (kind === 'file') {
             if (!code) throw new Error('Documents are supported in coding chats.');
             if (!computerId) throw new Error('Connect to your computer before attaching files.');
-            const info = await FileSystem.getInfoAsync(asset.uri, { md5: true });
+            const info = await FileSystem.getInfoAsync(asset.uri, {
+              md5: true,
+            });
             validateDocumentInfo(info, FILE_UPLOAD_MAX_BYTES);
-            if (!info.exists || !info.md5) throw new Error('This file could not be read. Download it in Files and try again.');
+            if (!info.exists || !info.md5)
+              throw new Error('This file could not be read. Download it in Files and try again.');
             const upload = FileUploadMetadataSchema.parse({
               fileId: uuidv7(),
               name: asset.name.replace(/[\\/\u0000-\u001f]/g, '-').slice(0, 180),
@@ -108,9 +220,17 @@ export function useVideoAttachment(
               size: info.size,
               md5: info.md5,
             });
-            picked.push({ uri: asset.uri, upload: { ...upload, uri: asset.uri, computerId },
-              file: { name: upload.name, mediaType: upload.mediaType, dataBase64: '' },
-              mediaType: 'image/jpeg', dataBase64: '' });
+            picked.push({
+              uri: asset.uri,
+              upload: { ...upload, uri: asset.uri, computerId },
+              file: {
+                name: upload.name,
+                mediaType: upload.mediaType,
+                dataBase64: '',
+              },
+              mediaType: 'image/jpeg',
+              dataBase64: '',
+            });
           } else {
             if (!code) throw new Error('Videos are supported in coding chats.');
             if (!NativeVideo)
@@ -190,84 +310,30 @@ export function useVideoAttachment(
     }
   }
 
-  async function upload(images: ComposerImage[]) {
-    if (operation.current) return false;
-    const videos = images.flatMap((image) => (image.video ? [image.video] : []));
-    const files = images.flatMap(image => image.upload ? [image.upload] : []);
-    if (!videos.length && !files.length) return true;
-    const client = getSharedRoomClient();
-    const account = useComputerDraftStore.getState().account;
-    const op = { id: videos[0]?.id ?? files[0]!.fileId, cancelled: false, preparing: false };
-    operation.current = op;
-    const assertActive = () => {
-      if (op.cancelled) throw new Error('Upload cancelled. The attachments remain in your draft.');
-      if (
-        !client ||
-        [...videos, ...files].some(
-          (video) => video.computerId !== useComputerStore.getState().presence?.computer?.id
-        ) ||
-        account !== useComputerDraftStore.getState().account
-      )
-        throw new Error('The paired computer or account changed. Attach these files again.');
-    };
+  async function upload(selected: ComposerImage[]) {
+    const pending = uploads.current;
+    if (!pending || operation.current || sending.current) return false;
+    sending.current = true;
     try {
-      assertActive();
-      if (files.length) {
-        const availability = client!.availability('file-upload');
-        if (!availability.canSend) throw new Error(availability.detail);
-        setStatus('Checking files…');
-        await transferFiles(files, {
-          request: command => client!.uploadFile(command),
-          assertActive,
-          validate: async file => {
-            const info = await FileSystem.getInfoAsync(file.uri, { md5: true });
-            if (!info.exists || info.size !== file.size || info.md5 !== file.md5)
-              throw new Error('A local file is missing or changed. Attach it again.');
-          },
-          read: (file, position, length) => FileSystem.readAsStringAsync(file.uri, {
-            encoding: FileSystem.EncodingType.Base64, position, length,
-          }),
-          progress: (index, total, fraction) => setStatus(fraction === 1
-            ? `Checking file ${index + 1} of ${total}…`
-            : `Sending file ${index + 1} of ${total}… ${Math.round(fraction * 100)}%`),
-        });
-      }
-      if (videos.length) setStatus('Checking videos…');
-      await transferVideos(videos, {
-        request: (command) => client!.uploadVideo(command),
-        assertActive,
-        validate: async (video) => {
-          const info = await FileSystem.getInfoAsync(video.uri);
-          if (!info.exists || info.size !== video.size)
-            throw new Error('A local video is missing or changed. Attach it again.');
-        },
-        read: (video, position, length) =>
-          FileSystem.readAsStringAsync(video.uri, {
-            encoding: FileSystem.EncodingType.Base64,
-            position,
-            length,
-          }),
-        progress: (index, total, fraction) =>
-          setStatus(
-            fraction === 1
-              ? `Checking video ${index + 1} of ${total}…`
-              : `Sending video ${index + 1} of ${total}… ${Math.round(fraction * 100)}%`
-          ),
-      });
+      await pending.wait(selected.filter((image) => image.upload || image.video));
+      if (pending !== uploads.current || selected !== currentImages.current)
+        throw new Error('The attachments changed. Review your draft and send again.');
       return true;
     } catch (error) {
-      if (!op.cancelled)
-        Alert.alert(
-          'Attachments not sent',
-          `${error instanceof Error ? error.message : 'Upload failed.'} Your draft is kept. Tap Send to retry.`
-        );
+      Alert.alert(
+        'Attachments not sent',
+        `${error instanceof Error ? error.message : 'Upload failed.'} Your draft is kept.`
+      );
       return false;
     } finally {
-      if (operation.current === op) {
-        operation.current = null;
-        setStatus('');
-      }
+      sending.current = false;
     }
   }
-  return { status, busy: !!status, pick, upload, cancel };
+  return {
+    status: status || uploadStatus,
+    busy: !!status,
+    pick,
+    upload,
+    cancel,
+  };
 }
