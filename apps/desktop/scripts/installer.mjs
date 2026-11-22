@@ -26,7 +26,9 @@ if (git('status', '--porcelain')) throw Error('Commit the reviewed source before
 const manifest = JSON.parse(await fs.readFile(path.join(desktop, 'package.json'), 'utf8'));
 const commit = git('rev-parse', 'HEAD'), tree = git('rev-parse', 'HEAD^{tree}');
 const electronVersion = require('electron/package.json').version;
-const releaseId = `${target === 'darwin' ? 'macos' : 'windows'}-${arch}-${manifest.version}-${tree.slice(0, 20)}`;
+const setupPayload = process.env.LUCIDITY_DAEMON_SETUP_PAYLOAD;
+const setupDigest = setupPayload ? createHash('sha256').update(await fs.readFile(path.join(setupPayload, 'manifest.json'))).digest('hex') : undefined;
+const releaseId = `${target === 'darwin' ? 'macos' : 'windows'}-${arch}-${manifest.version}-${tree.slice(0, 20)}${setupDigest ? `-setup-${setupDigest.slice(0, 20)}` : ''}`;
 const output = path.join(desktop, 'release', `${releaseId}-installer${windowsTester ? '-windows-tester' : unsignedTest ? '-unsigned-test' : ''}`);
 await fs.access(output).then(() => { throw Error(`Artifact already exists: ${output}`); }, error => { if (error.code !== 'ENOENT') throw error; });
 const config = installerConfig({ desktop, output, electronVersion,
@@ -40,21 +42,37 @@ execFileSync(process.execPath, [pnpm, 'build'], { cwd: desktop, stdio: 'inherit'
 await fs.mkdir(path.dirname(output), { recursive: true });
 const staging = await fs.mkdtemp(path.join(desktop, 'release', '.installer-'));
 try {
+  let setupResources;
+  if (setupPayload) {
+    const stagedPayload = path.join(staging, 'daemon-setup');
+    execFileSync(process.execPath, ['--import', 'tsx', path.join(desktop, 'scripts/stage-daemon-setup.ts'),
+      path.resolve(setupPayload), stagedPayload, `${target}-${arch}`], { cwd: desktop, stdio: 'inherit' });
+    if (createHash('sha256').update(await fs.readFile(path.join(stagedPayload, 'manifest.json'))).digest('hex') !== setupDigest)
+      throw Error('Setup payload changed during packaging.');
+    setupResources = [{ from: stagedPayload, to: 'daemon-setup' }];
+  }
   for (const folder of ['dist', 'dist-main', 'assets'])
     await fs.cp(path.join(desktop, folder), path.join(staging, folder), { recursive: true });
   await fs.copyFile(path.join(desktop, 'LICENSE'), path.join(staging, 'LICENSE'));
   await fs.writeFile(path.join(staging, 'package.json'), JSON.stringify({ name: windowsTester ? 'lucidity-code-tester' : 'lucidity-code',
     productName: config.productName, description: manifest.description, version: manifest.version,
     main: 'dist-main/main.cjs', author: 'OpenCore', private: true, license: manifest.license }));
-  const metadata = { ...(windowsTester ? { channel: 'windows-tester' } : {}), releaseId, platform: target === 'darwin' ? 'macos' : 'windows', signing: unsignedTest ? 'test-only' : 'distribution', arch, version: manifest.version, electronVersion, commit, tree, protocols: [1] };
+  const metadata = { ...(setupDigest ? { daemonSetupSha256: setupDigest } : {}), ...(windowsTester ? { channel: 'windows-tester' } : {}), releaseId, platform: target === 'darwin' ? 'macos' : 'windows', signing: unsignedTest ? 'test-only' : 'distribution', arch, version: manifest.version, electronVersion, commit, tree, protocols: [1] };
   await fs.writeFile(path.join(staging, 'build.json'), JSON.stringify(metadata, null, 2));
   // Only the bundled application is packaged. Workspace dependencies and local credentials are excluded.
-  const artifacts = await build({ projectDir: desktop, config: { ...config, directories: { ...config.directories, app: staging },
+  const artifacts = await build({ projectDir: desktop, config: { ...config, ...(setupResources ? { extraResources: setupResources } : {}), directories: { ...config.directories, app: staging },
     afterPack: async context => {
       const archive = path.join(context.packager.getResourcesDir(context.appOutDir), 'app.asar');
       const contents = await readAsar(archive);
       const count = await verifyInstallerContents(contents.header, file => contents.readFile(file.split('/').join(path.sep)));
       console.log(`Verified ${count} allowlisted application files and checked for source maps and known credential formats.`);
+    },
+    afterSign: async context => {
+      if (!setupResources) return;
+      const installedPayload = path.join(context.packager.getResourcesDir(context.appOutDir), 'daemon-setup');
+      // Native signing must not silently invalidate the runtime's sealed inventory.
+      execFileSync(process.execPath, ['--import', 'tsx', path.join(desktop, 'scripts/stage-daemon-setup.ts'),
+        installedPayload, installedPayload, `${target}-${arch}`, '--verify-only'], { cwd: desktop, stdio: 'inherit' });
     } },
     targets: (target === 'darwin' ? Platform.MAC : Platform.WINDOWS).createTarget(target === 'darwin' ? ['dmg', 'zip'] : ['nsis'], arch === 'x64' ? Arch.x64 : Arch.arm64), publish: 'never' });
   const files = [];

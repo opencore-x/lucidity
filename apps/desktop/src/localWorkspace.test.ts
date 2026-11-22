@@ -74,3 +74,14 @@ test('repository additions reject remote identities and unavailable or mismatche
   status = 404; await assert.rejects(client.addRepositories('local', ['/chosen']), /Update the daemon/);
   status = 200; host = 'other'; await assert.rejects(client.addRepositories('local', ['/chosen']));
 });
+
+test('setup can refresh a newly installed local identity before the ordinary cache expires', async t => {
+  const directory = await mkdtemp(join(tmpdir(), 'lucidity-setup-identity-'));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const reader = new LocalWorkspaceReader({ directory });
+  assert.equal(await reader.computerId(), undefined);
+  await writeFile(join(directory, 'editor-endpoint.json'), JSON.stringify({ version: 1, computerId: 'installed', port: 4321 }));
+  await writeFile(join(directory, 'chat-token'), 'a'.repeat(48));
+  assert.equal(await reader.computerId(), undefined, 'ordinary reads keep their cache');
+  assert.equal(await reader.computerId(true), 'installed');
+});

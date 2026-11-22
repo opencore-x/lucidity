@@ -67,6 +67,14 @@ export class DesktopConnection {
     catch { this.publish(); }
   }
   async signIn(): Promise<ConnectionView> { await this.auth.begin(); return this.view; }
+  async refreshLocalComputer(): Promise<void> {
+    const client = this.client;
+    const id = await this.local.computerId(true);
+    if (client !== this.client || id === this.localComputerId) return;
+    this.localComputerId = id;
+    client?.identifyDevice({ ...this.profile, localComputerId: id });
+    this.publish();
+  }
   async signOut(): Promise<ConnectionView> {
     this.client?.close(); this.updates?.close();
     await this.auth.signOut();

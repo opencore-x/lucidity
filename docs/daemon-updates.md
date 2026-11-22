@@ -98,7 +98,7 @@ An equal `stateEpoch` declares that the old and new versions can read each other
 
 ## Bootstrap and release tooling
 
-`lucidity updates setup CONFIG` connects verified preparation to guided browser pairing and an explicit background-startup action. A failed service install keeps account configuration and leaves the setup page available for retry; reopening setup can resume that step without pairing again. The browser cannot supply paths or commands. Successful registration closes setup without starting a second foreground daemon. This is available only through a managed package; ordinary/source setup retains its foreground behavior. Desktop payload bundling and supervisor/runtime migration remain separate work. The 13 November checks exercised authenticated local HTTP requests and an isolated rendered failure/retry/success flow with a synthetic installer callback, not a real service or production enrollment.
+`lucidity updates setup CONFIG` connects verified preparation to guided browser pairing and an explicit background-startup action. A failed service install keeps account configuration and leaves the setup page available for retry; reopening setup can resume that step without pairing again. The browser cannot supply paths or commands. Successful registration closes setup without starting a second foreground daemon. This is available only through a managed package; ordinary/source setup retains its foreground behavior. Desktop payload integration is described below; production payload preparation and supervisor/runtime migration remain release work. The 13 November checks exercised authenticated local HTTP requests and an isolated rendered failure/retry/success flow with a synthetic installer callback, not a real service or production enrollment.
 
 `lucidity updates prepare CONFIG` verifies the signed version-2 catalog, downloads and prepares the declared initial runtime, then revalidates current policy before atomically writing `directory/bootstrap.json`. Retrying an already prepared configuration also fetches and verifies current policy; offline, expired, forged, paused or withdrawn catalogs cannot approve setup. Ownership locks prevent concurrent preparation; different existing configurations are preserved. Preparation starts no services. `updates install` accepts only this prepared configuration, requires existing pairing, refuses an active daemon/updater and writes a separate user service. Immediately before registration it checks runtime compatibility and fresh signed policy while holding the journal and daemon locks, and refuses a journal that already advanced or needs recovery. `updates run` supports foreground supervision, including Windows; `updates status` reads the last saved diagnostic. Source/unmanaged packages cannot prepare, install or run managed updates. See [the npm runbook](../npm/README.md) for commands and inputs.
 
@@ -166,3 +166,48 @@ These are controlled shell commands, not real provider turns or queued AI work.
 No production service, feed, enrollment or account was changed. Login/reboot,
 updater interruption, installed supervisor migration, historical client/state
 compatibility and a complete managed pilot remain open in Lucidity task #524.
+
+## Desktop onboarding integration, 22 November 2026
+
+Desktop onboarding keeps the computer choice. A confirmed account with no paired
+computer recommends **Set up this computer** and disables **Another computer**.
+An offline paired computer remains selectable; unknown/disconnected presence is
+shown as checking. This does not introduce multiple daemon hosts per account.
+That future feature needs explicit task routing and pairing support before a
+second host can be added without replacing the first.
+
+The native setup action runs the managed `updates setup` flow above. Its input
+comes exclusively from the packaged payload, never renderer-supplied paths,
+commands or keys. It verifies the inventory and retains Node, npm and the setup
+package in `~/.lucidity/desktop-bootstrap/<manifest-sha256>` before launching.
+The supervisor's runtime therefore survives desktop replacement. Pairing remains
+in the existing daemon configuration; service-install failure can be retried.
+An account switch or another paired host prevents launch. Child exit alone does
+not complete onboarding: the local identity and authenticated relay must agree
+and report readiness before repository setup becomes available.
+
+`package:installer` accepts optional `LUCIDITY_DAEMON_SETUP_PAYLOAD` pointing at a
+reviewed, platform-specific directory. Its `manifest.json` contains:
+
+- `schema: 1`, `platform` (Node platform/architecture), `apiUrl` (the production API).
+- `files`: relative regular-file paths mapped to SHA-256 hashes. Include `node`
+  (`node.exe` on Windows), `lucidity/package.json`, `lucidity/dist/index.js`,
+  `npm/bin/npm-cli.js` and their complete runtime dependencies under `lucidity/`
+  and `npm/`. Materialize dependency links; symlinks are rejected.
+- `bootstrap`: `channel`, HTTPS `feedUrl`, trusted Ed25519 public `keys`, and the
+  exact initial `release` declaration accepted by `DaemonReleaseSchema`.
+  Never include private signing keys or account credentials.
+
+Staging copies only the verified inventory. The manifest digest participates in
+the desktop release identity and artifact metadata. Post-signing verification
+rejects any native signing change that invalidates those hashes. A real signed
+payload still needs native packaging acceptance, including nested executable
+signing; do not bypass a failed inventory check. Cross-platform unpacked
+`package` artifacts do not currently embed this optional payload.
+
+Without that payload, the UI explicitly reports setup unavailable. Production
+feed, trust/enrollment configuration, a complete managed runtime payload, native
+installation/login/reboot tests and supervisor/Node/npm migration remain open.
+Unit and browser fixtures cover payload rejection, retained runtime, retry,
+account changes and readiness gating; they do not establish a successful native
+installation or authorize a live service restart.
