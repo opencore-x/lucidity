@@ -211,3 +211,58 @@ installation/login/reboot tests and supervisor/Node/npm migration remain open.
 Unit and browser fixtures cover payload rejection, retained runtime, retry,
 account changes and readiness gating; they do not establish a successful native
 installation or authorize a live service restart.
+
+### Assemble the desktop setup payload
+
+Build shared and daemon first. From `apps/desktop`, run
+`npm run prepare:daemon-setup -- CONFIG.json OUTPUT_DIRECTORY`.
+The output's parent must exist and the output itself must not. This command only
+assembles local, reviewed inputs; it does not download, pair, register a service,
+sign a release or publish a feed. Keep input packages frozen during assembly.
+
+The strict JSON configuration contains these fields:
+
+- `metadata`: the manifest's `schema: 1`, target `platform`, `apiUrl` and
+  `bootstrap` object described above, without `files`. Copy channel, feed URL,
+  trusted public keys and release declaration from the reviewed bootstrap seed.
+- `runtimeDirectory`: absolute path to the prepared managed release's `runtime`
+  directory, including its installed dependencies, license, published shrinkwrap
+  and `.lucidity-release.json` receipt. Use the existing verified runtime installer;
+  do not point this at a source checkout or ordinary unmanaged npm installation.
+- `npmDirectory`: absolute path to the matching installed npm distribution,
+  including its dependencies and license.
+- `nodeBinary` and `nodeLicense`: absolute paths from the reviewed Node
+  distribution for that target. Preserve its upstream license in the payload.
+
+The assembler checks the managed package/lock and exact release receipt,
+materializes dependency links only inside their own source root, and rejects
+link cycles, credentials, private key paths, case collisions and special files.
+Generated `node_modules/.bin` command shims and npm's local `.npmrc` are omitted;
+setup invokes npm through the retained Node executable. Copying uses at most eight
+workers and waits for all in-flight writes before failure cleanup. Existing output
+is never overwritten. A failed
+assembly removes only its newly created output; a process interruption can leave
+an incomplete directory that must be inspected before retrying. The manifest is
+written last, so an incomplete copy cannot be consumed by installer staging.
+
+The command returns the manifest SHA-256, file count and byte count after the
+normal desktop payload verifier passes. Identical input bytes produce an
+identical manifest. Set `LUCIDITY_DAEMON_SETUP_PAYLOAD` to this directory for
+`package:installer`. `node-LICENSE` is included in the verified inventory.
+
+Assembly does not authenticate a locally modified prepared directory or prove
+Node architecture, dependency behavior, catalog approval or native signing.
+Use reviewed inputs and test the copied Node/npm and managed entry on each target;
+then perform signed installer and installed-service acceptance. Finish any nested
+native signing before generating the inventory; post-sign verification still
+rejects changed bytes. Production trust/feed, enrollment and real installation
+remain separate checklist gates.
+
+On 22 November, assembly passed on macOS arm64 using the existing managed
+acceptance archive `1ae95bbae98adef0351e76c2cf1d1926472f278d5234f00e7ca9745a53c7e12b`.
+All 16,898 files verified (780,732,555 uncompressed bytes); the copied Node
+22.17.0 and npm 10.9.2 ran, and the copied updater module imported successfully.
+The synthetic feed/key were not published or enrolled. This checks assembly of
+that prior archive, not a new release, Windows execution, signing or service
+installation. The payload's size still needs consideration during installer
+acceptance. Local logs and the manifest digest are in `.context/payload-preparation/`.
