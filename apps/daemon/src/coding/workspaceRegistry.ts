@@ -1,3 +1,6 @@
+import { z } from 'zod';
+import { PlanUpdateSchema } from '@lucidity/shared';
+import { WorktreePlans } from './worktreePlan.js';
 import { existsSync, realpathSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { realpath } from 'node:fs/promises';
@@ -63,6 +66,7 @@ type SavedCheckout = { revision: string; clearedThrough?: string; legacyMessages
 
 /** Workspace lifetime is independent of runs, provider sessions, PRs, and phone storage. */
 export class WorkspaceRegistry {
+  private plans: WorktreePlans;
   private lanes = new LaneQueue();
   private setups = new Map<string, Promise<void>>();
   private listeners = new Set<() => void>();
@@ -71,6 +75,7 @@ export class WorkspaceRegistry {
   private editorGuards = new Set<(repoId: string, workerId?: string) => boolean>();
   constructor(private readonly store: RuntimeStore, private readonly repos: () => RepoEntry[], private readonly baseDir?: string,
     private readonly overviews?: WorkspaceOverviews) {
+    this.plans = new WorktreePlans(store);
     // Preserve existing numbered labels first; custom titles receive a stable unused number.
     const workers = this.store.list<SavedWorker>('workers');
     for (const worker of workers) {
@@ -112,7 +117,13 @@ export class WorkspaceRegistry {
   private revision(): number { return this.store.get<number>('workspace-revision', 'current') ?? 0; }
   snapshot(repoId?: string): WorkspaceSnapshot {
     const repoIds = this.repos().map(r => r.id).filter(id => !repoId || id === repoId);
-    return { workers: this.list(repoId), scope: { repoIds, revision: this.revision() },
+    const scopes = [...repoIds.map(repoId => ({ repoId, workerId: undefined as string | undefined })),
+      ...this.list(repoId).map(w => ({ repoId: w.repoId, workerId: w.workerId }))];
+    const planRevisions = scopes.flatMap(scope => {
+      try { const plan = this.plans.read(this.planKey(scope)); return plan ? [{ ...scope, revision: plan.revision }] : []; }
+      catch { return []; }
+    });
+    return { planRevisions, workers: this.list(repoId), scope: { repoIds, revision: this.revision() },
       openedCheckouts: repoIds.filter(id => {
         const conversation = conversationKey({ kind: 'code', repoId: id, mode: 'in-place' });
         return this.store.get('opened-checkouts', conversation) || this.store.get('checkout-conversations', conversation) ||
@@ -279,6 +290,48 @@ export class WorkspaceRegistry {
       .map((w) => this.public(w));
   }
 
+  private planKey(scope: Pick<WorkspaceCommand, 'repoId' | 'workerId'>, writable = false): string {
+    if (!scope.repoId) throw new Error('Select a repository.');
+    this.repo(scope.repoId);
+    const worker = scope.workerId ? this.store.get<SavedWorker>('workers', scope.workerId) : undefined;
+    if (scope.workerId && (!worker || worker.repoId !== scope.repoId ||
+        (writable && (worker.state !== 'ready' || this.pending(scope.workerId) || this.archiving.has(scope.workerId)))))
+      throw new Error('This worktree is unavailable.');
+    const conversation = worker?.conversationId ?? conversationKey({ kind: 'code', repoId: scope.repoId, mode: 'in-place' });
+    if (this.store.get('memory-hidden-conversations', conversation)) throw new Error('This conversation is unavailable.');
+    const checkout = worker ? undefined : this.store.get<SavedCheckout>('checkout-conversations', conversation);
+    return worker ? conversation : `${conversation}:${checkout?.revision ?? '0'}`;
+  }
+
+  planContext(request: CodeTurnRequest): string {
+    try { return this.plans.context(this.planKey(request)); }
+    catch { return 'Persistent Plan is unavailable for this conversation. Do not create or update it.'; }
+  }
+
+  planMetadata(input: unknown) {
+    const command = z.discriminatedUnion('action', [
+      z.object({ action: z.literal('plan-context'), requestId: z.string().uuid() }).strict(),
+      z.object({ action: z.literal('update-plan'), requestId: z.string().uuid(), update: PlanUpdateSchema }).strict(),
+    ]).parse(input);
+    const request = this.store.command(command.requestId);
+    if (request?.kind !== 'code' || this.store.status(request.id).terminated || (!request.workerId && request.mode !== 'in-place'))
+      throw new Error('Plan tools require a current coding turn.');
+    const key = this.planKey(request, true);
+    if (!request.workerId) {
+      const checkout = this.store.get<SavedCheckout>('checkout-conversations', conversationKey(request));
+      if (checkout?.clearedThrough && request.id <= checkout.clearedThrough) throw new Error('This conversation was cleared.');
+    }
+    if (command.action === 'plan-context') return { plan: this.plans.read(key) };
+    const quote = command.update.request;
+    const history = quote ? this.overviewHistory(request).entries.filter(e => e.role === 'user').map(e => e.text) : [];
+    if (request.senderKind !== 'agent') history.push(request.prompt);
+    history.push(...Object.values(this.store.get<Record<string, string>>('overview-steering', request.id) ?? {}));
+    const authorized = !!quote && history.some(text => text.includes(quote));
+    const plan = this.plans.update(key, command.update, 'agent', authorized);
+    this.changed();
+    return { saved: true, plan };
+  }
+
   private overviewHistory(command: Pick<WorkspaceCommand, 'repoId' | 'workerId'>) {
     if (!command.repoId) throw new Error('Select a repository.');
     this.repo(command.repoId);
@@ -386,7 +439,7 @@ export class WorkspaceRegistry {
 
   overview(command: Pick<WorkspaceCommand, 'repoId' | 'workerId' | 'retry'>): WorkspaceSnapshot {
     const { key, entries } = this.overviewHistory(command);
-    return { workers: [], overviewState: this.overviews?.read(key, entries) ?? { status: 'error' } };
+    return { workers: [], overviewState: { ...(this.overviews?.read(key, entries) ?? { status: 'empty' as const }), plan: this.plans.read(this.planKey(command)) } };
   }
 
   private overviewSource(command: WorkspaceCommand): WorkspaceSnapshot {
@@ -1003,6 +1056,13 @@ export class WorkspaceRegistry {
     if (command.action === 'message-source') return this.messageSource(command);
     if (command.action === 'overview-source') return this.overviewSource(command);
     if (command.action === 'overview') return this.overview(command);
+    if (command.action === 'plan-update') {
+      const key = this.planKey(command, true);
+      if (!this.plans.read(key)) throw new Error('Ask your agent to create a plan first.');
+      const plan = this.plans.update(key, command.planUpdate, 'you');
+      this.changed();
+      return { workers: [], plan };
+    }
     if (command.action === 'model-settings' || command.action === 'save-model-settings') return this.modelSettings(command);
     if (command.action === 'inspect-run' || command.action === 'continue-run') {
       if (!command.repoId) throw new Error('Select a repository.');

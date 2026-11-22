@@ -1,3 +1,4 @@
+import { WorktreePlanSchema, PlanUpdateSchema } from './worktreePlan.js';
 import { z } from 'zod';
 import { ActivityRecoverySchema } from './activityRecovery.js';
 import { EFFORT_LEVELS } from './constants.js';
@@ -71,6 +72,7 @@ export const ConversationOverviewStateSchema = z.object({
   status: z.enum(['empty', 'updating', 'ready', 'error']),
   overview: ConversationOverviewSchema.optional(),
   recovery: ActivityRecoverySchema.optional(),
+  plan: WorktreePlanSchema.nullable().optional(),
 });
 export type ConversationOverviewState = z.infer<typeof ConversationOverviewStateSchema>;
 
@@ -102,7 +104,8 @@ export type WorkerWorkspace = z.infer<typeof WorkerWorkspaceSchema>;
 
 export const WorkspaceCommandSchema = z.object({
   action: z.enum(['list', 'create', 'rename', 'refresh-title', 'history', 'archive', 'restore', 'import', 'clear-history', 'inspect-run', 'continue-run',
-    'settings', 'save-settings', 'setup', 'delete', 'overview', 'overview-source', 'message-source', 'model-settings', 'save-model-settings', 'message-image', 'pasted-text', 'delivery-status']),
+    'settings', 'save-settings', 'setup', 'delete', 'overview', 'plan-update', 'overview-source', 'message-source', 'model-settings', 'save-model-settings', 'message-image', 'pasted-text', 'delivery-status']),
+  planUpdate: PlanUpdateSchema.optional(),
   source: ConversationSourceSchema.optional(),
   messageId: z.string().min(1).max(400).optional(),
   /** Retry a failed overview without discarding the last saved one. */
@@ -199,6 +202,8 @@ export const WorkspaceSnapshotSchema = z.object({
   operations: z.array(WorktreeOperationSchema).optional(),
   modelPreferences: WorkspaceModelPreferencesSchema.nullable().optional(),
   workers: z.array(WorkerWorkspaceSchema),
+  planRevisions: z.array(z.object({ repoId: z.string(), workerId: z.string().optional(), revision: z.number().int().nonnegative() })).optional(),
+  plan: WorktreePlanSchema.nullable().optional(),
   overviewState: ConversationOverviewStateSchema.optional(),
   sourceResult: ConversationSourceResultSchema.optional(),
   review: RunReviewSchema.optional(),

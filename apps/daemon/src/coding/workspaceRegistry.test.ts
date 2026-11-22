@@ -978,3 +978,28 @@ test('pasted text is paged from saved attachments and stays inside its conversat
     await assert.rejects(f.registry.command(scope), /cleared/);
   } finally { f.close(); }
 });
+
+
+test('plan tools bind to the active turn and push revisions; Main clear isolates the plan', async () => {
+  const f = fixture();
+  try {
+    const request = { id: uuidv7(), senderKind: 'human' as const, kind: 'code' as const, mode: 'in-place' as const, repoId: 'repo',
+      prompt: 'Keep a checklist for this change', stream: true };
+    f.store.accept(request);
+    let events = 0; f.registry.subscribe(() => events++);
+    const update = { mutationId: uuidv7(), revision: 0, title: 'Change', request: request.prompt,
+      upsert: [{ id: 'one', text: 'Build it' }] };
+    assert.throws(() => f.registry.planMetadata({ action: 'update-plan', requestId: request.id, update: { ...update, request: 'A made up human instruction' } }), /explicit human/);
+    f.registry.planMetadata({ action: 'update-plan', requestId: request.id, update });
+    assert.equal(events, 1);
+    assert.equal(f.registry.snapshot().planRevisions?.[0]?.revision, 1);
+    assert.match(f.registry.planContext(request), /Build it/);
+    assert.equal(f.registry.overview({ repoId: 'repo' }).overviewState?.plan?.title, 'Change');
+    assert.throws(() => f.registry.planMetadata({ action: 'plan-context', requestId: request.id, workerId: uuidv7() }), /unrecognized/i);
+    f.store.append(request.id, { type: 'done', text: 'Saved' });
+    assert.throws(() => f.registry.planMetadata({ action: 'plan-context', requestId: request.id }), /current coding turn/);
+    await f.registry.command({ action: 'clear-history', repoId: 'repo', checkout: true });
+    assert.equal(f.registry.overview({ repoId: 'repo' }).overviewState?.plan, null);
+    assert.equal(f.registry.snapshot().planRevisions?.length, 0);
+  } finally { f.close(); }
+});

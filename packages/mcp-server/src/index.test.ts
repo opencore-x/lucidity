@@ -998,6 +998,13 @@ test('coding stdio exposes worktree tools only when enabled and forwards lifecyc
   assert.ok(!(await summary.client.callTool({ name: 'update_summary', arguments: { revision: 'a'.repeat(64), update } })).isError);
   assert.deepEqual(bodies.at(-1), { action: 'update-summary', revision: 'a'.repeat(64), update, requestId: args.request_id });
   assert.ok((await summary.client.callTool({ name: 'update_summary', arguments: { revision: 'invalid', update } })).isError);
+  assert.ok(!(await client.listTools()).tools.some(tool => tool.name === 'update_worktree_plan'));
+  assert.ok(!(await summary.client.callTool({ name: 'get_worktree_plan', arguments: {} })).isError);
+  assert.deepEqual(bodies.at(-1), { action: 'plan-context', requestId: args.request_id });
+  const planUpdate = { mutationId: args.request_id, revision: 0, title: 'Check delivery', request: 'Keep a checklist', upsert: [{ id: 'one', text: 'Verify delivery' }] };
+  assert.ok(!(await summary.client.callTool({ name: 'update_worktree_plan', arguments: { update: planUpdate } })).isError);
+  assert.deepEqual(bodies.at(-1), { action: 'update-plan', update: planUpdate, requestId: args.request_id });
+
 
 
 });
