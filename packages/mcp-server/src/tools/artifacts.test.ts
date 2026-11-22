@@ -22,7 +22,14 @@ test('imports carry the paired computer id to the loopback route and fail plainl
   const dir = mkdtempSync(join(tmpdir(), 'lucid-mcp-attach-'));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   const path = join(dir, 'config.json');
-  const apiKey = process.env.LUCIDITY_API_KEY ?? 'test';
+  const prior = { ...process.env };
+  t.after(() => {
+    for (const key of ['LUCIDITY_API_KEY', 'LUCIDITY_API_URL']) {
+      if (prior[key] === undefined) delete process.env[key]; else process.env[key] = prior[key];
+    }
+  });
+  const apiKey = 'test';
+  Object.assign(process.env, { LUCIDITY_API_KEY: apiKey, LUCIDITY_API_URL: 'https://fixture.invalid' });
   writeFileSync(path, JSON.stringify({ chatPort: 12345, apiUrl: 'https://fixture.invalid', apiKey }));
   writeFileSync(join(dir, 'chat-token'), 'test-local-token');
   writeFileSync(join(dir, 'editor-endpoint.json'), JSON.stringify({ version: 1, computerId: 'paired', port: 12345 }));
@@ -38,4 +45,30 @@ test('imports carry the paired computer id to the loopback route and fail plainl
   assert.deepEqual(await localDaemonRequest('attachments/import', { path: '/repo/shot.png' }, path, request), { attachment });
   rmSync(join(dir, 'editor-endpoint.json'));
   await assert.rejects(localDaemonRequest('attachments/import', { path: '/repo/shot.png' }, path, request), /not running on this computer/);
+});
+
+test('an import rejects an account change before copying and before returning its receipt', async t => {
+  const dir = mkdtempSync(join(tmpdir(), 'lucid-mcp-attach-account-'));
+  const prior = { ...process.env };
+  t.after(() => {
+    rmSync(dir, { recursive: true, force: true });
+    for (const key of ['LUCIDITY_API_KEY', 'LUCIDITY_API_URL']) {
+      if (prior[key] === undefined) delete process.env[key]; else process.env[key] = prior[key];
+    }
+  });
+  const config = { apiKey: 'fixture', apiUrl: 'https://fixture.invalid' };
+  const path = join(dir, 'config.json');
+  Object.assign(process.env, { LUCIDITY_API_KEY: config.apiKey, LUCIDITY_API_URL: config.apiUrl });
+  writeFileSync(join(dir, 'chat-token'), 'local-token');
+  writeFileSync(join(dir, 'editor-endpoint.json'), JSON.stringify({ version: 1, computerId: 'paired' }));
+  let calls = 0;
+  const request: typeof fetch = async () => { calls++; return Response.json({ attachment }); };
+  writeFileSync(path, JSON.stringify({ ...config, apiUrl: 'https://other.invalid' }));
+  await assert.rejects(localDaemonRequest('attachments/import', {}, path, request), /another account/);
+  assert.equal(calls, 0);
+  writeFileSync(path, JSON.stringify(config));
+  await assert.rejects(localDaemonRequest('attachments/import', {}, path, async () => {
+    writeFileSync(path, JSON.stringify({ ...config, apiKey: 'new-account' }));
+    return Response.json({ attachment });
+  }), /another account/);
 });
