@@ -254,7 +254,7 @@ function sendStreamEvent(
  * so a replayed acceptance never rereads an upload that may have expired since.
  */
 async function resolveAttachments(req: HarnessRequest, deps: DispatchDeps): Promise<
-  { images?: HarnessImage[]; files?: FileUploadMetadata[]; attachments: ChatAttachment[]; ids: string[] } | undefined> {
+  { images?: HarnessImage[]; files?: FileUploadMetadata[]; attachments: ChatAttachment[]; ids: string[]; bound: string[] } | undefined> {
   if ((req.kind !== 'code' && req.kind !== 'ask') || deps.turnLogs.runtime.command(req.id)) return undefined;
   const imageIds = req.uploadedImages ?? [];
   const fileIds = req.uploadedFiles ?? [];
@@ -277,24 +277,24 @@ async function resolveAttachments(req: HarnessRequest, deps: DispatchDeps): Prom
   const ids = [...imageIds, ...fileIds, ...videoIds];
   const attachments = await store.references(ids);
   // Bind before acceptance: an accepted frame must never name an attachment a device cannot read yet.
-  await store.bind(ids, req.id);
-  return { images, files, attachments, ids };
+  const bound = await store.bind(ids, req.id);
+  return { images, files, attachments, ids, bound };
 }
 
 /** Prepared uploads on a live instruction: vision bytes go to the model now, documents as paths, and
  *  every reference binds to the target turn so devices read it with that run's requestId. */
 async function resolveSteering(req: Extract<HarnessRequest, { kind: 'steer' }>, deps: DispatchDeps):
-  Promise<{ images?: HarnessImage[]; prompt: string; attachments?: ChatAttachment[]; ids: string[] }> {
+  Promise<{ images?: HarnessImage[]; prompt: string; attachments?: ChatAttachment[]; ids: string[]; bound: string[]; uploadedImageIds: string[] }> {
   const imageIds = req.uploadedImages ?? [], fileIds = req.uploadedFiles ?? [];
-  if (!imageIds.length && !fileIds.length) return { images: req.images, prompt: req.prompt, ids: [] };
+  if (!imageIds.length && !fileIds.length) return { images: req.images, prompt: req.prompt, ids: [], bound: [], uploadedImageIds: [] };
   const store = deps.attachments;
   if (!store) throw new Error('Update Lucidity on your computer to send attachments.');
   const uploaded = imageIds.length ? await store.images(imageIds) : [];
   const context = fileIds.length ? await store.context(fileIds) : '';
   const ids = [...imageIds, ...fileIds];
   const attachments = await store.references(ids);
-  await store.bind(ids, req.targetId);
-  return { images: [...(req.images ?? []), ...uploaded], prompt: context ? `${req.prompt}\n\n${context}` : req.prompt, attachments, ids };
+  const bound = await store.bind(ids, req.targetId);
+  return { images: [...(req.images ?? []), ...uploaded], prompt: context ? `${req.prompt}\n\n${context}` : req.prompt, attachments, ids, bound, uploadedImageIds: imageIds };
 }
 
 /**
@@ -557,9 +557,9 @@ async function dispatchParsedRequest(req: HarnessRequest, deps: DispatchDeps): P
           message: 'Live controls are unavailable on this daemon.',
         };
     if (req.kind === 'steer' && result.accepted)
-      deps.workspaces?.recordOverviewSteering(req.targetId, req.id, req.prompt, steering?.images, req.imageOnly, steering?.attachments);
-    else if (req.kind === 'steer' && steering?.ids.length)
-      await deps.attachments!.unbind(steering.ids, req.targetId).catch(() => {});
+      deps.workspaces?.recordOverviewSteering(req.targetId, req.id, req.prompt, steering?.images, req.imageOnly, steering?.attachments, steering?.uploadedImageIds);
+    else if (req.kind === 'steer' && steering?.bound.length)
+      await deps.attachments!.unbind(steering.bound, req.targetId).catch(() => {});
     const target = req.kind === 'steer' && result.accepted && deps.workspaces
       ? deps.turnLogs.runtime.command(req.targetId) : undefined;
     send({ kind: 'control', requestId: req.id, ...result,
@@ -729,7 +729,8 @@ async function dispatchParsedRequest(req: HarnessRequest, deps: DispatchDeps): P
       try {
         deps.turnQueue.enqueue(req, resolved?.images, resolved?.files, resolved?.attachments);
       } catch (error) {
-        if (resolved) await deps.attachments!.unbind(resolved.ids, req.id).catch(() => {});
+        // Release only this admission's new bindings, and nothing once the request is on record.
+        if (resolved?.bound.length && !deps.turnLogs.runtime.command(req.id)) await deps.attachments!.unbind(resolved.bound, req.id).catch(() => {});
         throw error;
       }
     } catch (error) {
@@ -755,7 +756,8 @@ async function dispatchParsedRequest(req: HarnessRequest, deps: DispatchDeps): P
       try {
         receipt = deps.turnLogs.runtime.accept(req, undefined, resolved?.images, resolved?.files, resolved?.attachments);
       } catch (error) {
-        if (resolved) await deps.attachments!.unbind(resolved.ids, req.id).catch(() => {});
+        // Release only this admission's new bindings, and nothing once the request is on record.
+        if (resolved?.bound.length && !deps.turnLogs.runtime.command(req.id)) await deps.attachments!.unbind(resolved.bound, req.id).catch(() => {});
         throw error;
       }
       for (const frame of receipt.frames) deps.sendRaw(frame);

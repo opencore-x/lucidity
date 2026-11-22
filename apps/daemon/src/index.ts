@@ -649,7 +649,7 @@ async function main(): Promise<void> {
               memoryContext: query => recall.memoryContext(query),
               progress: progressChecks,
               uploadedFileContext: ids => attachments.context(ids),
-              onAttachment: attachment => attachments.bind([attachment.id], request.id),
+              onAttachment: async attachment => { await attachments.bind([attachment.id], request.id); },
               videoContext: (ids, signal) => videoContext(videos, ids, speech, signal),
               prepareWorkspace: (request) => workspaces.prepare(request),
               replyContext: request => workspaces.replyContext(request),

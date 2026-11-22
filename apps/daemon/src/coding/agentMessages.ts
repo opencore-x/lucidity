@@ -86,9 +86,9 @@ export class AgentMessages {
         const refs: { requestId: string; steeringId?: string }[] = [{ requestId: request.id }, ...Object.keys(steering)
           .map(steeringId => ({ requestId: request.id, steeringId }))];
         try {
-          return refs.flatMap(ref => imagesFor(ref).map((image, imageIndex) => ({ ...ref, imageIndex,
+          return refs.flatMap(ref => imagesFor(ref).flatMap((image, imageIndex) => image ? [{ ...ref, imageIndex,
             name: image.name, mediaType: image.mediaType,
-            prompt: (ref.steeringId ? steering[ref.steeringId] ?? '' : 'prompt' in request ? request.prompt : '').slice(0, 300) })));
+            prompt: (ref.steeringId ? steering[ref.steeringId] ?? '' : 'prompt' in request ? request.prompt : '').slice(0, 300) }] : []));
         } catch (error) {
           if (command.requestId) throw error;
           return []; // Cleared messages and unavailable retained uploads are not discoverable.

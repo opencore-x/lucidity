@@ -329,15 +329,18 @@ export class AttachmentStore {
     });
   }
 
-  /** Let `requestId` read these attachments from now on. */
-  bind(ids: string[], requestId: string): Promise<void> {
+  /** Let `requestId` read these attachments from now on. Returns the ids that were not bound before,
+   *  which is all a failed admission may release: an existing binding belongs to an earlier acceptance. */
+  bind(ids: string[], requestId: string): Promise<string[]> {
     z.uuidv7().parse(requestId);
     return this.serial(async () => {
+      const added: string[] = [];
       for (const id of ids) {
         const m = await this.manifest(id);
         if (!m.ready || m.deleted) throw new Error('Only finished attachments can join a conversation.');
-        if (!m.refs.includes(requestId)) await this.writeManifest({ ...m, refs: [...m.refs, requestId] });
+        if (!m.refs.includes(requestId)) { await this.writeManifest({ ...m, refs: [...m.refs, requestId] }); added.push(id); }
       }
+      return added;
     });
   }
 

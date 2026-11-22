@@ -287,3 +287,13 @@ test('unbind releases a failed acceptance and reconcile restores accepted refere
   await store.reconcile([{ requestId: request, ids: [meta.fileId] }]);
   assert.deepEqual(JSON.parse(await readFile(join(root, meta.fileId, 'manifest.json'), 'utf8')).refs, [request], 'reconcile is idempotent');
 });
+
+test('bind reports only what it added, so a failed admission cannot release an earlier binding', async t => {
+  const { store } = await fixture(t);
+  const { meta } = await upload(store, Buffer.from('shared'));
+  const request = uuidv7();
+  assert.deepEqual(await store.bind([meta.fileId], request), [meta.fileId]);
+  assert.deepEqual(await store.bind([meta.fileId], request), [], 'already bound');
+  await store.unbind([], request);
+  assert.equal((await store.read({ attachmentId: meta.fileId, requestId: request, offset: 0, length: 6 }, () => true)).eof, true, 'the first binding survives');
+});

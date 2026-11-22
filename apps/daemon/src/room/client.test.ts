@@ -1740,3 +1740,22 @@ test('an accepted frame never names an attachment a device cannot read yet, and 
   await store.reconcile(logs.runtime.attachmentBindings());
   assert.deepEqual(JSON.parse(readFileSync(join(root, metadata.fileId, 'manifest.json'), 'utf8')).refs.sort(), [rid(1761), rid(1762)].sort(), 'startup rebinding restores every accepted reference');
 });
+
+test('a rejected steer releases only the bindings it created and keeps the turn’s own attachments readable', async () => {
+  const logs = tmpStore(), { deps, sent } = harness({}, logs);
+  const root = mkdtempSync(join(tmpdir(), 'lucid-attachments-'));
+  after(() => rmSync(root, { recursive: true, force: true }));
+  const store = new AttachmentStore(root, { previews: false });
+  deps.attachments = store; deps.recordAcceptance = true; deps.codeHandler = async () => {};
+  const owned = await finishedUpload(store, rid(1770), Buffer.from('owned by the turn'), 'Spec.md', 'text/markdown');
+  const extra = await finishedUpload(store, rid(1771), Buffer.from('steer only'), 'Extra.md', 'text/markdown');
+  const target = { id: rid(1772), kind: 'code', repoId: 'repo', prompt: 'Build', uploadedFiles: [owned.fileId] };
+  await dispatchRequest(JSON.stringify(target), deps);
+  assert.ok(logs.runtime.command(target.id));
+  deps.controls = undefined; // live controls unavailable: the steer is refused after resolution
+  await dispatchRequest(JSON.stringify({ id: rid(1773), kind: 'steer', targetId: target.id, prompt: 'Also read these', uploadedFiles: [owned.fileId, extra.fileId] }), deps);
+  assert.equal((sent.at(-1) as any).accepted, false);
+  const read = (attachmentId: string) => store.read({ attachmentId, requestId: target.id, offset: 0, length: 5 }, () => true);
+  assert.equal(Buffer.from((await read(owned.fileId)).base64, 'base64').toString(), 'owned', 'the accepted reference survives the refused steer');
+  await assert.rejects(read(extra.fileId), /not part/, 'only the new binding is released');
+});
