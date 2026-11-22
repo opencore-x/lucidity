@@ -87,15 +87,21 @@ export class ProcessRuntimeHost implements RuntimeHost {
     }
     this.child = child;
     this.exited = new Promise((resolve) => {
-      // close also covers failure to spawn; an error alone is not proof of process death.
-      child.once('close', () => {
+      // exit proves process death even if IPC/stdio never emit close after a
+      // disconnect. close also covers spawn failure, which has no exit event.
+      // Neither signal replaces the ownership-lock check in stopProcess.
+      const died = () => {
+        child.off('exit', died);
+        child.off('close', died);
         this.child = undefined;
         this.state = 'stopped';
         this.rejectPending(new Error('Daemon exited before completing process control'));
         resolve();
-      });
+      };
+      child.once('exit', died);
+      child.once('close', died);
     });
-    child.on('error', (error) => this.rejectPending(error));
+    child.on('error', (error) => { if (this.child === child) this.rejectPending(error); });
     child.on('message', (raw) => {
       const parsed = ControlReplySchema.safeParse(raw);
       if (!parsed.success || parsed.data.token !== this.token || parsed.data.version !== this.version) return;

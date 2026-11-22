@@ -41,6 +41,16 @@ export async function activeAiAcceptance({ provider = 'codex', uuidv7, replies, 
   } catch (error) { await release(); throw error; }
   return {
     release,
+    beforeControlLoss() {
+      assert.equal(terminal(first), undefined, 'Need an active AI turn when supervisor IPC is lost');
+      assert.equal(frames(second).some(f => f.type === 'queue_state' && f.state === 'running'), false);
+    },
+    async duringControlLoss() {
+      const done = await until(() => terminal(first), 'active AI completion after supervisor IPC loss');
+      assert.match(done.text, /LUCIDITY_FIRST_OK/);
+      assert.equal(frames(second).some(f => f.type === 'queue_state' && f.state === 'running'), false,
+        'Queued work must remain saved until a replacement supervisor resumes admission');
+    },
     async reconnect(disconnect) {
       assert.equal(terminal(first), undefined, 'Need an active AI turn when the relay drops');
       await disconnect();

@@ -25,9 +25,11 @@ assert.ok(!activeAi || authFile, `--active-ai requires TEST_${provider.toUpperCa
 const fixtureAuth = activeAi ? acceptanceCredentials(provider, await readFile(authFile, 'utf8')) : undefined;
 const connectionLoss = process.argv.includes('--connection-loss');
 const coldRestart = process.argv.includes('--cold-restart');
+const controlLoss = process.argv.includes('--control-loss');
 assert.ok(!connectionLoss || activeWork, '--connection-loss requires --active-work or --active-ai');
-const args = process.argv.slice(2).filter(arg => !['--active-work', '--connection-loss', '--active-ai', '--cold-restart'].includes(arg));
-assert.ok(args.length <= 1 && !args[0]?.startsWith('--'), 'Usage: verify-managed-runtime.mjs [ARCHIVE] [--active-work | --active-ai] [--connection-loss] [--cold-restart]');
+assert.ok(!controlLoss || activeAi, '--control-loss requires --active-ai');
+const args = process.argv.slice(2).filter(arg => !['--active-work', '--connection-loss', '--active-ai', '--cold-restart', '--control-loss'].includes(arg));
+assert.ok(args.length <= 1 && !args[0]?.startsWith('--'), 'Usage: verify-managed-runtime.mjs [ARCHIVE] [--active-work | --active-ai] [--connection-loss] [--cold-restart] [--control-loss]');
 const archive = resolve(args[0] ?? join(root, `dist/npm-managed/opencorelabs-lucidity-${sourceManifest.version}.tgz`));
 const parent = process.platform === 'win32' ? join(process.env.LOCALAPPDATA, 'LucidityAcceptance') : tmpdir();
 await mkdir(parent, { recursive: true });
@@ -163,17 +165,41 @@ try {
   // Default mode never opens admission. Active modes exercise shell or opted-in AI work.
   const pausedHost = { start: (version) => host.start(version), stop: () => host.stop(), quiesce: () => host.quiesce(), resume: async () => {} };
   const phases = [];
-  const supervisor = new UpdateSupervisor(journal, activeWork ? host : pausedHost, {
+  let supervisor = new UpdateSupervisor(journal, activeWork ? host : pausedHost, {
     environment, onStatus: status => phases.push(status.phase),
   });
   await supervisor.boot(); assert.equal(host.ready, true);
   if (activeWork) active = await (activeAi ? activeAiAcceptance : activeShellAcceptance)({ workspace, provider, uuidv7, replies, events, socket: () => connection });
   if (connectionLoss) await active.reconnect(disconnectRelay);
+  if (controlLoss) {
+    active.beforeControlLoss();
+    // Test-only fault injection into the packaged host's inherited IPC. The
+    // fixture parent stays alive; this is not an OS crash or a forced AI stop.
+    const orphan = host;
+    assert.ok(orphan.child?.connected, 'Packaged host must expose a connected child for fault injection');
+    const disconnectedChild = orphan.child;
+    disconnectedChild.once('exit', (code, signal) => console.log(`Disconnected daemon exit: code=${code} signal=${signal}`));
+    disconnectedChild.once('close', (code, signal) => console.log(`Disconnected daemon streams closed: code=${code} signal=${signal}`));
+    orphan.child.disconnect();
+    const replacement = createHost();
+    await assert.rejects(replacement.start(versions[0]), /already running/,
+      'An orphan with active work must keep its ownership lock');
+    await active.duringControlLoss();
+    const deadline = Date.now() + 30_000;
+    while (orphan.hasProcess && Date.now() < deadline) await delay(25);
+    assert.equal(orphan.hasProcess, false, `The orphan must drain and exit before replacement (exitCode=${disconnectedChild.exitCode}, signalCode=${disconnectedChild.signalCode})`);
+    await orphan.stop();
+    host = replacement;
+    supervisor = new UpdateSupervisor(journal, host, { environment, onStatus: status => phases.push(status.phase) });
+    await supervisor.boot();
+    await active.afterUpdate();
+    console.log('Supervisor IPC loss drained active AI work, preserved its queued continuation and prevented an overlapping daemon.');
+  }
   journal.recordClient({ deviceId: 'acceptance-phone', releaseId: 'fixture-1' });
   journal.recordStaged(releases[1], environment);
   activation = supervisor.activateStaged();
   void activation.catch(() => {}); // Observed again below, after the active-work assertions.
-  if (active) await active.duringUpdate(activation, phases);
+  if (active && !controlLoss) await active.duringUpdate(activation, phases);
   assert.equal(await activation, 'updated');
   assert.equal(journal.read().current.version, versions[1]);
   if (connectionLoss) await disconnectRelay();
@@ -183,9 +209,8 @@ try {
   assert.equal(await supervisor.activateStaged(), 'rolled_back');
   assert.equal(journal.read().current.version, versions[1]);
   assert.ok(journal.read().failedVersions.includes(versions[2]));
-  assert.deepEqual(acknowledgements, connectionLoss
-    ? [versions[0], versions[0], versions[1], versions[1], versions[1]]
-    : [versions[0], versions[1], versions[1]]);
+  assert.deepEqual(acknowledgements, [versions[0], ...(connectionLoss ? [versions[0]] : []),
+    ...(controlLoss ? [versions[0]] : []), versions[1], ...(connectionLoss ? [versions[1]] : []), versions[1]]);
   assert.equal(await readFile(marker, 'utf8'), 'preserve local state');
   if (active) await active.afterUpdate();
   await host.quiesce(); await host.stop();

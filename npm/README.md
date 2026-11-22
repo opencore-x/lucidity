@@ -152,6 +152,14 @@ the healthy runtime, accepted catalog/client state and failed-version exclusion
 survive recreation. Active modes also replay their saved work receipts from the
 new daemon process. This does not reboot the OS or test login-time service startup.
 
+With `--active-ai`, add `--control-loss` to disconnect the packaged daemon's
+inherited supervisor IPC while its first turn is running. A competing host must
+fail to acquire the daemon lock; the orphan must finish its active turn without
+starting the queued continuation, then exit. A fresh host resumes that saved
+continuation in the same provider session. Receipt replay is checked again after
+replacement and rollback. This injects IPC loss while the test parent remains
+alive; it does not terminate the OS supervisor or replace an installed service.
+
 After building the daemon, `npm run sign:updates -- CATALOG KEYS KEY_ID PRIVATE_KEY ARTIFACT_PATHS OUTPUT [PREVIOUS_ENVELOPE]` signs a local catalog without uploading it. `CATALOG` follows the version-2 shared schema; `KEYS` maps trusted key IDs to public PEM strings; `ARTIFACT_PATHS` maps each newly declared daemon version to its tested archive's local path. The signer checks archive bytes and SHA-512, key identity, sequence advancement, expiry and immutable prior declarations. Sequence 1 is the only allowed starting point without a predecessor. An authentic expired predecessor can still establish history, but the new catalog must be fresh. The output must be a new file. Keep the private PEM outside the checkout and never include it in a bootstrap seed or release artifact. These checks do not prove client compatibility or replace the install/rollback acceptance matrix.
 
 Set `LUCIDITY_NPM_VERIFY_CACHE` to an absolute directory to reuse package downloads between verification runs. Each run still installs into a fresh temporary prefix, refreshes registry metadata and checks package integrity. The cache must be outside that temporary installation and is retained after verification. Without this variable, each run uses its own disposable cache.

@@ -4,7 +4,7 @@ import { mkdtempSync, readFileSync, rmSync, existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { fileURLToPath } from 'node:url';
-import { fork } from 'node:child_process';
+import { fork, type ChildProcess } from 'node:child_process';
 import { WorkAdmission } from './admission.js';
 import { ProcessRuntimeHost } from './processHost.js';
 import { DaemonLease } from '../daemonLease.js';
@@ -34,7 +34,7 @@ async function fixture(run: (host: ProcessRuntimeHost, trace: () => { event: str
   const tracePath = join(directory, 'trace');
   const trace = () => existsSync(tracePath) ? readFileSync(tracePath, 'utf8').trim().split('\n').filter(Boolean).map((line) => JSON.parse(line)) : [];
   const host = new ProcessRuntimeHost({
-    resolveRuntime: async (version) => ({ entry: fileURLToPath(new URL(env['TEST_MANAGED_STARTUP'] ? './__fixtures__/managedStartup.ts' : './__fixtures__/managedDaemon.ts', import.meta.url)), cwd: directory,
+    resolveRuntime: async (version) => ({ entry: fileURLToPath(new URL(env['TEST_MANAGED_STARTUP'] ? './__fixtures__/managedStartup.ts' : './__fixtures__/managedDaemon.ts', import.meta.url)), cwd: env['TEST_BAD_CWD'] ? join(directory, 'absent') : directory,
       env: { TEST_TRACE: tracePath, TEST_CONFIG: config, TEST_VERSION: version, ...env } }),
     assertStopped: () => { const lease = new DaemonLease(config); lease.close(); },
     execArgv: ['--import', fileURLToPath(import.meta.resolve('tsx'))],
@@ -88,6 +88,30 @@ test('shutdown acknowledgement is not process-death proof', () => fixture(async 
   assert.equal(trace().at(-1)?.event, 'shutdown');
   await assert.rejects(host.start('0.11.0'), /not exited/);
 }, { TEST_MODE: 'hold_shutdown' }, { commandTimeoutMs: 100 }));
+
+test('IPC loss observes real process exit without waiting for stream close or affecting its replacement', () => fixture(async (host, trace) => {
+  await host.start('0.10.0');
+  await host.resume();
+  const child = (host as unknown as { child: ChildProcess }).child;
+  const exited = new Promise<number | null>(resolve => child.once('exit', resolve));
+  child.disconnect();
+  assert.equal(await exited, 0);
+  assert.equal(host.hasProcess, false);
+  assert.deepEqual(trace().map(event => event.event).slice(-3), ['pause', 'work_finished', 'shutdown']);
+  await host.stop(); // Still verifies that the daemon ownership lock is free.
+  await host.start('0.11.0');
+  child.emit('close', 0, null); // A retired child's later close cannot clear the new one.
+  child.emit('error', new Error('Late retired IPC error'));
+  assert.equal(host.hasProcess, true);
+  assert.equal(host.ready, true);
+  await host.stop();
+}, { TEST_WORK_MS: '150' }));
+
+test('spawn failure still settles process ownership through close when exit never fires', () => fixture(async host => {
+  await assert.rejects(host.start('0.10.0'), /ENOENT|spawn/);
+  await host.stop();
+  assert.equal(host.hasProcess, false);
+}, { TEST_BAD_CWD: '1' }));
 
 test('an orphan holding the daemon lock prevents a replacement launch', () => fixture(async (host, trace, directory) => {
   const other = new DaemonLease(join(directory, 'config'));
