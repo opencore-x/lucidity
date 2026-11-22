@@ -7,10 +7,13 @@ import {
   open,
   rename,
   rm,
+  lstat,
+  utimes,
 } from 'node:fs/promises';
 import { join } from 'node:path';
 import { execFile, spawnSync } from 'node:child_process';
 import { promisify } from 'node:util';
+import { z } from 'zod';
 import {
   VideoUploadCommandSchema,
   VideoIdSchema,
@@ -21,12 +24,14 @@ import {
 } from '@lucidity/shared';
 
 const exec = promisify(execFile);
-interface Manifest {
-  name: string;
-  size: number;
-  created: number;
-  ready: boolean;
-}
+const ManifestSchema = z.object({
+  name: z.string(),
+  size: z.number().int().positive().max(VIDEO_MAX_BYTES),
+  created: z.number().finite().nonnegative(),
+  ready: z.boolean(),
+});
+type Manifest = z.infer<typeof ManifestSchema>;
+const DAY_MS = 86400_000;
 export class VideoStore {
   private tail: Promise<unknown> = Promise.resolve();
   readonly available = ['ffmpeg', 'ffprobe'].every(
@@ -34,26 +39,75 @@ export class VideoStore {
       spawnSync(binary, ['-version'], { timeout: 5000, stdio: 'ignore' })
         .status === 0,
   );
-  constructor(readonly root: string) {}
+  constructor(readonly root: string, private readonly options: {
+    now?: () => number;
+    inUse?: (id: string) => boolean;
+  } = {}) {}
+
+  private now() { return this.options.now?.() ?? Date.now(); }
+  private serial<T>(work: () => Promise<T>): Promise<T> {
+    const run = this.tail.then(work);
+    this.tail = run.catch(() => {});
+    return run;
+  }
+  private async touch(id: string) {
+    const now = new Date(this.now());
+    await utimes(join(this.root, id, 'manifest.json'), now, now);
+  }
 
   command(input: VideoUploadCommand): Promise<VideoUploadReceipt> {
     const command = VideoUploadCommandSchema.parse(input);
-    const run = this.tail.then(() => this.apply(command));
-    this.tail = run.catch(() => {});
-    return run;
+    return this.serial(async () => {
+      const receipt = await this.apply(command);
+      if (command.action !== 'cancel') await this.touch(command.videoId);
+      return receipt;
+    });
   }
   private async manifest(id: string): Promise<Manifest> {
     VideoIdSchema.parse(id);
     try {
-      return JSON.parse(
+      return ManifestSchema.parse(JSON.parse(
         await readFile(join(this.root, id, 'manifest.json'), 'utf8'),
-      );
+      ));
     } catch {
       throw new Error(
         'This video is no longer on the computer. Remove it and attach it again.',
       );
     }
   }
+
+  /** Upload staging and analysis frames only; chat retains its own adopted clip. */
+  sweep(): Promise<{ abandoned: number; caches: number }> {
+    return this.serial(() => this.sweepIdle());
+  }
+  private async sweepIdle(keepId?: string): Promise<{ abandoned: number; caches: number }> {
+    const removed = { abandoned: 0, caches: 0 };
+    await mkdir(this.root, { recursive: true, mode: 0o700 });
+    for (const entry of await readdir(this.root, { withFileTypes: true })) {
+      const id = entry.name;
+      if (!entry.isDirectory() || !VideoIdSchema.safeParse(id).success || this.options.inUse?.(id)) continue;
+      const dir = join(this.root, id);
+      const info = await lstat(join(dir, 'manifest.json')).catch((error: NodeJS.ErrnoException) => {
+        if (error.code !== 'ENOENT') throw error;
+      });
+      if (!info) {
+        // Retry interrupted creation immediately only for the upload being resumed.
+        if ((id === keepId || this.now() - (await stat(dir)).mtimeMs > DAY_MS)
+          && (await readdir(dir)).every(name => name === 'upload.part' || name === 'manifest.tmp')) {
+          await rm(dir, { recursive: true, force: true });
+          removed.abandoned++;
+        }
+        continue;
+      }
+      if (id === keepId || !info.isFile()) continue;
+      const m = await this.manifest(id).catch(() => undefined);
+      if (!m || this.now() - Math.max(m.created, info.mtimeMs) <= (m.ready ? 7 : 1) * DAY_MS) continue;
+      await rm(dir, { recursive: true, force: true });
+      removed[m.ready ? 'caches' : 'abandoned']++;
+    }
+    return removed;
+  }
+
   private async apply(c: VideoUploadCommand): Promise<VideoUploadReceipt> {
     const dir = join(this.root, c.videoId);
     const receipt = (offset: number, ready = false) => ({
@@ -69,35 +123,15 @@ export class VideoStore {
       throw new Error('Install ffmpeg on your computer to attach videos.');
     await mkdir(this.root, { recursive: true, mode: 0o700 });
     if (c.action === 'start') {
+      await this.sweepIdle(c.videoId);
       let used = 0,
         count = 0;
-      for (const id of await readdir(this.root)) {
-        if (!VideoIdSchema.safeParse(id).success) continue;
-        // A crash between creating the directory and writing its manifest must
-        // not prevent all future uploads. Never discard a published clip here.
-        const orphan = join(this.root, id);
-        const hasManifest = await stat(join(orphan, 'manifest.json')).then(
-          () => true,
-          () => false,
-        );
-        if (!hasManifest) {
-          const published = await stat(join(orphan, 'video.mp4')).then(
-            () => true,
-            () => false,
-          );
-          if (!published) await rm(orphan, { recursive: true, force: true });
-          continue;
-        }
-        const m = await this.manifest(id);
-        if (
-          Date.now() - m.created > (m.ready ? 7 : 1) * 86400_000 &&
-          id !== c.videoId
-        ) {
-          await rm(join(this.root, id), { recursive: true, force: true });
-        } else {
-          used += m.size;
-          count++;
-        }
+      for (const entry of await readdir(this.root, { withFileTypes: true })) {
+        if (!entry.isDirectory() || !VideoIdSchema.safeParse(entry.name).success) continue;
+        const m = await this.manifest(entry.name).catch(() => undefined);
+        if (!m) continue;
+        used += m.size;
+        count++;
       }
       const exists = await stat(dir).then(
         () => true,
@@ -118,7 +152,7 @@ export class VideoStore {
           JSON.stringify({
             name: c.name,
             size: c.size,
-            created: Date.now(),
+            created: this.now(),
             ready: false,
           }),
           { flag: 'wx', mode: 0o600 },
@@ -194,16 +228,17 @@ export class VideoStore {
     return receipt(offset, true);
   }
 
-  async resolve(id: string): Promise<{ path: string; name: string }> {
-    const m = await this.manifest(id);
-    if (!m.ready)
-      throw new Error(
-        'Finish uploading the video before sending this message.',
-      );
-    const path = join(this.root, id, 'video.mp4');
-    if ((await stat(path)).size !== m.size)
-      throw new Error('The saved video is incomplete. Attach it again.');
-    return { path, name: m.name };
+  resolve(id: string): Promise<{ path: string; name: string }> {
+    return this.serial(async () => {
+      const m = await this.manifest(id);
+      if (!m.ready)
+        throw new Error('Finish uploading the video before sending this message.');
+      const path = join(this.root, id, 'video.mp4');
+      if ((await stat(path)).size !== m.size)
+        throw new Error('The saved video is incomplete. Attach it again.');
+      await this.touch(id);
+      return { path, name: m.name };
+    });
   }
 }
 

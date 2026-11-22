@@ -1,7 +1,7 @@
 import { constants, createReadStream, createWriteStream } from 'node:fs';
 import { Transform } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
-import { mkdir, readFile, writeFile, readdir, stat, open, rename, rm, realpath, link, copyFile, lstat } from 'node:fs/promises';
+import { mkdir, readFile, writeFile, readdir, stat, open, rename, rm, realpath, link, copyFile, lstat, utimes } from 'node:fs/promises';
 import { createHash } from 'node:crypto';
 import { execFile, spawnSync } from 'node:child_process';
 import { promisify } from 'node:util';
@@ -97,7 +97,14 @@ export class AttachmentStore {
   /** The upload protocol shared by the relay and the loopback route. */
   command(input: FileUploadCommand): Promise<FileUploadReceipt> {
     const command = FileUploadCommandSchema.parse(input);
-    return this.serial(() => this.apply(command));
+    return this.serial(async () => {
+      const receipt = await this.apply(command);
+      if (command.action !== 'cancel') {
+        const now = new Date(this.now());
+        await utimes(join(this.root, command.fileId, 'manifest.json'), now, now);
+      }
+      return receipt;
+    });
   }
 
   private async manifest(id: string): Promise<Manifest> {
@@ -112,6 +119,8 @@ export class AttachmentStore {
   private async writeManifest(m: Manifest) {
     const dir = join(this.root, m.id);
     await writeFile(join(dir, 'manifest.tmp'), JSON.stringify(m), { mode: 0o600 });
+    const now = new Date(this.now());
+    await utimes(join(dir, 'manifest.tmp'), now, now);
     await fsyncFile(join(dir, 'manifest.tmp'));
     await rename(join(dir, 'manifest.tmp'), join(dir, 'manifest.json'));
     await fsyncDir(dir);
@@ -132,24 +141,51 @@ export class AttachmentStore {
   }
 
   /** Remove what nobody will come back for. Accepted, referenced content is never touched. */
-  async sweep(): Promise<void> {
+  sweep(): Promise<{ abandoned: number; caches: number }> {
+    return this.serial(() => this.sweepIdle());
+  }
+
+  private async sweepIdle(keepId?: string): Promise<{ abandoned: number; caches: number }> {
+    const removed = { abandoned: 0, caches: 0 };
     await mkdir(this.root, { recursive: true, mode: 0o700 });
-    for (const id of await readdir(this.root)) {
-      if (!ChatAttachmentIdSchema.safeParse(id).success) continue;
+    for (const entry of await readdir(this.root, { withFileTypes: true })) {
+      const id = entry.name;
+      if (!entry.isDirectory() || !ChatAttachmentIdSchema.safeParse(id).success) continue;
       const path = join(this.root, id);
-      if (!(await stat(join(path, 'manifest.json')).catch(() => undefined))) {
+      const manifestInfo = await lstat(join(path, 'manifest.json')).catch((error: NodeJS.ErrnoException) => {
+        if (error.code !== 'ENOENT') throw error;
+      });
+      if (!manifestInfo) {
         // Recover a crash before the initial manifest was published.
-        if (!(await readdir(path)).some(name => name.startsWith('content')))
+        if ((id === keepId || this.now() - (await stat(path)).mtimeMs > ABANDONED_MS)
+          && (await readdir(path)).every(name => name === 'upload.part' || name === 'manifest.tmp')) {
           await rm(path, { recursive: true, force: true });
+          removed.abandoned++;
+        }
         continue;
       }
+      if (id === keepId || !manifestInfo.isFile()) continue;
       const m = await this.manifest(id).catch(() => undefined);
       if (!m || m.deleted) continue;
       // A reference to a request this computer no longer knows (an acceptance that never committed) does not retain content.
       const referenced = m.refs.some(ref => this.retained ? this.retained(ref) : true);
-      const abandoned = this.now() - m.created > ABANDONED_MS && (!m.ready || !referenced);
-      if (abandoned) await rm(path, { recursive: true, force: true });
+      const idle = this.now() - Math.max(m.created, manifestInfo.mtimeMs) > ABANDONED_MS;
+      if (idle && !referenced) {
+        await rm(path, { recursive: true, force: true });
+        removed.abandoned++;
+      } else if (idle && m.ready && m.preview) {
+        // The preview bytes are already in the manifest. This is only ffmpeg's scratch file.
+        const preview = join(path, 'preview.jpg');
+        const previewInfo = await lstat(preview).catch((error: NodeJS.ErrnoException) => {
+          if (error.code !== 'ENOENT') throw error;
+        });
+        if (previewInfo?.isFile()) {
+          await rm(preview);
+          removed.caches++;
+        }
+      }
     }
+    return removed;
   }
 
   private async pending(): Promise<{ count: number; bytes: number }> {
@@ -178,7 +214,7 @@ export class AttachmentStore {
     }
     await mkdir(this.root, { recursive: true, mode: 0o700 });
     if (c.action === 'start') {
-      await this.sweep();
+      await this.sweepIdle(c.fileId);
       if (!(await stat(dir).catch(() => undefined))) {
         const { count, bytes } = await this.pending();
         if (count >= PENDING_MAX_COUNT || bytes + c.size > PENDING_MAX_BYTES)

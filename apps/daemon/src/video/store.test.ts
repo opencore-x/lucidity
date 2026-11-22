@@ -1,12 +1,118 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, mkdir, writeFile, readFile, rm } from 'node:fs/promises';
+import { mkdtemp, mkdir, writeFile, readFile, rm, stat, utimes, symlink } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { execFileSync } from 'node:child_process';
 import { VideoStore } from './store.js';
+import { AttachmentStore } from '../attachments/store.js';
+import { attachmentInUse } from '../attachments/cleanup.js';
+import { RuntimeStore } from '../runtimeStore.js';
+import { uuidv7 } from 'uuidv7';
 import { VideoUploadCommandSchema, CodeRequestSchema } from '@lucidity/shared';
+
+const DAY = 86400_000;
+async function cachedVideo(root: string, created: number, ready = true) {
+  const id = randomUUID(), dir = join(root, id);
+  await mkdir(dir, { recursive: true });
+  await writeFile(join(dir, 'manifest.json'), JSON.stringify({ name: 'clip.mp4', size: 3, created, ready }));
+  await writeFile(join(dir, ready ? 'video.mp4' : 'upload.part'), 'abc');
+  await utimes(join(dir, 'manifest.json'), new Date(created), new Date(created));
+  return id;
+}
+
+test('periodic video cleanup expires staging and frames, preserving the retained chat copy', async t => {
+  const root = await mkdtemp(join(tmpdir(), 'lucid-video-cleanup-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  let clock = Date.now();
+  const videos = new VideoStore(join(root, 'videos'), { now: () => clock });
+  const attachments = new AttachmentStore(join(root, 'attachments'), { now: () => clock, previews: false });
+  const completed = await cachedVideo(videos.root, clock);
+  const partial = await cachedVideo(videos.root, clock, false);
+  const frames = join(videos.root, completed, 'frames-example');
+  await mkdir(frames); await writeFile(join(frames, 'frame.jpg'), 'scratch');
+  await attachments.adopt({ id: completed, path: join(videos.root, completed, 'video.mp4'), name: 'clip.mp4' });
+  await attachments.bind([completed], uuidv7());
+  clock += DAY + 1;
+  assert.deepEqual(await videos.sweep(), { abandoned: 1, caches: 0 });
+  await assert.rejects(stat(join(videos.root, partial)), { code: 'ENOENT' });
+  clock += 6 * DAY;
+  assert.deepEqual(await videos.sweep(), { abandoned: 0, caches: 1 });
+  await assert.rejects(stat(frames), { code: 'ENOENT' });
+  assert.deepEqual(await attachments.sweep(), { abandoned: 0, caches: 0 });
+  assert.equal(await readFile(join(attachments.root, completed, 'content.mp4'), 'utf8'), 'abc');
+  assert.equal((await attachments.references([completed]))[0]!.id, completed);
+});
+
+test('video cleanup uses persisted activity for resumed uploads and recently read clips', async t => {
+  const root = await mkdtemp(join(tmpdir(), 'lucid-video-activity-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  let clock = Date.now();
+  const options = { now: () => clock };
+  const store = new VideoStore(root, options);
+  const partial = await cachedVideo(root, clock, false);
+  const completed = await cachedVideo(root, clock);
+  clock += 8 * DAY;
+  const reading = store.resolve(completed);
+  const resume = store.command({ action: 'start', videoId: partial, name: 'clip.mp4', size: 3 });
+  const sweeping = store.sweep();
+  await reading;
+  assert.equal((await resume).offset, 3);
+  assert.deepEqual(await sweeping, { abandoned: 0, caches: 0 });
+  const restarted = new VideoStore(root, options);
+  clock += 23 * 60 * 60_000;
+  assert.deepEqual(await restarted.sweep(), { abandoned: 0, caches: 0 });
+  clock += 2 * 60 * 60_000;
+  assert.deepEqual(await restarted.sweep(), { abandoned: 1, caches: 0 });
+  clock += 6 * DAY;
+  assert.deepEqual(await restarted.sweep(), { abandoned: 0, caches: 1 });
+});
+
+test('queued and active requests protect video caches until every referencing turn finishes', async t => {
+  const root = await mkdtemp(join(tmpdir(), 'lucid-video-active-'));
+  let clock = Date.now();
+  const runtime = new RuntimeStore(join(root, 'runtime.sqlite'));
+  t.after(async () => { runtime.close(); await rm(root, { recursive: true, force: true }); });
+  const store = new VideoStore(join(root, 'videos'), { now: () => clock, inUse: id => attachmentInUse(runtime, id) });
+  const videoId = await cachedVideo(store.root, clock);
+  const attachment = { id: videoId, name: 'clip.mp4', size: 3, mediaType: 'video/mp4', sha256: 'a'.repeat(64), origin: 'upload' };
+  const requests = [uuidv7(), uuidv7()];
+  for (const id of requests) {
+    runtime.accept({ id, senderKind: 'human', kind: 'code', repoId: 'repo', workerId: uuidv7(), stream: true, prompt: 'watch' });
+    runtime.append(id, { type: 'queue_state', state: 'queued', at: clock });
+    runtime.set('request-attachments', id, [attachment]);
+  }
+  runtime.append(requests[1]!, { type: 'queue_state', state: 'running', at: clock });
+  clock += 8 * DAY;
+  assert.deepEqual(await store.sweep(), { abandoned: 0, caches: 0 });
+  runtime.append(requests[1]!, { type: 'done', text: 'done' });
+  assert.deepEqual(await store.sweep(), { abandoned: 0, caches: 0 }, 'the queued request still needs the cache');
+  runtime.append(requests[0]!, { type: 'done', text: 'done' });
+  assert.deepEqual(await store.sweep(), { abandoned: 0, caches: 1 });
+});
+
+test('cleanup leaves malformed records and symlinks alone, and expires only idle creation remnants', async t => {
+  const root = await mkdtemp(join(tmpdir(), 'lucid-video-unknown-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  let clock = Date.now();
+  const store = new VideoStore(join(root, 'videos'), { now: () => clock });
+  const malformed = await cachedVideo(store.root, clock);
+  await writeFile(join(store.root, malformed, 'manifest.json'), '{}');
+  const fresh = join(store.root, randomUUID());
+  await mkdir(fresh); await writeFile(join(fresh, 'upload.part'), '');
+  const published = join(store.root, randomUUID());
+  await mkdir(published); await writeFile(join(published, 'video.mp4'), 'preserve');
+  const outside = join(root, 'outside');
+  await mkdir(outside); await writeFile(join(outside, 'upload.part'), 'preserve');
+  await symlink(outside, join(store.root, randomUUID()));
+  assert.deepEqual(await store.sweep(), { abandoned: 0, caches: 0 });
+  clock += 8 * DAY;
+  assert.deepEqual(await store.sweep(), { abandoned: 1, caches: 0 });
+  assert.equal(await readFile(join(store.root, malformed, 'video.mp4'), 'utf8'), 'abc');
+  assert.equal(await readFile(join(published, 'video.mp4'), 'utf8'), 'preserve');
+  assert.equal(await readFile(join(outside, 'upload.part'), 'utf8'), 'preserve');
+});
 
 test('a crash during upload creation does not block later uploads', async () => {
   const root = await mkdtemp(join(tmpdir(), 'lucid-video-'));
