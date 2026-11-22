@@ -70,3 +70,19 @@ fixed tester feed and identity across versions. Keep native acceptance receipts
 with the exact commit, installer hashes, before/after versions and tested profile
 checks. A successful signed-out upgrade does not verify authenticated credential
 retention or active-work recovery; report those limits separately.
+
+## Microsoft Store preparation
+
+The desktop skips its NSIS updater when Electron reports
+[`process.windowsStore`](https://www.electronjs.org/docs/latest/api/process#processwindowsstore-readonly),
+including when an old `app-update.yml` is present. Store delivery must manage
+updates for that installation; this guard does not create a Store package.
+
+The pinned electron-builder 26.18.0 schema has an `appx` target and no `msix`
+configuration. The [MSIX documentation](https://www.electron.build/docs/msix/)
+currently describes the unreleased v27 target. Do not upgrade the packaging
+dependency or rename an installer extension to claim MSIX support. A Store
+packaging change still needs the assigned Partner Center identity/publisher,
+native package validation, daemon setup/permissions acceptance and migration of
+the existing desktop profile. Store certification, signing and a real Store
+install/upgrade remain unverified.
