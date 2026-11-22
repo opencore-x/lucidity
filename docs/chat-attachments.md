@@ -15,7 +15,7 @@ ChatAttachment = {
   id: string;            // uuid: the upload's fileId, or a daemon-minted uuidv7 for imports
   name: string;          // display name, no slashes or control characters, <= 180 chars
   mediaType: string;     // MIME type
-  size: number;          // bytes, <= FILE_UPLOAD_MAX_BYTES (100 MiB)
+  size: number;          // bytes, <= ATTACHMENT_MAX_BYTES, which covers FILE_UPLOAD_MAX_BYTES and the per-clip VIDEO_MAX_BYTES (both 100 MiB; the video cache's 500 MiB is a total, not a clip size)
   sha256: string;        // content digest, hex; cache key and read integrity check
   origin: 'upload' | 'generated';   // a person attached it, or an agent delivered it
   caption?: string;      // <= 1000 chars
@@ -68,7 +68,8 @@ Only the controlling device may delete (the relay already blocks observers from 
 - `accepted` stream frame: `attachments?: ChatAttachment[]`, the resolved uploads of that request, in `uploadedImages` then `uploadedFiles` then `videos` order. Replays and `pull` carry it unchanged.
 - `attachment` stream frame: `{ type: 'attachment', requestId, attachment }`, emitted when an agent's `attach_file` succeeds. Logged with a `seq` like every other frame, so it survives reconnects and appears in history frames.
 - `WorkspaceRun.attachments?: ChatAttachment[]` in Code history (`workspaces` `history` snapshots): the person's attachments for that run. Generated attachments are the `attachment` frames inside `frames`.
-- `AskRequest.uploadedImages?: string[]`: Ask accepts prepared images by id; the `accepted` frame returns their references.
+- `AskRequest.uploadedImages?`, `uploadedFiles?`, `videos?`: Ask accepts every attachment type by id and the `accepted` frame returns their references. Photos always work. Documents and clips need the computer's chat agent (`agentMode` other than `off`), which is what gives Ask file tools; without it the daemon refuses the request **before** acceptance with `Cannot accept this request safely: This chat can only look at photos on this computer…`, and the client keeps its draft. Planning requests (`dayPlan`, `projectPlan`) take photos only. Queued Ask drafts return `uploadedFiles` metadata the same way Code drafts do.
+- `SteerRequest.uploadedImages?`, `uploadedFiles?`: a live instruction can carry prepared uploads (no videos). They bind to the **target turn**, so reads use the target's `requestId`. The history entry under `WorkspaceRun.steering[].attachments` carries the references; a queued message absorbed as steering carries its own `attachments` the same way.
 
 The `artifact` frame and `Artifact` type remain in the shared schema for one release so existing clients compile, but the daemon no longer emits them.
 
@@ -78,7 +79,12 @@ The MCP tool keeps its signature, `attach_file(path, project?, caption?)`, and r
 
 ### Loopback routes
 
-On the daemon's local server (`127.0.0.1`, port in `~/.lucidity/editor-endpoint.json`, bearer token in `~/.lucidity/chat-token`), three `POST` routes with `Content-Type: application/json`, `Authorization: Bearer <token>`, `X-Lucidity-Computer: <computerId>` and no `Origin` header:
+On the daemon's local server (`127.0.0.1`, port in `~/.lucidity/editor-endpoint.json`, bearer token in `~/.lucidity/chat-token`), three `POST` routes with `Content-Type: application/json`, `Authorization: Bearer <token>`, `X-Lucidity-Computer: <computerId>`, no `Origin` header, **and one proof of the signed-in account**. The token file only proves access to the local user account, and a desktop signed into a different Lucidity account on the same machine can read it, so each request must also carry one of:
+
+- `X-Lucidity-Account: sha256(apiUrl + "\n" + apiKey)`, for a process that holds the pairing key (the MCP server sends this, like `/agents`).
+- `X-Lucidity-Attachment-Session: <token>`, for a desktop or other client that never sees the key. The client sends `{ kind: 'attachment-session' }` over the relay and receives `{ kind: 'attachment-session', token, expiresAt }`; the daemon mints it only for a device the relay admitted to this account's room, so holding it proves the account. Tokens live one hour, at most 64 at once, and are not refreshed on use: ask for a new one before `expiresAt`, and treat a 403 as the cue to re-mint once and otherwise fall back to the relay. Observers may request a session (it is a read-only kind).
+
+Client binding, in order: confirm presence shows this computer (`presence.computer.id === editor-endpoint.json computerId`), hold a live session token, then use the routes below. Any 401 or 403 means use the relay for that request.
 
 | Route | Body | Reply |
 |---|---|---|
