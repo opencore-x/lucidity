@@ -2,7 +2,8 @@ import assert from 'node:assert/strict';
 import { setTimeout as delay } from 'node:timers/promises';
 
 // Two deliberately small real-provider turns, with no requested file or external changes.
-export async function activeAiAcceptance({ uuidv7, replies, events, socket }) {
+export async function activeAiAcceptance({ provider = 'codex', uuidv7, replies, events, socket }) {
+  assert.ok(['codex', 'claude'].includes(provider), 'Unsupported acceptance provider');
   const first = uuidv7(), second = uuidv7();
   const send = value => socket().send(JSON.stringify(value));
   const frames = id => events.get(id) ?? [];
@@ -19,7 +20,7 @@ export async function activeAiAcceptance({ uuidv7, replies, events, socket }) {
     }
     throw Error(`Timed out waiting for ${label}`);
   }
-  const base = { kind: 'code', senderKind: 'human', repoId: 'acceptance', mode: 'in-place', provider: 'codex', stream: true, queue: true };
+  const base = { kind: 'code', senderKind: 'human', repoId: 'acceptance', mode: 'in-place', provider, stream: true, queue: true };
   const prompt = token => `This is an isolated acceptance test. Reply with exactly ${token}. Do not use tools, inspect files, change files, create commits, update metadata or contact anyone. No explanation.`;
   const release = async () => {
     for (const id of [first, second]) if (!terminal(id) && socket()?.readyState === 1)
@@ -27,11 +28,11 @@ export async function activeAiAcceptance({ uuidv7, replies, events, socket }) {
   };
   try {
     const discovery = uuidv7();
-    send({ id: discovery, kind: 'models', provider: 'codex' });
+    send({ id: discovery, kind: 'models', provider });
     const available = await until(() => replies.get(discovery), 'provider authentication and model discovery');
     assert.equal(available.kind, 'models', available.message ?? 'Provider discovery failed');
     assert.ok(available.models.length > 0, 'Provider must return available models');
-    console.log('Codex authentication and model discovery passed before dispatch.');
+    console.log(`${provider} authentication and model discovery passed before dispatch.`);
     send({ ...base, id: first, prompt: prompt('LUCIDITY_FIRST_OK') });
     send({ ...base, id: second, afterRequestId: first, prompt: prompt('LUCIDITY_SECOND_OK') });
     await until(() => frames(first).some(f => f.type === 'queue_state' && f.state === 'running')
@@ -74,7 +75,7 @@ export async function activeAiAcceptance({ uuidv7, replies, events, socket }) {
         assert.equal(replay.sessionId, saved[index].sessionId);
         assert.equal(replay.seq, saved[index].seq);
       }
-      console.log('Real Codex first turn and queued continuation completed; durable results replayed after replacement.');
+      console.log(`Real ${provider} first turn and queued continuation completed; durable results replayed after replacement.`);
     },
   };
 }

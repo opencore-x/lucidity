@@ -264,6 +264,14 @@ The same scenario also passed on macOS arm64, Node 22.17.0, with the same archiv
 The process exited 0 and removed the successful fixture and temporary login copy.
 Mac log: `.context/managed-ai-reconnect-mac-d4e7c7c5.log`.
 
+The provider-selectable harness also passed Claude Agent SDK 0.3.287 on Windows
+x64, Node 22.23.5, using that same archive. Authentication/model discovery,
+first-turn drain, queued continuation in the same Claude session, both relay
+disconnects and receipt replay after update/rollback passed. The run exited 0
+and removed the fixture and copied `.credentials.json`. Log:
+`.context/windows-transfer/managed-claude-reconnect-d4e7c7c5.log`.
+This covers an isolated Windows Claude account, not Mac Keychain authentication.
+
 The preceding archive failed the Windows continuation with a provider-readiness
 error: restored work started before asynchronous provider discovery finished.
 The fix keeps accepted work queued and cancellable during discovery, then uses

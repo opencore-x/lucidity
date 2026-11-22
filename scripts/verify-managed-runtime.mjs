@@ -17,7 +17,10 @@ assert.ok(npmCli?.endsWith('npm-cli.js'), 'Run with npm or set TEST_NPM_CLI');
 const sourceManifest = JSON.parse(await readFile(join(root, 'npm/package.json'), 'utf8'));
 const activeAi = process.argv.includes('--active-ai');
 const activeWork = activeAi || process.argv.includes('--active-work');
-assert.ok(!activeAi || process.env.TEST_CODEX_AUTH_FILE, '--active-ai requires TEST_CODEX_AUTH_FILE');
+const provider = process.env.TEST_AI_PROVIDER ?? 'codex';
+assert.ok(['codex', 'claude'].includes(provider), 'TEST_AI_PROVIDER must be codex or claude');
+const authFile = provider === 'claude' ? process.env.TEST_CLAUDE_AUTH_FILE : process.env.TEST_CODEX_AUTH_FILE;
+assert.ok(!activeAi || authFile, `--active-ai requires TEST_${provider.toUpperCase()}_AUTH_FILE`);
 const connectionLoss = process.argv.includes('--connection-loss');
 assert.ok(!connectionLoss || activeWork, '--connection-loss requires --active-work or --active-ai');
 const args = process.argv.slice(2).filter(arg => !['--active-work', '--connection-loss', '--active-ai'].includes(arg));
@@ -27,6 +30,8 @@ const parent = process.platform === 'win32' ? join(process.env.LOCALAPPDATA, 'Lu
 await mkdir(parent, { recursive: true });
 const directory = await realpath(await mkdtemp(join(parent, 'lucidity-packaged-update-')));
 const home = join(directory, 'home'), state = join(home, '.lucidity'), store = join(directory, 'runtimes');
+const providerHome = join(home, provider === 'claude' ? '.claude' : '.codex');
+const isolatedAuth = join(providerHome, provider === 'claude' ? '.credentials.json' : 'auth.json');
 let host, journal, relay, active, activation, passed = false;
 const server = createServer((_req, res) => { res.writeHead(404, { 'Content-Type': 'application/json' }); res.end('{}'); });
 const listen = (server) => new Promise((done, reject) => { server.once('error', reject); server.listen(0, '127.0.0.1', done); });
@@ -51,9 +56,9 @@ try {
   const { uuidv7 } = require('uuidv7');
   await mkdir(state, { recursive: true });
   if (activeAi) {
-    await mkdir(join(home, '.codex'), { mode: 0o700 });
-    await copyFile(process.env.TEST_CODEX_AUTH_FILE, join(home, '.codex/auth.json'));
-    await chmod(join(home, '.codex/auth.json'), 0o600);
+    await mkdir(providerHome, { mode: 0o700 });
+    await copyFile(authFile, isolatedAuth);
+    await chmod(isolatedAuth, 0o600);
   }
   const workspace = join(directory, 'workspace'); await mkdir(workspace);
   execFileSync('git', ['init', '--quiet', workspace]);
@@ -68,7 +73,7 @@ try {
   const key = 'luc_packaged_acceptance_not_a_real_credential';
   await writeFile(join(state, 'config.json'), JSON.stringify({ apiUrl: `http://127.0.0.1:${port}`, apiKey: key,
     machineName: 'Packaged update acceptance', delivery: 'stdout', scheduledWork: false, weeklyReview: false,
-    ...(activeAi ? { codeProvider: 'codex', chatProvider: 'codex' } : {}),
+    ...(activeAi ? { codeProvider: provider, chatProvider: provider } : {}),
     repos: [{ id: 'acceptance', path: workspace }], repoRoots: [], allowInPlace: true,
     capabilities: { tasks: false, memory: false, connected: false }, chatPort }), { mode: 0o600 });
   const marker = join(state, 'acceptance-preserve.txt'); await writeFile(marker, 'preserve local state');
@@ -159,7 +164,7 @@ try {
     environment, onStatus: status => phases.push(status.phase),
   });
   await supervisor.boot(); assert.equal(host.ready, true);
-  if (activeWork) active = await (activeAi ? activeAiAcceptance : activeShellAcceptance)({ workspace, uuidv7, replies, events, socket: () => connection });
+  if (activeWork) active = await (activeAi ? activeAiAcceptance : activeShellAcceptance)({ workspace, provider, uuidv7, replies, events, socket: () => connection });
   if (connectionLoss) await active.reconnect(disconnectRelay);
   journal.recordClient({ deviceId: 'acceptance-phone', releaseId: 'fixture-1' });
   journal.recordStaged(releases[1], environment);
@@ -195,7 +200,7 @@ try {
   await host?.quiesce().catch(() => {});
   let stopped = true;
   try { await host?.stop(); } catch { stopped = false; }
-  if (activeAi) await rm(join(home, '.codex/auth.json'), { force: true });
+  if (activeAi) await rm(isolatedAuth, { force: true });
   journal?.close();
   for (const socket of relay?.clients ?? []) socket.terminate();
   relay?.close(); server.closeAllConnections(); await close(server);
