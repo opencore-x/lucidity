@@ -50,7 +50,8 @@ async function digests(path: string) {
   return { sha256: sha.digest('hex'), md5: md5.digest('hex') };
 }
 async function fsyncFile(path: string) {
-  const file = await open(path, 'r');
+  // Windows FlushFileBuffers requires write access; r+ preserves the existing bytes.
+  const file = await open(path, process.platform === 'win32' ? 'r+' : 'r');
   try { await file.sync(); } finally { await file.close(); }
 }
 /** A rename is only durable once its directory is synced. Some platforms refuse to sync a directory; that is not fatal. */
