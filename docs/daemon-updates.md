@@ -271,7 +271,24 @@ first-turn drain, queued continuation in the same Claude session, both relay
 disconnects and receipt replay after update/rollback passed. The run exited 0
 and removed the fixture and copied `.credentials.json`. Log:
 `.context/windows-transfer/managed-claude-reconnect-d4e7c7c5.log`.
-This covers an isolated Windows Claude account, not Mac Keychain authentication.
+The same Claude scenario now passes on macOS arm64 with an isolated credential
+file sourced from the existing Keychain login. It also passes `--cold-restart`:
+the fixture closes its journal and replaces all supervisor/host objects, then
+starts the saved healthy runtime and replays both completion receipts unchanged.
+Mac Codex passed this additional scenario too. The accepted catalog/client state,
+failed-version exclusion and local marker survive the journal reopen. These are
+process/journal restarts, not physical computer reboots or installed-account tests.
+Logs: `.context/managed-claude-cold-restart-mac-d4e7c7c5.log` and
+`.context/managed-ai-cold-restart-mac-d4e7c7c5.log`.
+Windows Codex passed the same cold-restart scenario on Node 22.23.5 and removed
+its successful fixture. Log:
+`.context/windows-transfer/managed-codex-cold-restart-d4e7c7c5.log`.
+
+A subsequent Windows Claude cold-restart attempt stopped at subscription
+authentication before dispatching any AI prompt. Its original credential file
+contained an expired access token; the failed fixture's credential copy was
+confirmed removed. The earlier Windows Claude pass remains evidence only for
+that run. Log: `.context/windows-transfer/managed-claude-cold-restart-d4e7c7c5.log`.
 
 The preceding archive failed the Windows continuation with a provider-readiness
 error: restored work started before asynchronous provider discovery finished.
@@ -281,8 +298,8 @@ tests and the daemon build passed, including regressions for successful
 discovery, cancellation while waiting and failed discovery.
 
 These checks use disposable Git workspaces, an isolated provider home with an
-existing authorized Codex login, a local authenticated relay and synthetic
-versions. They do not establish other-provider behavior, uncertain-work recovery,
+existing authorized provider login, a local authenticated relay and synthetic
+versions. They do not establish behavior of providers beyond those tested, uncertain-work recovery,
 historical release compatibility, production
 enrollment, real installed-account upgrades or reboot acceptance. See
 [npm acceptance instructions](../npm/README.md#building-a-release).

@@ -22,9 +22,10 @@ assert.ok(['codex', 'claude'].includes(provider), 'TEST_AI_PROVIDER must be code
 const authFile = provider === 'claude' ? process.env.TEST_CLAUDE_AUTH_FILE : process.env.TEST_CODEX_AUTH_FILE;
 assert.ok(!activeAi || authFile, `--active-ai requires TEST_${provider.toUpperCase()}_AUTH_FILE`);
 const connectionLoss = process.argv.includes('--connection-loss');
+const coldRestart = process.argv.includes('--cold-restart');
 assert.ok(!connectionLoss || activeWork, '--connection-loss requires --active-work or --active-ai');
-const args = process.argv.slice(2).filter(arg => !['--active-work', '--connection-loss', '--active-ai'].includes(arg));
-assert.ok(args.length <= 1 && !args[0]?.startsWith('--'), 'Usage: verify-managed-runtime.mjs [ARCHIVE] [--active-work | --active-ai] [--connection-loss]');
+const args = process.argv.slice(2).filter(arg => !['--active-work', '--connection-loss', '--active-ai', '--cold-restart'].includes(arg));
+assert.ok(args.length <= 1 && !args[0]?.startsWith('--'), 'Usage: verify-managed-runtime.mjs [ARCHIVE] [--active-work | --active-ai] [--connection-loss] [--cold-restart]');
 const archive = resolve(args[0] ?? join(root, `dist/npm-managed/opencorelabs-lucidity-${sourceManifest.version}.tgz`));
 const parent = process.platform === 'win32' ? join(process.env.LOCALAPPDATA, 'LucidityAcceptance') : tmpdir();
 await mkdir(parent, { recursive: true });
@@ -147,7 +148,7 @@ try {
       minimumDaemon: versions[0], recommendedDaemon: artifact.version, supported: true, protocols: [1] })) };
   const payload = Buffer.from(JSON.stringify(catalog));
   journal.acceptManifest(JSON.stringify({ keyId: 'test', payload: payload.toString('base64'), signature: sign(null, payload, pair.privateKey).toString('base64') }), keys);
-  host = new ProcessRuntimeHost({
+  const createHost = () => new ProcessRuntimeHost({
     assertStopped: () => { const lease = new DaemonLease(state); lease.close(); },
     resolveRuntime: async (version) => ({
       ...await preparedDaemonRuntime(store, releases.find((release) => release.version === version)),
@@ -156,6 +157,7 @@ try {
     }),
     execArgv: ['--import', pathToFileURL(preload).href], startupTimeoutMs: 30_000, drainTimeoutMs: activeAi ? 240_000 : undefined,
   });
+  host = createHost();
   // Exercise real packaged startup, relay readiness, shutdown and persisted state.
   // Default mode never opens admission. Active modes exercise shell or opted-in AI work.
   const pausedHost = { start: (version) => host.start(version), stop: () => host.stop(), quiesce: () => host.quiesce(), resume: async () => {} };
@@ -187,6 +189,26 @@ try {
   if (active) await active.afterUpdate();
   await host.quiesce(); await host.stop();
   assert.equal(host.hasProcess, false);
+  if (coldRestart) {
+    // Close the journal and discard all supervisor/host objects. This checks
+    // persisted recovery with a new daemon process, not a physical OS reboot.
+    const saved = journal.read();
+    journal.close();
+    journal = new UpdateJournal(join(directory, 'journal'), { version: versions[0], stateEpoch: original.lucidityUpdate.stateEpoch, channel: 'internal' });
+    assert.deepEqual(journal.read(), saved, 'Reopening must preserve the accepted catalog, clients, selected runtime and failed versions');
+    host = createHost();
+    const restartedHost = activeWork ? host : { start: version => host.start(version), stop: () => host.stop(), quiesce: () => host.quiesce(), resume: async () => {} };
+    const restarted = new UpdateSupervisor(journal, restartedHost, { environment });
+    assert.equal(await restarted.boot(), 'started');
+    assert.equal(acknowledgements.at(-1), versions[1]);
+    assert.equal(journal.read().current.version, versions[1]);
+    assert.ok(journal.read().failedVersions.includes(versions[2]));
+    assert.equal(await readFile(marker, 'utf8'), 'preserve local state');
+    if (active) await active.afterUpdate();
+    await host.quiesce(); await host.stop();
+    assert.equal(host.hasProcess, false);
+    console.log('Cold supervisor/journal recreation preserved the healthy runtime, failed-version exclusion and saved work receipts. OS reboot remains a separate check.');
+  }
   if (connectionLoss) console.log('Relay disconnect/reconnect preserved active work and saved completion receipts across replacement.');
   if (activeAi) console.log('Real-provider queue acceptance passed; isolated account state, synthetic versions and local relay.');
   else console.log(`Packaged startup, replacement and failed-start rollback passed on ${process.platform}/${process.arch}. ${activeWork ? 'Active shell drain, admission blocking and persisted duplicate suppression passed.' : 'Work stayed paused.'} Real daemon code used an isolated home and local relay; no AI requests or production service changes.`);
