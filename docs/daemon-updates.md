@@ -2,6 +2,32 @@
 
 Decision store: Lucidity task #524 (`01a17db6-fbe1-72f4-bbaa-86b28cb68f0a`), agreed on 27 October 2026. The task keeps the product decisions and dated implementation evidence; this document keeps the current technical checkpoint. Dashboard release bubbles and the website changelog are a separate task, #523.
 
+## Current checkpoint, 23 November 2026
+
+PR [#658](https://github.com/opencore-x/lucidity/pull/658) is merged into `dev`
+at `3fe156a3`. Follow-up native checks and desktop Store-updater isolation are in
+[#662](https://github.com/opencore-x/lucidity/pull/662), based on integrated
+candidate `a8b70e37`. The stopped-service migration adapters exist for both Mac
+and Windows; Linux migration and unattended toolchain delivery remain open.
+
+Native Windows cross-version bootstrap acceptance passed Node 22.17.0/npm
+10.9.2 → Node 22.23.5/npm 10.9.9 → rollback, including real Task Scheduler
+launches, exact UTF-16 task restoration and journal preservation. It uses a
+synthetic supervisor and isolated state; see the detailed acceptance below.
+The archived real daemon also passed active-shell drain, relay loss/reconnect,
+replacement and broken-start rollback on Mac and Windows. Neither test proves
+real provider/account/AI queue readiness. Commit `571d24ad` adds native Windows
+coverage for the desktop's signed-capability recovery with a lost shell reply;
+that focused test passed on both OSes.
+
+Next gates are production feed/trust and immutable client enrollment, unattended
+runtime delivery, native installed-account upgrades, real AI queues, reboot and
+mixed-device acceptance. Microsoft company verification and Store packaging are
+still pending. Signed/notarized Mac and unsigned Windows desktop candidates are
+recorded in [desktop distribution](desktop-distribution.md). No production daemon
+was replaced or restarted by these checks. Avoid further large Mac builds while
+disk space is constrained; use Windows for applicable native checks.
+
 ## Doctor capability recovery, 13 November 2026
 
 Task #583 adds the first desktop `!command` recovery path. The encrypted outbox stores a versioned shell intent before capability preflight, with its original ID, account/computer identity, repository/worktree and conversation revision. It records the dispatch attempt before sending. Recovery reads an exact durable shell receipt, including commands outside the displayed history. A recorded command is never executed again. A dispatched command with no trustworthy receipt stays uncertain; this deliberately does not promise exactly-once completion across a crash between saving and spawning.
@@ -12,7 +38,7 @@ Desktop progress distinguishes offline recovery, preparing and active-work drain
 
 `lucidity updates migrate CONFIG` transitions a stopped macOS standalone installation using the existing verified bootstrap and service installer; `CONFIG` must be the prepared `directory/bootstrap.json`. It saves the original service bytes and a resumable migration journal, proves the daemon lease is free, removes the competing login definition, and restores it only if both the managed service and its login definition are absent. Lost registration acknowledgement or a failed start with a registered definition leaves the transaction for reconciliation; it never stops a potentially active managed service or restores two competing login definitions. A loaded legacy service has no trusted drain contract, so migration requests that active work finish and its service be stopped first. The command does not provide unattended migration of a running legacy daemon. Ordinary installation now refuses a leftover standalone definition.
 
-Remaining task #583 acceptance: native service migration and Windows/Linux migration adapters, a released catalog/bootstrap with Doctor support, and bounded AI diagnosis of unfamiliar failures. Mobile has no `shellStart` submission adapter or shell-intent outbox in this checkout; mobile integration remains separate. The pinned supervisor cannot silently upgrade itself. Repair records are bounded at 256 per supervisor journal and currently require a future retention/migration policy; overflow fails closed. Tests and builds here do not authorize deployment, publication, service activation or replay of uncertain commands.
+Remaining task #583 acceptance: real installed-service migration, the Linux migration adapter, a released catalog/bootstrap with Doctor support, and bounded AI diagnosis of unfamiliar failures. Mac/Windows adapter and isolated native results are recorded in the current checkpoint. Mobile has no `shellStart` submission adapter or shell-intent outbox in this checkout; mobile integration remains separate. The pinned supervisor cannot silently upgrade itself. Repair records are bounded at 256 per supervisor journal and currently require a future retention/migration policy; overflow fails closed. Tests and builds here do not authorize deployment, publication, service activation or replay of uncertain commands.
 
 ## Doctor archive confirmation, 14 November 2026
 
@@ -38,7 +64,7 @@ Windows background installation now has a per-user Task Scheduler definition and
 
 On 13 November, a disposable native Windows 10 Pro x64 task passed launch, duplicate-start prevention, child exit-37 recovery after the 60-second wrapper delay and clean exit-0 completion. The test task was removed afterward. This does not verify login/reboot, wrapper-process failure, a real managed daemon update or terminal visibility; those remain acceptance gates. No production service or feed was enabled. Use `node scripts/check-windows-updater.mjs` on Windows after building the daemon to exercise an isolated scheduled task with a synthetic Node child. It uses a unique directory under the user's LocalAppData/LucidityAcceptance, because Windows OpenSSH temporary directories can have ACLs tied to the SSH logon session. It does not use the paired agent's credentials, catalog, queues or profile. Full installer, real-provider and Android acceptance remain separate. Automatic supervisor/runtime replacement remains pending as described below.
 
-## Current checkpoint
+## Historical checkpoint, October 2026
 
 The implementation is being handed off through `feat/daemon-update-acceptance`; task #524 records the final PR and merge references for resuming from a fresh `main` checkout. PR [#491](https://github.com/opencore-x/lucidity/pull/491) merged the ordinary 0.9.6 release preparation at `15d979b0`. Integration commit `30574d39` preserves current main and the update history. Review fix `4c3d9e38` allows automation cancellation while managed updates block new work. The independent control path, compatibility selection, work admission, bootstrap preparation, macOS/Linux service commands, package locks, local signing and phone progress banner are implemented. Automatic updates remain unavailable to installed users until the pending acceptance and production setup below are complete. Nothing was published, no service was restarted and no production signing/enrollment configuration was created.
 
@@ -191,7 +217,7 @@ upgrade checklist open until those checks and unattended delivery are complete.
 ## Remaining integration and release work
 
 - Run the managed archive checks directly on available machines. Docker Desktop is available locally for Linux runtime checks; a systemd VM is still needed for Linux service lifecycle acceptance, and the Windows PC is available for native checks. No CI run or push is needed for local checks.
-- Validate native service installation, restart, interruption and recovery on supported operating systems. Validate Windows background installation and implement a supervisor upgrade/migration path before claiming that coverage.
+- Validate real installed-service start, restart, interruption and recovery on supported operating systems. Mac/Windows stopped-service supervisor migration exists; installed-account acceptance, Linux migration and unattended delivery remain open.
 - Exercise packaged providers with active work, authenticated relay reconnect and replacement. The default packaged test keeps work paused; the optional active-shell check below covers drain and receipt replay. Both use synthetic versions; active AI queues and uncertain-work recovery still need acceptance.
 - Assign immutable native/OTA release IDs through release automation and test actual support declarations using frozen released-client fixtures, including persisted-state compatibility. Validate full phone navigation, Android native status, account changes and reconnects against the hosted relay before enrollment.
 - Integrate the local signing tool into the explicit publication workflow after acceptance. Provision signing keys, feed hosting, key rotation and release channel enrollment. The managed candidate workflow intentionally cannot publish.
@@ -205,7 +231,7 @@ For Linux, run the same managed archive script inside Docker with only scripts, 
 
 Windows needs a Windows VM or machine for process/SQLite/file-lock behavior and the eventual background service integration. macOS mocks and a Linux container do not establish Windows support. The archive test can run there directly with Node and npm; CI is optional orchestration. The Windows PC now passes the active-shell runtime check below. This does not establish installed-service lifecycle acceptance for the same candidate.
 
-Independent work can continue now: extend packaged acceptance from paused startup/replacement to controlled active-work drain, queued-work retention, updater interruption and reconnect; freeze actual client/state compatibility fixtures; and exercise the phone banner and mixed iPhone/iPad releases against a disposable local API/relay. Finish supervisor migration and native Windows background acceptance as separate changes. Production signing/feed setup, API deployment and tester bootstrap follow acceptance, not merely passing synthetic fixtures.
+Independent work can continue now: extend the passing active-shell drain/reconnect acceptance to real AI queues and updater interruption; freeze actual client/state compatibility fixtures; and exercise the phone banner and mixed iPhone/iPad releases against a disposable local API/relay. Finish unattended supervisor delivery and real installed-account acceptance as separate changes. Production signing/feed setup, API deployment and tester bootstrap follow acceptance, not merely passing synthetic fixtures.
 
 The first Docker run passed packaged startup, replacement and failed-start rollback on emulated Linux x64 with Node 24.22.1. Archive SHA-256: `c8c3088ba9aefb84ae67a961d104de34596fee4b77bd2359bca46fcb562750cc`. The container was removed after exit 0; no production credentials or state were mounted. This is runtime coverage only, with the same paused-work and synthetic-version limits as the macOS run. Node 22 Linux coverage remains unverified: its image pull stalled in Docker's credential helper and was stopped; the cached Node 24 image ran successfully.
 

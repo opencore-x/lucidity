@@ -1,5 +1,44 @@
 # Desktop installers and updates
 
+## Current native candidate checkpoint, 23 November 2026
+
+Candidate `a8b70e37a503754bb959f33145fd5f881d00c03d`, tree
+`89ed7a5687aa9e9c166f19309a1c2d7ffed2f8e3`, builds desktop 0.1.2 with Electron
+42.5.0. PR [#658](https://github.com/opencore-x/lucidity/pull/658) merged into
+`dev` at `3fe156a3`; further acceptance and Store updater changes are in
+[#662](https://github.com/opencore-x/lucidity/pull/662). Later test/documentation
+commits do not change the source identity of these retained artifacts.
+
+- Apple Silicon: distribution-signed DMG and ZIP built; the app passed Apple
+  notarization, `codesign --verify --deep --strict`, `xcrun stapler validate` and
+  `spctl --assess --type execute` (Notarized Developer ID).
+- Windows x64: unsigned NSIS acceptance installer built on Windows. Desktop
+  types, 333 tests (one existing Windows skip) and all 12 installer tests passed.
+  Commit `571d24ad` subsequently removed that skip; its focused real-shell
+  capability-recovery/lost-acknowledgement test passed on both Mac and Windows.
+- Both candidates passed signed-out launch, normal quit, and same-version
+  relaunch preserving a file marker and browser storage in isolated profiles.
+  This does not establish login retention, N-to-N+1 upgrade, installer execution,
+  active AI work, reboot or visual correctness. The hidden Windows screenshot
+  attempt timed out; text-based renderer checks passed on retry.
+- Every file listed in both `artifact.json` receipts passed SHA-512 verification.
+  Each installer payload audit checked 114 allowlisted application files.
+
+Mac outputs are under
+`apps/desktop/release/macos-arm64-0.1.2-89ed7a5687aa9e9c166f-installer`.
+Windows outputs remain on the Windows machine under
+`%LOCALAPPDATA%\LucidityAcceptance\native-a8b70e37\source\apps\desktop\release\windows-x64-0.1.2-89ed7a5687aa9e9c166f-installer-unsigned-test`.
+Local logs/receipts are `.context/mac-installer-a8b70e37.log`,
+`.context/native-a8b70e37/mac-launch`, and
+`.context/windows-transfer/{build-native-a8b70e37.log,launch-native-a8b70e37-retry.log,artifact-a8b70e37.json}`.
+
+No installer was published or installed over the user's app. The user requested
+that large local jobs be skipped when Mac disk space is insufficient; Intel Mac
+packaging and additional large Mac builds are deferred (about 5.1 GiB free after
+this build). Continue Windows acceptance and production feed/trust preparation.
+Stable release still requires the matching Intel build, trusted Windows delivery,
+real account/install/upgrade acceptance and exact-candidate release approval.
+
 Source stays in the private repository. The public [opencore-x/lucidity-releases](https://github.com/opencore-x/lucidity-releases) repository was created on 13 November 2026 for installers, updater metadata and release notes. At setup it contains only a README, has no releases, and has Actions disabled. The distribution page links to its release assets. GitHub's generated source archives contain this distribution repository's files only. Never push private source/history or publish a GitHub credential there. Creating the repository does not authorize an unverified release.
 
 The stable app checks at startup, after wake and every 15 minutes. It downloads in the background and installs on normal quit, after the existing draft-save handshake. Closing the desktop does not stop the independently installed computer agent. Checks fail without closing the app; development sessions and unpacked acceptance bundles do not enroll in updates. Windows session-end disables on-quit installation because the OS can terminate an installer during shutdown. Test the next ordinary launch/quit before claiming that recovery works on Windows.
@@ -19,7 +58,7 @@ corepack pnpm --filter @lucidity/desktop package:installer win32 x64
 
 The command requires committed source, retains its commit/tree identity, and refuses to overwrite an existing output. macOS produces DMG and ZIP (the updater needs ZIP); Windows produces a per-user NSIS installer. Neither command uploads files. For local acceptance without a trusted identity, append `--unsigned-test`. These artifacts are labelled test-only and are not release approval. A Mac ad-hoc signature does not establish downloadable-app trust or working Squirrel updates. Distribution requires Developer ID signing/notarization on Mac and an explicit Windows signing decision. The default Windows distribution build requires `LUCIDITY_WINDOWS_PUBLISHER`; unsigned Windows acceptance may be blocked by OS policy. Do not disable Windows protections to make a test pass.
 
-For Mac distribution, configure notarization before building. Use the Keychain profile `lucidity-desktop-notary` after verifying it exists and authenticates with `xcrun notarytool history --keychain-profile lucidity-desktop-notary`. On 21 November 2026, the Developer ID Application certificate was available, but that profile was missing from the login Keychain. Restore it locally with `xcrun notarytool store-credentials "lucidity-desktop-notary"` before packaging; enter credentials only in the terminal. Then use `APPLE_KEYCHAIN_PROFILE=lucidity-desktop-notary corepack pnpm --filter @lucidity/desktop package:installer darwin arm64` (or `x64`). A complete Apple API credential set or Apple ID/app-specific-password/team set is also supported. Do not put credentials in repository files. The packaging entry point rejects missing or incomplete credentials because the pinned builder can otherwise skip notarization with only a warning. Authentication and a working Developer ID identity are prerequisites, not proof that a particular app has passed notarization; verify the resulting app's stapled ticket and Gatekeeper assessment.
+For Mac distribution, use the Keychain profile `lucidity-desktop-notary` after verifying it authenticates with `xcrun notarytool history --keychain-profile lucidity-desktop-notary`. The profile authenticated on 23 November 2026, superseding the 21 November missing-profile report. Use `APPLE_KEYCHAIN_PROFILE=lucidity-desktop-notary corepack pnpm --filter @lucidity/desktop package:installer darwin arm64` (or `x64`). A complete Apple API credential set or Apple ID/app-specific-password/team set is also supported. If credentials need replacing, enter them locally with `xcrun notarytool store-credentials "lucidity-desktop-notary"`; never put them in repository files. The packaging entry point rejects missing or incomplete credentials because the pinned builder can otherwise skip notarization with only a warning. Authentication and a working Developer ID identity are prerequisites, not proof that a particular app has passed notarization; verify the resulting app's stapled ticket and Gatekeeper assessment.
 
 Each OS/architecture has its own metadata filename (`stable-win32-x64.yml`, `stable-darwin-arm64-mac.yml`, `stable-darwin-x64-mac.yml`). These are variants of one stable channel. Upload all validated variants into the same draft GitHub release before making it latest; otherwise a platform can lose its feed. Artifacts and metadata named in `artifact.json` must be uploaded together, including blockmaps. Version numbers must increase for updates; changing only a Git tree does not create an upgrade. Publish no version until its exact candidate passes [prerelease approval](development-workflow.md), native installation and real N-to-N+1 acceptance. Enroll each immutable desktop release ID in the daemon compatibility catalog before delivery. An unsigned test may override its baked feed with `LUCIDITY_DESKTOP_TEST_FEED` (HTTPS only); distribution builds refuse that override.
 
