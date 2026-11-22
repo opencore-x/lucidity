@@ -84,7 +84,14 @@ On the daemon's local server (`127.0.0.1`, port in `~/.lucidity/editor-endpoint.
 - `X-Lucidity-Account: sha256(apiUrl + "\n" + apiKey)`, for a process that holds the pairing key (the MCP server sends this, like `/agents`).
 - `X-Lucidity-Attachment-Session: <token>`, for a desktop or other client that never sees the key. The client sends `{ kind: 'attachment-session' }` over the relay and receives `{ kind: 'attachment-session', token, expiresAt }`; the daemon mints it only for a device the relay admitted to this account's room, so holding it proves the account. Tokens live one hour, at most 64 at once, and are not refreshed on use: ask for a new one before `expiresAt`, and treat a 403 as the cue to re-mint once and otherwise fall back to the relay. Observers may request a session (it is a read-only kind).
 
-Client binding, in order: confirm presence shows this computer (`presence.computer.id === editor-endpoint.json computerId`), hold a live session token, then use the routes below. Any 401 or 403 means use the relay for that request.
+Desktop binding, exactly:
+
+1. Read `~/.lucidity/editor-endpoint.json` (`{ version: 1, computerId, port }`) and `~/.lucidity/chat-token`. Use the loopback only while relay presence shows `presence.computer.id === computerId`, the same gate `connection.ts` applies to editor reads.
+2. Send `{ id, kind: 'attachment-session' }` on the room socket. Keep `token` and `expiresAt` from the `attachment-session` reply in memory for this account only; drop them on sign-out or account switch.
+3. Every loopback request carries `Authorization: Bearer <chat-token>`, `X-Lucidity-Computer: <computerId>`, `X-Lucidity-Attachment-Session: <token>`, `Content-Type: application/json`, and no `Origin`.
+4. On 401 or 403, re-mint once; if that fails, use the relay for the request. Before `expiresAt`, mint again. There is no refresh on use.
+
+The daemon side is `apps/daemon/src/chat/server.ts` (`/attachments/*` checks) and `apps/daemon/src/attachments/sessions.ts`.
 
 | Route | Body | Reply |
 |---|---|---|
@@ -115,6 +122,9 @@ Previews are generated with `ffmpeg` when it is installed, for `image/*` and `vi
 - Unfinished uploads: removed 24 hours after creation. At most 32 unfinished uploads and 1 GiB of partial bytes per account at once.
 - Deleted: the tombstone manifest stays so reads and retries answer consistently.
 - Re-pairing changes `accountHash`, which orphans the directory; this matches memory and the recall index.
+- A reference that names a request this computer does not know (an acceptance that never committed) does not retain content: the sweep treats it as unreferenced.
+
+Durability details: uploads are bound to their request **before** the `accepted` frame is written, and released again if acceptance fails, so a device can read anything an `accepted` frame names. At startup the daemon rebinds from the accepted records (`attachmentBindings` in `runtime.sqlite`) before the first sweep, covering a crash between binding and acceptance. Manifests are fsynced before the rename and the directory is synced after it; the same applies to content renames. Imports copy from the file handle that was opened with `O_NOFOLLOW` and checked, never by path a second time.
 
 History references live in `runtime.sqlite`, which retains frames. The JSONL turn logs under `turns/` are pruned after 24 hours and only feed diagnostic exports; nothing here reads them.
 
