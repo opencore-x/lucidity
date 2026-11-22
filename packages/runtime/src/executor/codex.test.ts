@@ -288,6 +288,41 @@ test('Codex resumes the requested thread, steers the expected turn, and uses the
   await assert.rejects(executor.steer('request', 'late'), /no longer running/);
 });
 
+test('Codex holds an early correction until turn startup supplies its target ID', async () => {
+  let starting!: () => void, release!: () => void;
+  const started = new Promise<void>(resolve => { starting = resolve; });
+  const gate = new Promise<void>(resolve => { release = resolve; });
+  class StartingCodex extends FakeCodex {
+    async request<T>(method: string, params: any): Promise<T> {
+      if (method === 'turn/start') { starting(); await gate; }
+      return super.request<T>(method, params);
+    }
+  }
+  const connection = new StartingCodex();
+  const executor = new CodexExecutor({ connect: () => connection });
+  const running = executor.run({ requestId: 'starting', userPrompt: 'Start work' });
+  try {
+    await started;
+    let settled = false;
+    const images = [{ mediaType: 'image/png' as const, dataBase64: 'aGVsbG8=' }];
+    const correction = executor.steer('starting', 'Use this instead', images);
+    void correction.then(() => { settled = true; }, () => { settled = true; });
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(settled, false, 'starting is not a rejected or already-delivered correction');
+    assert.equal(connection.calls.some(call => call.method === 'turn/steer'), false);
+    release();
+    await correction;
+    assert.equal((await running).text, 'corrected');
+    const calls = connection.calls.filter(call => call.method === 'turn/steer');
+    assert.equal(calls.length, 1);
+    assert.equal(calls[0]!.params.expectedTurnId, 'turn');
+    assert.deepEqual(calls[0]!.params.input, [
+      { type: 'image', url: 'data:image/png;base64,aGVsbG8=' },
+      { type: 'text', text: 'Use this instead', text_elements: [] },
+    ]);
+  } finally { release(); connection.close(); await running.catch(() => {}); await executor.dispose(); }
+});
+
 test('API-key authentication fails before creating any thread', async () => {
   const connection = new FakeCodex();
   connection.accountType = 'apiKey';

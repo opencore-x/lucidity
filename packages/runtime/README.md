@@ -80,6 +80,32 @@ and authenticated provider smoke checks. Keep changes reviewable in one PR. Neve
 against a PATH-selected Codex. Model availability, shared login state, and provider-side behavior
 can still change independently of the local package pin.
 
+## Correction diagnostics
+
+Corrections to an owned turn wait for provider startup before delivery. Cancellation
+or shutdown releases that wait without sending the correction. Adapters expose a
+local `steeringState(requestId)` snapshot through the daemon's executor wrappers.
+
+The daemon writes one `[steering]` JSON record per provider attempt, with the target
+request ID, control ID when available, provider, timestamp, elapsed milliseconds,
+lifecycle state before/after, and accepted/not-running/failed outcome. Codex RPC
+failures retain the method, numeric error code and rejected/timeout/disconnected
+category. Unknown errors remain unknown; raw error messages, prompt text and image
+payloads are excluded. A logging failure cannot change correction delivery.
+
+Both providers are checked, so a non-owning provider's `not_running` record is
+normal. Correlate the owning attempt with the same request/control ID and existing
+`[provider-session]` startup timing. A missing live handle does not by itself
+establish whether the turn is finished or still in daemon preparation. Inspect the
+turn's queue/event history before drawing that conclusion. Diagnostic records are
+local daemon logs, not an additional cloud upload.
+
+Daemons advertise `steer-unavailable-receipt` only when the generic unavailable
+response means neither provider owned the target. Desktop composer sends may
+queue a new message after that confirmed rejection. Older daemons hide arbitrary
+provider failures behind the same message, so their rejections must not trigger
+an automatic resend. Timeouts and other uncertain outcomes never trigger it.
+
 ## Restart inspection
 
 Adapters expose `recoveryCapability`, `inspect(ref, { cwd, timeoutMs })`, and a

@@ -227,6 +227,7 @@ export class ClaudeAgentExecutor implements AgentExecutor {
     this.sessions = new RetainedSessions((s) => s.close(), (s) => s.isConnected, options.sessionRetention, options.onSessionEvent);
   }
 
+  steeringState(requestId: string) { return this.turns.state(requestId); }
   steer(requestId: string, text: string, images?: ExecutorRunInput['images']) {
     return this.turns.steer(requestId, text, images);
   }
@@ -413,7 +414,7 @@ export class ClaudeAgentExecutor implements AgentExecutor {
       const update = message({ userPrompt: text, images }, 'now');
       pending.add(update.uuid!);
       session!.send(update);
-    });
+    }, { waitForReady: !command });
     const toolNames = new Map<string, string>();
     let initial = message(input);
     try {
@@ -464,6 +465,7 @@ export class ClaudeAgentExecutor implements AgentExecutor {
       input.onRecovery?.({ turnId: initial.uuid, inspectionDisabled: !!command });
       session.send(initial);
       ready = true;
+      owner.ready();
       for await (const event of session.events()) {
         owner.check();
         if (event.type === 'system' && event.subtype === 'background_tasks_changed') {

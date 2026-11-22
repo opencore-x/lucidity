@@ -546,7 +546,7 @@ async function dispatchParsedRequest(req: HarnessRequest, deps: DispatchDeps): P
     const result = deps.controls
       ? await deps.controls.once(req.id, JSON.stringify(req), async () => {
           if (control.kind === 'steer')
-            await deps.controls!.steer(control.targetId, steering!.prompt, steering!.images);
+            await deps.controls!.steer(control.targetId, steering!.prompt, steering!.images, control.id);
           else
             deps.controls!.approve(
               control.targetId,
