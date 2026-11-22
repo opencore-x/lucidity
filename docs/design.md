@@ -1,8 +1,31 @@
 # Lucidity design guidance
 
-Read `docs/taste.md` for aesthetic preferences and `docs/mobile-task-handoff.md`
-for current product decisions. The ongoing Deck parent is #320; the GitHub card
-and Card Studio are already implemented.
+Read [taste](taste.md) for confirmed aesthetic preferences and the dated
+[mobile handoff](mobile-task-handoff.md) for product context. Check live tasks
+for current status rather than treating a handoff as a current release report.
+
+## Start here for UI work
+
+| Document | What belongs there |
+| --- | --- |
+| [Taste](taste.md) | Confirmed owner choices, their platform/surface scope, dated corrections and source links. |
+| This guide | Product constraints and the workflow for applying those choices. |
+| [UI audit](ui-audit.md) | A repeatable review across screens and interaction states, with findings tied to evidence. |
+| [UI review lessons](ui-review-lessons.md) | Repeatable implementation mistakes, reusable components and regression checks. |
+| [Visual references](design-references/lucidity-ui.md) | Dated rendered captures with source revision, platform, state and coverage limits. |
+
+Before changing a surface, read its applicable taste sections, inspect the actual
+screen and use the audit guide. Read the relevant headings in the review lessons;
+do not assume the existing implementation is already a good example. Explicit
+new feedback supersedes older guidance for the same scope. Keep proposals and
+implementation choices labeled; a passing automated check is not taste approval.
+
+After a correction, update the relevant existing section with the source and
+scope, identify what it supersedes, and add a repeatable lesson/check when useful.
+Keep this knowledge in reviewed repository commits so every updated checkout can
+use it. Avoid parallel preference lists in private agent memory.
+
+## References and platform context
 
 Before extending the app's visual design, inspect the [native UI reference](design-references/lucidity-ui.md) and relevant source components. Preserve useful native screenshots with their date, source and capture context using that guide. HTML studies are retained as concepts; the daily planning screen should adapt the selected structure to Expo UI and Lucidity's existing typography, adaptive surfaces and native Liquid Glass controls on iOS.
 

@@ -2,6 +2,20 @@
 
 I caught these mistakes while reviewing the recovery and saved-workflow screens in [PR #444](https://github.com/opencore-x/lucidity/pull/444) on 6 October 2026. The first implementation worked, but it needed a separate native design pass. Keep improving this guide when a review exposes another repeatable mistake. These are implementation lessons; confirmed aesthetic preferences stay in [taste.md](taste.md), and dated screenshots stay in [the native UI reference](design-references/lucidity-ui.md).
 
+For a cross-screen review, start with the [UI audit guide](ui-audit.md), then use
+the relevant lessons below. Its coverage record distinguishes rendered checks
+from untested platforms and states.
+
+## Keep reply actions beside the reply
+
+The 23 November desktop review found Tag below tools, duration and changed-line
+counts even though it links the reply to the composer. In commit `93cd7232`, Tag
+moves directly after message content, before execution metadata. The
+[composer browser check](../apps/desktop/scripts/composer-check.mjs) measures that
+order and exercises hover reachability and composer tagging. Review the final
+message with all metadata present; an example without tools or changes hides
+the ordering problem. This does not move the user's own bubble action.
+
 ## Give expanded evidence the task's full width
 
 The 23 November desktop Plan review found that placing the entire Evidence disclosure beside the status in a flex row also squeezed its revealed paragraph into that narrow column. Keep the status and disclosure label together in the native summary, then let the evidence paragraph span the task-text column below it. The [Plan browser check](../apps/desktop/scripts/plan-check.mjs) measures both alignments with long evidence and commit hashes at wide and narrow widths, and checks keyboard toggling. Its synthetic browser captures do not establish installed-app acceptance.
