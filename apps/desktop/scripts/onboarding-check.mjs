@@ -69,10 +69,15 @@ export async function checkOnboarding({ call, evaluate, click, button, waitFor, 
   assert.equal(await evaluate(`localStorage.getItem('desktop-onboarding:fixture')`), 'done');
   await call('Page.reload'); await waitFor('.mode-switcher');
   assert.equal(await evaluate(`!!document.querySelector('.onboarding')`), false);
-  // Reopen through the permanent entry, test remote access and skip without resetting completion.
-  await click('.mode-more .popover-trigger'); await button('Set up a computer'); await waitFor('.onboarding');
+  await click('.mode-more .popover-trigger');
+  assert.deepEqual(await evaluate(`[...document.querySelectorAll('.mode-menu-item')].map(item => item.textContent.trim())`), ['Settings'], 'completed setup has no permanent onboarding shortcut');
+  // Simulate a fresh desktop profile to exercise the remote and skip paths.
+  await evaluate(`['desktop-onboarding:fixture','desktop-mode:fixture','handle-offered:fixture'].forEach(key => localStorage.removeItem(key))`);
+  await call('Page.reload'); await waitFor('.onboarding');
   connection.view.localComputerId = undefined; settings.update({});
   await click('.onboarding-options button:nth-child(2)'); await button('Continue');
   assert.equal(await evaluate(`!!document.querySelector('.repository-folder-add')`), false, 'remote setup cannot grant local folders');
   await button('Set up later'); await waitFor('.welcome');
+  await call('Page.reload'); await waitFor('.mode-switcher');
+  assert.equal(await evaluate(`!!document.querySelector('.onboarding')`), false, 'skipping setup also persists across restarts');
 }
