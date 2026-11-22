@@ -23,6 +23,7 @@ test('Mac migration checks both identities and rejects loaded jobs even when not
 
 test('Mac migration fails closed on unexpected launchctl errors and malformed identities', async () => {
   for (const error of [absent(labels[0]!, 5), absent(labels[0]!, 'ENOENT'), absent('my.lucidity.daemon'),
+    Object.assign(absent(labels[0]!), { stderr: absent(labels[0]!).stderr + '0' }),
     Object.assign(Error('Permission denied'), { code: 113, stderr: 'Operation not permitted' })])
     await assert.rejects(assertMacJobsAbsent(501, [labels[0]!], async () => { throw error; }), e => e === error);
   for (const [uid, names] of [[0, labels], [NaN, labels], [501, []], [501, ['unrelated.service']]] as Array<[number, string[]]>)

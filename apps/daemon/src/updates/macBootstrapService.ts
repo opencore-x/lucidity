@@ -14,8 +14,8 @@ export async function assertMacJobsAbsent(uid: number,
     try { await run('/bin/launchctl', ['print', `gui/${uid}/${label}`]); }
     catch (error) {
       const failure = error as { code?: unknown; stderr?: unknown };
-      if (failure.code === 113 && String(failure.stderr).includes(
-        `Could not find service "${label}" in domain for user gui: ${uid}`)) continue;
+      if (failure.code === 113 && String(failure.stderr).split(/\r?\n/).some(line =>
+        line.trim() === `Could not find service "${label}" in domain for user gui: ${uid}`)) continue;
       throw error;
     }
     throw Error('Finish active work and unload the Lucidity service before migrating its bootstrap. No service was stopped.');
