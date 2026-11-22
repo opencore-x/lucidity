@@ -807,3 +807,14 @@ computer. An offline paired host still belongs in the remote choice; unknown
 presence must not look like an empty account. Keep the explicit setup step and
 allow exploration. Installer exit is not connection readiness: wait for the
 matching local identity and authenticated ready host before choosing folders.
+
+
+## Keep settings diagnostics behind a readable overview
+
+The 22 November Notification health review exposed a raw JSON textarea as the
+main settings content, with dense explanatory paragraphs and little separation
+between actions and status. Lead with session counts, consistent action spacing
+and a short privacy note; reveal the technical report on demand. Keep Back at
+the main pane's left edge, outside the sidebar and native window controls. Check
+expanded diagnostics at narrow widths and app zoom, and retain copy/clear and
+computer-switch isolation checks when changing the presentation.

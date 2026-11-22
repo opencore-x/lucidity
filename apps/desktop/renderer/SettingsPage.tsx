@@ -59,7 +59,7 @@ export function SettingsPage({ onClose, initialPage = 'appearance', diagnostics 
     onCancel={event => { if (event.target === event.currentTarget) { event.preventDefault(); close(); } }}>
     <WindowsTitlebar />
     <aside className="settings-sidebar">
-      <header><button autoFocus className="settings-back" disabled={pending.busy || profileBusy} onClick={close}><ArrowLeft size={16} />Back</button></header>
+      <header aria-hidden="true" />
       <h1>Settings</h1>
       <nav aria-label="Settings categories">
         <p className="settings-group-label">Personal</p>
@@ -71,11 +71,11 @@ export function SettingsPage({ onClose, initialPage = 'appearance', diagnostics 
       <p className="settings-sidebar-footer">Lucidity</p>
     </aside>
     <main className="settings-main">
-      <div className="settings-titlebar" />
-      <div className="settings-scroll" ref={scrollRef}><section className="settings-content" aria-labelledby="settings-heading">
+      <header className="settings-titlebar"><button autoFocus className="settings-back" disabled={pending.busy || profileBusy} onClick={close}><ArrowLeft size={16} />Back</button></header>
+      <div className="settings-scroll" ref={scrollRef}><section className={`settings-content ${page === 'health' ? 'settings-health' : ''}`} aria-labelledby="settings-heading">
         {page !== 'devices' && <>
           <h2 id="settings-heading" tabIndex={-1} ref={headingRef}>{pages.find(([id]) => id === page)?.[1]}</h2>
-          <p className="settings-intro">{page === 'profile' ? 'How people find you across Lucidity. Shared with your phone.' : page === 'health' ? 'Local information to help improve notification reliability.' : page === 'appearance' ? 'Choose how Lucidity looks. Saved on this desktop.' : 'Shared with your iPhone and saved on your paired computer.'}</p>
+          <p className="settings-intro">{page === 'profile' ? 'How people find you across Lucidity. Shared with your phone.' : page === 'health' ? 'Review notification reliability on this desktop.' : page === 'appearance' ? 'Choose how Lucidity looks. Saved on this desktop.' : 'Shared with your iPhone and saved on your paired computer.'}</p>
         </>}
         {visitedProfile && <div hidden={page !== 'profile'}><ProfileSettings onBusy={setProfileBusy} /></div>}
         <div hidden={page !== 'appearance'}><AppearanceSettings /></div>
