@@ -5,6 +5,8 @@ import { WORKSPACE_IO_READ_ACTIONS } from './workspaceIO.js';
 import { interactiveRoomRequest, type DeviceActivity } from './deviceInteraction.js';
 
 function requestContext(input: HarnessRequestInput): { operation: string; readOnly: boolean } {
+  if (input.kind === 'attachment-read') return { operation: 'attachment', readOnly: true };
+  if (input.kind === 'attachment-session') return { operation: 'local attachment session', readOnly: true };
   if (input.kind === 'repos') return { operation: 'repository list', readOnly: true };
   if (input.kind === 'getConfig') return { operation: 'computer settings', readOnly: true };
   if (input.kind === 'models') return { operation: 'provider model list', readOnly: true };

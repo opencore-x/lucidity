@@ -11,6 +11,7 @@ test('reads stay passive and mutations belong to the current computer and revisi
   assert.equal(passiveRoomRequest(attachment), true);
   assert.equal(interactiveRoomRequest(attachment, presence), attachment);
   assert.equal(passiveRoomRequest({ kind: 'attachment-delete' }), false);
+  assert.equal(passiveRoomRequest({ kind: 'attachment-session' }), true);
   const create = { id: 'request', kind: 'workspaces', command: { action: 'create' } };
   assert.deepEqual(interactiveRoomRequest(create, presence), {
     type: 'client_command', computerId: 'mac', revision: 4, request: create,

@@ -8,7 +8,7 @@ export const DeviceActivitySchema = z.object({
 });
 export type DeviceActivity = z.infer<typeof DeviceActivitySchema>['state'];
 
-const reads = new Set(['pull', 'getConfig', 'getAutomations', 'models', 'usage', 'commands', 'mcp-status', 'repos', 'prs', 'journal', 'progress-check', 'attachment-read']);
+const reads = new Set(['pull', 'getConfig', 'getAutomations', 'models', 'usage', 'commands', 'mcp-status', 'repos', 'prs', 'journal', 'progress-check', 'attachment-read', 'attachment-session']);
 const workspaceReads = new Set(['list', 'history', 'settings', 'model-settings', 'overview-source', 'message-source', 'message-image', 'pasted-text', 'delivery-status']);
 
 /** Reads and navigation never claim attention, including opening saved history. */
