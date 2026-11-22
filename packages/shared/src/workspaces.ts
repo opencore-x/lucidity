@@ -151,6 +151,8 @@ export const WorkspaceRunSchema = z.object({
   attachments: z.array(ChatAttachmentSchema).max(12).optional(),
   steering: z.array(z.object({ id: z.string(), prompt: z.string(),
     agentHandoff: AgentHandoffSchema.optional(),
+    /** Readable with the parent run's requestId. */
+    attachments: z.array(ChatAttachmentSchema).max(12).optional(),
     imageCount: z.number().int().min(0).max(6).optional(), imageOnly: z.boolean().optional(),
     imageNames: z.array(z.string().min(1).max(255).nullable()).max(6).optional(),
     /** Last output frame when the provider accepted this instruction. */

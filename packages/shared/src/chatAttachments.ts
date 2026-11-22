@@ -1,8 +1,10 @@
 import { z } from 'zod';
 import { HarnessFileSchema } from './files.js';
+import { VIDEO_MAX_BYTES } from './videos.js';
 
-/** One attachment body, upload or import, never larger than this. */
-export const ATTACHMENT_MAX_BYTES = 100 * 1024 * 1024;
+/** One attachment body, upload, import or adopted clip. Videos are capped per clip at VIDEO_MAX_BYTES;
+ *  the video cache's 500 MiB is a total reservation, not a clip size. */
+export const ATTACHMENT_MAX_BYTES = Math.max(100 * 1024 * 1024, VIDEO_MAX_BYTES);
 /** Largest slice a single read returns. */
 export const ATTACHMENT_READ_CHUNK_BYTES = 1024 * 1024;
 export const ATTACHMENT_PREVIEW_MAX_EDGE = 128;

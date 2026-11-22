@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  ATTACHMENT_MAX_BYTES, FILE_UPLOAD_MAX_BYTES, VIDEO_MAX_BYTES,
   ATTACHMENT_READ_CHUNK_BYTES, AttachmentReadCommandSchema, ChatAttachmentSchema, attachmentFromToolResult,
   FileUploadCommandSchema, FileUploadReceiptSchema, FILE_UPLOAD_MAX_CHUNK_BYTES, FILE_UPLOAD_CHUNK_BYTES,
   HarnessRequestSchema, HarnessResponseSchema, HarnessStreamEventSchema, WorkspaceRunSchema, withAttachment,
@@ -71,4 +72,23 @@ test('replayed live references cannot undo a tombstone or reorder other attachme
   const deleted = { ...attachment, deleted: true as const };
   assert.deepEqual(withAttachment([deleted, second], attachment), [deleted, second]);
   assert.deepEqual(withAttachment([attachment, second], deleted), [deleted, second]);
+});
+
+test('the attachment size cap covers every upload and every video clip', () => {
+  assert.equal(ATTACHMENT_MAX_BYTES >= FILE_UPLOAD_MAX_BYTES, true);
+  assert.equal(ATTACHMENT_MAX_BYTES >= VIDEO_MAX_BYTES, true);
+  assert.equal(ChatAttachmentSchema.safeParse({ ...attachment, mediaType: 'video/mp4', size: VIDEO_MAX_BYTES }).success, true);
+  assert.equal(AttachmentReadCommandSchema.safeParse({ attachmentId: attachment.id, requestId, offset: VIDEO_MAX_BYTES, length: 1 }).success, true);
+});
+
+test('Ask and steer requests reference documents and clips by id, and sessions bind the loopback', () => {
+  assert.equal(HarnessRequestSchema.safeParse({ id: requestId, kind: 'ask', prompt: 'Read this', uploadedFiles: [attachment.id], videos: [attachment.id] }).success, true);
+  assert.equal(HarnessRequestSchema.safeParse({ id: requestId, kind: 'ask', prompt: 'x', videos: Array(4).fill(attachment.id) }).success, false);
+  assert.equal(HarnessRequestSchema.safeParse({ id: requestId, kind: 'steer', targetId: requestId, prompt: 'Use this', uploadedImages: [attachment.id], uploadedFiles: [attachment.id] }).success, true);
+  assert.equal(HarnessRequestSchema.safeParse({ id: requestId, kind: 'steer', targetId: requestId, prompt: 'x', videos: [attachment.id] }).success, true, 'unknown keys are ignored, videos are not steerable');
+  assert.equal(HarnessRequestSchema.safeParse({ id: requestId, kind: 'attachment-session' }).success, true);
+  assert.equal(HarnessResponseSchema.safeParse({ kind: 'attachment-session', requestId, token: 'a'.repeat(64), expiresAt: new Date().toISOString() }).success, true);
+  assert.equal(HarnessResponseSchema.safeParse({ kind: 'attachment-session', requestId, token: 'short', expiresAt: new Date().toISOString() }).success, false);
+  assert.equal(WorkspaceRunSchema.safeParse({ requestId, prompt: 'Look', frames: [], terminated: true,
+    steering: [{ id: 's', prompt: 'Also this', attachments: [attachment] }] }).success, true);
 });
