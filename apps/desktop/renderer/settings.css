@@ -110,3 +110,6 @@
 .notification-health-actions button { padding: 7px 12px; border: 1px solid var(--overlay-border); border-radius: 4px; }
 .notification-health label { display: grid; gap: 8px; }
 .notification-health textarea { width: 100%; min-height: 260px; padding: 12px; resize: vertical; font: 12px/1.6 var(--font-code); color: var(--text); background: var(--surface); border: 1px solid var(--overlay-border); border-radius: 4px; }
+.worktree-activity-preview { display:flex; align-items:center; flex-wrap:wrap; gap:12px; padding:12px 14px; margin:8px 0 12px; border:1px solid var(--line); border-radius:6px; }
+.worktree-activity-preview .workspace-label { flex:1 1 180px; font-size:14px; }
+.worktree-activity-preview-caption { color:var(--muted); font-size:12px; }

@@ -2105,6 +2105,20 @@ kbd {
 .worktree-spinner { animation: worktree-spin 1s linear infinite; }
 @keyframes worktree-spin { to { transform: rotate(360deg); } }
 .worktree-title { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.workspace-label { display:flex; align-items:center; gap:10px; flex:1; min-width:0; }
+.workspace-icon { display:flex; align-items:center; justify-content:center; width:14px; height:20px; flex:0 0 14px; color:var(--muted); }
+.workspace-icon .thinking-orb { width:20px; height:20px; }
+.workspace-label-shimmer .worktree-descriptive-name {
+  display:inline-block; max-width:100%; overflow:hidden; text-overflow:ellipsis; vertical-align:bottom;
+  background:linear-gradient(110deg, #c6c6c6 40%, #fff 50%, #c6c6c6 60%) 100% 0 / 250% 100%;
+  background-clip:text; -webkit-text-fill-color:transparent;
+  animation:worktree-text-shimmer 5s ease-in-out infinite; animation-play-state:inherit;
+}
+.workspace-label-shimmer .worktree-title { animation-play-state:inherit; }
+@keyframes worktree-text-shimmer { 0% { background-position:100% 0; } 60%, 100% { background-position:0% 0; } }
+@media (prefers-reduced-motion: reduce), (forced-colors: active) {
+  .workspace-label-shimmer .worktree-descriptive-name { animation:none; background:none; -webkit-text-fill-color:currentColor; }
+}
 .worktree-descriptive-name.is-typing::after { content: ''; display: inline-block; height: 1em; margin-left: 2px; border-right: 1px solid currentColor; vertical-align: -0.1em; }
 .rename-worktree { padding: 16px; }
 .rename-worktree label { display: grid; gap: 8px; }
