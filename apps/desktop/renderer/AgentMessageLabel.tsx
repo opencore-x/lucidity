@@ -1,3 +1,5 @@
+import { useSyncExternalStore } from 'react';
+import { relativeMessageTime } from '../src/messageTime';
 import { Bot, Check } from 'lucide-react';
 import type { AgentHandoff } from '@lucidity/shared';
 import { PersonButton } from './PersonButton';
@@ -9,11 +11,12 @@ export function agentMessageLabel(handoff: AgentHandoff): string {
   return handoff.owner ? `${handoff.owner.name}’s agent · ${handoff.sender}` : `Agent message · ${handoff.sender}`;
 }
 
-export function AgentMessageLabel({ handoff, workspaces = [], onOpenWorkspace }: {
-  handoff: AgentHandoff; workspaces?: Workspace[]; onOpenWorkspace?: (workspace: Workspace) => void;
+export function AgentMessageLabel({ handoff, at, workspaces = [], onOpenWorkspace }: {
+  handoff: AgentHandoff; at?: number; workspaces?: Workspace[]; onOpenWorkspace?: (workspace: Workspace) => void;
 }) {
   const source = handoffWorkspace(handoff, workspaces);
   return <div className="agent-handoff-label">
+    <div className="agent-handoff-identity">
     {handoff.owner ? <PersonButton person={handoff.owner} /> : null}
     <span className="agent-handoff-origin">{handoff.kind === 'team-request' ? <Check size={14} aria-hidden="true" /> : <Bot size={14} aria-hidden="true" />}
       <span>{handoff.kind === 'team-request' ? `Approved by ${handoff.approvedBy?.name ?? 'you'}` : <>
@@ -23,5 +26,22 @@ export function AgentMessageLabel({ handoff, workspaces = [], onOpenWorkspace }:
           : <span title="Source worktree unavailable">{handoff.sender}</span>}
       </>}</span>
     </span>
+    </div>
+    {at !== undefined && Number.isFinite(at) && Math.abs(at) <= 8.64e15 && <MessageTime at={at} />}
   </div>;
+}
+
+// All visible agent timestamps share one local clock; no network polling.
+const clockListeners = new Set<() => void>();
+let clockTimer: ReturnType<typeof setInterval> | undefined;
+const subscribeClock = (listener: () => void) => {
+  clockListeners.add(listener);
+  clockTimer ??= setInterval(() => clockListeners.forEach(notify => notify()), 60_000);
+  return () => { clockListeners.delete(listener); if (!clockListeners.size) { clearInterval(clockTimer); clockTimer = undefined; } };
+};
+const minuteNow = () => Math.floor(Date.now() / 60_000) * 60_000;
+function MessageTime({ at }: { at: number }) {
+  const now = useSyncExternalStore(subscribeClock, minuteNow, minuteNow);
+  const date = new Date(at);
+  return <time className="agent-message-time" dateTime={date.toISOString()} title={date.toLocaleString()}>{relativeMessageTime(at, now)}</time>;
 }

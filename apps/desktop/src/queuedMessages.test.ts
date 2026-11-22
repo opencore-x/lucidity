@@ -190,3 +190,16 @@ test('queue pause waits for confirmation, serializes clicks and exposes resume b
     assert.equal(button('Pause queue').props.disabled, true, 'old or disconnected computers cannot promise a pause');
   } finally { await act(async () => renderer?.unmount()); }
 });
+
+
+test('agent requests offer a read-only viewer even without queue editing permission', () => {
+  for (const kind of [undefined, 'team-request'] as const) {
+    const html = renderToStaticMarkup(createElement(QueuedMessages, {
+      workspace: { queue: [{ id: 'agent', text: 'Agent request', agentHandoff: { sender: 'Main', message: 'Full request', kind } }], writable: false, canEditQueued: false } as Workspace,
+      onAction: async () => { throw new Error('Viewing must not mutate the queue'); }, onQueuePaused: async () => {}, batchMode: false, onBatchMode: async () => {},
+    }));
+    assert.doesNotMatch(html, /aria-label="Edit queued message"/);
+    assert.match(html, /<button[^>]*aria-label="View full agent message"/);
+    assert.doesNotMatch(html, /<button[^>]*disabled[^>]*aria-label="View full agent message"/);
+  }
+});

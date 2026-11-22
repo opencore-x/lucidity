@@ -17,7 +17,7 @@ export function DesktopEntry({ connection }: { connection: ConnectionView }) {
     setSetup(false);
   };
   return setup ? <Onboarding connection={connection} onFinish={finish} />
-    : <DesktopShell accountId={account.id} onSetup={() => setSetup(true)} />;
+    : <DesktopShell accountId={account.id} />;
 }
 
 export function Onboarding({ connection, onFinish }: { connection: ConnectionView; onFinish: () => void }) {

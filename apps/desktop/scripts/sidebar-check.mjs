@@ -780,11 +780,24 @@ try {
   await until(() => evaluate(`Boolean(document.querySelector('.settings-page[open]'))`));
   await click('.settings-sidebar nav > div:last-child button');
   await until(() => evaluate(`Boolean(document.querySelector('.notification-health textarea'))`));
+  assert.equal(await evaluate(`document.querySelector('.notification-health-details').open`), false, 'raw diagnostics are collapsed initially');
+  assert.ok(await evaluate(`(() => { const back=document.querySelector('.settings-back').getBoundingClientRect(), main=document.querySelector('.settings-main').getBoundingClientRect(); return back.left >= main.left && back.left-main.left <= 20 && !document.querySelector('.settings-sidebar .settings-back'); })()`), 'Back belongs at the main pane left edge');
   const health = await evaluate(`JSON.parse(document.querySelector('.notification-health textarea').value)`);
   assert.ok(health.incidents.some(item => item.type === 'computer-update' && item.occurrences > 1 && item.recoveredAt !== undefined));
   assert.doesNotMatch(JSON.stringify(health), /SECRET|fixture-computer|fixture\/lucidity|unsaved file/);
   assert.ok(await evaluate(`document.querySelector('.settings-main').scrollWidth <= document.querySelector('.settings-main').clientWidth`));
   await writeFile(path.join(output, 'notification-health.png'), Buffer.from((await call('Page.captureScreenshot')).data, 'base64'));
+  await click('.notification-health-details summary');
+  assert.equal(await evaluate(`document.querySelector('.notification-health-details').open`), true);
+  for (const [width, height, zoom] of [[1000, 700, 1.3], [620, 700, 1]]) {
+    await call('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: false });
+    await evaluate(`document.body.style.zoom=${zoom}`);
+    assert.ok(await evaluate(`(() => { const main=document.querySelector('.settings-scroll'); return main.scrollWidth <= main.clientWidth && document.querySelector('.notification-health').scrollWidth <= document.querySelector('.notification-health').clientWidth; })()`), 'health summary, actions and expanded report fit narrow and zoomed views');
+  }
+  await evaluate(`document.body.style.zoom=1`);
+  await call('Emulation.setDeviceMetricsOverride', { width: 1080, height: 620, deviceScaleFactor: 1, mobile: false });
+  await writeFile(path.join(output, 'notification-health-expanded.png'), Buffer.from((await call('Page.captureScreenshot')).data, 'base64'));
+
   await evaluate(`window.healthPanel = document.querySelector('.notification-health textarea'); Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { async writeText(text) { window.copiedHealthReport = text; } } })`);
   connection.view.presence.computer.id = 'fixture-other-computer'; publishConnection();
   await until(() => evaluate(`JSON.parse(document.querySelector('.notification-health textarea').value).incidents.length === 0`));
