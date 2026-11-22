@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { Download, FileImage, FileText, Film } from 'lucide-react';
+import { Download, FileImage, FileText, Film, Info } from 'lucide-react';
 import type { ChatAttachment } from '@lucidity/shared';
 import { api, errorText } from './api';
 import { Modal } from './ui';
@@ -40,7 +40,9 @@ function Attachment({
   const [url, setUrl] = useState(''),
     [error, setError] = useState(''),
     [busy, setBusy] = useState(false),
-    [expanded, setExpanded] = useState(false);
+    [expanded, setExpanded] = useState(false),
+    [details, setDetails] = useState(false),
+    [failedAction, setFailedAction] = useState<'open' | 'save'>('open');
   const pending = useRef<Promise<string> | undefined>(undefined);
   const active = useRef(true);
   useEffect(() => {
@@ -72,7 +74,7 @@ function Attachment({
       if (active.current) setUrl(next);
       return next;
     } catch (cause) {
-      if (active.current) setError(errorText(cause));
+      if (active.current) { setError(errorText(cause)); setFailedAction('open'); }
       throw cause;
     } finally {
       pending.current = undefined;
@@ -85,7 +87,7 @@ function Attachment({
     try {
       await api.request('saveChatAttachment', { workspaceId, requestId, attachment });
     } catch (cause) {
-      if (active.current) setError(errorText(cause));
+      if (active.current) { setError(errorText(cause)); setFailedAction('save'); }
     } finally {
       if (active.current) setBusy(false);
     }
@@ -99,59 +101,58 @@ function Attachment({
       /* Retry stays on the attachment. */
     }
   }
+  const needsUpdate = /^Computer update required\b/i.test(error);
+  const status = attachment.deleted ? 'Deleted' : busy ? 'Loading…' : error ? (needsUpdate ? 'Update required' : 'Unavailable') : `${Math.max(1, Math.round(attachment.size / 1024))} KB`;
+  const showDetails = !!error && !url;
   const Icon = image ? FileImage : video ? Film : FileText;
   const chip = (
     <button
-      className="message-image-open"
-      disabled={!!attachment.deleted}
+      className="message-image-open chat-attachment-open"
+      disabled={!!attachment.deleted || busy}
       aria-busy={busy}
-      onClick={() => void open()}
+      onClick={() => showDetails ? setDetails(true) : void open()}
       onPointerEnter={(event) => {
-        if (image && event.pointerType !== 'touch' && !attachment.deleted)
+        if (image && event.pointerType !== 'touch' && !attachment.deleted && !error)
           void load().catch(() => {});
       }}
-      title={error || attachment.caption || attachment.name}
-      aria-label={`${attachment.deleted ? 'Deleted' : 'Open'} ${attachment.name}`}
+      title={attachment.caption || attachment.name}
+      aria-label={`${attachment.deleted ? 'Deleted' : showDetails ? 'View availability details for' : 'Open'} ${attachment.name}`}
     >
       {preview && !attachment.deleted ? (
         <img className="message-image-thumbnail" src={preview} alt="" />
       ) : (
         <Icon size={16} aria-hidden="true" />
       )}
-      <span className="message-image-name">{attachment.name}</span>
-      <span>
-        {attachment.deleted
-          ? 'Deleted'
-          : busy
-            ? 'Loading…'
-            : error
-              ? 'Retry'
-              : `${Math.max(1, Math.round(attachment.size / 1024))} KB`}
+      <span className="chat-attachment-label">
+        <span className="message-image-name">{attachment.name}</span>
+        <span className={`chat-attachment-status${error ? ' is-unavailable' : ''}`} role={error ? 'status' : undefined}>{status}</span>
       </span>
     </button>
   );
   return (
-    <div className="message-image">
+    <div className="message-image chat-attachment">
       {image && !attachment.deleted ? (
         <ImageHoverPreview src={url || preview || ''}>{chip}</ImageHoverPreview>
       ) : (
         chip
       )}
-      {!attachment.deleted && (
+      {!image && !attachment.deleted && (
         <button
-          className="message-image-open"
+          className="chat-attachment-action"
           disabled={busy}
-          onClick={() => void save()}
-          aria-label={`Save ${attachment.name}`}
+          onClick={() => error ? setDetails(true) : void save()}
+          title={error ? 'Attachment availability details' : 'Save attachment'}
+          aria-label={`${error ? 'Availability details for' : 'Save'} ${attachment.name}`}
         >
-          <Download size={15} />
+          {error ? <Info size={15} aria-hidden="true" /> : <Download size={15} aria-hidden="true" />}
         </button>
       )}
-      {error && (
-        <span role="status" className="message-image-retry">
-          {error}
-        </span>
-      )}
+      {details && <Modal title={needsUpdate ? 'Computer update required' : 'Attachment unavailable'}
+        className="attachment-status-modal" onClose={() => setDetails(false)}
+        footer={<button type="button" onClick={() => { setDetails(false); void (failedAction === 'save' ? save() : open()); }}>{needsUpdate ? 'Check again' : 'Try again'}</button>}>
+        <p className="attachment-status-name">{attachment.name}</p>
+        <p>{needsUpdate ? 'Update Lucidity on the computer holding this file, then check again to open or save it.' : error}</p>
+      </Modal>}
       {expanded && url && (
         <Modal
           title={attachment.name}

@@ -11,7 +11,9 @@ import {
   needsRedial,
   roomUrl,
   type DispatchDeps,
+  type RoomClientOptions,
 } from './client.js';
+import { computerRuntime } from './computer.js';
 import { TurnLogStore } from '../turnLog.js';
 import { createAttentionPublisher } from '../attention.js';
 import { AgentControls } from '../agentControls.js';
@@ -1568,6 +1570,11 @@ test('accepted requests bind their uploads, carry references, and serve bound re
   const store = new AttachmentStore(root, { previews: false });
   deps.attachments = store; deps.recordAcceptance = true;
   deps.codeHandler = async () => {};
+  deps.runtime = () => computerRuntime({
+    config: { repoRoots: [], repos: [{ id: 'repo', path: root }], capabilities: { tasks: false, memory: false } },
+    attachments: store, codeHandler: deps.codeHandler,
+    providerHealth: () => ({ claude: { auth: 'authenticated', allowance: 'available' }, codex: { auth: 'authenticated', allowance: 'available' } }),
+  } as unknown as RoomClientOptions);
   const bytes = Buffer.from('%PDF-1.4 minutes');
   const metadata = await finishedUpload(store, rid(1700), bytes, 'Minutes.pdf', 'application/pdf');
   const request = { id: rid(1701), kind: 'code', repoId: 'repo', prompt: 'Summarise', uploadedFiles: [metadata.fileId] };
@@ -1577,6 +1584,7 @@ test('accepted requests bind their uploads, carry references, and serve bound re
   assert.match((sent.at(-1) as any).message, /not part of that conversation/, 'nothing is readable before acceptance');
   await dispatchRequest(JSON.stringify(request), deps);
   const accepted = sent.find((frame: any) => frame.type === 'accepted') as any;
+  assert.ok(accepted, JSON.stringify(sent));
   assert.deepEqual(accepted.attachments.map((item: any) => [item.id, item.name, item.origin, item.size]), [[metadata.fileId, 'Minutes.pdf', 'upload', bytes.length]]);
   assert.deepEqual(logs.runtime.attachments(request.id).map(item => item.id), [metadata.fileId]);
   assert.deepEqual(logs.runtime.fileNames(logs.runtime.command(request.id)!), ['Minutes.pdf']);
@@ -1703,11 +1711,29 @@ test('attachment sessions are minted for relay-authenticated devices', async () 
   assert.match((sent.at(-1) as any).message, /Update Lucidity/);
   const { AttachmentSessions } = await import('../attachments/sessions.js');
   deps.attachmentSessions = new AttachmentSessions();
+  const root = mkdtempSync(join(tmpdir(), 'lucid-attachment-session-'));
+  after(() => rmSync(root, { recursive: true, force: true }));
+  deps.attachments = new AttachmentStore(root, { previews: false });
+  deps.runtime = () => computerRuntime({
+    config: { repoRoots: [], repos: [], capabilities: { tasks: false, memory: false } },
+    attachments: deps.attachments,
+  } as unknown as RoomClientOptions);
   await dispatchRequest(JSON.stringify({ id: rid(1751), kind: 'attachment-session' }), deps);
   const reply = sent.at(-1) as any;
   assert.equal(reply.kind, 'attachment-session');
   assert.equal(deps.attachmentSessions.verify(reply.token), true);
   assert.equal(new Date(reply.expiresAt).getTime() > Date.now(), true);
+
+  const runtime = deps.runtime();
+  deps.runtime = () => ({ ...runtime, features: runtime.features.filter(feature => feature !== 'chat-attachments') });
+  const command = { attachmentId: rid(1752), requestId: rid(1753) };
+  for (const kind of ['attachment-session', 'attachment-read', 'attachment-delete']) {
+    sent.length = 0;
+    await dispatchRequest(JSON.stringify({ id: rid(1754), kind, ...(kind === 'attachment-session' ? {}
+      : { command: kind === 'attachment-read' ? { ...command, offset: 0, length: 8 } : command }) }), deps);
+    assert.equal(sent.length, 1);
+    assert.match((sent.at(-1) as any).message, /Computer update required/, `${kind} still requires advertised attachment support`);
+  }
 });
 
 test('an accepted frame never names an attachment a device cannot read yet, and a failed acceptance releases it', async () => {

@@ -28,7 +28,7 @@ export async function checkWorktreeActivity({ call, evaluate, click, until, clie
   publish(snapshot);
   await until(() => evaluate(`document.querySelector(${JSON.stringify(label)})?.classList.contains('workspace-label-shimmer')`));
   await until(() => evaluate(`getComputedStyle(document.querySelector(${JSON.stringify(title)})).animationPlayState === 'running'`));
-  assert.equal(await evaluate(`getComputedStyle(document.querySelector(${JSON.stringify(title)})).animationDuration`), '5s');
+  assert.equal(await evaluate(`getComputedStyle(document.querySelector(${JSON.stringify(title)})).animationDuration`), '1.2s');
   await screenshot('worktree-shimmer');
   await settings();
   assert.equal(await evaluate(`document.querySelector('#worktree-activity').value`), 'shimmer', 'silver shimmer is the default');

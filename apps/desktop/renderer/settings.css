@@ -3,8 +3,7 @@
 .settings-page::backdrop { background:var(--canvas); }
 .settings-sidebar { display:flex; flex-direction:column; background:var(--surface); border-right:1px solid var(--line); min-height:0; }
 .settings-sidebar > header, .settings-titlebar { height:46px; flex-shrink:0; -webkit-app-region:drag; border-bottom:1px solid var(--line); }
-.settings-sidebar > header { display:flex; align-items:center; padding:0 14px; }
-.settings-page.mac .settings-sidebar > header { padding-left:88px; }
+.settings-titlebar { display:flex; align-items:center; padding:0 12px; }
 .settings-back { display:flex; align-items:center; gap:7px; padding:6px 8px; color:var(--muted); -webkit-app-region:no-drag; }
 .settings-sidebar h1 { font-size:17px; font-weight:600; margin:26px 22px 20px; }
 .settings-sidebar nav { padding:0 10px; overflow-y:auto; }
@@ -105,11 +104,24 @@
   .account-device-actions, .device-alert > button { grid-column: 2; justify-self: start; }
 }
 
-.notification-health p { color: var(--muted); line-height: 1.6; }
-.notification-health-actions { display: flex; flex-wrap: wrap; gap: 8px; }
-.notification-health-actions button { padding: 7px 12px; border: 1px solid var(--overlay-border); border-radius: 4px; }
-.notification-health label { display: grid; gap: 8px; }
-.notification-health textarea { width: 100%; min-height: 260px; padding: 12px; resize: vertical; font: 12px/1.6 var(--font-code); color: var(--text); background: var(--surface); border: 1px solid var(--overlay-border); border-radius: 4px; }
+.settings-health { width:100%; max-width:848px; }
+.notification-health h3 { margin:0 0 16px; font-size:15px; font-weight:550; }
+.notification-health-summary { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:16px; margin:0 0 20px; padding:20px 0; border-block:1px solid var(--line); }
+.notification-health-summary > div { display:flex; flex-direction:column; gap:6px; }
+.notification-health-summary dt { color:var(--muted); font-size:12px; }
+.notification-health-summary dd { margin:0; font-size:25px; line-height:1.2; font-weight:550; }
+.notification-health-actions { display:flex; flex-wrap:wrap; gap:8px; }
+.notification-health-actions button { padding:8px 11px; border:1px solid var(--overlay-border); border-radius:6px; font-size:13px; }
+.notification-health-actions button:hover { background:var(--surface-raised); }
+.notification-health p { color:var(--muted); font-size:13px; line-height:1.65; }
+.notification-health-status { margin:12px 0 0; }
+.notification-health-note { margin:20px 0 24px; }
+.notification-health-details { padding:16px 0; border-block:1px solid var(--line); }
+.notification-health-details summary { cursor:pointer; font-size:13px; font-weight:500; }
+.notification-health-details summary:focus-visible { outline:2px solid var(--accent); outline-offset:4px; }
+.notification-health-details p { margin:16px 0; }
+.notification-health label { display:grid; gap:8px; font-size:12px; color:var(--muted); }
+.notification-health textarea { width:100%; min-height:220px; padding:12px; resize:vertical; font:12px/1.6 var(--font-code); color:var(--text); background:var(--surface); border:1px solid var(--overlay-border); border-radius:6px; }
 .worktree-activity-preview { display:flex; align-items:center; flex-wrap:wrap; gap:12px; padding:12px 14px; margin:8px 0 12px; border:1px solid var(--line); border-radius:6px; }
 .worktree-activity-preview .workspace-label { flex:1 1 180px; font-size:14px; }
 .worktree-activity-preview-caption { color:var(--muted); font-size:12px; }
