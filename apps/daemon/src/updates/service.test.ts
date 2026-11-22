@@ -510,10 +510,16 @@ for (const fail of [false, true]) test(`managed retention follows the verified j
         rollback: state.previous ? join(root, state.previous.version) : undefined,
         references: [{ path: join(root, '0.9.4'), reason: 'pinned supervisor' }] };
     });
-    assert.deepEqual(result.errors, []); cleaned = true;
+    if (process.getuid) assert.deepEqual(result.errors, []);
+    else {
+      assert.deepEqual(result.errors, ['Automatic installation cleanup requires a verified owner ACL implementation on this platform']);
+      assert.deepEqual(result.deleted, []);
+    }
+    cleaned = true;
   };
   f.journal.recordClient({ deviceId: 'iphone', releaseId: 'ios-new' });
   await f.service.poll();
   assert.equal(cleaned, true);
-  assert.deepEqual(readdirSync(root).filter(n => !n.startsWith('.')).sort(), fail ? ['0.9.4', '0.9.5'] : ['0.10.0', '0.9.4', '0.9.5']);
+  assert.deepEqual(readdirSync(root).filter(n => !n.startsWith('.')).sort(), !process.getuid
+    ? ['0.10.0', '0.9.3', '0.9.4', '0.9.5'] : fail ? ['0.9.4', '0.9.5'] : ['0.10.0', '0.9.4', '0.9.5']);
 });

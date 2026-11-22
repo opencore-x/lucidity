@@ -27,6 +27,11 @@ helper still needs authenticated local control, durable transition recovery,
 replay of rejected enrollment/Doctor inputs after cancellation, and native
 stop/register/start acceptance. No unattended delivery is enabled by this API.
 
+Windows automatic retention remains disabled until an owner-ACL implementation
+can verify deletion targets. Native service tests now assert that this refusal
+preserves every runtime slot and does not fail a successful activation or rollback;
+they do not substitute POSIX ownership assumptions or enable Windows deletion.
+
 Native Windows cross-version bootstrap acceptance passed Node 22.17.0/npm
 10.9.2 → Node 22.23.5/npm 10.9.9 → rollback, including real Task Scheduler
 launches, exact UTF-16 task restoration and journal preservation. It uses a
