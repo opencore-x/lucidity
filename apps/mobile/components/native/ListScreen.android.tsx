@@ -8,12 +8,12 @@ import { useAutomationColors } from '@/components/automations/controls';
 export const underTitle = () => undefined;
 
 /** The frame every panel screen shares on Android: the Material app bar's title and one scroll column. */
-export function ListScreen({ title, children }: { title: string; children: React.ReactNode }) {
+export function ListScreen({ title, children, headerRight }: { title: string; children: React.ReactNode; headerRight?: () => React.ReactNode }) {
   const colors = useAutomationColors();
   const insets = useSafeAreaInsets();
   return (
     <>
-      <Stack.Screen options={{ title, contentStyle: { backgroundColor: colors.bg } }} />
+      <Stack.Screen options={{ title, contentStyle: { backgroundColor: colors.bg }, ...(headerRight ? { headerRight } : {}) }} />
       <ScrollView
         contentInsetAdjustmentBehavior="automatic"
         automaticallyAdjustKeyboardInsets

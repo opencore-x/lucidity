@@ -69,6 +69,7 @@ export const ComputerPresenceSchema = z.object({
 export type ComputerPresence = z.infer<typeof ComputerPresenceSchema>;
 export type ComputerFeature =
   | 'file-attachments'
+  | 'chat-attachments'
   | 'pasted-text-previews'
   | 'file-upload'
   | 'image-uploads'
@@ -84,6 +85,7 @@ export type ComputerFeature =
   | 'provider-fallback'
   | 'queue-pause'
   | 'repository-requests'
+  | 'repository-request-images'
   | 'queue-control'
   | 'queue-draft'
   | 'day-plan'

@@ -70,7 +70,7 @@ export function ConnectionBar({ compact = false, profile, onSettings }: {
     {view.auth === 'signed-out' && <button className="primary-button" disabled={busy} onClick={() => void act('signIn')}><LogIn size={14} /> Sign in</button>}
     {view.auth === 'waiting' && <><button className="quiet-button" disabled={busy} onClick={() => void act('signIn')}>Open browser</button><button className="quiet-button" disabled={busy} onClick={() => void act('signOut')}>Cancel</button></>}
     {view.auth === 'signed-in' && <>
-      {view.connected && view.workReady !== false && view.presence?.daemonConnected && view.presence.readOnly && <button className="primary-button" disabled={busy} onClick={() => void act('takeControl')}>Use on this device</button>}
+      {view.connected && view.workReady !== false && view.presence?.daemonConnected && !view.presence.automaticControl && view.presence.readOnly && <button className="primary-button" disabled={busy} onClick={() => void act('takeControl')}>Use on this device</button>}
       {!compact && !profile && <button className="quiet-button" disabled={busy} onClick={() => void act('signOut')}>Sign out</button>}
     </>}
   </div>;
@@ -142,7 +142,7 @@ export function ConnectionBar({ compact = false, profile, onSettings }: {
         <label htmlFor="control-device-name">Device name</label><input id="control-device-name" autoFocus maxLength={120} value={name} onChange={event => setName(event.target.value)} />
         <div><button className="quiet-button" type="button" disabled={busy} onClick={() => setEditingName(false)}>Cancel</button><button className="primary-button" disabled={busy || !name.trim()}>Save</button></div>
       </form>}
-      {view.connected && view.workReady !== false && view.presence?.daemonConnected && view.presence.readOnly && <button className="primary-button" disabled={busy} onClick={() => void act('takeControl')}>Use here</button>}
+      {view.connected && view.workReady !== false && view.presence?.daemonConnected && !view.presence.automaticControl && view.presence.readOnly && <button className="primary-button" disabled={busy} onClick={() => void act('takeControl')}>Use here</button>}
     </div>}
   </Popover>;
 }

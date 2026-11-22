@@ -1,5 +1,6 @@
 /** Exercise the built renderer with the real workbench and an isolated sidebar fixture. */
 import assert from 'node:assert/strict';
+import { checkWorktreeActivity } from './worktree-activity-check.mjs';
 import { createServer } from 'node:http';
 import { spawn } from 'node:child_process';
 import { readFile, writeFile, mkdtemp, mkdir, rm } from 'node:fs/promises';
@@ -151,6 +152,7 @@ try {
   const call = (method, params = {}) => new Promise((resolve, reject) => { const id = ++next; pending.set(id, { resolve, reject }); socket.send(JSON.stringify({ id, method, params })); });
   const evaluate = async expression => { const result = await call('Runtime.evaluate', { expression, awaitPromise: true, returnByValue: true }); if (result.exceptionDetails) throw Error(JSON.stringify(result.exceptionDetails)); return result.result.value; };
   await call('Fetch.enable', {patterns: [{urlPattern: 'https://github.com/*', resourceType: 'Image'}, {urlPattern: 'https://avatars.githubusercontent.com/*', resourceType: 'Image'}]});
+  await call('Emulation.setDeviceMetricsOverride', { width: 1280, height: 800, deviceScaleFactor: 1, mobile: false });
   await call('Page.navigate', { url: origin });
   await until(() => evaluate(`Boolean(document.querySelector('.composer-editor'))`));
   const click = async (selector, button = 'left') => {
@@ -289,6 +291,7 @@ try {
   const auroraSnapshot = structuredClone(originalSnapshot);
   const activeAuroraWorkspace = auroraSnapshot.workspaces.find(workspace => workspace.id === auroraSnapshot.activeId);
   const publishAurora = snapshot => { for (const response of clients) response.write(`data: ${JSON.stringify({ type: 'snapshot', snapshot })}\n\n`); };
+  await checkWorktreeActivity({ call, evaluate, click, until, clients, snapshot: auroraSnapshot, publish: publishAurora, output });
   // Attention styling must not carry over into ordinary work or a queued follow-up.
   for (const status of ['failed', 'interrupted', 'needs-approval', 'running', 'idle']) {
     activeAuroraWorkspace.status = status;

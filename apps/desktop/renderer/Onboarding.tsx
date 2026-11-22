@@ -95,10 +95,10 @@ export function Onboarding({ connection, onFinish }: { connection: ConnectionVie
               : 'Checking your account before setting up this computer…'
               : setup?.message ?? (setup?.available ? 'Open guided setup to connect your account and enable background startup. Continue here once this computer connects.' : 'Checking computer setup…')
             : 'Open Lucidity’s agent on your paired computer and keep it online. It will appear here when connected.'}</p>}
-          {computer.ready && !computer.writable && <p className="onboarding-explanation">Another device currently controls this computer. Use it here to choose repositories.</p>}
+          {computer.ready && !computer.writable && !connection.presence?.automaticControl && <p className="onboarding-explanation">Another device currently controls this computer. Use it here to choose repositories.</p>}
           {actions(choice === 'local' && !computer.ready
             ? <button className="primary-button" disabled={busy || !canSetUpHere || !setup?.available || setup.running} onClick={() => void startSetup()}>{setup?.running ? 'Setup in progress…' : busy ? 'Opening setup…' : 'Set up background agent'}</button>
-            : computer.ready && !computer.writable
+            : computer.ready && !computer.writable && !connection.presence?.automaticControl
             ? <button className="primary-button" disabled={busy} onClick={() => void control()}>{busy ? 'Connecting…' : 'Use on this device'}</button>
             : <button className="primary-button" disabled={!computer.writable} onClick={next}>Continue <ArrowRight size={16} /></button>)}
         </>}

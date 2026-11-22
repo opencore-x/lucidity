@@ -1,4 +1,5 @@
 import { createHash, type Hash } from 'node:crypto';
+import { uploadAttachment } from './attachmentUpload.js';
 import { uuidv7 } from 'uuidv7';
 import { FileUploadMetadataSchema, FileUploadReceiptSchema,
   type FileUploadCommand, type FileUploadMetadata, type FileUploadReceipt } from '@lucidity/shared';
@@ -56,29 +57,20 @@ export class DocumentUploads {
   private async upload(item: Staged): Promise<UploadedDocument> {
     const metadata = FileUploadMetadataSchema.parse({ ...item.metadata, md5: item.hash.copy().digest('hex') });
     const check = () => { if (item.identity !== this.identity()) throw new Error('The paired computer or account changed. Attach the file again.'); };
-    const request = async (command: FileUploadCommand) => {
-      check();
-      const receipt = FileUploadReceiptSchema.parse(await this.request(command));
-      check();
-      if (receipt.fileId !== metadata.fileId || receipt.offset > metadata.size || (receipt.ready && receipt.offset !== metadata.size))
-        throw new Error('Invalid file upload receipt.');
-      return receipt;
-    };
-    // Retrying a finish after a dropped response resumes this same ID and digest.
-    let receipt = await request({ action: 'start', ...metadata });
-    let offset = 0;
-    for (const bytes of item.chunks) {
-      if (receipt.ready) break;
-      const end = offset + bytes.length;
-      if (end <= receipt.offset) { offset = end; continue; }
-      const updated = await request({ action: 'chunk', fileId: metadata.fileId, offset: receipt.offset,
-        base64: bytes.subarray(receipt.offset - offset).toString('base64') });
-      if (updated.offset !== end || updated.ready) throw new Error('File upload position changed.');
-      receipt = updated;
-      offset = end;
-    }
-    if (!receipt.ready) receipt = await request({ action: 'finish', fileId: metadata.fileId });
-    if (!receipt.ready) throw new Error('The computer has not confirmed this file.');
+    await uploadAttachment(metadata, { request: this.request, assertActive: check,
+      read: (offset, length) => {
+        const slices: Buffer[] = [];
+        let position = 0;
+        for (const bytes of item.chunks) {
+          const end = position + bytes.length;
+          if (end > offset && position < offset + length)
+            slices.push(bytes.subarray(Math.max(0, offset - position), Math.min(bytes.length, offset + length - position)));
+          position = end;
+          if (position >= offset + length) break;
+        }
+        return slices.length === 1 ? slices[0]! : Buffer.concat(slices);
+      },
+    });
     item.ready = { ...metadata, identity: item.identity };
     item.chunks = [];
     return item.ready;

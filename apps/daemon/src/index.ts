@@ -1,5 +1,6 @@
 #!/usr/bin/env node
-import { FileStore } from './files/store.js';
+import { AttachmentStore } from './attachments/store.js';
+import { AttachmentSessions } from './attachments/sessions.js';
 import { AgentMessages } from './coding/agentMessages.js';
 import { RepositoryRequestWorker } from './coding/repositoryRequests.js';
 import { CodingProgressChecks } from './coding/progress.js';
@@ -515,8 +516,21 @@ async function main(): Promise<void> {
   const repositoryRequests = new RepositoryRequestWorker({ account: () => ({ apiUrl: config.apiUrl, apiKey: config.apiKey }),
     computerId: computerId(), store: turnLogs.runtime, workspaces, allowInPlace: () => config.allowInPlace,
     enqueue: request => roomClient.enqueueCode(request), signal: roomController.signal });
+  // One durable store per account for everything attached in chat: uploads from any device,
+  // files agents deliver and adopted video clips. Content stays until someone deletes it.
+  const accountHash = videoAccountHash('sha256').update(config.apiUrl + '\n' + config.apiKey).digest('hex');
+  const retainedRequest = (id: string) => !!turnLogs.runtime.command(id) || turnLogs.read(id).exists;
+  const attachments = new AttachmentStore(join(CONFIG_DIR, 'attachments', accountHash), { retained: retainedRequest });
+  const attachmentSessions = new AttachmentSessions();
+  // A crash between binding and acceptance leaves a readable gap; rebind from the accepted records first, then sweep.
+  void attachments.reconcile(turnLogs.runtime.attachmentBindings()).catch(() => {}).then(() => attachments.sweep()).catch(() => {});
+  const attachmentSweep = setInterval(() => void attachments.sweep().catch(() => {}), 6 * 60 * 60_000);
+  attachmentSweep.unref?.();
+  const attachmentRoots = [...config.repos.map((repo) => repo.path), ...config.repoRoots, join(CONFIG_DIR, 'worktrees')];
   const chatServer = createChatServer({
     developmentMaintenance: development,
+    attachments: { store: attachments, computerId: computerId(), roots: attachmentRoots, retained: retainedRequest,
+      account: accountHash, sessions: attachmentSessions },
     agents,
     memoryContext: query => recall.memoryContext(query),
     recall,
@@ -567,7 +581,6 @@ async function main(): Promise<void> {
     providerRoles: providerRoles(config, movedJobs),
     speech: speech.view(),
   });
-  const files = new FileStore(join(CONFIG_DIR, 'files', videoAccountHash('sha256').update(config.apiUrl + '\n' + config.apiKey).digest('hex')));
   const videos = new VideoStore(join(CONFIG_DIR, 'videos', videoAccountHash('sha256').update(config.apiUrl + '\n' + config.apiKey).digest('hex')));
   const roomClient = startRoomClient({
     workspaceIO: (command) => editor.command(command),
@@ -579,7 +592,10 @@ async function main(): Promise<void> {
       version: managedVersion ?? JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')).version,
       changed: (ready, capabilities) => { managed?.relayChanged(ready, capabilities); development?.relayChanged(ready); } },
     videos,
-    files,
+    attachments,
+    attachmentSessions,
+    // Ask gets file tools only with the chat agent; without it, documents are refused before acceptance.
+    askAttachments: { enabled: !!chatAgent, context: ids => attachments.context(ids), videoContext: (ids, signal) => videoContext(videos, ids, speech, signal) },
     speech,
     config,
     automations,
@@ -632,9 +648,11 @@ async function main(): Promise<void> {
               recall: (query, repoId) => recallContext(recall, query, repoId ? codeRecallRepository(query, repoId) : undefined),
               memoryContext: query => recall.memoryContext(query),
               progress: progressChecks,
-              uploadedFileContext: ids => files.context(ids),
+              uploadedFileContext: ids => attachments.context(ids),
+              onAttachment: async attachment => { await attachments.bind([attachment.id], request.id); },
               videoContext: (ids, signal) => videoContext(videos, ids, speech, signal),
               prepareWorkspace: (request) => workspaces.prepare(request),
+              planContext: request => workspaces.planContext(request),
               replyContext: request => workspaces.replyContext(request),
               recoveryContext: (requestId) => workspaces.recoveryContext(requestId),
               repos: listAllowlist(config),
@@ -758,6 +776,7 @@ async function main(): Promise<void> {
     chatServer.close();
     branchWatcher?.stop();
     clearInterval(mergedSweep);
+    clearInterval(attachmentSweep);
     clearInterval(lifecycleSweep);
     roomClient.stop();
     editor.close();

@@ -1,13 +1,15 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { Inbox, Plus, RefreshCw } from 'lucide-react';
+import { Inbox, Plus, RefreshCw, Paperclip } from 'lucide-react';
 import { uuidv7 } from 'uuidv7';
-import { repositoryRequestStatus, type RepositoryInbox, type RepositoryRequest, type RepositoryPendingCount } from '@lucidity/shared';
+import { repositoryRequestStatus, RequestImagesSchema, REQUEST_IMAGE_LIMIT, type RequestImage, type RepositoryInbox, type RepositoryRequest, type RepositoryPendingCount } from '@lucidity/shared';
 import type { ConnectionView, Workspace } from '../src/protocol';
 import type { RepositoryRequestAction } from '../src/repositoryRequestService';
 import { api, errorText } from './api';
 import { Modal } from './ui';
 import { PersonButton, PersonAvatar } from './PersonButton';
+import { prepareComposerImage } from './composerImages';
+import { RequestImages } from './RequestImages';
 import './repositoryRequests.css';
 
 export function RepositoryRequests({ workspaces, repository, clearRepository, onPendingChange }: {
@@ -40,12 +42,12 @@ export function RepositoryRequests({ workspaces, repository, clearRepository, on
   return <>
     <button className="repository-requests-entry" title="Repository requests" aria-label={`Repository requests, ${pending} awaiting approval`} onClick={() => { clearRepository?.(); setOpen(true); }}><span className="requests-button-icon"><Inbox size={15} aria-hidden="true" /></span><span className="requests-button-label">Requests</span><span className={`request-count${pending > 0 ? ' has-pending' : ''}`} aria-label={`${pending} awaiting approval`}>{pending}</span></button>
     {(open || repository) && connection?.account && createPortal(<RepositoryInboxDialog key={`${connection.account.id}:${repository ?? ''}`} accountId={connection.account.id} repository={repository}
-      computerId={connection.presence?.computer?.id} deliveryReady={connection.connected && connection.presence?.daemonConnected && connection.workReady !== false && connection.presence.runtime?.features.includes('repository-requests')} workspaces={workspaces}
+      computerId={connection.presence?.computer?.id} imageDeliveryReady={connection.presence?.runtime?.features.includes('repository-request-images')} deliveryReady={connection.connected && connection.presence?.daemonConnected && connection.workReady !== false && connection.presence.runtime?.features.includes('repository-requests')} workspaces={workspaces}
       onChanged={() => refreshCounts.current()} onClose={() => { setOpen(false); clearRepository?.(); }} />, document.body)}
   </>;
 }
-export function RepositoryInboxDialog({ accountId, computerId, deliveryReady = false, repository, workspaces, onClose, onChanged }: {
-  accountId: string; computerId?: string; deliveryReady?: boolean; repository?: string; workspaces: Workspace[]; onClose: () => void;
+export function RepositoryInboxDialog({ accountId, computerId, deliveryReady = false, imageDeliveryReady = false, repository, workspaces, onClose, onChanged }: {
+  accountId: string; computerId?: string; deliveryReady?: boolean; imageDeliveryReady?: boolean; repository?: string; workspaces: Workspace[]; onClose: () => void;
   onChanged?: () => void;
 }) {
   const [data, setData] = useState<RepositoryInbox>();
@@ -63,6 +65,23 @@ export function RepositoryInboxDialog({ accountId, computerId, deliveryReady = f
   const [destinationId, setDestinationId] = useState('');
   const [prompt, setPrompt] = useState('');
   const [sendId, setSendId] = useState(uuidv7);
+  const [images, setImages] = useState<RequestImage[]>([]), [preparing, setPreparing] = useState(false);
+  const [reviewedImages, setReviewedImages] = useState('');
+  const imagePicker = useRef<HTMLInputElement>(null), imageLock = useRef(false);
+  const addImages = async (files: File[]) => {
+    if (lock.current || imageLock.current || !files.length) return;
+    imageLock.current = true; setPreparing(true); setActionError('');
+    try {
+      if (images.length + files.length > REQUEST_IMAGE_LIMIT) throw Error(`Attach up to ${REQUEST_IMAGE_LIMIT} screenshots.`);
+      const additions = await Promise.all(files.map(async file => {
+        const { id: _id, offset: _offset, ...image } = await prepareComposerImage(file); return image;
+      }));
+      const next = RequestImagesSchema.safeParse([...images, ...additions]);
+      if (!next.success) throw Error('Screenshots exceed the 6 MB request limit. Choose fewer or smaller images.');
+      if (alive.current) { setImages(next.data); setSendId(uuidv7()); }
+    } catch (cause) { if (alive.current) setActionError(errorText(cause)); }
+    finally { imageLock.current = false; if (alive.current) setPreparing(false); }
+  };
   const [repoId, setRepoId] = useState(repository ?? ''), [projectId, setProjectId] = useState('');
   const load = useCallback(async () => {
     const version = ++loadVersion.current;
@@ -97,9 +116,10 @@ export function RepositoryInboxDialog({ accountId, computerId, deliveryReady = f
   const actionFeedback = actionError && <p ref={actionFeedbackRef} className="request-error" role="alert">{actionError}</p>;
   const reviewing = !compose && detail;
   const awaitingApproval = reviewing && detail.recipient.id === accountId && detail.status === 'pending';
+  const imagesReady = !detail?.images?.length || (imageDeliveryReady && reviewedImages === `${detail.id}:${detail.digest}`);
   const decision = awaitingApproval && <>
     <button disabled={busy} onClick={() => void act({ action: 'close', id: detail.id })}>Decline</button>
-    <button className="primary-button" disabled={busy || !target} onClick={() => { if (target) void act({ action: 'approve', id: detail.id, input: { digest: detail.digest, target: { workerId: target.workerId, mode: target.mode ?? (target.workerId ? 'worktree' : 'in-place'), conversationRevision: target.conversationRevision!, expectedBranch: target.branch } } }); }}>{busy ? 'Saving…' : 'Approve & queue'}</button>
+    <button className="primary-button" disabled={busy || !target || !imagesReady} onClick={() => { if (target && imagesReady) void act({ action: 'approve', id: detail.id, input: { digest: detail.digest, ...(detail.images?.length ? { imageProtocol: 1 } : {}), target: { workerId: target.workerId, mode: target.mode ?? (target.workerId ? 'worktree' : 'in-place'), conversationRevision: target.conversationRevision!, expectedBranch: target.branch } } }); }}>{busy ? 'Saving…' : 'Approve & queue'}</button>
   </>;
   return <Modal title={reviewing ? 'Review request' : repository ? `Requests · ${repository}` : 'Repository requests'} onClose={onClose} className="repository-inbox" footer={decision}>
     {!reviewing && <><p className="request-intro">Teammates send to a repository. You choose the worktree and approve each prompt.</p>
@@ -109,15 +129,24 @@ export function RepositoryInboxDialog({ accountId, computerId, deliveryReady = f
       <button onClick={() => { initialReview.current = false; setActionError(''); setCompose(true); setSelected(undefined); setTab('sent'); }} disabled={busy || !data}><Plus size={15} /> New request</button></div></>}
     {loadError && <div className="request-error" role="alert"><p>{loadError}</p><button onClick={() => void load()} disabled={busy}>Try again</button></div>}
     {!data && !loadError && <p role="status">Loading requests…</p>}
-    {compose ? <form className="request-compose" onSubmit={event => { event.preventDefault(); void act({ action: 'send', input: { id: sendId, destinationId, prompt } }, () => { setCompose(false); setPrompt(''); setSendId(uuidv7()); }); }}>
+    {compose ? <form className="request-compose" onDragOver={event => event.preventDefault()} onDrop={event => { event.preventDefault(); void addImages(Array.from(event.dataTransfer.files)); }}
+      onPaste={event => { if (event.clipboardData.files.length) { event.preventDefault(); void addImages(Array.from(event.clipboardData.files)); } }}
+      onSubmit={event => { event.preventDefault(); if (imageLock.current) return; void act({ action: 'send', input: { id: sendId, destinationId, prompt, ...(images.length ? { images } : {}) } }, () => { setCompose(false); setPrompt(''); setImages([]); setSendId(uuidv7()); }); }}>
       <label>Repository<select value={destinationId} disabled={busy} onChange={event => { setDestinationId(event.target.value); setSendId(uuidv7()); }} required>
         <option value="">Choose a teammate’s repository</option>{choices.map(d => <option key={d.id} value={d.id}>{d.repoId} · {d.owner.name} · {d.projectName}</option>)}</select></label>
       {!choices.length && <p>No shared repositories yet. A teammate can enable one in Sharing.</p>}
       <label>Prompt<textarea autoFocus value={prompt} rows={7} maxLength={100000} disabled={busy} placeholder="What would you like their agent to do?"
         onChange={event => { setPrompt(event.target.value); setSendId(uuidv7()); }} /></label>
-      <p className="request-note">Only this prompt is sent. The owner will review it before anything runs. Their chat and results stay private.</p>
+      <input ref={imagePicker} hidden type="file" accept="image/png,image/jpeg,image/webp,image/gif" multiple onChange={event => { void addImages(Array.from(event.target.files ?? [])); event.target.value = ''; }} />
+      <button type="button" disabled={busy || preparing || images.length >= REQUEST_IMAGE_LIMIT} onClick={() => imagePicker.current?.click()}><Paperclip size={15} />{preparing ? 'Preparing screenshots…' : 'Attach screenshots'}</button>
+      <div className="request-image-drafts">{images.map((image, index) => <figure key={index}>
+        <img src={`data:${image.mediaType};base64,${image.dataBase64}`} alt={image.name || `Screenshot ${index + 1}`} />
+        <label>Caption<input value={image.caption ?? ''} maxLength={500} disabled={busy || preparing} placeholder={image.name || 'Describe this screenshot'} onChange={event => { setImages(current => current.map((item, i) => i === index ? { ...item, caption: event.target.value } : item)); setSendId(uuidv7()); }} /></label>
+        <button type="button" disabled={busy || preparing} aria-label={`Remove screenshot ${index + 1}`} onClick={() => { setImages(current => current.filter((_, i) => i !== index)); setSendId(uuidv7()); }}>Remove</button>
+      </figure>)}</div>
+      <p className="request-note">Your prompt and attached screenshots are sent together. The owner reviews them before anything runs. Their chat and results stay private.</p>
       {actionFeedback}
-      <footer><button type="button" disabled={busy} onClick={() => { setActionError(''); setCompose(false); }}>Back</button><button className="primary-button" disabled={busy || !destinationId || !prompt.trim()}>{busy ? 'Sending…' : 'Send for approval'}</button></footer>
+      <footer><button type="button" disabled={busy || preparing} onClick={() => { setActionError(''); setCompose(false); }}>Back</button><button className="primary-button" disabled={busy || preparing || !destinationId || !prompt.trim()}>{busy ? 'Sending…' : 'Send for approval'}</button></footer>
     </form> : tab === 'sharing' ? <div className="request-sharing">
       <p>Share a repository with a project to accept requests from its members.</p>
       {actionFeedback}
@@ -134,12 +163,14 @@ export function RepositoryInboxDialog({ accountId, computerId, deliveryReady = f
         <button className="icon-button" aria-label="Refresh requests" onClick={() => void load()} disabled={busy}><RefreshCw size={15} /></button></div>
       <div className="request-heading"><div><RequestHeading row={detail} /></div><p className="request-status" data-status={detail.status}>{repositoryRequestStatus[detail.status]}</p></div>
       <div className="request-review-layout">
-      <section className="request-prompt-section" aria-label="Prompt to review"><h4>Prompt</h4><div className="request-prompt" tabIndex={0}>{detail.prompt}</div></section>
+      <section className="request-prompt-section" aria-label="Prompt to review"><h4>Prompt</h4><div className="request-prompt" tabIndex={0}>{detail.prompt}</div>
+        {!!detail.images?.length && <RequestImages key={`${detail.id}:${detail.digest}`} row={detail} onReady={setReviewedImages} />}</section>
       {detail.recipient.id === accountId && detail.status === 'pending' && <div className="request-approval">
         <label>Run in<select value={targetId} onChange={e => setTargetId(e.target.value)} disabled={busy}>
           <option value="">Choose a worktree</option>{targets.map(w => <option key={w.id} value={w.id}>{w.shortName || w.name}</option>)}</select></label>
         {target && <p className="request-target"><strong>{target.name}</strong><span>{target.branch}</span></p>}
         {!targets.length && <p>{!deliveryReady ? 'Connect and update Lucidity on the paired computer to approve requests.' : 'Open this repository on its paired computer and create or restore a worktree, then refresh.'}</p>}
+        {!!detail.images?.length && !imageDeliveryReady && <p>Update Lucidity on the paired computer to receive screenshots with this request.</p>}
         <p className="request-note">Approving adds this exact prompt to the selected queue.{target?.queuePaused ? ' Its queue is paused; resume it when you are ready.' : ' It will wait for the current turn.'} Results stay private.</p>
         {actionFeedback}
       </div>}
@@ -153,6 +184,7 @@ export function RepositoryInboxDialog({ accountId, computerId, deliveryReady = f
       {rows.map(row => <button className="request-row" key={row.id} onClick={() => { setActionError(''); setSelected(row.id); setTargetId(''); }}>
         <span className="request-row-top"><span className="request-row-identity"><PersonAvatar person={tab === 'inbox' ? row.sender : row.recipient} /><strong>{tab === 'inbox' ? row.sender.name : row.recipient.name}</strong></span><span className="request-status" data-status={row.status}>{repositoryRequestStatus[row.status]}</span></span>
         <span className="request-repository">{row.repoId} · {row.projectName}</span><span className="request-snippet">{row.prompt}</span>
+        {!!row.images?.length && <span className="request-note"><Paperclip size={13} aria-hidden="true" /> {row.images.length} screenshot{row.images.length === 1 ? '' : 's'}</span>}
       </button>)}
       {data && rows.length > 0 && <p className="request-note">Active requests and recent history, up to 200 requests. Completed history is kept here for 30 days.</p>}
     </div>}

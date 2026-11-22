@@ -1,3 +1,4 @@
+import { WorktreePlan } from './WorktreePlan';
 import { useEffect, useId, useRef, useState } from 'react';
 import { Check } from 'lucide-react';
 import { activityRecoveryView, type ConversationOverviewState } from '@lucidity/shared';
@@ -7,7 +8,7 @@ import { computerIssue, type WorkbenchNotices } from '../src/workbenchNotices';
 import { activityOverviews } from './activityResources';
 
 export function ActivityPanel({ workspace, enabled = true, onReady, notices }: { workspace: Workspace; enabled?: boolean; onReady?: () => void; notices: WorkbenchNotices }) {
-  const key = `${workspace.id}:${workspace.conversationRevision ?? '0'}`;
+  const key = `${workspace.id}:${workspace.conversationRevision ?? '0'}${workspace.planRevision ? `:plan-${workspace.planRevision}` : ''}`;
   const [state, setState] = useState<ConversationOverviewState | undefined>(() => activityOverviews.peek(key));
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(false);
@@ -66,7 +67,7 @@ export function ActivityPanel({ workspace, enabled = true, onReady, notices }: {
     return () => { stale = true; clearTimeout(timer); unsubscribe(); document.removeEventListener('visibilitychange', visible); };
   }, [key, workspace.id, workspace.hasActiveTurn, workspace.canSend, lastReply?.id, lastReply?.text, attempt, enabled, notices]);
   const overview = state?.overview;
-  useEffect(() => { if (overview) onReady?.(); }, [overview, onReady]);
+  useEffect(() => { if (overview || state?.plan) onReady?.(); }, [overview, state?.plan, onReady]);
   const recovery = activityRecoveryView(state);
   const notice = error || recovery.notice;
   const busy = loading || state?.status === 'updating';
@@ -82,8 +83,11 @@ export function ActivityPanel({ workspace, enabled = true, onReady, notices }: {
   return <section className="activity-panel" aria-label="Conversation activity">
     <div className="activity-content">
     {!overview && !notice && busy && <div className="activity-status" role="status">{loading ? 'Loading…' : 'Creating…'}</div>}
-    {!overview && !busy && !notice && <p className="activity-empty">Your coding agent updates Activity as the conversation develops.</p>}
-    {overview && <><h2>{overview.title}</h2><ActivitySummary text={overview.summary} />
+    {!overview && !state?.plan && !busy && !notice && <p className="activity-empty">Your coding agent updates Activity as the conversation develops.</p>}
+    {overview && <><h2>{overview.title}</h2><ActivitySummary text={overview.summary} /></>}
+    {state?.plan && <WorktreePlan key={`${workspace.id}:${workspace.conversationRevision ?? '0'}`} plan={state.plan} workspaceId={workspace.id} scopeKey={`${workspace.id}:${workspace.conversationRevision ?? '0'}`}
+      writable={!!workspace.writable} onSaved={plan => { const next = { ...state, plan }; activityOverviews.set(key, next); setState(next); }} />}
+    {overview && <>
       <div className="activity-topics">{[...overview.topics].reverse().map((topic, index) => <details key={topic.id ?? topic.title} open={index === 0 ? true : undefined}>
         <summary>{topic.title}{index === 0 && <small>Latest</small>}</summary>
         <p>{topic.summary}</p>

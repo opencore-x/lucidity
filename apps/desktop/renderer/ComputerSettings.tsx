@@ -24,11 +24,11 @@ export function ComputerSettings({ page, onPendingChange }: { page: ComputerPage
   return <>
     <div className="settings-computer-status">
       <div><strong>{label}</strong><span>{!connection ? 'Checking connection…' : !connected ? 'Computer unavailable' : connection.presence?.readOnly ? 'Viewing' : 'Connected'}</span></div>
-      {connected && connection?.presence?.readOnly && <button className="primary-button" disabled={busy} onClick={() => void state.takeControl()}>Use on this device</button>}
+      {connected && !connection?.presence?.automaticControl && connection?.presence?.readOnly && <button className="primary-button" disabled={busy} onClick={() => void state.takeControl()}>Use on this device</button>}
       <button className="settings-refresh" aria-label="Reload computer settings" title="Reload computer settings" disabled={!connected || busy || restarting || loading} onClick={refresh}><RefreshCw size={16} /></button>
     </div>
     {connection && !connected && <p className="settings-message" role="status">{connection.message || 'Connect to your paired computer to read or change these settings.'}</p>}
-    {connected && connection?.presence?.readOnly && <p className="settings-message">These are the same settings shown on your iPhone. Use on this device to make changes.</p>}
+    {connected && !connection?.presence?.automaticControl && connection?.presence?.readOnly && <p className="settings-message">These are the same settings shown on your iPhone. Use on this device to make changes.</p>}
     {loading && !loaded && <p role="status" className="settings-message">Reading computer settings…</p>}
     {error && <div className="settings-error" role="alert">{error} <button className="settings-link" disabled={!connected || busy || restarting} onClick={refresh}>Reload settings</button></div>}
     {notice && <p className="settings-message" role="status">{notice}</p>}

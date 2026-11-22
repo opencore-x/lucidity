@@ -1039,7 +1039,7 @@ test('title suggestions use the current coding turn without appearing in chat or
     const configPath = join(baseDir, 'mcp.json');
     writeFileSync(configPath, JSON.stringify({ mcpServers: { lucidity: { env: { LUCIDITY_WORKTREE_TOOLS: '1', LUCIDITY_RECALL_CONFIG_PATH: '' } } } }));
     const frames: any[] = [];
-    const deps = { mcp: { configPath, allowedTools: ['mcp__lucidity__*'] }, repos: [{ id: 'repo', path: repo }], executor,
+    const deps = { planContext: () => 'Current plan data: none', mcp: { configPath, allowedTools: ['mcp__lucidity__*'] }, repos: [{ id: 'repo', path: repo }], executor,
       send: (frame: unknown) => frames.push(frame), baseDir,
       prepareWorkspace: async () => ({ path: repo, branch: 'main', mode: 'worktree' as const }) };
     await runCodeTurn({ id: UUID, workerId: UUID, repoId: 'repo', prompt: 'Repair billing' }, deps);
@@ -1054,6 +1054,7 @@ test('title suggestions use the current coding turn without appearing in chat or
     await runCodeTurn({ id: UUID, repoId: 'repo', prompt: 'Main work', mode: 'in-place' }, { ...deps, allowInPlace: true });
     assert.doesNotMatch(executor.calls[1]!.userPrompt, /quietly call suggest_worktree_title/);
     assert.match(executor.calls[1]!.userPrompt, /quietly call get_summary_context/);
+    assert.match(executor.calls[1]!.userPrompt, /Current plan data: none/);
     const mainEnv = JSON.parse(readFileSync(executor.calls[1]!.mcp!.configPath, 'utf8')).mcpServers.lucidity.env;
     assert.equal(mainEnv.LUCIDITY_SUMMARY_REQUEST_ID, UUID);
     assert.equal(mainEnv.LUCIDITY_TITLE_REQUEST_ID, '');
@@ -1088,5 +1089,22 @@ test('reply references reach fresh and resumed executors as historical context w
       assert.equal(executor.calls.length, 0);
       assert.match(JSON.stringify(frames), /Original message unavailable|normal message/);
     }
+  } finally { rmSync(repo, { recursive: true, force: true }); }
+});
+
+test('an attach_file result is bound to the turn before any device hears about it', async () => {
+  const repo = initRepo();
+  const sent: any[] = [], order: string[] = [];
+  const attachment = { id: '0192f3a0-0000-7000-8000-000000000001', name: 'shot.png', mediaType: 'image/png', size: 7, sha256: 'a'.repeat(64), origin: 'generated' as const };
+  const executor = fakeExecutor([[{ type: 'attachment', attachment }, { type: 'done', text: 'Attached the screenshot.' }]]);
+  try {
+    await runCodeTurn({ id: UUID, workerId: UUID, repoId: 'osm', prompt: 'Show me' }, {
+      repos: [{ id: 'osm', path: repo } as any], executor, send: (o) => { order.push(`send:${(o as any).type}`); sent.push(o); },
+      prepareWorkspace: async () => ({ path: repo, branch: 'test', mode: 'worktree' }),
+      onAttachment: async (item) => { order.push(`bind:${item.id}`); },
+    });
+    assert.deepEqual(order.slice(0, 2), [`bind:${attachment.id}`, 'send:attachment']);
+    assert.deepEqual(sent.find((m) => m.type === 'attachment'), { type: 'attachment', requestId: UUID, attachment });
+    assert.equal(sent.some((m) => m.type === 'error'), false);
   } finally { rmSync(repo, { recursive: true, force: true }); }
 });

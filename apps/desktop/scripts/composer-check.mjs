@@ -6,14 +6,14 @@ import { readFile, writeFile, mkdtemp, mkdir, rm } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import path from 'node:path';
 import { RemoteWorkbench } from '../src/workbench.ts';
-import { FileStore } from '../../daemon/src/files/store.ts';
+import { AttachmentStore } from '../../daemon/src/attachments/store.ts';
 
 const chrome = process.argv[2] ?? '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome';
 const dist = path.resolve(process.argv[3] ?? fileURLToPath(new URL('../dist', import.meta.url)));
 const output = fileURLToPath(new URL('../../../.context/composer-check', import.meta.url));
 await mkdir(output, { recursive: true });
 const profile = await mkdtemp(path.join(output, 'browser-'));
-const uploadedFiles = new FileStore(path.join(profile, 'uploads'));
+const uploadedFiles = new AttachmentStore(path.join(profile, 'uploads'), { previews: false });
 const clients = new Set();
 let receive;
 let rejectSend = false;
@@ -205,7 +205,7 @@ const server = createServer(async (request, response) => {
 });
 await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
 const origin = `http://127.0.0.1:${server.address().port}`;
-let child, socket;
+let child, socket, captureFailure;
 const pending = new Map(); let next = 0;
 const until = async (check) => { for (let n = 0; n < 200; n++) { const value = await check(); if (value) return value; await new Promise(r => setTimeout(r, 25)); } throw Error('Fixture timed out'); };
 try {
@@ -219,9 +219,14 @@ try {
   socket.onmessage = ({ data }) => { const result = JSON.parse(data), request = pending.get(result.id); if (request) { pending.delete(result.id); result.error ? request.reject(result.error) : request.resolve(result.result); } };
   const call = (method, params = {}) => new Promise((resolve, reject) => { const id = ++next; pending.set(id, { resolve, reject }); socket.send(JSON.stringify({ id, method, params })); });
   const evaluate = async expression => { const result = await call('Runtime.evaluate', { expression, awaitPromise: true, returnByValue: true }); if (result.exceptionDetails) throw Error(JSON.stringify(result.exceptionDetails)); return result.result.value; };
+  captureFailure = async () => {
+    console.error('Composer state:', await evaluate(`JSON.stringify({ focus: document.activeElement?.outerHTML.slice(0, 500), composer: document.querySelector('.composer-input')?.outerHTML.slice(0, 7000), notices: [...document.querySelectorAll('[role="alert"], .composer-footnote')].map(e => e.textContent) })`));
+    await writeFile(path.join(output, 'failure.png'), Buffer.from((await call('Page.captureScreenshot', { format: 'png' })).data, 'base64'));
+  };
   await call('Page.navigate', { url: origin });
   await until(() => evaluate(`Boolean(document.querySelector('.composer-editor'))`));
   await until(() => evaluate(`!!document.querySelector('.message-change-stat')`));
+  await evaluate(`document.fonts.ready.then(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))))`);
   assert.deepEqual(await evaluate(`(() => {
     const added = document.querySelector('.message-lines-added'), removed = document.querySelector('.message-lines-removed');
     return [added.textContent, getComputedStyle(added).color, removed.textContent, getComputedStyle(removed).color];
@@ -327,6 +332,7 @@ try {
   for (const [width, height, zoom] of [[1280, 800, 1], [1000, 680, 1.3]]) {
     // Electron zoom reduces the CSS viewport; body zoom instead stretches 100dvh below the window.
     await call('Emulation.setDeviceMetricsOverride', { width: Math.round(width / zoom), height: Math.round(height / zoom), deviceScaleFactor: zoom, mobile: false });
+    await evaluate(`new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))`);
     await evaluate(`document.querySelectorAll('.markdown-table')[1].scrollLeft = 0; document.querySelectorAll('.markdown-table')[1].focus()`);
     assert.equal(await evaluate(`(() => {
       const table = document.querySelectorAll('.markdown-table')[1], messages = document.querySelector('.messages');
@@ -360,7 +366,7 @@ try {
     const after = await measure(); assert.deepEqual(after, during);
     assert.equal(await evaluate(`window.retainedMessageLink === document.querySelector('.message a')`), true, 'fresh workspace snapshots must preserve unchanged message content');
     connection.view.presence.readOnly = true; workbench.reconcile();
-    await until(async () => (await measure()).notice.includes('Viewing'));
+    await until(async () => (await measure()).notice === 'Waiting for the computer connection…');
     const viewing = await measure(); assert.equal(viewing.disabled, true); assert.equal(viewing.top, after.top); assert.equal(viewing.sendTop, after.sendTop);
     connection.view.presence.readOnly = false; workbench.reconcile();
     await until(async () => !(await measure()).disabled);
@@ -553,6 +559,12 @@ try {
   await drop(Array(7).fill(screenshot));
   await until(() => evaluate(`document.body.textContent.includes('Attach up to 6 files and images')`));
   assert.equal(await evaluate(`document.querySelectorAll('.composer-image').length`), 0);
+  // Documents now pre-upload at selection, including files smaller than 10 MB.
+  connection.view.presence.runtime = { protocol: 1, features: ['code', 'file-upload'],
+    permissions: ['coding'], defaults: { chat: 'claude', code: 'claude' }, providers: {
+      claude: { auth: 'authenticated', allowance: 'unknown' }, codex: { auth: 'authenticated', allowance: 'unknown' },
+    } };
+  workbench.reconcile();
   const invalid = path.join(output, 'unsupported.txt'); await writeFile(invalid, 'Not an image');
   await drop([invalid]);
   await until(() => evaluate(`document.querySelector('[data-attachment-kind="file"]')?.textContent.includes('unsupported.txt')`));
@@ -677,6 +689,32 @@ try {
   await call('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13 });
   await until(() => evaluate(`document.querySelector('.queue-toggle').getAttribute('aria-expanded') === 'true'`));
   assert.ok(await evaluate(`document.querySelector('.queue-messages').getBoundingClientRect().height`) > 0, 'keyboard activation expands the retained queue');
+  const queueGeometry = await evaluate(`(() => {
+    const heading = document.querySelector('.queue-heading').getBoundingClientRect();
+    const label = document.querySelector('.queue-heading-status').getBoundingClientRect();
+    const icon = document.querySelector('.queue-toggle svg').getBoundingClientRect();
+    return { left: label.left - heading.left, right: heading.right - icon.right,
+      sizes: [...document.querySelectorAll('.queue-control button')].map(b => [b.offsetWidth, b.offsetHeight]) };
+  })()`);
+  assert.ok(Math.abs(queueGeometry.left - queueGeometry.right) <= 1, 'heading text and trailing icon have equal optical insets');
+  assert.ok(queueGeometry.sizes.every(([w, h]) => w === 26 && h === 26), 'queue controls share one compact hit area');
+  assert.equal(await evaluate(`!!document.querySelector('[aria-label="Batch mode"] .lucide-hammer')`), true);
+  for (const label of ['Pause queue', 'Hide queued messages', 'Edit queued message', 'Remove queued message']) {
+    const disabled = await evaluate(`document.querySelector('[aria-label="${label}"]').disabled`);
+    if (disabled) {
+      const point = await evaluate(`(() => { const b = document.querySelector('[aria-label="${label}"]').parentElement.getBoundingClientRect(); return {x:b.x+b.width/2,y:b.y+b.height/2}; })()`);
+      await call('Input.dispatchMouseEvent', { type:'mouseMoved', ...point });
+    } else await evaluate(`document.activeElement.blur(); document.querySelector('[aria-label="${label}"]').focus()`);
+    await until(() => evaluate(`!!document.querySelector('[role="tooltip"]')`));
+    assert.ok(await evaluate(`document.querySelector('[aria-label="${label}"]').getAttribute('aria-describedby')`), 'hover or keyboard focus describes the action');
+    if (disabled) await call('Input.dispatchMouseEvent', { type:'mouseMoved', x:0, y:0 });
+    else await call('Input.dispatchKeyEvent', { type:'keyDown', key:'Escape', code:'Escape', windowsVirtualKeyCode:27 });
+    await until(() => evaluate(`!document.querySelector('[role="tooltip"]')`));
+  }
+  await evaluate(`document.activeElement.blur()`);
+  const queueClip = await evaluate(`(() => { const r = document.querySelector('.queue').getBoundingClientRect(); return { x:r.x, y:r.y, width:r.width, height:r.height, scale:1 }; })()`);
+  await writeFile(path.join(output, 'queue-controls.png'), Buffer.from((await call('Page.captureScreenshot', { format:'png', clip:queueClip })).data, 'base64'));
+
   assert.equal(await evaluate(`!!document.querySelector('[aria-label="Stop agent"]')`), false, 'waiting follow-ups do not expose Stop');
   assert.equal(await evaluate(`!!document.querySelector('.send-button .lucide-arrow-up')`), true);
   queuedRuns.unshift({ requestId: '01900000-0000-7000-8000-000000000010', prompt: 'Current work', terminated: false, frames: [{ seq: 1, type: 'queue_state', state: 'running' }] });
@@ -1487,6 +1525,7 @@ try {
   console.log(`PASS: Enter showed the pending message in ${sendVisibleMs.toFixed(1)}ms while history and acceptance were held; no duplicate send.`);
 } catch (error) {
   console.error('Composer regression failed:', error);
+  await captureFailure?.().catch(() => {});
   throw error;
 } finally {
   hold = false; release?.(); workbench.close(); socket?.close();

@@ -1,3 +1,4 @@
+export * from './worktreePlan.js';
 export * from './files.js';
 export * from './dayPlanning.js';
 export * from './workspaces.js';
@@ -475,6 +476,7 @@ export * from './codingActivity.js';
 export * from './taskSharing.js';
 export * from './workspaceIO.js';
 export * from './fileUploads.js';
+export * from './chatAttachments.js';
 export * from './turnTiming.js';
 export * from './agentMessages.js';
 export * from './doctor.js';
@@ -482,5 +484,6 @@ export * from './activityRecovery.js';
 export * from './accountDevices.js';
 export * from './deviceInteraction.js';
 export * from './repositoryRequests.js';
+export * from './requestImages.js';
 
 export * from './handleCandidates.js';

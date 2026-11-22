@@ -390,7 +390,7 @@ export const LucidComposer = React.forwardRef<
 
   const videoWork = useVideoAttachment(draftKey, addImages, images);
   React.useEffect(() => {
-    if (feature === 'code') void preuploadImages(images).catch(() => {});
+    void preuploadImages(images).catch(() => {});
   }, [feature, images]);
 
   // Remaining free slots (per-turn cap). Drives the picker limit and greys the trigger.
@@ -528,18 +528,13 @@ export const LucidComposer = React.forwardRef<
       return;
     }
     if (videoWork.busy) return;
-    const hasUpload = images.some(image => image.video || image.upload);
     if (images.some(image => image.file && !image.upload) && !client?.availability('file-attachments').canSend) {
       Alert.alert('Files unavailable', 'Connect to an updated computer to send documents. Your draft is kept.');
       return;
     }
-    if (images.some(image => image.video || image.file) && feature !== 'code') {
-      Alert.alert('Attachments', 'Videos and documents are supported in coding chats.');
-      return;
-    }
-    if (hasUpload && !(await videoWork.upload(images))) return;
+    if (images.length && !(await videoWork.upload(images))) return;
     if (valueRef.current.trim() !== v) return;
-    onSubmit(v, images.length ? feature === 'code' ? withPreparedImages(images) : images : undefined);
+    onSubmit(v, images.length ? withPreparedImages(images) : undefined);
     if (valueRef.current.trim() !== v) return;
     valueRef.current = '';
     setValue('');

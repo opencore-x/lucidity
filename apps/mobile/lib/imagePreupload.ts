@@ -14,7 +14,7 @@ const identity = () => {
   return account && state.account === account && computer ? JSON.stringify([account, computer]) : undefined;
 };
 
-/** Start while composing. Failures leave the original image available for normal Send. */
+/** Start while composing; Send joins the same upload before submitting references. */
 export async function preuploadImages(images: ComposerImage[]) {
   const client = getSharedRoomClient(), scope = identity();
   if (!scope || !client?.availability('image-uploads').canSend) return;
@@ -49,10 +49,22 @@ export async function preuploadImages(images: ComposerImage[]) {
 export function withPreparedImages(images: ComposerImage[]): ComposerImage[] {
   const fallback = () => images.some(image => image.imageUpload)
     ? images.map(image => ({ ...image, imageUpload: undefined })) : images;
-  if (!images.length || images.some(image => image.file || image.upload || image.video)) return fallback();
+  if (!images.length) return fallback();
   const scope = identity();
   if (!scope || !getSharedRoomClient()?.availability('image-uploads').canSend) return fallback();
-  const entries = images.map(image => uploads.get(image));
-  if (!entries.every(entry => entry?.ready && entry.identity === scope && Date.now() - entry.at < 60 * 60_000)) return fallback();
-  return images.map((image, i) => ({ ...image, imageUpload: { fileId: entries[i]!.fileId } }));
+  const photos = images.filter(image => !image.file && !image.upload && !image.video);
+  if (!photos.every(image => { const entry = uploads.get(image); return entry?.ready && entry.identity === scope && Date.now() - entry.at < 60 * 60_000; })) return fallback();
+  return images.map(image => photos.includes(image) ? { ...image, imageUpload: { fileId: uploads.get(image)!.fileId } } : image);
+}
+
+/** New chats always retain photo references, including mixed file selections. */
+export async function prepareImagesForSend(images: ComposerImage[]) {
+  const photos = images.filter(image => !image.file && !image.upload && !image.video);
+  if (!photos.length) return;
+  const scope = identity();
+  if (!scope || !getSharedRoomClient()?.availability('chat-attachments').canSend)
+    throw new Error('Connect to an updated computer to send attachments.');
+  await preuploadImages(photos);
+  if (identity() !== scope || photos.some(image => !uploads.get(image)?.ready))
+    throw new Error('The attachments changed. Review your draft and send again.');
 }

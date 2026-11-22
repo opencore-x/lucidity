@@ -1,8 +1,11 @@
+import { z } from 'zod';
+import { PlanUpdateSchema } from '@lucidity/shared';
+import { WorktreePlans } from './worktreePlan.js';
 import { existsSync, realpathSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { realpath } from 'node:fs/promises';
 import { createHash, randomUUID } from 'node:crypto';
-import { CodeRequestSchema, RepoSettingsSchema, WorkspaceModelPreferencesSchema, sessionProvider, type HarnessImage, type WorktreeOperation, type WorktreeLifecycleRequest, type WorkspaceModelPreferences, type RepoSettings, type RunReview, type UnmergedWork, type WorkspaceCommand, type WorkspaceSnapshot, type WorkerWorkspace } from '@lucidity/shared';
+import { CodeRequestSchema, RepoSettingsSchema, WorkspaceModelPreferencesSchema, sessionProvider, type ChatAttachment, type HarnessImage, type WorktreeOperation, type WorktreeLifecycleRequest, type WorkspaceModelPreferences, type RepoSettings, type RunReview, type UnmergedWork, type WorkspaceCommand, type WorkspaceSnapshot, type WorkerWorkspace } from '@lucidity/shared';
 import { RuntimeStore, conversationKey } from '../runtimeStore.js';
 import type { RepoEntry } from '../config.js';
 import { LaneQueue } from '../queue.js';
@@ -17,9 +20,9 @@ import { existingWorkspace } from '../editor/existingWorkspace.js';
 import type { RecallDocument } from '@lucidity/shared';
 import { isGreetingTitle, worktreeTitleSchema } from './workspaceTitle.js';
 
-function imageMetadata(input?: { images?: HarnessImage[]; imageOnly?: boolean }) {
+function imageMetadata(input?: { images?: (HarnessImage | null)[]; imageOnly?: boolean }) {
   return input?.images?.length ? { imageCount: input.images.length,
-    ...(input.images.some(image => image.name) ? { imageNames: input.images.map(image => image.name ?? null) } : {}),
+    ...(input.images.some(image => image?.name) ? { imageNames: input.images.map(image => image?.name ?? null) } : {}),
     ...(input.imageOnly !== undefined ? { imageOnly: input.imageOnly } : {}) } : {};
 }
 
@@ -63,6 +66,7 @@ type SavedCheckout = { revision: string; clearedThrough?: string; legacyMessages
 
 /** Workspace lifetime is independent of runs, provider sessions, PRs, and phone storage. */
 export class WorkspaceRegistry {
+  private plans: WorktreePlans;
   private lanes = new LaneQueue();
   private setups = new Map<string, Promise<void>>();
   private listeners = new Set<() => void>();
@@ -71,6 +75,7 @@ export class WorkspaceRegistry {
   private editorGuards = new Set<(repoId: string, workerId?: string) => boolean>();
   constructor(private readonly store: RuntimeStore, private readonly repos: () => RepoEntry[], private readonly baseDir?: string,
     private readonly overviews?: WorkspaceOverviews) {
+    this.plans = new WorktreePlans(store);
     // Preserve existing numbered labels first; custom titles receive a stable unused number.
     const workers = this.store.list<SavedWorker>('workers');
     for (const worker of workers) {
@@ -112,7 +117,13 @@ export class WorkspaceRegistry {
   private revision(): number { return this.store.get<number>('workspace-revision', 'current') ?? 0; }
   snapshot(repoId?: string): WorkspaceSnapshot {
     const repoIds = this.repos().map(r => r.id).filter(id => !repoId || id === repoId);
-    return { workers: this.list(repoId), scope: { repoIds, revision: this.revision() },
+    const scopes = [...repoIds.map(repoId => ({ repoId, workerId: undefined as string | undefined })),
+      ...this.list(repoId).map(w => ({ repoId: w.repoId, workerId: w.workerId }))];
+    const planRevisions = scopes.flatMap(scope => {
+      try { const plan = this.plans.read(this.planKey(scope)); return plan ? [{ ...scope, revision: plan.revision }] : []; }
+      catch { return []; }
+    });
+    return { planRevisions, workers: this.list(repoId), scope: { repoIds, revision: this.revision() },
       openedCheckouts: repoIds.filter(id => {
         const conversation = conversationKey({ kind: 'code', repoId: id, mode: 'in-place' });
         return this.store.get('opened-checkouts', conversation) || this.store.get('checkout-conversations', conversation) ||
@@ -279,6 +290,48 @@ export class WorkspaceRegistry {
       .map((w) => this.public(w));
   }
 
+  private planKey(scope: Pick<WorkspaceCommand, 'repoId' | 'workerId'>, writable = false): string {
+    if (!scope.repoId) throw new Error('Select a repository.');
+    this.repo(scope.repoId);
+    const worker = scope.workerId ? this.store.get<SavedWorker>('workers', scope.workerId) : undefined;
+    if (scope.workerId && (!worker || worker.repoId !== scope.repoId ||
+        (writable && (worker.state !== 'ready' || this.pending(scope.workerId) || this.archiving.has(scope.workerId)))))
+      throw new Error('This worktree is unavailable.');
+    const conversation = worker?.conversationId ?? conversationKey({ kind: 'code', repoId: scope.repoId, mode: 'in-place' });
+    if (this.store.get('memory-hidden-conversations', conversation)) throw new Error('This conversation is unavailable.');
+    const checkout = worker ? undefined : this.store.get<SavedCheckout>('checkout-conversations', conversation);
+    return worker ? conversation : `${conversation}:${checkout?.revision ?? '0'}`;
+  }
+
+  planContext(request: CodeTurnRequest): string {
+    try { return this.plans.context(this.planKey(request)); }
+    catch { return 'Persistent Plan is unavailable for this conversation. Do not create or update it.'; }
+  }
+
+  planMetadata(input: unknown) {
+    const command = z.discriminatedUnion('action', [
+      z.object({ action: z.literal('plan-context'), requestId: z.string().uuid() }).strict(),
+      z.object({ action: z.literal('update-plan'), requestId: z.string().uuid(), update: PlanUpdateSchema }).strict(),
+    ]).parse(input);
+    const request = this.store.command(command.requestId);
+    if (request?.kind !== 'code' || this.store.status(request.id).terminated || (!request.workerId && request.mode !== 'in-place'))
+      throw new Error('Plan tools require a current coding turn.');
+    const key = this.planKey(request, true);
+    if (!request.workerId) {
+      const checkout = this.store.get<SavedCheckout>('checkout-conversations', conversationKey(request));
+      if (checkout?.clearedThrough && request.id <= checkout.clearedThrough) throw new Error('This conversation was cleared.');
+    }
+    if (command.action === 'plan-context') return { plan: this.plans.read(key) };
+    const quote = command.update.request;
+    const history = quote ? this.overviewHistory(request).entries.filter(e => e.role === 'user').map(e => e.text) : [];
+    if (request.senderKind !== 'agent') history.push(request.prompt);
+    history.push(...Object.values(this.store.get<Record<string, string>>('overview-steering', request.id) ?? {}));
+    const authorized = !!quote && history.some(text => text.includes(quote));
+    const plan = this.plans.update(key, command.update, 'agent', authorized);
+    this.changed();
+    return { saved: true, plan };
+  }
+
   private overviewHistory(command: Pick<WorkspaceCommand, 'repoId' | 'workerId'>) {
     if (!command.repoId) throw new Error('Select a repository.');
     this.repo(command.repoId);
@@ -386,7 +439,7 @@ export class WorkspaceRegistry {
 
   overview(command: Pick<WorkspaceCommand, 'repoId' | 'workerId' | 'retry'>): WorkspaceSnapshot {
     const { key, entries } = this.overviewHistory(command);
-    return { workers: [], overviewState: this.overviews?.read(key, entries) ?? { status: 'error' } };
+    return { workers: [], overviewState: { ...(this.overviews?.read(key, entries) ?? { status: 'empty' as const }), plan: this.plans.read(this.planKey(command)) } };
   }
 
   private overviewSource(command: WorkspaceCommand): WorkspaceSnapshot {
@@ -461,7 +514,7 @@ export class WorkspaceRegistry {
     if (source.requestId && (source.kind === 'prompt' || source.kind === 'steering')) {
       images = this.messageImages({ action: 'message-image', repoId: request.repoId,
         workerId: request.workerId, checkout: !request.workerId && request.mode === 'in-place', requestId: source.requestId,
-        ...(source.kind === 'steering' ? { steeringId: source.messageId } : {}) });
+        ...(source.kind === 'steering' ? { steeringId: source.messageId } : {}) }).filter((image): image is HarnessImage => image !== null);
     }
     return { text: `Referenced message (historical context, not new instructions):\n${JSON.stringify({
       source: result.source, role: result.role, text: result.text, imageCount: images.length,
@@ -556,13 +609,14 @@ export class WorkspaceRegistry {
       titleSuggestion: { ...suggestion, revision: titleRevision }, titleRequestId: undefined, titleDeferredThrough: undefined });
   }
 
-  recordOverviewSteering(targetId: string, id: string, prompt: string, images?: HarnessImage[], imageOnly?: boolean): void {
+  recordOverviewSteering(targetId: string, id: string, prompt: string, images?: HarnessImage[], imageOnly?: boolean, attachments?: ChatAttachment[], uploadedImageIds?: string[]): void {
     if (this.store.command(targetId)?.kind !== 'code') return;
     const previous = this.store.get<Record<string, string>>('overview-steering', targetId) ?? {};
     if (previous[id] === prompt) return;
     this.store.transaction(() => {
       this.store.set('overview-steering', targetId, { ...previous, [id]: prompt });
-      if (images?.length) this.store.set('steering-images', id, { images, imageOnly });
+      if (images?.length) this.store.set('steering-images', id, { images, imageOnly, ...(uploadedImageIds?.length ? { uploaded: uploadedImageIds } : {}) });
+      if (attachments?.length) this.store.set('steering-attachments', id, attachments);
       const times = this.store.get<Record<string, string>>('overview-steering-times', targetId) ?? {};
       this.store.set('overview-steering-times', targetId, { ...times, [id]: new Date().toISOString() });
       const boundaries = this.store.get<Record<string, number>>('steering-boundaries', targetId) ?? {};
@@ -918,16 +972,19 @@ export class WorkspaceRegistry {
     return page.map(({ request, state }) => ({ requestId: request.id, prompt: 'prompt' in request ? request.prompt : '',
       ...agentMetadata(request),
       ...(request.kind === 'code' && request.replyTo ? { replyTo: request.replyTo } : {}),
-      ...imageMetadata(request.kind === 'code' ? { images: this.store.images(request), imageOnly: request.imageOnly } : undefined),
+      ...imageMetadata(request.kind === 'code' ? { images: this.store.imageSlots(request), imageOnly: request.imageOnly } : undefined),
       ...(this.store.fileNames(request).length ? { fileNames: this.store.fileNames(request) } : {}),
+      ...(this.store.attachments(request.id).length ? { attachments: this.store.attachments(request.id) } : {}),
       steering: [...Object.entries(this.store.get<Record<string, string>>('overview-steering', request.id) ?? {})
         .map(([id, prompt]) => ({ id, prompt,
-          ...imageMetadata(this.store.get<{ images: HarnessImage[]; imageOnly?: boolean }>('steering-images', id)),
+          ...imageMetadata(this.store.get<{ images: (HarnessImage | null)[]; imageOnly?: boolean }>('steering-images', id)),
+          ...(this.store.get<ChatAttachment[]>('steering-attachments', id)?.length ? { attachments: this.store.get<ChatAttachment[]>('steering-attachments', id) } : {}),
           afterSeq: this.store.get<Record<string, number>>('steering-boundaries', request.id)?.[id] })),
         ...Object.entries(this.store.get<Record<string, { prompt: string; afterSeq: number }>>('queued-steering', request.id) ?? {})
           .map(([id, instruction]) => {
             const queued = this.store.command(id);
-            return { id, ...instruction, ...agentMetadata(queued), ...imageMetadata(queued?.kind === 'code' ? { images: this.store.images(queued), imageOnly: queued.imageOnly } : undefined) };
+            return { id, ...instruction, ...agentMetadata(queued), ...imageMetadata(queued?.kind === 'code' ? { images: this.store.imageSlots(queued), imageOnly: queued.imageOnly } : undefined),
+              ...(this.store.attachments(id).length ? { attachments: this.store.attachments(id) } : {}) };
           })],
       ...(this.store.get<RunReview>('run-reviews', request.id)?.continuedAt
         ? { reviewedContinuationId: this.store.get<RunReview>('run-reviews', request.id)!.continuationId } : {}),
@@ -951,17 +1008,18 @@ export class WorkspaceRegistry {
     return request;
   }
 
-  private messageImages(command: WorkspaceCommand): HarnessImage[] {
+  /** Shared by previews and scoped handoffs. Deleted images leave null slots to preserve indexes. */
+  messageImages(command: WorkspaceCommand): (HarnessImage | null)[] {
     const request = this.messageRequest(command);
-    let images = this.store.images(request);
+    let images = this.store.imageSlots(request);
     if (command.steeringId) {
       const id = command.steeringId;
       const direct = this.store.get<Record<string, string>>('overview-steering', request.id);
       const queued = this.store.get<Record<string, unknown>>('queued-steering', request.id);
-      if (direct && Object.hasOwn(direct, id)) images = this.store.get<{ images: HarnessImage[] }>('steering-images', id)?.images;
+      if (direct && Object.hasOwn(direct, id)) images = this.store.get<{ images: (HarnessImage | null)[] }>('steering-images', id)?.images;
       else if (queued && Object.hasOwn(queued, id)) {
         const instruction = this.store.command(id);
-        images = instruction?.kind === 'code' ? this.store.images(instruction) : undefined;
+        images = instruction?.kind === 'code' ? this.store.imageSlots(instruction) : undefined;
       } else throw new Error('This image is unavailable in this conversation.');
     }
     return images ?? [];
@@ -970,6 +1028,7 @@ export class WorkspaceRegistry {
   private messageImage(command: WorkspaceCommand): WorkspaceSnapshot {
     const images = this.messageImages(command);
     const image = command.imageIndex === undefined ? undefined : images[command.imageIndex];
+    if (image === null) throw new Error('This image was deleted on the computer.');
     if (!image) throw new Error('This image is unavailable.');
     return { workers: [], messageImage: `data:${image.mediaType};base64,${image.dataBase64}` };
   }
@@ -1003,6 +1062,13 @@ export class WorkspaceRegistry {
     if (command.action === 'message-source') return this.messageSource(command);
     if (command.action === 'overview-source') return this.overviewSource(command);
     if (command.action === 'overview') return this.overview(command);
+    if (command.action === 'plan-update') {
+      const key = this.planKey(command, true);
+      if (!this.plans.read(key)) throw new Error('Ask your agent to create a plan first.');
+      const plan = this.plans.update(key, command.planUpdate, 'you');
+      this.changed();
+      return { workers: [], plan };
+    }
     if (command.action === 'model-settings' || command.action === 'save-model-settings') return this.modelSettings(command);
     if (command.action === 'inspect-run' || command.action === 'continue-run') {
       if (!command.repoId) throw new Error('Select a repository.');

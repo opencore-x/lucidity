@@ -1,5 +1,5 @@
 import { reportSession, type SessionRetention, type SessionObserver } from './sessionRetention.js';
-import { artifactFromToolResult } from '@lucidity/shared';
+import { attachmentFromToolResult } from '@lucidity/shared';
 import { codexUsage } from './usage.js';
 import {
   parseAgentCommand,
@@ -748,8 +748,8 @@ export class CodexExecutor implements AgentExecutor {
             finalText = item.text ?? finalText;
           if (event.method === 'item/completed' && item.type === 'mcpToolCall' &&
               item.server === 'lucidity' && item.tool === 'attach_file' && item.status === 'completed') {
-            const artifact = artifactFromToolResult(item.result?.structuredContent) ?? artifactFromToolResult(item.result?.content);
-            if (artifact) yield { type: 'artifact', artifact };
+            const attachment = attachmentFromToolResult(item.result?.structuredContent) ?? attachmentFromToolResult(item.result?.content);
+            if (attachment) yield { type: 'attachment', attachment };
           }
           const name =
             item.type === 'commandExecution'

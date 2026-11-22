@@ -10,8 +10,53 @@ turn instead of sending a separate return message.
 
 Use `list_agents` to select an exact target ID and obtain `nextRequestId`.
 `send_agent_message` queues behind existing work. Reuse the request ID and the
-identical message, context **and initial settings** after an uncertain response. Changing any
+identical message, context, images **and initial settings** after an uncertain response. Changing any
 under the same ID is rejected. Keep the ID for reconnect recovery.
+
+## Transfer original screenshots
+
+For work that depends on screenshots, call `list_agent_images` in the source
+conversation and pass the selected references in `send_agent_message.images`.
+Discovery returns names, media types, source request IDs, image indexes and a
+short original prompt excerpt, never the image bytes. It scans the latest 20
+turns by default; follow `nextBefore` using `before`, or use `request_id` for an
+exact retained turn. Steering images include their own `steeringId` and prompt.
+
+Each image reference has `requestId`, optional `steeringId`, zero-based
+`imageIndex`, and an optional caption of up to 500 characters. These IDs identify
+the original source, not the new handoff. Select up to six images. The daemon
+checks source-conversation access, resolves retained originals and copies their
+bytes into the receiving turn before enqueueing it. Captions, names and source
+references remain in the attributed handoff. The copy survives queue restart;
+cleared or missing sources fail admission. Local paths and descriptions alone
+do not transfer an image. Forward only images authorized for this task.
+
+## Teammate requests across computers
+
+The separate Repository Requests flow accepts up to five screenshots with
+captions, alongside the prompt. Desktop supports picking, pasting and dropping
+images; mobile uses the photo library. The receiving owner previews the images
+before approving the request for a worktree. This does not turn a chat @mention
+into a repository request or share the recipient's conversation and results.
+
+The authenticated API stores the bounded image payload separately from inbox
+metadata. Only eligible sender and recipient accounts can retrieve it; project
+membership, sharing and social-block checks still apply. The approval digest
+includes the image hashes, order, names and captions. The recipient daemon
+verifies the downloaded bytes against that manifest and saves them in the
+durable turn. Missing or changed images prevent execution rather than silently
+running a text-only request.
+
+The payload allows PNG, JPEG, WebP and GIF, at most 8,000,000 base64 characters
+in total (6 MB decoded). Clients prepare resized images before sending. Five
+slots leave one attachment slot for long prompts represented as a text file.
+
+Rollout requires database migration `0088_repository_request_images`, the API,
+updated recipient daemon and updated clients. Image approvals/delivery require
+`imageProtocol: 1`; the daemon advertises `repository-request-images`. Older
+clients and daemons continue text-only requests but cannot approve or execute
+image-bearing requests. Source changes alone do not activate this behavior or
+authorize mobile builds, publication or an installed daemon restart.
 
 ## Start with a selected provider
 

@@ -1688,3 +1688,34 @@ test('accepted remote steering invalidates its conversation without another turn
   socket().message({ ...frame, requestId: request.id });
   assert.equal(await sending, request.id, 'local echoes use the durable steering identity');
 });
+
+test('attachment reads stay passive for an observer and reject malformed download responses', async t => {
+  const { client, socket } = await makeClient(); t.after(() => client.close()); socket().open();
+  const current = client.getComputerPresence()!;
+  socket().message({ ...current, automaticControl: 1, controlRevision: 7, deviceId: 'phone', controllerId: 'desktop', readOnly: true,
+    runtime: { ...current.runtime, features: [...current.runtime!.features, 'chat-attachments'] } });
+  const attachment = { id: '01900000-0000-7000-8000-000000000089', name: 'photo.jpg', mediaType: 'image/jpeg', size: 3, sha256: 'a'.repeat(64), origin: 'upload' as const };
+  const command = { attachmentId: attachment.id, requestId: '01900000-0000-7000-8000-000000000088', offset: 0, length: 3 };
+  const loading = client.readAttachment(command);
+  const sent = JSON.parse(socket().sent.at(-1)!);
+  assert.equal(sent.kind, 'attachment-read'); assert.equal(sent.type, undefined, 'opening a file does not claim control');
+  const result = { attachment, offset: 0, base64: 'YWJj', eof: true };
+  socket().message({ kind: 'attachment-read', requestId: sent.id, result });
+  assert.deepEqual(await loading, result);
+  const invalid = client.readAttachment(command);
+  const next = JSON.parse(socket().sent.at(-1)!);
+  socket().message({ kind: 'attachment-read', requestId: next.id, result: { offset: 0 } });
+  await assert.rejects(invalid, /invalid attachment/);
+});
+
+test('accepted uploads and generated attachments reach their own callbacks once', async t => {
+  const { client, socket } = await makeClient(); t.after(() => client.close()); socket().open();
+  const accepted: unknown[] = [], generated: unknown[] = [];
+  const id = client.ask('Look', { ...NOOP, onAttachments: (refs, requestId) => accepted.push({ refs, requestId }), onAttachment: ref => generated.push(ref) });
+  const attachment = { id: '01900000-0000-7000-8000-000000000089', name: 'photo.jpg', mediaType: 'image/jpeg', size: 3, sha256: 'a'.repeat(64), origin: 'upload' as const };
+  socket().message({ type: 'accepted', requestId: id, scope: { kind: 'ask' }, seq: 1, attachments: [attachment] });
+  const frame = { type: 'attachment', requestId: id, seq: 2, attachment: { ...attachment, origin: 'generated' } };
+  socket().message(frame); socket().message(frame);
+  assert.deepEqual(accepted, [{ refs: [attachment], requestId: id }]);
+  assert.deepEqual(generated, [frame.attachment]);
+});

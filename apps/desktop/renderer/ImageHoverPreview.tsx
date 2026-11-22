@@ -7,7 +7,7 @@ export function ImageHoverPreview({ src, children }: { src: string; children: Re
   const [hovered, setHovered] = useState(false);
   const [preview, setPreview] = useState<{ src: string; left: number; top: number; width: number; height: number; above: boolean }>();
   useEffect(() => {
-    if (!hovered) return;
+    if (!hovered || !src) return;
     let active = true;
     const image = new Image();
     const dismiss = () => { setHovered(false); setPreview(undefined); };

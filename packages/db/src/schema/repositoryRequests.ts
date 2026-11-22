@@ -15,6 +15,7 @@ export const repositoryRequests = pgTable('repository_requests', {
   senderId: uuid('sender_id').notNull().references(() => users.id, { onDelete: 'cascade' }),
   recipientId: uuid('recipient_id').notNull().references(() => users.id, { onDelete: 'cascade' }),
   prompt: text('prompt').notNull(), digest: text('digest').notNull(), status: text('status').notNull().default('pending'),
+  images: jsonb('images').$type<Array<{ name?: string; caption?: string; mediaType: 'image/png' | 'image/jpeg' | 'image/webp' | 'image/gif'; sha256: string }>>().notNull().default([]),
   target: jsonb('target').$type<{ workerId?: string; mode: 'in-place' | 'worktree'; conversationRevision: string; expectedBranch: string }>(),
   createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
   updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
@@ -22,3 +23,9 @@ export const repositoryRequests = pgTable('repository_requests', {
   check('repository_requests_status', sql`${t.status} IN ('pending', 'approved', 'delivering', 'queued', 'delivered', 'declined', 'cancelled', 'unavailable')`),
   check('repository_requests_approval', sql`${t.status} NOT IN ('approved', 'delivering', 'queued', 'delivered') OR ${t.target} IS NOT NULL`),
 ]);
+
+// Kept out of inbox/delivery listings. Only the request's participants may retrieve bytes.
+export const repositoryRequestImages = pgTable('repository_request_images', {
+  requestId: uuid('request_id').primaryKey().references(() => repositoryRequests.id, { onDelete: 'cascade' }),
+  payload: jsonb('payload').$type<Array<{ name?: string; caption?: string; mediaType: 'image/png' | 'image/jpeg' | 'image/webp' | 'image/gif'; dataBase64: string }>>().notNull(),
+});

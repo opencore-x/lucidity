@@ -1,3 +1,6 @@
+import { ChatAttachmentCache } from './chatAttachments.js';
+import { ChatAttachmentSchema } from '@lucidity/shared';
+import { copyFile } from 'node:fs/promises';
 import {
   app,
   BrowserWindow,
@@ -117,6 +120,7 @@ const rendererMethods = new Set([
   'renameWorkspace',
   'refreshWorkspaceName',
   'conversationOverview',
+  'updateWorktreePlan',
   'notificationHealth',
   'overviewSource',
   'files',
@@ -243,6 +247,7 @@ async function createWindow() {
   diagnostic('window-ready');
 }
 
+let chatAttachments: ChatAttachmentCache | undefined;
 app.whenReady().then(async () => {
   nativeTheme.themeSource = 'dark';
   app.setAboutPanelOptions({
@@ -252,6 +257,16 @@ app.whenReady().then(async () => {
   });
   protocol.handle('lucidity-code', async (request) => {
     const url = new URL(request.url);
+    if (url.pathname.startsWith('/__attachments/')) {
+      const asset = chatAttachments?.asset(request.url);
+      if (!asset || request.method !== 'GET') return new Response('Not found', { status: 404 });
+      const response = await net.fetch(pathToFileURL(asset.path).href, { headers: request.headers });
+      if (!chatAttachments?.asset(request.url)) return new Response('Not found', { status: 404 });
+      const headers = new Headers(response.headers);
+      headers.set('Content-Type', asset.mediaType); headers.set('Cache-Control', 'no-store');
+      headers.set('X-Content-Type-Options', 'nosniff'); headers.set('Content-Security-Policy', "default-src 'none'; sandbox");
+      return new Response(response.body, { status: response.status, headers });
+    }
     if (DEV_ORIGIN) {
       if (url.hostname !== 'app' || request.method !== 'GET')
         return new Response('Not found', { status: 404 });
@@ -319,12 +334,26 @@ app.whenReady().then(async () => {
         if (result.length) await workbench.refresh();
         return result;
       }
+      if (method === 'prepareChatAttachment' || method === 'saveChatAttachment') {
+        const value = input as import('./protocol.js').Requests['prepareChatAttachment']['input'];
+        const attachment = ChatAttachmentSchema.parse(value?.attachment);
+        if (typeof value?.workspaceId !== 'string' || typeof value?.requestId !== 'string' || !chatAttachments) throw Error('Invalid attachment request.');
+        const ready = await chatAttachments.prepare(value.workspaceId, value.requestId, attachment);
+        if (method === 'prepareChatAttachment') return ready.url;
+        const chosen = await dialog.showSaveDialog(window!, { title: 'Save attachment', defaultPath: attachment.name });
+        if (!chosen.canceled && chosen.filePath) {
+          if (!chatAttachments.asset(ready.url)) throw Error('The signed-in account changed.');
+          await copyFile(ready.path, chosen.filePath);
+        }
+        return;
+      }
       if (method === 'openExternal')
         return openExternal((input as { url?: unknown })?.url);
       if (typeof method === 'string' && taskMethods.has(method)) return tasks.call(method, input);
       if (typeof method === 'string' && chatMethods.has(method)) return chat.call(method, input);
       if (method === 'personProfile') return people.profile(input);
       if (method === 'repositoryInbox') return repositoryRequests.inbox();
+      if (method === 'repositoryRequestImages') return repositoryRequests.images(input);
       if (method === 'repositoryPendingCount') return repositoryRequests.pendingCount();
       if (method === 'repositoryRequestAction') return repositoryRequests.act(input);
       if (typeof method === 'string' && noteMethods.has(method)) return notes.call(method, input);
@@ -369,6 +398,9 @@ app.whenReady().then(async () => {
     workbench = new RemoteWorkbench(connection, broadcast,
       () => !!window && !window.isDestroyed() && window.isVisible() && !window.isMinimized(),
       { store: new FileDeliveryStore(app.getPath('userData'), encryption) });
+    chatAttachments = new ChatAttachmentCache(path.join(app.getPath('userData'), 'Cache', 'chat-attachments'),
+      () => workbench.attachmentIdentity ? JSON.stringify([(!app.isPackaged && process.env.LUCIDITY_CODE_API) || 'https://api.lucidity.my', workbench.attachmentIdentity]) : undefined,
+      (workspaceId, command) => workbench.call('readChatAttachment', { workspaceId, command }) as Promise<import('@lucidity/shared').AttachmentReadResult>);
     computerSettings = new ComputerSettingsService(connection);
     tasks = new TaskService({
       apiUrl: (!app.isPackaged && process.env.LUCIDITY_CODE_API) || 'https://api.lucidity.my',
