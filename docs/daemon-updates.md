@@ -219,6 +219,16 @@ upgrade checklist open until those checks and unattended delivery are complete.
 
 ## Remaining integration and release work
 
+Initial service installation now uses the same fail-closed launchd and Task
+Scheduler inspection as bootstrap migration, and repeats inspection after the
+catalog refresh before registration. Linux requires an exact `not-found`,
+inactive/dead unit response; stopped, masked or failed units require recovery.
+Permission errors, unavailable service managers and incomplete inspection do not
+mean absence. Eleven guard/registration tests and the daemon build pass. The
+Linux response parser is fixture-tested; native systemd installation remains
+unverified. The load-state properties follow the
+[systemd unit interface](https://www.freedesktop.org/software/systemd/man/latest/org.freedesktop.systemd1.html).
+
 - Run the managed archive checks directly on available machines. Docker Desktop is available locally for Linux runtime checks; a systemd VM is still needed for Linux service lifecycle acceptance, and the Windows PC is available for native checks. No CI run or push is needed for local checks.
 - Validate real installed-service start, restart, interruption and recovery on supported operating systems. Mac/Windows stopped-service supervisor migration exists; installed-account acceptance, Linux migration and unattended delivery remain open.
 - Exercise packaged providers with active work, authenticated relay reconnect and replacement. The default packaged test keeps work paused; active-shell checks cover drain/reconnect and receipt replay. The opt-in Codex queue check below covers continuation after replacement. These use synthetic versions; uncertain-work recovery, real service/account upgrades and other providers still need acceptance.
