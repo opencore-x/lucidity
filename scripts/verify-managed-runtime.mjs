@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { createHash, generateKeyPairSync, sign } from 'node:crypto';
 import { createServer } from 'node:http';
-import { mkdtemp, mkdir, readFile, writeFile, rm, realpath, copyFile, chmod } from 'node:fs/promises';
+import { mkdtemp, mkdir, readFile, writeFile, rm, realpath } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { pathToFileURL, fileURLToPath } from 'node:url';
@@ -10,6 +10,7 @@ import { execFileSync } from 'node:child_process';
 import { setTimeout as delay } from 'node:timers/promises';
 import { activeShellAcceptance } from './managed-active-work.mjs';
 import { activeAiAcceptance } from './managed-ai-work.mjs';
+import { acceptanceCredentials } from './managed-ai-auth.mjs';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
 const npmCli = process.env.TEST_NPM_CLI ?? process.env.npm_execpath;
@@ -21,6 +22,7 @@ const provider = process.env.TEST_AI_PROVIDER ?? 'codex';
 assert.ok(['codex', 'claude'].includes(provider), 'TEST_AI_PROVIDER must be codex or claude');
 const authFile = provider === 'claude' ? process.env.TEST_CLAUDE_AUTH_FILE : process.env.TEST_CODEX_AUTH_FILE;
 assert.ok(!activeAi || authFile, `--active-ai requires TEST_${provider.toUpperCase()}_AUTH_FILE`);
+const fixtureAuth = activeAi ? acceptanceCredentials(provider, await readFile(authFile, 'utf8')) : undefined;
 const connectionLoss = process.argv.includes('--connection-loss');
 const coldRestart = process.argv.includes('--cold-restart');
 assert.ok(!connectionLoss || activeWork, '--connection-loss requires --active-work or --active-ai');
@@ -58,8 +60,7 @@ try {
   await mkdir(state, { recursive: true });
   if (activeAi) {
     await mkdir(providerHome, { mode: 0o700 });
-    await copyFile(authFile, isolatedAuth);
-    await chmod(isolatedAuth, 0o600);
+    await writeFile(isolatedAuth, fixtureAuth, { mode: 0o600, flag: 'wx' });
   }
   const workspace = join(directory, 'workspace'); await mkdir(workspace);
   execFileSync('git', ['init', '--quiet', workspace]);
