@@ -818,3 +818,13 @@ and a short privacy note; reveal the technical report on demand. Keep Back at
 the main pane's left edge, outside the sidebar and native window controls. Check
 expanded diagnostics at narrow widths and app zoom, and retain copy/clear and
 computer-switch isolation checks when changing the presentation.
+
+## Keep mobile request navigation compact
+
+The 22 November Repository requests screenshot exposed a route-group back label,
+excess top space and an oversized body-level create button. Use an icon-only
+native back control and the existing header action pattern. Assign top-inset
+ownership explicitly: an opaque stack header should not also receive automatic
+scroll-content adjustment. Keep tabs evenly sized and empty-state guidance
+unboxed. Interaction tests protect navigation and approval guards, but native
+rendering must still be checked for spacing, safe areas and large text.
