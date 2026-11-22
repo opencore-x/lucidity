@@ -241,7 +241,8 @@ kbd {
   padding-right: 12px;
   flex-shrink: 0;
 }
-.window-actions > .icon-button {
+.window-actions > .icon-button,
+.toolbar-icon-button {
   width: 28px;
   height: 28px;
   border: 1px solid var(--overlay-border);

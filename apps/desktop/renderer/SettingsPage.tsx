@@ -73,11 +73,13 @@ export function SettingsPage({ onClose, initialPage = 'appearance', diagnostics 
     <main className="settings-main">
       <div className="settings-titlebar" />
       <div className="settings-scroll" ref={scrollRef}><section className="settings-content" aria-labelledby="settings-heading">
-        <h2 id="settings-heading" tabIndex={-1} ref={headingRef}>{pages.find(([id]) => id === page)?.[1]}</h2>
-        <p className="settings-intro">{page === 'profile' ? 'How people find you across Lucidity. Shared with your phone.' : page === 'health' ? 'Local information to help improve notification reliability.' : page === 'devices' ? 'Manage access to your Lucidity account.' : page === 'appearance' ? 'Choose how Lucidity looks. Saved on this desktop.' : 'Shared with your iPhone and saved on your paired computer.'}</p>
+        {page !== 'devices' && <>
+          <h2 id="settings-heading" tabIndex={-1} ref={headingRef}>{pages.find(([id]) => id === page)?.[1]}</h2>
+          <p className="settings-intro">{page === 'profile' ? 'How people find you across Lucidity. Shared with your phone.' : page === 'health' ? 'Local information to help improve notification reliability.' : page === 'appearance' ? 'Choose how Lucidity looks. Saved on this desktop.' : 'Shared with your iPhone and saved on your paired computer.'}</p>
+        </>}
         {visitedProfile && <div hidden={page !== 'profile'}><ProfileSettings onBusy={setProfileBusy} /></div>}
         <div hidden={page !== 'appearance'}><AppearanceSettings /></div>
-        {page === 'devices' && <DevicesSettings />}
+        {page === 'devices' && <DevicesSettings headingRef={headingRef} />}
         {page === 'health' && <NotificationHealth diagnostics={diagnostics} />}
         {visitedComputer && <div hidden={page === 'profile' || page === 'appearance' || page === 'devices' || page === 'health'}><ComputerSettings page={computerPage} onPendingChange={onPendingChange} /></div>}
       </section></div>

@@ -1,22 +1,28 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
-import { Monitor, Smartphone, Tablet } from 'lucide-react';
+import { useCallback, useEffect, useRef, useState, type Ref } from 'react';
+import { Monitor, RefreshCw, ShieldAlert, Smartphone, Tablet } from 'lucide-react';
 import type { AccountDevice, DeviceList } from '@lucidity/shared';
 import { api, errorText } from './api';
-import { Modal } from './ui';
+import { IconButton, Modal } from './ui';
 
-export function DevicesSettings() {
+export function DevicesSettings({ headingRef }: { headingRef?: Ref<HTMLHeadingElement> }) {
   const [list, setList] = useState<DeviceList>();
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
+  const [loading, setLoading] = useState(false);
   const [edit, setEdit] = useState<AccountDevice>();
   const [remove, setRemove] = useState<AccountDevice>();
   const [name, setName] = useState('');
   const generation = useRef(0);
+  const loadingGeneration = useRef<number | undefined>(undefined);
   const owner = useRef<string | undefined>(undefined);
   const load = useCallback(async () => {
     const current = generation.current;
+    if (loadingGeneration.current === current) return;
+    loadingGeneration.current = current;
+    setLoading(true);
     try { const result = await api.request('listDevices', undefined); if (current === generation.current) { setList(result); setError(''); } }
     catch (cause) { if (current === generation.current) setError(errorText(cause)); }
+    finally { if (current === generation.current) { loadingGeneration.current = undefined; setLoading(false); } }
   }, []);
   useEffect(() => {
     void load();
@@ -26,6 +32,7 @@ export function DevicesSettings() {
       if (next === owner.current && next) return;
       owner.current = next; generation.current++;
       setList(undefined); setEdit(undefined); setRemove(undefined); setBusy(false);
+      loadingGeneration.current = undefined; setLoading(false);
       setError(next ? '' : 'Sign in to manage your devices.');
       if (next) void load();
     });
@@ -39,19 +46,29 @@ export function DevicesSettings() {
     catch (cause) { if (current === generation.current) setError(errorText(cause)); }
     finally { if (current === generation.current) setBusy(false); }
   };
+  const disabled = busy || loading;
   return <div className="devices-settings">
-    <p>Devices stay here when offline. Removing a device signs it out; your saved conversations and notes stay on your account.</p>
-    <button disabled={busy} onClick={() => void load()}>Refresh devices</button>
+    <header className="devices-heading">
+      <h2 id="settings-heading" tabIndex={-1} ref={headingRef}>Devices</h2>
+      <IconButton variant="toolbar" label="Refresh devices" title={loading ? 'Refreshing devices…' : 'Refresh devices'} disabled={disabled} onClick={() => void load()}>
+        <RefreshCw size={16} aria-hidden="true" className={loading ? 'worktree-spinner' : undefined} />
+      </IconButton>
+    </header>
+    <p className="settings-intro">Manage access to your Lucidity account. Devices stay here when offline.</p>
+    <p className="devices-security-note">Removing a device signs it out. Your saved conversations and notes stay on your account.</p>
+    <span className="devices-refresh-status" role="status">{loading ? 'Refreshing devices…' : ''}</span>
     {error && <p role="alert" className="form-error">{error}</p>}
     {!list && !error && <p role="status">Loading devices…</p>}
-    {list && !list.devices.length && <p>No registered devices yet. Open Lucidity on each device to register it.</p>}
-    {!!list?.newDevices.length && <div className="device-alert" role="status"><strong>New device sign-in</strong>
-      <p>{list.devices.filter(device => list.newDevices.includes(device.id)).map(device => device.name).join(', ')} joined your account. Remove anything you don’t recognize.</p>
-      <button disabled={busy} onClick={() => void run(() => api.request('reviewDevices', { through: list.devices.reduce((latest, device) => device.createdAt > latest ? device.createdAt : latest, '') }))}>Mark as reviewed</button>
+    {!!list?.newDevices.length && <div className="device-alert" role="status"><ShieldAlert size={20} aria-hidden="true" />
+      <div className="device-alert-copy"><strong>New device sign-in</strong>
+        <p>{list.devices.filter(device => list.newDevices.includes(device.id)).map(device => device.name).join(', ')} joined your account. Remove anything you don’t recognize.</p>
+      </div>
+      <button className="quiet-button" disabled={disabled} onClick={() => void run(() => api.request('reviewDevices', { through: list.devices.reduce((latest, device) => device.createdAt > latest ? device.createdAt : latest, '') }))}>Mark as reviewed</button>
     </div>}
-    {(['computer', 'access'] as const).map(role => <section key={role} aria-label={role === 'computer' ? 'Agent computers' : 'Access devices'}>
+    {list && (['computer', 'access'] as const).map(role => <section className="settings-section" key={role} aria-label={role === 'computer' ? 'Agent computers' : 'Access devices'}>
       <h3>{role === 'computer' ? 'Agent computers' : 'Access devices'}</h3>
-      <p>{role === 'computer' ? 'Run your agents and hold your repositories.' : 'Use Lucidity and control your paired computer.'}</p>
+      <p className="settings-section-description">{role === 'computer' ? 'Run your agents and hold your repositories.' : 'Use Lucidity and control your paired computer.'}</p>
+      {!list.devices.some(device => device.role === role) && <p className="devices-empty">{role === 'computer' ? 'No agent computers registered yet.' : 'No access devices registered yet.'} Open Lucidity on a device to register it.</p>}
       <ul className="account-device-list">{list?.devices.filter(device => device.role === role).map(device => {
         const Icon = device.kind === 'phone' ? Smartphone : device.kind === 'tablet' ? Tablet : Monitor;
         return <li key={device.id}><Icon size={22} aria-hidden="true" /><div className="account-device-copy">
@@ -59,8 +76,8 @@ export function DevicesSettings() {
           <span>{[device.current && 'This device', device.inControl && 'In control', device.connected ? 'Connected' : 'Offline'].filter(Boolean).join(' · ')}</span>
           <span>Last seen {new Date(device.lastSeenAt).toLocaleString()}{device.appVersion ? ` · ${device.appVersion}` : ' · Version unknown'}</span>
         </div><div className="account-device-actions">
-          <button disabled={busy} aria-label={`Rename ${device.name}`} onClick={() => { setName(device.name); setEdit(device); }}>Rename</button>
-          <button disabled={busy} aria-label={`Remove ${device.name}`} onClick={() => setRemove(device)}>Remove</button>
+          <button className="quiet-button" disabled={disabled} aria-label={`Rename ${device.name}`} onClick={() => { setName(device.name); setEdit(device); }}>Rename</button>
+          <button className="quiet-button" disabled={disabled} aria-label={`Remove ${device.name}`} onClick={() => setRemove(device)}>Remove</button>
         </div></li>;
       })}</ul>
     </section>)}

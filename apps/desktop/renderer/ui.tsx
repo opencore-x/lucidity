@@ -7,6 +7,7 @@ export function IconButton({
   onClick,
   active = false,
   disabled = false,
+  variant = 'plain',
 }: {
   label: string;
   title?: string;
@@ -14,10 +15,11 @@ export function IconButton({
   onClick: () => void;
   active?: boolean;
   disabled?: boolean;
+  variant?: 'plain' | 'toolbar';
 }) {
   return (
     <button
-      className={`icon-button ${active ? 'active' : ''}`}
+      className={`icon-button ${variant === 'toolbar' ? 'toolbar-icon-button' : ''} ${active ? 'active' : ''}`}
       title={title}
       aria-label={label}
       onClick={onClick}
