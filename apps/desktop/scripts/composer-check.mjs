@@ -167,7 +167,11 @@ connection.client = { watchTurn() {}, unwatchTurn() {}, send(request) {
       if (hold) await new Promise(resolve => { release = resolve; });
       return { kind: 'workspaces', snapshot: { workers: [], checkout: { revision: '0' }, runs: [
         { requestId: '01900000-0000-7000-8000-000000000001', prompt: 'Earlier message', terminated: true,
-          frames: [{ seq: 1, type: 'done', text: tableFixture }, { seq: 2, type: 'code_result', changes: { added: 17, removed: 4 } }] }, ...queuedRuns,
+          frames: [{ seq: 1, type: 'queue_state', state: 'running', at: 10_000 },
+            { seq: 2, type: 'tool_call', phase: 'start', name: 'Shell' },
+            { seq: 3, type: 'tool_call', phase: 'end', name: 'Shell' },
+            { seq: 4, type: 'done', text: tableFixture, at: 70_000 },
+            { seq: 5, type: 'code_result', changes: { added: 17, removed: 4 } }] }, ...queuedRuns,
       ] } };
     }
     return { kind: 'workspaces', snapshot: { workers: [], openedCheckouts: ['fixture/repo'] } };
@@ -233,6 +237,16 @@ try {
     const added = document.querySelector('.message-lines-added'), removed = document.querySelector('.message-lines-removed');
     return [added.textContent, getComputedStyle(added).color, removed.textContent, getComputedStyle(removed).color];
   })()`), ['+17', 'rgb(48, 209, 88)', '−4', 'rgb(255, 69, 58)']);
+  const replyLayout = await evaluate(`(() => {
+    const message = document.querySelector('[data-message-id="01900000-0000-7000-8000-000000000001:reply"]');
+    const tag = message.querySelector('.message-tag-action'), bounds = tag.getBoundingClientRect();
+    return { contentBottom: tag.previousElementSibling.getBoundingClientRect().bottom, tagTop: bounds.top, tagBottom: bounds.bottom,
+      metadataTops: [...message.querySelectorAll('.tool-summary, .message-change-stat')].map(e => e.getBoundingClientRect().top) };
+  })()`);
+  assert.ok(replyLayout.tagTop >= replyLayout.contentBottom, 'Tag follows the reply content');
+  assert.ok(replyLayout.tagTop - replyLayout.contentBottom <= 8, 'Tag stays close to the reply');
+  assert.equal(replyLayout.metadataTops.length, 3, 'fixture includes tools, duration and changed lines');
+  assert.ok(replyLayout.metadataTops.every(top => top >= replyLayout.tagBottom), 'Tag precedes all execution metadata');
   assert.equal(await evaluate(`document.querySelectorAll('.message-entering').length`), 0, 'initial history stays still');
   await evaluate(`window.messageEntrances = 0; document.addEventListener('animationstart', event => { if (event.animationName === 'message-enter') window.messageEntrances++; });`);
   // A first-ever image-only Enter send must clear its inline decorator too.
@@ -1124,6 +1138,7 @@ try {
       await call('Input.dispatchMouseEvent', { type: 'mouseMoved', ...point });
       assert.equal(await evaluate(`getComputedStyle(document.querySelector('${selector}')).opacity`), '1', 'Tag stays visible while moving onto it');
     }
+    if (role === 'assistant') await writeFile(path.join(output, 'tag-placement.png'), Buffer.from((await call('Page.captureScreenshot')).data, 'base64'));
   }
   await evaluate(`(() => {
     const button = [...document.querySelectorAll('.message [aria-label="Tag this message"]')].at(-1);

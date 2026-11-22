@@ -2,6 +2,10 @@
 
 I caught these mistakes while reviewing the recovery and saved-workflow screens in [PR #444](https://github.com/opencore-x/lucidity/pull/444) on 6 October 2026. The first implementation worked, but it needed a separate native design pass. Keep improving this guide when a review exposes another repeatable mistake. These are implementation lessons; confirmed aesthetic preferences stay in [taste.md](taste.md), and dated screenshots stay in [the native UI reference](design-references/lucidity-ui.md).
 
+## Give expanded evidence the task's full width
+
+The 23 November desktop Plan review found that placing the entire Evidence disclosure beside the status in a flex row also squeezed its revealed paragraph into that narrow column. Keep the status and disclosure label together in the native summary, then let the evidence paragraph span the task-text column below it. The [Plan browser check](../apps/desktop/scripts/plan-check.mjs) measures both alignments with long evidence and commit hashes at wide and narrow widths, and checks keyboard toggling. Its synthetic browser captures do not establish installed-app acceptance.
+
 ## Keep device lists scannable before exposing maintenance actions
 
 The 22 November phone screenshot showed a full-width refresh row and repeated

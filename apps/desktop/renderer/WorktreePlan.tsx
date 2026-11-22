@@ -1,5 +1,5 @@
 import { useId, useState } from 'react';
-import { Check, Circle, CircleDot, Pause } from 'lucide-react';
+import { Check, ChevronRight, Circle, CircleDot, Pause } from 'lucide-react';
 import type { PlanItem, WorktreePlan as Plan } from '@lucidity/shared';
 
 const labels: Record<PlanItem['status'], string> = { planned: 'Planned', working: 'Working', waiting: 'Waiting for you', blocked: 'Blocked', complete: 'Complete' };
@@ -20,8 +20,11 @@ export function WorktreePlan({ plan }: { plan: Plan }) {
       const Icon = item.status === 'complete' ? Check : item.status === 'working' ? CircleDot : item.status === 'waiting' ? Pause : Circle;
       return <li key={item.id} className={`plan-item is-${item.status}`} aria-current={!plan.retired && current?.id === item.id ? 'step' : undefined}>
         <Icon size={14} aria-hidden="true" />
-        <div><span>{item.text}</span><div className="plan-item-meta"><small>{labels[item.status]}</small>
-          {item.evidence && <details><summary>Evidence</summary><p>{item.evidence}</p></details>}
+        <div><span>{item.text}</span><div className="plan-item-meta">
+          {item.evidence ? <details>
+            <summary><small>{labels[item.status]}</small><span><ChevronRight size={10} aria-hidden="true" />Evidence</span></summary>
+            <p>{item.evidence}</p>
+          </details> : <small>{labels[item.status]}</small>}
           </div>
         </div>
       </li>;
