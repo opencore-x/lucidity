@@ -104,12 +104,12 @@ An equal `stateEpoch` declares that the old and new versions can read each other
 
 Service installation is implemented for macOS launchd, Windows per-user Task Scheduler and Linux user systemd. It uses a new updater identity and refuses to replace a different service definition. On macOS the legacy agent must first be stopped after active work finishes, then transitioned with `updates migrate` as described above. Service configuration gives the supervisor a shutdown grace period and avoids forcibly killing draining child processes: macOS uses `AbandonProcessGroup`; Linux uses `KillMode=mixed` and `SendSIGKILL=no`. These definitions have pure tests and macOS plist syntax validation, but native service lifecycle acceptance is still required. No service was registered or started during this work. See [launchd jobs](https://developer.apple.com/library/archive/documentation/MacOSX/Conceptual/BPSystemStartup/Chapters/CreatingLaunchdJobs.html) and [systemd process shutdown](https://www.freedesktop.org/software/systemd/man/latest/systemd.kill.html).
 
-The service pins its supervisor to a verified runtime, which must be retained. Routine daemon replacement does not replace this supervisor, Node or npm. An explicit stopped-service bootstrap migration is implemented for macOS below; unattended supervisor replacement and the Windows/Linux service adapters remain open.
+The service pins its supervisor to a verified runtime, which must be retained. Routine daemon replacement does not replace this supervisor, Node or npm. An explicit stopped-service bootstrap migration is implemented for macOS and Windows below; unattended supervisor replacement and the Linux service adapter remain open.
 
 ### Explicit supervisor and toolchain migration
 
 Managed packages expose `updates upgrade-bootstrap REQUEST` and
-`updates rollback-bootstrap RECEIPT`. The adapter currently accepts only macOS.
+`updates rollback-bootstrap RECEIPT`. Adapters accept macOS and Windows.
 Run the upgrade with the replacement Node executable, using an independently
 provisioned, trusted Node/npm distribution. The signed daemon catalog does not
 authenticate a Node download or select executable paths. Node/npm distribution,
@@ -131,6 +131,27 @@ supervisor with locked npm installation, refreshes signed policy again, saves an
 immutable configuration plus rollback receipt, and atomically replaces only the
 unloaded plist. The original bootstrap and runtime stay available. The returned
 configuration lives under `bootstrap-upgrades/<digest>/bootstrap.json`.
+
+On Windows, finish/drain work and shut down the supervisor cleanly before
+unregistering its per-user `Lucidity-Updater-<SID>` task. Do not use forced task
+termination to interrupt active work. The migration requires both the task
+registration and running instances to be absent, including hidden instances;
+disabled or Ready tasks are insufficient. Scheduler inspection errors fail
+closed. It uses the same journal/daemon locks as Mac and replaces the original
+`directory/windows-updater.xml` atomically, preserving its UTF-16LE BOM. The XML
+embeds the new launcher; the original `windows-updater.ps1` is only a historical
+readable copy and is never executed by the task. Inspect the encoded command in
+the XML or the exact definitions in the receipt for the current launcher.
+
+After reviewing the receipt, register that XML with Task Scheduler without an
+overwrite flag, start the task and verify authenticated readiness. Registration
+and start are explicit operator actions, not performed by the migration command.
+If registration succeeded but its acknowledgement was lost, inspect the task
+rather than re-registering or overwriting it. Windows rollback also requires
+clean shutdown and unregistration, restores the exact original XML bytes, and
+leaves re-registration to the operator. Initial setup and legacy standalone
+migration are separate operations; this adapter upgrades an existing managed
+installation only.
 
 Example with operator-reviewed paths (not a command to run against this checkout):
 
@@ -159,7 +180,10 @@ Node binary and a separate npm entry to exercise executable/configuration change
 They cover retry, receipt/config tampering, active locks, pending updates,
 withdrawal during preparation and state-preserving rollback. They do not load an
 OS service, prove an upgrade between different Node/npm versions, or establish
-Windows migration or real provider/native-module readiness. Keep the runtime
+native Windows migration or real provider/native-module readiness. Windows
+adapter tests cover fail-closed inspection, registered/running tasks, embedded
+replacement paths and UTF-16 migration/retry/rollback with exact byte restoration.
+These are local tests, not Task Scheduler execution. Keep the runtime
 upgrade checklist open until those checks and unattended delivery are complete.
 
 `npm run sign:updates` signs local version-2 catalogs only after checking trusted key identity, exact archive bytes/SHA-512, sequence advancement, immutable predecessor declarations and current validity. The first sequence must be 1; subsequent catalogs require an authentic predecessor, even if its validity window has expired. Output files cannot overwrite existing files. Private signing keys stay outside the checkout and installed configuration. The command neither creates production keys nor uploads metadata. Artifact hashes bind bytes; real compatibility still requires behavioral acceptance.

@@ -24,6 +24,7 @@ const ReceiptSchema = z.object({
 type Receipt = z.infer<typeof ReceiptSchema>;
 type Options = {
   daemonDirectory: string; servicePath: string;
+  serviceEncoding?: 'utf8' | 'utf16le';
   /** Must reject loaded jobs, not merely jobs whose current process is stopped. */
   assertUnloaded(): Promise<void>;
   definition(node: string, supervisorEntry: string, configPath: string): string;
@@ -33,7 +34,7 @@ const digest = (value: string) => createHash('sha256').update(value).digest('hex
 const encode = (value: unknown) => `${JSON.stringify(value, null, 2)}\n`;
 
 async function syncDirectory(path: string) {
-  if (process.platform === 'win32') return; // No Windows service adapter is enabled yet.
+  if (process.platform === 'win32') return; // Windows cannot open directories for fsync.
   const directory = await open(path, 'r');
   try { await directory.sync(); } finally { await directory.close(); }
 }
@@ -43,9 +44,9 @@ async function privateDirectory(path: string) {
   if (await realpath(path) !== path) throw Error('Bootstrap migration directory must be canonical and not a link');
 }
 
-async function textFile(path: string, limit = 64 * 1024) {
+async function textFile(path: string, limit = 64 * 1024, encoding: BufferEncoding = 'utf8') {
   if ((await owned(path, false)).size > limit) throw Error('Bootstrap upgrade file exceeds size limit');
-  return readFile(path, 'utf8');
+  return readFile(path, encoding);
 }
 
 /** Local executable paths are operator-provisioned, never supplied by a feed or renderer. */
@@ -63,27 +64,28 @@ async function toolVersions(node: string, npmCli: string) {
   return { nodeVersion, npmVersion };
 }
 
-async function exclusiveFile(path: string, contents: string) {
+async function exclusiveFile(path: string, contents: string, encoding: BufferEncoding = 'utf8') {
   const temporary = `${path}.${randomUUID()}.tmp`;
   try {
     const file = await open(temporary, 'wx', 0o600);
-    try { await file.writeFile(contents); await file.sync(); } finally { await file.close(); }
+    try { await file.writeFile(contents, encoding); await file.sync(); } finally { await file.close(); }
     // Publish complete bytes without overwriting another receipt. A crash during
     // writing leaves only an unused temporary, so the same request can retry.
     try { await link(temporary, path); }
     catch (error) {
-      if ((error as NodeJS.ErrnoException).code !== 'EEXIST' || await textFile(path) !== contents) throw error;
+      if ((error as NodeJS.ErrnoException).code !== 'EEXIST' || await textFile(path, undefined, encoding) !== contents) throw error;
     }
   } finally { await rm(temporary, { force: true }); }
 }
 
-async function replaceDefinition(path: string, expected: string, next: string, assertUnloaded: Options['assertUnloaded']) {
-  if (await textFile(path) !== expected) throw Error('Updater definition changed; no replacement performed');
+async function replaceDefinition(path: string, expected: string, next: string, options: Options) {
+  const read = () => textFile(path, undefined, options.serviceEncoding);
+  if (await read() !== expected) throw Error('Updater definition changed; no replacement performed');
   const temporary = `${path}.${randomUUID()}.tmp`;
   try {
-    await exclusiveFile(temporary, next);
-    await assertUnloaded();
-    if (await textFile(path) !== expected) throw Error('Updater definition changed; no replacement performed');
+    await exclusiveFile(temporary, next, options.serviceEncoding);
+    await options.assertUnloaded();
+    if (await read() !== expected) throw Error('Updater definition changed; no replacement performed');
     await rename(temporary, path);
     await syncDirectory(dirname(path));
   } finally { await rm(temporary, { force: true }); }
@@ -146,7 +148,7 @@ export async function upgradeBootstrap(input: unknown, options: Options) {
       const nextService = options.definition(process.execPath, join(lease.slot(next.release.version), 'runtime/dist/updateService.js'), nextConfigPath);
       const receipt: Receipt = { schema: 1, oldConfig: old, nextConfig: next, currentConfig: request.currentConfig,
         nextConfigPath, previousNode: request.previousNode, nextNode: process.execPath, servicePath: options.servicePath, oldService, nextService };
-      const installed = await textFile(options.servicePath);
+      const installed = await textFile(options.servicePath, undefined, options.serviceEncoding);
       if (installed !== oldService && installed !== nextService) throw Error('Existing updater definition differs from the expected installation');
       if (installed === nextService && !isDeepStrictEqual(await readMetadata(receiptPath), receipt))
         throw Error('Existing migration receipt differs');
@@ -164,7 +166,7 @@ export async function upgradeBootstrap(input: unknown, options: Options) {
       await syncDirectory(old.directory);
       if (!isDeepStrictEqual(UpdateBootstrapSchema.parse(JSON.parse(await textFile(request.currentConfig))), old))
         throw Error('Original bootstrap changed during migration');
-      await replaceDefinition(options.servicePath, installed, nextService, options.assertUnloaded);
+      await replaceDefinition(options.servicePath, installed, nextService, options);
       return { configPath: nextConfigPath, receiptPath, nodeVersion: replacement.nodeVersion, npmVersion: replacement.npmVersion };
     });
   } finally { daemon?.close(); journal?.close(); owner.close(); }
@@ -199,9 +201,9 @@ export async function rollbackBootstrap(receiptPath: string, options: Options) {
       const oldService = options.definition(receipt.previousNode, join(runtime.cwd, 'dist/updateService.js'), receipt.currentConfig);
       const nextService = options.definition(receipt.nextNode, join(lease.slot(receipt.nextConfig.release.version), 'runtime/dist/updateService.js'), receipt.nextConfigPath);
       if (oldService !== receipt.oldService || nextService !== receipt.nextService) throw Error('Saved service definition has changed');
-      const current = await textFile(options.servicePath);
+      const current = await textFile(options.servicePath, undefined, options.serviceEncoding);
       if (current !== oldService && current !== nextService) throw Error('Updater definition changed; refusing rollback');
-      await replaceDefinition(options.servicePath, current, oldService, options.assertUnloaded);
+      await replaceDefinition(options.servicePath, current, oldService, options);
     });
     return receipt.currentConfig;
   } finally { daemon?.close(); journal?.close(); owner.close(); }

@@ -189,6 +189,25 @@ test('loaded service, supervisor lock and daemon lock each prevent bootstrap mig
   assert.equal(await readFile(f.options.servicePath, 'utf8'), f.original);
 }));
 
+test('UTF-16 service migration and rollback preserve BOM, exact bytes and retry safety', () => migrationFixture(async f => {
+  const originalDefinition = f.options.definition;
+  const original = `\uFEFF${f.original}`;
+  f.options.definition = (...args) => `\uFEFF${originalDefinition(...args)}`;
+  f.options.serviceEncoding = 'utf16le';
+  await writeFile(f.options.servicePath, original, 'utf16le');
+  const before = await readFile(f.options.servicePath);
+  const result = await upgradeBootstrap(f.request, f.options);
+  const after = await readFile(f.options.servicePath);
+  assert.deepEqual([...after.subarray(0, 2)], [0xff, 0xfe]);
+  assert.notDeepEqual(after, before);
+  assert.ok(after.toString('utf16le').includes(result.configPath));
+  await upgradeBootstrap(f.request, f.options);
+  await assert.rejects(rollbackBootstrap(result.receiptPath, { ...f.options, serviceEncoding: 'utf8' }), /definition changed/);
+  assert.deepEqual(await readFile(f.options.servicePath), after);
+  await rollbackBootstrap(result.receiptPath, f.options);
+  assert.deepEqual(await readFile(f.options.servicePath), before);
+}));
+
 test('bootstrap migration rejects trust changes, downgrade and incompatible state before changing service', () => migrationFixture(async f => {
   for (const patch of [{ feedUrl: 'https://other.example.com/feed' }, { directory: join(f.request.candidate.directory, 'other') },
     { release: { ...f.request.candidate.release, version: '0.1.0', archiveUrl: 'https://registry.npmjs.org/@opencorelabs/lucidity/-/lucidity-0.1.0.tgz' } },
