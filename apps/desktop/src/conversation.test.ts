@@ -344,6 +344,15 @@ test('manual queue pause projects from history and stays separate from interrupt
   assert.equal(conversationView('workspace', [released]).queuePaused, false);
 });
 
+
+test('queued handoffs keep their original creation time when moving into history', () => {
+  const handoff = { ...run([{ seq: 1, type: 'queue_state', state: 'queued' }]), agentHandoff: { sender: 'Main', message: 'Please review.' } };
+  const at = Number.parseInt(first.replaceAll('-', '').slice(0, 12), 16);
+  assert.equal(conversationView('workspace', [handoff]).queue[0]?.at, at);
+  assert.equal(conversationView('workspace', [{ ...handoff, terminated: true }]).messages[0]?.at, at);
+  assert.equal(conversationView('workspace', [{ ...handoff, requestId: 'legacy-id' }]).queue[0]?.at, undefined);
+});
+
 test('daemon attachment references restore both sides of a turn and retain tombstones over accepted replay', () => {
   const requestId = '0192f3a0-0000-7000-8000-00000000abcd';
   const upload = { id: '0192f3a0-0000-7000-8000-000000000001', name: 'photo.jpg', mediaType: 'image/jpeg', size: 3, sha256: 'a'.repeat(64), origin: 'upload' as const };

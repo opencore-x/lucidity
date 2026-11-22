@@ -59,9 +59,10 @@ Before changing the desktop layout, inspect the [Conductor screenshot reference]
 ## First-run computer setup
 
 New profiles choose whether to work on this computer or control their already
-paired computer. The guided screens are separate from Settings and can be
-reopened through **More → Set up a computer**. Setup can be skipped; the existing
-optional handle offer follows it without adding a second handle form.
+paired computer. The guided screens appear only during first-run onboarding for a new desktop
+profile. Completing or skipping setup dismisses them permanently for that account
+on this device; the More menu contains Settings only. The existing optional handle
+offer follows setup without adding a second handle form.
 
 On a connected local computer, **Add repository folders** opens the native
 multi-folder picker. Choose Git checkout roots wherever they live; they stay in

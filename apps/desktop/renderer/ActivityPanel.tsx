@@ -85,8 +85,7 @@ export function ActivityPanel({ workspace, enabled = true, onReady, notices }: {
     {!overview && !notice && busy && <div className="activity-status" role="status">{loading ? 'Loading…' : 'Creating…'}</div>}
     {!overview && !state?.plan && !busy && !notice && <p className="activity-empty">Your coding agent updates Activity as the conversation develops.</p>}
     {overview && <><h2>{overview.title}</h2><ActivitySummary text={overview.summary} /></>}
-    {state?.plan && <WorktreePlan key={`${workspace.id}:${workspace.conversationRevision ?? '0'}`} plan={state.plan} workspaceId={workspace.id} scopeKey={`${workspace.id}:${workspace.conversationRevision ?? '0'}`}
-      writable={!!workspace.writable} onSaved={plan => { const next = { ...state, plan }; activityOverviews.set(key, next); setState(next); }} />}
+    {state?.plan && <WorktreePlan key={`${workspace.id}:${workspace.conversationRevision ?? '0'}`} plan={state.plan} />}
     {overview && <>
       <div className="activity-topics">{[...overview.topics].reverse().map((topic, index) => <details key={topic.id ?? topic.title} open={index === 0 ? true : undefined}>
         <summary>{topic.title}{index === 0 && <small>Latest</small>}</summary>

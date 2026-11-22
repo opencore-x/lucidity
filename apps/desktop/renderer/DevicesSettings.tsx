@@ -54,8 +54,7 @@ export function DevicesSettings({ headingRef }: { headingRef?: Ref<HTMLHeadingEl
         <RefreshCw size={16} aria-hidden="true" className={loading ? 'worktree-spinner' : undefined} />
       </IconButton>
     </header>
-    <p className="settings-intro">Manage access to your Lucidity account. Devices stay here when offline.</p>
-    <p className="devices-security-note">Removing a device signs it out. Your saved conversations and notes stay on your account.</p>
+    <p className="settings-intro">Manage devices with access to your Lucidity account.</p>
     <span className="devices-refresh-status" role="status">{loading ? 'Refreshing devices…' : ''}</span>
     {error && <p role="alert" className="form-error">{error}</p>}
     {!list && !error && <p role="status">Loading devices…</p>}
