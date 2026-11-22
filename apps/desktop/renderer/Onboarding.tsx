@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { ArrowLeft, ArrowRight, Check, FolderOpen, Laptop, Monitor, Network } from 'lucide-react';
 import type { ConnectionView } from '../src/protocol';
-import { needsOnboarding, onboardingComputer, type ComputerChoice } from '../src/onboarding';
+import { needsOnboarding, onboardingChoices, onboardingComputer, type ComputerChoice } from '../src/onboarding';
 import { DesktopShell } from './DesktopShell';
 import { BrandMark } from './BrandMark';
 import { RepositoryFoldersButton } from './RepositoryFoldersButton';
@@ -25,6 +25,7 @@ export function Onboarding({ connection, onFinish }: { connection: ConnectionVie
   const [selectedComputer, setSelectedComputer] = useState<string>();
   const heading = useRef<HTMLHeadingElement>(null), alive = useRef(true);
   const computer = onboardingComputer(connection, choice);
+  const choices = onboardingChoices(connection);
   const sameComputer = connection.presence?.computer?.id === selectedComputer;
   useEffect(() => { heading.current?.focus(); }, [step]);
   useEffect(() => {
@@ -54,13 +55,13 @@ export function Onboarding({ connection, onFinish }: { connection: ConnectionVie
         {step === 0 && <>
           <p className="onboarding-lead">Choose the computer that holds your code and runs your agents.</p>
           <div className="onboarding-options">
-            <button onClick={() => { setChoice('local'); setStep(1); }}>
+            <button className={choices.unpaired ? 'onboarding-recommended' : undefined} onClick={() => { setChoice('local'); setStep(1); }}>
               <span className="onboarding-option-icon" aria-hidden="true"><Laptop size={38} strokeWidth={1.5} /><ArrowRight size={18} /></span>
-              <span><strong>This computer</strong><small>Work with local repositories. Continue from your phone anytime.</small></span>
+              <span>{choices.unpaired && <span className="onboarding-recommendation">Recommended</span>}<strong>Set up this computer</strong><small>Work with local repositories. Continue from your phone anytime.</small></span>
             </button>
-            <button onClick={() => { setChoice('remote'); setStep(1); }}>
+            <button disabled={!choices.remoteAvailable} onClick={() => { setChoice('remote'); setStep(1); }}>
               <span className="onboarding-option-icon" aria-hidden="true"><Network size={38} strokeWidth={1.5} /><ArrowRight size={18} /></span>
-              <span><strong>Another computer</strong><small>Connect to a paired computer. Your code and agents stay there.</small></span>
+              <span><strong>Another computer</strong><small>{choices.remoteDescription}</small></span>
             </button>
           </div>
           <button className="onboarding-later" onClick={onFinish}>Explore first, set up later</button>
