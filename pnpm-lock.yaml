@@ -691,6 +691,9 @@ importers:
       '@lucidity/runtime':
         specifier: workspace:*
         version: link:../runtime
+      '@lucidity/shared':
+        specifier: workspace:*
+        version: link:../shared
       '@modelcontextprotocol/sdk':
         specifier: ^1.12.1
         version: 1.27.1(zod@3.25.76)
