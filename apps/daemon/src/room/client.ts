@@ -466,7 +466,9 @@ async function dispatchParsedRequest(req: HarnessRequest, deps: DispatchDeps): P
     const availability = computerAvailability(
       { type: 'presence', daemonConnected: true, runtime: deps.runtime() },
       'online',
-      req.kind === 'ask' && req.dayPlan ? 'day-plan' : req.kind,
+      req.kind === 'ask' && req.dayPlan ? 'day-plan'
+        : ['attachment-read', 'attachment-delete', 'attachment-session'].includes(req.kind) ? 'chat-attachments'
+          : req.kind,
       provider,
     );
     if (!availability.canSend) {
