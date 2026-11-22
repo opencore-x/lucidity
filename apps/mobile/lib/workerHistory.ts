@@ -20,7 +20,7 @@ export function workerRunMessages(
     (at > 0 && cached[at - 1]?.role === 'user' ? cached[at - 1] : undefined) ??
     { id: `${run.requestId}:user`, requestId: run.requestId, role: 'user' as const, text: run.prompt };
   if (run.agentHandoff) question = { ...question, text: run.agentHandoff.message, agentHandoff: run.agentHandoff };
-  if (run.attachments) question = { ...question, attachments: run.attachments, images: undefined };
+  if (run.attachments) question = { ...question, attachments: run.attachments.reduce(withAttachment, question.attachments ?? []), images: undefined };
   const terminal = run.frames.at(-1);
   if (terminal?.type === 'cancelled' && terminal.queueAction === 'cancel') return [];
   if (terminal?.type === 'cancelled' && terminal.queueAction === 'steer') return [question];
@@ -29,6 +29,7 @@ export function workerRunMessages(
     role: 'lucid',
     requestId: run.requestId,
     text: '',
+    ...(previous?.attachments ? { attachments: previous.attachments } : {}),
     state: 'queued',
     ...(run.agentHandoff ? { agentHandoff: run.agentHandoff } : {}),
     ...(previous?.submittedWhileIdle !== undefined ? { submittedWhileIdle: previous.submittedWhileIdle } : {}),
@@ -48,7 +49,7 @@ export function workerRunMessages(
       corrections.push(anchorSteering({ ...local, id: local?.id ?? `${instruction.id}:user`, requestId: instruction.id,
         role: 'user', text: instruction.agentHandoff?.message ?? instruction.prompt,
         ...(instruction.agentHandoff ? { agentHandoff: instruction.agentHandoff } : {}),
-        ...(instruction.attachments ? { attachments: instruction.attachments, attachmentRequestId: run.requestId, images: undefined } : {}),
+        ...(instruction.attachments ? { attachments: instruction.attachments.reduce(withAttachment, local?.attachments ?? []), attachmentRequestId: run.requestId, images: undefined } : {}),
       }, message));
     }
   };

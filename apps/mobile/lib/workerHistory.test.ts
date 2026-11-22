@@ -395,3 +395,13 @@ test('steering attachments read with the owning parent turn after restoring hist
   assert.equal(correction?.attachmentRequestId, 'parent');
   assert.equal(correction?.attachmentComputerId, 'mac');
 });
+
+test('a stale history snapshot cannot restore cached deletion tombstones', () => {
+  const attachment = { id: '01900000-0000-7000-8000-000000000088', name: 'file.txt', mediaType: 'text/plain', size: 3, sha256: 'a'.repeat(64), origin: 'upload' as const };
+  const run = { requestId: 'turn', prompt: 'Look', attachments: [attachment], terminated: true,
+    frames: [{ type: 'attachment', seq: 1, attachment }, { type: 'done', seq: 2, text: '' }] };
+  const deleted = workerHistory({ workers: [], runs: [{ ...run, attachments: [{ ...attachment, deleted: true }], frames: [{ ...run.frames[0], attachment: { ...attachment, deleted: true } }, run.frames[1]] }] }, [], 'mac');
+  const restored = workerHistory({ workers: [], runs: [run] }, deleted, 'mac');
+  assert.equal(restored[0].attachments?.[0].deleted, true);
+  assert.equal(restored[1].attachments?.[0].deleted, true);
+});
