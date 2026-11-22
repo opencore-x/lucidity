@@ -18,7 +18,7 @@ test('attach_file imports through the local daemon and returns an attachment rec
   await assert.rejects(importAttachment({ path: '/repo/x' }, async () => { throw new Error('Copy this output into the coding checkout before attaching it.'); }), /coding checkout/);
 });
 
-test('imports carry the paired computer id to the loopback route and fail plainly when no daemon is listening', async t => {
+test('imports carry the paired computer id to the loopback route and report missing endpoint identity without assuming daemon shutdown', async t => {
   const dir = mkdtempSync(join(tmpdir(), 'lucid-mcp-attach-'));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   const path = join(dir, 'config.json');
@@ -44,7 +44,7 @@ test('imports carry the paired computer id to the loopback route and fail plainl
   };
   assert.deepEqual(await localDaemonRequest('attachments/import', { path: '/repo/shot.png' }, path, request), { attachment });
   rmSync(join(dir, 'editor-endpoint.json'));
-  await assert.rejects(localDaemonRequest('attachments/import', { path: '/repo/shot.png' }, path, request), /not running on this computer/);
+  await assert.rejects(localDaemonRequest('attachments/import', { path: '/repo/shot.png' }, path, request), /endpoint identity could not be read/);
 });
 
 test('an import rejects an account change before copying and before returning its receipt', async t => {

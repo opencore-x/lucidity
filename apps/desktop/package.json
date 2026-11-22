@@ -20,6 +20,7 @@
     "test:personal": "node --import tsx scripts/personal-check.mjs",
     "test:keyboard": "node scripts/keyboard-check.mjs",
     "package": "node scripts/package.mjs",
+    "prepare:daemon-setup": "node --import tsx scripts/prepare-daemon-setup.ts",
     "package:installer": "node scripts/installer.mjs",
     "test:installer": "node --test scripts/installer-config.test.mjs scripts/release-assets.test.mjs",
     "release:assemble": "node scripts/release-assets.mjs",

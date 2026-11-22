@@ -1,6 +1,6 @@
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { z } from 'zod';
-import { localDaemonRequest } from '../localDaemon.js';
+import { localDaemonRequest, localDaemonToolError } from '../localDaemon.js';
 
 const id = z.string().regex(/^[a-f0-9]{64}$/).describe('Exact agent id returned by list_agents. Names are not unique.');
 const requestId = z.string().uuid().regex(/^[a-f0-9]{8}-[a-f0-9]{4}-7[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/i)
@@ -33,7 +33,7 @@ async function result(command: Record<string, unknown>) {
     const data = await localDaemonRequest('agents', { ...command, sourceId });
     return { content: [{ type: 'text' as const, text: JSON.stringify(data) }] };
   } catch (error) {
-    return { isError: true, content: [{ type: 'text' as const, text: (error as Error).message }] };
+    return localDaemonToolError(error);
   }
 }
 

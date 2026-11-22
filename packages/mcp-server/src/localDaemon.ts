@@ -1,6 +1,8 @@
 import { readFileSync } from 'node:fs';
 import { createHash } from 'node:crypto';
 import { dirname, join } from 'node:path';
+import { LocalDaemonRequestError, localTransportError } from './localDaemonErrors.js';
+export { localDaemonToolError } from './localDaemonErrors.js';
 
 /** The paired computer's id, published beside the config only while the daemon listens. */
 function localComputerId(configPath: string): string {
@@ -8,7 +10,7 @@ function localComputerId(configPath: string): string {
     const endpoint = JSON.parse(readFileSync(join(dirname(configPath), 'editor-endpoint.json'), 'utf8'));
     if (endpoint?.version === 1 && typeof endpoint.computerId === 'string') return endpoint.computerId;
   } catch { /* fall through */ }
-  throw new Error('Lucidity is not running on this computer. Start it before attaching files.');
+  throw new Error('The local Lucidity endpoint identity could not be read. Reconnect this client before attaching files; this does not establish whether the daemon is running.');
 }
 
 export async function localDaemonRequest(
@@ -55,13 +57,21 @@ export async function localDaemonRequest(
     signal: AbortSignal.timeout(endpoint === 'attachments/import' ? 90_000
       : endpoint === 'agents' && (body as { action?: string })?.action === 'await' ? 55_000 : 15_000),
     redirect: 'error',
-  }).catch(() => {
-    throw new Error(
-      'The Lucidity daemon is unavailable on this computer. Start it to manage work on this computer.',
-    );
+  }).catch(error => {
+    throw localTransportError(error, endpoint, body);
   });
-  const result = (await response.json()) as { error?: string };
+  let result: { error?: string };
+  try {
+    const value: unknown = await response.json();
+    if (!value || typeof value !== 'object' || Array.isArray(value)) throw new SyntaxError('Expected a JSON object');
+    result = value as { error?: string };
+  } catch (error) {
+    if (!(error instanceof SyntaxError)) throw localTransportError(error, endpoint, body);
+    throw new LocalDaemonRequestError('LOCAL_INVALID_RESPONSE', 'The local Lucidity tool endpoint returned an invalid response.', endpoint, body);
+  }
   if (accountBound) checkAccount();
+  if (response.status >= 500)
+    throw new LocalDaemonRequestError('LOCAL_SERVER_ERROR', `The local Lucidity tool endpoint returned HTTP ${response.status}.`, endpoint, body);
   if (!response.ok)
     throw new Error(result.error ?? 'Local daemon request failed');
   return result;

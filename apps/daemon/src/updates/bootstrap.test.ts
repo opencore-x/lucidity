@@ -1,15 +1,19 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, mkdir, writeFile, readFile, rm, access } from 'node:fs/promises';
-import { existsSync, realpathSync } from 'node:fs';
+import { mkdtemp, mkdir, writeFile, readFile, rm, access, copyFile, symlink, readdir } from 'node:fs/promises';
+import { constants, existsSync, realpathSync } from 'node:fs';
+import { pathToFileURL } from 'node:url';
 import { join, delimiter } from 'node:path';
 import { tmpdir } from 'node:os';
 import { createHash, generateKeyPairSync, sign } from 'node:crypto';
 import { create } from 'tar';
-import type { ReleaseCatalog } from '@lucidity/shared';
+import type { DaemonRelease, ReleaseCatalog } from '@lucidity/shared';
 import { prepareUpdateBootstrap, assertBootstrapRuntime } from './bootstrap.js';
 import { UpdateBootstrapSchema } from './bootstrapConfig.js';
 import { UpdateJournal } from './journal.js';
+import { upgradeBootstrap, rollbackBootstrap } from './bootstrapUpgrade.js';
+import { updateServicePlan } from './servicePlan.js';
+import { DaemonLease } from '../daemonLease.js';
 
 // npm's public executable entry, resolved without loading its implementation.
 const npmCandidates = [process.env['TEST_NPM_CLI'], process.env['npm_execpath'], ...(process.env['PATH'] ?? '').split(delimiter)
@@ -20,6 +24,7 @@ if (!npmCli) throw new Error('Set TEST_NPM_CLI to the installed npm CLI entry to
 async function fixture(run: (data: {
   config: ReturnType<typeof UpdateBootstrapSchema.parse>; catalog: ReleaseCatalog;
   fetch: typeof fetch; calls: string[];
+  publish(version: string): Promise<DaemonRelease>;
 }) => Promise<void>) {
   const root = realpathSync(await mkdtemp(join(tmpdir(), 'lucidity-bootstrap-')));
   try {
@@ -45,14 +50,29 @@ async function fixture(run: (data: {
       distributionPaused: false, serverProtocols: [1], rollout: { percent: 100, salt: 'test' }, clients: [],
       daemons: [{ artifact: config.release, clientProtocols: [1], serverProtocols: [1], features: [] }] };
     const calls: string[] = [];
+    const archives = new Map([[config.release.archiveUrl, bytes]]);
+    const publish = async (version: string) => {
+      const next = { ...manifest, version };
+      await writeFile(join(pkg, 'package.json'), JSON.stringify(next));
+      await writeFile(join(pkg, 'npm-shrinkwrap.json'), JSON.stringify({ name: next.name, version,
+        lockfileVersion: 3, packages: { '': { name: next.name, version } } }));
+      await create({ cwd: root, file: archive, gzip: true, portable: true }, ['package']);
+      const data = await readFile(archive);
+      const release = { ...config.release, version, archiveUrl: `https://registry.npmjs.org/@opencorelabs/lucidity/-/lucidity-${version}.tgz`,
+        bytes: data.length, integrity: `sha512-${createHash('sha512').update(data).digest('base64')}` };
+      archives.set(release.archiveUrl, data);
+      catalog.sequence++;
+      catalog.daemons.push({ artifact: release, clientProtocols: [1], serverProtocols: [1], features: [] });
+      return release;
+    };
     const fetch = (async (input: any) => {
       const url = String(input); calls.push(url);
-      if (url === config.release.archiveUrl) return new Response(bytes);
+      if (archives.has(url)) return new Response(archives.get(url));
       assert.equal(url, config.feedUrl);
       const payload = Buffer.from(JSON.stringify(catalog));
       return new Response(JSON.stringify({ keyId: 'test', payload: payload.toString('base64'), signature: sign(null, payload, pair.privateKey).toString('base64') }));
     }) as typeof globalThis.fetch;
-    await run({ config, catalog, fetch, calls });
+    await run({ config, catalog, fetch, calls, publish });
   } finally { await rm(root, { recursive: true, force: true }); }
 }
 
@@ -118,4 +138,173 @@ test('unsupported runtime and paused, forged or undeclared releases cannot boots
   assert.equal(calls.includes(config.release.archiveUrl), false);
   await assert.rejects(prepareUpdateBootstrap(config, { fetch: (async () => new Response('{}')) as typeof fetch }));
   await assert.rejects(access(join(config.directory, 'bootstrap.json')));
+}));
+
+async function migrationFixture(run: (f: {
+  request: { schema: 1; currentConfig: string; previousNode: string; candidate: ReturnType<typeof UpdateBootstrapSchema.parse> };
+  options: Parameters<typeof upgradeBootstrap>[1]; original: string; catalog: ReleaseCatalog;
+  journal(): UpdateJournal;
+}) => Promise<void>) {
+  return fixture(async ({ config, catalog, fetch, publish }) => {
+    const prepared = await prepareUpdateBootstrap(config, { fetch });
+    const servicePath = join(config.directory, 'test-updater.plist');
+    const definition = (node: string, supervisorEntry: string, configPath: string) => updateServicePlan({
+      platform: 'darwin', home: config.directory, node, supervisorEntry, configPath, logs: join(config.directory, 'logs'), uid: 501,
+    }).contents;
+    const original = definition(process.execPath, prepared.supervisorEntry, prepared.configPath);
+    await writeFile(servicePath, original, { mode: 0o600 });
+    const next = await publish('0.11.0');
+    const request = { schema: 1 as const, currentConfig: prepared.configPath, previousNode: process.execPath, candidate: { ...config, release: next } };
+    await run({ request, original, catalog,
+      options: { daemonDirectory: join(config.directory, 'test-daemon'), servicePath, definition, assertUnloaded: async () => {}, fetch },
+      journal: () => new UpdateJournal(join(config.directory, 'journal'), { ...config.release, channel: config.channel }),
+    });
+  });
+}
+
+test('bootstrap upgrade switches supervisor and configuration with real npm, retries and rolls back without rewinding journal', () => migrationFixture(async f => {
+  const before = f.journal(); const state = before.read(); before.close();
+  const result = await upgradeBootstrap(f.request, f.options);
+  assert.equal(result.nodeVersion, process.versions.node);
+  assert.match(result.npmVersion, /^\d+\.\d+\.\d+$/);
+  assert.ok((await readFile(f.options.servicePath, 'utf8')).includes(join('runtimes', '0.11.0', 'runtime/dist/updateService.js')));
+  assert.deepEqual(JSON.parse(await readFile(result.configPath, 'utf8')), f.request.candidate);
+  assert.equal((await upgradeBootstrap(f.request, f.options)).receiptPath, result.receiptPath);
+  const after = f.journal(); const migrated = after.read(); after.close();
+  for (const key of ['current', 'previous', 'clients', 'doctor', 'pending', 'failedVersions'] as const)
+    assert.deepEqual(migrated[key], state[key]);
+  assert.equal(migrated.checkpoint?.sequence, f.catalog.sequence);
+  assert.equal(await rollbackBootstrap(result.receiptPath, f.options), f.request.currentConfig);
+  assert.equal(await readFile(f.options.servicePath, 'utf8'), f.original);
+  assert.equal(await rollbackBootstrap(result.receiptPath, f.options), f.request.currentConfig);
+  const restored = f.journal(); assert.deepEqual(restored.read(), migrated); restored.close();
+}));
+
+test('loaded service, supervisor lock and daemon lock each prevent bootstrap migration', () => migrationFixture(async f => {
+  await assert.rejects(upgradeBootstrap(f.request, { ...f.options, assertUnloaded: async () => { throw Error('loaded service'); } }), /loaded/);
+  const supervisor = f.journal();
+  try { await assert.rejects(upgradeBootstrap(f.request, f.options), /already running/); } finally { supervisor.close(); }
+  const daemon = new DaemonLease(f.options.daemonDirectory);
+  try { await assert.rejects(upgradeBootstrap(f.request, f.options), /already running/); } finally { daemon.close(); }
+  assert.equal(await readFile(f.options.servicePath, 'utf8'), f.original);
+}));
+
+test('UTF-16 service migration and rollback preserve BOM, exact bytes and retry safety', () => migrationFixture(async f => {
+  const originalDefinition = f.options.definition;
+  const original = `\uFEFF${f.original}`;
+  f.options.definition = (...args) => `\uFEFF${originalDefinition(...args)}`;
+  f.options.serviceEncoding = 'utf16le';
+  await writeFile(f.options.servicePath, original, 'utf16le');
+  const before = await readFile(f.options.servicePath);
+  const result = await upgradeBootstrap(f.request, f.options);
+  const after = await readFile(f.options.servicePath);
+  assert.deepEqual([...after.subarray(0, 2)], [0xff, 0xfe]);
+  assert.notDeepEqual(after, before);
+  assert.ok(after.toString('utf16le').includes(result.configPath));
+  await upgradeBootstrap(f.request, f.options);
+  await assert.rejects(rollbackBootstrap(result.receiptPath, { ...f.options, serviceEncoding: 'utf8' }), /definition changed/);
+  assert.deepEqual(await readFile(f.options.servicePath), after);
+  await rollbackBootstrap(result.receiptPath, f.options);
+  assert.deepEqual(await readFile(f.options.servicePath), before);
+}));
+
+test('bootstrap migration rejects trust changes, downgrade and incompatible state before changing service', () => migrationFixture(async f => {
+  for (const patch of [{ feedUrl: 'https://other.example.com/feed' }, { directory: join(f.request.candidate.directory, 'other') },
+    { release: { ...f.request.candidate.release, version: '0.1.0', archiveUrl: 'https://registry.npmjs.org/@opencorelabs/lucidity/-/lucidity-0.1.0.tgz' } },
+    { release: { ...f.request.candidate.release, stateEpoch: 2 } }]) {
+    await assert.rejects(upgradeBootstrap({ ...f.request, candidate: { ...f.request.candidate, ...patch } }, f.options), /cannot change|requires a separate/);
+  }
+  const npm = join(f.request.candidate.directory, 'old-npm.js');
+  await writeFile(npm, 'console.log("1.0.0")', { mode: 0o600 });
+  await assert.rejects(upgradeBootstrap({ ...f.request, candidate: { ...f.request.candidate, npmCli: npm } }, f.options), /downgrade Node or npm/);
+  assert.equal(await readFile(f.options.servicePath, 'utf8'), f.original);
+}));
+
+test('withdrawal or offline feed leaves original bootstrap intact and preserves newly learned policy', () => migrationFixture(async f => {
+  await assert.rejects(upgradeBootstrap(f.request, { ...f.options, fetch: async () => { throw Error('offline'); } }), /offline/);
+  f.catalog.withdrawnVersions.push(f.request.candidate.release.version); f.catalog.sequence++;
+  await assert.rejects(upgradeBootstrap(f.request, f.options), /not approved/);
+  assert.equal(await readFile(f.options.servicePath, 'utf8'), f.original);
+  const journal = f.journal(); assert.equal(journal.read().checkpoint?.sequence, f.catalog.sequence); journal.close();
+}));
+
+test('interrupted bootstrap switch resumes from durable preparation and preserves concurrent edits', () => migrationFixture(async f => {
+  let boundaries = 0;
+  await assert.rejects(upgradeBootstrap(f.request, { ...f.options, assertUnloaded: async () => {
+    if (++boundaries === 2) throw Error('interrupted before switch');
+  } }), /interrupted/);
+  assert.equal(await readFile(f.options.servicePath, 'utf8'), f.original);
+  const result = await upgradeBootstrap(f.request, f.options);
+  await writeFile(f.options.servicePath, 'another service', { mode: 0o600 });
+  await assert.rejects(rollbackBootstrap(result.receiptPath, f.options), /definition changed/);
+  await assert.rejects(upgradeBootstrap(f.request, f.options), /definition differs/);
+  assert.equal(await readFile(f.options.servicePath, 'utf8'), 'another service');
+}));
+
+test('rollback refuses changed bootstrap or receipt and a still-running replacement', () => migrationFixture(async f => {
+  const result = await upgradeBootstrap(f.request, f.options);
+  const installed = await readFile(f.options.servicePath, 'utf8');
+  await assert.rejects(rollbackBootstrap(result.receiptPath, { ...f.options, assertUnloaded: async () => { throw Error('loaded'); } }), /loaded/);
+  const original = await readFile(f.request.currentConfig, 'utf8');
+  await writeFile(f.request.currentConfig, JSON.stringify({ ...JSON.parse(original), pollSeconds: 600 }));
+  await assert.rejects(rollbackBootstrap(result.receiptPath, f.options), /configuration has changed/);
+  await writeFile(f.request.currentConfig, original);
+  const receipt = JSON.parse(await readFile(result.receiptPath, 'utf8'));
+  await writeFile(result.receiptPath, JSON.stringify({ ...receipt, oldService: 'changed' }));
+  await assert.rejects(rollbackBootstrap(result.receiptPath, f.options), /another installation/);
+  assert.equal(await readFile(f.options.servicePath, 'utf8'), installed);
+}));
+
+test('a pending daemon transaction blocks bootstrap upgrade and rollback until explicit recovery', () => migrationFixture(async f => {
+  f.catalog.minimumVersion = f.request.candidate.release.version;
+  const result = await upgradeBootstrap(f.request, f.options);
+  const journal = f.journal();
+  journal.recordStaged(f.request.candidate.release, { managed: true, platform: `${process.platform}-${process.arch}`,
+    nodeVersion: process.versions.node, updateProtocol: 1, rolloutBucket: 0 });
+  journal.close();
+  await assert.rejects(upgradeBootstrap(f.request, f.options), /pending daemon update/);
+  await assert.rejects(rollbackBootstrap(result.receiptPath, f.options), /pending daemon update/);
+  const recovery = f.journal(); assert.equal(recovery.read().pending?.phase, 'staged'); recovery.discardStaged(); recovery.close();
+  assert.equal(await rollbackBootstrap(result.receiptPath, f.options), f.request.currentConfig);
+}));
+
+test('withdrawal while staging a new supervisor prevents the service switch', () => migrationFixture(async f => {
+  const fetch = f.options.fetch!;
+  await assert.rejects(upgradeBootstrap(f.request, { ...f.options, fetch: async (...args) => {
+    const response = await fetch(...args);
+    if (String(args[0]) === f.request.candidate.release.archiveUrl) {
+      f.catalog.withdrawnVersions.push(f.request.candidate.release.version); f.catalog.sequence++;
+    }
+    return response;
+  } }), /not approved/);
+  assert.equal(await readFile(f.options.servicePath, 'utf8'), f.original);
+  const journal = f.journal(); assert.equal(journal.read().checkpoint?.sequence, f.catalog.sequence); journal.close();
+}));
+
+test('Node executable and npm CLI paths move together and explicit rollback restores their old configuration', () => migrationFixture(async f => {
+  const previousNode = join(f.request.candidate.directory, process.platform === 'win32' ? 'previous-node.exe' : 'previous-node');
+  await copyFile(process.execPath, previousNode, constants.COPYFILE_FICLONE);
+  f.request.previousNode = previousNode;
+  const oldConfig = JSON.parse(await readFile(f.request.currentConfig, 'utf8'));
+  const original = f.options.definition(previousNode,
+    join(oldConfig.directory, 'runtimes', oldConfig.release.version, 'runtime/dist/updateService.js'), f.request.currentConfig);
+  await writeFile(f.options.servicePath, original);
+  const replacementNpm = join(f.request.candidate.directory, 'replacement-npm.mjs');
+  await writeFile(replacementNpm, `await import(${JSON.stringify(pathToFileURL(npmCli!).href)});`, { mode: 0o600 });
+  f.request.candidate.npmCli = replacementNpm;
+  const result = await upgradeBootstrap(f.request, f.options);
+  assert.equal(JSON.parse(await readFile(result.configPath, 'utf8')).npmCli, replacementNpm);
+  assert.equal((await readFile(f.options.servicePath, 'utf8')).includes(previousNode), false);
+  await rollbackBootstrap(result.receiptPath, f.options);
+  assert.equal(await readFile(f.options.servicePath, 'utf8'), original);
+  assert.equal(JSON.parse(await readFile(f.request.currentConfig, 'utf8')).npmCli, oldConfig.npmCli);
+}));
+
+test('bootstrap upgrade refuses a redirected receipt directory without writing outside its installation', () => migrationFixture(async f => {
+  const outside = join(f.request.candidate.directory, 'outside');
+  await mkdir(outside, { mode: 0o700 });
+  await symlink(outside, join(f.request.candidate.directory, 'bootstrap-upgrades'), process.platform === 'win32' ? 'junction' : 'dir');
+  await assert.rejects(upgradeBootstrap(f.request, f.options), /Unsafe installation|canonical/);
+  assert.deepEqual(await readdir(outside), []);
+  assert.equal(await readFile(f.options.servicePath, 'utf8'), f.original);
 }));

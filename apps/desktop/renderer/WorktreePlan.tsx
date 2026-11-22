@@ -20,8 +20,9 @@ export function WorktreePlan({ plan }: { plan: Plan }) {
       const Icon = item.status === 'complete' ? Check : item.status === 'working' ? CircleDot : item.status === 'waiting' ? Pause : Circle;
       return <li key={item.id} className={`plan-item is-${item.status}`} aria-current={!plan.retired && current?.id === item.id ? 'step' : undefined}>
         <Icon size={14} aria-hidden="true" />
-        <div><span>{item.text}</span><small>{labels[item.status]}</small>
+        <div><span>{item.text}</span><div className="plan-item-meta"><small>{labels[item.status]}</small>
           {item.evidence && <details><summary>Evidence</summary><p>{item.evidence}</p></details>}
+          </div>
         </div>
       </li>;
     })}</ol>

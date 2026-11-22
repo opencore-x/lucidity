@@ -76,6 +76,27 @@ These are Clerk-auth-only (can't use an API key to manage API keys):
 
 ## Available Tools
 
+### Local connection diagnosis and uncertain writes
+
+`get_local_connection_status` checks this client's local configuration, token
+presence and account configuration match, then probes the configured loopback
+`/health` route with a three-second deadline. It returns no credentials, account
+identity, filesystem paths or work data and never starts or restarts a service.
+`healthy` means that HTTP health responded; authentication, relay/provider
+readiness and earlier mutation outcomes remain unverified.
+
+Local tool errors distinguish timeouts, connection refusal, transport failure,
+invalid responses and server errors. An unreachable tool endpoint is not proof
+that the daemon stopped. Error results include machine-readable `code`, `endpoint`
+and `outcome` fields. A write without an acknowledged response has outcome
+`unknown`, even if its save completed. Plan and agent-message errors preserve the
+mutation/request ID and name the existing read tool for reconciliation. They
+never automatically repeat a mutation. Read the saved plan or message receipt;
+when a retry is needed, reuse the original ID and identical payload.
+
+These capabilities ship with the MCP package. Building this checkout does not
+refresh already-running MCP clients or the installed daemon.
+
 | Tool             | API Endpoint                    | Description                                                        |
 | ---------------- | ------------------------------- | ------------------------------------------------------------------ |
 | `list_tasks`     | GET `/api/tasks`                | List tasks with filtering, pagination, and date range support      |

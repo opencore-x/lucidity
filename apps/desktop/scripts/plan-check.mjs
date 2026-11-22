@@ -84,6 +84,7 @@ try {
   await writeFile(path.join(output,'plan-activity.png'),Buffer.from((await call('Page.captureScreenshot')).data,'base64'));
   await click('.worktree-plan > .activity-read-more');
   assert.equal(await evaluate(`document.querySelectorAll('.plan-item').length`),5);
+  await writeFile(path.join(output,'plan-statuses.png'),Buffer.from((await call('Page.captureScreenshot')).data,'base64'));
   await click('.plan-item details summary');
   assert.match(await evaluate(`document.querySelector('.plan-item details[open]').textContent`), /Synthetic fixture/);
   assert.equal(await evaluate(`!!document.querySelector('[aria-label="Edit plan"], .plan-editor, [role="dialog"]')`),false,'plan changes are chat-driven');
