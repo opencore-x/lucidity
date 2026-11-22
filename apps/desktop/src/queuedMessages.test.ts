@@ -111,7 +111,7 @@ test('pending queue deliveries show their status and keep recovery actions reach
   }));
   const pending = render(false);
   assert.match(pending, /Sending to Mac mini/);
-  assert.match(pending, /aria-label="Edit queued message"[^>]*disabled/);
+  assert.match(pending, /<button(?=[^>]*aria-label="Edit queued message")(?=[^>]*disabled)[^>]*>/);
   assert.doesNotMatch(pending, />Try again</);
   const failed = render(true);
   assert.match(failed, /Delivery needs attention/);
@@ -189,4 +189,17 @@ test('queue pause waits for confirmation, serializes clicks and exposes resume b
     await act(async () => { renderer.update(createElement(QueuedMessages, { ...props, workspace: { ...workspace, canPauseQueue: false } })); });
     assert.equal(button('Pause queue').props.disabled, true, 'old or disconnected computers cannot promise a pause');
   } finally { await act(async () => renderer?.unmount()); }
+});
+
+
+test('agent requests offer a read-only viewer even without queue editing permission', () => {
+  for (const kind of [undefined, 'team-request'] as const) {
+    const html = renderToStaticMarkup(createElement(QueuedMessages, {
+      workspace: { queue: [{ id: 'agent', text: 'Agent request', agentHandoff: { sender: 'Main', message: 'Full request', kind } }], writable: false, canEditQueued: false } as Workspace,
+      onAction: async () => { throw new Error('Viewing must not mutate the queue'); }, onQueuePaused: async () => {}, batchMode: false, onBatchMode: async () => {},
+    }));
+    assert.doesNotMatch(html, /aria-label="Edit queued message"/);
+    assert.match(html, /<button[^>]*aria-label="View full agent message"/);
+    assert.doesNotMatch(html, /<button[^>]*disabled[^>]*aria-label="View full agent message"/);
+  }
 });

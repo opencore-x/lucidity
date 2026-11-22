@@ -1385,7 +1385,7 @@ export function App({ active = true, modeSwitcher, personalContent, onActivateCo
                         aria-label={message.agentHandoff ? agentMessageLabel(message.agentHandoff) : message.role === 'user' ? 'Your prompt' : message.role === 'notice' ? 'Conversation notice' : `${message.provider === 'claude' ? 'Claude' : message.provider === 'codex' ? 'Codex' : 'Agent'} response`}
                       >
                         {message.replyTo && <MessageReference workspaceId={ws.id} source={message.replyTo} />}
-                        {message.agentHandoff && <AgentMessageLabel handoff={message.agentHandoff} workspaces={snapshot?.workspaces}
+                        {message.agentHandoff && <AgentMessageLabel at={message.at} handoff={message.agentHandoff} workspaces={snapshot?.workspaces}
                           onOpenWorkspace={item => void openAgentWorkspace(item)} />}
                         {message.delivery && <InlineNotice className="message-delivery" text={message.delivery.label}
                           pending={!message.delivery.retryable} actions={message.delivery.retryable ? <>
@@ -1437,7 +1437,7 @@ export function App({ active = true, modeSwitcher, personalContent, onActivateCo
                   </div>
                 </div>
                 <div className="chat-dock" ref={chatDock}>
-                  {(approval || ws.queue.length > 0) && <div className="conversation-controls">
+                  <div className="conversation-controls" hidden={!approval && !ws.queue.length}>
                     {approval && (
                       <div className="approval">
                         <strong>Permission needed · {approval.toolName}</strong>
@@ -1481,7 +1481,7 @@ export function App({ active = true, modeSwitcher, personalContent, onActivateCo
                         </div>
                       </div>
                     )}
-                    {ws.queue.length > 0 && <QueuedMessages key={ws.id} workspace={ws}
+                    <QueuedMessages key={ws.id} workspace={ws}
                       workspaces={snapshot?.workspaces} onOpenWorkspace={item => void openAgentWorkspace(item)}
                       onQueuePaused={async paused => {
                         const state = await act(() => api.request('setQueuePaused', { workspaceId: ws.id, paused }));
@@ -1534,8 +1534,8 @@ export function App({ active = true, modeSwitcher, personalContent, onActivateCo
                           if (action === 'dropQueued' && ws.queue.find(prompt => prompt.id === promptId)?.text === BATCH_OFF)
                             setUI(current => ({ ...current, batchModes: { ...current.batchModes, [ws.id]: true } }));
                         });
-                      }} />}
-                  </div>}
+                      }} />
+                  </div>
                   <ComposerFrame className={dropTarget === ws.id ? 'composer-drop-target' : ''}
                     announceFootnote footnote={<span>{preparingImages[ws.id] ? 'Preparing attachments…' : ws.composerNotice ?? ''}</span>}
                     onDragOver={event => {

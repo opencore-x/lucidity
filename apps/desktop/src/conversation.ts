@@ -168,7 +168,7 @@ export function conversationView(workspaceId: string, runs: ConversationRun[], l
     const waiting = state === 'queued' && !run.terminated;
     if (waiting) activity = progress ?? 'Waiting for computer…';
     if (waiting && (!run.submittedWhileIdle || blocked || paused)) {
-      if (run.prompt) queue.push({ id: run.requestId, replyTo: run.replyTo, text: run.agentHandoff?.message ?? userContent(run, run.requestId).text, agentHandoff: run.agentHandoff, fileNames: run.fileNames, ...((run.imageCount ?? run.images?.length) ? { imageCount: run.imageCount ?? run.images?.length } : {}) });
+      if (run.prompt) queue.push({ id: run.requestId, at, replyTo: run.replyTo, text: run.agentHandoff?.message ?? userContent(run, run.requestId).text, agentHandoff: run.agentHandoff, fileNames: run.fileNames, ...((run.imageCount ?? run.images?.length) ? { imageCount: run.imageCount ?? run.images?.length } : {}) });
       queuePaused ||= blocked || paused;
       queueManuallyPaused ||= paused;
       queueBlocked ||= blocked;

@@ -1016,16 +1016,33 @@ try {
   holdAcceptance = false; confirmSend();
   await until(() => evaluate(`!document.querySelector('.message-delivery')`));
   console.log('PASS: pending messages show computer-specific sending/reconnect states and settle automatically after acceptance.');
-  const handoffRun = { requestId: '019fffff-ffff-7000-8000-000000000001', prompt: 'Canonical execution instructions',
-    agentHandoff: { sender: 'Desktop Distribution Implementation', message: 'Please review the handoff styling.' }, terminated: false,
+  const queuedHandoffText = 'Please review the handoff styling.\n\n' + Array.from({length:24},(_,i)=>`Review detail ${i+1}: preserve the original request and verify the result.`).join('\n');
+  const handoffAt = Math.floor(Date.now()/60000)*60000 - 55*60000;
+  const handoffPrefix = handoffAt.toString(16).padStart(12,'0');
+  const handoffRun = { requestId: `${handoffPrefix.slice(0,8)}-${handoffPrefix.slice(8)}-7000-8000-000000000001`, prompt: 'Canonical execution instructions',
+    agentHandoff: { sender: 'Desktop Distribution Implementation', message: queuedHandoffText }, terminated: false,
     frames: [{ seq: 1, type: 'queue_state', state: 'queued' }] };
   queuedRuns.push(handoffRun);
   await workbench.refresh();
   await until(() => evaluate(`document.querySelector('.queue-message.agent-handoff')?.textContent.includes('Agent message · Desktop Distribution Implementation')`));
   assert.equal(await evaluate(`document.querySelectorAll('.queue-message.agent-handoff .queue-actions button').length`), 3);
+  assert.equal(await evaluate(`document.querySelector('.queue-message.agent-handoff time').textContent`),'55 min ago');
+  assert.equal(await evaluate(`!!document.querySelector('.queue-message.agent-handoff [aria-label="Edit queued message"]')`),false);
+  await evaluate(`document.querySelector('.queue-message.agent-handoff [aria-label="View full agent message"]').click()`);
+  await until(()=>evaluate(`!!document.querySelector('.queued-agent-message[open]')`));
+  assert.equal(await evaluate(`document.querySelector('.queued-agent-message-text').textContent`),queuedHandoffText);
+  assert.equal(await evaluate(`!!document.querySelector('.queued-agent-message input, .queued-agent-message textarea, .queued-agent-message [contenteditable]')`),false);
+  assert.equal(await evaluate(`document.querySelector('.queued-agent-message').textContent.includes('Canonical execution')`),false);
+  assert.equal(await evaluate(`document.querySelector('.queued-agent-message time').getAttribute('datetime')`),new Date(handoffAt).toISOString());
+  await writeFile(path.join(output, 'queued-agent-message.png'), Buffer.from((await call('Page.captureScreenshot')).data, 'base64'));
+
   handoffRun.frames.push({ seq: 2, type: 'queue_state', state: 'running' });
   await workbench.refresh();
   await until(() => evaluate(`document.querySelector('.message.agent-handoff')?.textContent.includes('Please review')`));
+  assert.equal(await evaluate(`!!document.querySelector('.queued-agent-message[open]')`),true,'message stays readable when its queued turn starts');
+  await call('Input.dispatchKeyEvent',{type:'keyDown',key:'Escape',code:'Escape',windowsVirtualKeyCode:27});
+  await until(()=>evaluate(`!document.querySelector('.queued-agent-message')`));
+
   assert.equal(await evaluate(`document.querySelector('.message.agent-handoff').textContent.includes('Canonical execution')`), false);
   handoffRun.terminated = true;
   handoffRun.frames.push({ seq: 3, type: 'done', text: 'Handoff reply.' });
@@ -1033,15 +1050,16 @@ try {
   await until(() => evaluate(`!document.querySelector('.queue-message.agent-handoff')`));
   await evaluate(`document.querySelector('.message.agent-handoff').scrollIntoView({ block: 'center' })`);
   const handoffStyle = await evaluate(`(() => { const e = document.querySelector('.message.agent-handoff');
-    return { border: getComputedStyle(e).borderTopColor, label: e.querySelector('.agent-handoff-label').textContent,
+    return { border: getComputedStyle(e).borderTopColor, label: e.querySelector('.agent-handoff-identity').textContent,
       width: e.getBoundingClientRect().width, viewport: innerWidth }; })()`);
   assert.equal(handoffStyle.border, 'rgb(199, 163, 62)');
   assert.equal(handoffStyle.label, 'Agent message · Desktop Distribution Implementation');
+  assert.equal(await evaluate(`document.querySelector('.message.agent-handoff time').getAttribute('datetime')`),new Date(handoffAt).toISOString());
   assert.ok(handoffStyle.width <= handoffStyle.viewport);
   assert.equal(await evaluate(`Boolean(document.querySelector('.agent-handoff-label .lucide-bot'))`), true);
   handoffRun.agentHandoff.sender = 'Another agent';
   await workbench.refresh();
-  await until(() => evaluate(`document.querySelector('.message.agent-handoff .agent-handoff-label')?.textContent === 'Agent message · Another agent'`));
+  await until(() => evaluate(`document.querySelector('.message.agent-handoff .agent-handoff-identity')?.textContent === 'Agent message · Another agent'`));
   handoffRun.agentHandoff.sender = 'Desktop Distribution Implementation';
   await workbench.refresh();
   await until(() => evaluate(`document.querySelector('.message.agent-handoff .agent-handoff-label')?.textContent.includes('Desktop Distribution Implementation')`));
@@ -1050,6 +1068,7 @@ try {
   const longHandoff = Array.from({ length: 30 }, (_, i) => `Handoff line ${i + 1}`).join('\n');
   handoffRun.agentHandoff.message = longHandoff;
   await workbench.refresh();
+  await until(() => evaluate(`document.querySelector('.message.agent-handoff')?.textContent.includes('Handoff line 30')`));
   await until(() => evaluate(`document.querySelector('.message.agent-handoff .message-expand')?.textContent === 'Read more'`));
   assert.equal(await evaluate(`getComputedStyle(document.querySelector('.message.agent-handoff .message-preview')).webkitLineClamp`), '10');
   await evaluate(`document.querySelector('.message.agent-handoff .message-expand').click()`);
