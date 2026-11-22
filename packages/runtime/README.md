@@ -100,6 +100,12 @@ establish whether the turn is finished or still in daemon preparation. Inspect t
 turn's queue/event history before drawing that conclusion. Diagnostic records are
 local daemon logs, not an additional cloud upload.
 
+Daemons advertise `steer-unavailable-receipt` only when the generic unavailable
+response means neither provider owned the target. Desktop composer sends may
+queue a new message after that confirmed rejection. Older daemons hide arbitrary
+provider failures behind the same message, so their rejections must not trigger
+an automatic resend. Timeouts and other uncertain outcomes never trigger it.
+
 ## Restart inspection
 
 Adapters expose `recoveryCapability`, `inspect(ref, { cwd, timeoutMs })`, and a
