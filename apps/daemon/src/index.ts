@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 import { AttachmentStore } from './attachments/store.js';
+import { attachmentInUse, startAttachmentCleanup } from './attachments/cleanup.js';
 import { AttachmentSessions } from './attachments/sessions.js';
 import { AgentMessages } from './coding/agentMessages.js';
 import { RepositoryRequestWorker } from './coding/repositoryRequests.js';
@@ -523,10 +524,8 @@ async function main(): Promise<void> {
   const retainedRequest = (id: string) => !!turnLogs.runtime.command(id) || turnLogs.read(id).exists;
   const attachments = new AttachmentStore(join(CONFIG_DIR, 'attachments', accountHash), { retained: retainedRequest });
   const attachmentSessions = new AttachmentSessions();
-  // A crash between binding and acceptance leaves a readable gap; rebind from the accepted records first, then sweep.
-  void attachments.reconcile(turnLogs.runtime.attachmentBindings()).catch(() => {}).then(() => attachments.sweep()).catch(() => {});
-  const attachmentSweep = setInterval(() => void attachments.sweep().catch(() => {}), 6 * 60 * 60_000);
-  attachmentSweep.unref?.();
+  // Rebinding must succeed before either incoming uploads or the timer can sweep.
+  await attachments.reconcile(turnLogs.runtime.attachmentBindings());
   const attachmentRoots = [...config.repos.map((repo) => repo.path), ...config.repoRoots, join(CONFIG_DIR, 'worktrees')];
   const chatServer = createChatServer({
     developmentMaintenance: development,
@@ -582,7 +581,10 @@ async function main(): Promise<void> {
     providerRoles: providerRoles(config, movedJobs),
     speech: speech.view(),
   });
-  const videos = new VideoStore(join(CONFIG_DIR, 'videos', videoAccountHash('sha256').update(config.apiUrl + '\n' + config.apiKey).digest('hex')));
+  const videos = new VideoStore(join(CONFIG_DIR, 'videos', accountHash), {
+    inUse: id => attachmentInUse(turnLogs.runtime, id),
+  });
+  const attachmentCleanup = startAttachmentCleanup({ attachments, videos });
   const roomClient = startRoomClient({
     workspaceIO: (command) => editor.command(command),
     memoryContext: query => recall.memoryContext(query),
@@ -777,7 +779,7 @@ async function main(): Promise<void> {
     chatServer.close();
     branchWatcher?.stop();
     clearInterval(mergedSweep);
-    clearInterval(attachmentSweep);
+    const stoppedAttachmentCleanup = attachmentCleanup.stop();
     clearInterval(lifecycleSweep);
     roomClient.stop();
     editor.close();
@@ -786,6 +788,7 @@ async function main(): Promise<void> {
       await Promise.all([
         drained,
         stoppedAutomations,
+        stoppedAttachmentCleanup,
         roomClient.drain(),
         lucidInvocations.drain(),
         repositoryRequests.drain(),
