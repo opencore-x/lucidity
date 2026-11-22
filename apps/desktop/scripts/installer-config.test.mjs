@@ -93,9 +93,11 @@ test('Windows testers have an isolated identity and fixed feed without changing 
   const tester = installerConfig({ ...base, unsignedTest: true, windowsTester: true });
   const stable = installerConfig({ ...base, publisher: 'OpenCore' });
   assert.notEqual(tester.appId, stable.appId);
-  assert.equal(tester.productName, 'Lucidity . Beta');
+  assert.equal(tester.productName, 'Lucidity');
+  assert.equal(stable.productName, 'Lucidity');
+  assert.equal(stable.executableName, 'Lucidity Code');
   assert.equal(tester.executableName, 'Lucidity Code Tester');
-  assert.equal(tester.nsis.shortcutName, 'Lucidity . Beta');
+  assert.equal(tester.nsis.shortcutName, 'Lucidity');
   assert.equal(tester.appId, 'com.opencore.lucidity.code.tester');
   assert.equal(tester.publish[0].url, WINDOWS_TESTER_DOWNLOADS);
   assert.equal(tester.publish[0].channel, 'tester-win32-x64');
