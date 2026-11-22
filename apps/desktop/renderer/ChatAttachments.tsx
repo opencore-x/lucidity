@@ -136,7 +136,7 @@ function Attachment({
       ) : (
         chip
       )}
-      {!attachment.deleted && (
+      {!image && !attachment.deleted && (
         <button
           className="chat-attachment-action"
           disabled={busy}
