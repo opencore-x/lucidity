@@ -1318,7 +1318,10 @@ export function startRoomClient(opts: RoomClientOptions): RoomClientHandle {
       name: config.machineName,
       runtime: computerRuntime(opts),
     });
-  const unsubscribeHealth = opts.onProviderHealth?.(publishComputer);
+  const unsubscribeHealth = opts.onProviderHealth?.(() => {
+    publishComputer();
+    durableQueue?.wake();
+  });
   // The turn-aware send: a recoverable stream frame is logged (and stamped with `seq`)
   // before it goes on the wire; everything else (buffered `kind` replies, control frames)
   // passes through verbatim, unlogged.
@@ -1486,6 +1489,20 @@ export function startRoomClient(opts: RoomClientOptions): RoomClientHandle {
     logs: turnLogs,
     lanes: executionLanes,
     sendRaw,
+    ready: opts.models && opts.providerHealth && opts.onProviderHealth ? (request) => {
+      const runtime = computerRuntime(opts);
+      try {
+        const provider = request.kind === 'ask' && request.dayPlan ? runtime.defaults.code
+          : request.resume ? decodeSession(request.resume).provider
+            : request.provider ?? runtime.defaults[request.kind === 'ask' ? 'chat' : 'code'];
+        const health = runtime.providers[provider];
+        // On replacement, health starts unknown and discovery runs asynchronously.
+        // Completed failures must reach the ordinary availability guard, not wait forever.
+        return health.auth !== 'checking' && !(health.auth === 'unknown' && !health.checkedAt && !health.problem);
+      } catch {
+        return true; // Dispatch reports an invalid saved session with its normal receipt.
+      }
+    } : undefined,
     execute: (request) =>
       dispatch(JSON.stringify(request), {
         recordAcceptance: false,
