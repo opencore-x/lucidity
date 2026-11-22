@@ -346,3 +346,19 @@ The synthetic feed/key were not published or enrolled. This checks assembly of
 that prior archive, not a new release, Windows execution, signing or service
 installation. The payload's size still needs consideration during installer
 acceptance. Local logs and the manifest digest are in `.context/payload-preparation/`.
+
+### Windows service guard acceptance
+
+On 22 November 2026, `scripts/check-windows-updater.mjs` from `f4358514`
+passed on the Windows test computer using Node 22.23.5. The test copied only
+the built service modules, Zod and the test script into a separate acceptance
+directory. Its unique per-user task launched, rejected a duplicate start,
+restarted the fixture once after exit 37, and finished normally after exit 0.
+The migration guard rejected both registered/idle and running tasks, then
+accepted the absent task after the fixture unregistered itself. No installed
+Lucidity task or application was changed.
+
+This is native Task Scheduler and guard coverage, not a real daemon upgrade,
+Node/npm cross-version migration, reboot, login, UI visibility or rollback test.
+Those checks remain open. The local transcript is
+`.context/windows-transfer/updater-native-f4358514.log`.
