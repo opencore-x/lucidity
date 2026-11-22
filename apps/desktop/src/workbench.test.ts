@@ -264,7 +264,7 @@ async function fixture(navigation = false, imagePreviews = false, resume = 'cano
     const connection = { client, readLocal, get ensureCapability() { return ensureCapability; }, get view() { return { auth: 'signed-in' as const, workReady, account: { id: account, name: 'Fixture', email: 'fixture@example.com' }, connected: client.connected, presence: client.presence }; }, subscribe: client.subscribe.bind(client) };
     const workbench = new RemoteWorkbench(connection, (event) => events.push(event), visible, { store, retryMs: 30 });
     clients.push(client); workbenches.push(workbench); client.start();
-    return { client, workbench, events, setWorkReady(value: boolean) { workReady = value; workbench.reconcile(); }, current: () => workbench.snapshot.workspaces[0]! };
+    return { client, workbench, events, connection: connection as WorkbenchConnection, setAccount(value: string) { account = value; workbench.reconcile(); }, setWorkReady(value: boolean) { workReady = value; workbench.reconcile(); }, current: () => workbench.snapshot.workspaces[0]! };
   }
   return { desktop, requests, runs, append, accept, initial, workers, shellCommands,
     setGitBranch: (branch: string) => { gitBranch = branch; },
@@ -2948,4 +2948,48 @@ for (const accepted of [true, false]) test(`steering appears before its ${accept
     await d.workbench.refresh();
     assert.equal(d.current().messages.filter(m => m.text === 'Correction').length, Number(accepted));
   } finally { finish?.(false); await f.close(); }
+});
+
+
+test('attachment reads prefer local bytes, fall back through the relay and reject a changed computer', async () => {
+  const f = await fixture(true);
+  try {
+    const d = f.desktop(); await until(() => !!d.current() && !d.current().historyLoading);
+    const attachment = { id: uuidv7(), name: 'file.txt', size: 3, mediaType: 'text/plain', sha256: 'a'.repeat(64), origin: 'upload' as const };
+    const result = { attachment, offset: 0, base64: 'YWJj', eof: true };
+    let mode = 'local', remote = 0, release: (() => void) | undefined;
+    d.connection.readLocalAttachment = async (computer, command) => {
+      assert.equal(computer, 'host-one'); assert.equal(command.requestId, f.initial);
+      if (mode === 'relay') return;
+      if (mode === 'delay') await new Promise<void>(resolve => { release = resolve; });
+      return result;
+    };
+    const request = d.client.request.bind(d.client);
+    d.client.request = async input => {
+      if (input.kind === 'attachment-read') { remote++; return { kind: 'attachment-read', requestId: input.id, result }; }
+      return request(input);
+    };
+    const input = { workspaceId: d.current().id, command: { requestId: f.initial, attachmentId: attachment.id, offset: 0, length: 3 } };
+    assert.deepEqual(await d.workbench.call('readChatAttachment', input), result);
+    assert.equal(remote, 0);
+    mode = 'relay'; assert.deepEqual(await d.workbench.call('readChatAttachment', input), result);
+    assert.equal(remote, 1);
+    mode = 'delay'; const changed = assert.rejects(d.workbench.call('readChatAttachment', input), /connection changed/);
+    await until(() => !!release); f.switchComputer(); await until(() => d.client.presence?.computer?.id === 'host-two');
+    release!(); await changed; assert.equal(remote, 1);
+  } finally { await f.close(); }
+});
+
+test('attachment cache identity survives a disconnected computer but never an account switch', async () => {
+  const f = await fixture(true);
+  try {
+    const d = f.desktop(); await until(() => !!d.current() && !d.current().historyLoading);
+    const scope = d.workbench.attachmentIdentity;
+    assert.ok(scope);
+    d.client.close();
+    assert.equal(d.client.presence, null);
+    assert.equal(d.workbench.attachmentIdentity, scope);
+    d.setAccount('different-owner');
+    assert.equal(d.workbench.attachmentIdentity, undefined);
+  } finally { await f.close(); }
 });

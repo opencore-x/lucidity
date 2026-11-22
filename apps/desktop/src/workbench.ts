@@ -1,3 +1,4 @@
+import { AttachmentReadCommandSchema, AttachmentReadResultSchema, type AttachmentReadCommand, type AttachmentReadResult, type FileUploadCommand, type FileUploadReceipt } from '@lucidity/shared';
 import { computerIssue } from './workbenchNotices.js';
 import { uuidv7 } from 'uuidv7';
 import { createHash } from 'node:crypto';
@@ -21,6 +22,8 @@ export interface WorkbenchConnection {
   ensureCapability?(request: DoctorRequest): void;
   doctorProgress?(id: string): DoctorProgress | undefined;
   readLocal?(computerId: string, command: WorkspaceIOCommand): Promise<{ result: unknown } | undefined>;
+  uploadLocalAttachment?(computerId: string, command: FileUploadCommand): Promise<FileUploadReceipt | undefined>;
+  readLocalAttachment?(computerId: string, command: AttachmentReadCommand): Promise<AttachmentReadResult | undefined>;
   subscribe(listener: (event: RoomClientEvent) => void): () => void;
 }
 interface Conversation {
@@ -49,17 +52,24 @@ type Repo = Extract<HarnessResponse, { kind: 'repos' }>['repos'][number];
  * executable queues belong to the paired daemon, including while this is closed. */
 export class RemoteWorkbench {
   private identity?: string;
-  private documentUploads = new DocumentUploads(() => this.closed ? undefined : this.identity, async command => {
-    if (!this.ready || !this.online || this.connection.view.presence?.readOnly !== false) throw new Error('The connection changed. Reconnect before uploading.');
+  private documentUploads = new DocumentUploads(() => this.closed ? undefined : this.identity,
+    command => this.uploadAttachment(command));
+  private imageUploads = new ImageUploads(() => this.closed ? undefined : this.identity,
+    command => this.uploadAttachment(command));
+  private async uploadAttachment(command: FileUploadCommand) {
+    if (!this.ready || !this.online || this.connection.view.presence?.readOnly !== false)
+      throw new Error('The connection changed. Reconnect before uploading.');
+    const epoch = this.epoch, computerId = this.connection.view.presence.computer?.id;
+    if (computerId && this.connection.view.presence.runtime?.features.includes('chat-attachments')) {
+      const local = await this.connection.uploadLocalAttachment?.(computerId, command);
+      if (epoch !== this.epoch || !this.ready || this.connection.view.presence?.readOnly !== false)
+        throw new Error('The connection changed. Reconnect before uploading.');
+      if (local) return local;
+    }
     const response = await this.request({ id: uuidv7(), kind: 'file-upload', command });
-    if (response.kind !== 'file-upload') throw new Error('Unexpected file upload response.');
+    if (response.kind !== 'file-upload') throw new Error('Unexpected attachment upload response.');
     return response.receipt;
-  });
-  private imageUploads = new ImageUploads(() => this.closed ? undefined : this.identity, async command => {
-    const response = await this.request({ id: uuidv7(), kind: 'file-upload', command });
-    if (response.kind !== 'file-upload') throw new Error('Unexpected image upload response.');
-    return response.receipt;
-  });
+  }
   private epoch = 0;
   private mcp = new McpInventoryCache(() => this.publish());
   private revision = 0;
@@ -135,6 +145,12 @@ export class RemoteWorkbench {
     clearInterval(this.poll); clearInterval(this.shellPoll); clearTimeout(this.painting); this.unsubscribe();
     for (const timer of this.refreshes.values()) clearTimeout(timer);
     for (const id of this.receipts.keys()) this.finishReceipt(id, new Error('The editor closed. Check saved history before sending again.'));
+  }
+  get attachmentIdentity(): string | undefined {
+    const view = this.connection.view;
+    if (this.closed || view.auth !== 'signed-in' || !this.identity || !view.account) return;
+    const [accountId] = JSON.parse(this.identity) as string[];
+    return accountId === view.account.id ? this.identity : undefined;
   }
   get snapshot(): Snapshot {
     const approvals: Snapshot['approvals'] = [];
@@ -1059,6 +1075,11 @@ export class RemoteWorkbench {
     const transcript = view.messages.map((m) => `${m.role}:\n${m.text}`).join('\n\n').slice(-100_000);
     const handoff = provider && provider !== from && transcript ? { from, transcript } : undefined;
     if (handoff && previous) throw new Error('Wait for the current queue to finish before switching providers.');
+    if (images?.length && this.connection.view.presence?.runtime?.features.includes('chat-attachments')) {
+      await this.imageUploads.prepare(images);
+      this.requireControl(entry);
+      if (!this.imageUploads.ready(images)) throw new Error('Wait for the images to finish uploading.');
+    }
     const uploadedImages = images && this.connection.view.presence?.runtime?.features.includes('image-uploads') ? this.imageUploads.ready(images) : undefined;
     const request: HarnessRequestInput = { id, kind: 'code', stream: true, repoId: entry.workspace.repoId!,
       workerId: entry.workspace.workerId, mode: entry.workspace.mode, prompt: text, images: uploadedImages ? undefined : images, uploadedImages, files,
@@ -1230,6 +1251,20 @@ export class RemoteWorkbench {
       if (!result.pastedText) throw new Error('Update the paired computer to preview saved pasted text.');
       return result.pastedText;
     }
+    else if (method === 'readChatAttachment') {
+      const command = AttachmentReadCommandSchema.parse(args.command);
+      if (!entry.runs.has(command.requestId) && ![...entry.runs.values()].some(run => run.steering?.some(item => item.id === command.requestId)))
+        throw new Error('Open the attachment from its original conversation.');
+      const computerId = this.connection.view.presence?.computer?.id, epoch = this.epoch;
+      if (this.online && this.ready && computerId) {
+        const local = await this.connection.readLocalAttachment?.(computerId, command);
+        if (epoch !== this.epoch || !this.ready) throw new Error('The connection changed. Reopen the attachment.');
+        if (local) return AttachmentReadResultSchema.parse(local);
+      }
+      const response = await this.request({ id: uuidv7(), kind: 'attachment-read', command });
+      if (response.kind !== 'attachment-read') throw new Error('Unexpected attachment response.');
+      return AttachmentReadResultSchema.parse(response.result);
+    }
     else if (method === 'messageImage') {
       const result = await this.command({ action: 'message-image', ...this.scope(entry), requestId: String(args.requestId),
         steeringId: typeof args.steeringId === 'string' ? args.steeringId : undefined, imageIndex: Number(args.index) });
@@ -1336,6 +1371,15 @@ export class RemoteWorkbench {
       if (imageOnly) text = 'Please look at the attached images.';
       if (!text || text.length > 8000) throw new Error('Write a message of up to 8,000 characters.');
       if (this.queueControls.has(entry)) throw new Error('Wait for the current message action to finish.');
+      let uploadedImages: string[] | undefined;
+      if (images && this.connection.view.presence?.runtime?.features.includes('chat-attachments')) {
+        await this.imageUploads.prepare(images);
+        this.requireControl(entry);
+        uploadedImages = this.imageUploads.ready(images);
+        if (!uploadedImages) throw new Error('Wait for the images to finish uploading.');
+        if (this.project(entry).activeId !== view.activeId) throw new Error('The running turn changed. Send the message again.');
+      }
+      if (this.queueControls.has(entry)) throw new Error('Wait for the current message action to finish.');
       const id = uuidv7(), targetId = view.activeId;
       const instruction = { id, prompt: text, images, imageCount: images?.length, imageOnly,
         afterSeq: Number(entry.runs.get(targetId)?.frames.at(-1)?.seq ?? 0) };
@@ -1343,7 +1387,7 @@ export class RemoteWorkbench {
       this.queueControls.add(entry);
       this.publish();
       try {
-        const response = await this.request({ id, kind: 'steer', targetId, prompt: text, imageOnly, ...(images ? { images } : {}) });
+        const response = await this.request({ id, kind: 'steer', targetId, prompt: text, imageOnly, ...(uploadedImages ? { uploadedImages } : images ? { images } : {}) });
         if (response.kind !== 'control' || !response.accepted)
           throw new Error(response.kind === 'control' ? response.message ?? 'This turn cannot accept a correction now.' : 'Unexpected steering response.');
         const run = entry.runs.get(targetId)!;
