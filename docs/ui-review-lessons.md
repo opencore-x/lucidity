@@ -13,6 +13,16 @@ The mobile Devices interaction tests cover those actions with synthetic data;
 native layout, large-text behavior and touch-target measurements still require
 an available simulator or device before claiming visual acceptance.
 
+## Keep installation identity separate from display branding
+
+The 22 November desktop rename review found stable and tester installers both
+creating `Lucidity.lnk`. Separate app IDs and profiles do not isolate shortcuts:
+NSIS creates, renames and removes links by their shared Desktop/Start Menu paths.
+Keep those filenames distinct even when both applications display Lucidity, and
+derive the tester profile from the bundled package identity before renaming the
+running app. Configuration checks cover the collision; native upgrade, pinning
+and uninstall checks are still required before publishing a renamed installer.
+
 ## Recover operation timeouts before asking the user to investigate
 
 A missing response is not proof that an operation failed. Background history and shell reads should retry quietly while preserving loaded content. For queue changes, reconcile live events or saved queue state without replaying the mutation; an unchanged queue or a successful unrelated read is not confirmation. Keep pending status in the queue, stop recovery on scope changes, and surface explicit refusals or conflicting terminal outcomes. Exercise lost acknowledgement plus lost push, reconnect, draft restoration and stale recovery completion.

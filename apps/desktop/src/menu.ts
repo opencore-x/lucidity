@@ -15,7 +15,11 @@ export function applicationMenu(platform: string, dispatch: (command: DesktopCom
     { id: 'application-file', label: 'File', submenu: [
       command('openRepository'), command('quickOpen'), command('save'),
       { type: 'separator' }, command('closeTab'), command('reopenTab'),
-      ...(platform === 'darwin' ? [] : [{ type: 'separator' as const }, command('settings'), { role: 'quit' as const }]),
+      ...(platform === 'darwin' ? [] : [
+        { type: 'separator' as const }, command('settings'),
+        { role: 'about' as const, label: 'About Lucidity' },
+        { type: 'separator' as const }, { role: 'quit' as const },
+      ]),
     ] },
     { id: 'application-edit', role: 'editMenu' },
     { id: 'application-view', label: 'View', submenu: [

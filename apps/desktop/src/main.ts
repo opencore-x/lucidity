@@ -12,6 +12,7 @@ import {
   shell,
 } from 'electron';
 import { appendFile, mkdir } from 'node:fs/promises';
+import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { hostname } from 'node:os';
@@ -36,7 +37,10 @@ import { RepositoryFolders } from './repositoryFolders.js';
 import { LocalWorkspaceReader } from './localWorkspace.js';
 
 declare const __LUCIDITY_CODE_RELEASE_ID__: string | null;
-const identity = applicationIdentity(app.isPackaged, app.getName());
+const packageName = app.isPackaged
+  ? JSON.parse(readFileSync(path.join(app.getAppPath(), 'package.json'), 'utf8')).name
+  : undefined;
+const identity = applicationIdentity(app.isPackaged, app.getName(), packageName);
 app.setName(identity.name);
 if (process.env.LUCIDITY_CODE_DATA)
   app.setPath('userData', path.resolve(process.env.LUCIDITY_CODE_DATA));
@@ -163,7 +167,7 @@ async function createWindow() {
     height: 960,
     minWidth: 1000,
     minHeight: 650,
-    title: 'Lucidity Code',
+    title: identity.name,
     show: process.env.LUCIDITY_CODE_TEST_HIDE !== '1',
     backgroundColor: '#202020',
     // Vibrancy needs an alpha-backed window from creation. Changing only the
@@ -239,6 +243,11 @@ async function createWindow() {
 
 app.whenReady().then(async () => {
   nativeTheme.themeSource = 'dark';
+  app.setAboutPanelOptions({
+    applicationName: identity.name,
+    applicationVersion: app.getVersion(),
+    iconPath: path.join(__dirname, '../assets/icon.png'),
+  });
   protocol.handle('lucidity-code', async (request) => {
     const url = new URL(request.url);
     if (DEV_ORIGIN) {

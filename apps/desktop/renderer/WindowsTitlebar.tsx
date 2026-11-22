@@ -59,7 +59,6 @@ export function WindowsTitlebar() {
         else if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); restoreFocus(); }
       }}>{applicationMenus.map((menu, index) => <button key={menu.id} type="button" aria-haspopup="menu"
         onMouseDown={event => event.preventDefault()} onClick={() => void open(index)}>{menu.label}</button>)}</nav>
-      <span className="windows-titlebar-name">Lucidity</span>
       {error && <span className="windows-menu-error" role="alert">{error}</span>}
     </div>
   </header>;
