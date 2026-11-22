@@ -1,6 +1,20 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { AgentControls } from './agentControls.js';
+import { TurnNotRunningError, type AgentExecutor } from '@lucidity/runtime';
+
+test('steering preserves the owning provider failure instead of hiding it behind the idle provider', async () => {
+  const failure = new Error('Codex connection closed while sending the correction.');
+  const provider = (steer: AgentExecutor['steer']): AgentExecutor => ({ name: 'fixture', run: async () => assert.fail('Must not create a turn'), steer });
+  const idle = provider(async () => { throw new TurnNotRunningError(); });
+  const active = provider(async () => { throw failure; });
+  for (const providers of [[idle, active], [active, idle]]) {
+    const controls = new AgentControls(providers);
+    await assert.rejects(controls.steer('turn', 'Correct it'), error => error === failure);
+  }
+  await assert.rejects(new AgentControls([idle]).steer('ended', 'Correct it'), /cannot accept a correction/);
+  await new AgentControls([idle, provider(async () => {})]).steer('active', 'Correct it');
+});
 
 test('permission replies are bound to the owning request and expire on abort', async () => {
   const controls = new AgentControls([]);

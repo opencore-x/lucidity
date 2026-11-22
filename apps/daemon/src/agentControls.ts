@@ -1,6 +1,6 @@
 import { uuidv7 } from 'uuidv7';
 import { createHash } from 'node:crypto';
-import type { AgentExecutor, ExecutorApproval, ExecutorImage } from '@lucidity/runtime';
+import { TurnNotRunningError, type AgentExecutor, type ExecutorApproval, type ExecutorImage } from '@lucidity/runtime';
 
 /** Human decisions are scoped to an active request and expire when it ends. */
 export class AgentControls {
@@ -24,10 +24,12 @@ export class AgentControls {
       this.providers.map(
         (p) =>
           p.steer?.(requestId, prompt, images) ??
-          Promise.reject(new Error('Unsupported provider.')),
+          Promise.reject(new TurnNotRunningError()),
       ),
     );
     if (outcomes.some((r) => r.status === 'fulfilled')) return;
+    const failure = outcomes.find(r => r.status === 'rejected' && !(r.reason instanceof TurnNotRunningError));
+    if (failure?.status === 'rejected') throw failure.reason;
     throw new Error(
       'This turn cannot accept a correction now. Queue a new message instead.',
     );

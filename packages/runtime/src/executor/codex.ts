@@ -459,7 +459,7 @@ export class CodexExecutor implements AgentExecutor {
         input: userInput({ userPrompt: text, images }),
       };
       await rpc.request('turn/steer', params);
-    });
+    }, { waitForReady: !command });
     const abort = () => {
       const active = rpc;
       if (!active) return;
@@ -702,6 +702,7 @@ export class CodexExecutor implements AgentExecutor {
         );
         turnId = turn.turn.id;
       }
+      owner.ready();
       if (turnId) input.onRecovery?.({ turnId });
       let finalText = '';
       let streamedText = '';
