@@ -1,5 +1,6 @@
 type Upload<T> = {
   item: T;
+  createdAt: number;
   cancelled: boolean;
   state: 'waiting' | 'uploading' | 'ready' | 'failed';
   status: string;
@@ -19,7 +20,8 @@ export class DraftUploads<T> {
       assertActive: () => void,
       progress: (text: string) => void
     ) => Promise<void>,
-    private changed: (status: string) => void
+    private changed: (status: string) => void,
+    private now: () => number = Date.now
   ) {}
 
   select(items: T[]) {
@@ -63,10 +65,11 @@ export class DraftUploads<T> {
   private ensure(item: T, retry: boolean): Upload<T> {
     const key = this.key(item);
     const previous = this.entries.get(key);
-    if (previous && !(retry && previous.state === 'failed')) return previous;
+    if (previous && !(retry && (previous.state === 'failed' || (previous.state === 'ready' && this.now() - previous.createdAt >= 60 * 60_000)))) return previous;
     if (this.disposed) throw new Error('The draft changed. Send from the current draft.');
     const entry: Upload<T> = {
       item,
+      createdAt: this.now(),
       cancelled: false,
       state: 'waiting',
       status: 'Waiting to upload…',

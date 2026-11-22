@@ -118,3 +118,14 @@ test('leaving a draft invalidates ready and pending work without updating an unm
   assert.equal(updates, before);
   await assert.rejects(uploads.wait(['file']), /draft changed/);
 });
+
+test('Send rechecks a long-lived draft instead of trusting an expired ready receipt', async () => {
+  let now = 0, calls = 0;
+  const uploads = new DraftUploads<string>(item => item, async () => { calls++; }, () => {}, () => now);
+  uploads.select(['document']);
+  await uploads.wait(['document']);
+  assert.equal(calls, 1);
+  now += 61 * 60_000;
+  await uploads.wait(['document']);
+  assert.equal(calls, 2);
+});
