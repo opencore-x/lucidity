@@ -677,6 +677,32 @@ try {
   await call('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13 });
   await until(() => evaluate(`document.querySelector('.queue-toggle').getAttribute('aria-expanded') === 'true'`));
   assert.ok(await evaluate(`document.querySelector('.queue-messages').getBoundingClientRect().height`) > 0, 'keyboard activation expands the retained queue');
+  const queueGeometry = await evaluate(`(() => {
+    const heading = document.querySelector('.queue-heading').getBoundingClientRect();
+    const label = document.querySelector('.queue-heading-status').getBoundingClientRect();
+    const icon = document.querySelector('.queue-toggle svg').getBoundingClientRect();
+    return { left: label.left - heading.left, right: heading.right - icon.right,
+      sizes: [...document.querySelectorAll('.queue-control button')].map(b => [b.offsetWidth, b.offsetHeight]) };
+  })()`);
+  assert.ok(Math.abs(queueGeometry.left - queueGeometry.right) <= 1, 'heading text and trailing icon have equal optical insets');
+  assert.ok(queueGeometry.sizes.every(([w, h]) => w === 26 && h === 26), 'queue controls share one compact hit area');
+  assert.equal(await evaluate(`!!document.querySelector('[aria-label="Batch mode"] .lucide-hammer')`), true);
+  for (const label of ['Pause queue', 'Hide queued messages', 'Edit queued message', 'Remove queued message']) {
+    const disabled = await evaluate(`document.querySelector('[aria-label="${label}"]').disabled`);
+    if (disabled) {
+      const point = await evaluate(`(() => { const b = document.querySelector('[aria-label="${label}"]').parentElement.getBoundingClientRect(); return {x:b.x+b.width/2,y:b.y+b.height/2}; })()`);
+      await call('Input.dispatchMouseEvent', { type:'mouseMoved', ...point });
+    } else await evaluate(`document.activeElement.blur(); document.querySelector('[aria-label="${label}"]').focus()`);
+    await until(() => evaluate(`!!document.querySelector('[role="tooltip"]')`));
+    assert.ok(await evaluate(`document.querySelector('[aria-label="${label}"]').getAttribute('aria-describedby')`), 'hover or keyboard focus describes the action');
+    if (disabled) await call('Input.dispatchMouseEvent', { type:'mouseMoved', x:0, y:0 });
+    else await call('Input.dispatchKeyEvent', { type:'keyDown', key:'Escape', code:'Escape', windowsVirtualKeyCode:27 });
+    await until(() => evaluate(`!document.querySelector('[role="tooltip"]')`));
+  }
+  await evaluate(`document.activeElement.blur()`);
+  const queueClip = await evaluate(`(() => { const r = document.querySelector('.queue').getBoundingClientRect(); return { x:r.x, y:r.y, width:r.width, height:r.height, scale:1 }; })()`);
+  await writeFile(path.join(output, 'queue-controls.png'), Buffer.from((await call('Page.captureScreenshot', { format:'png', clip:queueClip })).data, 'base64'));
+
   assert.equal(await evaluate(`!!document.querySelector('[aria-label="Stop agent"]')`), false, 'waiting follow-ups do not expose Stop');
   assert.equal(await evaluate(`!!document.querySelector('.send-button .lucide-arrow-up')`), true);
   queuedRuns.unshift({ requestId: '01900000-0000-7000-8000-000000000010', prompt: 'Current work', terminated: false, frames: [{ seq: 1, type: 'queue_state', state: 'running' }] });
