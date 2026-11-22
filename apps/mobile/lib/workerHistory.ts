@@ -1,4 +1,4 @@
-import { applyTurnTiming } from '@lucidity/shared';
+import { ChatAttachmentSchema, withAttachment, applyTurnTiming } from '@lucidity/shared';
 import { CodingProgressSchema, ArtifactSchema, withArtifact } from '@lucidity/shared';
 import { compactDiff, type DiffChanges } from './diffChanges';
 import type { WorkspaceRun, WorkspaceSnapshot } from '@lucidity/shared';
@@ -20,6 +20,7 @@ export function workerRunMessages(
     (at > 0 && cached[at - 1]?.role === 'user' ? cached[at - 1] : undefined) ??
     { id: `${run.requestId}:user`, requestId: run.requestId, role: 'user' as const, text: run.prompt };
   if (run.agentHandoff) question = { ...question, text: run.agentHandoff.message, agentHandoff: run.agentHandoff };
+  if (run.attachments) question = { ...question, attachments: run.attachments.reduce(withAttachment, question.attachments ?? []), images: undefined };
   const terminal = run.frames.at(-1);
   if (terminal?.type === 'cancelled' && terminal.queueAction === 'cancel') return [];
   if (terminal?.type === 'cancelled' && terminal.queueAction === 'steer') return [question];
@@ -28,6 +29,7 @@ export function workerRunMessages(
     role: 'lucid',
     requestId: run.requestId,
     text: '',
+    ...(previous?.attachments ? { attachments: previous.attachments } : {}),
     state: 'queued',
     ...(run.agentHandoff ? { agentHandoff: run.agentHandoff } : {}),
     ...(previous?.submittedWhileIdle !== undefined ? { submittedWhileIdle: previous.submittedWhileIdle } : {}),
@@ -47,6 +49,7 @@ export function workerRunMessages(
       corrections.push(anchorSteering({ ...local, id: local?.id ?? `${instruction.id}:user`, requestId: instruction.id,
         role: 'user', text: instruction.agentHandoff?.message ?? instruction.prompt,
         ...(instruction.agentHandoff ? { agentHandoff: instruction.agentHandoff } : {}),
+        ...(instruction.attachments ? { attachments: instruction.attachments.reduce(withAttachment, local?.attachments ?? []), attachmentRequestId: run.requestId, images: undefined } : {}),
       }, message));
     }
   };
@@ -61,6 +64,14 @@ export function workerRunMessages(
     if (frame.type === 'coding_progress') {
       const progress = CodingProgressSchema.safeParse(frame.progress);
       if (progress.success) message.progress = progress.data;
+    }
+    if (frame.type === 'accepted' && Array.isArray(frame.attachments)) {
+      const refs = ChatAttachmentSchema.array().safeParse(frame.attachments);
+      if (refs.success) question = { ...question, attachments: refs.data.reduce((all, attachment) => withAttachment(all, attachment), question.attachments ?? []), images: undefined };
+    }
+    if (frame.type === 'attachment') {
+      const parsed = ChatAttachmentSchema.safeParse(frame.attachment);
+      if (parsed.success) message.attachments = withAttachment(message.attachments, parsed.data);
     }
     if (frame.type === 'artifact') {
       const parsed = ArtifactSchema.safeParse(frame.artifact);
@@ -153,6 +164,7 @@ const timedRequestId = (id: string | undefined): id is string =>
 export function workerHistory(
   snapshot: WorkspaceSnapshot,
   cached: AskMessage[],
+  computerId?: string,
 ): AskMessage[] {
   const runs = snapshot.runs ?? [];
   const anchored = new Set(runs.flatMap(run => (run.steering ?? []).map(instruction => instruction.id)));
@@ -191,5 +203,5 @@ export function workerHistory(
     messages.splice(before < 0 ? messages.length : before, 0, m);
     known.add(m.id);
   }
-  return messages;
+  return computerId ? messages.map(m => m.attachments ? { ...m, attachmentComputerId: computerId } : m) : messages;
 }

@@ -1,6 +1,6 @@
 import test, { after } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdtempSync, rmSync, writeFileSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { ExecutorStreamEvent, LucidHarness } from '@lucidity/runtime';
@@ -21,7 +21,7 @@ import { LaneQueue } from '../queue.js';
 import { WorkAdmission } from '../updates/admission.js';
 import { DurableTurnQueue } from './turnQueue.js';
 import type { WorkspaceRegistry } from '../coding/workspaceRegistry.js';
-import { FileStore } from '../files/store.js';
+import { AttachmentStore } from '../attachments/store.js';
 import { createHash } from 'node:crypto';
 
 // A shared turn-log store on a throwaway dir. Most tests inject their own `send`, which
@@ -85,19 +85,19 @@ test('uploaded document drafts keep references, reject old clients, and replay a
   const logs = tmpStore(), { deps, sent } = harness({}, logs);
   const root = mkdtempSync(join(tmpdir(), 'queued-documents-'));
   after(() => rmSync(root, { recursive: true, force: true }));
-  deps.files = new FileStore(root);
+  deps.attachments = new AttachmentStore(root, { previews: false });
   const queue = new DurableTurnQueue({ dir: logs.queueDirectory(), logs, lanes: new LaneQueue(), sendRaw: frame => sent.push(frame),
     execute: async () => assert.fail('Draft recovery cannot run a turn') });
   queue.stop(); deps.turnQueue = queue;
   const bytes = Buffer.from('PowerPoint document');
   const metadata = { fileId: rid(1450), name: 'Models.ppt', mediaType: 'application/vnd.ms-powerpoint', size: bytes.length,
     md5: createHash('md5').update(bytes).digest('hex') };
-  await deps.files.command({ action: 'start', ...metadata });
+  await deps.attachments.command({ action: 'start', ...metadata });
   const request = { id: rid(1451), kind: 'code', repoId: 'repo', prompt: 'Read this presentation', queue: true, stream: true, uploadedFiles: [metadata.fileId] };
   await dispatchRequest(JSON.stringify(request), deps);
   assert.equal(logs.runtime.command(request.id), undefined, 'unfinished files are not accepted');
-  await deps.files.command({ action: 'chunk', fileId: metadata.fileId, offset: 0, base64: bytes.toString('base64') });
-  await deps.files.command({ action: 'finish', fileId: metadata.fileId });
+  await deps.attachments.command({ action: 'chunk', fileId: metadata.fileId, offset: 0, base64: bytes.toString('base64') });
+  await deps.attachments.command({ action: 'finish', fileId: metadata.fileId });
   await dispatchRequest(JSON.stringify(request), deps);
   assert.deepEqual(logs.runtime.fileNames(logs.runtime.command(request.id)!), ['Models.ppt']);
   const draft = { id: rid(1452), kind: 'queue-control', action: 'draft', targetId: request.id, includeFiles: true };
@@ -886,7 +886,9 @@ test('prepared photos are retained before acceptance and passed as vision inputs
   const { deps } = harness();
   const images = [{ name: 'Screenshot.png', mediaType: 'image/png' as const, dataBase64: 'AAAA' }];
   let reads = 0, runs = 0;
-  deps.files = { images: async () => { reads++; if (reads > 1) throw new Error('Temporary upload expired'); return images; } } as any;
+  deps.attachments = { images: async () => { reads++; if (reads > 1) throw new Error('Temporary upload expired'); return images; },
+    references: async (ids: string[]) => ids.map(id => ({ id, name: 'Screenshot.png', mediaType: 'image/png', size: 3, sha256: 'a'.repeat(64), origin: 'upload' })),
+    bind: async () => {} } as any;
   deps.recordAcceptance = true;
   deps.codeHandler = async request => { runs++; assert.deepEqual(request.images, images); };
   const request = { id: rid(78), kind: 'code', repoId: 'r', prompt: 'Inspect this image', uploadedImages: [rid(79)] };
@@ -1535,7 +1537,7 @@ test('image steering survives wire parsing and delivery retries without duplicat
 test('file chunks return correlated receipts without executing a chat turn', async () => {
   const { deps, sent } = harness();
   const commands: unknown[] = [];
-  deps.files = { command: async (command: unknown) => { commands.push(command); return { fileId: rid(1600), offset: 3, ready: false }; } } as any;
+  deps.attachments = { command: async (command: unknown) => { commands.push(command); return { fileId: rid(1600), offset: 3, ready: false }; } } as any;
   deps.codeHandler = async () => assert.fail('Uploads must not start a coding turn');
   await dispatchRequest(JSON.stringify({ id: rid(1601), kind: 'file-upload', command: { action: 'chunk', fileId: rid(1600), offset: 0, base64: 'YWJj' } }), deps);
   assert.equal(commands.length, 1);
@@ -1549,4 +1551,211 @@ test('reply metadata survives wire validation and dispatch to the coding handler
   deps.codeHandler = async req => { seen.push(req.replyTo); };
   await dispatchRequest(JSON.stringify({ id: rid(901), kind: 'code', repoId: 'r', mode: 'in-place', prompt: 'Explain that', replyTo }), deps);
   assert.deepEqual(seen, [replyTo]);
+});
+
+async function finishedUpload(store: AttachmentStore, id: string, bytes: Buffer, name: string, mediaType: string) {
+  const metadata = { fileId: id, name, mediaType, size: bytes.length, md5: createHash('md5').update(bytes).digest('hex') };
+  await store.command({ action: 'start', ...metadata });
+  await store.command({ action: 'chunk', fileId: id, offset: 0, base64: bytes.toString('base64') });
+  await store.command({ action: 'finish', fileId: id });
+  return metadata;
+}
+
+test('accepted requests bind their uploads, carry references, and serve bound reads and deletes only', async () => {
+  const logs = tmpStore(), { deps, sent } = harness({}, logs);
+  const root = mkdtempSync(join(tmpdir(), 'lucid-attachments-'));
+  after(() => rmSync(root, { recursive: true, force: true }));
+  const store = new AttachmentStore(root, { previews: false });
+  deps.attachments = store; deps.recordAcceptance = true;
+  deps.codeHandler = async () => {};
+  const bytes = Buffer.from('%PDF-1.4 minutes');
+  const metadata = await finishedUpload(store, rid(1700), bytes, 'Minutes.pdf', 'application/pdf');
+  const request = { id: rid(1701), kind: 'code', repoId: 'repo', prompt: 'Summarise', uploadedFiles: [metadata.fileId] };
+  const read = (id: number, requestId: string, offset: number, length: number) =>
+    dispatchRequest(JSON.stringify({ id: rid(id), kind: 'attachment-read', command: { attachmentId: metadata.fileId, requestId, offset, length } }), deps);
+  await read(1702, request.id, 0, 16);
+  assert.match((sent.at(-1) as any).message, /not part of that conversation/, 'nothing is readable before acceptance');
+  await dispatchRequest(JSON.stringify(request), deps);
+  const accepted = sent.find((frame: any) => frame.type === 'accepted') as any;
+  assert.deepEqual(accepted.attachments.map((item: any) => [item.id, item.name, item.origin, item.size]), [[metadata.fileId, 'Minutes.pdf', 'upload', bytes.length]]);
+  assert.deepEqual(logs.runtime.attachments(request.id).map(item => item.id), [metadata.fileId]);
+  assert.deepEqual(logs.runtime.fileNames(logs.runtime.command(request.id)!), ['Minutes.pdf']);
+  await read(1703, request.id, 4, 5);
+  const slice = sent.at(-1) as any;
+  assert.equal(slice.kind, 'attachment-read');
+  assert.equal(Buffer.from(slice.result.base64, 'base64').toString(), '-1.4 ');
+  assert.equal(slice.result.eof, false);
+  await read(1704, rid(1799), 0, 5);
+  assert.match((sent.at(-1) as any).message, /not part/, 'another request id opens nothing');
+  await dispatchRequest(JSON.stringify({ id: rid(1705), kind: 'attachment-delete', command: { attachmentId: metadata.fileId, requestId: request.id } }), deps);
+  const removed = sent.at(-1) as any;
+  assert.equal(removed.kind, 'attachment-delete');
+  assert.equal(removed.attachment.deleted, true);
+  assert.equal(logs.runtime.attachments(request.id)[0]!.deleted, true, 'history references carry the tombstone');
+  await read(1706, request.id, 0, 5);
+  assert.match((sent.at(-1) as any).message, /deleted/);
+  sent.length = 0;
+  await dispatchRequest(JSON.stringify(request), deps);
+  assert.equal((sent[0] as any).type, 'accepted', 'a replayed acceptance never rereads the deleted upload');
+});
+
+test('ask requests accept prepared images and pass them to the model as vision inputs', async () => {
+  const logs = tmpStore();
+  let seen: unknown;
+  const { deps, sent } = harness({ ask: async (input: any) => { seen = input.images; return { text: 'A red square', sessionId: 's', costUsd: 0 }; } } as any, logs);
+  const root = mkdtempSync(join(tmpdir(), 'lucid-attachments-'));
+  after(() => rmSync(root, { recursive: true, force: true }));
+  const store = new AttachmentStore(root, { previews: false });
+  deps.attachments = store; deps.recordAcceptance = true;
+  const png = Buffer.from('89504e470d0a1a0a', 'hex');
+  const metadata = await finishedUpload(store, rid(1710), png, 'Square.png', 'image/png');
+  await dispatchRequest(JSON.stringify({ id: rid(1711), kind: 'ask', prompt: 'What colour?', uploadedImages: [metadata.fileId] }), deps);
+  assert.deepEqual(seen, [{ name: 'Square.png', mediaType: 'image/png', dataBase64: png.toString('base64') }]);
+  const accepted = sent.find((frame: any) => frame.type === 'accepted') as any;
+  assert.equal(accepted.attachments[0].id, metadata.fileId);
+  assert.equal((sent.at(-1) as any).text, 'A red square');
+  await dispatchRequest(JSON.stringify({ id: rid(1712), kind: 'attachment-read', command: { attachmentId: metadata.fileId, requestId: rid(1711), offset: 0, length: 8 } }), deps);
+  assert.equal(Buffer.from((sent.at(-1) as any).result.base64, 'base64').equals(png), true);
+});
+
+test('videos are adopted into the attachment store when the turn that carries them is accepted', async () => {
+  const logs = tmpStore(), { deps, sent } = harness({}, logs);
+  const root = mkdtempSync(join(tmpdir(), 'lucid-attachments-'));
+  after(() => rmSync(root, { recursive: true, force: true }));
+  const clip = join(root, 'clip.mp4'), bytes = Buffer.from('mp4 bytes');
+  writeFileSync(clip, bytes);
+  deps.attachments = new AttachmentStore(root, { previews: false }); deps.recordAcceptance = true;
+  deps.videos = { resolve: async (id: string) => { assert.equal(id, rid(1720)); return { path: clip, name: 'Bug.mp4' }; } } as any;
+  deps.codeHandler = async () => {};
+  await dispatchRequest(JSON.stringify({ id: rid(1721), kind: 'code', repoId: 'repo', prompt: 'Watch this', videos: [rid(1720)] }), deps);
+  const accepted = sent.find((frame: any) => frame.type === 'accepted') as any;
+  assert.deepEqual(accepted.attachments.map((item: any) => [item.id, item.name, item.mediaType, item.size]), [[rid(1720), 'Bug.mp4', 'video/mp4', bytes.length]]);
+  rmSync(clip);
+  await dispatchRequest(JSON.stringify({ id: rid(1722), kind: 'attachment-read', command: { attachmentId: rid(1720), requestId: rid(1721), offset: 0, length: 64 } }), deps);
+  assert.equal(Buffer.from((sent.at(-1) as any).result.base64, 'base64').equals(bytes), true, 'the clip outlives the video cache copy');
+});
+
+test('ask refuses documents before acceptance without the chat agent and reads them with it', async () => {
+  const logs = tmpStore();
+  const prompts: string[] = [];
+  const { deps, sent } = harness({ ask: async (input: any) => { prompts.push(input.prompt); return { text: 'Read it', sessionId: 's', costUsd: 0 }; } } as any, logs);
+  const root = mkdtempSync(join(tmpdir(), 'lucid-attachments-'));
+  after(() => rmSync(root, { recursive: true, force: true }));
+  const store = new AttachmentStore(root, { previews: false });
+  deps.attachments = store; deps.recordAcceptance = true;
+  const metadata = await finishedUpload(store, rid(1730), Buffer.from('%PDF-1.4 agenda'), 'Agenda.pdf', 'application/pdf');
+  const request = { id: rid(1731), kind: 'ask', prompt: 'What is on the agenda?', uploadedFiles: [metadata.fileId] };
+  deps.askAttachments = { enabled: false };
+  await dispatchRequest(JSON.stringify(request), deps);
+  assert.match((sent.at(-1) as any).message, /only look at photos/, 'a usable refusal, not a model run');
+  assert.equal(logs.runtime.command(request.id), undefined, 'refused before acceptance');
+  assert.equal(prompts.length, 0);
+  deps.askAttachments = { enabled: true, context: ids => store.context(ids) };
+  await dispatchRequest(JSON.stringify(request), deps);
+  assert.ok(logs.runtime.command(request.id));
+  assert.equal(prompts.length, 1, JSON.stringify(sent.slice(-3)));
+  assert.match(prompts[0]!, /What is on the agenda\?\n\nAttached files [\s\S]*"Agenda.pdf" \(application\/pdf, 15 bytes\)/);
+  assert.deepEqual(logs.runtime.fileNames(logs.runtime.command(request.id)!), ['Agenda.pdf']);
+  const accepted = sent.find((frame: any) => frame.type === 'accepted') as any;
+  assert.equal(accepted.attachments[0].name, 'Agenda.pdf');
+  await dispatchRequest(JSON.stringify({ id: rid(1732), kind: 'attachment-read', command: { attachmentId: metadata.fileId, requestId: request.id, offset: 0, length: 4 } }), deps);
+  assert.equal(Buffer.from((sent.at(-1) as any).result.base64, 'base64').toString(), '%PDF');
+  await dispatchRequest(JSON.stringify({ id: rid(1733), kind: 'ask', prompt: 'Plan', uploadedFiles: [metadata.fileId],
+    projectPlan: { capturedAt: '2026-11-22T10:00:00.000Z', timeZone: 'UTC', organizationId: null, organizations: [] } }), deps);
+  assert.match((sent.at(-1) as any).message, /Planning requests take photos only/);
+});
+
+test('steering uploads bind to the target turn, appear in its history and follow deletions', async () => {
+  const logs = tmpStore(), { deps, sent } = harness({}, logs);
+  const root = mkdtempSync(join(tmpdir(), 'lucid-attachments-'));
+  after(() => rmSync(root, { recursive: true, force: true }));
+  const store = new AttachmentStore(root, { previews: false });
+  deps.attachments = store;
+  const target = { id: rid(1740), senderKind: 'human' as const, kind: 'code' as const, repoId: 'repo', workerId: rid(1741), mode: 'worktree' as const, prompt: 'Start', stream: true };
+  logs.runtime.accept(target);
+  const png = Buffer.from('89504e470d0a1a0a', 'hex');
+  const image = await finishedUpload(store, rid(1742), png, 'Mock.png', 'image/png');
+  const doc = await finishedUpload(store, rid(1743), Buffer.from('spec text'), 'Spec.md', 'text/markdown');
+  const recorded: unknown[] = [];
+  deps.workspaces = { recordOverviewSteering: (...args: unknown[]) => { recorded.push(args); } } as unknown as WorkspaceRegistry;
+  const calls: unknown[] = [];
+  deps.controls = new AgentControls([{ name: 'fixture', run: async () => assert.fail('Must steer the active turn'), steer: async (...args) => { calls.push(args); } }]);
+  await dispatchRequest(JSON.stringify({ id: rid(1744), kind: 'steer', targetId: target.id, prompt: 'Match this mock', uploadedImages: [image.fileId], uploadedFiles: [doc.fileId] }), deps);
+  assert.equal((sent.at(-1) as any).accepted, true);
+  const [targetId, prompt, images] = calls[0] as [string, string, unknown[]];
+  assert.equal(targetId, target.id);
+  assert.match(prompt, /Match this mock\n\nAttached files [\s\S]*"Spec.md"/);
+  assert.deepEqual(images, [{ name: 'Mock.png', mediaType: 'image/png', dataBase64: png.toString('base64') }]);
+  const [, steerId, savedPrompt, , , attachments] = recorded[0] as [string, string, string, unknown, unknown, Array<{ id: string }>];
+  assert.equal(steerId, rid(1744)); assert.equal(savedPrompt, 'Match this mock');
+  assert.deepEqual(attachments.map(item => item.id), [image.fileId, doc.fileId]);
+  await dispatchRequest(JSON.stringify({ id: rid(1745), kind: 'attachment-read', command: { attachmentId: doc.fileId, requestId: target.id, offset: 0, length: 9 } }), deps);
+  assert.equal(Buffer.from((sent.at(-1) as any).result.base64, 'base64').toString(), 'spec text', 'steering attachments read with the target run id');
+  await dispatchRequest(JSON.stringify({ id: rid(1746), kind: 'steer', targetId: target.id, prompt: 'Missing', uploadedFiles: [rid(1799)] }), deps);
+  assert.equal((sent.at(-1) as any).accepted, false);
+  assert.match((sent.at(-1) as any).message, /no longer on the computer/);
+  assert.equal(calls.length, 1, 'an unresolvable attachment never reaches the model');
+});
+
+test('attachment sessions are minted for relay-authenticated devices', async () => {
+  const { deps, sent } = harness();
+  await dispatchRequest(JSON.stringify({ id: rid(1750), kind: 'attachment-session' }), deps);
+  assert.match((sent.at(-1) as any).message, /Update Lucidity/);
+  const { AttachmentSessions } = await import('../attachments/sessions.js');
+  deps.attachmentSessions = new AttachmentSessions();
+  await dispatchRequest(JSON.stringify({ id: rid(1751), kind: 'attachment-session' }), deps);
+  const reply = sent.at(-1) as any;
+  assert.equal(reply.kind, 'attachment-session');
+  assert.equal(deps.attachmentSessions.verify(reply.token), true);
+  assert.equal(new Date(reply.expiresAt).getTime() > Date.now(), true);
+});
+
+test('an accepted frame never names an attachment a device cannot read yet, and a failed acceptance releases it', async () => {
+  const logs = tmpStore(), { deps, sent } = harness({}, logs);
+  const root = mkdtempSync(join(tmpdir(), 'lucid-attachments-'));
+  after(() => rmSync(root, { recursive: true, force: true }));
+  const store = new AttachmentStore(root, { previews: false });
+  deps.attachments = store; deps.recordAcceptance = true; deps.codeHandler = async () => {};
+  const metadata = await finishedUpload(store, rid(1760), Buffer.from('bound first'), 'Notes.txt', 'text/plain');
+  const readable: Promise<unknown>[] = [];
+  deps.sendRaw = frame => {
+    const event = frame as any;
+    if (event.type === 'accepted') readable.push(store.read({ attachmentId: metadata.fileId, requestId: event.requestId, offset: 0, length: 5 }, () => true));
+    sent.push(frame);
+  };
+  await dispatchRequest(JSON.stringify({ id: rid(1761), kind: 'code', repoId: 'repo', prompt: 'Direct', uploadedFiles: [metadata.fileId] }), deps);
+  const queue = new DurableTurnQueue({ dir: logs.queueDirectory(), logs, lanes: new LaneQueue(), sendRaw: deps.sendRaw,
+    execute: async () => assert.fail('Binding checks never run a turn') });
+  queue.stop(); deps.turnQueue = queue;
+  await dispatchRequest(JSON.stringify({ id: rid(1762), kind: 'code', repoId: 'repo', prompt: 'Queued', queue: true, stream: true, uploadedFiles: [metadata.fileId] }), deps);
+  assert.equal(readable.length, 2, 'both acceptance paths emitted an accepted frame');
+  for (const read of readable) assert.equal(Buffer.from(((await read) as any).base64, 'base64').toString(), 'bound');
+  const rejected = { id: rid(1763), kind: 'code', repoId: 'repo', prompt: 'After a ghost', queue: true, stream: true, uploadedFiles: [metadata.fileId], afterRequestId: rid(1799) };
+  await dispatchRequest(JSON.stringify(rejected), deps);
+  assert.match((sent.at(-1) as any).message, /preceding turn/);
+  await assert.rejects(store.read({ attachmentId: metadata.fileId, requestId: rejected.id, offset: 0, length: 1 }, () => true), /not part/, 'a refused acceptance leaves no reference behind');
+  const manifest = JSON.parse(readFileSync(join(root, metadata.fileId, 'manifest.json'), 'utf8'));
+  manifest.refs = [];
+  writeFileSync(join(root, metadata.fileId, 'manifest.json'), JSON.stringify(manifest));
+  await store.reconcile(logs.runtime.attachmentBindings());
+  assert.deepEqual(JSON.parse(readFileSync(join(root, metadata.fileId, 'manifest.json'), 'utf8')).refs.sort(), [rid(1761), rid(1762)].sort(), 'startup rebinding restores every accepted reference');
+});
+
+test('a rejected steer releases only the bindings it created and keeps the turn’s own attachments readable', async () => {
+  const logs = tmpStore(), { deps, sent } = harness({}, logs);
+  const root = mkdtempSync(join(tmpdir(), 'lucid-attachments-'));
+  after(() => rmSync(root, { recursive: true, force: true }));
+  const store = new AttachmentStore(root, { previews: false });
+  deps.attachments = store; deps.recordAcceptance = true; deps.codeHandler = async () => {};
+  const owned = await finishedUpload(store, rid(1770), Buffer.from('owned by the turn'), 'Spec.md', 'text/markdown');
+  const extra = await finishedUpload(store, rid(1771), Buffer.from('steer only'), 'Extra.md', 'text/markdown');
+  const target = { id: rid(1772), kind: 'code', repoId: 'repo', prompt: 'Build', uploadedFiles: [owned.fileId] };
+  await dispatchRequest(JSON.stringify(target), deps);
+  assert.ok(logs.runtime.command(target.id));
+  deps.controls = undefined; // live controls unavailable: the steer is refused after resolution
+  await dispatchRequest(JSON.stringify({ id: rid(1773), kind: 'steer', targetId: target.id, prompt: 'Also read these', uploadedFiles: [owned.fileId, extra.fileId] }), deps);
+  assert.equal((sent.at(-1) as any).accepted, false);
+  const read = (attachmentId: string) => store.read({ attachmentId, requestId: target.id, offset: 0, length: 5 }, () => true);
+  assert.equal(Buffer.from((await read(owned.fileId)).base64, 'base64').toString(), 'owned', 'the accepted reference survives the refused steer');
+  await assert.rejects(read(extra.fileId), /not part/, 'only the new binding is released');
 });

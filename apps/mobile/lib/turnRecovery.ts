@@ -4,7 +4,7 @@ import { interruptTurn, isActiveTurn, isPendingTurn } from './chat-transcript';
 const TURN_LOG_AGE_MS = 24 * 60 * 60 * 1000;
 
 export function hasTurnBody(message: AskMessage): boolean {
-  return !!message.text || !!message.tools?.length || !!message.artifacts?.length;
+  return !!message.text || !!message.tools?.length || !!message.artifacts?.length || !!message.attachments?.length;
 }
 
 /** Rebuild a legacy partial on its first saved frame. Call before advancing the
@@ -12,7 +12,7 @@ export function hasTurnBody(message: AskMessage): boolean {
  * A history snapshot that already advanced the cursor must never be cleared. */
 export function prepareTurnReplay(reset: boolean): (message: AskMessage) => AskMessage {
   return message => reset && !message.lastSeq
-    ? { ...message, text: '', tools: [], artifacts: [] }
+    ? { ...message, text: '', tools: [], artifacts: [], attachments: [] }
     : message;
 }
 

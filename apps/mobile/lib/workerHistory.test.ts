@@ -363,3 +363,45 @@ test('a correction cannot consume the separate user message immediately before i
     assert.equal(messages.filter(m => m.text === 'Change it').length, 1);
   }
 });
+
+test('daemon attachments survive cold history restore, duplicate delivery and tombstones', () => {
+  const attachment = { id: '01900000-0000-7000-8000-000000000088', name: 'screen.jpg', mediaType: 'image/jpeg', size: 5, sha256: 'a'.repeat(64), origin: 'upload' as const };
+  const run = { requestId: '01900000-0000-7000-8000-000000000099', prompt: 'Look', attachments: [attachment], terminated: true, frames: [
+    { seq: 1, type: 'attachment', attachment: { ...attachment, origin: 'generated' } },
+    { seq: 2, type: 'attachment', attachment: { ...attachment, origin: 'generated', deleted: true } },
+    { seq: 3, type: 'done', text: '' },
+  ] };
+  let history = workerHistory({ workers: [], runs: [run] }, [], 'mac');
+  for (let i = 0; i < 3; i++) history = workerHistory({ workers: [], runs: [run] }, JSON.parse(JSON.stringify(history)), 'mac');
+  assert.equal(history.length, 2); assert.deepEqual(history[0].attachments, [attachment]);
+  assert.equal(history[1].attachments?.length, 1); assert.equal(history[1].attachments?.[0].deleted, true);
+  assert.equal(history[0].attachmentComputerId, 'mac'); assert.equal(history[1].attachmentComputerId, 'mac');
+});
+
+test('older acceptance frames cannot restore deleted incoming attachments', () => {
+  const attachment = { id: '0192f3a0-0000-7000-8000-000000000001', name: 'photo.jpg', mediaType: 'image/jpeg', size: 3, sha256: 'a'.repeat(64), origin: 'upload' as const };
+  const result = workerRunMessages({ requestId: '0192f3a0-0000-7000-8000-00000000abcd', prompt: 'Look', terminated: true,
+    attachments: [{ ...attachment, deleted: true }], frames: [{ type: 'accepted', seq: 1, attachments: [attachment] }, { type: 'done', seq: 2, text: 'Done' }] });
+  assert.equal(result[0]?.attachments?.[0]?.deleted, true);
+});
+
+test('steering attachments read with the owning parent turn after restoring history', () => {
+  const attachment = { id: '01900000-0000-7000-8000-000000000088', name: 'screen.jpg', mediaType: 'image/jpeg', size: 5, sha256: 'a'.repeat(64), origin: 'upload' as const };
+  const messages = workerHistory({ workers: [], runs: [{ requestId: 'parent', prompt: 'Start', terminated: true,
+    steering: [{ id: 'steer', prompt: 'Use this', attachments: [attachment], afterSeq: 1 }],
+    frames: [{ type: 'delta', seq: 1, text: 'Before' }, { type: 'done', seq: 2, text: 'After' }] }] }, [], 'mac');
+  const correction = messages.find(message => message.requestId === 'steer');
+  assert.deepEqual(correction?.attachments, [attachment]);
+  assert.equal(correction?.attachmentRequestId, 'parent');
+  assert.equal(correction?.attachmentComputerId, 'mac');
+});
+
+test('a stale history snapshot cannot restore cached deletion tombstones', () => {
+  const attachment = { id: '01900000-0000-7000-8000-000000000088', name: 'file.txt', mediaType: 'text/plain', size: 3, sha256: 'a'.repeat(64), origin: 'upload' as const };
+  const run = { requestId: 'turn', prompt: 'Look', attachments: [attachment], terminated: true,
+    frames: [{ type: 'attachment', seq: 1, attachment }, { type: 'done', seq: 2, text: '' }] };
+  const deleted = workerHistory({ workers: [], runs: [{ ...run, attachments: [{ ...attachment, deleted: true }], frames: [{ ...run.frames[0], attachment: { ...attachment, deleted: true } }, run.frames[1]] }] }, [], 'mac');
+  const restored = workerHistory({ workers: [], runs: [run] }, deleted, 'mac');
+  assert.equal(restored[0].attachments?.[0].deleted, true);
+  assert.equal(restored[1].attachments?.[0].deleted, true);
+});

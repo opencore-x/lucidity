@@ -6,14 +6,14 @@ import { readFile, writeFile, mkdtemp, mkdir, rm } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import path from 'node:path';
 import { RemoteWorkbench } from '../src/workbench.ts';
-import { FileStore } from '../../daemon/src/files/store.ts';
+import { AttachmentStore } from '../../daemon/src/attachments/store.ts';
 
 const chrome = process.argv[2] ?? '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome';
 const dist = path.resolve(process.argv[3] ?? fileURLToPath(new URL('../dist', import.meta.url)));
 const output = fileURLToPath(new URL('../../../.context/composer-check', import.meta.url));
 await mkdir(output, { recursive: true });
 const profile = await mkdtemp(path.join(output, 'browser-'));
-const uploadedFiles = new FileStore(path.join(profile, 'uploads'));
+const uploadedFiles = new AttachmentStore(path.join(profile, 'uploads'), { previews: false });
 const clients = new Set();
 let receive;
 let rejectSend = false;

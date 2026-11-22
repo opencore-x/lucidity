@@ -61,3 +61,27 @@ test('all sources are checked before transfer and invalid receipts never authori
   await assert.rejects(transferFiles([file], io), /position changed/);
   await assert.rejects(transferFiles([file], { ...io, read: async () => 'YQ==' }), /local file changed/);
 });
+
+test('negotiated transfer pipelines a bounded batch', async () => {
+  let active = 0, peak = 0, offset = 0;
+  const large = { ...file, size: 10 * 1024 };
+  const pending: (() => void)[] = [];
+  const sent = transferFiles([large], {
+    assertActive() {}, validate: async () => {}, progress() {},
+    read: async (_file, _offset, length) => Buffer.alloc(length).toString('base64'),
+    request: async command => {
+      if (command.action === 'start') return { fileId: file.fileId, offset: 0, ready: false, chunkBytes: 4096, inFlight: 4 };
+      if (command.action === 'finish') return { fileId: file.fileId, offset, ready: true };
+      if (command.action === 'chunk') {
+        active++; peak = Math.max(peak, active);
+        const end = command.offset + Buffer.from(command.base64, 'base64').length;
+        await new Promise<void>(resolve => pending.push(resolve)); active--; offset = end;
+        return { fileId: file.fileId, offset: end, ready: false };
+      }
+      throw Error('unexpected cancel');
+    },
+  });
+  for (let i = 0; pending.length < 3 && i < 100; i++) await new Promise(resolve => setImmediate(resolve));
+  assert.equal(peak, 3); for (const release of pending) release();
+  await sent; assert.equal(offset, large.size);
+});

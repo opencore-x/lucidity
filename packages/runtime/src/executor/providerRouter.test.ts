@@ -234,13 +234,13 @@ test('fresh streams fall back in either direction and retain the successful sess
 });
 
 test('provider fallback never replays a stream after output, tools, artifacts or approval', async () => {
-  for (const progress of ['delta', 'tool_call', 'artifact', 'approval'] as const) {
+  for (const progress of ['delta', 'tool_call', 'attachment', 'approval'] as const) {
     let alternateCalls = 0;
     const primary: AgentExecutor = { name: 'primary', async run() { throw new Error('Expected streaming'); },
       async *runStream(input) {
         if (progress === 'delta') yield { type: 'delta', text: 'started' };
         if (progress === 'tool_call') yield { type: 'tool_call', name: 'write', phase: 'start' };
-        if (progress === 'artifact') yield { type: 'artifact', artifact: {} as never };
+        if (progress === 'attachment') yield { type: 'attachment', attachment: {} as never };
         if (progress === 'approval') await input.onApproval!({ id: 'a', toolName: 'write', toolInput: {} });
         throw new Error('Usage limit reached');
       } };

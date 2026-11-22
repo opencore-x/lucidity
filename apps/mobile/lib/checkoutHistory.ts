@@ -15,7 +15,7 @@ export function checkoutCacheMatches(snapshot: WorkspaceSnapshot, context: Check
 }
 
 export function checkoutMessages(snapshot: WorkspaceSnapshot, cached: AskMessage[], context: CheckoutContext | undefined, computerId: string): AskMessage[] {
-  return workerHistory(snapshot, checkoutCacheMatches(snapshot, context, computerId) ? cached : []);
+  return workerHistory(snapshot, checkoutCacheMatches(snapshot, context, computerId) ? cached : [], computerId);
 }
 
 export async function loadWorkspaceHistory(

@@ -1,3 +1,4 @@
+import { withAttachment, type ChatAttachment } from '@lucidity/shared';
 import { hasTurnBody, needsReplyRecovery, restoreCachedTurn } from '@/lib/turnRecovery';
 import { applyTurnTiming } from '@lucidity/shared';
 import { attachmentEcho } from '@/lib/attachmentPayload';
@@ -56,6 +57,9 @@ export interface AskMessage {
   agentHandoff?: import('@lucidity/shared').AgentHandoff;
   progress?: import('@lucidity/shared').CodingProgress;
   artifacts?: Artifact[];
+  attachments?: ChatAttachment[];
+  attachmentComputerId?: string;
+  attachmentRequestId?: string;
   observed?: boolean;
   approvals?: {
     id: string;
@@ -353,7 +357,8 @@ function useLucidAskState() {
         // Code history owns these receipts and subscribes to their saved output.
         setSessions((previous) => {
           const messages = previous[CHAT_SESSION] ?? [];
-          const next = observeChatTurn(messages, event, seq, scope);
+          const observed = observeChatTurn(messages, event, seq, scope);
+          const next = observed === messages ? messages : observed.map(m => m.attachments && !m.attachmentComputerId ? { ...m, attachmentComputerId: useComputerStore.getState().presence?.computer?.id } : m);
           return next === messages ? previous : { ...previous, [CHAT_SESSION]: next };
         });
       },
@@ -591,7 +596,7 @@ function useLucidAskState() {
             : m;
         if (!cleared) {
           cleared = true;
-          r = { ...r, text: '', tools: [], artifacts: [] };
+          r = { ...r, text: '', tools: [], artifacts: [], attachments: [] };
         }
         return r;
       };
@@ -641,6 +646,18 @@ function useLucidAskState() {
         onDelta: (t, seq) => {
           buffered.push({ text: t, seq });
           if (!flushTimer) flushTimer = setTimeout(flush, DELTA_FLUSH_MS);
+        },
+        onAttachments: (attachments, requestId) => {
+          const computerId = useComputerStore.getState().presence?.computer?.id;
+          setSessions(prev => ({ ...prev, [session]: (prev[session] ?? []).map(m =>
+            m.role === 'user' && m.requestId === requestId
+              ? { ...m, attachments: attachments.reduce(withAttachment, m.attachments ?? []), attachmentComputerId: computerId, images: undefined } : m) }));
+        },
+        onAttachment: (attachment, seq) => {
+          flush();
+          const computerId = useComputerStore.getState().presence?.computer?.id;
+          patch(m => { const r = prep(m); return { ...r, attachments: withAttachment(r.attachments, attachment),
+            attachmentComputerId: computerId, state: 'streaming', lastSeq: seq ?? r.lastSeq }; });
         },
         onArtifact: (artifact, seq) => {
           flush();

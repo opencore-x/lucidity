@@ -1,5 +1,5 @@
 import type { ConnectionView, Snapshot } from './protocol';
-import { errorText } from './errorText';
+import { CONTROL_UNAVAILABLE_MESSAGE, errorText } from './errorText';
 import { NoticeDiagnostics } from './noticeDiagnostics';
 
 export type NoticeKind = 'computer-update' | 'computer-offline' | 'control' | 'activity-read' | 'activity-update' | 'action' | 'background';
@@ -10,12 +10,11 @@ export interface Notice {
   action?: { label: string; run: () => void; disabled?: boolean };
 }
 const updateMessage = 'Computer update in progress; new work is paused';
-const controlErrors = new Set(['This device is observing. Choose Use here before controlling AI work.', 'Choose “Use on this device” before making changes.']);
 export function computerIssue(error: unknown, code?: string): NoticeKind | undefined {
   const message = errorText(error);
   if (code === 'daemon_updating' || message === updateMessage) return 'computer-update';
   if (code === 'computer_offline' || ['Your paired computer is offline. Your work has not been sent.', 'Your computer is unavailable. Your request has not been sent.'].includes(message)) return 'computer-offline';
-  if (controlErrors.has(message)) return 'control';
+  if (message === CONTROL_UNAVAILABLE_MESSAGE) return 'control';
   return undefined;
 }
 const computerKinds = new Set<NoticeKind>(['computer-update', 'computer-offline']);

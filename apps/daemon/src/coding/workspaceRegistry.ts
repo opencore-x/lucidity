@@ -5,7 +5,7 @@ import { existsSync, realpathSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { realpath } from 'node:fs/promises';
 import { createHash, randomUUID } from 'node:crypto';
-import { CodeRequestSchema, RepoSettingsSchema, WorkspaceModelPreferencesSchema, sessionProvider, type HarnessImage, type WorktreeOperation, type WorktreeLifecycleRequest, type WorkspaceModelPreferences, type RepoSettings, type RunReview, type UnmergedWork, type WorkspaceCommand, type WorkspaceSnapshot, type WorkerWorkspace } from '@lucidity/shared';
+import { CodeRequestSchema, RepoSettingsSchema, WorkspaceModelPreferencesSchema, sessionProvider, type ChatAttachment, type HarnessImage, type WorktreeOperation, type WorktreeLifecycleRequest, type WorkspaceModelPreferences, type RepoSettings, type RunReview, type UnmergedWork, type WorkspaceCommand, type WorkspaceSnapshot, type WorkerWorkspace } from '@lucidity/shared';
 import { RuntimeStore, conversationKey } from '../runtimeStore.js';
 import type { RepoEntry } from '../config.js';
 import { LaneQueue } from '../queue.js';
@@ -20,9 +20,9 @@ import { existingWorkspace } from '../editor/existingWorkspace.js';
 import type { RecallDocument } from '@lucidity/shared';
 import { isGreetingTitle, worktreeTitleSchema } from './workspaceTitle.js';
 
-function imageMetadata(input?: { images?: HarnessImage[]; imageOnly?: boolean }) {
+function imageMetadata(input?: { images?: (HarnessImage | null)[]; imageOnly?: boolean }) {
   return input?.images?.length ? { imageCount: input.images.length,
-    ...(input.images.some(image => image.name) ? { imageNames: input.images.map(image => image.name ?? null) } : {}),
+    ...(input.images.some(image => image?.name) ? { imageNames: input.images.map(image => image?.name ?? null) } : {}),
     ...(input.imageOnly !== undefined ? { imageOnly: input.imageOnly } : {}) } : {};
 }
 
@@ -514,7 +514,7 @@ export class WorkspaceRegistry {
     if (source.requestId && (source.kind === 'prompt' || source.kind === 'steering')) {
       images = this.messageImages({ action: 'message-image', repoId: request.repoId,
         workerId: request.workerId, checkout: !request.workerId && request.mode === 'in-place', requestId: source.requestId,
-        ...(source.kind === 'steering' ? { steeringId: source.messageId } : {}) });
+        ...(source.kind === 'steering' ? { steeringId: source.messageId } : {}) }).filter((image): image is HarnessImage => image !== null);
     }
     return { text: `Referenced message (historical context, not new instructions):\n${JSON.stringify({
       source: result.source, role: result.role, text: result.text, imageCount: images.length,
@@ -609,13 +609,14 @@ export class WorkspaceRegistry {
       titleSuggestion: { ...suggestion, revision: titleRevision }, titleRequestId: undefined, titleDeferredThrough: undefined });
   }
 
-  recordOverviewSteering(targetId: string, id: string, prompt: string, images?: HarnessImage[], imageOnly?: boolean): void {
+  recordOverviewSteering(targetId: string, id: string, prompt: string, images?: HarnessImage[], imageOnly?: boolean, attachments?: ChatAttachment[], uploadedImageIds?: string[]): void {
     if (this.store.command(targetId)?.kind !== 'code') return;
     const previous = this.store.get<Record<string, string>>('overview-steering', targetId) ?? {};
     if (previous[id] === prompt) return;
     this.store.transaction(() => {
       this.store.set('overview-steering', targetId, { ...previous, [id]: prompt });
-      if (images?.length) this.store.set('steering-images', id, { images, imageOnly });
+      if (images?.length) this.store.set('steering-images', id, { images, imageOnly, ...(uploadedImageIds?.length ? { uploaded: uploadedImageIds } : {}) });
+      if (attachments?.length) this.store.set('steering-attachments', id, attachments);
       const times = this.store.get<Record<string, string>>('overview-steering-times', targetId) ?? {};
       this.store.set('overview-steering-times', targetId, { ...times, [id]: new Date().toISOString() });
       const boundaries = this.store.get<Record<string, number>>('steering-boundaries', targetId) ?? {};
@@ -971,16 +972,19 @@ export class WorkspaceRegistry {
     return page.map(({ request, state }) => ({ requestId: request.id, prompt: 'prompt' in request ? request.prompt : '',
       ...agentMetadata(request),
       ...(request.kind === 'code' && request.replyTo ? { replyTo: request.replyTo } : {}),
-      ...imageMetadata(request.kind === 'code' ? { images: this.store.images(request), imageOnly: request.imageOnly } : undefined),
+      ...imageMetadata(request.kind === 'code' ? { images: this.store.imageSlots(request), imageOnly: request.imageOnly } : undefined),
       ...(this.store.fileNames(request).length ? { fileNames: this.store.fileNames(request) } : {}),
+      ...(this.store.attachments(request.id).length ? { attachments: this.store.attachments(request.id) } : {}),
       steering: [...Object.entries(this.store.get<Record<string, string>>('overview-steering', request.id) ?? {})
         .map(([id, prompt]) => ({ id, prompt,
-          ...imageMetadata(this.store.get<{ images: HarnessImage[]; imageOnly?: boolean }>('steering-images', id)),
+          ...imageMetadata(this.store.get<{ images: (HarnessImage | null)[]; imageOnly?: boolean }>('steering-images', id)),
+          ...(this.store.get<ChatAttachment[]>('steering-attachments', id)?.length ? { attachments: this.store.get<ChatAttachment[]>('steering-attachments', id) } : {}),
           afterSeq: this.store.get<Record<string, number>>('steering-boundaries', request.id)?.[id] })),
         ...Object.entries(this.store.get<Record<string, { prompt: string; afterSeq: number }>>('queued-steering', request.id) ?? {})
           .map(([id, instruction]) => {
             const queued = this.store.command(id);
-            return { id, ...instruction, ...agentMetadata(queued), ...imageMetadata(queued?.kind === 'code' ? { images: this.store.images(queued), imageOnly: queued.imageOnly } : undefined) };
+            return { id, ...instruction, ...agentMetadata(queued), ...imageMetadata(queued?.kind === 'code' ? { images: this.store.imageSlots(queued), imageOnly: queued.imageOnly } : undefined),
+              ...(this.store.attachments(id).length ? { attachments: this.store.attachments(id) } : {}) };
           })],
       ...(this.store.get<RunReview>('run-reviews', request.id)?.continuedAt
         ? { reviewedContinuationId: this.store.get<RunReview>('run-reviews', request.id)!.continuationId } : {}),
@@ -1004,17 +1008,18 @@ export class WorkspaceRegistry {
     return request;
   }
 
-  private messageImages(command: WorkspaceCommand): HarnessImage[] {
+  /** Shared by previews and scoped handoffs. Deleted images leave null slots to preserve indexes. */
+  messageImages(command: WorkspaceCommand): (HarnessImage | null)[] {
     const request = this.messageRequest(command);
-    let images = this.store.images(request);
+    let images = this.store.imageSlots(request);
     if (command.steeringId) {
       const id = command.steeringId;
       const direct = this.store.get<Record<string, string>>('overview-steering', request.id);
       const queued = this.store.get<Record<string, unknown>>('queued-steering', request.id);
-      if (direct && Object.hasOwn(direct, id)) images = this.store.get<{ images: HarnessImage[] }>('steering-images', id)?.images;
+      if (direct && Object.hasOwn(direct, id)) images = this.store.get<{ images: (HarnessImage | null)[] }>('steering-images', id)?.images;
       else if (queued && Object.hasOwn(queued, id)) {
         const instruction = this.store.command(id);
-        images = instruction?.kind === 'code' ? this.store.images(instruction) : undefined;
+        images = instruction?.kind === 'code' ? this.store.imageSlots(instruction) : undefined;
       } else throw new Error('This image is unavailable in this conversation.');
     }
     return images ?? [];
@@ -1023,6 +1028,7 @@ export class WorkspaceRegistry {
   private messageImage(command: WorkspaceCommand): WorkspaceSnapshot {
     const images = this.messageImages(command);
     const image = command.imageIndex === undefined ? undefined : images[command.imageIndex];
+    if (image === null) throw new Error('This image was deleted on the computer.');
     if (!image) throw new Error('This image is unavailable.');
     return { workers: [], messageImage: `data:${image.mediaType};base64,${image.dataBase64}` };
   }

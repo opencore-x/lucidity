@@ -17,7 +17,7 @@ const mocks = {
   '@/hooks/useVoiceInput': 'voice.ts',
   '@/api/journalStorage': 'storage.ts',
   '@/lib/journal/vault': 'storage.ts',
-  '@/api/journal': 'storage.ts',
+  '@/api/social': 'storage.ts',
   '@/api/proposals': 'storage.ts',
   '@/api/client': 'client.ts',
   '@/lib/journal/recovery': 'recovery.ts',

@@ -10,7 +10,7 @@ import type { WorkspaceRegistry } from './workspaceRegistry.js';
 export class AgentMessages {
   constructor(private readonly deps: {
     store: RuntimeStore;
-    workspaces: Pick<WorkspaceRegistry, 'agentConversations'>;
+    workspaces: Pick<WorkspaceRegistry, 'agentConversations' | 'messageImages'>;
     /** Existing recall ownership check; re-pairing must not transfer local conversations. */
     account: () => string;
     identity?: () => Promise<ParticipantIdentity | undefined>;
@@ -73,6 +73,30 @@ export class AgentMessages {
   async command(input: unknown, signal?: AbortSignal): Promise<Record<string, unknown>> {
     const command = AgentMessageCommandSchema.parse(input);
     const source = this.resolve(command.sourceId);
+    const imagesFor = (ref: { requestId: string; steeringId?: string }) => this.deps.workspaces.messageImages({
+      action: 'message-image', repoId: source.repoId, workerId: source.workerId,
+      checkout: source.mode === 'in-place', ...ref,
+    });
+    if (command.action === 'images') {
+      const page = command.requestId ? [{ request: this.deps.store.command(command.requestId) }] :
+        this.deps.store.commands(source.conversationId, { before: command.before, limit: 20 });
+      const images = page.flatMap(({ request }) => {
+        if (!request) throw Error('This message is unavailable.');
+        const steering = this.deps.store.get<Record<string, string>>('overview-steering', request.id) ?? {};
+        const refs: { requestId: string; steeringId?: string }[] = [{ requestId: request.id }, ...Object.keys(steering)
+          .map(steeringId => ({ requestId: request.id, steeringId }))];
+        try {
+          return refs.flatMap(ref => imagesFor(ref).flatMap((image, imageIndex) => image ? [{ ...ref, imageIndex,
+            name: image.name, mediaType: image.mediaType,
+            prompt: (ref.steeringId ? steering[ref.steeringId] ?? '' : 'prompt' in request ? request.prompt : '').slice(0, 300) }] : []));
+        } catch (error) {
+          if (command.requestId) throw error;
+          return []; // Cleared messages and unavailable retained uploads are not discoverable.
+        }
+      });
+      return { images, ...(page.length === 20 ? { nextBefore: page[0]!.request!.id } : {}),
+        coverage: 'Retained images in this conversation only. Pass selected references to send_agent_message.images; captions describe the originals.' };
+    }
     if (command.action === 'models') {
       const models = await this.models(command.provider);
       this.resolve(source.id);
@@ -103,6 +127,7 @@ export class AgentMessages {
       if (previous.kind !== 'code' || previous.agentMessage?.sourceId !== source.id ||
           previous.agentMessage.targetId !== target.id || previous.agentMessage.message !== command.message ||
           !isDeepStrictEqual(previous.agentMessage.context, command.context) ||
+          !isDeepStrictEqual(previous.agentMessage.images, command.images) ||
           !isDeepStrictEqual(previous.agentMessage.initialSettings, command.initialSettings))
         throw new Error('This request ID already belongs to another message. Retry with the original ID and input.');
       return this.read(source.id, command.requestId, 0);
@@ -126,13 +151,20 @@ export class AgentMessages {
     const defaults = this.deps.executionSettings?.(current, command.initialSettings) ?? null;
     if (command.initialSettings && !defaults) throw new Error('Initial execution settings are unavailable on this computer.');
     const resolved = command.initialSettings ? initialAgentSettings(command.initialSettings, defaults!, models!) : defaults;
+    const images = command.images?.map(ref => {
+      const image = imagesFor(ref)[ref.imageIndex];
+      if (!image) throw Error('A selected image is unavailable. Nothing was queued.');
+      return image;
+    });
     const request: CodeRequest = {
       id: command.requestId, kind: 'code', senderKind: 'agent', repoId: current.repoId,
       workerId: current.workerId, mode: current.mode, stream: true, queue: true,
       expectedBranch,
+      ...(images ? { images } : {}),
       ...(command.initialSettings ? { provider: command.initialSettings.provider } : {}),
       ...(this.deps.store.unfinished(current.conversationId) ? { afterRequestId: current.lastRequestId } : {}),
       agentMessage: { sourceId: source.id, targetId: current.id, message: command.message, context: command.context,
+        ...(command.images ? { images: command.images } : {}),
         ...(command.initialSettings ? { initialSettings: command.initialSettings } : {}),
         dispatch: { at: new Date().toISOString(), ...(owner ? { owner } : {}), source: { title: source.title, conversationId: source.conversationId },
           target: { title: current.title, conversationId: current.conversationId, revision: current.revision },
@@ -153,6 +185,8 @@ export class AgentMessages {
             ...(owner ? { owner: { id: owner.id, name: owner.name, handle: owner.handle }, authoredBy: 'agent' } : {}) },
           target: { agentId: current.id, repoId: current.repoId, conversationId: current.conversationId, revision: current.revision },
           message: command.message, context: command.context,
+          ...(command.images ? { images: command.images.map((ref, index) => ({ ...ref, attachment: index + 1,
+            name: images![index]!.name, mediaType: images![index]!.mediaType })) } : {}),
           coverage: 'Only the sender-selected handoff is included. Automatic memory and conversation recall were not searched; absence here is not evidence of absence.' }),
     };
     if (request.prompt.length > 8000) throw new Error('The handoff exceeds the 8000-character turn limit. Shorten the message/context and use source references; nothing was queued.');

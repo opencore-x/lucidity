@@ -6,7 +6,7 @@ import {
   unlinkSync,
 } from 'node:fs';
 import { join } from 'node:path';
-import { HarnessRequestSchema, type FileUploadMetadata, type HarnessRequest } from '@lucidity/shared';
+import { HarnessRequestSchema, type ChatAttachment, type FileUploadMetadata, type HarnessRequest } from '@lucidity/shared';
 import type { TurnLogStore } from '../turnLog.js';
 import { LaneQueue } from '../queue.js';
 import type { WorkAdmission } from '../updates/admission.js';
@@ -171,7 +171,7 @@ export class DurableTurnQueue {
         ...(entry.blockedBy ? { blockedBy: entry.blockedBy, message: 'Held for review of the interrupted turn.' } : {}),
       });
   }
-  enqueue(request: Request, uploadedImages?: Request['images'], uploadedFiles?: FileUploadMetadata[]): void {
+  enqueue(request: Request, uploadedImages?: Request['images'], uploadedFiles?: FileUploadMetadata[], attachments?: ChatAttachment[]): void {
     if (!request.stream)
       throw new Error('Queued turns require streaming replies.');
     const existing = this.entries.get(request.id);
@@ -216,7 +216,7 @@ export class DurableTurnQueue {
         );
     }
     const entry: Entry = { request, state: 'queued' };
-    const accepted = this.deps.logs.runtime.accept(request, entry, uploadedImages, uploadedFiles);
+    const accepted = this.deps.logs.runtime.accept(request, entry, uploadedImages, uploadedFiles, attachments);
     this.entries.set(request.id, entry);
     for (const frame of accepted.frames) this.deps.sendRaw(frame);
     if (this.paused(request)) this.confirm(request.id);
@@ -342,10 +342,10 @@ export class DurableTurnQueue {
       throw new Error('This message has already started or left the queue.');
     if (entry.request.kind === 'code' && entry.request.replyTo)
       throw new Error('This reply keeps a reference to an earlier message. Cancel it and reply again to edit it.');
-    if (entry.request.kind === 'code' && (entry.request.videos?.length || (!includeFiles && entry.request.files?.length) || (!includeUploadedFiles && entry.request.uploadedFiles?.length)))
+    if (entry.request.videos?.length || (!includeFiles && entry.request.kind === 'code' && entry.request.files?.length) || (!includeUploadedFiles && entry.request.uploadedFiles?.length))
       throw new Error('Edit this message on mobile to keep its video or document attachments.');
     return { text: entry.request.kind === 'code' && entry.request.imageOnly ? '' : entry.request.prompt, images: this.deps.logs.runtime.images(entry.request),
-      ...(entry.request.kind === 'code' && entry.request.uploadedFiles?.length ? { uploadedFiles: entry.request.uploadedFiles } : {}),
+      ...(entry.request.uploadedFiles?.length ? { uploadedFiles: entry.request.uploadedFiles } : {}),
       ...(entry.request.kind === 'code' && entry.request.files?.length ? { files: entry.request.files } : {}) };
   }
   async control(
