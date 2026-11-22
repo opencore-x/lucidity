@@ -60,6 +60,7 @@ try {
   await call('Emulation.setDeviceMetricsOverride', {width: 840, height: 360, deviceScaleFactor: 1, mobile: false});
   await call('Page.navigate', {url: `http://127.0.0.1:${server.address().port}`});
   await until(() => evaluate(`!!document.querySelector('.chat-attachment-open')`));
+  assert.equal(await evaluate(`!!document.querySelector('.chat-attachment-action')`), false, 'images open from the chip without a separate download action');
   await click('.chat-attachment-open', false);
   await until(() => evaluate(`document.querySelector('.chat-attachment-status').textContent==='Update required'`));
   assert.equal(await evaluate(`document.querySelector('.message.user').textContent.includes('Other compatible features')`), false, 'compatibility detail stays out of the transcript');
@@ -70,7 +71,7 @@ try {
   await call('Input.dispatchMouseEvent',{type:'mouseMoved',x:4,y:4});
   await evaluate('document.fonts.ready');
   await writeFile(path.join(output,'attachment-unavailable.png'),Buffer.from((await call('Page.captureScreenshot')).data,'base64'));
-  await click('.chat-attachment-action');
+  await click('.chat-attachment-open');
   await until(()=>evaluate(`!!document.querySelector('dialog[open]')`));
   assert.match(await evaluate(`document.querySelector('dialog').textContent`),/Update Lucidity on the computer holding this file/);
   assert.equal(await evaluate('window.calls.length'),calls,'opening details never retries');
@@ -80,6 +81,8 @@ try {
   assert.equal(await evaluate(`document.querySelector('.chat-attachment-status').textContent`),'41 KB');
   await call('Input.dispatchKeyEvent',{type:'keyDown',key:'Escape',code:'Escape',windowsVirtualKeyCode:27});
   await until(()=>evaluate(`!document.querySelector('dialog')`));
+  await evaluate(`window.renderAttachment({id:'document',name:'Report.pdf',mediaType:'application/pdf'})`);
+  await until(()=>evaluate(`!!document.querySelector('.chat-attachment-action')`));
   await evaluate(`window.failure='Computer is offline. Reconnect to save this file.'`);
   await click('.chat-attachment-action');
   await until(()=>evaluate(`document.querySelector('.chat-attachment-status').textContent==='Unavailable'`));
@@ -96,11 +99,11 @@ try {
   await click('.chat-attachment-open', false);
   await until(()=>evaluate(`document.querySelector('.chat-attachment-status').textContent==='Update required'`));
   assert.equal(await evaluate(`document.documentElement.scrollWidth <= innerWidth`),true,'long names fit a narrow conversation');
-  await click('.chat-attachment-action');
+  await click('.chat-attachment-open');
   assert.equal(await evaluate(`document.querySelector('dialog').getBoundingClientRect().right <= innerWidth`),true);
   await call('Input.dispatchKeyEvent',{type:'keyDown',key:'Escape',code:'Escape',windowsVirtualKeyCode:27});
   await until(()=>evaluate(`!document.querySelector('dialog')`));
-  assert.equal(await evaluate(`document.activeElement.matches('.chat-attachment-action')`),true,'closing details restores keyboard focus');
+  assert.equal(await evaluate(`document.activeElement.matches('.chat-attachment-open')`),true,'closing details restores keyboard focus');
   await evaluate(`window.renderAttachment({id:'deleted',deleted:true})`);
   await until(()=>evaluate(`document.querySelector('.chat-attachment-status').textContent==='Deleted'`));
   assert.equal(await evaluate(`document.querySelector('.chat-attachment-open').disabled && !document.querySelector('.chat-attachment-action')`),true);
