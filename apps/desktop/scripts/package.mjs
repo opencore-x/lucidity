@@ -50,13 +50,13 @@ try {
   const application = path.join(resources, 'app'); await fs.mkdir(application, { recursive: true });
   for (const folder of ['dist', 'dist-main', 'assets']) await fs.cp(path.join(desktop, folder), path.join(application, folder), { recursive: true });
   await fs.copyFile(path.join(desktop, 'LICENSE'), path.join(application, 'LICENSE'));
-  await fs.writeFile(path.join(application, 'package.json'), JSON.stringify({ name: 'lucidity-code', productName: 'Lucidity Code', version: manifest.version, main: 'dist-main/main.cjs', license: manifest.license }, null, 2));
+  await fs.writeFile(path.join(application, 'package.json'), JSON.stringify({ name: 'lucidity-code', productName: 'Lucidity', version: manifest.version, main: 'dist-main/main.cjs', license: manifest.license }, null, 2));
   const metadata = { releaseId, platform, arch, version: manifest.version, electronVersion, commit, tree, protocols: [1], signing: 'local-only' };
   await fs.writeFile(path.join(application, 'build.json'), JSON.stringify(metadata, null, 2));
   if (target === 'darwin') {
     const plist = path.join(bundle, 'Contents/Info.plist');
     const set = (key, value) => run('/usr/libexec/PlistBuddy', ['-c', `Set :${key} ${value}`, plist], { stdio: 'pipe' });
-    set('CFBundleName', 'Lucidity Code'); set('CFBundleDisplayName', 'Lucidity Code');
+    set('CFBundleName', 'Lucidity'); set('CFBundleDisplayName', 'Lucidity');
     set('CFBundleIdentifier', 'com.opencore.lucidity.code'); set('CFBundleShortVersionString', manifest.version);
     set('CFBundleVersion', manifest.version); set('CFBundleIconFile', 'lucidity-code.icns');
     await fs.copyFile(path.join(desktop, 'assets/icon.icns'), path.join(resources, 'lucidity-code.icns'));
