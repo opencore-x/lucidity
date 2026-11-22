@@ -82,6 +82,7 @@ export type ComputerFeature =
   | 'provider-fallback'
   | 'queue-pause'
   | 'repository-requests'
+  | 'repository-request-images'
   | 'queue-control'
   | 'queue-draft'
   | 'day-plan'
