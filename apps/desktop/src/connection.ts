@@ -9,6 +9,8 @@ import { DesktopAuth, type CredentialEncryption } from './auth.js';
 import type { ConnectionView, HostEvent } from './protocol.js';
 import type { WorkspaceIOCommand, DoctorRequest } from '@lucidity/shared';
 import { LocalWorkspaceReader } from './localWorkspace.js';
+import { LocalAttachments } from './localAttachments.js';
+import type { FileUploadCommand, AttachmentReadCommand } from '@lucidity/shared';
 import { loadDeviceProfile, saveDeviceProfile } from './deviceProfile.js';
 import { ControlDeviceProfileSchema, type ControlDeviceProfile } from '@lucidity/shared';
 
@@ -27,6 +29,20 @@ interface Options {
  * raw socket is exposed across preload, and no local host is started here. */
 export class DesktopConnection {
   private readonly local = new LocalWorkspaceReader();
+  private readonly attachments = new LocalAttachments({
+    identity: () => {
+      const view = this.view;
+      return !this.closed && this.auth.credential && view.auth === 'signed-in' && view.connected &&
+        view.presence?.daemonConnected && view.presence.computer && view.workReady !== false
+        ? JSON.stringify([this.options.apiUrl, this.auth.credential, view.presence.computer.id]) : undefined;
+    },
+    mint: async () => {
+      if (!this.client) throw Error('Reconnect to your computer.');
+      const response = await this.client.request({ id: uuidv7(), kind: 'attachment-session' });
+      if (response.kind !== 'attachment-session') throw Error('Unexpected local attachment session.');
+      return response;
+    },
+  });
   readonly auth: DesktopAuth;
   readonly devices: AccountDevicesClient;
   private deviceList?: DeviceList;
@@ -67,6 +83,14 @@ export class DesktopConnection {
     catch { this.publish(); }
   }
   async signIn(): Promise<ConnectionView> { await this.auth.begin(); return this.view; }
+  async refreshLocalComputer(): Promise<void> {
+    const client = this.client;
+    const id = await this.local.computerId(true);
+    if (client !== this.client || id === this.localComputerId) return;
+    this.localComputerId = id;
+    client?.identifyDevice({ ...this.profile, localComputerId: id });
+    this.publish();
+  }
   async signOut(): Promise<ConnectionView> {
     this.client?.close(); this.updates?.close();
     await this.auth.signOut();
@@ -131,6 +155,14 @@ export class DesktopConnection {
       || view.workReady === false || view.presence.computer?.id !== computerId) return;
     return this.local.read(computerId, command);
   }
+  async uploadLocalAttachment(computerId: string, command: FileUploadCommand) {
+    if (this.view.presence?.readOnly !== false || this.view.presence.computer?.id !== computerId) return;
+    return this.attachments.upload(computerId, command);
+  }
+  async readLocalAttachment(computerId: string, command: AttachmentReadCommand) {
+    if (this.view.presence?.computer?.id !== computerId) return;
+    return this.attachments.read(computerId, command);
+  }
   close(): void { this.closed = true; clearTimeout(this.deviceTimer); this.auth.close(); this.client?.close(); this.updates?.close(); }
 
   private synchronize(): void {
@@ -149,7 +181,7 @@ export class DesktopConnection {
         }
         const client = new RoomClient({ url: new URL('/api/room', this.options.apiUrl).toString(),
           deviceId: this.auth.deviceId, automaticControl: true, release: this.options.release, requestId: uuidv7,
-          deviceProfile: this.profile,
+          deviceProfile: { ...this.profile, localComputerId: this.localComputerId },
           socket: (url) => new WebSocket(url, { headers: { Authorization: `Bearer ${credential}` } }),
         });
         this.client = client;
@@ -160,7 +192,9 @@ export class DesktopConnection {
             this.message = event.reason; this.publish();
             void this.local.computerId().then(id => {
               if (this.client !== client || id === this.localComputerId) return;
-              this.localComputerId = id; this.publish();
+              this.localComputerId = id;
+              client.identifyDevice({ ...this.profile, localComputerId: id });
+              this.publish();
             });
           }
           if (event.type === 'frame' && this.view.account?.id) {

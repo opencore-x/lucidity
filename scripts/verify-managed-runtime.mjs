@@ -1,21 +1,25 @@
 import assert from 'node:assert/strict';
 import { createHash, generateKeyPairSync, sign } from 'node:crypto';
 import { createServer } from 'node:http';
-import { mkdtemp, mkdir, readFile, writeFile, rm } from 'node:fs/promises';
+import { mkdtemp, mkdir, readFile, writeFile, rm, realpath } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { pathToFileURL, fileURLToPath } from 'node:url';
 import { createRequire } from 'node:module';
 import { execFileSync } from 'node:child_process';
+import { activeShellAcceptance } from './managed-active-work.mjs';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
 const npmCli = process.env.TEST_NPM_CLI ?? process.env.npm_execpath;
 assert.ok(npmCli?.endsWith('npm-cli.js'), 'Run with npm or set TEST_NPM_CLI');
 const sourceManifest = JSON.parse(await readFile(join(root, 'npm/package.json'), 'utf8'));
-const archive = resolve(process.argv[2] ?? join(root, `dist/npm-managed/opencorelabs-lucidity-${sourceManifest.version}.tgz`));
-const directory = await mkdtemp(join(tmpdir(), 'lucidity-packaged-update-'));
+const activeWork = process.argv.includes('--active-work');
+const args = process.argv.slice(2).filter(arg => arg !== '--active-work');
+assert.ok(args.length <= 1 && !args[0]?.startsWith('--'), 'Usage: verify-managed-runtime.mjs [ARCHIVE] [--active-work]');
+const archive = resolve(args[0] ?? join(root, `dist/npm-managed/opencorelabs-lucidity-${sourceManifest.version}.tgz`));
+const directory = await realpath(await mkdtemp(join(tmpdir(), 'lucidity-packaged-update-')));
 const home = join(directory, 'home'), state = join(home, '.lucidity'), store = join(directory, 'runtimes');
-let host, journal, relay;
+let host, journal, relay, active, activation;
 const server = createServer((_req, res) => { res.writeHead(404, { 'Content-Type': 'application/json' }); res.end('{}'); });
 const listen = (server) => new Promise((done, reject) => { server.once('error', reject); server.listen(0, '127.0.0.1', done); });
 const close = (server) => new Promise((done) => server.close(done));
@@ -36,25 +40,33 @@ try {
   const { UpdateSupervisor } = await module('updates/supervisor.js');
   const { UpdateJournal } = await module('updates/journal.js');
   const { DaemonLease } = await module('daemonLease.js');
+  const { uuidv7 } = require('uuidv7');
   await mkdir(state, { recursive: true });
+  const workspace = join(directory, 'workspace'); await mkdir(workspace);
+  execFileSync('git', ['init', '--quiet', workspace]);
   await listen(server);
   const port = server.address().port;
   const chat = createServer(); await listen(chat); const chatPort = chat.address().port; await close(chat);
   const key = 'luc_packaged_acceptance_not_a_real_credential';
   await writeFile(join(state, 'config.json'), JSON.stringify({ apiUrl: `http://127.0.0.1:${port}`, apiKey: key,
     machineName: 'Packaged update acceptance', delivery: 'stdout', scheduledWork: false, weeklyReview: false,
-    repos: [], repoRoots: [], capabilities: { tasks: false, memory: false, connected: false }, chatPort }), { mode: 0o600 });
+    repos: [{ id: 'acceptance', path: workspace }], repoRoots: [], allowInPlace: true,
+    capabilities: { tasks: false, memory: false, connected: false }, chatPort }), { mode: 0o600 });
   const marker = join(state, 'acceptance-preserve.txt'); await writeFile(marker, 'preserve local state');
   // Scope the JS home lookup to this child only, without changing HOME or the live daemon.
-  // No providers receive requests: every managed child stays paused during this check.
+  // Active mode submits only a controlled local shell command, never an AI request.
   const preload = join(directory, 'isolated-home.mjs');
   await writeFile(preload, `import os from 'node:os';\nimport { syncBuiltinESMExports } from 'node:module';\nos.homedir = () => ${JSON.stringify(home)};\nsyncBuiltinESMExports();\n`);
   const acknowledgements = [];
+  const replies = new Map();
+  let connection;
   relay = new WebSocketServer({ server });
   relay.on('connection', (socket, request) => {
     assert.equal(request.headers.authorization, `Bearer ${key}`);
+    connection = socket;
     socket.on('message', (raw) => {
       const frame = JSON.parse(String(raw));
+      if (frame.requestId) replies.set(frame.requestId, frame);
       if (frame.type === 'daemon_update_probe') {
         acknowledgements.push(frame.version);
         socket.send(JSON.stringify({ ...frame, type: 'daemon_update_ready' }));
@@ -100,18 +112,30 @@ try {
   journal.acceptManifest(JSON.stringify({ keyId: 'test', payload: payload.toString('base64'), signature: sign(null, payload, pair.privateKey).toString('base64') }), keys);
   host = new ProcessRuntimeHost({
     assertStopped: () => { const lease = new DaemonLease(state); lease.close(); },
-    resolveRuntime: (version) => preparedDaemonRuntime(store, releases.find((release) => release.version === version)),
+    resolveRuntime: async (version) => ({
+      ...await preparedDaemonRuntime(store, releases.find((release) => release.version === version)),
+      env: { CODEX_HOME: join(home, '.codex'), CLAUDE_CONFIG_DIR: join(home, '.claude'),
+        ANTHROPIC_API_KEY: undefined, OPENAI_API_KEY: undefined, CLAUDE_CODE_OAUTH_TOKEN: undefined },
+    }),
     execArgv: ['--import', pathToFileURL(preload).href], startupTimeoutMs: 30_000,
   });
   // Exercise real packaged startup, relay readiness, shutdown and persisted state.
-  // Admission/draining with active provider work is covered separately by process fixtures.
+  // Default mode never opens admission. Active mode exercises the packaged shell path.
   const pausedHost = { start: (version) => host.start(version), stop: () => host.stop(), quiesce: () => host.quiesce(), resume: async () => {} };
-  const supervisor = new UpdateSupervisor(journal, pausedHost, { environment });
+  const phases = [];
+  const supervisor = new UpdateSupervisor(journal, activeWork ? host : pausedHost, {
+    environment, onStatus: status => phases.push(status.phase),
+  });
   await supervisor.boot(); assert.equal(host.ready, true);
+  if (activeWork) active = await activeShellAcceptance({ workspace, uuidv7, replies, socket: () => connection });
   journal.recordClient({ deviceId: 'acceptance-phone', releaseId: 'fixture-1' });
   journal.recordStaged(releases[1], environment);
-  assert.equal(await supervisor.activateStaged(), 'updated');
+  activation = supervisor.activateStaged();
+  void activation.catch(() => {}); // Observed again below, after the active-work assertions.
+  if (active) await active.duringUpdate(activation, phases);
+  assert.equal(await activation, 'updated');
   assert.equal(journal.read().current.version, versions[1]);
+  if (active) await active.afterUpdate();
   journal.recordClient({ deviceId: 'acceptance-phone', releaseId: 'fixture-2' });
   journal.recordStaged(releases[2], environment);
   assert.equal(await supervisor.activateStaged(), 'rolled_back');
@@ -119,10 +143,13 @@ try {
   assert.ok(journal.read().failedVersions.includes(versions[2]));
   assert.deepEqual(acknowledgements, [versions[0], versions[1], versions[1]]);
   assert.equal(await readFile(marker, 'utf8'), 'preserve local state');
+  if (active) await active.afterUpdate();
   await host.quiesce(); await host.stop();
   assert.equal(host.hasProcess, false);
-  console.log(`Packaged startup, replacement and failed-start rollback passed on ${process.platform}/${process.arch}. Real daemon code used an isolated home and local relay; no provider requests or production service changes.`);
+  console.log(`Packaged startup, replacement and failed-start rollback passed on ${process.platform}/${process.arch}. ${activeWork ? 'Active shell drain, admission blocking and persisted duplicate suppression passed.' : 'Work stayed paused.'} Real daemon code used an isolated home and local relay; no AI requests or production service changes.`);
 } finally {
+  await active?.release();
+  await activation?.catch(() => {});
   await host?.quiesce().catch(() => {});
   let stopped = true;
   try { await host?.stop(); } catch { stopped = false; }

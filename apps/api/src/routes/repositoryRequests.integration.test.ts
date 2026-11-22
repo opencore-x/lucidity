@@ -60,6 +60,38 @@ describe('repository requests', { skip: !hasDb && 'set TEST_DATABASE_URL' }, () 
     assert.equal((await call(keys[0]!, 'POST', `/${second.id}/close`)).status, 204);
     assert.deepEqual(await counts(), { pending: 1, repositories: [{ repoId: 'opencore/tools', pending: 1 }] });
   });
+  test('images travel privately with exact approval and cannot be dropped by older clients', async () => {
+    const image = { name: 'screen.png', caption: 'Original screen', mediaType: 'image/png',
+      dataBase64: 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jNC8AAAAASUVORK5CYII=' };
+    const input = { id: uuidv7(), destinationId, prompt: 'Review the attached screenshot.', images: [image] };
+    assert.equal((await call(keys[1]!, 'POST', '', input)).status, 201);
+    assert.equal((await call(keys[1]!, 'POST', '', input)).status, 200);
+    assert.equal((await call(keys[1]!, 'POST', '', { ...input, images: [{ ...image, caption: 'Different' }] })).status, 409);
+    const row = (await call(keys[0]!, 'GET')).body.requests[0];
+    assert.equal(row.images[0].name, image.name);
+    assert.equal(row.images[0].dataBase64, undefined, 'inbox contains metadata only');
+    assert.equal(row.images[0].sha256, createHash('sha256').update(Buffer.from(image.dataBase64, 'base64')).digest('hex'));
+    assert.deepEqual((await call(keys[0]!, 'GET', `/${row.id}/images`)).body, [image]);
+    assert.deepEqual((await call(keys[1]!, 'GET', `/${row.id}/images`)).body, [image]);
+    assert.equal((await call(keys[2]!, 'GET', `/${row.id}/images`)).status, 404);
+    const approval = { digest: row.digest, target: target() };
+    assert.equal((await call(keys[0]!, 'POST', `/${row.id}/approve`, approval)).status, 409);
+    assert.equal((await call(keys[0]!, 'POST', `/${row.id}/approve`, { ...approval, imageProtocol: 1 })).status, 204);
+    assert.deepEqual((await call(ALICE.key, 'GET', '/delivery?computerId=alice-mac')).body, []);
+    assert.equal((await call(ALICE.key, 'GET', '/delivery?computerId=alice-mac&imageProtocol=1')).body.length, 1);
+    const delivery = { computerId: 'alice-mac', digest: row.digest, status: 'delivering' };
+    assert.equal((await call(ALICE.key, 'POST', `/${row.id}/delivery`, delivery)).status, 409);
+    assert.equal((await call(ALICE.key, 'POST', `/${row.id}/delivery`, { ...delivery, imageProtocol: 1 })).status, 200);
+    const { db } = await import('../lib/db.js');
+    const { userBlocks } = await import('@lucidity/db');
+    await db.insert(userBlocks).values({ id: uuidv7(), userId: BOB.id, blockedUserId: ALICE.id });
+    assert.equal((await call(ALICE.key, 'GET', `/${row.id}/images`)).status, 403);
+  });
+  test('corrupt image bytes fail before storage', async () => {
+    const input = { id: uuidv7(), destinationId, prompt: 'Screenshot', images: [{ mediaType: 'image/png', dataBase64: 'YmFk' }] };
+    assert.equal((await call(keys[1]!, 'POST', '', input)).status, 400);
+    assert.equal((await call(keys[0]!, 'GET')).body.requests.length, 0);
+  });
   test('exact prompt approval, account separation, idempotent submission, delivery and private worktree details', async () => {
     const row = await send(), selection = target();
     assert.equal((await call(ALICE.key, 'POST', `/${row.id}/approve`, { digest: row.digest, target: selection })).status, 403);

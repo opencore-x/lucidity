@@ -5,6 +5,8 @@ export const COMPUTER_PROTOCOL = 1;
 export const ControlDeviceProfileSchema = z.object({
   name: z.string().trim().min(1).max(120),
   kind: z.enum(['phone', 'tablet', 'desktop']),
+  // Client-reported local service identity for display grouping only, never authorization.
+  localComputerId: z.string().min(1).max(128).optional(),
 });
 export type ControlDeviceProfile = z.infer<typeof ControlDeviceProfileSchema>;
 export const ControlDeviceSchema = ControlDeviceProfileSchema.extend({
@@ -67,6 +69,7 @@ export const ComputerPresenceSchema = z.object({
 export type ComputerPresence = z.infer<typeof ComputerPresenceSchema>;
 export type ComputerFeature =
   | 'file-attachments'
+  | 'chat-attachments'
   | 'pasted-text-previews'
   | 'file-upload'
   | 'image-uploads'
@@ -82,6 +85,7 @@ export type ComputerFeature =
   | 'provider-fallback'
   | 'queue-pause'
   | 'repository-requests'
+  | 'repository-request-images'
   | 'queue-control'
   | 'queue-draft'
   | 'day-plan'

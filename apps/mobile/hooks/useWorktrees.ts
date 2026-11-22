@@ -9,7 +9,7 @@ import { restoreVideoDraft } from '@/lib/videoDraft';
 import { compactDiff, compactDiffs } from '@/lib/diffChanges';
 import { useAuth } from '@clerk/clerk-expo';
 import { pendingSwitch, switchFields, PROVIDER_NAMES, otherProvider } from '@/lib/providerHandoff';
-import { computerAvailability, sessionProvider, withArtifact, type ComputerProvider } from '@lucidity/shared';
+import { computerAvailability, sessionProvider, withArtifact, withAttachment, type ComputerProvider } from '@lucidity/shared';
 import { useWorktreeAttentionStore } from '@/stores/worktreeAttentionStore';
 import { workerNeedsAttention, workerReceipt } from '@/lib/workerAttention';
 import { anchorSteering, settleQueuedMessage, appendTurnDeltas, canResendTurn, createSendingTurn, interruptTurn, stoppableTurn } from '@/lib/chat-transcript';
@@ -245,6 +245,19 @@ export function useWorktrees() {
         },
         onDelta: (text, seq) =>
           patch((m) => appendTurnDeltas(m, [{ text, seq }], prepare)),
+        onAttachments: (attachments, requestId) => {
+          setState(previous => {
+            const lane = previous.workers[workerId];
+            if (!lane) return previous;
+            return { ...previous, workers: { ...previous.workers, [workerId]: { ...lane,
+              messages: lane.messages.map(m => m.role === 'user' && m.requestId === requestId
+                ? { ...m, attachments: attachments.reduce(withAttachment, m.attachments ?? []), attachmentComputerId: lane.computerId, images: undefined } : m) } } };
+          });
+        },
+        onAttachment: (attachment, seq) => framePatch(seq, m => ({ ...m,
+          attachments: withAttachment(m.attachments, attachment),
+          attachmentComputerId: useComputerStore.getState().presence?.computer?.id,
+          state: 'streaming', lastSeq: seq ?? m.lastSeq })),
         onArtifact: (artifact, seq) =>
           framePatch(seq, (m) => ({
             ...m,
@@ -863,7 +876,7 @@ export function useWorktrees() {
               const worker = complete.workers.find(worker => worker.workerId === workerId && worker.repoId === repoId);
               if (!worker) return s;
               const current = s.workers[workerId] ?? { ...workspaceLane(worker), computerId: sourceComputer };
-              const messages = workerHistory(complete, current.messages);
+              const messages = workerHistory(complete, current.messages, sourceComputer);
               const running = messages.findLast(
                 (m) => m.role === 'lucid' && m.state === 'streaming',
               );

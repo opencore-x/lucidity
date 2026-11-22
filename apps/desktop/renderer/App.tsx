@@ -1,3 +1,4 @@
+import { ChatAttachments } from './ChatAttachments';
 import './agentHandoff.css';
 import { AgentMessageLabel, agentMessageLabel } from './AgentMessageLabel';
 import { RepositoryRequests } from './RepositoryRequests';
@@ -927,7 +928,7 @@ export function App({ active = true, modeSwitcher, personalContent, onActivateCo
             <IconButton label={ws.isolated ? 'Worktree settings' : 'Main settings'} onClick={() => setModal('settings')}><Settings2 size={16} /></IconButton>
           </>}
           <RepositoryRequests workspaces={snapshot?.workspaces ?? []} repository={requestRepository} clearRepository={() => setRequestRepository(undefined)} onPendingChange={setRequestCounts} />
-          <ConnectionBar compact />
+          <ConnectionBar compact onSettings={() => setModal('devices')} />
           {!active && <IconButton label="Appearance settings" onClick={() => setModal('appearance')}><Settings2 size={16} /></IconButton>}
         </div>
       </header>
@@ -1396,6 +1397,7 @@ export function App({ active = true, modeSwitcher, personalContent, onActivateCo
                             setSnapshot(await api.request('discardDelivery', { workspaceId: ws.id, id: message.delivery!.id }));
                           })}>Remove</button>
                           </> : undefined} />}
+                        {!!message.attachments?.length && message.attachmentRequestId && <ChatAttachments workspaceId={ws.id} requestId={message.attachmentRequestId} attachments={message.attachments} />}
                         {(!!message.images?.length || message.fileNames?.some(name => !isPastedTextName(name))) && <MessageImages workspaceId={ws.id} images={message.images ?? []} fileNames={message.fileNames?.filter(name => !isPastedTextName(name))} />}
                         {message.agentHandoff?.kind !== 'team-request' && message.fileNames?.map((name, index) => isPastedTextName(name) ? <PastedMessage
                           key={`${ws.id}:${message.id}:${index}`} workspaceId={ws.id} requestId={message.id.split(':')[0]}
@@ -1405,7 +1407,7 @@ export function App({ active = true, modeSwitcher, personalContent, onActivateCo
                           message.role === 'user' || message.agentHandoff ? <ExpandableMessage text={message.text || ''}>
                             <MessageMarkdown text={message.text || ''} workspacePath={ws.path} onOpenFile={openMessageFile} onError={setError} />
                           </ExpandableMessage> : <MessageMarkdown text={message.text || ''} live={message.live && message.role === 'assistant' && active && content === 'conversation'} workspacePath={ws.path} onOpenFile={openMessageFile} onError={setError} />
-                        ) : !message.images?.length && !message.live && !message.tools?.length ? (
+                        ) : !message.images?.length && !message.attachments?.length && !message.live && !message.tools?.length ? (
                           <span className="thinking">
                             {message.stopped ? 'Stopped.' : 'No response received.'}
                           </span>

@@ -106,7 +106,7 @@ export interface ExecutorRunInput {
 /** Streaming event from {@link AgentExecutor.runStream}. */
 export type ExecutorStreamEvent =
   | { type: 'compaction'; phase: 'start' | 'end' }
-  | { type: 'artifact'; artifact: import('@lucidity/shared').Artifact }
+  | { type: 'attachment'; attachment: import('@lucidity/shared').ChatAttachment }
   | { type: 'session'; sessionId: string }
   | { type: 'delta'; text: string }
   | { type: 'tool_call'; name: string; phase: 'start' | 'end'; itemId?: string; outcome?: string }

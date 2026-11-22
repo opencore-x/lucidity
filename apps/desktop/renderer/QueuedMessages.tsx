@@ -70,7 +70,7 @@ export function QueuedMessages({ workspace, workspaces, onOpenWorkspace, onActio
     finally { busy.current = false; setPending(undefined); }
   };
   const steerShortcut = typeof window !== 'undefined' && window.lucidityCode?.platform === 'darwin' ? '⌘ Enter' : 'Ctrl+Enter';
-  const steerHint = !workspace.writable ? 'Use on this device to send to the current turn.'
+  const steerHint = !workspace.writable ? 'Wait for this workspace to reconnect before sending.'
     : workspace.queueBlocked || workspace.reviewRequestId ? 'Send a new message to continue after the interruption.'
     : !workspace.canSteerQueued ? 'Steering needs a running turn and support from your paired computer.'
     : workspace.queueManuallyPaused ? 'Send this message to the current turn. The queue stays paused.'
@@ -81,7 +81,7 @@ export function QueuedMessages({ workspace, workspaces, onOpenWorkspace, onActio
     || workspace.queuePaused || !!workspace.reviewRequestId
     || (!batchMode && (workspace.hasActiveTurn ? !workspace.canSteerQueued : workspace.queue.length > 0));
   const batchHint = finishingBatch ? 'Validation and focused commits are queued after your edits.'
-    : !workspace.writable ? 'Use on this device to change batch mode.'
+    : !workspace.writable ? 'Wait for this workspace to reconnect before changing batch mode.'
     : !workspace.queueStatusAvailable ? 'Update Lucidity on your computer to use queue-based batching.'
     : !batchMode && workspace.hasActiveTurn && !workspace.canSteerQueued ? 'Wait for this turn to finish before changing batch mode on this computer.'
     : batchMode ? 'Batch on. Turn off to finish edits, run checks and commit.' : 'Batch off. Group edits, then check and commit after the last message.';

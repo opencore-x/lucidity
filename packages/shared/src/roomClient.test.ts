@@ -59,6 +59,27 @@ test('device names travel with stable identity and renaming keeps the socket ope
   assert.equal(new URL(handshake).searchParams.get('device'), 'stable-mac');
 });
 
+test('local computer association survives rename and reconnect and can be cleared without transferring control', t => {
+  const socket = new Socket(); let handshake = '';
+  const client = new RoomClient({ url: 'ws://fixture', deviceId: 'access-id',
+    deviceProfile: { name: 'Mac mini', kind: 'desktop', localComputerId: 'service-id' },
+    socket: url => { handshake = url; return socket; }, requestId: () => id });
+  t.after(() => client.close());
+  client.start(); socket.onopen?.({});
+  assert.equal(new URL(handshake).searchParams.get('localComputerId'), 'service-id');
+  socket.onmessage?.({ data: JSON.stringify({ type: 'presence', daemonConnected: true,
+    devices: [{ id: 'access-id', name: 'Mac mini', kind: 'desktop', connected: true, localComputerId: 'service-id' }] }) });
+  assert.equal(client.presence?.devices?.[0]?.localComputerId, 'service-id');
+  client.renameDevice('Office Mac');
+  assert.deepEqual(JSON.parse(socket.sent.at(-1)!), { type: 'client_hello', name: 'Office Mac', kind: 'desktop', localComputerId: 'service-id' });
+  client.identifyDevice({ name: 'Office Mac', kind: 'desktop' });
+  assert.deepEqual(JSON.parse(socket.sent.at(-1)!), { type: 'client_hello', name: 'Office Mac', kind: 'desktop' });
+  assert.equal(socket.readyState, 1);
+  client.takeControl();
+  assert.equal(new URL(handshake).searchParams.has('localComputerId'), false);
+  assert.equal(new URL(handshake).searchParams.get('device'), 'access-id');
+});
+
 test('response timeouts identify the operation without exposing file contents or replaying it', async t => {
   const socket = new Socket();
   const client = new RoomClient({ url: 'ws://fixture', deviceId: 'desktop', socket: () => socket,
@@ -79,6 +100,8 @@ test('response timeouts identify the operation without exposing file contents or
 test('timeout retry eligibility is limited to explicit reads', () => {
   const reads: HarnessRequestInput[] = [
     { id, kind: 'repos' }, { id, kind: 'getConfig' },
+    { id, kind: 'attachment-session' },
+    { id, kind: 'attachment-read', command: { attachmentId: id, requestId: id, offset: 0, length: 1 } },
     { id, kind: 'workspaces', command: { action: 'history', repoId: 'repo', checkout: true } },
     { id, kind: 'workspaces', command: { action: 'model-settings', repoId: 'repo', checkout: true } },
   ];

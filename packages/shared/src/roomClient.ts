@@ -5,6 +5,8 @@ import { WORKSPACE_IO_READ_ACTIONS } from './workspaceIO.js';
 import { interactiveRoomRequest, type DeviceActivity } from './deviceInteraction.js';
 
 function requestContext(input: HarnessRequestInput): { operation: string; readOnly: boolean } {
+  if (input.kind === 'attachment-read') return { operation: 'attachment', readOnly: true };
+  if (input.kind === 'attachment-session') return { operation: 'local attachment session', readOnly: true };
   if (input.kind === 'repos') return { operation: 'repository list', readOnly: true };
   if (input.kind === 'getConfig') return { operation: 'computer settings', readOnly: true };
   if (input.kind === 'models') return { operation: 'provider model list', readOnly: true };
@@ -139,7 +141,11 @@ export class RoomClient {
   }
 
   renameDevice(name: string): void {
-    const profile = ControlDeviceProfileSchema.parse({ ...this.options.deviceProfile, name });
+    this.identifyDevice(ControlDeviceProfileSchema.parse({ ...this.options.deviceProfile, name }));
+  }
+
+  identifyDevice(value: ControlDeviceProfile): void {
+    const profile = ControlDeviceProfileSchema.parse(value);
     this.options.deviceProfile = profile;
     try { if (this.connected && this.presence?.devices) this.socket!.send(JSON.stringify({ type: 'client_hello', ...profile })); }
     catch { /* The next handshake carries the saved name after a socket closes. */ }
@@ -239,6 +245,9 @@ export class RoomClient {
       url.searchParams.set('deviceName', this.options.deviceProfile.name);
       url.searchParams.set('deviceKind', this.options.deviceProfile.kind);
     }
+    url.searchParams.delete('localComputerId');
+    if (this.options.deviceProfile?.localComputerId)
+      url.searchParams.set('localComputerId', this.options.deviceProfile.localComputerId);
     url.searchParams.set('observe', '1');
     if (this.options.explicitControl) url.searchParams.set('control', 'explicit');
     if (this.options.automaticControl) url.searchParams.set('control', 'automatic');

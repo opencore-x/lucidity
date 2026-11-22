@@ -1,3 +1,4 @@
+import { ChatAttachmentSchema, AttachmentReadResultSchema, type ChatAttachment, type AttachmentReadCommand, type AttachmentReadResult } from '@lucidity/shared';
 import { FileUploadReceiptSchema, type FileUploadCommand, type FileUploadReceipt } from '@lucidity/shared';
 import { WorkspaceSnapshotSchema, type WorkspaceSnapshot as WorkspaceUpdateSnapshot, CodingProgressSchema, type CodingProgress } from '@lucidity/shared';
 import { attachmentPayload } from './attachmentPayload';
@@ -209,6 +210,9 @@ export interface AskCallbacks {
   onRecall?: (result: import('@lucidity/shared').RecallResponse) => void;
   onFileUpload?: (receipt: FileUploadReceipt) => void;
   onVideoUpload?: (receipt: VideoUploadReceipt) => void;
+  onAttachments?: (attachments: ChatAttachment[], requestId: string) => void;
+  onAttachment?: (attachment: ChatAttachment, seq?: number) => void;
+  onAttachmentRead?: (result: AttachmentReadResult) => void;
   onArtifact?: (artifact: Artifact, seq?: number) => void;
   onWorkspaces?: (snapshot: import('@lucidity/shared').WorkspaceSnapshot) => void;
   onAutomations?: (snapshot: AutomationSnapshot) => void;
@@ -370,6 +374,8 @@ function asStreamEvent(m: Record<string, unknown>): HarnessStreamEvent | null {
   const t = m.type;
   if (t === 'coding_progress' && !CodingProgressSchema.safeParse(m.progress).success) return null;
   if (t === 'compaction' && m.phase !== 'start' && m.phase !== 'end') return null;
+  if (t === 'attachment' && !ChatAttachmentSchema.safeParse(m.attachment).success) return null;
+  if (t === 'accepted' && !HarnessStreamEventSchema.safeParse(m).success) return null;
   if (t === 'artifact' && !ArtifactSchema.safeParse(m.artifact).success) return null;
   if (
     typeof m.requestId === 'string' &&
@@ -383,7 +389,7 @@ function asStreamEvent(m: Record<string, unknown>): HarnessStreamEvent | null {
       t === 'done' ||
       t === 'error' ||
       t === 'tool_call' ||
-      t === 'artifact' ||
+      t === 'artifact' || t === 'attachment' ||
       t === 'code_result' ||
       t === 'clone_result' ||
       t === 'cancelled')
@@ -411,7 +417,7 @@ function asResponse(m: Record<string, unknown>): HarnessResponse | null {
       k === 'prs' ||
       k === 'config' ||
       k === 'transcription' ||
-      k === 'file-upload' ||
+      k === 'file-upload' || k === 'attachment-read' ||
       k === 'video-upload' ||
       k === 'automations' ||
       k === 'workspaces' ||
@@ -1086,13 +1092,13 @@ export class LucidRoomClient {
     prompt: string,
     cb: AskCallbacks,
     resume?: string,
-    images?: HarnessImage[],
+    images?: Parameters<typeof attachmentPayload>[0],
     afterRequestId?: string,
     /** A conversation moving to the other provider: which one, and what it carries over. */
     switchTo?: ProviderSwitchFields
   ): string {
     return this.enqueue(
-      { kind: 'ask', prompt, resume, images, queue: true, afterRequestId, ...switchTo },
+      { kind: 'ask', prompt, resume, ...attachmentPayload(images), queue: true, afterRequestId, ...switchTo },
       cb
     );
   }
@@ -1271,6 +1277,21 @@ export class LucidRoomClient {
   }
   permission(targetId: string, approvalId: string, decision: 'allow' | 'deny'): Promise<void> {
     return this.control({ kind: 'permission', targetId, approvalId, decision });
+  }
+
+  readAttachment(command: AttachmentReadCommand): Promise<AttachmentReadResult> {
+    // Observers may read files without taking send control.
+    if (this.status !== 'open') return Promise.reject(new Error('Connect to your computer to download this attachment.'));
+    return new Promise((resolve, reject) => {
+      const failed = (message: string) => {
+        queueMicrotask(() => this.finish(id));
+        reject(new Error(message || 'Attachment download interrupted. Try again.'));
+      };
+      const id = this.enqueue({ kind: 'attachment-read', command }, {
+        onDelta: () => {}, onDone: () => {}, onError: failed, onInterrupted: failed,
+        onGaveUp: () => failed('Attachment download interrupted. Try again.'), onAttachmentRead: resolve,
+      }, 30_000);
+    });
   }
 
   uploadFile(command: FileUploadCommand): Promise<FileUploadReceipt> {
@@ -1466,10 +1487,10 @@ export class LucidRoomClient {
 
   private enqueue(body: Record<string, unknown>, cb: AskCallbacks, timeoutMs?: number, id = uuidv7()): string {
     const availability = this.availability(
-      body.dayPlan ? 'day-plan' : String(body.kind),
+      body.dayPlan ? 'day-plan' : body.kind === 'attachment-read' ? 'chat-attachments' : String(body.kind),
       sessionProvider(typeof body.resume === 'string' ? body.resume : undefined) ??
         (body.provider as ComputerProvider | undefined),
-      passiveRoomRequest(body)
+      body.kind === 'attachment-read' || passiveRoomRequest(body)
     );
     if (!availability.canSend) {
       queueMicrotask(() => cb.onError(`${availability.title}. ${availability.detail}`));
@@ -1779,6 +1800,7 @@ export class LucidRoomClient {
         this.opts.onObservedEvent?.(ev, seq, scope);
       return;
     }
+    if (ev.type === 'accepted' && ev.attachments) cb.onAttachments?.(ev.attachments, ev.requestId);
     cb.onTiming?.(ev);
     // Proof of life — this request wasn't actually dead. An `error` frame is NOT proof of life,
     // though: it's about to give up (unrecoverable pull) or defer (retryable). Recovering on it
@@ -1795,7 +1817,7 @@ export class LucidRoomClient {
     if (
       ev.type === 'delta' ||
       ev.type === 'tool_call' ||
-      ev.type === 'artifact' ||
+      ev.type === 'artifact' || ev.type === 'attachment' ||
       ev.type === 'code_result' ||
       ev.type === 'clone_result'
     )
@@ -1824,6 +1846,9 @@ export class LucidRoomClient {
       this.clearTimeout(ev.requestId); // first/any token → not unreachable
       this.buffers.set(ev.requestId, (this.buffers.get(ev.requestId) ?? '') + ev.text);
       cb.onDelta(ev.text, seq);
+    } else if (ev.type === 'attachment') {
+      this.clearTimeout(ev.requestId);
+      cb.onAttachment?.(ev.attachment, seq);
     } else if (ev.type === 'artifact') {
       this.clearTimeout(ev.requestId);
       cb.onArtifact?.(ev.artifact, seq);
@@ -1917,6 +1942,10 @@ export class LucidRoomClient {
       cb.onUsage?.(resp.usage);
     } else if (resp.kind === 'models') {
       cb.onModels?.(resp.models);
+    } else if (resp.kind === 'attachment-read') {
+      const result = AttachmentReadResultSchema.safeParse(resp.result);
+      if (result.success) cb.onAttachmentRead?.(result.data);
+      else cb.onError('The computer returned an invalid attachment. Try again.');
     } else if (resp.kind === 'file-upload') {
       const result = FileUploadReceiptSchema.safeParse(resp.receipt);
       if (result.success) cb.onFileUpload?.(result.data);

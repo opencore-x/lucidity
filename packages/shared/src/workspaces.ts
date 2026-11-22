@@ -3,6 +3,7 @@ import { z } from 'zod';
 import { ActivityRecoverySchema } from './activityRecovery.js';
 import { EFFORT_LEVELS } from './constants.js';
 import { AgentHandoffSchema } from './agentMessages.js';
+import { ChatAttachmentSchema } from './chatAttachments.js';
 
 export const SavedChatMessageSchema = z.object({
   id: z.string().min(1), role: z.enum(['user', 'lucid', 'notice']), text: z.string(),
@@ -149,8 +150,12 @@ export const WorkspaceRunSchema = z.object({
   fileNames: z.array(z.string().min(1).max(180)).max(6).optional(),
   imageCount: z.number().int().min(0).max(6).optional(), imageOnly: z.boolean().optional(),
   imageNames: z.array(z.string().min(1).max(255).nullable()).max(6).optional(),
+  /** The person's attachments for this run; agent deliveries are `attachment` frames in `frames`. */
+  attachments: z.array(ChatAttachmentSchema).max(12).optional(),
   steering: z.array(z.object({ id: z.string(), prompt: z.string(),
     agentHandoff: AgentHandoffSchema.optional(),
+    /** Readable with the parent run's requestId. */
+    attachments: z.array(ChatAttachmentSchema).max(12).optional(),
     imageCount: z.number().int().min(0).max(6).optional(), imageOnly: z.boolean().optional(),
     imageNames: z.array(z.string().min(1).max(255).nullable()).max(6).optional(),
     /** Last output frame when the provider accepted this instruction. */

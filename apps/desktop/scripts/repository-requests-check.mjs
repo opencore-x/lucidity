@@ -16,6 +16,7 @@ import './renderer/styles.css'; import './renderer/agentHandoff.css';
 const owner={id:'019c3705-bee7-7d39-aed8-18bfd0344ae1',name:'Ankit',handle:'ankit',avatarUrl:null};
 const sender={id:'019c3705-bee7-7d39-aed8-18bfd0344ae2',name:'Vikas Sharma',handle:'vikas',avatarUrl:null};
 const request={id:'019c3705-bee7-7d39-aed8-18bfd0344ae3',destinationId:'019c3705-bee7-7d39-aed8-18bfd0344ae4',sender,recipient:owner,prompt:Array.from({length:16},(_,i)=>i===0?'Please review the sign-in flow and improve the empty states.':'Check '+i+': keep the existing layout and preserve saved drafts.').join('\\n'),status:'pending',repoId:'opencore/lucidity',projectName:'Lucidity',computerId:'mac',createdAt:'2026-11-17T05:00:00.000Z',digest:'a'.repeat(64),target:null};
+const canvas=document.createElement('canvas');canvas.width=160;canvas.height=100;const ctx=canvas.getContext('2d');ctx.fillStyle='#e6b94a';ctx.fillRect(0,0,160,100);ctx.fillStyle='#111';ctx.fillText('Screenshot fixture',12,40);window.requestImage={name:'screen.png',caption:'Original screen',mediaType:'image/png',dataBase64:canvas.toDataURL('image/png').split(',')[1]};
 window.sent=[]; window.attempts=[]; window.failAction=false; window.inboxReads=0; window.requests=[request];
 const listeners=new Set(); window.signOut=()=>listeners.forEach(fn=>fn({type:'connection',connection:{auth:'signed-out'}}));
 const workspaces=[{id:'main',repoPath:'/fixture/lucidity',repoId:request.repoId,name:'Lucidity',branch:'dev',status:'idle'}, {id:'worktree-49',repoId:request.repoId,repoPath:'/fixture/worktree',workerId:'019c3705-bee7-7d39-aed8-18bfd0344ae5',shortName:'Worktree 49',name:'Sign-in refinements',branch:'feature/sign-in',mode:'worktree',writable:true,isolated:true,conversationRevision:'0',status:'running',queuePaused:true}, {id:'tools',repoPath:'/fixture/tools',repoId:'opencore/tools',name:'Tools',branch:'dev',status:'idle'}];
@@ -27,6 +28,7 @@ if(method==='repositoryPendingCount'){
  const value={pending:rows.length,repositories:ids.map(repoId=>({repoId,pending:rows.filter(r=>r.repoId===repoId).length}))};
  if(window.holdCounts){window.holdCounts=false;return new Promise(resolve=>window.releaseCounts=()=>resolve(value));} return value;
 }
+if(method==='repositoryRequestImages'){if(window.failImages)throw Error('Images offline');return [window.requestImage];}
 if(method==='repositoryInbox'){window.inboxReads++;if(window.failInbox)throw Error(window.failInbox);return {requests:structuredClone(window.requests),destinations:[{id:'destination',enabled:true,owner:sender,repoId:'opencore/lucidity',projectName:'Lucidity'}],projects:[]};}
 if(method==='repositoryRequestAction'){window.attempts.push(input);if(window.failAction)throw Error(input.action==='send'?'Could not send request. Try again.':'Could not save approval. Try again.');window.sent.push(input);if(input.action==='approve')window.requests.find(r=>r.id===input.id).status='approved';if(input.action==='close')window.requests.find(r=>r.id===input.id).status='declined';return;}
 return {...sender,bio:'Designer working on Lucidity.'};}};
@@ -38,6 +40,7 @@ function SidebarFixture(){
  const [repository,setRepository]=React.useState(),[counts,setCounts]=React.useState(),[collapsed,setCollapsed]=React.useState({'opencore/lucidity':true});
  return <><header className="titlebar"><div className="window-actions"><RepositoryRequests workspaces={workspaces} repository={repository} clearRepository={()=>setRepository(undefined)} onPendingChange={setCounts}/></div></header><aside className="sidebar" style={{width:300,height:'calc(100vh - 48px)'}}><RepositorySidebar workspaces={workspaces} collapsed={collapsed} repositoryOrder={[]} worktreeOrder={{}} archiving={new Set()} onReorder={()=>{}} onToggle={id=>setCollapsed(value=>({...value,[id]:!value[id]}))} onRequests={setRepository} requestCounts={counts} onSelect={()=>{}} onNew={()=>{}} onClose={()=>{}} onArchive={()=>{}} onBrowse={()=>{}} /></aside></>;
 }
+window.showImageReview=(ready,key='images')=>{window.requests=[{...request,status:'pending',images:[{name:'screen.png',caption:'Original screen',mediaType:'image/png',sha256:'b'.repeat(64)}]}];root.render(<RepositoryInboxDialog key={key} repository={request.repoId} accountId={owner.id} computerId="mac" deliveryReady imageDeliveryReady={ready} onClose={()=>{}} workspaces={workspaces}/>);};
 window.showSidebar=()=>{request.status='pending';window.failAction=false;window.requests=[request];root.render(<SidebarFixture/>);};
 root.render(<RepositoryInboxDialog accountId={owner.id} computerId="mac" deliveryReady onClose={()=>{}} workspaces={[{id:'worktree-49',repoId:'opencore/lucidity',workerId:'019c3705-bee7-7d39-aed8-18bfd0344ae5',shortName:'Worktree 49',name:'Sign-in refinements',branch:'feature/sign-in',mode:'worktree',writable:true,conversationRevision:'0',status:'running',queuePaused:true}]} />);
 `;
@@ -123,6 +126,9 @@ try {
   await evaluate(`(()=>{const s=document.querySelector('.request-compose select');s.value='destination';s.dispatchEvent(new Event('change',{bubbles:true}));})()`);
   const draft='  Please preserve my draft.\nAnd its whitespace.  ';
   await evaluate(`(()=>{const t=document.querySelector('.request-compose textarea');Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,'value').set.call(t,${JSON.stringify(draft)});t.dispatchEvent(new Event('input',{bubbles:true}));})()`);
+  await evaluate(`(()=>{const bytes=Uint8Array.from(atob(window.requestImage.dataBase64),c=>c.charCodeAt(0));const dt=new DataTransfer();dt.items.add(new File([bytes],'screen.png',{type:'image/png'}));document.querySelector('.request-compose').dispatchEvent(new DragEvent('drop',{bubbles:true,dataTransfer:dt}));})()`);
+  await until(()=>evaluate(`document.querySelector('.request-image-drafts img')?.complete && !document.querySelector('.request-compose .primary-button').disabled`));
+  await evaluate(`(()=>{const input=document.querySelector('.request-image-drafts input');Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(input,'Original screen');input.dispatchEvent(new Event('input',{bubbles:true}));})()`);
   await until(()=>evaluate(`!document.querySelector('.request-compose .primary-button').disabled`));
   await evaluate('window.failAction=true'); await click('.request-compose .primary-button');
   await until(()=>evaluate(`document.querySelector('.request-compose [role="alert"]')?.textContent.includes('Could not send')`));
@@ -134,6 +140,7 @@ try {
   await until(()=>evaluate(`!document.querySelector('.request-compose')`));
   const sends=await evaluate(`window.attempts.filter(input=>input.action==='send')`);
   assert.equal(sends.length,2); assert.deepEqual(sends[0],sends[1]); assert.equal(sends[1].input.prompt,draft);
+  assert.equal(sends[1].input.images[0].caption,'Original screen'); assert.ok(sends[1].input.images[0].dataBase64.length > 100);
   // A failed action belongs to its request, not the next folder the user opens.
   await click('.request-toolbar nav button:first-child'); await until(()=>evaluate(`!!document.querySelector('.request-row')`));
   await click('.request-row'); await evaluate('window.failAction=true');
@@ -145,6 +152,24 @@ try {
   assert.equal(await evaluate(`document.documentElement.scrollWidth > innerWidth`),false);
   await writeFile(path.join(output,'requests-narrow.png'),Buffer.from((await call('Page.captureScreenshot')).data,'base64'));
   await call('Emulation.setDeviceMetricsOverride',{width:1180,height:820,deviceScaleFactor:1,mobile:false});
+  await evaluate('window.failImages=true;window.failAction=false;window.showImageReview(true)');
+  await until(()=>evaluate(`document.querySelector('.request-images [role=alert]')?.textContent.includes('Images offline')`));
+  await evaluate(`(()=>{const s=document.querySelector('.request-approval select');s.value='worktree-49';s.dispatchEvent(new Event('change',{bubbles:true}));})()`);
+  assert.equal(await evaluate(`document.querySelector('.repository-inbox > footer .primary-button').disabled`),true,'failed screenshots prevent approval');
+  await evaluate('window.failImages=false'); await click('.request-images button');
+  await until(()=>evaluate(`!document.querySelector('.repository-inbox > footer .primary-button').disabled`));
+  await click('.request-images figure button');
+  await until(()=>evaluate(`document.querySelector('.message-image-modal img')?.complete`));
+  await click('.message-image-modal > header button');
+  assert.ok(await evaluate(`!!document.querySelector('.repository-inbox[open]')`));
+  await evaluate('window.showImageReview(false)');
+  await until(()=>evaluate(`document.querySelector('.repository-inbox > footer .primary-button').disabled`));
+  assert.match(await evaluate(`document.querySelector('.request-approval').textContent`),/receive screenshots/);
+  await evaluate('window.showImageReview(true)');
+  await until(()=>evaluate(`!document.querySelector('.repository-inbox > footer .primary-button').disabled`));
+  await writeFile(path.join(output,'request-screenshots.png'),Buffer.from((await call('Page.captureScreenshot')).data,'base64'));
+  await click('.repository-inbox > footer .primary-button');
+  await until(()=>evaluate(`window.sent.at(-1)?.input?.imageProtocol === 1`));
   await evaluate('window.showSidebar()');
   await until(()=>evaluate(`document.querySelector('.repository-inbox-button.has-pending')?.textContent === '1'`));
   assert.equal(await evaluate(`getComputedStyle(document.querySelector('.repository-inbox-button.has-pending')).opacity`),'1');

@@ -2152,6 +2152,8 @@ kbd {
 .device-rename > div { display: flex; justify-content: flex-end; gap: 8px; }
 .computer-badge .popover-content { width: max-content; }
 .computer-devices { display: flex; flex-direction: column; gap: 8px; padding: 2px; font-size: 12px; line-height: 1.5; }
+.device-menu-heading { display: flex; align-items: center; justify-content: space-between; gap: 16px; min-height: 24px; color: var(--muted); font-size: 11px; }
+.device-menu-heading .icon-button { width: 26px; height: 26px; }
 .coding-computer-card { display: flex; align-items: flex-start; gap: 10px; padding: 12px 10px; border: 1px solid var(--overlay-border); border-radius: 4px; background: var(--surface-raised); }
 .coding-computer-card > svg { flex: none; margin-top: 2px; color: var(--muted); }
 .coding-computer-card > div { flex: 1; display: flex; flex-direction: column; gap: 4px; min-width: 0; overflow-wrap: anywhere; }

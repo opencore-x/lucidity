@@ -18,8 +18,10 @@
 .onboarding-lead { color: var(--muted); font-size: 14px; line-height: 1.65; margin-bottom: 28px; }
 .onboarding-options { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; }
 .onboarding-options button { display: flex; flex-direction: column; align-items: stretch; justify-content: space-between; aspect-ratio: 1; gap: 24px; min-width: 0; text-align: left; padding: clamp(20px, 2.2vw, 28px); background: #ffffff04; border: 1px solid #ffffff26; border-radius: 14px; color: var(--text); }
-.onboarding-options button:hover { border-color: #ffffff70; background: #ffffff09; }
-.onboarding-options button:active { background: #ffffff12; }
+.onboarding-options button:hover:not(:disabled) { border-color: #ffffff70; background: #ffffff09; }
+.onboarding-options button:active:not(:disabled) { background: #ffffff12; }
+.onboarding-options .onboarding-recommended { border-color: #a78bfa99; background: #a78bfa0d; }
+.onboarding-recommendation { display: block; color: #c9b5ff; font-size: 11px; margin-bottom: 8px; }
 .onboarding-option-icon { display: flex; align-items: flex-start; justify-content: space-between; }
 .onboarding-option-icon > svg { flex-shrink: 0; }
 .onboarding-option-icon > svg:last-child { color: var(--muted); }

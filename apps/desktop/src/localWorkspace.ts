@@ -28,7 +28,8 @@ export class LocalWorkspaceReader {
     return this.discovery;
   }
 
-  async computerId(): Promise<string | undefined> {
+  async computerId(refresh = false): Promise<string | undefined> {
+    if (refresh) this.refreshAt = 0;
     return (await this.endpoint())?.computerId;
   }
 

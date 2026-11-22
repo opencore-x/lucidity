@@ -1,4 +1,6 @@
-# Chat attachments
+# Chat artifacts in the Notes vault (superseded)
+
+Superseded on 22 November 2026 by the daemon-owned attachment store in [chat-attachments.md](chat-attachments.md). `attach_file` no longer writes into the Notes vault and the daemon no longer emits `artifact` frames; files saved under `Artifacts/` before that date stay where they are and are not readable through the new commands. The rest of this page describes the earlier design.
 
 Coding replies can attach screenshots, PDFs and other outputs to the existing user-owned Notes vault. Apple handles file sync. Files live under `Artifacts/<project>/` in their original formats, separately from the coding checkout. The future Vault screen can browse the same files without a storage migration.
 

@@ -1,12 +1,43 @@
 import assert from 'node:assert/strict';
 
 /** Runs against the built renderer. No real pairing, folder access or installation. */
-export async function checkOnboarding({ call, evaluate, click, button, waitFor, until, screenshot, connection, settings, folderCalls }) {
+export async function checkOnboarding({ call, evaluate, click, button, waitFor, until, screenshot, connection, settings, daemonSetup, folderCalls }) {
   await waitFor('.onboarding');
   assert.equal(await evaluate(`!!document.querySelector('.handle-dialog')`), false, 'handle offer does not overlap computer setup');
   assert.equal(await evaluate(`document.querySelector('.onboarding').getBoundingClientRect().height === innerHeight`), true, 'onboarding fills the window');
   assert.equal(await evaluate(`(() => { const cards = [...document.querySelectorAll('.onboarding-options button')].map(e => e.getBoundingClientRect()); return cards.every(r => Math.abs(r.width - r.height) < 2) && cards[0].top === cards[1].top; })()`), true, 'computer choices are equally prominent square cards');
   await screenshot('onboarding-computer');
+  const pairedComputer = connection.view.presence.computer;
+  settings.update({ computer: null, daemonConnected: false });
+  await until(() => evaluate(`document.querySelectorAll('.onboarding-options button')[1].disabled`));
+  assert.equal(await evaluate(`!!document.querySelector('.onboarding-recommended')`), true);
+  assert.match(await evaluate(`document.querySelectorAll('.onboarding-options button')[1].textContent`), /No computer is paired/);
+  assert.equal(await evaluate(`document.querySelector('.onboarding-progress [aria-current]').textContent`), '1Choose your computer', 'recommendation does not skip a step or start installation');
+  await screenshot('onboarding-no-computer');
+  await click('.onboarding-options button:first-child');
+  await until(() => evaluate(`document.querySelector('.onboarding-explanation').textContent.includes('does not include')`));
+  assert.equal(await evaluate(`document.querySelector('.onboarding-actions .primary-button').disabled`), true);
+  daemonSetup.state = { available: true, running: false };
+  await until(() => evaluate(`!document.querySelector('.onboarding-actions .primary-button').disabled`));
+  await button('Set up background agent');
+  await until(() => evaluate(`document.querySelector('.onboarding-explanation').textContent.includes('saved pairing is kept')`));
+  await button('Set up background agent');
+  await until(() => evaluate(`document.querySelector('.onboarding-actions .primary-button').textContent.includes('progress')`));
+  assert.equal(daemonSetup.starts, 2);
+  await screenshot('onboarding-setup-progress');
+  assert.equal(await evaluate(`document.querySelector('.onboarding-actions .primary-button').disabled`), true);
+  daemonSetup.state = { available: true, running: false, message: 'Setup closed. Waiting for this computer to connect.' };
+  await until(() => evaluate(`document.querySelector('.onboarding-explanation').textContent.includes('Waiting')`));
+  assert.equal(await evaluate(`document.querySelector('.onboarding-progress [aria-current]').textContent`), '2Connect your workspace', 'setup process exit does not prove authenticated readiness');
+  await button('Back');
+  settings.update({ computer: pairedComputer, daemonConnected: false });
+  await until(() => evaluate(`!document.querySelectorAll('.onboarding-options button')[1].disabled`));
+  assert.equal(await evaluate(`!!document.querySelector('.onboarding-recommended')`), false, 'offline does not mean absent');
+  connection.view.connected = false; settings.update({});
+  await until(() => evaluate(`document.querySelectorAll('.onboarding-options button')[1].disabled`));
+  assert.match(await evaluate(`document.querySelectorAll('.onboarding-options button')[1].textContent`), /Checking/);
+  connection.view.connected = true; settings.update({ daemonConnected: true });
+  await until(() => evaluate(`!document.querySelectorAll('.onboarding-options button')[1].disabled`));
   await call('Emulation.setDeviceMetricsOverride', { width: 760, height: 640, deviceScaleFactor: 1, mobile: false });
   assert.equal(await evaluate(`document.querySelector('.onboarding').scrollWidth <= innerWidth`), true, 'compact setup has no horizontal overflow');
   await screenshot('onboarding-compact');
@@ -24,7 +55,7 @@ export async function checkOnboarding({ call, evaluate, click, button, waitFor, 
   await call('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13 });
   await waitFor('.onboarding-explanation');
   assert.equal(await evaluate(`document.querySelector('.onboarding-actions .primary-button').disabled`), true, 'a remote connection cannot authorize local setup');
-  assert.match(await evaluate(`document.querySelector('.onboarding-explanation').textContent`), /not available/);
+  assert.match(await evaluate(`document.querySelector('.onboarding-explanation').textContent`), /already has a paired computer/);
   connection.view.localComputerId = 'fixture-computer'; settings.update({ readOnly: true });
   await button('Use on this device'); await button('Continue');
   await button('Add repository folders');
