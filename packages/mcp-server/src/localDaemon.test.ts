@@ -45,7 +45,7 @@ test('a timed-out plan save reports unknown outcome and can be reconciled withou
 
 test('refused connection and reset have distinct errors without leaking raw transport details', async t => {
   const config = fixture(t);
-  for (const [cause, expected] of [['ECONNREFUSED', 'LOCAL_CONNECTION_REFUSED'], ['ECONNRESET', 'LOCAL_TRANSPORT_ERROR']]) {
+  for (const [cause, expected] of [['ECONNREFUSED', 'LOCAL_CONNECTION_REFUSED'], ['ECONNRESET', 'LOCAL_TRANSPORT_ERROR'], ['EPERM', 'LOCAL_ACCESS_DENIED']]) {
     await assert.rejects(localDaemonRequest('worktrees', { action: 'list' }, config, async () => {
       throw new TypeError('private-token in internal URL', { cause: { code: cause } });
     }), error => {

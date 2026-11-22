@@ -1,5 +1,5 @@
 type Endpoint = 'automations' | 'worktrees' | 'agents' | 'attachments/import';
-type Code = 'LOCAL_TIMEOUT' | 'LOCAL_CONNECTION_REFUSED' | 'LOCAL_TRANSPORT_ERROR' | 'LOCAL_INVALID_RESPONSE' | 'LOCAL_SERVER_ERROR';
+type Code = 'LOCAL_TIMEOUT' | 'LOCAL_CONNECTION_REFUSED' | 'LOCAL_ACCESS_DENIED' | 'LOCAL_TRANSPORT_ERROR' | 'LOCAL_INVALID_RESPONSE' | 'LOCAL_SERVER_ERROR';
 
 function recovery(endpoint: Endpoint, input: unknown): { outcome: 'read_failed' | 'unknown'; guidance: string; operationId?: string } {
   const body = input as { action?: string; kind?: string; requestId?: string; id?: string; workerId?: string; update?: { mutationId?: string } } | undefined;
@@ -40,6 +40,8 @@ export function localTransportError(error: unknown, endpoint: Endpoint, body: un
     return new LocalDaemonRequestError('LOCAL_TIMEOUT', 'Timed out waiting for the local Lucidity tool endpoint.', endpoint, body);
   if (code === 'ECONNREFUSED')
     return new LocalDaemonRequestError('LOCAL_CONNECTION_REFUSED', 'The local Lucidity tool endpoint refused the connection. It may be restarting or this client may have a stale connection.', endpoint, body);
+  if (code === 'EPERM' || code === 'EACCES')
+    return new LocalDaemonRequestError('LOCAL_ACCESS_DENIED', 'This client was denied access to the local Lucidity tool endpoint. Check its sandbox or connection permissions; this is not evidence of daemon shutdown.', endpoint, body);
   return new LocalDaemonRequestError('LOCAL_TRANSPORT_ERROR', 'The connection to the local Lucidity tool endpoint failed before a complete response was received.', endpoint, body);
 }
 
