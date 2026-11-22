@@ -94,6 +94,8 @@ export function startUpdateService(configPath: string) {
   };
   tick();
   return {
+    prepareHandover: (id: string) => service.prepareHandover(id),
+    cancelHandover: (id: string) => service.cancelHandover(id),
     async stop() {
       stopped = true; clearTimeout(timer);
       connection.stop();

@@ -1,15 +1,18 @@
 import test, { type TestContext } from 'node:test';
 import assert from 'node:assert/strict';
 import { generateKeyPairSync, sign } from 'node:crypto';
-import { mkdtempSync, rmSync, mkdirSync, writeFileSync, realpathSync, readdirSync } from 'node:fs';
+import { mkdtempSync, rmSync, mkdirSync, writeFileSync, realpathSync, readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
+import { fileURLToPath } from 'node:url';
 import { type ReleaseCatalog, type DaemonRelease } from '@lucidity/shared';
 import { UpdateJournal } from './journal.js';
 import { WorkAdmission } from './admission.js';
 import { UpdateService } from './service.js';
 import { withInstallationStore, type InstallationStore } from './installationStore.js';
 import { retainInstallations } from './retention.js';
+import { ProcessRuntimeHost } from './processHost.js';
+import { DaemonLease } from '../daemonLease.js';
 
 const pair = generateKeyPairSync('ed25519');
 const keys = { release: pair.publicKey.export({ type: 'spki', format: 'pem' }).toString() };
@@ -58,6 +61,202 @@ function fixture(t: TestContext, policy = catalog) {
   t.after(async () => { await service.stop(); journal.close(); rmSync(directory, { recursive: true, force: true }); });
   return { service, options, journal, gate, events, host, directory };
 }
+
+const handoverId = 'cd8c87f9-4450-4f5f-9929-d280bc8e2114';
+const otherHandoverId = '89266b87-41a8-46ee-818a-2083b9916711';
+const turn = () => new Promise<void>(resolve => setImmediate(resolve));
+
+test('handover waits for active work, proves exit, and stays parked across polls and reports', async t => {
+  const f = fixture(t), finish = f.gate.enter();
+  const parked = f.service.prepareHandover(handoverId);
+  assert.equal(f.service.prepareHandover(handoverId), parked);
+  await turn();
+  assert.equal(f.gate.accepting, false);
+  assert.equal(f.host.hasProcess, true);
+  await assert.rejects(f.service.prepareHandover(otherHandoverId), /owns/);
+  await assert.rejects(f.service.cancelHandover(otherHandoverId), /owner/);
+  await assert.rejects(f.service.receiveClient({ deviceId: 'iphone', releaseId: 'ios-new' }), /handover/);
+  await assert.rejects(f.service.receiveDoctor(repair), /handover/);
+  assert.equal(f.journal.read().clients.length, 0);
+  assert.equal(f.journal.read().doctor.length, 0);
+  finish(); await parked;
+  assert.equal(f.host.hasProcess, false);
+  const events = [...f.events];
+  await f.service.poll(); await f.service.poll();
+  assert.deepEqual(f.events, events);
+  assert.equal(f.service.prepareHandover(handoverId), parked);
+  await f.service.cancelHandover(handoverId);
+  assert.equal(f.host.hasProcess, true);
+  assert.equal(f.gate.accepting, true);
+});
+
+test('handover aborts download without activating and gives cancellation a fresh signal', async t => {
+  const f = fixture(t), preparing = deferred();
+  f.journal.recordClient({ deviceId: 'iphone', releaseId: 'ios-new' });
+  let abortReplay: Promise<void> | undefined;
+  f.options.prepare = async (_release, signal) => {
+    preparing.resolve();
+    await new Promise<void>((_resolve, reject) => signal.addEventListener('abort', () => {
+      abortReplay = f.service.prepareHandover(handoverId);
+      reject(new Error('aborted download'));
+    }, { once: true }));
+  };
+  const poll = f.service.poll(), failed = assert.rejects(poll, /aborted download/);
+  await preparing.promise;
+  const parked = f.service.prepareHandover(handoverId);
+  assert.equal(abortReplay, parked);
+  await parked; await failed;
+  assert.equal(f.journal.read().current.version, '0.9.5');
+  assert.equal(f.journal.read().pending, null);
+  f.options.prepare = async (_release, signal) => { assert.equal(signal.aborted, false); };
+  await f.service.cancelHandover(handoverId);
+  assert.equal(f.journal.read().current.version, '0.10.0');
+});
+
+test('handover waits for activation to settle before draining the resulting child', async t => {
+  const f = fixture(t), starting = deferred(), started = deferred();
+  f.journal.recordClient({ deviceId: 'iphone', releaseId: 'ios-new' });
+  const start = f.host.start.bind(f.host);
+  f.host.start = async version => { starting.resolve(); await started.promise; await start(version); };
+  const poll = f.service.poll(); await starting.promise;
+  const parked = f.service.prepareHandover(handoverId);
+  await turn();
+  assert.equal(f.events.filter(event => event === 'stop').length, 1);
+  started.resolve(); await poll; await parked;
+  assert.equal(f.journal.read().current.version, '0.10.0');
+  assert.equal(f.journal.read().pending, null);
+  assert.equal(f.host.hasProcess, false);
+  assert.deepEqual(f.events.slice(-2), ['quiesce', 'stop']);
+});
+
+test('cancelling a handover refreshes signed restrictions before admitting work', async t => {
+  const f = fixture(t);
+  await f.service.prepareHandover(handoverId);
+  f.options.fetchCatalog = async () => signed({ ...catalog, sequence: 2, minimumVersion: '0.10.0', distributionPaused: true });
+  await f.service.cancelHandover(handoverId);
+  assert.equal(f.host.hasProcess, true);
+  assert.equal(f.gate.accepting, false);
+  assert.equal(f.events.includes('resume'), false);
+});
+
+test('cancel waits for drain and its lost reply cannot cancel the next handover', async t => {
+  const f = fixture(t), finish = f.gate.enter();
+  const parked = f.service.prepareHandover(handoverId);
+  const cancelled = f.service.cancelHandover(handoverId);
+  assert.equal(f.service.cancelHandover(handoverId), cancelled);
+  await assert.rejects(f.service.prepareHandover(handoverId), /transition/);
+  await turn(); assert.equal(f.events.includes('resume'), false);
+  finish(); await parked; await cancelled;
+  await assert.rejects(f.service.prepareHandover(handoverId), /already cancelled/);
+  await f.service.prepareHandover(otherHandoverId);
+  assert.equal(f.service.cancelHandover(handoverId), cancelled);
+  await cancelled;
+  assert.equal(f.host.hasProcess, false);
+});
+
+test('failed handover drain remains owned and never authorizes child termination', async t => {
+  const f = fixture(t), quiesce = f.host.quiesce.bind(f.host);
+  f.host.quiesce = async () => { throw new Error('drain receipt missing'); };
+  const parked = f.service.prepareHandover(handoverId);
+  await assert.rejects(parked, /drain receipt/);
+  assert.equal(f.events.includes('stop'), false);
+  assert.equal(f.service.prepareHandover(handoverId), parked);
+  await f.service.poll();
+  await assert.rejects(f.service.prepareHandover(otherHandoverId), /owns/);
+  f.host.quiesce = quiesce;
+  await f.service.cancelHandover(handoverId);
+  assert.equal(f.gate.accepting, true);
+});
+
+test('handover never reports success when child exit ownership cannot be proved', async t => {
+  const f = fixture(t), stop = f.host.stop.bind(f.host);
+  f.host.stop = async () => { throw new Error('daemon lease still held'); };
+  await assert.rejects(f.service.prepareHandover(handoverId), /lease still held/);
+  await f.service.poll();
+  assert.equal(f.gate.accepting, false);
+  assert.equal(f.host.hasProcess, true);
+  f.host.stop = stop;
+  await f.service.cancelHandover(handoverId);
+});
+
+test('shutdown during handover cancellation never restarts a child', async t => {
+  const f = fixture(t), finish = f.gate.enter();
+  const parked = f.service.prepareHandover(handoverId);
+  const cancelled = assert.rejects(f.service.cancelHandover(handoverId), /stopping/);
+  const stopped = f.service.stop();
+  finish(); await parked; await cancelled; await stopped;
+  assert.equal(f.host.hasProcess, false);
+  assert.equal(f.events.some(event => event.startsWith('start:')), false);
+  await assert.rejects(f.service.prepareHandover(otherHandoverId), /stopping/);
+});
+
+test('failed cancellation returns to normal policy retry and replays its original result', async t => {
+  const f = fixture(t);
+  await f.service.prepareHandover(handoverId);
+  f.options.fetchCatalog = async () => { throw new Error('offline'); };
+  const cancelled = f.service.cancelHandover(handoverId);
+  await assert.rejects(cancelled, /offline/);
+  assert.equal(f.service.cancelHandover(handoverId), cancelled);
+  f.options.fetchCatalog = async () => signed(catalog);
+  await f.service.poll();
+  assert.equal(f.gate.accepting, true);
+  await f.service.prepareHandover(otherHandoverId);
+});
+
+test('handover requested by a synchronous status callback waits for the full poll transaction', async t => {
+  const f = fixture(t), fetched = deferred(), fetching = deferred();
+  let parked: Promise<void> | undefined, locked = false;
+  const options: ConstructorParameters<typeof UpdateService>[0] = f.options;
+  options.transaction = async operation => {
+    assert.equal(locked, false); locked = true;
+    try { await operation(); } finally { locked = false; }
+  };
+  options.onStatus = () => { parked ??= f.service.prepareHandover(handoverId); };
+  f.options.fetchCatalog = async () => { fetching.resolve(); await fetched.promise; return signed(catalog); };
+  const poll = f.service.poll();
+  await fetching.promise; await turn();
+  assert.equal(f.events.includes('stop'), false);
+  fetched.resolve(); await poll; await parked;
+  assert.equal(f.host.hasProcess, false);
+});
+
+test('handover drains a real IPC child and releases its real lease before cancellation boots a new PID', async t => {
+  const f = fixture(t), tracePath = join(f.directory, 'trace'), config = join(f.directory, 'config');
+  let locked = false;
+  const trace = (): { event: string; pid: number }[] => readFileSync(tracePath, 'utf8').trim().split('\n').map(line => JSON.parse(line));
+  const host = new ProcessRuntimeHost({
+    resolveRuntime: async version => {
+      assert.equal(locked, true);
+      return { entry: fileURLToPath(new URL('./__fixtures__/managedDaemon.ts', import.meta.url)), cwd: f.directory,
+        env: { TEST_TRACE: tracePath, TEST_CONFIG: config, TEST_VERSION: version, TEST_WORK_MS: '150' } };
+    },
+    assertStopped: () => { const lease = new DaemonLease(config); lease.close(); },
+    execArgv: ['--import', fileURLToPath(import.meta.resolve('tsx'))],
+    startupTimeoutMs: 5000, drainTimeoutMs: 5000, commandTimeoutMs: 5000,
+  });
+  const service = new UpdateService({ ...f.options, host,
+    transaction: async operation => {
+      assert.equal(locked, false); locked = true;
+      try { await operation(); } finally { locked = false; }
+    },
+  });
+  try {
+    await service.poll();
+    const firstPid = trace()[0]!.pid;
+    const parked = service.prepareHandover(handoverId);
+    await parked;
+    assert.equal(host.hasProcess, false);
+    assert.deepEqual(trace().map(event => event.event).slice(-3), ['pause', 'work_finished', 'shutdown']);
+    const lease = new DaemonLease(config); lease.close();
+    await service.poll();
+    assert.equal(trace().filter(event => event.event === 'started_paused').length, 1);
+    await service.cancelHandover(handoverId);
+    const starts = trace().filter(event => event.event === 'started_paused');
+    assert.equal(starts.length, 2);
+    assert.notEqual(starts[1]!.pid, firstPid);
+    assert.equal(host.ready, true);
+  } finally { await service.stop(); }
+});
 
 test('phone recommendation downloads while work runs, then drains and activates once', async (t) => {
   const f = fixture(t), preparing = deferred(), downloaded = deferred();

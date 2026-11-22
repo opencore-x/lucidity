@@ -10,6 +10,23 @@ at `3fe156a3`. Follow-up native checks and desktop Store-updater isolation are i
 candidate `a8b70e37`. The stopped-service migration adapters exist for both Mac
 and Windows; Linux migration and unattended toolchain delivery remain open.
 
+The update service now exposes an in-process supervisor handover boundary.
+A UUID owns preparation and cancellation: preparation blocks new polls and
+authenticated enrollment/Doctor mutations, aborts downloads, waits for any
+activation, drains active work and proves child exit under the installation
+transaction. Duplicate preparation shares its receipt; failed drain/exit keeps
+ownership and never authorizes replacement. There is no automatic resume timer.
+Cancellation rechecks signed policy through the normal boot/update path; a failed
+fetch returns to ordinary retry behavior with cached restrictions. The latest
+cancel result can be replayed without cancelling a newer owner.
+
+The boundary passed 29 service tests plus 21 process/supervisor tests on macOS, including a
+real IPC child, active work, lease release and a different PID after cancellation.
+It is not connected to an external helper or OS service replacement yet. The
+helper still needs authenticated local control, durable transition recovery,
+replay of rejected enrollment/Doctor inputs after cancellation, and native
+stop/register/start acceptance. No unattended delivery is enabled by this API.
+
 Native Windows cross-version bootstrap acceptance passed Node 22.17.0/npm
 10.9.2 → Node 22.23.5/npm 10.9.9 → rollback, including real Task Scheduler
 launches, exact UTF-16 task restoration and journal preservation. It uses a
