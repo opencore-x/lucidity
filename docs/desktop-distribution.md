@@ -12,32 +12,38 @@ commits do not change the source identity of these retained artifacts.
 - Apple Silicon: distribution-signed DMG and ZIP built; the app passed Apple
   notarization, `codesign --verify --deep --strict`, `xcrun stapler validate` and
   `spctl --assess --type execute` (Notarized Developer ID).
+- Intel Mac x64: matching distribution-signed/notarized DMG and ZIP built after
+  disk space became available. App signature, stapled ticket and Gatekeeper
+  passed. Signed-out launch, normal quit and same-version profile persistence
+  passed under Rosetta on the Mac mini. The first 15-second renderer probe timed
+  out; the bounded 90-second retry passed. Physical Intel testing remains open.
 - Windows x64: unsigned NSIS acceptance installer built on Windows. Desktop
   types, 333 tests (one existing Windows skip) and all 12 installer tests passed.
   Commit `571d24ad` subsequently removed that skip; its focused real-shell
   capability-recovery/lost-acknowledgement test passed on both Mac and Windows.
-- Both candidates passed signed-out launch, normal quit, and same-version
+- All three candidates passed signed-out launch, normal quit, and same-version
   relaunch preserving a file marker and browser storage in isolated profiles.
   This does not establish login retention, N-to-N+1 upgrade, installer execution,
   active AI work, reboot or visual correctness. The hidden Windows screenshot
   attempt timed out; text-based renderer checks passed on retry.
-- Every file listed in both `artifact.json` receipts passed SHA-512 verification.
+- Every file listed in all three `artifact.json` receipts passed SHA-512 verification.
   Each installer payload audit checked 114 allowlisted application files.
 
 Mac outputs are under
-`apps/desktop/release/macos-arm64-0.1.2-89ed7a5687aa9e9c166f-installer`.
+`apps/desktop/release/macos-{arm64,x64}-0.1.2-89ed7a5687aa9e9c166f-installer`.
 Windows outputs remain on the Windows machine under
 `%LOCALAPPDATA%\LucidityAcceptance\native-a8b70e37\source\apps\desktop\release\windows-x64-0.1.2-89ed7a5687aa9e9c166f-installer-unsigned-test`.
 Local logs/receipts are `.context/mac-installer-a8b70e37.log`,
-`.context/native-a8b70e37/mac-launch`, and
+`.context/native-a8b70e37/mac-launch`, `.context/mac-x64-installer-a8b70e37.log`,
+`.context/native-a8b70e37/mac-x64-launch`, and
 `.context/windows-transfer/{build-native-a8b70e37.log,launch-native-a8b70e37-retry.log,artifact-a8b70e37.json}`.
 
 No installer was published or installed over the user's app. The user requested
-that large local jobs be skipped when Mac disk space is insufficient; Intel Mac
-packaging and additional large Mac builds are deferred (about 5.1 GiB free after
-this build). Continue Windows acceptance and production feed/trust preparation.
-Stable release still requires the matching Intel build, trusted Windows delivery,
-real account/install/upgrade acceptance and exact-candidate release approval.
+that large local jobs be skipped when Mac disk space is insufficient, then freed
+space for continued work. About 12 GiB remained after Intel packaging. Continue
+Windows acceptance and production feed/trust preparation. Stable release still
+requires trusted Windows delivery, physical Intel and real account/install/upgrade
+acceptance, and exact-candidate release approval.
 
 Source stays in the private repository. The public [opencore-x/lucidity-releases](https://github.com/opencore-x/lucidity-releases) repository was created on 13 November 2026 for installers, updater metadata and release notes. At setup it contains only a README, has no releases, and has Actions disabled. The distribution page links to its release assets. GitHub's generated source archives contain this distribution repository's files only. Never push private source/history or publish a GitHub credential there. Creating the repository does not authorize an unverified release.
 
