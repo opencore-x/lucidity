@@ -1,15 +1,17 @@
-// Build the daemon first. Uses a unique Windows task and synthetic signed releases.
+// Build the daemon first. Uses a unique native service and synthetic signed releases.
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { createHash, generateKeyPairSync, randomUUID, sign } from 'node:crypto';
 import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises';
 import { isAbsolute, join, resolve } from 'node:path';
+import { tmpdir } from 'node:os';
 import { create } from 'tar';
 import { prepareUpdateBootstrap } from '../dist/updates/bootstrap.js';
 import { upgradeBootstrap, rollbackBootstrap } from '../dist/updates/bootstrapUpgrade.js';
 import { UpdateJournal } from '../dist/updates/journal.js';
 import { updateServicePlan } from '../dist/updates/servicePlan.js';
 import { assertWindowsTaskAbsent } from '../dist/updates/windowsBootstrapService.js';
+import { assertMacJobsAbsent } from '../dist/updates/macBootstrapService.js';
 
 const run = (command, args) => execFileSync(command, args, {
   encoding: 'utf8', windowsHide: true, timeout: 120_000, maxBuffer: 1024 * 1024,
@@ -21,14 +23,18 @@ const scheduler = join(process.env.SystemRoot ?? 'C:\\Windows', 'System32/schtas
 const self = resolve(process.argv[1]);
 
 function options(f) {
+  const windows = process.platform === 'win32';
   return {
-    daemonDirectory: join(f.home, 'daemon'), servicePath: join(f.home, 'windows-updater.xml'),
-    serviceEncoding: 'utf16le',
-    assertUnloaded: () => assertWindowsTaskAbsent(powershell, f.task),
-    definition: (node, supervisorEntry, configPath) => updateServicePlan({
-      platform: 'win32', home: f.home, node, supervisorEntry, configPath,
-      logs: join(f.home, 'logs'), uid: 0, userSid: f.sid, systemRoot: process.env.SystemRoot ?? 'C:\\Windows',
-    }).contents,
+    daemonDirectory: join(f.home, 'daemon'),
+    servicePath: join(f.home, windows ? 'windows-updater.xml' : 'updater.plist'),
+    serviceEncoding: windows ? 'utf16le' : 'utf8',
+    assertUnloaded: () => windows ? assertWindowsTaskAbsent(powershell, f.task) : assertMacJobsAbsent(f.uid, [f.task]),
+    definition: (node, supervisorEntry, configPath) => {
+      const contents = updateServicePlan({ platform: process.platform, home: f.home, node, supervisorEntry, configPath,
+        logs: join(f.home, 'logs'), uid: f.uid, userSid: f.sid, systemRoot: process.env.SystemRoot ?? 'C:\\Windows' }).contents;
+      return windows ? contents : contents.replace('<key>Label</key><string>my.lucidity.updater</string>',
+        `<key>Label</key><string>${f.task}</string>`);
+    },
     fetch: async input => {
       const url = String(input);
       if (url === f.old.feedUrl) return new Response(await readFile(join(f.home, 'catalog.json')));
@@ -44,7 +50,7 @@ async function stage(action, file) {
   const request = { schema: 1, currentConfig: join(f.home, 'bootstrap.json'), previousNode: f.oldNode, candidate: f.next };
   if (action === 'prepare') {
     const prepared = await prepareUpdateBootstrap(f.old, o);
-    await writeFile(o.servicePath, o.definition(f.oldNode, prepared.supervisorEntry, prepared.configPath), 'utf16le');
+    await writeFile(o.servicePath, o.definition(f.oldNode, prepared.supervisorEntry, prepared.configPath), o.serviceEncoding);
   } else if (action === 'upgrade') {
     const result = await upgradeBootstrap(request, o);
     assert.deepEqual(await upgradeBootstrap(request, o), result, 'Retry must reuse the same receipt');
@@ -54,7 +60,7 @@ async function stage(action, file) {
     assert.equal(await rollbackBootstrap(receiptPath, o), request.currentConfig);
     assert.equal(await rollbackBootstrap(receiptPath, o), request.currentConfig);
   } else if (action === 'guard') {
-    await assert.rejects(upgradeBootstrap(request, o), /unregister/);
+    await assert.rejects(upgradeBootstrap(request, o), /unregister|unload/);
   } else throw Error('Unknown acceptance stage');
 }
 
@@ -68,7 +74,8 @@ async function waitFor(check, description) {
 }
 
 async function acceptance(args) {
-  assert.equal(process.platform, 'win32', 'Run on native Windows');
+  assert.ok(['win32', 'darwin'].includes(process.platform), 'Run on native Windows or macOS');
+  const windows = process.platform === 'win32';
   assert.equal(args.length, 4, 'Usage: check-bootstrap-toolchain.mjs OLD_NODE OLD_NPM NEW_NODE NEW_NPM');
   assert.ok(args.every(isAbsolute), 'Use absolute paths to independently provisioned Node/npm');
   const [oldNode, oldNpm, newNode, newNpm] = args;
@@ -76,15 +83,26 @@ async function acceptance(args) {
   const oldVersions = versions(oldNode, oldNpm), newVersions = versions(newNode, newNpm);
   assert.notEqual(oldVersions.node, newVersions.node, 'This acceptance requires different Node versions');
   assert.notEqual(oldVersions.npm, newVersions.npm, 'This acceptance requires different npm versions');
-  assert.ok(process.env.LOCALAPPDATA, 'LOCALAPPDATA is required');
-  const parent = join(process.env.LOCALAPPDATA, 'LucidityAcceptance');
+  if (windows) assert.ok(process.env.LOCALAPPDATA, 'LOCALAPPDATA is required');
+  const parent = windows ? join(process.env.LOCALAPPDATA, 'LucidityAcceptance') : tmpdir();
   await mkdir(parent, { recursive: true });
   const home = await realpath(await mkdtemp(join(parent, 'bootstrap-toolchain-')));
-  const sid = run(powershell, ['-NoProfile', '-NonInteractive', '-Command', '[System.Security.Principal.WindowsIdentity]::GetCurrent().User.Value']);
-  assert.match(sid, /^S-1-5-(?:\d+-)+\d+$/);
-  const task = `Lucidity-Updater-${sid}-Acceptance-${randomUUID()}`;
+  const sid = windows ? run(powershell, ['-NoProfile', '-NonInteractive', '-Command', '[System.Security.Principal.WindowsIdentity]::GetCurrent().User.Value']) : undefined;
+  if (windows) assert.match(sid, /^S-1-5-(?:\d+-)+\d+$/);
+  const uid = windows ? 0 : process.getuid();
+  const task = windows ? `Lucidity-Updater-${sid}-Acceptance-${randomUUID()}` : `my.lucidity.updater.acceptance-${randomUUID()}`;
+  const target = `gui/${uid}/${task}`;
   let registered = false, passed = false;
-  const ready = () => run(powershell, ['-NoProfile', '-NonInteractive', '-Command', `(Get-ScheduledTask -TaskName '${task}').State`]) === 'Ready';
+  const ready = () => {
+    if (windows) return run(powershell, ['-NoProfile', '-NonInteractive', '-Command', `(Get-ScheduledTask -TaskName '${task}').State`]) === 'Ready';
+    const state = run('/bin/launchctl', ['print', target]);
+    return /^\s*state = (?:not running|waiting|spawn scheduled)$/m.test(state) && !/^\s*pid = \d+$/m.test(state) && /^\s*last exit code = 0$/m.test(state);
+  };
+  const unregister = () => {
+    if (windows) run(scheduler, ['/Delete', '/TN', task, '/F']);
+    else run('/bin/launchctl', ['bootout', target]);
+    registered = false;
+  };
   try {
     await mkdir(join(home, 'logs')); await mkdir(join(home, 'daemon'));
     const marker = join(home, 'daemon/identity-and-work.json');
@@ -109,12 +127,12 @@ fs.writeFileSync(path.join(c.directory,'observed.json'),JSON.stringify({node:pro
       const bytes = await readFile(archive);
       releases.push({ version, archiveUrl: `https://registry.npmjs.org/@opencorelabs/lucidity/-/lucidity-${version}.tgz`,
         bytes: bytes.length, integrity: `sha512-${createHash('sha512').update(bytes).digest('base64')}`,
-        platforms: [`win32-${process.arch}`], nodeMinimum: '22.13.0', updateProtocol: 1, stateEpoch: 1 });
+        platforms: [`${process.platform}-${process.arch}`], nodeMinimum: '22.13.0', updateProtocol: 1, stateEpoch: 1 });
     }
     const pair = generateKeyPairSync('ed25519');
     const old = { schema: 1, directory: home, channel: 'internal', feedUrl: 'https://updates.example.com/acceptance.json',
       keys: { test: pair.publicKey.export({ type: 'spki', format: 'pem' }).toString() }, release: releases[0], npmCli: oldNpm, pollSeconds: 300 };
-    const f = { home, sid, task, oldNode, old, next: { ...old, npmCli: newNpm, release: releases[1] } };
+    const f = { home, sid, uid, task, oldNode, old, next: { ...old, npmCli: newNpm, release: releases[1] } };
     const file = join(home, 'fixture.json'); await save(file, f);
     const catalog = { schema: 2, channel: 'internal', sequence: 1, issuedAt: new Date(Date.now() - 1000).toISOString(),
       expiresAt: new Date(Date.now() + 3600_000).toISOString(), minimumVersion: releases[0].version,
@@ -132,18 +150,20 @@ fs.writeFileSync(path.join(c.directory,'observed.json'),JSON.stringify({node:pro
     const snapshot = () => { const j = new UpdateJournal(join(home, 'journal'), { ...old.release, channel: old.channel }); try { return j.read(); } finally { j.close(); } };
     const before = snapshot();
     async function launch(expected) {
-      await assertWindowsTaskAbsent(powershell, task);
+      await options(f).assertUnloaded();
       await rm(join(home, 'observed.json'), { force: true });
       // No overwrite switch, and the unique task never names the installed updater.
-      run(scheduler, ['/Create', '/TN', task, '/XML', servicePath]); registered = true;
+      if (windows) run(scheduler, ['/Create', '/TN', task, '/XML', servicePath]);
+      else run('/bin/launchctl', ['bootstrap', `gui/${uid}`, servicePath]);
+      registered = true;
       child(newNode, 'guard');
-      run(scheduler, ['/Run', '/TN', task]);
+      if (windows) run(scheduler, ['/Run', '/TN', task]);
       await waitFor(async () => { try { return (await json(join(home, 'observed.json'))).release === expected.release; } catch { return false; } }, 'fixture output');
-      await waitFor(ready, 'normal task exit');
+      await waitFor(ready, 'normal service exit');
       assert.deepEqual(await json(join(home, 'observed.json')), expected);
-      assert.equal(run(powershell, ['-NoProfile', '-NonInteractive', '-Command', `(Get-ScheduledTaskInfo -TaskName '${task}').LastTaskResult`]), '0');
-      run(scheduler, ['/Delete', '/TN', task, '/F']); registered = false;
-      await assertWindowsTaskAbsent(powershell, task);
+      if (windows) assert.equal(run(powershell, ['-NoProfile', '-NonInteractive', '-Command', `(Get-ScheduledTaskInfo -TaskName '${task}').LastTaskResult`]), '0');
+      unregister();
+      await options(f).assertUnloaded();
     }
     await launch({ ...oldVersions, release: releases[0].version });
     catalog.sequence++; await publish();
@@ -153,17 +173,17 @@ fs.writeFileSync(path.join(c.directory,'observed.json'),JSON.stringify({node:pro
     assert.equal(migrated.checkpoint.sequence, 2);
     for (const key of ['current', 'previous', 'pending', 'clients', 'doctor', 'failedVersions']) assert.deepEqual(migrated[key], before[key]);
     child(oldNode, 'rollback');
-    assert.deepEqual(await readFile(servicePath), original, 'Rollback restores exact XML and BOM');
+    assert.deepEqual(await readFile(servicePath), original, 'Rollback restores exact service bytes (including the Windows BOM)');
     await launch({ ...oldVersions, release: releases[0].version });
     assert.deepEqual(snapshot(), migrated, 'Rollback preserves journal and replay protection');
     assert.deepEqual(await json(marker), preserved);
-    console.log(JSON.stringify({ passed: true, oldVersions, newVersions, checks: ['scheduled launch before/after/rollback', 'registered task rejection', 'idempotent upgrade/rollback', 'exact XML restoration', 'journal and synthetic state preservation'] }, null, 2));
+    console.log(JSON.stringify({ passed: true, platform: process.platform, oldVersions, newVersions, checks: ['native service launch before/after/rollback', 'registered service rejection', 'idempotent upgrade/rollback', 'exact service restoration', 'journal and synthetic state preservation'] }, null, 2));
     passed = true;
   } finally {
     if (registered) {
       // Never force-terminate an uncertain fixture, or erase its diagnostics.
-      await waitFor(ready, `task ${task} to exit; diagnostics retained at ${home}`);
-      run(scheduler, ['/Delete', '/TN', task, '/F']);
+      await waitFor(ready, `service ${task} to exit; diagnostics retained at ${home}`);
+      unregister();
     }
     if (passed) await rm(home, { recursive: true, force: true });
     else console.error(`Retained acceptance files at ${home}`);

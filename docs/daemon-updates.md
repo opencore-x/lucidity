@@ -406,7 +406,7 @@ Node/npm cross-version migration, reboot, login, UI visibility or rollback test.
 Those checks remain open. The local transcript is
 `.context/windows-transfer/updater-native-f4358514.log`.
 
-### Windows cross-version bootstrap acceptance
+### Mac and Windows cross-version bootstrap acceptance
 
 On 23 November 2026, `apps/daemon/scripts/check-bootstrap-toolchain.mjs` passed
 on native Windows x64 with Node 22.17.0/npm 10.9.2 and Node 22.23.5/npm 10.9.9.
@@ -417,18 +417,34 @@ journal/replay-checkpoint preservation and an unchanged synthetic identity/work
 marker. The task and fixture directory were removed after success. The existing
 16 bootstrap tests also passed on that Windows machine.
 
-Build the daemon, then run on Windows with four absolute paths:
+The same harness now also passes on native macOS arm64 using Node 22.17.0/npm
+10.9.2 → Node 24.9.0/npm 11.6.0 → rollback. It uses a unique LaunchAgent, reuses
+the production loaded-job guard, and verifies exact UTF-8 plist restoration.
+A loaded but idle job still blocks migration. Unknown launchctl errors fail
+closed; only exit 113 naming the exact missing service and user domain counts
+as absent. The five Mac/Windows guard tests and daemon build passed.
+
+The first Mac run timed out because launchd reports a clean KeepAlive fixture
+as `spawn scheduled`, rather than `not running`. Inspection confirmed no PID
+and exit code zero; the test job was unloaded and its diagnostics retained. The
+harness now recognizes that idle state while still requiring no PID and a zero
+exit. The revised harness passed again on Windows with the versions above.
+
+Build the daemon, then run on macOS or Windows with four absolute paths:
 
 ```sh
 node apps/daemon/scripts/check-bootstrap-toolchain.mjs OLD_NODE OLD_NPM_CLI NEW_NODE NEW_NPM_CLI
 ```
 
 Both toolchains must already be provisioned and have different Node and npm
-versions. The test creates files only under LocalAppData/LucidityAcceptance and
-registers a unique acceptance task, never the installed Lucidity task. Failed
+versions. The test creates files under macOS temporary storage or Windows
+LocalAppData/LucidityAcceptance and registers a unique acceptance service, never
+the installed Lucidity service. Failed
 fixtures retain diagnostics; a task that has not exited normally is not forcibly
 terminated. The local transcript is
-`.context/bootstrap-native/windows-toolchain.log`.
+`.context/bootstrap-native/windows-toolchain.log`; subsequent cross-platform
+receipts are `mac-toolchain-final.log` and `windows-toolchain-cross-platform.log`
+in the same directory.
 
 This verifies explicit stopped-service toolchain migration with synthetic
 packages. Real account/provider/queue preservation, unattended toolchain delivery,
