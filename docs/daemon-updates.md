@@ -362,3 +362,31 @@ This is native Task Scheduler and guard coverage, not a real daemon upgrade,
 Node/npm cross-version migration, reboot, login, UI visibility or rollback test.
 Those checks remain open. The local transcript is
 `.context/windows-transfer/updater-native-f4358514.log`.
+
+### Windows cross-version bootstrap acceptance
+
+On 23 November 2026, `apps/daemon/scripts/check-bootstrap-toolchain.mjs` passed
+on native Windows x64 with Node 22.17.0/npm 10.9.2 and Node 22.23.5/npm 10.9.9.
+It launched synthetic signed supervisor releases through a unique Task Scheduler
+task before migration, after migration and after rollback. It checked registered
+task rejection, idempotent migration/rollback, exact UTF-16 XML restoration,
+journal/replay-checkpoint preservation and an unchanged synthetic identity/work
+marker. The task and fixture directory were removed after success. The existing
+16 bootstrap tests also passed on that Windows machine.
+
+Build the daemon, then run on Windows with four absolute paths:
+
+```sh
+node apps/daemon/scripts/check-bootstrap-toolchain.mjs OLD_NODE OLD_NPM_CLI NEW_NODE NEW_NPM_CLI
+```
+
+Both toolchains must already be provisioned and have different Node and npm
+versions. The test creates files only under LocalAppData/LucidityAcceptance and
+registers a unique acceptance task, never the installed Lucidity task. Failed
+fixtures retain diagnostics; a task that has not exited normally is not forcibly
+terminated. The local transcript is
+`.context/bootstrap-native/windows-toolchain.log`.
+
+This verifies explicit stopped-service toolchain migration with synthetic
+packages. Real account/provider/queue preservation, unattended toolchain delivery,
+reboot and production installer upgrades remain separate acceptance gates.
