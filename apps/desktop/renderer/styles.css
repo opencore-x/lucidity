@@ -2206,9 +2206,11 @@ kbd {
   .titlebar .status-label { display: none; }
 }
 
-.message-images { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 6px; }
-.message-images:not(:last-child) { margin-bottom: 8px; }
-.message-image { display: inline-block; vertical-align: middle; min-width: 0; max-width: 100%; }
+.message-images { display: inline; }
+.message-images + p { display: inline; }
+.message-images + .expandable-message:not(.message-long) > p:first-of-type { display: inline; }
+.message-images + p + p { margin-top: 9px; }
+.message-image { display: inline-block; vertical-align: middle; margin-inline-end: 6px; min-width: 0; max-width: calc(100% - 6px); }
 .message-image-open { display: inline-flex; align-items: center; gap: 6px; max-width: 100%; padding: 4px 7px; border: 1px solid var(--line); border-radius: 5px; background: #ffffff06; color: inherit; font: inherit; font-size: 13px; cursor: zoom-in; }
 .message-image-open > svg { flex: none; color: var(--muted); }
 .message-image-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -2219,9 +2221,9 @@ kbd {
 /* Keep attachment availability inside the file chip, away from message text. */
 .chat-attachment { display: inline-flex; align-items: stretch; border: 1px solid var(--line); border-radius: 6px; background: #ffffff06; overflow: hidden; }
 .chat-attachment > .image-hover-target { display: flex; flex: 1; min-width: 0; }
-.chat-attachment-open { flex: 1; min-width: 0; border: 0; border-radius: 0; background: transparent; gap: 8px; padding: 6px 8px; text-align: left; }
-.chat-attachment-label { display: flex; flex-direction: column; min-width: 0; gap: 2px; }
-.chat-attachment-status { color: var(--muted); font-size: 11px; line-height: 1.3; }
+.chat-attachment-open { flex: 1; min-width: 0; border: 0; border-radius: 0; background: transparent; gap: 6px; padding: 4px 7px; line-height: 1.4; text-align: left; }
+.chat-attachment-label { display: flex; align-items: baseline; min-width: 0; gap: 8px; }
+.chat-attachment-status { flex: none; white-space: nowrap; color: var(--muted); font-size: 11px; line-height: 1.3; }
 .chat-attachment-status.is-unavailable { color: #d9bd72; }
 .chat-attachment-action { display: grid; place-items: center; flex: 0 0 30px; padding: 0; color: var(--muted); background: transparent; border: 0; cursor: pointer; }
 .chat-attachment-action:hover { color: var(--text); background: #ffffff0d; }

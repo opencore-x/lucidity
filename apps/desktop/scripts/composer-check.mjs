@@ -1013,8 +1013,8 @@ try {
     return { row: getComputedStyle(chip.closest('.message-images')).display, paragraph: getComputedStyle(message.querySelector('p')).display,
       border: getComputedStyle(chip).borderWidth, icon: chip.querySelector('svg').classList.contains('lucide-file-text') };
   })()`);
-  assert.deepEqual(documentStyle, { row: 'flex', paragraph: 'block', border: '1px', icon: true });
-  console.log('PASS: PDFs use the same attachment row as images with a document icon; dropped documents leave a typing space.');
+  assert.deepEqual(documentStyle, { row: 'inline', paragraph: 'inline', border: '1px', icon: true });
+  console.log('PASS: PDFs use the same inline chat chips as images with a document icon; dropped documents leave a typing space.');
   connection.view.presence.runtime.features.push('durable-delivery');
   connection.view.presence.computer.name = 'Fixture computer';
   holdAcceptance = true; holdStartup = false; confirmSend = undefined; workbench.reconcile();

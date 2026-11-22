@@ -118,11 +118,7 @@ function Attachment({
       title={attachment.caption || attachment.name}
       aria-label={`${attachment.deleted ? 'Deleted' : showDetails ? 'View availability details for' : 'Open'} ${attachment.name}`}
     >
-      {preview && !attachment.deleted ? (
-        <img className="message-image-thumbnail" src={preview} alt="" />
-      ) : (
-        <Icon size={16} aria-hidden="true" />
-      )}
+      <Icon size={15} aria-hidden="true" />
       <span className="chat-attachment-label">
         <span className="message-image-name">{attachment.name}</span>
         <span className={`chat-attachment-status${error ? ' is-unavailable' : ''}`} role={error ? 'status' : undefined}>{status}</span>

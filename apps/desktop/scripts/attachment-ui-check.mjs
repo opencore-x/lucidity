@@ -13,7 +13,7 @@ const profile = await mkdtemp(path.join(output, 'chrome-'));
 const fixture = `
 import React from 'react'; import { createRoot } from 'react-dom/client';
 import './renderer/styles.css';
-const attachment={id:'fixture',name:'Screenshot 2026-11-22 at 6.19.27 PM.png',mediaType:'image/png',size:42000,sha256:'a'.repeat(64),origin:'upload'};
+const attachment={id:'fixture',name:'Screenshot 2026-11-22 at 6.19.27 PM.png',mediaType:'image/png',size:42000,sha256:'a'.repeat(64),origin:'upload',preview:{dataBase64:'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jHXsAAAAASUVORK5CYII='}};
 window.calls=[]; window.failure='Computer update required. Update Lucidity on your computer to use this feature. Other compatible features remain available.';
 window.lucidityCode={platform:'darwin',subscribe(){return()=>{}},async request(method){window.calls.push(method);if(window.failure)throw Error(window.failure);return 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jHXsAAAAASUVORK5CYII='}};
 const {ChatAttachments}=await import('./renderer/ChatAttachments');
@@ -60,18 +60,24 @@ try {
   };
 
   const layout = () => evaluate(`(() => {
-    const row = document.querySelector('.message-images').getBoundingClientRect();
-    const body = document.querySelector('.message p').getBoundingClientRect();
+    const body = document.querySelector('.message p');
+    const range = document.createRange(); range.setStart(body.firstChild,0); range.setEnd(body.firstChild,1);
+    const firstLetter = range.getBoundingClientRect();
     const status = document.querySelector('.chat-attachment-status').getBoundingClientRect();
+    const name = document.querySelector('.message-image-name').getBoundingClientRect();
     const chip = document.querySelector('.chat-attachment').getBoundingClientRect();
-    return {bodyTop:body.top, below:body.top >= row.bottom + 7, aligned:Math.abs(body.left-row.left)<1,
+    return {height:chip.height, inline:firstLetter.left>=chip.right && firstLetter.top<chip.bottom,
+      statusInline:status.left>=name.right && status.top<name.bottom,
       statusInside:status.left>=chip.left && status.right<=chip.right && status.bottom<=chip.bottom,
       fits:document.documentElement.scrollWidth<=innerWidth};
   })()`);
-  const checkLayout = async () => {
+  const checkLayout = async (inline = false) => {
     const bounds = await layout();
-    assert.ok(bounds.below && bounds.aligned, 'message text starts below attachments at the left edge');
+    assert.ok(bounds.height <= 32 && bounds.statusInline, 'icon, filename and status fit in one compact line');
+    if (inline) assert.ok(bounds.inline, 'message text follows the chip on the same line when space permits');
     assert.ok(bounds.statusInside && bounds.fits, 'availability status stays inside the chip without overflow');
+    assert.equal(await evaluate(`document.querySelectorAll('.chat-attachment-open img').length`),0,'preview data never adds a thumbnail to the chip');
+    assert.equal(await evaluate(`!!document.querySelector('.chat-attachment-open > svg')`),true,'chip keeps its file type icon');
     return bounds;
   };
 
@@ -79,10 +85,10 @@ try {
   await call('Page.navigate', {url: `http://127.0.0.1:${server.address().port}`});
   await until(() => evaluate(`!!document.querySelector('.chat-attachment-open')`));
   assert.equal(await evaluate(`!!document.querySelector('.chat-attachment-action')`), false, 'images open from the chip without a separate download action');
-  const beforeError = await checkLayout();
+  const beforeError = await checkLayout(true);
   await click('.chat-attachment-open', false);
   await until(() => evaluate(`document.querySelector('.chat-attachment-status').textContent==='Update required'`));
-  assert.equal((await checkLayout()).bodyTop, beforeError.bodyTop, 'late error status does not shift the message text');
+  assert.equal((await checkLayout(true)).height, beforeError.height, 'late error status does not increase chip height');
   assert.equal(await evaluate(`document.querySelector('.message.user').textContent.includes('Other compatible features')`), false, 'compatibility detail stays out of the transcript');
   assert.equal(await evaluate(`document.querySelector('.message.user').textContent.includes('Retry')`), false);
   const calls=await evaluate('window.calls.length');
@@ -101,6 +107,12 @@ try {
   assert.equal(await evaluate(`document.querySelector('.chat-attachment-status').textContent`),'41 KB');
   await call('Input.dispatchKeyEvent',{type:'keyDown',key:'Escape',code:'Escape',windowsVirtualKeyCode:27});
   await until(()=>evaluate(`!document.querySelector('dialog')`));
+  await evaluate(`window.renderAttachment({id:'reply'},'assistant')`);
+  await until(()=>evaluate(`!!document.querySelector('.message.assistant')`));
+  await checkLayout(true);
+  await click('.chat-attachment-open', false);
+  await until(()=>evaluate(`!!document.querySelector('.image-hover-preview')`));
+  await call('Input.dispatchMouseEvent',{type:'mouseMoved',x:4,y:4});
   await evaluate(`window.renderAttachment({id:'document',name:'Report.pdf',mediaType:'application/pdf'})`);
   await until(()=>evaluate(`!!document.querySelector('.chat-attachment-action')`));
   await evaluate(`window.failure='Computer is offline. Reconnect to save this file.'`);
@@ -134,5 +146,5 @@ try {
   await evaluate(`window.renderAttachment({id:'deleted',deleted:true})`);
   await until(()=>evaluate(`document.querySelector('.chat-attachment-status').textContent==='Deleted'`));
   assert.equal(await evaluate(`document.querySelector('.chat-attachment-open').disabled && !document.querySelector('.chat-attachment-action')`),true);
-  console.log('PASS: separate attachment rows for user and assistant text, stable inline errors, wrapped chips, compact update state, details, explicit recovery, save retry, no hover retry, narrow filenames, focus restoration and deletion.');
+  console.log('PASS: compact inline chips for user and assistant text, icons without thumbnails, hover preview, single-line sizes and errors, wrapped chips, compact update state, details, explicit recovery, save retry, no hover retry, narrow filenames, focus restoration and deletion.');
 } finally { socket?.close(); const exited = new Promise(resolve => chrome.once('exit', resolve)); chrome.kill(); await exited; server.close(); await rm(profile, {recursive: true, force: true, maxRetries: 4, retryDelay: 200}); }
