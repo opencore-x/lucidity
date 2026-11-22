@@ -7,6 +7,7 @@ import { join, resolve } from 'node:path';
 import { pathToFileURL, fileURLToPath } from 'node:url';
 import { createRequire } from 'node:module';
 import { execFileSync } from 'node:child_process';
+import { setTimeout as delay } from 'node:timers/promises';
 import { activeShellAcceptance } from './managed-active-work.mjs';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
@@ -14,8 +15,10 @@ const npmCli = process.env.TEST_NPM_CLI ?? process.env.npm_execpath;
 assert.ok(npmCli?.endsWith('npm-cli.js'), 'Run with npm or set TEST_NPM_CLI');
 const sourceManifest = JSON.parse(await readFile(join(root, 'npm/package.json'), 'utf8'));
 const activeWork = process.argv.includes('--active-work');
-const args = process.argv.slice(2).filter(arg => arg !== '--active-work');
-assert.ok(args.length <= 1 && !args[0]?.startsWith('--'), 'Usage: verify-managed-runtime.mjs [ARCHIVE] [--active-work]');
+const connectionLoss = process.argv.includes('--connection-loss');
+assert.ok(!connectionLoss || activeWork, '--connection-loss requires --active-work');
+const args = process.argv.slice(2).filter(arg => !['--active-work', '--connection-loss'].includes(arg));
+assert.ok(args.length <= 1 && !args[0]?.startsWith('--'), 'Usage: verify-managed-runtime.mjs [ARCHIVE] [--active-work [--connection-loss]]');
 const archive = resolve(args[0] ?? join(root, `dist/npm-managed/opencorelabs-lucidity-${sourceManifest.version}.tgz`));
 const directory = await realpath(await mkdtemp(join(tmpdir(), 'lucidity-packaged-update-')));
 const home = join(directory, 'home'), state = join(home, '.lucidity'), store = join(directory, 'runtimes');
@@ -73,6 +76,17 @@ try {
       } else if (frame.t === 'ka') socket.send('{"t":"kb"}');
     });
   });
+  const disconnectRelay = async () => {
+    const previous = connection, probes = acknowledgements.length;
+    assert.ok(previous, 'A connected fixture relay is required');
+    previous.terminate();
+    const deadline = Date.now() + 15_000;
+    while (Date.now() < deadline) {
+      if (connection !== previous && acknowledgements.length > probes && connection.readyState === 1) return;
+      await delay(25);
+    }
+    throw Error('Packaged daemon did not reconnect and acknowledge the local relay');
+  };
   const packageDir = join(directory, 'source'); await mkdir(packageDir);
   await extract({ file: archive, cwd: packageDir, strict: true });
   const pkg = join(packageDir, 'package');
@@ -128,6 +142,7 @@ try {
   });
   await supervisor.boot(); assert.equal(host.ready, true);
   if (activeWork) active = await activeShellAcceptance({ workspace, uuidv7, replies, socket: () => connection });
+  if (connectionLoss) await active.reconnect(disconnectRelay);
   journal.recordClient({ deviceId: 'acceptance-phone', releaseId: 'fixture-1' });
   journal.recordStaged(releases[1], environment);
   activation = supervisor.activateStaged();
@@ -135,17 +150,21 @@ try {
   if (active) await active.duringUpdate(activation, phases);
   assert.equal(await activation, 'updated');
   assert.equal(journal.read().current.version, versions[1]);
+  if (connectionLoss) await disconnectRelay();
   if (active) await active.afterUpdate();
   journal.recordClient({ deviceId: 'acceptance-phone', releaseId: 'fixture-2' });
   journal.recordStaged(releases[2], environment);
   assert.equal(await supervisor.activateStaged(), 'rolled_back');
   assert.equal(journal.read().current.version, versions[1]);
   assert.ok(journal.read().failedVersions.includes(versions[2]));
-  assert.deepEqual(acknowledgements, [versions[0], versions[1], versions[1]]);
+  assert.deepEqual(acknowledgements, connectionLoss
+    ? [versions[0], versions[0], versions[1], versions[1], versions[1]]
+    : [versions[0], versions[1], versions[1]]);
   assert.equal(await readFile(marker, 'utf8'), 'preserve local state');
   if (active) await active.afterUpdate();
   await host.quiesce(); await host.stop();
   assert.equal(host.hasProcess, false);
+  if (connectionLoss) console.log('Relay disconnect/reconnect preserved active work and saved completion receipts across replacement.');
   console.log(`Packaged startup, replacement and failed-start rollback passed on ${process.platform}/${process.arch}. ${activeWork ? 'Active shell drain, admission blocking and persisted duplicate suppression passed.' : 'Work stayed paused.'} Real daemon code used an isolated home and local relay; no AI requests or production service changes.`);
 } finally {
   await active?.release();

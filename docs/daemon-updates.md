@@ -247,6 +247,23 @@ No production service, feed, enrollment or account was changed. Login/reboot,
 updater interruption, installed supervisor migration, historical client/state
 compatibility and a complete managed pilot remain open in Lucidity task #524.
 
+### Packaged relay reconnect acceptance, 23 November 2026
+
+`verify-managed-runtime.mjs ARCHIVE --active-work --connection-loss` passed on
+Windows x64 (Node 22.23.5) and macOS arm64 (Node 22.17.0), using the same archived
+candidate and SHA-256 above. The local relay drops the live WebSocket while a
+shell command is active, then again after runtime replacement. The daemon
+reconnects with an authenticated readiness probe; the active command retains its
+running receipt and repeating its ID does not start another process. After
+replacement and failed-start rollback, the saved completion receipt still
+returns the original result without repeating the command. The existing drain,
+closed-admission, state preservation and cleanup assertions also pass.
+
+This covers controlled socket loss with an isolated local relay and real packaged
+daemon code. It does not establish physical network loss, real AI queue recovery,
+production relay readiness or acceptance of a newly built release. Transcripts:
+`.context/managed-reconnect-windows.log` and `.context/managed-reconnect-mac.log`.
+
 ## Desktop onboarding integration, 22 November 2026
 
 Desktop onboarding keeps the computer choice. A confirmed account with no paired
