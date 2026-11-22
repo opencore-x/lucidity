@@ -22,9 +22,11 @@ that focused test passed on both OSes.
 
 Real Codex queue continuation, replacement and broken-start rollback now pass on
 both Mac and Windows, including relay loss during active work and after replacement.
-These are isolated-account checks, detailed below. Next gates are production
-feed/trust and immutable client enrollment, unattended runtime delivery, native
-installed-account upgrades, other providers, reboot and mixed-device acceptance.
+Claude queue/reconnect acceptance also passed on both machines; the later Windows
+Claude cold-restart rerun needs fresh credentials. These are isolated-state checks,
+detailed below. Next gates are production feed/trust and immutable client enrollment,
+unattended runtime delivery, installed-account upgrades, reboot and physical
+mixed-device acceptance.
 An unsigned APPX conversion and embedded-file verification now pass on Windows;
 Microsoft company verification, the assigned Store identity and installed-package
 acceptance are still pending. Signed/notarized Mac and unsigned Windows desktop candidates are
@@ -230,12 +232,60 @@ Linux response parser is fixture-tested; native systemd installation remains
 unverified. The load-state properties follow the
 [systemd unit interface](https://www.freedesktop.org/software/systemd/man/latest/org.freedesktop.systemd1.html).
 
-- Run the managed archive checks directly on available machines. Docker Desktop is available locally for Linux runtime checks; a systemd VM is still needed for Linux service lifecycle acceptance, and the Windows PC is available for native checks. No CI run or push is needed for local checks.
+- Run managed archive checks directly on available machines. The current Mac and Windows runs are recorded below. The Docker CLI is present on this Mac, but its daemon is unavailable and Docker Desktop was not found during this session; Windows WSL is also unavailable. Linux service lifecycle acceptance needs a systemd VM or test machine. Earlier container results below remain historical evidence only.
 - Validate real installed-service start, restart, interruption and recovery on supported operating systems. Mac/Windows stopped-service supervisor migration exists; installed-account acceptance, Linux migration and unattended delivery remain open.
-- Exercise packaged providers with active work, authenticated relay reconnect and replacement. The default packaged test keeps work paused; active-shell checks cover drain/reconnect and receipt replay. The opt-in Codex queue check below covers continuation after replacement. These use synthetic versions; uncertain-work recovery, real service/account upgrades and other providers still need acceptance.
+- Complete installed-provider acceptance after the isolated Codex/Claude checks below. Active-shell and provider runs cover drain/reconnect and durable receipt replay with synthetic versions. Windows Claude cold restart needs fresh credentials; uncertain-work recovery and real service/account upgrades remain separate acceptance gates.
 - Assign immutable native/OTA release IDs through release automation and test actual support declarations using frozen released-client fixtures, including persisted-state compatibility. Validate full phone navigation, Android native status, account changes and reconnects against the hosted relay before enrollment.
 - Integrate the local signing tool into the explicit publication workflow after acceptance. Provision signing keys, feed hosting, key rotation and release channel enrollment. The managed candidate workflow intentionally cannot publish.
 - Ship the API control/readiness endpoint, then validate our own computers, testers and wider rollout. Implementation does not authorize publication, deployment or restarting the active user service.
+
+## Supervisor IPC-loss regression
+
+The new `--active-ai --control-loss --cold-restart` scenario exposed a process
+ownership bookkeeping bug in the older `d4e7c7c5` archive on both Mac and Windows.
+After inherited supervisor IPC was disconnected, the daemon finished its active
+turn and exited, but `ProcessRuntimeHost` kept reporting a live child while
+waiting for `close`. A separate Mac diagnostic observed `exit` code 0 and a free
+daemon lease while `close` never arrived. The competing host remained blocked
+throughout active work; the failure did not start overlapping daemons.
+
+Commit `80c0a5de` observes process `exit` as well as `close`, retaining the latter
+for launch failures that emit no exit event. The ownership-lock proof remains
+mandatory. Late close/error events from a retired child cannot clear or reject
+its replacement. All 25 process-host, supervisor and lifecycle tests passed, along
+with the daemon build. Logs: `.context/process-exit-tests.log`,
+`.context/process-exit-build.log` and `.context/diagnose-ipc-exit.log`.
+
+The replacement archive was built from clean commit
+`80c0a5de93c78d7f7662bd3d2544711fdbe0df1b`, tree
+`b0f2ae9e5f1e247237b806e11ba85e4619a58a58`, SHA-256
+`fa67a3ce537ce2b4cf76deac1c019e37b96d4df0e3a8b8743c9fbfe3c931f885`.
+Real Codex IPC-loss, same-session continuation, update, failed-start rollback and
+cold supervisor/journal recreation passed on macOS arm64 and Windows x64. Both
+observed the disconnected daemon exit with code 0 before resuming the queued
+turn in a new process. Both runs exited 0 and removed their disposable state and
+credential copies. Logs:
+`.context/managed-codex-control-loss-mac-80c0a5de.log` and
+`.context/windows-transfer/managed-codex-control-loss-80c0a5de.log`.
+
+The same candidate also passed Mac Claude `--active-ai --control-loss
+--cold-restart`, including same-session continuation and replay after rollback.
+The run exited 0 and its temporary access-only credential was removed. Log:
+`.context/managed-claude-control-loss-mac-80c0a5de.log`.
+
+Windows Claude's installed CLI reported `loggedIn: true`, but its access token
+remained expired. A subsequent tool-free, nonpersistent request through the
+installed native CLI failed with `OAuth session expired and could not be
+refreshed`. This confirms a fresh Windows Claude sign-in is needed for the next
+acceptance run; no copied refresh token was used. Logs:
+`.context/windows-transfer/claude-auth-status.log` and
+`.context/windows-transfer/claude-refresh-readiness.log`.
+
+These checks inject IPC loss while the fixture parent remains alive. They do
+not kill the OS supervisor, reboot the computer or replace an installed service.
+The later ordinary update occurs after both AI turns complete; active-work update
+drain remains covered by the separate checks below. The older frozen desktop
+installers do not contain this new daemon candidate. Nothing was published.
 
 ## Real Codex queue acceptance checkpoint
 
