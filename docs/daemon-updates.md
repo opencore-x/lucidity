@@ -218,10 +218,42 @@ upgrade checklist open until those checks and unattended delivery are complete.
 
 - Run the managed archive checks directly on available machines. Docker Desktop is available locally for Linux runtime checks; a systemd VM is still needed for Linux service lifecycle acceptance, and the Windows PC is available for native checks. No CI run or push is needed for local checks.
 - Validate real installed-service start, restart, interruption and recovery on supported operating systems. Mac/Windows stopped-service supervisor migration exists; installed-account acceptance, Linux migration and unattended delivery remain open.
-- Exercise packaged providers with active work, authenticated relay reconnect and replacement. The default packaged test keeps work paused; the optional active-shell check below covers drain and receipt replay. Both use synthetic versions; active AI queues and uncertain-work recovery still need acceptance.
+- Exercise packaged providers with active work, authenticated relay reconnect and replacement. The default packaged test keeps work paused; active-shell checks cover drain/reconnect and receipt replay. The opt-in Codex queue check below covers continuation after replacement. These use synthetic versions; uncertain-work recovery, real service/account upgrades and other providers still need acceptance.
 - Assign immutable native/OTA release IDs through release automation and test actual support declarations using frozen released-client fixtures, including persisted-state compatibility. Validate full phone navigation, Android native status, account changes and reconnects against the hosted relay before enrollment.
 - Integrate the local signing tool into the explicit publication workflow after acceptance. Provision signing keys, feed hosting, key rotation and release channel enrollment. The managed candidate workflow intentionally cannot publish.
 - Ship the API control/readiness endpoint, then validate our own computers, testers and wider rollout. Implementation does not authorize publication, deployment or restarting the active user service.
+
+## Real Codex queue acceptance checkpoint
+
+Managed candidate `d4e7c7c5dee0fc723d40d537157d86c824e9e802`, tree
+`d8a457ac19733315e484c03b6791a6f11914c7ca`, passed the opt-in `--active-ai`
+check on native Windows x64 (Node 22.23.5) and macOS arm64 (Node 22.17.0).
+Archive SHA-256:
+`b04aa84824aa60714e4cf6cc83065070cb4bd22b8d4f486305eff44085419008`.
+The archive was assembled from clean committed source and was not published.
+
+The real Codex 0.160.0 first turn completed while the update drained. Its already
+accepted follow-up resumed the same provider session after replacement. New work
+was rejected during the switch; both durable completion receipts replayed with
+the same text, session and sequence after replacement and deliberate broken-start
+rollback. Successful fixtures and their temporary authentication copies were
+removed after both runs exited 0. Logs:
+`.context/windows-transfer/managed-ai-d4e7c7c5.log` and
+`.context/managed-ai-mac-d4e7c7c5.log`.
+
+The preceding archive failed the Windows continuation with a provider-readiness
+error: restored work started before asynchronous provider discovery finished.
+The fix keeps accepted work queued and cancellable during discovery, then uses
+the normal availability guard for a completed failed check. All 41 room/queue
+tests and the daemon build passed, including regressions for successful
+discovery, cancellation while waiting and failed discovery.
+
+These checks use disposable Git workspaces, an isolated provider home with an
+existing authorized Codex login, a local authenticated relay and synthetic
+versions. They do not establish other-provider behavior, AI work across relay
+loss, uncertain-work recovery, historical release compatibility, production
+enrollment, real installed-account upgrades or reboot acceptance. See
+[npm acceptance instructions](../npm/README.md#building-a-release).
 
 ## Acceptance without CI
 
@@ -231,7 +263,7 @@ For Linux, run the same managed archive script inside Docker with only scripts, 
 
 Windows needs a Windows VM or machine for process/SQLite/file-lock behavior and the eventual background service integration. macOS mocks and a Linux container do not establish Windows support. The archive test can run there directly with Node and npm; CI is optional orchestration. The Windows PC now passes the active-shell runtime check below. This does not establish installed-service lifecycle acceptance for the same candidate.
 
-Independent work can continue now: extend the passing active-shell drain/reconnect acceptance to real AI queues and updater interruption; freeze actual client/state compatibility fixtures; and exercise the phone banner and mixed iPhone/iPad releases against a disposable local API/relay. Finish unattended supervisor delivery and real installed-account acceptance as separate changes. Production signing/feed setup, API deployment and tester bootstrap follow acceptance, not merely passing synthetic fixtures.
+Independent work can continue now: extend provider acceptance to connection loss and updater interruption; freeze actual client/state compatibility fixtures; and exercise the phone banner and mixed iPhone/iPad releases against a disposable local API/relay. Finish unattended supervisor delivery and real installed-account acceptance as separate changes. Production signing/feed setup, API deployment and tester bootstrap follow acceptance, not merely passing synthetic fixtures.
 
 The first Docker run passed packaged startup, replacement and failed-start rollback on emulated Linux x64 with Node 24.22.1. Archive SHA-256: `c8c3088ba9aefb84ae67a961d104de34596fee4b77bd2359bca46fcb562750cc`. The container was removed after exit 0; no production credentials or state were mounted. This is runtime coverage only, with the same paused-work and synthetic-version limits as the macOS run. Node 22 Linux coverage remains unverified: its image pull stalled in Docker's credential helper and was stopped; the cached Node 24 image ran successfully.
 

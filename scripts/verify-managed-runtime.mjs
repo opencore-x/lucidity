@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { createHash, generateKeyPairSync, sign } from 'node:crypto';
 import { createServer } from 'node:http';
-import { mkdtemp, mkdir, readFile, writeFile, rm, realpath } from 'node:fs/promises';
+import { mkdtemp, mkdir, readFile, writeFile, rm, realpath, copyFile, chmod } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { pathToFileURL, fileURLToPath } from 'node:url';
@@ -9,20 +9,25 @@ import { createRequire } from 'node:module';
 import { execFileSync } from 'node:child_process';
 import { setTimeout as delay } from 'node:timers/promises';
 import { activeShellAcceptance } from './managed-active-work.mjs';
+import { activeAiAcceptance } from './managed-ai-work.mjs';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
 const npmCli = process.env.TEST_NPM_CLI ?? process.env.npm_execpath;
 assert.ok(npmCli?.endsWith('npm-cli.js'), 'Run with npm or set TEST_NPM_CLI');
 const sourceManifest = JSON.parse(await readFile(join(root, 'npm/package.json'), 'utf8'));
-const activeWork = process.argv.includes('--active-work');
+const activeAi = process.argv.includes('--active-ai');
+const activeWork = activeAi || process.argv.includes('--active-work');
+assert.ok(!activeAi || process.env.TEST_CODEX_AUTH_FILE, '--active-ai requires TEST_CODEX_AUTH_FILE');
 const connectionLoss = process.argv.includes('--connection-loss');
-assert.ok(!connectionLoss || activeWork, '--connection-loss requires --active-work');
-const args = process.argv.slice(2).filter(arg => !['--active-work', '--connection-loss'].includes(arg));
-assert.ok(args.length <= 1 && !args[0]?.startsWith('--'), 'Usage: verify-managed-runtime.mjs [ARCHIVE] [--active-work [--connection-loss]]');
+assert.ok(!connectionLoss || (activeWork && !activeAi), '--connection-loss requires --active-work without --active-ai');
+const args = process.argv.slice(2).filter(arg => !['--active-work', '--connection-loss', '--active-ai'].includes(arg));
+assert.ok(args.length <= 1 && !args[0]?.startsWith('--'), 'Usage: verify-managed-runtime.mjs [ARCHIVE] [--active-work [--connection-loss] | --active-ai]');
 const archive = resolve(args[0] ?? join(root, `dist/npm-managed/opencorelabs-lucidity-${sourceManifest.version}.tgz`));
-const directory = await realpath(await mkdtemp(join(tmpdir(), 'lucidity-packaged-update-')));
+const parent = process.platform === 'win32' ? join(process.env.LOCALAPPDATA, 'LucidityAcceptance') : tmpdir();
+await mkdir(parent, { recursive: true });
+const directory = await realpath(await mkdtemp(join(parent, 'lucidity-packaged-update-')));
 const home = join(directory, 'home'), state = join(home, '.lucidity'), store = join(directory, 'runtimes');
-let host, journal, relay, active, activation;
+let host, journal, relay, active, activation, passed = false;
 const server = createServer((_req, res) => { res.writeHead(404, { 'Content-Type': 'application/json' }); res.end('{}'); });
 const listen = (server) => new Promise((done, reject) => { server.once('error', reject); server.listen(0, '127.0.0.1', done); });
 const close = (server) => new Promise((done) => server.close(done));
@@ -45,23 +50,34 @@ try {
   const { DaemonLease } = await module('daemonLease.js');
   const { uuidv7 } = require('uuidv7');
   await mkdir(state, { recursive: true });
+  if (activeAi) {
+    await mkdir(join(home, '.codex'), { mode: 0o700 });
+    await copyFile(process.env.TEST_CODEX_AUTH_FILE, join(home, '.codex/auth.json'));
+    await chmod(join(home, '.codex/auth.json'), 0o600);
+  }
   const workspace = join(directory, 'workspace'); await mkdir(workspace);
   execFileSync('git', ['init', '--quiet', workspace]);
+  if (activeAi) {
+    await writeFile(join(workspace, 'README.md'), 'Disposable AI queue acceptance workspace.\n');
+    execFileSync('git', ['-C', workspace, 'add', 'README.md']);
+    execFileSync('git', ['-C', workspace, '-c', 'user.name=Lucidity Acceptance', '-c', 'user.email=acceptance@example.invalid', 'commit', '--quiet', '-m', 'Initialize acceptance fixture']);
+  }
   await listen(server);
   const port = server.address().port;
   const chat = createServer(); await listen(chat); const chatPort = chat.address().port; await close(chat);
   const key = 'luc_packaged_acceptance_not_a_real_credential';
   await writeFile(join(state, 'config.json'), JSON.stringify({ apiUrl: `http://127.0.0.1:${port}`, apiKey: key,
     machineName: 'Packaged update acceptance', delivery: 'stdout', scheduledWork: false, weeklyReview: false,
+    ...(activeAi ? { codeProvider: 'codex', chatProvider: 'codex' } : {}),
     repos: [{ id: 'acceptance', path: workspace }], repoRoots: [], allowInPlace: true,
     capabilities: { tasks: false, memory: false, connected: false }, chatPort }), { mode: 0o600 });
   const marker = join(state, 'acceptance-preserve.txt'); await writeFile(marker, 'preserve local state');
   // Scope the JS home lookup to this child only, without changing HOME or the live daemon.
-  // Active mode submits only a controlled local shell command, never an AI request.
+  // Shell mode submits a controlled command; AI mode explicitly opts into two provider turns.
   const preload = join(directory, 'isolated-home.mjs');
   await writeFile(preload, `import os from 'node:os';\nimport { syncBuiltinESMExports } from 'node:module';\nos.homedir = () => ${JSON.stringify(home)};\nsyncBuiltinESMExports();\n`);
   const acknowledgements = [];
-  const replies = new Map();
+  const replies = new Map(), events = new Map();
   let connection;
   relay = new WebSocketServer({ server });
   relay.on('connection', (socket, request) => {
@@ -69,7 +85,9 @@ try {
     connection = socket;
     socket.on('message', (raw) => {
       const frame = JSON.parse(String(raw));
-      if (frame.requestId) replies.set(frame.requestId, frame);
+      if (frame.requestId) { replies.set(frame.requestId, frame);
+        if (activeAi) { const list = events.get(frame.requestId) ?? []; list.push(frame); events.set(frame.requestId, list); }
+      }
       if (frame.type === 'daemon_update_probe') {
         acknowledgements.push(frame.version);
         socket.send(JSON.stringify({ ...frame, type: 'daemon_update_ready' }));
@@ -131,17 +149,17 @@ try {
       env: { CODEX_HOME: join(home, '.codex'), CLAUDE_CONFIG_DIR: join(home, '.claude'),
         ANTHROPIC_API_KEY: undefined, OPENAI_API_KEY: undefined, CLAUDE_CODE_OAUTH_TOKEN: undefined },
     }),
-    execArgv: ['--import', pathToFileURL(preload).href], startupTimeoutMs: 30_000,
+    execArgv: ['--import', pathToFileURL(preload).href], startupTimeoutMs: 30_000, drainTimeoutMs: activeAi ? 240_000 : undefined,
   });
   // Exercise real packaged startup, relay readiness, shutdown and persisted state.
-  // Default mode never opens admission. Active mode exercises the packaged shell path.
+  // Default mode never opens admission. Active modes exercise shell or opted-in AI work.
   const pausedHost = { start: (version) => host.start(version), stop: () => host.stop(), quiesce: () => host.quiesce(), resume: async () => {} };
   const phases = [];
   const supervisor = new UpdateSupervisor(journal, activeWork ? host : pausedHost, {
     environment, onStatus: status => phases.push(status.phase),
   });
   await supervisor.boot(); assert.equal(host.ready, true);
-  if (activeWork) active = await activeShellAcceptance({ workspace, uuidv7, replies, socket: () => connection });
+  if (activeWork) active = await (activeAi ? activeAiAcceptance : activeShellAcceptance)({ workspace, uuidv7, replies, events, socket: () => connection });
   if (connectionLoss) await active.reconnect(disconnectRelay);
   journal.recordClient({ deviceId: 'acceptance-phone', releaseId: 'fixture-1' });
   journal.recordStaged(releases[1], environment);
@@ -165,16 +183,23 @@ try {
   await host.quiesce(); await host.stop();
   assert.equal(host.hasProcess, false);
   if (connectionLoss) console.log('Relay disconnect/reconnect preserved active work and saved completion receipts across replacement.');
-  console.log(`Packaged startup, replacement and failed-start rollback passed on ${process.platform}/${process.arch}. ${activeWork ? 'Active shell drain, admission blocking and persisted duplicate suppression passed.' : 'Work stayed paused.'} Real daemon code used an isolated home and local relay; no AI requests or production service changes.`);
+  if (activeAi) console.log('Real-provider queue acceptance passed; isolated account state, synthetic versions and local relay.');
+  else console.log(`Packaged startup, replacement and failed-start rollback passed on ${process.platform}/${process.arch}. ${activeWork ? 'Active shell drain, admission blocking and persisted duplicate suppression passed.' : 'Work stayed paused.'} Real daemon code used an isolated home and local relay; no AI requests or production service changes.`);
+  passed = true;
+} catch (error) {
+  console.error('Acceptance failed:', error);
+  throw error;
 } finally {
   await active?.release();
   await activation?.catch(() => {});
   await host?.quiesce().catch(() => {});
   let stopped = true;
   try { await host?.stop(); } catch { stopped = false; }
+  if (activeAi) await rm(join(home, '.codex/auth.json'), { force: true });
   journal?.close();
   for (const socket of relay?.clients ?? []) socket.terminate();
   relay?.close(); server.closeAllConnections(); await close(server);
-  if (stopped) await rm(directory, { recursive: true, force: true });
+  if (stopped && passed) await rm(directory, { recursive: true, force: true, maxRetries: 10, retryDelay: 500 });
+  else if (stopped) console.error(`Retained failed acceptance diagnostics at ${directory}`);
   else { console.error(`Could not prove child exit; retained ${directory}`); process.exitCode = 1; }
 }
