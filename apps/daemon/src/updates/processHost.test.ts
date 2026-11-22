@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, readFileSync, rmSync, existsSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync, existsSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { fileURLToPath } from 'node:url';
@@ -37,7 +37,7 @@ async function fixture(run: (host: ProcessRuntimeHost, trace: () => { event: str
     resolveRuntime: async (version) => ({ entry: fileURLToPath(new URL(env['TEST_MANAGED_STARTUP'] ? './__fixtures__/managedStartup.ts' : './__fixtures__/managedDaemon.ts', import.meta.url)), cwd: env['TEST_BAD_CWD'] ? join(directory, 'absent') : directory,
       env: { TEST_TRACE: tracePath, TEST_CONFIG: config, TEST_VERSION: version, ...env } }),
     assertStopped: () => { const lease = new DaemonLease(config); lease.close(); },
-    execArgv: ['--import', fileURLToPath(import.meta.resolve('tsx'))],
+    execArgv: ['--import', import.meta.resolve('tsx')],
     startupTimeoutMs: 5_000, commandTimeoutMs: 2_000, drainTimeoutMs: 2_000, ...timeouts,
   });
   try { await run(host, trace, directory); }
@@ -128,14 +128,17 @@ test('concurrent launch attempts cannot start two children', () => fixture(async
 }));
 
 test('supervisor death closes admission and lets the orphan finish active work before exit', () => fixture(async (host, trace, directory) => {
+  const release = join(directory, 'finish-active-work');
   const child = fork(fileURLToPath(new URL('./__fixtures__/crashingSupervisor.ts', import.meta.url)), [], {
-    cwd: directory, execArgv: ['--import', fileURLToPath(import.meta.resolve('tsx'))], stdio: 'ignore',
-    env: { ...process.env, TEST_CONFIG: join(directory, 'config'), TEST_TRACE: join(directory, 'trace'), TEST_VERSION: '0.10.0', TEST_WORK_MS: '600' },
+    cwd: directory, execArgv: ['--import', import.meta.resolve('tsx')], stdio: 'ignore',
+    env: { ...process.env, TEST_CONFIG: join(directory, 'config'), TEST_TRACE: join(directory, 'trace'), TEST_VERSION: '0.10.0', TEST_WORK_MS: '600', TEST_WORK_RELEASE: release },
   });
   const exit = await new Promise<number | null>((resolve, reject) => { child.once('exit', resolve); child.once('error', reject); });
   assert.equal(exit, 77);
   // Parent death is not proof of daemon death: its work and ownership are still alive.
-  await assert.rejects(host.start('0.10.0'), /already running/);
+  try { await assert.rejects(host.start('0.10.0'), /already running/); }
+  catch (error) { throw new Error(`Orphan ownership trace: ${JSON.stringify(trace())}`, { cause: error }); }
+  writeFileSync(release, 'finish');
   const deadline = Date.now() + 5_000;
   while (!trace().some((event) => event.event === 'shutdown') && Date.now() < deadline)
     await new Promise((resolve) => setTimeout(resolve, 20));
@@ -160,7 +163,7 @@ test('readiness timeout during initialization shuts down without admitting work'
 
 test('parent disconnect during managed startup waits for initialization and closes the lease', () => fixture(async (host, trace, directory) => {
   const child = fork(fileURLToPath(new URL('./__fixtures__/managedStartup.ts', import.meta.url)), [], {
-    cwd: directory, execArgv: ['--import', fileURLToPath(import.meta.resolve('tsx'))], stdio: ['ignore', 'ignore', 'ignore', 'ipc'],
+    cwd: directory, execArgv: ['--import', import.meta.resolve('tsx')], stdio: ['ignore', 'ignore', 'ignore', 'ipc'],
     env: { ...process.env, LUCIDITY_SUPERVISOR_TOKEN: '31ad44cd-499c-4cff-a2ad-7eb6b8d55c19', TEST_CONFIG: join(directory, 'config'), TEST_TRACE: join(directory, 'trace'), TEST_VERSION: '0.10.0', TEST_INITIALIZE_MS: '500' },
   });
   const exited = new Promise<number | null>((resolve, reject) => { child.once('exit', resolve); child.once('error', reject); });

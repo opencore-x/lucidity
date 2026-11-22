@@ -231,7 +231,7 @@ test('handover drains a real IPC child and releases its real lease before cancel
         env: { TEST_TRACE: tracePath, TEST_CONFIG: config, TEST_VERSION: version, TEST_WORK_MS: '150' } };
     },
     assertStopped: () => { const lease = new DaemonLease(config); lease.close(); },
-    execArgv: ['--import', fileURLToPath(import.meta.resolve('tsx'))],
+    execArgv: ['--import', import.meta.resolve('tsx')],
     startupTimeoutMs: 5000, drainTimeoutMs: 5000, commandTimeoutMs: 5000,
   });
   const service = new UpdateService({ ...f.options, host,

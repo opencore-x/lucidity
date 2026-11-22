@@ -1,4 +1,4 @@
-import { fork, type ChildProcess } from 'node:child_process';
+import { fork, type ChildProcess, type ForkOptions, type SpawnOptions } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { isAbsolute } from 'node:path';
 import { ControlReplySchema, type ControlReply } from './processControl.js';
@@ -77,9 +77,14 @@ export class ProcessRuntimeHost implements RuntimeHost {
     void ready.catch(() => {});
     let child: ChildProcess;
     try {
-      child = fork(runtime.entry, [], { cwd: runtime.cwd, execPath: process.execPath,
+      // fork forwards spawn options; the Node 20 type baseline omits windowsHide.
+      const options: ForkOptions & Pick<SpawnOptions, 'windowsHide'> = { cwd: runtime.cwd, execPath: process.execPath,
         execArgv: this.options.execArgv ?? [], stdio: ['ignore', 'inherit', 'inherit', 'ipc'],
-        env: { ...process.env, ...runtime.env, LUCIDITY_SUPERVISOR_TOKEN: this.token, LUCIDITY_SUPERVISOR_CAPABILITIES: '1' } });
+        // Windows otherwise kills the child when its Node parent exits. Retain
+        // inherited IPC so parent loss closes admission and drains active work.
+        detached: process.platform === 'win32', windowsHide: true,
+        env: { ...process.env, ...runtime.env, LUCIDITY_SUPERVISOR_TOKEN: this.token, LUCIDITY_SUPERVISOR_CAPABILITIES: '1' } };
+      child = fork(runtime.entry, [], options);
     } catch (error) {
       this.state = 'stopped';
       this.rejectPending(new Error('Could not launch daemon process', { cause: error }));
