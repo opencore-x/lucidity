@@ -239,6 +239,11 @@ async function createWindow() {
 
 app.whenReady().then(async () => {
   nativeTheme.themeSource = 'dark';
+  app.setAboutPanelOptions({
+    applicationName: identity.name,
+    applicationVersion: app.getVersion(),
+    iconPath: path.join(__dirname, '../assets/icon.png'),
+  });
   protocol.handle('lucidity-code', async (request) => {
     const url = new URL(request.url);
     if (DEV_ORIGIN) {
