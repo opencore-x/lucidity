@@ -1,6 +1,6 @@
 # Chat attachments
 
-Contract for the daemon-owned attachment store, written before the backend landed so the mobile and desktop clients can be built against it. Everything under **Protocol** is the wire and type contract; the file layout and retention rules describe the daemon. Earlier behaviour (iCloud `Artifacts/`, the seven-day `files/` cache, `artifact` events) is replaced, not migrated: old chat attachments stay where they were and are not readable through the new commands.
+Contract and implementation notes for the daemon-owned attachment store and its mobile/desktop clients. Everything under **Protocol** is the wire and type contract; the file layout and retention rules describe the daemon. Earlier behaviour (iCloud `Artifacts/`, the seven-day `files/` cache, `artifact` events) is replaced, not migrated: old chat attachments stay where they were and are not readable through the new commands.
 
 **What changes.** Every file, photo or video a person attaches in Code or Ask, and every file an agent delivers with `attach_file`, lands in one account-scoped store on the paired computer: `~/.lucidity/attachments/<accountHash>/`. Accepted content stays until someone deletes it. Only abandoned uploads and unreferenced imports expire. Clients hold references (`ChatAttachment`) in history and read bytes on demand, in bounded chunks, either over the relay or over the daemon's loopback route when they run on the same computer. Notes and Journal are untouched; `attach_file` no longer writes into the Notes vault.
 
@@ -43,7 +43,7 @@ Pipelining is a client decision, bounded by the start receipt: send up to `inFli
 
 Durability is unchanged where it matters: a finished upload is verified against the client's digest, fsynced and renamed into place before `ready` is answered. Partial bytes are no longer fsynced per chunk; a crash before `finish` just lowers the offset `start` reports.
 
-The same `fileId` is the attachment `id`. Clients may upload while composing and reference the ids later in `uploadedImages` (Code and Ask) and `uploadedFiles` (Code).
+The same `fileId` is the attachment `id`. Clients upload while composing and reference the ids later in `uploadedImages` and `uploadedFiles` (Code and Ask).
 
 ### Reading (relay `attachment-read`, loopback `/attachments/read`)
 
@@ -82,14 +82,14 @@ The MCP tool keeps its signature, `attach_file(path, project?, caption?)`, and r
 On the daemon's local server (`127.0.0.1`, port in `~/.lucidity/editor-endpoint.json`, bearer token in `~/.lucidity/chat-token`), three `POST` routes with `Content-Type: application/json`, `Authorization: Bearer <token>`, `X-Lucidity-Computer: <computerId>`, no `Origin` header, **and one proof of the signed-in account**. The token file only proves access to the local user account, and a desktop signed into a different Lucidity account on the same machine can read it, so each request must also carry one of:
 
 - `X-Lucidity-Account: sha256(apiUrl + "\n" + apiKey)`, for a process that holds the pairing key (the MCP server sends this, like `/agents`).
-- `X-Lucidity-Attachment-Session: <token>`, for a desktop or other client that never sees the key. The client sends `{ kind: 'attachment-session' }` over the relay and receives `{ kind: 'attachment-session', token, expiresAt }`; the daemon mints it only for a device the relay admitted to this account's room, so holding it proves the account. Tokens live one hour, at most 64 at once, and are not refreshed on use: ask for a new one before `expiresAt`, and treat a 403 as the cue to re-mint once and otherwise fall back to the relay. Observers may request a session (it is a read-only kind).
+- `X-Lucidity-Attachment-Session: <token>`, for a desktop or other client that never sees the key. The client sends `{ kind: 'attachment-session' }` over the relay and receives `{ kind: 'attachment-session', token, expiresAt }`; the daemon mints it only for a device the relay admitted to this account's room, so holding it proves the account. Tokens live one hour, at most 64 at once, and are not refreshed on use: ask for a new one before `expiresAt`, and discard the proof after a loopback failure before retrying locally; the current request can fall back to the relay. Observers may request a session (it is a read-only kind).
 
 Desktop binding, exactly:
 
 1. Read `~/.lucidity/editor-endpoint.json` (`{ version: 1, computerId, port }`) and `~/.lucidity/chat-token`. Use the loopback only while relay presence shows `presence.computer.id === computerId`, the same gate `connection.ts` applies to editor reads.
 2. Send `{ id, kind: 'attachment-session' }` on the room socket. Keep `token` and `expiresAt` from the `attachment-session` reply in memory for this account only; drop them on sign-out or account switch.
 3. Every loopback request carries `Authorization: Bearer <chat-token>`, `X-Lucidity-Computer: <computerId>`, `X-Lucidity-Attachment-Session: <token>`, `Content-Type: application/json`, and no `Origin`.
-4. On 401 or 403, re-mint once; if that fails, use the relay for the request. Before `expiresAt`, mint again. There is no refresh on use.
+4. On a loopback failure, discard the proof, fall back to the relay and wait five seconds before trying loopback again with a fresh proof. Refresh a cached proof thirty seconds before `expiresAt`. There is no refresh on use.
 
 The daemon side is `apps/daemon/src/chat/server.ts` (`/attachments/*` checks) and `apps/daemon/src/attachments/sessions.ts`.
 
@@ -131,3 +131,13 @@ History references live in `runtime.sqlite`, which retains frames. The JSONL tur
 ## Out of scope
 
 Person-to-person messages stay text only. Inline `images` and `files` in a request (the legacy base64 fields) still work for the model but are not stored as attachments; clients should upload instead. No cloud replica, no public URL, no cross-computer fetch: a client offline from the computer shows what it cached.
+
+## Client behaviour and verification
+
+- Mobile starts photo, document and video uploads on selection. Send joins the existing upload, including its progress, instead of sending the same bytes again. Photo preparation still uses the existing resized JPEG path; videos keep their separate upload/inspection protocol. A changed account or selected computer invalidates the draft's prepared references.
+- Desktop uses the local routes only for the selected computer after the relay proves the account. Messages, control and history still use the relay. Photos and documents negotiate bounded relay batches (up to four 1 MiB chunks); local HTTP uses one chunk at a time to preserve ordering.
+- Mobile and desktop verify downloaded bytes against the attachment's SHA-256 before publishing a cache entry. Their cache identities include account, computer, turn and attachment. Concurrent opens share one download; a tombstone revokes a cached entry and blocks a late download from recreating it.
+- Mobile keeps up to 512 MiB of completed cached files, desktop up to 1 GiB, evicting older copies. Eviction never deletes the daemon's durable original. Cached files remain usable when the computer is offline; an uncached file waits for that computer to return.
+- Desktop supports thumbnail hover and click-to-open images, video/PDF viewing and saving files. Mobile supports tap-to-open images, video playback and document sharing. Agent screenshot handoffs preserve original image indexes when another image is deleted.
+
+Local verification on 22 November 2026 covered mobile typechecking and targeted tests, desktop typechecking/build/browser interactions, and daemon/runtime/MCP/relay checks. `node --import tsx --test scripts/local-attachments-check.mjs` from `apps/desktop` exercises the actual local HTTP route, desktop upload/download and cached reopening after its isolated daemon stops. No installed daemon was restarted and no mobile build or publication was performed. Native iPhone/iPad and Windows acceptance remains outstanding, including device switching, video/PDF opening and offline cache behaviour.
