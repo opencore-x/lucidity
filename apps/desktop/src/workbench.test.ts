@@ -2800,6 +2800,7 @@ test('Stop gives immediate feedback, retries lost delivery and shares repeated c
     const d = f.desktop(); await until(() => !!d.current() && !d.current().historyLoading);
     d.client.takeControl(); await until(() => !!d.current().canSend);
     await d.workbench.call('send', { workspaceId: d.current().id, text: 'Work' });
+    await until(() => d.current().hasActiveTurn);
     let attempts = 0;
     f.onCancel(id => { if (++attempts === 2) f.append(id, { type: 'cancelled' }); });
     const stop = d.workbench.call('stop', { workspaceId: d.current().id });
@@ -2823,6 +2824,7 @@ for (const outcome of ['done', 'offline', 'computer'] as const) test(`pending St
     const d = f.desktop(); await until(() => !!d.current() && !d.current().historyLoading);
     d.client.takeControl(); await until(() => !!d.current().canSend);
     await d.workbench.call('send', { workspaceId: d.current().id, text: 'Work' });
+    await until(() => d.current().hasActiveTurn);
     f.onCancel(() => {});
     const stop = d.workbench.call('stop', { workspaceId: d.current().id });
     const settled = outcome === 'done' ? stop : assert.rejects(stop, /confirmed|changed/);

@@ -111,7 +111,7 @@ test('pending queue deliveries show their status and keep recovery actions reach
   }));
   const pending = render(false);
   assert.match(pending, /Sending to Mac mini/);
-  assert.match(pending, /aria-label="Edit queued message"[^>]*disabled/);
+  assert.match(pending, /<button(?=[^>]*aria-label="Edit queued message")(?=[^>]*disabled)[^>]*>/);
   assert.doesNotMatch(pending, />Try again</);
   const failed = render(true);
   assert.match(failed, /Delivery needs attention/);
