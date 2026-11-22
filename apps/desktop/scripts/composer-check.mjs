@@ -60,6 +60,7 @@ let queuedRuns = [], queuedImages = [], rejectWithdrawal = false, finishWithdraw
 const queueActions = [], steers = [];
 let holdSteer = false, confirmSteer;
 let rejectSteer = false;
+let unavailableSteer = false;
 const stopRequests = [];
 let confirmStop;
 connection.client = { watchTurn() {}, unwatchTurn() {}, send(request) {
@@ -102,7 +103,8 @@ connection.client = { watchTurn() {}, unwatchTurn() {}, send(request) {
   if (request.kind === 'steer') {
     steers.push(request);
     if (holdSteer) await new Promise(resolve => { confirmSteer = resolve; });
-    return { kind: 'control', accepted: !rejectSteer, message: rejectSteer ? 'Fixture steering rejected' : undefined };
+    return { kind: 'control', accepted: !rejectSteer && !unavailableSteer, message: unavailableSteer
+      ? 'This turn cannot accept a correction now. Queue a new message instead.' : rejectSteer ? 'Fixture steering rejected' : undefined };
   }
   if (request.kind === 'queue-control') {
     queueActions.push(request.action);
@@ -687,7 +689,7 @@ try {
     { requestId: '01900000-0000-7000-8000-000000000011', prompt: 'Edit this follow-up with its image', terminated: false, frames: [{ seq: 1, type: 'queue_state', state: 'queued' }] },
     { requestId: '01900000-0000-7000-8000-000000000012', prompt: 'Send this while paused', terminated: false, frames: [{ seq: 1, type: 'queue_state', state: 'queued' }] },
   ];
-  connection.view.presence.runtime = { protocol: 1, features: ['code', 'models', 'queue-control', 'queue-draft', 'queue-pause', 'steer', 'steer-images'],
+  connection.view.presence.runtime = { protocol: 1, features: ['code', 'models', 'queue-control', 'queue-draft', 'queue-pause', 'steer', 'steer-images', 'steer-unavailable-receipt'],
     permissions: ['coding'], defaults: { chat: 'claude', code: 'claude' }, providers: {
       claude: { auth: 'authenticated', allowance: 'unknown' }, codex: { auth: 'authenticated', allowance: 'unknown' },
     } };
@@ -820,6 +822,23 @@ try {
   assert.equal(sent.at(-1).prompt, 'A normal follow-up'); assert.equal(sent.at(-1).queue, true);
   assert.equal(steers.length, 3, 'plain Enter keeps queue semantics');
   console.log('PASS: Cmd+Enter sends images to the active turn, Enter queues, rejected steering retains text/images and typing during delivery preserves the new draft.');
+  await call('Input.insertText', { text: 'Correction during turn completion' });
+  await until(() => evaluate(`!document.querySelector('.send-button').disabled`));
+  await drop([screenshot]);
+  await until(() => evaluate(`!!document.querySelector('.composer-image') && !document.querySelector('.send-button').disabled`));
+  const beforeUnavailable = sent.length;
+  const correctionDraft = (await measure()).draft;
+  unavailableSteer = true;
+  await enter(4);
+  await until(() => sent.length === beforeUnavailable + 1);
+  await until(() => evaluate(`!document.querySelector('.composer-image') && document.querySelector('.composer-editor').getAttribute('data-draft') === ''`));
+  unavailableSteer = false;
+  assert.equal((await measure()).draft, '', 'an unavailable turn queues the captured message instead of restoring the composer');
+  assert.equal(sent.at(-1).prompt, correctionDraft);
+  assert.equal(sent.at(-1).queue, true);
+  assert.deepEqual(sent.at(-1).images, sent[0].images);
+  assert.equal(await evaluate(`document.body.textContent.includes('This turn cannot accept a correction now.')`), false);
+  console.log('PASS: Cmd+Enter queues text and images when the active turn rejects steering as unavailable.');
   // Withhold acceptance to reproduce the image remaining in the composer while queued.
   await evaluate(`document.querySelector('.composer-editor').focus()`);
   await call('Input.insertText', { text: 'Queued screenshot message' });

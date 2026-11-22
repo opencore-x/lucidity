@@ -67,7 +67,7 @@ async function fixture(navigation = false, imagePreviews = false, resume = 'cano
   let holdSteer: ((finish: (accepted: boolean) => void) => void) | undefined;
   let muteQueuePush = false;
   const presence = (readOnly = true) => ({ type: 'presence' as const, readOnly, daemonConnected: true,
-    runtime: { protocol: 1, features: ['code', ...(repliesAvailable ? ['message-replies'] : []), 'file-attachments', ...(imageUploadsAvailable ? ['file-upload', 'image-uploads'] : []), 'models', 'workspace-io', 'queue-control', 'queue-status', ...(queuePauseAvailable ? ['queue-pause'] : []), ...(deliverySupport ? ['durable-delivery'] : []), ...(shellSupport ? ['shell-commands', 'shell-receipts'] : []), ...(draftsAvailable ? ['queue-draft'] : []), ...(steeringAvailable ? ['steer'] : []), ...(imageSteeringAvailable ? ['steer-images'] : []), ...(imagePreviews ? ['image-preview'] : [])], permissions: ['coding'], defaults: { chat: 'claude' as const, code: 'claude' as const }, providers },
+    runtime: { protocol: 1, features: ['code', ...(repliesAvailable ? ['message-replies'] : []), 'file-attachments', ...(imageUploadsAvailable ? ['file-upload', 'image-uploads'] : []), 'models', 'workspace-io', 'queue-control', 'queue-status', ...(queuePauseAvailable ? ['queue-pause'] : []), ...(deliverySupport ? ['durable-delivery'] : []), ...(shellSupport ? ['shell-commands', 'shell-receipts'] : []), ...(draftsAvailable ? ['queue-draft'] : []), ...(steeringAvailable ? ['steer', 'steer-unavailable-receipt'] : []), ...(imageSteeringAvailable ? ['steer-images'] : []), ...(imagePreviews ? ['image-preview'] : [])], permissions: ['coding'], defaults: { chat: 'claude' as const, code: 'claude' as const }, providers },
     computer: { id: computer, name: 'Fixture host', pairedAt: new Date().toISOString(), lastSeenAt: new Date().toISOString() } });
   const broadcast = (frame: RoomFrame) => { for (const socket of wss.clients) if (socket.readyState === 1) socket.send(JSON.stringify(frame)); };
   const append = (id: string, event: RoomFrame) => {
@@ -2917,6 +2917,64 @@ test('notification recovery probes work admission with a read, never retrying a 
     d.setWorkReady(false);
     assert.deepEqual(await d.workbench.call('notificationHealth'), { available: false });
     assert.equal(requests.length, 2);
+  } finally { await f.close(); }
+});
+
+for (const outcome of ['unavailable', 'legacy-unavailable', 'accepted', 'timeout', 'other-rejection', 'strict'] as const) test(`composer steering queues only a confirmed unavailable turn: ${outcome}`, async () => {
+  const f = await fixture();
+  try {
+    const d = f.desktop(); await until(() => !!d.current() && !d.current().historyLoading);
+    d.client.takeControl(); await until(() => !!d.current().canSend);
+    const workspaceId = d.current().id;
+    await d.workbench.call('send', { workspaceId, text: 'Current work' });
+    const targetId = String(f.requests.find(r => r.kind === 'code')!.id);
+    const original = d.client.request.bind(d.client);
+    if (outcome === 'legacy-unavailable') {
+      const features = d.client.presence!.runtime!.features;
+      features.splice(features.indexOf('steer-unavailable-receipt'), 1);
+    }
+    let attempts = 0;
+    d.client.request = async input => {
+      if (input.kind !== 'steer') return original(input);
+      attempts++;
+      if (outcome === 'accepted') return original(input);
+      if (outcome === 'timeout') throw new RoomRequestTimeoutError(input);
+      return { kind: 'control', requestId: input.id, accepted: false, message: outcome === 'other-rejection'
+        ? 'Attachment access denied.' : 'This turn cannot accept a correction now. Queue a new message instead.' };
+    };
+    const images = [{ name: 'Screenshot.png', mediaType: 'image/png', dataBase64: 'aGVsbG8=' }];
+    const sending = d.workbench.call('steer', { workspaceId, text: 'Use this screenshot', images, queueIfUnavailable: outcome !== 'strict' });
+    if (outcome === 'unavailable' || outcome === 'accepted') await sending;
+    else await assert.rejects(sending);
+    assert.equal(attempts, 1, 'never retry the steering mutation');
+    const followups = f.requests.filter(r => r.kind === 'code' && r.id !== targetId);
+    assert.equal(followups.length, Number(outcome === 'unavailable'));
+    if (outcome === 'unavailable') {
+      assert.equal(followups[0].prompt, 'Use this screenshot');
+      assert.equal(followups[0].afterRequestId, targetId);
+      assert.deepEqual(followups[0].images, images);
+      assert.equal(d.current().queue.filter(item => item.text === 'Use this screenshot').length, 1);
+      assert.equal(d.current().messages.filter(item => item.text === 'Use this screenshot').length, 0, 'the rejected provisional correction is removed');
+    }
+    assert.equal(d.current().messages.some(message => message.delivery), false);
+  } finally { await f.close(); }
+});
+
+test('composer steering sends normally if its target finished before the command arrived', async () => {
+  const f = await fixture();
+  try {
+    const d = f.desktop(); await until(() => !!d.current() && !d.current().historyLoading);
+    d.client.takeControl(); await until(() => !!d.current().canSend);
+    const workspaceId = d.current().id;
+    await d.workbench.call('send', { workspaceId, text: 'Current work' });
+    const targetId = String(f.requests.find(r => r.kind === 'code')!.id);
+    f.append(targetId, { type: 'done', text: 'Finished' });
+    await until(() => !d.current().hasActiveTurn);
+    await d.workbench.call('steer', { workspaceId, text: 'One more thing', queueIfUnavailable: true });
+    assert.equal(f.requests.filter(r => r.kind === 'steer').length, 0);
+    const followup = f.requests.filter(r => r.kind === 'code').at(-1)!;
+    assert.equal(followup.prompt, 'One more thing');
+    assert.equal(followup.afterRequestId, undefined);
   } finally { await f.close(); }
 });
 

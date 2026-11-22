@@ -80,9 +80,10 @@ export type { ApiClient, ApiClientConfig } from './client.js';
 
 export { ClaudeAgentExecutor, CLAUDE_AGENT_SDK_VERSION } from './executor/claudeAgent.js';
 export { CodexExecutor } from './executor/codex.js';
-export { CODEX_RUNTIME_VERSION } from './executor/codexRpc.js';
+export { TurnNotRunningError } from './executor/liveTurns.js';
+export { CODEX_RUNTIME_VERSION, CodexRpcError } from './executor/codexRpc.js';
 export { ProviderRouter, encodeSession, decodeSession } from './executor/providerRouter.js';
-export type { AgentProvider, ExecutorApproval, ExecutorModel, ProviderRunRef, ProviderInspection } from './executor/types.js';
+export type { SteeringState, AgentProvider, ExecutorApproval, ExecutorModel, ProviderRunRef, ProviderInspection } from './executor/types.js';
 export { HealthAwareExecutor, providerFailure } from './executor/health.js';
 export { ProviderFallback } from './executor/fallback.js';
 export type { ProviderMove } from './executor/fallback.js';

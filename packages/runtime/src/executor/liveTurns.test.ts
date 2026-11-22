@@ -61,3 +61,31 @@ test('shutdown interrupts turns but waits for each owner to release its provider
   assert.equal(disposed, true);
   await turns.dispose();
 });
+
+for (const finish of ['ready', 'abort', 'close'] as const) test(`starting corrections wait for provider readiness and settle on ${finish}`, async () => {
+  const turns = new LiveTurns();
+  const received: string[] = [];
+  const turn = turns.open({ requestId: 'starting', userPrompt: 'work' }, async text => { received.push(text); }, { waitForReady: true });
+  assert.equal(turns.state('starting'), 'starting');
+  let settled = false;
+  const correction = turns.steer('starting', 'Keep the original design');
+  void correction.then(() => { settled = true; }, () => { settled = true; });
+  try {
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(settled, false);
+    assert.deepEqual(received, []);
+    if (finish === 'ready') turn.ready();
+    else if (finish === 'abort') turns.interrupt('starting');
+    else turn.close();
+    if (finish === 'ready') {
+      await correction;
+      assert.equal(turns.state('starting'), 'active');
+      assert.deepEqual(received, ['Keep the original design']);
+    } else {
+      await assert.rejects(correction, { name: 'AbortError' });
+      assert.equal(turns.state('starting'), finish === 'abort' ? 'stopped' : 'not_running');
+      assert.deepEqual(received, []);
+    }
+  } finally { turn.close(); }
+  assert.equal(turns.state('starting'), 'not_running');
+});

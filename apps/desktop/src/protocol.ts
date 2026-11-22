@@ -272,7 +272,7 @@ export interface Requests extends ChatRequests, TaskRequests, NotesRequests, Com
   pastedText: { input: { workspaceId: string; requestId: string; index: number; offset?: number; limit?: number }; output: { text: string; nextOffset?: number } };
   messageImage: { input: { workspaceId: string; requestId: string; steeringId?: string; index: number }; output: string };
   send: { input: { workspaceId: string; text: string; replyTo?: ConversationSource; images?: HarnessImage[]; files?: HarnessFile[]; uploadedFiles?: import('./documentTypes.js').UploadedDocument[] }; output: Snapshot };
-  steer: { input: { workspaceId: string; text: string; images?: HarnessImage[]; files?: HarnessFile[]; uploadedFiles?: import('./documentTypes.js').UploadedDocument[] }; output: Snapshot };
+  steer: { input: { workspaceId: string; text: string; images?: HarnessImage[]; files?: HarnessFile[]; uploadedFiles?: import('./documentTypes.js').UploadedDocument[]; queueIfUnavailable?: boolean }; output: Snapshot };
   stop: { input: { workspaceId: string }; output: Snapshot };
   approve: {
     input: { workspaceId: string; approvalId: string; allow: boolean };

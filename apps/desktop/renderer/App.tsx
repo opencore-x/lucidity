@@ -856,7 +856,7 @@ export function App({ active = true, modeSwitcher, personalContent, onActivateCo
     setImages(current => ({ ...current, [id]: [] }));
     const state = await act(() => shellCommand !== undefined
       ? api.request('shellStart', { workspaceId: id, command: shellCommand })
-      : steer && !tag ? api.request('steer', input) : api.request('send', input));
+      : steer && !tag ? api.request('steer', { ...input, queueIfUnavailable: true }) : api.request('send', input));
     if (state) {
       setSnapshot(state);
     } else {
