@@ -2951,6 +2951,33 @@ for (const accepted of [true, false]) test(`steering appears before its ${accept
   } finally { finish?.(false); await f.close(); }
 });
 
+test('plan updates use the selected workspace, require control and receive pushed revisions', async () => {
+  const f = await fixture(true);
+  try {
+    const d = f.desktop(); await until(() => !!d.current() && !d.current().historyLoading);
+    const workspaceId = d.current().id;
+    const update = { mutationId: uuidv7(), revision: 1, upsert: [{ id: 'one', status: 'working' as const }] };
+    await assert.rejects(d.workbench.call('updateWorktreePlan', { workspaceId, update }), /action was not sent/);
+    d.client.takeControl(); await until(() => !!d.current().canSend);
+    const original = d.client.request.bind(d.client);
+    const plan = { revision: 2, title: 'Ship', retired: false, items: [{ id: 'one', text: 'Verify', status: 'working' as const }], updatedAt: new Date().toISOString(), updatedBy: 'agent' as const };
+    d.client.request = async input => {
+      if (input.kind === 'workspaces' && input.command.action === 'plan-update') {
+        assert.equal(input.command.repoId, 'repo');
+        assert.equal(input.command.workerId, undefined);
+        assert.deepEqual(input.command.planUpdate, update);
+        return { kind: 'workspaces', requestId: input.id, snapshot: { workers: [], plan } };
+      }
+      return original(input);
+    };
+    assert.deepEqual(await d.workbench.call('updateWorktreePlan', { workspaceId, update }), plan);
+    f.workspaceUpdate({ workers: [], scope: { repoIds: ['repo'], revision: 20 }, planRevisions: [{ repoId: 'repo', revision: 2 }] });
+    await until(() => d.current().planRevision === 2);
+    f.workspaceUpdate({ workers: [], scope: { repoIds: ['repo'], revision: 21 }, planRevisions: [] });
+    await until(() => d.current().planRevision === 0);
+  } finally { await f.close(); }
+});
+
 
 test('attachment reads prefer local bytes, fall back through the relay and reject a changed computer', async () => {
   const f = await fixture(true);

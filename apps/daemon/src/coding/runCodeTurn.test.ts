@@ -1039,7 +1039,7 @@ test('title suggestions use the current coding turn without appearing in chat or
     const configPath = join(baseDir, 'mcp.json');
     writeFileSync(configPath, JSON.stringify({ mcpServers: { lucidity: { env: { LUCIDITY_WORKTREE_TOOLS: '1', LUCIDITY_RECALL_CONFIG_PATH: '' } } } }));
     const frames: any[] = [];
-    const deps = { mcp: { configPath, allowedTools: ['mcp__lucidity__*'] }, repos: [{ id: 'repo', path: repo }], executor,
+    const deps = { planContext: () => 'Current plan data: none', mcp: { configPath, allowedTools: ['mcp__lucidity__*'] }, repos: [{ id: 'repo', path: repo }], executor,
       send: (frame: unknown) => frames.push(frame), baseDir,
       prepareWorkspace: async () => ({ path: repo, branch: 'main', mode: 'worktree' as const }) };
     await runCodeTurn({ id: UUID, workerId: UUID, repoId: 'repo', prompt: 'Repair billing' }, deps);
@@ -1054,6 +1054,7 @@ test('title suggestions use the current coding turn without appearing in chat or
     await runCodeTurn({ id: UUID, repoId: 'repo', prompt: 'Main work', mode: 'in-place' }, { ...deps, allowInPlace: true });
     assert.doesNotMatch(executor.calls[1]!.userPrompt, /quietly call suggest_worktree_title/);
     assert.match(executor.calls[1]!.userPrompt, /quietly call get_summary_context/);
+    assert.match(executor.calls[1]!.userPrompt, /Current plan data: none/);
     const mainEnv = JSON.parse(readFileSync(executor.calls[1]!.mcp!.configPath, 'utf8')).mcpServers.lucidity.env;
     assert.equal(mainEnv.LUCIDITY_SUMMARY_REQUEST_ID, UUID);
     assert.equal(mainEnv.LUCIDITY_TITLE_REQUEST_ID, '');

@@ -652,6 +652,7 @@ async function main(): Promise<void> {
               onAttachment: async attachment => { await attachments.bind([attachment.id], request.id); },
               videoContext: (ids, signal) => videoContext(videos, ids, speech, signal),
               prepareWorkspace: (request) => workspaces.prepare(request),
+              planContext: request => workspaces.planContext(request),
               replyContext: request => workspaces.replyContext(request),
               recoveryContext: (requestId) => workspaces.recoveryContext(requestId),
               repos: listAllowlist(config),

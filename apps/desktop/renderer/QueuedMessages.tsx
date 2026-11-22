@@ -1,8 +1,7 @@
-import { useId, useRef, useState } from 'react';
+import { useId, useRef, useState, type ComponentProps } from 'react';
 import { createPortal } from 'react-dom';
-import { ArrowUp, ChevronDown, ChevronUp, File, FileImage, FileText, LoaderCircle, Pause, Pencil, Play, Trash2 } from 'lucide-react';
+import { ArrowUp, ChevronDown, ChevronUp, File, FileImage, FileText, Hammer, LoaderCircle, Pause, Pencil, Play, Trash2 } from 'lucide-react';
 import type { QueuedPrompt, Workspace } from '../src/protocol';
-import { IconButton } from './ui';
 import { BATCH_OFF } from './batchMode';
 import { AgentMessageLabel } from './AgentMessageLabel';
 import { PastedMessage } from './PastedMessage';
@@ -10,6 +9,23 @@ import { isPastedTextName } from './pastedText';
 import { InlineNotice } from './InlineNotice';
 
 type QueueAction = 'dropQueued' | 'steerQueued' | 'editQueued' | 'retryDelivery' | 'discardDelivery';
+
+function QueueButton({ label, title = label, className = '', children, ...props }: ComponentProps<'button'> & { label: string }) {
+  const tooltipId = useId();
+  const [tooltip, setTooltip] = useState<{ right: number; top: number; below: boolean }>();
+  const show = (element: HTMLElement) => {
+    const rect = element.getBoundingClientRect();
+    const below = rect.top < 100;
+    setTooltip({ right: Math.max(8, Math.min(window.innerWidth - 256, window.innerWidth - rect.right)), top: below ? rect.bottom + 8 : rect.top - 8, below });
+  };
+  return <span className="queue-control" onMouseEnter={event => show(event.currentTarget)} onMouseLeave={() => setTooltip(undefined)}
+    onFocus={event => show(event.currentTarget)} onBlur={() => setTooltip(undefined)}
+    onKeyDown={event => { if (event.key === 'Escape') { setTooltip(undefined); event.stopPropagation(); } }}>
+    <button {...props} type="button" className={`icon-button ${className}`} aria-label={label} aria-describedby={tooltip ? tooltipId : undefined}>{children}</button>
+    {tooltip && createPortal(<div id={tooltipId} role="tooltip" className="queue-control-tooltip" data-below={tooltip.below || undefined}
+      style={{ right: tooltip.right, top: tooltip.top }}>{title}</div>, document.body)}
+  </span>;
+}
 
 function QueueAttachments({ prompt }: { prompt: QueuedPrompt }) {
   const fileNames = prompt.fileNames?.filter(name => !isPastedTextName(name));
@@ -23,7 +39,7 @@ function QueueAttachments({ prompt }: { prompt: QueuedPrompt }) {
   return <span className="queue-attachments">{groups.map(({ Icon, count, singular, plural }) => {
     const label = `${count} ${count === 1 ? singular : plural}`;
     return <span key={singular} role="img" aria-label={label} title={label}>
-      <Icon size={15} aria-hidden="true" /><span aria-hidden="true">{label}</span>
+      <Icon size={14} aria-hidden="true" /><span aria-hidden="true">{label}</span>
     </span>;
   })}</span>;
 }
@@ -38,14 +54,8 @@ export function QueuedMessages({ workspace, workspaces, onOpenWorkspace, onActio
   editBlocked?: boolean;
   onAction: (action: QueueAction, promptId: string) => Promise<void>;
 }) {
-  const tooltipId = useId();
   const queueContentId = useId();
   const [expanded, setExpanded] = useState(true);
-  const [tooltip, setTooltip] = useState<{ left: number; top: number }>();
-  const showTooltip = (element: HTMLElement) => {
-    const rect = element.getBoundingClientRect();
-    setTooltip({ left: Math.max(8, Math.min(window.innerWidth - 288, rect.right - 280)), top: rect.top - 8 });
-  };
   const busy = useRef(false);
   const [changingPause, setChangingPause] = useState(false);
   const [changingBatch, setChangingBatch] = useState(false);
@@ -72,7 +82,7 @@ export function QueuedMessages({ workspace, workspaces, onOpenWorkspace, onActio
     : !workspace.writable ? 'Wait for this workspace to reconnect before changing batch mode.'
     : !workspace.queueStatusAvailable ? 'Update Lucidity on your computer to use queue-based batching.'
     : !batchMode && workspace.hasActiveTurn && !workspace.canSteerQueued ? 'Wait for this turn to finish before changing batch mode on this computer.'
-    : 'Groups queued edits together. The last queued message runs checks and commits the combined changes.';
+    : batchMode ? 'Batch on. Turn off to finish edits, run checks and commit.' : 'Batch off. Group edits, then check and commit after the last message.';
 
   if (!workspace.queue.length) return null;
   const delivery = workspace.queue.find(prompt => prompt.delivery && !prompt.delivery.retryable)?.delivery;
@@ -84,37 +94,32 @@ export function QueuedMessages({ workspace, workspaces, onOpenWorkspace, onActio
       {received > 0 && ` · ${received}`}
     </span>
       <div className="queue-header-controls">
-        <span className="queue-batch-control"
-          onMouseEnter={event => showTooltip(event.currentTarget)} onMouseLeave={() => setTooltip(undefined)}
-          onFocus={event => showTooltip(event.currentTarget)} onBlur={() => setTooltip(undefined)}
-          onKeyDown={event => { if (event.key === 'Escape') setTooltip(undefined); }}>
-          <span>Batch</span>
-          <button type="button" className="queue-batch-switch" role="switch" aria-label="Batch mode" aria-checked={batchMode}
-            disabled={batchDisabled} aria-describedby={tooltip ? tooltipId : undefined} onClick={() => {
-              if (busy.current) return;
-              busy.current = true; setChangingBatch(true);
-              void onBatchMode(!batchMode).finally(() => { busy.current = false; setChangingBatch(false); });
-            }}><span /></button>
-        </span>
-        <IconButton label={workspace.queueManuallyPaused ? 'Resume queue' : 'Pause queue'}
+        <QueueButton label="Batch mode" title={batchHint} className="queue-batch-button" role="switch" aria-checked={batchMode}
+          disabled={batchDisabled} onClick={() => {
+            if (busy.current) return;
+            busy.current = true; setChangingBatch(true);
+            void onBatchMode(!batchMode).finally(() => { busy.current = false; setChangingBatch(false); });
+          }}>
+          {changingBatch ? <LoaderCircle size={14} className="queue-action-spinner" /> : <Hammer size={14} aria-hidden="true" />}
+        </QueueButton>
+        <QueueButton label={workspace.queueManuallyPaused ? 'Resume queue' : 'Pause queue'}
           title={!workspace.canPauseQueue ? 'Connect to an updated computer to pause the queue.'
-            : workspace.queueManuallyPaused ? 'Resume automatic sending of queued messages.' : 'Pause queued messages. The current turn will finish.'}
+            : workspace.queueManuallyPaused ? 'Resume sending queued messages.' : 'Pause the queue after the current turn.'}
           disabled={workspace.queueChecking || !workspace.canPauseQueue || !!pending || changingBatch || changingPause || workspace.queue.every(prompt => prompt.pending)}
           onClick={() => {
             if (busy.current) return;
             busy.current = true; setChangingPause(true);
             void onQueuePaused(!workspace.queueManuallyPaused).finally(() => { busy.current = false; setChangingPause(false); });
           }}>
-          {changingPause ? <LoaderCircle size={15} className="queue-action-spinner" />
-            : workspace.queueManuallyPaused ? <Play size={15} /> : <Pause size={15} />}
-        </IconButton>
-        <button type="button" className="icon-button queue-toggle" aria-label={expanded ? 'Hide queued messages' : 'Show queued messages'}
+          {changingPause ? <LoaderCircle size={14} className="queue-action-spinner" />
+            : workspace.queueManuallyPaused ? <Play size={14} /> : <Pause size={14} />}
+        </QueueButton>
+        <QueueButton className="queue-toggle" label={expanded ? 'Hide queued messages' : 'Show queued messages'}
           title={expanded ? 'Hide queued messages' : 'Show queued messages'} aria-expanded={expanded} aria-controls={queueContentId}
           onClick={() => setExpanded(value => !value)}>
-          {expanded ? <ChevronDown size={15} aria-hidden="true" /> : <ChevronUp size={15} aria-hidden="true" />}
-        </button>
+          {expanded ? <ChevronDown size={14} aria-hidden="true" /> : <ChevronUp size={14} aria-hidden="true" />}
+        </QueueButton>
       </div>
-      {tooltip && createPortal(<div id={tooltipId} role="tooltip" className="queue-batch-tooltip" style={tooltip}>{batchHint}</div>, document.body)}
     </div>
     <div className="queue-messages" id={queueContentId} hidden={!expanded}>
     {workspace.queue.map(prompt => <div className={`queue-message${prompt.agentHandoff ? ' agent-handoff' : ''}`} aria-busy={prompt.pending || pending?.id === prompt.id}
@@ -122,8 +127,8 @@ export function QueuedMessages({ workspace, workspaces, onOpenWorkspace, onActio
       <div className="queue-message-content">{prompt.agentHandoff && <AgentMessageLabel handoff={prompt.agentHandoff} workspaces={workspaces} onOpenWorkspace={onOpenWorkspace} />}
         {prompt.delivery?.retryable && <InlineNotice className="message-delivery" text={prompt.delivery.label}
           actions={<>
-            <button disabled={!!pending || !workspace.writable} onClick={() => void run('retryDelivery', prompt.id)}>Try again</button>
-            <button disabled={!!pending || !workspace.writable} onClick={() => void run('discardDelivery', prompt.id)}>Remove</button>
+            <button disabled={!!pending || !workspace.writable} title="Retry sending this message." onClick={() => void run('retryDelivery', prompt.id)}>Try again</button>
+            <button disabled={!!pending || !workspace.writable} title="Remove this unsent message." onClick={() => void run('discardDelivery', prompt.id)}>Remove</button>
           </>} />}
         <div className="queue-message-preview"><QueueAttachments prompt={prompt} />
         {prompt.fileNames?.some(isPastedTextName) && ['Please read the attached files.', 'Please read my full message in the attached text file.'].includes(prompt.text) ? null : prompt.text}
@@ -132,29 +137,29 @@ export function QueuedMessages({ workspace, workspaces, onOpenWorkspace, onActio
       </div></div>
       <div className="queue-actions">
         <span className="queue-edit">
-          <IconButton label="Edit queued message"
+          <QueueButton label="Edit queued message"
             title={prompt.agentHandoff?.kind === 'team-request' ? 'This exact prompt was approved. Cancel it to request a change.' : prompt.replyTo ? 'Cancel this message and tag the original again to keep its reference.' : editBlocked ? 'Send or clear your draft before editing a queued message.'
-              : !workspace.canEditQueued ? 'Connect to an updated paired computer to edit queued messages.' : 'Edit queued message'}
+              : !workspace.canEditQueued ? 'Connect to an updated paired computer to edit queued messages.' : 'Move this message into the composer to edit.'}
             disabled={workspace.queueChecking || prompt.pending || prompt.agentHandoff?.kind === 'team-request' || !!prompt.replyTo || !!pending || changingBatch || changingPause || prompt.text === BATCH_OFF || !workspace.writable || !workspace.canEditQueued || editBlocked}
             onClick={() => void run('editQueued', prompt.id)}>
             {pending?.id === prompt.id && pending.action === 'editQueued'
-              ? <LoaderCircle size={15} className="queue-action-spinner" /> : <Pencil size={15} />}
-          </IconButton>
+              ? <LoaderCircle size={14} className="queue-action-spinner" /> : <Pencil size={14} />}
+          </QueueButton>
         </span>
         <span className="queue-remove">
-          <IconButton label="Remove queued message" disabled={workspace.queueChecking || prompt.pending || !!pending || changingBatch || changingPause || !workspace.writable}
+          <QueueButton label="Remove queued message" title="Remove this message from the queue." disabled={workspace.queueChecking || prompt.pending || !!pending || changingBatch || changingPause || !workspace.writable}
             onClick={() => void run('dropQueued', prompt.id)}>
             {pending?.id === prompt.id && pending.action === 'dropQueued'
-              ? <LoaderCircle size={15} className="queue-action-spinner" /> : <Trash2 size={15} />}
-          </IconButton>
+              ? <LoaderCircle size={14} className="queue-action-spinner" /> : <Trash2 size={14} />}
+          </QueueButton>
         </span>
         <span className="queue-send">
-          <IconButton label="Send to current turn" title={prompt.agentHandoff?.kind === 'team-request' ? 'Approved requests run as a separate turn.' : prompt.replyTo ? 'This message will run as a separate turn with its tagged message.' : prompt.pending ? 'Waiting for the computer to receive this message.' : steerHint}
+          <QueueButton label="Send to current turn" title={prompt.agentHandoff?.kind === 'team-request' ? 'Approved requests run as a separate turn.' : prompt.replyTo ? 'This message will run as a separate turn with its tagged message.' : prompt.pending ? 'Waiting for the computer to receive this message.' : steerHint}
             disabled={workspace.queueChecking || prompt.agentHandoff?.kind === 'team-request' || !!prompt.replyTo || prompt.pending || !!pending || changingBatch || changingPause || prompt.text === BATCH_OFF || !workspace.writable || !workspace.canSteerQueued || !!workspace.reviewRequestId}
             onClick={() => void run('steerQueued', prompt.id)}>
             {pending?.id === prompt.id && pending.action === 'steerQueued'
-              ? <LoaderCircle size={15} className="queue-action-spinner" /> : <ArrowUp size={15} />}
-          </IconButton>
+              ? <LoaderCircle size={14} className="queue-action-spinner" /> : <ArrowUp size={14} />}
+          </QueueButton>
         </span>
       </div>
     </div>)}

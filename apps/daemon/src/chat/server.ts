@@ -227,6 +227,10 @@ export function createChatServer(deps: ChatServerDeps): Server {
       try {
         if (!deps.workspaces) throw new Error('Worktree management is unavailable on this daemon.');
         const body = JSON.parse(await readBody(req));
+        if (body.action === 'plan-context' || body.action === 'update-plan') {
+          const result = deps.workspaces.planMetadata(body);
+          res.writeHead(200); res.end(JSON.stringify(result)); return;
+        }
         if (body.action === 'summary-context' || body.action === 'update-summary') {
           const result = deps.workspaces.summaryMetadata(body);
           res.writeHead(200); res.end(JSON.stringify(result)); return;

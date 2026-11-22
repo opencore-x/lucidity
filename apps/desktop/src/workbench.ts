@@ -680,6 +680,7 @@ export class RemoteWorkbench {
         opened: !!worker || !!old?.workspace.opened || !!saved.openedCheckouts?.includes(repo.id),
         writable: worker ? worker.state === 'ready' && !worker.setup && lifecycle?.state !== 'running' : !!repo.allowInPlace,
       };
+      if (saved.planRevisions) workspace.planRevision = saved.planRevisions.find(p => p.repoId === repo.id && p.workerId === worker?.workerId)?.revision ?? 0;
       workspace.branch = worker?.branch ?? repo.branch ?? workspace.branch;
       workspace.name = worker?.title ?? 'Main';
       workspace.shortName = worker?.shortName;
@@ -1212,6 +1213,13 @@ export class RemoteWorkbench {
       await this.io(entry, command.operation);
       await entry.shellLoading;
       await this.readShell(entry);
+    }
+    else if (method === 'updateWorktreePlan') {
+      this.requireControl(entry);
+      const result = await this.command({ action: 'plan-update', ...this.scope(entry),
+        planUpdate: args.update as Requests['updateWorktreePlan']['input']['update'] });
+      if (!result.plan) throw new Error('Plans are unavailable on this computer.');
+      return result.plan;
     }
     else if (method === 'conversationOverview') {
       this.requireControl();
