@@ -189,6 +189,8 @@ export interface Requests extends ChatRequests, TaskRequests, NotesRequests, Com
   signIn: { input: void; output: ConnectionView };
   signOut: { input: void; output: ConnectionView };
   takeControl: { input: void; output: ConnectionView };
+  daemonSetupState: { input: void; output: import('./daemonSetup.js').DaemonSetupState };
+  startDaemonSetup: { input: void; output: import('./daemonSetup.js').DaemonSetupState };
   deviceActivity: { input: { state: import('@lucidity/shared').DeviceActivity }; output: void };
   listDevices: { input: void; output: import('@lucidity/shared').DeviceList };
   renameAccountDevice: { input: { id: string; name: string }; output: void };

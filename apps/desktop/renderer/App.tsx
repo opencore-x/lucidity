@@ -928,7 +928,7 @@ export function App({ active = true, modeSwitcher, personalContent, onActivateCo
             <IconButton label={ws.isolated ? 'Worktree settings' : 'Main settings'} onClick={() => setModal('settings')}><Settings2 size={16} /></IconButton>
           </>}
           <RepositoryRequests workspaces={snapshot?.workspaces ?? []} repository={requestRepository} clearRepository={() => setRequestRepository(undefined)} onPendingChange={setRequestCounts} />
-          <ConnectionBar compact />
+          <ConnectionBar compact onSettings={() => setModal('devices')} />
           {!active && <IconButton label="Appearance settings" onClick={() => setModal('appearance')}><Settings2 size={16} /></IconButton>}
         </div>
       </header>

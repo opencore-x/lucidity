@@ -107,7 +107,8 @@ const server = createServer(async (request, response) => {
       const { method, input } = JSON.parse(body);
       if (method === 'renameDevice') connection.view.device.name = input.name.trim();
       if (method === 'takeControl') { connection.view.presence.readOnly = false; connection.view.presence.controllerId = connection.view.device.id; }
-      const result = ['connection', 'renameDevice', 'takeControl'].includes(method) ? connection.view : await workbench.call(method, input);
+      const result = method === 'listDevices' ? { devices: [], newDevices: [] }
+        : ['connection', 'renameDevice', 'takeControl'].includes(method) ? connection.view : await workbench.call(method, input);
       response.setHeader('Content-Type', 'application/json'); response.end(JSON.stringify(result)); return;
     }
     if (request.url === '/fixture.js') { response.setHeader('Content-Type', 'text/javascript'); response.end(bridge); return; }
@@ -212,7 +213,44 @@ try {
   assert.equal(await evaluate(`document.querySelectorAll('.control-devices li').length`), 3);
   assert.match(await evaluate(`document.querySelector('.control-devices li:last-child').textContent`), /Offline/);
   assert.equal(await evaluate(`getComputedStyle(document.querySelector('.device-edit')).opacity`), '0');
+  assert.equal(await evaluate(`document.querySelector('.device-menu-heading span').textContent`), 'Devices');
+  await click('[aria-label="Device settings"]');
+  await until(() => evaluate(`Boolean(document.querySelector('.settings-page[open] .devices-settings'))`));
+  assert.equal(await evaluate(`Boolean(document.querySelector('.computer-devices'))`), false, 'device settings closes the popover');
+  await click('.settings-back');
+  await click('.computer-badge .popover-trigger');
+  const originalDevice = connection.view.device;
+  const originalRoster = connection.view.presence.devices;
+  connection.view.device = { id: 'windows', name: 'Windows PC 2', kind: 'desktop' };
+  connection.view.localComputerId = 'windows-computer';
+  Object.assign(connection.view.presence, { deviceId: 'windows', controllerId: 'windows', readOnly: false, automaticControl: 1,
+    devices: [{ ...originalDevice, connected: true, localComputerId: 'fixture-computer' },
+      { id: 'mac-beta', name: 'Mac beta', kind: 'desktop', connected: false, localComputerId: 'fixture-computer' },
+      { ...connection.view.device, connected: true }, ...originalRoster.slice(1)] });
+  publishConnection();
+  await until(() => evaluate(`document.querySelector('.computer-badge-name')?.textContent === 'Windows PC 2'`));
+  assert.equal(await evaluate(`document.querySelectorAll('.control-devices li').length`), 3, 'remote host and all its linked app profiles share one row');
+  assert.doesNotMatch(await evaluate(`document.querySelector('.control-devices').textContent`), /Mac/);
+  assert.doesNotMatch(await evaluate(`document.querySelector('.coding-computer-card').textContent`), /This device/);
+  assert.equal(await evaluate(`document.querySelectorAll('.coding-computer-card .device-edit').length`), 0, 'the remote host cannot rename this Windows app');
+  assert.match(await evaluate(`document.querySelector('.control-devices li:first-child').textContent`), /Windows PC 2This device · Active/);
+  await writeFile(path.join(output, 'combined-device-menu.png'), Buffer.from((await call('Page.captureScreenshot', { format: 'png' })).data, 'base64'));
+  connection.view.presence.controllerId = 'desktop'; connection.view.presence.readOnly = true; publishConnection();
+  await until(() => evaluate(`document.querySelector('.coding-computer-card .device-title').textContent.includes('Active')`));
+  assert.doesNotMatch(await evaluate(`document.querySelector('.coding-computer-card').textContent`), /This device/);
+  connection.view.presence.daemonConnected = false; publishConnection();
+  await until(() => evaluate(`document.querySelector('.coding-computer-card .device-connection').textContent === 'Offline'`));
+  assert.equal(await evaluate(`document.querySelectorAll('.control-devices li').length`), 3, 'service disconnect does not duplicate the host app');
+  connection.view.presence.daemonConnected = true;
+  connection.view.presence.devices.push({ id: 'another-mac', name: 'Mac mini', kind: 'desktop', connected: true, localComputerId: 'another-computer' });
+  publishConnection();
+  await until(() => evaluate(`document.querySelectorAll('.control-devices li').length === 4`));
+  assert.match(await evaluate(`document.querySelector('.control-devices li:last-child').textContent`), /Mac mini/, 'a different computer with the same name stays visible');
+  connection.view.device = originalDevice;
+  Object.assign(connection.view.presence, { deviceId: 'desktop', controllerId: 'ipad', devices: originalRoster });
+  delete connection.view.presence.automaticControl;
   connection.view.localComputerId = 'different-computer'; publishConnection();
+  await until(() => evaluate(`document.querySelectorAll('.control-devices li').length === 3`));
   assert.equal(await evaluate(`document.querySelectorAll('.control-devices li').length`), 3, 'same display name never establishes local identity');
   connection.view.localComputerId = 'fixture-computer'; publishConnection();
   await until(() => evaluate(`document.querySelectorAll('.control-devices li').length === 2`));
@@ -241,6 +279,9 @@ try {
   if (await evaluate(`Boolean(document.querySelector('.control-devices'))`)) await click('.computer-badge .popover-trigger');
   connection.view.connected = false; publishConnection();
   await until(() => evaluate(`!document.querySelector('.computer-badge').classList.contains('control-moved')`));
+  await click('.computer-badge .popover-trigger');
+  assert.equal(await evaluate(`document.querySelectorAll('.computer-devices .device-edit').length`), 0, 'offline devices do not offer inline rename');
+  await click('.computer-badge .popover-trigger');
   connection.view.connected = true; publishConnection();
   await new Promise(resolve => setTimeout(resolve, 100));
   assert.equal(await evaluate(`document.querySelector('.computer-badge').classList.contains('control-moved')`), false, 'reconnect must not announce a new transfer');

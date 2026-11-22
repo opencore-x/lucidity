@@ -18,7 +18,7 @@ import { appendFile, mkdir } from 'node:fs/promises';
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { hostname } from 'node:os';
+import { hostname, homedir } from 'node:os';
 import { startDesktopAppUpdates } from './desktopAppUpdates.js';
 import { DesktopConnection } from './connection.js';
 import { RemoteWorkbench } from './workbench.js';
@@ -38,6 +38,7 @@ import { applicationIdentity } from './applicationIdentity.js';
 import { popupApplicationMenu, windowChrome } from './windowsChrome.js';
 import { RepositoryFolders } from './repositoryFolders.js';
 import { LocalWorkspaceReader } from './localWorkspace.js';
+import { DesktopDaemonSetup } from './daemonSetup.js';
 
 declare const __LUCIDITY_CODE_RELEASE_ID__: string | null;
 const packageName = app.isPackaged
@@ -74,6 +75,7 @@ let chat: ChatService;
 let repositoryRequests: RepositoryRequestService;
 let notes: NotesService;
 let computerSettings: ComputerSettingsService;
+let daemonSetup: DesktopDaemonSetup;
 let quitting = false;
 let closeRequested = false;
 let closeTimer: NodeJS.Timeout | undefined;
@@ -310,6 +312,8 @@ app.whenReady().then(async () => {
       if (method === 'signIn') return connection.signIn();
       if (method === 'signOut') return connection.signOut();
       if (method === 'takeControl') return connection.takeControl();
+      if (method === 'daemonSetupState') { await connection.refreshLocalComputer(); return daemonSetup.state(); }
+      if (method === 'startDaemonSetup') return daemonSetup.start();
       if (method === 'deviceActivity') {
         const state = (input as { state?: string })?.state;
         if (state === 'input' || state === 'foreground' || state === 'background') connection.activity(state);
@@ -388,6 +392,9 @@ app.whenReady().then(async () => {
       openBrowser: openExternal,
       emit: (event) => { broadcast(event); if (event.type === 'connection') workbench?.reconcile(); },
     });
+    daemonSetup = new DesktopDaemonSetup({ payload: path.join(process.resourcesPath, 'daemon-setup'),
+      retained: path.join(homedir(), '.lucidity', 'desktop-bootstrap'), managed: path.join(homedir(), '.lucidity', 'managed'),
+      apiUrl: (!app.isPackaged && process.env.LUCIDITY_CODE_API) || 'https://api.lucidity.my', view: () => connection.view });
     workbench = new RemoteWorkbench(connection, broadcast,
       () => !!window && !window.isDestroyed() && window.isVisible() && !window.isMinimized(),
       { store: new FileDeliveryStore(app.getPath('userData'), encryption) });

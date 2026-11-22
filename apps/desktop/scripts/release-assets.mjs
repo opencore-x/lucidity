@@ -13,6 +13,7 @@ const { load, JSON_SCHEMA } = createRequire(require.resolve('electron-updater'))
 const hashSchema = z.string().regex(/^[A-Za-z0-9+/]{86}==$/);
 const artifactSchema = z.object({
   channel: z.literal('windows-tester').optional(),
+  daemonSetupSha256: z.string().regex(/^[a-f0-9]{64}$/).optional(),
   releaseId: z.string(), platform: z.enum(['macos', 'windows']), arch: z.enum(['arm64', 'x64']),
   version: z.string().regex(/^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/),
   electronVersion: z.string(), commit: z.string().regex(/^[a-f0-9]{40}$/), tree: z.string().regex(/^[a-f0-9]{40}$/),
@@ -44,7 +45,7 @@ export async function verifyInstaller(directory, { allowUnsignedTest = false } =
   if (tester && (!allowUnsignedTest || artifact.signing !== 'test-only' || platform !== 'windows' || arch !== 'x64'))
     throw Error('Tester artifacts are only valid for the unsigned Windows x64 tester channel');
   if (artifact.signing !== 'distribution' && !allowUnsignedTest) throw Error('Unsigned test installers cannot enter a distribution release');
-  if (artifact.releaseId !== `${platform}-${arch}-${version}-${tree.slice(0, 20)}`) throw Error('Installer release identity does not match its source');
+  if (artifact.releaseId !== `${platform}-${arch}-${version}-${tree.slice(0, 20)}${artifact.daemonSetupSha256 ? `-setup-${artifact.daemonSetupSha256.slice(0, 20)}` : ''}`) throw Error('Installer release identity does not match its source');
   const os = platform === 'macos' ? 'darwin' : 'win32';
   const base = `Lucidity-Code-${tester ? "Tester-" : ""}${version}-${os}-${arch}`;
   const binaries = (platform === 'macos' ? ['zip', 'dmg'] : ['exe']).map(ext => `${base}.${ext}`);

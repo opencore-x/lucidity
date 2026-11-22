@@ -794,3 +794,16 @@ Keep menu triggers outside drag regions and open the existing native submenus.
 Restore the editor's focus before invoking Edit actions. Modal Settings needs
 its own menu surface because the dialog makes the underlying header inert;
 Escape from menu navigation must not also dismiss Settings.
+
+
+## Show one row per linked computer
+
+The 22 November Windows device-menu screenshot showed Mac mini twice: once as the agent host and once in the access-app roster. The user rejected separate role labels as confusing. Combine the host and its linked desktop apps into one row, including when viewing from another computer. Carry the desktop's local service ID through presence; matching display names alone do not establish identity. This association is display metadata, never authorization. Keep individual access registrations in Devices settings for removal. Check remote and local views, active status, multiple profiles on one host, and hover/focus/offline rename visibility.
+
+## Distinguish unpaired from offline during onboarding
+
+Recommend local setup only after authenticated presence confirms no paired
+computer. An offline paired host still belongs in the remote choice; unknown
+presence must not look like an empty account. Keep the explicit setup step and
+allow exploration. Installer exit is not connection readiness: wait for the
+matching local identity and authenticated ready host before choosing folders.

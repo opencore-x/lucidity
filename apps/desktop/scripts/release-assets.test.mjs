@@ -145,3 +145,14 @@ test('tester assembly isolates public assets and cannot enter the stable assembl
   await changeReceipt(dir, r => { r.signing = 'distribution'; });
   await assert.rejects(verifyInstaller(dir, { allowUnsignedTest: true }), /Tester artifacts/);
 });
+
+
+test('installer identity binds the optional daemon setup payload digest', async t => {
+  const f = await fixture(t);
+  await changeReceipt(f.inputs[0], receipt => { receipt.daemonSetupSha256 = 'd'.repeat(64); });
+  await assert.rejects(verifyInstaller(f.inputs[0]), /release identity/);
+  await changeReceipt(f.inputs[0], receipt => { receipt.releaseId += '-setup-' + 'd'.repeat(20); });
+  assert.equal((await verifyInstaller(f.inputs[0])).artifact.daemonSetupSha256, 'd'.repeat(64));
+  await changeReceipt(f.inputs[0], receipt => { receipt.daemonSetupSha256 = 'e'.repeat(64); });
+  await assert.rejects(verifyInstaller(f.inputs[0]), /release identity/);
+});

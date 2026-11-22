@@ -100,8 +100,11 @@ export function ConnectionBar({ compact = false, profile, onSettings }: {
   const ownId = view.device?.id ?? view.presence?.deviceId;
   const roster = view.device && !devices.some(device => device.id === ownId)
     ? [...devices, { ...view.device, connected: view.connected }] : devices;
-  const hostDevice = localHost ? roster.find(device => device.id === ownId) : undefined;
-  const otherDevices = hostDevice ? roster.filter(device => device.id !== ownId) : roster;
+  const hostDevices = roster.filter(device => device.id === ownId ? localHost
+    : device.kind === 'desktop' && !!device.localComputerId && device.localComputerId === view.presence?.computer?.id);
+  const hostDevice = hostDevices.find(device => device.id === ownId);
+  const hostActive = view.connected && hostDevices.some(device => device.id === view.presence?.controllerId);
+  const otherDevices = roster.filter(device => !hostDevices.includes(device));
   const editName = () => { setName(view.device?.name ?? hostDevice?.name ?? ''); setEditingName(true); };
   const saveName = async () => {
     // Keep focus inside the menu when the form is disabled and then removed.
@@ -114,22 +117,25 @@ export function ConnectionBar({ compact = false, profile, onSettings }: {
   return <Popover label="Connected computer" className={`computer-badge${attention ? ' connection-attention' : ''}${moved ? ' control-moved' : ''}`}
     trigger={<><span className="computer-badge-icon"><ActiveIcon size={15} aria-hidden="true" /></span><span className="computer-badge-name">{activeName ?? computer}</span>
       <span className="sr-only" role="status">{moved ? 'Control moved here' : remoteControl ? `${view.presence?.automaticControl ? 'Active on' : 'Controlled from'} ${controller?.name ?? 'another device'}` : ''}</span></>}>
-    <div className="computer-devices" aria-label={title} ref={deviceMenu}>
+    {close => <div className="computer-devices" aria-label={title} ref={deviceMenu}>
+      <div className="device-menu-heading"><span>Devices</span>
+        {onSettings && <button className="icon-button" aria-label="Device settings" title="Manage or remove devices" onClick={() => { close(); onSettings(); }}><Settings size={15} /></button>}
+      </div>
       <div className="coding-computer-card"><Monitor size={18} aria-hidden="true" /><div>
         <div className="device-title"><strong>{hostDevice ? view.device?.name ?? hostDevice.name : computer}</strong>
-          {hostDevice && <span>{view.connected && ownId === view.presence?.controllerId ? `This device · ${view.presence?.automaticControl ? 'Active' : 'In control'}` : 'This device'}</span>}
+          {(hostDevice || hostActive) && <span>{[hostDevice && 'This device', hostActive && (view.presence?.automaticControl ? 'Active' : 'In control')].filter(Boolean).join(' · ')}</span>}
           <span className={`device-connection${view.connected && view.presence?.daemonConnected ? ' connected' : ''}`}>{view.connected && view.presence?.daemonConnected ? 'Connected' : 'Offline'}</span>
-          {hostDevice && <button className="icon-button device-edit" aria-label="Rename this device" onClick={editName}><Pencil size={13} /></button>}</div>
+          {hostDevice && view.connected && hostDevice.connected && <button className="icon-button device-edit" aria-label="Rename this device" onClick={editName}><Pencil size={13} /></button>}</div>
         <span className="computer-description">Runs your agents and holds your repositories.</span>
       </div></div>
       {!roster.length && <span role="status">{title}</span>}
       {message && <span className="connection-error" role="alert">{message}</span>}
-      {!!otherDevices.length && <ul className="control-devices" aria-label="Your devices">{otherDevices.map(device => {
+      {!!otherDevices.length && <ul className="control-devices" aria-label="Other devices">{otherDevices.map(device => {
         const Icon = device.kind === 'phone' ? Smartphone : device.kind === 'tablet' ? Tablet : Monitor;
         const own = device.id === ownId;
         return <li key={device.id}><Icon size={16} aria-hidden="true" /><div><strong>{own ? view.device?.name ?? device.name : device.name}</strong>
           <span>{[own && 'This device', view.connected && device.id === view.presence?.controllerId && (view.presence?.automaticControl ? 'Active' : 'In control'), (!view.connected || !device.connected) && 'Offline'].filter(Boolean).join(' · ') || 'Connected'}</span></div>
-          {own && <button className="icon-button device-edit" aria-label="Rename this device" onClick={() => { setName(view.device?.name ?? device.name); setEditingName(true); }}><Pencil size={13} /></button>}
+          {own && view.connected && device.connected && <button className="icon-button device-edit" aria-label="Rename this device" onClick={() => { setName(view.device?.name ?? device.name); setEditingName(true); }}><Pencil size={13} /></button>}
         </li>;
       })}</ul>}
       {editingName && <form className="device-rename" onSubmit={event => { event.preventDefault(); void saveName(); }}>
@@ -137,6 +143,6 @@ export function ConnectionBar({ compact = false, profile, onSettings }: {
         <div><button className="quiet-button" type="button" disabled={busy} onClick={() => setEditingName(false)}>Cancel</button><button className="primary-button" disabled={busy || !name.trim()}>Save</button></div>
       </form>}
       {view.connected && view.workReady !== false && view.presence?.daemonConnected && !view.presence.automaticControl && view.presence.readOnly && <button className="primary-button" disabled={busy} onClick={() => void act('takeControl')}>Use here</button>}
-    </div>
+    </div>}
   </Popover>;
 }

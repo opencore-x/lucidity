@@ -9,6 +9,7 @@ import { Unpack } from 'tar';
 import { DaemonReleaseSchema, type DaemonRelease, DAEMON_UPDATE_PROTOCOL } from '@lucidity/shared';
 import { downloadDaemonRelease } from './download.js';
 import { InstallationStore, withInstallationStore, writeMetadata, owned } from './installationStore.js';
+import { relocateRuntimeLinks } from './relocateLinks.js';
 
 const exec = promisify(execFile);
 const PACKAGE = '@opencorelabs/lucidity';
@@ -173,6 +174,7 @@ async function prepareRuntime(release: DaemonRelease, store: string, options: Pr
     const publication = join(staging, 'slot');
     const publishedPackage = join(publication, lease.packageRelative());
     await mkdir(resolve(publishedPackage, '..'), { recursive: true, mode: 0o700 });
+    await relocateRuntimeLinks(runtime, join(destination, lease.packageRelative()));
     await rename(runtime, publishedPackage);
     // Older installers could leave an empty reservation. Never remove a link or
     // nonempty installation while reclaiming that reservation.
