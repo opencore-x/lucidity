@@ -329,7 +329,7 @@ test('file reads prefer the local host, fall back remotely, and discard a change
     mode = 'remote';
     assert.equal((await d.workbench.call('read', input) as any).text, 'Shared source');
     const before = reads;
-    await assert.rejects(d.workbench.call('push', { workspaceId: d.current().id }), /Use on this device/);
+    await assert.rejects(d.workbench.call('push', { workspaceId: d.current().id }), /action was not sent/);
     assert.equal(reads, before, 'mutation control cannot be bypassed by the local route');
     mode = 'delay';
     const pending = assert.rejects(d.workbench.call('read', input), /connection changed/);
@@ -841,7 +841,7 @@ test('composer notices distinguish a lost connection from another device owning 
   try {
     const d = f.desktop();
     await until(() => !!d.current() && !d.current().historyLoading);
-    assert.equal(d.current().composerNotice, 'Viewing. Use on this device to make changes.');
+    assert.equal(d.current().composerNotice, 'Waiting for the computer connection…');
     d.client.takeControl(); await until(() => !!d.current().canSend);
     assert.equal(d.current().composerNotice, undefined);
     assert.equal(d.workbench.snapshot.workReady, true);
@@ -856,13 +856,14 @@ test('composer notices distinguish a lost connection from another device owning 
     await until(() => !d.current().canSend);
     assert.equal(d.workbench.snapshot.workReady, false);
     assert.equal(d.current().composerNotice, 'Your computer is offline.');
+    await assert.rejects(d.workbench.call('push', { workspaceId: d.current().id }), /computer is unavailable.*not been sent/);
     d.client.close();
     assert.equal(d.current().canSend, false);
     assert.equal(d.current().composerNotice, 'Reconnecting to your computer…');
     assert.equal(d.current().historyLoading, false);
     assert.equal(d.current().messages.at(-1)?.text, 'Saved answer from mobile');
     d.client.start();
-    await until(() => d.current().composerNotice === 'Viewing. Use on this device to make changes.');
+    await until(() => d.current().composerNotice === 'Waiting for the computer connection…');
     assert.equal(d.current().canSend, false);
     d.client.takeControl(); await until(() => !!d.current().canSend);
     assert.equal(d.current().composerNotice, undefined);
@@ -911,7 +912,7 @@ test('new worktrees use the paired computer sequence and preserve Main without r
   try {
     const d = f.desktop(); await until(() => !!d.current() && !d.current().historyLoading);
     const main = d.current();
-    await assert.rejects(d.workbench.call('newTask', { workspaceId: main.id }), /Use on this device/);
+    await assert.rejects(d.workbench.call('newTask', { workspaceId: main.id }), /action was not sent/);
     assert.equal(f.requests.some(r => r.kind === 'workspaces' && (r.command as any).action === 'create'), false);
     d.client.takeControl(); await until(() => !!d.current().canSend);
     for (const name of ['Worktree 7', 'Worktree 8']) {
@@ -1319,7 +1320,7 @@ test('desktop restores mobile history, waits for durable acceptance, and never s
     const d = f.desktop(); await until(() => !!d.current() && !d.current().historyLoading);
     assert.equal(d.current().messages.at(-1)?.text, 'Saved answer from mobile');
     assert.equal(d.current().writable, false);
-    await assert.rejects(d.workbench.call('send', { workspaceId: d.current().id, text: 'Continue' }), /Use on this device/);
+    await assert.rejects(d.workbench.call('send', { workspaceId: d.current().id, text: 'Continue' }), /action was not sent/);
     d.client.takeControl(); await until(() => !!d.current().canSend);
     f.holdAcceptance(); let resolved = false;
     const sending = d.workbench.call('send', { workspaceId: d.current().id, text: 'Continue on desktop' }).then(() => { resolved = true; });
@@ -1475,7 +1476,7 @@ test('editor adapter reads as observer, preserves stale saves, and never opens a
     assert.equal(original.text, 'Shared source');
     await d.workbench.call('terminalOpen', { workspaceId, kind: 'shell', cols: 80, rows: 24 });
     assert.equal(f.requests.some((r) => r.kind === 'workspace-io' && (r.command as any).operation.action === 'terminalOpen'), false);
-    await assert.rejects(d.workbench.call('save', { workspaceId, path: 'file.txt', text: 'Denied', version: original.version }), /Use on this device/);
+    await assert.rejects(d.workbench.call('save', { workspaceId, path: 'file.txt', text: 'Denied', version: original.version }), /action was not sent/);
     d.client.takeControl(); await until(() => !!d.current().canSend);
     const saved = await d.workbench.call('save', { workspaceId, path: 'file.txt', text: 'Saved on host', version: original.version }) as { ok: boolean };
     assert.equal(saved.ok, true);
@@ -1734,7 +1735,7 @@ test('queued steering rejects observers, other conversations, held queues, old h
     f.accept({ id: promptId, prompt: 'Queued on mobile', afterRequestId: activeId });
     await d.workbench.call('activate', { workspaceId });
     assert.equal(d.current().canSteerQueued, false);
-    await assert.rejects(d.workbench.call('steerQueued', { workspaceId, promptId }), /Use on this device/);
+    await assert.rejects(d.workbench.call('steerQueued', { workspaceId, promptId }), /action was not sent/);
     d.client.takeControl(); await until(() => !!d.current().canSteerQueued);
     const other = d.workbench.snapshot.workspaces.find(w => w.repoId === 'unused')!;
     await assert.rejects(d.workbench.call('steerQueued', { workspaceId: other.id, promptId }), /no longer queued/);
@@ -1850,7 +1851,7 @@ test('composer steering targets one active turn without adding executable work',
     await until(() => second.current().messages.some(m => m.text === correction.prompt));
     assert.equal(second.current().messages.filter(m => m.text === correction.prompt).length, 1, 'another client recovers the accepted instruction');
     assert.deepEqual(second.current().messages.slice(-4).map(m => m.text), ['Current work', 'Original progress', correction.prompt, 'Corrected progress']);
-    await assert.rejects(second.workbench.call('steer', { workspaceId, text: 'Not in control' }), /Use on this device/);
+    await assert.rejects(second.workbench.call('steer', { workspaceId, text: 'Not in control' }), /action was not sent/);
   } finally { await f.close(); }
 });
 
@@ -1860,7 +1861,7 @@ test('archive requires control, preserves rejected worktrees and removes only th
     const d = f.desktop();
     await until(() => !!d.current()?.messages.length);
     const mainId = d.current().id;
-    await assert.rejects(d.workbench.call('archiveWorkspace', { workspaceId: mainId }), /Use on this device/);
+    await assert.rejects(d.workbench.call('archiveWorkspace', { workspaceId: mainId }), /action was not sent/);
     d.client.takeControl(); await until(() => !!d.current().canSend);
     await assert.rejects(d.workbench.call('archiveWorkspace', { workspaceId: mainId }), /Main cannot be archived/);
     const otherMain = d.workbench.snapshot.workspaces.find(workspace => workspace.repoId === 'unused')!;
@@ -1885,7 +1886,7 @@ test('archive requires control, preserves rejected worktrees and removes only th
     assert.equal((requests[1].command as any).workerId, created.workspaces.find(workspace => workspace.id === workerId)?.workerId);
     f.daemonOffline(); await until(() => !d.current().canSend);
     assert.equal(d.workbench.snapshot.workspaces.find(workspace => workspace.id === otherId)?.canArchive, false);
-    await assert.rejects(d.workbench.call('archiveWorkspace', { workspaceId: otherId }), /Use on this device/);
+    await assert.rejects(d.workbench.call('archiveWorkspace', { workspaceId: otherId }), /computer is unavailable.*not been sent/);
   } finally { await f.close(); }
 });
 
@@ -2152,7 +2153,7 @@ test('shell commands require control, stream in chat, reopen and stop without an
   try {
     const d = f.desktop(); await until(() => !!d.current() && !d.current().historyLoading);
     const input = { workspaceId: d.current().id, command: 'git status' };
-    await assert.rejects(d.workbench.call('shellStart', input), /Use on this device/);
+    await assert.rejects(d.workbench.call('shellStart', input), /action was not sent/);
     d.client.takeControl(); await until(() => !!d.current().canSend);
     await d.workbench.call('shellStart', input);
     assert.equal(d.current().messages.find(message => message.shell)?.shell?.command, 'git status');
@@ -2724,7 +2725,7 @@ test('announcements retain send control, selected scope, queued delivery and int
   try {
     const d = f.desktop(); await until(() => !!d.current() && !d.current().historyLoading);
     const input = { workspaceId: d.current().id, text: 'Check what survived and resume.' };
-    await assert.rejects(d.workbench.call('sendAnnouncement', input), /Use on this device/);
+    await assert.rejects(d.workbench.call('sendAnnouncement', input), /action was not sent/);
     d.client.takeControl(); await until(() => !!d.current().canSend);
     for (const text of [' ', '/clear', '!git status', 'x'.repeat(6001)])
       await assert.rejects(d.workbench.call('sendAnnouncement', { ...input, text }), /normal message/);
@@ -2862,7 +2863,7 @@ test('queue pause is acknowledged, survives history reload and rejects conflicti
     const observer = f.desktop(); await until(() => !!observer.current() && !observer.current().historyLoading);
     assert.equal(observer.current().queueManuallyPaused, true, 'fresh clients get the durable state');
     assert.equal(observer.current().canPauseQueue, false);
-    await assert.rejects(observer.workbench.call('setQueuePaused', { workspaceId, paused: false }), /Use on this device|control/i);
+    await assert.rejects(observer.workbench.call('setQueuePaused', { workspaceId, paused: false }), /action was not sent|control/i);
     assert.equal(d.current().canSteerQueued, true, 'manual sending stays available while paused');
     f.holdQueueControl(release => release(false, 'Try again'));
     await assert.rejects(d.workbench.call('setQueuePaused', { workspaceId, paused: false }), /Try again/);

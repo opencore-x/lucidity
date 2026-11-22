@@ -6,6 +6,7 @@ import {
   type HarnessRequestInput,
 } from '@lucidity/shared';
 import type { WorkbenchConnection } from './workbench.js';
+import { CONTROL_UNAVAILABLE_MESSAGE } from './errorText.js';
 
 export interface ComputerSettingsState {
   computerId: string;
@@ -41,7 +42,7 @@ export class ComputerSettingsService {
       throw Error('Your paired computer is offline. Reconnect to read its settings.');
     if (view.workReady === false) throw Error(view.message || 'Update Lucidity on your computer before changing settings.');
     if (computerId && computer.id !== computerId) throw Error('The paired computer changed. Reopen Settings.');
-    if (write && view.presence.readOnly !== false) throw Error('Choose “Use on this device” before changing computer settings.');
+    if (write && view.presence.readOnly !== false) throw Error(CONTROL_UNAVAILABLE_MESSAGE);
     return { accountId: view.account.id, computerId: computer.id, client };
   }
 

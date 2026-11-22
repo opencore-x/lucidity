@@ -1,5 +1,6 @@
 import { AttachmentReadCommandSchema, AttachmentReadResultSchema, type AttachmentReadCommand, type AttachmentReadResult, type FileUploadCommand, type FileUploadReceipt } from '@lucidity/shared';
 import { computerIssue } from './workbenchNotices.js';
+import { CONTROL_UNAVAILABLE_MESSAGE } from './errorText.js';
 import { uuidv7 } from 'uuidv7';
 import { createHash } from 'node:crypto';
 import { computerAvailability, sessionProvider, sessionPreferences, CodeRequestSchema, ControlResponseSchema, WorkspaceModelPreferencesSchema, WorkspaceSnapshotSchema, WorkspaceIOCommandSchema, WORKSPACE_IO_READ_ACTIONS, ShellCommandSchema, ShellReceiptSchema, DOCTOR_SHELL_FEATURES, type DoctorRequest, type DoctorProgress,
@@ -193,7 +194,7 @@ export class RemoteWorkbench {
           : entry.workspace.lifecycle?.state === 'running' ? entry.workspace.lifecycle.message
           : entry.workspace.preparing ? 'Preparing worktree…'
           : entry.workspace.preparationError ? `Worktree setup failed: ${entry.workspace.preparationError}`
-          : !control ? 'Viewing. Use on this device to make changes.'
+          : !control ? 'Waiting for the computer connection…'
           : !entry.workspace.writable ? 'This checkout is unavailable for changes.'
           : !entry.loaded ? 'Loading saved conversation…'
           : view.activeId && this.stops.has(view.activeId) ? 'Stopping…'
@@ -287,7 +288,7 @@ export class RemoteWorkbench {
         const label = item.error || (!this.online ? `Waiting for ${computer} to reconnect` :
           progress?.phase === 'waiting_for_work' ? 'Waiting for current work to finish…' :
           progress?.phase === 'needs_action' ? this.doctorProblem(progress.problem) :
-          this.connection.view.presence?.readOnly !== false ? 'Use on this device to run this command' :
+          this.connection.view.presence?.readOnly !== false ? 'Waiting for the computer connection…' :
           'Preparing your computer to run this command…');
         overlays.push({ id: `pending-shell:${item.request.id}`, role: 'notice', text: `!${item.request.command}`, at: item.createdAt,
           delivery: { id: item.request.id, retryable: !!item.error, label } });
@@ -300,7 +301,7 @@ export class RemoteWorkbench {
         frames: [], terminated: false, submittedWhileIdle: item.submittedWhileIdle ?? !request.afterRequestId }], [], entry.workspace.provider);
       const delivery = { id: request.id, retryable: !!item.error,
         label: item.error || (!this.online ? `Waiting for ${computer} to reconnect` : !this.ready ? 'Waiting for your computer to be ready'
-          : this.connection.view.presence?.readOnly !== false ? 'Use on this device to finish sending' : `Sending to ${computer}…`) };
+          : this.connection.view.presence?.readOnly !== false ? 'Waiting for the computer connection…' : `Sending to ${computer}…`) };
       overlays.push(...projected.messages.map(message => ({ ...message, delivery })));
       view.queue.push(...projected.queue.map(prompt => ({ ...prompt, delivery })));
     }
@@ -565,8 +566,9 @@ export class RemoteWorkbench {
     return response.result;
   }
   private requireControl(entry?: Conversation): void {
-    if (!this.online || this.connection.view.presence?.readOnly !== false)
-      throw new Error('Choose “Use on this device” before making changes.');
+    if (!this.online) throw new Error('Your computer is unavailable. Your request has not been sent.');
+    if (this.connection.view.presence?.readOnly !== false)
+      throw new Error(CONTROL_UNAVAILABLE_MESSAGE);
     if (entry && this.archiving.has(entry)) throw new Error('This worktree is being archived.');
     if (entry && !entry.workspace.writable) throw new Error('This checkout is unavailable for changes. Create a worktree or enable Main checkout coding on your computer.');
   }
