@@ -1,4 +1,6 @@
-import { constants, createReadStream } from 'node:fs';
+import { constants, createReadStream, createWriteStream } from 'node:fs';
+import { Transform } from 'node:stream';
+import { pipeline } from 'node:stream/promises';
 import { mkdir, readFile, writeFile, readdir, stat, open, rename, rm, realpath, link, copyFile, lstat } from 'node:fs/promises';
 import { createHash } from 'node:crypto';
 import { execFile, spawnSync } from 'node:child_process';
@@ -51,11 +53,20 @@ async function fsyncFile(path: string) {
   const file = await open(path, 'r');
   try { await file.sync(); } finally { await file.close(); }
 }
+/** A rename is only durable once its directory is synced. Some platforms refuse to sync a directory; that is not fatal. */
+async function fsyncDir(dir: string) {
+  try {
+    const handle = await open(dir, 'r');
+    try { await handle.sync(); } finally { await handle.close(); }
+  } catch { /* unsupported here */ }
+}
 
 export interface AttachmentStoreOptions {
   now?: () => number;
   /** Preview generation shells out to ffmpeg; tests can turn it off. */
   previews?: boolean;
+  /** Whether a request id still exists on this computer. References to anything else do not keep content alive. */
+  retained?: (requestId: string) => boolean;
 }
 
 /**
@@ -69,9 +80,11 @@ export class AttachmentStore {
   private ffmpeg?: boolean;
   private readonly now: () => number;
   private readonly previews: boolean;
+  private readonly retained?: (requestId: string) => boolean;
   constructor(readonly root: string, options: AttachmentStoreOptions = {}) {
     this.now = options.now ?? Date.now;
     this.previews = options.previews ?? true;
+    this.retained = options.retained;
   }
 
   private serial<T>(work: () => Promise<T>): Promise<T> {
@@ -94,10 +107,13 @@ export class AttachmentStore {
       throw new Error('This file is no longer on the computer. Attach it again.');
     }
   }
+  /** Durable: the record is synced before it replaces the old one, and the rename is synced too. */
   private async writeManifest(m: Manifest) {
     const dir = join(this.root, m.id);
     await writeFile(join(dir, 'manifest.tmp'), JSON.stringify(m), { mode: 0o600 });
+    await fsyncFile(join(dir, 'manifest.tmp'));
     await rename(join(dir, 'manifest.tmp'), join(dir, 'manifest.json'));
+    await fsyncDir(dir);
   }
   private reference(m: Manifest): ChatAttachment {
     return ChatAttachmentSchema.parse({
@@ -128,7 +144,9 @@ export class AttachmentStore {
       }
       const m = await this.manifest(id).catch(() => undefined);
       if (!m || m.deleted) continue;
-      const abandoned = this.now() - m.created > ABANDONED_MS && (!m.ready || !m.refs.length);
+      // A reference to a request this computer no longer knows (an acceptance that never committed) does not retain content.
+      const referenced = m.refs.some(ref => this.retained ? this.retained(ref) : true);
+      const abandoned = this.now() - m.created > ABANDONED_MS && (!m.ready || !referenced);
       if (abandoned) await rm(path, { recursive: true, force: true });
     }
   }
@@ -172,12 +190,15 @@ export class AttachmentStore {
         await rename(join(dir, 'manifest.tmp'), join(dir, 'manifest.json'));
       }
     }
-    const m = await this.manifest(c.fileId);
+    let m = await this.manifest(c.fileId);
     if (m.deleted) throw new Error('This attachment was deleted. Attach the file again.');
     if (c.action === 'start' && (c.size !== m.size || c.name !== m.name || c.mediaType !== m.mediaType || c.md5 !== m.md5))
       throw new Error('The file changed. Remove it and attach it again.');
     // Recover a crash after publishing the bytes but before publishing ready state.
-    if (!m.ready && await stat(this.contentPath(m)).catch(() => undefined)) await this.publish(m);
+    if (!m.ready && await stat(this.contentPath(m)).catch(() => undefined)) {
+      await this.publish(m);
+      m = await this.manifest(c.fileId);
+    }
     const path = m.ready ? this.contentPath(m) : join(this.root, m.id, 'upload.part');
     const offset = (await stat(path)).size;
     if (offset > m.size || (m.ready && offset !== m.size)) throw new Error('The saved file is incomplete. Attach it again.');
@@ -213,7 +234,7 @@ export class AttachmentStore {
     const source = part ?? content;
     const sums = await this.verify(source, m.size, m.md5);
     await fsyncFile(source);
-    if (part) await rename(part, content);
+    if (part) { await rename(part, content); await fsyncDir(join(this.root, m.id)); }
     const preview = m.preview ?? await this.preview(content, m.mediaType);
     await this.writeManifest({ ...m, ready: true, sha256: sums.sha256, md5: m.md5 ?? sums.md5, ...(preview ? { preview } : {}) });
   }
@@ -284,6 +305,28 @@ export class AttachmentStore {
       if (!m.ready) throw new Error('Finish uploading every attachment before sending this message.');
       return this.reference(m);
     }));
+  }
+
+  /** Forget a reference, for an acceptance that failed after binding. */
+  unbind(ids: string[], requestId: string): Promise<void> {
+    return this.serial(async () => {
+      for (const id of ids) {
+        const m = await this.manifest(id).catch(() => undefined);
+        if (m?.refs.includes(requestId)) await this.writeManifest({ ...m, refs: m.refs.filter(ref => ref !== requestId) });
+      }
+    });
+  }
+
+  /** Make every accepted reference readable again, after a crash between binding and acceptance or the reverse. */
+  reconcile(bindings: Array<{ requestId: string; ids: string[] }>): Promise<void> {
+    return this.serial(async () => {
+      for (const { requestId, ids } of bindings) {
+        for (const id of ids) {
+          const m = await this.manifest(id).catch(() => undefined);
+          if (m && m.ready && !m.deleted && !m.refs.includes(requestId)) await this.writeManifest({ ...m, refs: [...m.refs, requestId] });
+        }
+      }
+    });
   }
 
   /** Let `requestId` read these attachments from now on. */
@@ -374,14 +417,22 @@ export class AttachmentStore {
         await mkdir(this.root, { recursive: true, mode: 0o700 });
         await mkdir(dir, { mode: 0o700 });
         const part = join(dir, 'upload.part');
-        await copyFile(actual, part);
-        const written = await stat(part);
-        if (written.size !== info.size) throw new Error('The file changed while attaching it. Try again.');
-        const sums = await digests(part);
+        // Copy from the handle that was opened and checked, never by path again: a path can be swapped for
+        // a symlink between the check and the copy, the open descriptor cannot.
+        const sha = createHash('sha256'), md5 = createHash('md5');
+        let copied = 0;
+        await pipeline(
+          handle.createReadStream({ start: 0, autoClose: false }),
+          new Transform({ transform(chunk: Buffer, _encoding, callback) { sha.update(chunk); md5.update(chunk); copied += chunk.length; callback(null, chunk); } }),
+          createWriteStream(part, { mode: 0o600, flags: 'wx' }),
+        );
+        if (copied !== info.size || (await stat(part)).size !== info.size) throw new Error('The file changed while attaching it. Try again.');
+        const sums = { sha256: sha.digest('hex'), md5: md5.digest('hex') };
         await fsyncFile(part);
         const m: Manifest = { id, name, mediaType, size: info.size, md5: sums.md5, sha256: sums.sha256, origin: 'generated',
           ...(input.caption ? { caption: input.caption.slice(0, 1000) } : {}), created: this.now(), ready: false, refs: [] };
         await rename(part, this.contentPath(m));
+        await fsyncDir(dir);
         const preview = await this.preview(this.contentPath(m), mediaType);
         const ready = { ...m, ready: true, ...(preview ? { preview } : {}) };
         await this.writeManifest(ready);
@@ -409,7 +460,8 @@ export class AttachmentStore {
       await mkdir(dir, { mode: 0o700 });
       const m: Manifest = { id: input.id, name: input.name, mediaType: 'video/mp4', size, origin: 'upload', created: this.now(), ready: false, refs: [] };
       const content = this.contentPath(m);
-      try { await link(input.path, content); } catch { await copyFile(input.path, content); }
+      try { await link(input.path, content); } catch { await copyFile(input.path, content); await fsyncFile(content); }
+      await fsyncDir(dir);
       const sums = await digests(content);
       const preview = await this.preview(content, m.mediaType);
       const ready = { ...m, ready: true, sha256: sums.sha256, md5: sums.md5, ...(preview ? { preview } : {}) };

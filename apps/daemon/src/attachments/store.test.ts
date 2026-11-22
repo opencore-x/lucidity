@@ -11,7 +11,7 @@ import { AttachmentStore } from './store.js';
 
 const ffmpeg = ['ffmpeg', 'ffprobe'].every(binary => spawnSync(binary, ['-version'], { timeout: 5000, stdio: 'ignore' }).status === 0);
 
-async function fixture(t: any, options: { now?: () => number; previews?: boolean } = { previews: false }) {
+async function fixture(t: any, options: { now?: () => number; previews?: boolean; retained?: (requestId: string) => boolean } = { previews: false }) {
   const root = await mkdtemp(join(tmpdir(), 'lucidity-attachments-'));
   t.after(() => rm(root, { recursive: true, force: true }));
   return { root, store: new AttachmentStore(root, options) };
@@ -240,4 +240,50 @@ test('upload ids, names, chunk bounds and read commands are validated by the sha
   for (const bad of [{ ...meta, fileId: '../outside' }, { ...meta, name: '../outside' }, { ...meta, size: 101 * 1024 * 1024 }, { ...meta, md5: 'bad' },
     { action: 'chunk', fileId: meta.fileId, offset: 0, base64: 'A'.repeat(Math.ceil(FILE_UPLOAD_MAX_CHUNK_BYTES / 3) * 4 + 4) }])
     assert.equal(FileUploadCommandSchema.safeParse(bad).success, false);
+});
+
+test('a crash between publishing bytes and the ready record is repaired by the next start', async t => {
+  const { root, store } = await fixture(t);
+  const bytes = Buffer.from('published but not marked ready'), meta = start(bytes);
+  await store.command(meta);
+  await store.command({ action: 'chunk', fileId: meta.fileId, offset: 0, base64: bytes.toString('base64') });
+  // Simulate the crash: bytes renamed into place, manifest still says ready: false, no upload.part left.
+  const { rename } = await import('node:fs/promises');
+  await rename(join(root, meta.fileId, 'upload.part'), join(root, meta.fileId, 'content.pdf'));
+  const restarted = new AttachmentStore(root, { previews: false });
+  const receipt = await restarted.command(meta);
+  assert.equal(receipt.ready, true);
+  assert.equal(receipt.offset, bytes.length);
+  assert.equal(receipt.attachment?.sha256, createHash('sha256').update(bytes).digest('hex'));
+  assert.equal((await restarted.command({ action: 'finish', fileId: meta.fileId })).ready, true);
+});
+
+test('references to requests the computer no longer knows do not retain content; known ones do', async t => {
+  let clock = 5_000_000;
+  const known = new Set<string>();
+  const { root, store } = await fixture(t, { now: () => clock, previews: false, retained: (id: string) => known.has(id) });
+  const kept = await upload(store, Buffer.from('kept'));
+  const orphan = await upload(store, Buffer.from('bound to a ghost'));
+  const keptBy = uuidv7(), ghost = uuidv7();
+  known.add(keptBy);
+  await store.bind([kept.meta.fileId], keptBy);
+  await store.bind([orphan.meta.fileId], ghost);
+  clock += 25 * 60 * 60_000;
+  await store.sweep();
+  assert.equal((await stat(join(root, kept.meta.fileId, 'manifest.json'))).isFile(), true);
+  await assert.rejects(stat(join(root, orphan.meta.fileId)), { code: 'ENOENT' });
+});
+
+test('unbind releases a failed acceptance and reconcile restores accepted references', async t => {
+  const { root, store } = await fixture(t);
+  const { meta } = await upload(store, Buffer.from('reconciled'));
+  const request = uuidv7();
+  await store.bind([meta.fileId], request);
+  await store.unbind([meta.fileId], request);
+  await assert.rejects(store.read({ attachmentId: meta.fileId, requestId: request, offset: 0, length: 4 }, () => true), /not part/);
+  await store.unbind([randomUUID()], request);
+  await store.reconcile([{ requestId: request, ids: [meta.fileId, randomUUID()] }]);
+  assert.equal(Buffer.from((await store.read({ attachmentId: meta.fileId, requestId: request, offset: 0, length: 10 }, () => true)).base64, 'base64').toString(), 'reconciled');
+  await store.reconcile([{ requestId: request, ids: [meta.fileId] }]);
+  assert.deepEqual(JSON.parse(await readFile(join(root, meta.fileId, 'manifest.json'), 'utf8')).refs, [request], 'reconcile is idempotent');
 });

@@ -119,6 +119,18 @@ export class RuntimeStore {
   attachments(requestId: string): ChatAttachment[] {
     return this.get<ChatAttachment[]>('request-attachments', requestId) ?? [];
   }
+  /** Every reference a run or steering entry carries, for rebinding after an interrupted acceptance. */
+  attachmentBindings(): Array<{ requestId: string; ids: string[] }> {
+    const live = (items: ChatAttachment[] | undefined) => (items ?? []).filter(item => !item.deleted).map(item => item.id);
+    const runs: { id: string; value: string }[] = this.db.prepare("SELECT id, value FROM records WHERE bucket='request-attachments'").all();
+    const bindings = runs.map(row => ({ requestId: row.id, ids: live(JSON.parse(row.value) as ChatAttachment[]) }));
+    const steering: { id: string; value: string }[] = this.db.prepare("SELECT id, value FROM records WHERE bucket='overview-steering'").all();
+    for (const row of steering) {
+      const ids = Object.keys(JSON.parse(row.value) as Record<string, string>).flatMap(steerId => live(this.get<ChatAttachment[]>('steering-attachments', steerId)));
+      if (ids.length) bindings.push({ requestId: row.id, ids });
+    }
+    return bindings.filter(binding => binding.ids.length);
+  }
   markAttachmentDeleted(attachmentId: string, requestIds: string[]): void {
     this.transaction(() => {
       for (const id of requestIds) {

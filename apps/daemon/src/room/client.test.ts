@@ -1,6 +1,6 @@
 import test, { after } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, rmSync, writeFileSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { ExecutorStreamEvent, LucidHarness } from '@lucidity/runtime';
@@ -1708,4 +1708,35 @@ test('attachment sessions are minted for relay-authenticated devices', async () 
   assert.equal(reply.kind, 'attachment-session');
   assert.equal(deps.attachmentSessions.verify(reply.token), true);
   assert.equal(new Date(reply.expiresAt).getTime() > Date.now(), true);
+});
+
+test('an accepted frame never names an attachment a device cannot read yet, and a failed acceptance releases it', async () => {
+  const logs = tmpStore(), { deps, sent } = harness({}, logs);
+  const root = mkdtempSync(join(tmpdir(), 'lucid-attachments-'));
+  after(() => rmSync(root, { recursive: true, force: true }));
+  const store = new AttachmentStore(root, { previews: false });
+  deps.attachments = store; deps.recordAcceptance = true; deps.codeHandler = async () => {};
+  const metadata = await finishedUpload(store, rid(1760), Buffer.from('bound first'), 'Notes.txt', 'text/plain');
+  const readable: Promise<unknown>[] = [];
+  deps.sendRaw = frame => {
+    const event = frame as any;
+    if (event.type === 'accepted') readable.push(store.read({ attachmentId: metadata.fileId, requestId: event.requestId, offset: 0, length: 5 }, () => true));
+    sent.push(frame);
+  };
+  await dispatchRequest(JSON.stringify({ id: rid(1761), kind: 'code', repoId: 'repo', prompt: 'Direct', uploadedFiles: [metadata.fileId] }), deps);
+  const queue = new DurableTurnQueue({ dir: logs.queueDirectory(), logs, lanes: new LaneQueue(), sendRaw: deps.sendRaw,
+    execute: async () => assert.fail('Binding checks never run a turn') });
+  queue.stop(); deps.turnQueue = queue;
+  await dispatchRequest(JSON.stringify({ id: rid(1762), kind: 'code', repoId: 'repo', prompt: 'Queued', queue: true, stream: true, uploadedFiles: [metadata.fileId] }), deps);
+  assert.equal(readable.length, 2, 'both acceptance paths emitted an accepted frame');
+  for (const read of readable) assert.equal(Buffer.from(((await read) as any).base64, 'base64').toString(), 'bound');
+  const rejected = { id: rid(1763), kind: 'code', repoId: 'repo', prompt: 'After a ghost', queue: true, stream: true, uploadedFiles: [metadata.fileId], afterRequestId: rid(1799) };
+  await dispatchRequest(JSON.stringify(rejected), deps);
+  assert.match((sent.at(-1) as any).message, /preceding turn/);
+  await assert.rejects(store.read({ attachmentId: metadata.fileId, requestId: rejected.id, offset: 0, length: 1 }, () => true), /not part/, 'a refused acceptance leaves no reference behind');
+  const manifest = JSON.parse(readFileSync(join(root, metadata.fileId, 'manifest.json'), 'utf8'));
+  manifest.refs = [];
+  writeFileSync(join(root, metadata.fileId, 'manifest.json'), JSON.stringify(manifest));
+  await store.reconcile(logs.runtime.attachmentBindings());
+  assert.deepEqual(JSON.parse(readFileSync(join(root, metadata.fileId, 'manifest.json'), 'utf8')).refs.sort(), [rid(1761), rid(1762)].sort(), 'startup rebinding restores every accepted reference');
 });

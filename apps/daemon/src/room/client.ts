@@ -275,7 +275,10 @@ async function resolveAttachments(req: HarnessRequest, deps: DispatchDeps): Prom
     await store.adopt({ id, path: clip.path, name: clip.name });
   }
   const ids = [...imageIds, ...fileIds, ...videoIds];
-  return { images, files, attachments: await store.references(ids), ids };
+  const attachments = await store.references(ids);
+  // Bind before acceptance: an accepted frame must never name an attachment a device cannot read yet.
+  await store.bind(ids, req.id);
+  return { images, files, attachments, ids };
 }
 
 /** Prepared uploads on a live instruction: vision bytes go to the model now, documents as paths, and
@@ -289,8 +292,9 @@ async function resolveSteering(req: Extract<HarnessRequest, { kind: 'steer' }>, 
   const uploaded = imageIds.length ? await store.images(imageIds) : [];
   const context = fileIds.length ? await store.context(fileIds) : '';
   const ids = [...imageIds, ...fileIds];
-  return { images: [...(req.images ?? []), ...uploaded], prompt: context ? `${req.prompt}\n\n${context}` : req.prompt,
-    attachments: await store.references(ids), ids };
+  const attachments = await store.references(ids);
+  await store.bind(ids, req.targetId);
+  return { images: [...(req.images ?? []), ...uploaded], prompt: context ? `${req.prompt}\n\n${context}` : req.prompt, attachments, ids };
 }
 
 /**
@@ -552,10 +556,10 @@ async function dispatchParsedRequest(req: HarnessRequest, deps: DispatchDeps): P
           accepted: false,
           message: 'Live controls are unavailable on this daemon.',
         };
-    if (req.kind === 'steer' && result.accepted) {
-      if (steering?.ids.length) await deps.attachments!.bind(steering.ids, req.targetId);
+    if (req.kind === 'steer' && result.accepted)
       deps.workspaces?.recordOverviewSteering(req.targetId, req.id, req.prompt, steering?.images, req.imageOnly, steering?.attachments);
-    }
+    else if (req.kind === 'steer' && steering?.ids.length)
+      await deps.attachments!.unbind(steering.ids, req.targetId).catch(() => {});
     const target = req.kind === 'steer' && result.accepted && deps.workspaces
       ? deps.turnLogs.runtime.command(req.targetId) : undefined;
     send({ kind: 'control', requestId: req.id, ...result,
@@ -722,8 +726,12 @@ async function dispatchParsedRequest(req: HarnessRequest, deps: DispatchDeps): P
         if (!workspace || workspace.revision !== req.expectedConversationRevision)
           throw new Error('This conversation changed before your message arrived. Remove the saved message and send it in the current conversation.');
       }
-      deps.turnQueue.enqueue(req, resolved?.images, resolved?.files, resolved?.attachments);
-      if (resolved) await deps.attachments!.bind(resolved.ids, req.id);
+      try {
+        deps.turnQueue.enqueue(req, resolved?.images, resolved?.files, resolved?.attachments);
+      } catch (error) {
+        if (resolved) await deps.attachments!.unbind(resolved.ids, req.id).catch(() => {});
+        throw error;
+      }
     } catch (error) {
       send({
         type: 'error',
@@ -743,8 +751,13 @@ async function dispatchParsedRequest(req: HarnessRequest, deps: DispatchDeps): P
     try {
       deps.turnLogs.read(req.id); // Adopt legacy receipts before admission.
       const resolved = await resolveAttachments(req, deps);
-      const receipt = deps.turnLogs.runtime.accept(req, undefined, resolved?.images, resolved?.files, resolved?.attachments);
-      if (resolved && !receipt.duplicate) await deps.attachments!.bind(resolved.ids, req.id);
+      let receipt: ReturnType<typeof deps.turnLogs.runtime.accept>;
+      try {
+        receipt = deps.turnLogs.runtime.accept(req, undefined, resolved?.images, resolved?.files, resolved?.attachments);
+      } catch (error) {
+        if (resolved) await deps.attachments!.unbind(resolved.ids, req.id).catch(() => {});
+        throw error;
+      }
       for (const frame of receipt.frames) deps.sendRaw(frame);
       if (receipt.duplicate || inFlight?.has(req.id)) return;
     } catch (error) {

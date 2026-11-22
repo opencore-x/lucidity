@@ -519,15 +519,17 @@ async function main(): Promise<void> {
   // One durable store per account for everything attached in chat: uploads from any device,
   // files agents deliver and adopted video clips. Content stays until someone deletes it.
   const accountHash = videoAccountHash('sha256').update(config.apiUrl + '\n' + config.apiKey).digest('hex');
-  const attachments = new AttachmentStore(join(CONFIG_DIR, 'attachments', accountHash));
+  const retainedRequest = (id: string) => !!turnLogs.runtime.command(id) || turnLogs.read(id).exists;
+  const attachments = new AttachmentStore(join(CONFIG_DIR, 'attachments', accountHash), { retained: retainedRequest });
   const attachmentSessions = new AttachmentSessions();
-  void attachments.sweep().catch(() => {});
+  // A crash between binding and acceptance leaves a readable gap; rebind from the accepted records first, then sweep.
+  void attachments.reconcile(turnLogs.runtime.attachmentBindings()).catch(() => {}).then(() => attachments.sweep()).catch(() => {});
   const attachmentSweep = setInterval(() => void attachments.sweep().catch(() => {}), 6 * 60 * 60_000);
   attachmentSweep.unref?.();
   const attachmentRoots = [...config.repos.map((repo) => repo.path), ...config.repoRoots, join(CONFIG_DIR, 'worktrees')];
   const chatServer = createChatServer({
     developmentMaintenance: development,
-    attachments: { store: attachments, computerId: computerId(), roots: attachmentRoots, retained: id => !!turnLogs.runtime.command(id) || turnLogs.read(id).exists,
+    attachments: { store: attachments, computerId: computerId(), roots: attachmentRoots, retained: retainedRequest,
       account: accountHash, sessions: attachmentSessions },
     agents,
     memoryContext: query => recall.memoryContext(query),
