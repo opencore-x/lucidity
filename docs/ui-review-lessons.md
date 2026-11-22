@@ -2,6 +2,17 @@
 
 I caught these mistakes while reviewing the recovery and saved-workflow screens in [PR #444](https://github.com/opencore-x/lucidity/pull/444) on 6 October 2026. The first implementation worked, but it needed a separate native design pass. Keep improving this guide when a review exposes another repeatable mistake. These are implementation lessons; confirmed aesthetic preferences stay in [taste.md](taste.md), and dated screenshots stay in [the native UI reference](design-references/lucidity-ui.md).
 
+## Keep device lists scannable before exposing maintenance actions
+
+The 22 November phone screenshot showed a full-width refresh row and repeated
+Rename/Remove links competing with device names, while full timestamps and build
+identifiers inflated each row. Put refresh in the navigation header, keep identity
+and connection/security status visible, and disclose full metadata and maintenance
+actions on demand. Preserve explicit removal confirmation and new-sign-in review.
+The mobile Devices interaction tests cover those actions with synthetic data;
+native layout, large-text behavior and touch-target measurements still require
+an available simulator or device before claiming visual acceptance.
+
 ## Keep installation identity separate from display branding
 
 The 22 November desktop rename review found stable and tester installers both
@@ -47,6 +58,8 @@ accounts; mobile hook checks do not establish native keyboard or visual acceptan
 The 20 November Chat simplification moves private replies into the requester's transcript and shares them only through an explicit action. Inline placement must not turn a private read into a shared message. Keep the response in account-scoped component memory, ignore late reads after navigation/sign-out, and retain the server's idempotent share identity when a response is lost. The browser fixture now checks delayed optimistic sends without warning text, inline private answers, lost-share retries, recipient visibility and a private read finishing after account switching. Routine computer status stays out of the conversation; failures and choices that need input remain available.
 
 The 17 November Devices settings review found that a list loaded into component state could remain visible after sign-out. Clear the list, open rename/removal dialogs and pending state when the account changes; ignore late responses from the previous account or an unmounted screen. The [desktop device check](../apps/desktop/scripts/devices-check.mjs) now signs out after loading the real settings component and verifies that its old device rows disappear. Mobile uses the existing account-keyed provider to replace the query cache and consumer tree. The browser check does not establish native mobile acceptance.
+
+The 22 November Devices refinement found that the standalone fixture omitted the Settings sidebar, overstating the space available in a narrow window. Render the production Settings shell and size row actions from their content container. The device check now covers long names, scrolling at simulated 130% zoom, header keyboard focus and refresh failure with retained rows. Its accounts are synthetic and the unrelated hidden Appearance preview is substituted; native Electron zoom and installed-app behavior remain separate checks.
 
 ## Clamp the message body separately from its identity
 
