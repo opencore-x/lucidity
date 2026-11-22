@@ -951,7 +951,8 @@ export class WorkspaceRegistry {
     return request;
   }
 
-  private messageImages(command: WorkspaceCommand): HarnessImage[] {
+  /** Shared by message preview and scoped agent handoffs. Enforces retained-conversation access. */
+  messageImages(command: WorkspaceCommand): HarnessImage[] {
     const request = this.messageRequest(command);
     let images = this.store.images(request);
     if (command.steeringId) {

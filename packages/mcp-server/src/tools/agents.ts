@@ -37,6 +37,11 @@ async function result(command: Record<string, unknown>) {
 }
 
 export function registerAgentTools(server: McpServer) {
+  server.tool('list_agent_images',
+    'Find original images retained in this Code conversation for an authorized handoff. Returns references and names, never image bytes. ' +
+    'Omit request_id to scan the latest 20 turns; follow nextBefore with before. Select relevant images and pass their references to send_agent_message.images.',
+    { request_id: requestId.optional(), before: requestId.optional() }, readOnly,
+    ({ request_id, before }) => result({ action: 'images', requestId: request_id, before }));
   server.tool('list_agent_models',
     'Read the selected coding provider\'s available model IDs, default selection and supported efforts on this computer. ' +
     'Use before send_agent_message initial_settings. This starts no agent turn and makes no inference request. ' +
@@ -53,14 +58,17 @@ export function registerAgentTools(server: McpServer) {
     readOnly, ({ repo_id, ...page }) => result({ action: 'list', repoId: repo_id, ...page }));
   server.tool('send_agent_message',
     'Only when the user asks to contact or delegate to another agent, queue an attributed request in the selected Code conversation or start the first conversation in a ready worktree. ' +
-    'Use target_id and nextRequestId from list_agents. Reuse request_id and identical message, context and initial_settings after timeout; never retry with a new ID. ' +
+    'Use target_id and nextRequestId from list_agents. Reuse request_id and identical message, context, images and initial_settings after timeout; never retry with a new ID. ' +
+    'For screenshot-dependent work, use list_agent_images and include selected images with captions. The daemon forwards original image bytes to the receiving agent; a text description or local path alone is not an image transfer. ' +
     'Optional initial_settings selects provider/model/effort only for a new worktree conversation (started=false); read list_agent_models first. ' +
     'Omit initial_settings to preserve conversation and coding defaults. Explicit selection disables cross-provider fallback for this first turn. Worktree creation/setup remains separate. ' +
     'Message: 1-6000 characters. Queues behind existing work without taking the app send control. ' +
     'Queued is not delivered or answered. Wait for the linked reply with await_agent_message or read its saved status with read_agent_message. The recipient can continue the delegated coding scope without duplicate user approval; explicit user limits and separately required approvals still apply. Share only context authorized for that recipient. Do not start autonomous exchanges.',
-    { target_id: id, request_id: requestId, message: z.string().trim().min(1).max(6000).describe('Requested work, 1-6000 characters. Name the human requester using verified identity (currentOwner from list_agents) instead of "the user" when known; keep agent authorship and exact quotes. Put references and constraints in context instead of copying history.'), context: handoffContext.optional(), initial_settings: initialSettings.optional() },
+    { target_id: id, request_id: requestId, message: z.string().trim().min(1).max(6000).describe('Requested work, 1-6000 characters. Name the human requester using verified identity (currentOwner from list_agents) instead of "the user" when known; keep agent authorship and exact quotes. Put references and constraints in context instead of copying history.'), context: handoffContext.optional(), initial_settings: initialSettings.optional(),
+      images: z.array(z.object({ requestId, steeringId: requestId.optional(), imageIndex: z.number().int().min(0).max(5),
+        caption: z.string().trim().max(500).optional() }).strict()).min(1).max(6).optional() },
     { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: true },
-    ({ target_id, request_id, message, context, initial_settings }) => result({ action: 'send', targetId: target_id, requestId: request_id, message, context, initialSettings: initial_settings }));
+    ({ target_id, request_id, message, context, initial_settings, images }) => result({ action: 'send', targetId: target_id, requestId: request_id, message, context, images, initialSettings: initial_settings }));
   server.tool('await_agent_message',
     'Wait for a linked completion, failure or cancellation by request ID without polling. Runs no agent. ' +
     'Returns immediately for a saved terminal result, including after reconnect. A timeout returns pending status; ' +
