@@ -17,8 +17,10 @@ const attachment={id:'fixture',name:'Screenshot 2026-11-22 at 6.19.27 PM.png',me
 window.calls=[]; window.failure='Computer update required. Update Lucidity on your computer to use this feature. Other compatible features remain available.';
 window.lucidityCode={platform:'darwin',subscribe(){return()=>{}},async request(method){window.calls.push(method);if(window.failure)throw Error(window.failure);return 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jHXsAAAAASUVORK5CYII='}};
 const {ChatAttachments}=await import('./renderer/ChatAttachments');
+const {ExpandableMessage}=await import('./renderer/ExpandableMessage');
 const root=createRoot(document.getElementById('root'));
-window.renderAttachment=(overrides={})=>root.render(<main style={{padding:20,maxWidth:780,margin:'0 auto'}}><div className="message user" style={{padding:18,margin:'30px auto'}}><ChatAttachments key={overrides.id||attachment.id} workspaceId="fixture" requestId="request" attachments={[{...attachment,...overrides}]}/><p>Please review this screenshot and make the unavailable state easier to understand.</p></div></main>);
+const message='Please review this screenshot and make the unavailable state easier to understand.';
+window.renderAttachment=(overrides={},role='user',multiple=false)=>root.render(<main style={{padding:20,maxWidth:780,margin:'0 auto'}}><div className={"message "+role} style={{padding:18,margin:'30px auto'}}><ChatAttachments key={overrides.id||attachment.id} workspaceId="fixture" requestId="request" attachments={multiple?[{...attachment,...overrides},{...attachment,id:"second",name:"Second screenshot.png"}]:[{...attachment,...overrides}]}/>{role==='user'?<ExpandableMessage text={message}><p>{message}</p></ExpandableMessage>:<p>{message}</p>}</div></main>);
 window.renderAttachment();
 `;
 
@@ -57,12 +59,30 @@ try {
     await call('Input.dispatchMouseEvent', {type:'mouseReleased', button:'left', clickCount:1, x, y});
   };
 
+  const layout = () => evaluate(`(() => {
+    const row = document.querySelector('.message-images').getBoundingClientRect();
+    const body = document.querySelector('.message p').getBoundingClientRect();
+    const status = document.querySelector('.chat-attachment-status').getBoundingClientRect();
+    const chip = document.querySelector('.chat-attachment').getBoundingClientRect();
+    return {bodyTop:body.top, below:body.top >= row.bottom + 7, aligned:Math.abs(body.left-row.left)<1,
+      statusInside:status.left>=chip.left && status.right<=chip.right && status.bottom<=chip.bottom,
+      fits:document.documentElement.scrollWidth<=innerWidth};
+  })()`);
+  const checkLayout = async () => {
+    const bounds = await layout();
+    assert.ok(bounds.below && bounds.aligned, 'message text starts below attachments at the left edge');
+    assert.ok(bounds.statusInside && bounds.fits, 'availability status stays inside the chip without overflow');
+    return bounds;
+  };
+
   await call('Emulation.setDeviceMetricsOverride', {width: 840, height: 360, deviceScaleFactor: 1, mobile: false});
   await call('Page.navigate', {url: `http://127.0.0.1:${server.address().port}`});
   await until(() => evaluate(`!!document.querySelector('.chat-attachment-open')`));
   assert.equal(await evaluate(`!!document.querySelector('.chat-attachment-action')`), false, 'images open from the chip without a separate download action');
+  const beforeError = await checkLayout();
   await click('.chat-attachment-open', false);
   await until(() => evaluate(`document.querySelector('.chat-attachment-status').textContent==='Update required'`));
+  assert.equal((await checkLayout()).bodyTop, beforeError.bodyTop, 'late error status does not shift the message text');
   assert.equal(await evaluate(`document.querySelector('.message.user').textContent.includes('Other compatible features')`), false, 'compatibility detail stays out of the transcript');
   assert.equal(await evaluate(`document.querySelector('.message.user').textContent.includes('Retry')`), false);
   const calls=await evaluate('window.calls.length');
@@ -86,6 +106,7 @@ try {
   await evaluate(`window.failure='Computer is offline. Reconnect to save this file.'`);
   await click('.chat-attachment-action');
   await until(()=>evaluate(`document.querySelector('.chat-attachment-status').textContent==='Unavailable'`));
+  await checkLayout();
   await click('.chat-attachment-action');
   assert.match(await evaluate(`document.querySelector('dialog').textContent`),/Computer is offline/);
   await evaluate(`window.failure=''`);
@@ -98,14 +119,20 @@ try {
   await call('Emulation.setDeviceMetricsOverride',{width:320,height:500,deviceScaleFactor:1,mobile:false});
   await click('.chat-attachment-open', false);
   await until(()=>evaluate(`document.querySelector('.chat-attachment-status').textContent==='Update required'`));
+  await checkLayout();
   assert.equal(await evaluate(`document.documentElement.scrollWidth <= innerWidth`),true,'long names fit a narrow conversation');
   await click('.chat-attachment-open');
   assert.equal(await evaluate(`document.querySelector('dialog').getBoundingClientRect().right <= innerWidth`),true);
   await call('Input.dispatchKeyEvent',{type:'keyDown',key:'Escape',code:'Escape',windowsVirtualKeyCode:27});
   await until(()=>evaluate(`!document.querySelector('dialog')`));
   assert.equal(await evaluate(`document.activeElement.matches('.chat-attachment-open')`),true,'closing details restores keyboard focus');
+  await evaluate(`window.renderAttachment({id:'assistant'},'assistant',true)`);
+  await until(()=>evaluate(`document.querySelectorAll('.chat-attachment').length===2`));
+  await click('.chat-attachment-open', false);
+  await until(()=>evaluate(`document.querySelector('.chat-attachment-status').textContent==='Update required'`));
+  await checkLayout();
   await evaluate(`window.renderAttachment({id:'deleted',deleted:true})`);
   await until(()=>evaluate(`document.querySelector('.chat-attachment-status').textContent==='Deleted'`));
   assert.equal(await evaluate(`document.querySelector('.chat-attachment-open').disabled && !document.querySelector('.chat-attachment-action')`),true);
-  console.log('PASS: compact update state, details, explicit recovery, save retry, no hover retry, narrow filenames, focus restoration and deletion.');
+  console.log('PASS: separate attachment rows for user and assistant text, stable inline errors, wrapped chips, compact update state, details, explicit recovery, save retry, no hover retry, narrow filenames, focus restoration and deletion.');
 } finally { socket?.close(); const exited = new Promise(resolve => chrome.once('exit', resolve)); chrome.kill(); await exited; server.close(); await rm(profile, {recursive: true, force: true, maxRetries: 4, retryDelay: 200}); }
