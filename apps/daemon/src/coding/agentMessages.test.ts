@@ -107,13 +107,14 @@ test('handoffs copy selected originals, preserve captions and survive retries an
   assert.doesNotMatch(f.calls[0]!.prompt, /dataBase64|c2NyZWVu/);
 });
 
-test('handoff discovery includes retained upload and steering images and rejects cleared messages', async t => {
+test('handoff discovery includes steering images with their own context and rejects cleared messages', async t => {
   const f = fixture(t), requestId = f.requests[0]!.id, steeringId = uuidv7();
   const image = { name: 'toolbar.png', mediaType: 'image/png', dataBase64: 'dG9vbGJhcg==' };
   f.logs.runtime.set('overview-steering', requestId, { [steeringId]: 'Match this toolbar.' });
   f.logs.runtime.set('steering-images', steeringId, { images: [image] });
   const listed = await f.service.command({ action: 'images', sourceId: f.ids[0], requestId }) as any;
   assert.equal(listed.images[0].steeringId, steeringId);
+  assert.equal(listed.images[0].prompt, 'Match this toolbar.');
   await f.service.command({ ...f.send, images: [{ requestId, steeringId, imageIndex: 0 }] });
   await until(() => f.logs.read(f.send.requestId).terminated);
   assert.deepEqual(f.calls[0]!.images, [image]);

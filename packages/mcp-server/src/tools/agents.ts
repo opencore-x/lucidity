@@ -5,6 +5,7 @@ import { localDaemonRequest } from '../localDaemon.js';
 const id = z.string().regex(/^[a-f0-9]{64}$/).describe('Exact agent id returned by list_agents. Names are not unique.');
 const requestId = z.string().uuid().regex(/^[a-f0-9]{8}-[a-f0-9]{4}-7[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/i)
   .describe('Use nextRequestId from list_agents for a new message. Reuse that exact UUIDv7 on retries and reads.');
+const sourceRequestId = requestId.describe('Exact original requestId returned by list_agent_images, or a known retained turn ID in this conversation. Do not generate a new ID.');
 // Match the shared daemon contract; this package uses Zod 3 for MCP schemas.
 const handoffContext = z.object({
   projectId: z.string().uuid().optional(), taskId: z.string().uuid().optional(),
@@ -40,7 +41,7 @@ export function registerAgentTools(server: McpServer) {
   server.tool('list_agent_images',
     'Find original images retained in this Code conversation for an authorized handoff. Returns references and names, never image bytes. ' +
     'Omit request_id to scan the latest 20 turns; follow nextBefore with before. Select relevant images and pass their references to send_agent_message.images.',
-    { request_id: requestId.optional(), before: requestId.optional() }, readOnly,
+    { request_id: sourceRequestId.optional(), before: requestId.describe('Exact nextBefore cursor returned by list_agent_images.').optional() }, readOnly,
     ({ request_id, before }) => result({ action: 'images', requestId: request_id, before }));
   server.tool('list_agent_models',
     'Read the selected coding provider\'s available model IDs, default selection and supported efforts on this computer. ' +
@@ -65,7 +66,7 @@ export function registerAgentTools(server: McpServer) {
     'Message: 1-6000 characters. Queues behind existing work without taking the app send control. ' +
     'Queued is not delivered or answered. Wait for the linked reply with await_agent_message or read its saved status with read_agent_message. The recipient can continue the delegated coding scope without duplicate user approval; explicit user limits and separately required approvals still apply. Share only context authorized for that recipient. Do not start autonomous exchanges.',
     { target_id: id, request_id: requestId, message: z.string().trim().min(1).max(6000).describe('Requested work, 1-6000 characters. Name the human requester using verified identity (currentOwner from list_agents) instead of "the user" when known; keep agent authorship and exact quotes. Put references and constraints in context instead of copying history.'), context: handoffContext.optional(), initial_settings: initialSettings.optional(),
-      images: z.array(z.object({ requestId, steeringId: requestId.optional(), imageIndex: z.number().int().min(0).max(5),
+      images: z.array(z.object({ requestId: sourceRequestId, steeringId: requestId.describe('Exact steeringId returned by list_agent_images; omit for original turn attachments.').optional(), imageIndex: z.number().int().min(0).max(5),
         caption: z.string().trim().max(500).optional() }).strict()).min(1).max(6).optional() },
     { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: true },
     ({ target_id, request_id, message, context, initial_settings, images }) => result({ action: 'send', targetId: target_id, requestId: request_id, message, context, images, initialSettings: initial_settings }));
