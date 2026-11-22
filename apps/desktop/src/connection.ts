@@ -149,7 +149,7 @@ export class DesktopConnection {
         }
         const client = new RoomClient({ url: new URL('/api/room', this.options.apiUrl).toString(),
           deviceId: this.auth.deviceId, automaticControl: true, release: this.options.release, requestId: uuidv7,
-          deviceProfile: this.profile,
+          deviceProfile: { ...this.profile, localComputerId: this.localComputerId },
           socket: (url) => new WebSocket(url, { headers: { Authorization: `Bearer ${credential}` } }),
         });
         this.client = client;
@@ -160,7 +160,9 @@ export class DesktopConnection {
             this.message = event.reason; this.publish();
             void this.local.computerId().then(id => {
               if (this.client !== client || id === this.localComputerId) return;
-              this.localComputerId = id; this.publish();
+              this.localComputerId = id;
+              client.identifyDevice({ ...this.profile, localComputerId: id });
+              this.publish();
             });
           }
           if (event.type === 'frame' && this.view.account?.id) {

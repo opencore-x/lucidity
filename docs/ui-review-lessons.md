@@ -783,6 +783,6 @@ its own menu surface because the dialog makes the underlying header inert;
 Escape from menu navigation must not also dismiss Settings.
 
 
-## Distinguish agent computers from signed-in apps
+## Show one row per linked computer
 
-The 22 November Windows device-menu screenshot showed Mac mini twice: once as the agent host and once in the access-app roster. Label those roles explicitly and link directly to Devices settings for rename/removal. Matching display names do not prove physical identity; only combine rows when the local computer ID matches the paired host. Check the remote-client case as well as the desktop running on the host, plus hover, keyboard focus and offline rename visibility.
+The 22 November Windows device-menu screenshot showed Mac mini twice: once as the agent host and once in the access-app roster. The user rejected separate role labels as confusing. Combine the host and its linked desktop apps into one row, including when viewing from another computer. Carry the desktop's local service ID through presence; matching display names alone do not establish identity. This association is display metadata, never authorization. Keep individual access registrations in Devices settings for removal. Check remote and local views, active status, multiple profiles on one host, and hover/focus/offline rename visibility.
