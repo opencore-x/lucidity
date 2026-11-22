@@ -61,7 +61,7 @@ request:  { id, kind: 'attachment-delete', command: { attachmentId: string; requ
 response: { kind: 'attachment-delete', requestId, attachment: ChatAttachment }   // with deleted: true
 ```
 
-Only the controlling device may delete (the relay already blocks observers from non-read kinds). Deletion removes the bytes and preview, keeps a tombstone manifest so retries and late readers get a clear answer, and rewrites the history references of every turn that named the attachment. It is the only way accepted content leaves the store.
+Only the controlling device may delete (the relay already blocks observers from non-read kinds). Deletion removes the bytes and preview, keeps a tombstone manifest so retries and late readers get a clear answer, and rewrites the run-level references (`WorkspaceRun.attachments`) of every turn that named the attachment. Logged `attachment` frames are immutable, so for an agent-delivered file a client learns of the deletion from the delete response or from the read failing with the tombstone. Deletion is the only way accepted content leaves the store.
 
 ### Where references appear
 
