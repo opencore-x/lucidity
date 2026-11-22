@@ -71,8 +71,8 @@ export function Onboarding({ connection, onFinish }: { connection: ConnectionVie
           {!computer.ready && <p className="onboarding-explanation" role="status">{connection.workReady === false && computer.matches ? connection.message || 'This computer needs a compatible Lucidity update.' : choice === 'local'
             ? 'Automatic background-agent installation is not available in this beta yet. You can connect an existing computer, or explore Chat and Tasks while local setup is completed.'
             : 'Open Lucidity’s agent on your paired computer and keep it online. It will appear here when connected.'}</p>}
-          {computer.ready && !computer.writable && <p className="onboarding-explanation">Another device currently controls this computer. Use it here to choose repositories.</p>}
-          {actions(computer.ready && !computer.writable
+          {computer.ready && !computer.writable && !connection.presence?.automaticControl && <p className="onboarding-explanation">Another device currently controls this computer. Use it here to choose repositories.</p>}
+          {actions(computer.ready && !computer.writable && !connection.presence?.automaticControl
             ? <button className="primary-button" disabled={busy} onClick={() => void control()}>{busy ? 'Connecting…' : 'Use on this device'}</button>
             : <button className="primary-button" disabled={!computer.writable} onClick={next}>Continue <ArrowRight size={16} /></button>)}
         </>}

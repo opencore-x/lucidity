@@ -70,7 +70,7 @@ test('refuses changed fields instead of replacing newer settings', async () => {
 test('rejects observer writes, secrets, invalid times and mismatched computers', async () => {
   const f = fixture(), input = { computerId: 'computer', expected: f.config, patch: { reflect: false }, restart: false };
   f.connection.view.presence.readOnly = true;
-  await assert.rejects(f.service.call('saveComputerSettings', input), /Use on this device/);
+  await assert.rejects(f.service.call('saveComputerSettings', input), /action was not sent/);
   f.connection.view.presence.readOnly = false;
   await assert.rejects(f.service.call('saveComputerSettings', { ...input, patch: { apiKey: 'not-allowed' } }));
   await assert.rejects(f.service.call('saveComputerSettings', { ...input, patch: { briefingTime: '25:00' } }));
@@ -80,7 +80,7 @@ test('rejects observer writes, secrets, invalid times and mismatched computers',
 
 test('rechecks controller ownership between the fresh read and write', async () => {
   const f = fixture(); f.beforeReply(() => { f.connection.view.presence.readOnly = true; });
-  await assert.rejects(f.service.call('saveComputerSettings', { computerId: 'computer', expected: f.config, patch: { reflect: false }, restart: false }), /Use on this device/);
+  await assert.rejects(f.service.call('saveComputerSettings', { computerId: 'computer', expected: f.config, patch: { reflect: false }, restart: false }), /action was not sent/);
   assert.deepEqual(f.calls.map(c => c.kind), ['getConfig']);
 });
 

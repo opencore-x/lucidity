@@ -120,8 +120,20 @@ test('failed actions survive recovery and unknown errors never expire', () => {
 test('ownership recovery preserves failed action truth while removing obsolete instructions', () => {
   const { store } = fixture(); store.connection({ ...online(), presence: { ...online().presence!, readOnly: true } });
   store.report('Choose “Use on this device” before making changes.');
+  assert.doesNotMatch(store.snapshot()[0].message, /Use on this device/);
   store.connection(online()); assert.match(store.snapshot()[0].message, /blocked.*try it again/);
   assert.doesNotMatch(store.snapshot()[0].message, /Use on this device/);
+});
+
+test('old control errors never ask for a manual switch while reconnecting', () => {
+  const { store } = fixture();
+  store.connection({ ...online(), connected: false });
+  store.report(new Error("Error invoking remote method 'code:request': Error: Choose “Use on this device” before changing computer settings."));
+  const notice = store.snapshot().find(item => item.kind === 'control');
+  assert.ok(notice);
+  assert.match(notice.message, /action was not sent/);
+  assert.doesNotMatch(notice.message, /Use on this device|Use here/);
+  assert.equal(notice.failedAction, true);
 });
 
 test('identity changes clear notices and reject old recovery evidence; workspace removal is scoped', () => {
