@@ -40,7 +40,16 @@ export async function activeAiAcceptance({ uuidv7, replies, events, socket }) {
   } catch (error) { await release(); throw error; }
   return {
     release,
+    async reconnect(disconnect) {
+      assert.equal(terminal(first), undefined, 'Need an active AI turn when the relay drops');
+      await disconnect();
+      // A completion may have been sent into the retired socket. Recover receipts
+      // through the same pull path used by a returning client, without resubmission.
+      for (const id of [first, second]) send({ id: uuidv7(), kind: 'pull', targetId: id, sinceSeq: 0 });
+      console.log('Relay reconnected during the real AI turn; requested durable receipt replay.');
+    },
     async duringUpdate(activation, phases) {
+      assert.equal(terminal(first), undefined, 'Need an active AI turn when the update starts');
       let settled = false; void activation.finally(() => { settled = true; }).catch(() => {});
       await until(() => phases.at(-1) === 'waiting_for_work', 'AI drain');
       assert.equal(settled, false);

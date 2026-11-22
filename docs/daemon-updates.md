@@ -241,6 +241,14 @@ removed after both runs exited 0. Logs:
 `.context/windows-transfer/managed-ai-d4e7c7c5.log` and
 `.context/managed-ai-mac-d4e7c7c5.log`.
 
+The same archive also passed native Windows `--active-ai --connection-loss`:
+the relay dropped during the first real AI turn and again after replacement.
+Both turns completed in the same provider session, and saved receipts replayed
+after reconnect and rollback without resubmitting the prompts. The run exited 0
+and removed its fixture. Log:
+`.context/windows-transfer/managed-ai-reconnect-d4e7c7c5.log`.
+This additional AI reconnect scenario has not been run on macOS.
+
 The preceding archive failed the Windows continuation with a provider-readiness
 error: restored work started before asynchronous provider discovery finished.
 The fix keeps accepted work queued and cancellable during discovery, then uses
@@ -250,8 +258,8 @@ discovery, cancellation while waiting and failed discovery.
 
 These checks use disposable Git workspaces, an isolated provider home with an
 existing authorized Codex login, a local authenticated relay and synthetic
-versions. They do not establish other-provider behavior, AI work across relay
-loss, uncertain-work recovery, historical release compatibility, production
+versions. They do not establish other-provider behavior, uncertain-work recovery,
+historical release compatibility, production
 enrollment, real installed-account upgrades or reboot acceptance. See
 [npm acceptance instructions](../npm/README.md#building-a-release).
 
