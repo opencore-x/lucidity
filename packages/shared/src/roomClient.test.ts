@@ -79,6 +79,8 @@ test('response timeouts identify the operation without exposing file contents or
 test('timeout retry eligibility is limited to explicit reads', () => {
   const reads: HarnessRequestInput[] = [
     { id, kind: 'repos' }, { id, kind: 'getConfig' },
+    { id, kind: 'attachment-session' },
+    { id, kind: 'attachment-read', command: { attachmentId: id, requestId: id, offset: 0, length: 1 } },
     { id, kind: 'workspaces', command: { action: 'history', repoId: 'repo', checkout: true } },
     { id, kind: 'workspaces', command: { action: 'model-settings', repoId: 'repo', checkout: true } },
   ];

@@ -1,3 +1,4 @@
+import { ChatAttachments } from '@/components/code/chat-attachments';
 import { AgentIdentity } from './AgentIdentity';
 import { useRevealedText } from '@/hooks/useRevealedText';
 import { useTurnConnectionNotice } from '@/hooks/useTurnConnectionNotice';
@@ -439,7 +440,9 @@ const UserBubble = React.memo(function UserBubble({
   images,
   scheme,
   handoff,
+  attachmentMessage,
 }: {
+  attachmentMessage?: AskMessage;
   text: string;
   handoff?: AskMessage['agentHandoff'];
   images?: import('@/lib/videoTypes').AttachmentEcho[];
@@ -459,6 +462,7 @@ const UserBubble = React.memo(function UserBubble({
       spacing={6}
       modifiers={[frame({ maxWidth: Infinity, alignment: 'leading' })]}>
       {handoff ? <AgentIdentity handoff={handoff} /> : null}
+      {attachmentMessage?.attachments?.length ? <RNHostView matchContents><ChatAttachments attachments={attachmentMessage.attachments} requestId={attachmentMessage.attachmentRequestId ?? attachmentMessage.requestId} computerId={attachmentMessage.attachmentComputerId} dark={scheme === 'dark'} /></RNHostView> : null}
       {images && images.length > 0 ? (
         // Echo the photos the user attached, above their text — a leading-aligned strip so the
         // thumbnails hug the left edge like the bubble. Local file uris (already downscaled).
@@ -704,7 +708,7 @@ const LucidBubble = React.memo(function LucidBubble({
   onReview?: (requestId: string) => void;
 }) {
   const hasTools = !!msg.tools && msg.tools.length > 0;
-  const hasBody = !!msg.text || hasTools || !!msg.approvals?.length || !!msg.artifacts?.length;
+  const hasBody = !!msg.text || hasTools || !!msg.approvals?.length || !!msg.artifacts?.length || !!msg.attachments?.length;
   const working = msg.state === 'streaming';
   // A turn that ended abnormally (connection dropped, cut off, or a real error) — its partial
   // content is rendered normally (markdown), followed by a calm TurnStatus line.
@@ -798,6 +802,7 @@ const LucidBubble = React.memo(function LucidBubble({
           </UIText>
         ) : null}
         {msg.text ? <MarkdownView content={revealed} dark={dark} /> : null}
+        {msg.attachments?.length ? <RNHostView matchContents><ChatAttachments attachments={msg.attachments} requestId={msg.attachmentRequestId ?? msg.requestId} computerId={msg.attachmentComputerId} dark={dark} /></RNHostView> : null}
         {msg.artifacts?.length ? (
           // Keep attachment taps out of the transcript's reveal-composer gesture.
           <VStack modifiers={[onTapGesture(() => {})]}>
@@ -1411,7 +1416,7 @@ export function ChatSurface({
                 m.role === 'notice' ? (
                   <NoticeRow key={m.id} text={m.text} />
                 ) : m.role === 'user' ? (
-                  <UserBubble key={m.id} text={m.text} images={m.images} scheme={scheme} handoff={m.agentHandoff} />
+                  <UserBubble attachmentMessage={m} key={m.id} text={m.text} images={m.images} scheme={scheme} handoff={m.agentHandoff} />
                 ) : (
                   <VStack key={m.id} alignment="leading" spacing={12} modifiers={[fullWidthLeading]}>
                     <LucidBubble msg={m} dark={dark} onResend={onResend} onReview={onReview} />

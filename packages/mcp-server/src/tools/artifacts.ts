@@ -1,23 +1,28 @@
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { z } from 'zod';
-import { saveArtifact } from '@lucidity/notes';
+import { ChatAttachmentSchema, type ChatAttachment } from '@lucidity/shared';
+import { localDaemonRequest } from '../localDaemon.js';
 
-export function registerArtifactTools(server: McpServer) {
+/** Hand a file to the computer's attachment store; the daemon validates the path against its coding folders. */
+export async function importAttachment(
+  input: { path: string; caption?: string },
+  request: (endpoint: 'attachments/import', body: unknown) => Promise<unknown> = (endpoint, body) => localDaemonRequest(endpoint, body),
+): Promise<{ type: 'lucidity.attachment'; attachment: ChatAttachment }> {
+  const result = await request('attachments/import', { path: input.path, ...(input.caption ? { caption: input.caption } : {}) });
+  const attachment = ChatAttachmentSchema.parse((result as { attachment?: unknown })?.attachment);
+  return { type: 'lucidity.attachment', attachment };
+}
+
+export function registerArtifactTools(server: McpServer, request?: Parameters<typeof importAttachment>[1]) {
   server.tool('attach_file',
-    'Save a generated screenshot, PDF, image or other output into the user-owned Notes vault and attach it to this chat with a preview. Use this to deliver files to the phone. Copy temporary outputs into the coding checkout first. Apple syncs the saved copy; a successful save does not mean it has reached another device yet.',
+    'Attach a generated screenshot, PDF, image or other output to this chat. The file stays on this computer and every connected device can open it. Copy temporary outputs into the coding checkout first.',
     { path: z.string().describe('Absolute file path inside a coding checkout'),
-      project: z.string().max(120).optional().describe('Project folder name'),
+      project: z.string().max(120).optional().describe('Ignored; kept for older callers'),
       caption: z.string().max(1000).optional() },
     { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
-    async ({ path, project, caption }) => {
+    async ({ path, caption }) => {
       try {
-        const root = process.env.LUCIDITY_NOTES_PATH;
-        if (!root) throw new Error('Connect the same Notes vault on your computer and phone before attaching files.');
-        const sourceRoots: unknown = JSON.parse(process.env.LUCIDITY_ARTIFACT_SOURCE_ROOTS ?? '[]');
-        if (!Array.isArray(sourceRoots) || !sourceRoots.every((item) => typeof item === 'string'))
-          throw new Error('The coding checkout paths are not configured. Restart Lucidity on the computer.');
-        const artifact = await saveArtifact(root, path, { sourceRoots, project, caption });
-        const receipt = { type: 'lucidity.artifact', artifact };
+        const receipt = await importAttachment({ path, caption }, request);
         return { content: [{ type: 'text' as const, text: JSON.stringify(receipt) }], structuredContent: receipt };
       } catch (error) {
         return { isError: true, content: [{ type: 'text' as const, text: error instanceof Error ? error.message : 'Could not attach this file.' }] };

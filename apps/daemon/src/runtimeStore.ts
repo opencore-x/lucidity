@@ -3,7 +3,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { chmodSync, mkdirSync } from 'node:fs';
 import { EventEmitter } from 'node:events';
 import { dirname } from 'node:path';
-import { FileUploadMetadataSchema, HarnessImageSchema, type FileUploadMetadata, type HarnessImage, type HarnessRequest, type RunReview } from '@lucidity/shared';
+import { ChatAttachmentSchema, FileUploadMetadataSchema, HarnessImageSchema, type ChatAttachment, type FileUploadMetadata, type HarnessImage, type HarnessRequest, type RunReview } from '@lucidity/shared';
 import type { TurnFrame, TurnState } from './turnLog.js';
 import { RecallIndex } from './recall/index.js';
 
@@ -100,23 +100,84 @@ export class RuntimeStore {
       .map((row: { value: string }) => JSON.parse(row.value) as T);
   }
 
-  /** Accepted image bytes outlive the temporary upload cache. */
+  /** Accepted image bytes outlive the temporary upload cache. A deleted image is simply absent here. */
   images(request: HarnessRequest): HarnessImage[] | undefined {
+    const slots = this.imageSlots(request);
+    return slots === undefined ? undefined : slots.filter((image): image is HarnessImage => image !== null);
+  }
+  /** The same images with their positions kept: a deleted upload leaves a null so indexes stay stable. */
+  imageSlots(request: HarnessRequest): (HarnessImage | null)[] | undefined {
     const inline = 'images' in request ? request.images : undefined;
-    if (request.kind !== 'code' || !request.uploadedImages?.length) return inline;
-    const uploaded = this.get<HarnessImage[]>('request-images', request.id);
+    if ((request.kind !== 'code' && request.kind !== 'ask') || !request.uploadedImages?.length) return inline;
+    const uploaded = this.get<(HarnessImage | null)[]>('request-images', request.id);
     if (uploaded?.length !== request.uploadedImages.length) throw new Error('The saved image attachments are unavailable.');
     return [...(inline ?? []), ...uploaded];
   }
 
   fileNames(request: HarnessRequest): string[] {
-    if (request.kind !== 'code') return [];
-    return [...(request.files?.map(file => file.name) ?? []),
+    if (request.kind !== 'code' && request.kind !== 'ask') return [];
+    return [...(request.kind === 'code' ? request.files?.map(file => file.name) ?? [] : []),
       ...(this.get<FileUploadMetadata[]>('request-files', request.id)?.map(file => file.name) ?? [])];
   }
 
+  /** The references a request's devices show, as accepted; deletions rewrite them. */
+  attachments(requestId: string): ChatAttachment[] {
+    return this.get<ChatAttachment[]>('request-attachments', requestId) ?? [];
+  }
+  /** Every reference a run, steering entry or agent delivery carries, for rebinding after an interrupted acceptance. */
+  attachmentBindings(): Array<{ requestId: string; ids: string[] }> {
+    const live = (items: ChatAttachment[] | undefined) => (items ?? []).filter(item => !item.deleted).map(item => item.id);
+    const runs: { id: string; value: string }[] = this.db.prepare("SELECT id, value FROM records WHERE bucket='request-attachments'").all();
+    const bindings = runs.map(row => ({ requestId: row.id, ids: live(JSON.parse(row.value) as ChatAttachment[]) }));
+    const generated: { run_id: string; id: string }[] = this.db.prepare(`SELECT run_id, json_extract(frame, '$.attachment.id') AS id FROM events
+      WHERE json_extract(frame, '$.type')='attachment' AND json_extract(frame, '$.attachment.deleted') IS NULL`).all();
+    for (const row of generated) if (row.id) bindings.push({ requestId: row.run_id, ids: [row.id] });
+    const steering: { id: string; value: string }[] = this.db.prepare("SELECT id, value FROM records WHERE bucket='overview-steering'").all();
+    for (const row of steering) {
+      const ids = Object.keys(JSON.parse(row.value) as Record<string, string>).flatMap(steerId => live(this.get<ChatAttachment[]>('steering-attachments', steerId)));
+      if (ids.length) bindings.push({ requestId: row.id, ids });
+    }
+    return bindings.filter(binding => binding.ids.length);
+  }
+  /** Tombstone every reference and drop the retained bytes, keeping other images and their positions. */
+  markAttachmentDeleted(attachmentId: string, requestIds: string[]): void {
+    const tombstone = (item: ChatAttachment) => item.id === attachmentId ? { ...item, deleted: true as const, preview: undefined } : item;
+    this.transaction(() => {
+      for (const id of requestIds) {
+        const list = this.get<ChatAttachment[]>('request-attachments', id);
+        if (list?.some(item => item.id === attachmentId)) {
+          const references = list.map(tombstone);
+          this.set('request-attachments', id, references);
+          // Ask and reconnect replays also consume the original acceptance frame.
+          this.db.prepare(`UPDATE events SET frame = json_set(frame, '$.attachments', json(?))
+            WHERE run_id=? AND json_extract(frame, '$.type')='accepted'`).run(JSON.stringify(references), id);
+        }
+        // Vision bytes retained for the request itself, by the position its uploadedImages gave them.
+        const request = this.command(id);
+        const slot = request && 'uploadedImages' in request ? request.uploadedImages?.indexOf(attachmentId) ?? -1 : -1;
+        const stored = slot >= 0 ? this.get<(HarnessImage | null)[]>('request-images', id) : undefined;
+        if (stored && stored[slot]) this.set('request-images', id, stored.map((image, index) => index === slot ? null : image));
+        for (const steerId of Object.keys(this.get<Record<string, string>>('overview-steering', id) ?? {})) {
+          const steering = this.get<ChatAttachment[]>('steering-attachments', steerId);
+          if (steering?.some(item => item.id === attachmentId)) this.set('steering-attachments', steerId, steering.map(tombstone));
+          // A steering entry's images are inline ones followed by its uploads, in upload order.
+          const images = this.get<{ images: (HarnessImage | null)[]; imageOnly?: boolean; uploaded?: string[] }>('steering-images', steerId);
+          const at = images?.uploaded?.indexOf(attachmentId) ?? -1;
+          if (images && at >= 0) {
+            const position = images.images.length - images.uploaded!.length + at;
+            if (images.images[position]) this.set('steering-images', steerId, { ...images, images: images.images.map((image, index) => index === position ? null : image) });
+          }
+        }
+        // Agent deliveries live in the logged frames; the tombstone travels with every later replay.
+        this.db.prepare(`UPDATE events SET frame = json_set(json_remove(frame, '$.attachment.preview'), '$.attachment.deleted', json('true'))
+          WHERE run_id=? AND json_extract(frame, '$.type')='attachment' AND json_extract(frame, '$.attachment.id')=?`).run(id, attachmentId);
+      }
+    });
+    for (const id of requestIds) this.changes.emit(id);
+  }
+
   /** The command, attachment data and first replayable receipt are one durable operation. */
-  accept(request: HarnessRequest, queuedEntry?: unknown, uploadedImages?: HarnessImage[], uploadedFiles?: FileUploadMetadata[]): { duplicate: boolean; frames: TurnFrame[] } {
+  accept(request: HarnessRequest, queuedEntry?: unknown, uploadedImages?: HarnessImage[], uploadedFiles?: FileUploadMetadata[], attachments?: ChatAttachment[]): { duplicate: boolean; frames: TurnFrame[] } {
     return this.transaction(() => {
       const payload = canonical(request);
       const old = this.db.prepare('SELECT command, cursor FROM runs WHERE id=?').get(request.id);
@@ -125,11 +186,11 @@ export class RuntimeStore {
       if (old) return { duplicate: true, frames: this.read(request.id).frames };
       if (uploadedFiles) {
         const files = FileUploadMetadataSchema.array().max(6).parse(uploadedFiles);
-        if (request.kind !== 'code' || JSON.stringify(files.map(file => file.fileId)) !== JSON.stringify(request.uploadedFiles))
+        if ((request.kind !== 'code' && request.kind !== 'ask') || JSON.stringify(files.map(file => file.fileId)) !== JSON.stringify(request.uploadedFiles))
           throw new Error('Finish uploading all files before sending.');
         this.set('request-files', request.id, files);
       }
-      if (request.kind === 'code' && request.uploadedImages?.length) {
+      if ((request.kind === 'code' || request.kind === 'ask') && request.uploadedImages?.length) {
         const images = HarnessImageSchema.array().max(6).parse(uploadedImages);
         if (images.length !== request.uploadedImages.length) throw new Error('Finish uploading all images before sending.');
         this.set('request-images', request.id, images);
@@ -144,6 +205,8 @@ export class RuntimeStore {
           throw new Error('A current review is required before continuing this interrupted turn.');
         this.set('run-reviews', source.id, { ...review, continuedAt: new Date().toISOString(), instruction: request.prompt });
       }
+      const references = attachments?.length ? ChatAttachmentSchema.array().max(12).parse(attachments) : undefined;
+      if (references) this.set('request-attachments', request.id, references);
       this.db.prepare('INSERT INTO runs (id,command,conversation,updated) VALUES (?,?,?,?)')
         .run(request.id, payload, conversationKey(request), Date.now());
       const scope = {
@@ -152,7 +215,7 @@ export class RuntimeStore {
         ...('workerId' in request ? { workerId: request.workerId } : {}),
         ...('mode' in request ? { mode: request.mode } : {}),
       };
-      const frames = [this.appendInside(request.id, { type: 'accepted', requestId: request.id, scope })];
+      const frames = [this.appendInside(request.id, { type: 'accepted', requestId: request.id, scope, ...(references ? { attachments: references } : {}) })];
       if (queuedEntry) {
         this.set('queue', request.id, queuedEntry);
         frames.push(this.appendInside(request.id, { type: 'queue_state', requestId: request.id, state: 'queued' }));

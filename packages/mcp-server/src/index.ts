@@ -53,7 +53,7 @@ registerQueryTools(server);
 registerMilestoneTools(server);
 registerCommentTools(server);
 registerNoteTools(server);
-if (process.env.LUCIDITY_ARTIFACT_SOURCE_ROOTS) registerArtifactTools(server);
+if (process.env.LUCIDITY_ARTIFACT_SOURCE_ROOTS && process.env.LUCIDITY_DAEMON_CONFIG_PATH) registerArtifactTools(server);
 registerJournalTools(server);
 registerCommandEventTools(server);
 if (process.env.LUCIDITY_DAEMON_CONFIG_PATH) registerAutomationTools(server);

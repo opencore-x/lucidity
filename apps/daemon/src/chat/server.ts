@@ -13,7 +13,8 @@ import {
   RECALL_GUIDANCE,
   withCurrentContext,
 } from '@lucidity/runtime';
-import { WorktreeLifecycleRequestSchema, WorkspaceIOCommandSchema, WORKSPACE_IO_READ_ACTIONS, type WorkspaceIOCommand } from '@lucidity/shared';
+import { AttachmentImportCommandSchema, FILE_UPLOAD_MAX_CHUNK_BYTES, WorktreeLifecycleRequestSchema, WorkspaceIOCommandSchema, WORKSPACE_IO_READ_ACTIONS, type WorkspaceIOCommand } from '@lucidity/shared';
+import type { AttachmentStore } from '../attachments/store.js';
 import { titleSuggestionRequestSchema } from '../coding/workspaceTitle.js';
 import type { WorkspaceRegistry } from '../coding/workspaceRegistry.js';
 import type { DaemonConfig, ChatAgentWiring } from '../config.js';
@@ -38,6 +39,12 @@ export interface ChatServerDeps {
   automations?: AutomationService;
   workspaces?: WorkspaceRegistry;
   editor?: { computerId: string; read(command: WorkspaceIOCommand): Promise<unknown>; addRepositories?(input: unknown): unknown };
+  /** Same-computer attachment transfer: uploads, bound reads and agent imports without the relay. */
+  attachments?: { store: AttachmentStore; computerId: string; roots: string[]; retained: (requestId: string) => boolean;
+    /** sha256(apiUrl + newline + apiKey): what a process holding the pairing key can prove. */
+    account: string;
+    /** Tokens minted over the relay for devices that cannot hold the key. */
+    sessions?: { verify(token: unknown): boolean } };
   config: DaemonConfig;
   executor: AgentExecutor;
   token: string;
@@ -49,12 +56,12 @@ export interface ChatServerDeps {
   chatAgent?: ChatAgentWiring;
 }
 
-function readBody(req: IncomingMessage): Promise<string> {
+function readBody(req: IncomingMessage, limit = 128_000): Promise<string> {
   return new Promise((resolve, reject) => {
     let data = '';
     req.on('data', (c) => {
       data += c;
-      if (data.length > 128_000) {
+      if (data.length > limit) {
         reject(new Error('Request body too large'));
         req.destroy();
       }
@@ -99,7 +106,8 @@ export function createChatServer(deps: ChatServerDeps): Server {
     }
     if (
       req.method !== 'POST' ||
-      !['/chat', '/automations', '/recall', '/worktrees', '/editor/read', '/editor/repositories', '/agents', '/maintenance'].includes(req.url ?? '')
+      !['/chat', '/automations', '/recall', '/worktrees', '/editor/read', '/editor/repositories', '/agents', '/maintenance',
+        '/attachments/upload', '/attachments/read', '/attachments/import'].includes(req.url ?? '')
     ) {
       res.writeHead(404);
       res.end('not found');
@@ -108,6 +116,31 @@ export function createChatServer(deps: ChatServerDeps): Server {
     if (req.headers['authorization'] !== `Bearer ${token}`) {
       res.writeHead(401, { 'Content-Type': 'application/json' });
       res.end(JSON.stringify({ error: 'unauthorized' }));
+      return;
+    }
+    if (req.url?.startsWith('/attachments/')) {
+      res.setHeader('Content-Type', 'application/json');
+      res.setHeader('Cache-Control', 'no-store');
+      if (!deps.attachments) { res.writeHead(404); res.end(JSON.stringify({ error: 'Attachments are unavailable on this computer.' })); return; }
+      if (req.headers.origin || req.headers['x-lucidity-computer'] !== deps.attachments.computerId) {
+        res.writeHead(403); res.end(JSON.stringify({ error: 'This attachment route belongs to another computer.' })); return;
+      }
+      // The token file proves local access, not the signed-in account: a desktop signed into another
+      // account on this machine can read it. Require the pairing key's digest or a relay-minted session.
+      const account = req.headers['x-lucidity-account'];
+      if (!(typeof account === 'string' && account === deps.attachments.account) && !deps.attachments.sessions?.verify(req.headers['x-lucidity-attachment-session'])) {
+        res.writeHead(403); res.end(JSON.stringify({ error: 'Prove the signed-in account first: request an attachment session over the relay, or send the account header.' })); return;
+      }
+      try {
+        const { store, roots, retained } = deps.attachments;
+        const body = JSON.parse(await readBody(req, Math.ceil(FILE_UPLOAD_MAX_CHUNK_BYTES / 3) * 4 + 16_384));
+        const result = req.url === '/attachments/upload' ? await store.command(body)
+          : req.url === '/attachments/read' ? await store.read(body, retained)
+          : { attachment: await store.import(AttachmentImportCommandSchema.parse(body), roots) };
+        res.writeHead(200); res.end(JSON.stringify(result));
+      } catch (error) {
+        res.writeHead(400); res.end(JSON.stringify({ error: error instanceof Error ? error.message : 'Invalid attachment request.' }));
+      }
       return;
     }
     if (req.url === '/maintenance') {
@@ -311,7 +344,7 @@ export function createChatServer(deps: ChatServerDeps): Server {
             if (ev.type === 'session')
               send({ type: 'session', sessionId: ev.sessionId });
             else if (ev.type === 'delta') send({ type: 'delta', text: ev.text });
-            else if (ev.type === 'artifact' || ev.type === 'compaction') send(ev);
+            else if (ev.type === 'attachment' || ev.type === 'compaction') send(ev);
             else if (ev.type === 'tool_call')
               send({ type: 'tool_call', name: ev.name, phase: ev.phase });
             else

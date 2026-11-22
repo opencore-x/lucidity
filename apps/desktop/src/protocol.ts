@@ -46,6 +46,8 @@ export interface Message {
   tools?: ToolMark[];
   changes?: { added: number; removed: number };
   images?: MessageImage[];
+  attachments?: import('@lucidity/shared').ChatAttachment[];
+  attachmentRequestId?: string;
   shell?: ShellCommand;
   fileNames?: string[];
   agentHandoff?: import('@lucidity/shared').AgentHandoff;
@@ -164,6 +166,9 @@ export type SaveResult =
   | { ok: true; file: FileContent }
   | { ok: false; disk: FileContent | null };
 export interface Requests extends ChatRequests, TaskRequests, NotesRequests, ComputerSettingsRequests, PeopleRequests, RepositoryRequestMethods {
+  prepareChatAttachment: { input: { workspaceId: string; requestId: string; attachment: import('@lucidity/shared').ChatAttachment }; output: string };
+  saveChatAttachment: { input: { workspaceId: string; requestId: string; attachment: import('@lucidity/shared').ChatAttachment }; output: void };
+  readChatAttachment: { input: { workspaceId: string; command: import('@lucidity/shared').AttachmentReadCommand }; output: import('@lucidity/shared').AttachmentReadResult };
   addRepositoryFolders: { input: void; output: { id: string; path: string }[] };
   stageDocument: { input: { workspaceId: string; command: import('./documentTypes.js').DocumentStageCommand }; output: { fileId: string; document?: import('./documentTypes.js').UploadedDocument } };
   prepareImages: { input: { workspaceId: string; images: HarnessImage[] }; output: void };

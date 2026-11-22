@@ -22,18 +22,36 @@ export async function transferFiles(files: ComposerFile[], io: {
       return receipt;
     };
     let receipt = check(await io.request({ action: 'start', ...meta }));
+    const chunkBytes = receipt.chunkBytes ?? FILE_UPLOAD_CHUNK_BYTES;
+    const depth = Math.min(receipt.inFlight ?? 1, 4);
     while (!receipt.ready && receipt.offset < file.size) {
+      const batch: Promise<FileUploadReceipt>[] = [];
+      let offset = receipt.offset;
+      try {
+        for (let slot = 0; slot < depth && offset < file.size; slot++) {
+          io.assertActive();
+          const start = offset, length = Math.min(chunkBytes, file.size - start);
+          const base64 = await io.read(file, start, length);
+          const padding = base64.endsWith('==') ? 2 : base64.endsWith('=') ? 1 : 0;
+          if (base64.length / 4 * 3 - padding !== length) throw new Error('The local file changed. Attach it again.');
+          io.assertActive();
+          const response = io.request({ action: 'chunk', fileId: file.fileId, offset: start, base64 }).then(value => {
+            const next = check(value);
+            if (next.offset !== start + length || next.ready) throw new Error('The upload position changed. Tap Send to retry.');
+            return next;
+          });
+          void response.catch(() => {});
+          batch.push(response);
+          offset += length;
+        }
+        const results = await Promise.all(batch);
+        receipt = results[results.length - 1]!;
+      } catch (error) {
+        // Drain outstanding slices before a retry can ask for the durable offset.
+        await Promise.allSettled(batch);
+        throw error;
+      }
       io.assertActive();
-      const length = Math.min(FILE_UPLOAD_CHUNK_BYTES, file.size - receipt.offset);
-      const base64 = await io.read(file, receipt.offset, length);
-      // A short read must not be acknowledged as the requested length.
-      const padding = base64.endsWith('==') ? 2 : base64.endsWith('=') ? 1 : 0;
-      if (base64.length / 4 * 3 - padding !== length) throw new Error('The local file changed. Attach it again.');
-      io.assertActive();
-      const next = check(await io.request({ action: 'chunk', fileId: file.fileId, offset: receipt.offset, base64 }));
-      if (next.offset !== receipt.offset + length || next.ready)
-        throw new Error('The upload position changed. Tap Send to retry.');
-      receipt = next;
       io.progress(index, files.length, receipt.offset / file.size);
     }
     io.assertActive();

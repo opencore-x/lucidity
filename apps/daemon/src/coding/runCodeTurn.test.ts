@@ -1090,3 +1090,20 @@ test('reply references reach fresh and resumed executors as historical context w
     }
   } finally { rmSync(repo, { recursive: true, force: true }); }
 });
+
+test('an attach_file result is bound to the turn before any device hears about it', async () => {
+  const repo = initRepo();
+  const sent: any[] = [], order: string[] = [];
+  const attachment = { id: '0192f3a0-0000-7000-8000-000000000001', name: 'shot.png', mediaType: 'image/png', size: 7, sha256: 'a'.repeat(64), origin: 'generated' as const };
+  const executor = fakeExecutor([[{ type: 'attachment', attachment }, { type: 'done', text: 'Attached the screenshot.' }]]);
+  try {
+    await runCodeTurn({ id: UUID, workerId: UUID, repoId: 'osm', prompt: 'Show me' }, {
+      repos: [{ id: 'osm', path: repo } as any], executor, send: (o) => { order.push(`send:${(o as any).type}`); sent.push(o); },
+      prepareWorkspace: async () => ({ path: repo, branch: 'test', mode: 'worktree' }),
+      onAttachment: async (item) => { order.push(`bind:${item.id}`); },
+    });
+    assert.deepEqual(order.slice(0, 2), [`bind:${attachment.id}`, 'send:attachment']);
+    assert.deepEqual(sent.find((m) => m.type === 'attachment'), { type: 'attachment', requestId: UUID, attachment });
+    assert.equal(sent.some((m) => m.type === 'error'), false);
+  } finally { rmSync(repo, { recursive: true, force: true }); }
+});

@@ -3,15 +3,15 @@ import assert from 'node:assert/strict';
 import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { FILE_UPLOAD_CHUNK_BYTES, type FileUploadCommand } from '@lucidity/shared';
-import { FileStore } from '../../daemon/src/files/store.js';
+import { FILE_UPLOAD_MAX_CHUNK_BYTES, type FileUploadCommand } from '@lucidity/shared';
+import { AttachmentStore } from '../../daemon/src/attachments/store.js';
 import { DocumentUploads } from './documentUploads.js';
 import { prepareComposerFile, uploadComposerFile, isUploadedDocument } from '../renderer/composerFiles.js';
 
 test('an 11 MB PowerPoint resumes lost chunk and finish receipts and sends only a verified reference', async t => {
   const root = await mkdtemp(join(tmpdir(), 'desktop-documents-'));
   t.after(() => rm(root, { recursive: true, force: true }));
-  const store = new FileStore(root), commands: FileUploadCommand[] = [];
+  const store = new AttachmentStore(root, { previews: false }), commands: FileUploadCommand[] = [];
   let identity = 'account/computer', lostChunk = false, lostFinish = false;
   const uploads = new DocumentUploads(() => identity, async command => {
     commands.push(command);
@@ -28,8 +28,8 @@ test('an 11 MB PowerPoint resumes lost chunk and finish receipts and sends only 
   assert.deepEqual(await readFile(join(root, prepared.fileId, 'content.ppt')), bytes);
   assert.equal(commands.filter(command => command.action === 'start').length, 3);
   const chunks = commands.filter(command => command.action === 'chunk');
-  assert.equal(chunks.length, Math.ceil(bytes.length / FILE_UPLOAD_CHUNK_BYTES), 'acknowledged bytes are not uploaded again');
-  assert.ok(chunks.every(chunk => Buffer.from(chunk.base64, 'base64').length <= FILE_UPLOAD_CHUNK_BYTES));
+  assert.equal(chunks.length, Math.ceil(bytes.length / FILE_UPLOAD_MAX_CHUNK_BYTES), 'acknowledged bytes are not uploaded again');
+  assert.ok(chunks.every(chunk => Buffer.from(chunk.base64, 'base64').length <= FILE_UPLOAD_MAX_CHUNK_BYTES));
   await uploads.verify([prepared]);
   const before = commands.length;
   identity = 'other-account/computer';

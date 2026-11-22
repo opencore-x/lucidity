@@ -1,3 +1,4 @@
+import { ChatAttachments } from '@/components/code/chat-attachments';
 import { AgentIdentity } from './AgentIdentity';
 import { useRevealedText } from '@/hooks/useRevealedText';
 import { useTurnConnectionNotice } from '@/hooks/useTurnConnectionNotice';
@@ -441,7 +442,9 @@ const UserBubble = React.memo(function UserBubble({
   scheme,
   onTap,
   handoff,
+  attachmentMessage,
 }: {
+  attachmentMessage?: AskMessage;
   text: string;
   handoff?: AskMessage['agentHandoff'];
   images?: import('@/lib/videoTypes').AttachmentEcho[];
@@ -458,6 +461,7 @@ const UserBubble = React.memo(function UserBubble({
   return (
     <View style={styles.leadingColumn}>
       {handoff ? <AgentIdentity handoff={handoff} /> : null}
+      {attachmentMessage?.attachments?.length ? <ChatAttachments attachments={attachmentMessage.attachments} requestId={attachmentMessage.attachmentRequestId ?? attachmentMessage.requestId} computerId={attachmentMessage.attachmentComputerId} dark={scheme === 'dark'} /> : null}
       {images && images.length > 0 ? (
         // Echo the photos the user attached, above their text — a leading-aligned strip so the
         // thumbnails hug the left edge like the bubble. Local file uris (already downscaled).
@@ -687,7 +691,7 @@ const LucidBubble = React.memo(function LucidBubble({
   onTap?: () => void;
 }) {
   const hasTools = !!msg.tools && msg.tools.length > 0;
-  const hasBody = !!msg.text || hasTools || !!msg.approvals?.length || !!msg.artifacts?.length;
+  const hasBody = !!msg.text || hasTools || !!msg.approvals?.length || !!msg.artifacts?.length || !!msg.attachments?.length;
   const working = msg.state === 'streaming';
   // A turn that ended abnormally (connection dropped, cut off, or a real error) — its partial
   // content is rendered normally (markdown), followed by a calm TurnStatus line.
@@ -774,6 +778,7 @@ const LucidBubble = React.memo(function LucidBubble({
         ) : null}
         {msg.checkpointWarning ? <Text style={styles.warnNote}>{msg.checkpointWarning}</Text> : null}
         {msg.text ? <MarkdownView content={revealed} dark={dark} /> : null}
+        {msg.attachments?.length ? <ChatAttachments attachments={msg.attachments} requestId={msg.attachmentRequestId ?? msg.requestId} computerId={msg.attachmentComputerId} dark={dark} /> : null}
         {msg.artifacts?.length ? <ArtifactCards artifacts={msg.artifacts} dark={dark} /> : null}
         {!isActiveTurn(msg) ? (
           <ToolLine tools={msg.tools ?? []} working={false} elapsed={elapsed} />
@@ -1451,6 +1456,7 @@ export function ChatSurface({
                 <NoticeRow key={m.id} text={m.text} />
               ) : m.role === 'user' ? (
                 <UserBubble
+                  attachmentMessage={m}
                   key={m.id}
                   text={m.text}
                   handoff={m.agentHandoff}

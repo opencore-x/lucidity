@@ -163,3 +163,32 @@ test('execution timestamps are saved once and survive replay and restart', t => 
     assert.deepEqual(reopened.append(f.request.id, { type: 'done' }), ended);
   } finally { reopened.close(); }
 });
+
+test('deleting an attachment tombstones agent deliveries, drops its retained bytes and keeps other images in place', () => {
+  const f = fixture();
+  try {
+    const kept = { name: 'Kept.png', mediaType: 'image/png' as const, dataBase64: 'a2VwdA==' };
+    const gone = { name: 'Gone.png', mediaType: 'image/png' as const, dataBase64: 'Z29uZQ==' };
+    const ids = [uuidv7(), uuidv7()];
+    const reference = (id: string, name: string) => ({ id, name, mediaType: 'image/png', size: 4, sha256: 'a'.repeat(64), origin: 'upload' as const });
+    const request = { ...f.request, uploadedImages: ids } as HarnessRequest;
+    f.store.accept(request, undefined, [kept, gone], undefined, [reference(ids[0]!, 'Kept.png'), reference(ids[1]!, 'Gone.png')]);
+    const generated = { id: uuidv7(), name: 'shot.png', mediaType: 'image/png', size: 7, sha256: 'b'.repeat(64), origin: 'generated' as const,
+      preview: { mediaType: 'image/jpeg' as const, width: 8, height: 8, dataBase64: 'cHJldmlldw==' } };
+    f.store.append(request.id, { type: 'attachment', requestId: request.id, attachment: generated });
+    assert.deepEqual(f.store.attachmentBindings().map(b => [b.requestId, b.ids.sort()]), [[request.id, ids.slice().sort()], [request.id, [generated.id]]], 'recovery sees uploads and deliveries');
+    f.store.markAttachmentDeleted(ids[1]!, [request.id]);
+    assert.deepEqual(f.store.images(request), [kept], 'the model never sees deleted bytes');
+    assert.deepEqual(f.store.imageSlots(request), [kept, null], 'other images keep their positions');
+    assert.deepEqual(f.store.attachments(request.id).map(a => [a.id, a.deleted ?? false]), [[ids[0], false], [ids[1], true]]);
+    const accepted = f.store.read(request.id).frames.find(item => item.type === 'accepted') as any;
+    assert.equal(accepted.attachments[1].deleted, true, 'Ask and reconnect replays carry the deletion too');
+    assert.equal(accepted.seq, 1);
+    f.store.markAttachmentDeleted(generated.id, [request.id]);
+    const frame = f.store.read(request.id).frames.find(item => item.type === 'attachment') as any;
+    assert.equal(frame.attachment.deleted, true);
+    assert.equal(frame.attachment.preview, undefined);
+    assert.equal(frame.seq, 2, 'the frame keeps its sequence');
+    assert.deepEqual(f.store.attachmentBindings(), [{ requestId: request.id, ids: [ids[0]!] }], 'deleted references no longer rebind');
+  } finally { f.close(); }
+});

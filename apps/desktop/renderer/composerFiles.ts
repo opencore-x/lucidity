@@ -1,4 +1,4 @@
-import { FILE_MAX_BYTES, FILE_UPLOAD_MAX_BYTES, FILE_UPLOAD_CHUNK_BYTES, HarnessFileSchema, type HarnessFile } from '@lucidity/shared';
+import { FILE_UPLOAD_MAX_BYTES, FILE_UPLOAD_CHUNK_BYTES, HarnessFileSchema, type HarnessFile } from '@lucidity/shared';
 import type { ComposerImage } from './composerImages';
 import type { DocumentStageCommand, UploadedDocument } from '../src/documentTypes';
 
@@ -17,18 +17,8 @@ export async function prepareComposerFile(file: File, upload?: (file: File) => P
   if (file.size > FILE_UPLOAD_MAX_BYTES) throw new Error(`${file.name} is too large. Choose a file up to 100 MB.`);
   const metadata = HarnessFileSchema.pick({ name: true, mediaType: true }).safeParse({ name: file.name, mediaType: file.type || 'application/octet-stream' });
   if (!metadata.success) throw new Error(`Could not attach ${file.name}. Use a filename under 180 characters without slashes or control characters.`);
-  if (file.size > FILE_MAX_BYTES) {
-    if (!upload) throw new Error('Connect to an updated computer to attach files over 10 MB.');
-    return { ...await upload(file), id: crypto.randomUUID(), kind: 'file' };
-  }
-  const bytes = new Uint8Array(await file.arrayBuffer());
-  let binary = '';
-  for (let offset = 0; offset < bytes.length; offset += 8192)
-    binary += String.fromCharCode(...bytes.subarray(offset, offset + 8192));
-  const parsed = HarnessFileSchema.safeParse({ name: file.name,
-    mediaType: file.type || 'application/octet-stream', dataBase64: btoa(binary) });
-  if (!parsed.success) throw new Error(`Could not attach ${file.name}. Use a filename under 180 characters without slashes or control characters.`);
-  return { ...parsed.data, id: crypto.randomUUID(), kind: 'file' };
+  if (!upload) throw new Error('Connect to your computer to attach files.');
+  return { ...await upload(file), id: crypto.randomUUID(), kind: 'file' };
 }
 
 export async function uploadComposerFile(file: File, stage: (command: DocumentStageCommand) => Promise<{ fileId: string; document?: UploadedDocument }>): Promise<UploadedDocument> {

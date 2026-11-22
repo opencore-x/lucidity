@@ -2,7 +2,6 @@ import * as React from 'react';
 import { Alert, AppState } from 'react-native';
 import { useQuery, useInfiniteQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { uuidv7 } from 'uuidv7';
-import { journalApi } from '@/api/journal';
 import { useJournalStorage } from './useJournalStorage';
 import {
   saveRecovery,
@@ -19,7 +18,6 @@ import {
   type JournalSource,
 } from '@lucidity/shared';
 function readableBackend(storage: ReturnType<typeof useJournalStorage>) {
-  if (storage.data?.status.mode === 'server') return journalApi;
   if (storage.ready && storage.data?.vault) return storage.data.vault;
   throw new Error('Your private Journal vault is unavailable. Reconnect it to read these entries.');
 }
@@ -40,10 +38,10 @@ const DAYS_PAGE_SIZE = 30;
  */
 export function useJournalDays() {
   const storage = useJournalStorage();
-  const readable = !!storage.data && (storage.data.status.mode === 'server' || storage.ready);
+  const readable = storage.ready;
   const query = useInfiniteQuery({
     queryKey: [...daysKey, storage.identity, storage.data?.status.mode],
-    enabled: !!storage.data && (storage.data.status.mode === 'server' || storage.ready),
+    enabled: storage.ready,
     networkMode: 'always',
     queryFn: ({ pageParam }: { pageParam?: string }) =>
       readableBackend(storage).days({
@@ -69,13 +67,12 @@ export function useJournalDays() {
 
 export function useJournalDay(localDate: string | null) {
   const storage = useJournalStorage();
-  const readable = !!storage.data && (storage.data.status.mode === 'server' || storage.ready);
+  const readable = storage.ready;
   const query = useQuery({
     queryKey: [...dayKey(localDate ?? ''), storage.identity, storage.data?.status.mode],
     networkMode: 'always',
     queryFn: () => readableBackend(storage).day(localDate!),
-    enabled:
-      !!localDate && !!storage.data && (storage.data.status.mode === 'server' || storage.ready),
+    enabled: !!localDate && storage.ready,
   });
   return { ...query, data: readable && !query.isError ? query.data : undefined };
 }
@@ -87,7 +84,7 @@ export function useDeleteSegment(localDate: string) {
     networkMode: 'always',
     mutationFn: async (segmentId: string) => {
       if (!storage.ready || !storage.data?.vault)
-        throw new Error('Move Journal to iCloud before changing entries.');
+        throw new Error('Reconnect your private Journal before changing entries.');
       return storage.data.vault.delete(segmentId);
     },
     onError: (error) => Alert.alert('Capture not deleted', error.message),
@@ -113,7 +110,7 @@ export function useCorrectSegment(localDate: string) {
       revisions?: string[];
     }) => {
       if (!storage.ready || !storage.data?.vault || !revisions)
-        throw new Error('Open the migrated Journal capture before changing it.');
+        throw new Error('Open the private Journal capture before changing it.');
       return storage.data.vault.correct(segmentId, text, revisions);
     },
     onSettled: () => {

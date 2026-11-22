@@ -10,6 +10,13 @@ test('observers can retrieve a workspace without changing it', () => {
     assert.equal(observerMaySend({ kind: 'workspaces', command: { action } }), false, action);
 });
 
+test('observers may read attachments of retained turns but never delete them', () => {
+  assert.equal(observerMaySend({ kind: 'attachment-read', command: { attachmentId: 'a', requestId: 'r', offset: 0, length: 1 } }), true);
+  assert.equal(observerMaySend({ kind: 'attachment-session' }), true, 'an observing desktop may still read locally');
+  assert.equal(observerMaySend({ kind: 'attachment-delete', command: { attachmentId: 'a', requestId: 'r' } }), false);
+  assert.equal(observerMaySend({ kind: 'file-upload', command: { action: 'start' } }), false);
+});
+
 test('malformed and unknown observer requests fail closed', () => {
   for (const request of [null, [], 1, 'list', {}, { kind: 'workspaces' },
     { kind: 'workspaces', command: null }, { kind: 'workspaces', command: 'history' },

@@ -188,10 +188,10 @@ class FakeCodex implements CodexConnection {
   }
 }
 
-test('only a completed Lucidity attachment tool publishes an artifact event', async () => {
+test('only a completed Lucidity attachment tool publishes an attachment event', async () => {
   const connection = new FakeCodex();
   const executor = new CodexExecutor({ connect: () => connection });
-  const artifact = { id: 'a'.repeat(64), path: 'Artifacts/screen.png', name: 'screen.png', size: 7, mediaType: 'image/png' };
+  const attachment = { id: '0192f3a0-0000-7000-8000-000000000002', name: 'screen.png', mediaType: 'image/png', size: 7, sha256: 'a'.repeat(64), origin: 'generated' as const };
   const events = [];
   for await (const event of executor.runStream({ requestId: 'attachment', userPrompt: 'Show the screenshot' })) {
     events.push(event);
@@ -199,11 +199,11 @@ test('only a completed Lucidity attachment tool publishes an artifact event', as
     for (const [server, status] of [['other', 'completed'], ['lucidity', 'failed'], ['lucidity', 'completed']] as const) {
       connection.events.push({ method: 'item/completed', params: { threadId: 'thread', turnId: 'turn',
         item: { type: 'mcpToolCall', id: server + status, server, tool: 'attach_file', status,
-          result: { structuredContent: { type: 'lucidity.artifact', artifact } } } } });
+          result: { structuredContent: { type: 'lucidity.attachment', attachment } } } } });
     }
     await executor.steer('attachment', 'finish');
   }
-  assert.deepEqual(events.filter((event) => event.type === 'artifact'), [{ type: 'artifact', artifact }]);
+  assert.deepEqual(events.filter((event) => event.type === 'attachment'), [{ type: 'attachment', attachment }]);
 });
 
 test('usage reads account limits without creating a thread or starting inference, and closes on failure', async () => {

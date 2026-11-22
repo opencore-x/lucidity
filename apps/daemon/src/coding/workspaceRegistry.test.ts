@@ -978,3 +978,19 @@ test('pasted text is paged from saved attachments and stays inside its conversat
     await assert.rejects(f.registry.command(scope), /cleared/);
   } finally { f.close(); }
 });
+
+test('steering attachments live in the steering entry and follow deletions of the parent run', async () => {
+  const f = fixture();
+  try {
+    const request = { id: uuidv7(), kind: 'code' as const, senderKind: 'human' as const, mode: 'in-place' as const, repoId: 'repo', prompt: 'Build it', stream: true };
+    const attachment = { id: '0192f3a0-0000-7000-8000-000000000001', name: 'Mock.png', mediaType: 'image/png', size: 8, sha256: 'a'.repeat(64), origin: 'upload' as const };
+    f.store.accept(request);
+    f.registry.recordOverviewSteering(request.id, 'with-mock', 'Match this', undefined, undefined, [attachment]);
+    const history = WorkspaceSnapshotSchema.parse(await f.registry.command({ action: 'history', repoId: 'repo', checkout: true }));
+    const steering = history.runs!.find(run => run.requestId === request.id)!.steering!;
+    assert.deepEqual(steering.map(item => [item.id, item.attachments]), [['with-mock', [attachment]]]);
+    f.store.markAttachmentDeleted(attachment.id, [request.id]);
+    const after = WorkspaceSnapshotSchema.parse(await f.registry.command({ action: 'history', repoId: 'repo', checkout: true }));
+    assert.equal(after.runs!.find(run => run.requestId === request.id)!.steering![0]!.attachments![0]!.deleted, true);
+  } finally { f.close(); }
+});
