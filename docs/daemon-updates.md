@@ -20,7 +20,8 @@ Cancellation rechecks signed policy through the normal boot/update path; a faile
 fetch returns to ordinary retry behavior with cached restrictions. The latest
 cancel result can be replayed without cancelling a newer owner.
 
-The boundary passed 29 service tests plus 21 process/supervisor tests on macOS, including a
+The boundary passed 29 service tests plus 21 process/supervisor tests on both
+macOS and Windows, including a
 real IPC child, active work, lease release and a different PID after cancellation.
 It is not connected to an external helper or OS service replacement yet. The
 helper still needs authenticated local control, durable transition recovery,
@@ -31,6 +32,33 @@ Windows automatic retention remains disabled until an owner-ACL implementation
 can verify deletion targets. Native service tests now assert that this refusal
 preserves every runtime slot and does not fail a successful activation or rollback;
 they do not substitute POSIX ownership assumptions or enable Windows deletion.
+
+Native Windows testing exposed a separate parent-exit bug: the daemon child was
+terminated with its Node supervisor before its disconnect handler could drain
+active work. Commit `21121c0e` gives the Windows child an independent process
+lifetime while retaining inherited IPC and hiding its console. An explicit
+work-completion barrier now proves that an orphan holds the real daemon lease,
+rejects a replacement, drains and exits after the supervisor actually exits with
+code 77. This regression failed before the fix and passes on both OSes; it uses
+synthetic active work rather than a provider turn. See Node's
+[detached child semantics](https://nodejs.org/api/child_process.html#optionsdetached).
+The native test loader also now keeps `file:` URLs for `--import`, avoiding invalid
+Windows drive-letter module URLs. Both daemon builds and all 50 focused tests
+passed; the Windows rerun used clean source `01cee6c2`. Logs are `.context/handover-mac-final.log` and
+`.context/windows-transfer/handover-final.log`. Task Scheduler shutdown/reboot,
+installed-account behavior and physical UI acceptance are still separate gates.
+
+A fresh managed archive from clean `01cee6c24ae05b35bc2d99292849ef0c7dacf9d6`
+(tree `9acb72e9bb833d531be6113cecf43d9fa736e81c`, SHA-256
+`de7d2848a498f0c07116d6ba935b4a9165ad8279052a976a9fa713e4a96d67de`)
+passed Windows Codex queue continuation, supervisor IPC-loss drain, ordinary
+replacement, broken-start rollback and cold journal recreation with receipt replay.
+The command used `--active-ai --control-loss --cold-restart` and exited 0;
+`.context/windows-transfer/managed-codex-01cee6c2.log` retains the result.
+This packaged AI run disconnects IPC while the test parent remains alive;
+actual parent exit is covered separately by the synthetic-work regression above.
+The fixture removed its temporary account state afterward. The archive remains a
+local candidate, with no production service activation or publication.
 
 Native Windows cross-version bootstrap acceptance passed Node 22.17.0/npm
 10.9.2 → Node 22.23.5/npm 10.9.9 → rollback, including real Task Scheduler
