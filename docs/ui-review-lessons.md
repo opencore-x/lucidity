@@ -2,6 +2,17 @@
 
 I caught these mistakes while reviewing the recovery and saved-workflow screens in [PR #444](https://github.com/opencore-x/lucidity/pull/444) on 6 October 2026. The first implementation worked, but it needed a separate native design pass. Keep improving this guide when a review exposes another repeatable mistake. These are implementation lessons; confirmed aesthetic preferences stay in [taste.md](taste.md), and dated screenshots stay in [the native UI reference](design-references/lucidity-ui.md).
 
+## Keep device lists scannable before exposing maintenance actions
+
+The 22 November phone screenshot showed a full-width refresh row and repeated
+Rename/Remove links competing with device names, while full timestamps and build
+identifiers inflated each row. Put refresh in the navigation header, keep identity
+and connection/security status visible, and disclose full metadata and maintenance
+actions on demand. Preserve explicit removal confirmation and new-sign-in review.
+The mobile Devices interaction tests cover those actions with synthetic data;
+native layout, large-text behavior and touch-target measurements still require
+an available simulator or device before claiming visual acceptance.
+
 ## Recover operation timeouts before asking the user to investigate
 
 A missing response is not proof that an operation failed. Background history and shell reads should retry quietly while preserving loaded content. For queue changes, reconcile live events or saved queue state without replaying the mutation; an unchanged queue or a successful unrelated read is not confirmation. Keep pending status in the queue, stop recovery on scope changes, and surface explicit refusals or conflicting terminal outcomes. Exercise lost acknowledgement plus lost push, reconnect, draft restoration and stale recovery completion.

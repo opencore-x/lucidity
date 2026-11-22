@@ -1,5 +1,5 @@
 import * as React from 'react';
-import { Host, Button, Image } from '@expo/ui/swift-ui';
+import { Host, Button, Image, ProgressView } from '@expo/ui/swift-ui';
 // The system font on purpose, NOT `@/lib/ui/modifiers`' `font` — that one bakes DM Sans into
 // every call, which sends an SF Symbol down `Font.custom` and loses the symbol weight entirely.
 // A symbol takes its stroke from `.system(size:weight:)`, so it needs the unwrapped modifier.
@@ -7,7 +7,7 @@ import {
   font as systemFont,
   accessibilityLabel as labelModifier,
 } from '@expo/ui/swift-ui/modifiers';
-import { buttonStyle, frame, glassEffect } from '@/lib/ui/modifiers';
+import { buttonStyle, disabled as disabledModifier, frame, glassEffect } from '@/lib/ui/modifiers';
 import { useColorScheme } from '@/hooks/useColorScheme';
 import { ATTENTION_YELLOW } from '@/lib/theme';
 
@@ -33,6 +33,8 @@ export function HeaderGlassButton({
   onPress,
   attention = false,
   accessibilityLabel,
+  disabled = false,
+  loading = false,
 }: {
   systemImage: React.ComponentProps<typeof Image>['systemName'];
   onPress: () => void;
@@ -44,6 +46,8 @@ export function HeaderGlassButton({
    */
   attention?: boolean;
   accessibilityLabel?: string;
+  disabled?: boolean;
+  loading?: boolean;
 }) {
   const { colorScheme } = useColorScheme();
   return (
@@ -51,6 +55,7 @@ export function HeaderGlassButton({
       <Button
         onPress={onPress}
         modifiers={[
+          disabledModifier(disabled || loading),
           ...(accessibilityLabel ? [labelModifier(accessibilityLabel)] : []),
           buttonStyle('plain'),
           frame({ width: SIZE, height: SIZE }),
@@ -59,11 +64,11 @@ export function HeaderGlassButton({
         {/* No color unless there's something to say — the symbol then inherits the adaptive
             label color (dark in light mode, light in dark mode), like the TaskSheet circle
             buttons. Template SF Symbols tint at render time, so this needs no second asset. */}
-        <Image
+        {loading ? <ProgressView /> : <Image
           systemName={systemImage}
           color={attention ? ATTENTION_YELLOW : undefined}
           modifiers={[ICON]}
-        />
+        />}
       </Button>
     </Host>
   );

@@ -25,12 +25,12 @@ export const underTitle = () =>
  * bare screen behind the title. Register the route in `app/_layout.tsx` with
  * `LARGE_TITLE_SCREEN_OPTIONS` as well, or none of this has a large title to work with.
  */
-export function ListScreen({ title, children }: { title: string; children: React.ReactNode }) {
+export function ListScreen({ title, children, headerRight }: { title: string; children: React.ReactNode; headerRight?: () => React.ReactNode }) {
   const palette = useNativePalette();
   const { scrollModifier, headerTitle } = useCollapsingTitle(title);
   return (
     <>
-      <Stack.Screen options={{ title, headerTitle }} />
+      <Stack.Screen options={{ title, headerTitle, ...(headerRight ? { headerRight } : {}) }} />
       <Host style={{ flex: 1 }} colorScheme={palette.scheme}>
         <List
           modifiers={[
