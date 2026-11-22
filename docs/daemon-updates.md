@@ -104,7 +104,63 @@ An equal `stateEpoch` declares that the old and new versions can read each other
 
 Service installation is implemented for macOS launchd, Windows per-user Task Scheduler and Linux user systemd. It uses a new updater identity and refuses to replace a different service definition. On macOS the legacy agent must first be stopped after active work finishes, then transitioned with `updates migrate` as described above. Service configuration gives the supervisor a shutdown grace period and avoids forcibly killing draining child processes: macOS uses `AbandonProcessGroup`; Linux uses `KillMode=mixed` and `SendSIGKILL=no`. These definitions have pure tests and macOS plist syntax validation, but native service lifecycle acceptance is still required. No service was registered or started during this work. See [launchd jobs](https://developer.apple.com/library/archive/documentation/MacOSX/Conceptual/BPSystemStartup/Chapters/CreatingLaunchdJobs.html) and [systemd process shutdown](https://www.freedesktop.org/software/systemd/man/latest/systemd.kill.html).
 
-The service pins its supervisor to the verified initial runtime, which must be retained. Routine daemon replacement does not replace this supervisor, Node or npm. Automatic supervisor upgrades need a separately validated bootstrap migration; there is no silent self-replacement today. This deliberately leaves a rollout requirement rather than claiming the updater itself auto-updates.
+The service pins its supervisor to a verified runtime, which must be retained. Routine daemon replacement does not replace this supervisor, Node or npm. An explicit stopped-service bootstrap migration is implemented for macOS below; unattended supervisor replacement and the Windows/Linux service adapters remain open.
+
+### Explicit supervisor and toolchain migration
+
+Managed packages expose `updates upgrade-bootstrap REQUEST` and
+`updates rollback-bootstrap RECEIPT`. The adapter currently accepts only macOS.
+Run the upgrade with the replacement Node executable, using an independently
+provisioned, trusted Node/npm distribution. The signed daemon catalog does not
+authenticate a Node download or select executable paths. Node/npm distribution,
+native signing and unattended delivery still belong to installer/release work.
+
+`REQUEST` is a private JSON file with `schema: 1`, `currentConfig` (the absolute
+configuration path used by the installed service), `previousNode` (the exact Node
+path in that service) and `candidate` (a complete `UpdateBootstrapSchema` object).
+The candidate keeps the same directory, feed, trust keys and channel. It can
+select a newer signed daemon artifact as supervisor and a new absolute `npmCli`.
+The replacement Node and npm versions cannot decrease. Protocol/state-epoch
+changes are rejected; both current and rollback daemon declarations must support
+the replacement Node. These checks do not prove native dependency compatibility.
+
+Finish active work and unload the old managed LaunchAgent first. The command
+does not stop it for you and rejects a loaded job, a held supervisor/daemon lock,
+a pending update or an unexpected service definition. It stages the approved
+supervisor with locked npm installation, refreshes signed policy again, saves an
+immutable configuration plus rollback receipt, and atomically replaces only the
+unloaded plist. The original bootstrap and runtime stay available. The returned
+configuration lives under `bootstrap-upgrades/<digest>/bootstrap.json`.
+
+Example with operator-reviewed paths (not a command to run against this checkout):
+
+```sh
+/trusted/new-node /trusted/managed-package/bin/lucidity.js updates upgrade-bootstrap /private/upgrade-request.json
+```
+
+No service is started by this command. After reviewing the returned receipt,
+load the updated plist with the normal launchd bootstrap operation and verify
+authenticated readiness before calling the migration healthy. Do not run
+`updates install` on the returned configuration: that command is for initial
+installation, not replacement of an existing journal.
+
+If native acceptance fails, finish/drain any admitted work and unload the
+replacement before `updates rollback-bootstrap /absolute/receipt.json`. Rollback
+checks that the old Node can still run the journal's current and previous daemon
+versions, then restores the exact old plist. It does not rewind the journal,
+replay checkpoint, enrollment, pairing or work. A changed service/configuration
+or unresolved daemon transaction blocks rollback for explicit recovery. A lost
+reply or interruption before the plist swap can be retried with the same request.
+Saved receipts protect both supervisor slots from runtime retention. Receipt
+cleanup is manual; more than 64 migration directories blocks retention for review.
+
+Local tests use synthetic signed releases, real locked npm preparation, a copied
+Node binary and a separate npm entry to exercise executable/configuration changes.
+They cover retry, receipt/config tampering, active locks, pending updates,
+withdrawal during preparation and state-preserving rollback. They do not load an
+OS service, prove an upgrade between different Node/npm versions, or establish
+Windows migration or real provider/native-module readiness. Keep the runtime
+upgrade checklist open until those checks and unattended delivery are complete.
 
 `npm run sign:updates` signs local version-2 catalogs only after checking trusted key identity, exact archive bytes/SHA-512, sequence advancement, immutable predecessor declarations and current validity. The first sequence must be 1; subsequent catalogs require an authentic predecessor, even if its validity window has expired. Output files cannot overwrite existing files. Private signing keys stay outside the checkout and installed configuration. The command neither creates production keys nor uploads metadata. Artifact hashes bind bytes; real compatibility still requires behavioral acceptance.
 

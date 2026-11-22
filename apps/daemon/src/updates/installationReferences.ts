@@ -2,7 +2,7 @@ import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { lstat, readFile, readdir, realpath } from 'node:fs/promises';
 import { homedir } from 'node:os';
-import { delimiter, join, resolve } from 'node:path';
+import { delimiter, dirname, join, resolve } from 'node:path';
 import { inside } from './installationStore.js';
 const execute = promisify(execFile);
 export type Reference = { path: string; reason: string };
@@ -54,6 +54,17 @@ export async function installationReferences(root: string, options: ReferenceOpt
     ...(options.extraFiles ?? []),
   ];
   for (const path of files) await file(path, 'CLI/MCP/bootstrap configuration');
+  // A saved bootstrap rollback needs its original supervisor even after ordinary
+  // daemon retention advances. Receipts contain both old and new service paths.
+  const upgrades = join(dirname(root), 'bootstrap-upgrades');
+  let migrations: string[] = [];
+  try { migrations = await readdir(upgrades); }
+  catch (error) { if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error; }
+  if (migrations.length > 64) throw Error('Bootstrap migration retention needs review');
+  for (const migration of migrations) {
+    if (!/^[a-f0-9]{64}$/.test(migration)) throw Error('Unexpected bootstrap migration record');
+    await file(join(upgrades, migration, 'receipt.json'), 'bootstrap rollback receipt');
+  }
   for (const dir of new Set([join(home, '.local/bin'), ...(env.PATH ?? env.Path ?? '').split(delimiter).filter(Boolean)])) {
     for (const name of platform === 'win32' ? ['lucidity.cmd', 'lucidity.ps1', 'lucidity'] : ['lucidity'])
       await file(join(dir, name), 'CLI launcher');

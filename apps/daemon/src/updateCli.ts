@@ -5,13 +5,15 @@ import { readUpdateBootstrap } from './updates/bootstrapConfig.js';
 import { prepareUpdateBootstrap } from './updates/bootstrap.js';
 import { migrateUpdateService } from './updates/migrateService.js';
 import { installUpdateService } from './updates/installService.js';
+import { migrateBootstrapService } from './updates/bootstrapUpgradeService.js';
 
 export async function runUpdateCli(args: string[]) {
   const [command, input, ...extra] = args;
-  if (!input || extra.length || !['prepare', 'setup', 'install', 'migrate', 'run', 'status'].includes(command ?? ''))
-    throw new Error('Usage: lucidity updates prepare|setup|install|migrate|run|status /absolute/path/to/bootstrap.json');
-  const path = resolve(input), config = readUpdateBootstrap(path);
+  if (!input || extra.length || !['prepare', 'setup', 'install', 'migrate', 'run', 'status', 'upgrade-bootstrap', 'rollback-bootstrap'].includes(command ?? ''))
+    throw new Error('Usage: lucidity updates prepare|setup|install|migrate|run|status CONFIG | upgrade-bootstrap REQUEST | rollback-bootstrap RECEIPT');
+  const path = resolve(input);
   if (command === 'status') {
+    const config = readUpdateBootstrap(path);
     const status = DaemonUpdateStatusSchema.parse(JSON.parse(readFileSync(join(config.directory, 'status.json'), 'utf8')));
     console.log(JSON.stringify(status, null, 2));
     return;
@@ -19,6 +21,12 @@ export async function runUpdateCli(args: string[]) {
   const manifest = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8'));
   if (manifest.name !== '@opencorelabs/lucidity' || manifest.lucidityUpdate?.protocol !== 1)
     throw new Error('Managed updates require a packaged bootstrap release; source checkouts remain unmanaged');
+  if (command === 'upgrade-bootstrap' || command === 'rollback-bootstrap') {
+    console.log(JSON.stringify(await migrateBootstrapService(path, command === 'rollback-bootstrap'), null, 2));
+    console.log('Service definition saved. No service was started; native readiness is not yet verified.');
+    return;
+  }
+  const config = readUpdateBootstrap(path);
   if (command === 'setup') {
     const prepared = await prepareUpdateBootstrap(config);
     const { runSetup } = await import('./setup/server.js');
