@@ -106,7 +106,8 @@ const server = createServer(async (request, response) => {
       const { method, input } = JSON.parse(body);
       if (method === 'renameDevice') connection.view.device.name = input.name.trim();
       if (method === 'takeControl') { connection.view.presence.readOnly = false; connection.view.presence.controllerId = connection.view.device.id; }
-      const result = ['connection', 'renameDevice', 'takeControl'].includes(method) ? connection.view : await workbench.call(method, input);
+      const result = method === 'listDevices' ? { devices: [], newDevices: [] }
+        : ['connection', 'renameDevice', 'takeControl'].includes(method) ? connection.view : await workbench.call(method, input);
       response.setHeader('Content-Type', 'application/json'); response.end(JSON.stringify(result)); return;
     }
     if (request.url === '/fixture.js') { response.setHeader('Content-Type', 'text/javascript'); response.end(bridge); return; }
@@ -210,6 +211,13 @@ try {
   assert.equal(await evaluate(`document.querySelectorAll('.control-devices li').length`), 3);
   assert.match(await evaluate(`document.querySelector('.control-devices li:last-child').textContent`), /Offline/);
   assert.equal(await evaluate(`getComputedStyle(document.querySelector('.device-edit')).opacity`), '0');
+  assert.match(await evaluate(`document.querySelector('.computer-devices').textContent`), /Agent computer.*Signed-in apps/s);
+  await writeFile(path.join(output, 'device-roles.png'), Buffer.from((await call('Page.captureScreenshot', { format: 'png' })).data, 'base64'));
+  await click('[aria-label="Device settings"]');
+  await until(() => evaluate(`Boolean(document.querySelector('.settings-page[open] .devices-settings'))`));
+  assert.equal(await evaluate(`Boolean(document.querySelector('.computer-devices'))`), false, 'device settings closes the popover');
+  await click('.settings-back');
+  await click('.computer-badge .popover-trigger');
   connection.view.localComputerId = 'different-computer'; publishConnection();
   assert.equal(await evaluate(`document.querySelectorAll('.control-devices li').length`), 3, 'same display name never establishes local identity');
   connection.view.localComputerId = 'fixture-computer'; publishConnection();
@@ -239,6 +247,9 @@ try {
   if (await evaluate(`Boolean(document.querySelector('.control-devices'))`)) await click('.computer-badge .popover-trigger');
   connection.view.connected = false; publishConnection();
   await until(() => evaluate(`!document.querySelector('.computer-badge').classList.contains('control-moved')`));
+  await click('.computer-badge .popover-trigger');
+  assert.equal(await evaluate(`document.querySelectorAll('.computer-devices .device-edit').length`), 0, 'offline devices do not offer inline rename');
+  await click('.computer-badge .popover-trigger');
   connection.view.connected = true; publishConnection();
   await new Promise(resolve => setTimeout(resolve, 100));
   assert.equal(await evaluate(`document.querySelector('.computer-badge').classList.contains('control-moved')`), false, 'reconnect must not announce a new transfer');

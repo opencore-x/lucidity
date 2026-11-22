@@ -781,3 +781,8 @@ Keep menu triggers outside drag regions and open the existing native submenus.
 Restore the editor's focus before invoking Edit actions. Modal Settings needs
 its own menu surface because the dialog makes the underlying header inert;
 Escape from menu navigation must not also dismiss Settings.
+
+
+## Distinguish agent computers from signed-in apps
+
+The 22 November Windows device-menu screenshot showed Mac mini twice: once as the agent host and once in the access-app roster. Label those roles explicitly and link directly to Devices settings for rename/removal. Matching display names do not prove physical identity; only combine rows when the local computer ID matches the paired host. Check the remote-client case as well as the desktop running on the host, plus hover, keyboard focus and offline rename visibility.
