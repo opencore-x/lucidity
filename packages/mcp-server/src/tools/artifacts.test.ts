@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtempSync, writeFileSync, rmSync } from 'node:fs';
+import { createHash } from 'node:crypto';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { importAttachment } from './artifacts.js';
@@ -21,7 +22,8 @@ test('imports carry the paired computer id to the loopback route and fail plainl
   const dir = mkdtempSync(join(tmpdir(), 'lucid-mcp-attach-'));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   const path = join(dir, 'config.json');
-  writeFileSync(path, JSON.stringify({ chatPort: 12345, apiKey: process.env.LUCIDITY_API_KEY ?? 'test' }));
+  const apiKey = process.env.LUCIDITY_API_KEY ?? 'test';
+  writeFileSync(path, JSON.stringify({ chatPort: 12345, apiUrl: 'https://fixture.invalid', apiKey }));
   writeFileSync(join(dir, 'chat-token'), 'test-local-token');
   writeFileSync(join(dir, 'editor-endpoint.json'), JSON.stringify({ version: 1, computerId: 'paired', port: 12345 }));
   const request: typeof fetch = async (url, options) => {
@@ -29,6 +31,7 @@ test('imports carry the paired computer id to the loopback route and fail plainl
     const headers = new Headers(options?.headers);
     assert.equal(headers.get('Authorization'), 'Bearer test-local-token');
     assert.equal(headers.get('X-Lucidity-Computer'), 'paired');
+    assert.equal(headers.get('X-Lucidity-Account'), createHash('sha256').update(`https://fixture.invalid\n${apiKey}`).digest('hex'), 'the pairing key digest proves the account');
     assert.deepEqual(JSON.parse(String(options?.body)), { path: '/repo/shot.png' });
     return Response.json({ attachment });
   };

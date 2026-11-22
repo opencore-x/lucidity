@@ -47,7 +47,7 @@ export async function localDaemonRequest(
     headers: {
       Authorization: `Bearer ${token}`,
       'Content-Type': 'application/json',
-      ...(endpoint === 'agents' ? { 'X-Lucidity-Account': createHash('sha256').update(`${config.apiUrl}\n${config.apiKey}`).digest('hex') } : {}),
+      ...(endpoint === 'agents' || endpoint === 'attachments/import' ? { 'X-Lucidity-Account': createHash('sha256').update(`${config.apiUrl}\n${config.apiKey}`).digest('hex') } : {}),
       ...(endpoint === 'attachments/import' ? { 'X-Lucidity-Computer': localComputerId(configPath) } : {}),
     },
     body: JSON.stringify(body),
