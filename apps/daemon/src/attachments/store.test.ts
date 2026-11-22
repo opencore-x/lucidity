@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, readFile, rm, writeFile, mkdir, stat, readdir } from 'node:fs/promises';
+import { mkdtemp, readFile, rm, writeFile, mkdir, stat, readdir, utimes, symlink } from 'node:fs/promises';
 import { spawnSync } from 'node:child_process';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -141,6 +141,7 @@ test('only abandoned uploads and unreferenced imports expire; bound content surv
   await store.command(partial);
   const crashDir = join(root, randomUUID());
   await mkdir(crashDir); await writeFile(join(crashDir, 'upload.part'), '');
+  await utimes(crashDir, new Date(clock), new Date(clock));
   clock += 25 * 60 * 60_000;
   await store.command(start(Buffer.from('new upload triggers a sweep')));
   assert.equal((await stat(join(root, kept.meta.fileId, 'manifest.json'))).isFile(), true, 'referenced content is never aged out');
@@ -150,6 +151,70 @@ test('only abandoned uploads and unreferenced imports expire; bound content surv
   clock += 400 * 24 * 60 * 60_000;
   await store.sweep();
   assert.deepEqual(await store.references([kept.meta.fileId]).then(list => list.map(item => item.id)), [kept.meta.fileId]);
+});
+
+test('cleanup waits for upload activity and uses its persisted last activity after restart', async t => {
+  let clock = Date.now();
+  const options = { now: () => clock, previews: false };
+  const { root, store } = await fixture(t, options);
+  const meta = start(Buffer.from('hello'));
+  await store.command(meta);
+  clock += 25 * 60 * 60_000;
+  const chunk = store.command({ action: 'chunk', fileId: meta.fileId, offset: 0, base64: Buffer.from('he').toString('base64') });
+  const sweep = store.sweep();
+  assert.equal((await chunk).offset, 2);
+  assert.deepEqual(await sweep, { abandoned: 0, caches: 0 });
+  const restarted = new AttachmentStore(root, options);
+  clock += 23 * 60 * 60_000;
+  assert.deepEqual(await restarted.sweep(), { abandoned: 0, caches: 0 });
+  clock += 2 * 60 * 60_000;
+  assert.deepEqual(await restarted.sweep(), { abandoned: 1, caches: 0 });
+  await assert.rejects(stat(join(root, meta.fileId)), { code: 'ENOENT' });
+});
+
+test('resuming an old upload refreshes it before the start-time sweep', async t => {
+  let clock = Date.now();
+  const { store } = await fixture(t, { now: () => clock, previews: false });
+  const meta = start(Buffer.from('hello'));
+  await store.command(meta);
+  await store.command({ action: 'chunk', fileId: meta.fileId, offset: 0, base64: Buffer.from('he').toString('base64') });
+  clock += 25 * 60 * 60_000;
+  assert.equal((await store.command(meta)).offset, 2, 'resumption keeps already uploaded bytes');
+  assert.deepEqual(await store.sweep(), { abandoned: 0, caches: 0 });
+});
+
+test('start recovers its own interrupted creation without waiting for expiry', async t => {
+  const { root, store } = await fixture(t);
+  const meta = start(Buffer.from('hello'));
+  await mkdir(join(root, meta.fileId));
+  await writeFile(join(root, meta.fileId, 'upload.part'), '');
+  await writeFile(join(root, meta.fileId, 'manifest.tmp'), '{');
+  assert.equal((await store.command(meta)).offset, 0);
+});
+
+test('cleanup removes redundant preview files while preserving retained content and unknown entries', async t => {
+  let clock = Date.now();
+  const { root, store } = await fixture(t, { now: () => clock, previews: false });
+  const preview = { mediaType: 'image/jpeg' as const, width: 1, height: 1, dataBase64: 'aGVsbG8=' };
+  const { meta } = await upload(store, Buffer.from('kept'), { ...start(Buffer.from('kept')), preview });
+  await store.bind([meta.fileId], uuidv7());
+  await writeFile(join(root, meta.fileId, 'preview.jpg'), 'scratch');
+  const unknown = join(root, randomUUID());
+  await mkdir(unknown); await writeFile(join(unknown, 'manifest.json'), '{');
+  const unknownFile = join(root, randomUUID());
+  await mkdir(unknownFile); await writeFile(join(unknownFile, 'keep.pdf'), 'do not touch');
+  const outside = await mkdtemp(join(tmpdir(), 'lucidity-preserved-'));
+  t.after(() => rm(outside, { recursive: true, force: true }));
+  await writeFile(join(outside, 'upload.part'), 'do not touch');
+  await symlink(outside, join(root, randomUUID()));
+  clock += 25 * 60 * 60_000;
+  assert.deepEqual(await store.sweep(), { abandoned: 0, caches: 1 });
+  assert.deepEqual((await store.references([meta.fileId]))[0]!.preview, preview);
+  assert.equal(await readFile(join(root, meta.fileId, 'content.pdf'), 'utf8'), 'kept');
+  await assert.rejects(stat(join(root, meta.fileId, 'preview.jpg')), { code: 'ENOENT' });
+  assert.equal(await readFile(join(unknown, 'manifest.json'), 'utf8'), '{');
+  assert.equal(await readFile(join(unknownFile, 'keep.pdf'), 'utf8'), 'do not touch');
+  assert.equal(await readFile(join(outside, 'upload.part'), 'utf8'), 'do not touch');
 });
 
 test('the pending quota counts declared sizes of unfinished uploads only', async t => {
