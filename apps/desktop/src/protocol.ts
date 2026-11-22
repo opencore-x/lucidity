@@ -62,6 +62,7 @@ export interface QueuedPrompt {
   pending?: boolean;
 }
 export interface Workspace {
+  planRevision?: number;
   id: string;
   mcpScope?: string;
   mcp?: import('./mcpInventory.js').McpInventoryState;
@@ -169,6 +170,7 @@ export interface Requests extends ChatRequests, TaskRequests, NotesRequests, Com
   prepareImages: { input: { workspaceId: string; images: HarnessImage[] }; output: void };
   providerMcpStatus: { input: { workspaceId: string; refresh?: boolean }; output: import('@lucidity/shared').AgentMcpServer[] };
   notificationHealth: { input: void; output: { available: boolean; issue?: 'daemon_updating' } };
+  updateWorktreePlan: { input: { workspaceId: string; update: import('@lucidity/shared').PlanUpdate }; output: import('@lucidity/shared').WorktreePlan };
   conversationOverview: { input: { workspaceId: string; retry?: boolean }; output: ConversationOverviewState };
   messageSource: { input: { workspaceId: string; messageId?: string; source?: ConversationSource }; output: ConversationSourceResult };
   overviewSource: { input: { workspaceId: string; source: ConversationSource }; output: ConversationSourceResult };

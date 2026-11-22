@@ -115,6 +115,7 @@ const rendererMethods = new Set([
   'renameWorkspace',
   'refreshWorkspaceName',
   'conversationOverview',
+  'updateWorktreePlan',
   'notificationHealth',
   'overviewSource',
   'files',
