@@ -13,7 +13,7 @@ const https = z.string().url().refine(value => {
 });
 const relativeFile = z.string().min(1).max(240).refine(value =>
   value.split('/').every(part => /^[a-zA-Z0-9_@.+-]+$/.test(part) && part !== '.' && part !== '..'));
-const manifestSchema = z.object({
+export const DaemonSetupManifestSchema = z.object({
   schema: z.literal(1), platform: z.string(), apiUrl: https,
   files: z.record(relativeFile, z.string().regex(/^[a-f0-9]{64}$/)).refine(files => Object.keys(files).length > 0 && Object.keys(files).length <= 20000),
   bootstrap: z.object({ channel: DaemonUpdateChannelSchema, feedUrl: https,
@@ -40,7 +40,7 @@ export class DesktopDaemonSetup {
     const file = path.join(this.options.payload, 'manifest.json');
     if ((await stat(file)).size > 4 * 1024 * 1024) throw Error('Invalid setup payload.');
     const raw = await readFile(file, 'utf8');
-    const manifest = manifestSchema.parse(JSON.parse(raw));
+    const manifest = DaemonSetupManifestSchema.parse(JSON.parse(raw));
     if (manifest.platform !== (this.options.target ?? `${process.platform}-${process.arch}`) || manifest.apiUrl !== this.options.apiUrl
       || !manifest.bootstrap.release.platforms.some(value => value === manifest.platform)) throw Error('Setup payload does not match this app.');
     const node = manifest.platform.startsWith('win32-') ? 'node.exe' : 'node';
@@ -53,7 +53,7 @@ export class DesktopDaemonSetup {
     const value = await this.payload();
     const root = await realpath(this.options.payload);
     for (const [relative, hash] of Object.entries(value.manifest.files)) {
-      if (![value.node].includes(relative) && !relative.startsWith('lucidity/') && !relative.startsWith('npm/')) throw Error('Unexpected setup file.');
+      if (![value.node, 'node-LICENSE'].includes(relative) && !relative.startsWith('lucidity/') && !relative.startsWith('npm/')) throw Error('Unexpected setup file.');
       if (relative.split('/').some(part => part === '.git' || part.startsWith('.env')) || /\.(p8|p12|key)$/i.test(relative)) throw Error('Private setup file.');
       const file = path.join(root, relative);
       if (await realpath(file) !== file || !(await stat(file)).isFile()

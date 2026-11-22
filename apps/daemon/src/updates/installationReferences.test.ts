@@ -24,3 +24,16 @@ test('captures configuration, loaded service and independent native children; in
     await assert.rejects(installationReferences(root, { home, env: {}, platform: 'darwin', execute: async () => { throw new Error('denied'); } }), /denied/);
   } finally { await rm(home, { recursive: true, force: true }); }
 });
+
+test('bootstrap rollback receipts retain both supervisor runtimes after the active configuration moves', async t => {
+  const home = await realpath(await mkdtemp(join(tmpdir(), 'lucidity-bootstrap-refs-')));
+  t.after(() => rm(home, { recursive: true, force: true }));
+  const root = join(home, 'runtimes'), migration = join(home, 'bootstrap-upgrades', 'a'.repeat(64));
+  await mkdir(migration, { recursive: true });
+  await writeFile(join(migration, 'receipt.json'), JSON.stringify({ oldService: `<string>${root}/0.10.0/runtime/dist/updateService.js</string>`,
+    nextService: `<string>${root}/0.11.0/runtime/dist/updateService.js</string>` }));
+  const refs = await installationReferences(root, { home, env: {}, platform: 'linux', execute: async () => '' });
+  assert.deepEqual(refs.map(value => [value.path, value.reason]), [
+    [join(root, '0.10.0'), 'bootstrap rollback receipt'], [join(root, '0.11.0'), 'bootstrap rollback receipt'],
+  ]);
+});

@@ -1,0 +1,210 @@
+import { createHash, randomUUID } from 'node:crypto';
+import { execFile } from 'node:child_process';
+import { open, mkdir, readFile, realpath, rename, rm, link } from 'node:fs/promises';
+import { dirname, isAbsolute, join, resolve } from 'node:path';
+import { isDeepStrictEqual, promisify } from 'node:util';
+import { z } from 'zod';
+import { compareDaemonVersions } from '@lucidity/shared';
+import { DaemonLease } from '../daemonLease.js';
+import { UpdateBootstrapSchema, type UpdateBootstrap } from './bootstrapConfig.js';
+import { acceptBootstrapCatalog, assertBootstrapRuntime } from './bootstrap.js';
+import { UpdateJournal } from './journal.js';
+import { owned, readMetadata, withInstallationStore } from './installationStore.js';
+import { prepareDaemonRuntime, preparedDaemonRuntime } from './installer.js';
+
+const absolute = z.string().min(1).refine(value => isAbsolute(value) && !/[\0\r\n]/.test(value));
+export const BootstrapUpgradeSchema = z.object({
+  schema: z.literal(1), currentConfig: absolute, previousNode: absolute, candidate: UpdateBootstrapSchema,
+}).strict();
+const ReceiptSchema = z.object({
+  schema: z.literal(1), oldConfig: UpdateBootstrapSchema, nextConfig: UpdateBootstrapSchema,
+  currentConfig: absolute, nextConfigPath: absolute, previousNode: absolute, nextNode: absolute,
+  servicePath: absolute, oldService: z.string().max(32_000), nextService: z.string().max(32_000),
+}).strict();
+type Receipt = z.infer<typeof ReceiptSchema>;
+type Options = {
+  daemonDirectory: string; servicePath: string;
+  serviceEncoding?: 'utf8' | 'utf16le';
+  /** Must reject loaded jobs, not merely jobs whose current process is stopped. */
+  assertUnloaded(): Promise<void>;
+  definition(node: string, supervisorEntry: string, configPath: string): string;
+  fetch?: typeof fetch;
+};
+const digest = (value: string) => createHash('sha256').update(value).digest('hex');
+const encode = (value: unknown) => `${JSON.stringify(value, null, 2)}\n`;
+
+async function syncDirectory(path: string) {
+  if (process.platform === 'win32') return; // Windows cannot open directories for fsync.
+  const directory = await open(path, 'r');
+  try { await directory.sync(); } finally { await directory.close(); }
+}
+
+async function privateDirectory(path: string) {
+  await owned(path, true);
+  if (await realpath(path) !== path) throw Error('Bootstrap migration directory must be canonical and not a link');
+}
+
+async function textFile(path: string, limit = 64 * 1024, encoding: BufferEncoding = 'utf8') {
+  if ((await owned(path, false)).size > limit) throw Error('Bootstrap upgrade file exceeds size limit');
+  return readFile(path, encoding);
+}
+
+/** Local executable paths are operator-provisioned, never supplied by a feed or renderer. */
+async function toolVersions(node: string, npmCli: string) {
+  await owned(node, false); await owned(npmCli, false);
+  const env: NodeJS.ProcessEnv = {};
+  for (const name of ['HOME', 'SystemRoot', 'TEMP', 'TMP', 'TMPDIR', 'PATH'])
+    if (process.env[name] !== undefined) env[name] = process.env[name];
+  const run = async (args: string[]) => (await promisify(execFile)(node, args,
+    { env, timeout: 15_000, maxBuffer: 4096, windowsHide: true })).stdout.trim();
+  const nodeVersion = (await run(['--version'])).replace(/^v/, '');
+  const npmVersion = await run([npmCli, '--version']);
+  if (![nodeVersion, npmVersion].every(value => /^\d+\.\d+\.\d+$/.test(value)))
+    throw Error('Expected released Node and npm versions');
+  return { nodeVersion, npmVersion };
+}
+
+async function exclusiveFile(path: string, contents: string, encoding: BufferEncoding = 'utf8') {
+  const temporary = `${path}.${randomUUID()}.tmp`;
+  try {
+    const file = await open(temporary, 'wx', 0o600);
+    try { await file.writeFile(contents, encoding); await file.sync(); } finally { await file.close(); }
+    // Publish complete bytes without overwriting another receipt. A crash during
+    // writing leaves only an unused temporary, so the same request can retry.
+    try { await link(temporary, path); }
+    catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'EEXIST' || await textFile(path, undefined, encoding) !== contents) throw error;
+    }
+  } finally { await rm(temporary, { force: true }); }
+}
+
+async function replaceDefinition(path: string, expected: string, next: string, options: Options) {
+  const read = () => textFile(path, undefined, options.serviceEncoding);
+  if (await read() !== expected) throw Error('Updater definition changed; no replacement performed');
+  const temporary = `${path}.${randomUUID()}.tmp`;
+  try {
+    await exclusiveFile(temporary, next, options.serviceEncoding);
+    await options.assertUnloaded();
+    if (await read() !== expected) throw Error('Updater definition changed; no replacement performed');
+    await rename(temporary, path);
+    await syncDirectory(dirname(path));
+  } finally { await rm(temporary, { force: true }); }
+}
+
+function validateChange(old: UpdateBootstrap, next: UpdateBootstrap) {
+  if (old.directory !== next.directory || old.channel !== next.channel || old.feedUrl !== next.feedUrl ||
+      !isDeepStrictEqual(old.keys, next.keys)) throw Error('Bootstrap upgrade cannot change installation, channel or trust');
+  if (compareDaemonVersions(next.release.version, old.release.version) < 0 ||
+      next.release.stateEpoch !== old.release.stateEpoch || next.release.updateProtocol !== old.release.updateProtocol)
+    throw Error('Bootstrap downgrade, state migration or protocol migration requires a separate recovery strategy');
+}
+
+function assertJournalCompatible(journal: UpdateJournal, config: UpdateBootstrap, nodeVersion: string) {
+  const state = journal.read();
+  if (state.pending) throw Error('Finish or recover the pending daemon update before bootstrap migration');
+  if (state.policy?.schema !== 2) throw Error('Bootstrap migration requires an enrolled release catalog');
+  for (const installed of [state.current, state.previous].filter(value => value !== null)) {
+    const release = state.policy.daemons.find(value => value.artifact.version === installed.version)?.artifact;
+    if (!release || !release.platforms.includes(`${process.platform}-${process.arch}` as typeof release.platforms[number]) ||
+        release.stateEpoch !== config.release.stateEpoch || installed.stateEpoch !== config.release.stateEpoch ||
+        release.updateProtocol !== config.release.updateProtocol || compareDaemonVersions(nodeVersion, release.nodeMinimum) < 0)
+      throw Error('Replacement bootstrap cannot run the current daemon and its rollback runtime');
+  }
+}
+
+/** Stage a new supervisor with an operator-provisioned Node/npm, then atomically switch
+ * an unloaded service definition. Never reset the daemon journal or start/stop a service. */
+export async function upgradeBootstrap(input: unknown, options: Options) {
+  const request = BootstrapUpgradeSchema.parse(input), next = request.candidate;
+  const old = UpdateBootstrapSchema.parse(JSON.parse(await textFile(request.currentConfig)));
+  validateChange(old, next); assertBootstrapRuntime(next);
+  await privateDirectory(old.directory);
+  // Do not create a fresh journal and accidentally turn an upgrade into a new installation.
+  await owned(join(old.directory, 'journal/updates.sqlite'), false);
+  const owner = new DaemonLease(join(old.directory, 'bootstrap-upgrade-owner'));
+  let daemon: DaemonLease | undefined, journal: UpdateJournal | undefined;
+  try {
+    await options.assertUnloaded();
+    journal = new UpdateJournal(join(old.directory, 'journal'), { ...old.release, channel: old.channel });
+    daemon = new DaemonLease(options.daemonDirectory);
+    const previous = await toolVersions(request.previousNode, old.npmCli);
+    const replacement = await toolVersions(process.execPath, next.npmCli);
+    if (replacement.nodeVersion !== process.versions.node) throw Error('Replacement Node changed while migration was running');
+    if (compareDaemonVersions(replacement.nodeVersion, previous.nodeVersion) < 0 ||
+        compareDaemonVersions(replacement.npmVersion, previous.npmVersion) < 0)
+      throw Error('Bootstrap upgrade cannot downgrade Node or npm');
+    assertJournalCompatible(journal, next, replacement.nodeVersion);
+    if (compareDaemonVersions(next.release.version, journal.read().current.version) < 0 ||
+        journal.read().failedVersions.includes(next.release.version))
+      throw Error('Replacement supervisor must not precede the current daemon or use a quarantined release');
+    const activeJournal = journal;
+    return await withInstallationStore(join(old.directory, 'runtimes'), 'managed', async lease => {
+      const previousRuntime = await preparedDaemonRuntime(lease.root, old.release);
+      await lease.inspect(old.release.version);
+      const oldService = options.definition(request.previousNode, join(previousRuntime.cwd, 'dist/updateService.js'), request.currentConfig);
+      const id = digest(encode({ request, nextNode: process.execPath, oldService }));
+      const directory = join(old.directory, 'bootstrap-upgrades', id);
+      const nextConfigPath = join(directory, 'bootstrap.json'), receiptPath = join(directory, 'receipt.json');
+      const nextService = options.definition(process.execPath, join(lease.slot(next.release.version), 'runtime/dist/updateService.js'), nextConfigPath);
+      const receipt: Receipt = { schema: 1, oldConfig: old, nextConfig: next, currentConfig: request.currentConfig,
+        nextConfigPath, previousNode: request.previousNode, nextNode: process.execPath, servicePath: options.servicePath, oldService, nextService };
+      const installed = await textFile(options.servicePath, undefined, options.serviceEncoding);
+      if (installed !== oldService && installed !== nextService) throw Error('Existing updater definition differs from the expected installation');
+      if (installed === nextService && !isDeepStrictEqual(await readMetadata(receiptPath), receipt))
+        throw Error('Existing migration receipt differs');
+      await acceptBootstrapCatalog(next, activeJournal, options);
+      assertJournalCompatible(activeJournal, next, replacement.nodeVersion);
+      const runtime = await prepareDaemonRuntime(next.release, lease.root, { npmCli: next.npmCli, fetch: options.fetch, lease });
+      await owned(join(runtime.cwd, 'dist/updateService.js'), false);
+      await acceptBootstrapCatalog(next, activeJournal, options);
+      await mkdir(dirname(directory), { recursive: true, mode: 0o700 }); await privateDirectory(dirname(directory));
+      await mkdir(directory, { recursive: true, mode: 0o700 }); await privateDirectory(directory);
+      await exclusiveFile(nextConfigPath, encode(next));
+      await exclusiveFile(receiptPath, encode(receipt));
+      await syncDirectory(directory);
+      await syncDirectory(dirname(directory));
+      await syncDirectory(old.directory);
+      if (!isDeepStrictEqual(UpdateBootstrapSchema.parse(JSON.parse(await textFile(request.currentConfig))), old))
+        throw Error('Original bootstrap changed during migration');
+      await replaceDefinition(options.servicePath, installed, nextService, options);
+      return { configPath: nextConfigPath, receiptPath, nodeVersion: replacement.nodeVersion, npmVersion: replacement.npmVersion };
+    });
+  } finally { daemon?.close(); journal?.close(); owner.close(); }
+}
+
+/** Restore only the saved executable configuration. Never rewind replay protection,
+ * enrollment, queued work, identity or the daemon's persisted state. */
+export async function rollbackBootstrap(receiptPath: string, options: Options) {
+  const receipt = ReceiptSchema.parse(await readMetadata(receiptPath));
+  const config = receipt.oldConfig;
+  validateChange(config, receipt.nextConfig);
+  const request = { schema: 1, currentConfig: receipt.currentConfig, previousNode: receipt.previousNode, candidate: receipt.nextConfig };
+  const id = digest(encode({ request, nextNode: receipt.nextNode, oldService: receipt.oldService }));
+  const directory = join(config.directory, 'bootstrap-upgrades', id);
+  if (resolve(receiptPath) !== join(directory, 'receipt.json') || receipt.nextConfigPath !== join(directory, 'bootstrap.json') ||
+      receipt.servicePath !== options.servicePath) throw Error('Bootstrap receipt belongs to another installation');
+  await privateDirectory(config.directory); await privateDirectory(directory);
+  await owned(join(config.directory, 'journal/updates.sqlite'), false);
+  const owner = new DaemonLease(join(config.directory, 'bootstrap-upgrade-owner'));
+  let daemon: DaemonLease | undefined, journal: UpdateJournal | undefined;
+  try {
+    await options.assertUnloaded();
+    journal = new UpdateJournal(join(config.directory, 'journal'), { ...config.release, channel: config.channel });
+    daemon = new DaemonLease(options.daemonDirectory);
+    const previous = await toolVersions(receipt.previousNode, config.npmCli);
+    assertJournalCompatible(journal, config, previous.nodeVersion);
+    if (!isDeepStrictEqual(UpdateBootstrapSchema.parse(JSON.parse(await textFile(receipt.currentConfig))), config))
+      throw Error('Saved bootstrap configuration has changed');
+    await withInstallationStore(join(config.directory, 'runtimes'), 'managed', async lease => {
+      const runtime = await preparedDaemonRuntime(lease.root, config.release);
+      await lease.inspect(config.release.version);
+      const oldService = options.definition(receipt.previousNode, join(runtime.cwd, 'dist/updateService.js'), receipt.currentConfig);
+      const nextService = options.definition(receipt.nextNode, join(lease.slot(receipt.nextConfig.release.version), 'runtime/dist/updateService.js'), receipt.nextConfigPath);
+      if (oldService !== receipt.oldService || nextService !== receipt.nextService) throw Error('Saved service definition has changed');
+      const current = await textFile(options.servicePath, undefined, options.serviceEncoding);
+      if (current !== oldService && current !== nextService) throw Error('Updater definition changed; refusing rollback');
+      await replaceDefinition(options.servicePath, current, oldService, options);
+    });
+    return receipt.currentConfig;
+  } finally { daemon?.close(); journal?.close(); owner.close(); }
+}

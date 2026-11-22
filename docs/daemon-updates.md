@@ -104,7 +104,87 @@ An equal `stateEpoch` declares that the old and new versions can read each other
 
 Service installation is implemented for macOS launchd, Windows per-user Task Scheduler and Linux user systemd. It uses a new updater identity and refuses to replace a different service definition. On macOS the legacy agent must first be stopped after active work finishes, then transitioned with `updates migrate` as described above. Service configuration gives the supervisor a shutdown grace period and avoids forcibly killing draining child processes: macOS uses `AbandonProcessGroup`; Linux uses `KillMode=mixed` and `SendSIGKILL=no`. These definitions have pure tests and macOS plist syntax validation, but native service lifecycle acceptance is still required. No service was registered or started during this work. See [launchd jobs](https://developer.apple.com/library/archive/documentation/MacOSX/Conceptual/BPSystemStartup/Chapters/CreatingLaunchdJobs.html) and [systemd process shutdown](https://www.freedesktop.org/software/systemd/man/latest/systemd.kill.html).
 
-The service pins its supervisor to the verified initial runtime, which must be retained. Routine daemon replacement does not replace this supervisor, Node or npm. Automatic supervisor upgrades need a separately validated bootstrap migration; there is no silent self-replacement today. This deliberately leaves a rollout requirement rather than claiming the updater itself auto-updates.
+The service pins its supervisor to a verified runtime, which must be retained. Routine daemon replacement does not replace this supervisor, Node or npm. An explicit stopped-service bootstrap migration is implemented for macOS and Windows below; unattended supervisor replacement and the Linux service adapter remain open.
+
+### Explicit supervisor and toolchain migration
+
+Managed packages expose `updates upgrade-bootstrap REQUEST` and
+`updates rollback-bootstrap RECEIPT`. Adapters accept macOS and Windows.
+Run the upgrade with the replacement Node executable, using an independently
+provisioned, trusted Node/npm distribution. The signed daemon catalog does not
+authenticate a Node download or select executable paths. Node/npm distribution,
+native signing and unattended delivery still belong to installer/release work.
+
+`REQUEST` is a private JSON file with `schema: 1`, `currentConfig` (the absolute
+configuration path used by the installed service), `previousNode` (the exact Node
+path in that service) and `candidate` (a complete `UpdateBootstrapSchema` object).
+The candidate keeps the same directory, feed, trust keys and channel. It can
+select a newer signed daemon artifact as supervisor and a new absolute `npmCli`.
+The replacement Node and npm versions cannot decrease. Protocol/state-epoch
+changes are rejected; both current and rollback daemon declarations must support
+the replacement Node. These checks do not prove native dependency compatibility.
+
+Finish active work and unload the old managed LaunchAgent first. The command
+does not stop it for you and rejects a loaded job, a held supervisor/daemon lock,
+a pending update or an unexpected service definition. It stages the approved
+supervisor with locked npm installation, refreshes signed policy again, saves an
+immutable configuration plus rollback receipt, and atomically replaces only the
+unloaded plist. The original bootstrap and runtime stay available. The returned
+configuration lives under `bootstrap-upgrades/<digest>/bootstrap.json`.
+
+On Windows, finish/drain work and shut down the supervisor cleanly before
+unregistering its per-user `Lucidity-Updater-<SID>` task. Do not use forced task
+termination to interrupt active work. The migration requires both the task
+registration and running instances to be absent, including hidden instances;
+disabled or Ready tasks are insufficient. Scheduler inspection errors fail
+closed. It uses the same journal/daemon locks as Mac and replaces the original
+`directory/windows-updater.xml` atomically, preserving its UTF-16LE BOM. The XML
+embeds the new launcher; the original `windows-updater.ps1` is only a historical
+readable copy and is never executed by the task. Inspect the encoded command in
+the XML or the exact definitions in the receipt for the current launcher.
+
+After reviewing the receipt, register that XML with Task Scheduler without an
+overwrite flag, start the task and verify authenticated readiness. Registration
+and start are explicit operator actions, not performed by the migration command.
+If registration succeeded but its acknowledgement was lost, inspect the task
+rather than re-registering or overwriting it. Windows rollback also requires
+clean shutdown and unregistration, restores the exact original XML bytes, and
+leaves re-registration to the operator. Initial setup and legacy standalone
+migration are separate operations; this adapter upgrades an existing managed
+installation only.
+
+Example with operator-reviewed paths (not a command to run against this checkout):
+
+```sh
+/trusted/new-node /trusted/managed-package/bin/lucidity.js updates upgrade-bootstrap /private/upgrade-request.json
+```
+
+No service is started by this command. After reviewing the returned receipt,
+load the updated plist with the normal launchd bootstrap operation and verify
+authenticated readiness before calling the migration healthy. Do not run
+`updates install` on the returned configuration: that command is for initial
+installation, not replacement of an existing journal.
+
+If native acceptance fails, finish/drain any admitted work and unload the
+replacement before `updates rollback-bootstrap /absolute/receipt.json`. Rollback
+checks that the old Node can still run the journal's current and previous daemon
+versions, then restores the exact old plist. It does not rewind the journal,
+replay checkpoint, enrollment, pairing or work. A changed service/configuration
+or unresolved daemon transaction blocks rollback for explicit recovery. A lost
+reply or interruption before the plist swap can be retried with the same request.
+Saved receipts protect both supervisor slots from runtime retention. Receipt
+cleanup is manual; more than 64 migration directories blocks retention for review.
+
+Local tests use synthetic signed releases, real locked npm preparation, a copied
+Node binary and a separate npm entry to exercise executable/configuration changes.
+They cover retry, receipt/config tampering, active locks, pending updates,
+withdrawal during preparation and state-preserving rollback. They do not load an
+OS service, prove an upgrade between different Node/npm versions, or establish
+native Windows migration or real provider/native-module readiness. Windows
+adapter tests cover fail-closed inspection, registered/running tasks, embedded
+replacement paths and UTF-16 migration/retry/rollback with exact byte restoration.
+These are local tests, not Task Scheduler execution. Keep the runtime
+upgrade checklist open until those checks and unattended delivery are complete.
 
 `npm run sign:updates` signs local version-2 catalogs only after checking trusted key identity, exact archive bytes/SHA-512, sequence advancement, immutable predecessor declarations and current validity. The first sequence must be 1; subsequent catalogs require an authentic predecessor, even if its validity window has expired. Output files cannot overwrite existing files. Private signing keys stay outside the checkout and installed configuration. The command neither creates production keys nor uploads metadata. Artifact hashes bind bytes; real compatibility still requires behavioral acceptance.
 
@@ -211,3 +291,74 @@ installation/login/reboot tests and supervisor/Node/npm migration remain open.
 Unit and browser fixtures cover payload rejection, retained runtime, retry,
 account changes and readiness gating; they do not establish a successful native
 installation or authorize a live service restart.
+
+### Assemble the desktop setup payload
+
+Build shared and daemon first. From `apps/desktop`, run
+`npm run prepare:daemon-setup -- CONFIG.json OUTPUT_DIRECTORY`.
+The output's parent must exist and the output itself must not. This command only
+assembles local, reviewed inputs; it does not download, pair, register a service,
+sign a release or publish a feed. Keep input packages frozen during assembly.
+
+The strict JSON configuration contains these fields:
+
+- `metadata`: the manifest's `schema: 1`, target `platform`, `apiUrl` and
+  `bootstrap` object described above, without `files`. Copy channel, feed URL,
+  trusted public keys and release declaration from the reviewed bootstrap seed.
+- `runtimeDirectory`: absolute path to the prepared managed release's `runtime`
+  directory, including its installed dependencies, license, published shrinkwrap
+  and `.lucidity-release.json` receipt. Use the existing verified runtime installer;
+  do not point this at a source checkout or ordinary unmanaged npm installation.
+- `npmDirectory`: absolute path to the matching installed npm distribution,
+  including its dependencies and license.
+- `nodeBinary` and `nodeLicense`: absolute paths from the reviewed Node
+  distribution for that target. Preserve its upstream license in the payload.
+
+The assembler checks the managed package/lock and exact release receipt,
+materializes dependency links only inside their own source root, and rejects
+link cycles, credentials, private key paths, case collisions and special files.
+Generated `node_modules/.bin` command shims and npm's local `.npmrc` are omitted;
+setup invokes npm through the retained Node executable. Copying uses at most eight
+workers and waits for all in-flight writes before failure cleanup. Existing output
+is never overwritten. A failed
+assembly removes only its newly created output; a process interruption can leave
+an incomplete directory that must be inspected before retrying. The manifest is
+written last, so an incomplete copy cannot be consumed by installer staging.
+
+The command returns the manifest SHA-256, file count and byte count after the
+normal desktop payload verifier passes. Identical input bytes produce an
+identical manifest. Set `LUCIDITY_DAEMON_SETUP_PAYLOAD` to this directory for
+`package:installer`. `node-LICENSE` is included in the verified inventory.
+
+Assembly does not authenticate a locally modified prepared directory or prove
+Node architecture, dependency behavior, catalog approval or native signing.
+Use reviewed inputs and test the copied Node/npm and managed entry on each target;
+then perform signed installer and installed-service acceptance. Finish any nested
+native signing before generating the inventory; post-sign verification still
+rejects changed bytes. Production trust/feed, enrollment and real installation
+remain separate checklist gates.
+
+On 22 November, assembly passed on macOS arm64 using the existing managed
+acceptance archive `1ae95bbae98adef0351e76c2cf1d1926472f278d5234f00e7ca9745a53c7e12b`.
+All 16,898 files verified (780,732,555 uncompressed bytes); the copied Node
+22.17.0 and npm 10.9.2 ran, and the copied updater module imported successfully.
+The synthetic feed/key were not published or enrolled. This checks assembly of
+that prior archive, not a new release, Windows execution, signing or service
+installation. The payload's size still needs consideration during installer
+acceptance. Local logs and the manifest digest are in `.context/payload-preparation/`.
+
+### Windows service guard acceptance
+
+On 22 November 2026, `scripts/check-windows-updater.mjs` from `f4358514`
+passed on the Windows test computer using Node 22.23.5. The test copied only
+the built service modules, Zod and the test script into a separate acceptance
+directory. Its unique per-user task launched, rejected a duplicate start,
+restarted the fixture once after exit 37, and finished normally after exit 0.
+The migration guard rejected both registered/idle and running tasks, then
+accepted the absent task after the fixture unregistered itself. No installed
+Lucidity task or application was changed.
+
+This is native Task Scheduler and guard coverage, not a real daemon upgrade,
+Node/npm cross-version migration, reboot, login, UI visibility or rollback test.
+Those checks remain open. The local transcript is
+`.context/windows-transfer/updater-native-f4358514.log`.
