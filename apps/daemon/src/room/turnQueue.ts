@@ -342,10 +342,10 @@ export class DurableTurnQueue {
       throw new Error('This message has already started or left the queue.');
     if (entry.request.kind === 'code' && entry.request.replyTo)
       throw new Error('This reply keeps a reference to an earlier message. Cancel it and reply again to edit it.');
-    if (entry.request.kind === 'code' && (entry.request.videos?.length || (!includeFiles && entry.request.files?.length) || (!includeUploadedFiles && entry.request.uploadedFiles?.length)))
+    if (entry.request.videos?.length || (!includeFiles && entry.request.kind === 'code' && entry.request.files?.length) || (!includeUploadedFiles && entry.request.uploadedFiles?.length))
       throw new Error('Edit this message on mobile to keep its video or document attachments.');
     return { text: entry.request.kind === 'code' && entry.request.imageOnly ? '' : entry.request.prompt, images: this.deps.logs.runtime.images(entry.request),
-      ...(entry.request.kind === 'code' && entry.request.uploadedFiles?.length ? { uploadedFiles: entry.request.uploadedFiles } : {}),
+      ...(entry.request.uploadedFiles?.length ? { uploadedFiles: entry.request.uploadedFiles } : {}),
       ...(entry.request.kind === 'code' && entry.request.files?.length ? { files: entry.request.files } : {}) };
   }
   async control(

@@ -361,26 +361,34 @@ test('memory source binding comes from scoped transport, not model-supplied comm
 
 test('attachment routes upload, read and import over loopback for the paired computer only', async t => {
   const { AttachmentStore } = await import('../attachments/store.js');
+  const { AttachmentSessions } = await import('../attachments/sessions.js');
   const { FILE_UPLOAD_MAX_CHUNK_BYTES } = await import('@lucidity/shared');
   const { uuidv7 } = await import('uuidv7');
   const directory = mkdtempSync(join(tmpdir(), 'lucidity-local-attachments-'));
   const checkout = join(directory, 'checkout'); mkdirSync(checkout);
   const store = new AttachmentStore(join(directory, 'store'), { previews: false });
   const retained = new Set<string>();
+  const sessions = new AttachmentSessions();
   const server = createChatServer({ token: 'private-token', config: { vaultPath: directory } as DaemonConfig,
     executor: { name: 'unused', run: async () => { throw new Error('No inference'); } },
-    attachments: { store, computerId: 'paired', roots: [checkout], retained: id => retained.has(id) },
+    attachments: { store, computerId: 'paired', roots: [checkout], retained: id => retained.has(id), account: 'a'.repeat(64), sessions },
   });
   t.after(async () => { server.closeAllConnections(); await new Promise<void>(resolve => server.close(() => resolve())); rmSync(directory, { recursive: true, force: true }); });
   server.listen(0, '127.0.0.1'); await once(server, 'listening');
   const { port } = server.address() as AddressInfo;
   const post = (route: string, body: unknown, headers: Record<string, string> = {}) => fetch(`http://127.0.0.1:${port}${route}`, { method: 'POST',
-    headers: { Authorization: 'Bearer private-token', 'X-Lucidity-Computer': 'paired', 'Content-Type': 'application/json', ...headers }, body: JSON.stringify(body) });
+    headers: { Authorization: 'Bearer private-token', 'X-Lucidity-Computer': 'paired', 'X-Lucidity-Account': 'a'.repeat(64), 'Content-Type': 'application/json', ...headers }, body: JSON.stringify(body) });
   const bytes = Buffer.alloc(FILE_UPLOAD_MAX_CHUNK_BYTES + 10, 7);
   const meta = { fileId: uuidv7(), name: 'Big.bin', mediaType: 'application/octet-stream', size: bytes.length, md5: createHash('md5').update(bytes).digest('hex') };
   assert.equal((await post('/attachments/upload', { action: 'start', ...meta }, { Authorization: 'Bearer wrong' })).status, 401);
   assert.equal((await post('/attachments/upload', { action: 'start', ...meta }, { 'X-Lucidity-Computer': 'other' })).status, 403);
   assert.equal((await post('/attachments/upload', { action: 'start', ...meta }, { Origin: 'https://untrusted.invalid' })).status, 403);
+  assert.equal((await post('/attachments/upload', { action: 'start', ...meta }, { 'X-Lucidity-Account': 'b'.repeat(64) })).status, 403, 'another account cannot use this store');
+  const bare = (headers: Record<string, string> = {}) => fetch(`http://127.0.0.1:${port}/attachments/upload`, { method: 'POST',
+    headers: { Authorization: 'Bearer private-token', 'X-Lucidity-Computer': 'paired', 'Content-Type': 'application/json', ...headers }, body: JSON.stringify({ action: 'start', ...meta }) });
+  assert.equal((await bare()).status, 403, 'the token file alone proves local access, not the account');
+  assert.equal((await bare({ 'X-Lucidity-Attachment-Session': 'f'.repeat(64) })).status, 403);
+  assert.equal((await bare({ 'X-Lucidity-Attachment-Session': sessions.mint().token })).status, 200, 'a relay-minted session proves the account');
   const first = await (await post('/attachments/upload', { action: 'start', ...meta })).json() as any;
   assert.equal(first.chunkBytes, FILE_UPLOAD_MAX_CHUNK_BYTES);
   const big = await post('/attachments/upload', { action: 'chunk', fileId: meta.fileId, offset: 0, base64: bytes.subarray(0, FILE_UPLOAD_MAX_CHUNK_BYTES).toString('base64') });

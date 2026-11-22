@@ -1,4 +1,5 @@
 import type { AttachmentStore } from '../attachments/store.js';
+import type { AttachmentSessions } from '../attachments/sessions.js';
 import type { CodingProgressChecks } from '../coding/progress.js';
 import type { ChatAttachment, FileUploadMetadata, HarnessFile, WorkspaceIOCommand } from '@lucidity/shared';
 import { recallCommand, type RecallBackend } from '../recall/command.js';
@@ -149,6 +150,9 @@ export interface DispatchDeps {
   admission?: WorkAdmission;
   videos?: VideoStore;
   attachments?: AttachmentStore;
+  attachmentSessions?: AttachmentSessions;
+  /** Ask can use documents and clips only when the chat agent gives it file tools. */
+  askAttachments?: { enabled: boolean; context?: (ids: string[]) => Promise<string>; videoContext?: (ids: string[], signal?: AbortSignal) => Promise<string> };
   workspaces?: WorkspaceRegistry;
   speech?: Pick<SpeechService, 'transcribe'>;
   captures?: Pick<VoiceCaptureService, 'submit' | 'status'>;
@@ -253,9 +257,14 @@ async function resolveAttachments(req: HarnessRequest, deps: DispatchDeps): Prom
   { images?: HarnessImage[]; files?: FileUploadMetadata[]; attachments: ChatAttachment[]; ids: string[] } | undefined> {
   if ((req.kind !== 'code' && req.kind !== 'ask') || deps.turnLogs.runtime.command(req.id)) return undefined;
   const imageIds = req.uploadedImages ?? [];
-  const fileIds = req.kind === 'code' ? req.uploadedFiles ?? [] : [];
-  const videoIds = req.kind === 'code' ? req.videos ?? [] : [];
+  const fileIds = req.uploadedFiles ?? [];
+  const videoIds = req.videos ?? [];
   if (!imageIds.length && !fileIds.length && !videoIds.length) return undefined;
+  if (req.kind === 'ask' && (fileIds.length || videoIds.length)) {
+    if (req.dayPlan || req.projectPlan) throw new Error('Planning requests take photos only. Remove the documents or videos and send again.');
+    if (!deps.askAttachments?.enabled)
+      throw new Error('This chat can only look at photos on this computer. Turn on the chat agent in the computer settings to share documents and videos here, or attach them in a coding chat.');
+  }
   const store = deps.attachments;
   if (!store) throw new Error('Update Lucidity on your computer to send attachments.');
   const images = imageIds.length ? await store.images(imageIds) : undefined;
@@ -267,6 +276,21 @@ async function resolveAttachments(req: HarnessRequest, deps: DispatchDeps): Prom
   }
   const ids = [...imageIds, ...fileIds, ...videoIds];
   return { images, files, attachments: await store.references(ids), ids };
+}
+
+/** Prepared uploads on a live instruction: vision bytes go to the model now, documents as paths, and
+ *  every reference binds to the target turn so devices read it with that run's requestId. */
+async function resolveSteering(req: Extract<HarnessRequest, { kind: 'steer' }>, deps: DispatchDeps):
+  Promise<{ images?: HarnessImage[]; prompt: string; attachments?: ChatAttachment[]; ids: string[] }> {
+  const imageIds = req.uploadedImages ?? [], fileIds = req.uploadedFiles ?? [];
+  if (!imageIds.length && !fileIds.length) return { images: req.images, prompt: req.prompt, ids: [] };
+  const store = deps.attachments;
+  if (!store) throw new Error('Update Lucidity on your computer to send attachments.');
+  const uploaded = imageIds.length ? await store.images(imageIds) : [];
+  const context = fileIds.length ? await store.context(fileIds) : '';
+  const ids = [...imageIds, ...fileIds];
+  return { images: [...(req.images ?? []), ...uploaded], prompt: context ? `${req.prompt}\n\n${context}` : req.prompt,
+    attachments: await store.references(ids), ids };
 }
 
 /**
@@ -307,7 +331,7 @@ export async function dispatchRequest(
   const execute = () => dispatchParsedRequest(req, deps);
   if (!deps.admission) return execute();
   try {
-    const control = ['pull', 'cancel', 'permission', 'steer', 'queue-control', 'progress-check', 'attachment-read'].includes(req.kind)
+    const control = ['pull', 'cancel', 'permission', 'steer', 'queue-control', 'progress-check', 'attachment-read', 'attachment-session'].includes(req.kind)
       || (req.kind === 'workspace-io' && ['terminalRead', 'terminalWrite', 'terminalResize', 'stopRun', 'shellList', 'shellStop'].includes(req.command.operation.action))
       || (req.kind === 'automation' && req.command.action === 'cancel');
     if (control) await deps.admission.control(execute);
@@ -506,10 +530,17 @@ async function dispatchParsedRequest(req: HarnessRequest, deps: DispatchDeps): P
   }
   if (req.kind === 'steer' || req.kind === 'permission') {
     const control = req;
+    let steering: Awaited<ReturnType<typeof resolveSteering>> | undefined;
+    try {
+      if (control.kind === 'steer') steering = await resolveSteering(control, deps);
+    } catch (error) {
+      send({ kind: 'control', requestId: req.id, accepted: false, message: error instanceof Error ? error.message : 'Attachments are unavailable.' });
+      return;
+    }
     const result = deps.controls
       ? await deps.controls.once(req.id, JSON.stringify(req), async () => {
           if (control.kind === 'steer')
-            await deps.controls!.steer(control.targetId, control.prompt, control.images);
+            await deps.controls!.steer(control.targetId, steering!.prompt, steering!.images);
           else
             deps.controls!.approve(
               control.targetId,
@@ -521,12 +552,20 @@ async function dispatchParsedRequest(req: HarnessRequest, deps: DispatchDeps): P
           accepted: false,
           message: 'Live controls are unavailable on this daemon.',
         };
-    if (req.kind === 'steer' && result.accepted)
-      deps.workspaces?.recordOverviewSteering(req.targetId, req.id, req.prompt, req.images, req.imageOnly);
+    if (req.kind === 'steer' && result.accepted) {
+      if (steering?.ids.length) await deps.attachments!.bind(steering.ids, req.targetId);
+      deps.workspaces?.recordOverviewSteering(req.targetId, req.id, req.prompt, steering?.images, req.imageOnly, steering?.attachments);
+    }
     const target = req.kind === 'steer' && result.accepted && deps.workspaces
       ? deps.turnLogs.runtime.command(req.targetId) : undefined;
     send({ kind: 'control', requestId: req.id, ...result,
       ...(target?.kind === 'code' ? { historyScope: { kind: 'code', repoId: target.repoId, workerId: target.workerId, mode: target.mode } } : {}) });
+    return;
+  }
+  if (req.kind === 'attachment-session') {
+    // Only a device the relay admitted to this account's room can ask, so the token proves the account to the loopback routes.
+    if (!deps.attachmentSessions) send({ type: 'error', requestId: req.id, message: 'Update Lucidity on your computer to open attachments locally.' });
+    else send({ kind: 'attachment-session', requestId: req.id, ...deps.attachmentSessions.mint() });
     return;
   }
   if (req.kind === 'attachment-read' || req.kind === 'attachment-delete') {
@@ -737,12 +776,20 @@ async function dispatchParsedRequest(req: HarnessRequest, deps: DispatchDeps): P
   try {
     if (req.kind === 'ask') {
       await onLane('room:ask', async () => {
+        // Documents and clips were admitted at acceptance only if this computer's chat agent can read files.
+        const attachmentContext = [
+          req.videos?.length
+            ? await (deps.askAttachments?.videoContext ? deps.askAttachments.videoContext(req.videos, signal) : Promise.reject(new Error('Video attachments are unavailable in this chat.')))
+            : '',
+          req.uploadedFiles?.length
+            ? await (deps.askAttachments?.context ? deps.askAttachments.context(req.uploadedFiles) : Promise.reject(new Error('Document attachments are unavailable in this chat.')))
+            : '',
+        ].filter(Boolean).join('\n\n');
         const base = {
           ...(structured ? { user: { name: '' } } : await askContext(req.prompt)),
-          prompt:
-            req.handoff && !req.resume && !structured
-              ? handoffPrompt(req.prompt, req.handoff, { coding: false })
-              : req.prompt,
+          prompt: `${req.handoff && !req.resume && !structured
+            ? handoffPrompt(req.prompt, req.handoff, { coding: false })
+            : req.prompt}${attachmentContext ? `\n\n${attachmentContext}` : ''}`,
           provider: req.resume ? undefined : req.provider,
           projectPlan: req.projectPlan,
           dayPlan: req.dayPlan,
@@ -1035,6 +1082,9 @@ export interface RoomClientOptions {
   admission?: WorkAdmission;
   videos?: VideoStore;
   attachments?: AttachmentStore;
+  attachmentSessions?: AttachmentSessions;
+  /** Ask can use documents and clips only when the chat agent gives it file tools. */
+  askAttachments?: { enabled: boolean; context?: (ids: string[]) => Promise<string>; videoContext?: (ids: string[], signal?: AbortSignal) => Promise<string> };
   workspaces?: WorkspaceRegistry;
   speech?: SpeechService;
   capturesDir?: string;
@@ -1391,6 +1441,8 @@ export function startRoomClient(opts: RoomClientOptions): RoomClientHandle {
       speech: opts.speech,
       videos: opts.videos,
       attachments: opts.attachments,
+      attachmentSessions: opts.attachmentSessions,
+      askAttachments: opts.askAttachments,
       captures,
       automations: opts.automations,
       setConfig: setConfig

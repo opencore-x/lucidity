@@ -40,7 +40,11 @@ export interface ChatServerDeps {
   workspaces?: WorkspaceRegistry;
   editor?: { computerId: string; read(command: WorkspaceIOCommand): Promise<unknown>; addRepositories?(input: unknown): unknown };
   /** Same-computer attachment transfer: uploads, bound reads and agent imports without the relay. */
-  attachments?: { store: AttachmentStore; computerId: string; roots: string[]; retained: (requestId: string) => boolean };
+  attachments?: { store: AttachmentStore; computerId: string; roots: string[]; retained: (requestId: string) => boolean;
+    /** sha256(apiUrl + newline + apiKey): what a process holding the pairing key can prove. */
+    account: string;
+    /** Tokens minted over the relay for devices that cannot hold the key. */
+    sessions?: { verify(token: unknown): boolean } };
   config: DaemonConfig;
   executor: AgentExecutor;
   token: string;
@@ -120,6 +124,12 @@ export function createChatServer(deps: ChatServerDeps): Server {
       if (!deps.attachments) { res.writeHead(404); res.end(JSON.stringify({ error: 'Attachments are unavailable on this computer.' })); return; }
       if (req.headers.origin || req.headers['x-lucidity-computer'] !== deps.attachments.computerId) {
         res.writeHead(403); res.end(JSON.stringify({ error: 'This attachment route belongs to another computer.' })); return;
+      }
+      // The token file proves local access, not the signed-in account: a desktop signed into another
+      // account on this machine can read it. Require the pairing key's digest or a relay-minted session.
+      const account = req.headers['x-lucidity-account'];
+      if (!(typeof account === 'string' && account === deps.attachments.account) && !deps.attachments.sessions?.verify(req.headers['x-lucidity-attachment-session'])) {
+        res.writeHead(403); res.end(JSON.stringify({ error: 'Prove the signed-in account first: request an attachment session over the relay, or send the account header.' })); return;
       }
       try {
         const { store, roots, retained } = deps.attachments;

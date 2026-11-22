@@ -1634,3 +1634,78 @@ test('videos are adopted into the attachment store when the turn that carries th
   await dispatchRequest(JSON.stringify({ id: rid(1722), kind: 'attachment-read', command: { attachmentId: rid(1720), requestId: rid(1721), offset: 0, length: 64 } }), deps);
   assert.equal(Buffer.from((sent.at(-1) as any).result.base64, 'base64').equals(bytes), true, 'the clip outlives the video cache copy');
 });
+
+test('ask refuses documents before acceptance without the chat agent and reads them with it', async () => {
+  const logs = tmpStore();
+  const prompts: string[] = [];
+  const { deps, sent } = harness({ ask: async (input: any) => { prompts.push(input.prompt); return { text: 'Read it', sessionId: 's', costUsd: 0 }; } } as any, logs);
+  const root = mkdtempSync(join(tmpdir(), 'lucid-attachments-'));
+  after(() => rmSync(root, { recursive: true, force: true }));
+  const store = new AttachmentStore(root, { previews: false });
+  deps.attachments = store; deps.recordAcceptance = true;
+  const metadata = await finishedUpload(store, rid(1730), Buffer.from('%PDF-1.4 agenda'), 'Agenda.pdf', 'application/pdf');
+  const request = { id: rid(1731), kind: 'ask', prompt: 'What is on the agenda?', uploadedFiles: [metadata.fileId] };
+  deps.askAttachments = { enabled: false };
+  await dispatchRequest(JSON.stringify(request), deps);
+  assert.match((sent.at(-1) as any).message, /only look at photos/, 'a usable refusal, not a model run');
+  assert.equal(logs.runtime.command(request.id), undefined, 'refused before acceptance');
+  assert.equal(prompts.length, 0);
+  deps.askAttachments = { enabled: true, context: ids => store.context(ids) };
+  await dispatchRequest(JSON.stringify(request), deps);
+  assert.ok(logs.runtime.command(request.id));
+  assert.equal(prompts.length, 1, JSON.stringify(sent.slice(-3)));
+  assert.match(prompts[0]!, /What is on the agenda\?\n\nAttached files [\s\S]*"Agenda.pdf" \(application\/pdf, 15 bytes\)/);
+  assert.deepEqual(logs.runtime.fileNames(logs.runtime.command(request.id)!), ['Agenda.pdf']);
+  const accepted = sent.find((frame: any) => frame.type === 'accepted') as any;
+  assert.equal(accepted.attachments[0].name, 'Agenda.pdf');
+  await dispatchRequest(JSON.stringify({ id: rid(1732), kind: 'attachment-read', command: { attachmentId: metadata.fileId, requestId: request.id, offset: 0, length: 4 } }), deps);
+  assert.equal(Buffer.from((sent.at(-1) as any).result.base64, 'base64').toString(), '%PDF');
+  await dispatchRequest(JSON.stringify({ id: rid(1733), kind: 'ask', prompt: 'Plan', uploadedFiles: [metadata.fileId],
+    projectPlan: { capturedAt: '2026-11-22T10:00:00.000Z', timeZone: 'UTC', organizationId: null, organizations: [] } }), deps);
+  assert.match((sent.at(-1) as any).message, /Planning requests take photos only/);
+});
+
+test('steering uploads bind to the target turn, appear in its history and follow deletions', async () => {
+  const logs = tmpStore(), { deps, sent } = harness({}, logs);
+  const root = mkdtempSync(join(tmpdir(), 'lucid-attachments-'));
+  after(() => rmSync(root, { recursive: true, force: true }));
+  const store = new AttachmentStore(root, { previews: false });
+  deps.attachments = store;
+  const target = { id: rid(1740), senderKind: 'human' as const, kind: 'code' as const, repoId: 'repo', workerId: rid(1741), mode: 'worktree' as const, prompt: 'Start', stream: true };
+  logs.runtime.accept(target);
+  const png = Buffer.from('89504e470d0a1a0a', 'hex');
+  const image = await finishedUpload(store, rid(1742), png, 'Mock.png', 'image/png');
+  const doc = await finishedUpload(store, rid(1743), Buffer.from('spec text'), 'Spec.md', 'text/markdown');
+  const recorded: unknown[] = [];
+  deps.workspaces = { recordOverviewSteering: (...args: unknown[]) => { recorded.push(args); } } as unknown as WorkspaceRegistry;
+  const calls: unknown[] = [];
+  deps.controls = new AgentControls([{ name: 'fixture', run: async () => assert.fail('Must steer the active turn'), steer: async (...args) => { calls.push(args); } }]);
+  await dispatchRequest(JSON.stringify({ id: rid(1744), kind: 'steer', targetId: target.id, prompt: 'Match this mock', uploadedImages: [image.fileId], uploadedFiles: [doc.fileId] }), deps);
+  assert.equal((sent.at(-1) as any).accepted, true);
+  const [targetId, prompt, images] = calls[0] as [string, string, unknown[]];
+  assert.equal(targetId, target.id);
+  assert.match(prompt, /Match this mock\n\nAttached files [\s\S]*"Spec.md"/);
+  assert.deepEqual(images, [{ name: 'Mock.png', mediaType: 'image/png', dataBase64: png.toString('base64') }]);
+  const [, steerId, savedPrompt, , , attachments] = recorded[0] as [string, string, string, unknown, unknown, Array<{ id: string }>];
+  assert.equal(steerId, rid(1744)); assert.equal(savedPrompt, 'Match this mock');
+  assert.deepEqual(attachments.map(item => item.id), [image.fileId, doc.fileId]);
+  await dispatchRequest(JSON.stringify({ id: rid(1745), kind: 'attachment-read', command: { attachmentId: doc.fileId, requestId: target.id, offset: 0, length: 9 } }), deps);
+  assert.equal(Buffer.from((sent.at(-1) as any).result.base64, 'base64').toString(), 'spec text', 'steering attachments read with the target run id');
+  await dispatchRequest(JSON.stringify({ id: rid(1746), kind: 'steer', targetId: target.id, prompt: 'Missing', uploadedFiles: [rid(1799)] }), deps);
+  assert.equal((sent.at(-1) as any).accepted, false);
+  assert.match((sent.at(-1) as any).message, /no longer on the computer/);
+  assert.equal(calls.length, 1, 'an unresolvable attachment never reaches the model');
+});
+
+test('attachment sessions are minted for relay-authenticated devices', async () => {
+  const { deps, sent } = harness();
+  await dispatchRequest(JSON.stringify({ id: rid(1750), kind: 'attachment-session' }), deps);
+  assert.match((sent.at(-1) as any).message, /Update Lucidity/);
+  const { AttachmentSessions } = await import('../attachments/sessions.js');
+  deps.attachmentSessions = new AttachmentSessions();
+  await dispatchRequest(JSON.stringify({ id: rid(1751), kind: 'attachment-session' }), deps);
+  const reply = sent.at(-1) as any;
+  assert.equal(reply.kind, 'attachment-session');
+  assert.equal(deps.attachmentSessions.verify(reply.token), true);
+  assert.equal(new Date(reply.expiresAt).getTime() > Date.now(), true);
+});

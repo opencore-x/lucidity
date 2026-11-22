@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 import { AttachmentStore } from './attachments/store.js';
+import { AttachmentSessions } from './attachments/sessions.js';
 import { AgentMessages } from './coding/agentMessages.js';
 import { RepositoryRequestWorker } from './coding/repositoryRequests.js';
 import { CodingProgressChecks } from './coding/progress.js';
@@ -517,14 +518,17 @@ async function main(): Promise<void> {
     enqueue: request => roomClient.enqueueCode(request), signal: roomController.signal });
   // One durable store per account for everything attached in chat: uploads from any device,
   // files agents deliver and adopted video clips. Content stays until someone deletes it.
-  const attachments = new AttachmentStore(join(CONFIG_DIR, 'attachments', videoAccountHash('sha256').update(config.apiUrl + '\n' + config.apiKey).digest('hex')));
+  const accountHash = videoAccountHash('sha256').update(config.apiUrl + '\n' + config.apiKey).digest('hex');
+  const attachments = new AttachmentStore(join(CONFIG_DIR, 'attachments', accountHash));
+  const attachmentSessions = new AttachmentSessions();
   void attachments.sweep().catch(() => {});
   const attachmentSweep = setInterval(() => void attachments.sweep().catch(() => {}), 6 * 60 * 60_000);
   attachmentSweep.unref?.();
   const attachmentRoots = [...config.repos.map((repo) => repo.path), ...config.repoRoots, join(CONFIG_DIR, 'worktrees')];
   const chatServer = createChatServer({
     developmentMaintenance: development,
-    attachments: { store: attachments, computerId: computerId(), roots: attachmentRoots, retained: id => !!turnLogs.runtime.command(id) || turnLogs.read(id).exists },
+    attachments: { store: attachments, computerId: computerId(), roots: attachmentRoots, retained: id => !!turnLogs.runtime.command(id) || turnLogs.read(id).exists,
+      account: accountHash, sessions: attachmentSessions },
     agents,
     memoryContext: query => recall.memoryContext(query),
     recall,
@@ -587,6 +591,9 @@ async function main(): Promise<void> {
       changed: (ready, capabilities) => { managed?.relayChanged(ready, capabilities); development?.relayChanged(ready); } },
     videos,
     attachments,
+    attachmentSessions,
+    // Ask gets file tools only with the chat agent; without it, documents are refused before acceptance.
+    askAttachments: { enabled: !!chatAgent, context: ids => attachments.context(ids), videoContext: (ids, signal) => videoContext(videos, ids, speech, signal) },
     speech,
     config,
     automations,

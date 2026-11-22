@@ -110,8 +110,8 @@ export class RuntimeStore {
   }
 
   fileNames(request: HarnessRequest): string[] {
-    if (request.kind !== 'code') return [];
-    return [...(request.files?.map(file => file.name) ?? []),
+    if (request.kind !== 'code' && request.kind !== 'ask') return [];
+    return [...(request.kind === 'code' ? request.files?.map(file => file.name) ?? [] : []),
       ...(this.get<FileUploadMetadata[]>('request-files', request.id)?.map(file => file.name) ?? [])];
   }
 
@@ -125,6 +125,11 @@ export class RuntimeStore {
         const list = this.get<ChatAttachment[]>('request-attachments', id);
         if (list?.some(item => item.id === attachmentId))
           this.set('request-attachments', id, list.map(item => item.id === attachmentId ? { ...item, deleted: true as const, preview: undefined } : item));
+        for (const steerId of Object.keys(this.get<Record<string, string>>('overview-steering', id) ?? {})) {
+          const steering = this.get<ChatAttachment[]>('steering-attachments', steerId);
+          if (steering?.some(item => item.id === attachmentId))
+            this.set('steering-attachments', steerId, steering.map(item => item.id === attachmentId ? { ...item, deleted: true as const, preview: undefined } : item));
+        }
       }
     });
   }
@@ -139,7 +144,7 @@ export class RuntimeStore {
       if (old) return { duplicate: true, frames: this.read(request.id).frames };
       if (uploadedFiles) {
         const files = FileUploadMetadataSchema.array().max(6).parse(uploadedFiles);
-        if (request.kind !== 'code' || JSON.stringify(files.map(file => file.fileId)) !== JSON.stringify(request.uploadedFiles))
+        if ((request.kind !== 'code' && request.kind !== 'ask') || JSON.stringify(files.map(file => file.fileId)) !== JSON.stringify(request.uploadedFiles))
           throw new Error('Finish uploading all files before sending.');
         this.set('request-files', request.id, files);
       }

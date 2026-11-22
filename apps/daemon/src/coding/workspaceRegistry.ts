@@ -2,7 +2,7 @@ import { existsSync, realpathSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { realpath } from 'node:fs/promises';
 import { createHash, randomUUID } from 'node:crypto';
-import { CodeRequestSchema, RepoSettingsSchema, WorkspaceModelPreferencesSchema, sessionProvider, type HarnessImage, type WorktreeOperation, type WorktreeLifecycleRequest, type WorkspaceModelPreferences, type RepoSettings, type RunReview, type UnmergedWork, type WorkspaceCommand, type WorkspaceSnapshot, type WorkerWorkspace } from '@lucidity/shared';
+import { CodeRequestSchema, RepoSettingsSchema, WorkspaceModelPreferencesSchema, sessionProvider, type ChatAttachment, type HarnessImage, type WorktreeOperation, type WorktreeLifecycleRequest, type WorkspaceModelPreferences, type RepoSettings, type RunReview, type UnmergedWork, type WorkspaceCommand, type WorkspaceSnapshot, type WorkerWorkspace } from '@lucidity/shared';
 import { RuntimeStore, conversationKey } from '../runtimeStore.js';
 import type { RepoEntry } from '../config.js';
 import { LaneQueue } from '../queue.js';
@@ -556,13 +556,14 @@ export class WorkspaceRegistry {
       titleSuggestion: { ...suggestion, revision: titleRevision }, titleRequestId: undefined, titleDeferredThrough: undefined });
   }
 
-  recordOverviewSteering(targetId: string, id: string, prompt: string, images?: HarnessImage[], imageOnly?: boolean): void {
+  recordOverviewSteering(targetId: string, id: string, prompt: string, images?: HarnessImage[], imageOnly?: boolean, attachments?: ChatAttachment[]): void {
     if (this.store.command(targetId)?.kind !== 'code') return;
     const previous = this.store.get<Record<string, string>>('overview-steering', targetId) ?? {};
     if (previous[id] === prompt) return;
     this.store.transaction(() => {
       this.store.set('overview-steering', targetId, { ...previous, [id]: prompt });
       if (images?.length) this.store.set('steering-images', id, { images, imageOnly });
+      if (attachments?.length) this.store.set('steering-attachments', id, attachments);
       const times = this.store.get<Record<string, string>>('overview-steering-times', targetId) ?? {};
       this.store.set('overview-steering-times', targetId, { ...times, [id]: new Date().toISOString() });
       const boundaries = this.store.get<Record<string, number>>('steering-boundaries', targetId) ?? {};
@@ -924,11 +925,13 @@ export class WorkspaceRegistry {
       steering: [...Object.entries(this.store.get<Record<string, string>>('overview-steering', request.id) ?? {})
         .map(([id, prompt]) => ({ id, prompt,
           ...imageMetadata(this.store.get<{ images: HarnessImage[]; imageOnly?: boolean }>('steering-images', id)),
+          ...(this.store.get<ChatAttachment[]>('steering-attachments', id)?.length ? { attachments: this.store.get<ChatAttachment[]>('steering-attachments', id) } : {}),
           afterSeq: this.store.get<Record<string, number>>('steering-boundaries', request.id)?.[id] })),
         ...Object.entries(this.store.get<Record<string, { prompt: string; afterSeq: number }>>('queued-steering', request.id) ?? {})
           .map(([id, instruction]) => {
             const queued = this.store.command(id);
-            return { id, ...instruction, ...agentMetadata(queued), ...imageMetadata(queued?.kind === 'code' ? { images: this.store.images(queued), imageOnly: queued.imageOnly } : undefined) };
+            return { id, ...instruction, ...agentMetadata(queued), ...imageMetadata(queued?.kind === 'code' ? { images: this.store.images(queued), imageOnly: queued.imageOnly } : undefined),
+              ...(this.store.attachments(id).length ? { attachments: this.store.attachments(id) } : {}) };
           })],
       ...(this.store.get<RunReview>('run-reviews', request.id)?.continuedAt
         ? { reviewedContinuationId: this.store.get<RunReview>('run-reviews', request.id)!.continuationId } : {}),
