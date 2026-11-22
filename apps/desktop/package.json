@@ -2,7 +2,7 @@
   "name": "@lucidity/desktop",
   "private": true,
   "license": "SEE LICENSE IN LICENSE",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "description": "Lucidity Code desktop workbench for your paired computer.",
   "main": "dist-main/main.cjs",
   "scripts": {
