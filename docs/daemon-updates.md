@@ -45,6 +45,21 @@ does not start this server: protected descriptor provisioning (including Windows
 ACLs), helper/service lifecycle wiring and durable OS replacement recovery remain
 required. This primitive does not enable unattended delivery.
 
+At `874f0c06`, daemon builds and all 87 control/recovery checks pass on Mac;
+Windows passes those checks plus 16 migration/registration checks (103 total).
+A separate helper process receives its descriptor through inherited IPC, waits
+for active work behind an explicit completion barrier, proves daemon lease
+release and cancels after journal/host/control-server recreation to boot a new
+child. Forged and replayed replies, wrong owners, timeouts, bounded request bodies
+and replay-cache saturation are covered. A pipelined cancellation regression
+reproduced a stale prepared reply before the fix; cancellation now invalidates
+preparation replies still being assembled. Logs are
+`.context/handover-control-mac-final.log`,
+`.context/windows-transfer/handover-control-final.log` and
+`.context/handover-control-race-before.log`. These fixtures do not replace OS
+services, refresh packaged-provider evidence or prove installed-account/reboot
+acceptance. Production descriptor discovery and helper activation remain unwired.
+
 Reports arriving during preparation are still rejected as unprocessed, but up to
 256 distinct authenticated device/Doctor reports are retained in memory for
 cancellation. Cancellation replays them before runtime selection, preserving
