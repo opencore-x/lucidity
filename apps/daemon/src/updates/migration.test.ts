@@ -109,3 +109,46 @@ test('ambiguous launchd inspection cannot detach or restore a competing standalo
     }
   }
 });
+
+test('completed migration can re-register an unloaded service using its verified backup', async t => {
+  const f = await fixture(t);
+  assert.equal(await migrateStandalone(f.options), 'registered');
+  f.managed(false);
+  f.options.managedDefinitionExists = async () => true;
+  assert.equal(await migrateStandalone(f.options), 'registered');
+  assert.deepEqual(f.counts(), { prepares: 2, installs: 2 });
+  assert.equal(await readFile(join(f.options.directory, 'standalone.plist'), 'utf8'), 'original service');
+  await assert.rejects(readFile(f.options.legacyPath), { code: 'ENOENT' });
+});
+
+test('completed migration rejects an altered backup before re-registering', async t => {
+  const f = await fixture(t);
+  await migrateStandalone(f.options);
+  f.managed(false);
+  await writeFile(join(f.options.directory, 'standalone.plist'), 'changed service');
+  await assert.rejects(migrateStandalone(f.options), /Standalone service changed/);
+  assert.equal(f.counts().installs, 1);
+  await assert.rejects(readFile(f.options.legacyPath), { code: 'ENOENT' });
+});
+
+test('failed re-registration preserves completed migration without restoring an obsolete service', async t => {
+  const f = await fixture(t);
+  await migrateStandalone(f.options);
+  f.managed(false);
+  f.options.install = async () => { throw Error('registration unavailable'); };
+  await assert.rejects(migrateStandalone(f.options), /registration unavailable/);
+  await assert.rejects(readFile(f.options.legacyPath), { code: 'ENOENT' });
+  assert.equal(JSON.parse(await readFile(join(f.options.directory, 'migration.json'), 'utf8')).phase, 'registered');
+  f.options.install = async () => { f.managed(true); return 'registered'; };
+  assert.equal(await migrateStandalone(f.options), 'registered');
+});
+
+test('re-registration preserves a standalone definition that reappeared after migration', async t => {
+  const f = await fixture(t);
+  await migrateStandalone(f.options);
+  f.managed(false);
+  await writeFile(f.options.legacyPath, 'original service');
+  await assert.rejects(migrateStandalone(f.options), /reappeared/);
+  assert.equal(await readFile(f.options.legacyPath, 'utf8'), 'original service');
+  assert.equal(f.counts().installs, 1);
+});
