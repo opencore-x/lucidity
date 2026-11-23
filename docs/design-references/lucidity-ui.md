@@ -250,3 +250,14 @@ Existing iPad Pro 13-inch (M5), iOS 26.5 development client, default text size, 
 The follow-up correction puts the iOS actions in a fixed row beneath the list: [light](../assets/ui/2026-11-10/task-footer-fixed-light.png), [dark](../assets/ui/2026-11-10/task-footer-fixed-dark.png). These replace the floating-footer treatment above. Captured at 10:40 IST on the same iPhone simulator with source `bbabdf8a` plus this correction. The native check passed, including an assertion that the list's bottom stays above the buttons before and after scrolling, both themes, read-only state and the comment keyboard. Mobile types and focused lint passed (existing warnings only).
 
 The final correction moves Report and Delete into the end of the scrollable list, with a transparent row and the comment shortcut kept separate. They are absent from the [initial sheet](../assets/ui/2026-11-10/task-actions-hidden-light.png), and appear after scrolling to the end: [light](../assets/ui/2026-11-10/task-actions-scrolled-light.png), [dark](../assets/ui/2026-11-10/task-actions-scrolled-dark.png). These supersede the pinned layouts above. Captured at 11:21–11:22 IST on the same iPhone simulator, source `d15e7d5b` plus this correction. The native check passed for initial invisibility, scrolling into and out of view, 48-point targets, both themes, read-only restrictions and comment-keyboard opening. Mobile types, focused lint (four existing warnings) and the Android preview bundle passed. Android has the equivalent scrolling actions; native Android, larger text and physical-device acceptance remain unverified.
+
+## Mobile navigation fan, 24 November 2026
+
+[Native fan capture](../assets/ui/2026-11-24/navigation-fan-iphone.png), captured
+at 00:50 IST on iPhone 17 Pro simulator, iOS 26.5, 402 × 874 points, default
+text size and dark appearance. Source: `78da1093` plus the fan implementation in
+this change. This is the production tab bar, fan, glass and gesture code in a
+native fixture; the page and blue test controls are synthetic, not the app's
+Code screen. The owner's request confirms the fan direction; acceptance of this
+particular native rendering is still pending. See the
+[fixture and validation scope](../../apps/mobile/scripts/navigation-fan-preview/README.md).

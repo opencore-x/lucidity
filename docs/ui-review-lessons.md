@@ -874,3 +874,14 @@ ownership explicitly: an opaque stack header should not also receive automatic
 scroll-content adjustment. Keep tabs evenly sized and empty-state guidance
 unboxed. Interaction tests protect navigation and approval guards, but native
 rendering must still be checked for spacing, safe areas and large text.
+
+## Keep expanding navigation outside the bar's gesture region
+
+The compact navigation fan is a sibling of the tab pill, not a child of its
+pan/long-press detector. The previous panel needed taps to commit on gesture
+finalization because the parent could cancel them. Normal Pressables outside
+that detector let a scroll cancel a menu selection naturally. Keep hit regions
+on the visible labels and icons, leaving blank space available for dismissal.
+Check repeated open/close, selection, cancelled drags, rotation, long overflow
+lists and large text in the native renderer. Accessibility modal grouping must
+include the bar's close control, not isolate only the fan's destinations.

@@ -281,3 +281,12 @@ The full-width Plan evidence reveal, collapsed technical diagnostics and compact
 mobile request header/empty state are implementation responses documented in
 [UI review lessons](ui-review-lessons.md), not universal owner-approved visual
 recipes. Compare the rendered result before applying them to another surface.
+
+## Mobile navigation fan, 24 November 2026
+
+Replace the compact bar's large overflow panel with a simple, modern fan inspired
+by macOS Dock stacks. The owner supplied Dock fan references and asked, “Let’s
+have these menu as Fan style option the way macOS does.” This applies to the
+compact mobile navigation menu; it does not change the Deck or the tablet rail.
+The shallow curve, upright labels and individual glass icon buttons are the
+implementation's interpretation, pending review of the native result.
