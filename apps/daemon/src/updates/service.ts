@@ -192,7 +192,12 @@ export class UpdateService {
     } catch (error) { policyError = error; }
     if (this.parkRequested()) return;
     const verifiedEnvironment = environment();
-    const supervisor = new UpdateSupervisor(journal, host, { environment: verifiedEnvironment, now, onStatus: this.emit,
+    let booting = false;
+    const supervisor = new UpdateSupervisor(journal, host, { environment: verifiedEnvironment, now,
+      // Boot establishes the existing runtime, not the outcome of a pending
+      // repair. Selection below may still install the required capabilities.
+      onStatus: status => this.emit(booting && (status.phase === 'current' || (status.phase === 'blocked' && !status.problem))
+        ? { ...status, phase: 'checking' } : status),
       verifyCandidate: () => {
         if (!verifiedEnvironment.requiredFeatures?.length) return;
         const live = this.options.liveCapabilities?.(), binding = this.options.binding?.();
@@ -200,7 +205,10 @@ export class UpdateService {
           throw new Error('Candidate did not prove live capability and computer identity');
       },
     });
-    if (!host.ready || (journal.read().pending && journal.read().pending!.phase !== 'staged')) await supervisor.boot();
+    if (!host.ready || (journal.read().pending && journal.read().pending!.phase !== 'staged')) {
+      booting = true;
+      try { await supervisor.boot(); } finally { booting = false; }
+    }
     if (this.parkRequested()) return;
     if (journal.read().pending?.phase === 'staged') journal.discardStaged();
 

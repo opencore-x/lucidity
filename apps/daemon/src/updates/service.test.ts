@@ -447,6 +447,31 @@ test('saved Doctor requirements survive supervisor recreation before the request
   assert.equal(recreated.doctorStates()[0]?.phase, 'ready');
 });
 
+test('cold boot preserves a pending repair until compatible runtime selection finishes', async t => {
+  for (const minimumVersion of ['0.9.5', '0.10.0']) {
+    const f = fixture(t, { ...doctorCatalog, minimumVersion });
+    await f.gate.pause(); f.host.hasProcess = false; f.host.ready = false;
+    f.journal.recordClient({ deviceId: repair.deviceId, releaseId: repair.releaseId });
+    f.journal.saveDoctor({ ...repair, phase: 'preparing' });
+    await f.service.poll();
+    assert.equal(f.journal.read().current.version, '0.10.0');
+    assert.equal(f.service.doctorStates()[0]?.phase, 'ready');
+    assert.equal(f.gate.accepting, true);
+  }
+});
+
+test('cold boot with no capable release reports a repair blocker without staging an ineligible update', async t => {
+  const f = fixture(t);
+  await f.gate.pause(); f.host.hasProcess = false; f.host.ready = false;
+  f.journal.recordClient({ deviceId: repair.deviceId, releaseId: repair.releaseId });
+  f.journal.saveDoctor({ ...repair, phase: 'preparing' });
+  await f.service.poll();
+  assert.equal(f.journal.read().current.version, '0.9.5');
+  assert.equal(f.journal.read().pending, null);
+  assert.equal(f.service.doctorStates()[0]?.problem, 'no_release');
+  assert.equal(f.events.some(event => event.startsWith('prepare:')), false);
+});
+
 test('Doctor retries a blocked repair with the same ID when a compatible release is published', async t => {
   const policy = { ...doctorCatalog, daemons: catalog.daemons }, f = fixture(t, policy);
   await f.service.receiveDoctor(repair);
