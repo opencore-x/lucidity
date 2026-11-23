@@ -20,13 +20,31 @@ Cancellation rechecks signed policy through the normal boot/update path; a faile
 fetch returns to ordinary retry behavior with cached restrictions. The latest
 cancel result can be replayed without cancelling a newer owner.
 
-The boundary passed 29 service tests plus 21 process/supervisor tests on both
-macOS and Windows, including a
-real IPC child, active work, lease release and a different PID after cancellation.
+Reports arriving during preparation are still rejected as unprocessed, but up to
+256 distinct authenticated device/Doctor reports are retained in memory for
+cancellation. Cancellation replays them before runtime selection, preserving
+device constraints and repair requirements. Duplicate inputs share a slot;
+conflicting repair IDs and overflow are rejected. Unbound reports are not retained,
+and a changed/disconnected account binding or shutdown discards the retained input.
+A supervisor replacement or crash still needs normal client replay; this is not
+a durable receipt or an acknowledgement of repair completion.
+
+Cold boot no longer turns the old runtime's initial readiness into a failed
+repair before selecting a capable replacement. Cancellation also publishes a fresh
+checking status before input replay, so a later device report cannot apply an old
+current status to a newly retained repair. Both failure cases were reproduced by
+regression tests before their respective fixes.
+
+Clean source `9c89ff99` passed the daemon build and all 60 service/process/supervisor
+checks on Mac and Windows (39 service checks and 21 process/supervisor checks).
+Coverage includes a real IPC child, active work, lease release and a different
+PID after cancellation. Logs are `.context/handover-replay-mac-final.log` and
+`.context/windows-transfer/handover-replay-final.log`. These source-level checks
+do not refresh the older packaged-provider acceptance evidence below.
 It is not connected to an external helper or OS service replacement yet. The
 helper still needs authenticated local control, durable transition recovery,
-replay of rejected enrollment/Doctor inputs after cancellation, and native
-stop/register/start acceptance. No unattended delivery is enabled by this API.
+and native stop/register/start acceptance. No unattended delivery is enabled by
+this API.
 
 Windows automatic retention remains disabled until an owner-ACL implementation
 can verify deletion targets. Native service tests now assert that this refusal
