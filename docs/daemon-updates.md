@@ -4,6 +4,18 @@ Decision store: Lucidity task #524 (`01a17db6-fbe1-72f4-bbaa-86b28cb68f0a`), agr
 
 ## Current checkpoint, 24 November 2026
 
+Replacement verification now waits for delayed supervisor control publication
+after native launch, using one deadline for discovery and authenticated prepare.
+Only a missing path is retried, with native identity checked each time; invalid
+permissions/descriptors and uncertain requests still fail. Resume and shutdown
+are not automatically retried. All 12 replacement-control checks pass on both
+OSes; three affected Windows tests pass again after the final deadline ordering
+change, with Mac build and Windows typecheck. The combined native Windows forward
+and rollback scenarios also pass without the harness's extra startup waits;
+temporary jobs are removed. Logs: `.context/control-publication-mac.log`,
+`.context/windows-transfer/control-publication-final.log` and
+`.context/bootstrap-native/windows-helper-publication.log`.
+
 `windowsBootstrapReplacement` now binds the adapter's pre-launch check to a
 durable bootstrap migration receipt and the operator-provisioned request. It
 revalidates the selected config, exact saved service definition (including UTF-16

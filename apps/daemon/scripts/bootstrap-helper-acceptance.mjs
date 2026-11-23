@@ -104,7 +104,6 @@ export async function runBootstrapHelper(f, options, request, action) {
     }
     assert.equal(helper.read().phase, 'replacing');
     const forward = { ...control.forward,
-      async start() { await control.forward.start(); await ready('candidate'); },
       async verify(id) {
         await control.forward.verify(id);
         if (f.helperRollback) throw Error('simulated candidate rejection');
@@ -112,9 +111,7 @@ export async function runBootstrapHelper(f, options, request, action) {
     };
     if (f.helperRollback) {
       await assert.rejects(helper.run(forward), /simulated candidate rejection/);
-      await helper.rollback({ ...control.rollback, async startPrevious() {
-        await control.rollback.startPrevious(); await ready('previous');
-      } });
+      await helper.rollback(control.rollback);
     } else await helper.run(forward);
     completed = true;
     const expected = f.helperRollback ? 'previous' : 'candidate';

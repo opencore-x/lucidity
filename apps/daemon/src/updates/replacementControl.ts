@@ -33,9 +33,25 @@ export function controlledReplacement(directory: string, native: ReplacementOper
   async function assertVersion(expected: Version) {
     if (await native.inspect() !== expected) throw Error('Replacement service identity changed');
   }
-  async function command(expected: Version, action: 'prepare' | 'cancel' | 'shutdown', id: string) {
+  async function command(expected: Version, action: 'prepare' | 'cancel' | 'shutdown', id: string, launching = false) {
+    const deadline = Date.now() + timeout;
+    let descriptor: Awaited<ReturnType<typeof readHandoverControl>>;
+    for (;;) {
+      await assertVersion(expected);
+      try { descriptor = await readHandoverControl(directory); break; }
+      catch (error) {
+        // Native launch can return before publication. Only absence during
+        // verification is retryable; invalid permissions/data and uncertain
+        // authenticated operations still fail without retrying effects.
+        if (!launching || (error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
+        if (Date.now() >= deadline) throw Error('Supervisor control publication deadline expired');
+        await delay(Math.min(100, Math.max(0, deadline - Date.now())));
+      }
+    }
     await assertVersion(expected);
-    await waitForHandover(await readHandoverControl(directory), action, id, timeout);
+    const remaining = launching ? deadline - Date.now() : timeout;
+    if (remaining <= 0) throw Error('Replacement control deadline expired');
+    await waitForHandover(descriptor, action, id, remaining);
     await assertVersion(expected);
   }
   async function absent() {
@@ -82,12 +98,12 @@ export function controlledReplacement(directory: string, native: ReplacementOper
     forward: {
       drain: id => command('previous', 'prepare', id), detach,
       async replace() { await absent(); await native.replace(); },
-      start: () => start('candidate'), verify: id => command('candidate', 'prepare', id),
+      start: () => start('candidate'), verify: id => command('candidate', 'prepare', id, true),
       resume: id => command('candidate', 'cancel', id),
     },
     rollback: {
       detach, async restore() { await absent(); await native.restore(); },
-      startPrevious: () => start('previous'), verifyPrevious: id => command('previous', 'prepare', id),
+      startPrevious: () => start('previous'), verifyPrevious: id => command('previous', 'prepare', id, true),
       resumePrevious: id => command('previous', 'cancel', id),
     },
   };

@@ -6,8 +6,59 @@ import { publishHandoverControl } from './handoverDiscovery.js';
 import { openReplacementHelper } from './replacementHelper.js';
 import { controlledReplacement, type ReplacementOperations } from './replacementControl.js';
 import { createHandoverShutdown } from './handoverShutdown.js';
+import { readFile, writeFile } from 'node:fs/promises';
+import { join } from 'node:path';
 
 const supported = process.platform === 'darwin' || process.platform === 'win32';
+for (const rollback of [false, true]) test(`verification waits for ${rollback ? 'previous' : 'candidate'} control publication after native launch`, { skip: !supported, timeout: 60_000 }, async t => {
+  const { directory } = await privateControlFixture(t);
+  const expected = rollback ? 'previous' : 'candidate';
+  const id = randomUUID();
+  let inspections = 0, preparations = 0;
+  let publisher: Awaited<ReturnType<typeof publishHandoverControl>> | undefined;
+  const native: ReplacementOperations = {
+    async inspect() {
+      if (++inspections === 2) publisher = await publishHandoverControl(directory, {
+        prepareHandover(received) { assert.equal(received, id); preparations++; return Promise.resolve(); },
+        async cancelHandover() { assert.fail('verification must not resume admission'); },
+      });
+      return expected;
+    },
+    async assertStopped() { assert.fail('verification must not infer exit'); },
+    async detach() { assert.fail('unexpected detach'); }, async start() { assert.fail('unexpected relaunch'); },
+    async replace() { assert.fail('unexpected migration'); }, async restore() { assert.fail('unexpected rollback'); },
+  };
+  try {
+    const control = controlledReplacement(directory, native, 30_000);
+    await (rollback ? control.rollback.verifyPrevious(id) : control.forward.verify(id));
+    assert.ok(inspections >= 4); assert.equal(preparations, 1);
+  } finally { await publisher?.close(); }
+});
+
+test('publication waiting preserves the deadline and refuses changed identity or invalid descriptors', { skip: !supported, timeout: 60_000 }, async t => {
+  const { directory } = await privateControlFixture(t);
+  const native: ReplacementOperations = {
+    async inspect() { return 'candidate'; }, async assertStopped() { assert.fail('unexpected exit proof'); },
+    async detach() { assert.fail('unexpected detach'); }, async start() { assert.fail('unexpected launch'); },
+    async replace() { assert.fail('unexpected migration'); }, async restore() { assert.fail('unexpected rollback'); },
+  };
+  const id = randomUUID();
+  await assert.rejects(controlledReplacement(directory, native, 20).forward.verify(id), /deadline expired/);
+  let inspections = 0;
+  native.inspect = async () => ++inspections === 1 ? 'candidate' : 'previous';
+  await assert.rejects(controlledReplacement(directory, native, 30_000).forward.verify(id), /identity changed/);
+  assert.equal(inspections, 2);
+  native.inspect = async () => 'candidate';
+  const publisher = await publishHandoverControl(directory, {
+    async prepareHandover() { assert.fail('invalid descriptor must never be used'); }, async cancelHandover() {},
+  });
+  const path = join(directory, 'descriptor.json'), original = await readFile(path);
+  try {
+    await writeFile(path, '{}');
+    await assert.rejects(controlledReplacement(directory, native, 30_000).forward.verify(id), /Invalid private control descriptor/);
+  } finally { await writeFile(path, original); await publisher.close(); }
+});
+
 for (const rollback of [false, true]) test(`authenticated helper ${rollback ? 'rollback' : 'replacement'} verifies each new supervisor before resuming`, { skip: !supported, timeout: 60_000 }, async t => {
   const { directory } = await privateControlFixture(t);
   const intent = { id: randomUUID(), installation: 'fixture', requestHash: 'a'.repeat(64) };
