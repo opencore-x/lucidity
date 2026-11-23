@@ -16,6 +16,8 @@ import { connectUpdateControl } from './connection.js';
 import { InstallationStore, withInstallationStore } from './installationStore.js';
 import { installationReferences } from './installationReferences.js';
 import { retainInstallations } from './retention.js';
+import { publishHandoverControl } from './handoverDiscovery.js';
+import { createUpdateServiceLifetime } from './serviceLifetime.js';
 
 /** The bootstrap installer must prepare its initial slot before invoking this service. */
 export function startUpdateService(configPath: string) {
@@ -92,15 +94,20 @@ export function startUpdateService(configPath: string) {
     void service.poll().catch((error) => { console.error('[updater]', error instanceof Error ? error.message : 'Update check failed'); })
       .finally(() => { if (!stopped) timer = setTimeout(tick, config.pollSeconds * 1000); });
   };
+  const lifetime = createUpdateServiceLifetime({
+    // Explicit API only; ordinary startup and bootstrap JSON cannot enable this.
+    // A trusted installer must first establish config.directory's parent trust.
+    publishControl: () => publishHandoverControl(join(config.directory, 'handover-control'), service),
+    stopPolling: () => { stopped = true; clearTimeout(timer); },
+    stopConnection: () => connection!.stop(),
+    stopService: () => service.stop(),
+    closeJournal: () => journal.close(),
+  });
   tick();
   return {
     prepareHandover: (id: string) => service.prepareHandover(id),
     cancelHandover: (id: string) => service.cancelHandover(id),
-    async stop() {
-      stopped = true; clearTimeout(timer);
-      connection.stop();
-      await service.stop();
-      journal.close();
-    },
+    enableHandoverControl: lifetime.enableHandoverControl,
+    stop: lifetime.stop,
   };
 }

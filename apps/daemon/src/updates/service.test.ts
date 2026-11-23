@@ -15,6 +15,7 @@ import { retainInstallations } from './retention.js';
 import { ProcessRuntimeHost } from './processHost.js';
 import { DaemonLease } from '../daemonLease.js';
 import { startHandoverControl, requestHandoverControl, waitForHandover } from './handoverControl.js';
+import { createUpdateServiceLifetime } from './serviceLifetime.js';
 
 const pair = generateKeyPairSync('ed25519');
 const keys = { release: pair.publicKey.export({ type: 'spki', format: 'pem' }).toString() };
@@ -67,6 +68,30 @@ function fixture(t: TestContext, policy = catalog) {
 const handoverId = 'cd8c87f9-4450-4f5f-9929-d280bc8e2114';
 const otherHandoverId = '89266b87-41a8-46ee-818a-2083b9916711';
 const turn = () => new Promise<void>(resolve => setImmediate(resolve));
+
+test('lifetime shutdown closes helper control but retains the journal until active work drains', async t => {
+  const f = fixture(t), finish = f.gate.enter(), disconnected = deferred();
+  let control: Awaited<ReturnType<typeof startHandoverControl>> | undefined;
+  const lifetime = createUpdateServiceLifetime({
+    async publishControl() { control = await startHandoverControl(f.service); return control; },
+    stopPolling() {}, stopConnection() { disconnected.resolve(); },
+    stopService: () => f.service.stop(), closeJournal: () => f.journal.close(),
+  });
+  try {
+    await lifetime.enableHandoverControl();
+    assert.equal((await requestHandoverControl(control!.descriptor, 'prepare', handoverId)).state, 'pending');
+    const stopped = lifetime.stop();
+    await disconnected.promise;
+    await assert.rejects(requestHandoverControl(control!.descriptor, 'prepare', handoverId));
+    assert.equal(f.host.hasProcess, true);
+    assert.throws(() => new UpdateJournal(f.directory, { version: '0.9.5', stateEpoch: 1, channel: 'stable' }));
+    finish(); await stopped;
+    assert.equal(f.host.hasProcess, false);
+    const reopened = new UpdateJournal(f.directory, { version: '0.9.5', stateEpoch: 1, channel: 'stable' });
+    try { assert.deepEqual(reopened.read().handover, { id: handoverId }); }
+    finally { reopened.close(); }
+  } finally { finish(); await lifetime.stop(); }
+});
 
 test('local control deadline retains durable ownership and stale preparation cannot survive cancellation', async t => {
   const f = fixture(t), finish = f.gate.enter();

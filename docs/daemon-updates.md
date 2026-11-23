@@ -40,9 +40,9 @@ request/reply domains differ, replay tracking is bounded, and expired requests
 are rejected. The only operations are prepare and cancel. Replies remain pending
 until the underlying operation settles; requests do not wait for an AI turn.
 Transport loss, deadlines and server closure never cancel handover ownership.
-Clients reject unsigned, mismatched or replayed receipts. The production runner
-does not start this server: installer-established parent trust, helper/service
-lifecycle wiring and durable OS replacement recovery remain required. This
+Clients reject unsigned, mismatched or replayed receipts. Ordinary production
+startup does not start this server: installer-established parent trust, explicit
+helper activation and durable OS replacement recovery remain required. This
 primitive does not enable unattended delivery.
 
 `privateControlPath.ts` now provisions a dedicated `handover-control` leaf below
@@ -63,8 +63,7 @@ tests now explicitly provision their newly created parent to model installer
 permissions. No installed directory permissions were changed. Logs are
 `.context/private-control-mac.log` and
 `.context/windows-transfer/private-control-native.log`. Descriptor publication
-and discovery are covered below; production helper lifecycle integration remains
-separate.
+and discovery are covered below; production helper activation remains separate.
 
 `handoverDiscovery.ts` publishes a descriptor only after verifying an empty
 staging file's native permissions, then fsyncs and
@@ -89,6 +88,24 @@ transferred helper modules; it is not a fresh full-daemon build or packaged-prov
 run. Neither discovery nor the permissions primitive enables the production
 runner, installs a replacement service or proves installed-account acceptance.
 
+The runner now exposes `enableHandoverControl()` as an explicit in-process API;
+ordinary startup and bootstrap JSON cannot enable it. `serviceLifetime.ts`
+coalesces concurrent publication and shutdown, closes a late-published endpoint
+when shutdown races startup, and permits an explicit retry after publication
+failure. Shutdown closes helper access before stopping the service and only
+releases the journal after successful service shutdown. Cleanup failures still
+attempt service shutdown; failed child shutdown keeps journal ownership.
+Closing helper access does not cancel a durable handover.
+
+The Mac daemon build and all 53 targeted service/lifetime tests pass, including
+the SQLite journal remaining locked while active work drains and retaining the
+handover owner after shutdown. Windows passes all seven lifecycle tests and the
+isolated helper TypeScript check. Logs are `.context/service-lifetime-mac.log`
+and `.context/windows-transfer/lifetime-native.log`. These Windows checks do not
+include a fresh full runner build or installed-service acceptance. A trusted
+installer/helper integration still needs to establish parent trust, invoke the
+API and implement durable OS replacement/rollback recovery.
+
 At `874f0c06`, daemon builds and all 87 control/recovery checks pass on Mac;
 Windows passes those checks plus 16 migration/registration checks (103 total).
 A separate helper process receives its descriptor through inherited IPC, waits
@@ -102,8 +119,8 @@ preparation replies still being assembled. Logs are
 `.context/windows-transfer/handover-control-final.log` and
 `.context/handover-control-race-before.log`. These fixtures do not replace OS
 services, refresh packaged-provider evidence or prove installed-account/reboot
-acceptance. Production integration of descriptor discovery and helper activation
-remains unwired.
+acceptance. Production activation of descriptor discovery and an independent
+replacement helper remains unwired.
 
 Reports arriving during preparation are still rejected as unprocessed, but up to
 256 distinct authenticated device/Doctor reports are retained in memory for
