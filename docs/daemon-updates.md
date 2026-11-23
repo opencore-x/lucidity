@@ -18,8 +18,27 @@ replace a service. The helper must independently prove both process exit and
 released ownership. Lost replies never resume admission. Shutdown preserves the
 durable handover owner for the replacement supervisor.
 
-The Mac regression suite passes 31 checks across shutdown, control, lifetime,
-discovery and replacement control. Windows passes 22 shutdown/control/lifetime
+The replacement helper now sends authenticated graceful shutdown after drain,
+then independently waits for supervisor/launcher exit and released ownership
+before unregistering. Both forward replacement and rollback use this boundary.
+After helper restart, an already-stopped supervisor can be detached without a
+stale control descriptor. Lost shutdown acknowledgements are resolved only by
+live exit proof; changed registration or held ownership prevents mutation.
+Native adapters must recheck identity and stopped ownership at unregister time.
+
+The helper/shutdown/rollback/archive suite passed 23 Mac checks; the seven
+integration checks also pass after correcting fixture cleanup order. Windows
+passes all seven integration checks and the isolated helper typecheck. Its real
+supervisor-process detach check also passed. The Mac daemon build passes. OS
+service registration remains simulated. Logs: `.context/replacement-shutdown-mac.log`,
+`.context/replacement-shutdown-mac-corrected.log` and
+`.context/windows-transfer/replacement-shutdown-corrected.log`. The earlier
+Windows run in `.context/windows-transfer/replacement-shutdown-native.log`
+passed the real-process check but failed two cleanup hooks; its stranded test
+process was stopped and the affected suite rerun after fixing publisher closure.
+
+At `52d80f83`, the Mac regression suite passed 31 checks across shutdown, control, lifetime,
+discovery and replacement control. Windows passed 22 shutdown/control/lifetime
 checks. Both include a separate supervisor process that waits for a simulated
 work barrier, exits cleanly after an authenticated request and releases its lock.
 The Mac daemon build and isolated Windows helper typecheck pass. Logs:

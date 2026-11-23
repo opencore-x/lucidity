@@ -1,12 +1,16 @@
 import { readHandoverControl } from './handoverDiscovery.js';
 import { waitForHandover } from './handoverControl.js';
+import { setTimeout as delay } from 'node:timers/promises';
 import type { ReplacementDriver, RollbackDriver } from './replacementHelper.js';
 
 type Version = 'previous' | 'candidate';
 /** Native operations are bound to exact saved service definitions, executable
  * paths and OS account. inspect rejects any foreign/ambiguous identity. detach
  * rechecks that identity before mutation; start is conditional, never overwrite.
- * assertStopped proves both supervisor journal and daemon ownership are free.
+ * inspect describes registration, even after process exit. assertStopped proves
+ * the supervisor and its launcher exited AND journal/daemon ownership are free.
+ * detach rechecks stopped ownership immediately before unregistering; it never
+ * force-kills a process. A signed shutdown reply is not proof of process exit.
  * replace/restore use the existing conditional bootstrap migration receipts. */
 export type ReplacementOperations = {
   inspect(): Promise<Version | 'absent'>;
@@ -23,10 +27,12 @@ export type ReplacementOperations = {
 export function controlledReplacement(directory: string, native: ReplacementOperations, timeout = 60_000): {
   forward: ReplacementDriver; rollback: RollbackDriver;
 } {
+  if (!Number.isSafeInteger(timeout) || timeout < 1 || timeout > 24 * 60 * 60_000)
+    throw Error('Invalid replacement control deadline');
   async function assertVersion(expected: Version) {
     if (await native.inspect() !== expected) throw Error('Replacement service identity changed');
   }
-  async function command(expected: Version, action: 'prepare' | 'cancel', id: string) {
+  async function command(expected: Version, action: 'prepare' | 'cancel' | 'shutdown', id: string) {
     await assertVersion(expected);
     await waitForHandover(await readHandoverControl(directory), action, id, timeout);
     await assertVersion(expected);
@@ -38,7 +44,26 @@ export function controlledReplacement(directory: string, native: ReplacementOper
   async function detach(id: string) {
     const current = await native.inspect();
     if (current !== 'absent') {
-      await command(current, 'prepare', id);
+      // A helper can restart after shutdown but before unregistering. Discovery
+      // may already be gone, so first inspect live process/lock ownership.
+      let stopped = false;
+      try { await native.assertStopped(); stopped = true; } catch { /* No exit proof yet. */ }
+      if (!stopped) {
+        await command(current, 'prepare', id);
+        // A lost acknowledgement can accompany successful shutdown. Only live
+        // exit/ownership proof can resolve that uncertainty, never the receipt.
+        try { await command(current, 'shutdown', id); } catch { /* Verify below. */ }
+        const deadline = Date.now() + timeout;
+        for (;;) {
+          await assertVersion(current);
+          try { await native.assertStopped(); break; }
+          catch {
+            if (Date.now() >= deadline) throw Error('Supervisor exit and released ownership could not be proved');
+            await delay(Math.min(100, deadline - Date.now()));
+          }
+        }
+      }
+      await assertVersion(current);
       await native.detach(current);
     }
     await absent();

@@ -5,6 +5,7 @@ import { privateControlFixture } from './__fixtures__/privateControlDirectory.js
 import { publishHandoverControl } from './handoverDiscovery.js';
 import { openReplacementHelper } from './replacementHelper.js';
 import { controlledReplacement, type ReplacementOperations } from './replacementControl.js';
+import { createHandoverShutdown } from './handoverShutdown.js';
 
 const supported = process.platform === 'darwin' || process.platform === 'win32';
 for (const rollback of [false, true]) test(`authenticated helper ${rollback ? 'rollback' : 'replacement'} verifies each new supervisor before resuming`, { skip: !supported, timeout: 60_000 }, async t => {
@@ -12,17 +13,19 @@ for (const rollback of [false, true]) test(`authenticated helper ${rollback ? 'r
   const intent = { id: randomUUID(), installation: 'fixture', requestHash: 'a'.repeat(64) };
   let running: 'previous' | 'candidate' | 'absent' = 'previous', definition = 'previous', owner: string | undefined;
   let publisher: Awaited<ReturnType<typeof publishHandoverControl>> | undefined;
+  let active = true;
   const calls: string[] = [];
   async function publish() {
-    publisher = await publishHandoverControl(directory, {
+    active = true;
+    publisher = await publishHandoverControl(directory, createHandoverShutdown({
       async prepareHandover(id) { if (owner && owner !== id) throw Error('foreign owner'); owner = id; calls.push(`drain:${running}`); },
       async cancelHandover(id) { assert.equal(owner, id); owner = undefined; calls.push(`resume:${running}`); },
-    });
+    }, async () => { await publisher!.close(); publisher = undefined; active = false; calls.push('shutdown'); }, () => {}));
   }
   const native: ReplacementOperations = {
     async inspect() { return running; },
-    async assertStopped() { assert.equal(running, 'absent'); calls.push('prove-stopped'); },
-    async detach(expected) { assert.equal(running, expected); assert.equal(owner, intent.id); await publisher!.close(); publisher = undefined; running = 'absent'; },
+    async assertStopped() { assert.equal(active, false); calls.push('prove-stopped'); },
+    async detach(expected) { assert.equal(active, false); assert.equal(running, expected); assert.equal(owner, intent.id); running = 'absent'; },
     async start(expected) { assert.equal(running, 'absent'); assert.equal(definition, expected); running = expected; await publish(); },
     async replace() { assert.equal(running, 'absent'); definition = 'candidate'; },
     async restore() { assert.equal(running, 'absent'); definition = 'previous'; },
@@ -60,4 +63,47 @@ test('missing control, foreign service and held process ownership never authoriz
   native.inspect = async () => { throw Error('foreign registered task'); };
   await assert.rejects(control.forward.detach(randomUUID()), /foreign/);
   assert.deepEqual(calls, []);
+});
+
+for (const unsupported of [false, true]) test(`detach refuses ${unsupported ? 'unsupported shutdown' : 'accepted shutdown without exit proof'}`, { skip: !supported }, async t => {
+  const { directory } = await privateControlFixture(t);
+  let detached = false;
+  const prepared = Promise.resolve();
+  const publisher = await publishHandoverControl(directory, {
+    prepareHandover: () => prepared, async cancelHandover() {},
+    ...(unsupported ? {} : { prepareShutdown: () => Promise.resolve(), commitShutdown() {} }),
+  });
+  const native: ReplacementOperations = {
+    async inspect() { return 'previous'; }, async assertStopped() { throw Error('launcher still alive'); },
+    async detach() { detached = true; }, async start() {}, async replace() {}, async restore() {},
+  };
+  try {
+    await assert.rejects(controlledReplacement(directory, native, 40).forward.detach(randomUUID()), /could not be proved/);
+    assert.equal(detached, false);
+  } finally { await publisher.close(); }
+});
+
+test('restart after supervisor exit uses live ownership proof without stale discovery and retries lost detach replies', { skip: !supported }, async t => {
+  const { directory } = await privateControlFixture(t);
+  let registered: 'previous' | 'absent' = 'previous', proofs = 0, detaches = 0;
+  const native: ReplacementOperations = {
+    async inspect() { return registered; }, async assertStopped() { proofs++; },
+    async detach(expected) { assert.equal(expected, 'previous'); detaches++; registered = 'absent'; throw Error('lost detach reply'); },
+    async start() {}, async replace() {}, async restore() {},
+  };
+  const id = randomUUID();
+  await assert.rejects(controlledReplacement(directory, native).forward.detach(id), /lost detach/);
+  await controlledReplacement(directory, native).forward.detach(id);
+  assert.equal(detaches, 1); assert.equal(proofs, 2);
+});
+
+test('changed registration after exit proof cannot authorize unregistering a different service', { skip: !supported }, async t => {
+  const { directory } = await privateControlFixture(t);
+  let inspected = 0, detached = false;
+  const native: ReplacementOperations = {
+    async inspect() { return ++inspected === 1 ? 'previous' : 'candidate'; }, async assertStopped() {},
+    async detach() { detached = true; }, async start() {}, async replace() {}, async restore() {},
+  };
+  await assert.rejects(controlledReplacement(directory, native).rollback.detach(randomUUID()), /identity changed/);
+  assert.equal(detached, false);
 });

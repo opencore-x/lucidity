@@ -11,6 +11,7 @@ import { createHandoverShutdown } from './handoverShutdown.js';
 import { startHandoverControl, requestHandoverControl, waitForHandover } from './handoverControl.js';
 import { readHandoverControl } from './handoverDiscovery.js';
 import { privateControlFixture } from './__fixtures__/privateControlDirectory.js';
+import { controlledReplacement } from './replacementControl.js';
 
 function deferred() {
   let resolve!: () => void;
@@ -89,7 +90,23 @@ test('separate supervisor exits cleanly after authenticated shutdown and release
     assert.equal(child.exitCode, null);
     assert.equal((await requestHandoverControl(descriptor, 'cancel', id)).state, 'failed');
     child.send({ release: true });
-    await waitForHandover(descriptor, 'shutdown', id);
+    let registered: 'previous' | 'absent' = 'previous';
+    const control = controlledReplacement(directory, {
+      async inspect() { return registered; },
+      async assertStopped() {
+        assert.equal(child.exitCode, 0);
+        const lease = new DaemonLease(leaseDirectory); lease.close();
+      },
+      async detach(expected) {
+        assert.equal(expected, registered); assert.equal(child.exitCode, 0);
+        registered = 'absent';
+      },
+      async start() { assert.fail('unexpected start'); },
+      async replace() { assert.fail('unexpected replace'); },
+      async restore() { assert.fail('unexpected restore'); },
+    });
+    await control.forward.detach(id);
+    assert.equal(registered, 'absent');
     assert.deepEqual(await exited, { code: 0, signal: null });
     const lease = new DaemonLease(leaseDirectory); lease.close();
     assert.equal(await readFile(join(dirname(directory), 'handover-owner'), 'utf8'), id);
