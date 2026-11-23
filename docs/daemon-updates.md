@@ -46,16 +46,29 @@ checking status before input replay, so a later device report cannot apply an ol
 current status to a newly retained repair. Both failure cases were reproduced by
 regression tests before their respective fixes.
 
-Clean source `9c89ff99` passed the daemon build and all 60 service/process/supervisor
-checks on Mac and Windows (39 service checks and 21 process/supervisor checks).
-Coverage includes a real IPC child, active work, lease release and a different
-PID after cancellation. Logs are `.context/handover-replay-mac-final.log` and
-`.context/windows-transfer/handover-replay-final.log`. These source-level checks
+Clean source `0b17eaa9` passed daemon builds on both OSes, 75 journal/service/process/
+supervisor checks on Mac and those 75 plus 16 migration/registration checks on
+Windows. Coverage includes abrupt journal-writer exit, failed persistence,
+recreated journal/host/service objects, a real IPC child, active work, lease release
+and a different PID after explicit cancellation. The restart regression failed
+before the fix. Logs are `.context/durable-handover-mac-final.log` and
+`.context/windows-transfer/durable-handover.log`. These source-level checks
 do not refresh the older packaged-provider acceptance evidence below.
 It is not connected to an external helper or OS service replacement yet. The
 helper still needs authenticated local control, durable OS replacement recovery,
 and native stop/register/start acceptance. No unattended delivery is enabled by
 this API.
+
+Standalone migration, development refresh and retention now share the strict Mac
+service inspector: only exit code 113 with the exact label and user domain proves
+absence. A completed migration can retry an unloaded managed registration using
+its verified backup; failed retries preserve the completed boundary and never
+restore an obsolete standalone service. A reappearing standalone definition is
+preserved and requires inspection. At `030a51c9`, all 35 Mac migration/maintenance
+checks passed (`.context/migration-maintenance-final.log`), along with a read-only
+native launchctl absence check. Regression tests reproduced the retry failure and
+the permissive inspection behavior before their fixes. The Windows checks above
+exercise migration/file semantics and simulated inspection, not native launchd.
 
 Windows automatic retention remains disabled until an owner-ACL implementation
 can verify deletion targets. Native service tests now assert that this refusal
