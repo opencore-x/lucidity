@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { DaemonLease } from '../daemonLease.js';
 import { migrateStandalone } from './migration.js';
+import { macJobLoaded } from './macBootstrapService.js';
 
 async function fixture(t: test.TestContext) {
   const directory = await mkdtemp(join(tmpdir(), 'doctor-migration-'));
@@ -86,4 +87,25 @@ test('an unrelated unloaded managed definition cannot displace standalone owners
   await assert.rejects(migrateStandalone(f.options), /unrelated managed/);
   assert.equal(await readFile(f.options.legacyPath, 'utf8'), 'original service');
   assert.deepEqual(f.counts(), { installs: 0, prepares: 0 });
+});
+
+test('ambiguous launchd inspection cannot detach or restore a competing standalone service', async t => {
+  for (const stage of ['before-detach', 'before-restore']) {
+    const f = await fixture(t);
+    const error = Object.assign(Error('inspection failed'), {
+      code: 5, stderr: 'Could not find service "my.lucidity.updater" in domain for user gui: 501',
+    });
+    const inspect = () => macJobLoaded(501, 'my.lucidity.updater', async () => { throw error; });
+    if (stage === 'before-detach') f.options.managedLoaded = inspect;
+    else f.options.install = async () => { f.options.managedLoaded = inspect; throw Error('uncertain registration'); };
+    await assert.rejects(migrateStandalone(f.options), e => e === error);
+    if (stage === 'before-detach') {
+      assert.equal(await readFile(f.options.legacyPath, 'utf8'), 'original service');
+      assert.deepEqual(f.counts(), { installs: 0, prepares: 0 });
+    } else {
+      await assert.rejects(readFile(f.options.legacyPath), { code: 'ENOENT' });
+      assert.equal(await readFile(join(f.options.directory, 'standalone.plist'), 'utf8'), 'original service');
+      assert.equal(JSON.parse(await readFile(join(f.options.directory, 'migration.json'), 'utf8')).phase, 'installing');
+    }
+  }
 });
