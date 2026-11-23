@@ -107,3 +107,27 @@ test('changed registration after exit proof cannot authorize unregistering a dif
   await assert.rejects(controlledReplacement(directory, native).rollback.detach(randomUUID()), /identity changed/);
   assert.equal(detached, false);
 });
+
+for (const rollback of [false, true]) test(`retry launches a registered but unstarted ${rollback ? 'previous' : 'candidate'} service`, async () => {
+  const expected = rollback ? 'previous' : 'candidate';
+  let registered: 'previous' | 'candidate' | 'absent' = 'absent', launched = false, attempts = 0;
+  const native: ReplacementOperations = {
+    async inspect() { return registered; }, async assertStopped() { assert.equal(launched, false); },
+    async detach() {}, async replace() {}, async restore() {},
+    async start(version) {
+      assert.equal(version, expected);
+      registered = version;
+      if (++attempts === 1) throw Error('interrupted after registration');
+      launched = true;
+    },
+  };
+  const control = controlledReplacement('unused', native);
+  const start = rollback ? control.rollback.startPrevious : control.forward.start;
+  await assert.rejects(start(), /interrupted/);
+  await start();
+  assert.equal(launched, true);
+  assert.equal(attempts, 2);
+  native.inspect = async () => rollback ? 'candidate' : 'previous';
+  await assert.rejects(start(), /identity changed/);
+  assert.equal(attempts, 2);
+});

@@ -7,6 +7,7 @@ type Version = 'previous' | 'candidate';
 /** Native operations are bound to exact saved service definitions, executable
  * paths and OS account. inspect rejects any foreign/ambiguous identity. detach
  * rechecks that identity before mutation; start is conditional, never overwrite.
+ * start must idempotently register AND launch: registration alone is not success.
  * inspect describes registration, even after process exit. assertStopped proves
  * the supervisor and its launcher exited AND journal/daemon ownership are free.
  * detach rechecks stopped ownership immediately before unregistering; it never
@@ -69,8 +70,11 @@ export function controlledReplacement(directory: string, native: ReplacementOper
     await absent();
   }
   async function start(expected: Version) {
-    if (await native.inspect() === expected) return; // Retry after a lost registration reply.
-    await absent();
+    const current = await native.inspect();
+    if (current !== 'absent' && current !== expected) throw Error('Replacement service identity changed');
+    if (current === 'absent') await absent();
+    // Registration may survive a helper crash before launch. Let the adapter
+    // reconcile both steps, including an already-running matching service.
     await native.start(expected);
     await assertVersion(expected);
   }
