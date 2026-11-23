@@ -7,7 +7,7 @@ import { isAbsolute, join, resolve } from 'node:path';
 import { tmpdir } from 'node:os';
 import { create } from 'tar';
 import { prepareUpdateBootstrap } from '../dist/updates/bootstrap.js';
-import { upgradeBootstrap, rollbackBootstrap } from '../dist/updates/bootstrapUpgrade.js';
+import { upgradeBootstrap, prepareBootstrapUpgrade, bootstrapUpgradeOperations } from '../dist/updates/bootstrapUpgrade.js';
 import { UpdateJournal } from '../dist/updates/journal.js';
 import { updateServicePlan } from '../dist/updates/servicePlan.js';
 import { assertWindowsTaskAbsent } from '../dist/updates/windowsBootstrapService.js';
@@ -51,14 +51,18 @@ async function stage(action, file) {
   if (action === 'prepare') {
     const prepared = await prepareUpdateBootstrap(f.old, o);
     await writeFile(o.servicePath, o.definition(f.oldNode, prepared.supervisorEntry, prepared.configPath), o.serviceEncoding);
-  } else if (action === 'upgrade') {
-    const result = await upgradeBootstrap(request, o);
-    assert.deepEqual(await upgradeBootstrap(request, o), result, 'Retry must reuse the same receipt');
-    await save(join(f.home, 'upgrade-result.json'), result);
-  } else if (action === 'rollback') {
-    const { receiptPath } = await json(join(f.home, 'upgrade-result.json'));
-    assert.equal(await rollbackBootstrap(receiptPath, o), request.currentConfig);
-    assert.equal(await rollbackBootstrap(receiptPath, o), request.currentConfig);
+  } else if (action === 'plan') {
+    const before = await readFile(o.servicePath);
+    const result = await prepareBootstrapUpgrade(request, o);
+    assert.deepEqual(await prepareBootstrapUpgrade(request, o), result, 'Preparation must reuse the same recovery data');
+    assert.deepEqual(await readFile(o.servicePath), before, 'Preparation must not switch a registered service');
+    await save(join(f.home, 'replacement-plan.json'), result);
+  } else if (action === 'upgrade' || action === 'rollback') {
+    const { receiptPath, requestHash } = await json(join(f.home, 'replacement-plan.json'));
+    const operations = await bootstrapUpgradeOperations(request, receiptPath, o, requestHash);
+    const operation = action === 'upgrade' ? operations.replace : operations.restore;
+    await operation(); await operation();
+    await operations.assertPrepared(action === 'upgrade' ? 'candidate' : 'previous');
   } else if (action === 'guard') {
     await assert.rejects(upgradeBootstrap(request, o), /unregister|unload/);
   } else throw Error('Unknown acceptance stage');
@@ -157,6 +161,9 @@ fs.writeFileSync(path.join(c.directory,'observed.json'),JSON.stringify({node:pro
       else run('/bin/launchctl', ['bootstrap', `gui/${uid}`, servicePath]);
       registered = true;
       child(newNode, 'guard');
+      // Planning is safe while the old/candidate service remains registered.
+      // Its saved hash is reused by a fresh process for every effect/retry.
+      child(newNode, 'plan');
       if (windows) run(scheduler, ['/Run', '/TN', task]);
       await waitFor(async () => { try { return (await json(join(home, 'observed.json'))).release === expected.release; } catch { return false; } }, 'fixture output');
       await waitFor(ready, 'normal service exit');
@@ -166,18 +173,22 @@ fs.writeFileSync(path.join(c.directory,'observed.json'),JSON.stringify({node:pro
       await options(f).assertUnloaded();
     }
     await launch({ ...oldVersions, release: releases[0].version });
+    child(newNode, 'rollback'); // Abort before downloading or switching candidate.
+    assert.deepEqual(await readFile(servicePath), original);
+    assert.deepEqual(snapshot(), before);
+    await launch({ ...oldVersions, release: releases[0].version });
     catalog.sequence++; await publish();
     child(newNode, 'upgrade');
     await launch({ ...newVersions, release: releases[1].version });
     const migrated = snapshot();
     assert.equal(migrated.checkpoint.sequence, 2);
     for (const key of ['current', 'previous', 'pending', 'clients', 'doctor', 'failedVersions']) assert.deepEqual(migrated[key], before[key]);
-    child(oldNode, 'rollback');
+    child(newNode, 'rollback');
     assert.deepEqual(await readFile(servicePath), original, 'Rollback restores exact service bytes (including the Windows BOM)');
     await launch({ ...oldVersions, release: releases[0].version });
     assert.deepEqual(snapshot(), migrated, 'Rollback preserves journal and replay protection');
     assert.deepEqual(await json(marker), preserved);
-    console.log(JSON.stringify({ passed: true, platform: process.platform, oldVersions, newVersions, checks: ['native service launch before/after/rollback', 'registered service rejection', 'idempotent upgrade/rollback', 'exact service restoration', 'journal and synthetic state preservation'] }, null, 2));
+    console.log(JSON.stringify({ passed: true, platform: process.platform, oldVersions, newVersions, checks: ['native service launch before/after/rollback', 'registered service rejection', 'recovery preparation while registered', 'abort before candidate preparation', 'intent-bound migration and rollback in fresh processes', 'idempotent upgrade/rollback', 'exact service restoration', 'journal and synthetic state preservation'] }, null, 2));
     passed = true;
   } finally {
     if (registered) {

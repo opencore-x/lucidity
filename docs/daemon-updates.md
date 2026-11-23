@@ -31,6 +31,19 @@ Process-exit discovery, protected request provisioning and production activation
 remain open. Prepared-file validation is not fresh catalog approval or readiness;
 supervisor startup still enforces those checks.
 
+The native toolchain harness now exercises these callbacks with a real temporary
+LaunchAgent/Task Scheduler registration, including recovery preparation while
+registered, abort before candidate preparation, independent-process retries,
+launch after migration and exact rollback. It passes against `6d86804c` on Mac
+(Node 22.17.0/npm 10.9.2 to Node 24.9.0/npm 11.6.0) and Windows (22.17.0/10.9.2 to
+22.23.5/10.9.9). Temporary jobs and fixture directories were removed on success.
+The initial Mac invocation used a nonexistent npm path and failed before creating
+a fixture; the corrected path and final rerun pass. Logs:
+`.context/bootstrap-native/mac-intent-final.log` and
+`.context/bootstrap-native/windows-intent-final.log`. This harness uses synthetic
+packages and explicit stopped services, not authenticated helper orchestration
+or a real account upgrade.
+
 A follow-up regression reproduced an intervening installation change: both old
 config and definition could change after preparation, causing independent
 migration to switch the new pair before the binding noticed another receipt.
