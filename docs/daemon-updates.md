@@ -110,6 +110,20 @@ The Mac build and isolated Windows typecheck pass. Logs are
 `.context/replacement-rollback-mac.log` and
 `.context/windows-transfer/replacement-rollback-native.log`.
 
+`replacementControl.ts` binds this coordinator to authenticated discovery and
+handover commands. It discovers fresh credentials and rechecks service identity
+for each prepare/cancel boundary. Replacement and restoration require absent
+service registration plus free process ownership; verification parks the new
+supervisor before resuming admission. Three additional integration tests pass on
+both Mac and Windows, with real control endpoints and simulated OS operations,
+covering forward replacement, rollback, missing credentials, foreign registration
+and held ownership. The Mac daemon build and isolated Windows typecheck pass.
+Logs are `.context/replacement-control-mac.log` and
+`.context/windows-transfer/replacement-control-native.log`. Native operations
+remain an explicit adapter contract, not implemented OS replacement. Production
+activation, conditional native stop/register/start, completed-intent archival and
+installed-account acceptance remain open.
+
 The runner now exposes `enableHandoverControl()` as an explicit in-process API;
 ordinary startup and bootstrap JSON cannot enable it. `serviceLifetime.ts`
 coalesces concurrent publication and shutdown, closes a late-published endpoint
