@@ -5,6 +5,7 @@ import { readMetadata } from './installationStore.js';
 import { upgradeBootstrap, rollbackBootstrap, BootstrapUpgradeSchema } from './bootstrapUpgrade.js';
 import { updateServicePlan, UPDATE_SERVICE_LABEL } from './servicePlan.js';
 import { UpdateBootstrapSchema } from './bootstrapConfig.js';
+import { linuxBootstrapService } from './linuxBootstrapService.js';
 import { windowsBootstrapService } from './windowsBootstrapService.js';
 import { assertMacJobsAbsent } from './macBootstrapService.js';
 import { z } from 'zod';
@@ -20,7 +21,16 @@ export async function migrateBootstrapService(path: string, rollback = false) {
     if (rollback) return { configPath: await rollbackBootstrap(path, options) };
     return upgradeBootstrap(input, options);
   }
-  if (process.platform !== 'darwin') throw Error('Bootstrap service migration currently supports macOS and Windows');
+  if (process.platform === 'linux') {
+    const input = await readMetadata(path);
+    const config = rollback ? z.object({ oldConfig: UpdateBootstrapSchema }).parse(input).oldConfig
+      : BootstrapUpgradeSchema.parse(input).candidate;
+    const options = linuxBootstrapService({ home: homedir(), directory: config.directory,
+      logs: LOGS_DIR, daemonDirectory: CONFIG_DIR });
+    if (rollback) return { configPath: await rollbackBootstrap(path, options), servicePath: options.servicePath };
+    return { ...await upgradeBootstrap(input, options), servicePath: options.servicePath };
+  }
+  if (process.platform !== 'darwin') throw Error('Bootstrap service migration supports macOS, Windows and systemd Linux');
   const uid = process.getuid!(), home = homedir();
   const options = {
     daemonDirectory: CONFIG_DIR,

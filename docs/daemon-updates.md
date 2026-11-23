@@ -427,6 +427,21 @@ upgrade checklist open until those checks and unattended delivery are complete.
 
 ## Remaining integration and release work
 
+Linux bootstrap migration now accepts an explicitly detached definition at
+`<managed-directory>/linux-updater.service`. It refuses remaining definitions or
+links under `~/.config/systemd/user` and requires exact absent responses for both
+`lucidity-updater.service` and `lucidity-daemon.service`. The operator must finish
+work, stop/disable the service, preserve its exact unit file at that detached path
+and reload the user manager before migration. Upgrade and rollback modify only
+the detached file; putting it back into systemd's search path, reloading and
+starting it remain explicit steps after checking the result. Custom unit names
+or custom search paths need separate integration. The guard uses systemd's
+[documented unit states](https://www.freedesktop.org/software/systemd/man/257/org.freedesktop.systemd1.html).
+Nine guard/definition checks and a real temporary-package upgrade/rollback test
+pass on Mac with fixture systemd responses, preserving daemon journal fields.
+This is implementation coverage, not native Linux service acceptance. Logs are
+`.context/linux-bootstrap-mac.log` and `.context/linux-migration-acceptance.log`.
+
 Initial service installation now uses the same fail-closed launchd and Task
 Scheduler inspection as bootstrap migration, and repeats inspection after the
 catalog refresh before registration. Linux requires an exact `not-found`,

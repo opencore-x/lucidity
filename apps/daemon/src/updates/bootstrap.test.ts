@@ -14,6 +14,7 @@ import { UpdateJournal } from './journal.js';
 import { upgradeBootstrap, rollbackBootstrap } from './bootstrapUpgrade.js';
 import { updateServicePlan } from './servicePlan.js';
 import { DaemonLease } from '../daemonLease.js';
+import { linuxBootstrapService } from './linuxBootstrapService.js';
 
 // npm's public executable entry, resolved without loading its implementation.
 const npmCandidates = [process.env['TEST_NPM_CLI'], process.env['npm_execpath'], ...(process.env['PATH'] ?? '').split(delimiter)
@@ -144,19 +145,22 @@ async function migrationFixture(run: (f: {
   request: { schema: 1; currentConfig: string; previousNode: string; candidate: ReturnType<typeof UpdateBootstrapSchema.parse> };
   options: Parameters<typeof upgradeBootstrap>[1]; original: string; catalog: ReleaseCatalog;
   journal(): UpdateJournal;
-}) => Promise<void>) {
+}) => Promise<void>, platform: 'darwin' | 'linux' = 'darwin') {
   return fixture(async ({ config, catalog, fetch, publish }) => {
     const prepared = await prepareUpdateBootstrap(config, { fetch });
-    const servicePath = join(config.directory, 'test-updater.plist');
+    const servicePath = join(config.directory, platform === 'linux' ? 'linux-updater.service' : 'test-updater.plist');
     const definition = (node: string, supervisorEntry: string, configPath: string) => updateServicePlan({
-      platform: 'darwin', home: config.directory, node, supervisorEntry, configPath, logs: join(config.directory, 'logs'), uid: 501,
+      platform, home: config.directory, node, supervisorEntry, configPath, logs: join(config.directory, 'logs'), uid: 501,
     }).contents;
     const original = definition(process.execPath, prepared.supervisorEntry, prepared.configPath);
     await writeFile(servicePath, original, { mode: 0o600 });
     const next = await publish('0.11.0');
     const request = { schema: 1 as const, currentConfig: prepared.configPath, previousNode: process.execPath, candidate: { ...config, release: next } };
     await run({ request, original, catalog,
-      options: { daemonDirectory: join(config.directory, 'test-daemon'), servicePath, definition, assertUnloaded: async () => {}, fetch },
+      options: { daemonDirectory: join(config.directory, 'test-daemon'), servicePath, definition, assertUnloaded: async () => {},
+        ...(platform === 'linux' ? linuxBootstrapService({ home: config.directory, directory: config.directory,
+          logs: join(config.directory, 'logs'), daemonDirectory: join(config.directory, 'test-daemon') },
+          async (_command, args) => ({ stdout: `Id=${args[2]}\nLoadState=not-found\nActiveState=inactive\nSubState=dead\n` })) : {}), fetch },
       journal: () => new UpdateJournal(join(config.directory, 'journal'), { ...config.release, channel: config.channel }),
     });
   });
@@ -308,3 +312,16 @@ test('bootstrap upgrade refuses a redirected receipt directory without writing o
   assert.deepEqual(await readdir(outside), []);
   assert.equal(await readFile(f.options.servicePath, 'utf8'), f.original);
 }));
+
+test('Linux detached unit migration and rollback preserve daemon state with fixture systemd responses', () => migrationFixture(async f => {
+  const before = f.journal(), state = before.read(); before.close();
+  const result = await upgradeBootstrap(f.request, f.options);
+  const contents = await readFile(f.options.servicePath, 'utf8');
+  assert.match(contents, /Description=Lucidity computer updater/);
+  assert.ok(contents.includes(result.configPath));
+  assert.equal(await rollbackBootstrap(result.receiptPath, f.options), f.request.currentConfig);
+  assert.equal(await readFile(f.options.servicePath, 'utf8'), f.original);
+  const after = f.journal();
+  try { for (const field of ['current', 'previous', 'clients', 'doctor', 'pending'] as const) assert.deepEqual(after.read()[field], state[field]); }
+  finally { after.close(); }
+}, 'linux'));
