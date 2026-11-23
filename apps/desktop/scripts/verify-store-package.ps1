@@ -5,6 +5,11 @@ Add-Type -AssemblyName System.IO.Compression.FileSystem
 $root=(Resolve-Path -LiteralPath $Directory).Path
 $receipt=Get-Content (Join-Path $root 'store-artifact.json') -Raw | ConvertFrom-Json
 $package=Join-Path $root $receipt.files[0].path
+$packageStream=[IO.File]::OpenRead($package)
+$packageHash=[Security.Cryptography.SHA512]::Create()
+try { $actualDigest=[Convert]::ToBase64String($packageHash.ComputeHash($packageStream)) }
+finally { $packageStream.Dispose(); $packageHash.Dispose() }
+if ($actualDigest -cne $receipt.files[0].sha512 -or (Get-Item -LiteralPath $package).Length -ne $receipt.files[0].bytes) { throw 'Package differs from artifact receipt' }
 $zip=[IO.Compression.ZipFile]::OpenRead($package)
 try {
   $entries=@{}
@@ -14,7 +19,11 @@ try {
     if ($entries.ContainsKey($name)) { throw 'Duplicate decoded package entry' }
     $entries[$name]=$item
   }
+  $expectedApps=@{}
   foreach ($file in $receipt.inputFiles) {
+    $name='app/'+$file.path
+    if ($expectedApps.ContainsKey($name)) { throw 'Duplicate application inventory entry' }
+    $expectedApps[$name]=$true
     $entry=$entries['app/'+$file.path]
     if (!$entry -or $entry.Length -ne $file.bytes) { throw "Missing or changed entry $($file.path)" }
     $stream=$entry.Open()
@@ -22,6 +31,9 @@ try {
     try { $hash=([BitConverter]::ToString($sha.ComputeHash($stream))).Replace('-','').ToLowerInvariant() }
     finally { $stream.Dispose(); $sha.Dispose() }
     if ($hash -ne $file.sha256) { throw "Hash mismatch $($file.path)" }
+  }
+  foreach ($name in $entries.Keys) {
+    if ($name.StartsWith('app/', [StringComparison]::OrdinalIgnoreCase) -and !$name.EndsWith('/') -and !$expectedApps.ContainsKey($name)) { throw 'Unrecorded application file in package' }
   }
   $reader=[IO.StreamReader]::new($zip.GetEntry('AppxManifest.xml').Open())
   try { [xml]$manifest=$reader.ReadToEnd() } finally { $reader.Dispose() }

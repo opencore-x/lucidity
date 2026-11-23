@@ -169,3 +169,13 @@ wrapper could not fetch registry signatures, so the same test files were run
 directly with Node. Native packaging used the existing pinned Windows dependencies.
 Log: `.context/windows-transfer/store-appx-a8b70e37-v4.log`. This is structural
 package acceptance, not Windows installation or Store certification.
+
+Review on 23 November found that the verifier checked listed application files
+but did not reject unlisted application files or compare the complete package
+with its recorded digest. It now verifies the recorded SHA-512/byte count and
+requires an exact application-file inventory. Four synthetic Windows checks
+pass: unchanged package, changed package digest, added application file and
+changed expected file. The retained APPX above also passes again, including all
+76 files. Logs are `.context/windows-transfer/store-verifier-native.log` and
+`.context/windows-transfer/store-verifier-artifact.log`. The receipt is a local
+build record, not an authenticated signature or Store certification.
