@@ -45,6 +45,26 @@ does not start this server: protected descriptor provisioning (including Windows
 ACLs), helper/service lifecycle wiring and durable OS replacement recovery remain
 required. This primitive does not enable unattended delivery.
 
+`privateControlPath.ts` now provisions a dedicated `handover-control` leaf below
+an installer-trusted parent. Mac validation checks ownership, mode bits and
+extended ACLs; Windows inspects native DACLs, requires a protected leaf and current
+account access, and rejects grants to other identities. Windows Administrators
+ownership is accepted because elevated processes may create files with that owner;
+SYSTEM/Administrators grants are accepted only on the trusted parent. Existing
+permissions are never repaired implicitly. Links, linked ancestors, extra hard
+links, wrong path kinds and unsupported platforms fail closed. This does not
+establish trust in arbitrary parent ancestry or isolate another process running
+as the same OS account (or a privileged administrator).
+
+Seven native permission tests pass on both Mac and Windows, including Mac ACL
+read access despite mode `0600`, Windows inherited/public ACLs and dangling
+junctions. Windows SSH temporary directories did not satisfy the parent contract;
+tests now explicitly provision their newly created parent to model installer
+permissions. No installed directory permissions were changed. Logs are
+`.context/private-control-mac.log` and
+`.context/windows-transfer/private-control-native.log`. Descriptor publication,
+discovery and production helper lifecycle integration remain separate.
+
 At `874f0c06`, daemon builds and all 87 control/recovery checks pass on Mac;
 Windows passes those checks plus 16 migration/registration checks (103 total).
 A separate helper process receives its descriptor through inherited IPC, waits
