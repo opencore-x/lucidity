@@ -111,6 +111,7 @@ test('forged, replayed, mismatched and reflected replies cannot authorize replac
       if (mode === 'replay') body = captured;
       if (mode === 'wrong-owner') body = JSON.stringify({ ...c, id: randomUUID(), state: 'prepared' });
       if (mode === 'wrong-action') body = JSON.stringify({ ...c, state: 'cancelled' });
+      if (mode === 'wrong-shutdown') body = JSON.stringify({ ...c, state: 'stopping' });
       if (mode === 'oversized') body = 'x'.repeat(4096);
       if (mode === 'reflected') body = original;
       if (mode !== 'unsigned') res.setHeader(signatureHeader, sign(d.key, mode === 'reflected' ? 'request' : 'reply', body));
@@ -123,7 +124,7 @@ test('forged, replayed, mismatched and reflected replies cannot authorize replac
   d.port = (fake.address() as { port: number }).port;
   await assert.rejects(requestHandoverControl(d, 'prepare', id), /Unverified/);
   mode = 'capture'; assert.equal((await requestHandoverControl(d, 'prepare', id)).state, 'prepared');
-  for (const next of ['replay', 'wrong-owner', 'wrong-action', 'oversized', 'reflected']) {
+  for (const next of ['replay', 'wrong-owner', 'wrong-action', 'wrong-shutdown', 'oversized', 'reflected']) {
     mode = next; await assert.rejects(requestHandoverControl(d, 'prepare', id));
   }
 });

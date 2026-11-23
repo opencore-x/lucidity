@@ -9,9 +9,11 @@ const descriptorSchema = z.object({
 }).strict();
 const commandSchema = z.object({
   protocol: z.literal(1), instance: z.string().uuid(), request: z.string().uuid(),
-  issuedAt: z.number().int().nonnegative(), id: z.string().uuid(), action: z.enum(['prepare', 'cancel']),
+  issuedAt: z.number().int().nonnegative(), id: z.string().uuid(), action: z.enum(['prepare', 'cancel', 'shutdown']),
 }).strict();
-const replySchema = commandSchema.extend({ state: z.enum(['pending', 'prepared', 'cancelled', 'failed']) }).strict();
+const replySchema = commandSchema.extend({ state: z.enum(['pending', 'prepared', 'cancelled', 'stopping', 'failed']) }).strict();
+type Action = z.infer<typeof commandSchema>['action'];
+const success = { prepare: 'prepared', cancel: 'cancelled', shutdown: 'stopping' } as const;
 export type HandoverControlDescriptor = z.infer<typeof descriptorSchema>;
 export type HandoverControlReply = z.infer<typeof replySchema>;
 export function parseHandoverControlDescriptor(value: unknown): HandoverControlDescriptor {
@@ -19,7 +21,8 @@ export function parseHandoverControlDescriptor(value: unknown): HandoverControlD
   if (!parsed.success) throw Error('Invalid private control descriptor');
   return parsed.data;
 }
-type Service = { prepareHandover(id: string): Promise<void>; cancelHandover(id: string): Promise<void> };
+type Service = { prepareHandover(id: string): Promise<void>; cancelHandover(id: string): Promise<void>;
+  prepareShutdown?(id: string): Promise<void>; commitShutdown?(id: string): void };
 const limit = 2048;
 const signatureHeader = 'x-lucidity-handover-signature';
 
@@ -80,12 +83,14 @@ export async function startHandoverControl(service: Service) {
       const epoch = cancellationEpoch;
       let state: { state: HandoverControlReply['state'] };
       try {
-        const operation = command.action === 'prepare'
-          ? service.prepareHandover(command.id) : service.cancelHandover(command.id);
+        if (command.action === 'shutdown' && (!service.prepareShutdown || !service.commitShutdown))
+          throw Error('Supervisor shutdown is unavailable');
+        const operation = command.action === 'prepare' ? service.prepareHandover(command.id)
+          : command.action === 'cancel' ? service.cancelHandover(command.id) : service.prepareShutdown!(command.id);
         state = operations.get(operation) ?? { state: 'pending' };
         if (!operations.has(operation)) {
           operations.set(operation, state);
-          void operation.then(() => { state.state = command.action === 'prepare' ? 'prepared' : 'cancelled'; },
+          void operation.then(() => { state.state = success[command.action]; },
             () => { state.state = 'failed'; });
         }
       } catch { state = { state: 'failed' }; }
@@ -99,6 +104,19 @@ export async function startHandoverControl(service: Service) {
       const reply = JSON.stringify({ ...command, state: outcome });
       res.setHeader('Content-Type', 'application/json');
       res.setHeader(signatureHeader, signature(key, 'reply', reply));
+      if (outcome === 'stopping') {
+        // This acknowledges an accepted stop, never actual process exit. Commit
+        // also on disconnect after acceptance; a lost reply cannot resume work.
+        let committed = false;
+        const commit = () => {
+          if (committed) return;
+          committed = true;
+          try { service.commitShutdown!(command.id); }
+          catch { console.error('[updater] Prepared supervisor shutdown could not start'); }
+        };
+        res.once('finish', commit); res.once('close', commit);
+        if (res.destroyed) commit();
+      }
       res.end(reply);
     })().catch(() => { if (!res.destroyed && !res.headersSent) reject(400); else res.destroy(); });
   });
@@ -125,7 +143,7 @@ export async function startHandoverControl(service: Service) {
 
 /** A failed/unsigned/lost reply means unknown outcome, never permission to replace.
  * This function never retries cancellation or releases ownership implicitly. */
-export async function requestHandoverControl(raw: HandoverControlDescriptor, action: 'prepare' | 'cancel', id: string,
+export async function requestHandoverControl(raw: HandoverControlDescriptor, action: Action, id: string,
   timeout = 5000): Promise<HandoverControlReply> {
   const descriptor = descriptorSchema.parse(raw);
   if (!Number.isSafeInteger(timeout) || timeout < 1 || timeout > 60_000) throw new Error('Invalid control timeout');
@@ -142,7 +160,7 @@ export async function requestHandoverControl(raw: HandoverControlDescriptor, act
         const reply = replySchema.parse(JSON.parse(body));
         for (const field of ['protocol', 'instance', 'request', 'issuedAt', 'id', 'action'] as const)
           if (reply[field] !== command[field]) throw new Error('Mismatched handover reply; outcome is unknown');
-        if (reply.state === (action === 'prepare' ? 'cancelled' : 'prepared'))
+        if (reply.state !== 'pending' && reply.state !== 'failed' && reply.state !== success[action])
           throw new Error('Unexpected handover reply; outcome is unknown');
         resolve(reply);
       })().catch(reject).finally(() => clearTimeout(timer));
@@ -155,7 +173,7 @@ export async function requestHandoverControl(raw: HandoverControlDescriptor, act
 
 /** Poll with fresh request challenges. The same handover UUID must be retained by
  * the caller after any failure; a deadline does not restore daemon admission. */
-export async function waitForHandover(raw: HandoverControlDescriptor, action: 'prepare' | 'cancel', id: string,
+export async function waitForHandover(raw: HandoverControlDescriptor, action: Action, id: string,
   timeout = 60_000): Promise<void> {
   if (!Number.isSafeInteger(timeout) || timeout < 1 || timeout > 24 * 60 * 60_000) throw new Error('Invalid handover deadline');
   const deadline = Date.now() + timeout;

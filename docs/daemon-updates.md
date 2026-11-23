@@ -5,20 +5,27 @@ Decision store: Lucidity task #524 (`01a17db6-fbe1-72f4-bbaa-86b28cb68f0a`), agr
 ## Current checkpoint, 24 November 2026
 
 The follow-up branch has durable helper coordination, authenticated discovery,
-rollback and detached Linux bootstrap migration through `a581a632`. The current
-archival change preserves completed receipts while allowing a new immutable
-request for the same installation. Old UUIDs can only read their receipts; they
-cannot execute or clear a newer transaction. Archival and active-slot release are
-atomic, and a schema-2 marker makes older helper readers fail closed after
-archival. Receipts are retained as replay protection, not pruned with artifacts.
-Daemon identity, work journals and control credentials are untouched.
+rollback, detached Linux bootstrap migration and completed-intent replay
+protection through `f24bbc7c`. Authenticated supervisor shutdown now extends the
+opt-in control endpoint. It reserves shutdown before drain, rejects cancellation
+while shutdown owns the transition, and commits shutdown after attempting the
+signed acknowledgement. Failed preparation requires explicit cancellation of the
+same owner before another shutdown request. A replayed older cancellation cannot
+clear that reservation. Ordinary production startup still leaves control disabled.
 
-All 14 helper/control/archive tests pass on Mac and native Windows, including
-failed archive storage, lost acknowledgements, repeated upgrades and shutdown
-races. The Mac daemon build and isolated Windows helper typecheck pass. Logs:
-`.context/replacement-archive-suite-mac.log` and
-`.context/windows-transfer/replacement-archive-native.log`. The service operations
-in these tests remain simulated; they do not establish installed-service safety.
+A `stopping` reply acknowledges acceptance only, not process exit or permission to
+replace a service. The helper must independently prove both process exit and
+released ownership. Lost replies never resume admission. Shutdown preserves the
+durable handover owner for the replacement supervisor.
+
+The Mac regression suite passes 31 checks across shutdown, control, lifetime,
+discovery and replacement control. Windows passes 22 shutdown/control/lifetime
+checks. Both include a separate supervisor process that waits for a simulated
+work barrier, exits cleanly after an authenticated request and releases its lock.
+The Mac daemon build and isolated Windows helper typecheck pass. Logs:
+`.context/handover-shutdown-mac-final.log` and
+`.context/windows-transfer/handover-shutdown-native.log`. These tests do not
+exercise installed OS service registration or actual AI work.
 
 Next, implement conditional native service stop/register/start with exact account
 and service identity checks, wire trusted helper activation, then test installed
@@ -29,6 +36,17 @@ Linux migration has fixture coverage but still needs native systemd acceptance.
 Production feed/enrollment and physical reboot/mixed-device checks remain open.
 
 ### Earlier implementation evidence
+
+At `f24bbc7c`, completed-helper archival preserves terminal receipts while
+allowing a new immutable request for the same installation. Old UUIDs can only
+read their receipts; they cannot execute or clear a newer transaction. Archival
+and slot release are atomic, and a schema-2 marker makes older readers fail
+closed. Receipts are retained as replay protection. All 14 helper/control/archive
+tests passed per OS, including failed storage and repeated upgrades, plus the
+Mac daemon build and isolated Windows helper typecheck. Logs:
+`.context/replacement-archive-suite-mac.log` and
+`.context/windows-transfer/replacement-archive-native.log`. OS service operations
+were simulated; installed-service safety was not established.
 
 PR [#658](https://github.com/opencore-x/lucidity/pull/658) is merged into `dev`
 at `3fe156a3`. Follow-up native checks and desktop Store-updater isolation are in
@@ -64,7 +82,8 @@ descriptor to a helper through inherited IPC or verified owner-only storage.
 Each server generates a new key and instance. HMAC-authenticated commands and
 replies bind the operation, owner UUID, instance and fresh request challenge;
 request/reply domains differ, replay tracking is bounded, and expired requests
-are rejected. The only operations are prepare and cancel. Replies remain pending
+are rejected. Operations are prepare, cancel and optional graceful shutdown. Older servers
+reject shutdown; they do not infer support from a descriptor. Replies remain pending
 until the underlying operation settles; requests do not wait for an AI turn.
 Transport loss, deadlines and server closure never cancel handover ownership.
 Clients reject unsigned, mismatched or replayed receipts. Ordinary production

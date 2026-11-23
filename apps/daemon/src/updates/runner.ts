@@ -18,6 +18,7 @@ import { installationReferences } from './installationReferences.js';
 import { retainInstallations } from './retention.js';
 import { publishHandoverControl } from './handoverDiscovery.js';
 import { createUpdateServiceLifetime } from './serviceLifetime.js';
+import { createHandoverShutdown } from './handoverShutdown.js';
 
 /** The bootstrap installer must prepare its initial slot before invoking this service. */
 export function startUpdateService(configPath: string) {
@@ -97,16 +98,20 @@ export function startUpdateService(configPath: string) {
   const lifetime = createUpdateServiceLifetime({
     // Explicit API only; ordinary startup and bootstrap JSON cannot enable this.
     // A trusted installer must first establish config.directory's parent trust.
-    publishControl: () => publishHandoverControl(join(config.directory, 'handover-control'), service),
+    publishControl: () => publishHandoverControl(join(config.directory, 'handover-control'), handover),
     stopPolling: () => { stopped = true; clearTimeout(timer); },
     stopConnection: () => connection!.stop(),
     stopService: () => service.stop(),
     closeJournal: () => journal.close(),
   });
+  const handover = createHandoverShutdown(service, lifetime.stop, () => {
+    console.error('[updater] Helper-requested shutdown failed; inspect process ownership');
+    process.exitCode = 1;
+  });
   tick();
   return {
-    prepareHandover: (id: string) => service.prepareHandover(id),
-    cancelHandover: (id: string) => service.cancelHandover(id),
+    prepareHandover: handover.prepareHandover,
+    cancelHandover: handover.cancelHandover,
     enableHandoverControl: lifetime.enableHandoverControl,
     stop: lifetime.stop,
   };
