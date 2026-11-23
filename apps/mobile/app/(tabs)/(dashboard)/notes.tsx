@@ -8,6 +8,7 @@ import { VaultBrowser } from '@/components/native/vault-browser';
 import { useVaultFiles, useImportVaultFiles, useWriteNote } from '@/hooks/useNotes';
 import { notesBackend, type VaultFile } from '@/lib/notes';
 import { useNoteDeletion } from '@/hooks/useNoteDeletion';
+import { usePullToRefresh } from '@/hooks/usePullToRefresh';
 import { notesSearch } from '@/lib/vault-search/notes';
 import { selectNoteSearchMatch } from '@/lib/vault-search/selection';
 
@@ -15,6 +16,8 @@ export default function NotesScreen() {
   const router = useRouter();
   const { file } = useLocalSearchParams<{ file?: string }>();
   const files = useVaultFiles();
+  const browserRefresh = usePullToRefresh(files.refetch);
+  const drawerRefresh = usePullToRefresh(files.refetch);
   const importer = useImportVaultFiles();
   const writer = useWriteNote();
   const deletion = useNoteDeletion();
@@ -92,14 +95,12 @@ export default function NotesScreen() {
         cloud={notesBackend.storage === 'icloud'}
         loading={files.isLoading}
         error={files.error?.message}
-        refreshing={files.isRefetching}
+        refreshing={browserRefresh.refreshing}
         importing={importer.isPending}
         opening={opening ?? deletion.deletingPath}
         onDelete={(file) => void deletion.requestDelete(file)}
         bottomInset={chrome.bottom}
-        onRefresh={() => {
-          void files.refetch();
-        }}
+        onRefresh={browserRefresh.onRefresh}
         onOpen={open}
         onCreate={async (path, title) => {
           await writer.mutateAsync({ path, content: '# ' + title + '\n\n', mode: 'create' });
@@ -131,10 +132,8 @@ export default function NotesScreen() {
         cloud={notesBackend.storage === 'icloud'}
         loading={files.isLoading}
         error={files.error?.message}
-        refreshing={files.isRefetching}
-        onRefresh={() => {
-          void files.refetch();
-        }}
+        refreshing={drawerRefresh.refreshing}
+        onRefresh={drawerRefresh.onRefresh}
       />
     </>
   );
