@@ -14,6 +14,11 @@ const commandSchema = z.object({
 const replySchema = commandSchema.extend({ state: z.enum(['pending', 'prepared', 'cancelled', 'failed']) }).strict();
 export type HandoverControlDescriptor = z.infer<typeof descriptorSchema>;
 export type HandoverControlReply = z.infer<typeof replySchema>;
+export function parseHandoverControlDescriptor(value: unknown): HandoverControlDescriptor {
+  const parsed = descriptorSchema.safeParse(value);
+  if (!parsed.success) throw Error('Invalid private control descriptor');
+  return parsed.data;
+}
 type Service = { prepareHandover(id: string): Promise<void>; cancelHandover(id: string): Promise<void> };
 const limit = 2048;
 const signatureHeader = 'x-lucidity-handover-signature';
