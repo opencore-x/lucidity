@@ -5,6 +5,7 @@ import { mkdtempSync, rmSync, mkdirSync, writeFileSync, realpathSync, readdirSyn
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { fileURLToPath } from 'node:url';
+import { fork } from 'node:child_process';
 import { type ReleaseCatalog, type DaemonRelease } from '@lucidity/shared';
 import { UpdateJournal } from './journal.js';
 import { WorkAdmission } from './admission.js';
@@ -13,6 +14,7 @@ import { withInstallationStore, type InstallationStore } from './installationSto
 import { retainInstallations } from './retention.js';
 import { ProcessRuntimeHost } from './processHost.js';
 import { DaemonLease } from '../daemonLease.js';
+import { startHandoverControl, requestHandoverControl, waitForHandover } from './handoverControl.js';
 
 const pair = generateKeyPairSync('ed25519');
 const keys = { release: pair.publicKey.export({ type: 'spki', format: 'pem' }).toString() };
@@ -65,6 +67,29 @@ function fixture(t: TestContext, policy = catalog) {
 const handoverId = 'cd8c87f9-4450-4f5f-9929-d280bc8e2114';
 const otherHandoverId = '89266b87-41a8-46ee-818a-2083b9916711';
 const turn = () => new Promise<void>(resolve => setImmediate(resolve));
+
+test('local control deadline retains durable ownership and stale preparation cannot survive cancellation', async t => {
+  const f = fixture(t), finish = f.gate.enter();
+  const control = await startHandoverControl(f.service);
+  try {
+    assert.equal((await requestHandoverControl(control.descriptor, 'prepare', handoverId)).state, 'pending');
+    await assert.rejects(waitForHandover(control.descriptor, 'prepare', handoverId, 50), /deadline|timed out/);
+    assert.deepEqual(f.journal.read().handover, { id: handoverId });
+    assert.equal(f.gate.accepting, false);
+    assert.equal(f.host.hasProcess, true);
+    assert.equal((await requestHandoverControl(control.descriptor, 'prepare', otherHandoverId)).state, 'failed');
+    finish();
+    await waitForHandover(control.descriptor, 'prepare', handoverId);
+    assert.equal(f.host.hasProcess, false);
+    await waitForHandover(control.descriptor, 'cancel', handoverId);
+    assert.equal(f.gate.accepting, true);
+    assert.equal((await requestHandoverControl(control.descriptor, 'prepare', handoverId)).state, 'failed');
+    await waitForHandover(control.descriptor, 'prepare', otherHandoverId);
+    await waitForHandover(control.descriptor, 'cancel', handoverId); // replay cannot cancel the new owner
+    assert.deepEqual(f.journal.read().handover, { id: otherHandoverId });
+    assert.equal(f.host.hasProcess, false);
+  } finally { finish(); await control.close(); }
+});
 
 test('restarted supervisor preserves handover ownership and reproves exit before replying', async t => {
   const f = fixture(t);
@@ -384,15 +409,16 @@ test('handover requested by a synchronous status callback waits for the full pol
   assert.equal(f.host.hasProcess, false);
 });
 
-test('handover survives journal and host recreation before cancellation boots a new real IPC child', async t => {
+for (const localControl of [false, true]) test(`handover survives journal and host recreation before cancellation boots a new real IPC child (${localControl ? 'HTTP' : 'in-process'})`, async t => {
   const f = fixture(t), tracePath = join(f.directory, 'trace'), config = join(f.directory, 'config');
+  const release = join(f.directory, 'finish-active-work');
   let locked = false;
   const trace = (): { event: string; pid: number }[] => readFileSync(tracePath, 'utf8').trim().split('\n').map(line => JSON.parse(line));
   const createHost = () => new ProcessRuntimeHost({
     resolveRuntime: async version => {
       assert.equal(locked, true);
       return { entry: fileURLToPath(new URL('./__fixtures__/managedDaemon.ts', import.meta.url)), cwd: f.directory,
-        env: { TEST_TRACE: tracePath, TEST_CONFIG: config, TEST_VERSION: version, TEST_WORK_MS: '150' } };
+        env: { TEST_TRACE: tracePath, TEST_CONFIG: config, TEST_VERSION: version, TEST_WORK_MS: '150', TEST_WORK_RELEASE: release } };
     },
     assertStopped: () => { const lease = new DaemonLease(config); lease.close(); },
     execArgv: ['--import', import.meta.resolve('tsx')],
@@ -406,28 +432,48 @@ test('handover survives journal and host recreation before cancellation boots a 
     },
   });
   let service = createService();
+  let control = localControl ? await startHandoverControl(service) : undefined;
+  const helper = (action: 'prepare' | 'cancel') => new Promise<void>((resolve, reject) => {
+    const child = fork(fileURLToPath(new URL('./__fixtures__/handoverClient.ts', import.meta.url)), [], {
+      execArgv: ['--import', import.meta.resolve('tsx')], stdio: ['ignore', 'pipe', 'pipe', 'ipc'],
+    });
+    const timer = setTimeout(() => { child.kill(); reject(Error('Test helper timed out')); }, 15_000);
+    child.once('error', error => { clearTimeout(timer); reject(error); });
+    child.once('exit', code => { clearTimeout(timer); code === 0 ? resolve() : reject(Error(`Test helper exited ${code}`)); });
+    child.send([control!.descriptor, action, handoverId, 10_000]);
+  });
+  const prepare = () => control ? helper('prepare') : service.prepareHandover(handoverId);
+  const cancel = () => control ? helper('cancel') : service.cancelHandover(handoverId);
   try {
     await service.poll();
     const firstPid = trace()[0]!.pid;
-    const parked = service.prepareHandover(handoverId);
+    const parked = prepare();
+    void parked.catch(() => {});
+    for (let attempt = 0; attempt < 500 && !trace().some(event => event.event === 'pause'); attempt++)
+      await new Promise<void>(resolve => setTimeout(resolve, 10));
+    assert.equal(trace().some(event => event.event === 'pause'), true);
+    assert.equal(trace().some(event => event.event === 'work_finished'), false);
+    assert.throws(() => new DaemonLease(config));
+    writeFileSync(release, 'finish');
     await parked;
     assert.equal(host.hasProcess, false);
     assert.deepEqual(trace().map(event => event.event).slice(-3), ['pause', 'work_finished', 'shutdown']);
     const lease = new DaemonLease(config); lease.close();
     await service.poll();
     assert.equal(trace().filter(event => event.event === 'started_paused').length, 1);
-    await service.stop(); journal.close();
+    await control?.close(); await service.stop(); journal.close();
     journal = new UpdateJournal(f.directory, { version: '0.9.5', stateEpoch: 1, channel: 'stable' });
     host = createHost(); service = createService();
-    await service.poll(); await service.prepareHandover(handoverId);
+    control = localControl ? await startHandoverControl(service) : undefined;
+    await service.poll(); await prepare();
     assert.equal(trace().filter(event => event.event === 'started_paused').length, 1);
     assert.equal(host.hasProcess, false);
-    await service.cancelHandover(handoverId);
+    await cancel();
     const starts = trace().filter(event => event.event === 'started_paused');
     assert.equal(starts.length, 2);
     assert.notEqual(starts[1]!.pid, firstPid);
     assert.equal(host.ready, true);
-  } finally { await service.stop(); journal.close(); }
+  } finally { writeFileSync(release, 'finish'); await control?.close(); await service.stop(); journal.close(); }
 });
 
 test('phone recommendation downloads while work runs, then drains and activates once', async (t) => {

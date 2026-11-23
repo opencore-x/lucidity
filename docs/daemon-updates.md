@@ -31,6 +31,20 @@ removes the temporary field entirely. A future replacement helper must use a
 supervisor that understands this state and still needs its own durable service
 replacement/rollback receipts. No external handover command is enabled yet.
 
+The helper transport is implemented separately in `handoverControl.ts`. An
+explicit caller can start an ephemeral IPv4 loopback server and hand its secret
+descriptor to a helper through inherited IPC or verified owner-only storage.
+Each server generates a new key and instance. HMAC-authenticated commands and
+replies bind the operation, owner UUID, instance and fresh request challenge;
+request/reply domains differ, replay tracking is bounded, and expired requests
+are rejected. The only operations are prepare and cancel. Replies remain pending
+until the underlying operation settles; requests do not wait for an AI turn.
+Transport loss, deadlines and server closure never cancel handover ownership.
+Clients reject unsigned, mismatched or replayed receipts. The production runner
+does not start this server: protected descriptor provisioning (including Windows
+ACLs), helper/service lifecycle wiring and durable OS replacement recovery remain
+required. This primitive does not enable unattended delivery.
+
 Reports arriving during preparation are still rejected as unprocessed, but up to
 256 distinct authenticated device/Doctor reports are retained in memory for
 cancellation. Cancellation replays them before runtime selection, preserving
@@ -54,8 +68,8 @@ and a different PID after explicit cancellation. The restart regression failed
 before the fix. Logs are `.context/durable-handover-mac-final.log` and
 `.context/windows-transfer/durable-handover.log`. These source-level checks
 do not refresh the older packaged-provider acceptance evidence below.
-It is not connected to an external helper or OS service replacement yet. The
-helper still needs authenticated local control, durable OS replacement recovery,
+Production is not connected to a helper or OS service replacement yet. The
+helper still needs protected control provisioning, durable OS replacement recovery,
 and native stop/register/start acceptance. No unattended delivery is enabled by
 this API.
 
