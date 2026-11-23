@@ -4,6 +4,30 @@ Decision store: Lucidity task #524 (`01a17db6-fbe1-72f4-bbaa-86b28cb68f0a`), agr
 
 ## Current checkpoint, 24 November 2026
 
+Windows Task Scheduler registration now has a native primitive that verifies the
+current account SID and complete normalized task definition, including actions,
+triggers and settings. It creates only an absent task, refuses a different
+registration, and refuses removal while queued or running. Register/detach require
+caller-held stopped ownership; the caller must prove supervisor/launcher exit and
+hold the supervisor/daemon locks. Starting a task acknowledges the scheduler
+request only, not authenticated service readiness. The primitive is not yet wired
+to production replacement or helper activation. Same-account/admin concurrent
+edits remain outside its isolation boundary. The API uses Microsoft's
+[create-only task registration](https://learn.microsoft.com/en-us/windows/win32/api/taskschd/nf-taskschd-itaskfolder-registertaskdefinition).
+
+Three Windows checks pass, including real Task Scheduler registration, launch of
+both candidate and previous synthetic programs, running/foreign-task refusal and
+restoration of the previous registration. Paths include Unicode, spaces and
+apostrophes. The isolated Windows helper typecheck passes. Four Mac registration
+and definition checks pass (the native Windows case is skipped), plus the Mac
+daemon build. Logs: `.context/windows-transfer/windows-registration-native.log`
+and `.context/windows-registration-mac.log`. Early native runs exposed BOM/account
+normalization and a fixture-directory ACL that allowed the SSH session but not
+the interactive account; the fixture now uses the existing account-owned private
+directory helper. Both stranded acceptance tasks were verified and removed.
+These tests use uniquely named temporary tasks and synthetic Node programs, not
+the installed daemon, real account migration or an end-to-end unattended upgrade.
+
 The follow-up branch has durable helper coordination, authenticated discovery,
 rollback, detached Linux bootstrap migration and completed-intent replay
 protection through `f24bbc7c`. Authenticated supervisor shutdown now extends the
@@ -30,7 +54,7 @@ The helper/shutdown/rollback/archive suite passed 23 Mac checks; the seven
 integration checks also pass after correcting fixture cleanup order. Windows
 passes all seven integration checks and the isolated helper typecheck. Its real
 supervisor-process detach check also passed. The Mac daemon build passes. OS
-service registration remains simulated. Logs: `.context/replacement-shutdown-mac.log`,
+service registration was simulated in that suite. Logs: `.context/replacement-shutdown-mac.log`,
 `.context/replacement-shutdown-mac-corrected.log` and
 `.context/windows-transfer/replacement-shutdown-corrected.log`. The earlier
 Windows run in `.context/windows-transfer/replacement-shutdown-native.log`
@@ -46,9 +70,10 @@ The Mac daemon build and isolated Windows helper typecheck pass. Logs:
 `.context/windows-transfer/handover-shutdown-native.log`. These tests do not
 exercise installed OS service registration or actual AI work.
 
-Next, implement conditional native service stop/register/start with exact account
-and service identity checks, wire trusted helper activation, then test installed
-account preservation. The current Windows launcher waits on a Node child; task
+Next, connect the Windows registration primitive to the replacement driver
+with trusted definitions and stopped-ownership locks, implement the remaining
+native adapters, wire trusted helper activation, then test installed-account
+preservation. The current Windows launcher waits on a Node child; task
 termination alone is not proof that child exited. Native replacement must prove
 both supervisor and daemon ownership are free before changing definitions.
 Linux migration has fixture coverage but still needs native systemd acceptance.

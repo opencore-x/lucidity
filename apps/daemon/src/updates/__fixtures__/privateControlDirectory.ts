@@ -6,8 +6,8 @@ import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 
 const run = promisify(execFile);
-export async function privateControlFixture(t: TestContext) {
-  const parent = await realpath(await mkdtemp(join(tmpdir(), 'lucidity-private-control-')));
+export async function privateControlFixture(t: TestContext, prefix = 'lucidity-private-control-') {
+  const parent = await realpath(await mkdtemp(join(tmpdir(), prefix)));
   t.after(() => rm(parent, { recursive: true, force: true }));
   if (process.platform === 'win32') {
     // SSH's temporary directory can grant a session SID read access and omit
