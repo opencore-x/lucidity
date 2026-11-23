@@ -541,3 +541,20 @@ test('Windows migration binding resumes a lost replace reply and rolls back with
     } finally { await resumed.close(); }
   });
 });
+
+test('bound migration refuses an intervening installed configuration before changing its definition', () => migrationFixture(async f => {
+  const plan = await prepareBootstrapUpgrade(f.request, f.options);
+  const bound = await bootstrapUpgradeOperations(f.request, plan.receiptPath, f.options, plan.requestHash);
+  // Model another completed installation change between preparation and drain.
+  // Both config and definition agree, so independent migration would accept it.
+  await upgradeBootstrap(f.request, f.options);
+  await writeFile(f.request.currentConfig, JSON.stringify(f.request.candidate));
+  const changedService = f.options.definition(process.execPath,
+    join(f.request.candidate.directory, 'runtimes', '0.11.0', 'runtime/dist/updateService.js'), f.request.currentConfig);
+  await writeFile(f.options.servicePath, changedService, { mode: 0o600 });
+  const upgrades = join(f.request.candidate.directory, 'bootstrap-upgrades');
+  const before = await readdir(upgrades);
+  await assert.rejects(bound.replace(), /immutable replacement intent/);
+  assert.equal(await readFile(f.options.servicePath, 'utf8'), changedService);
+  assert.deepEqual(await readdir(upgrades), before, 'No new receipt may be created by the rejected intent');
+}));

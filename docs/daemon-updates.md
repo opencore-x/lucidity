@@ -31,7 +31,17 @@ Process-exit discovery, protected request provisioning and production activation
 remain open. Prepared-file validation is not fresh catalog approval or readiness;
 supervisor startup still enforces those checks.
 
-All 26 bootstrap/adapter checks now pass on each of Mac and Windows, along with
+A follow-up regression reproduced an intervening installation change: both old
+config and definition could change after preparation, causing independent
+migration to switch the new pair before the binding noticed another receipt.
+The bound hash is now checked against the freshly read installation under
+migration ownership, before fetching or writing recovery/service files. Rollback
+also validates its freshly read receipt against the bound hash. The regression
+failed before the fix; it and three affected checks pass on Mac and Windows,
+with build/typechecks. Logs: `.context/bootstrap-intent-regression-mac.log` and
+`.context/windows-transfer/bootstrap-intent-regression.log`.
+
+At `5eb06756`, all 26 bootstrap/adapter checks pass on each of Mac and Windows, along with
 the Mac daemon build and isolated Windows typecheck. New checks cover recovery
 preparation under live leases, early abort, offline migration, immutable intent
 and receipt rejection, and helper reopen after a lost migration reply followed

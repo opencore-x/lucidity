@@ -206,13 +206,13 @@ export async function bootstrapUpgradeOperations(input: unknown, receiptPath: st
     previous: receipt.oldService, candidate: receipt.nextService,
     async replace() {
       await unchanged();
-      const result = await upgradeBootstrap(request, savedOptions);
+      const result = await upgradeBootstrap(request, savedOptions, { receiptPath, requestHash });
       if (result.receiptPath !== receiptPath) throw Error('Bootstrap migration returned another receipt');
       await unchanged();
     },
     async restore() {
       await unchanged();
-      await rollbackBootstrap(receiptPath, savedOptions);
+      await rollbackBootstrap(receiptPath, savedOptions, requestHash);
       await unchanged();
     },
     async assertPrepared(version: 'previous' | 'candidate') {
@@ -273,7 +273,8 @@ export async function assertPreparedBootstrap(input: unknown, receiptPath: strin
 
 /** Stage a new supervisor with an operator-provisioned Node/npm, then atomically switch
  * an unloaded service definition. Never reset the daemon journal or start/stop a service. */
-export async function upgradeBootstrap(input: unknown, options: Options) {
+export async function upgradeBootstrap(input: unknown, options: Options,
+  expected?: { receiptPath: string; requestHash: string }) {
   const request = BootstrapUpgradeSchema.parse(input), next = request.candidate;
   const old = UpdateBootstrapSchema.parse(JSON.parse(await textFile(request.currentConfig)));
   validateChange(old, next); assertBootstrapRuntime(next);
@@ -302,6 +303,11 @@ export async function upgradeBootstrap(input: unknown, options: Options) {
       await lease.inspect(old.release.version);
       await owned(join(previousRuntime.cwd, 'dist/updateService.js'), false);
       const { receipt, directory, receiptPath } = migrationReceipt(request, old, options);
+      // Compare the freshly read installation under ownership, before fetching,
+      // publishing recovery files or changing its definition. A matching old
+      // service/config pair may belong to a newer, unrelated installation.
+      if (expected && (expected.receiptPath !== receiptPath || expected.requestHash !== migrationHash(receipt, options)))
+        throw Error('Bootstrap migration differs from the immutable replacement intent');
       const { nextConfigPath, oldService, nextService } = receipt;
       const installed = await textFile(options.servicePath, undefined, options.serviceEncoding);
       if (installed !== oldService && installed !== nextService) throw Error('Existing updater definition differs from the expected installation');
@@ -323,8 +329,10 @@ export async function upgradeBootstrap(input: unknown, options: Options) {
 
 /** Restore only the saved executable configuration. Never rewind replay protection,
  * enrollment, queued work, identity or the daemon's persisted state. */
-export async function rollbackBootstrap(receiptPath: string, options: Options) {
+export async function rollbackBootstrap(receiptPath: string, options: Options, expectedRequestHash?: string) {
   const receipt = await readBootstrapReceipt(receiptPath, options.servicePath);
+  if (expectedRequestHash !== undefined && migrationHash(receipt, options) !== expectedRequestHash)
+    throw Error('Bootstrap rollback differs from the immutable replacement intent');
   const config = receipt.oldConfig;
   await owned(join(config.directory, 'journal/updates.sqlite'), false);
   const owner = new DaemonLease(join(config.directory, 'bootstrap-upgrade-owner'));
