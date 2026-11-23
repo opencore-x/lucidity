@@ -261,3 +261,10 @@ native fixture; the page and blue test controls are synthetic, not the app's
 Code screen. The owner's request confirms the fan direction; acceptance of this
 particular native rendering is still pending. See the
 [fixture and validation scope](../../apps/mobile/scripts/navigation-fan-preview/README.md).
+
+The [rightward fan correction](../assets/ui/2026-11-24/navigation-fan-right-iphone.png)
+supersedes the first capture's leftward curve. Captured at 02:16 IST with source
+`850e52a4` plus this correction, on the same simulator and default text size.
+Native navigation, dismissal, screen bounds and landscape scrolling checks passed,
+including an assertion that the upper item sits to the right of the bottom item.
+The synthetic page and physical-device verification limits above still apply.

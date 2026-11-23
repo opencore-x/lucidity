@@ -46,7 +46,7 @@ function FanItem({
     return {
       opacity: p,
       transform: [
-        { translateX: (1 - p) * offset },
+        { translateX: -(1 - p) * offset },
         {
           translateY:
             (1 - p) *
@@ -59,7 +59,7 @@ function FanItem({
   return (
     <Animated.View
       pointerEvents="box-none"
-      style={[{ height: geometry.rowHeight, marginRight: offset }, animatedStyle]}>
+      style={[{ height: geometry.rowHeight, marginRight: geometry.curve - offset }, animatedStyle]}>
       <Pressable
         accessibilityRole="button"
         accessibilityLabel={action.label}

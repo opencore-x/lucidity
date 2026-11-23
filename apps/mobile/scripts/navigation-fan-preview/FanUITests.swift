@@ -22,6 +22,7 @@ final class FanUITests: XCTestCase {
     let barFrame = app.buttons["More"].frame
     openMenu()
     XCTAssertEqual(app.buttons["Close menu"].frame.minY, barFrame.minY, accuracy: 1)
+    XCTAssertGreaterThan(app.buttons["Teams"].frame.maxX, app.buttons["Settings"].frame.maxX + 20)
     for name in ["Teams", "Today", "Projects", "Milestones", "Journal", "Edit tab bar", "Settings"] {
       let button = app.buttons[name]
       XCTAssertTrue(button.exists, name)

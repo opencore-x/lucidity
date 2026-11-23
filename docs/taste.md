@@ -290,3 +290,7 @@ have these menu as Fan style option the way macOS does.” This applies to the
 compact mobile navigation menu; it does not change the Deck or the tablet rail.
 The shallow curve, upright labels and individual glass icon buttons are the
 implementation's interpretation, pending review of the native result.
+
+The owner called the native result “Nearly perfect” and corrected the fan to
+curve toward the right edge like macOS. Keep its bottom item anchored above More,
+with the higher items bending right and the labels upright.
