@@ -5,17 +5,19 @@ import { constants, existsSync, realpathSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
 import { join, delimiter } from 'node:path';
 import { tmpdir } from 'node:os';
-import { createHash, generateKeyPairSync, sign } from 'node:crypto';
+import { createHash, generateKeyPairSync, sign, randomUUID } from 'node:crypto';
 import { create } from 'tar';
 import type { DaemonRelease, ReleaseCatalog } from '@lucidity/shared';
 import { prepareUpdateBootstrap, assertBootstrapRuntime } from './bootstrap.js';
 import { UpdateBootstrapSchema } from './bootstrapConfig.js';
 import { UpdateJournal } from './journal.js';
-import { upgradeBootstrap, rollbackBootstrap, assertPreparedBootstrap } from './bootstrapUpgrade.js';
+import { upgradeBootstrap, rollbackBootstrap, assertPreparedBootstrap, prepareBootstrapUpgrade, bootstrapUpgradeOperations } from './bootstrapUpgrade.js';
 import { updateServicePlan } from './servicePlan.js';
 import { DaemonLease } from '../daemonLease.js';
 import { linuxBootstrapService } from './linuxBootstrapService.js';
-import { windowsBootstrapReplacement } from './windowsBootstrapReplacement.js';
+import { windowsBootstrapReplacement, windowsBootstrapMigration } from './windowsBootstrapReplacement.js';
+import { openReplacementHelper } from './replacementHelper.js';
+import { privateControlFixture } from './__fixtures__/privateControlDirectory.js';
 import type { windowsTaskRegistration, WindowsTaskState } from './windowsTaskRegistration.js';
 
 // npm's public executable entry, resolved without loading its implementation.
@@ -432,3 +434,110 @@ test('receipt-backed Windows adapter validates before registration and on alread
   await assert.rejects(adapter.start('candidate'), /configuration has changed/);
   assert.equal(registrations, 1); assert.equal(launches, 1);
 }));
+
+test('migration recovery data is durable before drain and supports abort before any candidate preparation', () => migrationFixture(async f => {
+  const journal = f.journal(), daemon = new DaemonLease(f.options.daemonDirectory);
+  const before = journal.read();
+  const options = { ...f.options, assertUnloaded: async () => { throw Error('still loaded'); },
+    fetch: async () => { throw Error('must not fetch during preparation'); } };
+  let plan: Awaited<ReturnType<typeof prepareBootstrapUpgrade>>;
+  try {
+    plan = await prepareBootstrapUpgrade(f.request, options);
+    assert.deepEqual(await prepareBootstrapUpgrade(f.request, options), plan);
+    assert.deepEqual(journal.read(), before);
+    assert.equal(await readFile(f.options.servicePath, 'utf8'), f.original);
+    await assert.rejects(access(join(f.request.candidate.directory, 'runtimes', '0.11.0')), /ENOENT/);
+  } finally { daemon.close(); journal.close(); }
+  const operations = await bootstrapUpgradeOperations(f.request, plan.receiptPath, f.options, plan.requestHash);
+  await operations.restore(); // Receipt is valid even though migration never began.
+  await operations.assertPrepared('previous');
+  await assert.rejects(operations.assertPrepared('candidate'), /ENOENT/);
+  const offline = await bootstrapUpgradeOperations(f.request, plan.receiptPath, {
+    ...f.options, fetch: async () => { throw Error('offline'); },
+  }, plan.requestHash);
+  await assert.rejects(offline.replace(), /offline/);
+  await offline.restore();
+  await offline.assertPrepared('previous');
+  const after = f.journal();
+  try { assert.deepEqual(after.read(), before); } finally { after.close(); }
+  assert.equal(await readFile(f.options.servicePath, 'utf8'), f.original);
+}));
+
+test('migration effects bind saved intent, ownership destination and immutable receipt without repairing missing data', () => migrationFixture(async f => {
+  const plan = await prepareBootstrapUpgrade(f.request, f.options);
+  for (const options of [ { ...f.options, daemonDirectory: join(f.options.daemonDirectory, 'other') },
+    { ...f.options, serviceEncoding: 'utf16le' as const }, { ...f.options, definition: () => 'different definition' } ]) {
+    await assert.rejects(bootstrapUpgradeOperations(f.request, plan.receiptPath, options, plan.requestHash), /immutable replacement intent/);
+  }
+  await assert.rejects(bootstrapUpgradeOperations(f.request, plan.receiptPath, f.options, '0'.repeat(64)), /immutable replacement intent/);
+  await assert.rejects(bootstrapUpgradeOperations({ ...f.request, candidate: { ...f.request.candidate, pollSeconds: 600 } },
+    plan.receiptPath, f.options, plan.requestHash), /immutable replacement intent/);
+  const operations = await bootstrapUpgradeOperations(f.request, plan.receiptPath, f.options, plan.requestHash);
+  const saved = await readFile(plan.receiptPath, 'utf8');
+  const changed = JSON.parse(saved); changed.oldConfig.pollSeconds = 600;
+  await writeFile(plan.receiptPath, JSON.stringify(changed));
+  for (const effect of [operations.replace, operations.restore, () => operations.assertPrepared('previous')])
+    await assert.rejects(effect(), /receipt changed/);
+  await rm(plan.receiptPath);
+  await assert.rejects(operations.restore(), /ENOENT/);
+  await assert.rejects(operations.replace(), /ENOENT/);
+  await assert.rejects(access(plan.receiptPath), /ENOENT/);
+  assert.equal(await readFile(f.options.servicePath, 'utf8'), f.original);
+  await writeFile(plan.receiptPath, saved, { mode: 0o600 });
+  // Rebinding rejects changed recovery input instead of silently adopting it.
+  await writeFile(f.request.currentConfig, JSON.stringify(changed.oldConfig));
+  await assert.rejects(operations.restore(), /configuration has changed/);
+  assert.equal(await readFile(f.options.servicePath, 'utf8'), f.original);
+}));
+
+test('Windows migration binding resumes a lost replace reply and rolls back with real durable helper state', {
+  skip: process.platform !== 'darwin' && process.platform !== 'win32',
+}, async t => {
+  const { directory } = await privateControlFixture(t, 'lucidity-migration-helper-');
+  await migrationFixture(async f => {
+    const plan = await prepareBootstrapUpgrade(f.request, f.options);
+    const intent = { id: randomUUID(), installation: f.request.candidate.directory, requestHash: plan.requestHash };
+    let state: WindowsTaskState = { version: 'absent', running: false };
+    const createTask: typeof windowsTaskRegistration = options => ({
+      inspect: async () => ({ ...state }),
+      register: version => options.withStoppedOwnership(async () => { state = { version, running: false }; return { ...state }; }),
+      start: async version => { state = { version, running: true }; return { ...state }; },
+      detach: async () => { state = { version: 'absent', running: false }; return { ...state }; },
+    });
+    const options = { sid: 'S-1-5-21-1-2-3-1001', name: 'Lucidity-Updater-S-1-5-21-1-2-3-1001', systemRoot: 'C:\\Windows',
+      migration: { request: f.request, receiptPath: plan.receiptPath, requestHash: plan.requestHash, service: f.options },
+      async withStoppedOwnership<T>(operation: () => Promise<T>) {
+        const journal = f.journal(), daemon = new DaemonLease(f.options.daemonDirectory);
+        try { return await operation(); } finally { daemon.close(); journal.close(); }
+      },
+    };
+    const native = await windowsBootstrapMigration(options, createTask);
+    const helper = await openReplacementHelper(directory, intent);
+    try {
+      await assert.rejects(helper.run({ drain: async () => {}, detach: async () => {},
+        replace: async () => { await native.replace(); throw Error('lost migration reply'); },
+        start: async () => { assert.fail('not yet'); }, verify: async () => {}, resume: async () => {},
+      }), /lost migration reply/);
+      assert.equal(helper.read().phase, 'replacing');
+    } finally { await helper.close(); }
+    assert.equal(await readFile(f.options.servicePath, 'utf8'), plan.candidate);
+    const resumed = await openReplacementHelper(directory, intent);
+    const rebound = await windowsBootstrapMigration(options, createTask);
+    try {
+      await assert.rejects(resumed.run({ drain: async () => { assert.fail('already drained'); },
+        detach: async () => { assert.fail('already detached'); }, replace: rebound.replace,
+        start: () => rebound.start('candidate'), verify: async () => { throw Error('candidate not ready'); }, resume: async () => {},
+      }), /candidate not ready/);
+      assert.equal(resumed.read().phase, 'verifying');
+      // Only scheduling/readiness are simulated; migrate/restore use real files,
+      // signed fixture catalog, npm preparation and both ownership leases.
+      state.running = false;
+      await resumed.rollback({ detach: () => rebound.detach('candidate'), restore: rebound.restore,
+        startPrevious: () => rebound.start('previous'), verifyPrevious: async () => {}, resumePrevious: async () => {},
+      });
+      assert.equal(resumed.read().phase, 'rolled_back');
+      assert.equal(await readFile(f.options.servicePath, 'utf8'), f.original);
+      assert.deepEqual(state, { version: 'previous', running: true });
+    } finally { await resumed.close(); }
+  });
+});

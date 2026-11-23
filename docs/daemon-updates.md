@@ -14,13 +14,33 @@ locks, so the caller can hold stopped ownership through registration. It refuses
 missing runtime stores rather than recreating them. Restoring the previous
 version does not require a healthy candidate config.
 
-This binding requires an existing migration receipt; it does not provision a
-replacement request or implement the replace/restore callbacks. Process-exit
-discovery, trusted callback provisioning and production activation remain open.
-Prepared-file validation is not fresh catalog approval or readiness; supervisor
-startup still enforces those checks.
+`prepareBootstrapUpgrade` now saves recovery data before the helper drains the
+service. It takes only the runtime-store lease, preserves the registered service
+and journal, and does not fetch or execute a candidate. The receipt can therefore
+restore the previous definition even when migration never started or the feed is
+offline. A receipt alone still cannot authorize launch.
 
-The bootstrap/adapter suite covers 23 distinct checks per OS. Mac passed the full
+`bootstrapUpgradeOperations` binds real migrate/restore/pre-launch callbacks to
+the request hash saved in the helper intent. The hash covers both configs,
+Node paths, definitions, daemon ownership directory and service encoding.
+Recovery refuses changed or missing receipts instead of preparing them again.
+`windowsBootstrapMigration` uses these callbacks and receipt-derived definitions;
+only native identity and stopped-process ownership remain caller-provisioned.
+Migration takes its own supervisor/daemon leases, outside the registration guard.
+Process-exit discovery, protected request provisioning and production activation
+remain open. Prepared-file validation is not fresh catalog approval or readiness;
+supervisor startup still enforces those checks.
+
+All 26 bootstrap/adapter checks now pass on each of Mac and Windows, along with
+the Mac daemon build and isolated Windows typecheck. New checks cover recovery
+preparation under live leases, early abort, offline migration, immutable intent
+and receipt rejection, and helper reopen after a lost migration reply followed
+by rollback. The helper uses real durable state and migration; scheduler and
+readiness responses remain simulated. Logs:
+`.context/bootstrap-migration-full-mac.log` and
+`.context/windows-transfer/bootstrap-migration-native.log`.
+
+The earlier receipt-validation suite covered 23 distinct checks per OS. Mac passed the full
 suite and all four affected checks after final provenance guards. Windows passed
 22 initially; the Linux fixture's Windows-path escaping assertion was corrected
 at `80f94844`, then that case and all four final receipt checks passed. Mac build
