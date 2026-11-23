@@ -567,6 +567,15 @@ Place floating controls in the scroll container’s overlay and reserve clearanc
 at the end of the scrollable content. Keep the overlay backing transparent and
 stack temporary undo controls above the entry so their touch targets do not overlap.
 
+The 23 November iPhone correction caught the same regression after the entry
+became an icon: it had moved outside the scrolling ZStack into a sibling footer.
+Keep the icon in the overlay at the leading edge, with its clearance inside the
+List. Preserve the Activity-heading scroll trigger so the shortcut remains
+available while reading the timeline. The task preview's `testTaskFooterIcons`
+now checks left alignment, the list extending behind the button, and stable
+button height while scrolling further. Those revised native assertions still
+need running on an iOS development client; type checks do not prove geometry.
+
 ## Allow clearance for custom corners inside grouped lists
 
 The 30 October follow-up showed clipped action buttons and a distorted bottom

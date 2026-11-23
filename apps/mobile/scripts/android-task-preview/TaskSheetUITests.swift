@@ -97,10 +97,15 @@ final class TaskSheetUITests: XCTestCase {
       app.buttons["Open task"].tap()
       let report = app.buttons["Report task"]
       let delete = app.buttons["Delete task"]
+      let comment = app.buttons["Write a comment…"]
       XCTAssertTrue(app.buttons["Share task"].waitForExistence(timeout: 15))
       XCTAssertFalse(report.isHittable)
       XCTAssertFalse(delete.isHittable)
+      XCTAssertFalse(comment.isHittable)
       captureDevice("task-actions-hidden-\(theme)")
+      scrollTaskTo(app, element: comment)
+      XCTAssertTrue(comment.isHittable)
+      let commentY = comment.frame.midY
       scrollTaskTo(app, element: report)
       XCTAssertTrue(delete.isHittable)
       let list = app.collectionViews.firstMatch
@@ -114,11 +119,12 @@ final class TaskSheetUITests: XCTestCase {
         XCTAssertGreaterThan(button.frame.midX, app.frame.midX)
         XCTAssertGreaterThan(button.frame.midY, app.frame.height * 0.75)
       }
-      let comment = app.buttons["Write a comment…"]
-      scrollTaskTo(app, element: comment)
       XCTAssertTrue(comment.isHittable)
       XCTAssertEqual(comment.frame.width, comment.frame.height, accuracy: 2)
-      XCTAssertLessThanOrEqual(list.frame.maxY, comment.frame.minY)
+      XCTAssertGreaterThanOrEqual(comment.frame.width, 44)
+      XCTAssertLessThan(comment.frame.midX, app.frame.midX)
+      XCTAssertGreaterThan(list.frame.maxY, comment.frame.maxY)
+      XCTAssertEqual(comment.frame.midY, commentY, accuracy: 3)
       captureDevice("task-actions-scrolled-\(theme)")
       list.swipeDown()
       XCTAssertFalse(report.isHittable)
