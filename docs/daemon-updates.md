@@ -4,6 +4,33 @@ Decision store: Lucidity task #524 (`01a17db6-fbe1-72f4-bbaa-86b28cb68f0a`), agr
 
 ## Current checkpoint, 24 November 2026
 
+`windowsBootstrapReplacement` now binds the adapter's pre-launch check to a
+durable bootstrap migration receipt and the operator-provisioned request. It
+revalidates the selected config, exact saved service definition (including UTF-16
+encoding), prepared package/release provenance, supervisor entry and Node/npm
+availability before registration or a launch retry. Native registration XML must
+also match the receipt. Validation runs without reacquiring the supervisor/daemon
+locks, so the caller can hold stopped ownership through registration. It refuses
+missing runtime stores rather than recreating them. Restoring the previous
+version does not require a healthy candidate config.
+
+This binding requires an existing migration receipt; it does not provision a
+replacement request or implement the replace/restore callbacks. Process-exit
+discovery, trusted callback provisioning and production activation remain open.
+Prepared-file validation is not fresh catalog approval or readiness; supervisor
+startup still enforces those checks.
+
+The bootstrap/adapter suite covers 23 distinct checks per OS. Mac passed the full
+suite and all four affected checks after final provenance guards. Windows passed
+22 initially; the Linux fixture's Windows-path escaping assertion was corrected
+at `80f94844`, then that case and all four final receipt checks passed. Mac build
+and isolated Windows typecheck pass. Logs: `.context/bootstrap-prepared-mac.log`,
+`.context/bootstrap-prepared-mac-final.log`,
+`.context/windows-transfer/bootstrap-prepared-native.log` and
+`.context/windows-transfer/bootstrap-prepared-final.log`. These tests use actual
+temporary package preparation and migration receipts, with simulated scheduler
+operations and Linux inspection. They are not installed-service acceptance.
+
 `stoppedOwnership` now supplies the helper's registration guard with real
 supervisor-journal and daemon SQLite leases. It validates native private-path
 permissions, pins existing directory/file identities across retries, and holds

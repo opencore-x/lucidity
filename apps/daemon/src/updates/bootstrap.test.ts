@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, mkdir, writeFile, readFile, rm, access, copyFile, symlink, readdir } from 'node:fs/promises';
+import { mkdtemp, mkdir, writeFile, readFile, rm, access, copyFile, symlink, readdir, rename } from 'node:fs/promises';
 import { constants, existsSync, realpathSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
 import { join, delimiter } from 'node:path';
@@ -11,10 +11,12 @@ import type { DaemonRelease, ReleaseCatalog } from '@lucidity/shared';
 import { prepareUpdateBootstrap, assertBootstrapRuntime } from './bootstrap.js';
 import { UpdateBootstrapSchema } from './bootstrapConfig.js';
 import { UpdateJournal } from './journal.js';
-import { upgradeBootstrap, rollbackBootstrap } from './bootstrapUpgrade.js';
+import { upgradeBootstrap, rollbackBootstrap, assertPreparedBootstrap } from './bootstrapUpgrade.js';
 import { updateServicePlan } from './servicePlan.js';
 import { DaemonLease } from '../daemonLease.js';
 import { linuxBootstrapService } from './linuxBootstrapService.js';
+import { windowsBootstrapReplacement } from './windowsBootstrapReplacement.js';
+import type { windowsTaskRegistration, WindowsTaskState } from './windowsTaskRegistration.js';
 
 // npm's public executable entry, resolved without loading its implementation.
 const npmCandidates = [process.env['TEST_NPM_CLI'], process.env['npm_execpath'], ...(process.env['PATH'] ?? '').split(delimiter)
@@ -325,3 +327,108 @@ test('Linux detached unit migration and rollback preserve daemon state with fixt
   try { for (const field of ['current', 'previous', 'clients', 'doctor', 'pending'] as const) assert.deepEqual(after.read()[field], state[field]); }
   finally { after.close(); }
 }, 'linux'));
+
+test('prepared bootstrap validation works under stopped ownership and follows forward/rollback definitions', () => migrationFixture(async f => {
+  const result = await upgradeBootstrap(f.request, f.options);
+  const journal = f.journal(), before = journal.read();
+  const daemon = new DaemonLease(f.options.daemonDirectory);
+  try {
+    await assertPreparedBootstrap(f.request, result.receiptPath, 'candidate', f.options);
+    await assert.rejects(assertPreparedBootstrap(f.request, result.receiptPath, 'previous', f.options), /definition has changed/);
+    assert.deepEqual(journal.read(), before);
+  } finally { daemon.close(); journal.close(); }
+  await rollbackBootstrap(result.receiptPath, f.options);
+  await assertPreparedBootstrap(f.request, result.receiptPath, 'previous', f.options);
+  await assert.rejects(assertPreparedBootstrap(f.request, result.receiptPath, 'candidate', f.options), /definition has changed/);
+  // Recovery of the previous version must not depend on a healthy candidate.
+  await writeFile(result.configPath, 'corrupt candidate');
+  await assertPreparedBootstrap(f.request, result.receiptPath, 'previous', f.options);
+}));
+
+test('prepared bootstrap validation rejects changed configs, definitions and missing runtime without repairing them', () => migrationFixture(async f => {
+  const result = await upgradeBootstrap(f.request, f.options);
+  const check = () => assertPreparedBootstrap(f.request, result.receiptPath, 'candidate', f.options);
+  for (const path of [f.request.currentConfig, result.configPath]) {
+    const original = await readFile(path, 'utf8');
+    await writeFile(path, JSON.stringify({ ...JSON.parse(original), pollSeconds: 600 }));
+    await assert.rejects(check(), /configuration has changed/);
+    await writeFile(path, original);
+  }
+  const service = await readFile(f.options.servicePath, 'utf8');
+  await writeFile(f.options.servicePath, 'foreign service');
+  await assert.rejects(check(), /definition has changed/);
+  assert.equal(await readFile(f.options.servicePath, 'utf8'), 'foreign service');
+  await writeFile(f.options.servicePath, service);
+  const entry = join(f.request.candidate.directory, 'runtimes', f.request.candidate.release.version, 'runtime/dist/updateService.js');
+  await rename(entry, entry + '.saved');
+  try {
+    await assert.rejects(check(), /ENOENT/);
+    await assert.rejects(access(entry), /ENOENT/);
+  } finally { await rename(entry + '.saved', entry); }
+  const provenancePath = join(f.request.candidate.directory, 'runtimes', f.request.candidate.release.version, '.lucidity-installation.json');
+  const provenance = await readFile(provenancePath, 'utf8');
+  await writeFile(provenancePath, JSON.stringify({ ...JSON.parse(provenance), artifact: `sha512-${Buffer.alloc(64).toString('base64')}` }));
+  await assert.rejects(check(), /runtime provenance/);
+  await writeFile(provenancePath, provenance);
+  const store = join(f.request.candidate.directory, 'runtimes');
+  await rename(store, store + '.saved');
+  try {
+    await assert.rejects(check(), /ENOENT/);
+    await assert.rejects(access(store), /ENOENT/);
+  } finally { await rename(store + '.saved', store); }
+  await check();
+}));
+
+test('prepared bootstrap validation binds the receipt to the trusted request, location and service encoding', () => migrationFixture(async f => {
+  f.options.serviceEncoding = 'utf16le';
+  const definition = f.options.definition;
+  f.options.definition = (...args) => '\uFEFF' + definition(...args);
+  await writeFile(f.options.servicePath, '\uFEFF' + f.original, 'utf16le');
+  const result = await upgradeBootstrap(f.request, f.options);
+  await assertPreparedBootstrap(f.request, result.receiptPath, 'candidate', f.options);
+  await assert.rejects(assertPreparedBootstrap({ ...f.request, candidate: { ...f.request.candidate, pollSeconds: 600 } },
+    result.receiptPath, 'candidate', f.options), /provisioned replacement request/);
+  const copy = join(f.request.candidate.directory, 'copied-receipt.json');
+  await copyFile(result.receiptPath, copy);
+  await assert.rejects(assertPreparedBootstrap(f.request, copy, 'candidate', f.options), /another installation/);
+  await assert.rejects(assertPreparedBootstrap(f.request, result.receiptPath, 'candidate', { ...f.options, serviceEncoding: 'utf8' }), /definition has changed/);
+  await assert.rejects(assertPreparedBootstrap(f.request, result.receiptPath, 'candidate', {
+    ...f.options, definition: () => 'unexpected definition',
+  }), /definition has changed/);
+  await assertPreparedBootstrap(f.request, result.receiptPath, 'candidate', f.options);
+}));
+
+test('receipt-backed Windows adapter validates before registration and on already-running launch retries', () => migrationFixture(async f => {
+  const result = await upgradeBootstrap(f.request, f.options);
+  const receipt = JSON.parse(await readFile(result.receiptPath, 'utf8'));
+  let state: WindowsTaskState = { version: 'absent', running: false }, launches = 0, registrations = 0;
+  // Native Task Scheduler behavior has separate acceptance coverage. Here actual
+  // migration receipts/configs/runtimes are checked across the helper boundary.
+  const createTask: typeof windowsTaskRegistration = options => ({
+    inspect: async () => ({ ...state }),
+    register: version => options.withStoppedOwnership(async () => {
+      registrations++; state = { version, running: false }; return { ...state };
+    }),
+    start: async version => { launches++; state = { version, running: true }; return { ...state }; },
+    detach: async () => { state = { version: 'absent', running: false }; return { ...state }; },
+  });
+  const options = { sid: 'S-1-5-21-1-2-3-1001', name: 'Lucidity-Updater-S-1-5-21-1-2-3-1001', systemRoot: 'C:\\Windows',
+    previous: receipt.oldService as string, candidate: receipt.nextService as string,
+    migration: { request: f.request, receiptPath: result.receiptPath, service: f.options },
+    async withStoppedOwnership<T>(operation: () => Promise<T>) {
+      const journal = f.journal(), daemon = new DaemonLease(f.options.daemonDirectory);
+      try { return await operation(); } finally { daemon.close(); journal.close(); }
+    },
+    async replace() { assert.fail('launch validation must not migrate'); },
+    async restore() { assert.fail('launch validation must not roll back'); },
+  };
+  const mismatch = windowsBootstrapReplacement({ ...options, candidate: 'foreign XML' }, createTask);
+  await assert.rejects(mismatch.start('candidate'), /registration differs/);
+  assert.equal(registrations, 0); assert.equal(launches, 0);
+  const adapter = windowsBootstrapReplacement(options, createTask);
+  await adapter.start('candidate');
+  assert.equal(registrations, 1); assert.equal(launches, 1);
+  await writeFile(result.configPath, JSON.stringify({ ...f.request.candidate, pollSeconds: 600 }));
+  await assert.rejects(adapter.start('candidate'), /configuration has changed/);
+  assert.equal(registrations, 1); assert.equal(launches, 1);
+}));
