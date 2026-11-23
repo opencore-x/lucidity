@@ -5,6 +5,8 @@ import { execFileSync } from 'node:child_process';
 import { mkdir, writeFile, readFile, rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
+import { windowsReplacementOperations } from './windowsReplacement.js';
+import { controlledReplacement } from './replacementControl.js';
 import { windowsTaskRegistration } from './windowsTaskRegistration.js';
 import { windowsUpdateServicePlan } from './windowsService.js';
 import { privateControlFixture } from './__fixtures__/privateControlDirectory.js';
@@ -61,6 +63,12 @@ test('native Windows registers, starts, refuses running/foreign tasks and restor
     // These fixture tasks own no daemon/journal. Production must supply those locks.
     withStoppedOwnership: async <T>(run: () => Promise<T>) => run() };
   const adapter = windowsTaskRegistration(options);
+  let prepared: 'previous' | 'candidate' = 'previous';
+  const operations = windowsReplacementOperations({ ...options,
+    async assertPrepared(version) { assert.equal(version, prepared); },
+    async replace() { prepared = 'candidate'; }, async restore() { prepared = 'previous'; },
+  });
+  const control = controlledReplacement('unused-while-stopped', operations);
   async function stopped() {
     const deadline = Date.now() + 15_000;
     while ((await adapter.inspect()).running) {
@@ -73,13 +81,18 @@ test('native Windows registers, starts, refuses running/foreign tasks and restor
     await adapter.register('previous'); await adapter.register('previous');
     await assert.rejects(adapter.register('candidate'));
     await assert.rejects(windowsTaskRegistration({ ...options, previous: options.previous.replace('Lucidity background computer agent', 'Unexpected description') }).inspect());
-    await adapter.start('previous');
+    await control.rollback.startPrevious();
+    await control.rollback.startPrevious(); // An already-running retry must be harmless.
     await assert.rejects(adapter.detach('previous'));
     await stopped(); assert.equal(await readFile(marker, 'utf8'), 'previous');
-    await adapter.detach('previous'); await adapter.detach('previous');
-    await adapter.register('candidate'); await adapter.start('candidate');
+    await control.forward.detach(randomUUID()); await adapter.detach('previous');
+    await control.forward.replace();
+    await adapter.register('candidate'); // Model interruption between registration and launch.
+    await control.forward.start();
     await stopped(); assert.equal(await readFile(marker, 'utf8'), 'candidate');
-    await adapter.detach('candidate'); await adapter.register('previous');
+    await control.rollback.detach(randomUUID()); await control.rollback.restore();
+    await control.rollback.startPrevious();
+    await stopped(); assert.equal(await readFile(marker, 'utf8'), 'previous');
     assert.equal((await adapter.inspect()).version, 'previous');
   } catch (error) {
     console.log('Scheduler result:', execFileSync(join(systemRoot, 'System32/WindowsPowerShell/v1.0/powershell.exe'),

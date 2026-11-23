@@ -4,6 +4,33 @@ Decision store: Lucidity task #524 (`01a17db6-fbe1-72f4-bbaa-86b28cb68f0a`), agr
 
 ## Current checkpoint, 24 November 2026
 
+The helper's start retry now reconciles registration and launch separately. A
+crash after registering a service no longer causes a retry to skip its launch.
+Forward and rollback regressions reproduced that failure before the fix at
+`3299535a`; all nine replacement-control checks pass on each OS, plus the Mac
+daemon build and isolated Windows helper typecheck. Logs:
+`.context/replacement-start-mac.log` and
+`.context/windows-transfer/replacement-start-native.log`.
+
+The Windows replacement adapter now binds the registration primitive to the
+helper's start/detach/replace/restore operations. Registration holds the supplied
+stopped-ownership guard through prepared-receipt validation, then releases it
+before launch so the supervisor can acquire its own locks. Matching registered
+retries reconcile launch; a stopped task must reprove process ownership before
+launch, while an already-running retry remains idempotent. Foreign registrations
+and changed prepared receipts fail closed. Migration callbacks still acquire
+their own ownership locks.
+
+Five Windows adapter/registration checks pass, including native helper start
+recovery after registration without launch, running retries, stopped-task detach
+and restoration/launch of the previous synthetic program. Six Mac checks pass
+with the native Windows case skipped, plus the Mac daemon build and isolated
+Windows helper typecheck. Logs: `.context/windows-replacement-mac.log` and
+`.context/windows-transfer/windows-replacement-native.log`. Native tasks are real;
+migration receipts and process-ownership callbacks are fixtures. Production still
+needs trusted callback provisioning, concrete process-exit proof, bootstrap
+receipt integration and installed-account acceptance.
+
 Windows Task Scheduler registration now has a native primitive that verifies the
 current account SID and complete normalized task definition, including actions,
 triggers and settings. It creates only an absent task, refuses a different
@@ -15,8 +42,8 @@ to production replacement or helper activation. Same-account/admin concurrent
 edits remain outside its isolation boundary. The API uses Microsoft's
 [create-only task registration](https://learn.microsoft.com/en-us/windows/win32/api/taskschd/nf-taskschd-itaskfolder-registertaskdefinition).
 
-Three Windows checks pass, including real Task Scheduler registration, launch of
-both candidate and previous synthetic programs, running/foreign-task refusal and
+At `571651dd`, three Windows checks passed, including real task registration and
+launch of both candidate and previous synthetic programs, running/foreign-task refusal and
 restoration of the previous registration. Paths include Unicode, spaces and
 apostrophes. The isolated Windows helper typecheck passes. Four Mac registration
 and definition checks pass (the native Windows case is skipped), plus the Mac
@@ -70,10 +97,10 @@ The Mac daemon build and isolated Windows helper typecheck pass. Logs:
 `.context/windows-transfer/handover-shutdown-native.log`. These tests do not
 exercise installed OS service registration or actual AI work.
 
-Next, connect the Windows registration primitive to the replacement driver
-with trusted definitions and stopped-ownership locks, implement the remaining
-native adapters, wire trusted helper activation, then test installed-account
-preservation. The current Windows launcher waits on a Node child; task
+Next, provision trusted Windows migration/receipt callbacks and concrete
+process-exit and stopped-ownership proof, implement the remaining native adapters,
+wire trusted helper activation, then test installed-account preservation. The
+current Windows launcher waits on a Node child; task
 termination alone is not proof that child exited. Native replacement must prove
 both supervisor and daemon ownership are free before changing definitions.
 Linux migration has fixture coverage but still needs native systemd acceptance.
