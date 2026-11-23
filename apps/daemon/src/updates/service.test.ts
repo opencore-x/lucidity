@@ -113,6 +113,89 @@ test('handover aborts download without activating and gives cancellation a fresh
   assert.equal(f.journal.read().current.version, '0.10.0');
 });
 
+test('handover cancellation enrolls retained reports before choosing a runtime', async t => {
+  const f = fixture(t);
+  await f.service.prepareHandover(handoverId);
+  await assert.rejects(f.service.receiveClient({ deviceId: 'iphone', releaseId: 'ios-new' }), /retained/);
+  assert.deepEqual(f.journal.read().clients, []);
+  assert.equal(f.journal.read().current.version, '0.9.5');
+  await f.service.cancelHandover(handoverId);
+  assert.deepEqual(f.journal.read().clients, [{ deviceId: 'iphone', releaseId: 'ios-new' }]);
+  assert.equal(f.journal.read().current.version, '0.10.0');
+});
+
+test('handover retains each repair once and rejects conflicting IDs before recovery', async t => {
+  const f = fixture(t, doctorCatalog);
+  await f.service.prepareHandover(handoverId);
+  await assert.rejects(f.service.receiveDoctor(repair), /retained/);
+  await assert.rejects(f.service.receiveDoctor({ ...repair }), /retained/);
+  await assert.rejects(f.service.receiveDoctor({ ...repair, deviceId: 'different-phone' }), /different request/);
+  await assert.rejects(f.service.receiveDoctor({ ...repair, accountId: 'other-account' }), /paired computer/);
+  assert.deepEqual(f.journal.read().doctor, []);
+  await f.service.cancelHandover(handoverId);
+  assert.equal(f.service.doctorStates().length, 1);
+  assert.equal(f.service.doctorStates()[0]?.phase, 'ready');
+  assert.equal(f.service.doctorStates()[0]?.deviceId, repair.deviceId);
+});
+
+test('handover discards deferred inputs when the authenticated account changes or disconnects', async t => {
+  for (const binding of [undefined, { accountId: 'different', computerId: 'computer' },
+    { accountId: 'account', computerId: 'different' }]) {
+    const f = fixture(t, doctorCatalog);
+    await f.service.prepareHandover(handoverId);
+    await assert.rejects(f.service.receiveClient({ deviceId: 'iphone', releaseId: 'ios-new' }), /retained/);
+    await assert.rejects(f.service.receiveDoctor(repair), /retained/);
+    f.options.binding = () => binding;
+    await f.service.cancelHandover(handoverId);
+    assert.deepEqual(f.journal.read().clients, []);
+    assert.deepEqual(f.journal.read().doctor, []);
+  }
+});
+
+test('handover report buffer is bounded and duplicate reports do not consume another slot', async t => {
+  const f = fixture(t);
+  await f.service.prepareHandover(handoverId);
+  for (let i = 0; i < 256; i++)
+    await assert.rejects(f.service.receiveClient({ deviceId: `phone-${i}`, releaseId: 'ios-new' }), /retained/);
+  await assert.rejects(f.service.receiveClient({ deviceId: 'phone-0', releaseId: 'ios-new' }), /retained/);
+  await assert.rejects(f.service.receiveClient({ deviceId: 'overflow', releaseId: 'ios-new' }), /Too many deferred/);
+  assert.deepEqual(f.journal.read().clients, []);
+  assert.equal(f.host.hasProcess, false);
+});
+
+test('handover never buffers an unbound device report for a later account', async t => {
+  const f = fixture(t);
+  await f.service.prepareHandover(handoverId);
+  f.options.binding = () => undefined;
+  await assert.rejects(f.service.receiveClient({ deviceId: 'iphone', releaseId: 'ios-new' }), /authenticated pairing/);
+  f.options.binding = () => ({ accountId: 'account', computerId: 'computer' });
+  await f.service.cancelHandover(handoverId);
+  assert.deepEqual(f.journal.read().clients, []);
+});
+
+test('shutdown discards deferred reports without starting recovery', async t => {
+  const f = fixture(t, doctorCatalog);
+  await f.service.prepareHandover(handoverId);
+  await assert.rejects(f.service.receiveDoctor(repair), /retained/);
+  await f.service.stop();
+  await assert.rejects(f.service.cancelHandover(handoverId), /stopping/);
+  assert.deepEqual(f.journal.read().doctor, []);
+  assert.equal(f.host.hasProcess, false);
+});
+
+test('retained repair survives an offline cancellation and finishes on the next policy poll', async t => {
+  const f = fixture(t, doctorCatalog);
+  await f.service.prepareHandover(handoverId);
+  await assert.rejects(f.service.receiveDoctor(repair), /retained/);
+  f.options.fetchCatalog = async () => { throw new Error('offline'); };
+  await assert.rejects(f.service.cancelHandover(handoverId), /offline/);
+  assert.equal(f.service.doctorStates()[0]?.phase, 'preparing');
+  assert.equal(f.service.doctorStates()[0]?.problem, 'network');
+  f.options.fetchCatalog = async () => signed(doctorCatalog);
+  await f.service.poll();
+  assert.equal(f.service.doctorStates()[0]?.phase, 'ready');
+});
+
 test('handover waits for activation to settle before draining the resulting child', async t => {
   const f = fixture(t), starting = deferred(), started = deferred();
   f.journal.recordClient({ deviceId: 'iphone', releaseId: 'ios-new' });

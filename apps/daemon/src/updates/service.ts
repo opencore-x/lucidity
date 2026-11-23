@@ -6,6 +6,11 @@ import type { RuntimeHost } from './processHost.js';
 import { verifyReleaseManifest } from './releases.js';
 import { UpdateSupervisor } from './supervisor.js';
 
+type DeferredInput = {
+  binding: string;
+  input: { kind: 'client'; value: ComputerClient } | { kind: 'doctor'; value: DoctorRelayRequest };
+};
+
 /** One serialized poll/activation loop. Device enrollment remains a separate authenticated input. */
 export class UpdateService {
   private pending?: Promise<void>;
@@ -14,6 +19,7 @@ export class UpdateService {
   private stopped?: Promise<void>;
   private handover?: { id: string; prepared: Promise<void>; cancelling?: Promise<void>; resuming: boolean };
   private cancelledHandover?: { id: string; result: Promise<void> };
+  private deferredInputs = new Map<string, DeferredInput>();
   private observed = new Map<string, ComputerClient>();
   private lastStatus?: DaemonUpdateStatus;
   constructor(private readonly options: {
@@ -45,11 +51,12 @@ export class UpdateService {
   }
 
   receiveDoctor(input: DoctorRelayRequest): Promise<void> {
-    if (this.handover) return Promise.reject(new Error('Supervisor handover owns update admission'));
     if (this.stopping) return Promise.resolve();
     const request = DoctorRelayRequestSchema.parse(input), binding = this.options.binding?.();
     if (!binding || request.accountId !== binding.accountId || request.computerId !== binding.computerId)
       return Promise.reject(new Error('Repair does not match this paired computer'));
+    if (this.handover && !this.handover.resuming)
+      return this.deferInput(`doctor:${request.id}`, { kind: 'doctor', value: request });
     // Enrollment uses the same authenticated build report as normal update checks.
     if (this.observed.size >= 256 && !this.observed.has(JSON.stringify({ deviceId: request.deviceId, releaseId: request.releaseId })))
       return Promise.reject(new Error('Too many observed device releases'));
@@ -105,10 +112,11 @@ export class UpdateService {
 
   /** The independent authenticated relay supplies these reports, never the AI room. */
   receiveClient(report: ComputerClient): Promise<void> {
-    if (this.handover) return Promise.reject(new Error('Supervisor handover owns update admission'));
     if (this.stopping) return Promise.resolve();
     const client = ComputerClientSchema.parse(report);
     const key = JSON.stringify(client);
+    if (this.handover && !this.handover.resuming)
+      return this.deferInput(`client:${key}`, { kind: 'client', value: client });
     if (this.observed.has(key)) return Promise.resolve();
     if (this.observed.size >= 256) throw new Error('Too many observed device releases');
     this.observed.set(key, client);
@@ -117,6 +125,38 @@ export class UpdateService {
     // A report arriving during download/startup must get another selection pass,
     // including when it invalidated the in-flight candidate.
     return this.pending ? this.pending.catch(() => {}).then(() => this.poll()) : this.poll();
+  }
+
+  private inputBinding(): string | undefined {
+    const binding = this.options.binding?.();
+    return binding ? JSON.stringify([binding.accountId, binding.computerId]) : undefined;
+  }
+
+  private deferInput(key: string, input: DeferredInput['input']): Promise<void> {
+    const binding = this.inputBinding(), previous = this.deferredInputs.get(key);
+    if (!binding) return Promise.reject(new Error('Cannot retain an update report without an authenticated pairing'));
+    if (previous && previous.binding === binding && JSON.stringify(previous.input) !== JSON.stringify(input))
+      return Promise.reject(new Error('Deferred repair ID belongs to a different request'));
+    if (!previous && this.deferredInputs.size >= 256)
+      return Promise.reject(new Error('Too many deferred update reports'));
+    this.deferredInputs.set(key, { binding, input });
+    // Keep the rejection contract: receipt is not confirmation of enrollment or
+    // repair, and a replaced supervisor still needs the client's normal replay.
+    return Promise.reject(new Error('Supervisor handover owns update admission; report retained for cancellation'));
+  }
+
+  private async replayDeferredInputs(): Promise<void> {
+    const inputs = [...this.deferredInputs.values()];
+    this.deferredInputs.clear();
+    for (const { binding, input } of inputs) {
+      if (this.stopping) return;
+      // Never carry a report into another account after credential rotation.
+      if (binding !== this.inputBinding()) continue;
+      try {
+        if (input.kind === 'client') await this.receiveClient(input.value);
+        else await this.receiveDoctor(input.value);
+      } catch { console.error('[updater] Deferred report needs a fresh client retry'); }
+    }
   }
 
   private enrollKnownClients() {
@@ -292,7 +332,12 @@ export class UpdateService {
       if (this.stopping) throw new Error('Update service is stopping');
       this.controller = new AbortController();
       handover.resuming = true;
-      try { await this.runPoll(); }
+      try {
+        // Apply compatibility constraints before the recovery poll can boot or
+        // resume the daemon. poll() stays parked until this batch is enrolled.
+        await this.replayDeferredInputs();
+        await this.runPoll();
+      }
       finally {
         // A failed catalog fetch returns ownership to ordinary retry/policy logic.
         this.cancelledHandover = { id, result: handover.cancelling! };
@@ -305,6 +350,7 @@ export class UpdateService {
   stop(): Promise<void> {
     if (this.stopped) return this.stopped;
     this.stopping = true;
+    this.deferredInputs.clear();
     this.controller.abort();
     return this.stopped = (async () => {
       await (this.handover?.cancelling ?? this.handover?.prepared)?.catch(() => {});
