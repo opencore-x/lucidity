@@ -2,13 +2,40 @@
 
 Decision store: Lucidity task #524 (`01a17db6-fbe1-72f4-bbaa-86b28cb68f0a`), agreed on 27 October 2026. The task keeps the product decisions and dated implementation evidence; this document keeps the current technical checkpoint. Dashboard release bubbles and the website changelog are a separate task, #523.
 
-## Current checkpoint, 23 November 2026
+## Current checkpoint, 24 November 2026
+
+The follow-up branch has durable helper coordination, authenticated discovery,
+rollback and detached Linux bootstrap migration through `a581a632`. The current
+archival change preserves completed receipts while allowing a new immutable
+request for the same installation. Old UUIDs can only read their receipts; they
+cannot execute or clear a newer transaction. Archival and active-slot release are
+atomic, and a schema-2 marker makes older helper readers fail closed after
+archival. Receipts are retained as replay protection, not pruned with artifacts.
+Daemon identity, work journals and control credentials are untouched.
+
+All 14 helper/control/archive tests pass on Mac and native Windows, including
+failed archive storage, lost acknowledgements, repeated upgrades and shutdown
+races. The Mac daemon build and isolated Windows helper typecheck pass. Logs:
+`.context/replacement-archive-suite-mac.log` and
+`.context/windows-transfer/replacement-archive-native.log`. The service operations
+in these tests remain simulated; they do not establish installed-service safety.
+
+Next, implement conditional native service stop/register/start with exact account
+and service identity checks, wire trusted helper activation, then test installed
+account preservation. The current Windows launcher waits on a Node child; task
+termination alone is not proof that child exited. Native replacement must prove
+both supervisor and daemon ownership are free before changing definitions.
+Linux migration has fixture coverage but still needs native systemd acceptance.
+Production feed/enrollment and physical reboot/mixed-device checks remain open.
+
+### Earlier implementation evidence
 
 PR [#658](https://github.com/opencore-x/lucidity/pull/658) is merged into `dev`
 at `3fe156a3`. Follow-up native checks and desktop Store-updater isolation are in
 [#662](https://github.com/opencore-x/lucidity/pull/662), based on integrated
-candidate `a8b70e37`. The stopped-service migration adapters exist for both Mac
-and Windows; Linux migration and unattended toolchain delivery remain open.
+candidate `a8b70e37`. The stopped-service migration adapters exist for Mac,
+Windows and detached Linux units; native Linux acceptance and unattended
+toolchain delivery remain open.
 
 The update service now exposes an in-process supervisor handover boundary.
 A UUID owns preparation and cancellation: preparation blocks new polls and
@@ -121,8 +148,8 @@ and held ownership. The Mac daemon build and isolated Windows typecheck pass.
 Logs are `.context/replacement-control-mac.log` and
 `.context/windows-transfer/replacement-control-native.log`. Native operations
 remain an explicit adapter contract, not implemented OS replacement. Production
-activation, conditional native stop/register/start, completed-intent archival and
-installed-account acceptance remain open.
+activation, conditional native stop/register/start and installed-account
+acceptance remain open. Completed-intent archival is described above.
 
 The runner now exposes `enableHandoverControl()` as an explicit in-process API;
 ordinary startup and bootstrap JSON cannot enable it. `serviceLifetime.ts`

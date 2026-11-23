@@ -14,6 +14,9 @@ export type ReplacementIntent = z.infer<typeof intentSchema>;
 const phaseSchema = z.enum(['draining', 'detaching', 'replacing', 'starting', 'verifying', 'resuming', 'complete',
   'rollback_detaching', 'restoring', 'rollback_starting', 'rollback_verifying', 'rollback_resuming', 'rolled_back']);
 const stateSchema = z.object({ schema: z.literal(1), intent: intentSchema, phase: phaseSchema }).strict();
+// Older helpers strictly accept schema 1. Keep a schema-2 slot marker after
+// archival so they cannot mistake a released slot for a never-used database.
+const archivedSlotSchema = z.object({ schema: z.literal(2), archived: intentSchema }).strict();
 export type ReplacementState = z.infer<typeof stateSchema>;
 
 /** All effects must be idempotent and bound to the immutable request. A returned
@@ -70,17 +73,40 @@ export async function openReplacementHelper(directory: string, raw: ReplacementI
     const path = join(directory, 'replacement.sqlite');
     await privateDatabaseFile(path);
     db = new DatabaseSync(path);
-    db.exec('PRAGMA journal_mode=DELETE; PRAGMA synchronous=FULL; CREATE TABLE IF NOT EXISTS replacement (id INTEGER PRIMARY KEY CHECK(id=1), value TEXT NOT NULL);');
+    db.exec('PRAGMA journal_mode=DELETE; PRAGMA synchronous=FULL; CREATE TABLE IF NOT EXISTS replacement (id INTEGER PRIMARY KEY CHECK(id=1), value TEXT NOT NULL); CREATE TABLE IF NOT EXISTS replacement_archive (id TEXT PRIMARY KEY, value TEXT NOT NULL);');
     const database = db;
     const row = database.prepare('SELECT value FROM replacement WHERE id=1').get() as { value: string } | undefined;
-    let state: ReplacementState = row ? stateSchema.parse(JSON.parse(row.value)) : { schema: 1, intent, phase: 'draining' };
+    const slot = row ? JSON.parse(row.value) : undefined;
+    const archivedSlot = slot?.schema === 2 ? archivedSlotSchema.parse(slot) : undefined;
+    const active = slot && !archivedSlot ? stateSchema.parse(slot) : undefined;
+    if (archivedSlot) {
+      const saved = database.prepare('SELECT value FROM replacement_archive WHERE id=?').get(archivedSlot.archived.id) as { value: string } | undefined;
+      const prior = saved && stateSchema.parse(JSON.parse(saved.value));
+      if (!prior || !['complete', 'rolled_back'].includes(prior.phase)
+        || JSON.stringify(prior.intent) !== JSON.stringify(archivedSlot.archived)) throw Error('Invalid archived slot receipt');
+      if (archivedSlot.archived.installation !== intent.installation) throw Error('Replacement installation identity changed');
+    }
+    const receipt = database.prepare('SELECT value FROM replacement_archive WHERE id=?').get(intent.id) as { value: string } | undefined;
+    let archived = Boolean(receipt);
+    let state: ReplacementState = receipt ? stateSchema.parse(JSON.parse(receipt.value))
+      : active ?? { schema: 1, intent, phase: 'draining' };
     if (JSON.stringify(state.intent) !== JSON.stringify(intent)) throw Error('Another immutable replacement intent owns this installation');
+    if (archived && (!['complete', 'rolled_back'].includes(state.phase)
+      || active?.intent.id === intent.id))
+      throw Error('Invalid archived replacement state');
+    // An archived UUID can return its receipt but can never execute again. Keep
+    // every receipt: deleting old UUIDs would allow stale requests to replay.
+    if (!active && !archived) {
+      const prior = database.prepare('SELECT value FROM replacement_archive LIMIT 1').get() as { value: string } | undefined;
+      if (prior && stateSchema.parse(JSON.parse(prior.value)).intent.installation !== intent.installation)
+        throw Error('Replacement installation identity changed');
+    }
     const write = (next: ReplacementState) => {
       const validated = stateSchema.parse(next);
       database.prepare('INSERT INTO replacement(id,value) VALUES(1,?) ON CONFLICT(id) DO UPDATE SET value=excluded.value').run(JSON.stringify(validated));
       state = validated;
     };
-    if (!row) write(state);
+    if (!active && !archived) write(state);
     let running: Promise<void> | undefined, closing: Promise<void> | undefined, closed = false;
     const execute = (steps: Record<string, { effect(): Promise<void>; next: ReplacementState['phase'] }>, terminal: ReplacementState['phase']) => {
       running = Promise.resolve().then(async () => {
@@ -95,8 +121,28 @@ export async function openReplacementHelper(directory: string, raw: ReplacementI
     };
     return {
       read(): ReplacementState { if (closed) throw Error('Replacement helper is closed'); return structuredClone(state); },
+      /** Explicit terminal acknowledgement. Preserve the receipt and release the
+       * active slot in one SQLite transaction, without touching daemon state or
+       * control credentials. A lost reply can reopen this exact intent to read
+       * or acknowledge its receipt again; execution remains forbidden. */
+      archive(): ReplacementState {
+        if (closing || closed) throw Error('Replacement helper is closing');
+        if (running) throw Error('Wait for the active replacement operation before archival');
+        if (!['complete', 'rolled_back'].includes(state.phase)) throw Error('Only a completed replacement can be archived');
+        if (!archived) {
+          database.exec('BEGIN IMMEDIATE');
+          try {
+            database.prepare('INSERT INTO replacement_archive(id,value) VALUES(?,?)').run(intent.id, JSON.stringify(state));
+            database.prepare('UPDATE replacement SET value=? WHERE id=1').run(JSON.stringify({ schema: 2, archived: intent }));
+            database.exec('COMMIT');
+          } catch (error) { database.exec('ROLLBACK'); throw error; }
+          archived = true;
+        }
+        return structuredClone(state);
+      },
       run(driver: ReplacementDriver): Promise<void> {
         if (closing || closed) return Promise.reject(Error('Replacement helper is closing'));
+        if (archived) return Promise.reject(Error('Replacement intent is archived; execution is forbidden'));
         if (['rollback_detaching', 'restoring', 'rollback_starting', 'rollback_verifying', 'rollback_resuming', 'rolled_back'].includes(state.phase))
           return Promise.reject(Error('Replacement is rolling back; forward execution is forbidden'));
         if (running) return running;
@@ -111,6 +157,7 @@ export async function openReplacementHelper(directory: string, raw: ReplacementI
       },
       rollback(driver: RollbackDriver): Promise<void> {
         if (closing || closed) return Promise.reject(Error('Replacement helper is closing'));
+        if (archived) return Promise.reject(Error('Replacement intent is archived; execution is forbidden'));
         if (running) return Promise.reject(Error('Wait for the active replacement operation before rollback'));
         // Even a lost resume reply may mean work is running. A later rollback
         // needs a new drain transaction, not restoration under this old receipt.
