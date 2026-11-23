@@ -122,10 +122,9 @@ npm run verify:npm -- --local
 
 This builds the agent and its workspace dependencies, vendors the internal
 libraries as local file dependencies with a private Zod 3 copy for MCP, writes the publishable archive to `dist/npm/`, and verifies the CLI
-and MCP server from isolated global and local installations. A local publication
-uses `npm publish dist/npm/opencorelabs-lucidity-0.9.6.tgz --access public` and may
-require browser authentication. The GitHub publishing command below avoids that
-per-release login once npm trusts the workflow.
+and MCP server from isolated global and local installations. Use the GitHub
+publishing command below for approved releases. Its OIDC authentication runs
+automatically and does not depend on a local npm login.
 The private workspace packages do not need separate npm publications. Packing now generates a version-3 `npm-shrinkwrap.json` from the clean staging package with scripts disabled and optional dependencies included. That exact lock travels inside the archive; managed installations use `npm ci` against it.
 
 For local managed-update acceptance, `npm run pack:npm -- --managed` writes a separate candidate to `dist/npm-managed/` and adds the protocol-1 managed runtime declaration. The ordinary publication workflow does not select that directory or enable managed installation. This candidate still needs bootstrap, packaged update/rollback and platform acceptance before a release can enroll computers.
@@ -176,6 +175,13 @@ gh workflow run npm-package.yml --ref main -f publish=true -f version=0.9.6
 
 Replace the example version with the new version in `npm/package.json`. Publication builds on the local Apple Silicon Mac mini (`self-hosted`, `macOS`, `ARM64`, `lucidity-mac-mini`) so the archive includes speech support, checks global and local installs on all three platforms, then publishes that same archive from a separate job. The job rejects mismatched versions, changed archive bytes and missing speech files. Ordinary check runs and tag pushes do not publish. Merging the workflow does not release anything.
 
+**Routine authentication is automatic:** the publish job runs on GitHub-hosted
+Ubuntu with `id-token: write` and npm 11.21.0. Do not make local `npm login`,
+`npm whoami` or `npm trust list` prerequisites for dispatching an approved release.
+A local 401 concerns that local account session, not the workflow's OIDC identity.
+[0.9.6 already published through OIDC](https://github.com/opencore-x/lucidity/actions/runs/44813903538/job/136780207097).
+Release authorization and the full install matrix remain required.
+
 **One-time npm setup:** [trusted publishing](https://docs.npmjs.com/trusted-publishers/) authenticates the GitHub job using OIDC. In the package settings, trust `opencore-x/lucidity`, workflow `npm-package.yml`, with direct publishing allowed and no environment name. No npm token is needed in GitHub. The equivalent [npm CLI setup](https://docs.npmjs.com/cli/v12/commands/npm-trust/) requires npm 11.15+ and an authenticated account with package write access and 2FA:
 
 ```sh
@@ -183,7 +189,21 @@ npm trust list @opencorelabs/lucidity
 npm trust github @opencorelabs/lucidity --repo opencore-x/lucidity --file npm-package.yml --allow-publish
 ```
 
-Inspect any existing trust before adding another; do not revoke unrelated publishers. Initial setup can require browser authentication. Create the trust when the next release is ready: npm expires a new configuration if its first successful publication does not happen within two days. GitHub-hosted runners must also be available; an Actions billing block prevents both verification and publication. A local `npm whoami` or dry run does not validate OIDC. That requires the first authorized release through this workflow.
+This account-authenticated setup is only for initial configuration or a confirmed
+trust repair. Inspect existing trust before adding another; preserve validated
+and unrelated publishers. npm's two-day expiry applies to a new registration
+that has not completed its first successful publish. That first success validates
+the registration; it is not a requirement to log in or recreate trust every two
+days. GitHub-hosted runners must also be available; an Actions billing block
+prevents both verification and publication. A local login or dry run does not
+validate OIDC.
+
+If an actual workflow publish fails authentication, inspect that job's error and
+verify the npm version, GitHub-hosted runner, `id-token: write`, package repository
+and exact trusted workflow filename before requesting account access. Inspect
+package settings only when needed to diagnose or repair that trust, including
+its direct-publish permission and any environment restriction. Local browser
+login alone does not repair OIDC. See the [recorded trust-expiry recovery](../docs/release-automation-handoff.md#21-november-2026-npm-096-published-and-verified).
 
 Run `node --test scripts/check-npm-release.test.mjs` to check the archive guards without publishing.
 
