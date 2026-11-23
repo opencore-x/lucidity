@@ -31,6 +31,24 @@ Process-exit discovery, protected request provisioning and production activation
 remain open. Prepared-file validation is not fresh catalog approval or readiness;
 supervisor startup still enforces those checks.
 
+The `--helper` mode now combines real Windows scheduled supervisors, private
+control discovery, authenticated drain/shutdown/resume, both ownership leases,
+receipt-bound migration and a fresh helper process after a deliberately lost
+migration reply. Both forward completion and candidate rejection followed by
+rollback pass with Node 22.17.0/npm 10.9.2 and 22.23.5/10.9.9. Each successful
+scenario removes its temporary task and directory. Run it with the same four
+toolchain paths as below, preceded by `--helper`.
+
+The fixture uses one supervisor process holding both leases, a known fixture PID
+for exit proof, an empty work drain and a synthetic identity/work marker. It does
+not establish production process discovery, real daemon/provider readiness,
+installed-account preservation or reboot acceptance. An initial run exposed a
+non-idempotent cancellation callback in the fixture; its temporary task was
+cleaned up, diagnostics retained, and both scenarios passed after matching the
+service's cached cancellation promise. Logs:
+`.context/bootstrap-native/windows-helper-combined.log` and
+`.context/bootstrap-native/windows-helper-combined-final.log`.
+
 The native toolchain harness now exercises these callbacks with a real temporary
 LaunchAgent/Task Scheduler registration, including recovery preparation while
 registered, abort before candidate preparation, independent-process retries,

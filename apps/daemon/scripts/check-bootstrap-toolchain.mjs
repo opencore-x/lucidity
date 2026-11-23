@@ -12,9 +12,11 @@ import { UpdateJournal } from '../dist/updates/journal.js';
 import { updateServicePlan } from '../dist/updates/servicePlan.js';
 import { assertWindowsTaskAbsent } from '../dist/updates/windowsBootstrapService.js';
 import { assertMacJobsAbsent } from '../dist/updates/macBootstrapService.js';
+import { DaemonLease } from '../dist/daemonLease.js';
+import { fixtureSupervisor, runBootstrapHelper } from './bootstrap-helper-acceptance.mjs';
 
-const run = (command, args) => execFileSync(command, args, {
-  encoding: 'utf8', windowsHide: true, timeout: 120_000, maxBuffer: 1024 * 1024,
+const run = (command, args, timeout = 120_000) => execFileSync(command, args, {
+  encoding: 'utf8', windowsHide: true, timeout, maxBuffer: 1024 * 1024,
 }).trim();
 const json = async path => JSON.parse(await readFile(path, 'utf8'));
 const save = (path, value) => writeFile(path, JSON.stringify(value, null, 2), { mode: 0o600 });
@@ -46,6 +48,7 @@ function options(f) {
 }
 
 async function stage(action, file) {
+  if (action === 'supervisor') return fixtureSupervisor(file);
   const f = await json(file), o = options(f);
   const request = { schema: 1, currentConfig: join(f.home, 'bootstrap.json'), previousNode: f.oldNode, candidate: f.next };
   if (action === 'prepare') {
@@ -63,6 +66,8 @@ async function stage(action, file) {
     const operation = action === 'upgrade' ? operations.replace : operations.restore;
     await operation(); await operation();
     await operations.assertPrepared(action === 'upgrade' ? 'candidate' : 'previous');
+  } else if (action === 'helper-begin' || action === 'helper-finish') {
+    await runBootstrapHelper(f, o, request, action);
   } else if (action === 'guard') {
     await assert.rejects(upgradeBootstrap(request, o), /unregister|unload/);
   } else throw Error('Unknown acceptance stage');
@@ -77,9 +82,10 @@ async function waitFor(check, description) {
   throw Error(`Timed out waiting for ${description}`);
 }
 
-async function acceptance(args) {
+async function acceptance(args, helper = false, helperRollback = false) {
   assert.ok(['win32', 'darwin'].includes(process.platform), 'Run on native Windows or macOS');
   const windows = process.platform === 'win32';
+  assert.ok(!helper || windows, 'Native helper orchestration currently requires Windows');
   assert.equal(args.length, 4, 'Usage: check-bootstrap-toolchain.mjs OLD_NODE OLD_NPM NEW_NODE NEW_NPM');
   assert.ok(args.every(isAbsolute), 'Use absolute paths to independently provisioned Node/npm');
   const [oldNode, oldNpm, newNode, newNpm] = args;
@@ -91,6 +97,15 @@ async function acceptance(args) {
   const parent = windows ? join(process.env.LOCALAPPDATA, 'LucidityAcceptance') : tmpdir();
   await mkdir(parent, { recursive: true });
   const home = await realpath(await mkdtemp(join(parent, 'bootstrap-toolchain-')));
+  if (helper) {
+    const script = `$ErrorActionPreference='Stop'
+$sid=[System.Security.Principal.WindowsIdentity]::GetCurrent().User
+$acl=New-Object System.Security.AccessControl.DirectorySecurity
+$acl.SetOwner($sid); $acl.SetAccessRuleProtection($true,$false)
+$acl.AddAccessRule((New-Object System.Security.AccessControl.FileSystemAccessRule($sid,'FullControl','ContainerInherit, ObjectInherit','None','Allow')))
+(Get-Item -LiteralPath '${home.replaceAll("'", "''")}').SetAccessControl($acl)`;
+    run(powershell, ['-NoProfile', '-NonInteractive', '-EncodedCommand', Buffer.from(script, 'utf16le').toString('base64')]);
+  }
   const sid = windows ? run(powershell, ['-NoProfile', '-NonInteractive', '-Command', '[System.Security.Principal.WindowsIdentity]::GetCurrent().User.Value']) : undefined;
   if (windows) assert.match(sid, /^S-1-5-(?:\d+-)+\d+$/);
   const uid = windows ? 0 : process.getuid();
@@ -115,7 +130,10 @@ async function acceptance(args) {
     const pkg = join(home, 'package');
     await mkdir(join(pkg, 'bin'), { recursive: true }); await mkdir(join(pkg, 'dist'));
     // This fixture proves toolchain execution, not real daemon or provider readiness.
-    const supervisor = `import fs from 'node:fs'; import path from 'node:path'; import {execFileSync} from 'node:child_process';
+    const supervisor = helper ? `import {pathToFileURL} from 'node:url';
+const config=process.argv[2]; process.argv=[process.execPath,${JSON.stringify(self)},'--stage','supervisor',config];
+await import(pathToFileURL(${JSON.stringify(self)}).href);
+` : `import fs from 'node:fs'; import path from 'node:path'; import {execFileSync} from 'node:child_process';
 const c=JSON.parse(fs.readFileSync(process.argv[2],'utf8'));
 fs.writeFileSync(path.join(c.directory,'observed.json'),JSON.stringify({node:process.version,npm:execFileSync(process.execPath,[c.npmCli,'--version'],{encoding:'utf8'}).trim(),release:c.release.version}));
 `;
@@ -136,7 +154,8 @@ fs.writeFileSync(path.join(c.directory,'observed.json'),JSON.stringify({node:pro
     const pair = generateKeyPairSync('ed25519');
     const old = { schema: 1, directory: home, channel: 'internal', feedUrl: 'https://updates.example.com/acceptance.json',
       keys: { test: pair.publicKey.export({ type: 'spki', format: 'pem' }).toString() }, release: releases[0], npmCli: oldNpm, pollSeconds: 300 };
-    const f = { home, sid, uid, task, oldNode, old, next: { ...old, npmCli: newNpm, release: releases[1] } };
+    const f = { home, sid, uid, task, oldNode, old, next: { ...old, npmCli: newNpm, release: releases[1] },
+      intent: randomUUID(), helperRollback, oldVersions, newVersions };
     const file = join(home, 'fixture.json'); await save(file, f);
     const catalog = { schema: 2, channel: 'internal', sequence: 1, issuedAt: new Date(Date.now() - 1000).toISOString(),
       expiresAt: new Date(Date.now() + 3600_000).toISOString(), minimumVersion: releases[0].version,
@@ -147,8 +166,22 @@ fs.writeFileSync(path.join(c.directory,'observed.json'),JSON.stringify({node:pro
       await save(join(home, 'catalog.json'), { keyId: 'test', payload: payload.toString('base64'), signature: sign(null, payload, pair.privateKey).toString('base64') });
     };
     await publish();
-    const child = (node, action) => run(node, [self, '--stage', action, file]);
+    const child = (node, action) => run(node, [self, '--stage', action, file], action.startsWith('helper-') ? 300_000 : 120_000);
     child(oldNode, 'prepare');
+    if (helper) {
+      new DaemonLease(join(home, 'daemon')).close();
+      child(newNode, 'plan');
+      console.log(child(newNode, 'helper-begin'));
+      console.log(child(newNode, 'helper-finish'));
+      await options(f).assertUnloaded();
+      assert.deepEqual(await json(marker), preserved);
+      console.log(JSON.stringify({ passed: true, platform: process.platform, helper: true, rollback: helperRollback,
+        oldVersions, newVersions, checks: ['real scheduled supervisors', 'authenticated drain/shutdown/resume',
+          'private paths and both ownership leases', 'real migration callbacks', 'lost reply and fresh helper process',
+          helperRollback ? 'candidate rejection and rollback' : 'forward completion', 'fixture identity/work preservation'] }));
+      passed = true;
+      return;
+    }
     const servicePath = options(f).servicePath;
     const original = await readFile(servicePath);
     const snapshot = () => { const j = new UpdateJournal(join(home, 'journal'), { ...old.release, channel: old.channel }); try { return j.read(); } finally { j.close(); } };
@@ -202,4 +235,8 @@ fs.writeFileSync(path.join(c.directory,'observed.json'),JSON.stringify({node:pro
 }
 
 if (process.argv[2] === '--stage') await stage(process.argv[3], process.argv[4]);
+else if (process.argv[2] === '--helper') {
+  await acceptance(process.argv.slice(3), true);
+  await acceptance(process.argv.slice(3), true, true);
+}
 else await acceptance(process.argv.slice(2));
