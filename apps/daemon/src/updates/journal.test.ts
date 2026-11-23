@@ -7,6 +7,8 @@ import { tmpdir } from 'node:os';
 import { spawnSync } from 'node:child_process';
 import { type DaemonReleaseManifest } from '@lucidity/shared';
 import { UpdateJournal } from './journal.js';
+// @ts-expect-error Node 22 runtime API; the repository's Node type baseline is 20.
+import { DatabaseSync } from 'node:sqlite';
 
 const pair = generateKeyPairSync('ed25519');
 const keys = { main: pair.publicKey.export({ type: 'spki', format: 'pem' }).toString() };
@@ -55,21 +57,50 @@ test('handover ownership is durable, exclusive and removed only by its explicit 
 
 test('process exit preserves handover intent and explicit cancellation independently of drain receipts', () => {
   const id = 'cd8c87f9-4450-4f5f-9929-d280bc8e2114';
-  for (const cancel of [false, true]) fixture((journal, directory) => {
+  for (const phase of ['parked', 'released', 'complete']) fixture((journal, directory) => {
     journal.close();
     const code = `import { UpdateJournal } from ${JSON.stringify(new URL('./journal.ts', import.meta.url).href)};
       const journal = new UpdateJournal(${JSON.stringify(directory)}, ${JSON.stringify(bootstrap)});
       journal.claimHandover(${JSON.stringify(id)});
-      ${cancel ? `journal.releaseHandover(${JSON.stringify(id)});` : ''}
+      ${phase !== 'parked' ? `journal.releaseHandover(${JSON.stringify(id)});` : ''}
+      ${phase === 'complete' ? `journal.completeHandoverCancellation(${JSON.stringify(id)});` : ''}
       process.exit(23);`;
     const child = spawnSync(process.execPath, ['--import', import.meta.resolve('tsx'), '--input-type=module', '-e', code],
       { encoding: 'utf8', timeout: 10_000 });
     assert.equal(child.status, 23, child.stderr);
     const recovered = new UpdateJournal(directory, bootstrap);
-    try { assert.deepEqual(recovered.read().handover, cancel ? undefined : { id }); }
+    try {
+      assert.deepEqual(recovered.read().handover, phase === 'parked' ? { id } : undefined);
+      assert.equal(recovered.handoverCancellation(id), phase === 'parked' ? undefined : phase);
+      if (phase !== 'parked') assert.throws(() => recovered.claimHandover(id), /cancelled/);
+    }
     finally { recovered.close(); }
   });
 });
+
+test('handover cancellation receipt and ownership release commit atomically', () => fixture((journal, directory) => {
+  const id = 'cd8c87f9-4450-4f5f-9929-d280bc8e2114';
+  journal.claimHandover(id);
+  const db = new DatabaseSync(join(directory, 'updates.sqlite'));
+  try {
+    db.exec("CREATE TRIGGER fail_release BEFORE UPDATE ON journal BEGIN SELECT RAISE(ABORT, 'simulated journal write failure'); END;");
+    assert.throws(() => journal.releaseHandover(id), /simulated journal write failure/);
+    assert.deepEqual(journal.read().handover, { id });
+    assert.equal(journal.handoverCancellation(id), undefined);
+    assert.throws(() => journal.completeHandoverCancellation(id), /not released/);
+    db.exec('DROP TRIGGER fail_release');
+    journal.releaseHandover(id);
+    assert.equal(journal.handoverCancellation(id), 'released');
+    journal.completeHandoverCancellation(id);
+    journal.completeHandoverCancellation(id);
+  } finally { db.close(); }
+  journal.close();
+  const reopened = new UpdateJournal(directory, bootstrap);
+  try {
+    assert.equal(reopened.handoverCancellation(id), 'complete');
+    assert.throws(() => reopened.claimHandover(id), /cancelled/);
+  } finally { reopened.close(); }
+}));
 
 test('healthy activation retains a previous version and only opens admission after readiness', () => fixture((journal) => {
   staged(journal);

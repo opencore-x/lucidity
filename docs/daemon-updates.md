@@ -4,6 +4,26 @@ Decision store: Lucidity task #524 (`01a17db6-fbe1-72f4-bbaa-86b28cb68f0a`), agr
 
 ## Current checkpoint, 24 November 2026
 
+Handover cancellation now retains durable replay receipts. Releasing journal
+ownership and recording an incomplete cancellation commit together; successful
+policy recovery records completion separately. After restart, a completed reply
+can be replayed without touching a newer handover, while an interrupted recovery
+must run policy checks again. Shutdown or failed recovery cannot create a success
+receipt. Cancelled UUIDs cannot prepare another handover. Receipts are retained in
+an additive SQLite table; the normal journal document stays compatible with old
+readers. Older executables do not implement these replay guarantees, and
+cancellations that predate receipts remain unrecognized rather than inferred.
+
+The lost-reply regression failed before the fix. The complete service/journal
+suites then passed 60 Mac and 61 Windows checks, followed by seven final affected
+checks per OS, including authenticated reply replay, abrupt process exit, atomic
+write failure and rejection of newer-owner takeover. Build/typechecks pass.
+The first Windows attempt lacked a test source dependency; the isolated source
+set was restored before its passing run. This is isolated journal/service
+coverage, not installed-account acceptance. Logs: `.context/cancel-replay-before.log`,
+`.context/cancel-replay-mac-full.log`, `.context/cancel-replay-mac-final.log` and
+`.context/windows-transfer/cancel-replay-final.log` and `cancel-replay-focused.log`.
+
 Replacement verification now waits for delayed supervisor control publication
 after native launch, using one deadline for discovery and authenticated prepare.
 Only a missing path is retried, with native identity checked each time; invalid

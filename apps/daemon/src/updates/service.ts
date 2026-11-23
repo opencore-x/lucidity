@@ -330,6 +330,18 @@ export class UpdateService {
   /** Replays a lost cancel reply without disturbing a newer handover owner. */
   cancelHandover(id: string): Promise<void> {
     if (this.cancelledHandover?.id === id) return this.cancelledHandover.result;
+    let receipt: ReturnType<UpdateJournal['handoverCancellation']>;
+    try { receipt = this.options.journal.handoverCancellation(id); }
+    catch (error) { return Promise.reject(error); }
+    // A durable successful reply is historical: replay it without touching a
+    // newer owner, polling, admission or the current runtime.
+    if (receipt === 'complete') return Promise.resolve();
+    if (!this.handover && receipt === 'released') {
+      // A crash after durable release but before successful recovery leaves an
+      // uncertain cancellation. Explicit retry must run normal policy recovery;
+      // the release receipt alone cannot claim successful admission.
+      this.handover = { id, prepared: Promise.resolve(), resuming: false };
+    }
     const handover = this.handover;
     if (!handover || handover.id !== id) return Promise.reject(new Error('Handover owner does not match'));
     if (handover.cancelling) return handover.cancelling;
@@ -337,7 +349,7 @@ export class UpdateService {
       // Even failed drain/exit needs the normal recovery path, never a blind resume.
       await handover.prepared.catch(() => {});
       if (this.stopping) throw new Error('Update service is stopping');
-      try { this.options.journal.releaseHandover(id); }
+      try { if (receipt !== 'released') this.options.journal.releaseHandover(id); }
       catch (error) {
         // Nothing resumed. Retain ownership and let the caller retry a failed
         // durable cancellation without reusing a successful drain as admission.
@@ -352,6 +364,8 @@ export class UpdateService {
         this.status('checking');
         await this.replayDeferredInputs();
         await this.runPoll();
+        if (this.stopping) throw new Error('Update service stopped during handover recovery');
+        this.options.journal.completeHandoverCancellation(id);
       }
       finally {
         // A failed catalog fetch returns ownership to ordinary retry/policy logic.

@@ -70,6 +70,10 @@ export class UpdateJournal {
       this.db = new DatabaseSync(path);
       chmodSync(path, 0o600);
       this.db.exec('PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL; CREATE TABLE IF NOT EXISTS journal (id INTEGER PRIMARY KEY CHECK(id=1), value TEXT NOT NULL);');
+      // Keep replay receipts outside the versioned state document. Completed
+      // cancellation must remain recognizable after supervisor restart, without
+      // adding fields that prevent a previous bootstrap reading normal state.
+      this.db.exec("CREATE TABLE IF NOT EXISTS handover_cancellations (id TEXT PRIMARY KEY, phase TEXT NOT NULL CHECK(phase IN ('released','complete')));");
       if (!this.db.prepare('SELECT id FROM journal WHERE id=1').get()) {
         this.write({ schema: 1, channel: bootstrap.channel, current: { version: bootstrap.version, stateEpoch: bootstrap.stateEpoch },
           previous: null, policy: null, clients: [], doctor: [], checkpoint: null, failedVersions: [], lastFailure: null, pending: null });
@@ -99,6 +103,7 @@ export class UpdateJournal {
 
   claimHandover(id: string): void {
     z.string().uuid().parse(id);
+    if (this.handoverCancellation(id)) throw new Error('Handover was already cancelled');
     const state = this.read();
     if (state.handover) {
       if (state.handover.id !== id) throw new Error('Another handover owns the update journal');
@@ -111,7 +116,26 @@ export class UpdateJournal {
   releaseHandover(id: string): void {
     const { handover, ...state } = this.read();
     if (!handover || handover.id !== id) throw new Error('Handover journal owner does not match');
-    this.write(state);
+    this.db.exec('BEGIN IMMEDIATE');
+    try {
+      this.db.prepare("INSERT INTO handover_cancellations(id,phase) VALUES(?,'released')").run(id);
+      this.write(state);
+      this.db.exec('COMMIT');
+    } catch (error) { this.db.exec('ROLLBACK'); throw error; }
+  }
+
+  /** Released means recovery may have admitted work, not that it succeeded.
+   * Retain every UUID so stale prepare/cancel requests cannot execute again. */
+  handoverCancellation(id: string): 'released' | 'complete' | undefined {
+    z.string().uuid().parse(id);
+    const row = this.db.prepare('SELECT phase FROM handover_cancellations WHERE id=?').get(id) as { phase: unknown } | undefined;
+    return row && z.enum(['released', 'complete']).parse(row.phase);
+  }
+
+  completeHandoverCancellation(id: string): void {
+    if (!this.handoverCancellation(id) || this.read().handover)
+      throw new Error('Handover cancellation has not released ownership');
+    this.db.prepare("UPDATE handover_cancellations SET phase='complete' WHERE id=?").run(id);
   }
 
   acceptManifest(raw: string, keys: Readonly<Record<string, string>>, now = Date.now()): void {

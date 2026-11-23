@@ -69,6 +69,86 @@ const handoverId = 'cd8c87f9-4450-4f5f-9929-d280bc8e2114';
 const otherHandoverId = '89266b87-41a8-46ee-818a-2083b9916711';
 const turn = () => new Promise<void>(resolve => setImmediate(resolve));
 
+test('completed cancellation survives service and journal restart without disturbing a newer handover', async t => {
+  const f = fixture(t);
+  await f.service.prepareHandover(handoverId);
+  await f.service.cancelHandover(handoverId);
+  await f.service.stop(); f.journal.close();
+  const journal = new UpdateJournal(f.directory, { version: '0.9.5', stateEpoch: 1, channel: 'stable' });
+  const service = new UpdateService({ ...f.options, journal });
+  try {
+    await service.prepareHandover(otherHandoverId);
+    const events = [...f.events];
+    await service.cancelHandover(handoverId); // Original reply was lost before restart.
+    const control = await startHandoverControl(service);
+    try { await waitForHandover(control.descriptor, 'cancel', handoverId, 5000); }
+    finally { await control.close(); }
+    assert.deepEqual(f.events, events);
+    assert.deepEqual(journal.read().handover, { id: otherHandoverId });
+    assert.equal(f.gate.accepting, false);
+    await service.cancelHandover(otherHandoverId);
+    await assert.rejects(service.prepareHandover(handoverId), /cancelled/);
+  } finally { await service.stop(); journal.close(); }
+});
+
+test('incomplete cancellation replay cannot take a newer handover owner after restart', async t => {
+  const f = fixture(t);
+  await f.service.prepareHandover(handoverId);
+  f.journal.releaseHandover(handoverId);
+  await f.service.stop(); f.journal.close();
+  const journal = new UpdateJournal(f.directory, { version: '0.9.5', stateEpoch: 1, channel: 'stable' });
+  const service = new UpdateService({ ...f.options, journal });
+  try {
+    await service.prepareHandover(otherHandoverId);
+    const events = [...f.events];
+    await assert.rejects(service.cancelHandover(handoverId), /owner/);
+    assert.deepEqual(f.events, events);
+    assert.deepEqual(journal.read().handover, { id: otherHandoverId });
+    assert.equal(journal.handoverCancellation(handoverId), 'released');
+  } finally { await service.stop(); journal.close(); }
+});
+
+test('interrupted cancellation replays policy recovery after restart and never treats release as success', async t => {
+  const f = fixture(t);
+  await f.service.prepareHandover(handoverId);
+  f.journal.releaseHandover(handoverId); // Crash boundary before recovery or its reply.
+  await f.service.stop(); f.journal.close();
+  for (const offline of [true, false]) {
+    const journal = new UpdateJournal(f.directory, { version: '0.9.5', stateEpoch: 1, channel: 'stable' });
+    let requests = 0;
+    const service = new UpdateService({ ...f.options, journal, fetchCatalog: async signal => {
+      requests++;
+      if (offline) throw Error('catalog offline');
+      return f.options.fetchCatalog(signal);
+    } });
+    try {
+      assert.equal(journal.handoverCancellation(handoverId), 'released');
+      assert.equal(requests, 0);
+      if (offline) {
+        await assert.rejects(service.cancelHandover(handoverId), /catalog offline/);
+        assert.equal(journal.handoverCancellation(handoverId), 'released');
+      } else {
+        await service.cancelHandover(handoverId);
+        assert.equal(journal.handoverCancellation(handoverId), 'complete');
+        assert.equal(f.gate.accepting, true);
+      }
+      assert.equal(requests, 1);
+    } finally { await service.stop(); journal.close(); }
+  }
+});
+
+test('shutdown after cancellation releases ownership cannot persist a successful recovery receipt', async t => {
+  const f = fixture(t), fetching = deferred(), finish = deferred();
+  await f.service.prepareHandover(handoverId);
+  f.options.fetchCatalog = async () => { fetching.resolve(); await finish.promise; return signed(catalog); };
+  const cancelled = assert.rejects(f.service.cancelHandover(handoverId), /stopped during handover recovery/);
+  await fetching.promise;
+  const stopped = f.service.stop();
+  finish.resolve(); await cancelled; await stopped;
+  assert.equal(f.journal.handoverCancellation(handoverId), 'released');
+  assert.equal(f.host.hasProcess, false);
+});
+
 test('lifetime shutdown closes helper control but retains the journal until active work drains', async t => {
   const f = fixture(t), finish = f.gate.enter(), disconnected = deferred();
   let control: Awaited<ReturnType<typeof startHandoverControl>> | undefined;
