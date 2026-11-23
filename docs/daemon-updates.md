@@ -4,6 +4,31 @@ Decision store: Lucidity task #524 (`01a17db6-fbe1-72f4-bbaa-86b28cb68f0a`), agr
 
 ## Current checkpoint, 24 November 2026
 
+`stoppedOwnership` now supplies the helper's registration guard with real
+supervisor-journal and daemon SQLite leases. It validates native private-path
+permissions, pins existing directory/file identities across retries, and holds
+both locks through independent process-exit proof and the guarded mutation.
+Missing, aliased, hard-linked or replaced ownership files fail closed; acquisition
+does not provision files or change permissions. Partial acquisition, proof failure
+and mutation failure release the acquired locks. The guard never opens or rewrites
+the update journal itself. Use it only beneath installer-trusted paths; concurrent
+same-account/admin path mutation is outside the private-control trust boundary.
+
+This is a reusable guard, not production activation. Trusted provisioning must
+still bind exact installation paths and an independent launcher/supervisor/daemon
+exit check, including orphan children. A live child may release both locks before
+exiting. Bootstrap migration callbacks must continue acquiring their own locks,
+rather than being nested inside this guard. Linux private-path validation remains
+unsupported pending native ACL acceptance.
+
+All 12 focused lease/guard/Windows-adapter checks pass on Mac and Windows,
+including a separate child that releases both locks but remains alive until an
+explicit exit. The Mac daemon build and isolated Windows typecheck pass. Logs:
+`.context/stopped-ownership-mac.log` and
+`.context/windows-transfer/stopped-ownership-native.log`. These checks use
+temporary journals and child processes; they do not exercise installed services
+or establish production process discovery. No installed services were changed.
+
 The helper's start retry now reconciles registration and launch separately. A
 crash after registering a service no longer causes a retry to skip its launch.
 Forward and rollback regressions reproduced that failure before the fix at
@@ -97,8 +122,8 @@ The Mac daemon build and isolated Windows helper typecheck pass. Logs:
 `.context/windows-transfer/handover-shutdown-native.log`. These tests do not
 exercise installed OS service registration or actual AI work.
 
-Next, provision trusted Windows migration/receipt callbacks and concrete
-process-exit and stopped-ownership proof, implement the remaining native adapters,
+Next, provision trusted Windows migration/receipt callbacks, bind the ownership
+guard to concrete process-exit proof, implement the remaining native adapters,
 wire trusted helper activation, then test installed-account preservation. The
 current Windows launcher waits on a Node child; task
 termination alone is not proof that child exited. Native replacement must prove
