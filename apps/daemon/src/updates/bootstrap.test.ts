@@ -318,7 +318,7 @@ test('Linux detached unit migration and rollback preserve daemon state with fixt
   const result = await upgradeBootstrap(f.request, f.options);
   const contents = await readFile(f.options.servicePath, 'utf8');
   assert.match(contents, /Description=Lucidity computer updater/);
-  assert.ok(contents.includes(result.configPath));
+  assert.ok(contents.includes(result.configPath.replaceAll('\\', '\\\\'))); // systemd escapes Windows fixture paths.
   assert.equal(await rollbackBootstrap(result.receiptPath, f.options), f.request.currentConfig);
   assert.equal(await readFile(f.options.servicePath, 'utf8'), f.original);
   const after = f.journal();
