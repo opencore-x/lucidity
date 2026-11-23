@@ -11,7 +11,8 @@ const intentSchema = z.object({
   requestHash: z.string().regex(/^[a-f0-9]{64}$/),
 }).strict();
 export type ReplacementIntent = z.infer<typeof intentSchema>;
-const phaseSchema = z.enum(['draining', 'detaching', 'replacing', 'starting', 'verifying', 'resuming', 'complete']);
+const phaseSchema = z.enum(['draining', 'detaching', 'replacing', 'starting', 'verifying', 'resuming', 'complete',
+  'rollback_detaching', 'restoring', 'rollback_starting', 'rollback_verifying', 'rollback_resuming', 'rolled_back']);
 const stateSchema = z.object({ schema: z.literal(1), intent: intentSchema, phase: phaseSchema }).strict();
 export type ReplacementState = z.infer<typeof stateSchema>;
 
@@ -29,6 +30,16 @@ export type ReplacementDriver = {
   start(): Promise<void>;
   verify(id: string): Promise<void>;
   resume(id: string): Promise<void>;
+};
+
+/** Restore is conditional on the exact saved old/new definitions. It must not
+ * reset the daemon journal, identity, work receipts or catalog replay protection. */
+export type RollbackDriver = {
+  detach(id: string): Promise<void>;
+  restore(): Promise<void>;
+  startPrevious(): Promise<void>;
+  verifyPrevious(id: string): Promise<void>;
+  resumePrevious(id: string): Promise<void>;
 };
 
 async function privateDatabaseFile(path: string) {
@@ -71,25 +82,49 @@ export async function openReplacementHelper(directory: string, raw: ReplacementI
     };
     if (!row) write(state);
     let running: Promise<void> | undefined, closing: Promise<void> | undefined, closed = false;
+    const execute = (steps: Record<string, { effect(): Promise<void>; next: ReplacementState['phase'] }>, terminal: ReplacementState['phase']) => {
+      running = Promise.resolve().then(async () => {
+        while (state.phase !== terminal) {
+          const step = steps[state.phase];
+          if (!step) throw Error('Replacement direction does not match durable state');
+          await step.effect();
+          write({ ...state, phase: step.next });
+        }
+      }).finally(() => { running = undefined; });
+      return running;
+    };
     return {
       read(): ReplacementState { if (closed) throw Error('Replacement helper is closed'); return structuredClone(state); },
       run(driver: ReplacementDriver): Promise<void> {
         if (closing || closed) return Promise.reject(Error('Replacement helper is closing'));
+        if (['rollback_detaching', 'restoring', 'rollback_starting', 'rollback_verifying', 'rollback_resuming', 'rolled_back'].includes(state.phase))
+          return Promise.reject(Error('Replacement is rolling back; forward execution is forbidden'));
         if (running) return running;
-        running = Promise.resolve().then(async () => {
-          while (state.phase !== 'complete') {
-            const phase = state.phase;
-            const steps = {
-              draining: () => driver.drain(intent.id), detaching: () => driver.detach(intent.id),
-              replacing: () => driver.replace(), starting: () => driver.start(),
-              verifying: () => driver.verify(intent.id), resuming: () => driver.resume(intent.id),
-            };
-            await steps[phase]();
-            const phases = phaseSchema.options;
-            write({ ...state, phase: phases[phases.indexOf(phase) + 1]! });
-          }
-        }).finally(() => { running = undefined; });
-        return running;
+        return execute({
+          draining: { effect: () => driver.drain(intent.id), next: 'detaching' },
+          detaching: { effect: () => driver.detach(intent.id), next: 'replacing' },
+          replacing: { effect: () => driver.replace(), next: 'starting' },
+          starting: { effect: () => driver.start(), next: 'verifying' },
+          verifying: { effect: () => driver.verify(intent.id), next: 'resuming' },
+          resuming: { effect: () => driver.resume(intent.id), next: 'complete' },
+        }, 'complete');
+      },
+      rollback(driver: RollbackDriver): Promise<void> {
+        if (closing || closed) return Promise.reject(Error('Replacement helper is closing'));
+        if (running) return Promise.reject(Error('Wait for the active replacement operation before rollback'));
+        // Even a lost resume reply may mean work is running. A later rollback
+        // needs a new drain transaction, not restoration under this old receipt.
+        if (['resuming', 'complete'].includes(state.phase))
+          return Promise.reject(Error('Admission may have resumed; rollback requires a new handover'));
+        if (['draining', 'detaching', 'replacing', 'starting', 'verifying'].includes(state.phase))
+          write({ ...state, phase: 'rollback_detaching' });
+        return execute({
+          rollback_detaching: { effect: () => driver.detach(intent.id), next: 'restoring' },
+          restoring: { effect: () => driver.restore(), next: 'rollback_starting' },
+          rollback_starting: { effect: () => driver.startPrevious(), next: 'rollback_verifying' },
+          rollback_verifying: { effect: () => driver.verifyPrevious(intent.id), next: 'rollback_resuming' },
+          rollback_resuming: { effect: () => driver.resumePrevious(intent.id), next: 'rolled_back' },
+        }, 'rolled_back');
       },
       close(): Promise<void> {
         if (!closing) closing = Promise.resolve().then(async () => {

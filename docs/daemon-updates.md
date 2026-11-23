@@ -98,6 +98,18 @@ pass. Native stop/register/start adapters still need to implement the driver's
 identity and drain postconditions before production activation. This coordinator
 alone does not replace an OS service.
 
+Explicit rollback now persists its direction before any rollback effect. It
+revalidates detachment, restores only through the driver's conditional old/new
+receipt check, starts and verifies the previous supervisor, then resumes it.
+Forward execution is forbidden after rollback starts. Rollback under the old
+handover is rejected once resume may have run, including a lost resume reply;
+that case needs a fresh handover. Seven helper tests pass on each native OS,
+including actual helper process death after a replacement/restore effect but
+before its phase receipt. These effects use disposable fixtures, not OS services.
+The Mac build and isolated Windows typecheck pass. Logs are
+`.context/replacement-rollback-mac.log` and
+`.context/windows-transfer/replacement-rollback-native.log`.
+
 The runner now exposes `enableHandoverControl()` as an explicit in-process API;
 ordinary startup and bootstrap JSON cannot enable it. `serviceLifetime.ts`
 coalesces concurrent publication and shutdown, closes a late-published endpoint
