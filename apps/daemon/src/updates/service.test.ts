@@ -138,6 +138,18 @@ test('handover retains each repair once and rejects conflicting IDs before recov
   assert.equal(f.service.doctorStates()[0]?.deviceId, repair.deviceId);
 });
 
+test('replay cannot use pre-handover current status to reject a newly queued repair', async t => {
+  const f = fixture(t, doctorCatalog);
+  await f.service.poll();
+  await f.service.prepareHandover(handoverId);
+  await assert.rejects(f.service.receiveDoctor(repair), /retained/);
+  await assert.rejects(f.service.receiveClient({ deviceId: 'ipad', releaseId: 'ios-new' }), /retained/);
+  await f.service.cancelHandover(handoverId);
+  assert.equal(f.service.doctorStates()[0]?.phase, 'ready');
+  assert.equal(f.journal.read().current.version, '0.10.0');
+  assert.equal(f.journal.read().clients.length, 2);
+});
+
 test('handover discards deferred inputs when the authenticated account changes or disconnects', async t => {
   for (const binding of [undefined, { accountId: 'different', computerId: 'computer' },
     { accountId: 'account', computerId: 'different' }]) {

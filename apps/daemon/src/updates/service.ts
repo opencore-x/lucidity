@@ -335,6 +335,7 @@ export class UpdateService {
       try {
         // Apply compatibility constraints before the recovery poll can boot or
         // resume the daemon. poll() stays parked until this batch is enrolled.
+        this.status('checking');
         await this.replayDeferredInputs();
         await this.runPoll();
       }
