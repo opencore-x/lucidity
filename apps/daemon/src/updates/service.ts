@@ -35,7 +35,12 @@ export class UpdateService {
     binding?: () => { accountId: string; computerId: string } | undefined;
     liveCapabilities?: () => { computerId: string; features: readonly string[] } | undefined;
     onStatus?: (status: DaemonUpdateStatus) => void;
-  }) {}
+  }) {
+    const owner = options.journal.read().handover;
+    // A fresh process must prove exit again; a saved owner is not a drain receipt.
+    // Keep failed preparation parked until its owner explicitly cancels it.
+    if (owner) void this.prepareHandover(owner.id).catch(() => {});
+  }
 
   private repairs(): DoctorProgress[] {
     const binding = this.options.binding?.();
@@ -304,6 +309,8 @@ export class UpdateService {
       return this.handover.prepared;
     }
     if (this.cancelledHandover?.id === id) return Promise.reject(new Error('Handover was already cancelled'));
+    try { this.options.journal.claimHandover(id); }
+    catch (error) { return Promise.reject(error); }
     const pending = this.pending;
     // Install ownership synchronously, before abort handlers or subsequent polls.
     const handover = this.handover = { id, prepared: Promise.resolve(), resuming: false };
@@ -330,6 +337,13 @@ export class UpdateService {
       // Even failed drain/exit needs the normal recovery path, never a blind resume.
       await handover.prepared.catch(() => {});
       if (this.stopping) throw new Error('Update service is stopping');
+      try { this.options.journal.releaseHandover(id); }
+      catch (error) {
+        // Nothing resumed. Retain ownership and let the caller retry a failed
+        // durable cancellation without reusing a successful drain as admission.
+        handover.cancelling = undefined;
+        throw error;
+      }
       this.controller = new AbortController();
       handover.resuming = true;
       try {

@@ -25,6 +25,9 @@ const JournalSchema = z.object({
   doctor: z.array(DoctorProgressSchema).max(256).default([]),
   failedVersions: z.array(DaemonVersionSchema),
   lastFailure: z.enum(['startup', 'recovery']).nullable(),
+  // Present only while replacement owns admission. Older strict readers refuse
+  // this state instead of silently booting through an unfinished handover.
+  handover: z.object({ id: z.string().uuid() }).strict().optional(),
   pending: z.object({
     previous: InstalledSchema,
     release: DaemonReleaseSchema,
@@ -92,6 +95,23 @@ export class UpdateJournal {
   private write(state: UpdateJournalState): void {
     const value = JSON.stringify(JournalSchema.parse(state));
     this.db.prepare('INSERT INTO journal(id,value) VALUES(1,?) ON CONFLICT(id) DO UPDATE SET value=excluded.value').run(value);
+  }
+
+  claimHandover(id: string): void {
+    z.string().uuid().parse(id);
+    const state = this.read();
+    if (state.handover) {
+      if (state.handover.id !== id) throw new Error('Another handover owns the update journal');
+      return;
+    }
+    this.write({ ...state, handover: { id } });
+  }
+
+  /** Persist explicit cancellation before any recovery path can admit work. */
+  releaseHandover(id: string): void {
+    const { handover, ...state } = this.read();
+    if (!handover || handover.id !== id) throw new Error('Handover journal owner does not match');
+    this.write(state);
   }
 
   acceptManifest(raw: string, keys: Readonly<Record<string, string>>, now = Date.now()): void {

@@ -20,6 +20,17 @@ Cancellation rechecks signed policy through the normal boot/update path; a faile
 fetch returns to ordinary retry behavior with cached restrictions. The latest
 cancel result can be replayed without cancelling a newer owner.
 
+Handover ownership is now persisted in the existing SQLite journal before
+preparation changes admission. A restarted supervisor stays parked and must prove
+child exit again; the saved UUID is not a successful drain receipt. Shutdown keeps
+the owner. Explicit cancellation removes it durably before signed-policy recovery
+can resume work, so a crash after that cancellation may recover normally. A failed
+journal write cannot authorize preparation or cancellation. Older strict journal
+readers reject a pending handover instead of starting through it; cancellation
+removes the temporary field entirely. A future replacement helper must use a
+supervisor that understands this state and still needs its own durable service
+replacement/rollback receipts. No external handover command is enabled yet.
+
 Reports arriving during preparation are still rejected as unprocessed, but up to
 256 distinct authenticated device/Doctor reports are retained in memory for
 cancellation. Cancellation replays them before runtime selection, preserving
@@ -42,7 +53,7 @@ PID after cancellation. Logs are `.context/handover-replay-mac-final.log` and
 `.context/windows-transfer/handover-replay-final.log`. These source-level checks
 do not refresh the older packaged-provider acceptance evidence below.
 It is not connected to an external helper or OS service replacement yet. The
-helper still needs authenticated local control, durable transition recovery,
+helper still needs authenticated local control, durable OS replacement recovery,
 and native stop/register/start acceptance. No unattended delivery is enabled by
 this API.
 
