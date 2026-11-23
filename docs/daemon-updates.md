@@ -88,6 +88,16 @@ transferred helper modules; it is not a fresh full-daemon build or packaged-prov
 run. Neither discovery nor the permissions primitive enables the production
 runner, installs a replacement service or proves installed-account acceptance.
 
+`replacementHelper.ts` adds a separate-process coordination boundary with a
+private SQLite intent/phase record and an OS-released helper lock. The immutable
+request digest cannot be replaced by a competing request. Each verified effect
+advances one durable phase; a lost reply retries that same idempotent boundary.
+Three tests pass on Mac and Windows, covering every forward boundary, concurrent
+helpers, reopen and shutdown. The Mac build and isolated Windows helper typecheck
+pass. Native stop/register/start adapters still need to implement the driver's
+identity and drain postconditions before production activation. This coordinator
+alone does not replace an OS service.
+
 The runner now exposes `enableHandoverControl()` as an explicit in-process API;
 ordinary startup and bootstrap JSON cannot enable it. `serviceLifetime.ts`
 coalesces concurrent publication and shutdown, closes a late-published endpoint
