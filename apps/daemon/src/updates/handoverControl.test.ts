@@ -158,3 +158,31 @@ test('a slow incomplete request body is closed without invoking the service', as
   });
   assert.equal(f.calls.length, 0);
 });
+
+test('cancellation invalidates a prepared reply still being assembled', async t => {
+  let cancellations = 0;
+  const control = await startHandoverControl({
+    async prepareHandover() {}, async cancelHandover() { cancellations++; },
+  });
+  t.after(() => control.close());
+  const { createConnection } = await import('node:net');
+  const response = await new Promise<string>((resolve, reject) => {
+    const socket = createConnection({ host: '127.0.0.1', port: control.descriptor.port });
+    const chunks: Buffer[] = [];
+    socket.setTimeout(5000, () => socket.destroy(Error('Pipelined request timed out')));
+    socket.on('data', chunk => chunks.push(chunk));
+    socket.once('error', reject);
+    socket.once('end', () => resolve(Buffer.concat(chunks).toString()));
+    socket.once('connect', () => {
+      const messages = ['prepare', 'cancel'].map(action => {
+        const body = JSON.stringify({ ...command(control.descriptor), action });
+        return `POST /handover HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Type: application/json\r\nContent-Length: ${Buffer.byteLength(body)}\r\n${signatureHeader}: ${sign(control.descriptor.key, 'request', body)}\r\n\r\n${body}`;
+      });
+      socket.write(messages.join(''));
+    });
+  });
+  assert.equal(cancellations, 1);
+  const [headers, body] = response.split('\r\n\r\n');
+  const length = Number(/content-length: (\d+)/i.exec(headers!)![1]);
+  assert.equal(JSON.parse(body!.slice(0, length)).state, 'pending');
+});

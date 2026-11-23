@@ -44,6 +44,7 @@ export async function startHandoverControl(service: Service) {
   const key = randomBytes(32).toString('hex'), instance = randomUUID();
   const seen = new Map<string, number>();
   const operations = new WeakMap<Promise<void>, { state: HandoverControlReply['state'] }>();
+  let cancellationEpoch = 0;
   let closing = false;
   const server = createServer({ maxHeaderSize: 4096, requestTimeout: 5000, headersTimeout: 5000 }, (req, res) => {
     res.setHeader('Connection', 'close');
@@ -70,6 +71,8 @@ export async function startHandoverControl(service: Service) {
       // Keep future-dated requests until their entire validity window has expired.
       seen.set(command.request, command.issuedAt + 30_000);
       if (closing) return reject(503);
+      if (command.action === 'cancel') cancellationEpoch++;
+      const epoch = cancellationEpoch;
       let state: { state: HandoverControlReply['state'] };
       try {
         const operation = command.action === 'prepare'
@@ -85,7 +88,10 @@ export async function startHandoverControl(service: Service) {
       // service again, so cancellation invalidates an earlier prepared result.
       await nextTurn();
       if (closing) return reject(503);
-      const reply = JSON.stringify({ ...command, state: state.state });
+      // A concurrent cancellation may have resumed the runtime while this reply
+      // was yielding. Force a fresh service check instead of returning old success.
+      const outcome = state.state === 'prepared' && epoch !== cancellationEpoch ? 'pending' : state.state;
+      const reply = JSON.stringify({ ...command, state: outcome });
       res.setHeader('Content-Type', 'application/json');
       res.setHeader(signatureHeader, signature(key, 'reply', reply));
       res.end(reply);
