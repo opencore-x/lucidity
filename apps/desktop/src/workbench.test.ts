@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { WebSocket, WebSocketServer } from 'ws';
 import { uuidv7 } from 'uuidv7';
-import { mkdtemp, readFile, rm } from 'node:fs/promises';
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createHash, generateKeyPairSync, sign } from 'node:crypto';
@@ -2634,7 +2634,7 @@ for (const change of ['revision', 'worktree'] as const) test(`Doctor refuses a s
   } finally { await f.close(); }
 });
 
-test('one submission crosses signed capability recovery and lost acknowledgement with one real shell side effect', { skip: process.platform === 'win32' }, async () => {
+test('one submission crosses signed capability recovery and lost acknowledgement with one real shell side effect', async () => {
   // Runtime imports avoid coupling the Electron compilation to daemon Node type baselines.
   const daemon = (file: string) => import(new URL(`../../daemon/src/${file}.ts`, import.meta.url).href);
   const [{ UpdateService }, { UpdateJournal }, { WorkAdmission }, { RuntimeStore }, { ShellCommands }] = await Promise.all([
@@ -2646,11 +2646,12 @@ test('one submission crosses signed capability recovery and lost acknowledgement
   const shell = new ShellCommands(runtime, admission);
   const journal = new UpdateJournal(join(root, 'updates'), { version: '1.0.0', stateEpoch: 1, channel: 'stable' });
   const key = generateKeyPairSync('ed25519'), now = Date.now();
-  const artifact = (version: string) => ({ version, stateEpoch: 1, updateProtocol: 1, nodeMinimum: '22.13.0', platforms: ['darwin-arm64'],
+  const platform = `${process.platform}-${process.arch}`;
+  const artifact = (version: string) => ({ version, stateEpoch: 1, updateProtocol: 1, nodeMinimum: '22.13.0', platforms: [platform],
     archiveUrl: `https://registry.npmjs.org/@opencorelabs/lucidity/-/lucidity-${version}.tgz`, integrity: `sha512-${Buffer.alloc(64).toString('base64')}`, bytes: 100 });
   const catalog = { schema: 2, channel: 'stable', sequence: 1, issuedAt: new Date(now - 1000).toISOString(), expiresAt: new Date(now + 86400_000).toISOString(),
     minimumVersion: '1.0.0', withdrawnVersions: [], distributionPaused: false, serverProtocols: [1], rollout: { percent: 100, salt: 'doctor' },
-    clients: [{ id: 'desktop', generation: 1, platform: 'macos', appVersion: '1.0.0', protocols: [1], minimumDaemon: '1.0.0', recommendedDaemon: '1.0.0', supported: true }],
+    clients: [{ id: 'desktop', generation: 1, platform: process.platform === 'win32' ? 'windows' : 'macos', appVersion: '1.0.0', protocols: [1], minimumDaemon: '1.0.0', recommendedDaemon: '1.0.0', supported: true }],
     daemons: ['1.0.0', '1.1.0'].map((version, i) => ({ artifact: artifact(version), clientProtocols: [1], serverProtocols: [1], features: i ? ['shell-commands', 'shell-receipts'] : ['ask'] })),
   };
   const payload = Buffer.from(JSON.stringify(catalog)), keys = { release: key.publicKey.export({ type: 'spki', format: 'pem' }).toString() };
@@ -2664,7 +2665,7 @@ test('one submission crosses signed capability recovery and lost acknowledgement
     resume: async () => { admission.resume(); if (version === '1.1.0') f.setShellSupport(true); },
   };
   const service = new UpdateService({ journal, host, keys, now: () => now,
-    environment: () => ({ managed: true, platform: 'darwin-arm64', nodeVersion: '22.17.0', updateProtocol: 1, rolloutBucket: 0 }),
+    environment: () => ({ managed: true, platform, nodeVersion: process.versions.node, updateProtocol: 1, rolloutBucket: 0 }),
     binding: () => ({ accountId: 'owner', computerId: 'host-one' }),
     liveCapabilities: () => ({ computerId: 'host-one', features: version === '1.1.0' ? ['shell-commands', 'shell-receipts'] : [] }),
     fetchCatalog: async () => signed, prepare: async () => {},
@@ -2684,7 +2685,13 @@ test('one submission crosses signed capability recovery and lost acknowledgement
       if (input.kind === 'workspace-io' && input.command.operation.action === 'shellStart') throw new RoomRequestTimeoutError(input);
       return result;
     };
-    await d.workbench.call('shellStart', { workspaceId: d.current().id, command: "printf x >> once.txt" });
+    // Use the real native shell on both OSes, with Node providing the same append operation.
+    const script = join(root, 'append once.cjs');
+    await writeFile(script, "require('node:fs').appendFileSync('once.txt', 'x');");
+    const quote = (value: string) => process.platform === 'win32'
+      ? `'${value.replaceAll("'", "''")}'` : `'${value.replaceAll("'", "'\\''")}'`;
+    const command = `${process.platform === 'win32' ? '& ' : ''}${quote(process.execPath)} ${quote(script)}`;
+    await d.workbench.call('shellStart', { workspaceId: d.current().id, command });
     await until(() => service.doctorStates()[0]?.phase === 'waiting_for_work');
     assert.equal(activations, 0);
     assert.equal((await store.list(JSON.stringify(['owner', 'host-one']))).length, 1);

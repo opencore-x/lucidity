@@ -16,6 +16,9 @@ import { connectUpdateControl } from './connection.js';
 import { InstallationStore, withInstallationStore } from './installationStore.js';
 import { installationReferences } from './installationReferences.js';
 import { retainInstallations } from './retention.js';
+import { publishHandoverControl } from './handoverDiscovery.js';
+import { createUpdateServiceLifetime } from './serviceLifetime.js';
+import { createHandoverShutdown } from './handoverShutdown.js';
 
 /** The bootstrap installer must prepare its initial slot before invoking this service. */
 export function startUpdateService(configPath: string) {
@@ -28,6 +31,7 @@ export function startUpdateService(configPath: string) {
   const runtimes = join(config.directory, 'runtimes');
   let installationLease: InstallationStore | undefined;
   const host = new ProcessRuntimeHost({
+    launchJournal: journal,
     assertStopped: () => { const lease = new DaemonLease(CONFIG_DIR); lease.close(); },
     resolveRuntime: async (version) => {
       const policy = journal.read().policy;
@@ -92,13 +96,24 @@ export function startUpdateService(configPath: string) {
     void service.poll().catch((error) => { console.error('[updater]', error instanceof Error ? error.message : 'Update check failed'); })
       .finally(() => { if (!stopped) timer = setTimeout(tick, config.pollSeconds * 1000); });
   };
+  const lifetime = createUpdateServiceLifetime({
+    // Explicit API only; ordinary startup and bootstrap JSON cannot enable this.
+    // A trusted installer must first establish config.directory's parent trust.
+    publishControl: () => publishHandoverControl(join(config.directory, 'handover-control'), handover),
+    stopPolling: () => { stopped = true; clearTimeout(timer); },
+    stopConnection: () => connection!.stop(),
+    stopService: () => service.stop(),
+    closeJournal: () => journal.close(),
+  });
+  const handover = createHandoverShutdown(service, lifetime.stop, () => {
+    console.error('[updater] Helper-requested shutdown failed; inspect process ownership');
+    process.exitCode = 1;
+  });
   tick();
   return {
-    async stop() {
-      stopped = true; clearTimeout(timer);
-      connection.stop();
-      await service.stop();
-      journal.close();
-    },
+    prepareHandover: handover.prepareHandover,
+    cancelHandover: handover.cancelHandover,
+    enableHandoverControl: lifetime.enableHandoverControl,
+    stop: lifetime.stop,
   };
 }

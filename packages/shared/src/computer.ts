@@ -238,6 +238,12 @@ export function computerAvailability(
       return { state: 'ready', title: `${other === 'claude' ? 'Claude' : 'Codex'} available`,
         detail: 'Lucidity can use the other provider when it can safely carry the request and conversation history.', canSend: true };
     }
+    if (health.auth === 'checking')
+      return blocked(
+        'provider',
+        `${label} check in progress`,
+        `Lucidity is checking ${label} on your computer. Wait for the check to finish, then retry. Your provider choice and draft are kept.`,
+      );
     if (health.auth === 'login_required' || health.problem === 'login')
       return blocked(
         'provider',
@@ -249,6 +255,12 @@ export function computerAvailability(
         'provider',
         `${label} allowance used up`,
         `Check your ${label} subscription limits on your computer. Retry after allowance resets. Your provider choice and draft are kept.`,
+      );
+    if (health.problem === 'unavailable')
+      return blocked(
+        'provider',
+        `${label} check failed`,
+        `Lucidity could not finish the ${label} provider check. Retry the check on your computer. The cause has not been identified; your provider choice and draft are kept.`,
       );
     if (health.auth !== 'authenticated' || health.problem)
       return blocked(

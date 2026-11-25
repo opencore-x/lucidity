@@ -1,7 +1,8 @@
-import { fork, type ChildProcess } from 'node:child_process';
+import { fork, type ChildProcess, type ForkOptions, type SpawnOptions } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { isAbsolute } from 'node:path';
 import { ControlReplySchema, type ControlReply } from './processControl.js';
+import type { ChildLaunchJournal } from './childLaunch.js';
 
 export interface RuntimeHost {
   /** Start with all work sources paused; resolve after process + relay readiness. */
@@ -17,6 +18,7 @@ type Pending = { resolve: (reply: ControlReply) => void; reject: (error: Error) 
 /** A process driver, not a service installer. Paths must come from a verified runtime store. */
 export class ProcessRuntimeHost implements RuntimeHost {
   private child?: ChildProcess;
+  private launchId?: string;
   private token = '';
   private version = '';
   private live?: { computerId: string; features: string[] };
@@ -31,6 +33,7 @@ export class ProcessRuntimeHost implements RuntimeHost {
     resolveRuntime: (version: string) => Promise<{ entry: string; cwd: string; env?: NodeJS.ProcessEnv }>;
     /** Acquire/release the daemon's real ownership lock, not a PID existence check. */
     assertStopped: () => void | Promise<void>;
+    launchJournal?: ChildLaunchJournal;
     startupTimeoutMs?: number;
     drainTimeoutMs?: number;
     commandTimeoutMs?: number;
@@ -65,37 +68,58 @@ export class ProcessRuntimeHost implements RuntimeHost {
 
   private async startProcess(version: string): Promise<void> {
     if (this.child) throw new Error('Previous daemon process has not exited');
+    this.completeObservedLaunch();
+    this.options.launchJournal?.assertChildExited();
     await this.options.assertStopped();
     const runtime = await this.options.resolveRuntime(version);
     if (!isAbsolute(runtime.entry) || !isAbsolute(runtime.cwd)) throw new Error('Runtime paths must be absolute');
     this.live = undefined;
     this.version = version;
     this.token = randomUUID();
+    if (this.options.launchJournal) {
+      // Commit before fork. A crash before PID recording leaves an unresolved
+      // reservation, which a fresh supervisor must refuse rather than forget.
+      const id = randomUUID();
+      this.options.launchJournal.reserveChildLaunch(id);
+      this.launchId = id;
+    }
     this.state = 'starting';
     const ready = this.wait('ready', this.options.startupTimeoutMs ?? 60_000);
     // Attach the rejection handler before forking; synchronous fork failure also settles ready.
     void ready.catch(() => {});
     let child: ChildProcess;
     try {
-      child = fork(runtime.entry, [], { cwd: runtime.cwd, execPath: process.execPath,
+      // fork forwards spawn options; the Node 20 type baseline omits windowsHide.
+      const options: ForkOptions & Pick<SpawnOptions, 'windowsHide'> = { cwd: runtime.cwd, execPath: process.execPath,
         execArgv: this.options.execArgv ?? [], stdio: ['ignore', 'inherit', 'inherit', 'ipc'],
-        env: { ...process.env, ...runtime.env, LUCIDITY_SUPERVISOR_TOKEN: this.token, LUCIDITY_SUPERVISOR_CAPABILITIES: '1' } });
+        // Windows otherwise kills the child when its Node parent exits. Retain
+        // inherited IPC so parent loss closes admission and drains active work.
+        detached: process.platform === 'win32', windowsHide: true,
+        env: { ...process.env, ...runtime.env, LUCIDITY_SUPERVISOR_TOKEN: this.token, LUCIDITY_SUPERVISOR_CAPABILITIES: '1' } };
+      child = fork(runtime.entry, [], options);
     } catch (error) {
       this.state = 'stopped';
       this.rejectPending(new Error('Could not launch daemon process', { cause: error }));
+      this.completeObservedLaunch();
       throw error;
     }
     this.child = child;
     this.exited = new Promise((resolve) => {
-      // close also covers failure to spawn; an error alone is not proof of process death.
-      child.once('close', () => {
+      // exit proves process death even if IPC/stdio never emit close after a
+      // disconnect. close also covers spawn failure, which has no exit event.
+      // Neither signal replaces the ownership-lock check in stopProcess.
+      const died = () => {
+        child.off('exit', died);
+        child.off('close', died);
         this.child = undefined;
         this.state = 'stopped';
         this.rejectPending(new Error('Daemon exited before completing process control'));
         resolve();
-      });
+      };
+      child.once('exit', died);
+      child.once('close', died);
     });
-    child.on('error', (error) => this.rejectPending(error));
+    child.on('error', (error) => { if (this.child === child) this.rejectPending(error); });
     child.on('message', (raw) => {
       const parsed = ControlReplySchema.safeParse(raw);
       if (!parsed.success || parsed.data.token !== this.token || parsed.data.version !== this.version) return;
@@ -109,10 +133,18 @@ export class ProcessRuntimeHost implements RuntimeHost {
       if (reply.event === 'error') pending.reject(new Error(reply.message ?? 'Daemon process control failed'));
       else pending.resolve(reply);
     });
+    if (this.launchId && child.pid !== undefined) this.options.launchJournal!.recordChildProcess(this.launchId, child.pid);
     const readiness = await ready;
     if (readiness.computerId && readiness.features) this.live = { computerId: readiness.computerId, features: readiness.features };
     if (!this.child) throw new Error('Daemon exited after readiness');
     this.state = 'paused';
+  }
+
+  private completeObservedLaunch(): void {
+    if (this.child) throw Error('Cannot retire a live daemon launch');
+    if (!this.launchId) return;
+    this.options.launchJournal!.completeChildLaunch(this.launchId);
+    this.launchId = undefined;
   }
 
   private async command(command: 'quiesce' | 'resume', timeout: number): Promise<void> {
@@ -154,6 +186,8 @@ export class ProcessRuntimeHost implements RuntimeHost {
         })]);
       } finally { clearTimeout(timer); }
     }
+    this.completeObservedLaunch();
+    this.options.launchJournal?.assertChildExited();
     await this.options.assertStopped();
   }
 }

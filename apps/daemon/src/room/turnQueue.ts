@@ -41,6 +41,8 @@ export class DurableTurnQueue {
       lanes: LaneQueue;
       admission?: WorkAdmission;
       sendRaw: (frame: unknown) => void;
+      /** Keep accepted work queued and cancellable while startup prerequisites settle. */
+      ready?: (request: Request) => boolean;
       execute: (request: Request) => Promise<void>;
       steer?: (targetId: string, prompt: string, images?: Request['images']) => Promise<void>;
     },
@@ -280,6 +282,10 @@ export class DurableTurnQueue {
             }
             continue;
           }
+          if (this.deps.ready?.({ ...entry.request, resume: previous.resume }) === false) {
+            occupied.add(lane);
+            continue;
+          }
         } catch (error) {
           this.fail(entry, String((error as Error).message));
           continue;
@@ -295,6 +301,7 @@ export class DurableTurnQueue {
               try {
                 const previous = this.predecessor(current);
                 if (!previous.ready) return;
+                if (this.deps.ready?.({ ...current.request, resume: previous.resume }) === false) return;
                 this.save({ ...current, state: 'running' });
                 this.publish(id, { type: 'queue_state', state: 'running' });
                 await this.deps.execute({

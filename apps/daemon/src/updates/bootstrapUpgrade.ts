@@ -112,9 +112,169 @@ function assertJournalCompatible(journal: UpdateJournal, config: UpdateBootstrap
   }
 }
 
+async function readBootstrapReceipt(receiptPath: string, servicePath: string) {
+  const receipt = ReceiptSchema.parse(await readMetadata(receiptPath));
+  validateChange(receipt.oldConfig, receipt.nextConfig);
+  const request = { schema: 1, currentConfig: receipt.currentConfig, previousNode: receipt.previousNode, candidate: receipt.nextConfig };
+  const id = digest(encode({ request, nextNode: receipt.nextNode, oldService: receipt.oldService }));
+  const directory = join(receipt.oldConfig.directory, 'bootstrap-upgrades', id);
+  if (resolve(receiptPath) !== join(directory, 'receipt.json') || receipt.nextConfigPath !== join(directory, 'bootstrap.json') ||
+      receipt.servicePath !== servicePath) throw Error('Bootstrap receipt belongs to another installation');
+  await privateDirectory(receipt.oldConfig.directory); await privateDirectory(directory);
+  return receipt;
+}
+
+function migrationReceipt(request: z.infer<typeof BootstrapUpgradeSchema>, old: UpdateBootstrap, options: Options) {
+  const store = join(old.directory, 'runtimes');
+  const oldService = options.definition(request.previousNode,
+    join(store, old.release.version, 'runtime/dist/updateService.js'), request.currentConfig);
+  const id = digest(encode({ request, nextNode: process.execPath, oldService }));
+  const directory = join(old.directory, 'bootstrap-upgrades', id);
+  const nextConfigPath = join(directory, 'bootstrap.json');
+  const nextService = options.definition(process.execPath,
+    join(store, request.candidate.release.version, 'runtime/dist/updateService.js'), nextConfigPath);
+  const receipt: Receipt = ReceiptSchema.parse({ schema: 1, oldConfig: old, nextConfig: request.candidate,
+    currentConfig: request.currentConfig, nextConfigPath, previousNode: request.previousNode,
+    nextNode: process.execPath, servicePath: options.servicePath, oldService, nextService });
+  return { receipt, directory, receiptPath: join(directory, 'receipt.json') };
+}
+
+async function persistReceipt(receipt: Receipt, directory: string, receiptPath: string) {
+  await mkdir(dirname(directory), { recursive: true, mode: 0o700 }); await privateDirectory(dirname(directory));
+  await mkdir(directory, { recursive: true, mode: 0o700 }); await privateDirectory(directory);
+  await exclusiveFile(receipt.nextConfigPath, encode(receipt.nextConfig));
+  await exclusiveFile(receiptPath, encode(receipt));
+  await syncDirectory(directory); await syncDirectory(dirname(directory)); await syncDirectory(receipt.oldConfig.directory);
+}
+
+function migrationHash(receipt: Receipt, options: Options) {
+  // Include destinations outside the receipt, so a resumed helper cannot adopt
+  // a different daemon ownership directory or decode the service differently.
+  return digest(encode({ receipt, daemonDirectory: absolute.parse(options.daemonDirectory),
+    serviceEncoding: options.serviceEncoding ?? 'utf8' }));
+}
+
+/** Save recovery data BEFORE the helper drains the service. A receipt describes
+ * an immutable migration, not completed preparation or permission to launch.
+ * Only the installation-store lock is taken, so the old supervisor may still
+ * own its journal/daemon leases. No feed, executable, OS service or journal is
+ * changed. Actual migration and rollback revalidate under their own leases. */
+export async function prepareBootstrapUpgrade(input: unknown, options: Options) {
+  const request = BootstrapUpgradeSchema.parse(input);
+  const old = UpdateBootstrapSchema.parse(await readMetadata(request.currentConfig));
+  validateChange(old, request.candidate); assertBootstrapRuntime(request.candidate);
+  await privateDirectory(old.directory);
+  await owned(join(old.directory, 'journal/updates.sqlite'), false);
+  const { receipt, directory, receiptPath } = migrationReceipt(request, old, options);
+  const requestHash = migrationHash(receipt, options);
+  await privateDirectory(join(old.directory, 'runtimes'));
+  await withInstallationStore(join(old.directory, 'runtimes'), 'managed', async lease => {
+    const runtime = await preparedDaemonRuntime(lease.root, old.release);
+    const installed = await lease.inspect(old.release.version);
+    if (installed.receipt?.artifact !== old.release.integrity)
+      throw Error('Previous bootstrap runtime provenance differs from its release');
+    await owned(join(runtime.cwd, 'dist/updateService.js'), false);
+    const current = await textFile(options.servicePath, undefined, options.serviceEncoding);
+    if (current !== receipt.oldService && current !== receipt.nextService)
+      throw Error('Existing updater definition differs from the expected installation');
+    if (current === receipt.nextService && !isDeepStrictEqual(await readBootstrapReceipt(receiptPath, options.servicePath), receipt))
+      throw Error('Existing migration receipt differs');
+    if (!isDeepStrictEqual(UpdateBootstrapSchema.parse(await readMetadata(request.currentConfig)), old))
+      throw Error('Original bootstrap changed during preparation');
+    await persistReceipt(receipt, directory, receiptPath);
+    await lease.assertLocked();
+  });
+  return { configPath: receipt.nextConfigPath, receiptPath, previous: receipt.oldService, candidate: receipt.nextService, requestHash };
+}
+
+/** Bind real migration effects to the requestHash saved in the helper intent.
+ * Recovery reads existing data; it never prepares or repairs a missing receipt.
+ * Call outside stoppedOwnership: these effects acquire journal/daemon leases. */
+export async function bootstrapUpgradeOperations(input: unknown, receiptPath: string, options: Options, requestHash: string) {
+  if (receiptPath !== resolve(receiptPath)) throw Error('Bootstrap receipt path must be canonical');
+  const request = BootstrapUpgradeSchema.parse(input);
+  const savedOptions = { ...options };
+  const receipt = await readBootstrapReceipt(receiptPath, savedOptions.servicePath);
+  if (migrationHash(receipt, savedOptions) !== requestHash ||
+      !isDeepStrictEqual(migrationReceipt(request, receipt.oldConfig, savedOptions).receipt, receipt))
+    throw Error('Bootstrap migration differs from the immutable replacement intent');
+  async function unchanged() {
+    if (!isDeepStrictEqual(await readBootstrapReceipt(receiptPath, savedOptions.servicePath), receipt))
+      throw Error('Bootstrap migration receipt changed');
+  }
+  return {
+    previous: receipt.oldService, candidate: receipt.nextService,
+    async replace() {
+      await unchanged();
+      const result = await upgradeBootstrap(request, savedOptions, { receiptPath, requestHash });
+      if (result.receiptPath !== receiptPath) throw Error('Bootstrap migration returned another receipt');
+      await unchanged();
+    },
+    async restore() {
+      await unchanged();
+      await rollbackBootstrap(receiptPath, savedOptions, requestHash);
+      await unchanged();
+    },
+    async assertPrepared(version: 'previous' | 'candidate') {
+      await unchanged();
+      await assertPreparedBootstrap(request, receiptPath, version, savedOptions);
+    },
+  };
+}
+
+/** Pre-launch callback for the replacement adapter, using operator-provisioned
+ * request/options. Caller holds stopped ownership through registration; do not
+ * reacquire journal/daemon leases here. This validates preparation, not current
+ * feed approval or readiness: normal supervisor startup still enforces those.
+ * Never repairs configs, downloads a runtime, or changes the service definition.
+ */
+export async function assertPreparedBootstrap(input: unknown, receiptPath: string, version: 'previous' | 'candidate',
+  options: Pick<Options, 'servicePath' | 'serviceEncoding' | 'definition'>) {
+  if (version !== 'previous' && version !== 'candidate') throw Error('Unknown bootstrap selection');
+  const request = BootstrapUpgradeSchema.parse(input);
+  const receipt = await readBootstrapReceipt(receiptPath, options.servicePath);
+  if (!isDeepStrictEqual(request, { schema: 1, currentConfig: receipt.currentConfig,
+    previousNode: receipt.previousNode, candidate: receipt.nextConfig }) || receipt.nextNode !== process.execPath)
+    throw Error('Bootstrap receipt differs from the provisioned replacement request');
+  const previous = version === 'previous';
+  const config = previous ? receipt.oldConfig : receipt.nextConfig;
+  const configPath = previous ? receipt.currentConfig : receipt.nextConfigPath;
+  const node = previous ? receipt.previousNode : receipt.nextNode;
+  const configsMatch = async () => isDeepStrictEqual(UpdateBootstrapSchema.parse(await readMetadata(receipt.currentConfig)), receipt.oldConfig) &&
+    (previous || isDeepStrictEqual(UpdateBootstrapSchema.parse(await readMetadata(configPath)), config));
+  if (!await configsMatch())
+    throw Error('Prepared bootstrap configuration has changed');
+  const expected = previous ? receipt.oldService : receipt.nextService;
+  const store = join(config.directory, 'runtimes');
+  await privateDirectory(store); await privateDirectory(join(store, '.maintenance'));
+  await owned(join(store, '.maintenance/daemon-owner.sqlite'), false);
+  await withInstallationStore(store, 'managed', async lease => {
+    const runtime = await preparedDaemonRuntime(lease.root, config.release);
+    const installation = await lease.inspect(config.release.version);
+    if (installation.receipt?.artifact !== config.release.integrity)
+      throw Error('Prepared bootstrap runtime provenance differs from its release');
+    const entry = join(runtime.cwd, 'dist/updateService.js');
+    await owned(entry, false);
+    if (options.definition(node, entry, configPath) !== expected ||
+        await textFile(options.servicePath, undefined, options.serviceEncoding) !== expected)
+      throw Error('Prepared updater definition has changed');
+    const versions = await toolVersions(node, config.npmCli);
+    assertBootstrapRuntime(config, undefined, versions.nodeVersion);
+    // Tool inspection is asynchronous. Revalidate the inputs immediately before
+    // handing control back to registration/launch.
+    if (!isDeepStrictEqual(await readBootstrapReceipt(receiptPath, options.servicePath), receipt) ||
+        !await configsMatch() ||
+        await textFile(options.servicePath, undefined, options.serviceEncoding) !== expected)
+      throw Error('Prepared bootstrap changed during validation');
+    await lease.assertLocked();
+  });
+  return expected;
+}
+
 /** Stage a new supervisor with an operator-provisioned Node/npm, then atomically switch
  * an unloaded service definition. Never reset the daemon journal or start/stop a service. */
-export async function upgradeBootstrap(input: unknown, options: Options) {
+export async function upgradeBootstrap(input: unknown, options: Options,
+  expected?: { receiptPath: string; requestHash: string }) {
   const request = BootstrapUpgradeSchema.parse(input), next = request.candidate;
   const old = UpdateBootstrapSchema.parse(JSON.parse(await textFile(request.currentConfig)));
   validateChange(old, next); assertBootstrapRuntime(next);
@@ -141,13 +301,14 @@ export async function upgradeBootstrap(input: unknown, options: Options) {
     return await withInstallationStore(join(old.directory, 'runtimes'), 'managed', async lease => {
       const previousRuntime = await preparedDaemonRuntime(lease.root, old.release);
       await lease.inspect(old.release.version);
-      const oldService = options.definition(request.previousNode, join(previousRuntime.cwd, 'dist/updateService.js'), request.currentConfig);
-      const id = digest(encode({ request, nextNode: process.execPath, oldService }));
-      const directory = join(old.directory, 'bootstrap-upgrades', id);
-      const nextConfigPath = join(directory, 'bootstrap.json'), receiptPath = join(directory, 'receipt.json');
-      const nextService = options.definition(process.execPath, join(lease.slot(next.release.version), 'runtime/dist/updateService.js'), nextConfigPath);
-      const receipt: Receipt = { schema: 1, oldConfig: old, nextConfig: next, currentConfig: request.currentConfig,
-        nextConfigPath, previousNode: request.previousNode, nextNode: process.execPath, servicePath: options.servicePath, oldService, nextService };
+      await owned(join(previousRuntime.cwd, 'dist/updateService.js'), false);
+      const { receipt, directory, receiptPath } = migrationReceipt(request, old, options);
+      // Compare the freshly read installation under ownership, before fetching,
+      // publishing recovery files or changing its definition. A matching old
+      // service/config pair may belong to a newer, unrelated installation.
+      if (expected && (expected.receiptPath !== receiptPath || expected.requestHash !== migrationHash(receipt, options)))
+        throw Error('Bootstrap migration differs from the immutable replacement intent');
+      const { nextConfigPath, oldService, nextService } = receipt;
       const installed = await textFile(options.servicePath, undefined, options.serviceEncoding);
       if (installed !== oldService && installed !== nextService) throw Error('Existing updater definition differs from the expected installation');
       if (installed === nextService && !isDeepStrictEqual(await readMetadata(receiptPath), receipt))
@@ -157,13 +318,7 @@ export async function upgradeBootstrap(input: unknown, options: Options) {
       const runtime = await prepareDaemonRuntime(next.release, lease.root, { npmCli: next.npmCli, fetch: options.fetch, lease });
       await owned(join(runtime.cwd, 'dist/updateService.js'), false);
       await acceptBootstrapCatalog(next, activeJournal, options);
-      await mkdir(dirname(directory), { recursive: true, mode: 0o700 }); await privateDirectory(dirname(directory));
-      await mkdir(directory, { recursive: true, mode: 0o700 }); await privateDirectory(directory);
-      await exclusiveFile(nextConfigPath, encode(next));
-      await exclusiveFile(receiptPath, encode(receipt));
-      await syncDirectory(directory);
-      await syncDirectory(dirname(directory));
-      await syncDirectory(old.directory);
+      await persistReceipt(receipt, directory, receiptPath);
       if (!isDeepStrictEqual(UpdateBootstrapSchema.parse(JSON.parse(await textFile(request.currentConfig))), old))
         throw Error('Original bootstrap changed during migration');
       await replaceDefinition(options.servicePath, installed, nextService, options);
@@ -174,16 +329,11 @@ export async function upgradeBootstrap(input: unknown, options: Options) {
 
 /** Restore only the saved executable configuration. Never rewind replay protection,
  * enrollment, queued work, identity or the daemon's persisted state. */
-export async function rollbackBootstrap(receiptPath: string, options: Options) {
-  const receipt = ReceiptSchema.parse(await readMetadata(receiptPath));
+export async function rollbackBootstrap(receiptPath: string, options: Options, expectedRequestHash?: string) {
+  const receipt = await readBootstrapReceipt(receiptPath, options.servicePath);
+  if (expectedRequestHash !== undefined && migrationHash(receipt, options) !== expectedRequestHash)
+    throw Error('Bootstrap rollback differs from the immutable replacement intent');
   const config = receipt.oldConfig;
-  validateChange(config, receipt.nextConfig);
-  const request = { schema: 1, currentConfig: receipt.currentConfig, previousNode: receipt.previousNode, candidate: receipt.nextConfig };
-  const id = digest(encode({ request, nextNode: receipt.nextNode, oldService: receipt.oldService }));
-  const directory = join(config.directory, 'bootstrap-upgrades', id);
-  if (resolve(receiptPath) !== join(directory, 'receipt.json') || receipt.nextConfigPath !== join(directory, 'bootstrap.json') ||
-      receipt.servicePath !== options.servicePath) throw Error('Bootstrap receipt belongs to another installation');
-  await privateDirectory(config.directory); await privateDirectory(directory);
   await owned(join(config.directory, 'journal/updates.sqlite'), false);
   const owner = new DaemonLease(join(config.directory, 'bootstrap-upgrade-owner'));
   let daemon: DaemonLease | undefined, journal: UpdateJournal | undefined;

@@ -20,7 +20,7 @@ import { SpeechService } from '../speech/service.js';
 import { createHash, randomUUID } from 'node:crypto';
 import { AgentMessages } from '../coding/agentMessages.js';
 import { createChatServer } from '../chat/server.js';
-import type { VoiceCaptureReceipt } from '@lucidity/shared';
+import type { VoiceCaptureReceipt, ProviderHealth } from '@lucidity/shared';
 
 /** A turn-log store on a throwaway dir, cleaned up after the test file. */
 function tmpTurnStore(): TurnLogStore {
@@ -943,6 +943,69 @@ test(
   },
 );
 
+
+for (const outcome of ['ready', 'cancel', 'unavailable'] as const) test(`restored queue waits for provider discovery: ${outcome}`, { timeout: 10000 }, async () => {
+  const { server, wss, port } = await startTestServer();
+  const store = tmpTurnStore(), admission = new WorkAdmission();
+  const request = { id: rid(1390), kind: 'code' as const, senderKind: 'human' as const, repoId: 'fixture', prompt: 'saved work',
+    resume: encodeSession({ provider: 'codex', id: 'saved-session' }), queue: true, stream: true };
+  store.runtime.accept(request, { request, state: 'queued' });
+  let health: ProviderHealth = { auth: 'unknown', allowance: 'unknown' };
+  const listeners = new Set<() => void>();
+  let finish!: () => void, started = false, calls = 0;
+  const gate = new Promise<void>(resolve => { finish = resolve; });
+  const notify = () => { for (const listener of listeners) listener(); };
+  let socket: WebSocket | undefined;
+  wss.on('connection', ws => { socket = ws; });
+  const until = async (check: () => boolean) => {
+    for (let i = 0; i < 500 && !check(); i++) await new Promise(resolve => setTimeout(resolve, 5));
+    assert.ok(check());
+  };
+  const client = startRoomClient({
+    admission, computerId: 'provider-queue-fixture',
+    config: { ...baseConfig(port), repos: [{ id: 'fixture', path: '/tmp/fixture' }] },
+    harness: fakeHarness, vault: fakeVault, turnLogs: store, logger: () => {},
+    providerHealth: () => ({ claude: { auth: 'login_required', allowance: 'unknown' }, codex: health }),
+    onProviderHealth: listener => { listeners.add(listener); return () => { listeners.delete(listener); }; },
+    async models(provider) {
+      if (provider !== 'codex') return [];
+      started = true; health = { auth: 'checking', allowance: 'unknown' }; notify();
+      await gate;
+      health = outcome === 'unavailable'
+        ? { auth: 'unknown', allowance: 'unknown', problem: 'unavailable', checkedAt: new Date().toISOString() }
+        : { auth: 'authenticated', allowance: 'unknown', checkedAt: new Date().toISOString() };
+      notify(); return [];
+    },
+    async codeHandler(req, ctx) {
+      calls++; assert.equal(req.resume, request.resume);
+      ctx.send({ type: 'done', requestId: req.id, text: 'completed', sessionId: request.resume });
+    },
+  });
+  try {
+    await until(() => !!socket);
+    admission.resume();
+    await until(() => started);
+    await new Promise(resolve => setTimeout(resolve, 30));
+    assert.equal(store.read(request.id).terminated, false, 'discovery must not reject previously accepted work');
+    assert.equal(calls, 0);
+    assert.equal(store.read(request.id).frames.some(frame => frame.type === 'queue_state' && frame.state === 'running'), false);
+    if (outcome === 'cancel') {
+      socket!.send(JSON.stringify({ id: rid(1391), kind: 'queue-control', targetId: request.id, action: 'cancel' }));
+      await until(() => store.read(request.id).terminated);
+      assert.equal(store.read(request.id).frames.at(-1)?.type, 'cancelled');
+    }
+    finish();
+    await until(() => store.read(request.id).terminated);
+    await admission.pause();
+    assert.equal(calls, outcome === 'ready' ? 1 : 0);
+    assert.equal(store.read(request.id).frames.at(-1)?.type, outcome === 'ready' ? 'done' : outcome === 'cancel' ? 'cancelled' : 'error');
+  } finally {
+    finish(); client.stop(); await client.drain();
+    for (const ws of wss.clients) ws.terminate();
+    await new Promise<void>(resolve => wss.close(() => resolve()));
+    await new Promise<void>(resolve => server.close(() => resolve()));
+  }
+});
 
 test('room update drain preserves queued turns and refuses new execution over the socket', { timeout: 10000 }, async () => {
   const { server, wss, port } = await startTestServer();

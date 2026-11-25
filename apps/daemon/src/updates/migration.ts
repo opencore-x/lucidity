@@ -45,14 +45,18 @@ export async function migrateStandalone(options: {
       throw new Error('An unrelated managed service definition exists; inspect it before migrating');
     // Verify published metadata and stage through the existing bootstrap, before detaching anything.
     await options.prepare();
+    // A completed migration may need registration retried after an unload. Keep
+    // that durable boundary: a failed retry must not resurrect the old service.
+    const registered = state?.phase === 'registered';
     let lease: DaemonLease | undefined;
     try {
       lease = new DaemonLease(options.daemonDirectory);
       const legacy = await lstat(options.legacyPath).catch(error => {
-        if (error.code === 'ENOENT' && state && ['saved', 'detached', 'installing'].includes(state.phase)) return undefined;
+        if (error.code === 'ENOENT' && state && ['saved', 'detached', 'installing', 'registered'].includes(state.phase)) return undefined;
         throw error;
       });
       if (legacy && (!legacy.isFile() || legacy.isSymbolicLink())) throw new Error('Expected a regular standalone service definition');
+      if (legacy && registered) throw new Error('Standalone definition reappeared after completed migration; inspect it before retrying');
       const contents = await readFile(legacy ? options.legacyPath : backup);
       const digest = createHash('sha256').update(contents).digest('hex');
       if (state && state.digest !== digest) throw new Error('Standalone service changed during migration');
@@ -61,13 +65,13 @@ export async function migrateStandalone(options: {
       catch (error) {
         if ((error as NodeJS.ErrnoException).code !== 'EEXIST' || !(await readFile(backup)).equals(contents)) throw error;
       }
-      await save({ ...state, phase: 'saved' });
+      if (!registered) await save({ ...state, phase: 'saved' });
       if (await options.legacyLoaded() || await options.managedLoaded()) throw new Error('Service ownership changed during migration');
       if (legacy) await unlink(options.legacyPath);
-      await save({ ...state, phase: 'detached' });
+      if (!registered) await save({ ...state, phase: 'detached' });
     } finally { lease?.close(); }
     // installUpdateService reacquires the daemon lease and revalidates the signed catalog.
-    await save({ ...state!, phase: 'installing' });
+    if (!registered) await save({ ...state!, phase: 'installing' });
     try {
       const result = await options.install();
       await save({ ...state!, phase: 'registered' });
@@ -77,7 +81,7 @@ export async function migrateStandalone(options: {
       // Never stop it or restore a competing service in that uncertain window.
       // An unloaded definition can still start at the next login. Do not restore
       // the standalone definition alongside a partially registered supervisor.
-      if (!await options.managedLoaded() && !await options.managedDefinitionExists()) {
+      if (!registered && !await options.managedLoaded() && !await options.managedDefinitionExists()) {
         const stopped = new DaemonLease(options.daemonDirectory);
         try {
           if (createHash('sha256').update(await readFile(backup)).digest('hex') !== state!.digest)

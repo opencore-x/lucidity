@@ -1,4 +1,4 @@
-import { appendFileSync } from 'node:fs';
+import { appendFileSync, existsSync } from 'node:fs';
 import { DaemonLease } from '../../daemonLease.js';
 import { WorkAdmission } from '../admission.js';
 import { attachUpdateControl } from '../processControl.js';
@@ -20,13 +20,26 @@ const control = attachUpdateControl({
       ran = true;
       const finish = admission.enter();
       trace('work_started');
-      setTimeout(() => { trace('work_finished'); finish(); }, Number(process.env['TEST_WORK_MS']));
+      const complete = () => { trace('work_finished'); finish(); };
+      if (process.env['TEST_WORK_RELEASE']) {
+        const timer = setInterval(() => {
+          if (existsSync(process.env['TEST_WORK_RELEASE']!)) { clearInterval(timer); complete(); }
+        }, 10);
+      } else setTimeout(complete, Number(process.env['TEST_WORK_MS']));
     }
   },
   async shutdown() {
     trace('shutdown');
     if (process.env['TEST_MODE'] === 'hold_shutdown') await new Promise(() => {});
     lease.close();
+    if (process.env['TEST_EXIT_RELEASE']) {
+      trace('lease_released');
+      await new Promise<void>(resolve => {
+        const timer = setInterval(() => {
+          if (existsSync(process.env['TEST_EXIT_RELEASE']!)) { clearInterval(timer); resolve(); }
+        }, 10);
+      });
+    }
   },
 });
 if (process.env['TEST_MODE'] === 'fail_relay') process.exit(24);

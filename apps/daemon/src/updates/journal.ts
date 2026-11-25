@@ -25,6 +25,9 @@ const JournalSchema = z.object({
   doctor: z.array(DoctorProgressSchema).max(256).default([]),
   failedVersions: z.array(DaemonVersionSchema),
   lastFailure: z.enum(['startup', 'recovery']).nullable(),
+  // Present only while replacement owns admission. Older strict readers refuse
+  // this state instead of silently booting through an unfinished handover.
+  handover: z.object({ id: z.string().uuid() }).strict().optional(),
   pending: z.object({
     previous: InstalledSchema,
     release: DaemonReleaseSchema,
@@ -67,6 +70,11 @@ export class UpdateJournal {
       this.db = new DatabaseSync(path);
       chmodSync(path, 0o600);
       this.db.exec('PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL; CREATE TABLE IF NOT EXISTS journal (id INTEGER PRIMARY KEY CHECK(id=1), value TEXT NOT NULL);');
+      // Keep replay receipts outside the versioned state document. Completed
+      // cancellation must remain recognizable after supervisor restart, without
+      // adding fields that prevent a previous bootstrap reading normal state.
+      this.db.exec("CREATE TABLE IF NOT EXISTS handover_cancellations (id TEXT PRIMARY KEY, phase TEXT NOT NULL CHECK(phase IN ('released','complete')));");
+      this.db.exec('CREATE TABLE IF NOT EXISTS daemon_launch (slot INTEGER PRIMARY KEY CHECK(slot=1), id TEXT NOT NULL, pid INTEGER CHECK(pid > 0));');
       if (!this.db.prepare('SELECT id FROM journal WHERE id=1').get()) {
         this.write({ schema: 1, channel: bootstrap.channel, current: { version: bootstrap.version, stateEpoch: bootstrap.stateEpoch },
           previous: null, policy: null, clients: [], doctor: [], checkpoint: null, failedVersions: [], lastFailure: null, pending: null });
@@ -89,9 +97,82 @@ export class UpdateJournal {
     return JournalSchema.parse(JSON.parse(row.value));
   }
 
+  /** Missing receipts do not establish coverage for older supervisors. This only
+   * checks launches reserved through this journal, while its owner lease is held. */
+  assertChildExited(): void {
+    const raw = this.db.prepare('SELECT id, pid FROM daemon_launch WHERE slot=1').get();
+    if (!raw) return;
+    const row = z.object({ id: z.string().uuid(), pid: z.number().int().positive().nullable() }).strict().parse(raw);
+    if (row.pid === null) throw Error('Daemon launch outcome is unknown; process-exit inspection is required');
+    try { process.kill(row.pid, 0); }
+    catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'ESRCH') throw error;
+      this.completeChildLaunch(row.id);
+      return;
+    }
+    // PID reuse also blocks. Permission errors and other uncertain probes never
+    // become evidence of death, and this check never signals a process to stop.
+    throw Error('Recorded daemon process still exists; refusing another launch');
+  }
+
+  reserveChildLaunch(id: string): void {
+    z.string().uuid().parse(id);
+    this.db.prepare('INSERT INTO daemon_launch(slot,id,pid) VALUES(1,?,NULL)').run(id);
+  }
+
+  recordChildProcess(id: string, pid: number): void {
+    z.string().uuid().parse(id);
+    z.number().int().positive().parse(pid);
+    const result = this.db.prepare('UPDATE daemon_launch SET pid=? WHERE slot=1 AND id=? AND pid IS NULL').run(pid, id);
+    if (result.changes !== 1) throw Error('Daemon launch receipt does not match');
+  }
+
+  completeChildLaunch(id: string): void {
+    z.string().uuid().parse(id);
+    const result = this.db.prepare('DELETE FROM daemon_launch WHERE slot=1 AND id=?').run(id);
+    if (result.changes !== 1) throw Error('Daemon launch receipt does not match');
+  }
+
   private write(state: UpdateJournalState): void {
     const value = JSON.stringify(JournalSchema.parse(state));
     this.db.prepare('INSERT INTO journal(id,value) VALUES(1,?) ON CONFLICT(id) DO UPDATE SET value=excluded.value').run(value);
+  }
+
+  claimHandover(id: string): void {
+    z.string().uuid().parse(id);
+    if (this.handoverCancellation(id)) throw new Error('Handover was already cancelled');
+    const state = this.read();
+    if (state.handover) {
+      if (state.handover.id !== id) throw new Error('Another handover owns the update journal');
+      return;
+    }
+    this.write({ ...state, handover: { id } });
+  }
+
+  /** Persist explicit cancellation before any recovery path can admit work. */
+  releaseHandover(id: string): void {
+    const { handover, ...state } = this.read();
+    if (!handover || handover.id !== id) throw new Error('Handover journal owner does not match');
+    this.db.exec('BEGIN IMMEDIATE');
+    try {
+      this.db.prepare("INSERT INTO handover_cancellations(id,phase) VALUES(?,'released')").run(id);
+      this.write(state);
+      this.db.exec('COMMIT');
+    } catch (error) { this.db.exec('ROLLBACK'); throw error; }
+  }
+
+  /** Released means recovery may have admitted work, not that it succeeded.
+   * Retain every UUID so stale prepare/cancel requests cannot execute again. */
+  handoverCancellation(id: string): 'released' | 'complete' | undefined {
+    z.string().uuid().parse(id);
+    const row = this.db.prepare('SELECT phase FROM handover_cancellations WHERE id=?').get(id) as { phase: unknown } | undefined;
+    return row && z.enum(['released', 'complete']).parse(row.phase);
+  }
+
+  completeHandoverCancellation(id: string): void {
+    if (!this.handoverCancellation(id) || this.read().handover)
+      throw new Error('Handover cancellation has not released ownership');
+    this.db.prepare("UPDATE handover_cancellations SET phase='complete' WHERE id=?").run(id);
   }
 
   acceptManifest(raw: string, keys: Readonly<Record<string, string>>, now = Date.now()): void {

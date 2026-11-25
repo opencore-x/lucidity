@@ -51,6 +51,16 @@ const timer = setInterval(() => {
   }
   return {
     release,
+    async reconnect(disconnect) {
+      assert.equal(await readFile(trace, 'utf8'), 'started\n');
+      await disconnect();
+      const receipt = await request({ ...start, action: 'shellReceipt' });
+      assert.equal(receipt.result?.state, 'recorded', JSON.stringify(receipt));
+      assert.equal(receipt.result.command.state, 'running');
+      const duplicate = await request(start);
+      assert.equal(duplicate.result?.state, 'running', JSON.stringify(duplicate));
+      assert.equal(await readFile(trace, 'utf8'), 'started\n', 'relay reconnect must neither cancel nor repeat active work');
+    },
     async duringUpdate(activation, phases) {
       let settled = false;
       void activation.then(() => { settled = true; }, () => { settled = true; });
