@@ -74,6 +74,7 @@ export class UpdateJournal {
       // cancellation must remain recognizable after supervisor restart, without
       // adding fields that prevent a previous bootstrap reading normal state.
       this.db.exec("CREATE TABLE IF NOT EXISTS handover_cancellations (id TEXT PRIMARY KEY, phase TEXT NOT NULL CHECK(phase IN ('released','complete')));");
+      this.db.exec('CREATE TABLE IF NOT EXISTS daemon_launch (slot INTEGER PRIMARY KEY CHECK(slot=1), id TEXT NOT NULL, pid INTEGER CHECK(pid > 0));');
       if (!this.db.prepare('SELECT id FROM journal WHERE id=1').get()) {
         this.write({ schema: 1, channel: bootstrap.channel, current: { version: bootstrap.version, stateEpoch: bootstrap.stateEpoch },
           previous: null, policy: null, clients: [], doctor: [], checkpoint: null, failedVersions: [], lastFailure: null, pending: null });
@@ -94,6 +95,42 @@ export class UpdateJournal {
   read(): UpdateJournalState {
     const row = this.db.prepare('SELECT value FROM journal WHERE id=1').get() as { value: string };
     return JournalSchema.parse(JSON.parse(row.value));
+  }
+
+  /** Missing receipts do not establish coverage for older supervisors. This only
+   * checks launches reserved through this journal, while its owner lease is held. */
+  assertChildExited(): void {
+    const raw = this.db.prepare('SELECT id, pid FROM daemon_launch WHERE slot=1').get();
+    if (!raw) return;
+    const row = z.object({ id: z.string().uuid(), pid: z.number().int().positive().nullable() }).strict().parse(raw);
+    if (row.pid === null) throw Error('Daemon launch outcome is unknown; process-exit inspection is required');
+    try { process.kill(row.pid, 0); }
+    catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'ESRCH') throw error;
+      this.completeChildLaunch(row.id);
+      return;
+    }
+    // PID reuse also blocks. Permission errors and other uncertain probes never
+    // become evidence of death, and this check never signals a process to stop.
+    throw Error('Recorded daemon process still exists; refusing another launch');
+  }
+
+  reserveChildLaunch(id: string): void {
+    z.string().uuid().parse(id);
+    this.db.prepare('INSERT INTO daemon_launch(slot,id,pid) VALUES(1,?,NULL)').run(id);
+  }
+
+  recordChildProcess(id: string, pid: number): void {
+    z.string().uuid().parse(id);
+    z.number().int().positive().parse(pid);
+    const result = this.db.prepare('UPDATE daemon_launch SET pid=? WHERE slot=1 AND id=? AND pid IS NULL').run(pid, id);
+    if (result.changes !== 1) throw Error('Daemon launch receipt does not match');
+  }
+
+  completeChildLaunch(id: string): void {
+    z.string().uuid().parse(id);
+    const result = this.db.prepare('DELETE FROM daemon_launch WHERE slot=1 AND id=?').run(id);
+    if (result.changes !== 1) throw Error('Daemon launch receipt does not match');
   }
 
   private write(state: UpdateJournalState): void {

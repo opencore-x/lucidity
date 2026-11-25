@@ -31,6 +31,7 @@ export function startUpdateService(configPath: string) {
   const runtimes = join(config.directory, 'runtimes');
   let installationLease: InstallationStore | undefined;
   const host = new ProcessRuntimeHost({
+    launchJournal: journal,
     assertStopped: () => { const lease = new DaemonLease(CONFIG_DIR); lease.close(); },
     resolveRuntime: async (version) => {
       const policy = journal.read().policy;

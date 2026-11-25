@@ -8,6 +8,9 @@ import { fork, type ChildProcess } from 'node:child_process';
 import { WorkAdmission } from './admission.js';
 import { ProcessRuntimeHost } from './processHost.js';
 import { DaemonLease } from '../daemonLease.js';
+import { UpdateJournal } from './journal.js';
+// @ts-expect-error Node 22 runtime API; the repository's Node type baseline is 20.
+import { DatabaseSync } from 'node:sqlite';
 
 test('admission closes synchronously and drains successes and failures without cancelling them', async () => {
   const gate = new WorkAdmission();
@@ -33,7 +36,9 @@ async function fixture(run: (host: ProcessRuntimeHost, trace: () => { event: str
   const config = join(directory, 'config');
   const tracePath = join(directory, 'trace');
   const trace = () => existsSync(tracePath) ? readFileSync(tracePath, 'utf8').trim().split('\n').filter(Boolean).map((line) => JSON.parse(line)) : [];
+  const journal = new UpdateJournal(join(directory, 'journal'), { version: '0.10.0', stateEpoch: 1, channel: 'stable' });
   const host = new ProcessRuntimeHost({
+    launchJournal: journal,
     resolveRuntime: async (version) => ({ entry: fileURLToPath(new URL(env['TEST_MANAGED_STARTUP'] ? './__fixtures__/managedStartup.ts' : './__fixtures__/managedDaemon.ts', import.meta.url)), cwd: env['TEST_BAD_CWD'] ? join(directory, 'absent') : directory,
       env: { TEST_TRACE: tracePath, TEST_CONFIG: config, TEST_VERSION: version, ...env } }),
     assertStopped: () => { const lease = new DaemonLease(config); lease.close(); },
@@ -47,6 +52,7 @@ async function fixture(run: (host: ProcessRuntimeHost, trace: () => { event: str
       try { process.kill(pid, 'SIGKILL'); } catch {}
     }
     await host.stop().catch(() => {});
+    journal.close();
     rmSync(directory, { recursive: true, force: true });
   }
 }
@@ -186,3 +192,100 @@ test('authenticated child readiness carries actual capability and computer ident
   await host.stop();
   assert.equal(host.capabilities, undefined);
 }, { TEST_CAPABILITIES: '1' }));
+
+test('failed launch reservation never forks a daemon', () => fixture(async (host, trace, directory) => {
+  const db = new DatabaseSync(join(directory, 'journal', 'updates.sqlite'));
+  try {
+    db.exec("CREATE TRIGGER fail_reserve BEFORE INSERT ON daemon_launch BEGIN SELECT RAISE(ABORT, 'receipt write failed'); END;");
+    await assert.rejects(host.start('0.10.0'), /receipt write failed/);
+    assert.equal(host.hasProcess, false);
+    assert.deepEqual(trace(), []);
+    db.exec('DROP TRIGGER fail_reserve');
+    await host.start('0.10.0');
+    await host.stop();
+  } finally { db.close(); }
+}));
+
+test('failed PID recording retains the child until observed exit retires its reservation', () => fixture(async (host, trace, directory) => {
+  const db = new DatabaseSync(join(directory, 'journal', 'updates.sqlite'));
+  try {
+    db.exec("CREATE TRIGGER fail_pid BEFORE UPDATE ON daemon_launch BEGIN SELECT RAISE(ABORT, 'PID write failed'); END;");
+    await assert.rejects(host.start('0.10.0'), /PID write failed/);
+    assert.equal(host.hasProcess, true);
+    await assert.rejects(host.resume(), /not ready/);
+    await assert.rejects(host.start('0.11.0'), /not exited/);
+    assert.equal((db.prepare('SELECT pid FROM daemon_launch').get() as { pid: null }).pid, null);
+    await host.stop();
+    assert.equal(trace().some(item => item.event === 'resume'), false);
+    assert.equal(db.prepare('SELECT pid FROM daemon_launch').get(), undefined);
+  } finally { db.close(); }
+}));
+
+test('failed receipt retirement remains retryable after actual child exit', () => fixture(async (host, _trace, directory) => {
+  const db = new DatabaseSync(join(directory, 'journal', 'updates.sqlite'));
+  try {
+    await host.start('0.10.0');
+    db.exec("CREATE TRIGGER fail_retire BEFORE DELETE ON daemon_launch BEGIN SELECT RAISE(ABORT, 'retirement failed'); END;");
+    await assert.rejects(host.stop(), /retirement failed/);
+    assert.equal(host.hasProcess, false);
+    assert.ok(db.prepare('SELECT pid FROM daemon_launch').get());
+    await assert.rejects(host.start('0.11.0'), /retirement failed/);
+    db.exec('DROP TRIGGER fail_retire');
+    await host.stop();
+    assert.equal(db.prepare('SELECT pid FROM daemon_launch').get(), undefined);
+  } finally { db.close(); }
+}));
+
+test('synchronous fork failure retires the reservation without a process', () => fixture(async (host, trace) => {
+  await assert.rejects(host.start('0.10.0'), /null bytes/);
+  assert.equal(host.hasProcess, false);
+  assert.deepEqual(trace(), []);
+  await host.stop();
+}, { TEST_INVALID_ENV: '\0' }));
+
+test('a fresh supervisor refuses an orphan after its daemon lease is released', async () => {
+  const directory = mkdtempSync(join(tmpdir(), 'lucidity-launch-recovery-'));
+  const config = join(directory, 'config'), journalPath = join(directory, 'journal');
+  const tracePath = join(directory, 'trace'), exitRelease = join(directory, 'allow-exit');
+  const trace = (): { event: string; pid: number }[] => existsSync(tracePath)
+    ? readFileSync(tracePath, 'utf8').trim().split('\n').filter(Boolean).map(line => JSON.parse(line)) : [];
+  const child = fork(fileURLToPath(new URL('./__fixtures__/crashingSupervisor.ts', import.meta.url)), [], {
+    cwd: directory, execArgv: ['--import', import.meta.resolve('tsx')], stdio: 'ignore',
+    env: { ...process.env, TEST_CONFIG: config, TEST_JOURNAL: journalPath, TEST_TRACE: tracePath,
+      TEST_VERSION: '0.10.0', TEST_EXIT_RELEASE: exitRelease },
+  });
+  let journal: UpdateJournal | undefined, host: ProcessRuntimeHost | undefined;
+  try {
+    assert.equal(await new Promise((resolve, reject) => { child.once('exit', resolve); child.once('error', reject); }), 77);
+    const deadline = Date.now() + 10_000;
+    while (!trace().some(item => item.event === 'lease_released') && Date.now() < deadline)
+      await new Promise(resolve => setTimeout(resolve, 20));
+    assert.equal(trace().some(item => item.event === 'lease_released'), true);
+    // Both ownership locks are free, but the orphan is deliberately still alive.
+    const lease = new DaemonLease(config); lease.close();
+    journal = new UpdateJournal(journalPath, { version: '0.10.0', stateEpoch: 1, channel: 'stable' });
+    host = new ProcessRuntimeHost({ launchJournal: journal,
+      assertStopped: () => { const current = new DaemonLease(config); current.close(); },
+      resolveRuntime: async () => { throw Error('Must not resolve a runtime before exit proof'); },
+    });
+    await assert.rejects(host.start('0.10.0'), /still exists/);
+    await assert.rejects(host.stop(), /still exists/);
+    writeFileSync(exitRelease, 'exit');
+    const exited = Date.now() + 10_000;
+    while (true) {
+      try { journal.assertChildExited(); break; }
+      catch (error) {
+        if (Date.now() >= exited || !(error instanceof Error) || !error.message.includes('still exists')) throw error;
+        await new Promise(resolve => setTimeout(resolve, 20));
+      }
+    }
+    await host.stop();
+    await assert.rejects(host.start('0.10.0'), /Must not resolve/);
+  } finally {
+    if (child.exitCode === null) child.kill('SIGKILL');
+    for (const pid of new Set(trace().map(item => item.pid))) { try { process.kill(pid, 'SIGKILL'); } catch {} }
+    await host?.stop().catch(() => {});
+    journal?.close();
+    rmSync(directory, { recursive: true, force: true });
+  }
+});

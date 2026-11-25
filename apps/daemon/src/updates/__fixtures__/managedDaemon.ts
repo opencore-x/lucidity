@@ -32,6 +32,14 @@ const control = attachUpdateControl({
     trace('shutdown');
     if (process.env['TEST_MODE'] === 'hold_shutdown') await new Promise(() => {});
     lease.close();
+    if (process.env['TEST_EXIT_RELEASE']) {
+      trace('lease_released');
+      await new Promise<void>(resolve => {
+        const timer = setInterval(() => {
+          if (existsSync(process.env['TEST_EXIT_RELEASE']!)) { clearInterval(timer); resolve(); }
+        }, 10);
+      });
+    }
   },
 });
 if (process.env['TEST_MODE'] === 'fail_relay') process.exit(24);

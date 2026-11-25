@@ -2,7 +2,37 @@
 
 Decision store: Lucidity task #524 (`01a17db6-fbe1-72f4-bbaa-86b28cb68f0a`), agreed on 27 October 2026. The task keeps the product decisions and dated implementation evidence; this document keeps the current technical checkpoint. Dashboard release bubbles and the website changelog are a separate task, #523.
 
-## Current checkpoint, 24 November 2026
+## Current checkpoint, 25 November 2026
+
+The managed runner now records direct daemon launches in the supervisor journal.
+A reservation commits before fork; the child PID is saved before readiness can
+open admission. After supervisor failure, a recorded live PID blocks restart even
+if the orphan has already released its daemon lease. Only an observed child exit,
+failed spawn or an ESRCH probe retires the receipt. PID reuse and probe errors
+block; a crash before PID publication leaves an unknown launch that requires
+independent inspection. Receipts contain a separate launch UUID, never the IPC
+authentication token. Existing ownership checks remain required.
+
+The regression fails with the receipt exit check disabled. On Mac, the initial
+child/process/journal run passes 33 checks and the final affected child/process
+run passes 23, covering 35 distinct checks. The final daemon build passes. Tests
+include abrupt supervisor exit, a real orphan deliberately held alive after lock
+release, failed reservation/PID/retirement writes and synchronous spawn failure.
+Logs: `.context/child-launch-before.log`, `.context/child-launch-mac.log` and
+`.context/child-launch-mac-final.log`. Windows transfer and a subsequent SSH probe
+both timed out on 25 November; native Windows validation of this change remains
+pending. No installed service was changed.
+
+This covers future direct daemon children launched by the updated runner. Empty
+receipts cannot prove absence of legacy processes, and older supervisors ignore
+the additive table. It does not prove launcher/supervisor exit or track provider
+descendants, so it cannot yet replace `stoppedOwnership`'s independent callback.
+Next: finish that process coverage and protected provisioning, remaining OS
+adapters and production integration, then installed-account acceptance. Resume
+Windows testing with `childLaunch.test.ts`, `processHost.test.ts` and
+`journal.test.ts`, plus their fixtures, when the test PC is reachable.
+
+## Previous checkpoint, 24 November 2026
 
 Handover cancellation now retains durable replay receipts. Releasing journal
 ownership and recording an incomplete cancellation commit together; successful

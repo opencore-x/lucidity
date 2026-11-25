@@ -2,6 +2,7 @@ import { fork, type ChildProcess, type ForkOptions, type SpawnOptions } from 'no
 import { randomUUID } from 'node:crypto';
 import { isAbsolute } from 'node:path';
 import { ControlReplySchema, type ControlReply } from './processControl.js';
+import type { ChildLaunchJournal } from './childLaunch.js';
 
 export interface RuntimeHost {
   /** Start with all work sources paused; resolve after process + relay readiness. */
@@ -17,6 +18,7 @@ type Pending = { resolve: (reply: ControlReply) => void; reject: (error: Error) 
 /** A process driver, not a service installer. Paths must come from a verified runtime store. */
 export class ProcessRuntimeHost implements RuntimeHost {
   private child?: ChildProcess;
+  private launchId?: string;
   private token = '';
   private version = '';
   private live?: { computerId: string; features: string[] };
@@ -31,6 +33,7 @@ export class ProcessRuntimeHost implements RuntimeHost {
     resolveRuntime: (version: string) => Promise<{ entry: string; cwd: string; env?: NodeJS.ProcessEnv }>;
     /** Acquire/release the daemon's real ownership lock, not a PID existence check. */
     assertStopped: () => void | Promise<void>;
+    launchJournal?: ChildLaunchJournal;
     startupTimeoutMs?: number;
     drainTimeoutMs?: number;
     commandTimeoutMs?: number;
@@ -65,12 +68,21 @@ export class ProcessRuntimeHost implements RuntimeHost {
 
   private async startProcess(version: string): Promise<void> {
     if (this.child) throw new Error('Previous daemon process has not exited');
+    this.completeObservedLaunch();
+    this.options.launchJournal?.assertChildExited();
     await this.options.assertStopped();
     const runtime = await this.options.resolveRuntime(version);
     if (!isAbsolute(runtime.entry) || !isAbsolute(runtime.cwd)) throw new Error('Runtime paths must be absolute');
     this.live = undefined;
     this.version = version;
     this.token = randomUUID();
+    if (this.options.launchJournal) {
+      // Commit before fork. A crash before PID recording leaves an unresolved
+      // reservation, which a fresh supervisor must refuse rather than forget.
+      const id = randomUUID();
+      this.options.launchJournal.reserveChildLaunch(id);
+      this.launchId = id;
+    }
     this.state = 'starting';
     const ready = this.wait('ready', this.options.startupTimeoutMs ?? 60_000);
     // Attach the rejection handler before forking; synchronous fork failure also settles ready.
@@ -88,6 +100,7 @@ export class ProcessRuntimeHost implements RuntimeHost {
     } catch (error) {
       this.state = 'stopped';
       this.rejectPending(new Error('Could not launch daemon process', { cause: error }));
+      this.completeObservedLaunch();
       throw error;
     }
     this.child = child;
@@ -120,10 +133,18 @@ export class ProcessRuntimeHost implements RuntimeHost {
       if (reply.event === 'error') pending.reject(new Error(reply.message ?? 'Daemon process control failed'));
       else pending.resolve(reply);
     });
+    if (this.launchId && child.pid !== undefined) this.options.launchJournal!.recordChildProcess(this.launchId, child.pid);
     const readiness = await ready;
     if (readiness.computerId && readiness.features) this.live = { computerId: readiness.computerId, features: readiness.features };
     if (!this.child) throw new Error('Daemon exited after readiness');
     this.state = 'paused';
+  }
+
+  private completeObservedLaunch(): void {
+    if (this.child) throw Error('Cannot retire a live daemon launch');
+    if (!this.launchId) return;
+    this.options.launchJournal!.completeChildLaunch(this.launchId);
+    this.launchId = undefined;
   }
 
   private async command(command: 'quiesce' | 'resume', timeout: number): Promise<void> {
@@ -165,6 +186,8 @@ export class ProcessRuntimeHost implements RuntimeHost {
         })]);
       } finally { clearTimeout(timer); }
     }
+    this.completeObservedLaunch();
+    this.options.launchJournal?.assertChildExited();
     await this.options.assertStopped();
   }
 }
