@@ -117,6 +117,10 @@ try {
   const packageDir = join(directory, 'source'); await mkdir(packageDir);
   await extract({ file: archive, cwd: packageDir, strict: true });
   const pkg = join(packageDir, 'package');
+  // Dependency installation belongs to fixture assembly, never the managed installer.
+  execFileSync(process.execPath, [npmCli, 'ci', '--prefix', pkg, '--install-links=false', '--ignore-scripts', '--no-audit', '--no-fund', '--omit=dev',
+    '--registry=https://registry.npmjs.org/', `--cache=${join(directory, 'cache')}`, `--userconfig=${userConfig}`, `--globalconfig=${globalConfig}`],
+    { stdio: 'pipe', timeout: 5 * 60_000, maxBuffer: 1024 * 1024 });
   const original = JSON.parse(await readFile(join(pkg, 'package.json'), 'utf8'));
   assert.equal(original.lucidityUpdate?.protocol, 1, 'Use a --managed candidate');
   const parts = original.version.split('.').map(Number);
@@ -129,13 +133,21 @@ try {
     await writeFile(join(pkg, 'package.json'), JSON.stringify(manifest));
     await writeFile(join(pkg, 'npm-shrinkwrap.json'), JSON.stringify(lock));
     if (index === 2) await writeFile(join(pkg, 'dist/index.js'), 'throw new Error("intentional acceptance startup failure");');
+    await writeFile(join(pkg, '.lucidity-runtime.json'), JSON.stringify({ schema: 1, version, platform: `${process.platform}-${process.arch}` }));
     const path = join(directory, `${version}.tgz`);
-    await create({ cwd: packageDir, file: path, gzip: true, portable: true }, ['package']);
+    await create({ cwd: packageDir, file: path, gzip: true, portable: true, follow: true,
+      filter: name => !name.split('/').some(part => part === '.bin' || part === '.npmrc') }, ['package']);
     const bytes = await readFile(path);
     const release = { version, archiveUrl: `https://registry.npmjs.org/@opencorelabs/lucidity/-/lucidity-${version}.tgz`,
       integrity: `sha512-${createHash('sha512').update(bytes).digest('base64')}`, bytes: bytes.length,
       platforms: [`${process.platform}-${process.arch}`], nodeMinimum: '22.13.0', updateProtocol: 1, stateEpoch: original.lucidityUpdate.stateEpoch };
-    await prepareDaemonRuntime(release, store, { npmCli, fetch: async () => new Response(bytes) });
+    release.runtimeArchives = { [`${process.platform}-${process.arch}`]: {
+      archiveUrl: `https://updates.example.com/${version}.tgz`, bytes: bytes.length, integrity: release.integrity,
+    } };
+    await prepareDaemonRuntime(release, store, { npmCli: join(directory, 'must-not-run-npm.js'), fetch: async url => {
+      assert.equal(String(url), release.runtimeArchives[`${process.platform}-${process.arch}`].archiveUrl);
+      return new Response(bytes);
+    } });
     releases.push(release);
     console.log(`Prepared isolated fixture ${version} from the managed candidate`);
   }

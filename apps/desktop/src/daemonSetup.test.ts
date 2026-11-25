@@ -51,6 +51,10 @@ test('setup retains verified runtime, coalesces clicks and retries without claim
   const config = JSON.parse(await readFile(launch.args[3]!, 'utf8'));
   assert.equal(config.directory, f.managed);
   assert.ok(config.npmCli.startsWith(f.retained + path.sep));
+  assert.equal(config.bundledRuntime.directory, path.dirname(launch.executable));
+  const inventory = await readFile(path.join(config.bundledRuntime.directory, 'manifest.json'));
+  assert.equal(createHash('sha256').update(inventory).digest('hex'), config.bundledRuntime.manifestSha256);
+  assert.deepEqual(JSON.parse(inventory.toString()), f.manifest);
   launch.child.emit('exit', 1);
   await f.wait(async () => !(await f.setup.state()).running);
   assert.match((await f.setup.state()).message!, /saved pairing is kept/);

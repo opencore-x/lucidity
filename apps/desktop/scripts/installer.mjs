@@ -27,12 +27,16 @@ const manifest = JSON.parse(await fs.readFile(path.join(desktop, 'package.json')
 const commit = git('rev-parse', 'HEAD'), tree = git('rev-parse', 'HEAD^{tree}');
 const electronVersion = require('electron/package.json').version;
 const setupPayload = process.env.LUCIDITY_DAEMON_SETUP_PAYLOAD;
+const setupTeam = target === 'darwin' && !unsignedTest && setupPayload
+  ? process.env.LUCIDITY_MAC_TEAM_ID ?? process.env.APPLE_TEAM_ID : undefined;
+if (target === 'darwin' && !unsignedTest && setupPayload && !/^[A-Z0-9]{10}$/.test(setupTeam ?? ''))
+  throw Error('Bundled Mac distribution requires LUCIDITY_MAC_TEAM_ID for native payload verification.');
 const setupDigest = setupPayload ? createHash('sha256').update(await fs.readFile(path.join(setupPayload, 'manifest.json'))).digest('hex') : undefined;
 const releaseId = `${target === 'darwin' ? 'macos' : 'windows'}-${arch}-${manifest.version}-${tree.slice(0, 20)}${setupDigest ? `-setup-${setupDigest.slice(0, 20)}` : ''}`;
 const output = path.join(desktop, 'release', `${releaseId}-installer${windowsTester ? '-windows-tester' : unsignedTest ? '-unsigned-test' : ''}`);
 await fs.access(output).then(() => { throw Error(`Artifact already exists: ${output}`); }, error => { if (error.code !== 'ENOENT') throw error; });
 const config = installerConfig({ desktop, output, electronVersion,
-  platform: target, arch, unsignedTest, windowsTester,
+  platform: target, arch, unsignedTest, windowsTester, daemonSetup: !!setupPayload,
   ...(process.env.LUCIDITY_DESKTOP_TEST_FEED ? { feed: process.env.LUCIDITY_DESKTOP_TEST_FEED } : {}),
   publisher: process.env.LUCIDITY_WINDOWS_PUBLISHER });
 const pnpm = process.env.npm_execpath;
@@ -49,6 +53,8 @@ try {
       path.resolve(setupPayload), stagedPayload, `${target}-${arch}`], { cwd: desktop, stdio: 'inherit' });
     if (createHash('sha256').update(await fs.readFile(path.join(stagedPayload, 'manifest.json'))).digest('hex') !== setupDigest)
       throw Error('Setup payload changed during packaging.');
+    if (setupTeam) execFileSync(process.execPath, ['--import', 'tsx', path.join(desktop, 'scripts/stage-daemon-setup.ts'),
+      stagedPayload, stagedPayload, `${target}-${arch}`, '--verify-only', setupTeam], { cwd: desktop, stdio: 'inherit' });
     setupResources = [{ from: stagedPayload, to: 'daemon-setup' }];
   }
   for (const folder of ['dist', 'dist-main', 'assets'])
@@ -72,7 +78,7 @@ try {
       const installedPayload = path.join(context.packager.getResourcesDir(context.appOutDir), 'daemon-setup');
       // Native signing must not silently invalidate the runtime's sealed inventory.
       execFileSync(process.execPath, ['--import', 'tsx', path.join(desktop, 'scripts/stage-daemon-setup.ts'),
-        installedPayload, installedPayload, `${target}-${arch}`, '--verify-only'], { cwd: desktop, stdio: 'inherit' });
+        installedPayload, installedPayload, `${target}-${arch}`, '--verify-only', ...(setupTeam ? [setupTeam] : [])], { cwd: desktop, stdio: 'inherit' });
     } },
     targets: (target === 'darwin' ? Platform.MAC : Platform.WINDOWS).createTarget(target === 'darwin' ? ['dmg', 'zip'] : ['nsis'], arch === 'x64' ? Arch.x64 : Arch.arm64), publish: 'never' });
   const files = [];

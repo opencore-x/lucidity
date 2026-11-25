@@ -46,7 +46,7 @@ export class DesktopDaemonSetup {
     const node = manifest.platform.startsWith('win32-') ? 'node.exe' : 'node';
     for (const required of [node, 'lucidity/dist/index.js', 'lucidity/package.json', 'npm/bin/npm-cli.js'])
       if (!manifest.files[required]) throw Error('Setup payload is incomplete.');
-    return { manifest, node, id: createHash('sha256').update(raw).digest('hex') };
+    return { manifest, node, raw, id: createHash('sha256').update(raw).digest('hex') };
   }
 
   async verifyPayload() {
@@ -90,7 +90,7 @@ export class DesktopDaemonSetup {
 
   private async run() {
     const account = this.assertAccount();
-    const { manifest, node, id } = await this.verifyPayload();
+    const { manifest, node, raw, id } = await this.verifyPayload();
     const root = await realpath(this.options.payload);
     await mkdir(this.options.retained, { recursive: true, mode: 0o700 });
     const retained = path.join(await realpath(this.options.retained), id);
@@ -112,8 +112,13 @@ export class DesktopDaemonSetup {
     const pkg = JSON.parse(await readFile(path.join(retained, 'lucidity/package.json'), 'utf8'));
     if (pkg.name !== '@opencorelabs/lucidity' || pkg.lucidityUpdate?.protocol !== 1) throw Error('Setup requires a managed release.');
     const seed = path.join(retained, 'bootstrap.json');
+    const inventory = path.join(retained, 'manifest.json');
+    try { await writeFile(inventory, raw, { flag: 'wx', mode: 0o600 }); }
+    catch (error) { if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error; }
+    if (await realpath(inventory) !== inventory || createHash('sha256').update(await readFile(inventory)).digest('hex') !== id)
+      throw Error('Retained setup inventory changed.');
     const contents = JSON.stringify({ schema: 1, ...manifest.bootstrap, directory: this.options.managed,
-      npmCli: path.join(retained, 'npm/bin/npm-cli.js') });
+      npmCli: path.join(retained, 'npm/bin/npm-cli.js'), bundledRuntime: { directory: retained, manifestSha256: id } });
     try { await writeFile(seed, contents, { flag: 'wx', mode: 0o600 }); }
     catch (error) { if ((error as NodeJS.ErrnoException).code !== 'EEXIST' || await readFile(seed, 'utf8') !== contents) throw error; }
     if (await realpath(seed) !== seed) throw Error('Retained setup configuration changed.');

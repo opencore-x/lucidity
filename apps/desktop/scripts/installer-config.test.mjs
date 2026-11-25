@@ -50,6 +50,15 @@ test('Mac distribution includes the updater ZIP and requires notarization; platf
   assert.equal(new Set(names).size, 4);
 });
 
+test('sealed daemon payload signatures are preserved without excluding other app code', () => {
+  const config = installerConfig({ ...base, platform: 'darwin', daemonSetup: true });
+  const excluded = new RegExp(config.mac.signIgnore[0]);
+  assert.ok(excluded.test('/build/Lucidity.app/Contents/Resources/daemon-setup/node'));
+  assert.equal(excluded.test('/build/Lucidity.app/Contents/Resources/daemon-setup-other/node'), false);
+  assert.equal(excluded.test('/build/Lucidity.app/Contents/MacOS/Lucidity'), false);
+  assert.equal(installerConfig({ ...base, platform: 'darwin' }).mac.signIgnore, undefined);
+});
+
 test('installer audit rejects unexpected assets and credential content without logging secrets', async () => {
   const header = { files: {
     'package.json': {}, 'build.json': {}, LICENSE: {},

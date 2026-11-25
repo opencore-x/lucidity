@@ -4,6 +4,47 @@ Decision store: Lucidity task #524 (`01a17db6-fbe1-72f4-bbaa-86b28cb68f0a`), agr
 
 ## Current checkpoint, 25 November 2026
 
+The approved installation direction is one desktop installer containing the
+private Node/npm toolchain and complete daemon dependencies, with an independent
+background service. Managed daemon updates download complete signed platform
+archives; they never run npm or fall back to npm downloads. The optional headless
+npm distribution and build-machine dependency resolution remain separate.
+
+Implementation through `c1b406b2`, based on `dev` at `b8460a5c`, includes bundled
+first installation (`a601516d`), complete archive installation and signing inputs
+(`3975ceef`–`c97ed1b5`), release assembly/finalized installer receipts (`ad7b148e`),
+Mac native payload signing (`b39699a8`) and inactive direct HTTPS hosting
+configuration (`c1b406b2`). The branch is
+`wt/opencore-lucidity/01a1d1b8-4d73-73c8-b908-f65cb6be7b23`; integration/release
+state must be checked live before continuing.
+
+The integrated focused run passes 103 checks: 60 daemon, 12 desktop setup/signing,
+16 installer/release and 15 shared. Daemon build and desktop typechecks pass.
+Evidence: `.context/bundled-release-{daemon,desktop,installer,shared}-tests.log`.
+All 36 Mach-O files in a retained older arm64 payload were signed and verified;
+Node, native PTY/SQLite and npm/Codex/Claude version probes passed. The direct
+download route passed on the existing host's Caddy 2.6.2 in an isolated loopback
+process. No production route, catalog, enrollment or installed service changed.
+
+Next, in dependency order:
+
+1. Build fresh managed runtime/payloads from the final reviewed source on each
+   declared platform; sign native binaries, pack archives, assemble the complete
+   release and finalize installer payloads using the tools below. The retained
+   signing fixture still contains older code and fixture feed/trust.
+2. Provision production Ed25519 trust and immutable client release enrollment;
+   stage approved artifacts on the direct host using
+   [the hosting runbook](../infra/daemon-updates/README.md). Activate the signed
+   catalog only after native/compatibility acceptance and release approval.
+3. Build fresh signed/notarized installers and verify clean-account pairing,
+   background readiness with desktop closed, login/reboot, real N-to-N+1 updates,
+   interruption and rollback on Mac/Windows, including the company network.
+4. Finish the separate supervisor/toolchain migration work: full process-tree
+   exit proof, protected helper provisioning and remaining native OS acceptance.
+   Main promotion still requires exact-candidate Prerelease approval.
+
+## Direct-child ownership checkpoint, 25 November 2026
+
 The managed runner now records direct daemon launches in the supervisor journal.
 A reservation commits before fork; the child PID is saved before readiness can
 open admission. After supervisor failure, a recorded live PID blocks restart even
@@ -670,7 +711,7 @@ the replacement Node. These checks do not prove native dependency compatibility.
 Finish active work and unload the old managed LaunchAgent first. The command
 does not stop it for you and rejects a loaded job, a held supervisor/daemon lock,
 a pending update or an unexpected service definition. It stages the approved
-supervisor with locked npm installation, refreshes signed policy again, saves an
+supervisor from its complete platform archive, refreshes signed policy again, saves an
 immutable configuration plus rollback receipt, and atomically replaces only the
 unloaded plist. The original bootstrap and runtime stay available. The returned
 configuration lives under `bootstrap-upgrades/<digest>/bootstrap.json`.
@@ -969,6 +1010,21 @@ The native setup action runs the managed `updates setup` flow above. Its input
 comes exclusively from the packaged payload, never renderer-supplied paths,
 commands or keys. It verifies the inventory and retains Node, npm and the setup
 package in `~/.lucidity/desktop-bootstrap/<manifest-sha256>` before launching.
+The desktop also retains the exact payload manifest and passes its directory and
+SHA-256 in the bootstrap's optional `bundledRuntime` field. First setup copies
+only inventoried daemon files into a staged managed runtime, verifies their
+hashes, platform, release receipt and dependency lock, then publishes the slot
+under the existing installation lease. It does not download the initial archive
+or invoke npm. Missing or corrupt bundled files fail setup without falling back
+to a download; a repaired payload can retry. Existing prepared installations are
+preserved, and the signed catalog must approve the release before preparation
+and again before writing the activation configuration.
+
+The bundle is an initial runtime source, not the update feed. Later daemon updates
+use a complete platform archive declared by the signed catalog. Bootstrap
+configurations without `bundledRuntime` also require that complete archive;
+managed setup never falls back to npm dependency installation. Pairing and
+catalog approval still need connectivity; this does not provide offline setup.
 The supervisor's runtime therefore survives desktop replacement. Pairing remains
 in the existing daemon configuration; service-install failure can be retried.
 An account switch or another paired host prevents launch. Child exit alone does
@@ -1056,6 +1112,16 @@ that prior archive, not a new release, Windows execution, signing or service
 installation. The payload's size still needs consideration during installer
 acceptance. Local logs and the manifest digest are in `.context/payload-preparation/`.
 
+On 25 November, the bundled bootstrap path passed 43 daemon/bootstrap/installer
+checks, nine desktop setup/assembly checks, daemon build and desktop typecheck on
+the Mac mini. The earlier complete arm64 payload also copied into a temporary
+managed slot with downloads disabled; no installed service was started. Its
+780,732,555 inventoried bytes include 332,972,398 for the Codex platform package,
+227,827,704 for the Claude platform package, 110,604,016 for Node and 12,451,072
+for npm. These are uncompressed inputs, not a final installer size. Native signing,
+production catalog approval, real account installation and reboot/upgrade
+acceptance remain unverified for this change.
+
 ### Windows service guard acceptance
 
 On 22 November 2026, `scripts/check-windows-updater.mjs` from `f4358514`
@@ -1115,3 +1181,105 @@ in the same directory.
 This verifies explicit stopped-service toolchain migration with synthetic
 packages. Real account/provider/queue preservation, unattended toolchain delivery,
 reboot and production installer upgrades remain separate acceptance gates.
+
+
+### Complete daemon update archives, 25 November 2026
+
+Managed updates now fetch one complete archive for the current OS/CPU. The signed
+release's `runtimeArchives` maps each declared platform to an exact HTTPS URL,
+SHA-512 and compressed byte count. There are no redirects, URL credentials or
+npm registry downloads. The original top-level npm artifact fields remain source
+provenance for historical declarations and the optional headless npm channel;
+the managed installer does not fetch that source archive. Development refreshes
+and release assembly still use npm on the build machine.
+
+The installer verifies the download, checks all archive paths before extraction,
+rejects links/private configuration, validates the platform/version marker and
+required locked dependencies, then publishes the complete slot atomically. A
+missing platform archive, failed download or incomplete package leaves the
+existing runtime in place and does not run npm. Normal work draining, readiness
+checks and rollback remain separate from staging. Node and npm stay in the
+retained bootstrap; daemon-only updates do not replace that toolchain.
+
+Build the daemon, then run `node apps/daemon/scripts/pack-runtime.mjs CONFIG.json
+ABSOLUTE_OUTPUT.tgz` on each target OS/CPU. The JSON input contains `bundle`
+(`directory` and `manifestSha256` from a verified desktop setup payload), `release`
+(the exact payload release), and `archiveUrl` (the planned direct download URL).
+The command verifies and copies the payload's daemon/dependencies, excludes the
+bootstrap Node/npm, and creates an exclusive archive plus its platform, byte
+count and integrity on stdout. It neither downloads nor publishes anything.
+Finish nested binary signing before assembling the input payload. Save each
+command's JSON result, which includes its source release declaration. Run
+`node apps/daemon/scripts/assemble-release.mjs CONFIG.json OUTPUT_DIRECTORY`
+with `{release, sourceArchive, runtimes}`: the original release declaration,
+absolute source archive path, and the array of packing results. The assembler
+requires exactly the declared platform matrix and matching source declarations,
+copies and hashes all archives, and writes `release.json` and `artifacts.json`
+for the catalog signer. Existing outputs are preserved; failed copies are
+removed. It does not sign or publish a candidate, and a complete matrix does
+not substitute for native acceptance.
+
+For each original setup payload, run from `apps/desktop`:
+`node --import tsx scripts/finalize-daemon-setup.ts CONFIG.json OUTPUT_DIRECTORY`.
+The input is `{bundle: {directory, manifestSha256}, release}`, using the completed
+release declaration. This verifies and copies the original payload, changes only
+the release receipt and inventory, and verifies the result. The final manifest
+digest identifies the installer payload. Node, npm and all daemon/dependency
+bytes remain unchanged. This removes manual receipt editing and refuses source
+version, protocol or trust changes. Every declared platform must have an archive;
+published declarations cannot be changed in place.
+
+The catalog signer's artifact-path map accepts the original `VERSION` entry and
+requires `VERSION:PLATFORM` for each newly declared complete runtime archive.
+It streams and verifies every file before signing. Old supervisors that reject
+the added catalog field need the new installer/bootstrap before using this feed;
+do not replace an active legacy feed without a migration release.
+
+Production archive hosting and signed-catalog publication are not configured by
+this change. The chosen host must serve the exact artifact without redirection
+and be reachable through the company's approved network. This removes npm
+registry dependency on client computers; it does not prove that a corporate
+firewall permits the update host, Lucidity relay or provider connections.
+
+Local validation: 72 focused shared/daemon checks pass, plus shared and daemon
+builds and the desktop typecheck. The retained arm64 payload packed to 249,765,850
+compressed bytes and installed into an isolated slot through one simulated
+archive response with an unavailable npm CLI. Both provider executables were
+present afterward; no service was started. This proves packaging/extraction of
+those retained inputs, not a new signed installer, public download, corporate
+proxy traversal, Windows execution or real-account upgrade.
+
+### Mac payload signing before release assembly
+
+From `apps/desktop`, run `node --import tsx scripts/sign-daemon-setup.ts CONFIG.json
+OUTPUT_DIRECTORY` on macOS. Inputs are the reviewed `bundle` directory/digest,
+the full Developer ID Application `identity`, its ten-character `team`, and an
+`entitlements` map from native payload paths to absolute reviewed plist paths.
+Node requires an explicit entitlement file; supply appropriate runtime
+entitlements for other JIT executables such as the bundled Claude binary.
+Debugger attachment (`com.apple.security.get-task-allow`) is refused. Do not copy
+development entitlements into distribution inputs without review.
+
+The tool verifies and copies the original payload, identifies Mach-O executables
+and libraries by their headers, signs each with hardened runtime and a secure
+timestamp, verifies Developer ID/team requirements, then seals the changed
+inventory. The original input is preserved and failed output is removed. Pack
+runtime archives from this signed result, assemble the platform matrix, then
+finalize the installer payload. Signing after finalization is refused because it
+would invalidate the archive declaration.
+
+Set `LUCIDITY_MAC_TEAM_ID` (or `APPLE_TEAM_ID`) when packaging a distribution
+installer with `LUCIDITY_DAEMON_SETUP_PAYLOAD`. The packager checks every native
+payload signature before building and after app signing, and excludes only the
+already sealed `Contents/Resources/daemon-setup` subtree from re-signing. The app
+and its other nested code retain normal signing and notarization requirements.
+This follows Apple's [nested code signing order](https://developer.apple.com/documentation/xcode/using-the-latest-code-signature-format)
+and [distribution signing guidance](https://developer.apple.com/documentation/xcode/creating-distribution-signed-code-for-the-mac/).
+
+Local acceptance on 25 November signed all 36 Mach-O files in a copy of the
+retained Apple Silicon payload. Developer ID/team, hardened-runtime/timestamp
+and final inventory checks passed. Signed Node loaded native PTY and SQLite;
+the npm and provider version probes are recorded in
+`.context/mac-payload-signing/`. This is signing/smoke coverage of the retained
+older runtime with fixture feed/trust, not a fresh notarized installer or
+installed-account acceptance.

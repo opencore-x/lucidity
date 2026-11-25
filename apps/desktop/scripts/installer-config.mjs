@@ -4,7 +4,7 @@ export const RELEASE_DOWNLOADS = 'https://github.com/opencore-x/lucidity-release
 
 export const WINDOWS_TESTER_DOWNLOADS = 'https://github.com/opencore-x/lucidity-releases/releases/download/windows-tester/';
 
-export function installerConfig({ desktop, application, output, electronVersion, platform, arch, unsignedTest = false, windowsTester = false, publisher, feed = windowsTester ? WINDOWS_TESTER_DOWNLOADS : RELEASE_DOWNLOADS }) {
+export function installerConfig({ desktop, application, output, electronVersion, platform, arch, unsignedTest = false, windowsTester = false, daemonSetup = false, publisher, feed = windowsTester ? WINDOWS_TESTER_DOWNLOADS : RELEASE_DOWNLOADS }) {
   if (!['darwin', 'win32'].includes(platform) || !['arm64', 'x64'].includes(arch)) throw Error('Unsupported installer target');
   if (windowsTester && (!unsignedTest || platform !== 'win32' || arch !== 'x64' || feed !== WINDOWS_TESTER_DOWNLOADS))
     throw Error('Windows testers require explicit unsigned Windows x64 packaging and the tester feed');
@@ -48,6 +48,9 @@ export function installerConfig({ desktop, application, output, electronVersion,
       target: ['dmg', 'zip'], icon: path.join(desktop, 'assets/icon.icns'),
       category: 'public.app-category.developer-tools', hardenedRuntime: true,
       notarize: !unsignedTest,
+      // These native files are signed and verified before the inventory is sealed.
+      // Re-signing them here would change the bytes referenced by the release.
+      ...(daemonSetup ? { signIgnore: ['[/]Contents[/]Resources[/]daemon-setup(?:[/]|$)'] } : {}),
       ...(unsignedTest ? { identity: '-' } : {}),
     },
   };
