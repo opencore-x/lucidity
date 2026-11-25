@@ -2,6 +2,43 @@
 
 I caught these mistakes while reviewing the recovery and saved-workflow screens in [PR #444](https://github.com/opencore-x/lucidity/pull/444) on 6 October 2026. The first implementation worked, but it needed a separate native design pass. Keep improving this guide when a review exposes another repeatable mistake. These are implementation lessons; confirmed aesthetic preferences stay in [taste.md](taste.md), and dated screenshots stay in [the native UI reference](design-references/lucidity-ui.md).
 
+For a cross-screen review, start with the [UI audit guide](ui-audit.md), then use
+the relevant lessons below. Its coverage record distinguishes rendered checks
+from untested platforms and states.
+
+## Keep reply actions beside the reply
+
+The 23 November desktop review found Tag below tools, duration and changed-line
+counts even though it links the reply to the composer. In commit `93cd7232`, Tag
+moves directly after message content, before execution metadata. The
+[composer browser check](../apps/desktop/scripts/composer-check.mjs) measures that
+order and exercises hover reachability and composer tagging. Review the final
+message with all metadata present; an example without tools or changes hides
+the ordering problem. This does not move the user's own bubble action.
+
+## Keep background sync out of native pull-to-refresh
+
+The 23 November Notes report showed the list resting below its normal position
+after opening the app, without a pull gesture. The Notes route passed query
+`isRefetching` to its native refresh control, while foregrounding and iCloud
+changes invalidate that same query. React Native's iOS refresh implementation
+explicitly decreases the scroll offset when starting a refresh programmatically.
+Give each list its own user-requested refresh state and settle it with that
+request; background refetches must not activate the native pull control. The
+browser and file drawer must not activate one another's spinners.
+
+[Notes refresh interaction tests](../apps/mobile/lib/notes-refresh.test.tsx)
+cover opening with cached data during a refetch, repeated background refreshes,
+manual completion/failure/retry and independent list controls. These confirm the
+route's refresh contract, not native resting geometry. Native acceptance still
+needs repeated cold opens and foreground returns with cached iCloud data, plus
+manual pulls and header collapse at the top and partway down the list. Preserve
+the user's scroll position; do not mask the issue by scrolling to zero on focus.
+
+## Give expanded evidence the task's full width
+
+The 23 November desktop Plan review found that placing the entire Evidence disclosure beside the status in a flex row also squeezed its revealed paragraph into that narrow column. Keep the status and disclosure label together in the native summary, then let the evidence paragraph span the task-text column below it. The [Plan browser check](../apps/desktop/scripts/plan-check.mjs) measures both alignments with long evidence and commit hashes at wide and narrow widths, and checks keyboard toggling. Its synthetic browser captures do not establish installed-app acceptance.
+
 ## Keep device lists scannable before exposing maintenance actions
 
 The 22 November phone screenshot showed a full-width refresh row and repeated
@@ -530,6 +567,15 @@ Place floating controls in the scroll container’s overlay and reserve clearanc
 at the end of the scrollable content. Keep the overlay backing transparent and
 stack temporary undo controls above the entry so their touch targets do not overlap.
 
+The 23 November iPhone correction caught the same regression after the entry
+became an icon: it had moved outside the scrolling ZStack into a sibling footer.
+Keep the icon in the overlay at the leading edge, with its clearance inside the
+List. Preserve the Activity-heading scroll trigger so the shortcut remains
+available while reading the timeline. The task preview's `testTaskFooterIcons`
+now checks left alignment, the list extending behind the button, and stable
+button height while scrolling further. Those revised native assertions still
+need running on an iOS development client; type checks do not prove geometry.
+
 ## Allow clearance for custom corners inside grouped lists
 
 The 30 October follow-up showed clipped action buttons and a distorted bottom
@@ -828,3 +874,14 @@ ownership explicitly: an opaque stack header should not also receive automatic
 scroll-content adjustment. Keep tabs evenly sized and empty-state guidance
 unboxed. Interaction tests protect navigation and approval guards, but native
 rendering must still be checked for spacing, safe areas and large text.
+
+## Keep expanding navigation outside the bar's gesture region
+
+The compact navigation fan is a sibling of the tab pill, not a child of its
+pan/long-press detector. The previous panel needed taps to commit on gesture
+finalization because the parent could cancel them. Normal Pressables outside
+that detector let a scroll cancel a menu selection naturally. Keep hit regions
+on the visible labels and icons, leaving blank space available for dismissal.
+Check repeated open/close, selection, cancelled drags, rotation, long overflow
+lists and large text in the native renderer. Accessibility modal grouping must
+include the bar's close control, not isolate only the fan's destinations.

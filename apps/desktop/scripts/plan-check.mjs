@@ -15,7 +15,7 @@ import React from 'react'; import { createRoot } from 'react-dom/client';
 
 import './renderer/styles.css';
 const plan = {revision:1, title:'Release checks', retired:false, updatedAt:new Date().toISOString(), updatedBy:'agent', items:[
- {id:'prepare',text:'Prepare the update',status:'complete',evidence:'Synthetic fixture: package checks passed.'},
+ {id:'prepare',text:'Prepare the update',status:'complete',evidence:'Synthetic fixture: package checks passed for candidate abcdef0123456789abcdef0123456789abcdef0123. The integrated candidate passed focused tests, build and browser checks. Local checkout is up to date.'},
  {id:'pair',text:'Verify pairing',status:'complete',evidence:'Synthetic fixture: reconnect test passed.'},
  {id:'test',text:'Test automatic update',status:'working'},
  {id:'recover',text:'Verify recovery after interruption',status:'planned'},
@@ -87,6 +87,29 @@ try {
   await writeFile(path.join(output,'plan-statuses.png'),Buffer.from((await call('Page.captureScreenshot')).data,'base64'));
   await click('.plan-item details summary');
   assert.match(await evaluate(`document.querySelector('.plan-item details[open]').textContent`), /Synthetic fixture/);
+  const checkEvidence = async () => {
+    const geometry = await evaluate(`(() => {
+      const details=document.querySelector('.plan-item details[open]');
+      const body=details.closest('.plan-item').querySelector(':scope > div').getBoundingClientRect();
+      const evidence=details.querySelector('p').getBoundingClientRect();
+      const summary=details.querySelector('summary').getBoundingClientRect();
+      const status=details.querySelector('small').getBoundingClientRect();
+      const label=details.querySelector('summary > span').getBoundingClientRect();
+      return {aligned:Math.abs(evidence.left-body.left)<1, fullWidth:Math.abs(evidence.width-body.width)<1,
+        below:evidence.top>=summary.bottom+6, sameRow:status.bottom>label.top && label.bottom>status.top,
+        fits:document.documentElement.scrollWidth<=innerWidth};
+    })()`);
+    assert.deepEqual(geometry,{aligned:true,fullWidth:true,below:true,sameRow:true,fits:true},'expanded evidence uses the task width below its compact status row');
+  };
+  await checkEvidence();
+  await writeFile(path.join(output,'plan-evidence.png'),Buffer.from((await call('Page.captureScreenshot')).data,'base64'));
+  await call('Page.bringToFront');
+  await evaluate(`document.querySelector('.plan-item details summary').focus()`);
+  await call('Input.dispatchKeyEvent',{type:'keyDown',key:'Enter',code:'Enter',windowsVirtualKeyCode:13,text:'\r'});
+  await call('Input.dispatchKeyEvent',{type:'keyUp',key:'Enter',code:'Enter',windowsVirtualKeyCode:13});
+  await until(()=>evaluate(`!document.querySelector('.plan-item details').open`));
+  await click('.plan-item details summary');
+  await checkEvidence();
   assert.equal(await evaluate(`!!document.querySelector('[aria-label="Edit plan"], .plan-editor, [role="dialog"]')`),false,'plan changes are chat-driven');
   const gap=await evaluate(`document.querySelector('.worktree-plan').getBoundingClientRect().top-document.querySelector('.activity-summary').getBoundingClientRect().bottom`);
   assert.ok(gap >= 12 && gap <= 18, 'summary-to-plan gap stays compact');
@@ -107,10 +130,12 @@ try {
   await call('Input.dispatchKeyEvent',{type:'keyUp',key:'Enter',code:'Enter',windowsVirtualKeyCode:13});
   await until(()=>evaluate(`document.querySelector('.worktree-plan > .activity-read-more').getAttribute('aria-expanded')==='true'`));
   assert.equal(await evaluate(`document.querySelectorAll('.plan-item').length`),6);
+  await click('.plan-item details summary');
+  await checkEvidence();
   await writeFile(path.join(output,'plan-narrow.png'),Buffer.from((await call('Page.captureScreenshot')).data,'base64'));
   await evaluate('window.retirePlan()');
   await until(()=>evaluate(`document.querySelector('.worktree-plan').classList.contains('is-retired')`));
   assert.equal(await evaluate(`document.querySelector('.plan-count').textContent`),'Retired');
   assert.deepEqual(await evaluate('window.writes'),[],'viewing a plan never sends manual mutations');
-  console.log('PASS: optional Plan placement, status/evidence, compact gap, muted yellow hint, chat-driven updates, keyboard/narrow UI and retirement.');
+  console.log('PASS: optional Plan placement, status/evidence, full-width evidence reveal, keyboard accordion, compact gap, muted yellow hint, chat-driven updates, keyboard/narrow UI and retirement.');
 } finally { socket?.close(); const exited = new Promise(resolve => chrome.once('exit', resolve)); chrome.kill(); await exited; server.close(); await rm(profile, {recursive: true, force: true, maxRetries: 4, retryDelay: 200}); }

@@ -208,6 +208,43 @@ test('Claude live input stays open and a late correction is drained before compl
   }
 });
 
+test('Claude delivers an early correction after subscription setup and the initial prompt', async () => {
+  let starting!: () => void, release!: () => void;
+  const started = new Promise<void>(resolve => { starting = resolve; });
+  const gate = new Promise<void>(resolve => { release = resolve; });
+  const messages: SDKUserMessage[] = [];
+  const fake = ((args: Parameters<typeof query>[0]) => Object.assign((async function* () {
+    const incoming = (args.prompt as AsyncIterable<SDKUserMessage>)[Symbol.asyncIterator]();
+    messages.push((await incoming.next()).value!);
+    const correction = (await incoming.next()).value!;
+    messages.push(correction);
+    yield correction;
+    yield { type: 'result', subtype: 'success', result: 'Corrected', session_id: 'early', total_cost_usd: 0 } as SDKMessage;
+  })(), {
+    close() {},
+    async accountInfo() {
+      starting(); await gate;
+      return { apiProvider: 'firstParty', tokenSource: 'claude.ai', apiKeySource: 'none' };
+    },
+  })) as unknown as typeof query;
+  const executor = new ClaudeAgentExecutor({ query: fake });
+  const running = executor.run({ requestId: 'starting', userPrompt: 'Start work' });
+  try {
+    await started;
+    let settled = false;
+    const correction = executor.steer('starting', 'Keep the original layout');
+    void correction.then(() => { settled = true; }, () => { settled = true; });
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(settled, false);
+    release();
+    await correction;
+    assert.equal((await running).text, 'Corrected');
+    assert.equal(messages.length, 2);
+    assert.equal(messages[1]!.priority, 'now');
+    assert.deepEqual(messages[1]!.message.content, [{ type: 'text', text: 'Keep the original layout' }]);
+  } finally { release(); await executor.interrupt('starting'); await executor.dispose(); await running.catch(() => {}); }
+});
+
 test('Claude keeps the turn open while sub-agents run and reports what they bring back', async () => {
   const account = { apiProvider: 'firstParty', tokenSource: 'claude.ai', apiKeySource: 'none' };
   const result = (text: string) => ({ type: 'result', subtype: 'success', is_error: false, result: text, session_id: 's', total_cost_usd: 0 }) as SDKMessage;

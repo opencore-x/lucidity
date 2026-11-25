@@ -1251,7 +1251,7 @@ function TaskSheetLevel({ depth, fullPage = false, pageWidth = 0 }: { depth: num
               </Button> : null}
             </HStack> : null}
 
-            {fullPage && canShowCommentEntry ? <Spacer modifiers={[
+            {canShowCommentEntry ? <Spacer modifiers={[
               frame({ height: 64 }), listRowInsets({ top: 0, bottom: 0, leading: 0, trailing: 0 }),
               listRowBackground('transparent'), listRowSeparator('hidden'),
             ]} /> : null}
@@ -1272,17 +1272,17 @@ function TaskSheetLevel({ depth, fullPage = false, pageWidth = 0 }: { depth: num
               </HStack>
             </Button>
           ) : null}
+          {!fullPage && showCommentEntry ? <HStack modifiers={[padding({ horizontal: 16, bottom: 8 })]}>
+            <Button onPress={addComment} modifiers={[...footerGlass, accessibilityLabel('Write a comment…'), disabled(updateTask.isPending)]}>
+              <Image systemName="bubble.left" size={19} modifiers={[frame({ width: 48, height: 48 }), contentShape(shapes.circle())]} />
+            </Button>
+            <Spacer />
+          </HStack> : null}
           {task && composeMode ? (
             <Composer key={composeMode} replyToId={commentFocus?.taskId === task.id ? commentFocus.commentId : undefined} mode={composeMode} task={task} onClose={closeComposer} />
           ) : null}
         </VStack>
       </ZStack>
-      {!fullPage && showCommentEntry ? <HStack modifiers={[padding({ horizontal: 16, bottom: 8 })]}>
-        <Spacer />
-        <Button onPress={addComment} modifiers={[...footerGlass, accessibilityLabel('Write a comment…'), disabled(updateTask.isPending)]}>
-          <Image systemName="bubble.left" size={19} modifiers={[frame({ width: 48, height: 48 }), contentShape(shapes.circle())]} />
-        </Button>
-      </HStack> : null}
       </VStack>
       {hasSidebar ? <>
         <Divider />

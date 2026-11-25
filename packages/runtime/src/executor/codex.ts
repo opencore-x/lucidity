@@ -237,6 +237,7 @@ export class CodexExecutor implements AgentExecutor {
       await rpc.close();
     }
   }
+  steeringState(requestId: string) { return this.turns.state(requestId); }
   steer(requestId: string, text: string, images?: ExecutorRunInput['images']) {
     return this.turns.steer(requestId, text, images);
   }
@@ -459,7 +460,7 @@ export class CodexExecutor implements AgentExecutor {
         input: userInput({ userPrompt: text, images }),
       };
       await rpc.request('turn/steer', params);
-    });
+    }, { waitForReady: !command });
     const abort = () => {
       const active = rpc;
       if (!active) return;
@@ -702,6 +703,7 @@ export class CodexExecutor implements AgentExecutor {
         );
         turnId = turn.turn.id;
       }
+      owner.ready();
       if (turnId) input.onRecovery?.({ turnId });
       let finalText = '';
       let streamedText = '';

@@ -1365,6 +1365,7 @@ export class RemoteWorkbench {
       }
     } else if (method === 'steer') {
       this.requireControl(entry);
+      const queueIfUnavailable = args.queueIfUnavailable === true;
       if ((args.files !== undefined && (!Array.isArray(args.files) || args.files.length)) || (args.uploadedFiles !== undefined && (!Array.isArray(args.uploadedFiles) || args.uploadedFiles.length)))
         throw new Error('Documents cannot be sent into a running turn. Press Enter to queue this message with its files.');
       const view = this.project(entry);
@@ -1376,7 +1377,10 @@ export class RemoteWorkbench {
         throw new Error('Steering is unavailable on your paired computer.');
       if (images && !this.connection.view.presence?.runtime?.features.includes('steer-images'))
         throw new Error('Update Lucidity on your paired computer to send images to a running turn. Press Enter to queue them meanwhile.');
-      if (!view.activeId || view.reviewRequestId) throw new Error('There is no running turn to steer. Press Enter to send a new message.');
+      if (!view.activeId || view.reviewRequestId) {
+        if (queueIfUnavailable) return this.call('send', args);
+        throw new Error('There is no running turn to steer. Press Enter to send a new message.');
+      }
       const imageOnly = !text && !!images;
       if (imageOnly) text = 'Please look at the attached images.';
       if (!text || text.length > 8000) throw new Error('Write a message of up to 8,000 characters.');
@@ -1387,27 +1391,41 @@ export class RemoteWorkbench {
         this.requireControl(entry);
         uploadedImages = this.imageUploads.ready(images);
         if (!uploadedImages) throw new Error('Wait for the images to finish uploading.');
-        if (this.project(entry).activeId !== view.activeId) throw new Error('The running turn changed. Send the message again.');
+        if (this.project(entry).activeId !== view.activeId) {
+          if (queueIfUnavailable) return this.call('send', args);
+          throw new Error('The running turn changed. Send the message again.');
+        }
       }
       if (this.queueControls.has(entry)) throw new Error('Wait for the current message action to finish.');
+      const confirmsUnavailable = this.connection.view.presence?.runtime?.features.includes('steer-unavailable-receipt');
       const id = uuidv7(), targetId = view.activeId;
       const instruction = { id, prompt: text, images, imageCount: images?.length, imageOnly,
         afterSeq: Number(entry.runs.get(targetId)?.frames.at(-1)?.seq ?? 0) };
       entry.pendingSteering = { targetId, instruction };
       this.queueControls.add(entry);
       this.publish();
+      let queueRejected = false;
       try {
         const response = await this.request({ id, kind: 'steer', targetId, prompt: text, imageOnly, ...(uploadedImages ? { uploadedImages } : images ? { images } : {}) });
-        if (response.kind !== 'control' || !response.accepted)
+        // Older daemons also hide uncertain RPC failures behind the generic message.
+        // Only an opted-in daemon's unavailable receipt permits a new delivery.
+        // A timeout or lost response could mean the correction was already applied.
+        if (queueIfUnavailable && confirmsUnavailable && response.kind === 'control' && !response.accepted &&
+            response.message === 'This turn cannot accept a correction now. Queue a new message instead.') {
+          queueRejected = !entry.runs.get(targetId)?.steering?.some(item => item.id === id);
+        } else if (response.kind !== 'control' || !response.accepted) {
           throw new Error(response.kind === 'control' ? response.message ?? 'This turn cannot accept a correction now.' : 'Unexpected steering response.');
-        const run = entry.runs.get(targetId)!;
-        const saved = run.steering?.find(item => item.id === id);
-        entry.runs.set(targetId, mergeRun(run, { ...run, steering: [{ ...instruction,
-          afterSeq: Number(run.frames.slice().reverse().find(frame => !['done', 'error', 'cancelled'].includes(String(frame.type)))?.seq ?? 0), ...saved }] }));
+        } else {
+          const run = entry.runs.get(targetId)!;
+          const saved = run.steering?.find(item => item.id === id);
+          entry.runs.set(targetId, mergeRun(run, { ...run, steering: [{ ...instruction,
+            afterSeq: Number(run.frames.slice().reverse().find(frame => !['done', 'error', 'cancelled'].includes(String(frame.type)))?.seq ?? 0), ...saved }] }));
+        }
       } catch (error) {
         // A concurrent history read can confirm delivery even if its control reply was lost.
         if (!entry.runs.get(targetId)?.steering?.some(item => item.id === id)) throw error;
       } finally { entry.pendingSteering = undefined; this.queueControls.delete(entry); this.publish(); }
+      if (queueRejected) return this.call('send', args);
     } else if (method === 'stop') {
       this.requireControl(entry); const view = this.project(entry);
       const targetId = view.activeId;

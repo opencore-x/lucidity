@@ -69,7 +69,7 @@ export function computerRuntime(opts: RoomClientOptions): ComputerRuntime {
       ...(opts.usage ? ['usage'] : []),
       ...(opts.commands ? ['commands'] : []),
       ...(opts.mcpStatus ? ['mcp-status'] : []),
-      ...(opts.controls ? ['permission', 'steer', 'steer-images'] : []),
+      ...(opts.controls ? ['permission', 'steer', 'steer-images', 'steer-unavailable-receipt'] : []),
       ...(opts.codeHandler ? ['code', 'file-attachments', 'pasted-text-previews', 'coding-activity'] : []),
       ...(opts.progressChecks ? ['progress-check'] : []),
       ...(opts.workspaces && opts.codeHandler ? ['message-replies'] : []),

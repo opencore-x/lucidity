@@ -48,13 +48,11 @@ interface TabIconProps {
   isActive: boolean;
   onPress: (index: number) => void;
   menuProgress: SharedValue<number>;
+  menuOpen: boolean;
   isCircle: boolean;
-  /** This slot's centre x — the glow seeds here and the icon collapses toward the pill centre from
-   *  here. A prop rather than a constant lookup because the row re-spaces when a slot is hidden. */
+  /** Glow origin, updated when the slots are rearranged or the viewport resizes. */
   centerX: number;
-  /** The pill's live width, so the collapse-to-centre lands on the centre the slots were actually
-   *  spaced against. Comes off `SlotGeometry` rather than a constant — it moves on a rotation. */
-  pillWidth: number;
+  /** Fixed space for the overflow icon and chevron. */
   triggerWidth: number;
   pillPressed: SharedValue<number>;
   touchX: SharedValue<number>;
@@ -71,9 +69,9 @@ export default function TabIcon({
   isActive,
   onPress,
   menuProgress,
+  menuOpen,
   isCircle,
   centerX,
-  pillWidth,
   triggerWidth,
   pillPressed,
   touchX,
@@ -127,22 +125,13 @@ export default function TabIcon({
     ]
   );
 
-  // While the menu opens, every icon collapses toward the pill's centre and fades out, so the
-  // pill reads as morphing into the panel rather than the panel covering it.
-  const iconAnimatedStyle = useAnimatedStyle(() => {
-    const mp = menuProgress.get();
-    if (mp > 0.01) {
-      const toCenter = pillWidth / 2 - centerX;
-      return {
-        opacity: interpolate(mp, [0.15, 0.5], [1, 0], 'clamp'),
-        transform: [
-          { translateX: interpolate(mp, [0.15, 0.5], [0, toCenter], 'clamp') },
-          { scale: interpolate(mp, [0.15, 0.5], [1, 0.3], 'clamp') },
-        ],
-      };
-    }
-    return { opacity: 1, transform: [{ translateX: 0 }, { scale: 1 }] };
-  });
+  const chevronStyle = useAnimatedStyle(() => ({
+    transform: [
+      {
+        rotate: `${interpolate(menuProgress.get(), [0, 1], [0, 180], 'clamp')}deg`,
+      },
+    ],
+  }));
 
   // The selected pill hides while a drag is hovering something else, so there's only ever one
   // highlighted slot.
@@ -152,19 +141,20 @@ export default function TabIcon({
 
   const hoverBgStyle = useAnimatedStyle(() => {
     const hovered = hoveredTab.get() === index ? 1 : 0;
-    return { opacity: isCircle ? Math.max(circlePressed.get(), hovered) : hovered };
+    return {
+      opacity: isCircle ? Math.max(circlePressed.get(), hovered) : hovered,
+    };
   });
 
   return (
     <GestureDetector gesture={tap}>
       <Animated.View
+        accessible
         accessibilityRole={isCircle ? 'button' : 'tab'}
-        accessibilityLabel={label}
-        accessibilityState={isCircle ? undefined : { selected: isActive }}
-        style={[
-          isCircle ? [styles.triggerSlot, { width: triggerWidth }] : styles.container,
-          iconAnimatedStyle,
-        ]}>
+        accessibilityLabel={isCircle && menuOpen ? 'Close menu' : label}
+        onAccessibilityTap={handlePress}
+        accessibilityState={isCircle ? { expanded: menuOpen } : { selected: isActive }}
+        style={[isCircle ? [styles.triggerSlot, { width: triggerWidth }] : styles.container]}>
         {isCircle ? (
           // The slot reserves a fixed width (triggerSlot) whatever it shows, so the destination tabs
           // never reflow. The visible shape sits inside it — a circle for the lone chevron, a capsule
@@ -186,10 +176,14 @@ export default function TabIcon({
                   color={COLORS.iconDefault}
                   strokeWidth={ICON_STROKE_WIDTH}
                 />
-                <Icon size={TRIGGER_CHEVRON_SIZE} color={COLORS.textSecondary} strokeWidth={2} />
+                <Animated.View style={chevronStyle}>
+                  <Icon size={TRIGGER_CHEVRON_SIZE} color={COLORS.textSecondary} strokeWidth={2} />
+                </Animated.View>
               </>
             ) : (
-              <Icon size={ICON_SIZE} color={COLORS.iconDefault} strokeWidth={ICON_STROKE_WIDTH} />
+              <Animated.View style={chevronStyle}>
+                <Icon size={ICON_SIZE} color={COLORS.iconDefault} strokeWidth={ICON_STROKE_WIDTH} />
+              </Animated.View>
             )}
           </View>
         ) : (

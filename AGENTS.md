@@ -29,6 +29,12 @@ from 16 September 2026.
 
 For an approved npm release, use the existing GitHub Actions workflow `.github/workflows/npm-package.yml`: `gh workflow run npm-package.yml --ref main -f publish=true -f version=X.Y.Z`. It supports npm trusted publishing through OIDC. Ordinary branch pushes do not trigger it; `npm-v*` tags and manual runs without `publish=true` only check packages. Read the [release runbook](npm/README.md#building-a-release) and [automation handoff](docs/release-automation-handoff.md) for setup and verified status.
 
+Routine npm releases do not require local `npm login`, `npm whoami` or `npm trust
+list`. A local 401 does not test GitHub OIDC or block an approved workflow run.
+Request npm account authentication only for initial trust setup or a confirmed
+package-settings repair, following the runbook; do not recreate validated trust
+or add a stored npm token to work around an expired local session.
+
 Play tester administration also has an existing CLI: `pnpm play:testers`. The same automation handoff records its login setup and successful live test.
 
 For installed daemon development refreshes, use `pnpm daemon:reload` and the
@@ -40,7 +46,10 @@ Use the Lucidity task service for current status before changing tasks. The
 handoff is dated context; it is not an instruction to start every listed task.
 
 For UI or Deck design work, read [docs/taste.md](docs/taste.md) and
-[docs/design.md](docs/design.md). The taste profile marks unconfirmed preferences;
+[docs/design.md](docs/design.md). Use [docs/ui-audit.md](docs/ui-audit.md) to review
+the changed surface and its interaction states before calling UI work complete;
+for app-wide reviews, record coverage and findings using that guide.
+The taste profile marks unconfirmed preferences;
 do not turn hypotheses into requirements. Use Lucidity's automation tools to read
 saved design runs and feedback before continuing a run from another client.
 See [docs/deck-designer.md](docs/deck-designer.md) for setup and the review workflow.
