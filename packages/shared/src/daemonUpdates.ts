@@ -26,20 +26,42 @@ export function compareDaemonVersions(left: string, right: string): number {
   return 0;
 }
 
+export const DaemonPlatformSchema = z.enum(['darwin-arm64', 'darwin-x64', 'win32-x64', 'win32-arm64', 'linux-x64', 'linux-arm64']);
+/** The signed catalog authorizes this exact HTTPS artifact; redirects are never followed. */
+export const DaemonRuntimeArchiveSchema = z.object({
+  archiveUrl: z.string().max(1000).refine(value => {
+    try {
+      const url = new URL(value);
+      return url.protocol === 'https:' && !url.username && !url.password && !url.search && !url.hash
+        && url.href === value && url.pathname.endsWith('.tgz')
+        && url.hostname !== 'registry.npmjs.org';
+    } catch { return false; }
+  }, 'Expected a direct credential-free HTTPS runtime archive URL outside npm'),
+  integrity: z.string().regex(/^sha512-[A-Za-z0-9+/]{86}==$/),
+  bytes: z.number().int().min(1).max(1024 * 1024 * 1024),
+}).strict();
+export type DaemonRuntimeArchive = z.infer<typeof DaemonRuntimeArchiveSchema>;
+
 export const DaemonReleaseSchema = z.object({
   version: DaemonVersionSchema,
   // No arbitrary download origins, redirects, credentials or URL parameters.
   archiveUrl: z.string().max(300),
   integrity: z.string().regex(/^sha512-[A-Za-z0-9+/]{86}==$/),
   bytes: z.number().int().min(1).max(512 * 1024 * 1024),
-  platforms: z.array(z.enum(['darwin-arm64', 'darwin-x64', 'win32-x64', 'win32-arm64', 'linux-x64', 'linux-arm64'])).min(1).max(6),
+  platforms: z.array(DaemonPlatformSchema).min(1).max(6).refine(values => new Set(values).size === values.length),
+  // Optional only for historical declarations and bundled first-install receipts.
+  runtimeArchives: z.partialRecord(DaemonPlatformSchema, DaemonRuntimeArchiveSchema).optional(),
   nodeMinimum: DaemonVersionSchema,
   updateProtocol: z.number().int().positive(),
   // Equal epochs promise both releases can read each other's persisted state.
   stateEpoch: z.number().int().nonnegative(),
 }).strict().refine((release) => release.archiveUrl ===
   `https://registry.npmjs.org/@opencorelabs/lucidity/-/lucidity-${release.version}.tgz`,
-{ message: 'Expected the exact public Lucidity npm archive URL' });
+{ message: 'Expected the exact public Lucidity npm archive URL' }).superRefine((release, ctx) => {
+  if (release.runtimeArchives && (Object.keys(release.runtimeArchives).length !== release.platforms.length
+      || release.platforms.some(platform => !release.runtimeArchives![platform])))
+    ctx.addIssue({ code: 'custom', message: 'Runtime archives must cover exactly the declared platforms' });
+});
 export type DaemonRelease = z.infer<typeof DaemonReleaseSchema>;
 
 export const DaemonReleaseManifestSchema = z.object({
