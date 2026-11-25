@@ -4,6 +4,47 @@ Decision store: Lucidity task #524 (`01a17db6-fbe1-72f4-bbaa-86b28cb68f0a`), agr
 
 ## Current checkpoint, 25 November 2026
 
+The approved installation direction is one desktop installer containing the
+private Node/npm toolchain and complete daemon dependencies, with an independent
+background service. Managed daemon updates download complete signed platform
+archives; they never run npm or fall back to npm downloads. The optional headless
+npm distribution and build-machine dependency resolution remain separate.
+
+Implementation through `c1b406b2`, based on `dev` at `b8460a5c`, includes bundled
+first installation (`a601516d`), complete archive installation and signing inputs
+(`3975ceef`–`c97ed1b5`), release assembly/finalized installer receipts (`ad7b148e`),
+Mac native payload signing (`b39699a8`) and inactive direct HTTPS hosting
+configuration (`c1b406b2`). The branch is
+`wt/opencore-lucidity/01a1d1b8-4d73-73c8-b908-f65cb6be7b23`; integration/release
+state must be checked live before continuing.
+
+The integrated focused run passes 103 checks: 60 daemon, 12 desktop setup/signing,
+16 installer/release and 15 shared. Daemon build and desktop typechecks pass.
+Evidence: `.context/bundled-release-{daemon,desktop,installer,shared}-tests.log`.
+All 36 Mach-O files in a retained older arm64 payload were signed and verified;
+Node, native PTY/SQLite and npm/Codex/Claude version probes passed. The direct
+download route passed on the existing host's Caddy 2.6.2 in an isolated loopback
+process. No production route, catalog, enrollment or installed service changed.
+
+Next, in dependency order:
+
+1. Build fresh managed runtime/payloads from the final reviewed source on each
+   declared platform; sign native binaries, pack archives, assemble the complete
+   release and finalize installer payloads using the tools below. The retained
+   signing fixture still contains older code and fixture feed/trust.
+2. Provision production Ed25519 trust and immutable client release enrollment;
+   stage approved artifacts on the direct host using
+   [the hosting runbook](../infra/daemon-updates/README.md). Activate the signed
+   catalog only after native/compatibility acceptance and release approval.
+3. Build fresh signed/notarized installers and verify clean-account pairing,
+   background readiness with desktop closed, login/reboot, real N-to-N+1 updates,
+   interruption and rollback on Mac/Windows, including the company network.
+4. Finish the separate supervisor/toolchain migration work: full process-tree
+   exit proof, protected helper provisioning and remaining native OS acceptance.
+   Main promotion still requires exact-candidate Prerelease approval.
+
+## Direct-child ownership checkpoint, 25 November 2026
+
 The managed runner now records direct daemon launches in the supervisor journal.
 A reservation commits before fork; the child PID is saved before readiness can
 open admission. After supervisor failure, a recorded live PID blocks restart even
