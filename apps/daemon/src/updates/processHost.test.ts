@@ -144,6 +144,13 @@ test('supervisor death closes admission and lets the orphan finish active work b
   // Parent death is not proof of daemon death: its work and ownership are still alive.
   try { await assert.rejects(host.start('0.10.0'), /already running/); }
   catch (error) { throw new Error(`Orphan ownership trace: ${JSON.stringify(trace())}`, { cause: error }); }
+  // Parent exit can reach this process before the child observes IPC closure.
+  // Hold the work until the orphan has actually closed admission.
+  const pauseDeadline = Date.now() + 5_000;
+  while (!trace().some(event => event.event === 'pause') && Date.now() < pauseDeadline)
+    await new Promise(resolve => setTimeout(resolve, 20));
+  assert.ok(trace().some(event => event.event === 'pause'), 'orphan must pause after parent loss');
+  assert.equal(trace().some(event => event.event === 'work_finished'), false);
   writeFileSync(release, 'finish');
   const deadline = Date.now() + 5_000;
   while (!trace().some((event) => event.event === 'shutdown') && Date.now() < deadline)
