@@ -10,6 +10,7 @@ export const UpdateBootstrapSchema = z.object({
   schema: z.literal(1),
   directory: absolutePath,
   npmCli: absolutePath,
+  bundledRuntime: z.object({ directory: absolutePath, manifestSha256: z.string().regex(/^[a-f0-9]{64}$/) }).strict().optional(),
   channel: DaemonUpdateChannelSchema,
   feedUrl: z.string().max(2000).refine((value) => { try { releaseFeedUrl(value); return true; } catch { return false; } }),
   keys: z.record(z.string().min(1).max(100), z.string().max(4096)).refine((keys) => {

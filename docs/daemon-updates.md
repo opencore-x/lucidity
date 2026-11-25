@@ -969,6 +969,20 @@ The native setup action runs the managed `updates setup` flow above. Its input
 comes exclusively from the packaged payload, never renderer-supplied paths,
 commands or keys. It verifies the inventory and retains Node, npm and the setup
 package in `~/.lucidity/desktop-bootstrap/<manifest-sha256>` before launching.
+The desktop also retains the exact payload manifest and passes its directory and
+SHA-256 in the bootstrap's optional `bundledRuntime` field. First setup copies
+only inventoried daemon files into a staged managed runtime, verifies their
+hashes, platform, release receipt and dependency lock, then publishes the slot
+under the existing installation lease. It does not download the initial archive
+or invoke npm. Missing or corrupt bundled files fail setup without falling back
+to a download; a repaired payload can retry. Existing prepared installations are
+preserved, and the signed catalog must approve the release before preparation
+and again before writing the activation configuration.
+
+The bundle is an initial runtime source, not the update feed. Later daemon updates
+continue through the signed catalog and locked archive installer. Bootstrap
+configurations without `bundledRuntime` retain their download path. Pairing and
+catalog approval still need connectivity; this does not provide offline setup.
 The supervisor's runtime therefore survives desktop replacement. Pairing remains
 in the existing daemon configuration; service-install failure can be retried.
 An account switch or another paired host prevents launch. Child exit alone does
@@ -1055,6 +1069,16 @@ The synthetic feed/key were not published or enrolled. This checks assembly of
 that prior archive, not a new release, Windows execution, signing or service
 installation. The payload's size still needs consideration during installer
 acceptance. Local logs and the manifest digest are in `.context/payload-preparation/`.
+
+On 25 November, the bundled bootstrap path passed 43 daemon/bootstrap/installer
+checks, nine desktop setup/assembly checks, daemon build and desktop typecheck on
+the Mac mini. The earlier complete arm64 payload also copied into a temporary
+managed slot with downloads disabled; no installed service was started. Its
+780,732,555 inventoried bytes include 332,972,398 for the Codex platform package,
+227,827,704 for the Claude platform package, 110,604,016 for Node and 12,451,072
+for npm. These are uncompressed inputs, not a final installer size. Native signing,
+production catalog approval, real account installation and reboot/upgrade
+acceptance remain unverified for this change.
 
 ### Windows service guard acceptance
 

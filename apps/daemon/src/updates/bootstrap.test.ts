@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, mkdir, writeFile, readFile, rm, access, copyFile, symlink, readdir, rename } from 'node:fs/promises';
+import { mkdtemp, mkdir, writeFile, readFile, rm, access, copyFile, symlink, readdir, rename, cp, chmod, stat } from 'node:fs/promises';
 import { constants, existsSync, realpathSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
 import { join, delimiter } from 'node:path';
@@ -9,6 +9,7 @@ import { createHash, generateKeyPairSync, sign, randomUUID } from 'node:crypto';
 import { create } from 'tar';
 import type { DaemonRelease, ReleaseCatalog } from '@lucidity/shared';
 import { prepareUpdateBootstrap, assertBootstrapRuntime } from './bootstrap.js';
+import { prepareDaemonRuntime } from './installer.js';
 import { UpdateBootstrapSchema } from './bootstrapConfig.js';
 import { UpdateJournal } from './journal.js';
 import { upgradeBootstrap, rollbackBootstrap, assertPreparedBootstrap, prepareBootstrapUpgrade, bootstrapUpgradeOperations } from './bootstrapUpgrade.js';
@@ -30,6 +31,7 @@ async function fixture(run: (data: {
   config: ReturnType<typeof UpdateBootstrapSchema.parse>; catalog: ReleaseCatalog;
   fetch: typeof fetch; calls: string[];
   publish(version: string): Promise<DaemonRelease>;
+  bundle(): Promise<{ directory: string; manifestSha256: string }>;
 }) => Promise<void>) {
   const root = realpathSync(await mkdtemp(join(tmpdir(), 'lucidity-bootstrap-')));
   try {
@@ -77,7 +79,30 @@ async function fixture(run: (data: {
       const payload = Buffer.from(JSON.stringify(catalog));
       return new Response(JSON.stringify({ keyId: 'test', payload: payload.toString('base64'), signature: sign(null, payload, pair.privateKey).toString('base64') }));
     }) as typeof globalThis.fetch;
-    await run({ config, catalog, fetch, calls, publish });
+    const bundle = async () => {
+      const directory = join(root, 'bundle'), runtime = join(directory, 'lucidity');
+      await cp(pkg, runtime, { recursive: true });
+      await writeFile(join(runtime, '.lucidity-release.json'), JSON.stringify(config.release));
+      await mkdir(join(runtime, 'node_modules/fixture'), { recursive: true });
+      await writeFile(join(runtime, 'node_modules/fixture/index.js'), 'export default 42;');
+      await chmod(join(runtime, 'bin/lucidity.js'), 0o700);
+      const files: Record<string, string> = {};
+      const inventory = async (dir: string, prefix: string) => {
+        for (const entry of await readdir(dir, { withFileTypes: true })) {
+          if (entry.isDirectory()) await inventory(join(dir, entry.name), `${prefix}${entry.name}/`);
+          else files[`${prefix}${entry.name}`] = createHash('sha256').update(await readFile(join(dir, entry.name))).digest('hex');
+        }
+      };
+      await inventory(runtime, 'lucidity/');
+      const manifest = JSON.stringify({ schema: 1, platform: `${process.platform}-${process.arch}`,
+        bootstrap: { release: config.release }, files });
+      await writeFile(join(directory, 'manifest.json'), manifest);
+      // Any accidental npm invocation fails, even when it does not use the injected fetch.
+      config.npmCli = join(root, 'forbidden-npm.cjs');
+      await writeFile(config.npmCli, 'throw Error("Bundled installation must not run npm");');
+      return { directory, manifestSha256: createHash('sha256').update(manifest).digest('hex') };
+    };
+    await run({ config, catalog, fetch, calls, publish, bundle });
   } finally { await rm(root, { recursive: true, force: true }); }
 }
 
@@ -94,6 +119,106 @@ test('bootstrap prepares a real locked package, persists policy, and safely resu
     assert.equal(journal.read().checkpoint?.sequence, 1);
     await assert.rejects(prepareUpdateBootstrap(config, { fetch }), /already running/);
   } finally { journal.close(); }
+}));
+
+test('bundled bootstrap copies the verified runtime without npm or an archive download and resumes without the bundle', () => fixture(async ({ config, fetch, calls, bundle }) => {
+  config.bundledRuntime = await bundle();
+  await writeFile(join(config.bundledRuntime.directory, 'lucidity/unlisted.js'), 'must not install');
+  const result = await prepareUpdateBootstrap(config, { fetch });
+  assert.deepEqual(calls, [config.feedUrl, config.feedUrl]);
+  assert.equal(await readFile(join(result.runtime.cwd, 'node_modules/fixture/index.js'), 'utf8'), 'export default 42;');
+  await assert.rejects(access(join(result.runtime.cwd, 'unlisted.js')));
+  if (process.platform !== 'win32') assert.ok((await stat(join(result.runtime.cwd, 'bin/lucidity.js'))).mode & 0o100);
+  await rm(config.bundledRuntime.directory, { recursive: true });
+  assert.deepEqual(await prepareUpdateBootstrap(config, { fetch }), result);
+  assert.deepEqual(calls, [config.feedUrl, config.feedUrl, config.feedUrl]);
+}));
+
+test('corrupt bundled bytes fail without falling back to npm and a repaired bundle can retry', () => fixture(async ({ config, fetch, calls, bundle }) => {
+  config.bundledRuntime = await bundle();
+  const file = join(config.bundledRuntime.directory, 'lucidity/dist/index.js'), original = await readFile(file);
+  await writeFile(file, 'corrupt');
+  await assert.rejects(prepareUpdateBootstrap(config, { fetch }), /failed verification/);
+  await assert.rejects(access(join(config.directory, 'bootstrap.json')));
+  await assert.rejects(access(join(config.directory, 'runtimes', config.release.version)));
+  assert.equal((await readdir(join(config.directory, 'runtimes'))).some(name => name.startsWith('.prepare-')), false);
+  await writeFile(file, original);
+  await prepareUpdateBootstrap(config, { fetch });
+  assert.ok(calls.every(url => url === config.feedUrl));
+}));
+
+test('bundled bootstrap rejects changed inventory, escaping links and mismatched provenance', () => fixture(async ({ config, fetch, bundle }) => {
+  config.bundledRuntime = await bundle();
+  const root = config.bundledRuntime.directory, inventory = join(root, 'manifest.json');
+  const raw = await readFile(inventory, 'utf8'), manifest = JSON.parse(raw);
+  await writeFile(inventory, `${raw} `);
+  await assert.rejects(prepareUpdateBootstrap(config, { fetch }), /inventory differs/);
+  await writeFile(inventory, raw);
+  const entry = join(root, 'lucidity/dist/index.js');
+  await rename(entry, join(root, 'outside.js'));
+  await symlink(join(root, 'outside.js'), entry);
+  await assert.rejects(prepareUpdateBootstrap(config, { fetch }), /ownership or path/);
+  await rm(entry); await rename(join(root, 'outside.js'), entry);
+  const change = async (value: unknown) => {
+    const content = JSON.stringify(value); await writeFile(inventory, content);
+    config.bundledRuntime!.manifestSha256 = createHash('sha256').update(content).digest('hex');
+  };
+  await change({ ...manifest, platform: 'unsupported' });
+  await assert.rejects(prepareUpdateBootstrap(config, { fetch }), /platform/);
+  await change({ ...manifest, bootstrap: { release: { ...config.release, stateEpoch: 2 } } });
+  await assert.rejects(prepareUpdateBootstrap(config, { fetch }), /release/);
+  await change({ ...manifest, files: { ...manifest.files, 'lucidity/../escape': 'a'.repeat(64) } });
+  await assert.rejects(prepareUpdateBootstrap(config, { fetch }));
+  await assert.rejects(access(join(config.directory, 'bootstrap.json')));
+}));
+
+test('bundled bootstrap still requires approval before copying and rechecks withdrawal before activation', () => fixture(async ({ config, catalog, fetch, calls, bundle }) => {
+  config.bundledRuntime = await bundle();
+  catalog.distributionPaused = true;
+  await assert.rejects(prepareUpdateBootstrap(config, { fetch }), /not approved/);
+  await assert.rejects(access(join(config.directory, 'runtimes', config.release.version)));
+  catalog.distributionPaused = false; catalog.sequence++;
+  let requests = 0;
+  const withdrawingFetch: typeof fetch = async (...args) => {
+    if (++requests === 2) { catalog.sequence++; catalog.withdrawnVersions.push(config.release.version); }
+    return fetch(...args);
+  };
+  await assert.rejects(prepareUpdateBootstrap(config, { fetch: withdrawingFetch }), /not approved/);
+  await assert.rejects(access(join(config.directory, 'bootstrap.json')));
+  assert.ok(calls.every(url => url === config.feedUrl));
+}));
+
+test('bundled runtime publication rejects invalid receipts, missing entries, collisions and cancellation', async t => {
+  for (const problem of ['receipt', 'missing entry', 'collision', 'cancelled']) {
+    await t.test(problem, () => fixture(async ({ config, fetch, bundle }) => {
+      config.bundledRuntime = await bundle();
+      const root = config.bundledRuntime.directory, inventory = join(root, 'manifest.json');
+      const manifest = JSON.parse(await readFile(inventory, 'utf8'));
+      if (problem === 'receipt') {
+        const relative = 'lucidity/.lucidity-release.json', content = JSON.stringify({ ...config.release, stateEpoch: 2 });
+        await writeFile(join(root, relative), content);
+        manifest.files[relative] = createHash('sha256').update(content).digest('hex');
+      } else if (problem === 'missing entry') delete manifest.files['lucidity/dist/updateService.js'];
+      else if (problem === 'collision') manifest.files['LUCIDITY/package.json'] = manifest.files['lucidity/package.json'];
+      const raw = JSON.stringify(manifest); await writeFile(inventory, raw);
+      config.bundledRuntime.manifestSha256 = createHash('sha256').update(raw).digest('hex');
+      const signal = problem === 'cancelled' ? AbortSignal.abort(Error('cancelled')) : undefined;
+      await assert.rejects(prepareUpdateBootstrap(config, { fetch, signal }),
+        problem === 'receipt' ? /receipt differs/ : problem === 'missing entry' ? /incomplete/ : problem === 'collision' ? /colliding/ : /cancelled/);
+      await assert.rejects(access(join(config.directory, 'bootstrap.json')));
+      await assert.rejects(access(join(config.directory, 'runtimes', config.release.version)));
+    }));
+  }
+});
+
+test('a later daemon version still uses the archive installer after bundled first setup', () => fixture(async ({ config, fetch, calls, bundle, publish }) => {
+  config.bundledRuntime = await bundle();
+  await prepareUpdateBootstrap(config, { fetch });
+  const next = await publish('0.11.0');
+  const runtime = await prepareDaemonRuntime(next, join(config.directory, 'runtimes'), { npmCli: npmCli!, fetch });
+  assert.equal(JSON.parse(await readFile(join(runtime.cwd, 'package.json'), 'utf8')).version, next.version);
+  assert.equal(calls.includes(config.release.archiveUrl), false);
+  assert.equal(calls.filter(url => url === next.archiveUrl).length, 1);
 }));
 
 test('retrying prepared setup revalidates withdrawal and preserves the existing runtime and configuration', () => fixture(async ({ config, catalog, fetch, calls }) => {

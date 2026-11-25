@@ -10,6 +10,8 @@ import { DaemonReleaseSchema, type DaemonRelease, DAEMON_UPDATE_PROTOCOL } from 
 import { downloadDaemonRelease } from './download.js';
 import { InstallationStore, withInstallationStore, writeMetadata, owned } from './installationStore.js';
 import { relocateRuntimeLinks } from './relocateLinks.js';
+import { copyBundledRuntime } from './bundledRuntime.js';
+import type { UpdateBootstrap } from './bootstrapConfig.js';
 
 const exec = promisify(execFile);
 const PACKAGE = '@opencorelabs/lucidity';
@@ -100,6 +102,7 @@ export async function validateRuntimePackage(directory: string, release: DaemonR
 type PrepareOptions = {
   /** Bootstrap supplies the npm CLI entry; invoke through Node, never a shell/.cmd file. */
   npmCli: string;
+  bundledRuntime?: UpdateBootstrap['bundledRuntime'];
   fetch?: typeof fetch;
   signal?: AbortSignal;
   lease?: InstallationStore;
@@ -146,29 +149,36 @@ async function prepareRuntime(release: DaemonRelease, store: string, options: Pr
   const signal = AbortSignal.any([AbortSignal.timeout(15 * 60_000), ...(options.signal ? [options.signal] : [])]);
   try {
     await mkdir(runtime, { mode: 0o700 });
-    const archive = join(staging, 'release.tgz');
-    await downloadDaemonRelease(release, archive, { fetch: options.fetch, signal });
-    await unpack(archive, runtime, signal);
-    await validateRuntimePackage(runtime, release, kind === 'managed');
-    const lockBefore = await readFile(join(runtime, 'npm-shrinkwrap.json'));
-    const userConfig = join(staging, 'user.npmrc');
-    const globalConfig = join(staging, 'global.npmrc');
-    await writeFile(userConfig, '', { mode: 0o600 });
-    await writeFile(globalConfig, '', { mode: 0o600 });
-    // Do not inherit npm overrides, auth tokens, NODE_OPTIONS or custom script shells.
-    const env: NodeJS.ProcessEnv = {};
-    for (const key of ['PATH', 'HOME', 'SystemRoot', 'SYSTEMROOT', 'ComSpec', 'COMSPEC', 'TEMP', 'TMP', 'TMPDIR', 'LANG', 'LC_ALL'])
-      if (process.env[key] !== undefined) env[key] = process.env[key];
-    const common = ['--ignore-scripts', '--no-audit', '--no-fund', '--omit=dev', '--registry=https://registry.npmjs.org/',
-      `--userconfig=${userConfig}`, `--globalconfig=${globalConfig}`, `--cache=${join(staging, 'cache')}`];
-    await exec(process.execPath, [options.npmCli, 'ci', '--install-links=false', ...common],
-      { cwd: runtime, env, signal, timeout: 10 * 60_000, maxBuffer: 1024 * 1024, windowsHide: true });
-    await exec(process.execPath, [options.npmCli, 'ls', '--all', '--json', ...common],
-      { cwd: runtime, env, signal, timeout: 60_000, maxBuffer: 4 * 1024 * 1024, windowsHide: true });
-    if (!(await readFile(join(runtime, 'npm-shrinkwrap.json'))).equals(lockBefore)) throw new Error('Installer modified the signed dependency lock');
+    if (options.bundledRuntime) {
+      if (kind !== 'managed') throw new Error('Bundled runtimes require managed installation');
+      await copyBundledRuntime(options.bundledRuntime, release, runtime, signal);
+      const receipt = DaemonReleaseSchema.parse(await json(join(runtime, '.lucidity-release.json')));
+      if (!isDeepStrictEqual(receipt, release)) throw new Error('Bundled runtime receipt differs from release');
+    } else {
+      const archive = join(staging, 'release.tgz');
+      await downloadDaemonRelease(release, archive, { fetch: options.fetch, signal });
+      await unpack(archive, runtime, signal);
+      await validateRuntimePackage(runtime, release, kind === 'managed');
+      const lockBefore = await readFile(join(runtime, 'npm-shrinkwrap.json'));
+      const userConfig = join(staging, 'user.npmrc');
+      const globalConfig = join(staging, 'global.npmrc');
+      await writeFile(userConfig, '', { mode: 0o600 });
+      await writeFile(globalConfig, '', { mode: 0o600 });
+      // Do not inherit npm overrides, auth tokens, NODE_OPTIONS or custom script shells.
+      const env: NodeJS.ProcessEnv = {};
+      for (const key of ['PATH', 'HOME', 'SystemRoot', 'SYSTEMROOT', 'ComSpec', 'COMSPEC', 'TEMP', 'TMP', 'TMPDIR', 'LANG', 'LC_ALL'])
+        if (process.env[key] !== undefined) env[key] = process.env[key];
+      const common = ['--ignore-scripts', '--no-audit', '--no-fund', '--omit=dev', '--registry=https://registry.npmjs.org/',
+        `--userconfig=${userConfig}`, `--globalconfig=${globalConfig}`, `--cache=${join(staging, 'cache')}`];
+      await exec(process.execPath, [options.npmCli, 'ci', '--install-links=false', ...common],
+        { cwd: runtime, env, signal, timeout: 10 * 60_000, maxBuffer: 1024 * 1024, windowsHide: true });
+      await exec(process.execPath, [options.npmCli, 'ls', '--all', '--json', ...common],
+        { cwd: runtime, env, signal, timeout: 60_000, maxBuffer: 4 * 1024 * 1024, windowsHide: true });
+      if (!(await readFile(join(runtime, 'npm-shrinkwrap.json'))).equals(lockBefore)) throw new Error('Installer modified the signed dependency lock');
+      await writeFile(join(runtime, '.lucidity-release.json'), JSON.stringify(release), { mode: 0o600, flag: 'wx' });
+    }
     await validateRuntimePackage(runtime, release, kind === 'managed');
     signal.throwIfAborted();
-    await writeFile(join(runtime, '.lucidity-release.json'), JSON.stringify(release), { mode: 0o600, flag: 'wx' });
     // Build the entire slot in marked staging, then publish it with one rename.
     // A crash cannot leave final node_modules parents without their runtime.
     const publication = join(staging, 'slot');
