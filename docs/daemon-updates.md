@@ -1207,3 +1207,38 @@ archive response with an unavailable npm CLI. Both provider executables were
 present afterward; no service was started. This proves packaging/extraction of
 those retained inputs, not a new signed installer, public download, corporate
 proxy traversal, Windows execution or real-account upgrade.
+
+### Mac payload signing before release assembly
+
+From `apps/desktop`, run `node --import tsx scripts/sign-daemon-setup.ts CONFIG.json
+OUTPUT_DIRECTORY` on macOS. Inputs are the reviewed `bundle` directory/digest,
+the full Developer ID Application `identity`, its ten-character `team`, and an
+`entitlements` map from native payload paths to absolute reviewed plist paths.
+Node requires an explicit entitlement file; supply appropriate runtime
+entitlements for other JIT executables such as the bundled Claude binary.
+Debugger attachment (`com.apple.security.get-task-allow`) is refused. Do not copy
+development entitlements into distribution inputs without review.
+
+The tool verifies and copies the original payload, identifies Mach-O executables
+and libraries by their headers, signs each with hardened runtime and a secure
+timestamp, verifies Developer ID/team requirements, then seals the changed
+inventory. The original input is preserved and failed output is removed. Pack
+runtime archives from this signed result, assemble the platform matrix, then
+finalize the installer payload. Signing after finalization is refused because it
+would invalidate the archive declaration.
+
+Set `LUCIDITY_MAC_TEAM_ID` (or `APPLE_TEAM_ID`) when packaging a distribution
+installer with `LUCIDITY_DAEMON_SETUP_PAYLOAD`. The packager checks every native
+payload signature before building and after app signing, and excludes only the
+already sealed `Contents/Resources/daemon-setup` subtree from re-signing. The app
+and its other nested code retain normal signing and notarization requirements.
+This follows Apple's [nested code signing order](https://developer.apple.com/documentation/xcode/using-the-latest-code-signature-format)
+and [distribution signing guidance](https://developer.apple.com/documentation/xcode/creating-distribution-signed-code-for-the-mac/).
+
+Local acceptance on 25 November signed all 36 Mach-O files in a copy of the
+retained Apple Silicon payload. Developer ID/team, hardened-runtime/timestamp
+and final inventory checks passed. Signed Node loaded native PTY and SQLite;
+the npm and provider version probes are recorded in
+`.context/mac-payload-signing/`. This is signing/smoke coverage of the retained
+older runtime with fixture feed/trust, not a fresh notarized installer or
+installed-account acceptance.

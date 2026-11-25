@@ -2,6 +2,7 @@
 import { mkdir, copyFile, chmod, stat } from 'node:fs/promises';
 import path from 'node:path';
 import { DesktopDaemonSetup } from '../src/daemonSetup.js';
+import { verifyMacDaemonSignatures } from './mac-daemon-signing.js';
 async function main() {
   const [source, destination, platform] = process.argv.slice(2);
   if (!source || !destination || !platform) throw Error('Expected payload, destination and target platform.');
@@ -9,6 +10,8 @@ async function main() {
     apiUrl: 'https://api.lucidity.my', target: platform,
     view: () => ({ auth: 'signed-out', connected: false, presence: null }) });
   const { manifest, node, id } = await setup.verifyPayload();
+  const team = process.argv[6];
+  if (team) await verifyMacDaemonSignatures(path.resolve(source), Object.keys(manifest.files), team);
   if (process.argv[5] === '--verify-only') {
     console.log(`Verified managed setup payload ${id}`);
     process.exit(0);
