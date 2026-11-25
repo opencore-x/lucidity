@@ -10,32 +10,48 @@ background service. Managed daemon updates download complete signed platform
 archives; they never run npm or fall back to npm downloads. The optional headless
 npm distribution and build-machine dependency resolution remain separate.
 
-Implementation through `c1b406b2`, based on `dev` at `b8460a5c`, includes bundled
-first installation (`a601516d`), complete archive installation and signing inputs
-(`3975ceef`–`c97ed1b5`), release assembly/finalized installer receipts (`ad7b148e`),
-Mac native payload signing (`b39699a8`) and inactive direct HTTPS hosting
-configuration (`c1b406b2`). The branch is
-`wt/opencore-lucidity/01a1d1b8-4d73-73c8-b908-f65cb6be7b23`; integration/release
-state must be checked live before continuing.
+The eight bundled-delivery changes through `4e13dda3` are integrated into `dev`
+at `1b3b05e1` (PR #671; GitHub metadata lagged the Git merge). The next local
+change, `15bb1eb3`, adds explicit build-machine dependency preparation. This
+resolves the published source lock in a separate build store, preserves its
+exact release receipt, and never enables npm in managed client installation.
+All 21 installer checks and the daemon build pass for that change.
 
-The integrated focused run passes 103 checks: 60 daemon, 12 desktop setup/signing,
-16 installer/release and 15 shared. Daemon build and desktop typechecks pass.
-Evidence: `.context/bundled-release-{daemon,desktop,installer,shared}-tests.log`.
-All 36 Mach-O files in a retained older arm64 payload were signed and verified;
-Node, native PTY/SQLite and npm/Codex/Claude version probes passed. The direct
-download route passed on the existing host's Caddy 2.6.2 in an isolated loopback
-process. No production route, catalog, enrollment or installed service changed.
+A fresh Apple Silicon acceptance source was built from clean `15bb1eb3`, then
+assembled with the prepared Ed25519 public trust and planned direct HTTPS feed.
+It contains 17,292 files / 782,233,069 bytes before signing. All 36 native files
+were signed and verified; bundled Node 22.17.0 passed an actual PTY child and
+SQLite query, and npm 10.9.2, Codex 0.160.0 and Claude 2.1.287 version probes
+passed. Its 254,913,418-byte complete archive installed through one simulated
+download with npm unavailable; all 35 daemon native signatures and the fresh
+installed runtime/PTY load passed. Evidence is under `.context/fresh-bundled-candidate/` and
+`.context/release-build-tests.log`. No installed service or production feed was
+changed. The public trust fingerprint is
+`f76c59f4571077f17b9b2380bbf01236abe2fdb0673646abbb37171b6b8e69ce`;
+private signing material remains outside the checkout and payload. The finalized
+installer payload is `.context/fresh-bundled-candidate/final-payload`, with
+manifest SHA-256
+`b5ed31dec9d08c69a6f89c04cce2074ea111cd3c5924335e8a56a58be20520fb`.
+Its final declaration and verified archives are in the adjacent `release/`
+directory. Finalization preserved all signed executable bytes. Temporary build,
+unsigned and intermediate signed copies were removed after verified retention.
+
+This is local acceptance material using the existing package version `0.9.6`,
+not a new published release. Choose the final release version and rebuild the
+exact reviewed candidate before publication; never replace an existing version
+with different source bytes. Earlier integrated validation remains 103 focused
+checks plus the older signed-payload round trip and isolated Caddy route check;
+it does not establish fresh installed-account acceptance.
 
 Next, in dependency order:
 
-1. Build fresh managed runtime/payloads from the final reviewed source on each
-   declared platform; sign native binaries, pack archives, assemble the complete
-   release and finalize installer payloads using the tools below. The retained
-   signing fixture still contains older code and fixture feed/trust.
-2. Provision production Ed25519 trust and immutable client release enrollment;
-   stage approved artifacts on the direct host using
-   [the hosting runbook](../infra/daemon-updates/README.md). Activate the signed
-   catalog only after native/compatibility acceptance and release approval.
+1. Prepare the remaining target-platform candidates and the final versioned
+   release batch. The retained fresh acceptance candidate declares arm64 only;
+   keep source, trust, platform and final archive receipts together. Do not
+   distribute the older fixture payloads or publish this test version.
+2. Configure immutable client release enrollment and stage approved artifacts
+   using [the hosting runbook](../infra/daemon-updates/README.md). Activate the
+   signed catalog only after native/compatibility acceptance and release approval.
 3. Build fresh signed/notarized installers and verify clean-account pairing,
    background readiness with desktop closed, login/reboot, real N-to-N+1 updates,
    interruption and rollback on Mac/Windows, including the company network.
