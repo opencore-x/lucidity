@@ -1201,6 +1201,23 @@ existing runtime in place and does not run npm. Normal work draining, readiness
 checks and rollback remain separate from staging. Node and npm stay in the
 retained bootstrap; daemon-only updates do not replace that toolchain.
 
+To prepare fresh inputs, first build the managed source with
+`npm run pack:npm -- --managed`. On each target build machine, run its intended
+bundled Node against `apps/daemon/scripts/prepare-release-build.mjs CONFIG.json
+ABSOLUTE_BUILD_DIRECTORY/installations`. Create the dedicated build directory
+first. The input is `{archive, release, npmCli}`: an absolute local
+source archive, its exact source release declaration (before `runtimeArchives`),
+and the absolute npm CLI from that Node distribution. The command checks the
+archive size/integrity and managed contract, resolves the published lock with
+scripts disabled, and keeps its candidate in a separate development store. It
+does not enroll a client, start a daemon or change a managed installation.
+Only build machines contact npm. Keep the emitted exact `release` and `cwd`;
+pass them as `metadata.bootstrap.release` and `runtimeDirectory` to
+`apps/desktop/scripts/prepare-daemon-setup.ts`, together with reviewed public
+trust/feed metadata and that Node/npm distribution. Never copy a private signing
+key into a payload. Do not use a declaration for an already published version
+with different source bytes.
+
 Build the daemon, then run `node apps/daemon/scripts/pack-runtime.mjs CONFIG.json
 ABSOLUTE_OUTPUT.tgz` on each target OS/CPU. The JSON input contains `bundle`
 (`directory` and `manifestSha256` from a verified desktop setup payload), `release`

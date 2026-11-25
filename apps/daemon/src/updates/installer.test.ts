@@ -9,7 +9,7 @@ import { join, delimiter } from 'node:path';
 import { tmpdir } from 'node:os';
 import { create } from 'tar';
 import type { DaemonRelease } from '@lucidity/shared';
-import { prepareDaemonRuntime, preparedDaemonRuntime } from './installer.js';
+import { prepareDaemonRuntime, preparedDaemonRuntime, prepareReleaseBuild } from './installer.js';
 
 // npm's public executable entry, resolved without loading its implementation.
 const npmCandidates = [process.env['TEST_NPM_CLI'], process.env['npm_execpath'], ...(process.env['PATH'] ?? '').split(delimiter)
@@ -162,6 +162,35 @@ test('development refresh uses the same locked installer and reuses identical lo
   assert.deepEqual((await readdir(store)).filter(n => !n.startsWith('.')), [first.name]);
   await assert.rejects(access(join(first.cwd, 'script-ran')));
 }));
+
+test('release build resolves locked dependencies only on the build machine and preserves the exact declaration', () => fixture(async ({ directory, pack }) => {
+  const { release } = await pack(undefined, false);
+  const archive = join(directory, 'package.tgz'), store = join(directory, 'installations');
+  const built = await prepareReleaseBuild(archive, release, store, { npmCli });
+  assert.match(built.name, /^0\.10\.0-build-[a-f0-9]{16}$/);
+  assert.deepEqual(JSON.parse(await readFile(join(built.cwd, '.lucidity-release.json'), 'utf8')), release);
+  await access(join(built.cwd, 'node_modules/@lucidity/shared/package.json'));
+  await assert.rejects(access(join(built.cwd, 'script-ran')));
+  await assert.rejects(access(join(built.cwd, 'vendor/shared/script-ran')));
+  assert.deepEqual(await prepareReleaseBuild(archive, release, store, { npmCli: '/missing/npm-cli.js' }), built);
+  await assert.rejects(prepareReleaseBuild(archive, { ...release, stateEpoch: 2 }, store, { npmCli }), /differs/);
+}));
+
+for (const fault of ['integrity', 'size', 'platform', 'assembled', 'contract'] as const)
+  test(`release build rejects ${fault} before npm execution`, () => fixture(async ({ directory, edit, pack }) => {
+    if (fault === 'contract') await edit('package.json', value => { delete value.lucidityUpdate; return value; });
+    const { release } = await pack(undefined, false);
+    if (fault === 'integrity') release.integrity = `sha512-${Buffer.alloc(64).toString('base64')}`;
+    if (fault === 'size') release.bytes++;
+    if (fault === 'platform') release.platforms = [process.platform === 'win32' ? 'darwin-arm64' : 'win32-x64'];
+    if (fault === 'assembled') release.runtimeArchives = { [release.platforms[0]!]: {
+      archiveUrl: 'https://updates.example.com/runtime.tgz', integrity: release.integrity, bytes: release.bytes,
+    } };
+    const store = join(directory, 'installations');
+    await assert.rejects(prepareReleaseBuild(join(directory, 'package.tgz'), release, store,
+      { npmCli: join(directory, 'must-not-run.js') }), /integrity differs|release size|declared target|source declaration|managed update contract/);
+    if (existsSync(store)) assert.deepEqual((await readdir(store)).filter(name => name !== '.maintenance'), []);
+  }));
 
 test('managed releases without a platform archive fail without fetching npm', () => fixture(async ({ store, pack }) => {
   const { release } = await pack();
