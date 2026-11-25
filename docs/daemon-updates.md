@@ -670,7 +670,7 @@ the replacement Node. These checks do not prove native dependency compatibility.
 Finish active work and unload the old managed LaunchAgent first. The command
 does not stop it for you and rejects a loaded job, a held supervisor/daemon lock,
 a pending update or an unexpected service definition. It stages the approved
-supervisor with locked npm installation, refreshes signed policy again, saves an
+supervisor from its complete platform archive, refreshes signed policy again, saves an
 immutable configuration plus rollback receipt, and atomically replaces only the
 unloaded plist. The original bootstrap and runtime stay available. The returned
 configuration lives under `bootstrap-upgrades/<digest>/bootstrap.json`.
@@ -980,8 +980,9 @@ preserved, and the signed catalog must approve the release before preparation
 and again before writing the activation configuration.
 
 The bundle is an initial runtime source, not the update feed. Later daemon updates
-continue through the signed catalog and locked archive installer. Bootstrap
-configurations without `bundledRuntime` retain their download path. Pairing and
+use a complete platform archive declared by the signed catalog. Bootstrap
+configurations without `bundledRuntime` also require that complete archive;
+managed setup never falls back to npm dependency installation. Pairing and
 catalog approval still need connectivity; this does not provide offline setup.
 The supervisor's runtime therefore survives desktop replacement. Pairing remains
 in the existing daemon configuration; service-install failure can be retried.
@@ -1139,3 +1140,54 @@ in the same directory.
 This verifies explicit stopped-service toolchain migration with synthetic
 packages. Real account/provider/queue preservation, unattended toolchain delivery,
 reboot and production installer upgrades remain separate acceptance gates.
+
+
+### Complete daemon update archives, 25 November 2026
+
+Managed updates now fetch one complete archive for the current OS/CPU. The signed
+release's `runtimeArchives` maps each declared platform to an exact HTTPS URL,
+SHA-512 and compressed byte count. There are no redirects, URL credentials or
+npm registry downloads. The original top-level npm artifact fields remain source
+provenance for historical declarations and the optional headless npm channel;
+the managed installer does not fetch that source archive. Development refreshes
+and release assembly still use npm on the build machine.
+
+The installer verifies the download, checks all archive paths before extraction,
+rejects links/private configuration, validates the platform/version marker and
+required locked dependencies, then publishes the complete slot atomically. A
+missing platform archive, failed download or incomplete package leaves the
+existing runtime in place and does not run npm. Normal work draining, readiness
+checks and rollback remain separate from staging. Node and npm stay in the
+retained bootstrap; daemon-only updates do not replace that toolchain.
+
+Build the daemon, then run `node apps/daemon/scripts/pack-runtime.mjs CONFIG.json
+ABSOLUTE_OUTPUT.tgz` on each target OS/CPU. The JSON input contains `bundle`
+(`directory` and `manifestSha256` from a verified desktop setup payload), `release`
+(the exact payload release), and `archiveUrl` (the planned direct download URL).
+The command verifies and copies the payload's daemon/dependencies, excludes the
+bootstrap Node/npm, and creates an exclusive archive plus its platform, byte
+count and integrity on stdout. It neither downloads nor publishes anything.
+Finish nested binary signing before assembling the input payload. Combine the
+returned artifacts under `runtimeArchives` for a new release, then regenerate the
+installer payload receipt with the final declaration. Every declared platform
+must have an archive. Published declarations cannot be changed in place.
+
+The catalog signer's artifact-path map accepts the original `VERSION` entry and
+requires `VERSION:PLATFORM` for each newly declared complete runtime archive.
+It streams and verifies every file before signing. Old supervisors that reject
+the added catalog field need the new installer/bootstrap before using this feed;
+do not replace an active legacy feed without a migration release.
+
+Production archive hosting and signed-catalog publication are not configured by
+this change. The chosen host must serve the exact artifact without redirection
+and be reachable through the company's approved network. This removes npm
+registry dependency on client computers; it does not prove that a corporate
+firewall permits the update host, Lucidity relay or provider connections.
+
+Local validation: 72 focused shared/daemon checks pass, plus shared and daemon
+builds and the desktop typecheck. The retained arm64 payload packed to 249,765,850
+compressed bytes and installed into an isolated slot through one simulated
+archive response with an unavailable npm CLI. Both provider executables were
+present afterward; no service was started. This proves packaging/extraction of
+those retained inputs, not a new signed installer, public download, corporate
+proxy traversal, Windows execution or real-account upgrade.

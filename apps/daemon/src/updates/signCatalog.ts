@@ -1,5 +1,6 @@
+import { createReadStream } from 'node:fs';
 import { createHash, createPrivateKey, createPublicKey, sign } from 'node:crypto';
-import { readFile, stat } from 'node:fs/promises';
+import { stat } from 'node:fs/promises';
 import { ReleaseCatalogSchema, assertCatalogEvolution } from '@lucidity/shared';
 import { verifyReleaseManifest } from './releases.js';
 
@@ -27,11 +28,17 @@ export async function signReleaseCatalog(input: unknown, options: {
   } else if (catalog.sequence !== 1) throw new Error('Supply the previous signed catalog after the first sequence');
   for (const daemon of catalog.daemons) {
     if (previous?.daemons.some((entry) => entry.artifact.version === daemon.artifact.version)) continue;
-    const release = daemon.artifact, path = options.artifacts[release.version];
-    if (!path) throw new Error(`Missing verified archive for ${release.version}`);
-    if ((await stat(path)).size !== release.bytes) throw new Error(`Archive size differs for ${release.version}`);
-    const digest = createHash('sha512').update(await readFile(path)).digest('base64');
-    if (`sha512-${digest}` !== release.integrity) throw new Error(`Archive integrity differs for ${release.version}`);
+    const release = daemon.artifact;
+    const artifacts = [[release.version, release], ...Object.entries(release.runtimeArchives ?? {})
+      .map(([platform, artifact]) => [`${release.version}:${platform}`, artifact] as const)] as const;
+    for (const [identity, artifact] of artifacts) {
+      const path = options.artifacts[identity];
+      if (!path) throw new Error(`Missing verified archive for ${identity}`);
+      if ((await stat(path)).size !== artifact.bytes) throw new Error(`Archive size differs for ${identity}`);
+      const hash = createHash('sha512');
+      for await (const bytes of createReadStream(path)) hash.update(bytes);
+      if (`sha512-${hash.digest('base64')}` !== artifact.integrity) throw new Error(`Archive integrity differs for ${identity}`);
+    }
   }
   const payload = Buffer.from(JSON.stringify(catalog));
   const output = JSON.stringify({ keyId: options.keyId, payload: payload.toString('base64'), signature: sign(null, payload, key).toString('base64') });

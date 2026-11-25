@@ -21,6 +21,18 @@ test('catalog signing binds artifact bytes, trusted keys and immutable published
     rollout: { percent: 0, salt: 'test' }, serverProtocols: [1], clients: [], daemons: [{ clientProtocols: [1], serverProtocols: [1], features: [],
       artifact: { version: '1.0.0', archiveUrl: 'https://registry.npmjs.org/@opencorelabs/lucidity/-/lucidity-1.0.0.tgz', bytes: bytes.length,
         integrity: `sha512-${createHash('sha512').update(bytes).digest('base64')}`, updateProtocol: 1, stateEpoch: 1, nodeMinimum: '22.13.0', platforms: ['darwin-arm64'] } }] };
+  const complete = structuredClone(catalog);
+  Object.assign(complete.daemons[0]!.artifact, { runtimeArchives: { 'darwin-arm64': {
+    archiveUrl: 'https://updates.example.com/1.0.0/darwin-arm64.tgz', bytes: bytes.length,
+    integrity: `sha512-${createHash('sha512').update(bytes).digest('base64')}`,
+  } } });
+  await assert.rejects(signReleaseCatalog(complete, options), /Missing verified archive for 1.0.0:darwin-arm64/);
+  const platformArchive = join(directory, 'platform.tgz'); await writeFile(platformArchive, bytes);
+  const completeOptions = { ...options, artifacts: { ...options.artifacts, '1.0.0:darwin-arm64': platformArchive } };
+  const completeEnvelope = await signReleaseCatalog(complete, completeOptions);
+  await signReleaseCatalog({ ...complete, sequence: 2 }, { ...options, previous: completeEnvelope, artifacts: {} });
+  await writeFile(platformArchive, Buffer.alloc(bytes.length));
+  await assert.rejects(signReleaseCatalog(complete, completeOptions), /Archive integrity differs for 1.0.0:darwin-arm64/);
   const first = await signReleaseCatalog(catalog, options);
   assert.equal(verifyReleaseManifest(first, { keys: options.keys, channel: 'internal', now }).manifest.sequence, 1);
   const next = { ...catalog, sequence: 2, distributionPaused: true };
