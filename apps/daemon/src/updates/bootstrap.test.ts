@@ -21,6 +21,7 @@ import { openReplacementHelper } from './replacementHelper.js';
 import { privateControlFixture } from './__fixtures__/privateControlDirectory.js';
 import type { windowsTaskRegistration, WindowsTaskState } from './windowsTaskRegistration.js';
 
+const platform = `${process.platform}-${process.arch}` as DaemonRelease['platforms'][number];
 // npm's public executable entry, resolved without loading its implementation.
 const npmCandidates = [process.env['TEST_NPM_CLI'], process.env['npm_execpath'], ...(process.env['PATH'] ?? '').split(delimiter)
   .map((directory) => join(directory, process.platform === 'win32' ? 'node_modules/npm/bin/npm-cli.js' : 'npm'))];
@@ -43,6 +44,7 @@ async function fixture(run: (data: {
       lockfileVersion: 3, packages: { '': { name: manifest.name, version: manifest.version } } }));
     for (const file of ['bin/lucidity.js', 'dist/index.js', 'dist/updateService.js'])
       await writeFile(join(pkg, file), 'throw new Error("bootstrap must never execute this");');
+    await writeFile(join(pkg, '.lucidity-runtime.json'), JSON.stringify({ schema: 1, version: manifest.version, platform }));
     const archive = join(root, 'runtime.tgz');
     await create({ cwd: root, file: archive, gzip: true, portable: true }, ['package']);
     const bytes = await readFile(archive), pair = generateKeyPairSync('ed25519');
@@ -51,23 +53,28 @@ async function fixture(run: (data: {
       keys: { test: pair.publicKey.export({ type: 'spki', format: 'pem' }).toString() },
       release: { version: manifest.version, stateEpoch: 1, updateProtocol: 1, nodeMinimum: '22.13.0', platforms: [`${process.platform}-${process.arch}`],
         archiveUrl: 'https://registry.npmjs.org/@opencorelabs/lucidity/-/lucidity-0.10.0.tgz',
-        bytes: bytes.length, integrity: `sha512-${createHash('sha512').update(bytes).digest('base64')}` } });
+        bytes: bytes.length, integrity: `sha512-${createHash('sha512').update(bytes).digest('base64')}`,
+        runtimeArchives: { [platform]: { archiveUrl: 'https://updates.example.com/0.10.0.tgz', bytes: bytes.length,
+          integrity: `sha512-${createHash('sha512').update(bytes).digest('base64')}` } } } });
     const catalog: ReleaseCatalog = { schema: 2, channel: 'stable', sequence: 1, issuedAt: new Date(Date.now() - 1000).toISOString(),
       expiresAt: new Date(Date.now() + 3600_000).toISOString(), minimumVersion: manifest.version, withdrawnVersions: [],
       distributionPaused: false, serverProtocols: [1], rollout: { percent: 100, salt: 'test' }, clients: [],
       daemons: [{ artifact: config.release, clientProtocols: [1], serverProtocols: [1], features: [] }] };
     const calls: string[] = [];
-    const archives = new Map([[config.release.archiveUrl, bytes]]);
+    const archives = new Map([[config.release.runtimeArchives![platform]!.archiveUrl, bytes]]);
     const publish = async (version: string) => {
       const next = { ...manifest, version };
       await writeFile(join(pkg, 'package.json'), JSON.stringify(next));
       await writeFile(join(pkg, 'npm-shrinkwrap.json'), JSON.stringify({ name: next.name, version,
         lockfileVersion: 3, packages: { '': { name: next.name, version } } }));
+      await writeFile(join(pkg, '.lucidity-runtime.json'), JSON.stringify({ schema: 1, version, platform }));
       await create({ cwd: root, file: archive, gzip: true, portable: true }, ['package']);
       const data = await readFile(archive);
       const release = { ...config.release, version, archiveUrl: `https://registry.npmjs.org/@opencorelabs/lucidity/-/lucidity-${version}.tgz`,
-        bytes: data.length, integrity: `sha512-${createHash('sha512').update(data).digest('base64')}` };
-      archives.set(release.archiveUrl, data);
+        bytes: data.length, integrity: `sha512-${createHash('sha512').update(data).digest('base64')}`,
+        runtimeArchives: { [platform]: { archiveUrl: `https://updates.example.com/${version}.tgz`, bytes: data.length,
+          integrity: `sha512-${createHash('sha512').update(data).digest('base64')}` } } };
+      archives.set(release.runtimeArchives[platform]!.archiveUrl, data);
       catalog.sequence++;
       catalog.daemons.push({ artifact: release, clientProtocols: [1], serverProtocols: [1], features: [] });
       return release;
@@ -110,7 +117,7 @@ test('bootstrap prepares a real locked package, persists policy, and safely resu
   const result = await prepareUpdateBootstrap(config, { fetch });
   assert.deepEqual(JSON.parse(await readFile(result.configPath, 'utf8')), config);
   await access(result.supervisorEntry);
-  assert.deepEqual(calls, [config.feedUrl, config.release.archiveUrl, config.feedUrl]);
+  assert.deepEqual(calls, [config.feedUrl, config.release.runtimeArchives![platform]!.archiveUrl, config.feedUrl]);
   assert.deepEqual(await prepareUpdateBootstrap(config, { fetch }), result);
   assert.equal(calls.length, 4);
   await assert.rejects(prepareUpdateBootstrap({ ...config, feedUrl: 'https://other.example.com/feed' }, { fetch }), /cannot be overwritten/);
@@ -211,14 +218,14 @@ test('bundled runtime publication rejects invalid receipts, missing entries, col
   }
 });
 
-test('a later daemon version still uses the archive installer after bundled first setup', () => fixture(async ({ config, fetch, calls, bundle, publish }) => {
+test('a later daemon version installs complete dependencies without npm after bundled first setup', () => fixture(async ({ config, fetch, calls, bundle, publish }) => {
   config.bundledRuntime = await bundle();
   await prepareUpdateBootstrap(config, { fetch });
   const next = await publish('0.11.0');
-  const runtime = await prepareDaemonRuntime(next, join(config.directory, 'runtimes'), { npmCli: npmCli!, fetch });
+  const runtime = await prepareDaemonRuntime(next, join(config.directory, 'runtimes'), { npmCli: config.npmCli, fetch });
   assert.equal(JSON.parse(await readFile(join(runtime.cwd, 'package.json'), 'utf8')).version, next.version);
-  assert.equal(calls.includes(config.release.archiveUrl), false);
-  assert.equal(calls.filter(url => url === next.archiveUrl).length, 1);
+  assert.equal(calls.includes(config.release.runtimeArchives![platform]!.archiveUrl), false);
+  assert.equal(calls.filter(url => url === next.runtimeArchives![platform]!.archiveUrl).length, 1);
 }));
 
 test('retrying prepared setup revalidates withdrawal and preserves the existing runtime and configuration', () => fixture(async ({ config, catalog, fetch, calls }) => {
@@ -229,7 +236,7 @@ test('retrying prepared setup revalidates withdrawal and preserves the existing 
   await assert.rejects(prepareUpdateBootstrap(config, { fetch }), /not approved/);
   assert.equal(await readFile(result.configPath, 'utf8'), original);
   await access(result.supervisorEntry);
-  assert.equal(calls.filter(url => url === config.release.archiveUrl).length, 1);
+  assert.equal(calls.filter(url => url === config.release.runtimeArchives![platform]!.archiveUrl).length, 1);
   const journal = new UpdateJournal(join(config.directory, 'journal'), { version: config.release.version, stateEpoch: 1, channel: 'stable' });
   try { assert.equal(journal.read().checkpoint?.sequence, 2); assert.equal(journal.allowNewWork(), false); }
   finally { journal.close(); }
@@ -249,7 +256,7 @@ test('prepared setup cannot bypass offline, expired, paused or forged catalog ch
 test('withdrawal during preparation preserves the restriction and never writes an activation configuration', () => fixture(async ({ config, catalog, fetch }) => {
   const changingFetch = (async (...args: Parameters<typeof fetch>) => {
     const response = await fetch(...args);
-    if (String(args[0]) === config.release.archiveUrl) { catalog.sequence++; catalog.withdrawnVersions.push(config.release.version); }
+    if (String(args[0]) === config.release.runtimeArchives![platform]!.archiveUrl) { catalog.sequence++; catalog.withdrawnVersions.push(config.release.version); }
     return response;
   }) as typeof fetch;
   await assert.rejects(prepareUpdateBootstrap(config, { fetch: changingFetch }), /not approved/);
@@ -265,7 +272,7 @@ test('unsupported runtime and paused, forged or undeclared releases cannot boots
   await assert.rejects(prepareUpdateBootstrap({ ...config, release: { ...config.release, updateProtocol: 2 } }, { fetch }), /does not support/);
   catalog.distributionPaused = true;
   await assert.rejects(prepareUpdateBootstrap(config, { fetch }), /not approved/);
-  assert.equal(calls.includes(config.release.archiveUrl), false);
+  assert.equal(calls.includes(config.release.runtimeArchives![platform]!.archiveUrl), false);
   await assert.rejects(prepareUpdateBootstrap(config, { fetch: (async () => new Response('{}')) as typeof fetch }));
   await assert.rejects(access(join(config.directory, 'bootstrap.json')));
 }));
@@ -295,7 +302,7 @@ async function migrationFixture(run: (f: {
   });
 }
 
-test('bootstrap upgrade switches supervisor and configuration with real npm, retries and rolls back without rewinding journal', () => migrationFixture(async f => {
+test('bootstrap upgrade switches supervisor and configuration with complete archives, retries and rolls back without rewinding journal', () => migrationFixture(async f => {
   const before = f.journal(); const state = before.read(); before.close();
   const result = await upgradeBootstrap(f.request, f.options);
   assert.equal(result.nodeVersion, process.versions.node);
@@ -405,7 +412,7 @@ test('withdrawal while staging a new supervisor prevents the service switch', ()
   const fetch = f.options.fetch!;
   await assert.rejects(upgradeBootstrap(f.request, { ...f.options, fetch: async (...args) => {
     const response = await fetch(...args);
-    if (String(args[0]) === f.request.candidate.release.archiveUrl) {
+    if (String(args[0]) === f.request.candidate.release.runtimeArchives![platform]!.archiveUrl) {
       f.catalog.withdrawnVersions.push(f.request.candidate.release.version); f.catalog.sequence++;
     }
     return response;

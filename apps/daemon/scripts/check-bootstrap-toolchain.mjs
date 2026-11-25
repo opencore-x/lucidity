@@ -40,7 +40,7 @@ function options(f) {
     fetch: async input => {
       const url = String(input);
       if (url === f.old.feedUrl) return new Response(await readFile(join(f.home, 'catalog.json')));
-      const release = [f.old.release, f.next.release].find(r => r.archiveUrl === url);
+      const release = [f.old.release, f.next.release].find(r => r.runtimeArchives[`${process.platform}-${process.arch}`].archiveUrl === url);
       assert.ok(release, `Unexpected request: ${url}`);
       return new Response(await readFile(join(f.home, `${release.version}.tgz`)));
     },
@@ -144,11 +144,14 @@ fs.writeFileSync(path.join(c.directory,'observed.json'),JSON.stringify({node:pro
       await save(join(pkg, 'npm-shrinkwrap.json'), { name: manifest.name, version, lockfileVersion: 3, packages: { '': { name: manifest.name, version } } });
       await writeFile(join(pkg, 'bin/lucidity.js'), ''); await writeFile(join(pkg, 'dist/index.js'), '');
       await writeFile(join(pkg, 'dist/updateService.js'), supervisor);
+      await save(join(pkg, '.lucidity-runtime.json'), { schema: 1, version, platform: `${process.platform}-${process.arch}` });
       const archive = join(home, `${version}.tgz`);
       await create({ cwd: home, file: archive, gzip: true, portable: true }, ['package']);
       const bytes = await readFile(archive);
       releases.push({ version, archiveUrl: `https://registry.npmjs.org/@opencorelabs/lucidity/-/lucidity-${version}.tgz`,
         bytes: bytes.length, integrity: `sha512-${createHash('sha512').update(bytes).digest('base64')}`,
+        runtimeArchives: { [`${process.platform}-${process.arch}`]: { archiveUrl: `https://updates.example.com/${version}.tgz`,
+          bytes: bytes.length, integrity: `sha512-${createHash('sha512').update(bytes).digest('base64')}` } },
         platforms: [`${process.platform}-${process.arch}`], nodeMinimum: '22.13.0', updateProtocol: 1, stateEpoch: 1 });
     }
     const pair = generateKeyPairSync('ed25519');
