@@ -1167,10 +1167,26 @@ ABSOLUTE_OUTPUT.tgz` on each target OS/CPU. The JSON input contains `bundle`
 The command verifies and copies the payload's daemon/dependencies, excludes the
 bootstrap Node/npm, and creates an exclusive archive plus its platform, byte
 count and integrity on stdout. It neither downloads nor publishes anything.
-Finish nested binary signing before assembling the input payload. Combine the
-returned artifacts under `runtimeArchives` for a new release, then regenerate the
-installer payload receipt with the final declaration. Every declared platform
-must have an archive. Published declarations cannot be changed in place.
+Finish nested binary signing before assembling the input payload. Save each
+command's JSON result, which includes its source release declaration. Run
+`node apps/daemon/scripts/assemble-release.mjs CONFIG.json OUTPUT_DIRECTORY`
+with `{release, sourceArchive, runtimes}`: the original release declaration,
+absolute source archive path, and the array of packing results. The assembler
+requires exactly the declared platform matrix and matching source declarations,
+copies and hashes all archives, and writes `release.json` and `artifacts.json`
+for the catalog signer. Existing outputs are preserved; failed copies are
+removed. It does not sign or publish a candidate, and a complete matrix does
+not substitute for native acceptance.
+
+For each original setup payload, run from `apps/desktop`:
+`node --import tsx scripts/finalize-daemon-setup.ts CONFIG.json OUTPUT_DIRECTORY`.
+The input is `{bundle: {directory, manifestSha256}, release}`, using the completed
+release declaration. This verifies and copies the original payload, changes only
+the release receipt and inventory, and verifies the result. The final manifest
+digest identifies the installer payload. Node, npm and all daemon/dependency
+bytes remain unchanged. This removes manual receipt editing and refuses source
+version, protocol or trust changes. Every declared platform must have an archive;
+published declarations cannot be changed in place.
 
 The catalog signer's artifact-path map accepts the original `VERSION` entry and
 requires `VERSION:PLATFORM` for each newly declared complete runtime archive.

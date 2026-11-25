@@ -7,6 +7,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { prepareDaemonSetup } from '../scripts/daemon-setup-payload.js';
 import { DesktopDaemonSetup } from './daemonSetup.js';
+import { finalizeDaemonSetup } from '../scripts/finalize-daemon-payload.js';
 
 async function fixture(t: TestContext) {
   const root = await realpath(await mkdtemp(path.join(tmpdir(), 'setup-assembly-')));
@@ -95,4 +96,25 @@ test('assembly refuses unmanaged or mismatched prepared releases and missing lic
   await rm(path.join(f.root, 'npm/LICENSE'));
   await assert.rejects(prepareDaemonSetup(f.config, f.output), /ENOENT/);
   await assert.rejects(lstat(f.output));
+});
+
+test('finalization binds complete archive metadata while preserving payload bytes and original receipt', async t => {
+  const f = await fixture(t), bundle = await prepareDaemonSetup(f.config, f.output);
+  const original = await readFile(path.join(f.output, 'lucidity/.lucidity-release.json'));
+  const release = { ...f.config.metadata.bootstrap.release, runtimeArchives: { 'darwin-arm64': {
+    archiveUrl: 'https://updates.example.com/daemon-0.9.6-darwin-arm64.tgz', bytes: 100,
+    integrity: f.config.metadata.bootstrap.release.integrity } } };
+  const output = path.join(f.root, 'final');
+  const result = await finalizeDaemonSetup(bundle, release, output);
+  assert.notEqual(result.manifestSha256, bundle.manifestSha256);
+  assert.deepEqual(JSON.parse(await readFile(path.join(output, 'lucidity/.lucidity-release.json'), 'utf8')), release);
+  assert.deepEqual(await readFile(path.join(f.output, 'lucidity/.lucidity-release.json')), original);
+  for (const file of ['node', 'npm/bin/npm-cli.js', 'lucidity/dist/index.js'])
+    assert.deepEqual(await readFile(path.join(output, file)), await readFile(path.join(f.output, file)));
+  await assert.rejects(finalizeDaemonSetup(bundle, release, output), /EEXIST/);
+  await assert.rejects(finalizeDaemonSetup(bundle, { ...release, stateEpoch: 2 }, path.join(f.root, 'wrong')), /only add/);
+  await assert.rejects(finalizeDaemonSetup(bundle, release, path.join(f.output, 'nested')), /outside/);
+  await f.put('output/node', 'changed');
+  await assert.rejects(finalizeDaemonSetup(bundle, release, path.join(f.root, 'tampered')), /verification/);
+  await assert.rejects(lstat(path.join(f.root, 'tampered')), /ENOENT/);
 });

@@ -48,6 +48,6 @@ export async function packDaemonRuntime(bundle: NonNullable<UpdateBootstrap['bun
       integrity: `sha512-${hash.digest('base64')}` });
     // Atomic and exclusive: never overwrite an existing artifact or publish a partial copy.
     await link(archive, output);
-    return { platform, artifact, output };
+    return { platform, artifact, output, release };
   } finally { await rm(staging, { recursive: true, force: true }); }
 }
