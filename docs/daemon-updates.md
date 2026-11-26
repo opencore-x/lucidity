@@ -45,8 +45,10 @@ license on 26 November. See [the license audit](license-audit.md) for the
 repository/dependency inventory and preserved third-party terms. The retained
 notarized candidate and npm 0.9.6 still contain the old AGPL source payload;
 they are historical acceptance artifacts, not the next commercial release.
-A compiled-only packaging change and a new immutable release version are needed
-before rebuilding, signing and approving the exact release candidate. Catalog
+Commercial licensing is committed at `67e39448`. Compiled-only package assembly
+is implemented and passes isolated local/global package/CLI/MCP verification; see the
+audit for evidence and the unbuilt optional speech-helper limitation. A new immutable release version
+and rebuilt, signed, exact-candidate verification are needed before release. Catalog
 publication and client enrollment remain unfinished.
 
 Evidence: `.context/bundled-mac-notarized-68f89eaa.log`,

@@ -25,7 +25,7 @@
     "pack:windows-test": "node scripts/windows-test/package.mjs",
     "test:windows-test": "node --test scripts/windows-test/kit.test.mjs",
     "sign:updates": "node scripts/sign-update-catalog.mjs",
-    "test:npm-release": "node --test scripts/check-npm-release.test.mjs scripts/lock-npm.test.mjs",
+    "test:npm-release": "node --test scripts/check-npm-release.test.mjs scripts/lock-npm.test.mjs scripts/npm-runtime-files.test.mjs",
     "fastmode:log": "pnpm --silent --filter @lucidity/mcp-server exec tsx scripts/fastmode-log.ts"
   },
   "devDependencies": {

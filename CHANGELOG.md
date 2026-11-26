@@ -7,6 +7,13 @@ it ships; daemon, mobile, web, and API releases can happen independently.
 
 These changes are prepared but have not shipped in a public release.
 
+### Changed
+
+- **Licensing / daemon packages:** Lucidity-owned code uses the Lucidity Commercial
+  License. New packages omit original Lucidity source and source maps, retaining
+  runtime code and third-party notices. Earlier releases keep their original
+  licenses. Requires a new verified release; existing installers are unchanged.
+
 ### Added
 
 - **Android:** Voice settings offer optional offline Kokoro replies with six

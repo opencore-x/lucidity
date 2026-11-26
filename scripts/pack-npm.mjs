@@ -1,10 +1,11 @@
 import { execFileSync } from 'node:child_process';
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { basename, dirname, join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
 import { lockNpmPackage } from './lock-npm.mjs';
+import { assertRuntimePackagePaths, copyRuntimePackage, runtimeManifest } from './npm-runtime-files.mjs';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
 const managed = process.argv.includes('--managed');
@@ -45,26 +46,14 @@ function dependencies(pkg) {
   }));
 }
 
-// Copy only built code, corresponding source, and documentation. Never package
-// the workspace root, local configuration, environment files, or test fixtures.
+// Copy compiled first-party runtime code and preserve upstream notices.
 function copyPackage(path, destination) {
-  mkdirSync(destination, { recursive: true });
-  for (const directory of ['dist', 'src']) {
-    cpSync(join(root, path, directory), join(destination, directory), {
-      recursive: true,
-      filter: (source) => basename(source) !== '.gitignore'
-        && !/\.(?:test|spec)\.[cm]?[jt]s(?:\.map)?$/.test(source)
-        && !/\.(?:test|spec)\.d\.ts(?:\.map)?$/.test(source)
-        && !['__tests__', '__fixtures__'].includes(basename(source)),
-    });
-  }
-  const license = existsSync(join(root, path, 'LICENSE')) ? join(root, path, 'LICENSE') : join(root, 'apps/daemon/LICENSE');
-  cpSync(license, join(destination, 'LICENSE'));
+  copyRuntimePackage(join(root, path), destination);
   if (existsSync(join(root, path, 'README.md'))) cpSync(join(root, path, 'README.md'), join(destination, 'README.md'));
 }
 
 // MCP's Zod 3 stays private to that library. Node's package imports map lets
-// its copied source and compiled code address the vendored version explicitly.
+// its compiled code address the vendored version explicitly.
 function usePrivateZod(directory) {
   for (const entry of readdirSync(directory, { withFileTypes: true })) {
     const path = join(directory, entry.name);
@@ -109,13 +98,8 @@ try {
   const speechHelper = 'dist/assets/speech/lucidity-speech';
   const hasSpeechHelper = existsSync(join(destination, speechHelper));
   if (hasSpeechHelper) {
-    // Ship the corresponding source, pinned dependency and notices with the binary.
+    // Keep upstream notices beside the compiled helper, without Lucidity Swift source.
     const speech = join(root, 'apps/daemon/native/speech');
-    const source = join(destination, 'native/speech');
-    mkdirSync(source, { recursive: true });
-    for (const name of ['Package.swift', 'Package.resolved', 'Sources']) {
-      cpSync(join(speech, name), join(source, name), { recursive: true });
-    }
     const dependency = join(speech, '.build/checkouts/FluidAudio');
     const notices = join(destination, 'dist/assets/speech/licenses/FluidAudio');
     mkdirSync(notices, { recursive: true });
@@ -129,7 +113,7 @@ try {
   const manifest = {
     ...publicManifest,
     ...(managed ? { lucidityUpdate: { protocol: 1, stateEpoch: 1 } } : {}),
-    files: [...publicManifest.files, 'npm-shrinkwrap.json', 'vendor', ...(hasSpeechHelper ? ['native'] : [])],
+    files: [...publicManifest.files, 'npm-shrinkwrap.json', 'vendor'],
     dependencies: { ...external, ...Object.fromEntries(internal.map((pkg) => [pkg.name, `file:${vendorPath(pkg.name)}`])) },
   };
   writeJson(join(destination, 'package.json'), manifest);
@@ -142,9 +126,9 @@ try {
     copyPackage(pkg.path, bundled);
     const { path, scripts, devDependencies, ...packageManifest } = pkg;
     writeJson(join(bundled, 'package.json'), {
-      ...packageManifest,
+      ...runtimeManifest(packageManifest),
       dependencies: {},
-      files: ['dist', 'src', 'vendor', 'LICENSE', 'README.md'],
+      files: ['dist', 'vendor', 'LICENSE', 'README.md'],
     });
   }
   for (const dependency of nested) {
@@ -154,19 +138,19 @@ try {
     const ownerManifest = readJson(path);
     writeJson(path, { ...ownerManifest, imports: { ...ownerManifest.imports, '#lucidity-zod': './vendor/zod/index.js' } });
     usePrivateZod(join(owner, 'dist'));
-    usePrivateZod(join(owner, 'src'));
   }
   lockNpmPackage(destination, npm, staging);
   const [archive] = JSON.parse(run(['pack', '--ignore-scripts', '--json', '--pack-destination', output], destination, true));
   const paths = archive.files.map((file) => file.path);
+  assertRuntimePackagePaths(paths);
   for (const name of Object.keys(versions)) {
     if (!paths.includes(`${vendorPath(name)}/dist/index.js`)) throw new Error(`Archive is missing ${name}`);
   }
-  for (const required of ['npm-shrinkwrap.json', 'bin/lucidity.js', 'bin/mcp.js', 'dist/index.js', 'dist/updateService.js', 'dist/assets/lucid-icon.png', 'dist/skills/install.js', 'dist/skills/lucidity/SKILL.md', 'dist/skills/lucidity-task-handoff/SKILL.md', 'dist/skills/lucidity-automations/SKILL.md', 'vendor/runtime/dist/persona/lucid.md']) {
+  for (const required of ['LICENSE', 'vendor/runtime/dist/executor/codexProtocol/LICENSE', 'vendor/shared/dist/thinking-orb/ATTRIBUTION.md', 'npm-shrinkwrap.json', 'bin/lucidity.js', 'bin/mcp.js', 'dist/index.js', 'dist/updateService.js', 'dist/assets/lucid-icon.png', 'dist/skills/install.js', 'dist/skills/lucidity/SKILL.md', 'dist/skills/lucidity-task-handoff/SKILL.md', 'dist/skills/lucidity-automations/SKILL.md', 'vendor/runtime/dist/persona/lucid.md']) {
     if (!paths.includes(required)) throw new Error(`Archive is missing ${required}`);
   }
   if (hasSpeechHelper) {
-    for (const required of [speechHelper, 'native/speech/Sources/lucidity-speech/Speech.swift', 'native/speech/Package.resolved', 'dist/assets/speech/licenses/FluidAudio/LICENSE']) {
+    for (const required of [speechHelper, 'dist/assets/speech/licenses/FluidAudio/LICENSE']) {
       if (!paths.includes(required)) throw new Error(`Archive is missing ${required}`);
     }
   }

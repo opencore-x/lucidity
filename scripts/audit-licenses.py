@@ -44,7 +44,7 @@ def main():
         path = Path(filename)
         if not path.is_file():
             continue
-        if re.match(r'^(license|copying|notice|attribution)([.-]|$)', path.name, re.I) or '/licenses/' in filename:
+        if re.search(r'(^|[-_.])(license|copying|notice|attribution|ofl)([-_.]|$)', path.name, re.I) or '/licenses/' in filename:
             notices.append({'path': filename, 'sha256': hashlib.sha256(path.read_bytes()).hexdigest()})
         if path.name == 'package.json':
             value = read_json(path)
