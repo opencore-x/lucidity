@@ -32,11 +32,23 @@ The real installed app, account and daemon service were not changed. This does
 not establish authenticated pairing, background service/reboot, N-to-N+1 upgrade,
 company-network, physical Intel or Windows acceptance.
 
-The configured feed, `https://api.lucidity.my/computer-releases/catalogs/internal.json`,
-returned HTTP 404 on 26 November. Production catalog publication and immutable
-client enrollment remain prerequisites for managed setup; notarization does not
-satisfy them. Continue with the final version/platform release batch and the
-hosting/enrollment steps below before production activation.
+The configured feed is `https://api.lucidity.my/computer-releases/catalogs/internal.json`.
+Its hosting route is now enabled on the existing DigitalOcean server using
+`e436c11b` plus cache fix `cfb22972`; the public directory remains empty and the
+catalog still returns 404. Caddy validation, isolated route/cache tests and live
+API HTTPS checks passed. See [hosting acceptance](../infra/daemon-updates/README.md)
+for receipts and remaining public website checks. Production catalog publication
+and immutable client enrollment remain prerequisites for managed setup.
+
+A source-distribution audit found that this candidate contains original daemon
+and library TypeScript and source maps. That is consistent with the current
+`AGPL-3.0-only` npm package and its documented source inclusion; public npm
+`0.9.6` already includes daemon source. The desktop ASAR audit does not exclude
+source from the separate daemon payload. A clarification is pending on retaining
+that arrangement versus reviewing a proprietary distribution policy. No license
+or source-inclusion change was made. Keep new public releases on hold for that
+decision, a new immutable release version and exact-candidate approval; do not
+publish the locally modified acceptance payload under the existing `0.9.6`.
 
 Evidence: `.context/bundled-mac-notarized-68f89eaa.log`,
 `.context/bundled-mac-notary-result.json`, `.context/bundled-mac-stapler.log`,

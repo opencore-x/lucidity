@@ -20,9 +20,14 @@ updater metadata and release notes. It does not mirror the private source
 repository or its Git history. Daemon catalogs and complete runtime downloads
 use this direct HTTPS route because managed downloads reject redirects.
 Neither hosting arrangement conceals shipped JavaScript: Electron archives and
-the daemon runtime can be inspected by anyone who downloads them. Keep private
-repository files, source maps, credentials and signing keys out of public
-artifacts; packaging is not encryption.
+the daemon runtime can be inspected by anyone who downloads them. The current
+daemon package is `AGPL-3.0-only` and deliberately includes corresponding source,
+as documented in [the npm license section](../../npm/README.md#source-and-license).
+The desktop ASAR audit excludes source maps; that exclusion does not apply to
+the separate bundled daemon. Do not promise source confidentiality or remove
+the daemon's source/license material without resolving its distribution policy.
+Keep unrelated repository files, credentials and signing keys out of public
+artifacts. Packaging is not encryption.
 
 Public files live beneath `/opt/apps/lucidity-updates/public`:
 
@@ -40,8 +45,11 @@ platform matrix. Plan archive URLs as
 before packing. Bootstrap feeds use the corresponding `catalogs/CHANNEL.json`.
 Keep source archives, artifact-path maps, build reports and private signing keys
 outside this directory. The route serves only platform archives and the three
-named catalogs; directory listings and other filenames return 404. Archives have
-immutable caching; catalogs have `no-store`.
+named catalogs; directory listings and other filenames return 404. Catalogs and
+archives use `no-store`. Archive URLs are immutable, but the installed Caddy 2.6
+cannot use the newer status-matched header syntax; a blanket immutable cache
+header also cached 404/416 responses. Keep the conservative policy until
+successful-response-only caching passes native tests on the deployed proxy.
 
 Publish archives before their catalog. Copy each file to a temporary path outside
 the public namespace, verify its signed byte count and SHA-512, then atomically
@@ -69,3 +77,21 @@ On 25 November 2026 the acceptance script passed against Caddy 2.6.2 on the
 existing hosting server using only a temporary directory and loopback listener.
 The listener and directory were removed afterward. No production route or
 catalog was installed. Local evidence: `.context/daemon-download-route.log`.
+
+On 26 November the namespace/hostname route from `e436c11b` was installed in the
+existing live Caddyfile, preserving the other sites, followed by the tested
+no-store fix in `cfb22972`. Full Caddy validation/reload and direct origin checks
+passed. The public directory is empty, owned by `deploy:caddy` with mode 0750;
+Caddy can read it but cannot write it. API HTTPS returns 200; missing catalogs,
+archives and private paths return 404 without redirects. Public apex/www probes
+returned Cloudflare 403, while their direct origin routes returned 302/200;
+public website access remains a separate check. No catalog, source archive,
+installer or runtime was uploaded, and no client was enrolled. Backups remain at
+`/etc/caddy/Caddyfile.before-daemon-downloads-20261126` and
+`/etc/caddy/lucidity-downloads.before-no-store-20261126.caddy`.
+
+Evidence is in `.context/catalog-host-{route-tests,activation,origin-checks,cache-before,cache-after,cache-activation}.log`
+and `.context/catalog-host-{https-checks,final-https}.json`. The source-distribution audit is
+`.context/public-npm-source-audit.json` and
+`.context/catalog-payload-source-audit.json`. Resolve the requested daemon
+licensing choice and final versioned release approval before publishing content.
