@@ -30,14 +30,16 @@ def main():
             port = probe.getsockname()[1]
         # An occupied port fails rather than replacing another service.
         config = root / 'Caddyfile'
-        config.write_text('{\n admin off\n auto_https off\n}\nhttp://127.0.0.1:' + str(port) + ' {\n route {\n'
+        config.write_text('{\n admin off\n auto_https off\n}\nhttp://:' + str(port) + ' {\n bind 127.0.0.1\n route {\n'
+                          + ' @downloads {\n host api.lucidity.my\n path /computer-releases/*\n }\n handle @downloads {\n'
                           + fragment.replace('/opt/apps/lucidity-updates/public', str(public))
-                          + '\n handle {\n respond "api-fallback" 200\n }\n}\n}\n')
+                          + '\n }\n handle {\n respond "api-fallback" 200\n }\n}\n}\n')
         log = (root / 'caddy.log').open('w+')
         child = subprocess.Popen([caddy, 'run', '--config', str(config), '--adapter', 'caddyfile'], stdout=log, stderr=log)
         try:
             def get(path, headers=None):
-                request = urllib.request.Request(f'http://127.0.0.1:{port}' + path, headers=headers or {})
+                request = urllib.request.Request(f'http://127.0.0.1:{port}' + path,
+                                                 headers={'Host': 'api.lucidity.my', **(headers or {})})
                 try:
                     response = urllib.request.urlopen(request, timeout=2)
                 except urllib.error.HTTPError as error:
@@ -64,13 +66,15 @@ def main():
             assert headers['Cache-Control'] == 'public, max-age=31536000, immutable'
             assert headers['X-Content-Type-Options'] == 'nosniff'
             assert get(archive, {'Range': 'bytes=0-7'})[::2] == (206, b'complete')
+            for host in ['lucidity.my', 'www.lucidity.my']:
+                assert get(archive, {'Host': host})[::2] == (200, b'api-fallback'), host
             status, headers, body = get('/computer-releases/catalogs/internal.json')
             assert status == 200 and body == b'{"fixture":true}' and headers['Cache-Control'] == 'no-store'
             for name in ['/computer-releases/', '/computer-releases/catalogs/', '/computer-releases/catalogs/private.key',
                          '/computer-releases/artifacts.json', '/computer-releases/catalogs/stable.json',
                          '/computer-releases/0.10.0/lucidity-0.10.0-win32-x64.tgz']:
                 assert get(name)[0] == 404, name
-            print('PASS: direct archives, range requests, catalog/cache policy, private/missing paths and API fallback')
+            print('PASS: direct archives, range requests, catalog/cache policy, private/missing paths, hostname isolation and API fallback')
         finally:
             child.terminate()
             try:

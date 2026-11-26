@@ -4,14 +4,25 @@ Managed clients reject redirects and never contact npm to install dependencies.
 Serve complete runtime archives and signed catalogs through the existing API
 hostname and Caddy server; no new host, DNS name or database is required.
 
-`downloads.caddy` is an **inactive configuration fragment**. Inside the existing
-`api.lucidity.my` site, use a `route` block containing the import followed by a
-fallback `handle` block around the existing `reverse_proxy`. The `route` preserves
-matcher ordering, so the private-path catchall cannot precede the archive and
-catalog handlers. Preserve all other sites and TLS configuration. Validate
-the complete resulting configuration before an approved reload. Installing this
-fragment alone does not publish files, create keys, enroll computers or authorize
-a production catalog.
+Install `downloads.caddy` as `/etc/caddy/lucidity-downloads.caddy` before using
+the [production Caddy template](../powersync/Caddyfile.production). Its route
+matches both `api.lucidity.my` and `/computer-releases/*`, since the existing site
+also serves the apex and www hostnames. Those hostnames and all other API paths
+keep their existing proxy behavior. The nested route preserves matcher ordering,
+so the private-path catchall cannot precede the archive and catalog handlers.
+Preserve all other live sites and TLS configuration when applying the template's
+API route. Validate the complete resulting configuration before an approved
+reload. Installing the route alone does not publish files, create keys, enroll
+computers or authorize a production catalog.
+
+The public `opencore-x/lucidity-releases` repository holds desktop installers,
+updater metadata and release notes. It does not mirror the private source
+repository or its Git history. Daemon catalogs and complete runtime downloads
+use this direct HTTPS route because managed downloads reject redirects.
+Neither hosting arrangement conceals shipped JavaScript: Electron archives and
+the daemon runtime can be inspected by anyone who downloads them. Keep private
+repository files, source maps, credentials and signing keys out of public
+artifacts; packaging is not encryption.
 
 Public files live beneath `/opt/apps/lucidity-updates/public`:
 
