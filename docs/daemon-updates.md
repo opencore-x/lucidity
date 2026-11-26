@@ -40,15 +40,14 @@ API HTTPS checks passed. See [hosting acceptance](../infra/daemon-updates/README
 for receipts and remaining public website checks. Production catalog publication
 and immutable client enrollment remain prerequisites for managed setup.
 
-A source-distribution audit found that this candidate contains original daemon
-and library TypeScript and source maps. That is consistent with the current
-`AGPL-3.0-only` npm package and its documented source inclusion; public npm
-`0.9.6` already includes daemon source. The desktop ASAR audit does not exclude
-source from the separate daemon payload. A clarification is pending on retaining
-that arrangement versus reviewing a proprietary distribution policy. No license
-or source-inclusion change was made. Keep new public releases on hold for that
-decision, a new immutable release version and exact-candidate approval; do not
-publish the locally modified acceptance payload under the existing `0.9.6`.
+The owner approved switching Lucidity-owned code to the existing commercial
+license on 26 November. See [the license audit](license-audit.md) for the
+repository/dependency inventory and preserved third-party terms. The retained
+notarized candidate and npm 0.9.6 still contain the old AGPL source payload;
+they are historical acceptance artifacts, not the next commercial release.
+A compiled-only packaging change and a new immutable release version are needed
+before rebuilding, signing and approving the exact release candidate. Catalog
+publication and client enrollment remain unfinished.
 
 Evidence: `.context/bundled-mac-notarized-68f89eaa.log`,
 `.context/bundled-mac-notary-result.json`, `.context/bundled-mac-stapler.log`,

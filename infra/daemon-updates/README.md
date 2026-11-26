@@ -20,14 +20,12 @@ updater metadata and release notes. It does not mirror the private source
 repository or its Git history. Daemon catalogs and complete runtime downloads
 use this direct HTTPS route because managed downloads reject redirects.
 Neither hosting arrangement conceals shipped JavaScript: Electron archives and
-the daemon runtime can be inspected by anyone who downloads them. The current
-daemon package is `AGPL-3.0-only` and deliberately includes corresponding source,
-as documented in [the npm license section](../../npm/README.md#source-and-license).
-The desktop ASAR audit excludes source maps; that exclusion does not apply to
-the separate bundled daemon. Do not promise source confidentiality or remove
-the daemon's source/license material without resolving its distribution policy.
-Keep unrelated repository files, credentials and signing keys out of public
-artifacts. Packaging is not encryption.
+the daemon runtime can be inspected by anyone who downloads them. Lucidity-owned
+code now uses the commercial license; the [license audit](../../docs/license-audit.md)
+records preserved third-party terms and the old AGPL artifacts. New packages
+must exclude original Lucidity source and maps without removing upstream
+notices. Keep unrelated repository files, credentials and signing keys out of
+public artifacts. Packaging does not encrypt executable code.
 
 Public files live beneath `/opt/apps/lucidity-updates/public`:
 
@@ -93,5 +91,5 @@ installer or runtime was uploaded, and no client was enrolled. Backups remain at
 Evidence is in `.context/catalog-host-{route-tests,activation,origin-checks,cache-before,cache-after,cache-activation}.log`
 and `.context/catalog-host-{https-checks,final-https}.json`. The source-distribution audit is
 `.context/public-npm-source-audit.json` and
-`.context/catalog-payload-source-audit.json`. Resolve the requested daemon
-licensing choice and final versioned release approval before publishing content.
+`.context/catalog-payload-source-audit.json`. The commercial licensing choice is recorded; rebuild compiled-only packages
+and obtain final versioned release approval before publishing content.

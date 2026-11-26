@@ -104,9 +104,10 @@ for permissions, schedules, repositories, and provider configuration.
 
 ## Source and license
 
-[Source repository](https://github.com/opencore-x/lucidity). The agent and bundled
-Lucidity libraries are distributed under AGPL-3.0. Source is included with the
-package; third-party dependencies retain their own licenses.
+The agent and bundled Lucidity libraries use the Lucidity Commercial License
+in `LICENSE`. Third-party dependencies retain their own licenses and notices. Previously published versions, including 0.9.6,
+retain their original AGPL licensing and included source. Compiled JavaScript
+remains inspectable; this packaging policy does not encrypt executable code.
 
 ## Building a release
 

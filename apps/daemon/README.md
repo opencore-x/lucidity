@@ -10,7 +10,7 @@ cron ─▶ daemon assembles a prompt from your real tasks ─▶ Claude Agent S
 ```
 
 It's a thin orchestrator (config, scheduler, per-lane queue, run log, delivery, jobs) on top of
-[`@lucidity/runtime`](../../packages/runtime) (the stateless prompt/executor "brain"). AGPL-3.0.
+[`@lucidity/runtime`](../../packages/runtime) (the stateless prompt/executor "brain"). Lucidity Commercial License (see `LICENSE`).
 
 ## Optional computer connection
 

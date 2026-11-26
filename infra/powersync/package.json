@@ -1,4 +1,5 @@
 {
+  "license": "SEE LICENSE IN ../../LICENSE",
   "name": "lucidity-powersync-service",
   "version": "1.0.0",
   "private": true,
