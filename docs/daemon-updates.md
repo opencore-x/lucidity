@@ -4,40 +4,56 @@ Decision store: Lucidity task #524 (`01a17db6-fbe1-72f4-bbaa-86b28cb68f0a`), agr
 
 ## Current checkpoint, 26 November 2026
 
-The complete Apple Silicon desktop test installer was built from clean
-`0ab7beb2`, desktop version `0.1.2`, using the finalized daemon payload below.
-Its local test app passes the isolated signed-out renderer, sandbox and scoped
-IPC smoke check. Packaging verified all 114 allowlisted application files and
-preserved the daemon inventory; a separate check passed for all 36 embedded
-native signatures against Developer ID team `H4JB3X394X`. The desktop app also
-passed local deep/strict code-signature verification.
+The complete Apple Silicon desktop installer is now Developer ID signed and
+Apple-notarized, built from clean `68f89eaafe621a8cb746a54e46e752627c3c856a`
+(tree `49d0e67908d92fe0fe9aab5d9fabfb815bed5501`), desktop version `0.1.2`,
+using the finalized daemon payload below. The user explicitly approved sending
+this bundled app and daemon to Apple; the earlier upload approval blocker is
+resolved. Submission `56fc43be-a9e0-45e3-b00d-b52a14da7094` was accepted with
+no issues. The app passes `xcrun stapler validate`, deep/strict code-signature
+verification and Gatekeeper assessment as `Notarized Developer ID`.
 
-The DMG is 419,562,058 bytes and passed `hdiutil verify`; the ZIP is 413,935,487
-bytes and passed CRC verification plus exact SHA-256 checks of all 17,292 embedded
-daemon files. All five artifact receipt hashes match. The files and receipt are
-under `apps/desktop/release/`, in directory
-`macos-arm64-0.1.2-f7a31f6bc297af0e04e0-setup-b5ed31dec9d08c69a6f8-installer-unsigned-test`.
-These are local acceptance artifacts, not published updates.
+The DMG is 420,051,085 bytes and passes `hdiutil verify`; the ZIP is 413,968,186
+bytes and passes CRC verification plus exact SHA-256 checks of all 17,292 embedded
+daemon files. All five artifact receipt hashes match. Packaging audited 114
+allowlisted application files and verified the unchanged daemon manifest and all
+36 embedded native signatures against Developer ID team `H4JB3X394X`. The files
+and receipt are under `apps/desktop/release/`, in directory
+`macos-arm64-0.1.2-49d0e67908d92fe0fe9a-setup-b5ed31dec9d08c69a6f8-installer`.
+These are retained acceptance artifacts, not published updates or a final
+versioned release batch.
 
-Automatic approval review rejected the distribution build's Apple notarization
-upload before execution, requiring explicit permission to send this bundled app
-and daemon payload to Apple. No submission occurred. The unaffected local build
-uses `--unsigned-test`: its desktop signature is ad hoc and notarization is
-explicitly disabled. It is not a trusted distribution installer. Production
-catalog publication, enrollment, installed-account pairing, service/reboot and
-upgrade acceptance remain open; this smoke check does not cover them.
+An app copied from the read-only DMG into an isolated Applications directory
+retained its stapled ticket, Gatekeeper trust, deep/strict signature verification
+and all 17,292 payload hashes. Its signed-out renderer, sandbox and scoped IPC
+smoke checks passed. Separate launches quit normally with exit code zero and
+preserved a profile file and browser storage across same-version relaunch.
+The real installed app, account and daemon service were not changed. This does
+not establish authenticated pairing, background service/reboot, N-to-N+1 upgrade,
+company-network, physical Intel or Windows acceptance.
 
-Build evidence: `.context/bundled-mac-installer-local.log`,
-`.context/bundled-mac-payload-verification.log`,
-`.context/bundled-mac-app-signature.log`,
-`.context/bundled-mac-dmg-verification.log`,
-`.context/bundled-mac-archive-verification.json` and
-`.context/bundled-mac-smoke/`. The superseded unsigned fixture payload and build
-store under `.context/payload-preparation/`, and the older signed fixture under
-`.context/mac-payload-signing/payload`, were removed to make packaging space.
-Their manifests, reports and logs remain, along with the preparation source
-archive. The fresh finalized signed payload and its complete update archive are
-retained.
+The configured feed, `https://api.lucidity.my/computer-releases/catalogs/internal.json`,
+returned HTTP 404 on 26 November. Production catalog publication and immutable
+client enrollment remain prerequisites for managed setup; notarization does not
+satisfy them. Continue with the final version/platform release batch and the
+hosting/enrollment steps below before production activation.
+
+Evidence: `.context/bundled-mac-notarized-68f89eaa.log`,
+`.context/bundled-mac-notary-result.json`, `.context/bundled-mac-stapler.log`,
+`.context/bundled-mac-gatekeeper.log`,
+`.context/bundled-mac-distribution-{signature,payload,dmg}.log`,
+`.context/bundled-mac-distribution-archives.json`,
+`.context/notarized-install-acceptance/` and
+`.context/bundled-catalog-reachability.txt`. The isolated installed copy was
+removed after acceptance; its reports/profiles and the notarized DMG/ZIP remain.
+
+The previous ad-hoc test installer from `0ab7beb2` is superseded. Its verified
+419,562,058-byte DMG and reports remain, but its duplicate ZIP/blockmap and older
+unpacked app copies were removed for disk space. Earlier fixture payload/build
+stores under `.context/payload-preparation/` and
+`.context/mac-payload-signing/payload` were also removed; their manifests and
+reports remain. The fresh finalized signed payload and complete update archive
+are retained.
 
 ## Bundled runtime checkpoint, 25 November 2026
 

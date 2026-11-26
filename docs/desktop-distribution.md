@@ -1,6 +1,16 @@
 # Desktop installers and updates
 
-## Current native candidate checkpoint, 23 November 2026
+## Current bundled Mac checkpoint, 26 November 2026
+
+The Apple Silicon candidate from `68f89eaa` includes the complete daemon payload
+and passed Apple notarization, Gatekeeper and an isolated DMG install-copy
+launch/quit/relaunch check. See the [current daemon delivery checkpoint](daemon-updates.md#current-checkpoint-26-november-2026)
+for exact artifacts, checks and the remaining production catalog/enrollment
+blocker. This candidate is not published and does not establish authenticated
+setup or an N-to-N+1 upgrade. The retained Intel and Windows candidates below
+predate this complete bundled payload.
+
+## Previous native candidate checkpoint, 23 November 2026
 
 Candidate `a8b70e37a503754bb959f33145fd5f881d00c03d`, tree
 `89ed7a5687aa9e9c166f19309a1c2d7ffed2f8e3`, builds desktop 0.1.2 with Electron
