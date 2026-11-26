@@ -2,7 +2,44 @@
 
 Decision store: Lucidity task #524 (`01a17db6-fbe1-72f4-bbaa-86b28cb68f0a`), agreed on 27 October 2026. The task keeps the product decisions and dated implementation evidence; this document keeps the current technical checkpoint. Dashboard release bubbles and the website changelog are a separate task, #523.
 
-## Current checkpoint, 25 November 2026
+## Current checkpoint, 26 November 2026
+
+The complete Apple Silicon desktop test installer was built from clean
+`0ab7beb2`, desktop version `0.1.2`, using the finalized daemon payload below.
+Its local test app passes the isolated signed-out renderer, sandbox and scoped
+IPC smoke check. Packaging verified all 114 allowlisted application files and
+preserved the daemon inventory; a separate check passed for all 36 embedded
+native signatures against Developer ID team `H4JB3X394X`. The desktop app also
+passed local deep/strict code-signature verification.
+
+The DMG is 419,562,058 bytes and passed `hdiutil verify`; the ZIP is 413,935,487
+bytes and passed CRC verification plus exact SHA-256 checks of all 17,292 embedded
+daemon files. All five artifact receipt hashes match. The files and receipt are
+under `apps/desktop/release/`, in directory
+`macos-arm64-0.1.2-f7a31f6bc297af0e04e0-setup-b5ed31dec9d08c69a6f8-installer-unsigned-test`.
+These are local acceptance artifacts, not published updates.
+
+Automatic approval review rejected the distribution build's Apple notarization
+upload before execution, requiring explicit permission to send this bundled app
+and daemon payload to Apple. No submission occurred. The unaffected local build
+uses `--unsigned-test`: its desktop signature is ad hoc and notarization is
+explicitly disabled. It is not a trusted distribution installer. Production
+catalog publication, enrollment, installed-account pairing, service/reboot and
+upgrade acceptance remain open; this smoke check does not cover them.
+
+Build evidence: `.context/bundled-mac-installer-local.log`,
+`.context/bundled-mac-payload-verification.log`,
+`.context/bundled-mac-app-signature.log`,
+`.context/bundled-mac-dmg-verification.log`,
+`.context/bundled-mac-archive-verification.json` and
+`.context/bundled-mac-smoke/`. The superseded unsigned fixture payload and build
+store under `.context/payload-preparation/`, and the older signed fixture under
+`.context/mac-payload-signing/payload`, were removed to make packaging space.
+Their manifests, reports and logs remain, along with the preparation source
+archive. The fresh finalized signed payload and its complete update archive are
+retained.
+
+## Bundled runtime checkpoint, 25 November 2026
 
 The approved installation direction is one desktop installer containing the
 private Node/npm toolchain and complete daemon dependencies, with an independent
