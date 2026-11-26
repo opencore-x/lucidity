@@ -63,9 +63,14 @@ def main():
             archive = '/computer-releases/0.10.0/lucidity-0.10.0-darwin-arm64.tgz'
             status, headers, body = get(archive)
             assert status == 200 and body == files[archive[1:]]
-            assert headers['Cache-Control'] == 'public, max-age=31536000, immutable'
+            assert headers['Cache-Control'] == 'no-store'
             assert headers['X-Content-Type-Options'] == 'nosniff'
             assert get(archive, {'Range': 'bytes=0-7'})[::2] == (206, b'complete')
+            missing_archive = '/computer-releases/0.10.0/lucidity-0.10.0-win32-x64.tgz'
+            status, headers, _ = get(missing_archive)
+            assert status == 404 and headers.get('Cache-Control') == 'no-store', (status, dict(headers))
+            status, headers, _ = get(archive, {'Range': 'bytes=999999-1000000'})
+            assert status == 416 and headers.get('Cache-Control') == 'no-store', (status, dict(headers))
             for host in ['lucidity.my', 'www.lucidity.my']:
                 assert get(archive, {'Host': host})[::2] == (200, b'api-fallback'), host
             status, headers, body = get('/computer-releases/catalogs/internal.json')
