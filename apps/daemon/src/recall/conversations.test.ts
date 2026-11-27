@@ -149,3 +149,21 @@ test('original messages retain speakers and distinct saved timestamps, including
     if (read.status === 'available') assert.equal(read.document.speaker, 'assistant');
   } finally { f.close(); }
 });
+
+test('quoted phrases and identifiers constrain search, and newest orders only relevant matches', () => {
+  const f = fixture();
+  try {
+    const phrase = f.add('The corruption came from selector 0 being reused as the background.');
+    f.add('The selector moved to 1 after the 0 check.');
+    const commit = f.add('Fixed in b932f16 by guarding the allocator.');
+    f.add('Allocator notes without the commit.');
+    for (let n = 0; n < 30; n++) f.add(`Later status 0 of ${n}`);
+    const quoted = f.recall.search({ query: '"selector 0"', order: 'newest', messagesOnly: true, limit: 5 });
+    assert.deepEqual(quoted.hits.map(h => h.location.source?.requestId), [phrase], 'only the exact phrase matches');
+    const identified = f.recall.search({ query: 'allocator b932f16', order: 'newest', messagesOnly: true, limit: 5 });
+    assert.deepEqual(identified.hits.map(h => h.location.source?.requestId), [commit], 'an identifier is required');
+    const loose = f.recall.search({ query: 'selector 0', order: 'newest', messagesOnly: true, limit: 5 });
+    assert.ok(loose.hits.every(h => /selector/.test(h.excerpt)), 'a lone 0 is too common to match on its own');
+    assert.equal(f.recall.search({ query: '"unbalanced quote' }).hits.length, 0);
+  } finally { f.close(); }
+});
