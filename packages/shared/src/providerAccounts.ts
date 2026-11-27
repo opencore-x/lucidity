@@ -1,0 +1,57 @@
+import { z } from 'zod';
+
+export const ProviderAccountIdSchema = z.union([z.literal('current'), z.string().uuid()]);
+const provider = z.enum(['claude', 'codex']);
+const label = z.string().trim().min(1).max(60);
+export const ProviderAccountSchema = z.object({
+  id: ProviderAccountIdSchema, provider, label,
+  source: z.enum(['current', 'managed', 'existing']),
+  status: z.enum(['unknown', 'signed-in', 'sign-in-needed']),
+  identity: z.string().max(300).optional(),
+});
+export type ProviderAccount = z.infer<typeof ProviderAccountSchema>;
+export const ProviderAccountRuleSchema = z.object({
+  scope: z.enum(['organization', 'repository']),
+  target: z.string().trim().min(1).max(300),
+  provider, accountId: ProviderAccountIdSchema,
+});
+export type ProviderAccountRule = z.infer<typeof ProviderAccountRuleSchema>;
+export const ProviderAccountsRoutingSchema = z.object({
+  defaults: z.object({ claude: ProviderAccountIdSchema, codex: ProviderAccountIdSchema }),
+  rules: z.array(ProviderAccountRuleSchema).max(200),
+});
+export type ProviderAccountsRouting = z.infer<typeof ProviderAccountsRoutingSchema>;
+export const ProviderAccountCommandSchema = z.discriminatedUnion('action', [
+  z.object({ action: z.literal('list') }),
+  z.object({ action: z.literal('add'), provider, label, directory: z.string().min(1).max(2000).optional() }),
+  z.object({ action: z.literal('rename'), provider, accountId: ProviderAccountIdSchema, label }),
+  z.object({ action: z.literal('remove'), provider, accountId: ProviderAccountIdSchema }),
+  z.object({ action: z.literal('check'), provider, accountId: ProviderAccountIdSchema }),
+  z.object({ action: z.literal('login'), provider, accountId: ProviderAccountIdSchema }),
+  z.object({ action: z.literal('cancel'), loginId: z.string().uuid() }),
+  z.object({ action: z.literal('route'), revision: z.number().int().nonnegative(), routing: ProviderAccountsRoutingSchema }),
+]);
+export type ProviderAccountCommand = z.infer<typeof ProviderAccountCommandSchema>;
+export const ProviderAccountsViewSchema = z.object({
+  revision: z.number().int().nonnegative(),
+  accounts: z.array(ProviderAccountSchema),
+  routing: ProviderAccountsRoutingSchema,
+  logins: z.array(z.object({
+    id: z.string().uuid(), provider, accountId: ProviderAccountIdSchema,
+    state: z.enum(['waiting', 'complete', 'failed', 'cancelled', 'expired']),
+    url: z.string().url().optional(), code: z.string().max(100).optional(),
+    message: z.string().max(500), expiresAt: z.number(),
+  })),
+});
+export type ProviderAccountsView = z.infer<typeof ProviderAccountsViewSchema>;
+
+/** Canonical Git host/owner[/repository], also accepts HTTPS and SSH remotes. */
+export function providerAccountTarget(value: string, scope: ProviderAccountRule['scope']): string {
+  const raw = value.trim().replace(/^git@([^:]+):/, '$1/').replace(/^ssh:\/\/git@/, '').replace(/^https?:\/\//, '').replace(/\/$/, '').replace(/\.git$/, '');
+  const parts = raw.split('/');
+  if (parts.length !== (scope === 'organization' ? 2 : 3) ||
+    !/^[a-z0-9.-]+\.[a-z0-9.-]+$/i.test(parts[0]!) ||
+    parts.some(part => !/^[a-z0-9_.-]+$/i.test(part) || part === '.' || part === '..'))
+    throw new Error(scope === 'organization' ? 'Use a Git host and organization, such as github.com/acme.' : 'Use a Git host, organization and repository, such as github.com/acme/app.');
+  return raw.toLowerCase();
+}

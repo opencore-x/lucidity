@@ -67,6 +67,10 @@ export class CodexRpc implements CodexConnection {
   >();
 
   constructor(command?: string, cwd?: string, env?: Record<string, string>) {
+    const inherited = codexSubscriptionEnv();
+    if (env?.CODEX_HOME) {
+      for (const key of ['CODEX_ACCESS_TOKEN', 'OPENAI_ACCESS_TOKEN', 'CODEX_AUTH_JSON', 'CODEX_HOME', 'CODEX_SQLITE_HOME']) delete inherited[key];
+    }
     const prefix = command
       ? []
       : [require.resolve('@openai/codex/bin/codex.js')];
@@ -84,7 +88,7 @@ export class CodexRpc implements CodexConnection {
       ],
       {
         cwd,
-        env: { ...codexSubscriptionEnv(), ...env },
+        env: { ...inherited, ...env },
         stdio: ['pipe', 'pipe', 'pipe'],
       },
     );
@@ -195,12 +199,13 @@ export class CodexRpc implements CodexConnection {
   }
 }
 
-export async function initializeCodex(rpc: CodexConnection): Promise<void> {
+export async function initializeCodex(rpc: CodexConnection, requireLogin = true): Promise<void> {
   await rpc.request('initialize', {
     clientInfo: { name: 'lucidity', version: lucidityVersion },
     capabilities: { experimentalApi: false },
   });
   if (rpc instanceof CodexRpc) rpc.notify('initialized');
+  if (!requireLogin) return;
   const auth = await rpc.request<{ account: { type: string } | null }>(
     'account/read',
     { refreshToken: false },

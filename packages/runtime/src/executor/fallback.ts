@@ -22,7 +22,7 @@ function unavailable(health: ProviderHealth) {
 export class ProviderFallback {
   constructor(
     private readonly deps: {
-      executor: Pick<AgentExecutor, 'run'>;
+      executor: Pick<AgentExecutor, 'run' | 'allowsAutomaticFallback'>;
       enabled: () => boolean;
       provider: () => AgentProvider;
       health: (provider: AgentProvider) => ProviderHealth;
@@ -42,6 +42,7 @@ export class ProviderFallback {
       const to = from === 'claude' ? 'codex' : 'claude';
       if (
         !this.deps.enabled() ||
+        this.deps.executor.allowsAutomaticFallback?.(input) === false ||
         input.resume ||
         input.signal?.aborted ||
         (reason !== 'login' && reason !== 'allowance') ||

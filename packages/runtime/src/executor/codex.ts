@@ -191,6 +191,7 @@ export class CodexExecutor implements AgentExecutor {
   private readonly sessions: CodexSessions;
   constructor(
     private readonly options: {
+      home?: string;
       command?: string;
       sessionRetention?: SessionRetention;
       onSessionEvent?: SessionObserver;
@@ -200,6 +201,10 @@ export class CodexExecutor implements AgentExecutor {
     this.sessions = new CodexSessions(options.sessionRetention?.maxIdleSessions, options.sessionRetention?.idleTtlMs, options.onSessionEvent);
   }
   private connect(cwd?: string, env?: Record<string, string>) {
+    if (this.options.home) {
+      env = { ...env, CODEX_HOME: this.options.home };
+      for (const key of ['CODEX_ACCESS_TOKEN', 'OPENAI_ACCESS_TOKEN', 'CODEX_AUTH_JSON', 'CODEX_SQLITE_HOME', 'OPENAI_API_KEY', 'CODEX_API_KEY', 'OPENAI_BASE_URL']) delete env[key];
+    }
     return (
       this.options.connect?.(cwd, env) ?? new CodexRpc(this.options.command, cwd, env)
     );
