@@ -171,6 +171,7 @@ export function conversationView(workspaceId: string, runs: ConversationRun[], l
         const kind = PROVIDER_ERROR_KINDS.find(value => value === frame.kind);
         const detail = typeof frame.detail === 'string' && frame.detail.trim() ? frame.detail : undefined;
         failureInfo = kind || detail ? { ...(kind ? { kind } : {}), ...(detail ? { detail } : {}) } : undefined;
+        if (frame.provider === 'claude' || frame.provider === 'codex') provider = frame.provider;
         if (frame.code === 'interrupted_unknown') {
           interrupted = true;
           failure = 'This run was interrupted. Some changes may already be complete.'; failureInfo = undefined;

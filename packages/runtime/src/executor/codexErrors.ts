@@ -51,5 +51,5 @@ export function codexErrorKind(info: CodexErrorInfo | null | undefined, message 
 export function codexTurnError(error: { message?: string; codexErrorInfo?: CodexErrorInfo | null; additionalDetails?: string | null } | undefined, fallback: string): ProviderError {
   const raw = error?.message || fallback;
   const detail = [raw, error?.additionalDetails].filter(Boolean).join('\n\n');
-  return new ProviderError(codexErrorText(raw), { kind: codexErrorKind(error?.codexErrorInfo, raw), detail });
+  return new ProviderError(codexErrorText(raw), { kind: codexErrorKind(error?.codexErrorInfo, raw), detail, provider: 'codex' });
 }

@@ -22,7 +22,7 @@ test('plain text and unparseable bodies pass through unchanged', () => {
 test('a model the account cannot use keeps the body as detail', () => {
   const error = codexTurnError({ message: modelBody, codexErrorInfo: 'badRequest', additionalDetails: null }, 'failed');
   assert.equal(error.message, modelSentence);
-  assert.deepEqual(providerErrorFields(error), { kind: 'model_unavailable', detail: modelBody });
+  assert.deepEqual(providerErrorFields(error), { kind: 'model_unavailable', detail: modelBody, provider: 'codex' });
 });
 
 test('plain provider text carries a kind and no duplicate detail', () => {
@@ -31,7 +31,7 @@ test('plain provider text carries a kind and no duplicate detail', () => {
     codexErrorInfo: { responseTooManyFailedAttempts: { httpStatusCode: 429 } },
     additionalDetails: null,
   }, 'failed');
-  assert.deepEqual(providerErrorFields(error), { kind: 'busy' });
+  assert.deepEqual(providerErrorFields(error), { kind: 'busy', provider: 'codex' });
 });
 
 test('Codex error types map to kinds', () => {

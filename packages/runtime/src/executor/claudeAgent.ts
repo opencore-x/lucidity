@@ -574,7 +574,7 @@ export class ClaudeAgentExecutor implements AgentExecutor {
             throw new ProviderError(
               (event.subtype === 'success' ? event.result : event.errors.join('\n')) ||
               `Claude turn ended with ${event.subtype}.`,
-              { kind: claudeErrorKind(assistantError) },
+              { kind: claudeErrorKind(assistantError), provider: 'claude' },
             );
           }
           // A late priority message may become a subsequent loop in this same SDK
