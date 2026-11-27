@@ -89,3 +89,22 @@ test('changing defaults while a work turn fails cannot enable personal fallback'
   await assert.rejects(router.run({ userPrompt: 'work', noTools: true }), /limit/);
   assert.equal(personalCalls, 0);
 });
+
+test('cancellation during identity verification cannot report login success', async t => {
+  const store = fixture(t), account = store.add('codex', 'Work');
+  let finishCheck!: (value: { key: string; label: string }) => void;
+  const checked = new Promise<{ key: string; label: string }>(resolve => { finishCheck = resolve; });
+  let beginCheck!: () => void;
+  const entered = new Promise<void>(resolve => { beginCheck = resolve; });
+  const service = new ProviderAccountService(store, {
+    login: async () => {},
+    check: () => { beginCheck(); return checked; },
+  });
+  t.after(() => service.dispose());
+  const view = await service.command({ action: 'login', provider: 'codex', accountId: account.id });
+  await entered;
+  await service.command({ action: 'cancel', loginId: view.logins[0]!.id });
+  finishCheck({ key: 'work', label: 'Work' });
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(service.view().logins[0]!.state, 'cancelled');
+});

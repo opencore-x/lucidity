@@ -64,6 +64,7 @@ export class ProviderAccountService {
         await this.driver.login(provider, this.store.directory(provider, accountId), patch => { if (view.state === 'waiting') Object.assign(view, patch); }, abort.signal);
         if (abort.signal.aborted) return;
         await this.verify(provider, accountId);
+        if (abort.signal.aborted) return;
         view.state = 'complete'; view.message = 'Account connected.';
       } catch {
         if (view.state === 'waiting') { view.state = 'failed'; view.message = 'Sign-in could not be completed. Check the provider on your computer, then try again.'; }
