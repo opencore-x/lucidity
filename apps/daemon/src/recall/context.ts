@@ -12,7 +12,7 @@ export async function recallContext(service: Pick<RecallService, 'search' | 'rea
   if (!needsRecall(query)) return undefined;
   const id = randomUUID(), started = performance.now();
   const evidence: Array<Pick<RecallHit, 'id' | 'revision' | 'authority' | 'kind' | 'speaker' | 'recordedAt' | 'savedAt' | 'excerpt' | 'href' | 'repoId' | 'projectId' | 'conversationId'> &
-    { excerptTruncated: boolean }> = [];
+    { excerptTruncated: boolean; relation: 'match' | 'nearby'; mentionsSubject?: boolean }> = [];
   try {
     const subjects = recallSubjectTerms(query);
     const terms = subjects.join(' ').slice(0, 500);
@@ -36,6 +36,7 @@ export async function recallContext(service: Pick<RecallService, 'search' | 'rea
       }
     }
     const newest = recent.hits.map(h => groups.find(g => g.source.id === h.id)).find(g => !!g);
+    const matched = new Set(groups.map(g => g.source.id));
     const priority = [groups[0]?.source, newest?.source].filter((source): source is RecallHit => !!source);
     const candidates = [...priority, ...[...(groups[0]?.related ?? [])].reverse(),
       ...groups.map(g => g.source), ...groups.slice(1).flatMap(g => [...g.related].reverse())]
@@ -44,12 +45,16 @@ export async function recallContext(service: Pick<RecallService, 'search' | 'rea
       coverage: result.coverage, omittedRecords: candidates.length - evidence.length, unavailableSources,
       searches: [{ query: terms, order: 'relevance', nextOffset: result.nextOffset },
         { query: terms, order: 'newest', messagesOnly: true, nextOffset: recent.nextOffset }],
-      instruction: 'Initial bounded evidence only. Read originals and candidate corrections before answering. Recent matches are not automatically superseding decisions. Check live task state. Follow search pagination for more evidence; no matches are not proof of absence.' });
+      instruction: 'Initial bounded evidence only. Read originals and candidate corrections before answering. Recent matches are not automatically superseding decisions. ' +
+        'Nearby evidence is surrounding conversation, not a search match, and may concern a different incident; a resolution applies only to the issue it names. ' +
+        'A fix recorded in one repository is not evidence that it reached another. Check live task state. Follow search pagination for more evidence; no matches are not proof of absence.' });
     for (const source of candidates) {
       evidence.push({ id: source.id, revision: source.revision, authority: source.authority, kind: source.kind,
         speaker: source.speaker, recordedAt: source.recordedAt, savedAt: source.savedAt,
         repoId: source.repoId, projectId: source.projectId, conversationId: source.conversationId,
         href: source.href, excerpt: source.excerpt.slice(0, 700),
+        relation: matched.has(source.id) ? 'match' : 'nearby',
+        ...(matched.has(source.id) ? {} : { mentionsSubject: subjects.some(term => source.excerpt.toLowerCase().includes(term)) }),
         excerptTruncated: source.excerpt.length > 700 || source.excerpt.startsWith('… ') || source.excerpt.endsWith(' …') });
       if (packet().length > 4500) evidence.pop();
     }
