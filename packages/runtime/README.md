@@ -83,6 +83,14 @@ and authenticated provider smoke checks. Keep changes reviewable in one PR. Neve
 against a PATH-selected Codex. Model availability, shared login state, and provider-side behavior
 can still change independently of the local package pin.
 
+`node packages/runtime/scripts/check-provider-updates.mjs` reports each pin's distance
+from npm's stable latest tag. More than two stable releases behind, or unavailable
+registry evidence, fails the check. `.github/workflows/provider-updates.yml` runs it
+weekly against `dev` and supports manual runs; the schedule becomes active when the
+workflow reaches the repository's default branch. It writes a run summary, never
+changes dependencies, and needs no provider login. Upgrades still follow the review
+and smoke-check process above.
+
 ## Correction diagnostics
 
 Corrections to an owned turn wait for provider startup before delivery. Cancellation
