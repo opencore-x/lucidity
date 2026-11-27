@@ -229,3 +229,7 @@ export const WorkspaceSnapshotSchema = z.object({
   unmerged: UnmergedWorkSchema.optional(),
 });
 export type WorkspaceSnapshot = z.infer<typeof WorkspaceSnapshotSchema>;
+
+/** Error code for a worktree that is archiving, restoring or still setting up. It is a lifecycle
+ * state, not a failure, so background reads that hit it are dropped rather than shown. */
+export const WORKTREE_UNAVAILABLE_CODE = 'worktree_unavailable';
