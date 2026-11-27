@@ -12,7 +12,7 @@ import './settings.css';
 import { WindowsTitlebar } from './WindowsTitlebar';
 
 const pages = [
-  ['profile', 'Profile', UserRound], ['appearance', 'Appearance', Palette], ['devices', 'Devices', Monitor], ['models', 'Default models', Cpu],
+  ['profile', 'Profile', UserRound], ['appearance', 'Appearance', Palette], ['devices', 'Devices', Monitor], ['accounts', 'AI accounts', UserRound], ['models', 'Default models', Cpu],
   ['voice', 'Voice', Mic], ['schedule', 'Schedule', Clock], ['computer', 'Computer', Monitor], ['health', 'Notification health', Monitor],
 ] as const;
 type Page = typeof pages[number][0];
@@ -64,7 +64,7 @@ export function SettingsPage({ onClose, initialPage = 'appearance', diagnostics 
       <nav aria-label="Settings categories">
         <p className="settings-group-label">Personal</p>
         {pages.map(([id, label, Icon]) => <div key={id}>
-          {id === 'models' && <p className="settings-group-label">Lucid</p>}
+          {id === 'accounts' && <p className="settings-group-label">Lucid</p>}
           <button disabled={profileBusy} aria-current={page === id ? 'page' : undefined} onClick={() => select(id)}><Icon size={17} />{label}</button>
         </div>)}
       </nav>

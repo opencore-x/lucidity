@@ -45,6 +45,14 @@ export const ProviderAccountsViewSchema = z.object({
 });
 export type ProviderAccountsView = z.infer<typeof ProviderAccountsViewSchema>;
 
+/** Replace one assignment atomically, preserving the other provider and overrides. */
+export function assignProviderAccount(view: ProviderAccountsView, input: ProviderAccountRule): ProviderAccountCommand {
+  const rule = ProviderAccountRuleSchema.parse(input);
+  rule.target = providerAccountTarget(rule.target, rule.scope);
+  return { action: 'route', revision: view.revision, routing: { ...view.routing,
+    rules: [...view.routing.rules.filter(old => old.provider !== rule.provider || old.scope !== rule.scope || old.target !== rule.target), rule] } };
+}
+
 /** Canonical Git host/owner[/repository], also accepts HTTPS and SSH remotes. */
 export function providerAccountTarget(value: string, scope: ProviderAccountRule['scope']): string {
   const raw = value.trim().replace(/^git@([^:]+):/, '$1/').replace(/^ssh:\/\/git@/, '').replace(/^https?:\/\//, '').replace(/\/$/, '').replace(/\.git$/, '');

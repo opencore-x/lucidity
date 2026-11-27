@@ -995,7 +995,7 @@ export class RemoteWorkbench {
       if (availability().state !== 'provider') continue;
       const check = computerAvailability(this.connection.view.presence, 'online', 'models', provider);
       if (!check.canSend) throw new Error(`${check.title}. ${check.detail}`);
-      const response = await this.request({ id: uuidv7(), kind: 'models', provider });
+      const response = await this.request({ id: uuidv7(), kind: 'models', provider, context: this.scope(entry), sessionId: entry.resume });
       this.requireControl(entry);
       if (!this.ready || !entry.loaded || this.entries.get(entry.workspace.id) !== entry)
         throw new Error('The connection changed. Reopen the conversation.');
@@ -1346,7 +1346,7 @@ export class RemoteWorkbench {
         return response.servers;
       }, args.refresh === true);
     } else if (method === 'providerModels') {
-      const response = await this.request({ id: uuidv7(), kind: 'models', provider: args.provider as Provider });
+      const response = await this.request({ id: uuidv7(), kind: 'models', provider: args.provider as Provider, context: this.scope(entry), sessionId: entry.resume });
       if (response.kind !== 'models' || response.provider !== args.provider) throw new Error('The computer returned models for a different agent. Retry loading models.');
       return response.models;
     } else if (method === 'settings') {
