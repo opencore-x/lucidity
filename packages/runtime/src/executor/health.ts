@@ -4,7 +4,8 @@ import type { AgentExecutor, ExecutorRunInput, ProviderRunRef, ProviderInspectio
 export function providerFailure(
   error: unknown,
 ): Pick<ProviderHealth, 'auth' | 'allowance' | 'problem'> | undefined {
-  const message = error instanceof Error ? error.message : String(error);
+  const cause = error instanceof Error && error.cause instanceof Error ? ` ${error.cause.message}` : '';
+  const message = (error instanceof Error ? error.message : String(error)) + cause;
   if (
     /quota|rate.?limit|usage.?limit|allowance|insufficient.*credit|limit.*reached/i.test(
       message,
