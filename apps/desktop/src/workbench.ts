@@ -256,7 +256,8 @@ export class RemoteWorkbench {
       this.emit({ type: 'snapshot', snapshot: this.snapshot });
     }, 32);
   }
-  private background(operation: Promise<unknown>, entry?: Conversation): void {
+  /** `settled` marks a failure that already exhausted its own retries, so it is shown at once. */
+  private background(operation: Promise<unknown>, entry?: Conversation, settled = false): void {
     const epoch = this.epoch;
     const generation = this.historyGeneration;
     void operation.catch((error) => {
@@ -266,7 +267,7 @@ export class RemoteWorkbench {
       if ((entry && this.archiving.has(entry)) || (error && error.code === WORKTREE_UNAVAILABLE_CODE)) return;
       this.emit({ type: 'hostError', message: error instanceof Error ? error.message : String(error),
         ...(error && typeof error.code === 'string' ? { code: error.code } : {}),
-        ...(entry ? { workspaceId: entry.workspace.id } : {}) });
+        ...(entry ? { workspaceId: entry.workspace.id } : {}), ...(settled ? { settled } : {}) });
     });
   }
   private entry(id: unknown): Conversation {
@@ -746,7 +747,7 @@ export class RemoteWorkbench {
           catch (error) {
             if (error instanceof RoomRequestTimeoutError) throw error;
             if (this.ready && epoch === this.epoch && generation === this.historyGeneration && this.entries.get(entry.workspace.id) === entry) {
-              this.historyRecovery.delete(entry); this.background(Promise.reject(error), entry); this.publish();
+              this.historyRecovery.delete(entry); this.background(Promise.reject(error), entry, true); this.publish();
               return true;
             }
             return false;

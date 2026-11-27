@@ -457,7 +457,7 @@ export function App({ active = true, modeSwitcher, personalContent, onActivateCo
         if (event.connection.auth !== 'signed-in') { clearFileResources(); activityOverviews.clear(); }
       }
       if (event.type === 'snapshot') setSnapshot(event.snapshot);
-      if (event.type === 'hostError') setError(event.message, event.workspaceId, { background: true, code: event.code });
+      if (event.type === 'hostError') setError(event.message, event.workspaceId, { background: true, code: event.code, settled: event.settled });
       if (event.type === 'prepareClose')
         void (async () => {
           try {

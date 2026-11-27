@@ -697,9 +697,8 @@ try {
   await until(() => evaluate(`document.querySelector('.activity-notice')?.textContent.includes('Couldn’t update the summary. Showing the last saved version.')`));
   assert.ok(await evaluate(`Math.abs(document.querySelector('.activity-notice .inline-notice-actions button').getBoundingClientRect().left - document.querySelector('.activity-notice .inline-notice-text').getBoundingClientRect().left) < 1`), 'retry action aligns with the message text');
   const notify = (message, extra = {}) => { for (const response of clients) response.write(`data: ${JSON.stringify({ type: 'hostError', message, ...extra })}\n\n`); };
-  notify('Couldn’t open the file. Try again.');
-  notify('Couldn’t connect to your computer.');
-  notify('Couldn’t open the file. Try again.');
+  // A background error only becomes a toast once it keeps repeating; repeats still share one card.
+  for (let i = 0; i < 3; i++) { notify('Couldn’t open the file. Try again.'); notify('Couldn’t connect to your computer.'); }
   await until(() => evaluate(`document.querySelectorAll('.notification-stack .error-toast').length === 2`));
   assert.equal(await evaluate(`document.querySelectorAll('.notification-stack > .inline-notice').length`), 3, 'summary and distinct errors share one stack');
   assert.ok(await evaluate(`(() => { const cards = [...document.querySelectorAll('.notification-stack > .inline-notice')].map(node => node.getBoundingClientRect()); return cards.every((card, index) => !index || card.top >= cards[index - 1].bottom + 7); })()`), 'cards never overlap each other');
@@ -761,7 +760,7 @@ try {
   pauseAdmission = true;
   for (const workspace of workbench.snapshot.workspaces) notify('Computer update in progress; new work is paused', { code: 'daemon_updating', workspaceId: workspace.id });
   await until(() => evaluate(`document.querySelectorAll('.error-toast').length === 1`));
-  notify('An unsaved file could not be written. Keep this draft open and retry the save.');
+  notify('An unsaved file could not be written. Keep this draft open and retry the save.', { settled: true });
   await until(() => evaluate(`document.querySelectorAll('.error-toast').length === 2`));
   const firstNotice = await evaluate(`document.querySelector('.error-toast').textContent`);
   notify('Computer update in progress; new work is paused');
@@ -806,7 +805,7 @@ try {
   await click('.notification-health-actions button:nth-child(2)');
   await until(() => evaluate(`Boolean(window.copiedHealthReport)`));
   assert.equal(await evaluate(`JSON.parse(window.copiedHealthReport).incidents.length`), 0, 'copy cannot export the previous computer snapshot');
-  notify('New computer action failed');
+  notify('New computer action failed', { settled: true });
   await until(() => evaluate(`document.querySelector('.notification-stack').textContent.includes('New computer action failed')`));
   await click('.notification-health-actions button:first-child');
   assert.equal(await evaluate(`JSON.parse(document.querySelector('.notification-health textarea').value).incidents.length`), 1);
