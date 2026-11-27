@@ -1105,6 +1105,7 @@ try {
   await until(() => evaluate(`document.querySelector('.queue-message.agent-handoff')?.textContent.includes('Agent message · Desktop Distribution Implementation')`));
   assert.equal(await evaluate(`document.querySelectorAll('.queue-message.agent-handoff .queue-actions button').length`), 3);
   assert.equal(await evaluate(`document.querySelector('.queue-message.agent-handoff time').textContent`),'55 min ago');
+  assert.equal(await evaluate(`document.querySelector('.queue-message.agent-handoff .agent-handoff-origin').textContent`), 'Agent message · Desktop Distribution Implementation · 55 min ago');
   assert.equal(await evaluate(`!!document.querySelector('.queue-message.agent-handoff [aria-label="Edit queued message"]')`),false);
   await evaluate(`document.querySelector('.queue-message.agent-handoff [aria-label="View full agent message"]').click()`);
   await until(()=>evaluate(`!!document.querySelector('.queued-agent-message[open]')`));
@@ -1112,6 +1113,7 @@ try {
   assert.equal(await evaluate(`!!document.querySelector('.queued-agent-message input, .queued-agent-message textarea, .queued-agent-message [contenteditable]')`),false);
   assert.equal(await evaluate(`document.querySelector('.queued-agent-message').textContent.includes('Canonical execution')`),false);
   assert.equal(await evaluate(`document.querySelector('.queued-agent-message time').getAttribute('datetime')`),new Date(handoffAt).toISOString());
+  assert.equal(await evaluate(`!!document.querySelector('.queued-agent-message .agent-handoff-origin time')`), true);
   await writeFile(path.join(output, 'queued-agent-message.png'), Buffer.from((await call('Page.captureScreenshot')).data, 'base64'));
 
   handoffRun.frames.push({ seq: 2, type: 'queue_state', state: 'running' });
@@ -1131,16 +1133,37 @@ try {
     return { border: getComputedStyle(e).borderTopColor, label: e.querySelector('.agent-handoff-identity').textContent,
       width: e.getBoundingClientRect().width, viewport: innerWidth }; })()`);
   assert.equal(handoffStyle.border, 'rgb(199, 163, 62)');
-  assert.equal(handoffStyle.label, 'Agent message · Desktop Distribution Implementation');
+  assert.equal(handoffStyle.label, 'Agent message · Desktop Distribution Implementation · 55 min ago');
   assert.equal(await evaluate(`document.querySelector('.message.agent-handoff time').getAttribute('datetime')`),new Date(handoffAt).toISOString());
   assert.ok(handoffStyle.width <= handoffStyle.viewport);
   assert.equal(await evaluate(`Boolean(document.querySelector('.agent-handoff-label .lucide-bot'))`), true);
   handoffRun.agentHandoff.sender = 'Another agent';
   await workbench.refresh();
-  await until(() => evaluate(`document.querySelector('.message.agent-handoff .agent-handoff-identity')?.textContent === 'Agent message · Another agent'`));
+  await until(() => evaluate(`document.querySelector('.message.agent-handoff .agent-handoff-identity')?.textContent === 'Agent message · Another agent · 55 min ago'`));
   handoffRun.agentHandoff.sender = 'Desktop Distribution Implementation';
   await workbench.refresh();
   await until(() => evaluate(`document.querySelector('.message.agent-handoff .agent-handoff-label')?.textContent.includes('Desktop Distribution Implementation')`));
+  handoffRun.agentHandoff.owner = { id: 'fixture-owner', name: 'Ankit Sejwal' };
+  await workbench.refresh();
+  await until(() => evaluate(`document.querySelector('.message.agent-handoff .person-button')?.textContent.includes('Ankit Sejwal')`));
+  assert.equal(await evaluate(`document.querySelector('.message.agent-handoff .agent-handoff-origin').textContent`), 'Agent · Desktop Distribution Implementation · 55 min ago');
+  assert.ok(await evaluate(`(() => {
+    const label = document.querySelector('.message.agent-handoff .agent-handoff-label');
+    const owner = label.querySelector('.person-button').getBoundingClientRect();
+    const origin = label.querySelector('.agent-handoff-origin').getBoundingClientRect();
+    const sender = label.querySelector('[title="Source worktree unavailable"]').getBoundingClientRect();
+    const time = label.querySelector('time').getBoundingClientRect();
+    return owner.bottom <= origin.top && Math.abs(sender.top - time.top) < 2 && time.left - sender.right < 20;
+  })()`), 'owner sits above the agent details, with time immediately after the sender');
+  assert.ok(await evaluate(`(() => {
+    const label = document.querySelector('.message.agent-handoff .agent-handoff-label');
+    label.style.width = '220px';
+    const bounds = label.getBoundingClientRect();
+    const time = label.querySelector('time').getBoundingClientRect();
+    const fits = label.scrollWidth <= label.clientWidth && time.right <= bounds.right;
+    label.style.removeProperty('width');
+    return fits;
+  })()`), 'long sender details wrap without a detached or overflowing timestamp');
   await writeFile(path.join(output, 'agent-handoff.png'), Buffer.from((await call('Page.captureScreenshot')).data, 'base64'));
   console.log('PASS: yellow agent handoff border and sender label survive queue, running and completed history; queue actions remain.');
   const longHandoff = Array.from({ length: 30 }, (_, i) => `Handoff line ${i + 1}`).join('\n');
