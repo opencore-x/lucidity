@@ -104,9 +104,11 @@ for permissions, schedules, repositories, and provider configuration.
 
 ## Source and license
 
-[Source repository](https://github.com/opencore-x/lucidity). The agent and bundled
-Lucidity libraries are distributed under AGPL-3.0. Source is included with the
-package; third-party dependencies retain their own licenses.
+The agent and bundled Lucidity libraries use the Lucidity Commercial License
+in `LICENSE`. New packages omit original Lucidity TypeScript/Swift source,
+declarations and source maps. Third-party dependencies retain their own licenses and notices. Previously published versions, including 0.9.6,
+retain their original AGPL licensing and included source. Compiled JavaScript
+remains inspectable; this packaging policy does not encrypt executable code.
 
 ## Building a release
 
@@ -173,7 +175,8 @@ LUCIDITY_NPM_VERIFY_CACHE="$PWD/.context/npm-verify-cache" npm run verify:npm --
 ```
 
 When the speech helper has been built, the archive includes its executable,
-corresponding Swift source, pinned FluidAudio dependency and third-party notices.
+third-party FluidAudio notices and dependency license texts. Lucidity Swift
+source and build manifests are not included.
 The helper runs only on Apple Silicon macOS; other platforms retain the regular CLI
 and MCP experience. The install verifier checks its startup without downloading models.
 

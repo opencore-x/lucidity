@@ -2,7 +2,106 @@
 
 Decision store: Lucidity task #524 (`01a17db6-fbe1-72f4-bbaa-86b28cb68f0a`), agreed on 27 October 2026. The task keeps the product decisions and dated implementation evidence; this document keeps the current technical checkpoint. Dashboard release bubbles and the website changelog are a separate task, #523.
 
-## Current checkpoint, 25 November 2026
+## Provider readiness checkpoint, 27 November 2026
+
+Task #593 is implemented locally through `d7bc50f8`: provider pins and regenerated
+protocol at `190eae19`, automatic model selection and saved-model recovery at
+`a0ca277c`, then the weekly SDK freshness report. Codex is pinned to 0.172.0 and
+Claude Agent SDK to 0.3.332 (bundled CLI 2.1.332). Authenticated Mac smoke checks
+passed tool use, permission boundaries, steering, interruption, resume and scoped
+MCP; Claude's image/resume check uses a fixed image instead of the changing app
+icon. Codex used the catalog-recommended `gpt-6.2-sol`. Catalog membership remains
+distinct from subscription entitlement.
+
+Automatic choices stay automatic in saved workspace/agent preferences and follow
+the provider recommendation on each turn. Missing saved models stop before
+inference with a settings recovery message; explicit choices remain intact.
+Runtime/daemon/desktop checks, TypeScript builds, exact runtime/protocol checks,
+desktop browser acceptance and offline frozen-lock validation pass. The freshness
+script reports both pins current; its weekly schedule is not active until the
+workflow reaches the default branch. Upgrades still require reviewed PRs.
+
+The rebuilt managed verification archive comes from clean `d7bc50f8`, with 1,099
+files and no original first-party sources/maps. Its retained test version 0.9.6
+must not be published over the existing release. Clean local/global installs pass
+CLI and daemon imports, native PTY, exact provider binary/Codex RPC probes,
+standalone registration and both 50-tool MCP entrypoints on darwin-arm64.
+See [the license recheck](license-audit.md#provider-sdk-recheck-27-november-2026)
+for its SDK declarations and remaining distribution-review limits. These changes
+are not merged, installed into the running daemon, signed or released. The release,
+enrollment, native speech and installed-account acceptance work below remains.
+
+Evidence is under `.context/provider-*.log`, `.context/provider-archive-audit.json`,
+`.context/provider-license-audit.json`, `.context/composer-check/` and
+`.context/personal-check/`; the package receipt is `dist/npm-managed/pack-report.json`.
+
+## Installer checkpoint, 26 November 2026
+
+The complete Apple Silicon desktop installer is now Developer ID signed and
+Apple-notarized, built from clean `68f89eaafe621a8cb746a54e46e752627c3c856a`
+(tree `49d0e67908d92fe0fe9aab5d9fabfb815bed5501`), desktop version `0.1.2`,
+using the finalized daemon payload below. The user explicitly approved sending
+this bundled app and daemon to Apple; the earlier upload approval blocker is
+resolved. Submission `56fc43be-a9e0-45e3-b00d-b52a14da7094` was accepted with
+no issues. The app passes `xcrun stapler validate`, deep/strict code-signature
+verification and Gatekeeper assessment as `Notarized Developer ID`.
+
+The DMG is 420,051,085 bytes and passes `hdiutil verify`; the ZIP is 413,968,186
+bytes and passes CRC verification plus exact SHA-256 checks of all 17,292 embedded
+daemon files. All five artifact receipt hashes match. Packaging audited 114
+allowlisted application files and verified the unchanged daemon manifest and all
+36 embedded native signatures against Developer ID team `H4JB3X394X`. The files
+and receipt are under `apps/desktop/release/`, in directory
+`macos-arm64-0.1.2-49d0e67908d92fe0fe9a-setup-b5ed31dec9d08c69a6f8-installer`.
+These are retained acceptance artifacts, not published updates or a final
+versioned release batch.
+
+An app copied from the read-only DMG into an isolated Applications directory
+retained its stapled ticket, Gatekeeper trust, deep/strict signature verification
+and all 17,292 payload hashes. Its signed-out renderer, sandbox and scoped IPC
+smoke checks passed. Separate launches quit normally with exit code zero and
+preserved a profile file and browser storage across same-version relaunch.
+The real installed app, account and daemon service were not changed. This does
+not establish authenticated pairing, background service/reboot, N-to-N+1 upgrade,
+company-network, physical Intel or Windows acceptance.
+
+The configured feed is `https://api.lucidity.my/computer-releases/catalogs/internal.json`.
+Its hosting route is now enabled on the existing DigitalOcean server using
+`e436c11b` plus cache fix `cfb22972`; the public directory remains empty and the
+catalog still returns 404. Caddy validation, isolated route/cache tests and live
+API HTTPS checks passed. See [hosting acceptance](../infra/daemon-updates/README.md)
+for receipts and remaining public website checks. Production catalog publication
+and immutable client enrollment remain prerequisites for managed setup.
+
+The owner approved switching Lucidity-owned code to the existing commercial
+license on 26 November. See [the license audit](license-audit.md) for the
+repository/dependency inventory and preserved third-party terms. The retained
+notarized candidate and npm 0.9.6 still contain the old AGPL source payload;
+they are historical acceptance artifacts, not the next commercial release.
+Commercial licensing is committed at `67e39448`. Compiled-only package assembly
+is implemented and passes isolated local/global package/CLI/MCP verification; see the
+audit for evidence and the unbuilt optional speech-helper limitation. A new immutable release version
+and rebuilt, signed, exact-candidate verification are needed before release. Catalog
+publication and client enrollment remain unfinished.
+
+Evidence: `.context/bundled-mac-notarized-68f89eaa.log`,
+`.context/bundled-mac-notary-result.json`, `.context/bundled-mac-stapler.log`,
+`.context/bundled-mac-gatekeeper.log`,
+`.context/bundled-mac-distribution-{signature,payload,dmg}.log`,
+`.context/bundled-mac-distribution-archives.json`,
+`.context/notarized-install-acceptance/` and
+`.context/bundled-catalog-reachability.txt`. The isolated installed copy was
+removed after acceptance; its reports/profiles and the notarized DMG/ZIP remain.
+
+The previous ad-hoc test installer from `0ab7beb2` is superseded. Its verified
+419,562,058-byte DMG and reports remain, but its duplicate ZIP/blockmap and older
+unpacked app copies were removed for disk space. Earlier fixture payload/build
+stores under `.context/payload-preparation/` and
+`.context/mac-payload-signing/payload` were also removed; their manifests and
+reports remain. The fresh finalized signed payload and complete update archive
+are retained.
+
+## Bundled runtime checkpoint, 25 November 2026
 
 The approved installation direction is one desktop installer containing the
 private Node/npm toolchain and complete daemon dependencies, with an independent
@@ -10,32 +109,48 @@ background service. Managed daemon updates download complete signed platform
 archives; they never run npm or fall back to npm downloads. The optional headless
 npm distribution and build-machine dependency resolution remain separate.
 
-Implementation through `c1b406b2`, based on `dev` at `b8460a5c`, includes bundled
-first installation (`a601516d`), complete archive installation and signing inputs
-(`3975ceef`–`c97ed1b5`), release assembly/finalized installer receipts (`ad7b148e`),
-Mac native payload signing (`b39699a8`) and inactive direct HTTPS hosting
-configuration (`c1b406b2`). The branch is
-`wt/opencore-lucidity/01a1d1b8-4d73-73c8-b908-f65cb6be7b23`; integration/release
-state must be checked live before continuing.
+The eight bundled-delivery changes through `4e13dda3` are integrated into `dev`
+at `1b3b05e1` (PR #671; GitHub metadata lagged the Git merge). The next local
+change, `15bb1eb3`, adds explicit build-machine dependency preparation. This
+resolves the published source lock in a separate build store, preserves its
+exact release receipt, and never enables npm in managed client installation.
+All 21 installer checks and the daemon build pass for that change.
 
-The integrated focused run passes 103 checks: 60 daemon, 12 desktop setup/signing,
-16 installer/release and 15 shared. Daemon build and desktop typechecks pass.
-Evidence: `.context/bundled-release-{daemon,desktop,installer,shared}-tests.log`.
-All 36 Mach-O files in a retained older arm64 payload were signed and verified;
-Node, native PTY/SQLite and npm/Codex/Claude version probes passed. The direct
-download route passed on the existing host's Caddy 2.6.2 in an isolated loopback
-process. No production route, catalog, enrollment or installed service changed.
+A fresh Apple Silicon acceptance source was built from clean `15bb1eb3`, then
+assembled with the prepared Ed25519 public trust and planned direct HTTPS feed.
+It contains 17,292 files / 782,233,069 bytes before signing. All 36 native files
+were signed and verified; bundled Node 22.17.0 passed an actual PTY child and
+SQLite query, and npm 10.9.2, Codex 0.160.0 and Claude 2.1.287 version probes
+passed. Its 254,913,418-byte complete archive installed through one simulated
+download with npm unavailable; all 35 daemon native signatures and the fresh
+installed runtime/PTY load passed. Evidence is under `.context/fresh-bundled-candidate/` and
+`.context/release-build-tests.log`. No installed service or production feed was
+changed. The public trust fingerprint is
+`f76c59f4571077f17b9b2380bbf01236abe2fdb0673646abbb37171b6b8e69ce`;
+private signing material remains outside the checkout and payload. The finalized
+installer payload is `.context/fresh-bundled-candidate/final-payload`, with
+manifest SHA-256
+`b5ed31dec9d08c69a6f89c04cce2074ea111cd3c5924335e8a56a58be20520fb`.
+Its final declaration and verified archives are in the adjacent `release/`
+directory. Finalization preserved all signed executable bytes. Temporary build,
+unsigned and intermediate signed copies were removed after verified retention.
+
+This is local acceptance material using the existing package version `0.9.6`,
+not a new published release. Choose the final release version and rebuild the
+exact reviewed candidate before publication; never replace an existing version
+with different source bytes. Earlier integrated validation remains 103 focused
+checks plus the older signed-payload round trip and isolated Caddy route check;
+it does not establish fresh installed-account acceptance.
 
 Next, in dependency order:
 
-1. Build fresh managed runtime/payloads from the final reviewed source on each
-   declared platform; sign native binaries, pack archives, assemble the complete
-   release and finalize installer payloads using the tools below. The retained
-   signing fixture still contains older code and fixture feed/trust.
-2. Provision production Ed25519 trust and immutable client release enrollment;
-   stage approved artifacts on the direct host using
-   [the hosting runbook](../infra/daemon-updates/README.md). Activate the signed
-   catalog only after native/compatibility acceptance and release approval.
+1. Prepare the remaining target-platform candidates and the final versioned
+   release batch. The retained fresh acceptance candidate declares arm64 only;
+   keep source, trust, platform and final archive receipts together. Do not
+   distribute the older fixture payloads or publish this test version.
+2. Configure immutable client release enrollment and stage approved artifacts
+   using [the hosting runbook](../infra/daemon-updates/README.md). Activate the
+   signed catalog only after native/compatibility acceptance and release approval.
 3. Build fresh signed/notarized installers and verify clean-account pairing,
    background readiness with desktop closed, login/reboot, real N-to-N+1 updates,
    interruption and rollback on Mac/Windows, including the company network.
@@ -1200,6 +1315,23 @@ missing platform archive, failed download or incomplete package leaves the
 existing runtime in place and does not run npm. Normal work draining, readiness
 checks and rollback remain separate from staging. Node and npm stay in the
 retained bootstrap; daemon-only updates do not replace that toolchain.
+
+To prepare fresh inputs, first build the managed source with
+`npm run pack:npm -- --managed`. On each target build machine, run its intended
+bundled Node against `apps/daemon/scripts/prepare-release-build.mjs CONFIG.json
+ABSOLUTE_BUILD_DIRECTORY/installations`. Create the dedicated build directory
+first. The input is `{archive, release, npmCli}`: an absolute local
+source archive, its exact source release declaration (before `runtimeArchives`),
+and the absolute npm CLI from that Node distribution. The command checks the
+archive size/integrity and managed contract, resolves the published lock with
+scripts disabled, and keeps its candidate in a separate development store. It
+does not enroll a client, start a daemon or change a managed installation.
+Only build machines contact npm. Keep the emitted exact `release` and `cwd`;
+pass them as `metadata.bootstrap.release` and `runtimeDirectory` to
+`apps/desktop/scripts/prepare-daemon-setup.ts`, together with reviewed public
+trust/feed metadata and that Node/npm distribution. Never copy a private signing
+key into a payload. Do not use a declaration for an already published version
+with different source bytes.
 
 Build the daemon, then run `node apps/daemon/scripts/pack-runtime.mjs CONFIG.json
 ABSOLUTE_OUTPUT.tgz` on each target OS/CPU. The JSON input contains `bundle`

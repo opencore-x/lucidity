@@ -301,6 +301,7 @@ export function ComputerConnectionScreen({ settings = false }: { settings?: bool
               footer={
                 <Text>{connected ? providersFooter : `${STALE_PROVIDERS} ${providersFooter}`}</Text>
               }>
+              <NavRow systemImage="person.crop.circle" label="Accounts & assignments" accent={accent} chevron={chevron} onPress={() => router.push('/provider-accounts' as Href)} />
               {PROVIDERS.map((provider) => {
                 const health = presence.runtime!.providers[provider];
                 const label = providerLabel(provider);

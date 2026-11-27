@@ -132,8 +132,28 @@ export async function prepareDevelopmentRuntime(archive: string, version: string
   return { ...runtime, name };
 }
 
+/** Build-machine operation only: resolve a reviewed source archive into a candidate.
+ * Uses the development store; managed installation never calls this npm path.
+ */
+export async function prepareReleaseBuild(archive: string, input: DaemonRelease, store: string,
+  options: Pick<PrepareOptions, 'npmCli' | 'signal'>) {
+  const release = DaemonReleaseSchema.parse(input);
+  if (release.runtimeArchives) throw Error('Build from the source declaration before assembling platform archives');
+  if (!release.platforms.includes(`${process.platform}-${process.arch}` as DaemonRelease['platforms'][number]))
+    throw Error('Build the runtime on a declared target platform');
+  if (!isAbsolute(archive) || (await owned(archive, false)).size !== release.bytes)
+    throw Error('Use an absolute source archive matching the release size');
+  const bytes = await readFile(archive);
+  if (bytes.length !== release.bytes || `sha512-${createHash('sha512').update(bytes).digest('base64')}` !== release.integrity)
+    throw Error('Build source archive integrity differs from release');
+  const name = `${release.version}-build-${createHash('sha256').update(bytes).digest('hex').slice(0, 16)}`;
+  const runtime = await prepareRuntime(release, store, { ...options, fetch: async () => new Response(bytes) },
+    'development', name, true);
+  return { ...runtime, name, release, platform: `${process.platform}-${process.arch}` };
+}
+
 async function prepareRuntime(release: DaemonRelease, store: string, options: PrepareOptions,
-  kind: 'managed' | 'development', name: string): Promise<{ entry: string; cwd: string }> {
+  kind: 'managed' | 'development', name: string, managedContract = kind === 'managed'): Promise<{ entry: string; cwd: string }> {
   DaemonReleaseSchema.parse(release);
   if (kind === 'development' && !isAbsolute(options.npmCli)) throw new Error('Bootstrap must supply an absolute npm CLI path');
   const root = resolve(store);
@@ -144,7 +164,7 @@ async function prepareRuntime(release: DaemonRelease, store: string, options: Pr
     const cwd = join(destination, lease.packageRelative());
     const receipt = DaemonReleaseSchema.parse(await json(join(cwd, '.lucidity-release.json')));
     if (!isDeepStrictEqual(receipt, release)) throw new Error('Prepared runtime differs from artifact');
-    await validateRuntimePackage(cwd, release, kind === 'managed');
+    await validateRuntimePackage(cwd, release, managedContract);
     await lease.inspect(name);
     await lease.recordPrepared(name, release.integrity);
     return { cwd, entry: join(cwd, 'dist/index.js') };
@@ -166,7 +186,7 @@ async function prepareRuntime(release: DaemonRelease, store: string, options: Pr
       const archive = join(staging, 'release.tgz');
       await downloadDaemonRelease(release, archive, { fetch: options.fetch, signal, assembled: kind === 'managed' });
       await unpack(archive, runtime, signal, kind === 'managed');
-      await validateRuntimePackage(runtime, release, kind === 'managed');
+      await validateRuntimePackage(runtime, release, managedContract);
       if (kind === 'managed') {
         await validateAssembledRuntime(runtime, release);
       } else {
@@ -189,7 +209,7 @@ async function prepareRuntime(release: DaemonRelease, store: string, options: Pr
       }
       await writeFile(join(runtime, '.lucidity-release.json'), JSON.stringify(release), { mode: 0o600, flag: 'wx' });
     }
-    await validateRuntimePackage(runtime, release, kind === 'managed');
+    await validateRuntimePackage(runtime, release, managedContract);
     signal.throwIfAborted();
     // Build the entire slot in marked staging, then publish it with one rename.
     // A crash cannot leave final node_modules parents without their runtime.

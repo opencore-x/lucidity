@@ -131,16 +131,12 @@ try {
     for await (const event of executor.runStream({
       ...base,
       userPrompt:
-        'Remember the marker CEDAR_731. Count the glass panels in this image. Reply with just the number, no words. Do not use tools.',
+        'Remember the marker CEDAR_731. Count the black squares on the white background in this image. Reply with just the number, no words. Do not use tools.',
       images: [
         {
           mediaType: 'image/png',
-          dataBase64: readFileSync(
-            new URL(
-              '../../../apps/mobile/assets/images/icon.png',
-              import.meta.url,
-            ),
-          ).toString('base64'),
+          // Fixed two-square fixture, independent of changing app branding.
+          dataBase64: 'iVBORw0KGgoAAAANSUhEUgAAASwAAACgCAIAAAA5GsY1AAAEa0lEQVR4nO3TwQ0DUAjD0L//0u0CPSJbUL8FQInyPklUz34g+XeNMJE1wkTWCBNZI0xkjTCRNcJE1ggTWSNMZI0wkTXCRNYIE1kjTGSNMJE1wkTWCBNZI0xkjTCRNcJE1ggTWSNMZI0wkTXCRNYIE1kjTGSNMJE1wkTWCBNZI0xkjTCRNcJE1ggTWSNMZI0wkTXCRNYIE1kjTGSNMJE1wkTWCBNZI0xkjTCRNcJE1ggTGTfCdw4W3Qp2G/O46LhL52DRrWC3MY+Ljrt0DhbdCnYb87jouEvnYNGtYLcxj4uOu3QOFt0KdhvzuOi4S+dg0a1gtzGPi467dA4W3Qp2G/O46LhL52DRrWC3MY+Ljrt0DhbdCnYb87jouEvnYNGtYLcxj4uOu3QOFt0KdhvzuOi4S+dg0a1gtzGPi467dA4W3Qp2G/O46LhL52DRrWC3MY+Ljrt0DhbdCnYb87jouEvnYNGtYLcxj4uOu3QOFt0KdhvzuOi4S+dg0a1gtzGPi467dA4W3Qp2G/O46LhL52DRrWC3MY+Ljrt0DhbdCnYb87jouEvnYNGtYLcxj4uOu3QOFt0KdhvzuOi4S+dg0a1gtzGPi467dA4W3Qp2G/O46LhL52DRrWC3MY+Ljrt0DhbdCnYb87jouEvnYNGtYLcxj4uOu3QOFt0KdhvzuOi4S+dg0a1gtzGPi467dA4W3Qp2G/O46LhL52DRrWC3MY+Ljrt0DhbdCnYb87jouEvnYNGtYLcxj4uOu3QOFt0KdhvzuOi4S+dg0a1gtzGPi467dA4W3Qp2G/O46LhL52DRrWC3MY+Ljrt0DhbdCnYb87jouEvnYNGtYLcxj4uOu3QOFt0KdhvzuOi4S+dg0a1gtzGPi467dA4W3Qp2G/O46LhL52DRrWC3MY+Ljrt0DhbdCnYb87jouEvnYNGtYLcxj4uOu3QOFt0KdhvzuOi4S+dg0a1gtzGPi467dA4W3Qp2G/O46LhL52DRrWC3MY+Ljrt0DhbdCnYb87jouEvnYNGtYLcxj4uOu3QOFt0KdhvzuOi4S+dg0a1gtzGPi467dA4W3Qp2G/O46LhL52DRrWC3MY+Ljrt0DhbdCnYb87jouEvnYNGtYLcxj4uOu3QOFt0KdhvzuOi4S+dg0a1gtzGPi467dA4W3Qp2G/O46LhL52DRrWC3MY+Ljrt0DhbdCnYb87jouEvnYNGtYLcxj4uOu3QOFt0KdhvzuOi4S+dg0a1gtzGPi467dA4W3Qp2G/O46LhL52DRrWC3MY+Ljrt0DhbdCnYb87jouEvnYNGtYLcxj4sOu5Tkp0aYyBphImuEiawRJrJGmMgaYSJrhImsESayRpjIGmEia4SJrBEmskaYyBphImuEiawRJrJGmMgaYSJrhImsESayRpjIGmEia4SJrBEmskaYyBphImuEiawRJrJGmMgaYSJrhImsESayRpjIGmEia4SJrBEmskaYyBphImuEiawRJrJGmMgaYSJrhImsESayL6q1AnuL8SyRAAAAAElFTkSuQmCC',
         },
       ],
     })) {

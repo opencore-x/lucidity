@@ -432,6 +432,7 @@ export type {
 } from './types.js';
 
 export { AgentModelOptionSchema } from './schemas/harness.js';
+export { findAgentModel, unavailableModelMessage } from './modelSelection.js';
 export type { AgentModelOption } from './schemas/harness.js';
 export { AgentMcpServerSchema } from './schemas/harness.js';
 export type { AgentMcpServer } from './schemas/harness.js';
@@ -488,3 +489,4 @@ export * from './repositoryRequests.js';
 export * from './requestImages.js';
 
 export * from './handleCandidates.js';
+export * from './providerAccounts.js';

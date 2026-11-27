@@ -22,6 +22,8 @@ export const ComputerSchema = z.object({
 });
 export type Computer = z.infer<typeof ComputerSchema>;
 export const ProviderHealthSchema = z.object({
+  /** Readiness is resolved per profile at dispatch, not from this provider-wide summary. */
+  accountScoped: z.boolean().optional(),
   auth: z.enum(['unknown', 'checking', 'authenticated', 'login_required']),
   allowance: z.enum(['unknown', 'available', 'exhausted']),
   // Only safe, actionable descriptions; never raw provider errors or credentials.
@@ -93,6 +95,7 @@ export type ComputerFeature =
   | 'code'
   | 'briefing'
   | 'attention'
+  | 'provider-accounts'
   | 'models'
   | 'usage'
   | 'commands'
@@ -229,6 +232,8 @@ export function computerAvailability(
     const selected =
       provider ?? runtime.defaults[feature === 'ask' ? 'chat' : 'code'];
     const health = runtime.providers[selected];
+    if (health.accountScoped) return { state: 'ready', title: 'Account selected for this work',
+      detail: 'Lucidity verifies the assigned account before sending. Organization rules prevent automatic account switching.', canSend: true };
     const label = selected === 'claude' ? 'Claude' : 'Codex';
     const other = selected === 'claude' ? 'codex' : 'claude';
     const alternate = runtime.providers[other];

@@ -50,6 +50,7 @@ export class RecoveryExecutor implements AgentExecutor {
     if (!recordable) { yield* this.executor.runStream(input); return; }
     let saved: SavedProviderRun = {
       version: 1, requestId: input.requestId!, provider: this.provider, ownerPid: process.pid,
+      accountId: input.accountId,
       cwd: input.cwd, sessionId: input.resume ?? input.sessionId, model: input.model, effort: input.effort,
     };
     const persist = (patch: Partial<SavedProviderRun>) => {
@@ -89,7 +90,7 @@ export async function recoverProviderRuns(logs: TurnLogStore, providers: Record<
           { status: 'unsupported', reason: 'Provider history inspection is unavailable.' };
       } catch { evidence = { status: 'unknown', reason: 'Provider history inspection failed.' }; }
     }
-    const sessionId = saved.sessionId ? encodeSession({ provider: saved.provider, id: saved.sessionId, model: saved.model, effort: saved.effort }) : undefined;
+    const sessionId = saved.sessionId ? encodeSession({ provider: saved.provider, accountId: saved.accountId, id: saved.sessionId, model: saved.model, effort: saved.effort }) : undefined;
     const reconciliation = { requestId: saved.requestId, checkedAt: new Date().toISOString(), ...evidence,
       ...(evidence.status === 'completed' ? { result: { ...evidence.result, sessionId } } : {}) };
     // Already-terminal unknown runs retain their original event stream. Review reads this linked record.

@@ -294,7 +294,7 @@ export const LucidComposer = React.forwardRef<
   const workspaceModels = useWorkspaceModelSettings(modelContext, inheritedPreferences.provider);
   const modelPreferences = composerModelPreferences(daemonConfig, role, provider, commandSessionId, workspaceModels.preferences);
   const commandProvider = modelPreferences.provider ?? 'claude';
-  const modelCatalog = useAgentModels(commandProvider, !!modelPreferences.provider);
+  const modelCatalog = useAgentModels(commandProvider, !!modelPreferences.provider, modelContext, commandSessionId);
   const modelLabel = modelContext && !workspaceModels.ready
     ? (workspaceModels.error || !workspaceModels.availability.canSend ? 'Model settings unavailable' : 'Loading model…')
     : agentModelLabel(

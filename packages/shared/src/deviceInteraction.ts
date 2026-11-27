@@ -16,6 +16,7 @@ export function passiveRoomRequest(request: unknown): boolean {
   if (!request || typeof request !== 'object') return false;
   const { kind, command } = request as { kind?: string; command?: { action?: string; operation?: { action?: string } } };
   if (reads.has(kind ?? '')) return true;
+  if (kind === 'provider-accounts') return command?.action === 'list';
   if (kind === 'workspaces') return workspaceReads.has(command?.action ?? '');
   return kind === 'workspace-io' && WORKSPACE_IO_READ_ACTIONS.has(command?.operation?.action ?? '');
 }

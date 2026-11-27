@@ -21,6 +21,25 @@ import { checkoutMessages, loadWorkspaceHistory } from './checkoutHistory';
 
 const NOOP: AskCallbacks = { onDelta: () => {}, onDone: () => {}, onError: () => {} };
 
+test('provider accounts validate replies and block observer mutations', async t => {
+  const { client, socket } = await makeClient();
+  t.after(() => client.close()); socket().open();
+  const current = client.getComputerPresence()!;
+  socket().message({ ...current, readOnly: true, runtime: { ...current.runtime, features: [...current.runtime!.features, 'provider-accounts'] } });
+  const pending = client.providerAccounts({ action: 'list' });
+  const sent = JSON.parse(socket().sent.at(-1)!);
+  assert.equal(sent.kind, 'provider-accounts');
+  const accounts = { revision: 0, accounts: [], logins: [], routing: { defaults: { claude: 'current', codex: 'current' }, rules: [] } };
+  socket().message({ requestId: sent.id, kind: 'provider-accounts', accounts: { ...accounts, secret: 'host-only' } });
+  assert.deepEqual(await pending, accounts);
+  const before = socket().sent.length;
+  await assert.rejects(client.providerAccounts({ action: 'add', provider: 'codex', label: 'Work' }));
+  assert.equal(socket().sent.length, before);
+  const invalid = client.providerAccounts({ action: 'list' });
+  socket().message({ requestId: JSON.parse(socket().sent.at(-1)!).id, kind: 'provider-accounts', accounts: {} });
+  await assert.rejects(invalid, /Update Lucidity/);
+});
+
 test('recall transports source availability and rejects malformed results', async t => {
   const { client, socket } = await makeClient();
   t.after(() => client.close());

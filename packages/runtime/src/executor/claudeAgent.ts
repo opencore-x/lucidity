@@ -47,7 +47,7 @@ import type {
   ExecutorModel,
 } from './types.js';
 
-export const CLAUDE_AGENT_SDK_VERSION = '0.3.287';
+export const CLAUDE_AGENT_SDK_VERSION = '0.3.332';
 const INTERACTIVE_TOOLS = ['AskUserQuestion', 'EnterPlanMode', 'ExitPlanMode'];
 const WRITE_TOOLS = ['Bash', 'Write', 'Edit', 'NotebookEdit'];
 
@@ -95,6 +95,7 @@ function message(
 export function claudeAgentOptions(
   input: ExecutorRunInput,
   oauthToken?: string,
+  configDirectory?: string,
 ): Options {
   if (input.isolateContext && (input.resume || input.permissionMode || input.readTools?.length || input.allowedTools?.length || (!input.noTools && !input.mcp)))
     throw new Error('Isolated context requires a fresh session with only explicit MCP tools.');
@@ -110,9 +111,14 @@ export function claudeAgentOptions(
         }
       ).mcpServers
     : {};
+  const env = { ...claudeSubscriptionEnv(oauthToken), ...input.env };
+  if (configDirectory) {
+    for (const key of ['CLAUDE_CODE_OAUTH_TOKEN', 'CLAUDE_CODE_OAUTH_TOKEN_FILE_DESCRIPTOR', 'ANTHROPIC_API_KEY', 'ANTHROPIC_AUTH_TOKEN', 'ANTHROPIC_BASE_URL', 'CLAUDE_CODE_USE_BEDROCK', 'CLAUDE_CODE_USE_VERTEX', 'CLAUDE_CODE_USE_FOUNDRY']) delete env[key];
+    env.CLAUDE_CONFIG_DIR = configDirectory;
+  }
   return {
     cwd: input.cwd,
-    env: { ...claudeSubscriptionEnv(oauthToken), ...input.env,
+    env: { ...env,
       ...(input.isolateContext ? { CLAUDE_CODE_DISABLE_AUTO_MEMORY: '1' } : {}) },
     model: input.model,
     effort: input.effort as Options['effort'],
@@ -131,6 +137,7 @@ export function claudeAgentOptions(
         : [],
     strictMcpConfig: !inheritsCodingIntegrations(input),
     mcpServers,
+    mcpServersDelivery: 'initialize',
     permissionMode: input.permissionMode ?? 'default',
     allowDangerouslySkipPermissions:
       input.permissionMode === 'bypassPermissions',
@@ -229,12 +236,13 @@ export class ClaudeAgentExecutor implements AgentExecutor {
   readonly strictResume = true;
   readonly recoveryCapability = 'completion-receipt';
   async inspect(): Promise<import('./types.js').ProviderInspection> {
-    return { status: 'unsupported', reason: 'Claude SDK 0.3.287 history contains messages, not a durable run-completion receipt. Partial text cannot establish completion.' };
+    return { status: 'unsupported', reason: 'Claude SDK 0.3.332 history contains messages, not a durable run-completion receipt. Partial text cannot establish completion.' };
   }
   private readonly turns = new LiveTurns();
   private readonly sessions: RetainedSessions<ClaudeSession>;
   constructor(
     private readonly options: {
+      configDirectory?: string;
       oauthToken?: string;
       sessionRetention?: SessionRetention;
       onSessionEvent?: SessionObserver;
@@ -257,11 +265,27 @@ export class ClaudeAgentExecutor implements AgentExecutor {
     await Promise.all([this.turns.dispose(), this.sessions.dispose()]);
   }
 
+  async account() {
+    const incoming = new AsyncQueue<SDKUserMessage>();
+    const abortController = new AbortController();
+    const active = (this.options.query ?? query)({ prompt: incoming, options: {
+      ...claudeAgentOptions({ userPrompt: '' }, this.options.oauthToken, this.options.configDirectory), abortController,
+    } });
+    const timer = setTimeout(() => abortController.abort(), 15_000);
+    try {
+      const account = await active.accountInfo();
+      requireClaudeSubscription(account);
+      return account;
+    } finally {
+      clearTimeout(timer); incoming.end(); abortController.abort(); active.close(); await active.return();
+    }
+  }
+
   async usage() {
     const incoming = new AsyncQueue<SDKUserMessage>();
     const abortController = new AbortController();
     const active = (this.options.query ?? query)({ prompt: incoming, options: {
-      ...claudeAgentOptions({ userPrompt: '' }, this.options.oauthToken), abortController,
+      ...claudeAgentOptions({ userPrompt: '' }, this.options.oauthToken, this.options.configDirectory), abortController,
     } });
     let timer: ReturnType<typeof setTimeout> | undefined;
     try {
@@ -292,7 +316,7 @@ export class ClaudeAgentExecutor implements AgentExecutor {
     const active = (this.options.query ?? query)({
       prompt: incoming,
       options: {
-        ...claudeAgentOptions({ userPrompt: '' }, this.options.oauthToken),
+        ...claudeAgentOptions({ userPrompt: '' }, this.options.oauthToken, this.options.configDirectory),
         abortController,
       },
     });
@@ -335,7 +359,7 @@ export class ClaudeAgentExecutor implements AgentExecutor {
     const active = (this.options.query ?? query)({
       prompt: incoming,
       options: {
-        ...claudeAgentOptions({ ...input, userPrompt: '' }, this.options.oauthToken),
+        ...claudeAgentOptions({ ...input, userPrompt: '' }, this.options.oauthToken, this.options.configDirectory),
         abortController,
       },
     });
@@ -366,7 +390,7 @@ export class ClaudeAgentExecutor implements AgentExecutor {
     const incoming = new AsyncQueue<SDKUserMessage>();
     const abortController = new AbortController();
     const active = (this.options.query ?? query)({ prompt: incoming, options: {
-      ...claudeAgentOptions({ ...input, userPrompt: '' }, this.options.oauthToken), abortController,
+      ...claudeAgentOptions({ ...input, userPrompt: '' }, this.options.oauthToken, this.options.configDirectory), abortController,
     } });
     let timer: ReturnType<typeof setTimeout> | undefined;
     try {
@@ -440,7 +464,7 @@ export class ClaudeAgentExecutor implements AgentExecutor {
     try {
       owner.check();
       const setupStarted = performance.now();
-      const options = claudeAgentOptions(input, this.options.oauthToken);
+      const options = claudeAgentOptions(input, this.options.oauthToken, this.options.configDirectory);
       const { resume: _resume, sessionId: _id, canUseTool: _approve, ...binding } = options;
       const fingerprint = sessionBindingFingerprint(binding);
       session = await this.sessions.take(input.resume);

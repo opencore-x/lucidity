@@ -2,6 +2,12 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { interactiveRoomRequest, passiveRoomRequest } from './deviceInteraction.js';
 
+test('account refresh is passive while login and routing require an interactive command', () => {
+  assert.equal(passiveRoomRequest({ kind: 'provider-accounts', command: { action: 'list' } }), true);
+  for (const action of ['login', 'route', 'add', 'check', 'remove', 'cancel', 'rename'])
+    assert.equal(passiveRoomRequest({ kind: 'provider-accounts', command: { action } }), false);
+});
+
 test('reads stay passive and mutations belong to the current computer and revision', () => {
   const presence = { automaticControl: 1 as const, controlRevision: 4, computer: { id: 'mac' } };
   const history = { kind: 'workspaces', command: { action: 'history', open: true } };

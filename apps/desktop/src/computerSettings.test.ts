@@ -23,6 +23,7 @@ function fixture() {
       calls.push(input);
       if (input.kind === 'setConfig') config = { ...config, ...input.patch, capabilities: { ...config.capabilities, ...input.patch.capabilities } };
       beforeReply?.();
+      if (input.kind === 'provider-accounts') return { requestId: input.id, kind: 'provider-accounts', accounts: { revision: 0, accounts: [], routing: { defaults: { claude: 'current', codex: 'current' }, rules: [] }, logins: [], secret: 'must-not-leave-main' } };
       if (input.kind === 'models') return { requestId: input.id, kind: 'models', provider: input.provider, models: [{ id: 'discovered', label: 'Discovered model', efforts: ['high'] }] };
       return { requestId: input.id, kind: 'config', config: { ...config, apiKey: 'must-not-leave-main' }, error,
         ...(input.kind === 'setConfig' ? { needsRestart: input.restart, restarting: input.restart } : {}) } as HarnessResponse;
@@ -39,6 +40,17 @@ test('reads the redacted shared config without a repository or controller', asyn
   assert.equal(result.config.machineName, 'Studio'); assert.equal(result.computerId, 'computer');
   assert.equal('apiKey' in result.config, false);
   assert.deepEqual(f.calls.map(c => c.kind), ['getConfig']);
+});
+
+test('account management requires control and redacts host-only response fields', async () => {
+  const f = fixture(); f.connection.view.presence.readOnly = true;
+  const result = await f.service.call('providerAccounts', { computerId: 'computer', command: { action: 'list' } }) as Record<string, unknown>;
+  assert.equal('secret' in result, false);
+  await assert.rejects(f.service.call('providerAccounts', { computerId: 'computer', command: { action: 'login', provider: 'codex', accountId: 'current' } }), /action was not sent/i);
+  assert.equal(f.calls.length, 1);
+  f.connection.view.presence.readOnly = false;
+  f.beforeReply(() => { f.connection.view.account.id = 'different-user'; });
+  await assert.rejects(f.service.call('providerAccounts', { computerId: 'computer', command: { action: 'list' } }), /connection changed/i);
 });
 
 test('sends only edited fields and preserves unrelated changes made on the phone', async () => {

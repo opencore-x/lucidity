@@ -1,6 +1,16 @@
 # Desktop installers and updates
 
-## Current native candidate checkpoint, 23 November 2026
+## Current bundled Mac checkpoint, 26 November 2026
+
+The Apple Silicon candidate from `68f89eaa` includes the complete daemon payload
+and passed Apple notarization, Gatekeeper and an isolated DMG install-copy
+launch/quit/relaunch check. See the [current daemon delivery checkpoint](daemon-updates.md#current-checkpoint-26-november-2026)
+for exact artifacts, checks and the remaining production catalog/enrollment
+blocker. This candidate is not published and does not establish authenticated
+setup or an N-to-N+1 upgrade. The retained Intel and Windows candidates below
+predate this complete bundled payload.
+
+## Previous native candidate checkpoint, 23 November 2026
 
 Candidate `a8b70e37a503754bb959f33145fd5f881d00c03d`, tree
 `89ed7a5687aa9e9c166f19309a1c2d7ffed2f8e3`, builds desktop 0.1.2 with Electron
@@ -45,7 +55,9 @@ Windows acceptance and production feed/trust preparation. Stable release still
 requires trusted Windows delivery, physical Intel and real account/install/upgrade
 acceptance, and exact-candidate release approval.
 
-Source stays in the private repository. The public [opencore-x/lucidity-releases](https://github.com/opencore-x/lucidity-releases) repository was created on 13 November 2026 for installers, updater metadata and release notes. At setup it contains only a README, has no releases, and has Actions disabled. The distribution page links to its release assets. GitHub's generated source archives contain this distribution repository's files only. Never push private source/history or publish a GitHub credential there. Creating the repository does not authorize an unverified release.
+The private monorepo and its Git history are not mirrored into the public [opencore-x/lucidity-releases](https://github.com/opencore-x/lucidity-releases) distribution repository. On 26 November 2026 its default Git tree still contains only a README; releases contain Windows tester installers and updater metadata, plus an unpublished draft. GitHub's generated source archives refer to this distribution repository, not the private monorepo. Never push private repository history or publish a GitHub credential there. Creating the repository does not authorize an unverified release.
+
+Downloadable JavaScript remains inspectable. On 26 November the owner approved the existing Lucidity Commercial License for all Lucidity-owned code. The [license audit](license-audit.md) records third-party exceptions and coverage. Public npm 0.9.6 and the retained notarized candidate still contain the previously distributed AGPL daemon source; their licensing does not change retroactively. Future packages must omit original Lucidity source and maps while preserving third-party notices. Rebuild and revalidate a new version before publication.
 
 The stable app checks at startup, after wake and every 15 minutes. It downloads in the background and installs on normal quit, after the existing draft-save handshake. Closing the desktop does not stop the independently installed computer agent. Checks fail without closing the app; development sessions and unpacked acceptance bundles do not enroll in updates. Windows session-end disables on-quit installation because the OS can terminate an installer during shutdown. Test the next ordinary launch/quit before claiming that recovery works on Windows.
 
@@ -62,7 +74,7 @@ corepack pnpm --filter @lucidity/desktop package:installer darwin x64
 corepack pnpm --filter @lucidity/desktop package:installer win32 x64
 ```
 
-The command requires committed source, retains its commit/tree identity, and refuses to overwrite an existing output. macOS produces DMG and ZIP (the updater needs ZIP); Windows produces a per-user NSIS installer. Neither command uploads files. For local acceptance without a trusted identity, append `--unsigned-test`. These artifacts are labelled test-only and are not release approval. A Mac ad-hoc signature does not establish downloadable-app trust or working Squirrel updates. Distribution requires Developer ID signing/notarization on Mac and an explicit Windows signing decision. The default Windows distribution build requires `LUCIDITY_WINDOWS_PUBLISHER`; unsigned Windows acceptance may be blocked by OS policy. Do not disable Windows protections to make a test pass.
+The command requires committed source, retains its commit/tree identity, and refuses to overwrite an existing output. macOS produces DMG and ZIP (the updater needs ZIP); Windows produces a per-user NSIS installer. Neither command publishes a release. Mac distribution packaging uploads the signed app, including any bundled daemon payload, to Apple's notarization service for scanning; this does not list or host it in the App Store. For local acceptance without a trusted identity, append `--unsigned-test`, which disables Mac notarization and its upload. These artifacts are labelled test-only and are not release approval. A Mac ad-hoc signature does not establish downloadable-app trust or working Squirrel updates. Distribution requires Developer ID signing/notarization on Mac and an explicit Windows signing decision. The default Windows distribution build requires `LUCIDITY_WINDOWS_PUBLISHER`; unsigned Windows acceptance may be blocked by OS policy. Do not disable Windows protections to make a test pass.
 
 For Mac distribution, use the Keychain profile `lucidity-desktop-notary` after verifying it authenticates with `xcrun notarytool history --keychain-profile lucidity-desktop-notary`. The profile authenticated on 23 November 2026, superseding the 21 November missing-profile report. Use `APPLE_KEYCHAIN_PROFILE=lucidity-desktop-notary corepack pnpm --filter @lucidity/desktop package:installer darwin arm64` (or `x64`). A complete Apple API credential set or Apple ID/app-specific-password/team set is also supported. If credentials need replacing, enter them locally with `xcrun notarytool store-credentials "lucidity-desktop-notary"`; never put them in repository files. The packaging entry point rejects missing or incomplete credentials because the pinned builder can otherwise skip notarization with only a warning. Authentication and a working Developer ID identity are prerequisites, not proof that a particular app has passed notarization; verify the resulting app's stapled ticket and Gatekeeper assessment.
 

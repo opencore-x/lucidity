@@ -2,7 +2,7 @@
 
 Stateless, shared core for **Lucid** (Lucidity's personal agent): prompt assembly + the model-executor seam.
 Pure and side-effect-light, so it can be driven by the local daemon today and by the API / a desktop app
-later. AGPL-3.0.
+later. Lucidity Commercial License (see `LICENSE`).
 
 Prompt builders are pure; adapters own local model processes. Scheduling belongs to the host ([`@lucidity/daemon`](../../apps/daemon)).
 The runtime just turns data into prompts and runs them through an executor.
@@ -17,9 +17,9 @@ The runtime just turns data into prompts and runs them through an executor.
 
 **Executor seam** — the boundary between prompt assembly and the model engine:
 - `AgentExecutor`: buffered/streamed runs, active-turn correction, model discovery, and disposal.
-- `ClaudeAgentExecutor`: pinned Agent SDK 0.3.287 and its bundled runtime, with subscription
+- `ClaudeAgentExecutor`: pinned Agent SDK 0.3.332 and its bundled runtime, with subscription
   authentication, streaming input, cancellation, and tool permissions.
-- `CodexExecutor`: pinned Codex 0.160.0 App Server over local stdio, with ChatGPT login,
+- `CodexExecutor`: pinned Codex 0.172.0 App Server over local stdio, with ChatGPT login,
   generated protocol types, thread resume, steering, interruption, and scoped MCP tools.
 - `HealthAwareExecutor`: observes authentication and inference failures on the same adapters
   used for interactive and scheduled work. Catalog success leaves allowance unknown;
@@ -66,8 +66,11 @@ files-as-truth `MEMORY.md`.
 
 Both adapters implement `models()` without an inference prompt. Claude supplies its SDK catalog,
 resolved aliases, a native default entry, and supported efforts. Codex supplies its catalog plus
-recommended model/effort and upgrade hints. Lucidity's `default` model and `auto` effort settings omit provider overrides;
-explicit saved selections are preserved. Recommendations do not implement task-based model routing.
+recommended model/effort and upgrade hints. Lucidity's `default` model follows the catalog's
+recommended model on every turn, including resumes; `auto` effort omits the effort override.
+Explicit saved selections are preserved. A missing model or unsupported effort stops before
+inference with a settings recovery message, without switching providers. Catalog presence does
+not prove subscription entitlement. Recommendations do not implement task-based model routing.
 
 Runtime versions are exact dependencies. `pnpm --filter @lucidity/runtime check-runtime-pins`
 checks installed package versions, the version strings logged by the daemon, the bundled Claude
@@ -79,6 +82,14 @@ regenerate with `node scripts/generate-codex-protocol.mjs`, and run the pin chec
 and authenticated provider smoke checks. Keep changes reviewable in one PR. Never regenerate
 against a PATH-selected Codex. Model availability, shared login state, and provider-side behavior
 can still change independently of the local package pin.
+
+`node packages/runtime/scripts/check-provider-updates.mjs` reports each pin's distance
+from npm's stable latest tag. More than two stable releases behind, or unavailable
+registry evidence, fails the check. `.github/workflows/provider-updates.yml` runs it
+weekly against `dev` and supports manual runs; the schedule becomes active when the
+workflow reaches the repository's default branch. It writes a run summary, never
+changes dependencies, and needs no provider login. Upgrades still follow the review
+and smoke-check process above.
 
 ## Correction diagnostics
 
@@ -114,12 +125,12 @@ session/thread, turn and process identifiers before execution continues. Tool
 events retain native item IDs and outcomes when the provider supplies them.
 `inspect` never starts inference or runs a tool.
 
-- Codex 0.160.0 supports `native-turn`: a fresh App Server connection uses
+- Codex 0.172.0 supports `native-turn`: a fresh App Server connection uses
   `thread/read`, matches the exact saved thread and turn, requires a completed
   turn with full items, and recovers its final answer. An active thread, partial
   items, missing turn, timeout, authentication problem or unreadable history stays
   unknown. Native command turns are excluded from this recovery path.
-- Claude Agent SDK 0.3.287 supports `completion-receipt`: Lucidity persists the
+- Claude Agent SDK 0.3.332 supports `completion-receipt`: Lucidity persists the
   successful native result before publishing it. The pinned SDK's session-message
   history does not expose a durable terminal run result, so native history alone
   cannot recover the gap before this receipt. Its inspector explicitly reports

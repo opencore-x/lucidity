@@ -43,6 +43,22 @@ function tmpStore() {
 const rid = (n: number) =>
   `0190bd5e-6c3f-7abc-8def-${String(n).padStart(12, '0')}`;
 
+test('profile commands and model context reach the host without inference', async () => {
+  const { deps, sent } = harness();
+  let action: unknown, context: unknown, session: unknown;
+  deps.providerAccounts = async command => {
+    action = command;
+    return { revision: 0, accounts: [], routing: { defaults: { claude: 'current', codex: 'current' }, rules: [] }, logins: [] };
+  };
+  await dispatchRequest(JSON.stringify({ id: rid(1801), kind: 'provider-accounts', command: { action: 'list' } }), deps);
+  assert.deepEqual(action, { action: 'list' });
+  assert.equal((sent.at(-1) as { kind: string }).kind, 'provider-accounts');
+  deps.models = async (_provider, scope, resume) => { context = scope; session = resume; return []; };
+  await dispatchRequest(JSON.stringify({ id: rid(1802), kind: 'models', provider: 'codex', context: { repoId: 'flowbi/app', mode: 'in-place' }, sessionId: 'saved' }), deps);
+  assert.deepEqual(context, { repoId: 'flowbi/app', mode: 'in-place' });
+  assert.equal(session, 'saved');
+});
+
 test('durable delivery rejects a cleared conversation but replays an already accepted request', async () => {
   const logs = tmpStore();
   const { deps, sent } = harness({}, logs);

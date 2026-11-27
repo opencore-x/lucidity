@@ -1,4 +1,8 @@
 #!/usr/bin/env node
+import { decodeSession } from '@lucidity/runtime';
+import { ProviderAccountStore } from './providerAccounts/store.js';
+import { ProviderAccountService, nativeAccountDriver } from './providerAccounts/service.js';
+import { AccountExecutor } from './providerAccounts/executor.js';
 import { AttachmentStore } from './attachments/store.js';
 import { attachmentInUse, startAttachmentCleanup } from './attachments/cleanup.js';
 import { AttachmentSessions } from './attachments/sessions.js';
@@ -214,12 +218,15 @@ async function main(): Promise<void> {
     onSessionEvent: (event: import('@lucidity/runtime').SessionEvent) =>
       console.info('[provider-session]', JSON.stringify({ provider, ...event })),
   });
-  const providers = {
-    claude: new HealthAwareExecutor(
-      new OwnedExecutor(new RecoveryExecutor(new ClaudeAgentExecutor({ oauthToken: config.oauthToken, ...sessionOptions('claude') }), 'claude', turnLogs?.runtime), 'claude', ownership),
-    ),
-    codex: new HealthAwareExecutor(new OwnedExecutor(new RecoveryExecutor(new CodexExecutor(sessionOptions('codex')), 'codex', turnLogs?.runtime), 'codex', ownership)),
-  };
+  const accountStore = new ProviderAccountStore(join(CONFIG_DIR, 'provider-accounts'), { claude: process.env.CLAUDE_CONFIG_DIR, codex: process.env.CODEX_HOME });
+  const accountService = new ProviderAccountService(accountStore, nativeAccountDriver(config.oauthToken), (provider, id) => providers[provider].reset(id));
+  const accountExecutor = (provider: 'claude' | 'codex'): AccountExecutor => new AccountExecutor(provider, accountStore,
+    id => new HealthAwareExecutor(new OwnedExecutor(new RecoveryExecutor(
+      provider === 'claude' ? new ClaudeAgentExecutor({ ...sessionOptions(provider), ...(id === 'current' ? { oauthToken: config.oauthToken } : { configDirectory: accountStore.directory(provider, id) }) })
+        : new CodexExecutor({ ...sessionOptions(provider), ...(id === 'current' ? {} : { home: accountStore.directory(provider, id) }) }),
+      provider, turnLogs?.runtime), provider, ownership)),
+    id => accountService.verify(provider, id), id => accountService.signingIn(provider, id));
+  const providers = { claude: accountExecutor('claude'), codex: accountExecutor('codex') };
   const controls = new AgentControls(Object.values(providers), event =>
     console.info('[steering]', JSON.stringify(event)));
   const fallbackOptions = { fallbackContext: (input: import('@lucidity/runtime').ExecutorRunInput) =>
@@ -306,6 +313,7 @@ async function main(): Promise<void> {
       }
     } finally {
       memoryStore.close();
+      accountService.dispose();
       await Promise.all(Object.values(providers).map((provider) => provider.dispose()));
     }
     return;
@@ -604,7 +612,11 @@ async function main(): Promise<void> {
     automations,
     harness,
     controls,
-    models: (provider) => providers[provider].models(),
+    models: (provider, context, sessionId) => {
+      const session = sessionId ? decodeSession(sessionId) : undefined;
+      return providers[provider].models({ userPrompt: '', ...commandContext(context, config),
+        ...(session?.provider === provider ? { accountId: session.accountId ?? 'current' } : {}) });
+    },
     usage: (provider) => providers[provider].usage(),
     mcpStatus: (provider, context) => providers[provider].mcpStatus({
       ...commandContext(context, config), mcp: context ? codingMcp : mcp,
@@ -617,6 +629,7 @@ async function main(): Promise<void> {
         name: 'review', description: 'Read-only review without a workspace checkpoint', argumentHint: '[instructions]', acceptsArguments: true, startsConversation: true,
       }] : commands;
     },
+    providerAccounts: command => accountService.command(command),
     providerHealth: () => ({
       claude: providers.claude.health(),
       codex: providers.codex.health(),
@@ -784,6 +797,7 @@ async function main(): Promise<void> {
     roomClient.stop();
     editor.close();
     roomController.abort();
+    accountService.dispose();
     cleaningUp = (async () => {
       await Promise.all([
         drained,

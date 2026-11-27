@@ -1,3 +1,4 @@
+import { ProviderAccountCommandSchema, ProviderAccountsViewSchema } from '../providerAccounts.js';
 import { FileUploadIdSchema, FileUploadCommandSchema, FileUploadReceiptSchema, FileUploadMetadataSchema } from '../fileUploads.js';
 import { AgentMessageSchema } from '../agentMessages.js';
 import { RepositoryRequestSchema } from '../repositoryRequests.js';
@@ -494,6 +495,8 @@ export const CodingProgressEventSchema = z.object({
 export const ModelsRequestSchema = HarnessRequestBase.extend({
   kind: z.literal('models'),
   provider: AgentProviderSchema,
+  context: z.object({ repoId: z.string().min(1), mode: z.enum(['worktree', 'in-place']).optional(), workerId: z.string().min(1).optional() }).optional(),
+  sessionId: z.string().min(1).max(10000).optional(),
 });
 
 export const UsageRequestSchema = HarnessRequestBase.extend({
@@ -542,6 +545,7 @@ export const AttentionRequestSchema = HarnessRequestBase.extend({
 });
 
 export const HarnessRequestSchema = z.discriminatedUnion('kind', [
+  HarnessRequestBase.extend({ kind: z.literal('provider-accounts'), command: ProviderAccountCommandSchema }),
   HarnessRequestBase.extend({ kind: z.literal('file-upload'), command: FileUploadCommandSchema }),
   HarnessRequestBase.extend({ kind: z.literal('attachment-read'), command: AttachmentReadCommandSchema }),
   HarnessRequestBase.extend({ kind: z.literal('attachment-delete'), command: AttachmentDeleteCommandSchema }),
@@ -859,6 +863,7 @@ export const McpStatusResponseSchema = HarnessResponseBase.extend({
 });
 
 export const HarnessResponseSchema = z.discriminatedUnion('kind', [
+  HarnessResponseBase.extend({ kind: z.literal('provider-accounts'), accounts: ProviderAccountsViewSchema }),
   HarnessResponseBase.extend({ kind: z.literal('file-upload'), receipt: FileUploadReceiptSchema }),
   HarnessResponseBase.extend({ kind: z.literal('attachment-read'), result: AttachmentReadResultSchema }),
   HarnessResponseBase.extend({ kind: z.literal('attachment-delete'), attachment: ChatAttachmentSchema }),

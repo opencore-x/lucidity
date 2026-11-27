@@ -114,7 +114,7 @@ This kit targets Codex. Claude's Git Bash requirement is not supplied by MinGit.
 Keep this folder while testing. Credentials and history stay in your Windows
 user profile, outside this folder. Never share your signed-in user profile.
 Use a fresh generated kit for another tester, after distribution/license review.
-The daemon package includes its corresponding source and license notices.
+The daemon package includes compiled runtime code and license notices.
 This is private acceptance testing, not Microsoft Store or public release approval.
 `);
 }

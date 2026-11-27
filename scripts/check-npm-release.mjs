@@ -5,6 +5,8 @@ import { readFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
+import { assertRuntimePackagePaths } from './npm-runtime-files.mjs';
+
 const root = fileURLToPath(new URL('../', import.meta.url));
 const packageName = '@opencorelabs/lucidity';
 const repository = 'git+https://github.com/opencore-x/lucidity.git';
@@ -28,6 +30,7 @@ export function checkSource(version, directory = root) {
     repository,
     'Unexpected source repository.',
   );
+  assert.equal(source.license, 'SEE LICENSE IN LICENSE', 'Expected commercial package license.');
   return source;
 }
 
@@ -49,7 +52,7 @@ export function checkArchive(version, directory = root) {
       encoding: 'utf8',
     }),
   );
-  for (const field of ['name', 'version']) {
+  for (const field of ['name', 'version', 'license']) {
     assert.equal(
       manifest[field],
       source[field],
@@ -68,8 +71,9 @@ export function checkArchive(version, directory = root) {
   );
   for (const path of [
     'dist/assets/speech/lucidity-speech',
-    'native/speech/Sources/lucidity-speech/Speech.swift',
-    'native/speech/Package.resolved',
+    'LICENSE',
+    'vendor/runtime/dist/executor/codexProtocol/LICENSE',
+    'vendor/shared/dist/thinking-orb/ATTRIBUTION.md',
     'dist/assets/speech/licenses/FluidAudio/LICENSE',
   ]) {
     assert.ok(
@@ -77,6 +81,9 @@ export function checkArchive(version, directory = root) {
       `Release archive is missing ${path}.`,
     );
   }
+  assertRuntimePackagePaths([...files].map(path => path.replace(/^package\//, '')));
+  assert.equal(execFileSync('tar', ['-xOf', archive, 'package/LICENSE'], { encoding: 'utf8' }),
+    readFileSync(join(directory, 'npm/LICENSE'), 'utf8'), 'Archive license differs from source.');
   return archive;
 }
 

@@ -1,3 +1,4 @@
+import type { ProviderAccountCommand, ProviderAccountsView } from '@lucidity/shared';
 import type { AttachmentStore } from '../attachments/store.js';
 import type { AttachmentSessions } from '../attachments/sessions.js';
 import type { CodingProgressChecks } from '../coding/progress.js';
@@ -162,7 +163,8 @@ export interface DispatchDeps {
   runtime?: () => ComputerRuntime;
   progressChecks?: CodingProgressChecks;
   controls?: AgentControls;
-  models?: (provider: AgentProvider) => Promise<ExecutorModel[]>;
+  providerAccounts?: (command: ProviderAccountCommand) => Promise<ProviderAccountsView>;
+  models?: (provider: AgentProvider, context?: AgentCommandContext, sessionId?: string) => Promise<ExecutorModel[]>;
   usage?: (provider: AgentProvider) => Promise<import('@lucidity/shared').AiUsage>;
   commands?: (provider: AgentProvider, context?: AgentCommandContext) => Promise<AgentCommandOption[]>;
   mcpStatus?: (provider: AgentProvider, context?: AgentCommandContext) => Promise<import('@lucidity/shared').AgentMcpServer[]>;
@@ -469,7 +471,7 @@ async function dispatchParsedRequest(req: HarnessRequest, deps: DispatchDeps): P
       'online',
       req.kind === 'ask' && req.dayPlan ? 'day-plan'
         : ['attachment-read', 'attachment-delete', 'attachment-session'].includes(req.kind) ? 'chat-attachments'
-          : req.kind,
+          : req.kind === 'provider-accounts' && req.command.action === 'list' ? 'getConfig' : req.kind,
       provider,
     );
     if (!availability.canSend) {
@@ -650,13 +652,22 @@ async function dispatchParsedRequest(req: HarnessRequest, deps: DispatchDeps): P
     }
     return;
   }
+  if (req.kind === 'provider-accounts') {
+    try {
+      if (!deps.providerAccounts) throw new Error('Update Lucidity on your computer to manage AI accounts.');
+      send({ kind: 'provider-accounts', requestId: req.id, accounts: await deps.providerAccounts(req.command) });
+    } catch (error) {
+      send({ type: 'error', requestId: req.id, message: error instanceof Error ? error.message : 'Account settings are unavailable.' });
+    }
+    return;
+  }
   if (req.kind === 'models') {
     try {
       send({
         kind: 'models',
         requestId: req.id,
         provider: req.provider,
-        models: (await deps.models?.(req.provider)) ?? [],
+        models: (await deps.models?.(req.provider, req.context, req.sessionId)) ?? [],
       });
     } catch (error) {
       send({
@@ -1112,7 +1123,8 @@ export interface RoomClientOptions {
   onProviderHealth?: (listener: () => void) => () => void;
   progressChecks?: CodingProgressChecks;
   controls?: AgentControls;
-  models?: (provider: AgentProvider) => Promise<ExecutorModel[]>;
+  providerAccounts?: (command: ProviderAccountCommand) => Promise<ProviderAccountsView>;
+  models?: (provider: AgentProvider, context?: AgentCommandContext, sessionId?: string) => Promise<ExecutorModel[]>;
   usage?: (provider: AgentProvider) => Promise<import('@lucidity/shared').AiUsage>;
   commands?: (provider: AgentProvider, context?: AgentCommandContext) => Promise<AgentCommandOption[]>;
   mcpStatus?: (provider: AgentProvider, context?: AgentCommandContext) => Promise<import('@lucidity/shared').AgentMcpServer[]>;
@@ -1430,6 +1442,7 @@ export function startRoomClient(opts: RoomClientOptions): RoomClientHandle {
       controls: opts.controls,
       progressChecks: opts.progressChecks,
       models: opts.models,
+      providerAccounts: opts.providerAccounts,
       usage: opts.usage,
       commands: opts.commands,
       mcpStatus: opts.mcpStatus,
@@ -1500,7 +1513,7 @@ export function startRoomClient(opts: RoomClientOptions): RoomClientHandle {
         const health = runtime.providers[provider];
         // On replacement, health starts unknown and discovery runs asynchronously.
         // Completed failures must reach the ordinary availability guard, not wait forever.
-        return health.auth !== 'checking' && !(health.auth === 'unknown' && !health.checkedAt && !health.problem);
+        return health.accountScoped === true || health.auth !== 'checking' && !(health.auth === 'unknown' && !health.checkedAt && !health.problem);
       } catch {
         return true; // Dispatch reports an invalid saved session with its normal receipt.
       }

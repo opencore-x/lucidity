@@ -24,6 +24,7 @@ export function providerLabel(provider: ComputerProvider): string {
 }
 
 export function providerSummary(health: ProviderHealth) {
+  if (health.accountScoped) return { label: 'Per account', attention: false, detail: 'View sign-in and assignments in Accounts & assignments.' };
   if (health.auth === 'login_required' || health.problem === 'login')
     return {
       label: 'Sign in needed',
@@ -68,7 +69,7 @@ export const SETUP_REQUIREMENTS =
 export const MODELS_FOOTER =
   'Activity summaries use the agent in each coding conversation. Requests can use the other available provider. Existing conversations move only when their saved history can be carried safely.';
 export const FALLBACK_FOOTER =
-  'AI requests automatically use the other available provider when it is safe to retry. This includes background jobs. Their text goes to that provider and uses its subscription. Work already underway is preserved.';
+  'Assigned accounts never switch automatically. Other AI requests automatically use the other available provider when it is safe to retry. This includes background jobs. Their text goes to that provider and uses its subscription. Work already underway is preserved.';
 export const READ_ONLY_DETAIL = 'Another device currently controls AI requests.';
 export const STALE_PROVIDERS = 'Last reported by your computer. Reconnect to refresh.';
 
