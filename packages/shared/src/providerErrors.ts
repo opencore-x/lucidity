@@ -34,3 +34,29 @@ export function providerErrorHint(kind: ProviderErrorKind, provider?: ComputerPr
       return `Couldn’t reach ${name}. Check the computer’s internet connection, then try again.`;
   }
 }
+
+export interface ProviderFailure {
+  kind?: ProviderErrorKind;
+  detail?: string;
+  provider?: ComputerProvider;
+}
+
+/** The provider failure on an error frame, ignoring values this build doesn't know. */
+export function providerFailureFromFrame(frame: { kind?: unknown; detail?: unknown; provider?: unknown }): ProviderFailure | undefined {
+  const kind = PROVIDER_ERROR_KINDS.find((value) => value === frame.kind);
+  const detail = typeof frame.detail === 'string' && frame.detail.trim() ? frame.detail : undefined;
+  const provider = frame.provider === 'claude' || frame.provider === 'codex' ? frame.provider : undefined;
+  if (!kind && !detail) return undefined;
+  return { ...(kind ? { kind } : {}), ...(detail ? { detail } : {}), ...(provider ? { provider } : {}) };
+}
+
+/** Pretty-print a JSON body inside the original error text, keeping any prefix. */
+export function formatProviderErrorDetail(detail: string): string {
+  const start = detail.indexOf('{');
+  if (start < 0) return detail;
+  try {
+    return `${detail.slice(0, start)}${JSON.stringify(JSON.parse(detail.slice(start)), null, 2)}`;
+  } catch {
+    return detail;
+  }
+}

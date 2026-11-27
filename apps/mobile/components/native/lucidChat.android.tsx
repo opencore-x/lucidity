@@ -1,3 +1,4 @@
+import { formatProviderErrorDetail, providerErrorHint } from '@lucidity/shared';
 import { ChatAttachments } from '@/components/code/chat-attachments';
 import { AgentIdentity } from './AgentIdentity';
 import { useRevealedText } from '@/hooks/useRevealedText';
@@ -249,11 +250,13 @@ function SelectTextSheet({
   text,
   scheme,
   onClose,
+  title = 'Select text',
 }: {
   visible: boolean;
   text: string;
   scheme: 'dark' | 'light';
   onClose: () => void;
+  title?: string;
 }) {
   const c = COLORS[scheme];
   return (
@@ -275,7 +278,7 @@ function SelectTextSheet({
         />
         <View style={[styles.dialog, { backgroundColor: SURFACES[scheme].card, maxHeight: '80%' }]}>
           <View style={styles.dialogHead}>
-            <Text style={[styles.dialogTitle, { color: c.foreground }]}>Select text</Text>
+            <Text style={[styles.dialogTitle, { color: c.foreground }]}>{title}</Text>
             <Pressable onPress={onClose} hitSlop={8}>
               <Text style={[styles.dialogAction, { color: ANDROID_ACCENT[scheme] }]}>Done</Text>
             </Pressable>
@@ -496,12 +499,17 @@ function TurnStatus({
   note,
   hasBody,
   elapsed,
+  failure,
+  scheme,
 }: {
   state: AskMessage['state'];
   note?: string;
   hasBody: boolean;
   elapsed: number;
+  failure?: AskMessage['failure'];
+  scheme: 'dark' | 'light';
 }) {
+  const [details, setDetails] = React.useState(false);
   if (state === 'incomplete') {
     return <Text style={styles.statusText}>Waiting to sync messages…</Text>;
   }
@@ -514,10 +522,30 @@ function TurnStatus({
       </View>
     );
   }
-  return (
+  const status = (
     <View style={styles.inlineRow}>
       <SfIcon name="exclamationmark.triangle.fill" size={13} color={WARN} />
       <Text style={styles.statusText}>{turnStatusText(state, note, hasBody)}</Text>
+    </View>
+  );
+  if (state !== 'error' || !failure) return status;
+  return (
+    <View style={{ gap: 4 }}>
+      {status}
+      {failure.kind ? (
+        <Text style={{ color: COLORS[scheme].foreground, fontSize: 13 }}>
+          {providerErrorHint(failure.kind, failure.provider)}
+        </Text>
+      ) : null}
+      {failure.detail ? (
+        <>
+          <Pressable onPress={() => setDetails(true)} accessibilityRole="button" hitSlop={8} style={{ alignSelf: 'flex-start', paddingVertical: 4 }}>
+            <Text style={{ color: ANDROID_ACCENT[scheme], fontSize: 13, fontWeight: '600' }}>Details</Text>
+          </Pressable>
+          <SelectTextSheet visible={details} title="Error details" text={formatProviderErrorDetail(failure.detail)}
+            scheme={scheme} onClose={() => setDetails(false)} />
+        </>
+      ) : null}
     </View>
   );
 }
@@ -739,7 +767,7 @@ const LucidBubble = React.memo(function LucidBubble({
     return (
       <View style={styles.tightColumn}>
         {showConnectionNotice
-          ? <TurnStatus state={msg.state} note={msg.note} hasBody={false} elapsed={elapsed} />
+          ? <TurnStatus state={msg.state} note={msg.note} hasBody={false} elapsed={elapsed} failure={msg.failure} scheme={scheme} />
           : <WorkingGlyph />}
         {resendButton}
       </View>
@@ -802,7 +830,7 @@ const LucidBubble = React.memo(function LucidBubble({
         ) : null}
         {working ? msg.compacting ? <View style={styles.inlineRow}><Text style={styles.thinking}>Compacting context…</Text><View style={styles.grow} /><ElapsedLabel secs={elapsed} /></View> : <ToolLine tools={msg.tools ?? []} working elapsed={elapsed} /> : null}
         {abnormal ? showConnectionNotice
-          ? <TurnStatus state={msg.state} note={msg.note} hasBody elapsed={elapsed} />
+          ? <TurnStatus state={msg.state} note={msg.note} hasBody elapsed={elapsed} failure={msg.failure} scheme={scheme} />
           : <WorkingGlyph /> : null}
         {resendButton}
         {msg.state === 'cancelled' ? <Text style={styles.footnote}>Stopped</Text> : null}

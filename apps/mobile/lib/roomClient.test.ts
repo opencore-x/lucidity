@@ -1515,7 +1515,7 @@ test('pull preserves a durable execution error instead of replacing it with a de
   const id = client.ask('change a file', callbacks);
   client.pull(id, 0, callbacks);
   socket().message({ type: 'error', requestId: id, seq: 3, code: 'interrupted_unknown', message: 'Review its work before continuing.' });
-  assert.deepEqual(errors, [['Review its work before continuing.', 3, 'interrupted_unknown']]);
+  assert.deepEqual(errors, [['Review its work before continuing.', 3, 'interrupted_unknown', undefined]]);
   assert.equal(turn(client, id)!.state, 'error');
   assert.equal(socket().sent.filter((raw) => JSON.parse(raw).kind === 'ask').length, 1);
 });

@@ -405,3 +405,13 @@ test('a stale history snapshot cannot restore cached deletion tombstones', () =>
   assert.equal(restored[0].attachments?.[0].deleted, true);
   assert.equal(restored[1].attachments?.[0].deleted, true);
 });
+
+test('history keeps a provider failure for its hint and Details', () => {
+  const detail = '{"error":{"message":"Model unavailable","code":"model_not_found"}}';
+  const messages = workerRunMessages({ requestId: 'failed', prompt: 'hi', terminated: true,
+    frames: [{ type: 'error', seq: 1, message: 'Model unavailable', kind: 'model_unavailable', detail, provider: 'codex' }] });
+  assert.deepEqual(messages[1]?.failure, { kind: 'model_unavailable', detail, provider: 'codex' });
+  const unknown = workerRunMessages({ requestId: 'odd', prompt: 'hi', terminated: true,
+    frames: [{ type: 'error', seq: 1, message: 'Failed', kind: 'invented' }] });
+  assert.equal(unknown[1]?.failure, undefined);
+});

@@ -1,4 +1,4 @@
-import { withAttachment, type ChatAttachment } from '@lucidity/shared';
+import { withAttachment, type ChatAttachment, type ProviderFailure } from '@lucidity/shared';
 import { hasTurnBody, needsReplyRecovery, restoreCachedTurn } from '@/lib/turnRecovery';
 import { applyTurnTiming } from '@lucidity/shared';
 import { attachmentEcho } from '@/lib/attachmentPayload';
@@ -107,6 +107,8 @@ export interface AskMessage {
   note?: string;
   /** Stable daemon outcome, retained through live delivery and history replay. */
   errorCode?: string;
+  /** A failed provider turn's meaning and original text, for its hint and Details. */
+  failure?: ProviderFailure;
   /** An uncertain predecessor keeps this queued instruction held for review. */
   blockedBy?: string;
   /** Keep an idle submission in chat while delivery and startup are pending. */
@@ -786,9 +788,9 @@ function useLucidAskState() {
           settleTurnRef.current(session, lucidId);
         },
         // A genuine daemon error — keep any partial text, surface the message as a note.
-        onError: (msg, seq, errorCode) => {
+        onError: (msg, seq, errorCode, failure) => {
           flush();
-          patch((m) => ({ ...m, state: 'error', lastSeq: seq ?? m.lastSeq, note: msg, errorCode, approvals: undefined }));
+          patch((m) => ({ ...m, state: 'error', lastSeq: seq ?? m.lastSeq, note: msg, errorCode, failure, approvals: undefined }));
           settleTurnRef.current(session, lucidId);
         },
       };
@@ -1010,10 +1012,10 @@ function useLucidAskState() {
             toSend,
             {
               ...cb,
-              onError: (m, seq, errorCode) => {
+              onError: (m, seq, errorCode, failure) => {
                 if (errorCode !== 'interrupted_unknown') restoreRejectedDraft(`code:${repoId}`, { text: p, images }, accountId);
                 refreshRepos();
-                cb.onError(m, seq, errorCode);
+                cb.onError(m, seq, errorCode, failure);
               },
             },
             // Resolved at dispatch. A queued coding turn that sent `undefined` here would make
