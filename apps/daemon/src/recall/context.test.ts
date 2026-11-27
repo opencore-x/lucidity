@@ -91,3 +91,18 @@ test('ordinary historical questions trigger recall without turning future planni
   assert.equal(codeRecallRepository('What did we fix in the daemon yesterday?', 'code/app'), 'code/app');
   assert.equal(codeRecallRepository('What did we decide about storage?', 'code/app'), 'code/app');
 });
+
+test('nearby conversation is labelled apart from the match, with whether it names the subject', async () => {
+  const match: RecallDocument = { id: 'selector', revision: 'one', kind: 'message', authority: 'original', speaker: 'user',
+    title: 'Selector', text: 'The overlap came from the background selector being reused.', location: {}, repoId: 'display' };
+  const later = { ...match, id: 'touch', text: 'Separate problem: touch now flashes. Issue solved after the debounce.' };
+  const packet = JSON.parse((await recallContext({ search: () => ({ hits: [hit(match)], coverage: [] }),
+    read: async () => ({ status: 'available', document: match, related: [hit(later)] }) }, 'Was the selector overlap fixed?', 'display', () => {}))!);
+  const byId = Object.fromEntries(packet.evidence.map((e: any) => [e.id, e]));
+  assert.equal(byId.selector.relation, 'match');
+  assert.equal(byId.selector.mentionsSubject, undefined);
+  assert.equal(byId.touch.relation, 'nearby');
+  assert.equal(byId.touch.mentionsSubject, false);
+  assert.match(packet.instruction, /different incident/);
+  assert.match(packet.instruction, /one repository is not evidence that it reached another/);
+});
