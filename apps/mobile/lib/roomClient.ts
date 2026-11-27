@@ -1,3 +1,4 @@
+import { ProviderAccountsViewSchema, type ProviderAccountsView, type ProviderAccountCommand } from '@lucidity/shared';
 import { ChatAttachmentSchema, AttachmentReadResultSchema, type ChatAttachment, type AttachmentReadCommand, type AttachmentReadResult } from '@lucidity/shared';
 import { FileUploadReceiptSchema, type FileUploadCommand, type FileUploadReceipt } from '@lucidity/shared';
 import { WorkspaceSnapshotSchema, type WorkspaceSnapshot as WorkspaceUpdateSnapshot, CodingProgressSchema, type CodingProgress } from '@lucidity/shared';
@@ -271,6 +272,7 @@ export interface AskCallbacks {
   onRepos?: (repos: RepoRow[]) => void;
   /** The repo's open PRs + session branch (answer to a `prs` request). */
   onPrs?: (result: PrsResult) => void;
+  onProviderAccounts?: (view: ProviderAccountsView) => void;
   /** The daemon's config (answer to a `getConfig`/`setConfig` request), plus whether a
    *  `setConfig` change needs / triggered a daemon restart. */
   onConfig?: (
@@ -420,6 +422,7 @@ function asResponse(m: Record<string, unknown>): HarnessResponse | null {
       k === 'file-upload' || k === 'attachment-read' ||
       k === 'video-upload' ||
       k === 'automations' ||
+      k === 'provider-accounts' ||
       k === 'workspaces' ||
       k === 'recall' ||
       k === 'incident' ||
@@ -1229,12 +1232,12 @@ export class LucidRoomClient {
     });
   }
 
-  listModels(provider: 'claude' | 'codex'): Promise<AgentModelOption[]> {
+  listModels(provider: 'claude' | 'codex', context?: import('@lucidity/shared').AgentCommandContext, sessionId?: string): Promise<AgentModelOption[]> {
     if (this.status !== 'open')
       return Promise.reject(new Error('Connect to Lucid to load models.'));
     return new Promise((resolve, reject) => {
       this.enqueue(
-        { kind: 'models', provider },
+        { kind: 'models', provider, context, sessionId },
         {
           onDelta: () => {},
           onDone: () => {},
@@ -1409,6 +1412,14 @@ export class LucidRoomClient {
         },
       });
     });
+  }
+
+  /** Manage provider profiles on the selected paired computer. */
+  providerAccounts(command: ProviderAccountCommand): Promise<ProviderAccountsView> {
+    return new Promise((resolve, reject) => this.enqueue({ kind: 'provider-accounts', command }, {
+      onDelta: () => {}, onDone: () => {}, onError: message => reject(new Error(message)),
+      onProviderAccounts: resolve,
+    }));
   }
 
   /** Read the daemon's current config for the Daemon Settings screen (buffered reply). */
@@ -1970,6 +1981,10 @@ export class LucidRoomClient {
       else cb.onError('The computer returned an invalid recall response. Update Lucidity and retry.');
     } else if (resp.kind === 'automations') {
       cb.onAutomations?.(resp.snapshot);
+    } else if (resp.kind === 'provider-accounts') {
+      const result = ProviderAccountsViewSchema.safeParse(resp.accounts);
+      if (result.success) cb.onProviderAccounts?.(result.data);
+      else cb.onError('Update Lucidity to read AI account settings.');
     } else if (resp.kind === 'config') {
       const r = resp as ConfigResponse;
       cb.onConfig?.(r.config, {
