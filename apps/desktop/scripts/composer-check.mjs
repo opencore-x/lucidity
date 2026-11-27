@@ -249,13 +249,14 @@ try {
   assert.ok(replyLayout.metadataTops.every(top => top >= replyLayout.tagBottom), 'Tag precedes all execution metadata');
   assert.equal(await evaluate(`document.querySelectorAll('.message-entering').length`), 0, 'initial history stays still');
   await evaluate(`window.messageEntrances = 0; document.addEventListener('animationstart', event => { if (event.animationName === 'message-enter') window.messageEntrances++; });`);
-  // A first-ever image-only Enter send must clear its inline decorator too.
+  // A first-ever pasted image-only Enter send must clear its inline decorator too.
   await evaluate(`(() => {
     const canvas = document.createElement('canvas'); canvas.width = 40; canvas.height = 40;
     canvas.getContext('2d').fillRect(0, 0, 40, 40);
     const bytes = Uint8Array.from(atob(canvas.toDataURL('image/png').split(',')[1]), c => c.charCodeAt(0));
     const transfer = new DataTransfer(); transfer.items.add(new File([bytes], 'First screenshot.png', { type: 'image/png' }));
-    document.querySelector('.composer-input').dispatchEvent(new DragEvent('drop', { bubbles: true, dataTransfer: transfer }));
+    const editor = document.querySelector('.composer-editor'); editor.focus();
+    editor.dispatchEvent(new ClipboardEvent('paste', { bubbles: true, cancelable: true, clipboardData: transfer }));
   })()`);
   await until(() => evaluate(`!!document.querySelector('.composer-image')`));
   await evaluate(`document.querySelector('.composer-editor').focus()`);
@@ -401,6 +402,24 @@ try {
   };
   const geometry = async () => { const { top, height, sendTop } = await measure(); return { top, height, sendTop }; };
   const inlineDraft = () => evaluate(`[...document.querySelector('.composer-editor p').childNodes].map(n => n.querySelector?.('.composer-image') ? '[image]' : n.textContent).join('')`);
+  const pasteImages = async (count = 1) => evaluate(`(() => {
+    const clipboard = new DataTransfer();
+    const bytes = Uint8Array.from(atob(${JSON.stringify(fixturePng)}), char => char.charCodeAt(0));
+    for (let i = 0; i < ${count}; i++) clipboard.items.add(new File([bytes], 'Copied image.png', { type: 'image/png' }));
+    clipboard.setData('text/plain', 'https://example.test/copied-image.png');
+    const event = new ClipboardEvent('paste', { bubbles: true, cancelable: true, clipboardData: clipboard });
+    document.querySelector('.composer-editor').dispatchEvent(event);
+    return event.defaultPrevented;
+  })()`);
+  assert.equal(await pasteImages(), true, 'file paste is handled instead of inserting its accompanying URL');
+  await until(() => evaluate(`document.querySelectorAll('.composer-image').length === 1`));
+  assert.equal((await measure()).draft.trim(), draft.trim(), 'pasting an image retains the text draft');
+  await pasteImages(6);
+  await until(() => evaluate(`document.body.textContent.includes('Attach up to 6 files and images')`));
+  assert.equal(await evaluate(`document.querySelectorAll('.composer-image').length`), 1, 'paste enforces the existing combined attachment limit');
+  await evaluate(`document.querySelector('[aria-label="Remove Copied image.png"]').click()`);
+  await until(() => evaluate(`!document.querySelector('.composer-image')`));
+  console.log('PASS: clipboard images attach once, preserve text, suppress accompanying URLs and respect attachment limits.');
   for (const { text, offset, count, blur } of [
     { text: 'Beforeafter', offset: 6, count: 1 },
     { text: 'Before after', offset: 6, count: 1 },
