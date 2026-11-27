@@ -24,10 +24,9 @@ export function AgentMessageLabel({ handoff, at, workspaces = [], onOpenWorkspac
           ? <button type="button" className="agent-worktree-link" title={`Open ${source.name}`} aria-label={`Open ${handoff.sender} worktree`}
               onClick={() => onOpenWorkspace(source)}>{handoff.sender}</button>
           : <span title="Source worktree unavailable">{handoff.sender}</span>}
-      </>}</span>
+      </>}{at !== undefined && Number.isFinite(at) && Math.abs(at) <= 8.64e15 && <> · <MessageTime at={at} /></>}</span>
     </span>
     </div>
-    {at !== undefined && Number.isFinite(at) && Math.abs(at) <= 8.64e15 && <MessageTime at={at} />}
   </div>;
 }
 

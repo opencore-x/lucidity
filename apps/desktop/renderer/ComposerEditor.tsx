@@ -177,10 +177,11 @@ interface Props {
   busy: boolean;
   onChange: (text: string, images: ImageWithPosition[], tag?: MessageTag) => void;
   onSend: (steer: boolean) => void;
+  onPasteFiles: (files: File[]) => void;
   onError: (message: string) => void;
 }
 
-function Sync({ ref, value, images, tag, readOnly, busy, onChange, onSend, onError }: Props) {
+function Sync({ ref, value, images, tag, readOnly, busy, onChange, onSend, onPasteFiles, onError }: Props) {
   const [editor] = useLexicalComposerContext();
   const lastSelection = useRef<RangeSelection | null>(null);
   const latest = useRef({ onChange, onSend }); latest.current = { onChange, onSend };
@@ -194,8 +195,15 @@ function Sync({ ref, value, images, tag, readOnly, busy, onChange, onSend, onErr
   }), [editor]);
   useEffect(() => editor.registerCommand(PASTE_COMMAND, event => {
     if (!(event instanceof ClipboardEvent) || !editor.isEditable()) return false;
+    const files = Array.from(event.clipboardData?.files ?? []);
+    if (files.length) {
+      event.preventDefault();
+      if (busy) onError('Wait for the current message to finish, then paste again.');
+      else onPasteFiles(files);
+      return true;
+    }
     const text = event.clipboardData?.getData('text/plain');
-    if (!text || event.clipboardData?.files.length) return false;
+    if (!text) return false;
     const draft = readDraft();
     if (text.length + draft.text.length <= INLINE_TEXT_LIMIT) return false;
     event.preventDefault();
@@ -206,7 +214,7 @@ function Sync({ ref, value, images, tag, readOnly, busy, onChange, onSend, onErr
       $insertNodes([new ImageNode(file), $createTextNode(' ')]);
     } catch (cause) { onError(cause instanceof Error ? cause.message : 'Could not attach the pasted text.'); }
     return true;
-  }, COMMAND_PRIORITY_HIGH), [editor, busy, onError]);
+  }, COMMAND_PRIORITY_HIGH), [editor, busy, onPasteFiles, onError]);
   useEffect(() => editor.registerCommand(KEY_ENTER_COMMAND, event => {
     if (event?.target instanceof HTMLElement && event.target.closest('button')) return true;
     if (!event || event.shiftKey || event.isComposing || editor.isComposing()) return false;

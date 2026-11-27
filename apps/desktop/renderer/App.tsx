@@ -779,7 +779,7 @@ export function App({ active = true, modeSwitcher, personalContent, onActivateCo
     if (!wsId || !files.length) return;
     const id = wsId;
     if (sending.current || editingQueue.current === id || preparing.current.has(id)) {
-      setError('Wait for the current attachment or message to finish, then drop your files again.');
+      setError('Wait for the current attachment or message to finish, then attach your files again.');
       return;
     }
     if ((images[id]?.length ?? 0) + files.length > MAX_COMPOSER_IMAGES) {
@@ -1574,6 +1574,7 @@ export function App({ active = true, modeSwitcher, personalContent, onActivateCo
                         tag={ui.messageTags[ws.id]} tagAvailable={ws.messageRepliesAvailable}
                         value={ui.drafts[ws.id] || ''} images={images[ws.id] ?? []}
                         readOnly={editingQueueWorkspace === ws.id} busy={busy}
+                        onPasteFiles={files => void attachFiles(files)}
                         placeholder={working ? 'Add a follow-up…' : 'Ask, build, or explore…'}
                         onChange={(text, nextImages, tag) => {
                           const added = nextImages.filter((item): item is ComposerImage => !isComposerDocument(item) &&
