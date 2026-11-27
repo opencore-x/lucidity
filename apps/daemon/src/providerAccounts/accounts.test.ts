@@ -73,3 +73,19 @@ test('login challenges are cancellable, profiles stay isolated and failed verifi
   assert.ok(seen.every(directory => directory === store.directory('codex', account.id)));
   await assert.rejects(service.command({ action: 'login', provider: 'codex', accountId: 'current' }), /Add account/);
 });
+
+test('changing defaults while a work turn fails cannot enable personal fallback', async t => {
+  const store = fixture(t), work = store.add('codex', 'Work');
+  store.route(store.view().revision, { defaults: { claude: 'current', codex: work.id }, rules: [] });
+  let personalCalls = 0;
+  const account = new AccountExecutor('codex', store, () => new HealthAwareExecutor({ name: 'work',
+    models: async () => [{ id: 'model', label: 'Model', efforts: [], isDefault: true }],
+    run: async () => {
+      store.route(store.view().revision, { defaults: { claude: 'current', codex: 'current' }, rules: [] });
+      throw Error('Usage limit reached');
+    },
+  }), async () => {}, () => false);
+  const router = new ProviderRouter({ codex: account, claude: { name: 'personal', run: async () => { personalCalls++; return { text: 'wrong account' }; } } }, () => ({ provider: 'codex' }));
+  await assert.rejects(router.run({ userPrompt: 'work', noTools: true }), /limit/);
+  assert.equal(personalCalls, 0);
+});

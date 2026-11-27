@@ -129,6 +129,8 @@ export class ProviderRouter implements AgentExecutor {
   async run(input: ExecutorRunInput) {
     // Observe tool/output events before retrying a call that can perform actions.
     const initial = this.resolve(input);
+    input = { ...input, accountId: initial.input.accountId,
+      automaticFallback: input.automaticFallback === false || !this.allowsAutomaticFallback(input) ? false : input.automaticFallback };
     if (!input.noTools && this.providers[initial.provider].runStream) {
       for await (const event of this.runStream(input)) {
         if (event.type === 'done') return event;
@@ -169,6 +171,8 @@ export class ProviderRouter implements AgentExecutor {
     let progressed = false;
     let accepted = false;
     const initial = this.resolve(input);
+    input = { ...input, accountId: initial.input.accountId,
+      automaticFallback: input.automaticFallback === false || !this.allowsAutomaticFallback(input) ? false : input.automaticFallback };
     try {
       for await (const event of this.streamOn({ ...input,
         onRecovery: ref => {
