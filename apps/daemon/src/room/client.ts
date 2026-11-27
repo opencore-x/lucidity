@@ -3,6 +3,7 @@ import type { AttachmentStore } from '../attachments/store.js';
 import type { AttachmentSessions } from '../attachments/sessions.js';
 import type { CodingProgressChecks } from '../coding/progress.js';
 import type { ChatAttachment, FileUploadMetadata, HarnessFile, WorkspaceIOCommand } from '@lucidity/shared';
+import { WORKTREE_UNAVAILABLE_CODE } from '@lucidity/shared';
 import { recallCommand, type RecallBackend } from '../recall/command.js';
 import type { VideoStore } from '../video/store.js';
 import { publishDurably } from './durablePublish.js';
@@ -1085,7 +1086,8 @@ async function dispatchParsedRequest(req: HarnessRequest, deps: DispatchDeps): P
     }
     const message = err instanceof Error ? err.message : String(err);
     deps.telemetry?.record('dispatch-error', message, req.id);
-    send({ type: 'error', requestId: req.id, message, ...providerErrorFields(err) });
+    send({ type: 'error', requestId: req.id, message, ...providerErrorFields(err),
+      ...((err as { code?: unknown })?.code === WORKTREE_UNAVAILABLE_CODE ? { code: WORKTREE_UNAVAILABLE_CODE } : {}) });
   } finally {
     deps.controls?.end(req.id);
     inFlight?.delete(req.id);

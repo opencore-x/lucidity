@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { PlanUpdateSchema } from '@lucidity/shared';
+import { PlanUpdateSchema, WORKTREE_UNAVAILABLE_CODE } from '@lucidity/shared';
 import { WorktreePlans } from './worktreePlan.js';
 import { existsSync, realpathSync } from 'node:fs';
 import { dirname } from 'node:path';
@@ -167,7 +167,7 @@ export class WorkspaceRegistry {
     const worker = scope.workerId ? this.store.get<SavedWorker>('workers', scope.workerId) : undefined;
     if (scope.workerId && (!worker || worker.repoId !== repo.id || worker.state !== 'ready' || !worker.path ||
       worker.setup || this.setups.has(worker.workerId) || (!allowPending && this.pending(worker.workerId)) || this.archiving.has(worker.workerId)))
-      throw new Error('This worktree is not ready for editing. Restore it or finish its setup first.');
+      throw Object.assign(new Error('This worktree is not ready for editing. Restore it or finish its setup first.'), { code: WORKTREE_UNAVAILABLE_CODE });
     if (!scope.workerId && !scope.checkout) throw new Error('Select Main checkout or a registered worktree.');
     const conversation = conversationKey({ kind: 'code', repoId: scope.repoId, workerId: scope.workerId, mode: scope.checkout ? 'in-place' : 'worktree' });
     return { path: realpathSync(worker?.path ?? repo.root), branch: worker?.branch ?? '',
