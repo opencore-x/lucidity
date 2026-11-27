@@ -44,6 +44,7 @@ import type { SkillsListResponse } from './codexProtocol/v2/SkillsListResponse.j
 import type { ThreadReadResponse } from './codexProtocol/v2/ThreadReadResponse.js';
 import type { ThreadReadParams } from './codexProtocol/v2/ThreadReadParams.js';
 import { codexTurnError } from './codexErrors.js';
+import type { TurnError } from './codexProtocol/v2/TurnError.js';
 
 // App-server does not persist an empty thread until its first turn. Keep a durable
 // reset marker in Lucidity's provider session envelope until that turn starts.
@@ -784,15 +785,13 @@ export class CodexExecutor implements AgentExecutor {
           const completed = p.turn as {
             id: string;
             status: string;
-            error?: { message?: string };
+            error?: Pick<TurnError, 'message' | 'codexErrorInfo' | 'additionalDetails'>;
           };
           if (completed.id !== turnId) continue;
           ended = true;
           if (completed.status === 'interrupted') throw abortError();
           if (completed.status !== 'completed')
-            throw codexTurnError(
-              completed.error?.message ?? `Codex turn ${completed.status}.`,
-            );
+            throw codexTurnError(completed.error, `Codex turn ${completed.status}.`);
           reusable = true;
           if (command)
             yield {

@@ -12,6 +12,7 @@ import { ArtifactSchema } from '../artifacts.js';
 import { AttachmentDeleteCommandSchema, AttachmentReadCommandSchema, AttachmentReadResultSchema, ChatAttachmentSchema } from '../chatAttachments.js';
 import { z } from 'zod';
 import { AiUsageSchema } from '../aiUsage.js';
+import { PROVIDER_ERROR_DETAIL_MAX, PROVIDER_ERROR_KINDS } from '../providerErrors.js';
 import { ConversationSourceSchema, WorkspaceCommandSchema, WorkspaceSnapshotSchema } from '../workspaces.js';
 import { WorkspaceIOCommandSchema } from '../workspaceIO.js';
 import { RecallCommandSchema, RecallResponseSchema } from '../recall.js';
@@ -1001,6 +1002,9 @@ export const HarnessStreamEventSchema = z.discriminatedUnion('type', [
     requestId: z.uuidv7(),
     message: z.string(),
     code: z.string().optional(),
+    // A provider turn failure: what it means, and the provider's original text when it differs.
+    kind: z.enum(PROVIDER_ERROR_KINDS).optional(),
+    detail: z.string().max(PROVIDER_ERROR_DETAIL_MAX).optional(),
   }),
   // A `cancel` request successfully stopped this in-flight turn.
   z.object({
