@@ -1,3 +1,4 @@
+import { formatProviderErrorDetail, providerErrorHint } from '@lucidity/shared';
 import { ChatAttachments } from '@/components/code/chat-attachments';
 import { AgentIdentity } from './AgentIdentity';
 import { useRevealedText } from '@/hooks/useRevealedText';
@@ -247,11 +248,13 @@ function SelectTextSheet({
   text,
   dark,
   onClose,
+  title = 'Select text',
 }: {
   visible: boolean;
   text: string;
   dark: boolean;
   onClose: () => void;
+  title?: string;
 }) {
   const c = COLORS[dark ? 'dark' : 'light'];
   return (
@@ -283,7 +286,7 @@ function SelectTextSheet({
               paddingBottom: 10,
             }}>
             <Text style={{ color: c.foreground, fontSize: 17, fontWeight: '600' }}>
-              Select text
+              {title}
             </Text>
             <Pressable onPress={onClose} hitSlop={8}>
               <Text style={{ color: ACCENT, fontSize: 16, fontWeight: '600' }}>Done</Text>
@@ -503,12 +506,17 @@ function TurnStatus({
   note,
   hasBody,
   elapsed,
+  failure,
+  dark,
 }: {
   state: AskMessage['state'];
   note?: string;
   hasBody: boolean;
   elapsed: number;
+  failure?: AskMessage['failure'];
+  dark: boolean;
 }) {
+  const [details, setDetails] = React.useState(false);
   if (state === 'incomplete') {
     return <UIText modifiers={[foregroundStyle(MUTED), font({ size: 13 }), fullWidthLeading]}>
       Waiting to sync messages…
@@ -526,13 +534,31 @@ function TurnStatus({
     );
   }
   const text = turnStatusText(state, note, hasBody);
-  return (
+  const status = (
     <HStack spacing={7} modifiers={[fullWidthLeading]}>
       <Image systemName="exclamationmark.triangle.fill" size={13} color={WARN} />
       <UIText modifiers={[foregroundStyle(MUTED), font({ size: 13 }), fullWidthLeading]}>
         {text}
       </UIText>
     </HStack>
+  );
+  if (state !== 'error' || !failure) return status;
+  return (
+    <VStack alignment="leading" spacing={4} modifiers={[fullWidthLeading]}>
+      {status}
+      {failure.kind ? (
+        <UIText modifiers={[foregroundStyle('primary'), font({ size: 13 }), fullWidthLeading]}>
+          {providerErrorHint(failure.kind, failure.provider)}
+        </UIText>
+      ) : null}
+      {failure.detail ? (
+        <>
+          <Button label="Details" onPress={() => setDetails(true)} modifiers={[buttonStyle('borderless'), controlSize('small')]} />
+          <SelectTextSheet visible={details} title="Error details" text={formatProviderErrorDetail(failure.detail)}
+            dark={dark} onClose={() => setDetails(false)} />
+        </>
+      ) : null}
+    </VStack>
   );
 }
 
@@ -762,7 +788,7 @@ const LucidBubble = React.memo(function LucidBubble({
     return (
       <VStack alignment="leading" spacing={2} modifiers={[fullWidthLeading]}>
         {showConnectionNotice
-          ? <TurnStatus state={msg.state} note={msg.note} hasBody={false} elapsed={elapsed} />
+          ? <TurnStatus state={msg.state} note={msg.note} hasBody={false} elapsed={elapsed} failure={msg.failure} dark={dark} />
           : <WorkingGlyph />}
         {resendButton}
       </VStack>
@@ -831,7 +857,7 @@ const LucidBubble = React.memo(function LucidBubble({
         ) : null}
         {working ? msg.compacting ? <HStack spacing={7} modifiers={[fullWidthLeading]}><UIText modifiers={[foregroundStyle(MUTED), font({ size: 13 })]}>Compacting context…</UIText><Spacer /><ElapsedLabel secs={elapsed} /></HStack> : <ToolLine tools={msg.tools ?? []} working elapsed={elapsed} /> : null}
         {abnormal ? showConnectionNotice
-          ? <TurnStatus state={msg.state} note={msg.note} hasBody elapsed={elapsed} />
+          ? <TurnStatus state={msg.state} note={msg.note} hasBody elapsed={elapsed} failure={msg.failure} dark={dark} />
           : <WorkingGlyph /> : null}
         {resendButton}
         {msg.state === 'cancelled' ? (
