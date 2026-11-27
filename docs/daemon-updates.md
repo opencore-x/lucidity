@@ -2,7 +2,40 @@
 
 Decision store: Lucidity task #524 (`01a17db6-fbe1-72f4-bbaa-86b28cb68f0a`), agreed on 27 October 2026. The task keeps the product decisions and dated implementation evidence; this document keeps the current technical checkpoint. Dashboard release bubbles and the website changelog are a separate task, #523.
 
-## Current checkpoint, 26 November 2026
+## Provider readiness checkpoint, 27 November 2026
+
+Task #593 is implemented locally through `d7bc50f8`: provider pins and regenerated
+protocol at `190eae19`, automatic model selection and saved-model recovery at
+`a0ca277c`, then the weekly SDK freshness report. Codex is pinned to 0.172.0 and
+Claude Agent SDK to 0.3.332 (bundled CLI 2.1.332). Authenticated Mac smoke checks
+passed tool use, permission boundaries, steering, interruption, resume and scoped
+MCP; Claude's image/resume check uses a fixed image instead of the changing app
+icon. Codex used the catalog-recommended `gpt-6.2-sol`. Catalog membership remains
+distinct from subscription entitlement.
+
+Automatic choices stay automatic in saved workspace/agent preferences and follow
+the provider recommendation on each turn. Missing saved models stop before
+inference with a settings recovery message; explicit choices remain intact.
+Runtime/daemon/desktop checks, TypeScript builds, exact runtime/protocol checks,
+desktop browser acceptance and offline frozen-lock validation pass. The freshness
+script reports both pins current; its weekly schedule is not active until the
+workflow reaches the default branch. Upgrades still require reviewed PRs.
+
+The rebuilt managed verification archive comes from clean `d7bc50f8`, with 1,099
+files and no original first-party sources/maps. Its retained test version 0.9.6
+must not be published over the existing release. Clean local/global installs pass
+CLI and daemon imports, native PTY, exact provider binary/Codex RPC probes,
+standalone registration and both 50-tool MCP entrypoints on darwin-arm64.
+See [the license recheck](license-audit.md#provider-sdk-recheck-27-november-2026)
+for its SDK declarations and remaining distribution-review limits. These changes
+are not merged, installed into the running daemon, signed or released. The release,
+enrollment, native speech and installed-account acceptance work below remains.
+
+Evidence is under `.context/provider-*.log`, `.context/provider-archive-audit.json`,
+`.context/provider-license-audit.json`, `.context/composer-check/` and
+`.context/personal-check/`; the package receipt is `dist/npm-managed/pack-report.json`.
+
+## Installer checkpoint, 26 November 2026
 
 The complete Apple Silicon desktop installer is now Developer ID signed and
 Apple-notarized, built from clean `68f89eaafe621a8cb746a54e46e752627c3c856a`

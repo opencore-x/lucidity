@@ -28,3 +28,35 @@ No GPL/AGPL-only third-party package was declared in the installed pnpm manifest
 The commercial license changes permissions, not executable visibility. JavaScript remains readable. The existing commercial terms are source/evaluation terms, not a newly drafted customer subscription or enterprise agreement. Production release approval still requires the new version, rebuilt artifacts, retained third-party notices and applicable provider distribution review.
 
 Validation: 16 focused package/release/test-kit checks and the six daemon/library TypeScript builds pass. The managed verification archive has 1,089 entries; all six Lucidity manifests and licenses match the commercial terms, no original first-party source/maps remain, and 467 compiled JavaScript files contain no map reference. Codex protocol, thinking-orb and nested Zod notices are present. Isolated local and global installs pass CLI, daemon imports, native terminal, provider binaries/Codex RPC, registration and both 50-tool MCP entrypoints. This archive omits the optional speech helper, so it does not establish native speech acceptance. Logs are `.context/commercial-pack-tests.log`, `.context/commercial-pack.log`, `.context/commercial-archive-audit.json` and `.context/commercial-verify{,-global}.log`. It retains version 0.9.6 only for local testing and must not be published over the existing release.
+
+## Provider SDK recheck, 27 November 2026
+
+After task #593's upgrade, the installed inventory contains 1,098 distinct npm
+name/version pairs. Compared with the previous inventory, the four additions are
+Codex 0.172.0 and its darwin-arm64 package (Apache-2.0), plus Claude Agent SDK
+0.3.332 and its darwin-arm64 package (upstream license references). The installed
+Claude `LICENSE.md` still refers to Anthropic's legal agreements; these packages
+are not relicensed as Lucidity code. No GPL/AGPL-only third-party declaration was
+found in this installed metadata scan. Old SDK versions retained in the pnpm
+store are included in that count; it is not the final distribution inventory.
+
+The managed test archive built from clean `d7bc50f8` contains 1,099 files and pins
+both upgraded SDKs in its manifest and shrinkwrap. All six first-party manifests
+and license files match the commercial terms. The archive excludes original
+first-party source/maps; its 479 first-party JavaScript files contain no source-map
+references. Codex protocol, thinking-orb and nested Zod notices remain present;
+upstream Zod retains its own source and terms. The optional speech helper is still
+absent. No new installer was signed or published, and this check does not close the
+provider-distribution, missing metadata, native or cross-platform gaps above.
+The archive's shrinkwrap contains 143 dependency/link records: none declares
+GPL/AGPL, and its five entries without license metadata are links to the five
+vendored Lucidity libraries whose manifests and license files were checked above.
+This metadata check also covers the other-platform optional package declarations,
+but does not inspect those platforms' binary contents.
+Evidence: `.context/provider-license-audit.json`, `.context/provider-archive-audit.json`
+and `.context/provider-package-license-inventory.json`, with build output in
+`.context/provider-pack.log`. Version 0.9.6 remains strictly a local test version.
+Clean local and global installs also pass CLI/daemon imports, native terminal,
+provider binaries/Codex RPC, standalone registration and both 50-tool MCP
+entrypoints on darwin-arm64. Logs: `.context/provider-verify-local.log` and
+`.context/provider-verify-global.log`.
