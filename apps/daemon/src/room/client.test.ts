@@ -128,6 +128,16 @@ test('editor controls return correlated results and require a human client', asy
   assert.match((sent.at(-1) as unknown as { message: string }).message, /human client/);
 });
 
+test('a worktree refusal keeps its code so clients can tell it from a failure', async () => {
+  const { deps, sent } = harness({});
+  deps.workspaceIO = async () => { throw Object.assign(new Error('This worktree is not ready for editing.'), { code: 'worktree_unavailable' }); };
+  await dispatchRequest(JSON.stringify({ id: rid(1303), kind: 'workspace-io', command: { repoId: 'repo', workerId: rid(1304), operation: { action: 'shellList' } } }), deps);
+  assert.deepEqual(sent.at(-1), { type: 'error', requestId: rid(1303), message: 'This worktree is not ready for editing.', code: 'worktree_unavailable' });
+  deps.workspaceIO = async () => { throw Object.assign(new Error('missing'), { code: 'ENOENT' }); };
+  await dispatchRequest(JSON.stringify({ id: rid(1305), kind: 'workspace-io', command: { repoId: 'repo', workerId: rid(1304), operation: { action: 'shellList' } } }), deps);
+  assert.equal((sent.at(-1) as { code?: string }).code, undefined, 'only known codes are forwarded');
+});
+
 test('recall source requests use the private backend without starting inference', async () => {
   const { deps, sent } = harness({ ask: async () => assert.fail('Recall must not start a model') });
   deps.recallService = { binding: () => 'owner', search: () => ({ hits: [], coverage: [] }),
