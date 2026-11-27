@@ -5,7 +5,7 @@ import { mkdtempSync, mkdirSync, rmSync, writeFileSync, readFileSync, chmodSync 
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { AgentExecutor, ExecutorRunInput, ExecutorStreamEvent } from '@lucidity/runtime';
-import { encodeSession, ProviderRouter } from '@lucidity/runtime';
+import { encodeSession, ProviderError, ProviderRouter } from '@lucidity/runtime';
 import { runCodeTurn } from './runCodeTurn.js';
 import { buildCodingMcpConfig } from '../mcp/config.js';
 import type { DaemonConfig } from '../config.js';
@@ -113,6 +113,21 @@ test('explicit agent starts reach the selected provider with pinned settings and
       assert.equal(alternateCalls, 0, 'explicit provider requests must fail rather than silently switch');
       assert.match(frames.at(-1).message, /usage limit/);
     }
+  } finally { rmSync(repo, { recursive: true, force: true }); }
+});
+
+test('a classified provider failure reaches the phone with its kind and original text', async () => {
+  const repo = initRepo();
+  try {
+    const executor = fakeExecutor([]);
+    executor.runStream = async function* () {
+      throw new ProviderError('That model is unavailable.', { kind: 'model_unavailable', detail: '{"error":{"code":"model_not_found"}}' });
+    };
+    const frames: any[] = [];
+    await runCodeTurn({ id: UUID, repoId: 'repo', prompt: 'Hi' }, { repos: [{ id: 'repo', path: repo }], executor, send: (frame: unknown) => frames.push(frame),
+      prepareWorkspace: async () => ({ path: repo, branch: 'test', mode: 'worktree' as const }) });
+    assert.deepEqual(frames.at(-1), { type: 'error', requestId: UUID, message: 'That model is unavailable.',
+      kind: 'model_unavailable', detail: '{"error":{"code":"model_not_found"}}' });
   } finally { rmSync(repo, { recursive: true, force: true }); }
 });
 
