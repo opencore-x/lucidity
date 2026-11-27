@@ -1005,6 +1005,7 @@ export const HarnessStreamEventSchema = z.discriminatedUnion('type', [
     // A provider turn failure: what it means, and the provider's original text when it differs.
     kind: z.enum(PROVIDER_ERROR_KINDS).optional(),
     detail: z.string().max(PROVIDER_ERROR_DETAIL_MAX).optional(),
+    provider: z.enum(['claude', 'codex']).optional(),
   }),
   // A `cancel` request successfully stopped this in-flight turn.
   z.object({
