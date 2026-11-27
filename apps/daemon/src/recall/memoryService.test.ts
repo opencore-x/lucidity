@@ -113,9 +113,22 @@ test('question selection finds old relevant memories beyond the recent cap and r
   assert.equal(packet.omittedRecords, 60);
   assert.equal(packet.omittedPinnedRecords, 0);
   assert.deepEqual(packet.scope, { personal: true });
+  assert.deepEqual(packet.memories.map((m: any) => m.selectedBecause), ['pinned', 'match']);
   const noMatch = JSON.parse((await f.service.context('Quantum aquarium'))!);
-  assert.equal(noMatch.memories[0].id, pinned.id);
-  assert.equal(noMatch.memories.length, 50);
+  assert.deepEqual(noMatch.memories.map((m: any) => m.id), [pinned.id], 'a question that matches nothing gets no unrelated memories');
+  assert.match(noMatch.coverage, /left out, not absent/);
+  const general = JSON.parse((await f.service.context())!);
+  assert.equal(general.memories.length, 50, 'without a question, the newest memories still fill the context');
+  assert.equal(general.memories[1].selectedBecause, 'recent');
+});
+
+test('a weak match on a common word does not ride along with a strong match', async t => {
+  const f = fixture(t);
+  const strong = f.store.mutate(remember({ key: 'DWIN overlap', text: 'DWIN screens overlapped after the selector change.', sources: [] }));
+  f.store.mutate(remember({ key: 'Jaquar batch', text: 'Finished 16 screens in the machine batch.', sources: [] }));
+  for (let n = 0; n < 10; n++) f.store.mutate(remember({ key: `Other ${n}`, text: `Unrelated note ${n}`, sources: [] }));
+  const packet = JSON.parse((await f.service.context('Why do the DWIN screens overlap?'))!);
+  assert.deepEqual(packet.memories.map((m: any) => m.id), [strong.id]);
 });
 
 test('selection matches later words, keeps project scope explicit and rechecks project access', async t => {
