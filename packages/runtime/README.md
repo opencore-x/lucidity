@@ -66,8 +66,11 @@ files-as-truth `MEMORY.md`.
 
 Both adapters implement `models()` without an inference prompt. Claude supplies its SDK catalog,
 resolved aliases, a native default entry, and supported efforts. Codex supplies its catalog plus
-recommended model/effort and upgrade hints. Lucidity's `default` model and `auto` effort settings omit provider overrides;
-explicit saved selections are preserved. Recommendations do not implement task-based model routing.
+recommended model/effort and upgrade hints. Lucidity's `default` model follows the catalog's
+recommended model on every turn, including resumes; `auto` effort omits the effort override.
+Explicit saved selections are preserved. A missing model or unsupported effort stops before
+inference with a settings recovery message, without switching providers. Catalog presence does
+not prove subscription entitlement. Recommendations do not implement task-based model routing.
 
 Runtime versions are exact dependencies. `pnpm --filter @lucidity/runtime check-runtime-pins`
 checks installed package versions, the version strings logged by the daemon, the bundled Claude

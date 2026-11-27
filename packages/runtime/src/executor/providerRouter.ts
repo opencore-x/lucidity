@@ -5,8 +5,10 @@ import type {
   ExecutorStreamEvent,
 } from './types.js';
 import { providerFailure } from './health.js';
+import { findAgentModel, unavailableModelMessage } from '@lucidity/shared';
 
 const PREFIX = 'lucidity-session:';
+class ModelSelectionError extends Error {}
 interface SessionRef {
   provider: AgentProvider;
   id: string;
@@ -79,7 +81,7 @@ export class ProviderRouter implements AgentExecutor {
         ...input,
         modelPreferences: undefined,
         // These are Lucidity settings, not provider model IDs or effort levels.
-        // Omitting overrides also preserves the model on a resumed native thread.
+        // prepare() resolves automatic model choices against the current catalog.
         model: model === 'default' ? undefined : model,
         effort: effort === 'auto' ? undefined : effort,
         resume: session?.id,
@@ -91,6 +93,27 @@ export class ProviderRouter implements AgentExecutor {
   /** Configuration resolution only. Provider defaults/aliases are not runtime confirmation. */
   executionSettings(input: ExecutorRunInput): import('@lucidity/shared').AgentExecutionSettings {
     return this.resolve(input).settings;
+  }
+
+  private async prepare(input: ExecutorRunInput) {
+    const resolved = this.resolve(input);
+    const executor = this.providers[resolved.provider];
+    if (executor.models) {
+      const models = await executor.models();
+      input.signal?.throwIfAborted();
+      const selected = findAgentModel(models, resolved.model);
+      if (!selected) throw new ModelSelectionError(unavailableModelMessage(resolved.model));
+      if (resolved.input.effort && !selected.efforts.includes(resolved.input.effort))
+        throw new ModelSelectionError('The saved effort is unavailable for this model. Choose automatic effort in settings.');
+      if (!resolved.model || resolved.model === 'default') {
+        // Resolve again for every turn, including resumes, while retaining the
+        // automatic preference in Lucidity's session reference.
+        resolved.input.model = selected.resolvedId ?? selected.id;
+        resolved.settings = { ...resolved.settings, model: resolved.input.model,
+          provenance: { ...resolved.settings.provenance, model: 'provider-catalog-default' } };
+      }
+    }
+    return resolved;
   }
 
   withOwnership<T>(input: ExecutorRunInput, action: () => Promise<T>): Promise<T> {
@@ -119,7 +142,7 @@ export class ProviderRouter implements AgentExecutor {
   }
 
   private async runOn(input: ExecutorRunInput) {
-    const r = this.resolve(input);
+    const r = await this.prepare(input);
     input.onExecutionSettings?.({ stage: 'resolved', settings: r.settings });
     const result = await this.providers[r.provider].run(r.input);
     return {
@@ -163,7 +186,7 @@ export class ProviderRouter implements AgentExecutor {
   }
 
   private fallbackInput(input: ExecutorRunInput, from: AgentProvider, error: unknown, progressed: boolean): ExecutorRunInput | undefined {
-    if (input.automaticFallback === false || input.signal?.aborted || progressed ||
+    if (error instanceof ModelSelectionError || input.automaticFallback === false || input.signal?.aborted || progressed ||
       (error instanceof Error && error.name === 'AbortError')) return;
     const message = error instanceof Error ? error.message : String(error);
     if (!providerFailure(error) &&
@@ -181,7 +204,7 @@ export class ProviderRouter implements AgentExecutor {
   }
 
   private async *streamOn(input: ExecutorRunInput): AsyncIterable<ExecutorStreamEvent> {
-    const r = this.resolve(input);
+    const r = await this.prepare(input);
     const executor = this.providers[r.provider];
     input.onExecutionSettings?.({ stage: 'resolved', settings: r.settings });
     if (!executor.runStream) throw new Error('This provider cannot stream.');

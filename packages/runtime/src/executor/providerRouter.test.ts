@@ -7,6 +7,47 @@ import {
 } from './providerRouter.js';
 import type { AgentExecutor, ExecutorRunInput } from './types.js';
 
+test('automatic selection follows catalog changes on resume without pinning the session', async () => {
+  const calls: ExecutorRunInput[] = [];
+  let recommended = 'model-one';
+  const executor: AgentExecutor = { name: 'fake',
+    models: async () => [{ id: recommended, isDefault: true, label: recommended, efforts: ['low'] }],
+    async run(input) { calls.push(input); return { text: 'ok', sessionId: 'session' }; },
+    async *runStream(input) { calls.push(input); yield { type: 'done', text: 'ok', sessionId: 'session' }; },
+  };
+  const router = new ProviderRouter({ codex: executor, claude: executor }, () => ({ provider: 'codex', model: 'default' }));
+  const first = await router.run({ userPrompt: 'first', noTools: true });
+  assert.equal(calls[0]?.model, 'model-one');
+  assert.equal(decodeSession(first.sessionId!).model, 'default');
+  recommended = 'model-two';
+  await router.run({ userPrompt: 'resume', resume: first.sessionId });
+  assert.equal(calls[1]?.model, 'model-two');
+  assert.equal(calls[1]?.resume, 'session');
+});
+
+test('unavailable selections stop before inference, preserve explicit choices, and do not switch providers', async () => {
+  let calls = 0;
+  let catalogs = 0;
+  const executor: AgentExecutor = { name: 'fake',
+    models: async () => { catalogs++; return [{ id: 'valid', resolvedId: 'valid-version', label: 'Valid', efforts: ['low'] }]; },
+    async run(input) { calls++; assert.equal(input.model, 'valid-version'); return { text: 'ok' }; },
+    async *runStream() { calls++; yield { type: 'done', text: 'ok' }; },
+  };
+  const router = new ProviderRouter({ codex: executor, claude: executor }, () => ({ provider: 'codex', model: 'removed' }));
+  await assert.rejects(router.run({ userPrompt: 'work', noTools: true }), /saved model.*removed.*Choose automatically/);
+  await assert.rejects(router.run({ userPrompt: 'work' }), /saved model.*removed/);
+  await assert.rejects(router.run({ userPrompt: 'work', model: 'default' }), /did not return a default/);
+  for (const noTools of [true, false]) {
+    const before = catalogs;
+    await assert.rejects(router.run({ userPrompt: 'work', noTools, model: 'overloaded-model' }), /saved model/);
+    assert.equal(catalogs, before + 1, 'model names cannot trigger provider fallback');
+  }
+  await assert.rejects(router.run({ userPrompt: 'work', model: 'valid', effort: 'high' }), /saved effort/);
+  assert.equal(calls, 0);
+  await router.run({ userPrompt: 'work', noTools: true, model: 'valid-version' });
+  assert.equal(calls, 1);
+});
+
 test('a lost connection after native acceptance is not replayed on another provider', async () => {
   let alternateCalls = 0;
   const primary: AgentExecutor = { name: 'primary', async run() { throw new Error('Expected streaming'); },

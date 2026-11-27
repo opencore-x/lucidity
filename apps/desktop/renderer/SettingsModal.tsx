@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { EFFORT_LEVELS, type AgentModelOption } from '@lucidity/shared';
+import { findAgentModel, unavailableModelMessage, EFFORT_LEVELS, type AgentModelOption } from '@lucidity/shared';
 import type { Workspace } from '../src/protocol';
 import { Modal } from './ui';
 import { api, errorText } from './api';
@@ -21,7 +21,7 @@ export function SettingsModal({
   const [values, setValues] = useState({
     provider: workspace.provider,
     permissionMode: workspace.permissionMode,
-    model: workspace.model,
+    model: workspace.model || 'default',
     runCommand: workspace.runCommand,
     effort: workspace.effort ?? 'auto',
   });
@@ -42,9 +42,7 @@ export function SettingsModal({
       setCatalog({ key: catalogKey, models: list, error: list.length ? undefined : 'No models are available for this agent. Retry or choose another agent.' });
       setValues(current => {
         if (current.provider !== provider) return current;
-        const selected = list.find(model => model.id === current.model || model.resolvedId === current.model);
-        const fallback = list.find(model => model.isDefault) ?? list[0];
-        if (!current.model && fallback) return { ...current, model: fallback.id, effort: fallback.defaultEffort ?? 'auto' };
+        const selected = findAgentModel(list, current.model);
         return selected && current.effort !== 'auto' && !selected.efforts.includes(current.effort)
           ? { ...current, effort: 'auto' } : current;
       });
@@ -53,9 +51,11 @@ export function SettingsModal({
     });
     return () => { active = false; };
   }, [workspace.id, values.provider, catalogKey]);
-  const supportedEfforts = models.find((model) => model.id === values.model || model.resolvedId === values.model)?.efforts;
+  const selectedModel = findAgentModel(models, values.model);
+  const unavailable = !checking && !catalogError && !selectedModel;
+  const supportedEfforts = selectedModel?.efforts;
   const efforts = supportedEfforts?.length ? EFFORT_LEVELS.filter((effort) => effort === 'auto' || supportedEfforts.includes(effort)) : EFFORT_LEVELS;
-  const canSave = !busy && !checking && !catalogError && !!values.model && workspace.writable;
+  const canSave = !busy && !checking && !catalogError && !unavailable && !!values.model && workspace.writable;
   return (
     <Modal title={workspace.isolated ? "Worktree settings" : "Main settings"} onClose={onClose}>
       <form
@@ -82,7 +82,7 @@ export function SettingsModal({
                 setValues({
                   ...values,
                   provider,
-                  ...(selections[provider] ?? { model: '', effort: 'auto' }),
+                  ...(selections[provider] ?? { model: 'default', effort: 'auto' }),
                 });
               }}
             >
@@ -118,19 +118,20 @@ export function SettingsModal({
             disabled={busy || checking || !!catalogError}
             onChange={(event) => {
               const model = event.target.value;
-              const selected = models.find(option => option.id === model);
+              const selected = findAgentModel(models, model);
               setValues({ ...values, model, effort: values.effort === 'auto' || selected?.efforts.includes(values.effort) ? values.effort : 'auto' });
             }}
           >
-            {!values.model && <option value="">{checking ? 'Loading models…' : 'Choose a model'}</option>}
-            {values.model && !models.some(model => model.id === values.model) && <option value={values.model}>{values.model} (saved selection)</option>}
-            {models.map((m) => (
+            <option value="default">Choose automatically</option>
+            {values.model !== 'default' && !models.some(model => model.id === values.model) && <option value={values.model}>{values.model} (saved selection)</option>}
+            {models.filter(m => m.id !== 'default').map((m) => (
               <option key={m.id} value={m.id}>
                 {m.label}
               </option>
             ))}
           </select>
         </label>
+        {unavailable && <p className="form-error" role="alert">{unavailableModelMessage(values.model)} <button type="button" className="quiet-button" onClick={() => setValues({ ...values, model: 'default', effort: 'auto' })}>Choose automatically</button></p>}
         <label>
           Run command
           <input

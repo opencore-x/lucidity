@@ -39,21 +39,21 @@ test('settings load full catalogs automatically and isolate agent changes, retri
     assert.deepEqual(requests.map(({ workspaceId, provider }) => ({ workspaceId, provider })), [{ workspaceId: 'one', provider: 'codex' }]);
     assert.equal(save().props.disabled, true);
     await change('Agent', 'claude');
-    assert.deepEqual(choices(), [''], 'the old agent catalog clears immediately');
+    assert.deepEqual(choices(), ['default'], 'the old agent catalog clears immediately');
     assert.equal(requests[1].provider, 'claude');
     await act(async () => { requests[1].resolve(claude); });
-    assert.deepEqual(choices(), ['opus', 'sonnet']);
-    assert.equal(field('Model').props.value, 'opus');
-    assert.equal(field('Effort').props.value, 'high');
+    assert.deepEqual(choices(), ['default', 'opus', 'sonnet']);
+    assert.equal(field('Model').props.value, 'default');
+    assert.equal(field('Effort').props.value, 'auto');
     await act(async () => { requests[0].resolve(codex); });
-    assert.deepEqual(choices(), ['opus', 'sonnet'], 'a late Codex response cannot populate Claude');
-    assert.equal(field('Model').props.value, 'opus');
+    assert.deepEqual(choices(), ['default', 'opus', 'sonnet'], 'a late Codex response cannot populate Claude');
+    assert.equal(field('Model').props.value, 'default');
 
     await change('Model', 'sonnet');
     await change('Effort', 'low');
     await change('Agent', 'codex');
     await act(async () => { requests[2].resolve(codex); });
-    assert.deepEqual(choices(), ['gpt-a', 'gpt-b', 'gpt-c'], 'selected text never filters the catalog to one model');
+    assert.deepEqual(choices(), ['default', 'gpt-a', 'gpt-b', 'gpt-c'], 'selected text never filters the catalog to one model');
     assert.equal(field('Model').props.value, 'gpt-a', 'returning restores the previous agent selection');
     await change('Model', 'gpt-b');
     assert.equal(field('Effort').props.value, 'auto', 'unsupported effort is reset when changing models');
@@ -73,7 +73,7 @@ test('settings load full catalogs automatically and isolate agent changes, retri
     await act(async () => { requests[6].resolve(codex); });
     await change('Model', 'gpt-b');
     await act(async () => { requests[4].resolve([codex[0]]); requests[5].reject(Error('Old Claude failure')); });
-    assert.deepEqual(choices(), ['gpt-a', 'gpt-b', 'gpt-c']);
+    assert.deepEqual(choices(), ['default', 'gpt-a', 'gpt-b', 'gpt-c']);
     assert.equal(field('Model').props.value, 'gpt-b');
     assert.equal(renderer.root.findAllByProps({ role: 'alert' }).length, 0, 'stale errors are discarded too');
 
@@ -95,7 +95,13 @@ test('settings load full catalogs automatically and isolate agent changes, retri
     assert.equal(requests[10].workspaceId, 'two');
     await act(async () => { requests[10].resolve(codex); });
     assert.equal(field('Model').props.value, 'custom-model', 'saved model IDs absent from discovery are retained');
-    assert.deepEqual(choices(), ['custom-model', 'gpt-a', 'gpt-b', 'gpt-c']);
+    assert.deepEqual(choices(), ['default', 'custom-model', 'gpt-a', 'gpt-b', 'gpt-c']);
+    assert.equal(save().props.disabled, true, 'an unavailable saved model cannot be submitted');
+    assert.match(renderer.root.findByProps({ role: 'alert' }).children.join(''), /unavailable/);
+    await change('Model', 'default');
+    assert.equal(save().props.disabled, false);
+    await act(async () => { renderer.root.findByType('form').props.onSubmit({ preventDefault() {} }); });
+    assert.equal(saved.at(-1).model, 'default', 'automatic stays automatic when saved');
     await act(async () => { refresh().props.onClick(); });
     await act(async () => { renderer.unmount(); requests[11].reject(Error('Reply after close')); });
   } finally {
