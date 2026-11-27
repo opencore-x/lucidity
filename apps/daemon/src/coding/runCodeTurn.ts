@@ -23,7 +23,7 @@ import {
 } from './worktree.js';
 import { isAbortError } from '../streamDeadline.js';
 import { handoffPrompt } from '../handoff.js';
-import { RECALL_GUIDANCE, withCurrentContext } from '@lucidity/runtime';
+import { providerErrorFields, RECALL_GUIDANCE, withCurrentContext } from '@lucidity/runtime';
 
 /** Sent with EVERY in-place turn, including resumes and fresh retries. Some executors
  * bind their system prompt when a session starts, so a system-only instruction would
@@ -329,9 +329,9 @@ export async function runCodeTurn(
       if (req.workerId) send({ type: 'cancelled', requestId: req.id });
       return;
     }
-    send({ type: 'error', requestId: req.id, message: isAbortError(err)
-      ? 'The agent was interrupted without a final result. Review its work before continuing.'
-      : msg(err) });
+    send({ type: 'error', requestId: req.id, ...(isAbortError(err)
+      ? { message: 'The agent was interrupted without a final result. Review its work before continuing.' }
+      : { message: msg(err), ...providerErrorFields(err) }) });
   }
   finally { observation?.close(); }
   // The workspace persists independently of this provider conversation.

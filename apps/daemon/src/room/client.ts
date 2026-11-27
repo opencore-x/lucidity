@@ -23,7 +23,7 @@ import {
   type ComputerRuntime,
   type ProviderHealth,
 } from '@lucidity/shared';
-import { decodeSession } from '@lucidity/runtime';
+import { decodeSession, providerErrorFields } from '@lucidity/runtime';
 import type {
   WorkspaceMode,
   PrInfo,
@@ -1074,7 +1074,7 @@ async function dispatchParsedRequest(req: HarnessRequest, deps: DispatchDeps): P
     }
     const message = err instanceof Error ? err.message : String(err);
     deps.telemetry?.record('dispatch-error', message, req.id);
-    send({ type: 'error', requestId: req.id, message });
+    send({ type: 'error', requestId: req.id, message, ...providerErrorFields(err) });
   } finally {
     deps.controls?.end(req.id);
     inFlight?.delete(req.id);
