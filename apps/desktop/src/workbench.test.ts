@@ -6,8 +6,8 @@ import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createHash, generateKeyPairSync, sign } from 'node:crypto';
-import { RoomClient, RoomRequestTimeoutError, type RoomFrame } from '@lucidity/shared/room-client';
-import { CodeRequestSchema, computerAvailability, type ProviderHealth, type WorkspaceRun, type WorkspaceModelPreferences, type WorkerWorkspace, type WorkspaceSnapshot, type WorktreeOperation, type ShellCommand } from '@lucidity/shared';
+import { RoomClient, RoomRequestError, RoomRequestTimeoutError, type RoomFrame } from '@lucidity/shared/room-client';
+import { CodeRequestSchema, computerAvailability, type ProviderHealth, type WorkspaceRun, type WorkspaceModelPreferences, type WorkerWorkspace, type WorkspaceSnapshot, type WorktreeOperation, type ShellCommand, WORKTREE_UNAVAILABLE_CODE } from '@lucidity/shared';
 import { workspaceAurora } from '../renderer/workspaceStatus';
 import { BATCH_ON, BATCH_OFF, requestBatchMode } from '../renderer/batchMode';
 import { MemoryDeliveryStore, type DeliveryStore } from './deliveryStore.js';
@@ -3086,5 +3086,41 @@ test('attachment cache identity survives a disconnected computer but never an ac
     assert.equal(d.workbench.attachmentIdentity, scope);
     d.setAccount('different-owner');
     assert.equal(d.workbench.attachmentIdentity, undefined);
+  } finally { await f.close(); }
+});
+
+test('an archiving worktree is not polled and its refusals never become notices', async () => {
+  const f = await fixture(true, false, 'canonical-phone-session', true);
+  try {
+    const d = f.desktop(); await until(() => !!d.current()?.messages.length);
+    d.client.takeControl(); await until(() => !!d.current().canSend);
+    const created = await d.workbench.call('newTask', { workspaceId: d.current().id }) as Snapshot;
+    const worker = created.workspaces.find(workspace => workspace.id === created.activeId)!;
+    await d.workbench.call('activate', { workspaceId: worker.id });
+    // Let the loads that activation scheduled finish before the archive starts.
+    await new Promise(resolve => setTimeout(resolve, 500));
+    const request = d.client.request.bind(d.client);
+    let release!: () => void, archiving = false, reads = 0;
+    d.client.request = async input => {
+      if (input.kind === 'workspaces' && input.command.action === 'archive') {
+        archiving = true;
+        await new Promise<void>(resolve => { release = resolve; });
+        f.archiveRemotely(worker.workerId!);
+        return request({ ...input, command: { action: 'list', repoId: 'repo' } });
+      }
+      if (archiving && input.kind === 'workspace-io' && input.command.workerId === worker.workerId) {
+        reads++;
+        throw new RoomRequestError('This worktree is not ready for editing. Restore it or finish its setup first.', WORKTREE_UNAVAILABLE_CODE);
+      }
+      return request(input);
+    };
+    const archive = d.workbench.call('archiveWorkspace', { workspaceId: worker.id });
+    await until(() => archiving);
+    assert.equal(d.workbench.snapshot.workspaces.find(item => item.id === worker.id)?.toolsAvailable, false);
+    await new Promise(resolve => setTimeout(resolve, 5_600));
+    release();
+    await archive;
+    assert.equal(reads, 0, 'no editor reads while the archive runs');
+    assert.deepEqual(d.events.filter(event => event.type === 'hostError'), []);
   } finally { await f.close(); }
 });

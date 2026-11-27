@@ -1,4 +1,4 @@
-import { AttachmentReadCommandSchema, AttachmentReadResultSchema, type AttachmentReadCommand, type AttachmentReadResult, type FileUploadCommand, type FileUploadReceipt } from '@lucidity/shared';
+import { AttachmentReadCommandSchema, AttachmentReadResultSchema, type AttachmentReadCommand, type AttachmentReadResult, type FileUploadCommand, type FileUploadReceipt, WORKTREE_UNAVAILABLE_CODE } from '@lucidity/shared';
 import { computerIssue } from './workbenchNotices.js';
 import { CONTROL_UNAVAILABLE_MESSAGE } from './errorText.js';
 import { uuidv7 } from 'uuidv7';
@@ -122,7 +122,7 @@ export class RemoteWorkbench {
     this.shellPoll = setInterval(() => {
       if (!visible() || !this.online || !this.ready || !this.activeId || !this.shellAvailable) return;
       const entry = this.entry(this.activeId);
-      if (!entry.loaded || entry.workspace.preparing || entry.shellLoading || this.sending.has(entry)) return;
+      if (!entry.loaded || entry.workspace.preparing || this.archiving.has(entry) || entry.shellLoading || this.sending.has(entry)) return;
       const running = entry.shell?.some(command => ['running', 'stopping'].includes(command.state));
       if (Date.now() - (entry.shellReadAt ?? 0) >= (running ? 450 : 5000))
         this.background(this.readShell(entry).catch(error => {
@@ -167,7 +167,7 @@ export class RemoteWorkbench {
         conversationRevision: entry.revision,
         queue: view.queue.map(prompt => ({ ...prompt, pending: this.receipts.has(prompt.id) || this.deliveries.has(prompt.id) })),
         queueChecking: this.queueRecovery.has(entry),
-        toolsAvailable: !entry.workspace.preparing && (this.connection.view.presence?.runtime?.features.includes('workspace-io') ?? false),
+        toolsAvailable: !entry.workspace.preparing && !this.archiving.has(entry) && (this.connection.view.presence?.runtime?.features.includes('workspace-io') ?? false),
         messageRepliesAvailable: this.connection.view.presence?.runtime?.features.includes('message-replies') ?? false,
         imagePreviewsAvailable: this.connection.view.presence?.runtime?.features.includes('image-preview') ?? false,
         shellCommandsAvailable: true,
@@ -262,6 +262,8 @@ export class RemoteWorkbench {
     void operation.catch((error) => {
       if (epoch !== this.epoch || generation !== this.historyGeneration || this.closed) return;
       if (entry && this.entries.get(entry.workspace.id) !== entry) return;
+      // A worktree that is archiving or still setting up refuses reads; that is its state, not a failure.
+      if ((entry && this.archiving.has(entry)) || (error && error.code === WORKTREE_UNAVAILABLE_CODE)) return;
       this.emit({ type: 'hostError', message: error instanceof Error ? error.message : String(error),
         ...(error && typeof error.code === 'string' ? { code: error.code } : {}),
         ...(entry ? { workspaceId: entry.workspace.id } : {}) });
@@ -849,9 +851,9 @@ export class RemoteWorkbench {
     entry.loaded = true;
     if (!older) entry.historyGeneration = generation;
     this.watchActive(); this.publish();
-    if (!older && !entry.workspace.preparing) await this.readShell(entry);
+    if (!older && !entry.workspace.preparing && !this.archiving.has(entry)) await this.readShell(entry);
     if (!current()) return;
-    if (!entry.workspace.preparing && this.connection.view.presence?.runtime?.features.includes('workspace-io')) {
+    if (!entry.workspace.preparing && !this.archiving.has(entry) && this.connection.view.presence?.runtime?.features.includes('workspace-io')) {
       const info = await this.io(entry, { action: 'info' }) as { path: string; runCommand: string };
       if (!current()) return;
       entry.workspace.path = info.path; entry.workspace.runCommand = info.runCommand;
