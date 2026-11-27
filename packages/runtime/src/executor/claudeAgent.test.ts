@@ -77,6 +77,7 @@ test('remote design MCP retains HTTP configuration and read-only resource tools'
 
 test('a turn can add variables to the agent environment without replacing it', () => {
   const options = claudeAgentOptions({ userPrompt: 'hello', env: { LUCIDITY_PORT: '4110' } });
+  assert.equal(options.mcpServersDelivery, 'initialize', 'connector configuration stays off process arguments');
   assert.equal(options.env?.LUCIDITY_PORT, '4110');
   assert.equal(options.env?.PATH, process.env.PATH);
 });

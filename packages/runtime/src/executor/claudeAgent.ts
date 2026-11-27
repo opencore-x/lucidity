@@ -28,7 +28,7 @@ import type {
   ExecutorModel,
 } from './types.js';
 
-export const CLAUDE_AGENT_SDK_VERSION = '0.3.287';
+export const CLAUDE_AGENT_SDK_VERSION = '0.3.332';
 const INTERACTIVE_TOOLS = ['AskUserQuestion', 'EnterPlanMode', 'ExitPlanMode'];
 const WRITE_TOOLS = ['Bash', 'Write', 'Edit', 'NotebookEdit'];
 
@@ -112,6 +112,7 @@ export function claudeAgentOptions(
         : [],
     strictMcpConfig: !inheritsCodingIntegrations(input),
     mcpServers,
+    mcpServersDelivery: 'initialize',
     permissionMode: input.permissionMode ?? 'default',
     allowDangerouslySkipPermissions:
       input.permissionMode === 'bypassPermissions',
@@ -210,7 +211,7 @@ export class ClaudeAgentExecutor implements AgentExecutor {
   readonly strictResume = true;
   readonly recoveryCapability = 'completion-receipt';
   async inspect(): Promise<import('./types.js').ProviderInspection> {
-    return { status: 'unsupported', reason: 'Claude SDK 0.3.287 history contains messages, not a durable run-completion receipt. Partial text cannot establish completion.' };
+    return { status: 'unsupported', reason: 'Claude SDK 0.3.332 history contains messages, not a durable run-completion receipt. Partial text cannot establish completion.' };
   }
   private readonly turns = new LiveTurns();
   private readonly sessions: RetainedSessions<ClaudeSession>;
