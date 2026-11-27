@@ -1,22 +1,16 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { codexErrorText, codexTurnError } from './codexErrors.js';
+import { codexErrorKind, codexErrorText, codexTurnError } from './codexErrors.js';
+import { claudeErrorKind } from './claudeAgent.js';
+import { providerErrorFields } from './providerError.js';
 import { providerFailure } from './health.js';
 
 const modelBody = '{"type":"error","status":400,"error":{"type":"invalid_request_error","message":"The \'gpt-6-astra\' model is not supported when using Codex with a ChatGPT account.","code":"model_not_found","subreason":"model_not_in_accessible_catalog"}}';
+const modelSentence = "The 'gpt-6-astra' model is not supported when using Codex with a ChatGPT account.";
 
-test('a raw provider body becomes its sentence', () => {
-  assert.equal(
-    codexErrorText(modelBody),
-    "The 'gpt-6-astra' model is not supported when using Codex with a ChatGPT account. Choose another model in this conversation’s settings.",
-  );
-});
-
-test('a prefix before the body is kept', () => {
-  assert.equal(
-    codexErrorText(`Error running remote compact task: ${modelBody}`),
-    "Error running remote compact task: The 'gpt-6-astra' model is not supported when using Codex with a ChatGPT account. Choose another model in this conversation’s settings.",
-  );
+test('a raw provider body becomes its sentence, keeping any prefix', () => {
+  assert.equal(codexErrorText(modelBody), modelSentence);
+  assert.equal(codexErrorText(`Error running remote compact task: ${modelBody}`), `Error running remote compact task: ${modelSentence}`);
 });
 
 test('plain text and unparseable bodies pass through unchanged', () => {
@@ -25,8 +19,46 @@ test('plain text and unparseable bodies pass through unchanged', () => {
   assert.equal(codexErrorText('{"status":500}'), '{"status":500}');
 });
 
-test('provider health still classifies from the raw body', () => {
-  const error = codexTurnError('{"error":{"message":"Try again later.","code":"usage_limit_reached"}}');
-  assert.equal(error.message, 'Try again later.');
-  assert.equal(providerFailure(error)?.problem, 'allowance');
+test('a model the account cannot use keeps the body as detail', () => {
+  const error = codexTurnError({ message: modelBody, codexErrorInfo: 'badRequest', additionalDetails: null }, 'failed');
+  assert.equal(error.message, modelSentence);
+  assert.deepEqual(providerErrorFields(error), { kind: 'model_unavailable', detail: modelBody });
+});
+
+test('plain provider text carries a kind and no duplicate detail', () => {
+  const error = codexTurnError({
+    message: 'exceeded retry limit, last status: 429 Too Many Requests',
+    codexErrorInfo: { responseTooManyFailedAttempts: { httpStatusCode: 429 } },
+    additionalDetails: null,
+  }, 'failed');
+  assert.deepEqual(providerErrorFields(error), { kind: 'busy' });
+});
+
+test('Codex error types map to kinds', () => {
+  assert.equal(codexErrorKind('usageLimitExceeded'), 'usage_limit');
+  assert.equal(codexErrorKind('unauthorized'), 'sign_in');
+  assert.equal(codexErrorKind('contextWindowExceeded'), 'context_full');
+  assert.equal(codexErrorKind('serverOverloaded'), 'busy');
+  assert.equal(codexErrorKind({ httpConnectionFailed: { httpStatusCode: null } }), 'connection');
+  assert.equal(codexErrorKind({ responseStreamDisconnected: { httpStatusCode: 401 } }), 'sign_in');
+  assert.equal(codexErrorKind({ activeTurnNotSteerable: { turnKind: 'review' } }), undefined);
+  assert.equal(codexErrorKind('other'), undefined);
+  assert.equal(codexErrorKind(null), undefined);
+});
+
+test('Claude assistant error types map to kinds', () => {
+  assert.equal(claudeErrorKind('authentication_failed'), 'sign_in');
+  assert.equal(claudeErrorKind('rate_limit'), 'usage_limit');
+  assert.equal(claudeErrorKind('overloaded'), 'busy');
+  assert.equal(claudeErrorKind('model_not_found'), 'model_unavailable');
+  assert.equal(claudeErrorKind('max_output_tokens'), undefined);
+  assert.equal(claudeErrorKind(undefined), undefined);
+});
+
+test('provider health follows the kind instead of the wording', () => {
+  const usage = codexTurnError({ message: 'Try again later.', codexErrorInfo: 'usageLimitExceeded', additionalDetails: null }, 'failed');
+  assert.equal(providerFailure(usage)?.problem, 'allowance');
+  // A transient 429 mentions a rate limit but is not an exhausted allowance.
+  const busy = codexTurnError({ message: 'rate limit exceeded', codexErrorInfo: 'rateLimitExceeded', additionalDetails: null }, 'failed');
+  assert.equal(providerFailure(busy), undefined);
 });

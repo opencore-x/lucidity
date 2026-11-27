@@ -15,8 +15,27 @@ import {
   type Query,
   type SDKUserMessage,
   type AccountInfo,
+  type SDKAssistantMessageError,
 } from '@anthropic-ai/claude-agent-sdk';
+import type { ProviderErrorKind } from '@lucidity/shared';
+import { ProviderError } from './providerError.js';
 import { stripUnsafeEnv } from './claudeCode.js';
+
+export function claudeErrorKind(error: SDKAssistantMessageError | undefined): ProviderErrorKind | undefined {
+  switch (error) {
+    case 'authentication_failed':
+    case 'oauth_org_not_allowed':
+    case 'verification_required':
+    case 'cloud_credential_error': return 'sign_in';
+    // Same as the wording check this replaces, which read rate limits as an exhausted allowance.
+    case 'rate_limit':
+    case 'billing_error': return 'usage_limit';
+    case 'overloaded':
+    case 'server_error': return 'busy';
+    case 'model_not_found': return 'model_unavailable';
+    default: return undefined;
+  }
+}
 import { AsyncQueue } from './asyncQueue.js';
 import { LiveTurns } from './liveTurns.js';
 import { inheritsCodingIntegrations } from './integrations.js';
@@ -393,6 +412,7 @@ export class ClaudeAgentExecutor implements AgentExecutor {
     let compacted = false;
     let compacting = false;
     let cleared = false;
+    let assistantError: SDKAssistantMessageError | undefined;
     let commandName = command?.name;
     let active: Query | undefined;
     let ended = false;
@@ -510,6 +530,7 @@ export class ClaudeAgentExecutor implements AgentExecutor {
         }
         if (event.type === 'conversation_reset') cleared = true;
         if (event.type === 'user' && event.uuid) pending.delete(event.uuid);
+        if (event.type === 'assistant' && event.error) assistantError = event.error;
         if (event.type === 'stream_event') {
           const e = event.event;
           if (e.type === 'content_block_delta' && e.delta.type === 'text_delta')
@@ -550,9 +571,10 @@ export class ClaudeAgentExecutor implements AgentExecutor {
               event.errors.length === 1 &&
               event.errors[0] === '[ede_diagnostic] result_type=user last_content_type=n/a stop_reason=null') continue;
           if (event.subtype !== 'success' || event.is_error) {
-            throw new Error(
+            throw new ProviderError(
               (event.subtype === 'success' ? event.result : event.errors.join('\n')) ||
               `Claude turn ended with ${event.subtype}.`,
+              { kind: claudeErrorKind(assistantError) },
             );
           }
           // A late priority message may become a subsequent loop in this same SDK
