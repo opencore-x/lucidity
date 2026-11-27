@@ -12,6 +12,7 @@ export function observerMaySend(request: unknown): boolean {
   const { kind, command } = request as { kind?: unknown; command?: unknown };
   if (typeof kind !== 'string') return false;
   if (READ_KINDS.has(kind)) return true;
+  if (kind === 'provider-accounts') return !!command && typeof command === 'object' && (command as { action?: unknown }).action === 'list';
   if (kind === 'workspace-io' && command && typeof command === 'object') {
     const { operation } = command as { operation?: { action?: unknown } };
     return typeof operation?.action === 'string' && WORKSPACE_IO_READ_ACTIONS.has(operation.action);

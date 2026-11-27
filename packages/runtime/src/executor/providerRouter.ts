@@ -192,7 +192,9 @@ export class ProviderRouter implements AgentExecutor {
 
   allowsAutomaticFallback(input: ExecutorRunInput): boolean {
     const r = this.resolve(input);
-    return this.providers[r.provider].allowsAutomaticFallback?.(r.input) !== false;
+    const other = r.provider === 'claude' ? 'codex' : 'claude';
+    return this.providers[r.provider].allowsAutomaticFallback?.(r.input) !== false &&
+      this.providers[other].allowsAutomaticFallback?.({ ...input, accountId: undefined, resume: undefined }) !== false;
   }
 
   private fallbackInput(input: ExecutorRunInput, from: AgentProvider, error: unknown, progressed: boolean): ExecutorRunInput | undefined {
@@ -204,6 +206,7 @@ export class ProviderRouter implements AgentExecutor {
     if (!providerFailure(error) &&
       !/ECONNREFUSED|ECONNRESET|ENOTFOUND|ETIMEDOUT|fetch failed|service unavailable|overloaded|\b50[234]\b|CLI not found/i.test(message)) return;
     const to = from === 'claude' ? 'codex' : 'claude';
+    if (this.providers[to].allowsAutomaticFallback?.({ ...input, accountId: undefined, resume: undefined }) === false) return;
     const health = this.providers[to].health?.();
     if (health?.auth === 'login_required' || health?.allowance === 'exhausted') return;
     const context = input.resume ? this.options.fallbackContext?.(input) : undefined;

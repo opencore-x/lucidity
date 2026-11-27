@@ -11,10 +11,12 @@ export class AccountExecutor implements AgentExecutor {
   private listeners = new Set<() => void>();
   private active = new Map<string, number>();
   private context = new AsyncLocalStorage<string>();
+  private unsubscribe: () => void;
   constructor(private provider: AgentProvider, private store: ProviderAccountStore,
     private factory: (id: string) => HealthAwareExecutor,
     private verify: (id: string) => Promise<void>, private signingIn: (id: string) => boolean) {
     this.name = `${provider}-accounts`;
+    this.unsubscribe = store.subscribe(() => this.listeners.forEach(listener => listener()));
   }
   bindInput(input: ExecutorRunInput) {
     const pinned = input.accountId ?? this.context.getStore();
@@ -67,8 +69,8 @@ export class AccountExecutor implements AgentExecutor {
   health() {
     const view = this.store.view();
     // Presence is provider-wide. A default profile failure cannot block a valid work profile.
-    if (view.accounts.filter(a => a.provider === this.provider).length > 1) return { auth: 'unknown' as const, allowance: 'unknown' as const };
-    return this.entry(view.routing.defaults[this.provider]).health();
+    return { ...this.entry(view.routing.defaults[this.provider]).health(),
+      accountScoped: view.accounts.filter(a => a.provider === this.provider).length > 1 || view.routing.rules.length > 0 };
   }
   subscribe(listener: () => void) { this.listeners.add(listener); return () => { this.listeners.delete(listener); }; }
   async usage() { return this.entry(this.store.view().routing.defaults[this.provider]).usage(); }
@@ -91,5 +93,5 @@ export class AccountExecutor implements AgentExecutor {
     return entry.steer(id, text, images);
   }
   async interrupt(id: string) { return await this.running(id)?.interrupt(id) ?? false; }
-  async dispose() { await Promise.all([...this.entries.values()].map(entry => entry.dispose())); }
+  async dispose() { this.unsubscribe(); await Promise.all([...this.entries.values()].map(entry => entry.dispose())); }
 }

@@ -2,6 +2,12 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { observerMaySend } from './observerRequests.js';
 
+test('observers can list AI profiles but cannot authorize login or change routing', () => {
+  assert.equal(observerMaySend({ kind: 'provider-accounts', command: { action: 'list' } }), true);
+  for (const action of ['add', 'rename', 'remove', 'check', 'login', 'cancel', 'route'])
+    assert.equal(observerMaySend({ kind: 'provider-accounts', command: { action } }), false);
+});
+
 test('observers can retrieve a workspace without changing it', () => {
   for (const action of ['list', 'history', 'settings', 'model-settings', 'overview-source', 'message-image', 'pasted-text'])
     assert.equal(observerMaySend({ kind: 'workspaces', command: { action } }), true, action);

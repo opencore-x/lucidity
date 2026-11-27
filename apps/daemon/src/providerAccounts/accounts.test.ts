@@ -42,6 +42,9 @@ test('managed profiles do not cross-provider fallback, including scheduled jobs'
   await assert.rejects(router.run({ userPrompt: 'private work', noTools: true }));
   await assert.rejects(job.run('work', { userPrompt: 'private work', noTools: true }));
   assert.equal(fallbackCalls, 0);
+  const reverse = new ProviderRouter({ codex: account, claude: { name: 'personal', run: async () => { throw Error('Usage limit reached'); } } }, () => ({ provider: 'claude' }));
+  assert.equal(reverse.allowsAutomaticFallback({ userPrompt: 'personal' }), false, 'personal context cannot silently move into a managed work default');
+  assert.equal(account.health().accountScoped, true);
 });
 
 test('login challenges are cancellable, profiles stay isolated and failed verification is not success', async t => {

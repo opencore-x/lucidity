@@ -14,6 +14,8 @@ const StoreSchema = z.object({ revision: z.number().int().nonnegative(), account
 export class AccountPolicyError extends Error {}
 
 export class ProviderAccountStore {
+  private listeners = new Set<() => void>();
+  subscribe(listener: () => void) { this.listeners.add(listener); return () => { this.listeners.delete(listener); }; }
   private data: z.infer<typeof StoreSchema>;
   private readonly file: string;
   constructor(private readonly root: string, private readonly currentDirectories: Partial<Record<Provider, string>> = {}) {
@@ -118,6 +120,7 @@ export class ProviderAccountStore {
     writeFileSync(temp, JSON.stringify(next, null, 2) + '\n', { mode: 0o600, flag: 'wx' });
     renameSync(temp, this.file);
     this.data = next;
+    for (const listener of this.listeners) listener();
   }
 }
 function canonical(path: string) { try { return realpathSync(path); } catch { return resolve(path); } }

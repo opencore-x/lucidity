@@ -24,6 +24,15 @@ const ready: ComputerPresence = {
   },
 };
 
+test('profile-scoped execution is not blocked by another account’s provider-wide health', () => {
+  const presence: ComputerPresence = { ...ready, runtime: { ...ready.runtime!, providers: {
+    ...ready.runtime!.providers, codex: { auth: 'login_required', allowance: 'exhausted', accountScoped: true },
+  } } };
+  assert.equal(computerAvailability(presence, 'online', 'code', 'codex').canSend, true);
+  assert.equal(computerAvailability({ ...presence, readOnly: true }, 'online', 'code', 'codex').canSend, false);
+  assert.equal(computerAvailability(presence, 'offline', 'code', 'codex').canSend, false);
+});
+
 test('local speech needs its own capability but does not need a chat provider subscription', () => {
   assert.equal(
     computerAvailability(ready, 'online', 'transcribe').state,
