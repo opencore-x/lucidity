@@ -330,9 +330,9 @@ export function useWorktrees() {
           settled();
           patch((m) => ({ ...m, state: 'incomplete' }));
         },
-        onError: (note, seq, errorCode) => {
+        onError: (note, seq, errorCode, failure) => {
           settled();
-          patch((m) => ({ ...m, state: 'error', lastSeq: seq ?? m.lastSeq, note, errorCode, approvals: undefined }));
+          patch((m) => ({ ...m, state: 'error', lastSeq: seq ?? m.lastSeq, note, errorCode, failure, approvals: undefined }));
         },
       };
     },
@@ -452,13 +452,13 @@ export function useWorktrees() {
         prompt.trim() ? prompt : 'Inspect the attachments.',
         {
           ...cb,
-          onError: (error, seq, errorCode) => {
+          onError: (error, seq, errorCode, failure) => {
             if (errorCode !== 'interrupted_unknown') restoreRejectedDraft(
               `worker:${workerId}`,
               { text: prompt, images },
               draftAccount,
             );
-            cb.onError(error, seq, errorCode);
+            cb.onError(error, seq, errorCode, failure);
           },
         },
         lane.resume,

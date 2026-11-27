@@ -1,4 +1,4 @@
-import { ChatAttachmentSchema, withAttachment, applyTurnTiming } from '@lucidity/shared';
+import { ChatAttachmentSchema, withAttachment, applyTurnTiming, PROVIDER_ERROR_KINDS } from '@lucidity/shared';
 import { sessionProvider, type HarnessImage, type WorkspaceRun, type WorkspaceSnapshot } from '@lucidity/shared';
 import type { ToolMark } from '@lucidity/shared/chat-activity';
 import type { Approval, Message, Provider, QueuedPrompt, TurnStatus } from './protocol.js';
@@ -104,6 +104,7 @@ export function conversationView(workspaceId: string, runs: ConversationRun[], l
   for (const run of [...runs].sort((a, b) => a.requestId.localeCompare(b.requestId))) {
     let text = '', state: 'queued' | 'running' | 'done' | 'failed' | 'cancelled' = 'queued';
     let failure: string | undefined, progress: string | undefined, blocked = false, paused = false;
+    let failureInfo: Message['failure'];
     let timing: import('@lucidity/shared').TurnTiming = {};
     let compacting = false;
     let changes: Message['changes'];
@@ -167,9 +168,13 @@ export function conversationView(workspaceId: string, runs: ConversationRun[], l
       if (frame.type === 'done') { text = typeof frame.text === 'string' ? frame.text : text; state = 'done'; freshStart = frame.freshStart === true; pending.clear(); }
       if (frame.type === 'error') {
         state = 'failed'; failure = typeof frame.message === 'string' ? frame.message : 'This turn could not finish.';
+        const kind = PROVIDER_ERROR_KINDS.find(value => value === frame.kind);
+        const detail = typeof frame.detail === 'string' && frame.detail.trim() ? frame.detail : undefined;
+        failureInfo = kind || detail ? { ...(kind ? { kind } : {}), ...(detail ? { detail } : {}) } : undefined;
+        if (frame.provider === 'claude' || frame.provider === 'codex') provider = frame.provider;
         if (frame.code === 'interrupted_unknown') {
           interrupted = true;
-          failure = 'This run was interrupted. Some changes may already be complete.';
+          failure = 'This run was interrupted. Some changes may already be complete.'; failureInfo = undefined;
           if (!run.reviewedContinuationId) reviewRequestId = run.requestId;
         }
         pending.clear();
@@ -196,7 +201,7 @@ export function conversationView(workspaceId: string, runs: ConversationRun[], l
       if (!waiting && queueAction !== 'steer') messages.push({ id: `${run.requestId}:reply`, role: 'assistant', text, ...(attachments.length ? { attachments, attachmentRequestId: run.requestId } : {}), provider, at, ...timing, canReply: run.terminated && !!text.trim(),
         compacting: !run.terminated && state === 'running' && compacting,
         live: !run.terminated && state === 'running', stopped: state === 'cancelled', tools, changes });
-      if (failure) messages.push({ id: `${run.requestId}:error`, role: 'notice', text: failure, at });
+      if (failure) messages.push({ id: `${run.requestId}:error`, role: 'notice', text: failure, at, ...(failureInfo ? { failure: failureInfo, provider } : {}) });
       if (freshStart) messages.push({ id: `${run.requestId}:fresh`, role: 'notice', text: 'The provider started a new conversation without its previous session memory.', at });
     }
     if (!run.terminated && state !== 'failed' && state !== 'cancelled' && state !== 'done') {

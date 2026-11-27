@@ -52,6 +52,8 @@ export interface Message {
   fileNames?: string[];
   agentHandoff?: import('@lucidity/shared').AgentHandoff;
   delivery?: { id: string; label: string; retryable: boolean };
+  /** A failed provider turn's meaning and original text, for its hint and Details. */
+  failure?: { kind?: import('@lucidity/shared').ProviderErrorKind; detail?: string };
 }
 export interface QueuedPrompt {
   at?: number;

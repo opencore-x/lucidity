@@ -1,4 +1,4 @@
-import { ChatAttachmentSchema, withAttachment, applyTurnTiming } from '@lucidity/shared';
+import { ChatAttachmentSchema, withAttachment, applyTurnTiming, providerFailureFromFrame } from '@lucidity/shared';
 import { CodingProgressSchema, ArtifactSchema, withArtifact } from '@lucidity/shared';
 import { compactDiff, type DiffChanges } from './diffChanges';
 import type { WorkspaceRun, WorkspaceSnapshot } from '@lucidity/shared';
@@ -130,6 +130,7 @@ export function workerRunMessages(
     if (frame.type === 'error' || frame.type === 'cancelled') {
       message.state = frame.type === 'error' ? 'error' : 'cancelled';
       message.errorCode = typeof frame.code === 'string' ? frame.code : undefined;
+      message.failure = frame.type === 'error' ? providerFailureFromFrame(frame) : undefined;
       message.note =
         typeof frame.message === 'string' ? frame.message : undefined;
       message.approvals = undefined;

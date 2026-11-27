@@ -1,4 +1,4 @@
-import { applyTurnTiming } from '@lucidity/shared';
+import { applyTurnTiming, providerFailureFromFrame } from '@lucidity/shared';
 import { compactDiff } from './diffChanges';
 import { withArtifact, withAttachment, type HarnessStreamEvent } from '@lucidity/shared';
 import type { AskMessage } from '@/hooks/useLucidAsk';
@@ -69,7 +69,7 @@ export function observeTurn(
   if (event.type === 'done')
     message = { ...message, text: event.text || message.text, state: 'done', approvals: undefined };
   if (event.type === 'error')
-    message = { ...message, state: 'error', note: event.message, errorCode: event.code, approvals: undefined };
+    message = { ...message, state: 'error', note: event.message, errorCode: event.code, failure: providerFailureFromFrame(event), approvals: undefined };
   if (event.type === 'cancelled')
     message = { ...message, state: 'cancelled', approvals: undefined };
   if (event.type === 'code_result')

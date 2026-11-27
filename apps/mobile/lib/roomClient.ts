@@ -1,5 +1,5 @@
 import { ProviderAccountsViewSchema, type ProviderAccountsView, type ProviderAccountCommand } from '@lucidity/shared';
-import { ChatAttachmentSchema, AttachmentReadResultSchema, type ChatAttachment, type AttachmentReadCommand, type AttachmentReadResult } from '@lucidity/shared';
+import { ChatAttachmentSchema, AttachmentReadResultSchema, providerFailureFromFrame, type ProviderFailure, type ChatAttachment, type AttachmentReadCommand, type AttachmentReadResult } from '@lucidity/shared';
 import { FileUploadReceiptSchema, type FileUploadCommand, type FileUploadReceipt } from '@lucidity/shared';
 import { WorkspaceSnapshotSchema, type WorkspaceSnapshot as WorkspaceUpdateSnapshot, CodingProgressSchema, type CodingProgress } from '@lucidity/shared';
 import { attachmentPayload } from './attachmentPayload';
@@ -245,7 +245,7 @@ export interface AskCallbacks {
     full: string,
     meta: { sessionId?: string; costUsd?: number; freshStart?: boolean; seq?: number }
   ) => void;
-  onError: (message: string, seq?: number, code?: string) => void;
+  onError: (message: string, seq?: number, code?: string, failure?: ProviderFailure) => void;
   /** A drop/timeout interrupted the turn but it's kept recoverable for the grace window —
    *  the daemon may still be working and the room replays the turn on reconnect. Distinct
    *  from {@link onError}: the UI keeps the partial reply and shows a "reconnecting" spinner
@@ -1924,7 +1924,7 @@ export class LucidRoomClient {
       this.recorder.error(ev.requestId, ev.message, seq);
       this.reportRescue(ev.requestId);
       this.finish(ev.requestId);
-      cb.onError(ev.message, seq, ev.code);
+      cb.onError(ev.message, seq, ev.code, providerFailureFromFrame(ev));
     }
   }
 

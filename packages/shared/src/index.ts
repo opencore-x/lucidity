@@ -438,6 +438,7 @@ export { AgentMcpServerSchema } from './schemas/harness.js';
 export type { AgentMcpServer } from './schemas/harness.js';
 
 export * from './computer.js';
+export * from './providerErrors.js';
 export * from './daemonUpdates.js';
 export * from './releaseCompatibility.js';
 export * from './cardStudio.js';

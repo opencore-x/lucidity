@@ -391,3 +391,12 @@ test('stale snapshots cannot resurrect incoming, generated or steering attachmen
   assert.equal(refs.length, 3);
   assert.ok(refs.every(item => item.deleted));
 });
+
+test('a classified provider failure keeps its kind and original text for the notice', () => {
+  const detail = '{"error":{"message":"Model unavailable.","code":"model_not_found"}}';
+  const failed = run([{ seq: 1, type: 'error', message: 'Model unavailable.', kind: 'model_unavailable', detail }], true);
+  const notice = conversationView('workspace', [failed]).messages.find(m => m.id.endsWith(':error'));
+  assert.deepEqual(notice?.failure, { kind: 'model_unavailable', detail });
+  const unknown = run([{ seq: 1, type: 'error', message: 'Failed', kind: 'invented' }], true);
+  assert.equal(conversationView('workspace', [unknown]).messages.find(m => m.id.endsWith(':error'))?.failure, undefined);
+});

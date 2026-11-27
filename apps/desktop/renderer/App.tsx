@@ -8,6 +8,7 @@ import { useDesktopCommands } from './useDesktopCommands';
 import { BrandMark } from './BrandMark';
 import { flushPersonalDrafts } from './personalDrafts';
 import { DeviceSignInNotice } from './DeviceSignInNotice';
+import { ProviderErrorDetails } from './ProviderErrorDetails';
 import { SettingsPage } from './SettingsPage';
 import { MessageMarkdown } from './MessageMarkdown';
 import { PastedMessage } from './PastedMessage';
@@ -1403,6 +1404,7 @@ export function App({ active = true, modeSwitcher, personalContent, onActivateCo
                             {message.stopped ? 'Stopped.' : 'No response received.'}
                           </span>
                         ) : null}
+                        {message.failure && <ProviderErrorDetails failure={message.failure} provider={message.provider} />}
                         {message.canReply && !message.delivery && <div className="message-tag-action">
                           <button type="button" aria-label="Tag this message" disabled={busy || editingQueueWorkspace === ws.id} onClick={() => {
                             setUI(current => ({ ...current, messageTags: { ...current.messageTags, [ws.id]: {
