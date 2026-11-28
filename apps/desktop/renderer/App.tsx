@@ -1807,7 +1807,13 @@ export function App({ active = true, modeSwitcher, personalContent, onActivateCo
       </aside>}
       <AnnouncementDialog open={announcing && active} workspaces={sidebarWorkspaces} onClose={() => setAnnouncing(false)} />
       {modal === 'repositories' && <RepositoryPicker workspaces={snapshot?.workspaces || []}
-        onClose={() => setModal(null)} onSelect={item => void activateWorkspace(item).then(ok => { if (ok) setModal(null); })} />}
+        onClose={() => setModal(null)} onSelect={item => void activateWorkspace(item).then(ok => { if (ok) setModal(null); })}
+        onCloned={workspaceId => void act(async () => {
+          const state = await api.request('snapshot', undefined);
+          setSnapshot(state);
+          const cloned = state.workspaces.find(workspace => workspace.id === workspaceId);
+          if (!cloned || await activateWorkspace(cloned)) setModal(null);
+        })} />}
       {fileAction && ws && (
         <FileActionModal
           workspaceId={ws.id}

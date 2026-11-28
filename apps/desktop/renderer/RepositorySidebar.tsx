@@ -11,6 +11,7 @@ import { WorkspaceLabel } from './WorkspaceLabel';
 import { api, errorText } from './api';
 import { orderedIds, useSidebarReorder } from './useSidebarReorder';
 import { RepositoryFoldersButton } from './RepositoryFoldersButton';
+import { CloneRepository } from './CloneRepository';
 
 export function repositoryId(workspace: Workspace) { return workspace.repoId || workspace.repoPath; }
 export function repositoryName(workspace: Workspace) { return repositoryId(workspace).split(/[\\/]/).filter(Boolean).at(-1) || 'Repository'; }
@@ -217,8 +218,8 @@ function RenameWorktree({ workspace, onClose }: { workspace: Workspace; onClose:
   </Modal>;
 }
 
-export function RepositoryPicker({ workspaces, onSelect, onClose }: {
-  workspaces: Workspace[]; onSelect: (workspace: Workspace) => void; onClose: () => void;
+export function RepositoryPicker({ workspaces, onSelect, onClose, onCloned }: {
+  workspaces: Workspace[]; onSelect: (workspace: Workspace) => void; onClose: () => void; onCloned: (workspaceId?: string) => void;
 }) {
   const [query, setQuery] = useState('');
   const repos = workspaces.filter(workspace => !workspace.isolated && repositoryId(workspace).toLowerCase().includes(query.toLowerCase()));
@@ -226,8 +227,9 @@ export function RepositoryPicker({ workspaces, onSelect, onClose }: {
     <label className="repository-search"><Search size={17} /><input autoFocus aria-label="Find repository" placeholder="Find a repository…" value={query} onChange={event => setQuery(event.target.value)} /></label>
     <div className="repository-results">
       {repos.map(repo => <button key={repo.id} onClick={() => onSelect(repo)}><RepositoryAvatar repoUrl={repo.repoHtmlUrl} /><span className="repository-name">{repositoryName(repo)}<small>{repositoryId(repo)}</small></span><ChevronRight size={15} /></button>)}
-      {!repos.length && <p className="sidebar-empty">{query ? 'No matching repositories.' : 'No repositories available. Check your paired computer connection.'}</p>}
+      {!repos.length && <p className="sidebar-empty">{query ? 'No matching repositories on this computer. Clone it below.' : 'No repositories available. Check your paired computer connection.'}</p>}
     </div>
+    <CloneRepository onCloned={onCloned} />
     <RepositoryFoldersButton />
   </Modal>;
 }

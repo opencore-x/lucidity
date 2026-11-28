@@ -1155,6 +1155,20 @@ export class RemoteWorkbench {
     if (method === 'snapshot') return this.snapshot;
     if (method === 'chooseRepository') { await this.refresh(); return this.snapshot; }
     const args = (input ?? {}) as Record<string, unknown>;
+    if (method === 'cloneRepository') {
+      if (!this.ready) throw new Error('Wait for your computer to reconnect.');
+      if (!this.connection.view.presence?.runtime?.features.includes('clone-repository'))
+        throw new Error('Update Lucidity on your computer to clone repositories from here.');
+      const plan = args.plan === true;
+      if (!plan) this.requireControl();
+      const response = await this.request({ id: uuidv7(), kind: 'clone-repository', source: String(args.source ?? ''),
+        ...(typeof args.root === 'string' ? { root: args.root } : {}), ...(plan ? { plan: true } : {}) });
+      if (response.kind !== 'clone-repository') throw new Error('The computer returned an unexpected clone response.');
+      if (!response.cloned) return { plan: response.plan };
+      await this.refresh();
+      const main = this.snapshot.workspaces.find(workspace => workspace.repoId === response.plan.repoId && !workspace.isolated);
+      return { plan: response.plan, cloned: true, ...(main ? { workspaceId: main.id } : {}) };
+    }
     if (method === 'announcementTargets') {
       if (!this.ready) throw new Error('Wait for your computer to reconnect.');
       if (!Array.isArray(args.workspaceIds) || args.workspaceIds.length > 100 || args.workspaceIds.some(id => typeof id !== 'string'))
