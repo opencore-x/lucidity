@@ -188,11 +188,13 @@ adapters and production integration, then installed-account acceptance. Resume
 Windows testing with `childLaunch.test.ts`, `processHost.integration.ts` and
 `journal.test.ts`, plus their fixtures, when the test PC is reachable.
 
-The real-process integration file runs through `pnpm --filter @lucidity/daemon
-test:process`, also required by the normal daemon test command. Its file budget
-is 120 seconds: CI completed 18 scenarios in 28 seconds before the former
-30-second file limit interrupted the last scenario. Ordinary test files retain
-their 30-second limit; process startup, command and drain deadlines are unchanged.
+The bootstrap and real-process integration suites run via `pnpm --filter
+@lucidity/daemon test:bootstrap` and `pnpm --filter @lucidity/daemon test:process`.
+The normal daemon test command runs both after its ordinary test files. CI hit
+the 30-second file limit after completing 26 bootstrap scenarios and, in an
+earlier run, 18 process scenarios. Each integration file has a 120-second budget.
+Ordinary test files retain their 30-second limit; process startup, command and
+drain deadlines are unchanged.
 
 ## Previous checkpoint, 24 November 2026
 
