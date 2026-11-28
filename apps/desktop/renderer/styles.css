@@ -2125,6 +2125,14 @@ kbd {
 .repository-results > button { display: flex; align-items: center; gap: 14px; padding: 12px; width: 100%; text-align: left; border-radius: 6px; }
 .repository-results > button > .repository-name { flex: 1; min-width: 0; overflow-wrap: anywhere; font-size: 15px; }
 .repository-results small { display: block; margin-top: 4px; font-size: 12px; color: var(--muted); }
+.repository-clone { display: flex; flex-direction: column; gap: 10px; margin: 0 16px 12px; padding-top: 12px; border-top: 1px solid var(--line); }
+.repository-clone > label { font-size: 13px; color: var(--muted); }
+.repository-clone-row { display: flex; gap: 8px; }
+.repository-clone-row input { flex: 1; width: 0; }
+.repository-clone-root { display: flex; flex-direction: column; gap: 6px; font-size: 13px; color: var(--muted); }
+.repository-clone-destination { margin: 0; font-size: 13px; color: var(--muted); overflow-wrap: anywhere; }
+.repository-clone-destination code { color: var(--text); font-family: var(--font-code); font-size: 12px; }
+.repository-clone .modal-actions { margin-top: 0; }
 .popover { position: relative; -webkit-app-region: no-drag; }
 .popover-trigger { display: flex; gap: 8px; align-items: center; min-height: 30px; padding: 6px; border-radius: 5px; color: var(--muted); }
 .popover-content { position: absolute; top: calc(100% + 8px); right: 0; width: 310px; max-width: calc(100vw - 24px); border: 1px solid var(--overlay-border); border-radius: 8px; background: var(--overlay-surface); box-shadow: var(--overlay-shadow); padding: 6px; z-index: 30; }

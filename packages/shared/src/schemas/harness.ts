@@ -200,6 +200,25 @@ export const CloneRepoRequestSchema = HarnessRequestBase.extend({
   url: z.string().min(1).max(2000),
 });
 
+// Desktop clone into the person's own repository folders. `plan` only previews the destination;
+// `root` must be one of the computer's repository folders and is needed only when no folder matches the owner.
+export const CloneRepositoryRequestSchema = HarnessRequestBase.extend({
+  kind: z.literal('clone-repository'),
+  source: z.string().trim().min(1).max(2000),
+  root: z.string().min(1).max(4096).optional(),
+  plan: z.boolean().optional(),
+});
+export const ClonePlanSchema = z.object({
+  url: z.string(),
+  name: z.string(),
+  owner: z.string().optional(),
+  roots: z.array(z.string()),
+  root: z.string().optional(),
+  destination: z.string().optional(),
+  repoId: z.string().optional(),
+});
+export type ClonePlan = z.infer<typeof ClonePlanSchema>;
+
 // Stop an in-flight request (the phone's stop button). `targetId` is the original
 // request's `id`; the daemon aborts its executor run and replies with a
 // `cancelled` stream event correlated to that same id.
@@ -596,6 +615,7 @@ export const HarnessRequestSchema = z.discriminatedUnion('kind', [
   RepoListRequestSchema,
   ListPrsRequestSchema,
   CloneRepoRequestSchema,
+  CloneRepositoryRequestSchema,
   CancelRequestSchema,
   PullRequestSchema,
   GetConfigRequestSchema,
@@ -863,6 +883,7 @@ export const McpStatusResponseSchema = HarnessResponseBase.extend({
 });
 
 export const HarnessResponseSchema = z.discriminatedUnion('kind', [
+  HarnessResponseBase.extend({ kind: z.literal('clone-repository'), plan: ClonePlanSchema, cloned: z.boolean().optional() }),
   HarnessResponseBase.extend({ kind: z.literal('provider-accounts'), accounts: ProviderAccountsViewSchema }),
   HarnessResponseBase.extend({ kind: z.literal('file-upload'), receipt: FileUploadReceiptSchema }),
   HarnessResponseBase.extend({ kind: z.literal('attachment-read'), result: AttachmentReadResultSchema }),

@@ -78,6 +78,7 @@ export function computerRuntime(opts: RoomClientOptions): ComputerRuntime {
       ...(opts.workspaceIO ? ['workspace-io', 'workspace-folders', 'image-preview', 'shell-commands', 'shell-receipts'] : []),
       ...(opts.recallService ? ['recall'] : []),
       ...(opts.cloneHandler ? ['clone'] : []),
+      ...(opts.cloneRepository ? ['clone-repository'] : []),
       ...(opts.attention ? ['attention'] : []),
       ...(opts.getConfig ? ['getConfig'] : []),
       ...(opts.automations ? ['getAutomations', 'automation'] : []),
