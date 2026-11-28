@@ -107,6 +107,7 @@ const MAP: Record<string, LucideIcon> = {
   target: Lucide.Target,
   'mic.fill': Lucide.Mic,
   'doc.text': Lucide.FileText,
+  paperclip: Lucide.Paperclip,
   'lock.shield': Lucide.ShieldCheck,
   envelope: Lucide.Mail,
   at: Lucide.AtSign,

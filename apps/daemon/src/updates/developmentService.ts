@@ -8,6 +8,7 @@ import { reloadAgentService } from '../install.js';
 import { DaemonLease } from '../daemonLease.js';
 import { InstallationStore, owned, readMetadata, inside } from './installationStore.js';
 import { installationReferences } from './installationReferences.js';
+import { macJobLoaded } from './macBootstrapService.js';
 import type { DevelopmentService } from './developmentRefresh.js';
 const exec = promisify(execFile);
 const delay = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
@@ -20,7 +21,7 @@ export function developmentService(store: InstallationStore, options: { home?: s
   if (process.platform !== 'darwin') throw new Error('Development service refresh currently supports macOS launchd');
   const home = options.home ?? homedir(), config = join(home, '.lucidity');
   const plist = join(home, 'Library/LaunchAgents/my.lucidity.daemon.plist');
-  const domain = `gui/${process.getuid!()}`, label = `${domain}/my.lucidity.daemon`;
+  const domain = `gui/${process.getuid!()}`;
   const run = options.execute ?? (async (cmd: string, args: string[]) => (await exec(cmd, args, { timeout: 15_000, maxBuffer: 1024 * 1024 })).stdout);
   const request = options.fetch ?? fetch;
   async function definition() {
@@ -42,12 +43,9 @@ export function developmentService(store: InstallationStore, options: { home?: s
     return { port, url: `http://127.0.0.1:${port}` };
   }
   async function inspect() {
-    const selected = await definition(); let job;
-    try { job = await run('/bin/launchctl', ['print', label]); }
-    catch (error) {
-      if (/could not find service/i.test(String((error as { stderr?: string }).stderr))) return { slot: selected.slot, loaded: false, healthy: false };
-      throw error;
-    }
+    const selected = await definition(); let job = '';
+    if (!await macJobLoaded(process.getuid!(), 'my.lucidity.daemon', async (command, args) => { job = await run(command, args); }))
+      return { slot: selected.slot, loaded: false, healthy: false };
     const pid = Number(job.match(/^\s*pid = (\d+)/m)?.[1]);
     if (!pid) return { slot: selected.slot, loaded: true, healthy: false };
     let healthy = false;

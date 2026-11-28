@@ -6,6 +6,7 @@ import { randomUUID } from 'node:crypto';
 import assert from 'node:assert/strict';
 import { updateServicePlan } from '../apps/daemon/dist/updates/servicePlan.js';
 import { registerUpdateService } from '../apps/daemon/dist/updates/registerService.js';
+import { assertWindowsTaskAbsent } from '../apps/daemon/dist/updates/windowsBootstrapService.js';
 
 if (process.platform !== 'win32') throw Error('Native Windows is required for this check.');
 const systemRoot = process.env.SystemRoot ?? 'C:\\Windows';
@@ -44,9 +45,12 @@ const ready = () => run(powershell, ['-NoProfile', '-NonInteractive', '-Command'
 let registered = false;
 let passed = false;
 try {
+  await assertWindowsTaskAbsent(powershell, name);
   await registerUpdateService(plan, ({ command, args }) => { run(command, args); }); registered = true;
+  await assert.rejects(assertWindowsTaskAbsent(powershell, name), /unregister/);
   run(plan.start.command, plan.start.args);
   await waitFor(async () => (await starts()).length === 1, 20_000);
+  await assert.rejects(assertWindowsTaskAbsent(powershell, name), /unregister/);
   console.log('PASS: per-user task launched the fixture. Check that no terminal remains open.');
   run(plan.start.command, plan.start.args);
   await new Promise(resolve => setTimeout(resolve, 1500));
@@ -59,6 +63,7 @@ try {
   await waitFor(ready, 20_000);
   const result = run(powershell, ['-NoProfile', '-NonInteractive', '-Command', `(Get-ScheduledTaskInfo -TaskName '${name}').LastTaskResult`]).trim();
   assert.equal(result, '0');
+  await assert.rejects(assertWindowsTaskAbsent(powershell, name), /unregister/);
   console.log('PASS: normal child exit completed the scheduled task. Login/reboot and real agent updates still need acceptance.');
   passed = true;
 } catch (error) {
@@ -74,6 +79,7 @@ try {
   if (registered) {
     await waitFor(ready, 20_000).catch(error => { throw Error(`Fixture may still be running. Retained ${name} and ${home}; no force termination.`, { cause: error }); });
     run(scheduler, ['/Delete', '/TN', name, '/F']);
+    await assertWindowsTaskAbsent(powershell, name);
   }
   if (passed) await rm(home, { recursive: true, force: true });
   else console.error(`Retained fixture diagnostics in ${home}`);

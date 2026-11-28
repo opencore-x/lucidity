@@ -12,15 +12,26 @@ export function NotificationHealth({ diagnostics }: { diagnostics: NoticeDiagnos
   const setStatus = (status: string) => setSnapshot(current => current === snapshot && diagnostics.resetVersion() === revision
     ? { ...current, status } : current);
   const text = JSON.stringify(report, null, 2);
+  const recovered = report.incidents.filter(item => item.recoveredAt !== undefined).length;
+  const dismissed = report.incidents.filter(item => item.dismissedAt !== undefined).length;
   return <div className="notification-health">
-    <p>Review notification frequency, dismissal and recovery in this desktop session. Up to 128 incidents are kept for 24 hours in memory. Closing the app or signing out clears them.</p>
-    <p>The report contains issue types, counts and timings. Conversation text, file paths and account or device identifiers are excluded. Nothing is uploaded automatically.</p>
+    <h3>This session</h3>
+    <dl className="notification-health-summary">
+      <div><dt>Incidents</dt><dd>{report.incidents.length}</dd></div>
+      <div><dt>Recovered</dt><dd>{recovered}</dd></div>
+      <div><dt>Dismissed</dt><dd>{dismissed}</dd></div>
+    </dl>
     <div className="notification-health-actions">
       <button onClick={() => refresh()}>Refresh report</button>
-      <button onClick={() => void navigator.clipboard.writeText(text).then(() => setStatus('Report copied.'), () => setStatus('Couldn’t copy. Select the report below to copy it.'))}>Copy report</button>
+      <button onClick={() => void navigator.clipboard.writeText(text).then(() => setStatus('Report copied.'), () => setStatus('Couldn’t copy. Open Technical report to copy it manually.'))}>Copy report</button>
       <button onClick={() => { diagnostics.clear(); refresh('Report cleared.'); }}>Clear report</button>
     </div>
-    <p role="status">{status || `${report.incidents.length} incidents · ${report.incidents.filter(item => item.recoveredAt !== undefined).length} recovered · ${report.incidents.filter(item => item.dismissedAt !== undefined).length} dismissed`}</p>
-    <label>Notification report<textarea readOnly value={text} spellCheck={false} /></label>
+    <p className={status ? 'notification-health-status' : 'sr-only'} role="status">{status || `${report.incidents.length} incidents · ${recovered} recovered · ${dismissed} dismissed`}</p>
+    <p className="notification-health-note">Stored on this desktop only. Nothing is uploaded automatically.</p>
+    <details className="notification-health-details">
+      <summary>Technical report</summary>
+      <p>Includes issue types, counts and timings, without conversation text, file paths or account and device identifiers. Keeps up to 128 incidents for 24 hours; closing the app or signing out clears them.</p>
+      <label>Report data<textarea readOnly value={text} spellCheck={false} /></label>
+    </details>
   </div>;
 }

@@ -15,18 +15,18 @@ import {
 } from './claudeAgent.js';
 
 test('Claude publishes attachment receipts only from successful matching tool results', async () => {
-  const artifact = { id: 'b'.repeat(64), path: 'Artifacts/report.pdf', name: 'report.pdf', size: 9, mediaType: 'application/pdf' };
+  const attachment = { id: '0192f3a0-0000-7000-8000-000000000001', name: 'report.pdf', mediaType: 'application/pdf', size: 9, sha256: 'b'.repeat(64), origin: 'generated' as const };
   const fake = (() => Object.assign((async function* () {
     for (const [name, failed] of [['Read', false], ['mcp__lucidity__attach_file', true], ['mcp__lucidity__attach_file', false]] as const) {
       yield { type: 'stream_event', event: { type: 'content_block_start', content_block: { type: 'tool_use', name, id: 'tool' } } } as SDKMessage;
       yield { type: 'user', message: { content: [{ type: 'tool_result', tool_use_id: 'tool', is_error: failed,
-        content: [{ type: 'text', text: JSON.stringify({ type: 'lucidity.artifact', artifact }) }] }] } } as SDKMessage;
+        content: [{ type: 'text', text: JSON.stringify({ type: 'lucidity.attachment', attachment }) }] }] } } as SDKMessage;
     }
     yield { type: 'result', subtype: 'success', result: 'Attached.', session_id: 's', total_cost_usd: 0 } as SDKMessage;
   })(), { close() {}, accountInfo: async () => ({ apiProvider: 'firstParty', tokenSource: 'claude.ai', apiKeySource: 'none' }) })) as unknown as typeof query;
   const events = [];
   for await (const event of new ClaudeAgentExecutor({ query: fake }).runStream({ userPrompt: 'Show report' })) events.push(event);
-  assert.deepEqual(events.filter((event) => event.type === 'artifact'), [{ type: 'artifact', artifact }]);
+  assert.deepEqual(events.filter((event) => event.type === 'attachment'), [{ type: 'attachment', attachment }]);
 });
 
 test('usage reads Claude control data without an inference prompt or transcript scan', async () => {
@@ -77,6 +77,7 @@ test('remote design MCP retains HTTP configuration and read-only resource tools'
 
 test('a turn can add variables to the agent environment without replacing it', () => {
   const options = claudeAgentOptions({ userPrompt: 'hello', env: { LUCIDITY_PORT: '4110' } });
+  assert.equal(options.mcpServersDelivery, 'initialize', 'connector configuration stays off process arguments');
   assert.equal(options.env?.LUCIDITY_PORT, '4110');
   assert.equal(options.env?.PATH, process.env.PATH);
 });
@@ -206,6 +207,43 @@ test('Claude live input stays open and a late correction is drained before compl
   );
   await assert.rejects(executor.steer('turn', 'too late'), /no longer running/);
   }
+});
+
+test('Claude delivers an early correction after subscription setup and the initial prompt', async () => {
+  let starting!: () => void, release!: () => void;
+  const started = new Promise<void>(resolve => { starting = resolve; });
+  const gate = new Promise<void>(resolve => { release = resolve; });
+  const messages: SDKUserMessage[] = [];
+  const fake = ((args: Parameters<typeof query>[0]) => Object.assign((async function* () {
+    const incoming = (args.prompt as AsyncIterable<SDKUserMessage>)[Symbol.asyncIterator]();
+    messages.push((await incoming.next()).value!);
+    const correction = (await incoming.next()).value!;
+    messages.push(correction);
+    yield correction;
+    yield { type: 'result', subtype: 'success', result: 'Corrected', session_id: 'early', total_cost_usd: 0 } as SDKMessage;
+  })(), {
+    close() {},
+    async accountInfo() {
+      starting(); await gate;
+      return { apiProvider: 'firstParty', tokenSource: 'claude.ai', apiKeySource: 'none' };
+    },
+  })) as unknown as typeof query;
+  const executor = new ClaudeAgentExecutor({ query: fake });
+  const running = executor.run({ requestId: 'starting', userPrompt: 'Start work' });
+  try {
+    await started;
+    let settled = false;
+    const correction = executor.steer('starting', 'Keep the original layout');
+    void correction.then(() => { settled = true; }, () => { settled = true; });
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(settled, false);
+    release();
+    await correction;
+    assert.equal((await running).text, 'Corrected');
+    assert.equal(messages.length, 2);
+    assert.equal(messages[1]!.priority, 'now');
+    assert.deepEqual(messages[1]!.message.content, [{ type: 'text', text: 'Keep the original layout' }]);
+  } finally { release(); await executor.interrupt('starting'); await executor.dispose(); await running.catch(() => {}); }
 });
 
 test('Claude keeps the turn open while sub-agents run and reports what they bring back', async () => {

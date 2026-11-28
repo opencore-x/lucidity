@@ -1,5 +1,5 @@
 import { reportSession, type SessionRetention, type SessionObserver } from './sessionRetention.js';
-import { artifactFromToolResult } from '@lucidity/shared';
+import { attachmentFromToolResult } from '@lucidity/shared';
 import { codexUsage } from './usage.js';
 import {
   parseAgentCommand,
@@ -43,6 +43,8 @@ import type { GetAccountRateLimitsResponse } from './codexProtocol/v2/GetAccount
 import type { SkillsListResponse } from './codexProtocol/v2/SkillsListResponse.js';
 import type { ThreadReadResponse } from './codexProtocol/v2/ThreadReadResponse.js';
 import type { ThreadReadParams } from './codexProtocol/v2/ThreadReadParams.js';
+import { codexTurnError } from './codexErrors.js';
+import type { TurnError } from './codexProtocol/v2/TurnError.js';
 
 // App-server does not persist an empty thread until its first turn. Keep a durable
 // reset marker in Lucidity's provider session envelope until that turn starts.
@@ -191,6 +193,7 @@ export class CodexExecutor implements AgentExecutor {
   private readonly sessions: CodexSessions;
   constructor(
     private readonly options: {
+      home?: string;
       command?: string;
       sessionRetention?: SessionRetention;
       onSessionEvent?: SessionObserver;
@@ -200,6 +203,10 @@ export class CodexExecutor implements AgentExecutor {
     this.sessions = new CodexSessions(options.sessionRetention?.maxIdleSessions, options.sessionRetention?.idleTtlMs, options.onSessionEvent);
   }
   private connect(cwd?: string, env?: Record<string, string>) {
+    if (this.options.home) {
+      env = { ...env, CODEX_HOME: this.options.home };
+      for (const key of ['CODEX_ACCESS_TOKEN', 'OPENAI_ACCESS_TOKEN', 'CODEX_AUTH_JSON', 'CODEX_SQLITE_HOME', 'OPENAI_API_KEY', 'CODEX_API_KEY', 'OPENAI_BASE_URL']) delete env[key];
+    }
     return (
       this.options.connect?.(cwd, env) ?? new CodexRpc(this.options.command, cwd, env)
     );
@@ -237,6 +244,7 @@ export class CodexExecutor implements AgentExecutor {
       await rpc.close();
     }
   }
+  steeringState(requestId: string) { return this.turns.state(requestId); }
   steer(requestId: string, text: string, images?: ExecutorRunInput['images']) {
     return this.turns.steer(requestId, text, images);
   }
@@ -459,7 +467,7 @@ export class CodexExecutor implements AgentExecutor {
         input: userInput({ userPrompt: text, images }),
       };
       await rpc.request('turn/steer', params);
-    });
+    }, { waitForReady: !command });
     const abort = () => {
       const active = rpc;
       if (!active) return;
@@ -702,6 +710,7 @@ export class CodexExecutor implements AgentExecutor {
         );
         turnId = turn.turn.id;
       }
+      owner.ready();
       if (turnId) input.onRecovery?.({ turnId });
       let finalText = '';
       let streamedText = '';
@@ -748,8 +757,8 @@ export class CodexExecutor implements AgentExecutor {
             finalText = item.text ?? finalText;
           if (event.method === 'item/completed' && item.type === 'mcpToolCall' &&
               item.server === 'lucidity' && item.tool === 'attach_file' && item.status === 'completed') {
-            const artifact = artifactFromToolResult(item.result?.structuredContent) ?? artifactFromToolResult(item.result?.content);
-            if (artifact) yield { type: 'artifact', artifact };
+            const attachment = attachmentFromToolResult(item.result?.structuredContent) ?? attachmentFromToolResult(item.result?.content);
+            if (attachment) yield { type: 'attachment', attachment };
           }
           const name =
             item.type === 'commandExecution'
@@ -781,15 +790,13 @@ export class CodexExecutor implements AgentExecutor {
           const completed = p.turn as {
             id: string;
             status: string;
-            error?: { message?: string };
+            error?: Pick<TurnError, 'message' | 'codexErrorInfo' | 'additionalDetails'>;
           };
           if (completed.id !== turnId) continue;
           ended = true;
           if (completed.status === 'interrupted') throw abortError();
           if (completed.status !== 'completed')
-            throw new Error(
-              completed.error?.message ?? `Codex turn ${completed.status}.`,
-            );
+            throw codexTurnError(completed.error, `Codex turn ${completed.status}.`);
           reusable = true;
           if (command)
             yield {

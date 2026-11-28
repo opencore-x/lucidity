@@ -9,13 +9,20 @@ const { version: lucidityVersion } = require('../../package.json') as {
   version: string;
 };
 
-export const CODEX_RUNTIME_VERSION = '0.160.0';
+export const CODEX_RUNTIME_VERSION = '0.172.0';
 export interface RpcMessage {
   id?: number | string;
   method?: string;
   params?: Record<string, unknown>;
   result?: unknown;
-  error?: { message: string };
+  error?: { message: string; code?: number };
+}
+/** Retain transport evidence without requiring callers to log provider text. */
+export class CodexRpcError extends Error {
+  constructor(message: string, readonly method: string,
+    readonly failure: 'rejected' | 'timeout' | 'disconnected', readonly code?: number) {
+    super(message);
+  }
 }
 export interface CodexConnection {
   readonly pid?: number;
@@ -52,6 +59,7 @@ export class CodexRpc implements CodexConnection {
   private pending = new Map<
     number,
     {
+      method: string;
       resolve: (value: unknown) => void;
       reject: (error: Error) => void;
       timer: ReturnType<typeof setTimeout>;
@@ -59,6 +67,10 @@ export class CodexRpc implements CodexConnection {
   >();
 
   constructor(command?: string, cwd?: string, env?: Record<string, string>) {
+    const inherited = codexSubscriptionEnv();
+    if (env?.CODEX_HOME) {
+      for (const key of ['CODEX_ACCESS_TOKEN', 'OPENAI_ACCESS_TOKEN', 'CODEX_AUTH_JSON', 'CODEX_HOME', 'CODEX_SQLITE_HOME']) delete inherited[key];
+    }
     const prefix = command
       ? []
       : [require.resolve('@openai/codex/bin/codex.js')];
@@ -76,7 +88,7 @@ export class CodexRpc implements CodexConnection {
       ],
       {
         cwd,
-        env: { ...codexSubscriptionEnv(), ...env },
+        env: { ...inherited, ...env },
         stdio: ['pipe', 'pipe', 'pipe'],
       },
     );
@@ -120,7 +132,8 @@ export class CodexRpc implements CodexConnection {
         if (!pending) return;
         this.pending.delete(Number(message.id));
         clearTimeout(pending.timer);
-        if (message.error) pending.reject(new Error(message.error.message));
+        if (message.error) pending.reject(new CodexRpcError(message.error.message, pending.method, 'rejected',
+          Number.isSafeInteger(message.error.code) ? message.error.code : undefined));
         else pending.resolve(message.result);
       } else if (message.method && !this.closed && !this.idle)
         this.events.push(message);
@@ -142,14 +155,15 @@ export class CodexRpc implements CodexConnection {
     if (!this.closed) this.write({ id, result });
   }
   request<T>(method: string, params: unknown): Promise<T> {
-    if (this.closed) return Promise.reject(new Error('Codex is disconnected.'));
+    if (this.closed) return Promise.reject(new CodexRpcError('Codex is disconnected.', method, 'disconnected'));
     const id = ++this.sequence;
     return new Promise<T>((resolve, reject) => {
       const timer = setTimeout(() => {
         this.pending.delete(id);
-        reject(new Error(`Codex ${method} timed out.`));
+        reject(new CodexRpcError(`Codex ${method} timed out.`, method, 'timeout'));
       }, 60_000);
       this.pending.set(id, {
+        method,
         resolve: (value) => resolve(value as T),
         reject,
         timer,
@@ -159,7 +173,7 @@ export class CodexRpc implements CodexConnection {
       } catch (error) {
         clearTimeout(timer);
         this.pending.delete(id);
-        reject(error);
+        reject(new CodexRpcError(error instanceof Error ? error.message : 'Codex write failed.', method, 'disconnected'));
       }
     });
   }
@@ -168,7 +182,7 @@ export class CodexRpc implements CodexConnection {
     this.closed = true;
     for (const entry of this.pending.values()) {
       clearTimeout(entry.timer);
-      entry.reject(error);
+      entry.reject(new CodexRpcError(error.message, entry.method, 'disconnected'));
     }
     this.pending.clear();
     this.events.end(error);
@@ -185,12 +199,13 @@ export class CodexRpc implements CodexConnection {
   }
 }
 
-export async function initializeCodex(rpc: CodexConnection): Promise<void> {
+export async function initializeCodex(rpc: CodexConnection, requireLogin = true): Promise<void> {
   await rpc.request('initialize', {
     clientInfo: { name: 'lucidity', version: lucidityVersion },
     capabilities: { experimentalApi: false },
   });
   if (rpc instanceof CodexRpc) rpc.notify('initialized');
+  if (!requireLogin) return;
   const auth = await rpc.request<{ account: { type: string } | null }>(
     'account/read',
     { refreshToken: false },

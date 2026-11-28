@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { ParticipantIdentitySchema } from './agentMessages.js';
+import { RequestImagesSchema, RequestImageManifestSchema } from './requestImages.js';
 
 export const RepositoryDestinationInputSchema = z.object({
   id: z.uuidv7(), projectId: z.uuid(), computerId: z.string().min(1).max(128),
@@ -10,6 +11,7 @@ export const RepositoryDestinationSchema = RepositoryDestinationInputSchema.exte
 });
 export const RepositoryRequestInputSchema = z.object({
   id: z.uuidv7(), destinationId: z.uuidv7(), prompt: z.string().min(1).max(100_000).refine(value => !!value.trim(), 'Write a prompt first.'),
+  images: RequestImagesSchema.optional(),
 }).strict();
 export const RepositoryRequestTargetSchema = z.object({
   workerId: z.uuidv7().optional(), mode: z.enum(['in-place', 'worktree']),
@@ -17,8 +19,10 @@ export const RepositoryRequestTargetSchema = z.object({
 }).strict().refine(value => value.mode === 'in-place' || !!value.workerId, 'Choose an existing worktree.');
 export const RepositoryRequestApprovalSchema = z.object({
   digest: z.string().regex(/^[a-f0-9]{64}$/), target: RepositoryRequestTargetSchema,
+  imageProtocol: z.literal(1).optional(),
 }).strict();
-export const RepositoryRequestSchema = RepositoryRequestInputSchema.extend({
+export const RepositoryRequestSchema = RepositoryRequestInputSchema.omit({ images: true }).extend({
+  images: RequestImageManifestSchema.optional(),
   digest: z.string(), status: z.enum(['pending', 'approved', 'delivering', 'queued', 'delivered', 'declined', 'cancelled', 'unavailable']),
   sender: ParticipantIdentitySchema, recipient: ParticipantIdentitySchema,
   repoId: z.string(), projectName: z.string(), computerId: z.string(),

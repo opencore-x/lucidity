@@ -1,12 +1,16 @@
 const config = require('../chat-switch-preview/metro.config.cjs');
 const path = require('node:path');
 const resolve = config.resolver.resolveRequest;
+const roomClient = path.resolve(__dirname, '../../lib/roomClient.ts');
+const mocks = { type: 'sourceFile', filePath: path.join(__dirname, 'mocks.ts') };
 config.resolver.resolveRequest = (context, name, platform) => {
   if (name === 'expo-router')
     return { type: 'sourceFile', filePath: path.join(__dirname, 'router.ts') };
   if (['@/lib/roomClient', '@/stores/computerStore', '@/hooks/useComputerUpdates'].includes(name))
-    return { type: 'sourceFile', filePath: path.join(__dirname, 'mocks.ts') };
-  return resolve(context, name, platform);
+    return mocks;
+  const resolved = resolve(context, name, platform);
+  // Metro caches relative imports by directory. Every spelling of this client must resolve to the same mock.
+  return resolved.type === 'sourceFile' && resolved.filePath === roomClient ? mocks : resolved;
 };
 config.server.port = Number(process.env.LUCIDITY_PORT || 4380) + 1;
 if (process.env.CI === 'true') {

@@ -78,11 +78,17 @@ export async function checkHandles({ window, chat, connection, root, evaluate, u
   await evaluate(`Array.from(document.querySelectorAll('.settings-sidebar nav button')).find(x=>x.textContent==='Profile').click()`);
   await until(`document.querySelector('.handle-input input')?.value === 'alexmorgan2'`);
   await type('alex_new');
+  assert.equal(await evaluate(`getComputedStyle(document.querySelector('.handle-input input')).outlineStyle`), 'none', 'Settings uses the field frame without a second input outline');
+  assert.equal(await evaluate(`document.querySelector('.handle-input .handle-save')?.getAttribute('aria-label')`), 'Save handle', 'the trailing tick is an accessible save action');
+  assert.equal(await evaluate(`document.querySelectorAll('.handle-editor button[type=submit]').length`), 1, 'the editor has a single save action');
   await evaluate(`Array.from(document.querySelectorAll('.settings-sidebar nav button')).find(x=>x.textContent==='Appearance').click()`);
   await evaluate(`Array.from(document.querySelectorAll('.settings-sidebar nav button')).find(x=>x.textContent==='Profile').click()`);
   assert.equal(await evaluate(`document.querySelector('.handle-input input').value`),'alex_new','profile draft survives Settings navigation');
   await until(`!document.querySelector('.handle-save').disabled`);
   assert.equal(await evaluate(`document.querySelector('.handle-explanation').textContent.includes('frees your old one')`), true);
+  await evaluate(`document.querySelector('.handle-input input').focus()`);
+  await key('Tab');
+  assert.equal(await evaluate(`document.activeElement === document.querySelector('.handle-save')`), true, 'Tab reaches the inline save tick');
   await click('.handle-save');
   await until(`document.querySelector('.handle-hint')?.textContent.includes('saved across')`);
   await evaluate(`document.querySelector('.handle-save').scrollIntoView({block:'center'})`);
@@ -100,6 +106,9 @@ export async function checkHandles({ window, chat, connection, root, evaluate, u
   chat.switchAccount(); chat.setHandle(null);
   connection.account = { id: chat.bob.id, name: 'Sam Rivera' };
   window.webContents.send('code:event', { type: 'connection', connection });
+  await until(`!!document.querySelector('.onboarding')`);
+  assert.equal(await evaluate(`!!document.querySelector('.handle-dialog')`), false, 'computer setup and handle setup stay separate');
+  await click('.onboarding-later');
   await until(`!!document.querySelector('.handle-dialog[open]')`);
   await until(`document.querySelector('.handle-identity strong')?.textContent === 'Sam Rivera'`);
   // Claiming on the phone also dismisses an already-open offer.

@@ -57,7 +57,7 @@ export async function prepareUpdateBootstrap(input: unknown, options: { fetch?: 
     try { runtime = await preparedDaemonRuntime(runtimes, config.release); }
     catch (error) {
       if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
-      runtime = await prepareDaemonRuntime(config.release, runtimes, { npmCli: config.npmCli, ...options, lease });
+      runtime = await prepareDaemonRuntime(config.release, runtimes, { npmCli: config.npmCli, bundledRuntime: config.bundledRuntime, ...options, lease });
     }
     await lease.inspect(config.release.version);
     const supervisorEntry = join(runtime.cwd, 'dist/updateService.js');

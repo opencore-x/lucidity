@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import type { AskMessage } from '@/hooks/useLucidAsk';
-import { anchorSteering, settleQueuedMessage, appendTurnDeltas, canResendTurn, createSendingTurn, interruptTurn, isActiveTurn, isQueuedTurn, stoppableTurn, transcriptMessages } from './chat-transcript.js';
+import { anchorSteering, settleQueuedMessage, appendTurnDeltas, canResendTurn, canSteerQueued, createSendingTurn, interruptTurn, isActiveTurn, isQueuedTurn, stoppableTurn, transcriptMessages } from './chat-transcript.js';
 
 test('a snapshot arriving during a delta batch does not duplicate buffered text or reopen a terminal', () => {
   const snapshot: AskMessage = { id: 'reply', role: 'lucid', text: 'one two', state: 'streaming', lastSeq: 2 };
@@ -31,6 +31,34 @@ function pending(id: string, state: 'sending' | 'queued' = 'queued'): AskMessage
 function ids(messages: AskMessage[]): string[] {
   return transcriptMessages(messages).map((message) => message.id);
 }
+
+test('queued photos with or without a caption can enter the current turn and retain their preview', () => {
+  for (const text of ['Look at this photo', '']) {
+    const [prompt, reply] = pending('photo');
+    const messages = [...active, { ...prompt!, text }, reply!];
+    assert.equal(canSteerQueued(messages, 'photo'), true);
+    const settled = settleQueuedMessage(messages, 'photo', 'steer');
+    const visible = transcriptMessages(settled);
+    assert.deepEqual(visible.find(message => message.id === prompt!.id)?.images, prompt!.images);
+    assert.equal(visible.filter(message => message.id === prompt!.id).length, 1);
+    assert.equal(settled.some(message => message.id === 'photo'), false);
+    assert.equal(canSteerQueued(settled, 'photo'), false);
+  }
+});
+
+test('queue steering still rejects pending, held, approved handoff and empty messages', () => {
+  const [prompt, reply] = pending('photo');
+  assert.equal(canSteerQueued([{ ...prompt!, images: [] }, reply!], 'photo'), true);
+  assert.equal(canSteerQueued([{ ...prompt!, text: ' ', images: [] }, reply!], 'photo'), false);
+  assert.equal(canSteerQueued([reply!], 'photo'), false);
+  assert.equal(canSteerQueued([prompt!, reply!], 'missing'), false);
+  for (const changed of [
+    { ...reply!, state: 'sending' as const },
+    { ...reply!, state: 'done' as const },
+    { ...reply!, blockedBy: 'interrupted-turn' },
+    { ...reply!, agentHandoff: { kind: 'team-request' } as NonNullable<AskMessage['agentHandoff']> },
+  ]) assert.equal(canSteerQueued([prompt!, changed], 'photo'), false);
+});
 
 test('idle delivery stays in chat across reconnects, failures and completion without claiming to be active', () => {
   const prompt = pending('idle')[0]!;

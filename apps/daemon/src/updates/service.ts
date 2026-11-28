@@ -6,12 +6,20 @@ import type { RuntimeHost } from './processHost.js';
 import { verifyReleaseManifest } from './releases.js';
 import { UpdateSupervisor } from './supervisor.js';
 
+type DeferredInput = {
+  binding: string;
+  input: { kind: 'client'; value: ComputerClient } | { kind: 'doctor'; value: DoctorRelayRequest };
+};
+
 /** One serialized poll/activation loop. Device enrollment remains a separate authenticated input. */
 export class UpdateService {
   private pending?: Promise<void>;
   private stopping = false;
   private controller = new AbortController();
   private stopped?: Promise<void>;
+  private handover?: { id: string; prepared: Promise<void>; cancelling?: Promise<void>; resuming: boolean };
+  private cancelledHandover?: { id: string; result: Promise<void> };
+  private deferredInputs = new Map<string, DeferredInput>();
   private observed = new Map<string, ComputerClient>();
   private lastStatus?: DaemonUpdateStatus;
   constructor(private readonly options: {
@@ -27,7 +35,12 @@ export class UpdateService {
     binding?: () => { accountId: string; computerId: string } | undefined;
     liveCapabilities?: () => { computerId: string; features: readonly string[] } | undefined;
     onStatus?: (status: DaemonUpdateStatus) => void;
-  }) {}
+  }) {
+    const owner = options.journal.read().handover;
+    // A fresh process must prove exit again; a saved owner is not a drain receipt.
+    // Keep failed preparation parked until its owner explicitly cancels it.
+    if (owner) void this.prepareHandover(owner.id).catch(() => {});
+  }
 
   private repairs(): DoctorProgress[] {
     const binding = this.options.binding?.();
@@ -47,6 +60,8 @@ export class UpdateService {
     const request = DoctorRelayRequestSchema.parse(input), binding = this.options.binding?.();
     if (!binding || request.accountId !== binding.accountId || request.computerId !== binding.computerId)
       return Promise.reject(new Error('Repair does not match this paired computer'));
+    if (this.handover && !this.handover.resuming)
+      return this.deferInput(`doctor:${request.id}`, { kind: 'doctor', value: request });
     // Enrollment uses the same authenticated build report as normal update checks.
     if (this.observed.size >= 256 && !this.observed.has(JSON.stringify({ deviceId: request.deviceId, releaseId: request.releaseId })))
       return Promise.reject(new Error('Too many observed device releases'));
@@ -105,6 +120,8 @@ export class UpdateService {
     if (this.stopping) return Promise.resolve();
     const client = ComputerClientSchema.parse(report);
     const key = JSON.stringify(client);
+    if (this.handover && !this.handover.resuming)
+      return this.deferInput(`client:${key}`, { kind: 'client', value: client });
     if (this.observed.has(key)) return Promise.resolve();
     if (this.observed.size >= 256) throw new Error('Too many observed device releases');
     this.observed.set(key, client);
@@ -113,6 +130,38 @@ export class UpdateService {
     // A report arriving during download/startup must get another selection pass,
     // including when it invalidated the in-flight candidate.
     return this.pending ? this.pending.catch(() => {}).then(() => this.poll()) : this.poll();
+  }
+
+  private inputBinding(): string | undefined {
+    const binding = this.options.binding?.();
+    return binding ? JSON.stringify([binding.accountId, binding.computerId]) : undefined;
+  }
+
+  private deferInput(key: string, input: DeferredInput['input']): Promise<void> {
+    const binding = this.inputBinding(), previous = this.deferredInputs.get(key);
+    if (!binding) return Promise.reject(new Error('Cannot retain an update report without an authenticated pairing'));
+    if (previous && previous.binding === binding && JSON.stringify(previous.input) !== JSON.stringify(input))
+      return Promise.reject(new Error('Deferred repair ID belongs to a different request'));
+    if (!previous && this.deferredInputs.size >= 256)
+      return Promise.reject(new Error('Too many deferred update reports'));
+    this.deferredInputs.set(key, { binding, input });
+    // Keep the rejection contract: receipt is not confirmation of enrollment or
+    // repair, and a replaced supervisor still needs the client's normal replay.
+    return Promise.reject(new Error('Supervisor handover owns update admission; report retained for cancellation'));
+  }
+
+  private async replayDeferredInputs(): Promise<void> {
+    const inputs = [...this.deferredInputs.values()];
+    this.deferredInputs.clear();
+    for (const { binding, input } of inputs) {
+      if (this.stopping) return;
+      // Never carry a report into another account after credential rotation.
+      if (binding !== this.inputBinding()) continue;
+      try {
+        if (input.kind === 'client') await this.receiveClient(input.value);
+        else await this.receiveDoctor(input.value);
+      } catch { console.error('[updater] Deferred report needs a fresh client retry'); }
+    }
   }
 
   private enrollKnownClients() {
@@ -149,6 +198,11 @@ export class UpdateService {
 
   /** Repeated poll requests share the same transaction instead of queuing stale work. */
   poll(): Promise<void> {
+    if (this.handover) return Promise.resolve();
+    return this.runPoll();
+  }
+
+  private runPoll(): Promise<void> {
     if (this.stopping) return Promise.resolve();
     if (this.pending) return this.pending;
     const operation = async () => {
@@ -159,7 +213,8 @@ export class UpdateService {
         catch { console.error('[updater] Installation cleanup failed; see the installation maintenance report'); }
       }
     };
-    return this.pending = (this.options.transaction ? this.options.transaction(operation) : operation())
+    // Publish ownership before transaction/status callbacks can request handover.
+    return this.pending = Promise.resolve().then(() => this.options.transaction ? this.options.transaction(operation) : operation())
       .finally(() => { this.pending = undefined; });
   }
 
@@ -180,9 +235,14 @@ export class UpdateService {
       this.enrollKnownClients();
       accepted = true;
     } catch (error) { policyError = error; }
-    if (this.stopping) return;
+    if (this.parkRequested()) return;
     const verifiedEnvironment = environment();
-    const supervisor = new UpdateSupervisor(journal, host, { environment: verifiedEnvironment, now, onStatus: this.emit,
+    let booting = false;
+    const supervisor = new UpdateSupervisor(journal, host, { environment: verifiedEnvironment, now,
+      // Boot establishes the existing runtime, not the outcome of a pending
+      // repair. Selection below may still install the required capabilities.
+      onStatus: status => this.emit(booting && (status.phase === 'current' || (status.phase === 'blocked' && !status.problem))
+        ? { ...status, phase: 'checking' } : status),
       verifyCandidate: () => {
         if (!verifiedEnvironment.requiredFeatures?.length) return;
         const live = this.options.liveCapabilities?.(), binding = this.options.binding?.();
@@ -190,8 +250,11 @@ export class UpdateService {
           throw new Error('Candidate did not prove live capability and computer identity');
       },
     });
-    if (!host.ready || (journal.read().pending && journal.read().pending!.phase !== 'staged')) await supervisor.boot();
-    if (this.stopping) return;
+    if (!host.ready || (journal.read().pending && journal.read().pending!.phase !== 'staged')) {
+      booting = true;
+      try { await supervisor.boot(); } finally { booting = false; }
+    }
+    if (this.parkRequested()) return;
     if (journal.read().pending?.phase === 'staged') journal.discardStaged();
 
     // Apply cached mandatory restrictions even when fetching or verification failed.
@@ -217,7 +280,7 @@ export class UpdateService {
       await prepare(decision.target, this.controller.signal);
       const drainError = await draining;
       if (drainError) throw drainError;
-      if (this.stopping) return;
+      if (this.parkRequested()) return;
       journal.recordStaged(decision.target, environment(), now?.());
       await supervisor.activateStaged();
     } catch (error) {
@@ -227,12 +290,99 @@ export class UpdateService {
     }
   }
 
+  private parkRequested(): boolean {
+    return this.stopping || !!(this.handover && !this.handover.resuming);
+  }
+
+  /** In-process boundary for a future independent helper, not a remote command.
+   * A successful reply proves child exit; no timer may resume a parked service.
+   * The caller must use a fresh UUID for each attempt and explicitly cancel a
+   * failed replacement before normal polling can resume.
+   */
+  prepareHandover(id: string): Promise<void> {
+    if (!/^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i.test(id))
+      return Promise.reject(new Error('Handover requires a UUID'));
+    if (this.stopping) return Promise.reject(new Error('Update service is stopping'));
+    if (this.handover) {
+      if (this.handover.id !== id || this.handover.cancelling)
+        return Promise.reject(new Error('Another handover transition owns the service'));
+      return this.handover.prepared;
+    }
+    if (this.cancelledHandover?.id === id) return Promise.reject(new Error('Handover was already cancelled'));
+    try { this.options.journal.claimHandover(id); }
+    catch (error) { return Promise.reject(error); }
+    const pending = this.pending;
+    // Install ownership synchronously, before abort handlers or subsequent polls.
+    const handover = this.handover = { id, prepared: Promise.resolve(), resuming: false };
+    handover.prepared = (async () => {
+      await pending?.catch(() => {});
+      const drain = async () => {
+        if (this.options.host.ready) await this.options.host.quiesce();
+        await this.options.host.stop();
+      };
+      if (this.options.transaction) await this.options.transaction(drain);
+      else await drain();
+    })();
+    this.controller.abort();
+    return handover.prepared;
+  }
+
+  /** Replays a lost cancel reply without disturbing a newer handover owner. */
+  cancelHandover(id: string): Promise<void> {
+    if (this.cancelledHandover?.id === id) return this.cancelledHandover.result;
+    let receipt: ReturnType<UpdateJournal['handoverCancellation']>;
+    try { receipt = this.options.journal.handoverCancellation(id); }
+    catch (error) { return Promise.reject(error); }
+    // A durable successful reply is historical: replay it without touching a
+    // newer owner, polling, admission or the current runtime.
+    if (receipt === 'complete') return Promise.resolve();
+    if (!this.handover && receipt === 'released') {
+      // A crash after durable release but before successful recovery leaves an
+      // uncertain cancellation. Explicit retry must run normal policy recovery;
+      // the release receipt alone cannot claim successful admission.
+      this.handover = { id, prepared: Promise.resolve(), resuming: false };
+    }
+    const handover = this.handover;
+    if (!handover || handover.id !== id) return Promise.reject(new Error('Handover owner does not match'));
+    if (handover.cancelling) return handover.cancelling;
+    return handover.cancelling = (async () => {
+      // Even failed drain/exit needs the normal recovery path, never a blind resume.
+      await handover.prepared.catch(() => {});
+      if (this.stopping) throw new Error('Update service is stopping');
+      try { if (receipt !== 'released') this.options.journal.releaseHandover(id); }
+      catch (error) {
+        // Nothing resumed. Retain ownership and let the caller retry a failed
+        // durable cancellation without reusing a successful drain as admission.
+        handover.cancelling = undefined;
+        throw error;
+      }
+      this.controller = new AbortController();
+      handover.resuming = true;
+      try {
+        // Apply compatibility constraints before the recovery poll can boot or
+        // resume the daemon. poll() stays parked until this batch is enrolled.
+        this.status('checking');
+        await this.replayDeferredInputs();
+        await this.runPoll();
+        if (this.stopping) throw new Error('Update service stopped during handover recovery');
+        this.options.journal.completeHandoverCancellation(id);
+      }
+      finally {
+        // A failed catalog fetch returns ownership to ordinary retry/policy logic.
+        this.cancelledHandover = { id, result: handover.cancelling! };
+        this.handover = undefined;
+      }
+    })();
+  }
+
   /** Abort preparation, finish any activation, then drain and prove child exit. */
   stop(): Promise<void> {
     if (this.stopped) return this.stopped;
     this.stopping = true;
+    this.deferredInputs.clear();
     this.controller.abort();
     return this.stopped = (async () => {
+      await (this.handover?.cancelling ?? this.handover?.prepared)?.catch(() => {});
       await this.pending?.catch(() => {});
       if (this.options.host.ready) await this.options.host.quiesce();
       await this.options.host.stop();

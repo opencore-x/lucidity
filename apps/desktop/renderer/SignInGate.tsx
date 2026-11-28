@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
-import { DesktopShell } from './DesktopShell';
+import { DesktopEntry } from './Onboarding';
 import { flushPersonalDrafts } from './personalDrafts';
 import { BrandMark } from './BrandMark';
 import type { ConnectionView } from '../src/protocol';
@@ -29,10 +29,10 @@ export function SignInGate({ children }: { children?: ReactNode }) {
     }, (cause) => { if (active) setError(errorText(cause)); });
     return () => { active = false; unsubscribe(); };
   }, []);
-  if (connection?.auth === 'signed-in' && connection.account) return children ?? <DesktopShell key={connection.account.id} accountId={connection.account.id} />;
+  if (connection?.auth === 'signed-in' && connection.account) return children ?? <DesktopEntry key={connection.account.id} connection={connection} />;
   return <main className="sign-in-screen">
-    <section className="sign-in-card" aria-label="Lucidity Code sign-in">
-      <div className="sign-in-brand"><BrandMark size={38} /><span>Lucidity Code</span></div>
+    <section className="sign-in-card" aria-label="Lucidity Build sign-in">
+      <div className="sign-in-brand"><BrandMark size={38} /><span>Lucidity Build</span></div>
       <h1>Your work, wherever you are.</h1>
       <p>Sign in to connect to your paired computer and continue the same coding work you started on your phone.</p>
       {connection ? <ConnectionBar /> : <p role="status">Checking sign-in…</p>}

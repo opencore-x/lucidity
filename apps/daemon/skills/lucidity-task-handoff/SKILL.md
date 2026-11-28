@@ -1,6 +1,6 @@
 ---
 name: lucidity-task-handoff
-description: Send or receive scoped Lucidity Code tasks between agents and worktrees, including durable request IDs, linked replies and result verification. Use when asked to contact an agent, hand off a task, coordinate approved parallel work or continue an incoming delegated task. Do not initiate delegation just because this skill exists, or use it for scheduled automations.
+description: Send or receive scoped Lucidity Build tasks between agents and worktrees, including durable request IDs, linked replies and result verification. Use when asked to contact an agent, hand off a task, coordinate approved parallel work or continue an incoming delegated task. Do not initiate delegation just because this skill exists, or use it for scheduled automations.
 ---
 
 # Hand off a Lucidity task

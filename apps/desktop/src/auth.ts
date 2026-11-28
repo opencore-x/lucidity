@@ -81,7 +81,7 @@ export class DesktopAuth {
     }
     try {
       const bytes = await readFile(this.file);
-      if (!await this.options.encryption.available()) throw new Error('Unlock your system credential storage, then reopen Lucidity Code.');
+      if (!await this.options.encryption.available()) throw new Error('Unlock your system credential storage, then reopen Lucidity Build.');
       const saved = StoredSchema.parse(JSON.parse(await this.options.encryption.decrypt(bytes)));
       if (saved.apiUrl !== this.options.apiUrl) throw new Error('This profile belongs to a different Lucidity server. Use its original server to sign out.');
       this.saved = saved;
@@ -89,7 +89,7 @@ export class DesktopAuth {
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code !== 'ENOENT') {
         this.loadFailed = true;
-        this.error = 'Could not unlock your saved sign-in. Reopen Lucidity Code after unlocking system credential storage. The saved credential was preserved.';
+        this.error = 'Could not unlock your saved sign-in. Reopen Lucidity Build after unlocking system credential storage. The saved credential was preserved.';
         this.publish();
         throw new Error(this.error);
       }

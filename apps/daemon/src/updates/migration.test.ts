@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { DaemonLease } from '../daemonLease.js';
 import { migrateStandalone } from './migration.js';
+import { macJobLoaded } from './macBootstrapService.js';
 
 async function fixture(t: test.TestContext) {
   const directory = await mkdtemp(join(tmpdir(), 'doctor-migration-'));
@@ -86,4 +87,68 @@ test('an unrelated unloaded managed definition cannot displace standalone owners
   await assert.rejects(migrateStandalone(f.options), /unrelated managed/);
   assert.equal(await readFile(f.options.legacyPath, 'utf8'), 'original service');
   assert.deepEqual(f.counts(), { installs: 0, prepares: 0 });
+});
+
+test('ambiguous launchd inspection cannot detach or restore a competing standalone service', async t => {
+  for (const stage of ['before-detach', 'before-restore']) {
+    const f = await fixture(t);
+    const error = Object.assign(Error('inspection failed'), {
+      code: 5, stderr: 'Could not find service "my.lucidity.updater" in domain for user gui: 501',
+    });
+    const inspect = () => macJobLoaded(501, 'my.lucidity.updater', async () => { throw error; });
+    if (stage === 'before-detach') f.options.managedLoaded = inspect;
+    else f.options.install = async () => { f.options.managedLoaded = inspect; throw Error('uncertain registration'); };
+    await assert.rejects(migrateStandalone(f.options), e => e === error);
+    if (stage === 'before-detach') {
+      assert.equal(await readFile(f.options.legacyPath, 'utf8'), 'original service');
+      assert.deepEqual(f.counts(), { installs: 0, prepares: 0 });
+    } else {
+      await assert.rejects(readFile(f.options.legacyPath), { code: 'ENOENT' });
+      assert.equal(await readFile(join(f.options.directory, 'standalone.plist'), 'utf8'), 'original service');
+      assert.equal(JSON.parse(await readFile(join(f.options.directory, 'migration.json'), 'utf8')).phase, 'installing');
+    }
+  }
+});
+
+test('completed migration can re-register an unloaded service using its verified backup', async t => {
+  const f = await fixture(t);
+  assert.equal(await migrateStandalone(f.options), 'registered');
+  f.managed(false);
+  f.options.managedDefinitionExists = async () => true;
+  assert.equal(await migrateStandalone(f.options), 'registered');
+  assert.deepEqual(f.counts(), { prepares: 2, installs: 2 });
+  assert.equal(await readFile(join(f.options.directory, 'standalone.plist'), 'utf8'), 'original service');
+  await assert.rejects(readFile(f.options.legacyPath), { code: 'ENOENT' });
+});
+
+test('completed migration rejects an altered backup before re-registering', async t => {
+  const f = await fixture(t);
+  await migrateStandalone(f.options);
+  f.managed(false);
+  await writeFile(join(f.options.directory, 'standalone.plist'), 'changed service');
+  await assert.rejects(migrateStandalone(f.options), /Standalone service changed/);
+  assert.equal(f.counts().installs, 1);
+  await assert.rejects(readFile(f.options.legacyPath), { code: 'ENOENT' });
+});
+
+test('failed re-registration preserves completed migration without restoring an obsolete service', async t => {
+  const f = await fixture(t);
+  await migrateStandalone(f.options);
+  f.managed(false);
+  f.options.install = async () => { throw Error('registration unavailable'); };
+  await assert.rejects(migrateStandalone(f.options), /registration unavailable/);
+  await assert.rejects(readFile(f.options.legacyPath), { code: 'ENOENT' });
+  assert.equal(JSON.parse(await readFile(join(f.options.directory, 'migration.json'), 'utf8')).phase, 'registered');
+  f.options.install = async () => { f.managed(true); return 'registered'; };
+  assert.equal(await migrateStandalone(f.options), 'registered');
+});
+
+test('re-registration preserves a standalone definition that reappeared after migration', async t => {
+  const f = await fixture(t);
+  await migrateStandalone(f.options);
+  f.managed(false);
+  await writeFile(f.options.legacyPath, 'original service');
+  await assert.rejects(migrateStandalone(f.options), /reappeared/);
+  assert.equal(await readFile(f.options.legacyPath, 'utf8'), 'original service');
+  assert.equal(f.counts().installs, 1);
 });

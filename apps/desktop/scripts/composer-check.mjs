@@ -6,12 +6,14 @@ import { readFile, writeFile, mkdtemp, mkdir, rm } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import path from 'node:path';
 import { RemoteWorkbench } from '../src/workbench.ts';
+import { AttachmentStore } from '../../daemon/src/attachments/store.ts';
 
 const chrome = process.argv[2] ?? '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome';
 const dist = path.resolve(process.argv[3] ?? fileURLToPath(new URL('../dist', import.meta.url)));
 const output = fileURLToPath(new URL('../../../.context/composer-check', import.meta.url));
 await mkdir(output, { recursive: true });
 const profile = await mkdtemp(path.join(output, 'browser-'));
+const uploadedFiles = new AttachmentStore(path.join(profile, 'uploads'), { previews: false });
 const clients = new Set();
 let receive;
 let rejectSend = false;
@@ -48,7 +50,7 @@ const tableFixture = [
   '```',
 ].join('\n');
 const connection = { view: { auth: 'signed-in', account: { id: 'fixture', name: 'Fixture', email: 'fixture@example.test' },
-  connected: true, presence: { daemonConnected: true, readOnly: false, computer: { id: 'fixture-computer' } } },
+  connected: true, presence: { daemonConnected: true, readOnly: false, computer: { id: 'fixture-computer', name: 'Mac mini' } } },
   subscribe(listener) { receive = listener; return () => {}; },
 };
 let hold = false, release, historyReads = 0;
@@ -58,6 +60,7 @@ let queuedRuns = [], queuedImages = [], rejectWithdrawal = false, finishWithdraw
 const queueActions = [], steers = [];
 let holdSteer = false, confirmSteer;
 let rejectSteer = false;
+let unavailableSteer = false;
 const stopRequests = [];
 let confirmStop;
 connection.client = { watchTurn() {}, unwatchTurn() {}, send(request) {
@@ -85,6 +88,7 @@ connection.client = { watchTurn() {}, unwatchTurn() {}, send(request) {
   };
   if (holdAcceptance) confirmSend = confirm; else confirm();
 }, async request(request) {
+  if (request.kind === 'file-upload') return { kind: 'file-upload', receipt: await uploadedFiles.command(request.command) };
   if (request.kind === 'mcp-status') return new Promise((resolve, reject) => mcpRequests.push({ request,
     resolve: servers => resolve({ kind: 'mcp-status', provider: request.provider, servers }), reject }));
   if (request.kind === 'workspace-io') {
@@ -99,7 +103,8 @@ connection.client = { watchTurn() {}, unwatchTurn() {}, send(request) {
   if (request.kind === 'steer') {
     steers.push(request);
     if (holdSteer) await new Promise(resolve => { confirmSteer = resolve; });
-    return { kind: 'control', accepted: !rejectSteer, message: rejectSteer ? 'Fixture steering rejected' : undefined };
+    return { kind: 'control', accepted: !rejectSteer && !unavailableSteer, message: unavailableSteer
+      ? 'This turn cannot accept a correction now. Queue a new message instead.' : rejectSteer ? 'Fixture steering rejected' : undefined };
   }
   if (request.kind === 'queue-control') {
     queueActions.push(request.action);
@@ -113,6 +118,15 @@ connection.client = { watchTurn() {}, unwatchTurn() {}, send(request) {
       return { kind: 'control', accepted: true };
     }
     if (request.action === 'draft') return { kind: 'control', accepted: true, queuedDraft: { text: run.prompt, images: queuedImages } };
+    if (request.action === 'steer') {
+      const active = queuedRuns.find(item => item.requestId === request.activeId);
+      assert.ok(active && !active.terminated);
+      active.steering = [...(active.steering ?? []), { id: run.requestId, prompt: run.prompt }];
+      run.terminated = true;
+      const frame = { requestId: run.requestId, seq: run.frames.length + 1, type: 'cancelled', queueAction: 'steer' };
+      run.frames.push(frame); receive({ type: 'frame', frame });
+      return { kind: 'control', accepted: true };
+    }
     await new Promise(resolve => { finishWithdrawal = resolve; });
     if (rejectWithdrawal) return { kind: 'control', accepted: false, message: 'Fixture withdrawal rejected' };
     run.terminated = true;
@@ -153,7 +167,11 @@ connection.client = { watchTurn() {}, unwatchTurn() {}, send(request) {
       if (hold) await new Promise(resolve => { release = resolve; });
       return { kind: 'workspaces', snapshot: { workers: [], checkout: { revision: '0' }, runs: [
         { requestId: '01900000-0000-7000-8000-000000000001', prompt: 'Earlier message', terminated: true,
-          frames: [{ seq: 1, type: 'done', text: tableFixture }] }, ...queuedRuns,
+          frames: [{ seq: 1, type: 'queue_state', state: 'running', at: 10_000 },
+            { seq: 2, type: 'tool_call', phase: 'start', name: 'Shell' },
+            { seq: 3, type: 'tool_call', phase: 'end', name: 'Shell' },
+            { seq: 4, type: 'done', text: tableFixture, at: 70_000 },
+            { seq: 5, type: 'code_result', changes: { added: 17, removed: 4 } }] }, ...queuedRuns,
       ] } };
     }
     return { kind: 'workspaces', snapshot: { workers: [], openedCheckouts: ['fixture/repo'] } };
@@ -163,7 +181,8 @@ connection.client = { watchTurn() {}, unwatchTurn() {}, send(request) {
 const workbench = new RemoteWorkbench(connection, event => {
   for (const response of clients) response.write(`data: ${JSON.stringify(event)}\n\n`);
 });
-const bridge = `const listeners = new Set(); new EventSource('/events').onmessage = event => { for (const listener of listeners) listener(JSON.parse(event.data)); };
+// These fixtures exercise an existing account; onboarding has its own acceptance check.
+const bridge = `localStorage.setItem('desktop-onboarding:fixture', 'done'); const listeners = new Set(); new EventSource('/events').onmessage = event => { for (const listener of listeners) listener(JSON.parse(event.data)); };
 window.lucidityCode = { subscribe(listener) { listeners.add(listener); return () => listeners.delete(listener); },
 async request(method, input) { const response = await fetch('/bridge', { method: 'POST', body: JSON.stringify({method, input}) });
 const result = await response.json(); if (!response.ok) throw Error(result.error); return result; } };
@@ -192,7 +211,7 @@ const server = createServer(async (request, response) => {
 });
 await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
 const origin = `http://127.0.0.1:${server.address().port}`;
-let child, socket;
+let child, socket, captureFailure;
 const pending = new Map(); let next = 0;
 const until = async (check) => { for (let n = 0; n < 200; n++) { const value = await check(); if (value) return value; await new Promise(r => setTimeout(r, 25)); } throw Error('Fixture timed out'); };
 try {
@@ -206,17 +225,38 @@ try {
   socket.onmessage = ({ data }) => { const result = JSON.parse(data), request = pending.get(result.id); if (request) { pending.delete(result.id); result.error ? request.reject(result.error) : request.resolve(result.result); } };
   const call = (method, params = {}) => new Promise((resolve, reject) => { const id = ++next; pending.set(id, { resolve, reject }); socket.send(JSON.stringify({ id, method, params })); });
   const evaluate = async expression => { const result = await call('Runtime.evaluate', { expression, awaitPromise: true, returnByValue: true }); if (result.exceptionDetails) throw Error(JSON.stringify(result.exceptionDetails)); return result.result.value; };
+  captureFailure = async () => {
+    console.error('Composer state:', await evaluate(`JSON.stringify({ focus: document.activeElement?.outerHTML.slice(0, 500), composer: document.querySelector('.composer-input')?.outerHTML.slice(0, 7000), notices: [...document.querySelectorAll('[role="alert"], .composer-footnote')].map(e => e.textContent) })`));
+    await writeFile(path.join(output, 'failure.png'), Buffer.from((await call('Page.captureScreenshot', { format: 'png' })).data, 'base64'));
+  };
   await call('Page.navigate', { url: origin });
   await until(() => evaluate(`Boolean(document.querySelector('.composer-editor'))`));
+  await until(() => evaluate(`!!document.querySelector('.message-change-stat')`));
+  await evaluate(`document.fonts.ready.then(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))))`);
+  assert.deepEqual(await evaluate(`(() => {
+    const added = document.querySelector('.message-lines-added'), removed = document.querySelector('.message-lines-removed');
+    return [added.textContent, getComputedStyle(added).color, removed.textContent, getComputedStyle(removed).color];
+  })()`), ['+17', 'rgb(48, 209, 88)', '−4', 'rgb(255, 69, 58)']);
+  const replyLayout = await evaluate(`(() => {
+    const message = document.querySelector('[data-message-id="01900000-0000-7000-8000-000000000001:reply"]');
+    const tag = message.querySelector('.message-tag-action'), bounds = tag.getBoundingClientRect();
+    return { contentBottom: tag.previousElementSibling.getBoundingClientRect().bottom, tagTop: bounds.top, tagBottom: bounds.bottom,
+      metadataTops: [...message.querySelectorAll('.tool-summary, .message-change-stat')].map(e => e.getBoundingClientRect().top) };
+  })()`);
+  assert.ok(replyLayout.tagTop >= replyLayout.contentBottom, 'Tag follows the reply content');
+  assert.ok(replyLayout.tagTop - replyLayout.contentBottom <= 8, 'Tag stays close to the reply');
+  assert.equal(replyLayout.metadataTops.length, 3, 'fixture includes tools, duration and changed lines');
+  assert.ok(replyLayout.metadataTops.every(top => top >= replyLayout.tagBottom), 'Tag precedes all execution metadata');
   assert.equal(await evaluate(`document.querySelectorAll('.message-entering').length`), 0, 'initial history stays still');
   await evaluate(`window.messageEntrances = 0; document.addEventListener('animationstart', event => { if (event.animationName === 'message-enter') window.messageEntrances++; });`);
-  // A first-ever image-only Enter send must clear its inline decorator too.
+  // A first-ever pasted image-only Enter send must clear its inline decorator too.
   await evaluate(`(() => {
     const canvas = document.createElement('canvas'); canvas.width = 40; canvas.height = 40;
     canvas.getContext('2d').fillRect(0, 0, 40, 40);
     const bytes = Uint8Array.from(atob(canvas.toDataURL('image/png').split(',')[1]), c => c.charCodeAt(0));
     const transfer = new DataTransfer(); transfer.items.add(new File([bytes], 'First screenshot.png', { type: 'image/png' }));
-    document.querySelector('.composer-input').dispatchEvent(new DragEvent('drop', { bubbles: true, dataTransfer: transfer }));
+    const editor = document.querySelector('.composer-editor'); editor.focus();
+    editor.dispatchEvent(new ClipboardEvent('paste', { bubbles: true, cancelable: true, clipboardData: transfer }));
   })()`);
   await until(() => evaluate(`!!document.querySelector('.composer-image')`));
   await evaluate(`document.querySelector('.composer-editor').focus()`);
@@ -309,6 +349,7 @@ try {
   for (const [width, height, zoom] of [[1280, 800, 1], [1000, 680, 1.3]]) {
     // Electron zoom reduces the CSS viewport; body zoom instead stretches 100dvh below the window.
     await call('Emulation.setDeviceMetricsOverride', { width: Math.round(width / zoom), height: Math.round(height / zoom), deviceScaleFactor: zoom, mobile: false });
+    await evaluate(`new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))`);
     await evaluate(`document.querySelectorAll('.markdown-table')[1].scrollLeft = 0; document.querySelectorAll('.markdown-table')[1].focus()`);
     assert.equal(await evaluate(`(() => {
       const table = document.querySelectorAll('.markdown-table')[1], messages = document.querySelector('.messages');
@@ -342,7 +383,7 @@ try {
     const after = await measure(); assert.deepEqual(after, during);
     assert.equal(await evaluate(`window.retainedMessageLink === document.querySelector('.message a')`), true, 'fresh workspace snapshots must preserve unchanged message content');
     connection.view.presence.readOnly = true; workbench.reconcile();
-    await until(async () => (await measure()).notice.includes('Viewing'));
+    await until(async () => (await measure()).notice === 'Waiting for the computer connection…');
     const viewing = await measure(); assert.equal(viewing.disabled, true); assert.equal(viewing.top, after.top); assert.equal(viewing.sendTop, after.sendTop);
     connection.view.presence.readOnly = false; workbench.reconcile();
     await until(async () => !(await measure()).disabled);
@@ -360,12 +401,43 @@ try {
     for (const type of ['dragEnter', 'dragOver', 'drop']) await call('Input.dispatchDragEvent', { type, x, y, data: { items: [], files, dragOperationsMask: 1 } });
   };
   const geometry = async () => { const { top, height, sendTop } = await measure(); return { top, height, sendTop }; };
-  await evaluate(`document.querySelector('.composer-editor').focus(); window.getSelection().selectAllChildren(document.querySelector('.composer-editor'))`);
-  await call('Input.insertText', {text:'Before after'});
-  await evaluate(`window.getSelection().collapse(document.querySelector('.composer-editor [data-lexical-text]').firstChild, 7)`);
-  await drop([screenshot]);
+  const inlineDraft = () => evaluate(`[...document.querySelector('.composer-editor p').childNodes].map(n => n.querySelector?.('.composer-image') ? '[image]' : n.textContent).join('')`);
+  const pasteImages = async (count = 1) => evaluate(`(() => {
+    const clipboard = new DataTransfer();
+    const bytes = Uint8Array.from(atob(${JSON.stringify(fixturePng)}), char => char.charCodeAt(0));
+    for (let i = 0; i < ${count}; i++) clipboard.items.add(new File([bytes], 'Copied image.png', { type: 'image/png' }));
+    clipboard.setData('text/plain', 'https://example.test/copied-image.png');
+    const event = new ClipboardEvent('paste', { bubbles: true, cancelable: true, clipboardData: clipboard });
+    document.querySelector('.composer-editor').dispatchEvent(event);
+    return event.defaultPrevented;
+  })()`);
+  assert.equal(await pasteImages(), true, 'file paste is handled instead of inserting its accompanying URL');
   await until(() => evaluate(`document.querySelectorAll('.composer-image').length === 1`));
-  assert.equal(await evaluate(`[...document.querySelector('.composer-editor p').childNodes].map(n => n.querySelector?.('.composer-image') ? '[image]' : n.textContent).join('')`), '[image] Before after', 'dropped attachments precede existing text');
+  assert.equal((await measure()).draft.trim(), draft.trim(), 'pasting an image retains the text draft');
+  await pasteImages(6);
+  await until(() => evaluate(`document.body.textContent.includes('Attach up to 6 files and images')`));
+  assert.equal(await evaluate(`document.querySelectorAll('.composer-image').length`), 1, 'paste enforces the existing combined attachment limit');
+  await evaluate(`document.querySelector('[aria-label="Remove Copied image.png"]').click()`);
+  await until(() => evaluate(`!document.querySelector('.composer-image')`));
+  console.log('PASS: clipboard images attach once, preserve text, suppress accompanying URLs and respect attachment limits.');
+  for (const { text, offset, count, blur } of [
+    { text: 'Beforeafter', offset: 6, count: 1 },
+    { text: 'Before after', offset: 6, count: 1 },
+    { text: 'Before after', offset: 7, count: 2 },
+    { text: 'Before after', offset: 7, count: 1, blur: true },
+  ]) {
+    await evaluate(`document.querySelector('.composer-editor').focus(); window.getSelection().selectAllChildren(document.querySelector('.composer-editor'))`);
+    await call('Input.insertText', { text });
+    await evaluate(`window.getSelection().collapse(document.querySelector('.composer-editor [data-lexical-text]').firstChild, ${offset})`);
+    if (blur) await evaluate(`document.querySelector('.send-button').focus()`);
+    await drop(Array(count).fill(screenshot));
+    await until(() => evaluate(`document.querySelectorAll('.composer-image').length === ${count}`));
+    const chips = Array(count).fill('[image]').join(' ');
+    assert.equal(await inlineDraft(), `Before ${chips} after`, 'drop keeps the typing caret and adds only the missing spaces');
+    await call('Input.insertText', { text: 'typed ' });
+    assert.equal(await inlineDraft(), `Before ${chips} typed after`, 'typing resumes after the chip and its trailing space');
+  }
+  console.log('PASS: file drops retain the typing caret after blur, preserve surrounding text and separate multiple chips with spaces.');
   const hover = async selector => {
     const point = await evaluate(`(() => { const r = document.querySelector(${JSON.stringify(selector)}).getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + r.height / 2 }; })()`);
     await call('Input.dispatchMouseEvent', { type: 'mouseMoved', ...point });
@@ -403,11 +475,11 @@ try {
   await call('Emulation.setEmulatedMedia', { features: [] });
   console.log('PASS: attachment hover previews fit the viewport, preserve focus, animate subtly, respect reduced motion and dismiss on exit, Escape or scroll.');
   await call('Input.insertText', {text:'new '});
-  assert.equal((await measure()).draft, ' new Before after');
+  assert.equal((await measure()).draft, 'Before  typed new after');
   await evaluate(`(() => { const node=document.querySelector('.composer-image-node'), parent=node.parentNode; window.getSelection().collapse(parent, [...parent.childNodes].indexOf(node)+1); })()`);
   await quickOpenKey('Backspace', 'Backspace', 8);
   await until(() => evaluate(`!document.querySelector('.composer-image')`));
-  assert.equal((await measure()).draft, ' new Before after', 'deleting a chip retains surrounding text');
+  assert.equal((await measure()).draft, 'Before  typed new after', 'deleting a chip retains surrounding text');
   await quickOpenKey('z', 'KeyZ', 90, 4);
   await until(() => evaluate(`document.querySelectorAll('.composer-image').length === 1`));
   await evaluate(`document.querySelector('.composer-editor').focus(); window.getSelection().selectAllChildren(document.querySelector('.composer-editor'))`);
@@ -422,7 +494,7 @@ try {
   await call('Input.dispatchKeyEvent', { type: 'keyUp', key: 'T', code: 'KeyT', windowsVirtualKeyCode: 84 });
   await until(async () => (await measure()).draft === draft);
   await until(() => evaluate(`!document.querySelector('.composer-image')`));
-  console.log('PASS: screenshots insert at the start, text flows around them, and keyboard deletion/undo preserves text and image data.');
+  console.log('PASS: screenshots insert at the typing caret, text flows around them, and keyboard deletion/undo preserves text and image data.');
   const attachmentLayouts = [];
   for (const [width, height, zoom, sidebars] of [[1280, 800, 1, false], [1000, 680, 1.3, false], [1000, 680, 1.3, true]]) {
     await call('Emulation.setDeviceMetricsOverride', { width: Math.round(width / zoom), height: Math.round(height / zoom), deviceScaleFactor: zoom, mobile: false });
@@ -522,6 +594,12 @@ try {
   await drop(Array(7).fill(screenshot));
   await until(() => evaluate(`document.body.textContent.includes('Attach up to 6 files and images')`));
   assert.equal(await evaluate(`document.querySelectorAll('.composer-image').length`), 0);
+  // Documents now pre-upload at selection, including files smaller than 10 MB.
+  connection.view.presence.runtime = { protocol: 1, features: ['code', 'file-upload'],
+    permissions: ['coding'], defaults: { chat: 'claude', code: 'claude' }, providers: {
+      claude: { auth: 'authenticated', allowance: 'unknown' }, codex: { auth: 'authenticated', allowance: 'unknown' },
+    } };
+  workbench.reconcile();
   const invalid = path.join(output, 'unsupported.txt'); await writeFile(invalid, 'Not an image');
   await drop([invalid]);
   await until(() => evaluate(`document.querySelector('[data-attachment-kind="file"]')?.textContent.includes('unsupported.txt')`));
@@ -532,9 +610,9 @@ try {
   const pdf = path.join(output, 'Report.pdf'); await writeFile(pdf, '%PDF-1.4\nfixture');
   await drop([pdf]);
   await until(() => evaluate(`document.querySelector('.composer-editor [data-attachment-kind="file"]')?.textContent.includes('Report.pdf')`));
-  assert.equal(await evaluate(`document.querySelector('.composer-editor p').firstChild.querySelector('[data-attachment-kind="file"] svg').classList.contains('lucide-file-text')`), true, 'PDF starts the draft with a document icon');
+  assert.equal(await evaluate(`document.querySelector('.composer-editor [data-attachment-kind="file"] svg').classList.contains('lucide-file-text')`), true, 'PDF uses an inline document icon');
   await call('Input.insertText', { text: 'Read this report ' });
-  assert.equal((await measure()).draft, ' Read this report Existing text', 'typing follows an automatic space after the PDF chip');
+  assert.equal((await measure()).draft, 'Existing text  Read this report ', 'typing follows an automatic space after the PDF chip at the caret');
   assert.equal(await evaluate(`document.querySelector('.composer-files')`), null, 'documents have no separate attachment row');
   await evaluate(`document.querySelector('.composer-editor').focus(); window.getSelection().selectAllChildren(document.querySelector('.composer-editor'))`);
   await quickOpenKey('Backspace', 'Backspace', 8);
@@ -628,14 +706,50 @@ try {
   queuedImages = [{ mediaType: 'image/png', dataBase64: fixturePng }];
   queuedRuns = [
     { requestId: '01900000-0000-7000-8000-000000000011', prompt: 'Edit this follow-up with its image', terminated: false, frames: [{ seq: 1, type: 'queue_state', state: 'queued' }] },
+    { requestId: '01900000-0000-7000-8000-000000000012', prompt: 'Send this while paused', terminated: false, frames: [{ seq: 1, type: 'queue_state', state: 'queued' }] },
   ];
-  connection.view.presence.runtime = { protocol: 1, features: ['code', 'models', 'queue-control', 'queue-draft', 'queue-pause', 'steer', 'steer-images'],
+  connection.view.presence.runtime = { protocol: 1, features: ['code', 'models', 'queue-control', 'queue-draft', 'queue-pause', 'steer', 'steer-images', 'steer-unavailable-receipt'],
     permissions: ['coding'], defaults: { chat: 'claude', code: 'claude' }, providers: {
       claude: { auth: 'authenticated', allowance: 'unknown' }, codex: { auth: 'authenticated', allowance: 'unknown' },
     } };
   workbench.reconcile(); await workbench.refresh();
   const edit = `document.querySelector('[aria-label="Edit queued message"]')`;
   await until(() => evaluate(`Boolean(${edit})`));
+  await evaluate(`document.querySelector('[aria-label="Hide queued messages"]').click()`);
+  assert.equal(await evaluate(`document.querySelector('.queue-messages').getBoundingClientRect().height`), 0, 'collapsed messages leave only the header');
+  assert.equal(await evaluate(`document.querySelector('.queue-heading-status').textContent`), 'Up next · 2');
+  assert.equal(await evaluate(`!!document.querySelector('.queue-header-controls [role="switch"]') && !!document.querySelector('[aria-label="Pause queue"]')`), true);
+  await evaluate(`document.querySelector('[aria-label="Show queued messages"]').focus()`);
+  await call('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13, text: '\r' });
+  await call('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13 });
+  await until(() => evaluate(`document.querySelector('.queue-toggle').getAttribute('aria-expanded') === 'true'`));
+  assert.ok(await evaluate(`document.querySelector('.queue-messages').getBoundingClientRect().height`) > 0, 'keyboard activation expands the retained queue');
+  const queueGeometry = await evaluate(`(() => {
+    const heading = document.querySelector('.queue-heading').getBoundingClientRect();
+    const label = document.querySelector('.queue-heading-status').getBoundingClientRect();
+    const icon = document.querySelector('.queue-toggle svg').getBoundingClientRect();
+    return { left: label.left - heading.left, right: heading.right - icon.right,
+      sizes: [...document.querySelectorAll('.queue-control button')].map(b => [b.offsetWidth, b.offsetHeight]) };
+  })()`);
+  assert.ok(Math.abs(queueGeometry.left - queueGeometry.right) <= 1, 'heading text and trailing icon have equal optical insets');
+  assert.ok(queueGeometry.sizes.every(([w, h]) => w === 26 && h === 26), 'queue controls share one compact hit area');
+  assert.equal(await evaluate(`!!document.querySelector('[aria-label="Batch mode"] .lucide-hammer')`), true);
+  for (const label of ['Pause queue', 'Hide queued messages', 'Edit queued message', 'Remove queued message']) {
+    const disabled = await evaluate(`document.querySelector('[aria-label="${label}"]').disabled`);
+    if (disabled) {
+      const point = await evaluate(`(() => { const b = document.querySelector('[aria-label="${label}"]').parentElement.getBoundingClientRect(); return {x:b.x+b.width/2,y:b.y+b.height/2}; })()`);
+      await call('Input.dispatchMouseEvent', { type:'mouseMoved', ...point });
+    } else await evaluate(`document.activeElement.blur(); document.querySelector('[aria-label="${label}"]').focus()`);
+    await until(() => evaluate(`!!document.querySelector('[role="tooltip"]')`));
+    assert.ok(await evaluate(`document.querySelector('[aria-label="${label}"]').getAttribute('aria-describedby')`), 'hover or keyboard focus describes the action');
+    if (disabled) await call('Input.dispatchMouseEvent', { type:'mouseMoved', x:0, y:0 });
+    else await call('Input.dispatchKeyEvent', { type:'keyDown', key:'Escape', code:'Escape', windowsVirtualKeyCode:27 });
+    await until(() => evaluate(`!document.querySelector('[role="tooltip"]')`));
+  }
+  await evaluate(`document.activeElement.blur()`);
+  const queueClip = await evaluate(`(() => { const r = document.querySelector('.queue').getBoundingClientRect(); return { x:r.x, y:r.y, width:r.width, height:r.height, scale:1 }; })()`);
+  await writeFile(path.join(output, 'queue-controls.png'), Buffer.from((await call('Page.captureScreenshot', { format:'png', clip:queueClip })).data, 'base64'));
+
   assert.equal(await evaluate(`!!document.querySelector('[aria-label="Stop agent"]')`), false, 'waiting follow-ups do not expose Stop');
   assert.equal(await evaluate(`!!document.querySelector('.send-button .lucide-arrow-up')`), true);
   queuedRuns.unshift({ requestId: '01900000-0000-7000-8000-000000000010', prompt: 'Current work', terminated: false, frames: [{ seq: 1, type: 'queue_state', state: 'running' }] });
@@ -648,6 +762,13 @@ try {
   assert.equal(await evaluate(`!!document.querySelector('[aria-label="Stop agent"]')`), true, 'pausing leaves the active turn running');
   assert.equal(await evaluate(`!!document.querySelector('.queue-header-controls [role="switch"]') && !!document.querySelector('.queue-header-controls .lucide-play')`), true);
   await writeFile(path.join(output, 'queue-paused.png'), Buffer.from((await call('Page.captureScreenshot', { format: 'png' })).data, 'base64'));
+  const sendPaused = `[...document.querySelectorAll('.queue-message')].find(row => row.textContent.includes('Send this while paused')).querySelector('[aria-label="Send to current turn"]')`;
+  assert.equal(await evaluate(`${sendPaused}.disabled`), false, 'manual send is enabled while the queue is paused');
+  await evaluate(`${sendPaused}.click()`);
+  await until(() => evaluate(`document.querySelectorAll('.queue-message').length === 1 && !!document.querySelector('[aria-label="Resume queue"]:not(:disabled)')`));
+  assert.equal(await evaluate(`document.querySelector('.queue-message').textContent.includes('Edit this follow-up')`), true);
+  assert.equal(await evaluate(`document.querySelector('.queue-heading').textContent.includes('Paused queue')`), true, 'manual send leaves the remaining queue paused');
+  assert.equal(queuedRuns[0].steering.at(-1).prompt, 'Send this while paused');
   await evaluate(`document.querySelector('[aria-label="Resume queue"]').click()`);
   await until(() => evaluate(`!!document.querySelector('[aria-label="Pause queue"]:not(:disabled)')`));
   assert.equal(await evaluate(`document.querySelector('.queue-heading').textContent.includes('Up next')`), true);
@@ -663,7 +784,7 @@ try {
   await evaluate(`${edit}.click()`);
   await until(() => finishWithdrawal);
   assert.equal(await evaluate(`document.querySelector('.composer-editor').getAttribute('aria-readonly') === 'true'`), true);
-  assert.equal(await evaluate(`[...document.querySelectorAll('.queue button')].every(b => b.disabled)`), true);
+  assert.equal(await evaluate(`[...document.querySelectorAll('.queue button:not(.queue-toggle)')].every(b => b.disabled)`), true);
   finishWithdrawal(); finishWithdrawal = undefined;
   await until(() => evaluate(`document.body.textContent.includes('Fixture withdrawal rejected')`));
   assert.equal((await measure()).draft, '');
@@ -676,7 +797,7 @@ try {
   assert.equal((await measure()).focused, true);
   assert.equal(await evaluate(`document.querySelector('.composer-image > span').textContent`), 'Image 1');
   assert.equal(await evaluate(`document.querySelectorAll('.queue-message').length`), 0);
-  assert.deepEqual(queueActions, ['pause', 'resume', 'draft', 'cancel', 'draft', 'cancel']);
+  assert.deepEqual(queueActions, ['pause', 'steer', 'resume', 'draft', 'cancel', 'draft', 'cancel']);
   assert.equal(sent.length, beforeQueueEdits, 'editing cannot submit a turn');
   const enter = async (modifiers = 0) => {
     await call('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13, modifiers });
@@ -706,9 +827,11 @@ try {
   await until(() => confirmSteer);
   assert.equal((await measure()).draft, '');
   assert.equal(await evaluate(`document.querySelectorAll('.composer-image').length`), 0, 'steering clears images before confirmation');
+  await until(() => evaluate(`[...document.querySelectorAll('.message')].some(m => m.querySelector('.message-image-open') && m.textContent.includes('Sending to Mac mini'))`));
   await call('Input.insertText', { text: 'A normal follow-up' });
   holdSteer = false; confirmSteer();
   await until(() => evaluate(`!document.querySelector('.composer-image') && !document.querySelector('.send-button').disabled`));
+  assert.equal(await evaluate(`[...document.querySelectorAll('.message')].some(m => m.textContent.includes('Sending to Mac mini'))`), false);
   assert.equal((await measure()).draft, 'A normal follow-up', 'typing during delivery retains the new draft but removes sent image IDs');
   assert.equal(await evaluate(`document.querySelector('.composer-image')`), null, 'confirmation cannot restore sent images');
   assert.equal(steers[2].prompt, 'Please look at the attached images.');
@@ -718,6 +841,23 @@ try {
   assert.equal(sent.at(-1).prompt, 'A normal follow-up'); assert.equal(sent.at(-1).queue, true);
   assert.equal(steers.length, 3, 'plain Enter keeps queue semantics');
   console.log('PASS: Cmd+Enter sends images to the active turn, Enter queues, rejected steering retains text/images and typing during delivery preserves the new draft.');
+  await call('Input.insertText', { text: 'Correction during turn completion' });
+  await until(() => evaluate(`!document.querySelector('.send-button').disabled`));
+  await drop([screenshot]);
+  await until(() => evaluate(`!!document.querySelector('.composer-image') && !document.querySelector('.send-button').disabled`));
+  const beforeUnavailable = sent.length;
+  const correctionDraft = (await measure()).draft;
+  unavailableSteer = true;
+  await enter(4);
+  await until(() => sent.length === beforeUnavailable + 1);
+  await until(() => evaluate(`!document.querySelector('.composer-image') && document.querySelector('.composer-editor').getAttribute('data-draft') === ''`));
+  unavailableSteer = false;
+  assert.equal((await measure()).draft, '', 'an unavailable turn queues the captured message instead of restoring the composer');
+  assert.equal(sent.at(-1).prompt, correctionDraft);
+  assert.equal(sent.at(-1).queue, true);
+  assert.deepEqual(sent.at(-1).images, sent[0].images);
+  assert.equal(await evaluate(`document.body.textContent.includes('This turn cannot accept a correction now.')`), false);
+  console.log('PASS: Cmd+Enter queues text and images when the active turn rejects steering as unavailable.');
   // Withhold acceptance to reproduce the image remaining in the composer while queued.
   await evaluate(`document.querySelector('.composer-editor').focus()`);
   await call('Input.insertText', { text: 'Queued screenshot message' });
@@ -725,8 +865,14 @@ try {
   await drop([screenshot]);
   await until(() => evaluate(`!!document.querySelector('.composer-image')`));
   holdAcceptance = true; confirmSend = undefined;
+  const previousStartupHold = holdStartup; holdStartup = true;
+  connection.view.presence.runtime.features.push('durable-delivery');
+  const receivedBefore = workbench.snapshot.workspaces.find(w => w.id === workbench.snapshot.activeId).queue.length;
   await enter(); await until(() => confirmSend);
   await until(() => evaluate(`[...document.querySelectorAll('.queue-message')].some(node => node.textContent.includes('Queued screenshot message'))`));
+  assert.equal(await evaluate(`document.querySelector('.queue-heading-status').textContent`), `Sending to Mac mini…${receivedBefore ? ` · ${receivedBefore}` : ''}`);
+  assert.equal(await evaluate(`document.querySelectorAll('.queue-message .message-delivery').length`), 0, 'sending status appears once in the queue header');
+  await writeFile(path.join(output, 'queue-sending.png'), Buffer.from((await call('Page.captureScreenshot', { format: 'png' })).data, 'base64'));
   assert.equal(await evaluate(`(() => {
     const row = [...document.querySelectorAll('.queue-message')].find(node => node.textContent.includes('Queued screenshot message'));
     return !!row.querySelector('.queue-attachments [aria-label="1 image"] svg');
@@ -736,6 +882,10 @@ try {
   await call('Input.insertText', { text: 'Next draft' });
   holdAcceptance = false; confirmSend();
   await until(() => evaluate(`!document.querySelector('.send-button').disabled`));
+  await until(() => evaluate(`document.querySelector('.queue-heading-status')?.textContent === 'Up next · ${receivedBefore + 1}'`));
+  await writeFile(path.join(output, 'queue-received.png'), Buffer.from((await call('Page.captureScreenshot', { format: 'png' })).data, 'base64'));
+  holdStartup = previousStartupHold; startSend();
+  connection.view.presence.runtime.features = connection.view.presence.runtime.features.filter(feature => feature !== 'durable-delivery');
   assert.equal((await measure()).draft, 'Next draft', 'acceptance cannot erase a newer draft');
   await evaluate(`window.getSelection().selectAllChildren(document.querySelector('.composer-editor'))`);
   await call('Input.insertText', { text: 'Failed follow-up' });
@@ -748,7 +898,7 @@ try {
   await call('Input.insertText', { text: 'Newer draft' });
   holdSteer = false; confirmSteer();
   await until(() => evaluate(`!!document.querySelector('.composer-image')`));
-  assert.equal((await measure()).draft, ' Failed follow-up\n\nNewer draft', 'failure restores the sent text without replacing new typing');
+  assert.equal((await measure()).draft, 'Failed follow-up  \n\nNewer draft', 'failure restores the sent text without replacing new typing');
   assert.equal(await evaluate(`document.querySelectorAll('.composer-image').length`), 1, 'failure restores each image once');
   rejectSteer = false;
   await evaluate(`window.getSelection().selectAllChildren(document.querySelector('.composer-editor'))`);
@@ -772,13 +922,13 @@ try {
   assert.equal(modelRequests[0].provider, 'claude', 'opening settings discovers models without a manual check');
   await select(0, 'codex'); await until(() => modelRequests.length === 2);
   modelRequests[1].resolve(catalogs.codex);
-  await until(() => evaluate(`document.querySelectorAll('dialog[open] select')[2].value === 'gpt-a'`));
+  await until(() => evaluate(`document.querySelectorAll('dialog[open] select')[2].value === 'default' && !document.querySelectorAll('dialog[open] select')[2].disabled`));
   modelRequests[0].resolve(catalogs.claude);
   await evaluate(`new Promise(resolve => setTimeout(resolve, 100))`);
-  assert.deepEqual(await options(), ['gpt-a', 'gpt-b'], 'late Claude discovery cannot replace Codex options');
+  assert.deepEqual(await options(), ['default', 'gpt-a', 'gpt-b'], 'late Claude discovery cannot replace Codex options');
   await select(2, 'gpt-b');
   assert.equal(await evaluate(`document.querySelectorAll('dialog[open] select')[1].value`), 'auto');
-  assert.deepEqual(await options(), ['gpt-a', 'gpt-b'], 'choosing a model leaves the full menu available');
+  assert.deepEqual(await options(), ['default', 'gpt-a', 'gpt-b'], 'choosing a model leaves the full menu available');
   await evaluate(`document.querySelector('dialog[open] .primary-button').click()`);
   await until(() => evaluate(`!document.querySelector('dialog[open]')`));
   assert.equal(modelPreferences.get('codex').model, 'gpt-b');
@@ -794,7 +944,7 @@ try {
   await evaluate(`document.querySelector('dialog[open] .connection-check').click()`);
   await until(() => modelRequests.length === 5); modelRequests[4].resolve(catalogs.claude);
   await until(() => evaluate(`!document.querySelectorAll('dialog[open] select')[2].disabled`));
-  assert.deepEqual(await options(), ['opus', 'sonnet']);
+  assert.deepEqual(await options(), ['default', 'opus', 'sonnet']);
   await select(2, 'sonnet');
   await evaluate(`document.querySelector('dialog[open] .primary-button').click()`);
   await until(() => evaluate(`!document.querySelector('dialog[open]')`));
@@ -802,10 +952,24 @@ try {
   await until(() => modelRequests.length === 6);
   modelRequests[5].resolve(catalogs.claude.map(model => ({ ...model, resolvedId: `claude-${model.id}-fixture` })));
   await until(() => evaluate(`document.querySelector('[aria-label="Model and effort"] span').textContent === 'claude-sonnet-fixture'`));
-  assert.equal(await evaluate(`document.querySelector('[aria-label="Model and effort"] .model-effort').textContent`), 'high');
+  assert.equal(await evaluate(`document.querySelector('[aria-label="Model and effort"] .model-effort').textContent`), 'auto');
   const modelCapture = await call('Page.captureScreenshot', { format: 'png' });
   await writeFile(path.join(output, 'composer-model.png'), Buffer.from(modelCapture.data, 'base64'));
   console.log('PASS: model menus load automatically, discard old agent replies, retain full options, save/reopen exact choices and recover from discovery failure.');
+  await evaluate(`document.querySelector('[aria-label="Main settings"]').click()`);
+  await until(() => modelRequests.length === 7);
+  modelRequests[6].resolve([catalogs.claude[0]]);
+  await until(() => evaluate(`document.querySelector('dialog[open] [role="alert"]')?.textContent.includes('saved model')`));
+  assert.equal(await evaluate(`document.querySelector('dialog[open] .primary-button').disabled`), true);
+  const missingModelCapture = await call('Page.captureScreenshot', { format: 'png' });
+  await writeFile(path.join(output, 'model-unavailable.png'), Buffer.from(missingModelCapture.data, 'base64'));
+  await evaluate(`document.querySelector('dialog[open] [role="alert"] button').click()`);
+  await evaluate(`document.querySelector('dialog[open] .primary-button').click()`);
+  await until(() => evaluate(`!document.querySelector('dialog[open]')`));
+  assert.equal(modelPreferences.get('claude').model, 'default');
+  assert.equal(modelPreferences.get('claude').effort, 'auto');
+  await until(() => evaluate(`document.querySelector('[aria-label="Model and effort"] span').textContent === 'claude-opus-fixture'`));
+  console.log('PASS: removed saved models show recovery before saving, and Choose automatically persists without pinning.');
   connection.view.presence.runtime.features.push('workspace-io');
   receive({ type: 'connection', connected: true, presence: connection.view.presence });
   await workbench.refresh();
@@ -930,16 +1094,35 @@ try {
   holdAcceptance = false; confirmSend();
   await until(() => evaluate(`!document.querySelector('.message-delivery')`));
   console.log('PASS: pending messages show computer-specific sending/reconnect states and settle automatically after acceptance.');
-  const handoffRun = { requestId: '019fffff-ffff-7000-8000-000000000001', prompt: 'Canonical execution instructions',
-    agentHandoff: { sender: 'Desktop Distribution Implementation', message: 'Please review the handoff styling.' }, terminated: false,
+  const queuedHandoffText = 'Please review the handoff styling.\n\n' + Array.from({length:24},(_,i)=>`Review detail ${i+1}: preserve the original request and verify the result.`).join('\n');
+  const handoffAt = Math.floor(Date.now()/60000)*60000 - 55*60000;
+  const handoffPrefix = handoffAt.toString(16).padStart(12,'0');
+  const handoffRun = { requestId: `${handoffPrefix.slice(0,8)}-${handoffPrefix.slice(8)}-7000-8000-000000000001`, prompt: 'Canonical execution instructions',
+    agentHandoff: { sender: 'Desktop Distribution Implementation', message: queuedHandoffText }, terminated: false,
     frames: [{ seq: 1, type: 'queue_state', state: 'queued' }] };
   queuedRuns.push(handoffRun);
   await workbench.refresh();
   await until(() => evaluate(`document.querySelector('.queue-message.agent-handoff')?.textContent.includes('Agent message · Desktop Distribution Implementation')`));
   assert.equal(await evaluate(`document.querySelectorAll('.queue-message.agent-handoff .queue-actions button').length`), 3);
+  assert.equal(await evaluate(`document.querySelector('.queue-message.agent-handoff time').textContent`),'55 min ago');
+  assert.equal(await evaluate(`document.querySelector('.queue-message.agent-handoff .agent-handoff-origin').textContent`), 'Agent message · Desktop Distribution Implementation · 55 min ago');
+  assert.equal(await evaluate(`!!document.querySelector('.queue-message.agent-handoff [aria-label="Edit queued message"]')`),false);
+  await evaluate(`document.querySelector('.queue-message.agent-handoff [aria-label="View full agent message"]').click()`);
+  await until(()=>evaluate(`!!document.querySelector('.queued-agent-message[open]')`));
+  assert.equal(await evaluate(`document.querySelector('.queued-agent-message-text').textContent`),queuedHandoffText);
+  assert.equal(await evaluate(`!!document.querySelector('.queued-agent-message input, .queued-agent-message textarea, .queued-agent-message [contenteditable]')`),false);
+  assert.equal(await evaluate(`document.querySelector('.queued-agent-message').textContent.includes('Canonical execution')`),false);
+  assert.equal(await evaluate(`document.querySelector('.queued-agent-message time').getAttribute('datetime')`),new Date(handoffAt).toISOString());
+  assert.equal(await evaluate(`!!document.querySelector('.queued-agent-message .agent-handoff-origin time')`), true);
+  await writeFile(path.join(output, 'queued-agent-message.png'), Buffer.from((await call('Page.captureScreenshot')).data, 'base64'));
+
   handoffRun.frames.push({ seq: 2, type: 'queue_state', state: 'running' });
   await workbench.refresh();
   await until(() => evaluate(`document.querySelector('.message.agent-handoff')?.textContent.includes('Please review')`));
+  assert.equal(await evaluate(`!!document.querySelector('.queued-agent-message[open]')`),true,'message stays readable when its queued turn starts');
+  await call('Input.dispatchKeyEvent',{type:'keyDown',key:'Escape',code:'Escape',windowsVirtualKeyCode:27});
+  await until(()=>evaluate(`!document.querySelector('.queued-agent-message')`));
+
   assert.equal(await evaluate(`document.querySelector('.message.agent-handoff').textContent.includes('Canonical execution')`), false);
   handoffRun.terminated = true;
   handoffRun.frames.push({ seq: 3, type: 'done', text: 'Handoff reply.' });
@@ -947,23 +1130,46 @@ try {
   await until(() => evaluate(`!document.querySelector('.queue-message.agent-handoff')`));
   await evaluate(`document.querySelector('.message.agent-handoff').scrollIntoView({ block: 'center' })`);
   const handoffStyle = await evaluate(`(() => { const e = document.querySelector('.message.agent-handoff');
-    return { border: getComputedStyle(e).borderTopColor, label: e.querySelector('.agent-handoff-label').textContent,
+    return { border: getComputedStyle(e).borderTopColor, label: e.querySelector('.agent-handoff-identity').textContent,
       width: e.getBoundingClientRect().width, viewport: innerWidth }; })()`);
   assert.equal(handoffStyle.border, 'rgb(199, 163, 62)');
-  assert.equal(handoffStyle.label, 'Agent message · Desktop Distribution Implementation');
+  assert.equal(handoffStyle.label, 'Agent message · Desktop Distribution Implementation · 55 min ago');
+  assert.equal(await evaluate(`document.querySelector('.message.agent-handoff time').getAttribute('datetime')`),new Date(handoffAt).toISOString());
   assert.ok(handoffStyle.width <= handoffStyle.viewport);
   assert.equal(await evaluate(`Boolean(document.querySelector('.agent-handoff-label .lucide-bot'))`), true);
   handoffRun.agentHandoff.sender = 'Another agent';
   await workbench.refresh();
-  await until(() => evaluate(`document.querySelector('.message.agent-handoff .agent-handoff-label')?.textContent === 'Agent message · Another agent'`));
+  await until(() => evaluate(`document.querySelector('.message.agent-handoff .agent-handoff-identity')?.textContent === 'Agent message · Another agent · 55 min ago'`));
   handoffRun.agentHandoff.sender = 'Desktop Distribution Implementation';
   await workbench.refresh();
   await until(() => evaluate(`document.querySelector('.message.agent-handoff .agent-handoff-label')?.textContent.includes('Desktop Distribution Implementation')`));
+  handoffRun.agentHandoff.owner = { id: 'fixture-owner', name: 'Ankit Sejwal' };
+  await workbench.refresh();
+  await until(() => evaluate(`document.querySelector('.message.agent-handoff .person-button')?.textContent.includes('Ankit Sejwal')`));
+  assert.equal(await evaluate(`document.querySelector('.message.agent-handoff .agent-handoff-origin').textContent`), 'Agent · Desktop Distribution Implementation · 55 min ago');
+  assert.ok(await evaluate(`(() => {
+    const label = document.querySelector('.message.agent-handoff .agent-handoff-label');
+    const owner = label.querySelector('.person-button').getBoundingClientRect();
+    const origin = label.querySelector('.agent-handoff-origin').getBoundingClientRect();
+    const sender = label.querySelector('[title="Source worktree unavailable"]').getBoundingClientRect();
+    const time = label.querySelector('time').getBoundingClientRect();
+    return owner.bottom <= origin.top && Math.abs(sender.top - time.top) < 2 && time.left - sender.right < 20;
+  })()`), 'owner sits above the agent details, with time immediately after the sender');
+  assert.ok(await evaluate(`(() => {
+    const label = document.querySelector('.message.agent-handoff .agent-handoff-label');
+    label.style.width = '220px';
+    const bounds = label.getBoundingClientRect();
+    const time = label.querySelector('time').getBoundingClientRect();
+    const fits = label.scrollWidth <= label.clientWidth && time.right <= bounds.right;
+    label.style.removeProperty('width');
+    return fits;
+  })()`), 'long sender details wrap without a detached or overflowing timestamp');
   await writeFile(path.join(output, 'agent-handoff.png'), Buffer.from((await call('Page.captureScreenshot')).data, 'base64'));
   console.log('PASS: yellow agent handoff border and sender label survive queue, running and completed history; queue actions remain.');
   const longHandoff = Array.from({ length: 30 }, (_, i) => `Handoff line ${i + 1}`).join('\n');
   handoffRun.agentHandoff.message = longHandoff;
   await workbench.refresh();
+  await until(() => evaluate(`document.querySelector('.message.agent-handoff')?.textContent.includes('Handoff line 30')`));
   await until(() => evaluate(`document.querySelector('.message.agent-handoff .message-expand')?.textContent === 'Read more'`));
   assert.equal(await evaluate(`getComputedStyle(document.querySelector('.message.agent-handoff .message-preview')).webkitLineClamp`), '10');
   await evaluate(`document.querySelector('.message.agent-handoff .message-expand').click()`);
@@ -988,6 +1194,7 @@ try {
       await call('Input.dispatchMouseEvent', { type: 'mouseMoved', ...point });
       assert.equal(await evaluate(`getComputedStyle(document.querySelector('${selector}')).opacity`), '1', 'Tag stays visible while moving onto it');
     }
+    if (role === 'assistant') await writeFile(path.join(output, 'tag-placement.png'), Buffer.from((await call('Page.captureScreenshot')).data, 'base64'));
   }
   await evaluate(`(() => {
     const button = [...document.querySelectorAll('.message [aria-label="Tag this message"]')].at(-1);
@@ -1197,6 +1404,30 @@ try {
   queuedRuns = queuedRuns.filter(run => run.requestId !== stoppingId);
   console.log('PASS: one Stop press immediately shows pending feedback, disables repeats and waits for terminal confirmation.');
 
+  connection.view.presence.runtime = { ...connection.view.presence.runtime,
+    features: [...(connection.view.presence.runtime?.features ?? []), 'file-upload', 'file-attachments'] };
+  workbench.reconcile(); await workbench.refresh();
+  await evaluate(`document.querySelector('.composer-editor').focus(); window.getSelection().selectAllChildren(document.querySelector('.composer-editor'))`);
+  await call('Input.insertText', { text: 'Review this presentation' });
+  const presentation = path.join(output, 'All Model PCB & Meter Detail.ppt');
+  await writeFile(presentation, Buffer.alloc(11 * 1024 * 1024, 0x61));
+  await drop([presentation]);
+  await until(() => evaluate(`document.querySelector('.composer-editor [data-attachment-kind="file"]')?.textContent.includes('All Model PCB')`));
+  await until(async () => !(await measure()).disabled);
+  const beforeDocument = sent.length;
+  await evaluate(`document.querySelector('.send-button').click()`);
+  await until(() => sent.length > beforeDocument);
+  const documentRequest = sent.at(-1);
+  assert.equal(documentRequest.files, undefined, 'large document bytes never enter the chat request');
+  assert.equal(documentRequest.uploadedFiles?.length, 1);
+  const [documentMetadata] = await uploadedFiles.metadata(documentRequest.uploadedFiles);
+  assert.equal(documentMetadata.size, 11 * 1024 * 1024);
+  assert.equal(documentMetadata.name, path.basename(presentation));
+  assert.ok(JSON.stringify(documentRequest).length < 2000);
+  await until(async () => (await measure()).draft === '');
+  assert.equal(await evaluate(`document.querySelector('.composer-editor [data-attachment-kind="file"]')`), null);
+  console.log('PASS: an 11 MB PowerPoint dropped into the real renderer uploads in chunks and sends a small verified reference.');
+
   const beforeDoctor = sent.length;
   let repair;
   let phase = 'preparing';
@@ -1251,11 +1482,15 @@ try {
   await until(() => evaluate(`[...document.querySelectorAll('.tree-row.folder')].some(b=>b.textContent==='nested')`));
   assert.equal(await evaluate(`!!document.querySelector('.explorer-actions')`), false, 'no duplicate toolbar');
   assert.equal(await evaluate(`document.querySelector('.git-status-detail').textContent`), 'Unknown', 'older computers never imply zero outgoing commits');
+  await evaluate(`document.querySelector('[aria-label^="Toggle worktrees"]').click()`);
+  await until(() => evaluate(`!!document.querySelector('.sidebar')`));
   fixtureChanges = { ...fixtureChanges, branch: 'feature/long-branch-for-sidebar-layout', upstream: 'origin/main', ahead: 3, behind: 2 };
   const readsBeforeRefresh = gitReads;
   await evaluate(`document.dispatchEvent(new Event('visibilitychange'))`);
   await until(() => evaluate(`!!document.querySelector('[aria-label="3 unpushed commits"]') && !!document.querySelector('[aria-label="2 incoming commits"]')`));
   assert.ok(gitReads > readsBeforeRefresh, 'returning to the app rereads Git status');
+  await until(() => evaluate(`document.querySelector('.workspace-row.selected .main-branch')?.textContent === 'feature/long-branch-for-sidebar-layout'`));
+  assert.ok(await evaluate(`document.querySelector('.workspace-row.selected .workspace-select').getAttribute('aria-label').includes('branch feature/long-branch-for-sidebar-layout')`));
   assert.equal(await evaluate(`document.querySelector('.git-status-footer button')`), null, 'status footer has no misleading sync action');
   for (const width of [230, 440]) {
     await evaluate(`document.querySelector('.explorer-sidebar').style.width='${width}px'`);
@@ -1264,6 +1499,8 @@ try {
   fixtureChanges = { branch: 'main', head: 'fixture', files: [], upstream: null };
   await evaluate(`document.dispatchEvent(new Event('visibilitychange'))`);
   await until(() => evaluate(`document.querySelector('.git-status-detail')?.textContent==='No upstream'`));
+  await until(() => evaluate(`document.querySelector('.workspace-row.selected .main-branch')?.textContent === 'main'`));
+  await evaluate(`document.querySelector('[aria-label^="Toggle worktrees"]').click()`);
   assert.equal(await evaluate(`!!document.querySelector('.git-status-counts')`), false);
   fixtureChanges = { ...fixtureChanges, upstream: 'origin/main', ahead: 3, behind: 2 };
   await evaluate(`document.dispatchEvent(new Event('visibilitychange'))`);
@@ -1327,17 +1564,24 @@ try {
   connection.view.presence.runtime.features.push('mcp-status'); workbench.reconcile();
   await evaluate(`document.querySelector('[aria-label="MCP connections"]').click()`);
   await until(() => mcpRequests.length === 1);
-  await until(() => evaluate(`!!document.querySelector('.composer-mcp-loading canvas')`));
-  assert.equal(await evaluate(`document.querySelector('.composer-mcp-loading canvas').getBoundingClientRect().width`), 160);
+  await until(() => evaluate(`!!document.querySelector('.composer-mcp-trigger canvas')`));
+  assert.equal(await evaluate(`document.querySelector('.composer-mcp-trigger canvas').getBoundingClientRect().width`), 20);
   assert.equal(mcpRequests[0].request.context.repoId, 'fixture/repo');
-  assert.equal(await evaluate(`document.activeElement === document.querySelector('.composer-mcp-popover')`), true, 'loading keeps keyboard focus on the stable dialog');
-  assert.equal(await evaluate(`!!document.querySelector('[aria-label="Refresh MCP connections"]')`), false, 'the globe is the only initial loading indicator');
-  const mcpClip = await evaluate(`(() => {const r=document.querySelector('.composer-mcp-popover').getBoundingClientRect();return {x:r.x,y:r.y,width:r.width,height:r.height,scale:1}})()`);
-  const loadingShot = await call('Page.captureScreenshot', { format: 'png', clip: mcpClip });
+  assert.equal(await evaluate(`!!document.querySelector('.composer-mcp-popover')`), false, 'initial check stays in the connector button');
+  assert.equal(await evaluate(`document.querySelector('.composer-mcp-trigger').getAttribute('aria-busy')`), 'true');
+  await quickOpenKey('Escape', 'Escape', 27);
+  await until(() => evaluate(`!document.querySelector('.composer-mcp-trigger canvas')`));
+  await evaluate(`document.querySelector('[aria-label="MCP connections"]').click()`);
+  await until(() => evaluate(`!!document.querySelector('.composer-mcp-trigger canvas')`));
+  assert.equal(mcpRequests.length, 1, 'reopening during discovery shares the pending request');
+  const loadingShot = await call('Page.captureScreenshot', { format: 'png' });
   await writeFile(path.join(output, 'mcp-loading.png'), Buffer.from(loadingShot.data, 'base64'));
-  mcpRequests[0].resolve([{ name: 'Lucidity', status: 'connected', toolCount: 48 }, { name: 'Figma', status: 'needs-auth' }, { name: 'Offline server', status: 'failed' }]);
+  mcpRequests[0].resolve([{ name: 'Figma', status: 'needs-auth' }, { name: 'Lucidity', status: 'connected', toolCount: 48 }, { name: 'Offline server', status: 'failed' }, { name: 'Docs', status: 'connected', toolCount: 8 }]);
   await until(() => evaluate(`document.querySelector('.composer-mcp-content')?.textContent.includes('48 tools')`));
-  assert.equal(await evaluate(`document.querySelectorAll('.composer-mcp-status.connected').length`), 1);
+  assert.equal(await evaluate(`document.querySelectorAll('.composer-mcp-status.connected').length`), 2);
+  assert.deepEqual(await evaluate(`Array.from(document.querySelectorAll('.composer-mcp-name'), item => item.textContent)`), ['Lucidity', 'Docs', 'Figma', 'Offline server']);
+  assert.equal(await evaluate(`document.activeElement === document.querySelector('.composer-mcp-popover')`), true, 'results receive dialog focus');
+  assert.equal(await evaluate(`!!document.querySelector('.composer-mcp-trigger canvas')`), false);
   const readyShot = await call('Page.captureScreenshot', { format: 'png' });
   await writeFile(path.join(output, 'mcp-ready.png'), Buffer.from(readyShot.data, 'base64'));
   await quickOpenKey('Escape', 'Escape', 27);
@@ -1383,7 +1627,7 @@ try {
   await call('Input.dispatchMouseEvent', { type: 'mousePressed', x: 5, y: 5, button: 'left', clickCount: 1 });
   await call('Input.dispatchMouseEvent', { type: 'mouseReleased', x: 5, y: 5, button: 'left', clickCount: 1 });
   await until(() => evaluate(`!document.querySelector('.composer-mcp-popover')`));
-  console.log('PASS: MCP initial loading, cached reopening, small refresh spinner, pending deduplication, retained error data, empty results, reconnect isolation and dismissal.');
+  console.log('PASS: MCP button loading, connected-first sorting, cancel/reopen while pending, cached reopening, small refresh spinner, pending deduplication, retained error data, empty results, reconnect isolation and dismissal.');
   console.log('PASS: branch and outgoing/incoming counts, unknown/no-upstream states, automatic refresh, error retry and narrow footer layout.');
   const explorerShot = await call('Page.captureScreenshot', { format: 'png' });
   await writeFile(path.join(output, 'explorer.png'), Buffer.from(explorerShot.data, 'base64'));
@@ -1397,6 +1641,7 @@ try {
   console.log(`PASS: Enter showed the pending message in ${sendVisibleMs.toFixed(1)}ms while history and acceptance were held; no duplicate send.`);
 } catch (error) {
   console.error('Composer regression failed:', error);
+  await captureFailure?.().catch(() => {});
   throw error;
 } finally {
   hold = false; release?.(); workbench.close(); socket?.close();

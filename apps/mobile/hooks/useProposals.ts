@@ -15,7 +15,6 @@ export function usePendingProposals() {
     enabled: !!storage.data,
     networkMode: 'always',
     queryFn: async () => {
-      if (!storage.private) return proposalsApi.list('pending');
       if (!storage.data?.vault)
         throw new Error('Reconnect your private Journal to see its suggestions.');
       const local = await storage.data.vault.proposals();
@@ -31,7 +30,7 @@ export function usePendingProposals() {
   });
   return {
     ...query,
-    data: !query.isError && (!storage.private || storage.ready) ? query.data : undefined,
+    data: !query.isError && storage.ready ? query.data : undefined,
   };
 }
 

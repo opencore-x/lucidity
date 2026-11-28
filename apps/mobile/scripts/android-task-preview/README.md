@@ -80,3 +80,11 @@ large text, and physical-device visual acceptance were not exercised in this pas
 The fixed-footer follow-up also checks that the list viewport ends above the action buttons before and after scrolling. It passed in both themes on the same iPhone simulator on 10 November 2026; the latest captures supersede the earlier floating footer.
 
 The final 10 November correction supersedes the fixed footer: Report and Delete now scroll with the end of the task list. `testTaskFooterIcons` checks that they start offscreen, become reachable at the end and disappear when scrolling back, while retaining touch-target, theme, read-only and comment-keyboard checks. This passed on the same iPhone simulator; mobile types, focused lint (existing warnings only) and the Android preview bundle also passed.
+
+The 23 November iPhone comment shortcut correction moves the icon into the
+transparent list overlay on the left. `testTaskFooterIcons` now checks its initial
+hidden state, reveal before reaching the end actions, left alignment, minimum
+touch target, stable vertical position during further scrolling and the list
+extending behind it. The revised native assertions have not been run: this
+checkout has no configured iOS simulator device/development client. Earlier
+native passes do not validate this changed layout.

@@ -1,10 +1,18 @@
 import type { ProviderHealth } from '@lucidity/shared';
 import type { AgentExecutor, ExecutorRunInput, ProviderRunRef, ProviderInspection } from './types.js';
+import { ProviderError } from './providerError.js';
 
 export function providerFailure(
   error: unknown,
 ): Pick<ProviderHealth, 'auth' | 'allowance' | 'problem'> | undefined {
-  const message = error instanceof Error ? error.message : String(error);
+  if (error instanceof ProviderError && error.kind) {
+    if (error.kind === 'usage_limit') return { auth: 'authenticated', allowance: 'exhausted', problem: 'allowance' };
+    if (error.kind === 'sign_in') return { auth: 'login_required', allowance: 'unknown', problem: 'login' };
+    return undefined;
+  }
+  // Errors without a structured type still fall back to their wording.
+  const cause = error instanceof Error && error.cause instanceof Error ? ` ${error.cause.message}` : '';
+  const message = (error instanceof Error ? error.message : String(error)) + cause;
   if (
     /quota|rate.?limit|usage.?limit|allowance|insufficient.*credit|limit.*reached/i.test(
       message,
@@ -130,6 +138,7 @@ export class HealthAwareExecutor implements AgentExecutor {
       throw error;
     }
   }
+  steeringState(id: string) { return this.executor.steeringState?.(id) ?? 'unknown'; }
   steer(requestId: string, text: string, images?: ExecutorRunInput['images']) {
     if (!this.executor.steer)
       return Promise.reject(new Error('Steering is unavailable.'));

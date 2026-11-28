@@ -23,17 +23,20 @@ function fixture(t) {
   const manifest = {
     name: '@opencorelabs/lucidity',
     version: '1.2.3',
+    license: 'SEE LICENSE IN LICENSE',
     repository: { url: 'git+https://github.com/opencore-x/lucidity.git' },
   };
   write('npm/package.json', JSON.stringify(manifest));
   write('package/package.json', JSON.stringify(manifest));
   for (const path of [
     'dist/assets/speech/lucidity-speech',
-    'native/speech/Sources/lucidity-speech/Speech.swift',
-    'native/speech/Package.resolved',
+    'LICENSE',
+    'vendor/runtime/dist/executor/codexProtocol/LICENSE',
+    'vendor/shared/dist/thinking-orb/ATTRIBUTION.md',
     'dist/assets/speech/licenses/FluidAudio/LICENSE',
   ])
     write(`package/${path}`, 'fixture');
+  write('npm/LICENSE', 'fixture');
   const archive = join(root, 'dist/npm/opencorelabs-lucidity-1.2.3.tgz');
   function pack() {
     mkdirSync(dirname(archive), { recursive: true });
@@ -74,6 +77,7 @@ test('rejects a valid tarball belonging to another package or release', (t) => {
   for (const change of [
     { name: '@someone/else' },
     { version: '1.2.2' },
+    { license: 'AGPL-3.0-only' },
     { repository: { url: 'https://github.com/another/repo' } },
   ]) {
     write('package/package.json', JSON.stringify({ ...manifest, ...change }));
@@ -96,4 +100,16 @@ test('refuses to publish the Linux check archive without the speech helper', (t)
     () => checkArchive('1.2.3', root),
     /missing dist\/assets\/speech\/lucidity-speech/,
   );
+});
+
+
+test('refuses source-bearing archives and mismatched license text', t => {
+  const { root, write, pack } = fixture(t);
+  write('package/vendor/runtime/src/prompts.ts', 'private');
+  pack();
+  assert.throws(() => checkArchive('1.2.3', root), /Lucidity source/);
+  rmSync(join(root, 'package/vendor/runtime/src'), { recursive: true });
+  write('package/LICENSE', 'old license');
+  pack();
+  assert.throws(() => checkArchive('1.2.3', root), /license differs/);
 });

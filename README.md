@@ -2,7 +2,7 @@
 
 > Your personal assistant. The interesting part is what happens when two of them meet.
 
-[![License](https://img.shields.io/badge/license-AGPL--3.0%20%2F%20Commercial-blue)](LICENSE) · [lucidity.my](https://lucidity.my)
+[![License](https://img.shields.io/badge/license-Commercial-blue)](LICENSE) · [lucidity.my](https://lucidity.my)
 
 **Status:** Active development, building in public. Some of what's described below works today; some is documented design that hasn't shipped yet. See [Shipped](#shipped) and [On the roadmap](#on-the-roadmap) for the honest split.
 
@@ -122,7 +122,7 @@ buildBriefingPrompt(userId) → { messages, tools, schema }
 
 - **Free / self-host**: MCP + local daemon on your always-on hardware (Mac mini, VPS, Docker host). Uses your existing Claude or ChatGPT subscription.
 - **Pro tier** (price TBD): Lucidity-hosted always-on agent for users without local always-on infra.
-- **Clients**: mobile, a desktop app, and a `lucidity` CLI. Lucidity Code connects to the same paired daemon as mobile: execution, worktrees and provider sessions stay on that computer while macOS and Windows clients resume the saved work. Desktop sign-in is required.
+- **Clients**: mobile, a desktop app, and a `lucidity` CLI. Lucidity Build connects to the same paired daemon as mobile: execution, worktrees and provider sessions stay on that computer while macOS and Windows clients resume the saved work. Desktop sign-in is required.
 
 ## Connect your AI (BYOAI)
 
@@ -179,11 +179,11 @@ apps/
   mobile/     Expo React Native app
   web/        TanStack Start web app
 packages/
-  db/                  Drizzle ORM schema + migrations  [AGPL-3.0]
-  shared/              Zod schemas and TypeScript types [AGPL-3.0]
-  mcp-server/          MCP server for AI clients        [AGPL-3.0]
-  eslint-config/       Shared ESLint config             [MIT]
-  typescript-config/   Shared tsconfig                  [MIT]
+  db/                  Drizzle ORM schema + migrations  [Commercial]
+  shared/              Zod schemas and TypeScript types [Commercial]
+  mcp-server/          MCP server for AI clients        [Commercial]
+  eslint-config/       Shared ESLint config             [Commercial]
+  typescript-config/   Shared tsconfig                  [Commercial]
 ```
 
 ## Development
@@ -227,13 +227,13 @@ Single `.env` file at the monorepo root. Copy `.env.example` and fill in:
 
 ## Licensing
 
-Per-folder licensing, same pattern as Cal.com, Sentry, Plausible, and PostHog:
+Lucidity-owned code, including the daemon, runtime, shared libraries, applications
+and tooling, uses the **Lucidity Commercial License**. Third-party code, fonts,
+icons and dependencies retain their own licenses and notices. Previously
+published versions retain their original licenses.
 
-- **Runtime** (`packages/mcp-server`, `packages/shared`, `packages/db`) → **AGPL-3.0**. Auditable, self-hostable.
-- **Product** (`apps/api`, `apps/web`, `apps/mobile`) → **Lucidity Commercial License**. Source-available; not redistributable; not for commercial hosting.
-- **Tooling configs** (`packages/eslint-config`, `packages/typescript-config`) → **MIT**.
-
-Full details: [`LICENSE`](LICENSE) and per-folder `LICENSE` files.
+Full terms: [`LICENSE`](LICENSE). The [license audit](docs/license-audit.md)
+records coverage, preserved third-party terms and release limitations.
 
 ## Contact
 

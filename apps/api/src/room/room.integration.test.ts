@@ -73,14 +73,14 @@ after(() => {
 function connect(
   role: 'phone' | 'daemon',
   userId: string,
-  device?: { id: string; takeover?: boolean; observe?: boolean; explicitControl?: boolean; automaticControl?: boolean; name?: string; kind?: string },
+  device?: { id: string; takeover?: boolean; observe?: boolean; explicitControl?: boolean; automaticControl?: boolean; name?: string; kind?: string; localComputerId?: string },
   key?: string,
 ) {
   const q = device
     ? `&device=${device.id}${device.takeover ? '&takeover=1' : ''}${device.observe ? '&observe=1' : ''}${device.explicitControl ? '&control=explicit' : ''}${device.automaticControl ? '&control=automatic' : ''}${device.name ? `&deviceName=${encodeURIComponent(device.name)}&deviceKind=${device.kind}` : ''}`
     : '';
   const ws = new WebSocket(
-    `ws://127.0.0.1:${port}/api/room?role=${role}&userId=${userId}${q}`,
+    `ws://127.0.0.1:${port}/api/room?role=${role}&userId=${userId}${q}${device?.localComputerId ? `&localComputerId=${encodeURIComponent(device.localComputerId)}` : ''}`,
     key ? { headers: { Authorization: `Bearer ${key}` } } : undefined,
   );
   const inbox: string[] = [];
@@ -96,7 +96,7 @@ function connect(
 }
 
 test('presence identifies the controller and broadcasts an observer rename without taking control', async t => {
-  const mac = connect('phone', 'named-devices', { id: 'mac', name: 'Mac mini', kind: 'desktop' });
+  const mac = connect('phone', 'named-devices', { id: 'mac', name: 'Mac mini', kind: 'desktop', localComputerId: 'mac-service' });
   await mac.open;
   const ipad = connect('phone', 'named-devices', { id: 'ipad', name: 'iPad', kind: 'tablet', observe: true });
   const daemon = connect('daemon', 'named-devices');
@@ -107,11 +107,17 @@ test('presence identifies the controller and broadcasts an observer rename witho
   assert.equal(presence(ipad).controllerId, 'mac');
   assert.equal(presence(ipad).deviceId, 'ipad');
   assert.equal(presence(ipad).readOnly, true);
+  assert.equal(presence(ipad).devices.find((d: {id: string}) => d.id === 'mac').localComputerId, 'mac-service');
   ipad.ws.send(JSON.stringify({ type: 'client_hello', id: 'mac', name: 'Travel iPad', kind: 'tablet' }));
   await waitFor(() => presence(mac)?.devices?.find((d: {id: string}) => d.id === 'ipad')?.name === 'Travel iPad');
   assert.equal(presence(mac).devices.find((d: {id: string}) => d.id === 'mac').name, 'Mac mini');
   assert.equal(presence(mac).controllerId, 'mac');
   assert.equal(daemon.inbox.some(frame => frame.includes('client_hello')), false);
+  mac.ws.send(JSON.stringify({ type: 'client_hello', name: 'Mac mini', kind: 'desktop', localComputerId: 'new-service' }));
+  await waitFor(() => presence(ipad)?.devices?.find((d: {id: string}) => d.id === 'mac')?.localComputerId === 'new-service');
+  assert.equal(presence(ipad).controllerId, 'mac', 'display association never transfers control');
+  mac.ws.send(JSON.stringify({ type: 'client_hello', name: 'Mac mini', kind: 'desktop' }));
+  await waitFor(() => !presence(ipad)?.devices?.find((d: {id: string}) => d.id === 'mac')?.localComputerId);
   ipad.ws.close();
   await waitFor(() => presence(mac)?.devices?.find((d: {id: string}) => d.id === 'ipad')?.connected === false);
 });

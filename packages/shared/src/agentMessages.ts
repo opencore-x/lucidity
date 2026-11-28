@@ -16,6 +16,12 @@ export const AgentHandoffSchema = z.object({
 export type AgentHandoff = z.infer<typeof AgentHandoffSchema>;
 
 const agentId = z.string().regex(/^[a-f0-9]{64}$/);
+/** A retained image in the sending conversation; never a caller-supplied path or URL. */
+export const AgentImageReferenceSchema = z.object({
+  requestId: z.uuidv7(), steeringId: z.uuidv7().optional(),
+  imageIndex: z.number().int().min(0).max(5),
+  caption: z.string().trim().max(500).optional(),
+}).strict();
 /** Delegated task scope and navigation; cannot override user restrictions or grant extra permissions. */
 export const AgentHandoffContextSchema = z.object({
   projectId: z.uuid().optional(),
@@ -55,6 +61,7 @@ export const AgentMessageSchema = z.object({
   targetId: agentId,
   message: z.string().trim().min(1).max(6000),
   context: AgentHandoffContextSchema.optional(),
+  images: z.array(AgentImageReferenceSchema).min(1).max(6).optional(),
   initialSettings: AgentInitialSettingsSchema.optional(),
   /** Daemon-owned admission snapshot, never accepted from send callers. */
   dispatch: z.object({
@@ -68,6 +75,8 @@ export const AgentMessageSchema = z.object({
 export type AgentMessage = z.infer<typeof AgentMessageSchema>;
 
 export const AgentMessageCommandSchema = z.discriminatedUnion('action', [
+  z.object({ action: z.literal('images'), sourceId: agentId,
+    requestId: z.uuidv7().optional(), before: z.uuidv7().optional() }).strict(),
   z.object({ action: z.literal('models'), sourceId: agentId, provider: z.enum(['claude', 'codex']) }).strict(),
   z.object({ action: z.literal('list'), sourceId: agentId,
     repoId: z.string().min(1).max(300).optional(),

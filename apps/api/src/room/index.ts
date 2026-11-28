@@ -246,7 +246,7 @@ export function createRoomHandler(
     // Which device this is, and whether it's claiming the room from another one (#221).
     // The phone sends a stable per-install id; `takeover` is its "Use here" button.
     const deviceId = c.req.query('device')?.slice(0, 128);
-    const profile = ControlDeviceProfileSchema.safeParse({ name: c.req.query('deviceName'), kind: c.req.query('deviceKind') });
+    const profile = ControlDeviceProfileSchema.safeParse({ name: c.req.query('deviceName'), kind: c.req.query('deviceKind'), localComputerId: c.req.query('localComputerId') });
     const releaseId = c.req.query('release');
     const takeover = c.req.query('takeover') === '1';
     const observeOnly = c.req.query('observe') === '1';

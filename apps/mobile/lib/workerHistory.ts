@@ -1,10 +1,11 @@
-import { applyTurnTiming } from '@lucidity/shared';
+import { ChatAttachmentSchema, withAttachment, applyTurnTiming, providerFailureFromFrame } from '@lucidity/shared';
 import { CodingProgressSchema, ArtifactSchema, withArtifact } from '@lucidity/shared';
 import { compactDiff, type DiffChanges } from './diffChanges';
 import type { WorkspaceRun, WorkspaceSnapshot } from '@lucidity/shared';
 import type { AskMessage } from '@/hooks/useLucidAsk';
 import { PROVIDER_NAMES } from './providerHandoff';
 import { workingLogText } from './workingLog';
+import { anchorSteering } from './chat-transcript';
 
 /** Rebuild a turn from the same sequenced events used for live delivery. */
 export function workerRunMessages(
@@ -19,6 +20,7 @@ export function workerRunMessages(
     (at > 0 && cached[at - 1]?.role === 'user' ? cached[at - 1] : undefined) ??
     { id: `${run.requestId}:user`, requestId: run.requestId, role: 'user' as const, text: run.prompt };
   if (run.agentHandoff) question = { ...question, text: run.agentHandoff.message, agentHandoff: run.agentHandoff };
+  if (run.attachments) question = { ...question, attachments: run.attachments.reduce(withAttachment, question.attachments ?? []), images: undefined };
   const terminal = run.frames.at(-1);
   if (terminal?.type === 'cancelled' && terminal.queueAction === 'cancel') return [];
   if (terminal?.type === 'cancelled' && terminal.queueAction === 'steer') return [question];
@@ -27,13 +29,34 @@ export function workerRunMessages(
     role: 'lucid',
     requestId: run.requestId,
     text: '',
+    ...(previous?.attachments ? { attachments: previous.attachments } : {}),
     state: 'queued',
     ...(run.agentHandoff ? { agentHandoff: run.agentHandoff } : {}),
     ...(previous?.submittedWhileIdle !== undefined ? { submittedWhileIdle: previous.submittedWhileIdle } : {}),
   };
+  const fallbackSeq = Number(run.frames.findLast(frame => !['done', 'error', 'cancelled'].includes(String(frame.type)))?.seq ?? 0);
+  const instructions = [...(run.steering ?? [])].sort((a, b) => (a.afterSeq ?? fallbackSeq) - (b.afterSeq ?? fallbackSeq));
+  const corrections: AskMessage[] = [];
+  const matched = new Set<string>();
+  let nextInstruction = 0;
+  const captureSteering = (seq: number) => {
+    while (nextInstruction < instructions.length && (instructions[nextInstruction].afterSeq ?? fallbackSeq) < seq) {
+      const instruction = instructions[nextInstruction++];
+      const local = cached.find(item => item.role === 'user' && item.requestId === instruction.id) ??
+        cached.find(item => !item.requestId && !matched.has(item.id) && item.steering?.targetId === run.requestId &&
+          item.text === instruction.prompt && item.steering.beforeText === message.text);
+      if (local) matched.add(local.id);
+      corrections.push(anchorSteering({ ...local, id: local?.id ?? `${instruction.id}:user`, requestId: instruction.id,
+        role: 'user', text: instruction.agentHandoff?.message ?? instruction.prompt,
+        ...(instruction.agentHandoff ? { agentHandoff: instruction.agentHandoff } : {}),
+        ...(instruction.attachments ? { attachments: instruction.attachments.reduce(withAttachment, local?.attachments ?? []), attachmentRequestId: run.requestId, images: undefined } : {}),
+      }, message));
+    }
+  };
   for (const frame of run.frames) {
     const seq = typeof frame.seq === 'number' ? frame.seq : 0;
     if (seq <= (message.lastSeq ?? 0)) continue;
+    captureSteering(seq);
     message.lastSeq = seq;
     message = applyTurnTiming(message, frame);
     if (frame.type === 'compaction') message.compacting = frame.phase === 'start';
@@ -41,6 +64,14 @@ export function workerRunMessages(
     if (frame.type === 'coding_progress') {
       const progress = CodingProgressSchema.safeParse(frame.progress);
       if (progress.success) message.progress = progress.data;
+    }
+    if (frame.type === 'accepted' && Array.isArray(frame.attachments)) {
+      const refs = ChatAttachmentSchema.array().safeParse(frame.attachments);
+      if (refs.success) question = { ...question, attachments: refs.data.reduce((all, attachment) => withAttachment(all, attachment), question.attachments ?? []), images: undefined };
+    }
+    if (frame.type === 'attachment') {
+      const parsed = ChatAttachmentSchema.safeParse(frame.attachment);
+      if (parsed.success) message.attachments = withAttachment(message.attachments, parsed.data);
     }
     if (frame.type === 'artifact') {
       const parsed = ArtifactSchema.safeParse(frame.artifact);
@@ -99,11 +130,13 @@ export function workerRunMessages(
     if (frame.type === 'error' || frame.type === 'cancelled') {
       message.state = frame.type === 'error' ? 'error' : 'cancelled';
       message.errorCode = typeof frame.code === 'string' ? frame.code : undefined;
+      message.failure = frame.type === 'error' ? providerFailureFromFrame(frame) : undefined;
       message.note =
         typeof frame.message === 'string' ? frame.message : undefined;
       message.approvals = undefined;
     }
   }
+  captureSteering(Infinity);
   if (previous && (previous.lastSeq ?? 0) > (message.lastSeq ?? 0))
     message = previous;
   if (run.agentHandoff) message = { ...message, agentHandoff: run.agentHandoff };
@@ -111,6 +144,7 @@ export function workerRunMessages(
     ...(run.handoff ? [{ id: `${run.requestId}:handoff`, role: 'notice' as const, text: `Continuing with ${PROVIDER_NAMES[run.handoff.to]}.`, handoff: run.handoff }] : []),
     question,
     message,
+    ...corrections,
   ];
 }
 
@@ -131,16 +165,18 @@ const timedRequestId = (id: string | undefined): id is string =>
 export function workerHistory(
   snapshot: WorkspaceSnapshot,
   cached: AskMessage[],
+  computerId?: string,
 ): AskMessage[] {
   const runs = snapshot.runs ?? [];
-  const covered = new Set(runs.map((run) => run.requestId));
+  const anchored = new Set(runs.flatMap(run => (run.steering ?? []).map(instruction => instruction.id)));
+  const covered = new Set([...runs.map((run) => run.requestId), ...anchored]);
   const legacy = (snapshot.legacyMessages ?? []) as AskMessage[];
   const messages = legacy.filter(
     (m, i) =>
       !covered.has(m.requestId ?? '') &&
-      !(m.role === 'user' && covered.has(legacy[i + 1]?.requestId ?? '')),
+      !(m.role === 'user' && legacy[i + 1]?.role === 'lucid' && covered.has(legacy[i + 1]?.requestId ?? '')),
   );
-  messages.push(...runs.flatMap((run) => workerRunMessages(run, cached)));
+  messages.push(...runs.filter(run => !anchored.has(run.requestId)).flatMap((run) => workerRunMessages(run, cached)));
   const known = new Set(messages.map((m) => m.id));
   for (let i = 0; i < cached.length; i++) {
     const m = cached[i]!;
@@ -148,7 +184,7 @@ export function workerHistory(
     if ((nextRequest && covered.has(nextRequest)) ||
       known.has(m.id) ||
       covered.has(m.requestId ?? '') ||
-      (m.role === 'user' && covered.has(cached[i + 1]?.requestId ?? ''))
+      (m.role === 'user' && cached[i + 1]?.role === 'lucid' && covered.has(cached[i + 1]?.requestId ?? ''))
     )
       continue;
     // Rejected sends have no daemon run. Appending them after all durable runs makes
@@ -168,5 +204,5 @@ export function workerHistory(
     messages.splice(before < 0 ? messages.length : before, 0, m);
     known.add(m.id);
   }
-  return messages;
+  return computerId ? messages.map(m => m.attachments ? { ...m, attachmentComputerId: computerId } : m) : messages;
 }

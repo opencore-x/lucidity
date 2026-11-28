@@ -59,3 +59,22 @@ test('development checkouts stay unmanaged and newer versions never downgrade', 
   assert.throws(() => decideDaemonUpdate(manifest, { ...installed, channel: 'beta' }));
   assert.throws(() => decideDaemonUpdate(manifest, { ...installed, rolloutBucket: NaN }));
 });
+
+
+test('complete runtime archives bind each platform to a signed direct download', () => {
+  const archive = { archiveUrl: 'https://updates.example.com/daemon/darwin-arm64.tgz',
+    integrity: manifest.release!.integrity, bytes: 700 * 1024 * 1024 };
+  const release = { ...manifest.release!, platforms: ['darwin-arm64'], runtimeArchives: { 'darwin-arm64': archive } };
+  const parse = (patch: object) => DaemonReleaseManifestSchema.safeParse({ ...manifest, release: { ...release, ...patch } }).success;
+  assert.equal(parse({}), true);
+  assert.equal(parse({ runtimeArchives: {} }), false);
+  assert.equal(parse({ platforms: ['darwin-arm64', 'win32-x64'] }), false);
+  assert.equal(parse({ platforms: ['darwin-arm64', 'darwin-arm64'] }), false);
+  assert.equal(parse({ runtimeArchives: { ...release.runtimeArchives, 'linux-x64': archive } }), false);
+  for (const url of ['http://updates.example.com/x.tgz', 'https://user:secret@updates.example.com/x.tgz',
+    'https://updates.example.com/x.tgz?token=secret', 'https://updates.example.com/x.tgz#fragment',
+    manifest.release!.archiveUrl, 'file:///tmp/x.tgz'])
+    assert.equal(parse({ runtimeArchives: { 'darwin-arm64': { ...archive, archiveUrl: url } } }), false);
+  for (const patch of [{ bytes: 0 }, { bytes: 1024 ** 3 + 1 }, { integrity: 'unchecked' }])
+    assert.equal(parse({ runtimeArchives: { 'darwin-arm64': { ...archive, ...patch } } }), false);
+});

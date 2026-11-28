@@ -1,6 +1,6 @@
 import { ClaudeSession } from './claudeSession.js';
 import { RetainedSessions, sessionBindingFingerprint, reportSession, type SessionRetention, type SessionObserver } from './sessionRetention.js';
-import { artifactFromToolResult } from '@lucidity/shared';
+import { attachmentFromToolResult } from '@lucidity/shared';
 import { claudeUsage } from './usage.js';
 import {
   findAgentCommand,
@@ -15,8 +15,27 @@ import {
   type Query,
   type SDKUserMessage,
   type AccountInfo,
+  type SDKAssistantMessageError,
 } from '@anthropic-ai/claude-agent-sdk';
+import type { ProviderErrorKind } from '@lucidity/shared';
+import { ProviderError } from './providerError.js';
 import { stripUnsafeEnv } from './claudeCode.js';
+
+export function claudeErrorKind(error: SDKAssistantMessageError | undefined): ProviderErrorKind | undefined {
+  switch (error) {
+    case 'authentication_failed':
+    case 'oauth_org_not_allowed':
+    case 'verification_required':
+    case 'cloud_credential_error': return 'sign_in';
+    // Same as the wording check this replaces, which read rate limits as an exhausted allowance.
+    case 'rate_limit':
+    case 'billing_error': return 'usage_limit';
+    case 'overloaded':
+    case 'server_error': return 'busy';
+    case 'model_not_found': return 'model_unavailable';
+    default: return undefined;
+  }
+}
 import { AsyncQueue } from './asyncQueue.js';
 import { LiveTurns } from './liveTurns.js';
 import { inheritsCodingIntegrations } from './integrations.js';
@@ -28,7 +47,7 @@ import type {
   ExecutorModel,
 } from './types.js';
 
-export const CLAUDE_AGENT_SDK_VERSION = '0.3.287';
+export const CLAUDE_AGENT_SDK_VERSION = '0.3.332';
 const INTERACTIVE_TOOLS = ['AskUserQuestion', 'EnterPlanMode', 'ExitPlanMode'];
 const WRITE_TOOLS = ['Bash', 'Write', 'Edit', 'NotebookEdit'];
 
@@ -76,6 +95,7 @@ function message(
 export function claudeAgentOptions(
   input: ExecutorRunInput,
   oauthToken?: string,
+  configDirectory?: string,
 ): Options {
   if (input.isolateContext && (input.resume || input.permissionMode || input.readTools?.length || input.allowedTools?.length || (!input.noTools && !input.mcp)))
     throw new Error('Isolated context requires a fresh session with only explicit MCP tools.');
@@ -91,9 +111,14 @@ export function claudeAgentOptions(
         }
       ).mcpServers
     : {};
+  const env = { ...claudeSubscriptionEnv(oauthToken), ...input.env };
+  if (configDirectory) {
+    for (const key of ['CLAUDE_CODE_OAUTH_TOKEN', 'CLAUDE_CODE_OAUTH_TOKEN_FILE_DESCRIPTOR', 'ANTHROPIC_API_KEY', 'ANTHROPIC_AUTH_TOKEN', 'ANTHROPIC_BASE_URL', 'CLAUDE_CODE_USE_BEDROCK', 'CLAUDE_CODE_USE_VERTEX', 'CLAUDE_CODE_USE_FOUNDRY']) delete env[key];
+    env.CLAUDE_CONFIG_DIR = configDirectory;
+  }
   return {
     cwd: input.cwd,
-    env: { ...claudeSubscriptionEnv(oauthToken), ...input.env,
+    env: { ...env,
       ...(input.isolateContext ? { CLAUDE_CODE_DISABLE_AUTO_MEMORY: '1' } : {}) },
     model: input.model,
     effort: input.effort as Options['effort'],
@@ -112,6 +137,7 @@ export function claudeAgentOptions(
         : [],
     strictMcpConfig: !inheritsCodingIntegrations(input),
     mcpServers,
+    mcpServersDelivery: 'initialize',
     permissionMode: input.permissionMode ?? 'default',
     allowDangerouslySkipPermissions:
       input.permissionMode === 'bypassPermissions',
@@ -210,12 +236,13 @@ export class ClaudeAgentExecutor implements AgentExecutor {
   readonly strictResume = true;
   readonly recoveryCapability = 'completion-receipt';
   async inspect(): Promise<import('./types.js').ProviderInspection> {
-    return { status: 'unsupported', reason: 'Claude SDK 0.3.287 history contains messages, not a durable run-completion receipt. Partial text cannot establish completion.' };
+    return { status: 'unsupported', reason: 'Claude SDK 0.3.332 history contains messages, not a durable run-completion receipt. Partial text cannot establish completion.' };
   }
   private readonly turns = new LiveTurns();
   private readonly sessions: RetainedSessions<ClaudeSession>;
   constructor(
     private readonly options: {
+      configDirectory?: string;
       oauthToken?: string;
       sessionRetention?: SessionRetention;
       onSessionEvent?: SessionObserver;
@@ -227,6 +254,7 @@ export class ClaudeAgentExecutor implements AgentExecutor {
     this.sessions = new RetainedSessions((s) => s.close(), (s) => s.isConnected, options.sessionRetention, options.onSessionEvent);
   }
 
+  steeringState(requestId: string) { return this.turns.state(requestId); }
   steer(requestId: string, text: string, images?: ExecutorRunInput['images']) {
     return this.turns.steer(requestId, text, images);
   }
@@ -237,11 +265,27 @@ export class ClaudeAgentExecutor implements AgentExecutor {
     await Promise.all([this.turns.dispose(), this.sessions.dispose()]);
   }
 
+  async account() {
+    const incoming = new AsyncQueue<SDKUserMessage>();
+    const abortController = new AbortController();
+    const active = (this.options.query ?? query)({ prompt: incoming, options: {
+      ...claudeAgentOptions({ userPrompt: '' }, this.options.oauthToken, this.options.configDirectory), abortController,
+    } });
+    const timer = setTimeout(() => abortController.abort(), 15_000);
+    try {
+      const account = await active.accountInfo();
+      requireClaudeSubscription(account);
+      return account;
+    } finally {
+      clearTimeout(timer); incoming.end(); abortController.abort(); active.close(); await active.return();
+    }
+  }
+
   async usage() {
     const incoming = new AsyncQueue<SDKUserMessage>();
     const abortController = new AbortController();
     const active = (this.options.query ?? query)({ prompt: incoming, options: {
-      ...claudeAgentOptions({ userPrompt: '' }, this.options.oauthToken), abortController,
+      ...claudeAgentOptions({ userPrompt: '' }, this.options.oauthToken, this.options.configDirectory), abortController,
     } });
     let timer: ReturnType<typeof setTimeout> | undefined;
     try {
@@ -272,7 +316,7 @@ export class ClaudeAgentExecutor implements AgentExecutor {
     const active = (this.options.query ?? query)({
       prompt: incoming,
       options: {
-        ...claudeAgentOptions({ userPrompt: '' }, this.options.oauthToken),
+        ...claudeAgentOptions({ userPrompt: '' }, this.options.oauthToken, this.options.configDirectory),
         abortController,
       },
     });
@@ -315,7 +359,7 @@ export class ClaudeAgentExecutor implements AgentExecutor {
     const active = (this.options.query ?? query)({
       prompt: incoming,
       options: {
-        ...claudeAgentOptions({ ...input, userPrompt: '' }, this.options.oauthToken),
+        ...claudeAgentOptions({ ...input, userPrompt: '' }, this.options.oauthToken, this.options.configDirectory),
         abortController,
       },
     });
@@ -346,7 +390,7 @@ export class ClaudeAgentExecutor implements AgentExecutor {
     const incoming = new AsyncQueue<SDKUserMessage>();
     const abortController = new AbortController();
     const active = (this.options.query ?? query)({ prompt: incoming, options: {
-      ...claudeAgentOptions({ ...input, userPrompt: '' }, this.options.oauthToken), abortController,
+      ...claudeAgentOptions({ ...input, userPrompt: '' }, this.options.oauthToken, this.options.configDirectory), abortController,
     } });
     let timer: ReturnType<typeof setTimeout> | undefined;
     try {
@@ -392,6 +436,7 @@ export class ClaudeAgentExecutor implements AgentExecutor {
     let compacted = false;
     let compacting = false;
     let cleared = false;
+    let assistantError: SDKAssistantMessageError | undefined;
     let commandName = command?.name;
     let active: Query | undefined;
     let ended = false;
@@ -413,13 +458,13 @@ export class ClaudeAgentExecutor implements AgentExecutor {
       const update = message({ userPrompt: text, images }, 'now');
       pending.add(update.uuid!);
       session!.send(update);
-    });
+    }, { waitForReady: !command });
     const toolNames = new Map<string, string>();
     let initial = message(input);
     try {
       owner.check();
       const setupStarted = performance.now();
-      const options = claudeAgentOptions(input, this.options.oauthToken);
+      const options = claudeAgentOptions(input, this.options.oauthToken, this.options.configDirectory);
       const { resume: _resume, sessionId: _id, canUseTool: _approve, ...binding } = options;
       const fingerprint = sessionBindingFingerprint(binding);
       session = await this.sessions.take(input.resume);
@@ -464,6 +509,7 @@ export class ClaudeAgentExecutor implements AgentExecutor {
       input.onRecovery?.({ turnId: initial.uuid, inspectionDisabled: !!command });
       session.send(initial);
       ready = true;
+      owner.ready();
       for await (const event of session.events()) {
         owner.check();
         if (event.type === 'system' && event.subtype === 'background_tasks_changed') {
@@ -508,6 +554,7 @@ export class ClaudeAgentExecutor implements AgentExecutor {
         }
         if (event.type === 'conversation_reset') cleared = true;
         if (event.type === 'user' && event.uuid) pending.delete(event.uuid);
+        if (event.type === 'assistant' && event.error) assistantError = event.error;
         if (event.type === 'stream_event') {
           const e = event.event;
           if (e.type === 'content_block_delta' && e.delta.type === 'text_delta')
@@ -532,8 +579,8 @@ export class ClaudeAgentExecutor implements AgentExecutor {
             if (block.type === 'tool_result') {
               const name = toolNames.get(block.tool_use_id);
               if (name === 'mcp__lucidity__attach_file' && !block.is_error) {
-                const artifact = artifactFromToolResult(block.content);
-                if (artifact) yield { type: 'artifact', artifact };
+                const attachment = attachmentFromToolResult(block.content);
+                if (attachment) yield { type: 'attachment', attachment };
               }
               if (name) {
                 yield { type: 'tool_call', name, phase: 'end', itemId: block.tool_use_id, outcome: block.is_error ? 'failed' : 'completed' };
@@ -548,9 +595,10 @@ export class ClaudeAgentExecutor implements AgentExecutor {
               event.errors.length === 1 &&
               event.errors[0] === '[ede_diagnostic] result_type=user last_content_type=n/a stop_reason=null') continue;
           if (event.subtype !== 'success' || event.is_error) {
-            throw new Error(
+            throw new ProviderError(
               (event.subtype === 'success' ? event.result : event.errors.join('\n')) ||
               `Claude turn ended with ${event.subtype}.`,
+              { kind: claudeErrorKind(assistantError), provider: 'claude' },
             );
           }
           // A late priority message may become a subsequent loop in this same SDK

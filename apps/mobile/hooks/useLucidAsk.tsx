@@ -1,3 +1,4 @@
+import { withAttachment, type ChatAttachment, type ProviderFailure } from '@lucidity/shared';
 import { hasTurnBody, needsReplyRecovery, restoreCachedTurn } from '@/lib/turnRecovery';
 import { applyTurnTiming } from '@lucidity/shared';
 import { attachmentEcho } from '@/lib/attachmentPayload';
@@ -56,6 +57,9 @@ export interface AskMessage {
   agentHandoff?: import('@lucidity/shared').AgentHandoff;
   progress?: import('@lucidity/shared').CodingProgress;
   artifacts?: Artifact[];
+  attachments?: ChatAttachment[];
+  attachmentComputerId?: string;
+  attachmentRequestId?: string;
   observed?: boolean;
   approvals?: {
     id: string;
@@ -103,6 +107,8 @@ export interface AskMessage {
   note?: string;
   /** Stable daemon outcome, retained through live delivery and history replay. */
   errorCode?: string;
+  /** A failed provider turn's meaning and original text, for its hint and Details. */
+  failure?: ProviderFailure;
   /** An uncertain predecessor keeps this queued instruction held for review. */
   blockedBy?: string;
   /** Keep an idle submission in chat while delivery and startup are pending. */
@@ -131,9 +137,7 @@ export interface AskMessage {
    *  memoryless one — so this reply has no memory of earlier turns. Surfaced as a small
    *  note on the bubble so a silent context reset (the #107 wipe) is never invisible. */
   freshStart?: boolean;
-  /** In-place only: the Mac's checkout had drifted off the branch the composer showed, so this
-   *  turn ran on `branch` instead of `movedFrom`. Surfaced as a quiet note on the bubble — the
-   *  daemon no longer refuses the turn (nothing is committed in-place), it just says it moved. */
+  /** Historical branch provenance for in-place turns; routine checkout changes are not warnings. */
   movedFrom?: string;
   checkpointWarning?: string;
   /** Coding progress retained for the working disclosure, excluding the final answer in `text`. */
@@ -355,7 +359,8 @@ function useLucidAskState() {
         // Code history owns these receipts and subscribes to their saved output.
         setSessions((previous) => {
           const messages = previous[CHAT_SESSION] ?? [];
-          const next = observeChatTurn(messages, event, seq, scope);
+          const observed = observeChatTurn(messages, event, seq, scope);
+          const next = observed === messages ? messages : observed.map(m => m.attachments && !m.attachmentComputerId ? { ...m, attachmentComputerId: useComputerStore.getState().presence?.computer?.id } : m);
           return next === messages ? previous : { ...previous, [CHAT_SESSION]: next };
         });
       },
@@ -593,7 +598,7 @@ function useLucidAskState() {
             : m;
         if (!cleared) {
           cleared = true;
-          r = { ...r, text: '', tools: [], artifacts: [] };
+          r = { ...r, text: '', tools: [], artifacts: [], attachments: [] };
         }
         return r;
       };
@@ -643,6 +648,18 @@ function useLucidAskState() {
         onDelta: (t, seq) => {
           buffered.push({ text: t, seq });
           if (!flushTimer) flushTimer = setTimeout(flush, DELTA_FLUSH_MS);
+        },
+        onAttachments: (attachments, requestId) => {
+          const computerId = useComputerStore.getState().presence?.computer?.id;
+          setSessions(prev => ({ ...prev, [session]: (prev[session] ?? []).map(m =>
+            m.role === 'user' && m.requestId === requestId
+              ? { ...m, attachments: attachments.reduce(withAttachment, m.attachments ?? []), attachmentComputerId: computerId, images: undefined } : m) }));
+        },
+        onAttachment: (attachment, seq) => {
+          flush();
+          const computerId = useComputerStore.getState().presence?.computer?.id;
+          patch(m => { const r = prep(m); return { ...r, attachments: withAttachment(r.attachments, attachment),
+            attachmentComputerId: computerId, state: 'streaming', lastSeq: seq ?? r.lastSeq }; });
         },
         onArtifact: (artifact, seq) => {
           flush();
@@ -771,9 +788,9 @@ function useLucidAskState() {
           settleTurnRef.current(session, lucidId);
         },
         // A genuine daemon error — keep any partial text, surface the message as a note.
-        onError: (msg, seq, errorCode) => {
+        onError: (msg, seq, errorCode, failure) => {
           flush();
-          patch((m) => ({ ...m, state: 'error', lastSeq: seq ?? m.lastSeq, note: msg, errorCode, approvals: undefined }));
+          patch((m) => ({ ...m, state: 'error', lastSeq: seq ?? m.lastSeq, note: msg, errorCode, failure, approvals: undefined }));
           settleTurnRef.current(session, lucidId);
         },
       };
@@ -995,10 +1012,10 @@ function useLucidAskState() {
             toSend,
             {
               ...cb,
-              onError: (m, seq, errorCode) => {
+              onError: (m, seq, errorCode, failure) => {
                 if (errorCode !== 'interrupted_unknown') restoreRejectedDraft(`code:${repoId}`, { text: p, images }, accountId);
                 refreshRepos();
-                cb.onError(m, seq, errorCode);
+                cb.onError(m, seq, errorCode, failure);
               },
             },
             // Resolved at dispatch. A queued coding turn that sent `undefined` here would make
@@ -1353,10 +1370,11 @@ function useLucidAskState() {
     const active = stoppableTurn(sessionsRef.current[session] ?? []);
     const client = clientRef.current;
     if (!client || !active?.requestId) throw new Error('There is no active turn to influence. Your draft is kept.');
-    await client.steer(active.requestId, text);
+    const requestId = await client.steer(active.requestId, text);
     setSessions(previous => ({ ...previous, [session]: [
       ...(previous[session] ?? []),
-      anchorSteering({ id: `u-${nextStamp()}`, role: 'user', text }, active),
+      ...((previous[session] ?? []).some(message => message.requestId === requestId) ? [] :
+        [anchorSteering({ id: `u-${nextStamp()}`, requestId, role: 'user', text }, active)]),
     ] }));
   }, []);
 

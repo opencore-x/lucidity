@@ -54,8 +54,8 @@ Update [`CHANGELOG.md`](CHANGELOG.md) alongside each user-visible feature or fix
 ## Licensing of contributions
 
 When PRs do open up, contributions will be accepted under the license that
-applies to the directory they modify (AGPL-3.0 for runtime packages, the
-Lucidity Commercial License for product apps, MIT for shared tooling configs).
+applies to the material they modify (the Lucidity Commercial License for
+Lucidity-owned code; existing upstream licenses for third-party material).
 Contributors will be asked to confirm they have the right to submit their
 work under those terms.
 

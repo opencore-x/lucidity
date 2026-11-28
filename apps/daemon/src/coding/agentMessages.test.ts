@@ -80,6 +80,65 @@ async function until(check: () => boolean) {
   assert.ok(check());
 }
 
+test('handoffs copy selected originals, preserve captions and survive retries and queue restart', async t => {
+  const f = fixture(t);
+  await f.admission.pause();
+  const original = HarnessRequestSchema.parse({ ...f.requests[0], id: uuidv7(),
+    images: [{ name: 'screen.png', mediaType: 'image/png', dataBase64: 'c2NyZWVu' }],
+    prompt: 'Fix this screen.' });
+  f.logs.runtime.accept(original);
+  const image = { requestId: original.id, imageIndex: 0, caption: 'Original settings screen' };
+  const listed = await f.service.command({ action: 'images', sourceId: f.ids[0] }) as any;
+  assert.equal(listed.images[0].name, 'screen.png');
+  assert.equal(listed.images[0].requestId, original.id);
+  assert.doesNotMatch(JSON.stringify(listed), /dataBase64|c2NyZWVu/);
+  const send = { ...f.send, images: [image] };
+  const first = await f.service.command(send);
+  assert.deepEqual(await f.service.command(send), first);
+  await assert.rejects(f.service.command({ ...send, images: [{ ...image, caption: 'Changed' }] }), /already belongs/);
+  await assert.rejects(f.service.command({ ...send, requestId: uuidv7(), images: [{ ...image, imageIndex: 1 }] }), /unavailable/);
+  await assert.rejects(f.service.command({ action: 'images', sourceId: f.ids[2], requestId: original.id }), /unavailable/);
+  await assert.rejects(f.service.command({ ...send, requestId: uuidv7(), sourceId: f.ids[2] }), /unavailable/);
+  f.stop(); f.start(); f.admission.resume();
+  await until(() => f.logs.read(send.requestId).terminated);
+  assert.deepEqual(f.calls[0]?.images, 'images' in original ? original.images : undefined);
+  assert.match(f.calls[0]!.prompt, /Original settings screen/);
+  assert.match(f.calls[0]!.prompt, new RegExp(original.id));
+  assert.doesNotMatch(f.calls[0]!.prompt, /dataBase64|c2NyZWVu/);
+});
+
+test('handoff discovery includes steering images with their own context and rejects cleared messages', async t => {
+  const f = fixture(t), requestId = f.requests[0]!.id, steeringId = uuidv7();
+  const image = { name: 'toolbar.png', mediaType: 'image/png', dataBase64: 'dG9vbGJhcg==' };
+  f.logs.runtime.set('overview-steering', requestId, { [steeringId]: 'Match this toolbar.' });
+  f.logs.runtime.set('steering-images', steeringId, { images: [image] });
+  const listed = await f.service.command({ action: 'images', sourceId: f.ids[0], requestId }) as any;
+  assert.equal(listed.images[0].steeringId, steeringId);
+  assert.equal(listed.images[0].prompt, 'Match this toolbar.');
+  await f.service.command({ ...f.send, images: [{ requestId, steeringId, imageIndex: 0 }] });
+  await until(() => f.logs.read(f.send.requestId).terminated);
+  assert.deepEqual(f.calls[0]!.images, [image]);
+  const conversationId = JSON.stringify(['code', f.repos[0]!.id, 'in-place']);
+  f.logs.runtime.set('checkout-conversations', conversationId, { revision: uuidv7(), clearedThrough: requestId });
+  await assert.rejects(f.service.command({ action: 'images', sourceId: f.ids[0], requestId }), /changed|cleared/);
+});
+
+test('handoffs skip deleted images without changing the remaining original indexes', async t => {
+  const f = fixture(t);
+  const ids = [uuidv7(), uuidv7()];
+  const gone = { name: 'gone.png', mediaType: 'image/png' as const, dataBase64: 'Z29uZQ==' };
+  const kept = { name: 'kept.png', mediaType: 'image/png' as const, dataBase64: 'a2VwdA==' };
+  const request = HarnessRequestSchema.parse({ ...f.requests[0], id: uuidv7(), uploadedImages: ids });
+  f.logs.runtime.accept(request, undefined, [gone, kept]);
+  f.logs.runtime.markAttachmentDeleted(ids[0]!, [request.id]);
+  const listed = await f.service.command({ action: 'images', sourceId: f.ids[0], requestId: request.id }) as any;
+  assert.deepEqual(listed.images.map((image: any) => [image.name, image.imageIndex]), [['kept.png', 1]]);
+  await assert.rejects(f.service.command({ ...f.send, images: [{ requestId: request.id, imageIndex: 0 }] }), /unavailable/);
+  await f.service.command({ ...f.send, images: [{ requestId: request.id, imageIndex: 1 }] });
+  await until(() => f.logs.read(f.send.requestId).terminated);
+  assert.deepEqual(f.calls[0]!.images, [kept]);
+});
+
 function freshTarget(f: ReturnType<typeof fixture>) {
   const workerId = uuidv7(), conversationId = JSON.stringify(['code', 'one/app', workerId]);
   f.logs.runtime.set('workers', workerId, { workerId, workspaceId: workerId, repoId: 'one/app', conversationId,

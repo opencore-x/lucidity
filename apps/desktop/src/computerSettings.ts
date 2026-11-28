@@ -1,3 +1,4 @@
+import { ProviderAccountCommandSchema, ProviderAccountsViewSchema, type ProviderAccountCommand, type ProviderAccountsView } from '@lucidity/shared';
 import { z } from 'zod';
 import { uuidv7 } from 'uuidv7';
 import {
@@ -6,6 +7,7 @@ import {
   type HarnessRequestInput,
 } from '@lucidity/shared';
 import type { WorkbenchConnection } from './workbench.js';
+import { CONTROL_UNAVAILABLE_MESSAGE } from './errorText.js';
 
 export interface ComputerSettingsState {
   computerId: string;
@@ -14,6 +16,7 @@ export interface ComputerSettingsState {
   restarting?: boolean;
 }
 export interface ComputerSettingsRequests {
+  providerAccounts: { input: { computerId: string; command: ProviderAccountCommand }; output: ProviderAccountsView };
   computerSettings: { input: void; output: ComputerSettingsState };
   saveComputerSettings: {
     input: { computerId: string; patch: DaemonConfigPatch; expected: DaemonConfigView; restart: boolean };
@@ -23,6 +26,7 @@ export interface ComputerSettingsRequests {
 }
 const patchSchema = DaemonConfigPatchSchema.strict();
 const inputs = {
+  providerAccounts: z.object({ computerId: z.string().min(1), command: ProviderAccountCommandSchema }).strict(),
   computerSettings: z.void(),
   saveComputerSettings: z.object({ computerId: z.string().min(1), patch: patchSchema, expected: DaemonConfigViewSchema, restart: z.boolean() }).strict(),
   computerModels: z.object({ computerId: z.string().min(1), provider: z.enum(['claude', 'codex']) }).strict(),
@@ -41,7 +45,7 @@ export class ComputerSettingsService {
       throw Error('Your paired computer is offline. Reconnect to read its settings.');
     if (view.workReady === false) throw Error(view.message || 'Update Lucidity on your computer before changing settings.');
     if (computerId && computer.id !== computerId) throw Error('The paired computer changed. Reopen Settings.');
-    if (write && view.presence.readOnly !== false) throw Error('Choose “Use on this device” before changing computer settings.');
+    if (write && view.presence.readOnly !== false) throw Error(CONTROL_UNAVAILABLE_MESSAGE);
     return { accountId: view.account.id, computerId: computer.id, client };
   }
 
@@ -49,7 +53,7 @@ export class ComputerSettingsService {
     if (!Object.hasOwn(inputs, method)) throw Error('Unsupported computer settings operation.');
     const key = method as keyof ComputerSettingsRequests;
     const input = inputs[key].parse(value);
-    const write = key === 'saveComputerSettings';
+    const write = key === 'saveComputerSettings' || (key === 'providerAccounts' && (input as ComputerSettingsRequests['providerAccounts']['input']).command.action !== 'list');
     const session = this.session(input?.computerId, write);
     const request = async (body: HarnessRequestInput) => {
       const current = this.session(session.computerId, write);
@@ -62,6 +66,12 @@ export class ComputerSettingsService {
       if ('error' in result && result.error) throw Error(String(result.error));
       return result;
     };
+    if (key === 'providerAccounts') {
+      const args = input as ComputerSettingsRequests['providerAccounts']['input'];
+      const result = await request({ id: uuidv7(), kind: 'provider-accounts', command: args.command });
+      if (result.kind !== 'provider-accounts') throw Error('Update Lucidity on your computer to manage AI accounts.');
+      return ProviderAccountsViewSchema.parse(result.accounts);
+    }
     if (key === 'computerModels') {
       const args = input as ComputerSettingsRequests['computerModels']['input'];
       const result = await request({ id: uuidv7(), kind: 'models', provider: args.provider });

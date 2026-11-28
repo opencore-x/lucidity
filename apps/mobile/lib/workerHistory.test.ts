@@ -292,3 +292,126 @@ test('handoffs replace cached wrappers while keeping their existing queue and re
   }
   assert.equal(workerRunMessages({ ...run, agentHandoff: undefined }, [])[0]?.agentHandoff, undefined);
 });
+
+test('remote live instructions replay at their saved boundaries with final output below them', () => {
+  const run = { requestId: 'run', prompt: 'Start', terminated: false, steering: [
+    { id: 'second', prompt: 'Second correction', afterSeq: 4 },
+    { id: 'first', prompt: 'First correction', afterSeq: 2 },
+  ], frames: [
+    { seq: 1, type: 'delta', text: 'Before' },
+    { seq: 2, type: 'tool_call', phase: 'start', name: 'Read' },
+    { seq: 3, type: 'delta', text: 'Between' },
+    { seq: 4, type: 'tool_call', phase: 'start', name: 'Write' },
+    { seq: 5, type: 'delta', text: 'After' },
+  ] };
+  let cached: AskMessage[] = [];
+  for (let refresh = 0; refresh < 3; refresh++) {
+    cached = workerHistory({ workers: [], runs: [run] }, cached);
+    const visible = transcriptMessages(cached);
+    assert.deepEqual(visible.map(m => m.text), ['Start', 'Before', 'First correction', 'Between', 'Second correction', 'After']);
+    assert.deepEqual(visible[1].tools, [{ name: 'Read', afterChars: 6 }]);
+    assert.deepEqual(visible[3].tools, [{ name: 'Write', afterChars: 7 }]);
+    assert.equal(cached.find(m => m.requestId === 'first')?.steering?.targetId, 'run');
+  }
+  const completed = workerHistory({ workers: [], runs: [{ ...run, terminated: true,
+    frames: [...run.frames, { seq: 6, type: 'done', text: 'Finished' }],
+  }] }, cached);
+  const visible = transcriptMessages(completed);
+  assert.equal(visible.at(-1)?.text, 'Finished');
+  assert.equal(visible.at(-1)?.log, 'After');
+});
+
+test('steering refresh preserves local images and removes the original queued copy', () => {
+  const run = { requestId: 'run', prompt: 'Start', terminated: false,
+    steering: [{ id: 'correction', prompt: 'Keep this', afterSeq: 1 }],
+    frames: [{ seq: 1, type: 'delta', text: 'Before' }, { seq: 2, type: 'delta', text: 'After' }] };
+  const queued = { requestId: 'correction', prompt: 'Keep this', terminated: true,
+    frames: [{ seq: 1, type: 'cancelled', queueAction: 'steer' }] };
+  for (const legacy of [false, true]) {
+    const local: AskMessage = { id: 'local', requestId: legacy ? undefined : 'correction', role: 'user', text: 'Keep this',
+      images: [{ uri: 'file:///kept.png' }], steering: { targetId: 'run', beforeText: 'Before', beforeTools: [] } };
+    const messages = workerHistory({ workers: [], runs: [run, queued] }, [...workerRunMessages({ ...run, steering: [] }), local]);
+    assert.deepEqual(transcriptMessages(messages).map(m => m.text), ['Start', 'Before', 'Keep this', 'After']);
+    assert.deepEqual(messages.find(m => m.id === 'local')?.images, local.images);
+    assert.deepEqual(workerHistory({ workers: [], runs: [run, queued] }, messages), messages);
+  }
+});
+
+test('a stale history read preserves newer live output and does not duplicate a local correction', () => {
+  const run = { requestId: 'run', prompt: 'Start', terminated: false,
+    steering: [{ id: 'correction', prompt: 'Change it', afterSeq: 1 }],
+    frames: [{ seq: 1, type: 'delta', text: 'Before' }] };
+  const cached: AskMessage[] = [
+    { id: 'question', requestId: 'run', role: 'user', text: 'Start' },
+    { id: 'reply', requestId: 'run', role: 'lucid', text: 'BeforeAfter', state: 'streaming', lastSeq: 2 },
+    { id: 'local', requestId: 'correction', role: 'user', text: 'Change it', steering: { targetId: 'run', beforeText: 'Before', beforeTools: [] } },
+  ];
+  assert.deepEqual(transcriptMessages(workerHistory({ workers: [], runs: [run] }, cached)).map(m => m.text),
+    ['Start', 'Before', 'Change it', 'After']);
+});
+
+test('a correction cannot consume the separate user message immediately before it', () => {
+  const run = { requestId: 'run', prompt: 'Start', terminated: false,
+    steering: [{ id: 'correction', prompt: 'Change it', afterSeq: 0 }], frames: [] };
+  const separate: AskMessage = { id: 'separate', role: 'user', text: 'Keep my other message' };
+  const correction: AskMessage = { id: 'local', requestId: 'correction', role: 'user', text: 'Change it',
+    steering: { targetId: 'run', beforeText: '', beforeTools: [] } };
+  for (const legacy of [false, true]) {
+    const messages = workerHistory({ workers: [], runs: [run], legacyMessages: legacy ? [{ ...separate }, { ...correction }] : [] },
+      legacy ? [] : [separate, correction]);
+    assert.equal(messages.filter(m => m.id === 'separate').length, 1);
+    assert.equal(messages.filter(m => m.text === 'Change it').length, 1);
+  }
+});
+
+test('daemon attachments survive cold history restore, duplicate delivery and tombstones', () => {
+  const attachment = { id: '01900000-0000-7000-8000-000000000088', name: 'screen.jpg', mediaType: 'image/jpeg', size: 5, sha256: 'a'.repeat(64), origin: 'upload' as const };
+  const run = { requestId: '01900000-0000-7000-8000-000000000099', prompt: 'Look', attachments: [attachment], terminated: true, frames: [
+    { seq: 1, type: 'attachment', attachment: { ...attachment, origin: 'generated' } },
+    { seq: 2, type: 'attachment', attachment: { ...attachment, origin: 'generated', deleted: true } },
+    { seq: 3, type: 'done', text: '' },
+  ] };
+  let history = workerHistory({ workers: [], runs: [run] }, [], 'mac');
+  for (let i = 0; i < 3; i++) history = workerHistory({ workers: [], runs: [run] }, JSON.parse(JSON.stringify(history)), 'mac');
+  assert.equal(history.length, 2); assert.deepEqual(history[0].attachments, [attachment]);
+  assert.equal(history[1].attachments?.length, 1); assert.equal(history[1].attachments?.[0].deleted, true);
+  assert.equal(history[0].attachmentComputerId, 'mac'); assert.equal(history[1].attachmentComputerId, 'mac');
+});
+
+test('older acceptance frames cannot restore deleted incoming attachments', () => {
+  const attachment = { id: '0192f3a0-0000-7000-8000-000000000001', name: 'photo.jpg', mediaType: 'image/jpeg', size: 3, sha256: 'a'.repeat(64), origin: 'upload' as const };
+  const result = workerRunMessages({ requestId: '0192f3a0-0000-7000-8000-00000000abcd', prompt: 'Look', terminated: true,
+    attachments: [{ ...attachment, deleted: true }], frames: [{ type: 'accepted', seq: 1, attachments: [attachment] }, { type: 'done', seq: 2, text: 'Done' }] });
+  assert.equal(result[0]?.attachments?.[0]?.deleted, true);
+});
+
+test('steering attachments read with the owning parent turn after restoring history', () => {
+  const attachment = { id: '01900000-0000-7000-8000-000000000088', name: 'screen.jpg', mediaType: 'image/jpeg', size: 5, sha256: 'a'.repeat(64), origin: 'upload' as const };
+  const messages = workerHistory({ workers: [], runs: [{ requestId: 'parent', prompt: 'Start', terminated: true,
+    steering: [{ id: 'steer', prompt: 'Use this', attachments: [attachment], afterSeq: 1 }],
+    frames: [{ type: 'delta', seq: 1, text: 'Before' }, { type: 'done', seq: 2, text: 'After' }] }] }, [], 'mac');
+  const correction = messages.find(message => message.requestId === 'steer');
+  assert.deepEqual(correction?.attachments, [attachment]);
+  assert.equal(correction?.attachmentRequestId, 'parent');
+  assert.equal(correction?.attachmentComputerId, 'mac');
+});
+
+test('a stale history snapshot cannot restore cached deletion tombstones', () => {
+  const attachment = { id: '01900000-0000-7000-8000-000000000088', name: 'file.txt', mediaType: 'text/plain', size: 3, sha256: 'a'.repeat(64), origin: 'upload' as const };
+  const run = { requestId: 'turn', prompt: 'Look', attachments: [attachment], terminated: true,
+    frames: [{ type: 'attachment', seq: 1, attachment }, { type: 'done', seq: 2, text: '' }] };
+  const deleted = workerHistory({ workers: [], runs: [{ ...run, attachments: [{ ...attachment, deleted: true }], frames: [{ ...run.frames[0], attachment: { ...attachment, deleted: true } }, run.frames[1]] }] }, [], 'mac');
+  const restored = workerHistory({ workers: [], runs: [run] }, deleted, 'mac');
+  assert.equal(restored[0].attachments?.[0].deleted, true);
+  assert.equal(restored[1].attachments?.[0].deleted, true);
+});
+
+test('history keeps a provider failure for its hint and Details', () => {
+  const detail = '{"error":{"message":"Model unavailable","code":"model_not_found"}}';
+  const messages = workerRunMessages({ requestId: 'failed', prompt: 'hi', terminated: true,
+    frames: [{ type: 'error', seq: 1, message: 'Model unavailable', kind: 'model_unavailable', detail, provider: 'codex' }] });
+  assert.deepEqual(messages[1]?.failure, { kind: 'model_unavailable', detail, provider: 'codex' });
+  const unknown = workerRunMessages({ requestId: 'odd', prompt: 'hi', terminated: true,
+    frames: [{ type: 'error', seq: 1, message: 'Failed', kind: 'invented' }] });
+  assert.equal(unknown[1]?.failure, undefined);
+});

@@ -5,18 +5,23 @@ import { DaemonReleaseSchema, type DaemonRelease } from '@lucidity/shared';
 
 /** Download only an authenticated manifest's artifact. Never touch the running installation. */
 export async function downloadDaemonRelease(release: DaemonRelease, destination: string, options: {
+  assembled?: boolean;
   fetch?: typeof fetch;
   signal?: AbortSignal;
 } = {}): Promise<void> {
   DaemonReleaseSchema.parse(release);
+  const platform = `${process.platform}-${process.arch}` as DaemonRelease['platforms'][number];
+  const artifact = options.assembled ? release.runtimeArchives?.[platform] : release;
+  if (!artifact) throw new Error('Release has no complete runtime archive for this platform; npm fallback is disabled');
   const signal = AbortSignal.any([AbortSignal.timeout(10 * 60_000), ...(options.signal ? [options.signal] : [])]);
-  const response = await (options.fetch ?? fetch)(release.archiveUrl, { redirect: 'error', signal });
+  signal.throwIfAborted();
+  const response = await (options.fetch ?? fetch)(artifact.archiveUrl, { credentials: 'omit', redirect: 'error', signal });
   if (response.status !== 200 || response.redirected || !response.body) {
     await response.body?.cancel();
     throw new Error('Release download did not return the expected archive');
   }
   const length = response.headers.get('content-length');
-  if (length !== null && Number(length) !== release.bytes) {
+  if (length !== null && Number(length) !== artifact.bytes) {
     await response.body.cancel();
     throw new Error('Release download size differs from manifest');
   }
@@ -33,12 +38,12 @@ export async function downloadDaemonRelease(release: DaemonRelease, destination:
       const chunk = await reader.read();
       if (chunk.done) break;
       bytes += chunk.value.byteLength;
-      if (bytes > release.bytes) throw new Error('Release download exceeds manifest size');
+      if (bytes > artifact.bytes) throw new Error('Release download exceeds manifest size');
       hash.update(chunk.value);
       await file.writeFile(chunk.value);
     }
     signal.throwIfAborted();
-    if (bytes !== release.bytes || `sha512-${hash.digest('base64')}` !== release.integrity)
+    if (bytes !== artifact.bytes || `sha512-${hash.digest('base64')}` !== artifact.integrity)
       throw new Error('Release archive integrity verification failed');
     await file.sync();
     await file.close();

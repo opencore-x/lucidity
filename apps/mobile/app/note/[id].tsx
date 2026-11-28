@@ -13,6 +13,7 @@ import { NoteHeaderTitle } from '@/components/native/note-header-title';
 import { VaultFileDrawer } from '@/components/native/vault-file-drawer';
 import { useUnsavedNoteGuard } from '@/hooks/useUnsavedNoteGuard';
 import { useNoteDeletion } from '@/hooks/useNoteDeletion';
+import { usePullToRefresh } from '@/hooks/usePullToRefresh';
 import { notesSearch } from '@/lib/vault-search/notes';
 import { selectNoteSearchMatch, useNoteSearchSelection } from '@/lib/vault-search/selection';
 
@@ -27,6 +28,7 @@ export default function NoteScreen() {
   const headerHeight = useHeaderHeight();
   const router = useRouter();
   const vault = useVaultFiles();
+  const drawerRefresh = usePullToRefresh(vault.refetch);
   const [openingAttachment, setOpeningAttachment] = React.useState(false);
   const [drawerOpen, setDrawerOpen] = React.useState(false);
 
@@ -222,10 +224,8 @@ export default function NoteScreen() {
         cloud={notesBackend.storage === 'icloud'}
         loading={vault.isLoading}
         error={vault.error?.message}
-        refreshing={vault.isRefetching}
-        onRefresh={() => {
-          void vault.refetch();
-        }}
+        refreshing={drawerRefresh.refreshing}
+        onRefresh={drawerRefresh.onRefresh}
       />
     </>
   );

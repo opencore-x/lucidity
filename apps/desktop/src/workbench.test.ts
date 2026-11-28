@@ -2,12 +2,12 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { WebSocket, WebSocketServer } from 'ws';
 import { uuidv7 } from 'uuidv7';
-import { mkdtemp, readFile, rm } from 'node:fs/promises';
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createHash, generateKeyPairSync, sign } from 'node:crypto';
-import { RoomClient, RoomRequestTimeoutError, type RoomFrame } from '@lucidity/shared/room-client';
-import { CodeRequestSchema, computerAvailability, type ProviderHealth, type WorkspaceRun, type WorkspaceModelPreferences, type WorkerWorkspace, type WorkspaceSnapshot, type WorktreeOperation, type ShellCommand } from '@lucidity/shared';
+import { RoomClient, RoomRequestError, RoomRequestTimeoutError, type RoomFrame } from '@lucidity/shared/room-client';
+import { CodeRequestSchema, computerAvailability, type ProviderHealth, type WorkspaceRun, type WorkspaceModelPreferences, type WorkerWorkspace, type WorkspaceSnapshot, type WorktreeOperation, type ShellCommand, WORKTREE_UNAVAILABLE_CODE } from '@lucidity/shared';
 import { workspaceAurora } from '../renderer/workspaceStatus';
 import { BATCH_ON, BATCH_OFF, requestBatchMode } from '../renderer/batchMode';
 import { MemoryDeliveryStore, type DeliveryStore } from './deliveryStore.js';
@@ -49,7 +49,7 @@ async function fixture(navigation = false, imagePreviews = false, resume = 'cano
   };
   let modelCheck: ((provider: 'claude' | 'codex', finish: (error?: string, publish?: boolean, responseProvider?: 'claude' | 'codex') => void) => void) | undefined;
   let computer = 'host-one', holdAcceptance = false;
-  let fileText = 'Shared source', runCommand = '';
+  let fileText = 'Shared source', runCommand = '', gitBranch = 'main';
   const file = () => ({ path: 'file.txt', text: fileText, version: createHash('sha256').update(fileText).digest('hex') });
   let holdHistory: ((release: () => void) => void) | undefined;
   let historyHandler: ((command: any, release: (error?: string) => void) => void) | undefined;
@@ -59,13 +59,15 @@ async function fixture(navigation = false, imagePreviews = false, resume = 'cano
   let repliesAvailable = true, queuePauseAvailable = true;
   let imageUploadsAvailable = false;
   const uploadedSizes = new Map<string, number>();
+  const uploadedMetadata = new Map<string, any>();
   let replySourceAvailable = true;
   let steeringAvailable = true, draftsAvailable = true, imageSteeringAvailable = true;
   let cancelHandler: ((targetId: string) => void) | undefined;
   let holdQueueControl: ((finish: (accepted: boolean, message?: string) => void) => void) | undefined;
+  let holdSteer: ((finish: (accepted: boolean) => void) => void) | undefined;
   let muteQueuePush = false;
   const presence = (readOnly = true) => ({ type: 'presence' as const, readOnly, daemonConnected: true,
-    runtime: { protocol: 1, features: ['code', ...(repliesAvailable ? ['message-replies'] : []), 'file-attachments', ...(imageUploadsAvailable ? ['file-upload', 'image-uploads'] : []), 'models', 'workspace-io', 'queue-control', 'queue-status', ...(queuePauseAvailable ? ['queue-pause'] : []), ...(deliverySupport ? ['durable-delivery'] : []), ...(shellSupport ? ['shell-commands', 'shell-receipts'] : []), ...(draftsAvailable ? ['queue-draft'] : []), ...(steeringAvailable ? ['steer'] : []), ...(imageSteeringAvailable ? ['steer-images'] : []), ...(imagePreviews ? ['image-preview'] : [])], permissions: ['coding'], defaults: { chat: 'claude' as const, code: 'claude' as const }, providers },
+    runtime: { protocol: 1, features: ['code', ...(repliesAvailable ? ['message-replies'] : []), 'file-attachments', ...(imageUploadsAvailable ? ['file-upload', 'image-uploads'] : []), 'models', 'workspace-io', 'clone-repository', 'queue-control', 'queue-status', ...(queuePauseAvailable ? ['queue-pause'] : []), ...(deliverySupport ? ['durable-delivery'] : []), ...(shellSupport ? ['shell-commands', 'shell-receipts'] : []), ...(draftsAvailable ? ['queue-draft'] : []), ...(steeringAvailable ? ['steer', 'steer-unavailable-receipt'] : []), ...(imageSteeringAvailable ? ['steer-images'] : []), ...(imagePreviews ? ['image-preview'] : [])], permissions: ['coding'], defaults: { chat: 'claude' as const, code: 'claude' as const }, providers },
     computer: { id: computer, name: 'Fixture host', pairedAt: new Date().toISOString(), lastSeenAt: new Date().toISOString() } });
   const broadcast = (frame: RoomFrame) => { for (const socket of wss.clients) if (socket.readyState === 1) socket.send(JSON.stringify(frame)); };
   const append = (id: string, event: RoomFrame) => {
@@ -80,6 +82,7 @@ async function fixture(navigation = false, imagePreviews = false, resume = 'cano
     if (request.kind === 'code') requestDigests.set(id, createHash('sha256').update(JSON.stringify(CodeRequestSchema.parse(request))).digest('hex'));
     runs.set(id, { requestId: id, prompt: String(request.prompt), replyTo: request.replyTo as WorkspaceRun['replyTo'], frames: [], terminated: false,
       ...(Array.isArray(request.files) ? { fileNames: request.files.map(file => file.name) } : {}),
+      ...(Array.isArray(request.uploadedFiles) ? { fileNames: request.uploadedFiles.map(id => uploadedMetadata.get(id)?.name) } : {}),
       ...(request.handoff ? { handoff: { from: (request.handoff as { from: 'claude' | 'codex' }).from, to: request.provider as 'claude' | 'codex' } } : {}) });
     if (request.recoveryOf) {
       runs.get(String(request.recoveryOf))!.reviewedContinuationId = id;
@@ -104,7 +107,11 @@ async function fixture(navigation = false, imagePreviews = false, resume = 'cano
       if (request.kind === 'getConfig') reply({ kind: 'config', config: settings });
       if (request.kind === 'file-upload') {
         const command = request.command as any;
-        if (command.action === 'start') uploadedSizes.set(command.fileId, command.size);
+        if (command.action === 'start') {
+          uploadedSizes.set(command.fileId, command.size);
+          const { action: _action, ...metadata } = command;
+          uploadedMetadata.set(command.fileId, metadata);
+        }
         reply({ kind: 'file-upload', receipt: { fileId: command.fileId, offset: uploadedSizes.get(command.fileId), ready: true } });
         return;
       }
@@ -187,6 +194,7 @@ async function fixture(navigation = false, imagePreviews = false, resume = 'cano
         const op = request.command.operation;
         if (op.action.startsWith('shell') && shellHandler) { reply({ kind: 'workspace-io', result: shellHandler(op) }); return; }
         if (op.action === 'info') reply({ kind: 'workspace-io', result: { path: '/fixture/repo', runCommand } });
+        else if (op.action === 'changes') reply({ kind: 'workspace-io', result: { branch: gitBranch, head: 'fixture', files: [] } });
         else if (op.action === 'shellList') reply({ kind: 'workspace-io', result: shellCommands });
         else if (op.action === 'shellReceipt') {
           const saved = shellCommands.find(item => item.id === op.id);
@@ -218,14 +226,19 @@ async function fixture(navigation = false, imagePreviews = false, resume = 'cano
         append(request.targetId, { type: 'approval_resolved', id: request.approvalId }); reply({ kind: 'control', accepted: true });
       }
       if (request.kind === 'steer') {
-        const run = runs.get(request.targetId);
-        if (run) run.steering = [...(run.steering ?? []), { id: request.id, prompt: request.prompt, afterSeq: Number(run.frames.at(-1)?.seq ?? 0) }];
-        reply({ kind: 'control', accepted: true });
+        const finish = (accepted: boolean) => {
+          const run = runs.get(request.targetId);
+          if (accepted && run) run.steering = [...(run.steering ?? []), { id: request.id, prompt: request.prompt, afterSeq: Number(run.frames.at(-1)?.seq ?? 0) }];
+          broadcast({ kind: 'control', requestId: request.id, accepted, message: accepted ? undefined : 'Steering rejected',
+            ...(accepted ? { historyScope: { kind: 'code', repoId: 'repo', mode: 'in-place' } } : {}) });
+        };
+        if (holdSteer) holdSteer(finish); else finish(true);
       }
       if (request.kind === 'queue-control') {
         if (request.action === 'draft') {
           const original = requests.find(r => r.kind === 'code' && r.id === request.targetId);
-          reply({ kind: 'control', accepted: !!original, queuedDraft: original ? { text: original.prompt, images: original.images, files: original.files } : undefined });
+          reply({ kind: 'control', accepted: !!original, queuedDraft: original ? { text: original.prompt, images: original.images, files: original.files,
+            ...(request.includeUploadedFiles && Array.isArray(original.uploadedFiles) ? { uploadedFiles: original.uploadedFiles.map(id => uploadedMetadata.get(id)) } : {}) } : undefined });
           return;
         }
         const finish = (accepted: boolean, message?: string) => {
@@ -251,9 +264,10 @@ async function fixture(navigation = false, imagePreviews = false, resume = 'cano
     const connection = { client, readLocal, get ensureCapability() { return ensureCapability; }, get view() { return { auth: 'signed-in' as const, workReady, account: { id: account, name: 'Fixture', email: 'fixture@example.com' }, connected: client.connected, presence: client.presence }; }, subscribe: client.subscribe.bind(client) };
     const workbench = new RemoteWorkbench(connection, (event) => events.push(event), visible, { store, retryMs: 30 });
     clients.push(client); workbenches.push(workbench); client.start();
-    return { client, workbench, events, setWorkReady(value: boolean) { workReady = value; workbench.reconcile(); }, current: () => workbench.snapshot.workspaces[0]! };
+    return { client, workbench, events, connection: connection as WorkbenchConnection, setAccount(value: string) { account = value; workbench.reconcile(); }, setWorkReady(value: boolean) { workReady = value; workbench.reconcile(); }, current: () => workbench.snapshot.workspaces[0]! };
   }
   return { desktop, requests, runs, append, accept, initial, workers, shellCommands,
+    setGitBranch: (branch: string) => { gitBranch = branch; },
     automaticControl: () => broadcast({ ...presence(false), automaticControl: 1, controlRevision: 1, deviceId: 'desktop', controllerId: 'phone' }),
     onCancel: (handler: typeof cancelHandler) => { cancelHandler = handler; },
     setQueuePauseAvailable(value: boolean) { queuePauseAvailable = value; broadcast(presence(false)); },
@@ -278,6 +292,7 @@ async function fixture(navigation = false, imagePreviews = false, resume = 'cano
       broadcast({ kind: 'workspace-update', computerId: computer, snapshot: { workers, scope: workspaceScope() } });
     },
     holdQueueControl: (hold: NonNullable<typeof holdQueueControl>) => { holdQueueControl = hold; },
+    holdSteer: (hold: NonNullable<typeof holdSteer>) => { holdSteer = hold; },
     muteQueuePush: () => { muteQueuePush = true; },
     setImageUploadsAvailable: () => { imageUploadsAvailable = true; broadcast(presence(false)); },
     setDraftsAvailable: (value: boolean) => { draftsAvailable = value; broadcast(presence(false)); },
@@ -314,7 +329,7 @@ test('file reads prefer the local host, fall back remotely, and discard a change
     mode = 'remote';
     assert.equal((await d.workbench.call('read', input) as any).text, 'Shared source');
     const before = reads;
-    await assert.rejects(d.workbench.call('push', { workspaceId: d.current().id }), /Use on this device/);
+    await assert.rejects(d.workbench.call('push', { workspaceId: d.current().id }), /action was not sent/);
     assert.equal(reads, before, 'mutation control cannot be bypassed by the local route');
     mode = 'delay';
     const pending = assert.rejects(d.workbench.call('read', input), /connection changed/);
@@ -322,6 +337,33 @@ test('file reads prefer the local host, fall back remotely, and discard a change
     f.switchComputer(); await until(() => d.current()?.id !== input.workspaceId);
     release!(); await pending;
   } finally { await f.close(); }
+});
+
+test('Git status updates the sidebar branch through local and relay reads without changing another repository', async () => {
+  for (const local of [false, true]) {
+    const f = await fixture(true);
+    try {
+      let branch = 'feature/checkout';
+      const d = f.desktop('owner', local ? async (_computer, command) => command.operation.action === 'changes'
+        ? { result: { branch, head: 'fixture', files: [] } } : undefined : undefined);
+      await until(() => !!d.current() && !d.current().historyLoading);
+      const workspaceId = d.current().id;
+      assert.equal(d.current().branch, 'main');
+      for (const next of ['feature/checkout', 'main', 'HEAD']) {
+        branch = next; f.setGitBranch(next);
+        await d.workbench.call('changes', { workspaceId });
+        assert.equal(d.current().branch, next);
+        assert.equal(d.workbench.snapshot.workspaces.find(item => item.repoId === 'unused')?.branch, 'main');
+      }
+      // A later worktree list must not restore the startup repository branch.
+      const snapshots = () => d.events.filter(event => event.type === 'snapshot').length;
+      const before = snapshots();
+      f.workspaceUpdate({ workers: [], scope: { repoIds: ['repo'], revision: 1 } });
+      await until(() => snapshots() > before);
+      assert.equal(d.current().branch, 'HEAD');
+      assert.equal(f.requests.some(r => r.kind === 'workspace-io' && (r.command as any).operation.action === 'changes'), !local);
+    } finally { await f.close(); }
+  }
 });
 
 test('file reads retry a lost response once with a fresh ID, but preserve persistent and ordinary errors', async () => {
@@ -799,7 +841,7 @@ test('composer notices distinguish a lost connection from another device owning 
   try {
     const d = f.desktop();
     await until(() => !!d.current() && !d.current().historyLoading);
-    assert.equal(d.current().composerNotice, 'Viewing. Use on this device to make changes.');
+    assert.equal(d.current().composerNotice, 'Waiting for the computer connection…');
     d.client.takeControl(); await until(() => !!d.current().canSend);
     assert.equal(d.current().composerNotice, undefined);
     assert.equal(d.workbench.snapshot.workReady, true);
@@ -814,13 +856,14 @@ test('composer notices distinguish a lost connection from another device owning 
     await until(() => !d.current().canSend);
     assert.equal(d.workbench.snapshot.workReady, false);
     assert.equal(d.current().composerNotice, 'Your computer is offline.');
+    await assert.rejects(d.workbench.call('push', { workspaceId: d.current().id }), /computer is unavailable.*not been sent/);
     d.client.close();
     assert.equal(d.current().canSend, false);
     assert.equal(d.current().composerNotice, 'Reconnecting to your computer…');
     assert.equal(d.current().historyLoading, false);
     assert.equal(d.current().messages.at(-1)?.text, 'Saved answer from mobile');
     d.client.start();
-    await until(() => d.current().composerNotice === 'Viewing. Use on this device to make changes.');
+    await until(() => d.current().composerNotice === 'Waiting for the computer connection…');
     assert.equal(d.current().canSend, false);
     d.client.takeControl(); await until(() => !!d.current().canSend);
     assert.equal(d.current().composerNotice, undefined);
@@ -869,7 +912,7 @@ test('new worktrees use the paired computer sequence and preserve Main without r
   try {
     const d = f.desktop(); await until(() => !!d.current() && !d.current().historyLoading);
     const main = d.current();
-    await assert.rejects(d.workbench.call('newTask', { workspaceId: main.id }), /Use on this device/);
+    await assert.rejects(d.workbench.call('newTask', { workspaceId: main.id }), /action was not sent/);
     assert.equal(f.requests.some(r => r.kind === 'workspaces' && (r.command as any).action === 'create'), false);
     d.client.takeControl(); await until(() => !!d.current().canSend);
     for (const name of ['Worktree 7', 'Worktree 8']) {
@@ -1277,7 +1320,7 @@ test('desktop restores mobile history, waits for durable acceptance, and never s
     const d = f.desktop(); await until(() => !!d.current() && !d.current().historyLoading);
     assert.equal(d.current().messages.at(-1)?.text, 'Saved answer from mobile');
     assert.equal(d.current().writable, false);
-    await assert.rejects(d.workbench.call('send', { workspaceId: d.current().id, text: 'Continue' }), /Use on this device/);
+    await assert.rejects(d.workbench.call('send', { workspaceId: d.current().id, text: 'Continue' }), /action was not sent/);
     d.client.takeControl(); await until(() => !!d.current().canSend);
     f.holdAcceptance(); let resolved = false;
     const sending = d.workbench.call('send', { workspaceId: d.current().id, text: 'Continue on desktop' }).then(() => { resolved = true; });
@@ -1433,7 +1476,7 @@ test('editor adapter reads as observer, preserves stale saves, and never opens a
     assert.equal(original.text, 'Shared source');
     await d.workbench.call('terminalOpen', { workspaceId, kind: 'shell', cols: 80, rows: 24 });
     assert.equal(f.requests.some((r) => r.kind === 'workspace-io' && (r.command as any).operation.action === 'terminalOpen'), false);
-    await assert.rejects(d.workbench.call('save', { workspaceId, path: 'file.txt', text: 'Denied', version: original.version }), /Use on this device/);
+    await assert.rejects(d.workbench.call('save', { workspaceId, path: 'file.txt', text: 'Denied', version: original.version }), /action was not sent/);
     d.client.takeControl(); await until(() => !!d.current().canSend);
     const saved = await d.workbench.call('save', { workspaceId, path: 'file.txt', text: 'Saved on host', version: original.version }) as { ok: boolean };
     assert.equal(saved.ok, true);
@@ -1692,13 +1735,17 @@ test('queued steering rejects observers, other conversations, held queues, old h
     f.accept({ id: promptId, prompt: 'Queued on mobile', afterRequestId: activeId });
     await d.workbench.call('activate', { workspaceId });
     assert.equal(d.current().canSteerQueued, false);
-    await assert.rejects(d.workbench.call('steerQueued', { workspaceId, promptId }), /Use on this device/);
+    await assert.rejects(d.workbench.call('steerQueued', { workspaceId, promptId }), /action was not sent/);
     d.client.takeControl(); await until(() => !!d.current().canSteerQueued);
     const other = d.workbench.snapshot.workspaces.find(w => w.repoId === 'unused')!;
     await assert.rejects(d.workbench.call('steerQueued', { workspaceId: other.id, promptId }), /no longer queued/);
     f.append(promptId, { type: 'queue_state', state: 'queued', blockedBy: activeId });
     await until(() => d.current().queuePaused);
     assert.equal(d.current().canSteerQueued, false);
+    await assert.rejects(d.workbench.call('steerQueued', { workspaceId, promptId }), /Review/);
+    f.append(promptId, { type: 'queue_state', state: 'queued', blockedBy: activeId, paused: true });
+    await until(() => !!d.current().queueManuallyPaused);
+    assert.equal(d.current().canSteerQueued, false, 'manual pause does not hide a review hold');
     await assert.rejects(d.workbench.call('steerQueued', { workspaceId, promptId }), /Review/);
     f.append(promptId, { type: 'queue_state', state: 'queued' });
     await until(() => !!d.current().canSteerQueued);
@@ -1788,6 +1835,7 @@ test('composer steering targets one active turn without adding executable work',
     const activeId = f.requests.find(r => r.kind === 'code')!.id;
     await d.workbench.call('send', { workspaceId, text: 'Later work' });
     const queue = structuredClone(d.current().queue);
+    const second = f.desktop(); await until(() => !!second.current() && !second.current().historyLoading);
     f.append(String(activeId), { type: 'delta', text: 'Original progress' });
     await until(() => d.current().messages.some(m => m.text === 'Original progress'));
     await d.workbench.call('steer', { workspaceId, text: 'Use the existing component' });
@@ -1800,10 +1848,10 @@ test('composer steering targets one active turn without adding executable work',
     assert.equal(f.requests.filter(r => r.kind === 'code').length, 2);
     await d.workbench.refresh();
     assert.equal(d.current().messages.filter(m => m.text === correction.prompt).length, 1);
-    const second = f.desktop(); await until(() => !!second.current() && !second.current().historyLoading);
+    await until(() => second.current().messages.some(m => m.text === correction.prompt));
     assert.equal(second.current().messages.filter(m => m.text === correction.prompt).length, 1, 'another client recovers the accepted instruction');
     assert.deepEqual(second.current().messages.slice(-4).map(m => m.text), ['Current work', 'Original progress', correction.prompt, 'Corrected progress']);
-    await assert.rejects(second.workbench.call('steer', { workspaceId, text: 'Not in control' }), /Use on this device/);
+    await assert.rejects(second.workbench.call('steer', { workspaceId, text: 'Not in control' }), /action was not sent/);
   } finally { await f.close(); }
 });
 
@@ -1813,7 +1861,7 @@ test('archive requires control, preserves rejected worktrees and removes only th
     const d = f.desktop();
     await until(() => !!d.current()?.messages.length);
     const mainId = d.current().id;
-    await assert.rejects(d.workbench.call('archiveWorkspace', { workspaceId: mainId }), /Use on this device/);
+    await assert.rejects(d.workbench.call('archiveWorkspace', { workspaceId: mainId }), /action was not sent/);
     d.client.takeControl(); await until(() => !!d.current().canSend);
     await assert.rejects(d.workbench.call('archiveWorkspace', { workspaceId: mainId }), /Main cannot be archived/);
     const otherMain = d.workbench.snapshot.workspaces.find(workspace => workspace.repoId === 'unused')!;
@@ -1838,7 +1886,7 @@ test('archive requires control, preserves rejected worktrees and removes only th
     assert.equal((requests[1].command as any).workerId, created.workspaces.find(workspace => workspace.id === workerId)?.workerId);
     f.daemonOffline(); await until(() => !d.current().canSend);
     assert.equal(d.workbench.snapshot.workspaces.find(workspace => workspace.id === otherId)?.canArchive, false);
-    await assert.rejects(d.workbench.call('archiveWorkspace', { workspaceId: otherId }), /Use on this device/);
+    await assert.rejects(d.workbench.call('archiveWorkspace', { workspaceId: otherId }), /computer is unavailable.*not been sent/);
   } finally { await f.close(); }
 });
 
@@ -2105,7 +2153,7 @@ test('shell commands require control, stream in chat, reopen and stop without an
   try {
     const d = f.desktop(); await until(() => !!d.current() && !d.current().historyLoading);
     const input = { workspaceId: d.current().id, command: 'git status' };
-    await assert.rejects(d.workbench.call('shellStart', input), /Use on this device/);
+    await assert.rejects(d.workbench.call('shellStart', input), /action was not sent/);
     d.client.takeControl(); await until(() => !!d.current().canSend);
     await d.workbench.call('shellStart', input);
     assert.equal(d.current().messages.find(message => message.shell)?.shell?.command, 'git status');
@@ -2166,6 +2214,50 @@ test('document messages retain bytes and filenames through queueing and draft re
     await assert.rejects(d.workbench.call('steer', input), /Press Enter/);
     await assert.rejects(d.workbench.call('send', { ...input, files: Array(6).fill(files[0]), images: [{ mediaType: 'image/png', dataBase64: 'eA==' }] }), /up to 6/);
     assert.equal(f.requests.length, before, 'invalid attachments never reach the computer');
+  } finally { await f.close(); }
+});
+
+test('uploaded documents survive the outbox, reopening and queue editing without downloading bytes', async () => {
+  const f = await fixture(true, false, 'canonical-phone-session', false, true);
+  const store = new MemoryDeliveryStore();
+  try {
+    const d = f.desktop('owner', undefined, undefined, store); await until(() => !!d.current() && !d.current().historyLoading);
+    d.client.takeControl(); await until(() => !!d.current().canSend);
+    f.setImageUploadsAvailable(); await until(() => d.client.presence?.runtime?.features.includes('file-upload') === true);
+    const workspaceId = d.current().id;
+    const { fileId } = await d.workbench.call('stageDocument', { workspaceId, command: { action: 'start', name: 'Models.ppt', mediaType: 'application/vnd.ms-powerpoint', size: 3 } }) as { fileId: string };
+    await d.workbench.call('stageDocument', { workspaceId, command: { action: 'chunk', fileId, offset: 0, base64: 'YWJj' } });
+    const { document } = await d.workbench.call('stageDocument', { workspaceId, command: { action: 'finish', fileId } }) as { document: import('./documentTypes.js').UploadedDocument };
+    await d.workbench.call('send', { workspaceId, text: 'Working' });
+    await until(() => !!d.current().hasActiveTurn && !!d.current().canSend);
+    f.holdAcceptance();
+    await d.workbench.call('send', { workspaceId, text: '', uploadedFiles: [document] });
+    await until(() => f.requests.filter(r => r.kind === 'code').length >= 2);
+    const request = f.requests.filter(r => r.kind === 'code').at(-1)!;
+    assert.deepEqual(request.uploadedFiles, [fileId]);
+    assert.equal(request.files, undefined);
+    assert.equal(request.prompt, 'Please read the attached files.');
+    assert.deepEqual(d.current().queue.at(-1)?.fileNames, ['Models.ppt']);
+    const saved = await store.list(JSON.stringify(['owner', 'host-one']));
+    assert.deepEqual((saved[0] as any).uploadedDocuments, [document]);
+    d.workbench.close(); d.client.close();
+    const reopened = f.desktop('owner', undefined, undefined, store);
+    await until(() => !!reopened.current()?.queue.some(q => q.id === request.id));
+    assert.deepEqual(reopened.current().queue.at(-1)?.fileNames, ['Models.ppt']);
+    f.resumeAcceptance(); reopened.client.takeControl();
+    await until(() => !!reopened.current()?.queue.some(q => q.id === request.id && !q.pending));
+    reopened.workbench.close(); reopened.client.close();
+    const third = f.desktop('owner'); await until(() => !!third.current() && !third.current().historyLoading);
+    third.client.takeControl(); await until(() => !!third.current().canSend);
+    const before = f.requests.length;
+    const draft = await third.workbench.call('editQueued', { workspaceId, promptId: String(request.id) }) as { uploadedFiles: unknown };
+    assert.deepEqual(draft.uploadedFiles, [document]);
+    const editing = f.requests.slice(before);
+    assert.ok(editing.some(r => r.kind === 'queue-control' && r.includeUploadedFiles === true));
+    assert.ok(!editing.some(r => r.kind === 'file-upload' && (r.command as any).action !== 'start'), 'edit only verifies existing metadata');
+    await assert.rejects(third.workbench.call('send', { workspaceId, text: 'Wrong account', uploadedFiles: [{ ...document, identity: 'other' }] }), /different computer or account/);
+    await assert.rejects(third.workbench.call('send', { workspaceId, text: '/clear', uploadedFiles: [document] }), /normal message/);
+    await assert.rejects(third.workbench.call('send', { workspaceId, text: 'Too many', uploadedFiles: Array(6).fill(document), images: [{ mediaType: 'image/png', dataBase64: 'eA==' }] }), /up to 6/);
   } finally { await f.close(); }
 });
 
@@ -2542,7 +2634,7 @@ for (const change of ['revision', 'worktree'] as const) test(`Doctor refuses a s
   } finally { await f.close(); }
 });
 
-test('one submission crosses signed capability recovery and lost acknowledgement with one real shell side effect', { skip: process.platform === 'win32' }, async () => {
+test('one submission crosses signed capability recovery and lost acknowledgement with one real shell side effect', async () => {
   // Runtime imports avoid coupling the Electron compilation to daemon Node type baselines.
   const daemon = (file: string) => import(new URL(`../../daemon/src/${file}.ts`, import.meta.url).href);
   const [{ UpdateService }, { UpdateJournal }, { WorkAdmission }, { RuntimeStore }, { ShellCommands }] = await Promise.all([
@@ -2554,11 +2646,12 @@ test('one submission crosses signed capability recovery and lost acknowledgement
   const shell = new ShellCommands(runtime, admission);
   const journal = new UpdateJournal(join(root, 'updates'), { version: '1.0.0', stateEpoch: 1, channel: 'stable' });
   const key = generateKeyPairSync('ed25519'), now = Date.now();
-  const artifact = (version: string) => ({ version, stateEpoch: 1, updateProtocol: 1, nodeMinimum: '22.13.0', platforms: ['darwin-arm64'],
+  const platform = `${process.platform}-${process.arch}`;
+  const artifact = (version: string) => ({ version, stateEpoch: 1, updateProtocol: 1, nodeMinimum: '22.13.0', platforms: [platform],
     archiveUrl: `https://registry.npmjs.org/@opencorelabs/lucidity/-/lucidity-${version}.tgz`, integrity: `sha512-${Buffer.alloc(64).toString('base64')}`, bytes: 100 });
   const catalog = { schema: 2, channel: 'stable', sequence: 1, issuedAt: new Date(now - 1000).toISOString(), expiresAt: new Date(now + 86400_000).toISOString(),
     minimumVersion: '1.0.0', withdrawnVersions: [], distributionPaused: false, serverProtocols: [1], rollout: { percent: 100, salt: 'doctor' },
-    clients: [{ id: 'desktop', generation: 1, platform: 'macos', appVersion: '1.0.0', protocols: [1], minimumDaemon: '1.0.0', recommendedDaemon: '1.0.0', supported: true }],
+    clients: [{ id: 'desktop', generation: 1, platform: process.platform === 'win32' ? 'windows' : 'macos', appVersion: '1.0.0', protocols: [1], minimumDaemon: '1.0.0', recommendedDaemon: '1.0.0', supported: true }],
     daemons: ['1.0.0', '1.1.0'].map((version, i) => ({ artifact: artifact(version), clientProtocols: [1], serverProtocols: [1], features: i ? ['shell-commands', 'shell-receipts'] : ['ask'] })),
   };
   const payload = Buffer.from(JSON.stringify(catalog)), keys = { release: key.publicKey.export({ type: 'spki', format: 'pem' }).toString() };
@@ -2572,7 +2665,7 @@ test('one submission crosses signed capability recovery and lost acknowledgement
     resume: async () => { admission.resume(); if (version === '1.1.0') f.setShellSupport(true); },
   };
   const service = new UpdateService({ journal, host, keys, now: () => now,
-    environment: () => ({ managed: true, platform: 'darwin-arm64', nodeVersion: '22.17.0', updateProtocol: 1, rolloutBucket: 0 }),
+    environment: () => ({ managed: true, platform, nodeVersion: process.versions.node, updateProtocol: 1, rolloutBucket: 0 }),
     binding: () => ({ accountId: 'owner', computerId: 'host-one' }),
     liveCapabilities: () => ({ computerId: 'host-one', features: version === '1.1.0' ? ['shell-commands', 'shell-receipts'] : [] }),
     fetchCatalog: async () => signed, prepare: async () => {},
@@ -2592,7 +2685,13 @@ test('one submission crosses signed capability recovery and lost acknowledgement
       if (input.kind === 'workspace-io' && input.command.operation.action === 'shellStart') throw new RoomRequestTimeoutError(input);
       return result;
     };
-    await d.workbench.call('shellStart', { workspaceId: d.current().id, command: "printf x >> once.txt" });
+    // Use the real native shell on both OSes, with Node providing the same append operation.
+    const script = join(root, 'append once.cjs');
+    await writeFile(script, "require('node:fs').appendFileSync('once.txt', 'x');");
+    const quote = (value: string) => process.platform === 'win32'
+      ? `'${value.replaceAll("'", "''")}'` : `'${value.replaceAll("'", "'\\''")}'`;
+    const command = `${process.platform === 'win32' ? '& ' : ''}${quote(process.execPath)} ${quote(script)}`;
+    await d.workbench.call('shellStart', { workspaceId: d.current().id, command });
     await until(() => service.doctorStates()[0]?.phase === 'waiting_for_work');
     assert.equal(activations, 0);
     assert.equal((await store.list(JSON.stringify(['owner', 'host-one']))).length, 1);
@@ -2633,7 +2732,7 @@ test('announcements retain send control, selected scope, queued delivery and int
   try {
     const d = f.desktop(); await until(() => !!d.current() && !d.current().historyLoading);
     const input = { workspaceId: d.current().id, text: 'Check what survived and resume.' };
-    await assert.rejects(d.workbench.call('sendAnnouncement', input), /Use on this device/);
+    await assert.rejects(d.workbench.call('sendAnnouncement', input), /action was not sent/);
     d.client.takeControl(); await until(() => !!d.current().canSend);
     for (const text of [' ', '/clear', '!git status', 'x'.repeat(6001)])
       await assert.rejects(d.workbench.call('sendAnnouncement', { ...input, text }), /normal message/);
@@ -2708,6 +2807,7 @@ test('Stop gives immediate feedback, retries lost delivery and shares repeated c
     const d = f.desktop(); await until(() => !!d.current() && !d.current().historyLoading);
     d.client.takeControl(); await until(() => !!d.current().canSend);
     await d.workbench.call('send', { workspaceId: d.current().id, text: 'Work' });
+    await until(() => !!d.current().hasActiveTurn);
     let attempts = 0;
     f.onCancel(id => { if (++attempts === 2) f.append(id, { type: 'cancelled' }); });
     const stop = d.workbench.call('stop', { workspaceId: d.current().id });
@@ -2731,6 +2831,7 @@ for (const outcome of ['done', 'offline', 'computer'] as const) test(`pending St
     const d = f.desktop(); await until(() => !!d.current() && !d.current().historyLoading);
     d.client.takeControl(); await until(() => !!d.current().canSend);
     await d.workbench.call('send', { workspaceId: d.current().id, text: 'Work' });
+    await until(() => !!d.current().hasActiveTurn);
     f.onCancel(() => {});
     const stop = d.workbench.call('stop', { workspaceId: d.current().id });
     const settled = outcome === 'done' ? stop : assert.rejects(stop, /confirmed|changed/);
@@ -2771,8 +2872,8 @@ test('queue pause is acknowledged, survives history reload and rejects conflicti
     const observer = f.desktop(); await until(() => !!observer.current() && !observer.current().historyLoading);
     assert.equal(observer.current().queueManuallyPaused, true, 'fresh clients get the durable state');
     assert.equal(observer.current().canPauseQueue, false);
-    await assert.rejects(observer.workbench.call('setQueuePaused', { workspaceId, paused: false }), /Use on this device|control/i);
-    await assert.rejects(d.workbench.call('steerQueued', { workspaceId, promptId: queuedId }), /Resume the queue/);
+    await assert.rejects(observer.workbench.call('setQueuePaused', { workspaceId, paused: false }), /action was not sent|control/i);
+    assert.equal(d.current().canSteerQueued, true, 'manual sending stays available while paused');
     f.holdQueueControl(release => release(false, 'Try again'));
     await assert.rejects(d.workbench.call('setQueuePaused', { workspaceId, paused: false }), /Try again/);
     assert.equal(d.current().queueManuallyPaused, true);
@@ -2781,6 +2882,28 @@ test('queue pause is acknowledged, survives history reload and rejects conflicti
     f.setQueuePauseAvailable(false);
     await until(() => !d.current().canPauseQueue);
     await assert.rejects(d.workbench.call('setQueuePaused', { workspaceId, paused: true }), /Update Lucidity/);
+  } finally { await f.close(); }
+});
+
+test('manual queued sending preserves the pause and the remaining queue', async () => {
+  const f = await fixture();
+  try {
+    const d = f.desktop(); await until(() => !!d.current() && !d.current().historyLoading);
+    d.client.takeControl(); await until(() => !!d.current().canSend);
+    const workspaceId = d.current().id;
+    await d.workbench.call('send', { workspaceId, text: 'Current work' });
+    await d.workbench.call('send', { workspaceId, text: 'Keep waiting' });
+    await d.workbench.call('setQueuePaused', { workspaceId, paused: true });
+    assert.equal(d.current().canSend, true, 'the composer can still submit new messages');
+    await d.workbench.call('send', { workspaceId, text: 'Send this correction now' });
+    const [waiting, selected] = d.current().queue;
+    assert.equal(d.current().canSteerQueued, true);
+    await d.workbench.call('steerQueued', { workspaceId, promptId: selected.id });
+    assert.deepEqual(d.current().queue.map(prompt => prompt.id), [waiting.id]);
+    assert.equal(d.current().queueManuallyPaused, true);
+    assert.equal(d.current().queueBlocked, false);
+    assert.equal(d.current().messages.filter(message => message.text === selected.text).length, 1);
+    assert.deepEqual(f.requests.filter(request => request.kind === 'queue-control').map(request => request.action), ['pause', 'steer']);
   } finally { await f.close(); }
 });
 
@@ -2801,5 +2924,269 @@ test('notification recovery probes work admission with a read, never retrying a 
     d.setWorkReady(false);
     assert.deepEqual(await d.workbench.call('notificationHealth'), { available: false });
     assert.equal(requests.length, 2);
+  } finally { await f.close(); }
+});
+
+for (const outcome of ['unavailable', 'legacy-unavailable', 'accepted', 'timeout', 'other-rejection', 'strict'] as const) test(`composer steering queues only a confirmed unavailable turn: ${outcome}`, async () => {
+  const f = await fixture();
+  try {
+    const d = f.desktop(); await until(() => !!d.current() && !d.current().historyLoading);
+    d.client.takeControl(); await until(() => !!d.current().canSend);
+    const workspaceId = d.current().id;
+    await d.workbench.call('send', { workspaceId, text: 'Current work' });
+    const targetId = String(f.requests.find(r => r.kind === 'code')!.id);
+    const original = d.client.request.bind(d.client);
+    if (outcome === 'legacy-unavailable') {
+      const features = d.client.presence!.runtime!.features;
+      features.splice(features.indexOf('steer-unavailable-receipt'), 1);
+    }
+    let attempts = 0;
+    d.client.request = async input => {
+      if (input.kind !== 'steer') return original(input);
+      attempts++;
+      if (outcome === 'accepted') return original(input);
+      if (outcome === 'timeout') throw new RoomRequestTimeoutError(input);
+      return { kind: 'control', requestId: input.id, accepted: false, message: outcome === 'other-rejection'
+        ? 'Attachment access denied.' : 'This turn cannot accept a correction now. Queue a new message instead.' };
+    };
+    const images = [{ name: 'Screenshot.png', mediaType: 'image/png', dataBase64: 'aGVsbG8=' }];
+    const sending = d.workbench.call('steer', { workspaceId, text: 'Use this screenshot', images, queueIfUnavailable: outcome !== 'strict' });
+    // A lost reply is checked against history quietly rather than rejected.
+    if (outcome === 'unavailable' || outcome === 'accepted' || outcome === 'timeout') await sending;
+    else await assert.rejects(sending);
+    if (outcome === 'timeout') await until(() => !d.current().messages.some(message => message.delivery));
+    assert.equal(attempts, 1, 'never retry the steering mutation');
+    const followups = f.requests.filter(r => r.kind === 'code' && r.id !== targetId);
+    assert.equal(followups.length, Number(outcome === 'unavailable'));
+    if (outcome === 'unavailable') {
+      assert.equal(followups[0].prompt, 'Use this screenshot');
+      assert.equal(followups[0].afterRequestId, targetId);
+      assert.deepEqual(followups[0].images, images);
+      assert.equal(d.current().queue.filter(item => item.text === 'Use this screenshot').length, 1);
+      assert.equal(d.current().messages.filter(item => item.text === 'Use this screenshot').length, 0, 'the rejected provisional correction is removed');
+    }
+    assert.equal(d.current().messages.some(message => message.delivery), false);
+  } finally { await f.close(); }
+});
+
+test('composer steering sends normally if its target finished before the command arrived', async () => {
+  const f = await fixture();
+  try {
+    const d = f.desktop(); await until(() => !!d.current() && !d.current().historyLoading);
+    d.client.takeControl(); await until(() => !!d.current().canSend);
+    const workspaceId = d.current().id;
+    await d.workbench.call('send', { workspaceId, text: 'Current work' });
+    const targetId = String(f.requests.find(r => r.kind === 'code')!.id);
+    f.append(targetId, { type: 'done', text: 'Finished' });
+    await until(() => !d.current().hasActiveTurn);
+    await d.workbench.call('steer', { workspaceId, text: 'One more thing', queueIfUnavailable: true });
+    assert.equal(f.requests.filter(r => r.kind === 'steer').length, 0);
+    const followup = f.requests.filter(r => r.kind === 'code').at(-1)!;
+    assert.equal(followup.prompt, 'One more thing');
+    assert.equal(followup.afterRequestId, undefined);
+  } finally { await f.close(); }
+});
+
+for (const accepted of [true, false]) test(`steering appears before its ${accepted ? 'acceptance' : 'rejection'} and leaves no duplicate`, async () => {
+  const f = await fixture();
+  let finish: ((accepted: boolean) => void) | undefined;
+  try {
+    const d = f.desktop(); await until(() => !!d.current() && !d.current().historyLoading);
+    d.client.takeControl(); await until(() => !!d.current().canSend);
+    const workspaceId = d.current().id;
+    await d.workbench.call('send', { workspaceId, text: 'Current work' });
+    const targetId = String(f.requests.find(r => r.kind === 'code')!.id);
+    f.append(targetId, { type: 'delta', text: 'Before' });
+    await until(() => d.current().messages.some(m => m.text === 'Before'));
+    f.holdSteer(release => { finish = release; });
+    const sending = d.workbench.call('steer', { workspaceId, text: 'Correction', images: [{ mediaType: 'image/png', dataBase64: 'aGVsbG8=' }] });
+    const outcome = accepted ? sending : assert.rejects(sending, /Steering rejected/);
+    await until(() => !!finish);
+    await until(() => d.current().messages.some(m => m.text === 'Correction' && !!m.delivery));
+    const pending = d.current().messages.find(m => m.text === 'Correction')!;
+    assert.equal(pending.delivery?.label, 'Sending to Fixture host…');
+    assert.equal(pending.images?.[0]?.dataUrl, 'data:image/png;base64,aGVsbG8=');
+    assert.equal(d.current().queue.length, 0);
+    await d.workbench.refresh();
+    assert.equal(d.current().messages.filter(m => m.text === 'Correction').length, 1, 'stale history cannot erase or duplicate pending steering');
+    f.append(targetId, { type: 'delta', text: 'After' });
+    await until(() => d.current().messages.some(m => m.text === 'After'));
+    finish!(accepted); await outcome;
+    assert.equal(d.current().messages.some(m => !!m.delivery), false);
+    assert.equal(d.current().messages.filter(m => m.text === 'Correction').length, Number(accepted));
+    if (!accepted) assert.ok(d.current().messages.some(m => m.text === 'BeforeAfter'), 'rejection rejoins the original reply');
+    await d.workbench.refresh();
+    assert.equal(d.current().messages.filter(m => m.text === 'Correction').length, Number(accepted));
+  } finally { finish?.(false); await f.close(); }
+});
+
+test('plan updates use the selected workspace, require control and receive pushed revisions', async () => {
+  const f = await fixture(true);
+  try {
+    const d = f.desktop(); await until(() => !!d.current() && !d.current().historyLoading);
+    const workspaceId = d.current().id;
+    const update = { mutationId: uuidv7(), revision: 1, upsert: [{ id: 'one', status: 'working' as const }] };
+    await assert.rejects(d.workbench.call('updateWorktreePlan', { workspaceId, update }), /action was not sent/);
+    d.client.takeControl(); await until(() => !!d.current().canSend);
+    const original = d.client.request.bind(d.client);
+    const plan = { revision: 2, title: 'Ship', retired: false, items: [{ id: 'one', text: 'Verify', status: 'working' as const }], updatedAt: new Date().toISOString(), updatedBy: 'agent' as const };
+    d.client.request = async input => {
+      if (input.kind === 'workspaces' && input.command.action === 'plan-update') {
+        assert.equal(input.command.repoId, 'repo');
+        assert.equal(input.command.workerId, undefined);
+        assert.deepEqual(input.command.planUpdate, update);
+        return { kind: 'workspaces', requestId: input.id, snapshot: { workers: [], plan } };
+      }
+      return original(input);
+    };
+    assert.deepEqual(await d.workbench.call('updateWorktreePlan', { workspaceId, update }), plan);
+    f.workspaceUpdate({ workers: [], scope: { repoIds: ['repo'], revision: 20 }, planRevisions: [{ repoId: 'repo', revision: 2 }] });
+    await until(() => d.current().planRevision === 2);
+    f.workspaceUpdate({ workers: [], scope: { repoIds: ['repo'], revision: 21 }, planRevisions: [] });
+    await until(() => d.current().planRevision === 0);
+  } finally { await f.close(); }
+});
+
+
+test('attachment reads prefer local bytes, fall back through the relay and reject a changed computer', async () => {
+  const f = await fixture(true);
+  try {
+    const d = f.desktop(); await until(() => !!d.current() && !d.current().historyLoading);
+    const attachment = { id: uuidv7(), name: 'file.txt', size: 3, mediaType: 'text/plain', sha256: 'a'.repeat(64), origin: 'upload' as const };
+    const result = { attachment, offset: 0, base64: 'YWJj', eof: true };
+    let mode = 'local', remote = 0, release: (() => void) | undefined;
+    d.connection.readLocalAttachment = async (computer, command) => {
+      assert.equal(computer, 'host-one'); assert.equal(command.requestId, f.initial);
+      if (mode === 'relay') return;
+      if (mode === 'delay') await new Promise<void>(resolve => { release = resolve; });
+      return result;
+    };
+    const request = d.client.request.bind(d.client);
+    d.client.request = async input => {
+      if (input.kind === 'attachment-read') { remote++; return { kind: 'attachment-read', requestId: input.id, result }; }
+      return request(input);
+    };
+    const input = { workspaceId: d.current().id, command: { requestId: f.initial, attachmentId: attachment.id, offset: 0, length: 3 } };
+    assert.deepEqual(await d.workbench.call('readChatAttachment', input), result);
+    assert.equal(remote, 0);
+    mode = 'relay'; assert.deepEqual(await d.workbench.call('readChatAttachment', input), result);
+    assert.equal(remote, 1);
+    mode = 'delay'; const changed = assert.rejects(d.workbench.call('readChatAttachment', input), /connection changed/);
+    await until(() => !!release); f.switchComputer(); await until(() => d.client.presence?.computer?.id === 'host-two');
+    release!(); await changed; assert.equal(remote, 1);
+  } finally { await f.close(); }
+});
+
+test('attachment cache identity survives a disconnected computer but never an account switch', async () => {
+  const f = await fixture(true);
+  try {
+    const d = f.desktop(); await until(() => !!d.current() && !d.current().historyLoading);
+    const scope = d.workbench.attachmentIdentity;
+    assert.ok(scope);
+    d.client.close();
+    assert.equal(d.client.presence, null);
+    assert.equal(d.workbench.attachmentIdentity, scope);
+    d.setAccount('different-owner');
+    assert.equal(d.workbench.attachmentIdentity, undefined);
+  } finally { await f.close(); }
+});
+
+test('an archiving worktree is not polled and its refusals never become notices', async () => {
+  const f = await fixture(true, false, 'canonical-phone-session', true);
+  try {
+    const d = f.desktop(); await until(() => !!d.current()?.messages.length);
+    d.client.takeControl(); await until(() => !!d.current().canSend);
+    const created = await d.workbench.call('newTask', { workspaceId: d.current().id }) as Snapshot;
+    const worker = created.workspaces.find(workspace => workspace.id === created.activeId)!;
+    await d.workbench.call('activate', { workspaceId: worker.id });
+    // Let the loads that activation scheduled finish before the archive starts.
+    await new Promise(resolve => setTimeout(resolve, 500));
+    const request = d.client.request.bind(d.client);
+    let release!: () => void, archiving = false, reads = 0;
+    d.client.request = async input => {
+      if (input.kind === 'workspaces' && input.command.action === 'archive') {
+        archiving = true;
+        await new Promise<void>(resolve => { release = resolve; });
+        f.archiveRemotely(worker.workerId!);
+        return request({ ...input, command: { action: 'list', repoId: 'repo' } });
+      }
+      if (archiving && input.kind === 'workspace-io' && input.command.workerId === worker.workerId) {
+        reads++;
+        throw new RoomRequestError('This worktree is not ready for editing. Restore it or finish its setup first.', WORKTREE_UNAVAILABLE_CODE);
+      }
+      return request(input);
+    };
+    const archive = d.workbench.call('archiveWorkspace', { workspaceId: worker.id });
+    await until(() => archiving);
+    assert.equal(d.workbench.snapshot.workspaces.find(item => item.id === worker.id)?.toolsAvailable, false);
+    await new Promise(resolve => setTimeout(resolve, 5_600));
+    release();
+    await archive;
+    assert.equal(reads, 0, 'no editor reads while the archive runs');
+    assert.deepEqual(d.events.filter(event => event.type === 'hostError'), []);
+  } finally { await f.close(); }
+});
+
+test('model lists name Main as the in-place checkout and a worktree by its worker', async () => {
+  const f = await fixture(true);
+  try {
+    const d = f.desktop(); await until(() => !!d.current() && !d.current().historyLoading);
+    d.client.takeControl(); await until(() => !!d.current().canSend);
+    const mainId = d.current().id;
+    await d.workbench.call('providerModels', { workspaceId: mainId, provider: 'codex' });
+    assert.deepEqual(f.requests.filter(r => r.kind === 'models').at(-1)?.context, { repoId: 'repo', mode: 'in-place' });
+    const created = await d.workbench.call('newTask', { workspaceId: mainId }) as Snapshot;
+    const worker = created.workspaces.find(workspace => workspace.id === created.activeId)!;
+    await d.workbench.call('providerModels', { workspaceId: worker.id, provider: 'codex' });
+    assert.deepEqual(f.requests.filter(r => r.kind === 'models').at(-1)?.context, { repoId: 'repo', mode: 'worktree', workerId: worker.workerId });
+  } finally { await f.close(); }
+});
+
+test('cloning previews without control, clones only with control and opens the cloned Main', async () => {
+  const f = await fixture(true);
+  try {
+    const d = f.desktop(); await until(() => !!d.current() && !d.current().historyLoading);
+    const request = d.client.request.bind(d.client);
+    const sent: any[] = [];
+    const plan = { url: 'https://github.com/acme/widgets.git', name: 'widgets', owner: 'acme', roots: ['/r/acme'], root: '/r/acme', destination: '/r/acme/widgets', repoId: 'repo' };
+    d.client.request = async input => {
+      if (input.kind !== 'clone-repository') return request(input);
+      sent.push(input);
+      return { kind: 'clone-repository', requestId: input.id, plan, ...(input.plan ? {} : { cloned: true }) } as any;
+    };
+    assert.deepEqual(await d.workbench.call('cloneRepository', { source: 'acme/widgets', plan: true }), { plan });
+    await assert.rejects(d.workbench.call('cloneRepository', { source: 'acme/widgets', root: '/r/acme' }), /not been sent|Use here|action was not sent|blocked/i);
+    assert.equal(sent.length, 1, 'cloning without control never reaches the computer');
+    d.client.takeControl(); await until(() => !!d.current().canSend);
+    const cloned = await d.workbench.call('cloneRepository', { source: 'acme/widgets', root: '/r/acme' }) as any;
+    assert.equal(cloned.cloned, true);
+    assert.equal(cloned.workspaceId, d.workbench.snapshot.workspaces.find(w => w.repoId === 'repo' && !w.isolated)!.id);
+    assert.deepEqual(sent.map(r => ({ plan: r.plan, root: r.root })), [{ plan: true, root: undefined }, { plan: undefined, root: '/r/acme' }]);
+  } finally { await f.close(); }
+});
+
+for (const delivered of [true, false]) test(`a correction whose reply is lost ${delivered ? 'is confirmed from history without a notice' : 'is reported once after history never shows it'}`, async () => {
+  const f = await fixture();
+  try {
+    const d = f.desktop(); await until(() => !!d.current() && !d.current().historyLoading);
+    d.client.takeControl(); await until(() => !!d.current().canSend);
+    const workspaceId = d.current().id;
+    await d.workbench.call('send', { workspaceId, text: 'Current work' });
+    const targetId = String(f.requests.find(r => r.kind === 'code')!.id);
+    f.append(targetId, { type: 'delta', text: 'Working' });
+    await until(() => d.current().messages.some(m => m.text === 'Working'));
+    const request = d.client.request.bind(d.client);
+    d.client.request = async input => {
+      if (input.kind !== 'steer') return request(input);
+      if (delivered) f.runs.get(targetId)!.steering = [{ id: input.id, prompt: input.prompt, afterSeq: 1 }];
+      throw new RoomRequestTimeoutError(input);
+    };
+    await d.workbench.call('steer', { workspaceId, text: 'Correction' });
+    assert.match(d.current().messages.find(m => m.text === 'Correction')?.delivery?.label ?? '', /Checking that .* received this/);
+    await until(() => !d.current().messages.some(m => !!m.delivery));
+    assert.equal(d.current().messages.filter(m => m.text === 'Correction').length, Number(delivered));
+    const errors = d.events.filter(event => event.type === 'hostError');
+    assert.deepEqual(errors.map((event: any) => [event.settled, /didn’t confirm your correction/.test(event.message)]), delivered ? [] : [[true, true]]);
+    assert.ok(!errors.some((event: any) => /has not confirmed steer/.test(event.message)));
   } finally { await f.close(); }
 });

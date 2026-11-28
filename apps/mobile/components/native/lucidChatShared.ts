@@ -9,6 +9,7 @@ import * as FileSystem from 'expo-file-system/legacy';
 import type { WorkspaceMode } from '@lucidity/shared';
 import type { AskMessage } from '@/hooks/useLucidAsk';
 import { transcriptMessages } from '@/lib/chat-transcript';
+export { canSteerQueued } from '@/lib/chat-transcript';
 import { ATTENTION_YELLOW } from '@/lib/theme';
 import { useChromeInsets } from '@/components/tabbar/chrome';
 import { CODE_CONTENT_WIDTH, useIsLargeScreen } from '@/lib/responsive';
@@ -156,11 +157,6 @@ export function messagesToMarkdown(messages: AskMessage[]): string {
       lines.push('> ⚠️ reply was cut off before Lucid finished', '');
     if (msg.freshStart)
       lines.push('> ♻️ started a fresh thread — earlier context was unavailable', '');
-    if (msg.movedFrom)
-      lines.push(
-        `> ↪ checkout had moved — ran on \`${msg.branch ?? 'live'}\`, not \`${msg.movedFrom}\``,
-        ''
-      );
 
     for (const seg of buildSegments(msg.text, msg.tools ?? [])) {
       if (seg.type === 'tools') {
@@ -224,11 +220,10 @@ export function promptFor(messages: AskMessage[], lucidId: string): string {
   return prev?.role === 'user' && prev.text.trim() ? prev.text.trim() : 'Photo';
 }
 
-/** Live controls accept text only; attachments must remain in the normal turn queue. */
-export function canSteerQueued(messages: AskMessage[], lucidId: string): boolean {
-  const at = messages.findIndex((message) => message.id === lucidId && message.state === 'queued');
-  const user = at > 0 ? messages[at - 1] : undefined;
-  return messages[at]?.agentHandoff?.kind !== 'team-request' && !messages[at]?.blockedBy && user?.role === 'user' && !!user.text.trim() && !user.images?.length;
+export function attachmentCountFor(messages: AskMessage[], lucidId: string): number {
+  const at = messages.findIndex((message) => message.id === lucidId);
+  const prompt = at > 0 ? messages[at - 1] : undefined;
+  return prompt?.role === 'user' ? prompt.images?.length ?? 0 : 0;
 }
 
 /** One control at a time: editing, deleting and steering must not race each other. */

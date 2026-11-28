@@ -2,8 +2,8 @@
   "name": "@lucidity/desktop",
   "private": true,
   "license": "SEE LICENSE IN LICENSE",
-  "version": "0.1.0",
-  "description": "Lucidity Code desktop workbench for your paired computer.",
+  "version": "0.3.0",
+  "description": "Lucidity Build desktop workbench for your paired computer.",
   "main": "dist-main/main.cjs",
   "scripts": {
     "icons:generate": "node scripts/generate-icons.mjs",
@@ -20,8 +20,10 @@
     "test:personal": "node --import tsx scripts/personal-check.mjs",
     "test:keyboard": "node scripts/keyboard-check.mjs",
     "package": "node scripts/package.mjs",
+    "prepare:daemon-setup": "node --import tsx scripts/prepare-daemon-setup.ts",
     "package:installer": "node scripts/installer.mjs",
-    "test:installer": "node --test scripts/installer-config.test.mjs scripts/release-assets.test.mjs",
+    "package:store": "node scripts/store-package.mjs",
+    "test:installer": "node --test scripts/installer-config.test.mjs scripts/release-assets.test.mjs scripts/store-package-config.test.mjs",
     "release:assemble": "node scripts/release-assets.mjs",
     "test:installer-security": "node scripts/installer-security-check.mjs",
     "test:chat": "node --import tsx scripts/chat-check.mjs"

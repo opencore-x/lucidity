@@ -1,5 +1,5 @@
 import * as React from 'react';
-import { Pressable, StyleSheet } from 'react-native';
+import { ActivityIndicator, Pressable, StyleSheet } from 'react-native';
 import { SfIcon } from '@/lib/icons/sfToLucide';
 import { useColorScheme } from '@/hooks/useColorScheme';
 import { ATTENTION_YELLOW } from '@/lib/theme';
@@ -23,17 +23,24 @@ export function HeaderGlassButton({
   onPress,
   attention = false,
   accessibilityLabel,
+  disabled = false,
+  loading = false,
 }: {
   systemImage: string;
   onPress: () => void;
   attention?: boolean;
   accessibilityLabel?: string;
+  disabled?: boolean;
+  loading?: boolean;
 }) {
   const { colorScheme } = useColorScheme();
   const dark = colorScheme === 'dark';
   return (
     <Pressable
       onPress={onPress}
+      disabled={disabled || loading}
+      accessibilityState={{ disabled: disabled || loading, busy: loading }}
+      hitSlop={6}
       accessibilityRole="button"
       accessibilityLabel={accessibilityLabel}
       android_ripple={{
@@ -42,11 +49,11 @@ export function HeaderGlassButton({
         radius: SIZE / 2,
       }}
       style={[styles.button, { backgroundColor: dark ? '#FFFFFF14' : '#00000010' }]}>
-      <SfIcon
+      {loading ? <ActivityIndicator color={dark ? '#FFFFFF' : '#000000'} /> : <SfIcon
         name={systemImage}
         size={19}
         color={attention ? ATTENTION_YELLOW : dark ? '#FFFFFF' : '#000000'}
-      />
+      />}
     </Pressable>
   );
 }

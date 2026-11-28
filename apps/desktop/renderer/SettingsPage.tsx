@@ -9,9 +9,10 @@ import { api } from './api';
 import { NotificationHealth } from './NotificationHealth';
 import type { NoticeDiagnostics } from '../src/noticeDiagnostics';
 import './settings.css';
+import { WindowsTitlebar } from './WindowsTitlebar';
 
 const pages = [
-  ['profile', 'Profile', UserRound], ['appearance', 'Appearance', Palette], ['devices', 'Devices', Monitor], ['models', 'Default models', Cpu],
+  ['profile', 'Profile', UserRound], ['appearance', 'Appearance', Palette], ['devices', 'Devices', Monitor], ['accounts', 'AI accounts', UserRound], ['models', 'Default models', Cpu],
   ['voice', 'Voice', Mic], ['schedule', 'Schedule', Clock], ['computer', 'Computer', Monitor], ['health', 'Notification health', Monitor],
 ] as const;
 type Page = typeof pages[number][0];
@@ -56,26 +57,29 @@ export function SettingsPage({ onClose, initialPage = 'appearance', diagnostics 
       if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 's') { event.preventDefault(); event.stopPropagation(); }
     }}
     onCancel={event => { if (event.target === event.currentTarget) { event.preventDefault(); close(); } }}>
+    <WindowsTitlebar />
     <aside className="settings-sidebar">
-      <header><button className="settings-back" disabled={pending.busy || profileBusy} onClick={close}><ArrowLeft size={16} />Back</button></header>
+      <header aria-hidden="true" />
       <h1>Settings</h1>
       <nav aria-label="Settings categories">
         <p className="settings-group-label">Personal</p>
         {pages.map(([id, label, Icon]) => <div key={id}>
-          {id === 'models' && <p className="settings-group-label">Lucid</p>}
+          {id === 'accounts' && <p className="settings-group-label">Lucid</p>}
           <button disabled={profileBusy} aria-current={page === id ? 'page' : undefined} onClick={() => select(id)}><Icon size={17} />{label}</button>
         </div>)}
       </nav>
       <p className="settings-sidebar-footer">Lucidity</p>
     </aside>
     <main className="settings-main">
-      <div className="settings-titlebar" />
-      <div className="settings-scroll" ref={scrollRef}><section className="settings-content" aria-labelledby="settings-heading">
-        <h2 id="settings-heading" tabIndex={-1} ref={headingRef}>{pages.find(([id]) => id === page)?.[1]}</h2>
-        <p className="settings-intro">{page === 'profile' ? 'How people find you across Lucidity. Shared with your phone.' : page === 'health' ? 'Local information to help improve notification reliability.' : page === 'devices' ? 'Manage access to your Lucidity account.' : page === 'appearance' ? 'Choose how Lucidity looks. Saved on this desktop.' : 'Shared with your iPhone and saved on your paired computer.'}</p>
+      <header className="settings-titlebar"><button autoFocus className="settings-back" disabled={pending.busy || profileBusy} onClick={close}><ArrowLeft size={16} />Back</button></header>
+      <div className="settings-scroll" ref={scrollRef}><section className={`settings-content ${page === 'health' ? 'settings-health' : ''}`} aria-labelledby="settings-heading">
+        {page !== 'devices' && <>
+          <h2 id="settings-heading" tabIndex={-1} ref={headingRef}>{pages.find(([id]) => id === page)?.[1]}</h2>
+          <p className="settings-intro">{page === 'profile' ? 'How people find you across Lucidity. Shared with your phone.' : page === 'health' ? 'Review notification reliability on this desktop.' : page === 'appearance' ? 'Choose how Lucidity looks. Saved on this desktop.' : page === 'accounts' ? 'Connect multiple Claude or Codex accounts and choose where Lucidity uses each one.' : 'Shared with your iPhone and saved on your paired computer.'}</p>
+        </>}
         {visitedProfile && <div hidden={page !== 'profile'}><ProfileSettings onBusy={setProfileBusy} /></div>}
         <div hidden={page !== 'appearance'}><AppearanceSettings /></div>
-        {page === 'devices' && <DevicesSettings />}
+        {page === 'devices' && <DevicesSettings headingRef={headingRef} />}
         {page === 'health' && <NotificationHealth diagnostics={diagnostics} />}
         {visitedComputer && <div hidden={page === 'profile' || page === 'appearance' || page === 'devices' || page === 'health'}><ComputerSettings page={computerPage} onPendingChange={onPendingChange} /></div>}
       </section></div>

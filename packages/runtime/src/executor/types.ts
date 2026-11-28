@@ -16,6 +16,7 @@ export interface ExecutorApproval {
 export type ExecutorModel = import('@lucidity/shared').AgentModelOption;
 
 export interface ProviderRunRef {
+  accountId?: string;
   sessionId?: string;
   turnId?: string;
   pid?: number;
@@ -34,6 +35,8 @@ export interface ExecutionSettingsReport {
 }
 
 export interface ExecutorRunInput {
+  /** Internal host profile identity; never an OAuth token. */
+  accountId?: string;
   /** Durable execution receipt. Report only observed provider fields as runtime-confirmed. */
   onExecutionSettings?: (report: ExecutionSettingsReport) => void;
   /** A caller coordinating its own fallback disables the router's additional attempt. */
@@ -106,7 +109,7 @@ export interface ExecutorRunInput {
 /** Streaming event from {@link AgentExecutor.runStream}. */
 export type ExecutorStreamEvent =
   | { type: 'compaction'; phase: 'start' | 'end' }
-  | { type: 'artifact'; artifact: import('@lucidity/shared').Artifact }
+  | { type: 'attachment'; attachment: import('@lucidity/shared').ChatAttachment }
   | { type: 'session'; sessionId: string }
   | { type: 'delta'; text: string }
   | { type: 'tool_call'; name: string; phase: 'start' | 'end'; itemId?: string; outcome?: string }
@@ -121,8 +124,12 @@ export interface ExecutorResult {
   costUsd?: number;
 }
 
+export type SteeringState = 'starting' | 'active' | 'stopped' | 'not_running' | 'unknown';
+
 /** Shared model-engine boundary for local subscription adapters and other hosts. */
 export interface AgentExecutor {
+  bindInput?(input: ExecutorRunInput): ExecutorRunInput;
+  allowsAutomaticFallback?(input: ExecutorRunInput): boolean;
   health?(): import('@lucidity/shared').ProviderHealth;
   /** Stable id for logs, e.g. `"claude-code"`. */
   readonly name: string;
@@ -132,9 +139,11 @@ export interface AgentExecutor {
   inspect?(ref: ProviderRunRef, options?: { cwd?: string; timeoutMs?: number }): Promise<ProviderInspection>;
   /** Resolves once input is accepted by the provider transport. */
   steer?(requestId: string, text: string, images?: ExecutorImage[]): Promise<void>;
+  /** Local lifecycle snapshot for diagnostics; never probes the provider. */
+  steeringState?(requestId: string): SteeringState;
   /** Interrupt a turn owned by this adapter, including conductor workers. */
   interrupt?(requestId: string): Promise<boolean>;
-  models?(): Promise<ExecutorModel[]>;
+  models?(input?: ExecutorRunInput): Promise<ExecutorModel[]>;
   mcpStatus?(input?: Pick<ExecutorRunInput, 'cwd' | 'permissionMode' | 'mcp'>): Promise<import('@lucidity/shared').AgentMcpServer[]>;
   usage?(): Promise<import('@lucidity/shared').AiUsage>;
   /** Commands implemented by this adapter and available in the provider runtime. */

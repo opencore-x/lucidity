@@ -2,13 +2,14 @@ import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { lstat, readFile, readdir, realpath } from 'node:fs/promises';
 import { homedir } from 'node:os';
-import { delimiter, join, resolve } from 'node:path';
+import { delimiter, dirname, join, resolve } from 'node:path';
 import { inside } from './installationStore.js';
+import { macJobLoaded } from './macBootstrapService.js';
 const execute = promisify(execFile);
 export type Reference = { path: string; reason: string };
 export type ReferenceOptions = {
   home?: string; configDirectory?: string; env?: NodeJS.ProcessEnv;
-  platform?: NodeJS.Platform; extraFiles?: string[];
+  platform?: NodeJS.Platform; uid?: number; extraFiles?: string[];
   execute?: (command: string, args: string[]) => Promise<string>;
 };
 
@@ -24,6 +25,7 @@ export function referencesInText(root: string, text: string, reason: string): Re
 export async function installationReferences(root: string, options: ReferenceOptions = {}): Promise<Reference[]> {
   const home = options.home ?? homedir(), env = options.env ?? process.env;
   const platform = options.platform ?? process.platform;
+  const uid = options.uid ?? process.getuid?.();
   const config = options.configDirectory ?? join(home, '.lucidity');
   const run = options.execute ?? (async (command, args) => (await execute(command, args,
     { timeout: 15_000, maxBuffer: 16 * 1024 * 1024, windowsHide: true })).stdout);
@@ -54,6 +56,17 @@ export async function installationReferences(root: string, options: ReferenceOpt
     ...(options.extraFiles ?? []),
   ];
   for (const path of files) await file(path, 'CLI/MCP/bootstrap configuration');
+  // A saved bootstrap rollback needs its original supervisor even after ordinary
+  // daemon retention advances. Receipts contain both old and new service paths.
+  const upgrades = join(dirname(root), 'bootstrap-upgrades');
+  let migrations: string[] = [];
+  try { migrations = await readdir(upgrades); }
+  catch (error) { if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error; }
+  if (migrations.length > 64) throw Error('Bootstrap migration retention needs review');
+  for (const migration of migrations) {
+    if (!/^[a-f0-9]{64}$/.test(migration)) throw Error('Unexpected bootstrap migration record');
+    await file(join(upgrades, migration, 'receipt.json'), 'bootstrap rollback receipt');
+  }
   for (const dir of new Set([join(home, '.local/bin'), ...(env.PATH ?? env.Path ?? '').split(delimiter).filter(Boolean)])) {
     for (const name of platform === 'win32' ? ['lucidity.cmd', 'lucidity.ps1', 'lucidity'] : ['lucidity'])
       await file(join(dir, name), 'CLI launcher');
@@ -62,22 +75,20 @@ export async function installationReferences(root: string, options: ReferenceOpt
     await directory(join(home, 'Library/LaunchAgents'), '.plist', 'service configuration');
     await directory('/Library/LaunchDaemons', '.plist', 'system service configuration');
     // A loaded service can differ from its on-disk plist.
-    capture(await run('/bin/launchctl', ['print', `gui/${process.getuid?.()}`]), 'loaded service');
+    capture(await run('/bin/launchctl', ['print', `gui/${uid}`]), 'loaded service');
     for (const label of ['my.lucidity.daemon', 'my.lucidity.updater']) {
-      try { capture(await run('/bin/launchctl', ['print', `gui/${process.getuid?.()}/${label}`]), 'loaded service'); }
-      catch (error) {
-        // A missing optional job is normal. Other inspection failures are not.
-        if (!/could not find service|service not found/i.test(String((error as { stderr?: string }).stderr ?? error))) throw error;
-      }
+      await macJobLoaded(uid!, label, async (command, args) => {
+        capture(await run(command, args), 'loaded service');
+      });
     }
   } else if (platform === 'linux') {
     await directory(join(home, '.config/systemd/user'), '.service', 'service configuration');
     await directory('/etc/systemd/system', '.service', 'system service configuration');
   }
   if (platform === 'darwin' || platform === 'linux') {
-    capture(await run('ps', ['-u', String(process.getuid?.()), '-o', 'command=']), 'running process');
+    capture(await run('ps', ['-u', String(uid), '-o', 'command=']), 'running process');
     // Includes native Claude/Codex executables and cwd, even with relative argv.
-    capture(await run('lsof', ['-n', '-P', '-a', '-u', String(process.getuid?.()), '-d', 'cwd,txt', '-F', 'pn']), 'running executable or working directory');
+    capture(await run('lsof', ['-n', '-P', '-a', '-u', String(uid), '-d', 'cwd,txt', '-F', 'pn']), 'running executable or working directory');
   } else if (platform === 'win32') {
     capture(await run('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command',
       '$ErrorActionPreference="Stop"; Get-CimInstance Win32_Process | Select-Object ExecutablePath,CommandLine | ConvertTo-Json -Compress; Get-CimInstance Win32_Service | Select-Object PathName | ConvertTo-Json -Compress; Get-ScheduledTask | Select-Object -ExpandProperty Actions | ConvertTo-Json -Compress']), 'running process or Windows service');

@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 import { registerArtifactTools } from './tools/artifacts.js';
 import { registerAgentTools } from './tools/agents.js';
+import { registerLocalConnectionTool } from './tools/localConnection.js';
 
 import { readFileSync } from 'node:fs';
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
@@ -43,6 +44,7 @@ const server = new McpServer(
 
 setClientNameReader(() => server.server.getClientVersion()?.name);
 registerTaskTools(server);
+registerLocalConnectionTool(server);
 registerTaskSheetTools(server);
 registerTaskActivityTools(server);
 registerTaskTrashTools(server);
@@ -53,7 +55,7 @@ registerQueryTools(server);
 registerMilestoneTools(server);
 registerCommentTools(server);
 registerNoteTools(server);
-if (process.env.LUCIDITY_ARTIFACT_SOURCE_ROOTS) registerArtifactTools(server);
+if (process.env.LUCIDITY_ARTIFACT_SOURCE_ROOTS && process.env.LUCIDITY_DAEMON_CONFIG_PATH) registerArtifactTools(server);
 registerJournalTools(server);
 registerCommandEventTools(server);
 if (process.env.LUCIDITY_DAEMON_CONFIG_PATH) registerAutomationTools(server);

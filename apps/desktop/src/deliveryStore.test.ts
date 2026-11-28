@@ -18,6 +18,9 @@ test('outbox preserves exact message IDs and attachment bytes across restarts an
     } };
     record.request.uploadedImages = [uuidv7()];
     record.previewImages = [{ name: 'Screenshot.png', mediaType: 'image/png', dataBase64: 'aGVsbG8=' }];
+    record.uploadedDocuments = [{ fileId: uuidv7(), name: 'Large.ppt', mediaType: 'application/vnd.ms-powerpoint', size: 11 * 1024 * 1024,
+      md5: 'a'.repeat(32), identity: record.identity }];
+    record.request.uploadedFiles = record.uploadedDocuments.map(file => file.fileId);
     const first = new FileDeliveryStore(directory, encryption);
     await first.put(record);
     const reopened = new FileDeliveryStore(directory, encryption);

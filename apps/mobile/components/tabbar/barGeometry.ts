@@ -4,7 +4,6 @@ import { useWindowDimensions } from 'react-native';
 import {
   ICON_PADDING,
   LUCID_BUTTON_SIZE,
-  MENU_ITEM_HEIGHT,
   PILL_HEIGHT,
   TAB_BAR_GAP,
   TAB_BAR_HORIZONTAL_PADDING,
@@ -33,34 +32,6 @@ export const EXPANDED_BAR_SLOT_WIDTH = 48;
  * off the bottom edge.
  */
 export const BAR_SAFE_AREA_OVERLAP = 20;
-
-/** Header row plus its bottom padding. */
-const MENU_HEADER_BLOCK = 46;
-/** Divider plus its bottom padding. */
-const MENU_DIVIDER_BLOCK = 9;
-/** Panel's own top padding, plus the same again at the bottom so the last row isn't flush. */
-const MENU_V_PADDING = 32;
-/** Deliberate empty space below the last row. Not needed for layout — the panel reads better
- *  with room under the list than as a box shrink-wrapped to its contents. */
-const MENU_BOTTOM_GAP = 100;
-
-/**
- * How tall the pill expands to, sized to its contents rather than the reference's flat 420.
- *
- * A function of the row count, because the count is now a runtime value: switching a tab slot off
- * adds a row here. It used to be a constant derived from a hand-maintained MENU_ITEM_COUNT, which
- * had already drifted to 4 against 5 real rows — the panel was drawing a row shorter than its list
- * and the last one sat outside the glass, which reads as a rendering bug rather than a stale number.
- */
-export function menuHeight(itemCount: number): number {
-  return (
-    MENU_HEADER_BLOCK +
-    MENU_DIVIDER_BLOCK +
-    MENU_ITEM_HEIGHT * itemCount +
-    MENU_V_PADDING +
-    MENU_BOTTOM_GAP
-  );
-}
 
 /**
  * The bar's live measurements.
@@ -130,8 +101,7 @@ export type SlotGeometry = {
   /** Left edge of each slot. Hit-testing walks these backwards, so the last slot absorbs the
    *  trailing padding — nothing inside the pill is dead to a drag. */
   starts: readonly number[];
-  /** Centre x of each slot: where a tap's glow is seeded, and what the icons collapse away from
-   *  when the pill morphs into the panel. */
+  /** Centre x of each slot, used by the tap glow and fan anchor. */
   centerXs: readonly number[];
 };
 

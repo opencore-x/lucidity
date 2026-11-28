@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { installerConfig, updateMetadataName, RELEASE_DOWNLOADS, requireNotarizationCredentials } from './installer-config.mjs';
+import { installerConfig, updateMetadataName, RELEASE_DOWNLOADS, WINDOWS_TESTER_DOWNLOADS, requireNotarizationCredentials } from './installer-config.mjs';
 import { verifyInstallerArchive, verifyInstallerContents } from './installer-archive.mjs';
 const base = { desktop: '/desktop', application: '/stage', output: '/output', electronVersion: '42.5.0', platform: 'win32', arch: 'x64' };
 test('unsigned acceptance is explicit; signed distribution uses the fixed public feed', () => {
@@ -46,8 +46,18 @@ test('Mac distribution includes the updater ZIP and requires notarization; platf
   assert.deepEqual(config.mac.target, ['dmg', 'zip']);
   assert.equal(config.mac.notarize, true);
   assert.equal(config.forceCodeSigning, true);
+  assert.deepEqual(config.mac.extendInfo, { CFBundleDisplayName: 'Lucidity Build' });
   const names = ['darwin', 'win32'].flatMap(platform => ['arm64', 'x64'].map(arch => updateMetadataName(platform, arch)));
   assert.equal(new Set(names).size, 4);
+});
+
+test('sealed daemon payload signatures are preserved without excluding other app code', () => {
+  const config = installerConfig({ ...base, platform: 'darwin', daemonSetup: true });
+  const excluded = new RegExp(config.mac.signIgnore[0]);
+  assert.ok(excluded.test('/build/Lucidity.app/Contents/Resources/daemon-setup/node'));
+  assert.equal(excluded.test('/build/Lucidity.app/Contents/Resources/daemon-setup-other/node'), false);
+  assert.equal(excluded.test('/build/Lucidity.app/Contents/MacOS/Lucidity'), false);
+  assert.equal(installerConfig({ ...base, platform: 'darwin' }).mac.signIgnore, undefined);
 });
 
 test('installer audit rejects unexpected assets and credential content without logging secrets', async () => {
@@ -86,4 +96,33 @@ test('Mac distribution fails before building when notarization would be skipped 
   assert.throws(() => requireNotarizationCredentials({ APPLE_ID: 'owner@example.com', APPLE_KEYCHAIN_PROFILE: 'desktop-notary' }), /APPLE_ID/);
   assert.throws(() => requireNotarizationCredentials({ APPLE_API_KEY: '/private/key.p8', APPLE_KEYCHAIN_PROFILE: 'desktop-notary' }), /APPLE_API_KEY/);
   assert.throws(() => requireNotarizationCredentials({ APPLE_KEYCHAIN_PROFILE: ' ' }), /requires notarization/);
+});
+
+
+test('Windows testers have an isolated identity and fixed feed without changing stable signing', () => {
+  const tester = installerConfig({ ...base, unsignedTest: true, windowsTester: true });
+  const stable = installerConfig({ ...base, publisher: 'OpenCore' });
+  assert.notEqual(tester.appId, stable.appId);
+  // NSIS uses shortcutName for both Desktop and Start Menu .lnk paths.
+  // App IDs alone cannot prevent one channel replacing/removing the other's link.
+  assert.notEqual(tester.nsis.shortcutName, stable.nsis.shortcutName);
+  assert.equal(tester.productName, 'Lucidity');
+  assert.equal(stable.productName, 'Lucidity');
+  assert.equal(stable.executableName, 'Lucidity Code');
+  assert.equal(tester.executableName, 'Lucidity Code Tester');
+  assert.equal(tester.nsis.shortcutName, 'Lucidity Build (Tester)');
+  assert.equal(stable.nsis.shortcutName, 'Lucidity Build');
+  assert.equal(tester.nsis.uninstallDisplayName, 'Lucidity Build (Tester)');
+  assert.equal(stable.nsis.uninstallDisplayName, 'Lucidity Build');
+  assert.equal(tester.appId, 'com.opencore.lucidity.code.tester');
+  assert.equal(tester.publish[0].url, WINDOWS_TESTER_DOWNLOADS);
+  assert.equal(tester.publish[0].channel, 'tester-win32-x64');
+  assert.equal(tester.win.verifyUpdateCodeSignature, false);
+  assert.match(tester.artifactName, /Lucidity-Code-Tester/);
+  assert.equal(updateMetadataName('win32', 'x64', true), 'tester-win32-x64.yml');
+  for (const override of [{ unsignedTest: false }, { platform: 'darwin' }, { arch: 'arm64' }, { feed: RELEASE_DOWNLOADS }])
+    assert.throws(() => installerConfig({ ...base, unsignedTest: true, windowsTester: true, ...override }), /Windows testers/);
+  assert.equal(stable.forceCodeSigning, true);
+  assert.equal(stable.win.verifyUpdateCodeSignature, true);
+  assert.equal(stable.publish[0].url, RELEASE_DOWNLOADS);
 });

@@ -1,3 +1,6 @@
+import { ChatAttachmentCache } from './chatAttachments.js';
+import { ChatAttachmentSchema, PAIRING_WEB_ORIGIN } from '@lucidity/shared';
+import { copyFile } from 'node:fs/promises';
 import {
   app,
   BrowserWindow,
@@ -12,9 +15,10 @@ import {
   shell,
 } from 'electron';
 import { appendFile, mkdir } from 'node:fs/promises';
+import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { hostname } from 'node:os';
+import { hostname, homedir } from 'node:os';
 import { startDesktopAppUpdates } from './desktopAppUpdates.js';
 import { DesktopConnection } from './connection.js';
 import { RemoteWorkbench } from './workbench.js';
@@ -30,13 +34,22 @@ import { applicationMenu } from './menu.js';
 import { FileDeliveryStore } from './deliveryStore.js';
 import { developmentOrigin } from './development.js';
 import { browserLink } from './messageLinks.js';
+import { applicationIdentity, desktopDisplayName } from './applicationIdentity.js';
+import { popupApplicationMenu, windowChrome } from './windowsChrome.js';
+import { RepositoryFolders } from './repositoryFolders.js';
+import { LocalWorkspaceReader } from './localWorkspace.js';
+import { DesktopDaemonSetup } from './daemonSetup.js';
 
 declare const __LUCIDITY_CODE_RELEASE_ID__: string | null;
-app.setName('Lucidity Code');
+const packageName = app.isPackaged
+  ? JSON.parse(readFileSync(path.join(app.getAppPath(), 'package.json'), 'utf8')).name
+  : undefined;
+const identity = applicationIdentity(app.isPackaged, app.getName(), packageName);
+app.setName(identity.name);
 if (process.env.LUCIDITY_CODE_DATA)
   app.setPath('userData', path.resolve(process.env.LUCIDITY_CODE_DATA));
 else
-  app.setPath('userData', path.join(app.getPath('appData'), 'Lucidity Code'));
+  app.setPath('userData', path.join(app.getPath('appData'), identity.profile));
 if (!app.requestSingleInstanceLock()) app.exit(0);
 protocol.registerSchemesAsPrivileged([
   {
@@ -62,6 +75,7 @@ let chat: ChatService;
 let repositoryRequests: RepositoryRequestService;
 let notes: NotesService;
 let computerSettings: ComputerSettingsService;
+let daemonSetup: DesktopDaemonSetup;
 let quitting = false;
 let closeRequested = false;
 let closeTimer: NodeJS.Timeout | undefined;
@@ -90,6 +104,7 @@ const rendererMethods = new Set([
   'pullRequest',
   'providerModels',
   'providerMcpStatus',
+  'cloneRepository',
   'createFile',
   'createFolder',
   'renameFile',
@@ -106,12 +121,14 @@ const rendererMethods = new Set([
   'renameWorkspace',
   'refreshWorkspaceName',
   'conversationOverview',
+  'updateWorktreePlan',
   'notificationHealth',
   'overviewSource',
   'files',
   'read',
   'imagePreview',
   'prepareImages',
+  'stageDocument',
   'messageImage',
   'pastedText',
   'save',
@@ -157,14 +174,14 @@ async function createWindow() {
     height: 960,
     minWidth: 1000,
     minHeight: 650,
-    title: 'Lucidity Code',
+    title: desktopDisplayName,
     show: process.env.LUCIDITY_CODE_TEST_HIDE !== '1',
     backgroundColor: '#202020',
     // Vibrancy needs an alpha-backed window from creation. Changing only the
     // background later leaves stale Chromium pixels in the translucent sidebar.
     transparent: process.platform === 'darwin',
     icon,
-    titleBarStyle: process.platform === 'darwin' ? 'hiddenInset' : 'default',
+    ...windowChrome(process.platform),
     trafficLightPosition: { x: 17, y: 17 },
     visualEffectState: 'followWindow',
     webPreferences: {
@@ -176,6 +193,7 @@ async function createWindow() {
     },
   });
   const currentWindow = window;
+  if (process.platform === 'win32') currentWindow.setMenuBarVisibility(false);
   const updateWindowState = () => broadcast({ type: 'windowState', fullscreen: currentWindow.isFullScreen() });
   currentWindow.on('enter-full-screen', updateWindowState);
   currentWindow.on('leave-full-screen', updateWindowState);
@@ -230,10 +248,26 @@ async function createWindow() {
   diagnostic('window-ready');
 }
 
+let chatAttachments: ChatAttachmentCache | undefined;
 app.whenReady().then(async () => {
   nativeTheme.themeSource = 'dark';
+  app.setAboutPanelOptions({
+    applicationName: identity.name,
+    applicationVersion: app.getVersion(),
+    iconPath: path.join(__dirname, '../assets/icon.png'),
+  });
   protocol.handle('lucidity-code', async (request) => {
     const url = new URL(request.url);
+    if (url.pathname.startsWith('/__attachments/')) {
+      const asset = chatAttachments?.asset(request.url);
+      if (!asset || request.method !== 'GET') return new Response('Not found', { status: 404 });
+      const response = await net.fetch(pathToFileURL(asset.path).href, { headers: request.headers });
+      if (!chatAttachments?.asset(request.url)) return new Response('Not found', { status: 404 });
+      const headers = new Headers(response.headers);
+      headers.set('Content-Type', asset.mediaType); headers.set('Cache-Control', 'no-store');
+      headers.set('X-Content-Type-Options', 'nosniff'); headers.set('Content-Security-Policy', "default-src 'none'; sandbox");
+      return new Response(response.body, { status: response.status, headers });
+    }
     if (DEV_ORIGIN) {
       if (url.hostname !== 'app' || request.method !== 'GET')
         return new Response('Not found', { status: 404 });
@@ -267,6 +301,10 @@ app.whenReady().then(async () => {
         return;
       }
       if (method === 'windowState') return { fullscreen: window?.isFullScreen() ?? false };
+      if (method === 'applicationMenu') {
+        if (process.platform !== 'win32') throw Error('Use the system menu on this platform.');
+        return popupApplicationMenu(window, Menu.getApplicationMenu(), input);
+      }
       if (method === 'connection') {
         devRendererReady = true;
         if (devClosePending) setImmediate(requestClose);
@@ -275,6 +313,8 @@ app.whenReady().then(async () => {
       if (method === 'signIn') return connection.signIn();
       if (method === 'signOut') return connection.signOut();
       if (method === 'takeControl') return connection.takeControl();
+      if (method === 'daemonSetupState') { await connection.refreshLocalComputer(); return daemonSetup.state(); }
+      if (method === 'startDaemonSetup') return daemonSetup.start();
       if (method === 'deviceActivity') {
         const state = (input as { state?: string })?.state;
         if (state === 'input' || state === 'foreground' || state === 'background') connection.activity(state);
@@ -286,12 +326,35 @@ app.whenReady().then(async () => {
       if (method === 'reviewDevices') { await connection.devices.reviewed((input as { through: string }).through); await connection.listDevices(); return; }
       if (method === 'renameDevice') return connection.renameDevice((input as { name: string })?.name);
       if (method === 'chooseRepository') return openRepository();
+      if (method === 'addRepositoryFolders') {
+        const local = new LocalWorkspaceReader();
+        const folders = new RepositoryFolders({ view: () => connection.view,
+          choose: async () => (await dialog.showOpenDialog(window!, { title: 'Add repository folders', buttonLabel: 'Add repositories', properties: ['openDirectory', 'multiSelections'] })).filePaths,
+          add: (id, paths) => local.addRepositories(id, paths) });
+        const result = await folders.choose();
+        if (result.length) await workbench.refresh();
+        return result;
+      }
+      if (method === 'prepareChatAttachment' || method === 'saveChatAttachment') {
+        const value = input as import('./protocol.js').Requests['prepareChatAttachment']['input'];
+        const attachment = ChatAttachmentSchema.parse(value?.attachment);
+        if (typeof value?.workspaceId !== 'string' || typeof value?.requestId !== 'string' || !chatAttachments) throw Error('Invalid attachment request.');
+        const ready = await chatAttachments.prepare(value.workspaceId, value.requestId, attachment);
+        if (method === 'prepareChatAttachment') return ready.url;
+        const chosen = await dialog.showSaveDialog(window!, { title: 'Save attachment', defaultPath: attachment.name });
+        if (!chosen.canceled && chosen.filePath) {
+          if (!chatAttachments.asset(ready.url)) throw Error('The signed-in account changed.');
+          await copyFile(ready.path, chosen.filePath);
+        }
+        return;
+      }
       if (method === 'openExternal')
         return openExternal((input as { url?: unknown })?.url);
       if (typeof method === 'string' && taskMethods.has(method)) return tasks.call(method, input);
       if (typeof method === 'string' && chatMethods.has(method)) return chat.call(method, input);
       if (method === 'personProfile') return people.profile(input);
       if (method === 'repositoryInbox') return repositoryRequests.inbox();
+      if (method === 'repositoryRequestImages') return repositoryRequests.images(input);
       if (method === 'repositoryPendingCount') return repositoryRequests.pendingCount();
       if (method === 'repositoryRequestAction') return repositoryRequests.act(input);
       if (typeof method === 'string' && noteMethods.has(method)) return notes.call(method, input);
@@ -306,6 +369,7 @@ app.whenReady().then(async () => {
       return callHost(method, input);
     },
   );
+  app.setAboutPanelOptions({ applicationName: desktopDisplayName });
   Menu.setApplicationMenu(Menu.buildFromTemplate(applicationMenu(process.platform,
     command => broadcast({ type: 'command', command }),
   )));
@@ -324,15 +388,21 @@ app.whenReady().then(async () => {
       directory: app.getPath('userData'),
       release: __LUCIDITY_CODE_RELEASE_ID__ ?? undefined,
       apiUrl: (!app.isPackaged && process.env.LUCIDITY_CODE_API) || 'https://api.lucidity.my',
-      webUrl: (!app.isPackaged && process.env.LUCIDITY_CODE_WEB) || 'https://lucidity.my',
-      name: `Lucidity Code on ${hostname()}`.slice(0, 120),
+      webUrl: (!app.isPackaged && process.env.LUCIDITY_CODE_WEB) || PAIRING_WEB_ORIGIN,
+      name: `Lucidity Build on ${hostname()}`.slice(0, 120),
       encryption,
       openBrowser: openExternal,
       emit: (event) => { broadcast(event); if (event.type === 'connection') workbench?.reconcile(); },
     });
+    daemonSetup = new DesktopDaemonSetup({ payload: path.join(process.resourcesPath, 'daemon-setup'),
+      retained: path.join(homedir(), '.lucidity', 'desktop-bootstrap'), managed: path.join(homedir(), '.lucidity', 'managed'),
+      apiUrl: (!app.isPackaged && process.env.LUCIDITY_CODE_API) || 'https://api.lucidity.my', view: () => connection.view });
     workbench = new RemoteWorkbench(connection, broadcast,
       () => !!window && !window.isDestroyed() && window.isVisible() && !window.isMinimized(),
       { store: new FileDeliveryStore(app.getPath('userData'), encryption) });
+    chatAttachments = new ChatAttachmentCache(path.join(app.getPath('userData'), 'Cache', 'chat-attachments'),
+      () => workbench.attachmentIdentity ? JSON.stringify([(!app.isPackaged && process.env.LUCIDITY_CODE_API) || 'https://api.lucidity.my', workbench.attachmentIdentity]) : undefined,
+      (workspaceId, command) => workbench.call('readChatAttachment', { workspaceId, command }) as Promise<import('@lucidity/shared').AttachmentReadResult>);
     computerSettings = new ComputerSettingsService(connection);
     tasks = new TaskService({
       apiUrl: (!app.isPackaged && process.env.LUCIDITY_CODE_API) || 'https://api.lucidity.my',
@@ -374,7 +444,7 @@ app.whenReady().then(async () => {
     await createWindow();
     startDesktopAppUpdates(diagnostic);
   } catch (error) {
-    dialog.showErrorBox('Lucidity Code could not start', String(error));
+    dialog.showErrorBox('Lucidity Build could not start', String(error));
     app.quit();
   }
 });
@@ -402,7 +472,7 @@ function requestClose() {
         type: 'warning',
         message: 'The editor is not responding.',
         detail:
-          'Lucidity Code could not confirm that the latest drafts were saved. You can keep waiting or close the app now.',
+          'Lucidity Build could not confirm that the latest drafts were saved. You can keep waiting or close the app now.',
         buttons: ['Keep waiting', 'Close now'],
         defaultId: 0,
         cancelId: 0,

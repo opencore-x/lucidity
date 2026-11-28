@@ -8,7 +8,7 @@ import { useVisibleQueue } from '@/hooks/useVisibleQueue';
 import { SfIcon } from '@/lib/icons/sfToLucide';
 import { ANDROID_ACCENT, SURFACES } from '@/lib/androidTheme';
 import { COLORS } from '@/lib/theme';
-import { streamingTurnOf, promptFor, canSteerQueued, useQueuedActions } from './lucidChatShared';
+import { streamingTurnOf, promptFor, attachmentCountFor, canSteerQueued, useQueuedActions } from './lucidChatShared';
 
 /** Pending messages only; the ongoing response stays in the transcript. */
 export function QueueStrip({
@@ -70,8 +70,9 @@ export function QueueStrip({
       {open ? (
         <View style={{ paddingLeft: 14, paddingRight: 6, paddingBottom: 4, gap: 2 }}>
           {queued.map((message, index) => {
-            const textOnly = canSteerQueued(messages, message.id);
-            const canSend = !!running && !running.observed && textOnly && pending === null;
+            const canSend = !!running && !running.observed && canSteerQueued(messages, message.id) && pending === null;
+            const attachments = attachmentCountFor(messages, message.id);
+            const attachmentLabel = `${attachments} ${attachments === 1 ? 'attachment' : 'attachments'}`;
             const canChange = pending === null && message.state === 'queued';
             const actions: MenuAction[] = [
               ...(onEdit && message.agentHandoff?.kind !== 'team-request'
@@ -119,6 +120,13 @@ export function QueueStrip({
                 {message.agentHandoff ? <AgentIdentity handoff={message.agentHandoff} /> : null}
                 <View style={{ minHeight: 44, flexDirection: 'row', alignItems: 'center', gap: 0 }}>
                   <View style={{ flex: 1, gap: 3 }}>
+                    {attachments > 0 ? (
+                      <View accessible accessibilityLabel={attachmentLabel} testID={`queue-attachments-${message.id}`}
+                        style={{ flexDirection: 'row', alignItems: 'center', gap: 4 }}>
+                        <SfIcon name="paperclip" size={13} color={muted} />
+                        <Text style={{ fontSize: 12, color: muted }}>{attachmentLabel}</Text>
+                      </View>
+                    ) : null}
                     <Text
                       numberOfLines={2}
                       style={{ fontSize: 14, color: COLORS[scheme].foreground }}>

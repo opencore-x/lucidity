@@ -188,10 +188,10 @@ class FakeCodex implements CodexConnection {
   }
 }
 
-test('only a completed Lucidity attachment tool publishes an artifact event', async () => {
+test('only a completed Lucidity attachment tool publishes an attachment event', async () => {
   const connection = new FakeCodex();
   const executor = new CodexExecutor({ connect: () => connection });
-  const artifact = { id: 'a'.repeat(64), path: 'Artifacts/screen.png', name: 'screen.png', size: 7, mediaType: 'image/png' };
+  const attachment = { id: '0192f3a0-0000-7000-8000-000000000002', name: 'screen.png', mediaType: 'image/png', size: 7, sha256: 'a'.repeat(64), origin: 'generated' as const };
   const events = [];
   for await (const event of executor.runStream({ requestId: 'attachment', userPrompt: 'Show the screenshot' })) {
     events.push(event);
@@ -199,11 +199,11 @@ test('only a completed Lucidity attachment tool publishes an artifact event', as
     for (const [server, status] of [['other', 'completed'], ['lucidity', 'failed'], ['lucidity', 'completed']] as const) {
       connection.events.push({ method: 'item/completed', params: { threadId: 'thread', turnId: 'turn',
         item: { type: 'mcpToolCall', id: server + status, server, tool: 'attach_file', status,
-          result: { structuredContent: { type: 'lucidity.artifact', artifact } } } } });
+          result: { structuredContent: { type: 'lucidity.attachment', attachment } } } } });
     }
     await executor.steer('attachment', 'finish');
   }
-  assert.deepEqual(events.filter((event) => event.type === 'artifact'), [{ type: 'artifact', artifact }]);
+  assert.deepEqual(events.filter((event) => event.type === 'attachment'), [{ type: 'attachment', attachment }]);
 });
 
 test('usage reads account limits without creating a thread or starting inference, and closes on failure', async () => {
@@ -286,6 +286,41 @@ test('Codex resumes the requested thread, steers the expected turn, and uses the
   assert.equal((events.at(-1) as { text: string }).text, 'corrected');
   assert.ok(connection.closed);
   await assert.rejects(executor.steer('request', 'late'), /no longer running/);
+});
+
+test('Codex holds an early correction until turn startup supplies its target ID', async () => {
+  let starting!: () => void, release!: () => void;
+  const started = new Promise<void>(resolve => { starting = resolve; });
+  const gate = new Promise<void>(resolve => { release = resolve; });
+  class StartingCodex extends FakeCodex {
+    async request<T>(method: string, params: any): Promise<T> {
+      if (method === 'turn/start') { starting(); await gate; }
+      return super.request<T>(method, params);
+    }
+  }
+  const connection = new StartingCodex();
+  const executor = new CodexExecutor({ connect: () => connection });
+  const running = executor.run({ requestId: 'starting', userPrompt: 'Start work' });
+  try {
+    await started;
+    let settled = false;
+    const images = [{ mediaType: 'image/png' as const, dataBase64: 'aGVsbG8=' }];
+    const correction = executor.steer('starting', 'Use this instead', images);
+    void correction.then(() => { settled = true; }, () => { settled = true; });
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(settled, false, 'starting is not a rejected or already-delivered correction');
+    assert.equal(connection.calls.some(call => call.method === 'turn/steer'), false);
+    release();
+    await correction;
+    assert.equal((await running).text, 'corrected');
+    const calls = connection.calls.filter(call => call.method === 'turn/steer');
+    assert.equal(calls.length, 1);
+    assert.equal(calls[0]!.params.expectedTurnId, 'turn');
+    assert.deepEqual(calls[0]!.params.input, [
+      { type: 'image', url: 'data:image/png;base64,aGVsbG8=' },
+      { type: 'text', text: 'Use this instead', text_elements: [] },
+    ]);
+  } finally { release(); connection.close(); await running.catch(() => {}); await executor.dispose(); }
 });
 
 test('API-key authentication fails before creating any thread', async () => {

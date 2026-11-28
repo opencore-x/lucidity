@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { createElement } from 'react';
 import { act, create, type ReactTestRenderer } from 'react-test-renderer';
 import { useWorkbenchError } from '../renderer/useWorkbenchError';
-import { WorkbenchNotices, NOTICE_GRACE_MS, NOTICE_RECOVERY_MS } from './workbenchNotices';
+import { WorkbenchNotices, NOTICE_GRACE_MS, NOTICE_RECOVERY_MS, BACKGROUND_REPEATS, BACKGROUND_WINDOW_MS } from './workbenchNotices';
 import type { ConnectionView, Snapshot } from './protocol';
 
 const online = (computer = 'mac'): ConnectionView => ({ auth: 'signed-in', account: { id: 'account', name: '', email: '' }, connected: true,
@@ -120,8 +120,20 @@ test('failed actions survive recovery and unknown errors never expire', () => {
 test('ownership recovery preserves failed action truth while removing obsolete instructions', () => {
   const { store } = fixture(); store.connection({ ...online(), presence: { ...online().presence!, readOnly: true } });
   store.report('Choose “Use on this device” before making changes.');
+  assert.doesNotMatch(store.snapshot()[0].message, /Use on this device/);
   store.connection(online()); assert.match(store.snapshot()[0].message, /blocked.*try it again/);
   assert.doesNotMatch(store.snapshot()[0].message, /Use on this device/);
+});
+
+test('old control errors never ask for a manual switch while reconnecting', () => {
+  const { store } = fixture();
+  store.connection({ ...online(), connected: false });
+  store.report(new Error("Error invoking remote method 'code:request': Error: Choose “Use on this device” before changing computer settings."));
+  const notice = store.snapshot().find(item => item.kind === 'control');
+  assert.ok(notice);
+  assert.match(notice.message, /action was not sent/);
+  assert.doesNotMatch(notice.message, /Use on this device|Use here/);
+  assert.equal(notice.failedAction, true);
 });
 
 test('identity changes clear notices and reject old recovery evidence; workspace removal is scoped', () => {
@@ -191,4 +203,21 @@ test('Activity remount disables stale callbacks without losing its incident or d
   assert.equal(store.snapshot()[0].id, id); store.snapshot()[0].action!.run(); assert.equal(retried, 10);
   store.dismiss(id); store.pauseActivity('one');
   store.condition('activity-read', 'one', 'read', 'Retrying'); assert.equal(store.snapshot().length, 0);
+});
+
+test('a one-off background failure stays quiet and recovers; one that keeps repeating is shown', () => {
+  const { store, advance } = fixture(); store.updateSnapshot(snapshot('one'));
+  store.report('Shell list failed', 'one', { background: true });
+  assert.deepEqual(store.snapshot(), [], 'a single background failure is not a notice');
+  assert.equal(store.diagnostics.report().incidents.length, 1, 'but it is recorded for the report');
+  advance(BACKGROUND_WINDOW_MS + 1);
+  assert.notEqual(store.diagnostics.report().incidents[0].recoveredAt, undefined, 'it recovers once it stops repeating');
+  for (let i = 1; i < BACKGROUND_REPEATS; i++) { store.report('Shell list failed', 'one', { background: true }); advance(10_000); }
+  assert.deepEqual(store.snapshot(), []);
+  store.report('Shell list failed', 'one', { background: true });
+  assert.equal(store.snapshot()[0]?.message, 'Shell list failed');
+  store.report('Save failed', 'one');
+  assert.equal(store.snapshot().at(-1)?.message, 'Save failed', 'a failed action is shown straight away');
+  store.report('History unavailable', 'one', { background: true, settled: true });
+  assert.equal(store.snapshot().at(-1)?.message, 'History unavailable', 'a failure that exhausted its retries is shown at once');
 });

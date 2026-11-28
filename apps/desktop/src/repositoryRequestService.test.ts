@@ -56,3 +56,23 @@ test('request conflicts retain their useful server message', async () => {
   });
   await assert.rejects(service.act({ action: 'close', id }), /already been handled/);
 });
+
+test('screenshot sends and private reads retain captions and reject stale account responses', async () => {
+  const image = { mediaType: 'image/png', dataBase64: 'c2NyZWVu', name: 'screen.png', caption: 'Original screen' };
+  let session = { accountId: 'owner', credential: 'secret' }, changeAccount = false;
+  const service = new RepositoryRequestService({ apiUrl: 'https://api.example.test', session: () => session,
+    fetch: async (url, options) => {
+      if (options?.method === 'POST') {
+        assert.deepEqual(JSON.parse(String(options.body)).images, [image]);
+        return new Response(null, { status: 204 });
+      }
+      assert.equal(String(url), `https://api.example.test/api/agent-requests/${id}/images`);
+      if (changeAccount) session = { accountId: 'other', credential: 'changed' };
+      return Response.json([image]);
+    } });
+  await service.act({ action: 'send', input: { id, destinationId: id, prompt: 'Review', images: [image] } });
+  assert.deepEqual(await service.images({ id }), [image]);
+  await assert.rejects(service.images({ id: '../../another-account' }));
+  changeAccount = true;
+  await assert.rejects(service.images({ id }), /account changed/);
+});

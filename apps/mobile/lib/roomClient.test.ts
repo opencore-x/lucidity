@@ -21,6 +21,25 @@ import { checkoutMessages, loadWorkspaceHistory } from './checkoutHistory';
 
 const NOOP: AskCallbacks = { onDelta: () => {}, onDone: () => {}, onError: () => {} };
 
+test('provider accounts validate replies and block observer mutations', async t => {
+  const { client, socket } = await makeClient();
+  t.after(() => client.close()); socket().open();
+  const current = client.getComputerPresence()!;
+  socket().message({ ...current, readOnly: true, runtime: { ...current.runtime, features: [...current.runtime!.features, 'provider-accounts'] } });
+  const pending = client.providerAccounts({ action: 'list' });
+  const sent = JSON.parse(socket().sent.at(-1)!);
+  assert.equal(sent.kind, 'provider-accounts');
+  const accounts = { revision: 0, accounts: [], logins: [], routing: { defaults: { claude: 'current', codex: 'current' }, rules: [] } };
+  socket().message({ requestId: sent.id, kind: 'provider-accounts', accounts: { ...accounts, secret: 'host-only' } });
+  assert.deepEqual(await pending, accounts);
+  const before = socket().sent.length;
+  await assert.rejects(client.providerAccounts({ action: 'add', provider: 'codex', label: 'Work' }));
+  assert.equal(socket().sent.length, before);
+  const invalid = client.providerAccounts({ action: 'list' });
+  socket().message({ requestId: JSON.parse(socket().sent.at(-1)!).id, kind: 'provider-accounts', accounts: {} });
+  await assert.rejects(invalid, /Update Lucidity/);
+});
+
 test('recall transports source availability and rejects malformed results', async t => {
   const { client, socket } = await makeClient();
   t.after(() => client.close());
@@ -1515,7 +1534,7 @@ test('pull preserves a durable execution error instead of replacing it with a de
   const id = client.ask('change a file', callbacks);
   client.pull(id, 0, callbacks);
   socket().message({ type: 'error', requestId: id, seq: 3, code: 'interrupted_unknown', message: 'Review its work before continuing.' });
-  assert.deepEqual(errors, [['Review its work before continuing.', 3, 'interrupted_unknown']]);
+  assert.deepEqual(errors, [['Review its work before continuing.', 3, 'interrupted_unknown', undefined]]);
   assert.equal(turn(client, id)!.state, 'error');
   assert.equal(socket().sent.filter((raw) => JSON.parse(raw).kind === 'ask').length, 1);
 });
@@ -1666,4 +1685,56 @@ test('live and replayed timing callbacks retain the daemon clock', async t => {
   socket().message({ type: 'queue_state', state: 'running', requestId: sent.id, at: 10_000 });
   socket().message({ type: 'done', text: 'Done', requestId: sent.id, at: 70_000 });
   assert.deepEqual(frames.map(frame => frame.at), [10_000, 70_000]);
+});
+
+test('accepted remote steering invalidates its conversation without another turn or control transfer', async t => {
+  const { client, socket } = await makeClient();
+  t.after(() => client.close()); socket().open();
+  const scopes: unknown[] = [];
+  client.subscribeCodeHistory(scope => scopes.push(scope));
+  const before = socket().sent.length;
+  const frame = { kind: 'control', requestId: '01900000-0000-7000-8000-000000000081', accepted: true,
+    historyScope: { kind: 'code', repoId: 'repo', mode: 'in-place' } };
+  socket().message(frame);
+  assert.deepEqual(scopes, [frame.historyScope]);
+  socket().message({ ...frame, accepted: false });
+  socket().message({ ...frame, historyScope: { kind: 'ask', repoId: 'repo' } });
+  socket().message({ ...frame, historyScope: undefined });
+  assert.equal(scopes.length, 1);
+  assert.equal(socket().sent.length, before, 'notification itself only schedules a read');
+  const sending = client.steer('01900000-0000-7000-8000-000000000082', 'Correction');
+  const request = JSON.parse(socket().sent.at(-1)!);
+  socket().message({ ...frame, requestId: request.id });
+  assert.equal(await sending, request.id, 'local echoes use the durable steering identity');
+});
+
+test('attachment reads stay passive for an observer and reject malformed download responses', async t => {
+  const { client, socket } = await makeClient(); t.after(() => client.close()); socket().open();
+  const current = client.getComputerPresence()!;
+  socket().message({ ...current, automaticControl: 1, controlRevision: 7, deviceId: 'phone', controllerId: 'desktop', readOnly: true,
+    runtime: { ...current.runtime, features: [...current.runtime!.features, 'chat-attachments'] } });
+  const attachment = { id: '01900000-0000-7000-8000-000000000089', name: 'photo.jpg', mediaType: 'image/jpeg', size: 3, sha256: 'a'.repeat(64), origin: 'upload' as const };
+  const command = { attachmentId: attachment.id, requestId: '01900000-0000-7000-8000-000000000088', offset: 0, length: 3 };
+  const loading = client.readAttachment(command);
+  const sent = JSON.parse(socket().sent.at(-1)!);
+  assert.equal(sent.kind, 'attachment-read'); assert.equal(sent.type, undefined, 'opening a file does not claim control');
+  const result = { attachment, offset: 0, base64: 'YWJj', eof: true };
+  socket().message({ kind: 'attachment-read', requestId: sent.id, result });
+  assert.deepEqual(await loading, result);
+  const invalid = client.readAttachment(command);
+  const next = JSON.parse(socket().sent.at(-1)!);
+  socket().message({ kind: 'attachment-read', requestId: next.id, result: { offset: 0 } });
+  await assert.rejects(invalid, /invalid attachment/);
+});
+
+test('accepted uploads and generated attachments reach their own callbacks once', async t => {
+  const { client, socket } = await makeClient(); t.after(() => client.close()); socket().open();
+  const accepted: unknown[] = [], generated: unknown[] = [];
+  const id = client.ask('Look', { ...NOOP, onAttachments: (refs, requestId) => accepted.push({ refs, requestId }), onAttachment: ref => generated.push(ref) });
+  const attachment = { id: '01900000-0000-7000-8000-000000000089', name: 'photo.jpg', mediaType: 'image/jpeg', size: 3, sha256: 'a'.repeat(64), origin: 'upload' as const };
+  socket().message({ type: 'accepted', requestId: id, scope: { kind: 'ask' }, seq: 1, attachments: [attachment] });
+  const frame = { type: 'attachment', requestId: id, seq: 2, attachment: { ...attachment, origin: 'generated' } };
+  socket().message(frame); socket().message(frame);
+  assert.deepEqual(accepted, [{ refs: [attachment], requestId: id }]);
+  assert.deepEqual(generated, [frame.attachment]);
 });

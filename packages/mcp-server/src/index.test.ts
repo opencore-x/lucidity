@@ -140,6 +140,7 @@ test('agent tools expose bounded inputs and one payload through real MCP stdio',
   const data = JSON.parse((listed.content as any)[0].text);
   assert.equal(data.agents[0].id, targetId); assert.equal(data.coverage, 'Existing Code conversations'); assert.equal(data.nextOffset, 10);
   const input = { target_id: targetId, request_id: data.nextRequestId, message: 'Review this change.',
+    images: [{ requestId, imageIndex: 0, caption: 'Settings screenshot' }],
     context: { taskId: requestId, commentIds: [requestId], baseRevision: '1234567', constraints: ['Read only'], outcome: 'Findings',
       sources: [{ href: 'lucidity://fixture/source', authority: 'original', coverage: 'Partial' }] } };
   for (let i = 0; i < 2; i++) {
@@ -149,6 +150,8 @@ test('agent tools expose bounded inputs and one payload through real MCP stdio',
   }
   assert.deepEqual(bodies[1], bodies[2], 'retry keeps the same request ID and sender');
   assert.deepEqual(bodies[1].context, input.context);
+  assert.deepEqual(bodies[1].images, input.images);
+  assert.ok(tools.some(tool => tool.name === 'list_agent_images'));
   assert.equal(Object.hasOwn(bodies[1], 'initialSettings'), false, 'old callers preserve defaults');
   const models = tools.find(tool => tool.name === 'list_agent_models')!;
   assert.equal(models.annotations?.readOnlyHint, true);
@@ -396,9 +399,10 @@ test(
     assert.match(instructions, /search_conversations for chats, search_journal for Journal/);
 
     const { tools } = await client.listTools();
-    assert.equal(tools.length, 45);
+    assert.equal(tools.length, 46);
     assert.ok(!tools.some((tool) => tool.name === 'read_memory'));
     const reads = new Set([
+      'get_local_connection_status',
       'get_task',
       'list_tasks',
       'list_task_assignees',
@@ -507,7 +511,7 @@ test(
   async (t) => {
     const { client, root } = await connect(t, { memory: true });
     const { tools } = await client.listTools();
-    assert.equal(tools.length, 49);
+    assert.equal(tools.length, 50);
     for (const name of ['read_memory', 'remember', 'correct_memory', 'forget']) {
       const tool = tools.find((tool) => tool.name === name)!;
       assert.equal(tool.annotations?.openWorldHint, false, name);
@@ -998,6 +1002,13 @@ test('coding stdio exposes worktree tools only when enabled and forwards lifecyc
   assert.ok(!(await summary.client.callTool({ name: 'update_summary', arguments: { revision: 'a'.repeat(64), update } })).isError);
   assert.deepEqual(bodies.at(-1), { action: 'update-summary', revision: 'a'.repeat(64), update, requestId: args.request_id });
   assert.ok((await summary.client.callTool({ name: 'update_summary', arguments: { revision: 'invalid', update } })).isError);
+  assert.ok(!(await client.listTools()).tools.some(tool => tool.name === 'update_worktree_plan'));
+  assert.ok(!(await summary.client.callTool({ name: 'get_worktree_plan', arguments: {} })).isError);
+  assert.deepEqual(bodies.at(-1), { action: 'plan-context', requestId: args.request_id });
+  const planUpdate = { mutationId: args.request_id, revision: 0, title: 'Check delivery', request: 'Keep a checklist', upsert: [{ id: 'one', text: 'Verify delivery' }] };
+  assert.ok(!(await summary.client.callTool({ name: 'update_worktree_plan', arguments: { update: planUpdate } })).isError);
+  assert.deepEqual(bodies.at(-1), { action: 'update-plan', update: planUpdate, requestId: args.request_id });
+
 
 
 });

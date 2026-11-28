@@ -1,0 +1,15 @@
+# Worktree plans
+
+Ask a coding agent, “Keep a checklist for this work and update it as you go.” The agent creates a Plan below the Activity description. Ordinary requests create nothing. There is no Create plan button in this version. Changes are chat-driven: ask the agent to revise, reorder, complete, reopen or retire an existing plan. There is no edit button or modal. Retiring keeps its steps available to inspect.
+
+Plans belong to one coding conversation on its paired computer. Main history revisions isolate cleared conversations. Worktree archive/restore retains the plan. They use the daemon’s durable runtime store, independent of provider context compaction. Connected desktop clients receive revision changes through the existing workspace push; reopening Activity reads the saved state. This version does not create project-wide plans or mirror Lucidity task status. Native mobile presentation and task/source navigation remain follow-up work.
+
+`get_worktree_plan` and `update_worktree_plan` are available only in scoped coding MCP sessions. The daemon resolves scope from the current turn, validates the repository/worktree and rejects terminated turns and cleared/hidden conversations. Creation/resumption requires an exact excerpt from a human message in that conversation. The agent remains responsible for recognizing explicit intent; a matching quotation is provenance, not a semantic proof of consent.
+
+Each turn includes compact plan state without evidence bodies. With no plan, guidance is 33 whitespace-separated words; there are no plan reads or writes for an ordinary request. With a plan, the agent receives stable IDs, text, status and revision. Updates patch only changed items and can batch a completed step with the next working step. There is no extra model pass or plan polling loop. The stdio check exercises one creation/update request and a separate explicit read; actual model latency and token overhead have not been benchmarked.
+
+A save checks the current revision and writes the plan and retry receipt together. The last 64 mutation IDs are retained; an older retry still cannot overwrite a newer revision. Uncertain delivery reuses the same ID and payload. A changed payload with a reused ID fails. Stale writes fail without overwriting newer edits. Save errors do not stop coding work.
+
+Only explicit completion updates change a step to complete. Agent updates require a factual evidence note, displayed on demand; these are reported results, not independently verified outcomes. Reopening clears stale evidence. Implementation, verification and release should use separate steps. No task status is inferred from generated Activity summaries.
+
+Validation uses isolated SQLite databases, fake executors, MCP stdio, a loopback workbench and the production Activity components with synthetic browser data. Run `node apps/desktop/scripts/plan-check.mjs` for the browser fixture. Installed daemon activation, live-provider acceptance and native mobile validation are separate from these checks.

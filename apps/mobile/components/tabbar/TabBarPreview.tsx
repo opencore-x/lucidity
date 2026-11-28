@@ -1,6 +1,6 @@
 import * as React from 'react';
 import { StyleSheet, View } from 'react-native';
-import { ChevronsUpDown } from 'lucide-react-native';
+import { ChevronUp } from 'lucide-react-native';
 import { useEnvStore } from '@/stores/envStore';
 import { type TabDestination } from '@/hooks/useTabSlots';
 import GlassMaterial from './GlassMaterial';
@@ -84,7 +84,7 @@ export function TabBarPreview({
               {/* The chevron takes a slot of its own, so it belongs in the preview — without it
                   the bar looks like it fits one more destination than it does. */}
               <View style={[styles.slot, { width: triggerReservedWidth }]}>
-                <ChevronsUpDown
+                <ChevronUp
                   size={ICON_SIZE}
                   color={COLORS.textSecondary}
                   strokeWidth={ICON_STROKE_WIDTH}

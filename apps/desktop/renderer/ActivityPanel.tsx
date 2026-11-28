@@ -1,12 +1,15 @@
+import { WorktreePlan } from './WorktreePlan';
 import { useEffect, useId, useRef, useState } from 'react';
 import { Check } from 'lucide-react';
 import { activityRecoveryView, type ConversationOverviewState } from '@lucidity/shared';
 import type { Workspace } from '../src/protocol';
 import { api } from './api';
 import { computerIssue, type WorkbenchNotices } from '../src/workbenchNotices';
+import { activityOverviews } from './activityResources';
 
 export function ActivityPanel({ workspace, enabled = true, onReady, notices }: { workspace: Workspace; enabled?: boolean; onReady?: () => void; notices: WorkbenchNotices }) {
-  const [state, setState] = useState<ConversationOverviewState>();
+  const key = `${workspace.id}:${workspace.conversationRevision ?? '0'}${workspace.planRevision ? `:plan-${workspace.planRevision}` : ''}`;
+  const [state, setState] = useState<ConversationOverviewState | undefined>(() => activityOverviews.peek(key));
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(false);
   const [attempt, setAttempt] = useState(0);
@@ -29,7 +32,12 @@ export function ActivityPanel({ workspace, enabled = true, onReady, notices }: {
       setLoading(true);
       try {
         const retryGeneration = retry.current; retry.current = false;
-        const next = await api.request('conversationOverview', { workspaceId: workspace.id, retry: retryGeneration });
+        const next = await activityOverviews.load(key, async () => {
+          const next = await api.request('conversationOverview', { workspaceId: workspace.id, retry: retryGeneration });
+          const previous = activityOverviews.peek(key)?.overview;
+          return !next.overview && previous && (next.status === 'updating' || next.status === 'error')
+            ? { ...next, overview: previous } : next;
+        });
         if (stale) return;
         failures = 0;
         setState(next); setError('');
@@ -39,7 +47,6 @@ export function ActivityPanel({ workspace, enabled = true, onReady, notices }: {
       } catch (cause) {
         if (!stale) {
           if (computerIssue(cause)) notices.report(cause, workspace.id, { background: true });
-          notices.condition('activity-read', workspace.id, 'read', 'Couldn’t read Activity. Retrying automatically.', undefined, true);
           setError('Couldn’t read Activity. Retrying automatically.');
           timer = setTimeout(refresh, Math.min(30_000, 2000 * 2 ** Math.min(failures++, 4)));
         }
@@ -57,16 +64,15 @@ export function ActivityPanel({ workspace, enabled = true, onReady, notices }: {
       connected = next;
     });
     return () => { stale = true; clearTimeout(timer); unsubscribe(); document.removeEventListener('visibilitychange', visible); };
-  }, [workspace.id, workspace.hasActiveTurn, workspace.canSend, lastReply?.id, lastReply?.text, attempt, enabled, notices]);
+  }, [key, workspace.id, workspace.hasActiveTurn, workspace.canSend, lastReply?.id, lastReply?.text, attempt, enabled, notices]);
   const overview = state?.overview;
-  useEffect(() => { if (overview) onReady?.(); }, [overview, onReady]);
+  useEffect(() => { if (overview || state?.plan) onReady?.(); }, [overview, state?.plan, onReady]);
   const recovery = activityRecoveryView(state);
   const notice = error || recovery.notice;
   const busy = loading || state?.status === 'updating';
   useEffect(() => {
     if (!enabled) return;
-    if (error) notices.condition('activity-read', workspace.id, 'read', error,
-      { label: 'Try again', disabled: loading, run: () => { retry.current = false; setAttempt(value => value + 1); } });
+    // A failed read retries on its own and keeps the last Activity on screen, so it raises no notice.
     if (recovery.notice) notices.condition('activity-update', workspace.id,
       `${state?.recovery?.id ?? 'update'}:${recovery.canRetry ? 'action' : 'waiting'}`, recovery.notice,
       recovery.canRetry ? { label: 'Try again', disabled: loading, run: () => { retry.current = true; setAttempt(value => value + 1); } } : undefined);
@@ -75,8 +81,10 @@ export function ActivityPanel({ workspace, enabled = true, onReady, notices }: {
   return <section className="activity-panel" aria-label="Conversation activity">
     <div className="activity-content">
     {!overview && !notice && busy && <div className="activity-status" role="status">{loading ? 'Loading…' : 'Creating…'}</div>}
-    {!overview && !busy && !notice && <p className="activity-empty">Your coding agent updates Activity as the conversation develops.</p>}
-    {overview && <><h2>{overview.title}</h2><ActivitySummary text={overview.summary} />
+    {!overview && !state?.plan && !busy && !notice && <p className="activity-empty">Your coding agent updates Activity as the conversation develops.</p>}
+    {overview && <><h2>{overview.title}</h2><ActivitySummary text={overview.summary} /></>}
+    {state?.plan && <WorktreePlan key={`${workspace.id}:${workspace.conversationRevision ?? '0'}`} plan={state.plan} />}
+    {overview && <>
       <div className="activity-topics">{[...overview.topics].reverse().map((topic, index) => <details key={topic.id ?? topic.title} open={index === 0 ? true : undefined}>
         <summary>{topic.title}{index === 0 && <small>Latest</small>}</summary>
         <p>{topic.summary}</p>

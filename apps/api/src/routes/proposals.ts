@@ -26,11 +26,7 @@ import {
 } from '@lucidity/shared';
 import { db } from '../lib/db.js';
 import { taskActor, withTaskActor } from '../lib/taskActivity.js';
-import {
-  journalStorage,
-  journalStorageInstalled,
-  nonJournalProposal,
-} from '../lib/journal-storage.js';
+import { nonJournalProposal } from '../lib/journal-storage.js';
 import { getCurrentUser } from '../lib/auth.js';
 import { accessibleProjectIds, taskAccessCondition } from '../lib/authz.js';
 import { allocateTaskNumber } from '../lib/taskNumbers.js';
@@ -38,10 +34,7 @@ import { allocateTaskNumber } from '../lib/taskNumbers.js';
 const router = new Hono();
 router.use('*', async (c, next) => {
   const user = await getCurrentUser(c);
-  if (
-    c.req.method !== 'GET' &&
-    (await journalStorage(user.id)).mode !== 'server'
-  ) {
+  if (c.req.method !== 'GET') {
     const id = c.req.path.split('/').at(-2);
     if (id && /^[a-f0-9-]{36}$/.test(id)) {
       const [proposal] = await db
@@ -88,7 +81,6 @@ const PAGE_SIZE = 50;
 // two places that know that rule is how they drift apart and start quoting the wrong span.
 router.get('/', async (c) => {
   const user = await getCurrentUser(c);
-  const privateJournal = (await journalStorage(user.id)).mode !== 'server';
 
   const statusParam = c.req.query('status') ?? 'pending';
   if (!['pending', 'accepted', 'rejected', 'all'].includes(statusParam)) {
@@ -103,7 +95,7 @@ router.get('/', async (c) => {
     .from(proposals)
     .where(
       and(
-        privateJournal ? nonJournalProposal : undefined,
+        nonJournalProposal,
         statusParam === 'all'
           ? eq(proposals.userId, user.id)
           : and(
@@ -255,46 +247,6 @@ router.post('/:id/accept', async (c) => {
   const payload = parsed.data.payload ?? proposal.payload;
   const shapeError = checkPayloadMatchesKind(proposal.kind, payload);
   if (shapeError) return c.json({ error: shapeError }, 400);
-
-  if (
-    (proposal.observationId || proposal.source.startsWith('extractor-')) &&
-    (await journalStorageInstalled())
-  ) {
-    if (proposal.kind === 'task') {
-      const task = TaskProposalPayloadSchema.parse(payload);
-      if (
-        task.projectId &&
-        !(await accessibleProjectIds(user.id, 'write')).includes(task.projectId)
-      )
-        return c.json({ error: 'That project is not yours to add to' }, 400);
-    } else if (proposal.kind === 'link') {
-      const link = LinkProposalPayloadSchema.parse(payload);
-      const error = await checkLinkTarget(user.id, link.target, link.targetId);
-      if (error) return c.json({ error }, 400);
-    } else return c.json({ error: 'Invalid Journal suggestion kind' }, 400);
-    try {
-      await db.execute(
-        sql`select accept_hosted_journal_proposal(${user.id}::uuid, ${id}::uuid, ${JSON.stringify(payload)}::jsonb)`,
-      );
-    } catch (error) {
-      const code =
-        (error as { cause?: { code?: string }; code?: string }).cause?.code ??
-        (error as { code?: string }).code;
-      if (code === 'P0450')
-        return c.json(
-          { error: 'Review this suggestion in your private Journal.' },
-          426,
-        );
-      if (code === 'P0451')
-        return c.json({ error: 'This suggestion has already changed.' }, 409);
-      throw error;
-    }
-    const [updated] = await db
-      .select()
-      .from(proposals)
-      .where(and(eq(proposals.id, id), eq(proposals.userId, user.id)));
-    return c.json(updated);
-  }
 
   let resultId: string | null = null;
 

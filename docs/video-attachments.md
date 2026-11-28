@@ -39,7 +39,10 @@ It stores files under an account-scoped directory, validates actual media before
 and accepts only UUIDs as storage identifiers. Storage reserves at most 32 clips / 500 MiB.
 Starting an upload removes other unfinished uploads older than one day and completed clips
 older than seven days. Restart recovery covers partial chunks, initial creation and final
-publication. An expired file must be attached again.
+publication. An expired file must be attached again. Since the daemon-owned attachment store
+(see [chat-attachments.md](chat-attachments.md)), accepting a turn hard-links the finished clip
+into that store under the video id, so the clip stays readable from any device after the video
+cache has expired its own copy.
 
 The coding agent receives the compressed clip's local path and six timestamped JPEG paths,
 plus a transcript when the configured speech service is available. The prompt explicitly

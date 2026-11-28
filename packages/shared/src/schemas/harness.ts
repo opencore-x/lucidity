@@ -1,4 +1,5 @@
-import { FileUploadIdSchema, FileUploadCommandSchema, FileUploadReceiptSchema } from '../fileUploads.js';
+import { ProviderAccountCommandSchema, ProviderAccountsViewSchema } from '../providerAccounts.js';
+import { FileUploadIdSchema, FileUploadCommandSchema, FileUploadReceiptSchema, FileUploadMetadataSchema } from '../fileUploads.js';
 import { AgentMessageSchema } from '../agentMessages.js';
 import { RepositoryRequestSchema } from '../repositoryRequests.js';
 import { HarnessFileSchema, FILE_MAX_COUNT } from '../files.js';
@@ -9,8 +10,10 @@ import {
   VideoUploadReceiptSchema,
 } from '../videos.js';
 import { ArtifactSchema } from '../artifacts.js';
+import { AttachmentDeleteCommandSchema, AttachmentReadCommandSchema, AttachmentReadResultSchema, ChatAttachmentSchema } from '../chatAttachments.js';
 import { z } from 'zod';
 import { AiUsageSchema } from '../aiUsage.js';
+import { PROVIDER_ERROR_DETAIL_MAX, PROVIDER_ERROR_KINDS } from '../providerErrors.js';
 import { ConversationSourceSchema, WorkspaceCommandSchema, WorkspaceSnapshotSchema } from '../workspaces.js';
 import { WorkspaceIOCommandSchema } from '../workspaceIO.js';
 import { RecallCommandSchema, RecallResponseSchema } from '../recall.js';
@@ -101,6 +104,11 @@ export const AskRequestSchema = HarnessRequestBase.extend({
   dayPlan: DayPlanningContextSchema.optional(),
   /** Photos attached to the question (vision). Optional; absent on a text-only ask. */
   images: harnessImagesField,
+  /** Prepared vision inputs uploaded before Send, resolved and retained on acceptance. */
+  uploadedImages: z.array(FileUploadIdSchema).max(FILE_MAX_COUNT).optional(),
+  /** Documents and clips. Accepted only when the computer's chat agent gives Ask file tools; otherwise refused before acceptance. */
+  uploadedFiles: z.array(FileUploadIdSchema).max(FILE_MAX_COUNT).optional(),
+  videos: z.array(VideoIdSchema).max(VIDEO_MAX_CLIPS).optional(),
   /** Claude Code session id to continue (conversation continuity via --resume). */
   resume: z.string().optional(),
   provider: providerField,
@@ -191,6 +199,25 @@ export const CloneRepoRequestSchema = HarnessRequestBase.extend({
   kind: z.literal('clone'),
   url: z.string().min(1).max(2000),
 });
+
+// Desktop clone into the person's own repository folders. `plan` only previews the destination;
+// `root` must be one of the computer's repository folders and is needed only when no folder matches the owner.
+export const CloneRepositoryRequestSchema = HarnessRequestBase.extend({
+  kind: z.literal('clone-repository'),
+  source: z.string().trim().min(1).max(2000),
+  root: z.string().min(1).max(4096).optional(),
+  plan: z.boolean().optional(),
+});
+export const ClonePlanSchema = z.object({
+  url: z.string(),
+  name: z.string(),
+  owner: z.string().optional(),
+  roots: z.array(z.string()),
+  root: z.string().optional(),
+  destination: z.string().optional(),
+  repoId: z.string().optional(),
+});
+export type ClonePlan = z.infer<typeof ClonePlanSchema>;
 
 // Stop an in-flight request (the phone's stop button). `targetId` is the original
 // request's `id`; the daemon aborts its executor run and replies with a
@@ -443,6 +470,9 @@ export const SteerRequestSchema = HarnessRequestBase.extend({
   prompt: z.string().trim().min(1).max(8000),
   images: harnessImagesField,
   imageOnly: z.boolean().optional(),
+  /** Prepared uploads for a live instruction. They bind to the target turn, which is the requestId for reads. */
+  uploadedImages: z.array(FileUploadIdSchema).max(FILE_MAX_COUNT).optional(),
+  uploadedFiles: z.array(FileUploadIdSchema).max(FILE_MAX_COUNT).optional(),
 });
 export const QueueControlRequestSchema = HarnessRequestBase.extend({
   kind: z.literal('queue-control'),
@@ -450,6 +480,8 @@ export const QueueControlRequestSchema = HarnessRequestBase.extend({
   action: z.enum(['cancel', 'steer', 'draft', 'pause', 'resume']),
   /** Only return document bytes to clients that explicitly support restoring them. */
   includeFiles: z.boolean().optional(),
+  /** Restore uploaded documents by verified metadata, without downloading their bytes. */
+  includeUploadedFiles: z.boolean().optional(),
   activeId: z.uuidv7().optional(),
 });
 export const PermissionRequestSchema = HarnessRequestBase.extend({
@@ -482,6 +514,8 @@ export const CodingProgressEventSchema = z.object({
 export const ModelsRequestSchema = HarnessRequestBase.extend({
   kind: z.literal('models'),
   provider: AgentProviderSchema,
+  context: z.object({ repoId: z.string().min(1), mode: z.enum(['worktree', 'in-place']).optional(), workerId: z.string().min(1).optional() }).optional(),
+  sessionId: z.string().min(1).max(10000).optional(),
 });
 
 export const UsageRequestSchema = HarnessRequestBase.extend({
@@ -530,7 +564,12 @@ export const AttentionRequestSchema = HarnessRequestBase.extend({
 });
 
 export const HarnessRequestSchema = z.discriminatedUnion('kind', [
+  HarnessRequestBase.extend({ kind: z.literal('provider-accounts'), command: ProviderAccountCommandSchema }),
   HarnessRequestBase.extend({ kind: z.literal('file-upload'), command: FileUploadCommandSchema }),
+  HarnessRequestBase.extend({ kind: z.literal('attachment-read'), command: AttachmentReadCommandSchema }),
+  HarnessRequestBase.extend({ kind: z.literal('attachment-delete'), command: AttachmentDeleteCommandSchema }),
+  /** A relay-authenticated device asks for a short-lived proof it may use the computer's loopback attachment routes. */
+  HarnessRequestBase.extend({ kind: z.literal('attachment-session') }),
   HarnessRequestBase.extend({ kind: z.literal('video-upload'), command: VideoUploadCommandSchema }),
   HarnessRequestBase.extend({ kind: z.literal('workspaces'), command: WorkspaceCommandSchema }),
   HarnessRequestBase.extend({ kind: z.literal('workspace-io'), command: WorkspaceIOCommandSchema }),
@@ -576,6 +615,7 @@ export const HarnessRequestSchema = z.discriminatedUnion('kind', [
   RepoListRequestSchema,
   ListPrsRequestSchema,
   CloneRepoRequestSchema,
+  CloneRepositoryRequestSchema,
   CancelRequestSchema,
   PullRequestSchema,
   GetConfigRequestSchema,
@@ -791,7 +831,10 @@ export const ControlResponseSchema = HarnessResponseBase.extend({
   kind: z.literal('control'),
   accepted: z.boolean(),
   message: z.string().optional(),
-  queuedDraft: z.object({ text: z.string(), images: z.array(HarnessImageSchema).optional(), files: z.array(HarnessFileSchema).max(FILE_MAX_COUNT).optional() }).optional(),
+  /** Accepted live input changed this conversation without creating a new turn. */
+  historyScope: z.object({ kind: z.literal('code'), repoId: z.string(), workerId: z.string().optional(), mode: z.string().optional() }).optional(),
+  queuedDraft: z.object({ text: z.string(), images: z.array(HarnessImageSchema).optional(), files: z.array(HarnessFileSchema).max(FILE_MAX_COUNT).optional(),
+    uploadedFiles: z.array(FileUploadMetadataSchema).max(FILE_MAX_COUNT).optional() }).optional(),
 });
 /** Provider catalog metadata. Optional fields keep older daemon replies readable. */
 export const AgentModelOptionSchema = z.object({
@@ -840,7 +883,12 @@ export const McpStatusResponseSchema = HarnessResponseBase.extend({
 });
 
 export const HarnessResponseSchema = z.discriminatedUnion('kind', [
+  HarnessResponseBase.extend({ kind: z.literal('clone-repository'), plan: ClonePlanSchema, cloned: z.boolean().optional() }),
+  HarnessResponseBase.extend({ kind: z.literal('provider-accounts'), accounts: ProviderAccountsViewSchema }),
   HarnessResponseBase.extend({ kind: z.literal('file-upload'), receipt: FileUploadReceiptSchema }),
+  HarnessResponseBase.extend({ kind: z.literal('attachment-read'), result: AttachmentReadResultSchema }),
+  HarnessResponseBase.extend({ kind: z.literal('attachment-delete'), attachment: ChatAttachmentSchema }),
+  HarnessResponseBase.extend({ kind: z.literal('attachment-session'), token: z.string().min(32).max(128), expiresAt: z.string().datetime() }),
   HarnessResponseBase.extend({ kind: z.literal('video-upload'), receipt: VideoUploadReceiptSchema }),
   HarnessResponseBase.extend({ kind: z.literal('workspaces'), snapshot: WorkspaceSnapshotSchema }),
   HarnessResponseBase.extend({ kind: z.literal('workspace-io'), result: z.unknown() }),
@@ -889,6 +937,8 @@ export const HarnessStreamEventSchema = z.discriminatedUnion('type', [
   z.object({ type: z.literal('compaction'), requestId: z.uuidv7(), phase: z.enum(['start', 'end']) }),
   CodingProgressEventSchema,
   z.object({ type: z.literal('artifact'), requestId: z.uuidv7(), artifact: ArtifactSchema }),
+  /** An agent delivered a file through attach_file; the bytes live in the computer's attachment store. */
+  z.object({ type: z.literal('attachment'), requestId: z.uuidv7(), attachment: ChatAttachmentSchema }),
   z.object({
     type: z.literal('queue_state'),
     requestId: z.uuidv7(),
@@ -903,6 +953,8 @@ export const HarnessStreamEventSchema = z.discriminatedUnion('type', [
     requestId: z.uuidv7(),
     scope: z.object({ kind: z.string(), repoId: z.string().optional(),
       workerId: z.string().optional(), mode: z.string().optional() }).optional(),
+    /** The request's uploads, resolved: uploadedImages, then uploadedFiles, then videos. */
+    attachments: z.array(ChatAttachmentSchema).max(12).optional(),
   }),
   z.object({
     type: z.literal('session'),
@@ -959,10 +1011,8 @@ export const HarnessStreamEventSchema = z.discriminatedUnion('type', [
     }).optional(),
     summary: z.string().optional(),
     mode: z.enum(WORKSPACE_MODES).optional(),
-    // In-place only: the branch the phone expected this turn to land on, echoed back ONLY
-    // when the Mac's live branch had drifted from it (a stale phone cache). The turn still
-    // ran — on `branch` — so the phone shows a quiet "checkout moved" notice on the bubble
-    // instead of the old dead-end rejection that made the user re-send.
+    // Historical provenance for in-place turns whose expected branch was stale.
+    // Routine checkout changes are not user-facing warnings.
     movedFrom: z.string().optional(),
     checkpointWarning: z.string().optional(),
   }),
@@ -978,6 +1028,10 @@ export const HarnessStreamEventSchema = z.discriminatedUnion('type', [
     requestId: z.uuidv7(),
     message: z.string(),
     code: z.string().optional(),
+    // A provider turn failure: what it means, and the provider's original text when it differs.
+    kind: z.enum(PROVIDER_ERROR_KINDS).optional(),
+    detail: z.string().max(PROVIDER_ERROR_DETAIL_MAX).optional(),
+    provider: z.enum(['claude', 'codex']).optional(),
   }),
   // A `cancel` request successfully stopped this in-flight turn.
   z.object({

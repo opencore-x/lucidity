@@ -26,6 +26,8 @@ defaults write com.apple.iphonesimulator ConnectHardwareKeyboard -bool false
 xcrun simctl boot "$simulator_id"
 xcrun simctl bootstatus "$simulator_id" -b
 xcrun simctl install "$simulator_id" .context/code-keyboard/client/Build/Products/Debug-iphonesimulator/Lucidity.app
+# The tests launch the installed app by bundle ID. Reclaim the client build before compiling the test runner.
+rm -rf -- .context/code-keyboard/client
 ruby apps/mobile/scripts/code-empty-preview/create-ui-tests.rb "$(pwd)/.context/code-keyboard/ui-tests"
 for size in large accessibility-large; do
   xcrun simctl ui "$simulator_id" content_size "$size"
@@ -33,5 +35,5 @@ for size in large accessibility-large; do
   xcodebuild test -project .context/code-keyboard/ui-tests/CodeKeyboardUITests.xcodeproj \
     -scheme CodeKeyboardUITests -destination "platform=iOS Simulator,id=$simulator_id" \
     -derivedDataPath .context/code-keyboard/runner -resultBundlePath ".context/code-keyboard/$size.xcresult" \
-    CODE_SIGNING_ALLOWED=NO 2>&1 | tee ".context/code-keyboard/$size.log"
+    COMPILER_INDEX_STORE_ENABLE=NO CODE_SIGNING_ALLOWED=NO 2>&1 | tee ".context/code-keyboard/$size.log"
 done

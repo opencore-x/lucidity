@@ -1,8 +1,9 @@
 import { z } from 'zod';
-import { RepositoryInboxSchema, RepositoryRequestInputSchema, RepositoryDestinationInputSchema, RepositoryRequestApprovalSchema, RepositoryPendingCountSchema, type RepositoryInbox, type RepositoryPendingCount } from '@lucidity/shared';
+import { RepositoryInboxSchema, RepositoryRequestInputSchema, RepositoryDestinationInputSchema, RepositoryRequestApprovalSchema, RepositoryPendingCountSchema, RequestImagesSchema, type RequestImage, type RepositoryInbox, type RepositoryPendingCount } from '@lucidity/shared';
 export interface RepositoryRequestMethods {
   repositoryInbox: { input: undefined; output: RepositoryInbox };
   repositoryPendingCount: { input: undefined; output: RepositoryPendingCount };
+  repositoryRequestImages: { input: { id: string }; output: RequestImage[] };
   repositoryRequestAction: { input: RepositoryRequestAction; output: void };
 }
 const ActionSchema = z.discriminatedUnion('action', [
@@ -47,6 +48,10 @@ export class RepositoryRequestService {
   }
   async inbox() { return this.read(RepositoryInboxSchema); }
   async pendingCount() { return this.read(RepositoryPendingCountSchema, '/pending'); }
+  async images(value: unknown) {
+    const { id } = z.object({ id: z.uuidv7() }).strict().parse(value);
+    return this.read(RequestImagesSchema, `/${id}/images`);
+  }
   async act(value: unknown) {
     const action = ActionSchema.parse(value);
     if (action.action === 'send') await this.request('', 'POST', action.input);

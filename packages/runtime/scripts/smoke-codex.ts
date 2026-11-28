@@ -10,10 +10,15 @@ import { CodexExecutor } from '../src/executor/codex.js';
 
 const cwd = mkdtempSync(join(tmpdir(), 'lucidity-codex-smoke-'));
 const executor = new CodexExecutor();
-const base = { cwd, model: 'gpt-6-astra', effort: 'low', timeoutMs: 120_000 };
+
 console.log(`Smoke workspace: ${cwd}`);
 const models = await executor.models();
-assert.ok(models.some((model) => model.id === base.model));
+const selected = process.env.LUCIDITY_SMOKE_MODEL
+  ? models.find(model => model.id === process.env.LUCIDITY_SMOKE_MODEL)
+  : models.find(model => model.isDefault);
+assert.ok(selected, 'Requested or provider-default model must be in the catalog');
+const base = { cwd, model: selected.id, timeoutMs: 120_000 };
+console.log(`Using catalog model: ${selected.id}`);
 console.log('PASS: authenticated model discovery');
 let resume: string | undefined;
 let steered = false;

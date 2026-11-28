@@ -1,3 +1,5 @@
+import { formatProviderErrorDetail, providerErrorHint } from '@lucidity/shared';
+import { ChatAttachments } from '@/components/code/chat-attachments';
 import { AgentIdentity } from './AgentIdentity';
 import { useRevealedText } from '@/hooks/useRevealedText';
 import { useTurnConnectionNotice } from '@/hooks/useTurnConnectionNotice';
@@ -246,11 +248,13 @@ function SelectTextSheet({
   text,
   dark,
   onClose,
+  title = 'Select text',
 }: {
   visible: boolean;
   text: string;
   dark: boolean;
   onClose: () => void;
+  title?: string;
 }) {
   const c = COLORS[dark ? 'dark' : 'light'];
   return (
@@ -282,7 +286,7 @@ function SelectTextSheet({
               paddingBottom: 10,
             }}>
             <Text style={{ color: c.foreground, fontSize: 17, fontWeight: '600' }}>
-              Select text
+              {title}
             </Text>
             <Pressable onPress={onClose} hitSlop={8}>
               <Text style={{ color: ACCENT, fontSize: 16, fontWeight: '600' }}>Done</Text>
@@ -439,7 +443,9 @@ const UserBubble = React.memo(function UserBubble({
   images,
   scheme,
   handoff,
+  attachmentMessage,
 }: {
+  attachmentMessage?: AskMessage;
   text: string;
   handoff?: AskMessage['agentHandoff'];
   images?: import('@/lib/videoTypes').AttachmentEcho[];
@@ -459,6 +465,7 @@ const UserBubble = React.memo(function UserBubble({
       spacing={6}
       modifiers={[frame({ maxWidth: Infinity, alignment: 'leading' })]}>
       {handoff ? <AgentIdentity handoff={handoff} /> : null}
+      {attachmentMessage?.attachments?.length ? <RNHostView matchContents><ChatAttachments attachments={attachmentMessage.attachments} requestId={attachmentMessage.attachmentRequestId ?? attachmentMessage.requestId} computerId={attachmentMessage.attachmentComputerId} dark={scheme === 'dark'} /></RNHostView> : null}
       {images && images.length > 0 ? (
         // Echo the photos the user attached, above their text — a leading-aligned strip so the
         // thumbnails hug the left edge like the bubble. Local file uris (already downscaled).
@@ -499,12 +506,17 @@ function TurnStatus({
   note,
   hasBody,
   elapsed,
+  failure,
+  dark,
 }: {
   state: AskMessage['state'];
   note?: string;
   hasBody: boolean;
   elapsed: number;
+  failure?: AskMessage['failure'];
+  dark: boolean;
 }) {
+  const [details, setDetails] = React.useState(false);
   if (state === 'incomplete') {
     return <UIText modifiers={[foregroundStyle(MUTED), font({ size: 13 }), fullWidthLeading]}>
       Waiting to sync messages…
@@ -522,13 +534,31 @@ function TurnStatus({
     );
   }
   const text = turnStatusText(state, note, hasBody);
-  return (
+  const status = (
     <HStack spacing={7} modifiers={[fullWidthLeading]}>
       <Image systemName="exclamationmark.triangle.fill" size={13} color={WARN} />
       <UIText modifiers={[foregroundStyle(MUTED), font({ size: 13 }), fullWidthLeading]}>
         {text}
       </UIText>
     </HStack>
+  );
+  if (state !== 'error' || !failure) return status;
+  return (
+    <VStack alignment="leading" spacing={4} modifiers={[fullWidthLeading]}>
+      {status}
+      {failure.kind ? (
+        <UIText modifiers={[foregroundStyle('primary'), font({ size: 13 }), fullWidthLeading]}>
+          {providerErrorHint(failure.kind, failure.provider)}
+        </UIText>
+      ) : null}
+      {failure.detail ? (
+        <>
+          <Button label="Details" onPress={() => setDetails(true)} modifiers={[buttonStyle('borderless'), controlSize('small')]} />
+          <SelectTextSheet visible={details} title="Error details" text={formatProviderErrorDetail(failure.detail)}
+            dark={dark} onClose={() => setDetails(false)} />
+        </>
+      ) : null}
+    </VStack>
   );
 }
 
@@ -704,7 +734,7 @@ const LucidBubble = React.memo(function LucidBubble({
   onReview?: (requestId: string) => void;
 }) {
   const hasTools = !!msg.tools && msg.tools.length > 0;
-  const hasBody = !!msg.text || hasTools || !!msg.approvals?.length || !!msg.artifacts?.length;
+  const hasBody = !!msg.text || hasTools || !!msg.approvals?.length || !!msg.artifacts?.length || !!msg.attachments?.length;
   const working = msg.state === 'streaming';
   // A turn that ended abnormally (connection dropped, cut off, or a real error) — its partial
   // content is rendered normally (markdown), followed by a calm TurnStatus line.
@@ -758,7 +788,7 @@ const LucidBubble = React.memo(function LucidBubble({
     return (
       <VStack alignment="leading" spacing={2} modifiers={[fullWidthLeading]}>
         {showConnectionNotice
-          ? <TurnStatus state={msg.state} note={msg.note} hasBody={false} elapsed={elapsed} />
+          ? <TurnStatus state={msg.state} note={msg.note} hasBody={false} elapsed={elapsed} failure={msg.failure} dark={dark} />
           : <WorkingGlyph />}
         {resendButton}
       </VStack>
@@ -797,15 +827,8 @@ const LucidBubble = React.memo(function LucidBubble({
             {msg.checkpointWarning}
           </UIText>
         ) : null}
-        {msg.movedFrom ? (
-          // The Mac's checkout had drifted off the branch the composer showed, so the turn ran
-          // where the repo actually is now. A quiet heads-up — nothing was committed either way.
-          <UIText modifiers={[foregroundStyle('#FF9F0A'), font({ size: 12 }), fullWidthLeading]}>
-            ↪ Your checkout had moved — ran on {msg.branch ?? 'the live branch'}, not{' '}
-            {msg.movedFrom}.
-          </UIText>
-        ) : null}
         {msg.text ? <MarkdownView content={revealed} dark={dark} /> : null}
+        {msg.attachments?.length ? <RNHostView matchContents><ChatAttachments attachments={msg.attachments} requestId={msg.attachmentRequestId ?? msg.requestId} computerId={msg.attachmentComputerId} dark={dark} /></RNHostView> : null}
         {msg.artifacts?.length ? (
           // Keep attachment taps out of the transcript's reveal-composer gesture.
           <VStack modifiers={[onTapGesture(() => {})]}>
@@ -834,7 +857,7 @@ const LucidBubble = React.memo(function LucidBubble({
         ) : null}
         {working ? msg.compacting ? <HStack spacing={7} modifiers={[fullWidthLeading]}><UIText modifiers={[foregroundStyle(MUTED), font({ size: 13 })]}>Compacting context…</UIText><Spacer /><ElapsedLabel secs={elapsed} /></HStack> : <ToolLine tools={msg.tools ?? []} working elapsed={elapsed} /> : null}
         {abnormal ? showConnectionNotice
-          ? <TurnStatus state={msg.state} note={msg.note} hasBody elapsed={elapsed} />
+          ? <TurnStatus state={msg.state} note={msg.note} hasBody elapsed={elapsed} failure={msg.failure} dark={dark} />
           : <WorkingGlyph /> : null}
         {resendButton}
         {msg.state === 'cancelled' ? (
@@ -1028,9 +1051,8 @@ export function ChatSurface({
   scheme: 'dark' | 'light';
   dark: boolean;
   suggestions?: Suggestion[];
-  /** One or more SwiftUI `Menu`s (no Host — they render inside this surface's Host) floated just
-   *  above the composer on the right, so they ride up with the keyboard. Several stack into a
-   *  column, last one nearest the composer. */
+  /** SwiftUI `Menu`s (no Host) on the right: a row above the visible composer, or a column
+   *  while the composer is tucked away. */
   fab?: React.ReactNode;
   /** SwiftUI @expo/ui content ONLY (renders inside this surface's Host, like `fab` and the
    *  suggestion pills — no RN nodes, no inner Host). When set it REPLACES the messages/suggestions
@@ -1099,6 +1121,7 @@ export function ChatSurface({
   // the transcript's content underneath an in-progress scroll. No feedback loop either way: the
   // reserve lives in the ScrollView's content and these views are its siblings in the ZStack.
   const [fabStackHeight, setFabStackHeight] = React.useState(FAB_DIAMETER);
+  const [sessionFabsWidth, setSessionFabsWidth] = React.useState(FAB_DIAMETER);
   const [composerHeight, setComposerHeight] = React.useState(BOTTOM_RESERVE_MIN - FAB_DIAMETER);
 
   const keyboardUp = useDockedKeyboard(bottomInset);
@@ -1106,6 +1129,12 @@ export function ChatSurface({
   // queue and image draft share a phone's remaining height. Only the menu
   // containers change layout; the composer keeps its native field and focus.
   const FabStack = keyboardUp && !wide ? HStack : VStack;
+  const SessionFabStack = composerHidden ? VStack : HStack;
+  // Wide layouts keep the left controls in the margin. The right menus need their own
+  // clearance above the composer now that they form a row instead of a narrow side column.
+  const fabClearance = wide
+    ? (fab ? FAB_DIAMETER + BOTTOM_STACK_SPACING : 0)
+    : fabStackHeight + BOTTOM_STACK_SPACING;
   const liftInset = keyboardUp ? 0 : bottomInset;
   const navbarHasStop = useChatStopStore((state) => state.onStop !== null);
   const stopInNavbar = wide && bottomInset > 0 && !keyboardUp && navbarHasStop;
@@ -1121,7 +1150,7 @@ export function ChatSurface({
     ? BOTTOM_RESERVE_GAP
     : Math.max(
         BOTTOM_RESERVE_MIN,
-        (wide ? 0 : fabStackHeight + BOTTOM_STACK_SPACING) + composerHeight + BOTTOM_RESERVE_GAP
+        fabClearance + composerHeight + BOTTOM_RESERVE_GAP
       ) + bottomInset;
   // Focusing the composer straight from the transcript tap handler races its own re-render: the
   // field still carries `disabled(true)` at that instant, and SwiftUI drops a focus on a disabled
@@ -1413,7 +1442,7 @@ export function ChatSurface({
                 m.role === 'notice' ? (
                   <NoticeRow key={m.id} text={m.text} />
                 ) : m.role === 'user' ? (
-                  <UserBubble key={m.id} text={m.text} images={m.images} scheme={scheme} handoff={m.agentHandoff} />
+                  <UserBubble attachmentMessage={m} key={m.id} text={m.text} images={m.images} scheme={scheme} handoff={m.agentHandoff} />
                 ) : (
                   <VStack key={m.id} alignment="leading" spacing={12} modifiers={[fullWidthLeading]}>
                     <LucidBubble msg={m} dark={dark} onResend={onResend} onReview={onReview} />
@@ -1440,7 +1469,7 @@ export function ChatSurface({
         </React.Profiler>
         {messages.length === 0 && !transcriptOverride && emptyTip && !keyboardUp ? (
           <CodeEmptyState tip={emptyTip} scheme={scheme} topInset={topInset} gutter={gutter}
-            bottomInset={readOnly ? 24 : composerHeight + liftInset + 24 + (wide ? 0 : fabStackHeight + BOTTOM_STACK_SPACING)} />
+            bottomInset={readOnly ? 24 : composerHeight + liftInset + 24 + fabClearance} />
         ) : null}
         {/* FAB row + composer, bottom-anchored so SwiftUI lifts them together above the keyboard.
             While scrolling history the full composer slides down + fades; it's never fully gone and
@@ -1454,12 +1483,12 @@ export function ChatSurface({
               padding({ bottom: liftInset }),
               animation(Animation.easeInOut({ duration: 0.25 }), liftInset),
             ]}>
-            {/* Keep the same view tree when resizing: drafts, focus and native menus survive.
-                Wide layouts place controls beside the composer; phones retain the row above it. */}
+            {/* Keep the composer mounted when the controls change arrangement so drafts and
+                focus survive. Wide layouts retain the left controls in the margin. */}
             <VStack spacing={0}>
               {/* This reserve must compress before the input. A fixed height plus a queue,
                   attachment and multiline draft can exceed the keyboard-safe proposal. */}
-              <Spacer minLength={0} modifiers={[frame({ maxHeight: wide ? 0 : fabStackHeight + 12 })]} />
+              <Spacer minLength={0} modifiers={[frame({ maxHeight: fabClearance })]} />
               <VStack
                 spacing={0}
                 modifiers={[
@@ -1542,17 +1571,23 @@ export function ChatSurface({
                 )}
               </FabStack>
               <Spacer />
-              <FabStack
+              <SessionFabStack
                 spacing={12}
                 alignment="center"
                 modifiers={[
-                  padding({ trailing: 16 }),
-                  offset({ x: fabHidden ? FAB_HIDE_OFFSET : 0 }),
+                  padding({ trailing: 16 + (wide ? gutter : 0) }),
+                  offset({
+                    x: fabHidden ? sessionFabsWidth + 16 : 0,
+                    y: wide ? -(composerHeight + BOTTOM_STACK_SPACING) : 0,
+                  }),
                   disabled(fabHidden),
                   animation(Animation.easeInOut({ duration: 0.22 }), fabHidden),
+                  onGeometryChange(({ width }) => {
+                    setSessionFabsWidth((w) => (Math.abs(w - width) > 1 ? width : w));
+                  }),
                 ]}>
                 {fab}
-              </FabStack>
+              </SessionFabStack>
             </HStack>
           </ZStack>
         )}

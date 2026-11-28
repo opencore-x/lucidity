@@ -7,7 +7,10 @@ import { DaemonLease } from '../daemonLease.js';
 import { readUpdateBootstrap } from './bootstrapConfig.js';
 import { preparedDaemonRuntime } from './installer.js';
 import { UpdateJournal } from './journal.js';
-import { updateServicePlan, UPDATE_SERVICE_LABEL, UPDATE_SERVICE_UNIT, type ServiceCommand } from './servicePlan.js';
+import { updateServicePlan, type ServiceCommand } from './servicePlan.js';
+import { assertMacJobsAbsent } from './macBootstrapService.js';
+import { assertWindowsTaskAbsent } from './windowsBootstrapService.js';
+import { assertLinuxUpdaterAbsent } from './linuxServiceInspection.js';
 import { registerUpdateService } from './registerService.js';
 import { acceptBootstrapCatalog, assertBootstrapRuntime } from './bootstrap.js';
 import { withInstallationStore } from './installationStore.js';
@@ -31,9 +34,13 @@ export async function installUpdateService(configPath: string) {
     { encoding: 'utf8', windowsHide: true, timeout: 10_000 }).trim() : undefined;
   const plan = updateServicePlan({ platform: process.platform, home: homedir(), node: process.execPath,
     supervisorEntry: join(runtime.cwd, 'dist/updateService.js'), configPath: resolve(configPath), logs: LOGS_DIR, uid, userSid, systemRoot });
-  const loaded = (command: ServiceCommand) => { try { execute(command); return true; } catch { return false; } };
-  if (process.platform === 'darwin' && loaded({ command: 'launchctl', args: ['print', `gui/${uid}/my.lucidity.daemon`] }))
-    throw new Error('The existing Lucidity agent is loaded. Finish active work, stop its service, then use updates migrate.');
+  const assertAbsent = async () => {
+    if (process.platform === 'darwin') return assertMacJobsAbsent(uid);
+    if (process.platform === 'win32') return assertWindowsTaskAbsent(
+      win32.join(systemRoot, 'System32/WindowsPowerShell/v1.0/powershell.exe'), `Lucidity-Updater-${userSid}`);
+    return assertLinuxUpdaterAbsent();
+  };
+  await assertAbsent();
   if (process.platform === 'darwin') {
     const legacy = await lstat(join(homedir(), 'Library/LaunchAgents/my.lucidity.daemon.plist')).catch(error => {
       if (error.code === 'ENOENT') return undefined;
@@ -41,10 +48,6 @@ export async function installUpdateService(configPath: string) {
     });
     if (legacy) throw new Error('A standalone service definition remains. Use updates migrate to preserve and transition it safely.');
   }
-  const running = plan.exists ?? (process.platform === 'darwin'
-    ? { command: 'launchctl', args: ['print', `gui/${uid}/${UPDATE_SERVICE_LABEL}`] }
-    : { command: 'systemctl', args: ['--user', 'is-active', '--quiet', UPDATE_SERVICE_UNIT] });
-  if (loaded(running)) throw new Error('The updater service is already registered or running; no replacement performed');
   const journal = new UpdateJournal(join(config.directory, 'journal'), { version: config.release.version, stateEpoch: config.release.stateEpoch, channel: config.channel });
   let lease: DaemonLease | undefined;
   try {
@@ -57,6 +60,7 @@ export async function installUpdateService(configPath: string) {
     if (state.pending || state.current.version !== config.release.version || state.current.stateEpoch !== config.release.stateEpoch)
       throw new Error('Existing updater state requires recovery or migration before service installation');
     await acceptBootstrapCatalog(config, journal);
+    await assertAbsent();
     await mkdir(LOGS_DIR, { recursive: true, mode: 0o700 });
     await registerUpdateService(plan);
     });

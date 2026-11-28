@@ -5,6 +5,8 @@ export const COMPUTER_PROTOCOL = 1;
 export const ControlDeviceProfileSchema = z.object({
   name: z.string().trim().min(1).max(120),
   kind: z.enum(['phone', 'tablet', 'desktop']),
+  // Client-reported local service identity for display grouping only, never authorization.
+  localComputerId: z.string().min(1).max(128).optional(),
 });
 export type ControlDeviceProfile = z.infer<typeof ControlDeviceProfileSchema>;
 export const ControlDeviceSchema = ControlDeviceProfileSchema.extend({
@@ -20,6 +22,8 @@ export const ComputerSchema = z.object({
 });
 export type Computer = z.infer<typeof ComputerSchema>;
 export const ProviderHealthSchema = z.object({
+  /** Readiness is resolved per profile at dispatch, not from this provider-wide summary. */
+  accountScoped: z.boolean().optional(),
   auth: z.enum(['unknown', 'checking', 'authenticated', 'login_required']),
   allowance: z.enum(['unknown', 'available', 'exhausted']),
   // Only safe, actionable descriptions; never raw provider errors or credentials.
@@ -67,6 +71,7 @@ export const ComputerPresenceSchema = z.object({
 export type ComputerPresence = z.infer<typeof ComputerPresenceSchema>;
 export type ComputerFeature =
   | 'file-attachments'
+  | 'chat-attachments'
   | 'pasted-text-previews'
   | 'file-upload'
   | 'image-uploads'
@@ -82,6 +87,7 @@ export type ComputerFeature =
   | 'provider-fallback'
   | 'queue-pause'
   | 'repository-requests'
+  | 'repository-request-images'
   | 'queue-control'
   | 'queue-draft'
   | 'day-plan'
@@ -89,6 +95,7 @@ export type ComputerFeature =
   | 'code'
   | 'briefing'
   | 'attention'
+  | 'provider-accounts'
   | 'models'
   | 'usage'
   | 'commands'
@@ -225,6 +232,8 @@ export function computerAvailability(
     const selected =
       provider ?? runtime.defaults[feature === 'ask' ? 'chat' : 'code'];
     const health = runtime.providers[selected];
+    if (health.accountScoped) return { state: 'ready', title: 'Account selected for this work',
+      detail: 'Lucidity verifies the assigned account before sending. Organization rules prevent automatic account switching.', canSend: true };
     const label = selected === 'claude' ? 'Claude' : 'Codex';
     const other = selected === 'claude' ? 'codex' : 'claude';
     const alternate = runtime.providers[other];
@@ -234,6 +243,12 @@ export function computerAvailability(
       return { state: 'ready', title: `${other === 'claude' ? 'Claude' : 'Codex'} available`,
         detail: 'Lucidity can use the other provider when it can safely carry the request and conversation history.', canSend: true };
     }
+    if (health.auth === 'checking')
+      return blocked(
+        'provider',
+        `${label} check in progress`,
+        `Lucidity is checking ${label} on your computer. Wait for the check to finish, then retry. Your provider choice and draft are kept.`,
+      );
     if (health.auth === 'login_required' || health.problem === 'login')
       return blocked(
         'provider',
@@ -245,6 +260,12 @@ export function computerAvailability(
         'provider',
         `${label} allowance used up`,
         `Check your ${label} subscription limits on your computer. Retry after allowance resets. Your provider choice and draft are kept.`,
+      );
+    if (health.problem === 'unavailable')
+      return blocked(
+        'provider',
+        `${label} check failed`,
+        `Lucidity could not finish the ${label} provider check. Retry the check on your computer. The cause has not been identified; your provider choice and draft are kept.`,
       );
     if (health.auth !== 'authenticated' || health.problem)
       return blocked(

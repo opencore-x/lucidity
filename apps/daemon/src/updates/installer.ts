@@ -5,10 +5,14 @@ import { join, resolve, relative, isAbsolute } from 'node:path';
 import { execFile } from 'node:child_process';
 import { promisify, isDeepStrictEqual } from 'node:util';
 import { pipeline } from 'node:stream/promises';
-import { Unpack } from 'tar';
+import { Parser, Unpack } from 'tar';
 import { DaemonReleaseSchema, type DaemonRelease, DAEMON_UPDATE_PROTOCOL } from '@lucidity/shared';
 import { downloadDaemonRelease } from './download.js';
 import { InstallationStore, withInstallationStore, writeMetadata, owned } from './installationStore.js';
+import { relocateRuntimeLinks } from './relocateLinks.js';
+import { validateAssembledRuntime } from './assembledRuntime.js';
+import { copyBundledRuntime } from './bundledRuntime.js';
+import type { UpdateBootstrap } from './bootstrapConfig.js';
 
 const exec = promisify(execFile);
 const PACKAGE = '@opencorelabs/lucidity';
@@ -25,27 +29,34 @@ async function json(path: string): Promise<any> {
 }
 
 /** Signed archives contain files/directories only, never links, device nodes or local config. */
-async function unpack(archive: string, destination: string, signal?: AbortSignal): Promise<void> {
+async function unpack(archive: string, destination: string, signal?: AbortSignal, assembled = false): Promise<void> {
   let bytes = 0;
   let count = 0;
   const paths = new Set<string>();
-  const output = new Unpack({ cwd: destination, strip: 1, strict: true, noMtime: true, preservePaths: false,
-    maxDecompressionRatio: 100, filter(path, entry) {
+  // Validate the entire archive before scheduling filesystem writes. Parser aborts
+  // cannot race staging cleanup with Unpack's outstanding asynchronous writes.
+  const output = new Parser({ strict: true, maxDecompressionRatio: 100, filter(path, entry) {
       const clean = path.replace(/\/$/, '');
       const key = clean.toLowerCase();
       const type = 'type' in entry ? entry.type : undefined;
       const allowed = safePath(clean) && (clean === 'package' || clean.startsWith('package/')) &&
-        !clean.split('/').some((part) => /^(?:node_modules|\.npmrc|\.git|\.env(?:\..*)?)$/i.test(part)) &&
+        !clean.split('/').some((part) => /^(?:\.npmrc|\.git|\.env(?:\..*)?)$/i.test(part) || (!assembled && part === 'node_modules'))
+        && !/\.(p8|p12|key)$/i.test(clean) &&
         (type === 'File' || type === 'Directory') && !paths.has(key) &&
         Number.isSafeInteger(entry.size) && entry.size >= 0 && ++count <= 100_000 && (bytes += entry.size) <= 2 * 1024 ** 3;
       if (!allowed) { output.abort(new Error('Release archive contains an unsafe or oversized entry')); return false; }
       paths.add(key);
-      return true;
+      return false; // Inspect headers and consume bodies without extracting.
     } });
   await pipeline(createReadStream(archive), output, { signal });
+  signal?.throwIfAborted();
+  // Drain any writes already started before observing cancellation and removing staging.
+  await pipeline(createReadStream(archive), new Unpack({ cwd: destination, strip: 1, strict: true,
+    noMtime: true, preservePaths: false, maxDecompressionRatio: 100, filter: () => !signal?.aborted }));
+  signal?.throwIfAborted();
 }
 
-/** Validate the signed lock before invoking npm. Registry packages need immutable integrity. */
+/** Validate package identity and the signed dependency lock for both distribution formats. */
 export async function validateRuntimePackage(directory: string, release: DaemonRelease, managed = true): Promise<void> {
   const manifest = await json(join(directory, 'package.json'));
   if (manifest.name !== PACKAGE || manifest.version !== release.version || manifest.type !== 'module')
@@ -99,6 +110,7 @@ export async function validateRuntimePackage(directory: string, release: DaemonR
 type PrepareOptions = {
   /** Bootstrap supplies the npm CLI entry; invoke through Node, never a shell/.cmd file. */
   npmCli: string;
+  bundledRuntime?: UpdateBootstrap['bundledRuntime'];
   fetch?: typeof fetch;
   signal?: AbortSignal;
   lease?: InstallationStore;
@@ -120,10 +132,30 @@ export async function prepareDevelopmentRuntime(archive: string, version: string
   return { ...runtime, name };
 }
 
+/** Build-machine operation only: resolve a reviewed source archive into a candidate.
+ * Uses the development store; managed installation never calls this npm path.
+ */
+export async function prepareReleaseBuild(archive: string, input: DaemonRelease, store: string,
+  options: Pick<PrepareOptions, 'npmCli' | 'signal'>) {
+  const release = DaemonReleaseSchema.parse(input);
+  if (release.runtimeArchives) throw Error('Build from the source declaration before assembling platform archives');
+  if (!release.platforms.includes(`${process.platform}-${process.arch}` as DaemonRelease['platforms'][number]))
+    throw Error('Build the runtime on a declared target platform');
+  if (!isAbsolute(archive) || (await owned(archive, false)).size !== release.bytes)
+    throw Error('Use an absolute source archive matching the release size');
+  const bytes = await readFile(archive);
+  if (bytes.length !== release.bytes || `sha512-${createHash('sha512').update(bytes).digest('base64')}` !== release.integrity)
+    throw Error('Build source archive integrity differs from release');
+  const name = `${release.version}-build-${createHash('sha256').update(bytes).digest('hex').slice(0, 16)}`;
+  const runtime = await prepareRuntime(release, store, { ...options, fetch: async () => new Response(bytes) },
+    'development', name, true);
+  return { ...runtime, name, release, platform: `${process.platform}-${process.arch}` };
+}
+
 async function prepareRuntime(release: DaemonRelease, store: string, options: PrepareOptions,
-  kind: 'managed' | 'development', name: string): Promise<{ entry: string; cwd: string }> {
+  kind: 'managed' | 'development', name: string, managedContract = kind === 'managed'): Promise<{ entry: string; cwd: string }> {
   DaemonReleaseSchema.parse(release);
-  if (!isAbsolute(options.npmCli)) throw new Error('Bootstrap must supply an absolute npm CLI path');
+  if (kind === 'development' && !isAbsolute(options.npmCli)) throw new Error('Bootstrap must supply an absolute npm CLI path');
   const root = resolve(store);
   return withInstallationStore(root, kind, async lease => {
   const destination = lease.slot(name);
@@ -132,7 +164,7 @@ async function prepareRuntime(release: DaemonRelease, store: string, options: Pr
     const cwd = join(destination, lease.packageRelative());
     const receipt = DaemonReleaseSchema.parse(await json(join(cwd, '.lucidity-release.json')));
     if (!isDeepStrictEqual(receipt, release)) throw new Error('Prepared runtime differs from artifact');
-    await validateRuntimePackage(cwd, release, kind === 'managed');
+    await validateRuntimePackage(cwd, release, managedContract);
     await lease.inspect(name);
     await lease.recordPrepared(name, release.integrity);
     return { cwd, entry: join(cwd, 'dist/index.js') };
@@ -145,34 +177,46 @@ async function prepareRuntime(release: DaemonRelease, store: string, options: Pr
   const signal = AbortSignal.any([AbortSignal.timeout(15 * 60_000), ...(options.signal ? [options.signal] : [])]);
   try {
     await mkdir(runtime, { mode: 0o700 });
-    const archive = join(staging, 'release.tgz');
-    await downloadDaemonRelease(release, archive, { fetch: options.fetch, signal });
-    await unpack(archive, runtime, signal);
-    await validateRuntimePackage(runtime, release, kind === 'managed');
-    const lockBefore = await readFile(join(runtime, 'npm-shrinkwrap.json'));
-    const userConfig = join(staging, 'user.npmrc');
-    const globalConfig = join(staging, 'global.npmrc');
-    await writeFile(userConfig, '', { mode: 0o600 });
-    await writeFile(globalConfig, '', { mode: 0o600 });
-    // Do not inherit npm overrides, auth tokens, NODE_OPTIONS or custom script shells.
-    const env: NodeJS.ProcessEnv = {};
-    for (const key of ['PATH', 'HOME', 'SystemRoot', 'SYSTEMROOT', 'ComSpec', 'COMSPEC', 'TEMP', 'TMP', 'TMPDIR', 'LANG', 'LC_ALL'])
-      if (process.env[key] !== undefined) env[key] = process.env[key];
-    const common = ['--ignore-scripts', '--no-audit', '--no-fund', '--omit=dev', '--registry=https://registry.npmjs.org/',
-      `--userconfig=${userConfig}`, `--globalconfig=${globalConfig}`, `--cache=${join(staging, 'cache')}`];
-    await exec(process.execPath, [options.npmCli, 'ci', '--install-links=false', ...common],
-      { cwd: runtime, env, signal, timeout: 10 * 60_000, maxBuffer: 1024 * 1024, windowsHide: true });
-    await exec(process.execPath, [options.npmCli, 'ls', '--all', '--json', ...common],
-      { cwd: runtime, env, signal, timeout: 60_000, maxBuffer: 4 * 1024 * 1024, windowsHide: true });
-    if (!(await readFile(join(runtime, 'npm-shrinkwrap.json'))).equals(lockBefore)) throw new Error('Installer modified the signed dependency lock');
-    await validateRuntimePackage(runtime, release, kind === 'managed');
+    if (options.bundledRuntime) {
+      if (kind !== 'managed') throw new Error('Bundled runtimes require managed installation');
+      await copyBundledRuntime(options.bundledRuntime, release, runtime, signal);
+      const receipt = DaemonReleaseSchema.parse(await json(join(runtime, '.lucidity-release.json')));
+      if (!isDeepStrictEqual(receipt, release)) throw new Error('Bundled runtime receipt differs from release');
+    } else {
+      const archive = join(staging, 'release.tgz');
+      await downloadDaemonRelease(release, archive, { fetch: options.fetch, signal, assembled: kind === 'managed' });
+      await unpack(archive, runtime, signal, kind === 'managed');
+      await validateRuntimePackage(runtime, release, managedContract);
+      if (kind === 'managed') {
+        await validateAssembledRuntime(runtime, release);
+      } else {
+        const lockBefore = await readFile(join(runtime, 'npm-shrinkwrap.json'));
+        const userConfig = join(staging, 'user.npmrc');
+        const globalConfig = join(staging, 'global.npmrc');
+        await writeFile(userConfig, '', { mode: 0o600 });
+        await writeFile(globalConfig, '', { mode: 0o600 });
+        // Do not inherit npm overrides, auth tokens, NODE_OPTIONS or custom script shells.
+        const env: NodeJS.ProcessEnv = {};
+        for (const key of ['PATH', 'HOME', 'SystemRoot', 'SYSTEMROOT', 'ComSpec', 'COMSPEC', 'TEMP', 'TMP', 'TMPDIR', 'LANG', 'LC_ALL'])
+          if (process.env[key] !== undefined) env[key] = process.env[key];
+        const common = ['--ignore-scripts', '--no-audit', '--no-fund', '--omit=dev', '--registry=https://registry.npmjs.org/',
+          `--userconfig=${userConfig}`, `--globalconfig=${globalConfig}`, `--cache=${join(staging, 'cache')}`];
+        await exec(process.execPath, [options.npmCli, 'ci', '--install-links=false', ...common],
+          { cwd: runtime, env, signal, timeout: 10 * 60_000, maxBuffer: 1024 * 1024, windowsHide: true });
+        await exec(process.execPath, [options.npmCli, 'ls', '--all', '--json', ...common],
+          { cwd: runtime, env, signal, timeout: 60_000, maxBuffer: 4 * 1024 * 1024, windowsHide: true });
+        if (!(await readFile(join(runtime, 'npm-shrinkwrap.json'))).equals(lockBefore)) throw new Error('Installer modified the signed dependency lock');
+      }
+      await writeFile(join(runtime, '.lucidity-release.json'), JSON.stringify(release), { mode: 0o600, flag: 'wx' });
+    }
+    await validateRuntimePackage(runtime, release, managedContract);
     signal.throwIfAborted();
-    await writeFile(join(runtime, '.lucidity-release.json'), JSON.stringify(release), { mode: 0o600, flag: 'wx' });
     // Build the entire slot in marked staging, then publish it with one rename.
     // A crash cannot leave final node_modules parents without their runtime.
     const publication = join(staging, 'slot');
     const publishedPackage = join(publication, lease.packageRelative());
     await mkdir(resolve(publishedPackage, '..'), { recursive: true, mode: 0o700 });
+    await relocateRuntimeLinks(runtime, join(destination, lease.packageRelative()));
     await rename(runtime, publishedPackage);
     // Older installers could leave an empty reservation. Never remove a link or
     // nonempty installation while reclaiming that reservation.

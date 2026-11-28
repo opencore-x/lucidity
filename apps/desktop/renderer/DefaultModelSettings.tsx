@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { EFFORT_OPTIONS, type AgentModelOption, type DaemonConfigView, type DaemonConfigPatch } from '@lucidity/shared';
+import { findAgentModel, unavailableModelMessage, EFFORT_OPTIONS, type AgentModelOption, type DaemonConfigView, type DaemonConfigPatch } from '@lucidity/shared';
 import { api, errorText } from './api';
 import { SettingRow } from './settingsUi';
 
@@ -19,7 +19,7 @@ export function DefaultModelSettings({ computerId, role, config, onChange, disab
     return () => { active = false; };
   }, [computerId, provider, catalogKey, retry]);
   const models = catalog?.key === catalogKey ? catalog.models : [];
-  const find = (id: string) => id === 'default' ? models.find(m => m.isDefault) ?? models.find(m => m.id === 'default') : models.find(m => m.id === id || m.resolvedId === id);
+  const find = (id: string) => findAgentModel(models, id);
   const selected = find(model);
   const choices = [{ id: 'default', label: 'Choose automatically' }, ...models.filter(m => m.id !== 'default')];
   if (!choices.some(m => m.id === model)) choices.push({ id: model, label: `${model} (saved selection)` });
@@ -45,6 +45,7 @@ export function DefaultModelSettings({ computerId, role, config, onChange, disab
         </select>
       </SettingRow>
     </fieldset>
+    {!loading && !error && !selected && <p className="settings-error" role="alert">{unavailableModelMessage(model)} <button className="settings-link" disabled={disabled} onClick={() => onChange({ [`${role}Model`]: 'default', [`${role}Effort`]: 'auto' })}>Choose automatically</button></p>}
     {error && <p className="settings-error" role="alert">{error} <button className="settings-link" onClick={() => setRetry(n => n + 1)}>Retry models</button></p>}
   </section>;
 }

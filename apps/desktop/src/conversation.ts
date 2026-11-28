@@ -1,10 +1,11 @@
-import { applyTurnTiming } from '@lucidity/shared';
+import { ChatAttachmentSchema, withAttachment, applyTurnTiming, PROVIDER_ERROR_KINDS } from '@lucidity/shared';
 import { sessionProvider, type HarnessImage, type WorkspaceRun, type WorkspaceSnapshot } from '@lucidity/shared';
 import type { ToolMark } from '@lucidity/shared/chat-activity';
 import type { Approval, Message, Provider, QueuedPrompt, TurnStatus } from './protocol.js';
 
 export interface ConversationRun extends WorkspaceRun {
   files?: import('@lucidity/shared').HarnessFile[];
+  uploadedDocuments?: import('./documentTypes.js').UploadedDocument[];
   images?: HarnessImage[];
   steering?: (NonNullable<WorkspaceRun['steering']>[number] & { images?: HarnessImage[] })[];
   submittedWhileIdle?: boolean;
@@ -44,21 +45,29 @@ export function createConversationProjector(workspaceId: string) {
 
 export function mergeRun(previous: ConversationRun | undefined, incoming: ConversationRun): ConversationRun {
   const frames = new Map<number, Record<string, unknown>>();
-  for (const frame of [...(previous?.frames ?? []), ...incoming.frames])
-    if (Number.isSafeInteger(frame.seq) && Number(frame.seq) > 0) frames.set(Number(frame.seq), frame);
+  for (const frame of [...(previous?.frames ?? []), ...incoming.frames]) {
+    if (!Number.isSafeInteger(frame.seq) || Number(frame.seq) <= 0) continue;
+    const old = frames.get(Number(frame.seq));
+    const tombstone = old?.type === 'attachment' ? ChatAttachmentSchema.safeParse(old.attachment) : undefined;
+    if (tombstone?.success && tombstone.data.deleted && frame.type === 'attachment') continue;
+    frames.set(Number(frame.seq), frame);
+  }
   const ordered = [...frames.entries()].sort(([a], [b]) => a - b).map(([, frame]) => frame);
   const instructions = new Map((previous?.steering ?? []).map(item => [item.id, item]));
   for (const item of incoming.steering ?? []) instructions.set(item.id, {
     ...instructions.get(item.id), ...item,
+    ...((item.attachments || instructions.get(item.id)?.attachments) ? { attachments: (item.attachments ?? []).reduce(withAttachment, instructions.get(item.id)?.attachments ?? []) } : {}),
     afterSeq: item.afterSeq ?? instructions.get(item.id)?.afterSeq ??
       Number(ordered.slice().reverse().find(frame => !['done', 'error', 'cancelled'].includes(String(frame.type)))?.seq ?? 0),
   });
   const steering = [...instructions.values()];
-  return { ...previous, ...incoming, ...(steering.length ? { steering } : {}), prompt: incoming.prompt || previous?.prompt || '', frames: ordered,
+  const attachments = (incoming.attachments ?? []).reduce(withAttachment, previous?.attachments ?? []);
+  return { ...previous, ...incoming, ...(attachments.length ? { attachments } : {}), ...(steering.length ? { steering } : {}), prompt: incoming.prompt || previous?.prompt || '', frames: ordered,
     terminated: ordered.some((frame) => ['done', 'error', 'cancelled'].includes(String(frame.type))) || incoming.terminated };
 }
 
-function userContent(run: { prompt: string; fileNames?: string[]; imageOnly?: boolean; imageCount?: number; imageNames?: (string | null)[]; images?: HarnessImage[] }, requestId: string, steeringId?: string) {
+function userContent(run: { attachments?: import('@lucidity/shared').ChatAttachment[]; prompt: string; fileNames?: string[]; imageOnly?: boolean; imageCount?: number; imageNames?: (string | null)[]; images?: HarnessImage[] }, requestId: string, steeringId?: string) {
+  if (run.attachments?.length) return { text: run.imageOnly ? '' : run.prompt, attachments: run.attachments, attachmentRequestId: requestId };
   const count = run.imageCount ?? run.images?.length ?? 0;
   return { text: count > 0 && (run.imageOnly || (run.imageOnly === undefined && run.prompt === 'Please look at the attached images.')) ? '' : run.prompt,
     ...(run.fileNames?.length ? { fileNames: run.fileNames } : {}),
@@ -71,26 +80,39 @@ function timestamp(id: string): number | undefined {
   return /^[a-f0-9]{8}-[a-f0-9]{4}-7/i.test(id) ? Number.parseInt(id.replaceAll('-', '').slice(0, 12), 16) : undefined;
 }
 
+function lineChanges(value: unknown): Message['changes'] {
+  if (!value || typeof value !== 'object') return undefined;
+  const { added, removed } = value as Record<string, unknown>;
+  if (typeof added !== 'number' || !Number.isSafeInteger(added) || added < 0 ||
+      typeof removed !== 'number' || !Number.isSafeInteger(removed) || removed < 0) return undefined;
+  return { added, removed };
+}
+
 /** Render durable history and live events identically. The daemon owns the
  * conversation; this projection contains no executor or executable queue. */
 export function conversationView(workspaceId: string, runs: ConversationRun[], legacy: WorkspaceSnapshot['legacyMessages'] = [], fallback: Provider = 'claude') {
   const messages: Message[] = legacy.map((message) => ({ id: message.id,
     role: message.role === 'lucid' ? 'assistant' : message.role, text: message.text, canReply: message.role !== 'notice' && !!message.text.trim(),
+    changes: message.role === 'lucid' ? lineChanges(message.changes) : undefined,
     provider: message.provider === 'claude' || message.provider === 'codex' ? message.provider : undefined,
     at: typeof message.at === 'number' ? message.at : undefined }));
   const queue: QueuedPrompt[] = [], approvals: Approval[] = [];
   let status: TurnStatus = 'idle', error: string | undefined, activity: string | undefined;
-  let resume: string | undefined, activeId: string | undefined, reviewRequestId: string | undefined, queuePaused = false, queueManuallyPaused = false;
+  let resume: string | undefined, activeId: string | undefined, reviewRequestId: string | undefined, queuePaused = false, queueManuallyPaused = false, queueBlocked = false;
   const anchored = new Set(runs.flatMap(run => (run.steering ?? []).map(item => item.id)));
   const runsById = new Map(runs.map(run => [run.requestId, run]));
   for (const run of [...runs].sort((a, b) => a.requestId.localeCompare(b.requestId))) {
     let text = '', state: 'queued' | 'running' | 'done' | 'failed' | 'cancelled' = 'queued';
     let failure: string | undefined, progress: string | undefined, blocked = false, paused = false;
+    let failureInfo: Message['failure'];
     let timing: import('@lucidity/shared').TurnTiming = {};
     let compacting = false;
+    let changes: Message['changes'];
     let queueAction: unknown, freshStart = false, interrupted = false;
     const pending = new Map<string, Approval>();
     let tools: ToolMark[] = [];
+    let attachments: import('@lucidity/shared').ChatAttachment[] = [];
+    let userAttachments = run.attachments;
     const segments: Message[] = [];
     const fallbackSeq = Number(run.frames.slice().reverse().find(frame => !['done', 'error', 'cancelled'].includes(String(frame.type)))?.seq ?? 0);
     const instructions = [...(run.steering ?? [])].sort((a, b) => (a.afterSeq ?? fallbackSeq) - (b.afterSeq ?? fallbackSeq));
@@ -100,12 +122,12 @@ export function conversationView(workspaceId: string, runs: ConversationRun[], l
       while (nextInstruction < instructions.length && (instructions[nextInstruction].afterSeq ?? fallbackSeq) < seq) {
         const instruction = instructions[nextInstruction++];
         const agentHandoff = instruction.agentHandoff ?? runsById.get(instruction.id)?.agentHandoff;
-        if (text || tools.length) segments.push({ id: `${run.requestId}:before:${instruction.id}`, role: 'assistant',
-          text, tools, provider, at: timestamp(run.requestId), live: false, canReply: run.terminated && !!text.trim() });
+        if (text || tools.length || attachments.length) segments.push({ id: `${run.requestId}:before:${instruction.id}`, role: 'assistant',
+          text, tools, ...(attachments.length ? { attachments, attachmentRequestId: run.requestId } : {}), provider, at: timestamp(run.requestId), live: false, canReply: run.terminated && !!text.trim() });
         segments.push({ id: `${instruction.id}:user`, role: 'user', canReply: run.terminated,
           ...userContent(instruction, run.requestId, instruction.id),
           ...(agentHandoff ? { text: agentHandoff.message, agentHandoff } : {}), at: timestamp(instruction.id) });
-        text = ''; tools = [];
+        text = ''; tools = []; attachments = [];
       }
     };
     for (const frame of run.frames) {
@@ -115,6 +137,15 @@ export function conversationView(workspaceId: string, runs: ConversationRun[], l
         provider = sessionProvider(resume) ?? provider;
       }
       timing = applyTurnTiming(timing, frame);
+      if (frame.type === 'accepted') {
+        const refs = ChatAttachmentSchema.array().safeParse(frame.attachments);
+        if (refs.success) userAttachments = refs.data.reduce((all, attachment) => withAttachment(all, attachment), userAttachments ?? []);
+      }
+      if (frame.type === 'attachment') {
+        const ref = ChatAttachmentSchema.safeParse(frame.attachment);
+        if (ref.success) attachments = withAttachment(attachments, ref.data);
+      }
+      if (frame.type === 'code_result') changes = lineChanges(frame.changes);
       if (frame.type === 'compaction') compacting = frame.phase === 'start';
       if (frame.type === 'queue_state') {
         state = frame.state === 'running' ? 'running' : 'queued';
@@ -137,9 +168,13 @@ export function conversationView(workspaceId: string, runs: ConversationRun[], l
       if (frame.type === 'done') { text = typeof frame.text === 'string' ? frame.text : text; state = 'done'; freshStart = frame.freshStart === true; pending.clear(); }
       if (frame.type === 'error') {
         state = 'failed'; failure = typeof frame.message === 'string' ? frame.message : 'This turn could not finish.';
+        const kind = PROVIDER_ERROR_KINDS.find(value => value === frame.kind);
+        const detail = typeof frame.detail === 'string' && frame.detail.trim() ? frame.detail : undefined;
+        failureInfo = kind || detail ? { ...(kind ? { kind } : {}), ...(detail ? { detail } : {}) } : undefined;
+        if (frame.provider === 'claude' || frame.provider === 'codex') provider = frame.provider;
         if (frame.code === 'interrupted_unknown') {
           interrupted = true;
-          failure = 'This run was interrupted. Some changes may already be complete.';
+          failure = 'This run was interrupted. Some changes may already be complete.'; failureInfo = undefined;
           if (!run.reviewedContinuationId) reviewRequestId = run.requestId;
         }
         pending.clear();
@@ -156,16 +191,17 @@ export function conversationView(workspaceId: string, runs: ConversationRun[], l
     const waiting = state === 'queued' && !run.terminated;
     if (waiting) activity = progress ?? 'Waiting for computer…';
     if (waiting && (!run.submittedWhileIdle || blocked || paused)) {
-      if (run.prompt) queue.push({ id: run.requestId, replyTo: run.replyTo, text: run.agentHandoff?.message ?? userContent(run, run.requestId).text, agentHandoff: run.agentHandoff, fileNames: run.fileNames, ...((run.imageCount ?? run.images?.length) ? { imageCount: run.imageCount ?? run.images?.length } : {}) });
+      if (run.prompt) queue.push({ id: run.requestId, at, replyTo: run.replyTo, text: run.agentHandoff?.message ?? userContent(run, run.requestId).text, agentHandoff: run.agentHandoff, fileNames: run.fileNames, ...((run.imageCount ?? run.images?.length) ? { imageCount: run.imageCount ?? run.images?.length } : {}) });
       queuePaused ||= blocked || paused;
       queueManuallyPaused ||= paused;
+      queueBlocked ||= blocked;
     } else {
-      if (run.prompt) messages.push({ id: `${run.requestId}:user`, role: 'user', canReply: run.terminated, replyTo: run.replyTo, ...userContent(run, run.requestId), ...(run.agentHandoff ? { text: run.agentHandoff.message, agentHandoff: run.agentHandoff } : {}), at });
+      if (run.prompt) messages.push({ id: `${run.requestId}:user`, role: 'user', canReply: run.terminated, replyTo: run.replyTo, ...userContent({ ...run, attachments: userAttachments }, run.requestId), ...(run.agentHandoff ? { text: run.agentHandoff.message, agentHandoff: run.agentHandoff } : {}), at });
       messages.push(...segments);
-      if (!waiting && queueAction !== 'steer') messages.push({ id: `${run.requestId}:reply`, role: 'assistant', text, provider, at, ...timing, canReply: run.terminated && !!text.trim(),
+      if (!waiting && queueAction !== 'steer') messages.push({ id: `${run.requestId}:reply`, role: 'assistant', text, ...(attachments.length ? { attachments, attachmentRequestId: run.requestId } : {}), provider, at, ...timing, canReply: run.terminated && !!text.trim(),
         compacting: !run.terminated && state === 'running' && compacting,
-        live: !run.terminated && state === 'running', stopped: state === 'cancelled', tools });
-      if (failure) messages.push({ id: `${run.requestId}:error`, role: 'notice', text: failure, at });
+        live: !run.terminated && state === 'running', stopped: state === 'cancelled', tools, changes });
+      if (failure) messages.push({ id: `${run.requestId}:error`, role: 'notice', text: failure, at, ...(failureInfo ? { failure: failureInfo, provider } : {}) });
       if (freshStart) messages.push({ id: `${run.requestId}:fresh`, role: 'notice', text: 'The provider started a new conversation without its previous session memory.', at });
     }
     if (!run.terminated && state !== 'failed' && state !== 'cancelled' && state !== 'done') {
@@ -177,5 +213,5 @@ export function conversationView(workspaceId: string, runs: ConversationRun[], l
     }
   }
   if (queue.length && !activeId && !queuePaused) status = 'running';
-  return { messages, queue, approvals, status, error, activity, resume, activeId, reviewRequestId, queuePaused, queueManuallyPaused };
+  return { messages, queue, approvals, status, error, activity, resume, activeId, reviewRequestId, queuePaused, queueManuallyPaused, queueBlocked };
 }

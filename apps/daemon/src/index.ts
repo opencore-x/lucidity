@@ -1,5 +1,11 @@
 #!/usr/bin/env node
-import { FileStore } from './files/store.js';
+import { decodeSession } from '@lucidity/runtime';
+import { ProviderAccountStore } from './providerAccounts/store.js';
+import { ProviderAccountService, nativeAccountDriver } from './providerAccounts/service.js';
+import { AccountExecutor } from './providerAccounts/executor.js';
+import { AttachmentStore } from './attachments/store.js';
+import { attachmentInUse, startAttachmentCleanup } from './attachments/cleanup.js';
+import { AttachmentSessions } from './attachments/sessions.js';
 import { AgentMessages } from './coding/agentMessages.js';
 import { RepositoryRequestWorker } from './coding/repositoryRequests.js';
 import { CodingProgressChecks } from './coding/progress.js';
@@ -71,6 +77,7 @@ import { createDeliverer, isDeliveryChannel } from './delivery/index.js';
 import { createAttentionPublisher } from './attention.js';
 import { installAgent, uninstallAgent, agentStatus } from './install.js';
 import { createChatServer } from './chat/server.js';
+import { addRepositories } from './coding/addRepositories.js';
 import { ensureChatToken } from './chat/token.js';
 import { runChatCli } from './chat/client.js';
 import { createVault } from './vault.js';
@@ -84,7 +91,7 @@ import { DaemonLease } from './daemonLease.js';
 import { RecoveryExecutor, recoverProviderRuns } from './providerRecovery.js';
 import { commandContext } from './coding/commandContext.js';
 import { runCodeTurn } from './coding/runCodeTurn.js';
-import { cloneRepo } from './coding/cloneRepo.js';
+import { cloneRepo, cloneRepository } from './coding/cloneRepo.js';
 import { listAllowlist } from './coding/discover.js';
 import { resolveRepo } from './coding/repos.js';
 import { watchBranches } from './coding/branchWatch.js';
@@ -211,13 +218,17 @@ async function main(): Promise<void> {
     onSessionEvent: (event: import('@lucidity/runtime').SessionEvent) =>
       console.info('[provider-session]', JSON.stringify({ provider, ...event })),
   });
-  const providers = {
-    claude: new HealthAwareExecutor(
-      new OwnedExecutor(new RecoveryExecutor(new ClaudeAgentExecutor({ oauthToken: config.oauthToken, ...sessionOptions('claude') }), 'claude', turnLogs?.runtime), 'claude', ownership),
-    ),
-    codex: new HealthAwareExecutor(new OwnedExecutor(new RecoveryExecutor(new CodexExecutor(sessionOptions('codex')), 'codex', turnLogs?.runtime), 'codex', ownership)),
-  };
-  const controls = new AgentControls(Object.values(providers));
+  const accountStore = new ProviderAccountStore(join(CONFIG_DIR, 'provider-accounts'), { claude: process.env.CLAUDE_CONFIG_DIR, codex: process.env.CODEX_HOME });
+  const accountService = new ProviderAccountService(accountStore, nativeAccountDriver(config.oauthToken), (provider, id) => providers[provider].reset(id));
+  const accountExecutor = (provider: 'claude' | 'codex'): AccountExecutor => new AccountExecutor(provider, accountStore,
+    id => new HealthAwareExecutor(new OwnedExecutor(new RecoveryExecutor(
+      provider === 'claude' ? new ClaudeAgentExecutor({ ...sessionOptions(provider), ...(id === 'current' ? { oauthToken: config.oauthToken } : { configDirectory: accountStore.directory(provider, id) }) })
+        : new CodexExecutor({ ...sessionOptions(provider), ...(id === 'current' ? {} : { home: accountStore.directory(provider, id) }) }),
+      provider, turnLogs?.runtime), provider, ownership)),
+    id => accountService.verify(provider, id), id => accountService.signingIn(provider, id));
+  const providers = { claude: accountExecutor('claude'), codex: accountExecutor('codex') };
+  const controls = new AgentControls(Object.values(providers), event =>
+    console.info('[steering]', JSON.stringify(event)));
   const fallbackOptions = { fallbackContext: (input: import('@lucidity/runtime').ExecutorRunInput) =>
     turnLogs ? providerFallbackContext(turnLogs.runtime, input) : undefined };
   const executor = new ProviderRouter(providers, () => ({
@@ -302,6 +313,7 @@ async function main(): Promise<void> {
       }
     } finally {
       memoryStore.close();
+      accountService.dispose();
       await Promise.all(Object.values(providers).map((provider) => provider.dispose()));
     }
     return;
@@ -514,8 +526,19 @@ async function main(): Promise<void> {
   const repositoryRequests = new RepositoryRequestWorker({ account: () => ({ apiUrl: config.apiUrl, apiKey: config.apiKey }),
     computerId: computerId(), store: turnLogs.runtime, workspaces, allowInPlace: () => config.allowInPlace,
     enqueue: request => roomClient.enqueueCode(request), signal: roomController.signal });
+  // One durable store per account for everything attached in chat: uploads from any device,
+  // files agents deliver and adopted video clips. Content stays until someone deletes it.
+  const accountHash = videoAccountHash('sha256').update(config.apiUrl + '\n' + config.apiKey).digest('hex');
+  const retainedRequest = (id: string) => !!turnLogs.runtime.command(id) || turnLogs.read(id).exists;
+  const attachments = new AttachmentStore(join(CONFIG_DIR, 'attachments', accountHash), { retained: retainedRequest });
+  const attachmentSessions = new AttachmentSessions();
+  // Rebinding must succeed before either incoming uploads or the timer can sweep.
+  await attachments.reconcile(turnLogs.runtime.attachmentBindings());
+  const attachmentRoots = [...config.repos.map((repo) => repo.path), ...config.repoRoots, join(CONFIG_DIR, 'worktrees')];
   const chatServer = createChatServer({
     developmentMaintenance: development,
+    attachments: { store: attachments, computerId: computerId(), roots: attachmentRoots, retained: retainedRequest,
+      account: accountHash, sessions: attachmentSessions },
     agents,
     memoryContext: query => recall.memoryContext(query),
     recall,
@@ -530,7 +553,8 @@ async function main(): Promise<void> {
     chatAgent,
     automations,
     workspaces,
-    editor: { computerId: computerId(), read: command => editor.command(command) },
+    editor: { computerId: computerId(), read: command => editor.command(command),
+      addRepositories: input => addRepositories(config, CONFIG_PATH, input) },
   });
   publishLocalEditor(chatServer, CONFIG_DIR, computerId());
   const chatListening = once(chatServer, 'listening');
@@ -565,8 +589,10 @@ async function main(): Promise<void> {
     providerRoles: providerRoles(config, movedJobs),
     speech: speech.view(),
   });
-  const files = new FileStore(join(CONFIG_DIR, 'files', videoAccountHash('sha256').update(config.apiUrl + '\n' + config.apiKey).digest('hex')));
-  const videos = new VideoStore(join(CONFIG_DIR, 'videos', videoAccountHash('sha256').update(config.apiUrl + '\n' + config.apiKey).digest('hex')));
+  const videos = new VideoStore(join(CONFIG_DIR, 'videos', accountHash), {
+    inUse: id => attachmentInUse(turnLogs.runtime, id),
+  });
+  const attachmentCleanup = startAttachmentCleanup({ attachments, videos });
   const roomClient = startRoomClient({
     workspaceIO: (command) => editor.command(command),
     memoryContext: query => recall.memoryContext(query),
@@ -577,13 +603,20 @@ async function main(): Promise<void> {
       version: managedVersion ?? JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')).version,
       changed: (ready, capabilities) => { managed?.relayChanged(ready, capabilities); development?.relayChanged(ready); } },
     videos,
-    files,
+    attachments,
+    attachmentSessions,
+    // Ask gets file tools only with the chat agent; without it, documents are refused before acceptance.
+    askAttachments: { enabled: !!chatAgent, context: ids => attachments.context(ids), videoContext: (ids, signal) => videoContext(videos, ids, speech, signal) },
     speech,
     config,
     automations,
     harness,
     controls,
-    models: (provider) => providers[provider].models(),
+    models: (provider, context, sessionId) => {
+      const session = sessionId ? decodeSession(sessionId) : undefined;
+      return providers[provider].models({ userPrompt: '', ...commandContext(context, config),
+        ...(session?.provider === provider ? { accountId: session.accountId ?? 'current' } : {}) });
+    },
     usage: (provider) => providers[provider].usage(),
     mcpStatus: (provider, context) => providers[provider].mcpStatus({
       ...commandContext(context, config), mcp: context ? codingMcp : mcp,
@@ -596,6 +629,7 @@ async function main(): Promise<void> {
         name: 'review', description: 'Read-only review without a workspace checkpoint', argumentHint: '[instructions]', acceptsArguments: true, startsConversation: true,
       }] : commands;
     },
+    providerAccounts: command => accountService.command(command),
     providerHealth: () => ({
       claude: providers.claude.health(),
       codex: providers.codex.health(),
@@ -630,9 +664,11 @@ async function main(): Promise<void> {
               recall: (query, repoId) => recallContext(recall, query, repoId ? codeRecallRepository(query, repoId) : undefined),
               memoryContext: query => recall.memoryContext(query),
               progress: progressChecks,
-              uploadedFileContext: ids => files.context(ids),
+              uploadedFileContext: ids => attachments.context(ids),
+              onAttachment: async attachment => { await attachments.bind([attachment.id], request.id); },
               videoContext: (ids, signal) => videoContext(videos, ids, speech, signal),
               prepareWorkspace: (request) => workspaces.prepare(request),
+              planContext: request => workspaces.planContext(request),
               replyContext: request => workspaces.replyContext(request),
               recoveryContext: (requestId) => workspaces.recoveryContext(requestId),
               repos: listAllowlist(config),
@@ -649,10 +685,12 @@ async function main(): Promise<void> {
           }
         : undefined,
     // Phone-initiated clone (#78) is enabled when a workspace root is configured.
+    cloneRepository: (input, signal) => cloneRepository(input, { roots: config.repoRoots, signal }),
     cloneHandler: config.workspaceRoot
       ? (req, ctx) =>
           cloneRepo(req, {
             workspaceRoot: config.workspaceRoot,
+            roots: config.repoRoots,
             send: ctx.send,
             signal: ctx.signal,
           })
@@ -756,14 +794,17 @@ async function main(): Promise<void> {
     chatServer.close();
     branchWatcher?.stop();
     clearInterval(mergedSweep);
+    const stoppedAttachmentCleanup = attachmentCleanup.stop();
     clearInterval(lifecycleSweep);
     roomClient.stop();
     editor.close();
     roomController.abort();
+    accountService.dispose();
     cleaningUp = (async () => {
       await Promise.all([
         drained,
         stoppedAutomations,
+        stoppedAttachmentCleanup,
         roomClient.drain(),
         lucidInvocations.drain(),
         repositoryRequests.drain(),

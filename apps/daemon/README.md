@@ -10,7 +10,7 @@ cron ─▶ daemon assembles a prompt from your real tasks ─▶ Claude Agent S
 ```
 
 It's a thin orchestrator (config, scheduler, per-lane queue, run log, delivery, jobs) on top of
-[`@lucidity/runtime`](../../packages/runtime) (the stateless prompt/executor "brain"). AGPL-3.0.
+[`@lucidity/runtime`](../../packages/runtime) (the stateless prompt/executor "brain"). Lucidity Commercial License (see `LICENSE`).
 
 ## Optional computer connection
 
@@ -236,6 +236,23 @@ Lucidity.app       generated bundle so notifications show the Lucidity icon + na
 ```
 
 These are **yours and local** — none of it is committed to the repo.
+
+## Attachment cleanup
+
+The daemon checks its current account's attachment storage at startup and every
+six hours. Abandoned uploads expire after 24 hours without upload activity.
+Completed video staging copies and generated analysis frames expire after seven days without
+use; queued and active turns protect their video caches. Successful upload commands
+and video reads refresh activity on disk, including across a daemon restart.
+
+Images, documents and video copies retained by chat do not expire with age. Cleanup
+can remove a retained attachment's redundant preview scratch file after 24 hours;
+the preview bytes in its manifest remain available. Accepted references are restored
+before cleanup starts. Sweeps serialize with uploads, skip unknown records and
+symlinked directories, and log counts or error codes under `[attachment-cleanup]`.
+
+This housekeeping is built into the daemon. Adjustable AI cleanup jobs and
+suggestions to delete retained files remain deferred in task #592.
 
 ## Troubleshooting
 

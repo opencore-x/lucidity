@@ -1,4 +1,4 @@
-import { artifactFromToolResult } from '@lucidity/shared';
+import { attachmentFromToolResult } from '@lucidity/shared';
 import { spawn } from 'node:child_process';
 import { createInterface } from 'node:readline';
 import type {
@@ -392,8 +392,8 @@ export class ClaudeCodeExecutor implements AgentExecutor {
             if (block.type !== 'tool_result' || !block.tool_use_id) continue;
             const name = toolNames.get(block.tool_use_id);
             if (name === 'mcp__lucidity__attach_file' && !block.is_error) {
-              const artifact = artifactFromToolResult(block.content);
-              if (artifact) yield { type: 'artifact', artifact };
+              const attachment = attachmentFromToolResult(block.content);
+              if (attachment) yield { type: 'attachment', attachment };
             }
             toolNames.delete(block.tool_use_id);
           }

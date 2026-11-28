@@ -8,7 +8,7 @@ export const DeviceActivitySchema = z.object({
 });
 export type DeviceActivity = z.infer<typeof DeviceActivitySchema>['state'];
 
-const reads = new Set(['pull', 'getConfig', 'getAutomations', 'models', 'usage', 'commands', 'mcp-status', 'repos', 'prs', 'journal', 'progress-check']);
+const reads = new Set(['pull', 'getConfig', 'getAutomations', 'models', 'usage', 'commands', 'mcp-status', 'repos', 'prs', 'journal', 'progress-check', 'attachment-read', 'attachment-session']);
 const workspaceReads = new Set(['list', 'history', 'settings', 'model-settings', 'overview-source', 'message-source', 'message-image', 'pasted-text', 'delivery-status']);
 
 /** Reads and navigation never claim attention, including opening saved history. */
@@ -16,6 +16,7 @@ export function passiveRoomRequest(request: unknown): boolean {
   if (!request || typeof request !== 'object') return false;
   const { kind, command } = request as { kind?: string; command?: { action?: string; operation?: { action?: string } } };
   if (reads.has(kind ?? '')) return true;
+  if (kind === 'provider-accounts') return command?.action === 'list';
   if (kind === 'workspaces') return workspaceReads.has(command?.action ?? '');
   return kind === 'workspace-io' && WORKSPACE_IO_READ_ACTIONS.has(command?.operation?.action ?? '');
 }

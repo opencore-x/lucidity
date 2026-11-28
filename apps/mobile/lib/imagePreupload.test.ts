@@ -59,3 +59,16 @@ test('phone ignores late receipts from the previous account and leaves the image
   assert.deepEqual(f.calls, ['start']);
   assert.equal(f.image.dataBase64, 'aGVsbG8=');
 });
+
+test('Send joins image preparation and mixed selections keep ready photo references', async () => {
+  const f = fixture(); const photos = [f.image];
+  const background = f.preuploadImages(photos); await f.waiting();
+  let sent = false;
+  const sending = f.prepareImagesForSend(photos).then(() => { sent = true; });
+  await Promise.resolve(); assert.equal(sent, false);
+  f.release(); await Promise.all([background, sending]);
+  const document = { ...f.image, file: { name: 'a.txt', mediaType: 'text/plain', dataBase64: 'YQ==' } };
+  const prepared = f.withPreparedImages([f.image, document]);
+  assert.ok(prepared[0].imageUpload); assert.equal(prepared[1], document);
+  assert.deepEqual(f.calls, ['start', 'chunk', 'finish']);
+});

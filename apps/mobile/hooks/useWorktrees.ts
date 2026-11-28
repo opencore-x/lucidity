@@ -9,7 +9,7 @@ import { restoreVideoDraft } from '@/lib/videoDraft';
 import { compactDiff, compactDiffs } from '@/lib/diffChanges';
 import { useAuth } from '@clerk/clerk-expo';
 import { pendingSwitch, switchFields, PROVIDER_NAMES, otherProvider } from '@/lib/providerHandoff';
-import { computerAvailability, sessionProvider, withArtifact, type ComputerProvider } from '@lucidity/shared';
+import { computerAvailability, sessionProvider, withArtifact, withAttachment, type ComputerProvider } from '@lucidity/shared';
 import { useWorktreeAttentionStore } from '@/stores/worktreeAttentionStore';
 import { workerNeedsAttention, workerReceipt } from '@/lib/workerAttention';
 import { anchorSteering, settleQueuedMessage, appendTurnDeltas, canResendTurn, createSendingTurn, interruptTurn, stoppableTurn } from '@/lib/chat-transcript';
@@ -245,6 +245,19 @@ export function useWorktrees() {
         },
         onDelta: (text, seq) =>
           patch((m) => appendTurnDeltas(m, [{ text, seq }], prepare)),
+        onAttachments: (attachments, requestId) => {
+          setState(previous => {
+            const lane = previous.workers[workerId];
+            if (!lane) return previous;
+            return { ...previous, workers: { ...previous.workers, [workerId]: { ...lane,
+              messages: lane.messages.map(m => m.role === 'user' && m.requestId === requestId
+                ? { ...m, attachments: attachments.reduce(withAttachment, m.attachments ?? []), attachmentComputerId: lane.computerId, images: undefined } : m) } } };
+          });
+        },
+        onAttachment: (attachment, seq) => framePatch(seq, m => ({ ...m,
+          attachments: withAttachment(m.attachments, attachment),
+          attachmentComputerId: useComputerStore.getState().presence?.computer?.id,
+          state: 'streaming', lastSeq: seq ?? m.lastSeq })),
         onArtifact: (artifact, seq) =>
           framePatch(seq, (m) => ({
             ...m,
@@ -317,9 +330,9 @@ export function useWorktrees() {
           settled();
           patch((m) => ({ ...m, state: 'incomplete' }));
         },
-        onError: (note, seq, errorCode) => {
+        onError: (note, seq, errorCode, failure) => {
           settled();
-          patch((m) => ({ ...m, state: 'error', lastSeq: seq ?? m.lastSeq, note, errorCode, approvals: undefined }));
+          patch((m) => ({ ...m, state: 'error', lastSeq: seq ?? m.lastSeq, note, errorCode, failure, approvals: undefined }));
         },
       };
     },
@@ -439,13 +452,13 @@ export function useWorktrees() {
         prompt.trim() ? prompt : 'Inspect the attachments.',
         {
           ...cb,
-          onError: (error, seq, errorCode) => {
+          onError: (error, seq, errorCode, failure) => {
             if (errorCode !== 'interrupted_unknown') restoreRejectedDraft(
               `worker:${workerId}`,
               { text: prompt, images },
               draftAccount,
             );
-            cb.onError(error, seq, errorCode);
+            cb.onError(error, seq, errorCode, failure);
           },
         },
         lane.resume,
@@ -589,13 +602,13 @@ export function useWorktrees() {
     const active = lane && stoppableTurn(lane.messages);
     const client = getSharedRoomClient();
     if (!client || !active?.requestId) throw new Error('This worktree has no running turn. Your draft is kept.');
-    await client.steer(active.requestId, text);
+    const requestId = await client.steer(active.requestId, text);
     setState(previous => {
       const current = previous.workers[workerId];
-      if (!current) return previous;
+      if (!current || current.messages.some(message => message.requestId === requestId)) return previous;
       return { ...previous, workers: { ...previous.workers, [workerId]: { ...current, messages: [
         ...current.messages,
-        anchorSteering({ id: uuidv7(), role: 'user', text }, active),
+        anchorSteering({ id: uuidv7(), requestId, role: 'user', text }, active),
       ] } } };
     });
   }, []);
@@ -863,7 +876,7 @@ export function useWorktrees() {
               const worker = complete.workers.find(worker => worker.workerId === workerId && worker.repoId === repoId);
               if (!worker) return s;
               const current = s.workers[workerId] ?? { ...workspaceLane(worker), computerId: sourceComputer };
-              const messages = workerHistory(complete, current.messages);
+              const messages = workerHistory(complete, current.messages, sourceComputer);
               const running = messages.findLast(
                 (m) => m.role === 'lucid' && m.state === 'streaming',
               );

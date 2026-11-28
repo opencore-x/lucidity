@@ -1,7 +1,7 @@
 import { useRef, useState } from 'react';
 import { useQuery, useQueryClient, useMutation } from '@tanstack/react-query';
 import { useAuth } from '@clerk/clerk-expo';
-import { RepositoryInboxSchema, type RepositoryRequest, type RepositoryRequestTarget } from '@lucidity/shared';
+import { RepositoryInboxSchema, RequestImagesSchema, type RepositoryRequest, type RepositoryRequestTarget } from '@lucidity/shared';
 import { apiClient } from '@/api/client';
 import { useMyUserId } from './useMe';
 import { useLucid } from './useLucidAsk';
@@ -14,6 +14,7 @@ export function useRepositoryRequests() {
   const computerId = useComputerStore(s => s.presence?.computer?.id);
   const computerStatus = useComputerStore(s => s.status);
   const deliveryReady = useComputerStore(s => s.presence?.daemonConnected && s.presence.runtime?.features.includes('repository-requests'));
+  const imageDeliveryReady = useComputerStore(s => s.presence?.runtime?.features.includes('repository-request-images'));
   const { repos, checkoutContexts } = useLucid();
   const queryClient = useQueryClient();
   const key = ['repository-requests', userId];
@@ -49,6 +50,16 @@ export function useRepositoryRequests() {
     } catch (cause) { if (generation === lookup.current) setTargetError(cause instanceof Error ? cause.message : 'Could not load worktrees.'); }
     finally { if (generation === lookup.current) setLoadingTargets(false); }
   };
-  return { ...query, accountId, computerId, deliveryReady: !!deliveryReady && computerStatus === 'open', repos, busy: mutation.isPending, mutationError: mutation.error?.message,
+  return { ...query, accountId, computerId, imageDeliveryReady, deliveryReady: !!deliveryReady && computerStatus === 'open', repos, busy: mutation.isPending, mutationError: mutation.error?.message,
     act: mutation.mutateAsync, clearMutationError: mutation.reset, targets, targetError, loadingTargets, loadTargets };
+}
+
+export function useRepositoryRequestImages(row: RepositoryRequest) {
+  const { userId } = useAuth();
+  return useQuery({ queryKey: ['repository-request-images', userId, row.id, row.digest],
+    queryFn: async ({ signal }) => {
+      const images = RequestImagesSchema.parse(await apiClient(`/api/agent-requests/${row.id}/images`, { signal }));
+      if (images.length !== row.images?.length) throw Error('Some screenshots are missing. Try again before approving.');
+      return images;
+    }, enabled: !!userId && !!row.images?.length, retry: false, gcTime: 0 });
 }

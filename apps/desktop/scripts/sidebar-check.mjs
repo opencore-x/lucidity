@@ -1,5 +1,6 @@
 /** Exercise the built renderer with the real workbench and an isolated sidebar fixture. */
 import assert from 'node:assert/strict';
+import { checkWorktreeActivity } from './worktree-activity-check.mjs';
 import { createServer } from 'node:http';
 import { spawn } from 'node:child_process';
 import { readFile, writeFile, mkdtemp, mkdir, rm } from 'node:fs/promises';
@@ -89,7 +90,8 @@ connection.client = { watchTurn() {}, unwatchTurn() {}, async request(request) {
 const workbench = new RemoteWorkbench(connection, event => {
   for (const response of clients) response.write(`data: ${JSON.stringify(event)}\n\n`);
 });
-const bridge = `const listeners = new Set(); new EventSource('/events').onmessage = event => { for (const listener of listeners) listener(JSON.parse(event.data)); };
+// These fixtures exercise an existing account; onboarding has its own acceptance check.
+const bridge = `localStorage.setItem('desktop-onboarding:fixture', 'done'); const listeners = new Set(); new EventSource('/events').onmessage = event => { for (const listener of listeners) listener(JSON.parse(event.data)); };
 window.lucidityCode = { platform: 'darwin', subscribe(listener) { listeners.add(listener); return () => listeners.delete(listener); },
 async request(method, input) { const response = await fetch('/bridge', { method: 'POST', body: JSON.stringify({method, input}) });
 const result = await response.json(); if (!response.ok) throw Error(result.error); return result; } };
@@ -105,7 +107,8 @@ const server = createServer(async (request, response) => {
       const { method, input } = JSON.parse(body);
       if (method === 'renameDevice') connection.view.device.name = input.name.trim();
       if (method === 'takeControl') { connection.view.presence.readOnly = false; connection.view.presence.controllerId = connection.view.device.id; }
-      const result = ['connection', 'renameDevice', 'takeControl'].includes(method) ? connection.view : await workbench.call(method, input);
+      const result = method === 'listDevices' ? { devices: [], newDevices: [] }
+        : ['connection', 'renameDevice', 'takeControl'].includes(method) ? connection.view : await workbench.call(method, input);
       response.setHeader('Content-Type', 'application/json'); response.end(JSON.stringify(result)); return;
     }
     if (request.url === '/fixture.js') { response.setHeader('Content-Type', 'text/javascript'); response.end(bridge); return; }
@@ -149,6 +152,7 @@ try {
   const call = (method, params = {}) => new Promise((resolve, reject) => { const id = ++next; pending.set(id, { resolve, reject }); socket.send(JSON.stringify({ id, method, params })); });
   const evaluate = async expression => { const result = await call('Runtime.evaluate', { expression, awaitPromise: true, returnByValue: true }); if (result.exceptionDetails) throw Error(JSON.stringify(result.exceptionDetails)); return result.result.value; };
   await call('Fetch.enable', {patterns: [{urlPattern: 'https://github.com/*', resourceType: 'Image'}, {urlPattern: 'https://avatars.githubusercontent.com/*', resourceType: 'Image'}]});
+  await call('Emulation.setDeviceMetricsOverride', { width: 1280, height: 800, deviceScaleFactor: 1, mobile: false });
   await call('Page.navigate', { url: origin });
   await until(() => evaluate(`Boolean(document.querySelector('.composer-editor'))`));
   const click = async (selector, button = 'left') => {
@@ -197,13 +201,56 @@ try {
     devices: [ { ...connection.view.device, connected: true }, { id: 'ipad', name: 'iPad', kind: 'tablet', connected: true }, { id: 'iphone', name: 'iPhone', kind: 'phone', connected: false } ] });
   const publishConnection = () => { for (const response of clients) response.write(`data: ${JSON.stringify({ type: 'connection', connection: connection.view })}\n\n`); };
   publishConnection();
-  await until(() => evaluate(`document.querySelector('.computer-controller')?.textContent === 'iPad'`));
+  await until(() => evaluate(`document.querySelector('.computer-badge-name')?.textContent === 'iPad'`));
+  assert.equal(await evaluate(`document.querySelectorAll('.computer-badge .popover-trigger svg').length`), 1, 'only the active device icon appears');
+  assert.equal(await evaluate(`!!document.querySelector('.computer-badge-icon .lucide-tablet')`), true);
+  connection.view.presence.controllerId = 'iphone'; publishConnection();
+  await until(() => evaluate(`document.querySelector('.computer-badge-name')?.textContent === 'iPhone'`));
+  assert.equal(await evaluate(`!!document.querySelector('.computer-badge-icon .lucide-smartphone')`), true);
+  connection.view.presence.controllerId = 'ipad'; publishConnection();
   await click('.computer-badge .popover-trigger');
   assert.equal(await evaluate(`Boolean(document.querySelector('.computer-explanation'))`), false);
   assert.equal(await evaluate(`document.querySelectorAll('.control-devices li').length`), 3);
   assert.match(await evaluate(`document.querySelector('.control-devices li:last-child').textContent`), /Offline/);
   assert.equal(await evaluate(`getComputedStyle(document.querySelector('.device-edit')).opacity`), '0');
+  assert.equal(await evaluate(`document.querySelector('.device-menu-heading span').textContent`), 'Devices');
+  await click('[aria-label="Device settings"]');
+  await until(() => evaluate(`Boolean(document.querySelector('.settings-page[open] .devices-settings'))`));
+  assert.equal(await evaluate(`Boolean(document.querySelector('.computer-devices'))`), false, 'device settings closes the popover');
+  await click('.settings-back');
+  await click('.computer-badge .popover-trigger');
+  const originalDevice = connection.view.device;
+  const originalRoster = connection.view.presence.devices;
+  connection.view.device = { id: 'windows', name: 'Windows PC 2', kind: 'desktop' };
+  connection.view.localComputerId = 'windows-computer';
+  Object.assign(connection.view.presence, { deviceId: 'windows', controllerId: 'windows', readOnly: false, automaticControl: 1,
+    devices: [{ ...originalDevice, connected: true, localComputerId: 'fixture-computer' },
+      { id: 'mac-beta', name: 'Mac beta', kind: 'desktop', connected: false, localComputerId: 'fixture-computer' },
+      { ...connection.view.device, connected: true }, ...originalRoster.slice(1)] });
+  publishConnection();
+  await until(() => evaluate(`document.querySelector('.computer-badge-name')?.textContent === 'Windows PC 2'`));
+  assert.equal(await evaluate(`document.querySelectorAll('.control-devices li').length`), 3, 'remote host and all its linked app profiles share one row');
+  assert.doesNotMatch(await evaluate(`document.querySelector('.control-devices').textContent`), /Mac/);
+  assert.doesNotMatch(await evaluate(`document.querySelector('.coding-computer-card').textContent`), /This device/);
+  assert.equal(await evaluate(`document.querySelectorAll('.coding-computer-card .device-edit').length`), 0, 'the remote host cannot rename this Windows app');
+  assert.match(await evaluate(`document.querySelector('.control-devices li:first-child').textContent`), /Windows PC 2This device · Active/);
+  await writeFile(path.join(output, 'combined-device-menu.png'), Buffer.from((await call('Page.captureScreenshot', { format: 'png' })).data, 'base64'));
+  connection.view.presence.controllerId = 'desktop'; connection.view.presence.readOnly = true; publishConnection();
+  await until(() => evaluate(`document.querySelector('.coding-computer-card .device-title').textContent.includes('Active')`));
+  assert.doesNotMatch(await evaluate(`document.querySelector('.coding-computer-card').textContent`), /This device/);
+  connection.view.presence.daemonConnected = false; publishConnection();
+  await until(() => evaluate(`document.querySelector('.coding-computer-card .device-connection').textContent === 'Offline'`));
+  assert.equal(await evaluate(`document.querySelectorAll('.control-devices li').length`), 3, 'service disconnect does not duplicate the host app');
+  connection.view.presence.daemonConnected = true;
+  connection.view.presence.devices.push({ id: 'another-mac', name: 'Mac mini', kind: 'desktop', connected: true, localComputerId: 'another-computer' });
+  publishConnection();
+  await until(() => evaluate(`document.querySelectorAll('.control-devices li').length === 4`));
+  assert.match(await evaluate(`document.querySelector('.control-devices li:last-child').textContent`), /Mac mini/, 'a different computer with the same name stays visible');
+  connection.view.device = originalDevice;
+  Object.assign(connection.view.presence, { deviceId: 'desktop', controllerId: 'ipad', devices: originalRoster });
+  delete connection.view.presence.automaticControl;
   connection.view.localComputerId = 'different-computer'; publishConnection();
+  await until(() => evaluate(`document.querySelectorAll('.control-devices li').length === 3`));
   assert.equal(await evaluate(`document.querySelectorAll('.control-devices li').length`), 3, 'same display name never establishes local identity');
   connection.view.localComputerId = 'fixture-computer'; publishConnection();
   await until(() => evaluate(`document.querySelectorAll('.control-devices li').length === 2`));
@@ -224,6 +271,7 @@ try {
   await writeFile(path.join(output, 'device-menu.png'), Buffer.from((await call('Page.captureScreenshot', { format: 'png' })).data, 'base64'));
   await click('.computer-devices > .primary-button');
   await until(() => evaluate(`document.querySelector('.computer-badge').classList.contains('control-moved')`));
+  assert.equal(await evaluate(`document.querySelector('.computer-badge-name').textContent`), 'Office Mac', 'the active desktop keeps its manually chosen name');
   assert.equal(await evaluate(`getComputedStyle(document.querySelector('.computer-badge .popover-trigger'), '::after').animationName`), 'control-shimmer');
   await call('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'reduce' }] });
   assert.equal(await evaluate(`getComputedStyle(document.querySelector('.computer-badge .popover-trigger'), '::after').display`), 'none');
@@ -231,6 +279,9 @@ try {
   if (await evaluate(`Boolean(document.querySelector('.control-devices'))`)) await click('.computer-badge .popover-trigger');
   connection.view.connected = false; publishConnection();
   await until(() => evaluate(`!document.querySelector('.computer-badge').classList.contains('control-moved')`));
+  await click('.computer-badge .popover-trigger');
+  assert.equal(await evaluate(`document.querySelectorAll('.computer-devices .device-edit').length`), 0, 'offline devices do not offer inline rename');
+  await click('.computer-badge .popover-trigger');
   connection.view.connected = true; publishConnection();
   await new Promise(resolve => setTimeout(resolve, 100));
   assert.equal(await evaluate(`document.querySelector('.computer-badge').classList.contains('control-moved')`), false, 'reconnect must not announce a new transfer');
@@ -240,6 +291,7 @@ try {
   const auroraSnapshot = structuredClone(originalSnapshot);
   const activeAuroraWorkspace = auroraSnapshot.workspaces.find(workspace => workspace.id === auroraSnapshot.activeId);
   const publishAurora = snapshot => { for (const response of clients) response.write(`data: ${JSON.stringify({ type: 'snapshot', snapshot })}\n\n`); };
+  await checkWorktreeActivity({ call, evaluate, click, until, clients, snapshot: auroraSnapshot, publish: publishAurora, output });
   // Attention styling must not carry over into ordinary work or a queued follow-up.
   for (const status of ['failed', 'interrupted', 'needs-approval', 'running', 'idle']) {
     activeAuroraWorkspace.status = status;
@@ -605,6 +657,28 @@ try {
   await call('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'no-preference' }] });
   assert.equal(await evaluate(`getComputedStyle(document.querySelector('.activity-reveal')).animationName`), 'activity-reveal');
   console.log('PASS: Files waits for Activity, reveals it with reduced-motion support, expands the summary and stops polling when ready.');
+  const activityWorkspace = workbench.snapshot.activeId;
+  const otherActivityWorkspace = workbench.snapshot.workspaces.find(workspace => workspace.id !== activityWorkspace);
+  const beforeActivitySwitch = commands.filter(command => command.action === 'overview').length;
+  await workbench.call('activate', { workspaceId: otherActivityWorkspace.id });
+  await until(() => commands.filter(command => command.action === 'overview').length > beforeActivitySwitch);
+  await until(() => evaluate(`Boolean(document.querySelector('.activity-panel h2'))`));
+  holdActivityRead = true;
+  await workbench.call('activate', { workspaceId: activityWorkspace });
+  await until(() => finishHeldActivityRead);
+  assert.equal(await evaluate(`document.querySelector('.activity-panel h2')?.textContent`), overview.title, 'returning shows cached Activity before its refresh completes');
+  assert.equal(await evaluate(`document.querySelector('.explorer-heading button.active').textContent.trim()`), 'Activity');
+  assert.equal(await evaluate(`!!document.querySelector('.activity-status')`), false, 'background reads do not replace saved content with Loading');
+  const pendingActivityReads = commands.filter(command => command.action === 'overview').length;
+  await click('[aria-label="Toggle files · ⌘⌥B"]');
+  await click('[aria-label="Toggle files · ⌘⌥B"]');
+  await until(() => evaluate(`Boolean(document.querySelector('.activity-panel h2'))`));
+  assert.equal(commands.filter(command => command.action === 'overview').length, pendingActivityReads, 'remount shares the pending read');
+  assert.equal(await evaluate(`document.querySelector('.activity-panel h2').textContent`), overview.title);
+  overview.title = 'Refreshed sidebar activity';
+  holdActivityRead = false; finishHeldActivityRead(); finishHeldActivityRead = undefined;
+  await until(() => evaluate(`document.querySelector('.activity-panel h2')?.textContent === 'Refreshed sidebar activity'`));
+  console.log('PASS: Activity survives conversation switches and panel remounts while a shared background read is delayed.');
   activityRecovery = { id: 'repair', problem: 'source_validation', phase: 'waiting', attempts: 1,
     updatedAt: new Date().toISOString(), nextAttemptAt: new Date(Date.now() + 15000).toISOString(), retryAfter: new Date(Date.now() + 60000).toISOString() };
   await evaluate(`document.dispatchEvent(new Event('visibilitychange'))`);
@@ -623,9 +697,8 @@ try {
   await until(() => evaluate(`document.querySelector('.activity-notice')?.textContent.includes('Couldn’t update the summary. Showing the last saved version.')`));
   assert.ok(await evaluate(`Math.abs(document.querySelector('.activity-notice .inline-notice-actions button').getBoundingClientRect().left - document.querySelector('.activity-notice .inline-notice-text').getBoundingClientRect().left) < 1`), 'retry action aligns with the message text');
   const notify = (message, extra = {}) => { for (const response of clients) response.write(`data: ${JSON.stringify({ type: 'hostError', message, ...extra })}\n\n`); };
-  notify('Couldn’t open the file. Try again.');
-  notify('Couldn’t connect to your computer.');
-  notify('Couldn’t open the file. Try again.');
+  // A background error only becomes a toast once it keeps repeating; repeats still share one card.
+  for (let i = 0; i < 3; i++) { notify('Couldn’t open the file. Try again.'); notify('Couldn’t connect to your computer.'); }
   await until(() => evaluate(`document.querySelectorAll('.notification-stack .error-toast').length === 2`));
   assert.equal(await evaluate(`document.querySelectorAll('.notification-stack > .inline-notice').length`), 3, 'summary and distinct errors share one stack');
   assert.ok(await evaluate(`(() => { const cards = [...document.querySelectorAll('.notification-stack > .inline-notice')].map(node => node.getBoundingClientRect()); return cards.every((card, index) => !index || card.top >= cards[index - 1].bottom + 7); })()`), 'cards never overlap each other');
@@ -666,7 +739,10 @@ try {
   await until(() => evaluate(`document.querySelector('.activity-notice .inline-notice-actions button')?.disabled === false`));
   failActivityRead = true;
   await click('.activity-notice .inline-notice-actions button');
-  await until(() => evaluate(`document.querySelector('.activity-notice')?.textContent.includes('Retrying automatically')`));
+  // A failed read retries on its own and keeps the last summary, so it adds no notice of its own.
+  await until(() => commands.filter(command => command.action === 'overview').length > 1);
+  await new Promise(resolve => setTimeout(resolve, 300));
+  assert.doesNotMatch(await evaluate(`document.querySelector('.notification-stack')?.textContent ?? ''`), /Retrying automatically|Couldn’t read Activity/);
   assert.doesNotMatch(await evaluate(`document.querySelector('.notification-stack').textContent`), /SECRET/);
   assert.equal(await evaluate(`document.querySelector('.activity-panel h2').textContent`), overview.title);
   await click('[aria-label="Toggle files · ⌘⌥B"]');
@@ -687,7 +763,7 @@ try {
   pauseAdmission = true;
   for (const workspace of workbench.snapshot.workspaces) notify('Computer update in progress; new work is paused', { code: 'daemon_updating', workspaceId: workspace.id });
   await until(() => evaluate(`document.querySelectorAll('.error-toast').length === 1`));
-  notify('An unsaved file could not be written. Keep this draft open and retry the save.');
+  notify('An unsaved file could not be written. Keep this draft open and retry the save.', { settled: true });
   await until(() => evaluate(`document.querySelectorAll('.error-toast').length === 2`));
   const firstNotice = await evaluate(`document.querySelector('.error-toast').textContent`);
   notify('Computer update in progress; new work is paused');
@@ -706,11 +782,24 @@ try {
   await until(() => evaluate(`Boolean(document.querySelector('.settings-page[open]'))`));
   await click('.settings-sidebar nav > div:last-child button');
   await until(() => evaluate(`Boolean(document.querySelector('.notification-health textarea'))`));
+  assert.equal(await evaluate(`document.querySelector('.notification-health-details').open`), false, 'raw diagnostics are collapsed initially');
+  assert.ok(await evaluate(`(() => { const back=document.querySelector('.settings-back').getBoundingClientRect(), main=document.querySelector('.settings-main').getBoundingClientRect(); return back.left >= main.left && back.left-main.left <= 20 && !document.querySelector('.settings-sidebar .settings-back'); })()`), 'Back belongs at the main pane left edge');
   const health = await evaluate(`JSON.parse(document.querySelector('.notification-health textarea').value)`);
   assert.ok(health.incidents.some(item => item.type === 'computer-update' && item.occurrences > 1 && item.recoveredAt !== undefined));
   assert.doesNotMatch(JSON.stringify(health), /SECRET|fixture-computer|fixture\/lucidity|unsaved file/);
   assert.ok(await evaluate(`document.querySelector('.settings-main').scrollWidth <= document.querySelector('.settings-main').clientWidth`));
   await writeFile(path.join(output, 'notification-health.png'), Buffer.from((await call('Page.captureScreenshot')).data, 'base64'));
+  await click('.notification-health-details summary');
+  assert.equal(await evaluate(`document.querySelector('.notification-health-details').open`), true);
+  for (const [width, height, zoom] of [[1000, 700, 1.3], [620, 700, 1]]) {
+    await call('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: false });
+    await evaluate(`document.body.style.zoom=${zoom}`);
+    assert.ok(await evaluate(`(() => { const main=document.querySelector('.settings-scroll'); return main.scrollWidth <= main.clientWidth && document.querySelector('.notification-health').scrollWidth <= document.querySelector('.notification-health').clientWidth; })()`), 'health summary, actions and expanded report fit narrow and zoomed views');
+  }
+  await evaluate(`document.body.style.zoom=1`);
+  await call('Emulation.setDeviceMetricsOverride', { width: 1080, height: 620, deviceScaleFactor: 1, mobile: false });
+  await writeFile(path.join(output, 'notification-health-expanded.png'), Buffer.from((await call('Page.captureScreenshot')).data, 'base64'));
+
   await evaluate(`window.healthPanel = document.querySelector('.notification-health textarea'); Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { async writeText(text) { window.copiedHealthReport = text; } } })`);
   connection.view.presence.computer.id = 'fixture-other-computer'; publishConnection();
   await until(() => evaluate(`JSON.parse(document.querySelector('.notification-health textarea').value).incidents.length === 0`));
@@ -719,7 +808,7 @@ try {
   await click('.notification-health-actions button:nth-child(2)');
   await until(() => evaluate(`Boolean(window.copiedHealthReport)`));
   assert.equal(await evaluate(`JSON.parse(window.copiedHealthReport).incidents.length`), 0, 'copy cannot export the previous computer snapshot');
-  notify('New computer action failed');
+  notify('New computer action failed', { settled: true });
   await until(() => evaluate(`document.querySelector('.notification-stack').textContent.includes('New computer action failed')`));
   await click('.notification-health-actions button:first-child');
   assert.equal(await evaluate(`JSON.parse(document.querySelector('.notification-health textarea').value).incidents.length`), 1);

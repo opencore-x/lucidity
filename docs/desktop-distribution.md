@@ -1,6 +1,63 @@
 # Desktop installers and updates
 
-Source stays in the private repository. The public [opencore-x/lucidity-releases](https://github.com/opencore-x/lucidity-releases) repository was created on 13 November 2026 for installers, updater metadata and release notes. At setup it contains only a README, has no releases, and has Actions disabled. The distribution page links to its release assets. GitHub's generated source archives contain this distribution repository's files only. Never push private source/history or publish a GitHub credential there. Creating the repository does not authorize an unverified release.
+## Current bundled Mac checkpoint, 26 November 2026
+
+The Apple Silicon candidate from `68f89eaa` includes the complete daemon payload
+and passed Apple notarization, Gatekeeper and an isolated DMG install-copy
+launch/quit/relaunch check. See the [current daemon delivery checkpoint](daemon-updates.md#current-checkpoint-26-november-2026)
+for exact artifacts, checks and the remaining production catalog/enrollment
+blocker. This candidate is not published and does not establish authenticated
+setup or an N-to-N+1 upgrade. The retained Intel and Windows candidates below
+predate this complete bundled payload.
+
+## Previous native candidate checkpoint, 23 November 2026
+
+Candidate `a8b70e37a503754bb959f33145fd5f881d00c03d`, tree
+`89ed7a5687aa9e9c166f19309a1c2d7ffed2f8e3`, builds desktop 0.1.2 with Electron
+42.5.0. PR [#658](https://github.com/opencore-x/lucidity/pull/658) merged into
+`dev` at `3fe156a3`; further acceptance and Store updater changes are in
+[#662](https://github.com/opencore-x/lucidity/pull/662). Later test/documentation
+commits do not change the source identity of these retained artifacts.
+
+- Apple Silicon: distribution-signed DMG and ZIP built; the app passed Apple
+  notarization, `codesign --verify --deep --strict`, `xcrun stapler validate` and
+  `spctl --assess --type execute` (Notarized Developer ID).
+- Intel Mac x64: matching distribution-signed/notarized DMG and ZIP built after
+  disk space became available. App signature, stapled ticket and Gatekeeper
+  passed. Signed-out launch, normal quit and same-version profile persistence
+  passed under Rosetta on the Mac mini. The first 15-second renderer probe timed
+  out; the bounded 90-second retry passed. Physical Intel testing remains open.
+- Windows x64: unsigned NSIS acceptance installer built on Windows. Desktop
+  types, 333 tests (one existing Windows skip) and all 12 installer tests passed.
+  Commit `571d24ad` subsequently removed that skip; its focused real-shell
+  capability-recovery/lost-acknowledgement test passed on both Mac and Windows.
+- All three candidates passed signed-out launch, normal quit, and same-version
+  relaunch preserving a file marker and browser storage in isolated profiles.
+  This does not establish login retention, N-to-N+1 upgrade, installer execution,
+  active AI work, reboot or visual correctness. The hidden Windows screenshot
+  attempt timed out; text-based renderer checks passed on retry.
+- Every file listed in all three `artifact.json` receipts passed SHA-512 verification.
+  Each installer payload audit checked 114 allowlisted application files.
+
+Mac outputs are under
+`apps/desktop/release/macos-{arm64,x64}-0.1.2-89ed7a5687aa9e9c166f-installer`.
+Windows outputs remain on the Windows machine under
+`%LOCALAPPDATA%\LucidityAcceptance\native-a8b70e37\source\apps\desktop\release\windows-x64-0.1.2-89ed7a5687aa9e9c166f-installer-unsigned-test`.
+Local logs/receipts are `.context/mac-installer-a8b70e37.log`,
+`.context/native-a8b70e37/mac-launch`, `.context/mac-x64-installer-a8b70e37.log`,
+`.context/native-a8b70e37/mac-x64-launch`, and
+`.context/windows-transfer/{build-native-a8b70e37.log,launch-native-a8b70e37-retry.log,artifact-a8b70e37.json}`.
+
+No installer was published or installed over the user's app. The user requested
+that large local jobs be skipped when Mac disk space is insufficient, then freed
+space for continued work. About 12 GiB remained after Intel packaging. Continue
+Windows acceptance and production feed/trust preparation. Stable release still
+requires trusted Windows delivery, physical Intel and real account/install/upgrade
+acceptance, and exact-candidate release approval.
+
+The private monorepo and its Git history are not mirrored into the public [opencore-x/lucidity-releases](https://github.com/opencore-x/lucidity-releases) distribution repository. On 26 November 2026 its default Git tree still contains only a README; releases contain Windows tester installers and updater metadata, plus an unpublished draft. GitHub's generated source archives refer to this distribution repository, not the private monorepo. Never push private repository history or publish a GitHub credential there. Creating the repository does not authorize an unverified release.
+
+Downloadable JavaScript remains inspectable. On 26 November the owner approved the existing Lucidity Commercial License for all Lucidity-owned code. The [license audit](license-audit.md) records third-party exceptions and coverage. Public npm 0.9.6 and the retained notarized candidate still contain the previously distributed AGPL daemon source; their licensing does not change retroactively. Future packages must omit original Lucidity source and maps while preserving third-party notices. Rebuild and revalidate a new version before publication.
 
 The stable app checks at startup, after wake and every 15 minutes. It downloads in the background and installs on normal quit, after the existing draft-save handshake. Closing the desktop does not stop the independently installed computer agent. Checks fail without closing the app; development sessions and unpacked acceptance bundles do not enroll in updates. Windows session-end disables on-quit installation because the OS can terminate an installer during shutdown. Test the next ordinary launch/quit before claiming that recovery works on Windows.
 
@@ -17,9 +74,9 @@ corepack pnpm --filter @lucidity/desktop package:installer darwin x64
 corepack pnpm --filter @lucidity/desktop package:installer win32 x64
 ```
 
-The command requires committed source, retains its commit/tree identity, and refuses to overwrite an existing output. macOS produces DMG and ZIP (the updater needs ZIP); Windows produces a per-user NSIS installer. Neither command uploads files. For local acceptance without a trusted identity, append `--unsigned-test`. These artifacts are labelled test-only and are not release approval. A Mac ad-hoc signature does not establish downloadable-app trust or working Squirrel updates. Distribution requires Developer ID signing/notarization on Mac and an explicit Windows signing decision. The default Windows distribution build requires `LUCIDITY_WINDOWS_PUBLISHER`; unsigned Windows acceptance may be blocked by OS policy. Do not disable Windows protections to make a test pass.
+The command requires committed source, retains its commit/tree identity, and refuses to overwrite an existing output. macOS produces DMG and ZIP (the updater needs ZIP); Windows produces a per-user NSIS installer. Neither command publishes a release. Mac distribution packaging uploads the signed app, including any bundled daemon payload, to Apple's notarization service for scanning; this does not list or host it in the App Store. For local acceptance without a trusted identity, append `--unsigned-test`, which disables Mac notarization and its upload. These artifacts are labelled test-only and are not release approval. A Mac ad-hoc signature does not establish downloadable-app trust or working Squirrel updates. Distribution requires Developer ID signing/notarization on Mac and an explicit Windows signing decision. The default Windows distribution build requires `LUCIDITY_WINDOWS_PUBLISHER`; unsigned Windows acceptance may be blocked by OS policy. Do not disable Windows protections to make a test pass.
 
-For Mac distribution, configure notarization before building. The Mac mini has a verified Keychain profile named `lucidity-desktop-notary`; use `APPLE_KEYCHAIN_PROFILE=lucidity-desktop-notary corepack pnpm --filter @lucidity/desktop package:installer darwin arm64` (or `x64`). A complete Apple API credential set or Apple ID/app-specific-password/team set is also supported. Do not put credentials in repository files. The packaging entry point rejects missing or incomplete credentials because the pinned builder can otherwise skip notarization with only a warning. Authentication and a working Developer ID identity are prerequisites, not proof that a particular app has passed notarization; verify the resulting app's stapled ticket and Gatekeeper assessment.
+For Mac distribution, use the Keychain profile `lucidity-desktop-notary` after verifying it authenticates with `xcrun notarytool history --keychain-profile lucidity-desktop-notary`. The profile authenticated on 23 November 2026, superseding the 21 November missing-profile report. Use `APPLE_KEYCHAIN_PROFILE=lucidity-desktop-notary corepack pnpm --filter @lucidity/desktop package:installer darwin arm64` (or `x64`). A complete Apple API credential set or Apple ID/app-specific-password/team set is also supported. If credentials need replacing, enter them locally with `xcrun notarytool store-credentials "lucidity-desktop-notary"`; never put them in repository files. The packaging entry point rejects missing or incomplete credentials because the pinned builder can otherwise skip notarization with only a warning. Authentication and a working Developer ID identity are prerequisites, not proof that a particular app has passed notarization; verify the resulting app's stapled ticket and Gatekeeper assessment.
 
 Each OS/architecture has its own metadata filename (`stable-win32-x64.yml`, `stable-darwin-arm64-mac.yml`, `stable-darwin-x64-mac.yml`). These are variants of one stable channel. Upload all validated variants into the same draft GitHub release before making it latest; otherwise a platform can lose its feed. Artifacts and metadata named in `artifact.json` must be uploaded together, including blockmaps. Version numbers must increase for updates; changing only a Git tree does not create an upgrade. Publish no version until its exact candidate passes [prerelease approval](development-workflow.md), native installation and real N-to-N+1 acceptance. Enroll each immutable desktop release ID in the daemon compatibility catalog before delivery. An unsigned test may override its baked feed with `LUCIDITY_DESKTOP_TEST_FEED` (HTTPS only); distribution builds refuse that override.
 
@@ -31,4 +88,108 @@ Run `corepack pnpm --filter @lucidity/desktop test:installer-security NEW_OUTPUT
 
 Assemble the three native installer directories with `corepack pnpm --filter @lucidity/desktop release:assemble OUTPUT MAC_ARM64 MAC_X64 WINDOWS_X64`. Paths are relative to `apps/desktop` unless absolute. The assembler requires the same stable version, source commit/tree, Electron version and protocols, rejects unsigned test receipts, verifies every binary/blockmap hash and checks updater YAML against the actual files. It refuses incomplete platform sets and existing output directories. Only the named binaries, blockmaps and updater YAML are copied; source, build directories and private files stay outside the output. `downloads.json` supplies versioned installer links for the distribution page, and `SHA512SUMS` records the assets. Use the manifest's `desktop-vVERSION` tag when publishing. Assembly does not verify OS signatures or authorize publication: native install/upgrade checks and exact-candidate approval still apply. No upload is performed.
 
+For an approved Mac-first release, use `corepack pnpm --filter @lucidity/desktop release:assemble --mac-only OUTPUT MAC_ARM64 MAC_X64`. This requires both Mac architectures and applies the same identity, metadata and checksum checks. The distribution page can use the resulting `downloads.json` to show the available Mac installers. Publish later Windows installers in a new verified release so earlier assets and checksums stay immutable.
+
 Native acceptance uses an isolated desktop profile and disposable paired agent. Verify first launch/sign-in, pairing, saved drafts, two versioned installs, failed downloads, normal quit, shutdown/reboot, preserved credentials, Android continuation and active work during app updates. Test Apple Silicon, Intel Mac and Windows separately. Do not replace the running development agent while other sessions use it. Background agent rollout remains coordinated through task #524 and [daemon updates](daemon-updates.md), independently of this desktop updater.
+
+
+## Opt-in unsigned Windows tester channel
+
+For the user-authorized Windows trial, `package:installer win32 x64 --windows-tester`
+builds **Lucidity Build (Tester)**. It has its own NSIS identity, shortcuts, profile and
+updater cache. It installs alongside Lucidity Build. Sign in once in the
+tester app. It uses the `windows-tester` prerelease tag in the public binary-only
+repository and `tester-win32-x64.yml`, never the stable/latest feed. Keep this
+release marked prerelease and `--latest=false`. The old unsigned Lucidity Code
+installer is not enrolled; testers must install this separate app once.
+
+This is an explicitly opted-in, unsigned trial, not stable release approval.
+Do not disable Windows protections. Signed stable distribution still requires the
+three-target assembler and exact-candidate prerelease/native approval above.
+Before updating the tester feed, run desktop types/tests, installer checks, payload
+audit and native installation/launch against the committed candidate. Verify an
+installed N-to-N+1 download and normal-quit upgrade, including preserved profile
+data, before calling automatic updates working or inviting another tester.
+
+Assemble an explicit public allowlist (the directory must not already exist):
+
+```sh
+corepack pnpm --filter @lucidity/desktop release:assemble --windows-tester OUTPUT INSTALLER
+```
+
+The result contains the EXE, blockmap, tester YAML, versioned checksums and a
+versioned manifest. Upload binaries and versioned receipts first, verify GitHub's
+asset digests, then replace `tester-win32-x64.yml` last. Retain older versioned
+assets for clients with downloads in progress. The assembly command rejects
+ordinary unsigned builds, other platforms and stable artifacts. It does not upload.
+Never upload the source checkout or `win-unpacked` directory.
+
+Increment the committed desktop version for each tester update. Preserve the
+fixed tester feed and identity across versions. Keep native acceptance receipts
+with the exact commit, installer hashes, before/after versions and tested profile
+checks. A successful signed-out upgrade does not verify authenticated credential
+retention or active-work recovery; report those limits separately.
+
+## Microsoft Store preparation
+
+The desktop skips its NSIS updater when Electron reports
+[`process.windowsStore`](https://www.electronjs.org/docs/latest/api/process#processwindowsstore-readonly),
+including when an old `app-update.yml` is present. Store delivery must manage
+updates for that installation; this guard does not create a Store package.
+
+The pinned electron-builder 26.18.0 supports APPX. Microsoft accepts both
+[APPX and MSIX submissions](https://learn.microsoft.com/en-us/windows/apps/publish/publish-your-app/msix/app-package-requirements)
+and signs Store-delivered packages after certification. Use the supported APPX
+target without changing the packaging dependency or renaming an extension.
+
+On Windows, convert an existing audited, stable unpacked candidate:
+
+```sh
+corepack pnpm --filter @lucidity/desktop package:store ABSOLUTE_WIN_UNPACKED IDENTITY_JSON NEW_OUTPUT_DIRECTORY
+```
+
+`IDENTITY_JSON` must contain exactly `identityName`, `publisher`,
+`publisherDisplayName` and `packageVersion`. Copy identity fields from Partner
+Center after reserving the app; a display name or business D-U-N-S number is not
+the package publisher identity. The Store version is separate from the retained
+application's semver: it has four numeric components, a nonzero major, each at
+most 65535, and a reserved final component of zero. For example, the test package
+uses `1.0.0.0` while retaining desktop `0.1.2` unchanged. Choose the production
+version explicitly and increase it for subsequent Store submissions.
+
+The command refuses tester payloads, existing output directories and output
+inside the input candidate. It audits the ASAR, hashes the input tree, generates
+Lucidity tiles, packages without signing or publishing, then verifies the actual
+APPX identity and every embedded input file. It accounts for URI-encoded ZIP
+entry names. `store-artifact.json` records source identity, input hashes and
+packaging-script hashes; `acceptance.json` is written only after verification.
+The verifier runs a PowerShell command body without modifying execution policy.
+No certificate is imported and no application is installed.
+
+The assigned Partner Center identity, daemon setup/permissions acceptance and
+migration of the existing desktop profile remain required. Store certification,
+signing and a real Store install/upgrade remain unverified. A synthetic acceptance
+identity cannot be submitted as Lucidity's production identity.
+
+Native Windows packaging passed on 23 November 2026 for the unchanged
+`a8b70e37` desktop candidate, using `OpenCore.Lucidity.Acceptance`,
+`CN=Lucidity Acceptance` and Store version `1.0.0.0`. The verified package is
+`%LOCALAPPDATA%\LucidityAcceptance\store-appx-a8b70e37-v4\Lucidity-Store-1.0.0.0-x64.appx`,
+SHA-256 `aed064c642dbba174992997731faa4a386124087d99d56bb5d32f4ac7ec34dd9`.
+All 76 embedded input files matched their hashes; the manifest, four Lucidity
+tiles, block map and absent package signature passed inspection. The combined
+installer/Store configuration suite passed all 15 tests. The generic local pnpm
+wrapper could not fetch registry signatures, so the same test files were run
+directly with Node. Native packaging used the existing pinned Windows dependencies.
+Log: `.context/windows-transfer/store-appx-a8b70e37-v4.log`. This is structural
+package acceptance, not Windows installation or Store certification.
+
+Review on 23 November found that the verifier checked listed application files
+but did not reject unlisted application files or compare the complete package
+with its recorded digest. It now verifies the recorded SHA-512/byte count and
+requires an exact application-file inventory. Four synthetic Windows checks
+pass: unchanged package, changed package digest, added application file and
+changed expected file. The retained APPX above also passes again, including all
+76 files. Logs are `.context/windows-transfer/store-verifier-native.log` and
+`.context/windows-transfer/store-verifier-artifact.log`. The receipt is a local
+build record, not an authenticated signature or Store certification.

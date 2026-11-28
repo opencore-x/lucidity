@@ -1,9 +1,9 @@
 {
   "name": "@opencorelabs/lucidity",
-  "version": "0.9.6",
+  "version": "0.10.0",
   "description": "Lucidity's local personal agent, command-line interface, and MCP server",
   "type": "module",
-  "license": "AGPL-3.0-only",
+  "license": "SEE LICENSE IN LICENSE",
   "homepage": "https://github.com/opencore-x/lucidity#readme",
   "repository": {
     "type": "git",
@@ -18,7 +18,6 @@
   "files": [
     "bin",
     "dist",
-    "src",
     "LICENSE",
     "README.md"
   ],

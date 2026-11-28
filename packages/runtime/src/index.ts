@@ -80,10 +80,12 @@ export type { ApiClient, ApiClientConfig } from './client.js';
 
 export { ClaudeAgentExecutor, CLAUDE_AGENT_SDK_VERSION } from './executor/claudeAgent.js';
 export { CodexExecutor } from './executor/codex.js';
-export { CODEX_RUNTIME_VERSION } from './executor/codexRpc.js';
+export { TurnNotRunningError } from './executor/liveTurns.js';
+export { CODEX_RUNTIME_VERSION, CodexRpcError, CodexRpc, initializeCodex } from './executor/codexRpc.js';
 export { ProviderRouter, encodeSession, decodeSession } from './executor/providerRouter.js';
-export type { AgentProvider, ExecutorApproval, ExecutorModel, ProviderRunRef, ProviderInspection } from './executor/types.js';
+export type { SteeringState, AgentProvider, ExecutorApproval, ExecutorModel, ProviderRunRef, ProviderInspection } from './executor/types.js';
 export { HealthAwareExecutor, providerFailure } from './executor/health.js';
+export { ProviderError, providerErrorFields } from './executor/providerError.js';
 export { ProviderFallback } from './executor/fallback.js';
 export type { ProviderMove } from './executor/fallback.js';
 export { ExecutionOwnership, OwnedExecutor } from './executor/ownership.js';
@@ -94,3 +96,5 @@ export * from '@lucidity/decisions';
 export { resolveSessionRetention } from './executor/sessionRetention.js';
 export type { SessionRetention, SessionEvent, SessionObserver } from './executor/sessionRetention.js';
 export { RECALL_GUIDANCE, RECALL_OUTPUT_GUIDANCE, RECALL_LOOKUP_GUIDANCE, withCurrentContext } from './prompts/recall.js';
+
+export { claudeLoginBinary, isolatedClaudeEnv } from "./executor/providerLogin.js";

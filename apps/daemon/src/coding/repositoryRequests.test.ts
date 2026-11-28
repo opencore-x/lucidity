@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -18,13 +19,16 @@ test('approved requests survive queue pause, remain immutable, and execute exact
   const sender = { id: uuidv7(), name: 'Vikas', handle: 'vikas', avatarUrl: null };
   const recipient = { ...sender, id: uuidv7(), name: 'Ankit', handle: 'ankit' };
   const target = { workerId: uuidv7(), mode: 'worktree' as const, expectedBranch: 'feature/test', conversationRevision: '0' };
+  const image = { name: 'screen.png', caption: 'Original screenshot', mediaType: 'image/png' as const, dataBase64: 'c2NyZWVu' };
+  const { dataBase64, ...metadata } = image;
   let row: RepositoryRequest = { id: uuidv7(), destinationId: uuidv7(), prompt: 'A long prompt\n'.repeat(1000), digest: 'a'.repeat(64), status: 'approved', sender, recipient, repoId: 'app', projectName: 'Project', computerId: 'mac', createdAt: new Date().toISOString(), target };
+  row.images = [{ ...metadata, sha256: createHash('sha256').update(Buffer.from(dataBase64, 'base64')).digest('hex') }];
   let account = { apiUrl: 'https://fixture.invalid', apiKey: 'alice' }, available = true;
   const calls: string[] = [], states: string[] = [];
   const worker = new RepositoryRequestWorker({ account: () => account, computerId: 'mac', store: logs.runtime, signal: controller.signal,
     workspaces: { agentConversations: () => available ? [{ repoId: 'app', workerId: target.workerId, mode: 'worktree', path: '/fixture', revision: '0', title: 'Worktree 1', started: true, conversationId: 'fixture', status: 'idle', lastRequestId: undefined, provider: undefined }] : [] },
     allowInPlace: () => false, branch: async () => 'feature/test', enqueue: request => queue.enqueue(HarnessRequestSchema.parse(request) as ParsedCode),
-    api: () => ({ pending: async () => ['approved', 'delivering', 'queued'].includes(row.status) ? [row] : [], act: async (_request, status) => {
+    api: () => ({ images: async () => [image], pending: async () => ['approved', 'delivering', 'queued'].includes(row.status) ? [row] : [], act: async (_request, status) => {
       states.push(status); if (status !== 'unavailable') assert.ok(['approved', 'delivering', 'queued', 'delivered'].includes(row.status));
       row = { ...row, status: row.status === 'delivered' ? 'delivered' : status }; return row;
     } }),
@@ -37,6 +41,10 @@ test('approved requests survive queue pause, remain immutable, and execute exact
   await worker.tick(); await worker.tick();
   assert.equal(row.status, 'queued'); assert.deepEqual(calls, []);
   const saved = logs.runtime.command(row.id) as CodeRequest;
+  assert.deepEqual(saved.images, [{ name: image.name, mediaType: image.mediaType, dataBase64 }]);
+  assert.match(saved.prompt, /Original screenshot/);
+  await assert.rejects(worker.validate({ ...saved, images: undefined }), /Images no longer match/);
+  await assert.rejects(worker.validate({ ...saved, images: [{ ...saved.images![0]!, dataBase64: 'ZGlmZmVyZW50' }] }), /Images no longer match/);
   assert.equal(Buffer.from(saved.files![0]!.dataBase64, 'base64').toString(), row.prompt);
   assert.throws(() => queue.draft(row.id), /cannot be edited/);
   await assert.rejects(queue.control(row.id, 'steer', uuidv7()), /separate turn/);

@@ -47,9 +47,11 @@ jobs:
         run: |
           mkdir -p .context/code-keyboard
           set -o pipefail
+          df -h .
           xcodebuild -workspace apps/mobile/ios/Lucidity.xcworkspace -scheme Lucidity \
             -configuration Debug -sdk iphonesimulator -destination 'generic/platform=iOS Simulator' \
             -derivedDataPath .context/code-keyboard/client -jobs 2 "ARCHS=$(uname -m)" \
+            COMPILER_INDEX_STORE_ENABLE=NO \
             CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO build 2>&1 | tee .context/code-keyboard/build.log
       - name: Exercise Send, setup, Retry, tips and draft retention at both text sizes
         run: bash scripts/prerelease/keyboard-ios.sh
@@ -63,6 +65,11 @@ jobs:
           include-hidden-files: true
           if-no-files-found: error
           retention-days: 30
+      - name: Remove generated keyboard build outputs from the Mac runner
+        if: always()
+        run: |
+          rm -rf -- .context/code-keyboard/client .context/code-keyboard/runner .context/code-keyboard/ui-tests
+          df -h .
 
   android:
     runs-on: ubuntu-latest

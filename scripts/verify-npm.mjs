@@ -7,6 +7,7 @@ import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { verifyClientMcp } from './client-mcp-npm.mjs';
+import { assertRuntimePackagePaths } from './npm-runtime-files.mjs';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
 const workerDirectory = process.env.LUCIDITY_NPM_VERIFY_WORKER_DIRECTORY;
@@ -76,6 +77,7 @@ try {
     assert.equal(metadata.dist.integrity, expected.integrity, 'Published archive must match the verified local archive');
     console.log(`Registry verified: ${metadata.name}@${metadata.version}; archive integrity matches.`);
   }
+  if (!published) assertRuntimePackagePaths(execFileSync('tar', ['-tzf', spec], { encoding: 'utf8' }).trim().split('\n').map(path => path.replace(/^package\//, '')));
   const registryOptions = ['--registry=https://registry.npmjs.org/', '--cache', cache, '--prefer-online'];
   execFileSync(process.execPath, [npm, 'install', ...(local ? [] : ['--global']), '--prefix', consumer, spec, ...registryOptions, '--ignore-scripts', '--package-lock=false', '--no-audit', '--no-fund'], { stdio: 'inherit' });
   const modules = join(consumer, !local && process.platform !== 'win32' ? 'lib/node_modules' : 'node_modules');
@@ -142,7 +144,7 @@ try {
   assert.ok(existsSync(join(installed, 'dist/assets/lucid-icon.png')));
   const speechHelper = join(installed, 'dist/assets/speech/lucidity-speech');
   if (existsSync(speechHelper)) {
-    assert.ok(existsSync(join(installed, 'native/speech/Sources/lucidity-speech/Speech.swift')));
+    assert.equal(existsSync(join(installed, 'native/speech')), false);
     assert.ok(existsSync(join(installed, 'dist/assets/speech/licenses/FluidAudio/LICENSE')));
     if (process.platform === 'darwin' && process.arch === 'arm64') {
       const reply = execFileSync(speechHelper, [], {

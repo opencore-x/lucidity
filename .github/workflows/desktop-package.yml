@@ -26,7 +26,8 @@ jobs:
           # Remote restores duplicate the persistent store on the Mac mini.
           cache: ${{ runner.os != 'macOS' && 'pnpm' || '' }}
       - run: pnpm install --filter @lucidity/desktop... --frozen-lockfile
-      - run: pnpm --filter @lucidity/shared build
+      # Setup tooling imports the compiled daemon installer on clean runners.
+      - run: pnpm --filter '@lucidity/desktop^...' build
       - run: pnpm --filter @lucidity/desktop check-types
       - run: pnpm --filter @lucidity/desktop test
       - run: pnpm --filter @lucidity/desktop package

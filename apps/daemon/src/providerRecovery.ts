@@ -35,6 +35,7 @@ export class RecoveryExecutor implements AgentExecutor {
   mcpStatus(input?: Pick<ExecutorRunInput, 'cwd' | 'permissionMode' | 'mcp'>) { return this.executor.mcpStatus?.(input) ?? Promise.reject(new Error('MCP status is unavailable.')); }
   usage() { return this.executor.usage?.() ?? Promise.reject(new Error('Usage is unavailable.')); }
   commands(input?: Pick<ExecutorRunInput, 'cwd' | 'permissionMode' | 'mcp'>) { return this.executor.commands?.(input) ?? Promise.resolve([]); }
+  steeringState(id: string) { return this.executor.steeringState?.(id) ?? 'unknown'; }
   steer(id: string, text: string, images?: ExecutorRunInput['images']) { return this.executor.steer?.(id, text, images) ?? Promise.reject(new Error('Steering is unavailable.')); }
   interrupt(id: string) { return this.executor.interrupt?.(id) ?? Promise.resolve(false); }
   async dispose() { await this.executor.dispose?.(); }
@@ -49,6 +50,7 @@ export class RecoveryExecutor implements AgentExecutor {
     if (!recordable) { yield* this.executor.runStream(input); return; }
     let saved: SavedProviderRun = {
       version: 1, requestId: input.requestId!, provider: this.provider, ownerPid: process.pid,
+      accountId: input.accountId,
       cwd: input.cwd, sessionId: input.resume ?? input.sessionId, model: input.model, effort: input.effort,
     };
     const persist = (patch: Partial<SavedProviderRun>) => {
@@ -88,7 +90,7 @@ export async function recoverProviderRuns(logs: TurnLogStore, providers: Record<
           { status: 'unsupported', reason: 'Provider history inspection is unavailable.' };
       } catch { evidence = { status: 'unknown', reason: 'Provider history inspection failed.' }; }
     }
-    const sessionId = saved.sessionId ? encodeSession({ provider: saved.provider, id: saved.sessionId, model: saved.model, effort: saved.effort }) : undefined;
+    const sessionId = saved.sessionId ? encodeSession({ provider: saved.provider, accountId: saved.accountId, id: saved.sessionId, model: saved.model, effort: saved.effort }) : undefined;
     const reconciliation = { requestId: saved.requestId, checkedAt: new Date().toISOString(), ...evidence,
       ...(evidence.status === 'completed' ? { result: { ...evidence.result, sessionId } } : {}) };
     // Already-terminal unknown runs retain their original event stream. Review reads this linked record.

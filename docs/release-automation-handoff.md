@@ -83,7 +83,15 @@ then and is only a historical example, not an instruction to republish it.
 
 GitHub-hosted jobs also could not start then because account payments failed or the spending limit needed increasing. Both PRs had this infrastructure failure before any steps ran; see [the npm PR's failed job](https://github.com/opencore-x/lucidity/actions/runs/40006564034/job/120595865041). Recheck runner availability before attempting a release. Local validation passed five archive tests, source-version and syntax checks, and actionlint 1.7.12. The hosted install matrix and real OIDC publication were unverified at that point; the 21 November evidence supersedes that limitation.
 
-When an approved release is ready and runners are available, authenticate to npm and inspect existing trust. The local npm was 10.9.2, so use a compatible newer CLI for `npm trust`; this invocation uses the version pinned in the workflow without replacing the global npm:
+For routine approved releases, use the dispatch command below without a local
+npm login or trust inspection. GitHub authenticates the publish job through OIDC;
+local `npm whoami` or `npm trust list` returning 401 does not establish a release
+blocker. The successful 21 November publication validated the renewed trust.
+
+Only for initial setup or a confirmed package-settings repair, authenticate to
+npm and inspect existing trust. The local npm was 10.9.2, so use a compatible newer
+CLI for `npm trust`; this invocation uses the version pinned in the workflow
+without replacing the global npm:
 
 ```sh
 npm exec --yes --package=npm@11.21.0 -- npm login
@@ -96,7 +104,14 @@ If the required configuration is absent, add it for this package, repository and
 npm exec --yes --package=npm@11.21.0 -- npm trust github @opencorelabs/lucidity --repo opencore-x/lucidity --file npm-package.yml --allow-publish
 ```
 
-Initial login/trust setup can require browser authentication and 2FA. Preserve unrelated trusted publishers. No stored npm token is required for the GitHub job. Configure trust close to the release: [npm expires a new configuration](https://docs.npmjs.com/trusted-publishers/) if its first successful publish does not happen within two days. A successful local login or dry run does not verify OIDC.
+Initial login/trust setup can require browser authentication and 2FA. Preserve
+validated and unrelated trusted publishers. No stored npm token is required for
+the GitHub job. Configure new trust close to the release: [npm expires a new
+configuration](https://docs.npmjs.com/trusted-publishers/) if its first successful
+publish does not happen within two days. This initial-validation deadline is not
+a recurring login or trust-renewal requirement. A successful local login or dry
+run does not verify OIDC. Follow the [runbook's authentication diagnostics](../npm/README.md#building-a-release)
+if an actual workflow publish fails; do not use local login as the default repair.
 
 The workflow does **not** run on ordinary branch pushes or PRs. Pushing an `npm-v*` tag runs checks only. Manual dispatch also runs checks only unless `publish=true` is supplied. General PR CI is separate.
 

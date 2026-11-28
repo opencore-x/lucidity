@@ -2,11 +2,81 @@
 
 I caught these mistakes while reviewing the recovery and saved-workflow screens in [PR #444](https://github.com/opencore-x/lucidity/pull/444) on 6 October 2026. The first implementation worked, but it needed a separate native design pass. Keep improving this guide when a review exposes another repeatable mistake. These are implementation lessons; confirmed aesthetic preferences stay in [taste.md](taste.md), and dated screenshots stay in [the native UI reference](design-references/lucidity-ui.md).
 
+For a cross-screen review, start with the [UI audit guide](ui-audit.md), then use
+the relevant lessons below. Its coverage record distinguishes rendered checks
+from untested platforms and states.
+
+## Keep reply actions beside the reply
+
+The 23 November desktop review found Tag below tools, duration and changed-line
+counts even though it links the reply to the composer. In commit `93cd7232`, Tag
+moves directly after message content, before execution metadata. The
+[composer browser check](../apps/desktop/scripts/composer-check.mjs) measures that
+order and exercises hover reachability and composer tagging. Review the final
+message with all metadata present; an example without tools or changes hides
+the ordering problem. This does not move the user's own bubble action.
+
+## Keep background sync out of native pull-to-refresh
+
+The 23 November Notes report showed the list resting below its normal position
+after opening the app, without a pull gesture. The Notes route passed query
+`isRefetching` to its native refresh control, while foregrounding and iCloud
+changes invalidate that same query. React Native's iOS refresh implementation
+explicitly decreases the scroll offset when starting a refresh programmatically.
+Give each list its own user-requested refresh state and settle it with that
+request; background refetches must not activate the native pull control. The
+browser and file drawer must not activate one another's spinners.
+
+[Notes refresh interaction tests](../apps/mobile/lib/notes-refresh.test.tsx)
+cover opening with cached data during a refetch, repeated background refreshes,
+manual completion/failure/retry and independent list controls. These confirm the
+route's refresh contract, not native resting geometry. Native acceptance still
+needs repeated cold opens and foreground returns with cached iCloud data, plus
+manual pulls and header collapse at the top and partway down the list. Preserve
+the user's scroll position; do not mask the issue by scrolling to zero on focus.
+
+## Give expanded evidence the task's full width
+
+The 23 November desktop Plan review found that placing the entire Evidence disclosure beside the status in a flex row also squeezed its revealed paragraph into that narrow column. Keep the status and disclosure label together in the native summary, then let the evidence paragraph span the task-text column below it. The [Plan browser check](../apps/desktop/scripts/plan-check.mjs) measures both alignments with long evidence and commit hashes at wide and narrow widths, and checks keyboard toggling. Its synthetic browser captures do not establish installed-app acceptance.
+
+## Keep device lists scannable before exposing maintenance actions
+
+The 22 November phone screenshot showed a full-width refresh row and repeated
+Rename/Remove links competing with device names, while full timestamps and build
+identifiers inflated each row. Put refresh in the navigation header, keep identity
+and connection/security status visible, and disclose full metadata and maintenance
+actions on demand. Preserve explicit removal confirmation and new-sign-in review.
+The mobile Devices interaction tests cover those actions with synthetic data;
+native layout, large-text behavior and touch-target measurements still require
+an available simulator or device before claiming visual acceptance.
+
+## Keep installation identity separate from display branding
+
+The 22 November desktop rename review found stable and tester installers both
+creating `Lucidity.lnk`. Separate app IDs and profiles do not isolate shortcuts:
+NSIS creates, renames and removes links by their shared Desktop/Start Menu paths.
+Keep those filenames distinct even when both applications display Lucidity, and
+derive the tester profile from the bundled package identity before renaming the
+running app. Configuration checks cover the collision; native upgrade, pinning
+and uninstall checks are still required before publishing a renamed installer.
+
+The 29 November signed Mac launch found that Electron uses `CFBundleName` to
+locate its helper binaries. Use `CFBundleDisplayName` for branding and keep the
+builder's internal name aligned with the helper names. Launch the installer
+bundle itself, since an unpacked Electron build can find its own default helpers.
+
 ## Recover operation timeouts before asking the user to investigate
 
 A missing response is not proof that an operation failed. Background history and shell reads should retry quietly while preserving loaded content. For queue changes, reconcile live events or saved queue state without replaying the mutation; an unchanged queue or a successful unrelated read is not confirmation. Keep pending status in the queue, stop recovery on scope changes, and surface explicit refusals or conflicting terminal outcomes. Exercise lost acknowledgement plus lost push, reconnect, draft restoration and stale recovery completion.
 
 The 21 November mobile sync review found that applying the first page early still left later refreshes waiting behind the archive. Keep head reads independent, reuse loaded cursor ranges, and test invalidations during both failed reads and the microtask that releases a completed read. An observer read also must not mark legacy import complete: preserve its original resume separately, recheck identity before writing, and reconcile uncertain imports from saved history. The regression fixtures cover these races without claiming physical-phone acceptance.
+
+## Keep routine checkout changes out of replies
+
+The 21 November phone report showed routine checkout drift as a persistent amber
+warning above a successful reply. Keep branch provenance in the saved result,
+but omit this non-actionable notice from both native renderers and copied/exported
+transcripts. Removing only new events would leave the same noise in saved history.
 
 ## Verify status events through the durable transport
 
@@ -30,6 +100,8 @@ accounts; mobile hook checks do not establish native keyboard or visual acceptan
 The 20 November Chat simplification moves private replies into the requester's transcript and shares them only through an explicit action. Inline placement must not turn a private read into a shared message. Keep the response in account-scoped component memory, ignore late reads after navigation/sign-out, and retain the server's idempotent share identity when a response is lost. The browser fixture now checks delayed optimistic sends without warning text, inline private answers, lost-share retries, recipient visibility and a private read finishing after account switching. Routine computer status stays out of the conversation; failures and choices that need input remain available.
 
 The 17 November Devices settings review found that a list loaded into component state could remain visible after sign-out. Clear the list, open rename/removal dialogs and pending state when the account changes; ignore late responses from the previous account or an unmounted screen. The [desktop device check](../apps/desktop/scripts/devices-check.mjs) now signs out after loading the real settings component and verifies that its old device rows disappear. Mobile uses the existing account-keyed provider to replace the query cache and consumer tree. The browser check does not establish native mobile acceptance.
+
+The 22 November Devices refinement found that the standalone fixture omitted the Settings sidebar, overstating the space available in a narrow window. Render the production Settings shell and size row actions from their content container. The device check now covers long names, scrolling at simulated 130% zoom, header keyboard focus and refresh failure with retained rows. Its accounts are synthetic and the unrelated hidden Appearance preview is substituted; native Electron zoom and installed-app behavior remain separate checks.
 
 ## Clamp the message body separately from its identity
 
@@ -500,6 +572,15 @@ Place floating controls in the scroll container’s overlay and reserve clearanc
 at the end of the scrollable content. Keep the overlay backing transparent and
 stack temporary undo controls above the entry so their touch targets do not overlap.
 
+The 23 November iPhone correction caught the same regression after the entry
+became an icon: it had moved outside the scrolling ZStack into a sibling footer.
+Keep the icon in the overlay at the leading edge, with its clearance inside the
+List. Preserve the Activity-heading scroll trigger so the shortcut remains
+available while reading the timeline. The task preview's `testTaskFooterIcons`
+now checks left alignment, the list extending behind the button, and stable
+button height while scrolling further. Those revised native assertions still
+need running on an iOS development client; type checks do not prove geometry.
+
 ## Allow clearance for custom corners inside grouped lists
 
 The 30 October follow-up showed clipped action buttons and a distorted bottom
@@ -629,6 +710,8 @@ working and failure states above the composer at enlarged zoom.
 
 The 19 November desktop Chat review caught history loading that doubled the browser's scroll adjustment and jumped toward the latest messages. Preserve both scroll height and scroll position before loading an older page, then restore their delta after rendering and disable automatic scroll anchoring for that container. A hidden, unfocused or scrolled-up thread must not clear incoming unread counts. The production-renderer [chat acceptance check](../apps/desktop/scripts/chat-check.mjs) verifies those states alongside account switching, private replies and the retained Code/Tasks drafts. Check the real toolbar and composer at narrow widths and enlarged app zoom; a correct split view alone does not prove the entire window fits. Use native Electron zoom for the final check; CSS body zoom does not change viewport units the same way. The [native keyboard fixture](../apps/desktop/scripts/keyboard-fixture.mjs) checks the production preload/menu, Chat keyboard input and composer bounds at 100% and 130%.
 
+The 21 November onboarding review found a full-window screen collapsing to content height because its ancestor had no explicit height. Use fixed insets for first-run screens outside the workbench, and verify both tall and compact window bounds. The [onboarding browser check](../apps/desktop/scripts/onboarding-check.mjs) checks those bounds alongside local/remote selection and reconnect behavior.
+
 ## Resolve the condition, not just the connection
 
 The 19 November desktop notification review found a computer update represented
@@ -744,3 +827,79 @@ instruction. Show local image previews during persistence, but exercise the
 reconnect retry path while the save is held to prove nothing dispatches early.
 Pre-uploaded image references must retain vision bytes with the accepted turn,
 so temporary upload expiry cannot remove history previews or queued drafts.
+
+## Give compound fields one input focus frame
+
+The Windows Profile review found overlapping yellow frames: the handle wrapper's
+focus treatment and Settings' generic input outline. Scope the input reset to
+the compound field while retaining visible keyboard focus on its save button.
+An actionable-looking trailing tick should perform the save, with an accessible
+name and disabled state, rather than duplicating a separate bottom action.
+Exercise this inside Settings as well as onboarding; their focus rules differ.
+
+## Keep Windows caption controls native
+
+When combining application menus with the Windows title row, use Electron's
+native controls overlay and reserve its reported area, including at zoomed sizes.
+Keep menu triggers outside drag regions and open the existing native submenus.
+Restore the editor's focus before invoking Edit actions. Modal Settings needs
+its own menu surface because the dialog makes the underlying header inert;
+Escape from menu navigation must not also dismiss Settings.
+
+
+## Show one row per linked computer
+
+The 22 November Windows device-menu screenshot showed Mac mini twice: once as the agent host and once in the access-app roster. The user rejected separate role labels as confusing. Combine the host and its linked desktop apps into one row, including when viewing from another computer. Carry the desktop's local service ID through presence; matching display names alone do not establish identity. This association is display metadata, never authorization. Keep individual access registrations in Devices settings for removal. Check remote and local views, active status, multiple profiles on one host, and hover/focus/offline rename visibility.
+
+## Distinguish unpaired from offline during onboarding
+
+Recommend local setup only after authenticated presence confirms no paired
+computer. An offline paired host still belongs in the remote choice; unknown
+presence must not look like an empty account. Keep the explicit setup step and
+allow exploration. Installer exit is not connection readiness: wait for the
+matching local identity and authenticated ready host before choosing folders.
+
+
+## Keep settings diagnostics behind a readable overview
+
+The 22 November Notification health review exposed a raw JSON textarea as the
+main settings content, with dense explanatory paragraphs and little separation
+between actions and status. Lead with session counts, consistent action spacing
+and a short privacy note; reveal the technical report on demand. Keep Back at
+the main pane's left edge, outside the sidebar and native window controls. Check
+expanded diagnostics at narrow widths and app zoom, and retain copy/clear and
+computer-switch isolation checks when changing the presentation.
+
+The AI accounts review put the setup choices above the account list and removed
+the repeated computer banner. Reuse the onboarding option-card styles. Keep
+identity, status, refresh and rename in the list, with secondary actions behind
+the row menu. Check labels with one account and with several accounts. When
+switching providers, key each row by provider and profile ID. Claude and Codex
+both use the ID `current`. The browser fixture checks both existing sign-ins
+appear on open, switching providers closes the previous provider’s editing
+controls, and an older relay can still serve read-only status.
+Show the sign-in cards while the account requests are pending. Keep the
+account list independent of computer configuration and verify the layout
+with both the connection response and the provider check delayed. Mask
+provider email addresses by default and reveal them on hover or keyboard focus.
+
+## Keep mobile request navigation compact
+
+The 22 November Repository requests screenshot exposed a route-group back label,
+excess top space and an oversized body-level create button. Use an icon-only
+native back control and the existing header action pattern. Assign top-inset
+ownership explicitly: an opaque stack header should not also receive automatic
+scroll-content adjustment. Keep tabs evenly sized and empty-state guidance
+unboxed. Interaction tests protect navigation and approval guards, but native
+rendering must still be checked for spacing, safe areas and large text.
+
+## Keep expanding navigation outside the bar's gesture region
+
+The compact navigation fan is a sibling of the tab pill, not a child of its
+pan/long-press detector. The previous panel needed taps to commit on gesture
+finalization because the parent could cancel them. Normal Pressables outside
+that detector let a scroll cancel a menu selection naturally. Keep hit regions
+on the visible labels and icons, leaving blank space available for dismissal.
+Check repeated open/close, selection, cancelled drags, rotation, long overflow
+lists and large text in the native renderer. Accessibility modal grouping must
+include the bar's close control, not isolate only the fan's destinations.

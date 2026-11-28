@@ -543,6 +543,45 @@ test('pause holds this lane after the active turn, including new arrivals, until
   } finally { f.close(); }
 });
 
+for (const rejectFirst of [false, true]) test(`manual steering leaves automatic processing paused (rejected first: ${rejectFirst})`, async () => {
+  const f = fixture();
+  const gate = deferred();
+  try {
+    const a = request(), b = request(a.id), c = request(b.id), d = request(c.id);
+    c.prompt = 'Send only this correction';
+    let attempts = 0;
+    const q = f.create(async (id, prompt) => {
+      assert.equal(id, a.id);
+      assert.equal(prompt, c.prompt);
+      if (++attempts === 1 && rejectFirst) throw new Error('Not accepted');
+    });
+    f.gates.set(a.id, gate);
+    q.enqueue(a); q.enqueue(b); q.enqueue(c); q.enqueue(d);
+    await until(() => f.calls.length === 1);
+    await q.control(b.id, 'pause');
+    if (rejectFirst) {
+      await assert.rejects(q.control(c.id, 'steer', a.id), /Not accepted/);
+      assert.equal(q.draft(c.id).text, c.prompt, 'a rejected send keeps the original message queued');
+      assert.equal(f.logs.read(c.id).terminated, false);
+    }
+    await q.control(c.id, 'steer', a.id);
+    await q.control(c.id, 'steer', a.id);
+    assert.equal(attempts, rejectFirst ? 2 : 1, 'a repeated receipt does not resend the message');
+    assert.equal(f.logs.read(c.id).frames.at(-1)?.queueAction, 'steer');
+    q.confirm(b.id); q.confirm(d.id);
+    assert.equal(f.logs.read(b.id).frames.at(-1)?.paused, true);
+    assert.equal(f.logs.read(d.id).frames.at(-1)?.paused, true);
+    gate.resolve();
+    await until(() => f.logs.read(a.id).terminated);
+    await new Promise(resolve => setImmediate(resolve));
+    assert.deepEqual(f.calls.map(request => request.id), [a.id], 'the rest stays paused after the current turn ends');
+    await q.control(b.id, 'resume');
+    await until(() => f.logs.read(d.id).terminated);
+    assert.deepEqual(f.calls.map(request => request.id), [a.id, b.id, d.id]);
+    assert.equal(f.calls.at(-1)?.resume, `session-${b.id}`, 'continuity skips only the manually sent message');
+  } finally { gate.resolve(); f.close(); }
+});
+
 test('pause survives queue reconstruction and wins against already scheduled work', async () => {
   const lanes = new LaneQueue();
   const gate = deferred();
@@ -582,6 +621,7 @@ test('resuming a manual pause does not release an interruption review hold', asy
     restored.enqueue(b);
     await new Promise(resolve => setImmediate(resolve));
     await restored.control(b.id, 'pause');
+    await assert.rejects(restored.control(b.id, 'steer', a.id), /Review/);
     await restored.control(b.id, 'resume');
     await new Promise(resolve => setImmediate(resolve));
     assert.equal(f.calls.length, 0);

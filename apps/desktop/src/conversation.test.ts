@@ -7,6 +7,28 @@ import { orbStateForTurn, toolLineLabel } from '@lucidity/shared/chat-activity';
 const first = '01900000-0000-7000-8000-000000000001', second = '01900000-0000-7000-8000-000000000002';
 const run = (frames: WorkspaceRun['frames'], terminated = false): WorkspaceRun => ({ requestId: first, prompt: 'Started on mobile', frames, terminated });
 
+test('code-result counts arrive after done and survive history replay without keeping the diff', () => {
+  const completed = run([{ seq: 1, type: 'done', text: 'Updated the layout.' }], true);
+  assert.equal(conversationView('workspace', [completed]).messages.at(-1)?.changes, undefined);
+  const result = { seq: 2, type: 'code_result', changes: { added: 133, removed: 12, files: ['app.tsx'] }, diff: 'raw diff stays out of the renderer' };
+  const live = mergeRun(completed, run([result], true));
+  const replay = run([...completed.frames, result], true);
+  const liveView = conversationView('workspace', [live]);
+  assert.deepEqual(liveView, conversationView('workspace', [replay]));
+  assert.deepEqual(liveView.messages.at(-1)?.changes, { added: 133, removed: 12 });
+  assert.equal(JSON.stringify(liveView).includes('raw diff'), false);
+  assert.equal(liveView.messages[0].changes, undefined, 'counts belong to the reply, not the prompt');
+});
+
+test('saved mobile changes include zero counts, while absent or invalid counts stay hidden', () => {
+  const legacy = [{ id: 'legacy', role: 'lucid' as const, text: 'Saved reply', changes: { added: 0, removed: 9, files: [] } }];
+  assert.deepEqual(conversationView('workspace', [], legacy).messages[0].changes, { added: 0, removed: 9 });
+  for (const changes of [undefined, null, {}, { added: -1, removed: 2 }, { added: '1', removed: 2 }, { added: 1, removed: NaN }]) {
+    const saved = run([{ seq: 1, type: 'done', text: 'No count available' }, { seq: 2, type: 'code_result', changes }], true);
+    assert.equal(conversationView('workspace', [saved]).messages.at(-1)?.changes, undefined);
+  }
+});
+
 test('delivery and shell overlays preserve accepted instructions between streamed segments', () => {
   const instructionId = '01900000-0010-7000-8000-000000000001';
   const current: ConversationRun = { ...run([{ seq: 1, type: 'delta', text: 'Before instruction' },
@@ -320,4 +342,61 @@ test('manual queue pause projects from history and stays separate from interrupt
   assert.equal(held.queuePaused, true);
   const released = mergeRun(resumed, run([{ seq: 3, type: 'queue_state', state: 'running' }]));
   assert.equal(conversationView('workspace', [released]).queuePaused, false);
+});
+
+
+test('queued handoffs keep their original creation time when moving into history', () => {
+  const handoff = { ...run([{ seq: 1, type: 'queue_state', state: 'queued' }]), agentHandoff: { sender: 'Main', message: 'Please review.' } };
+  const at = Number.parseInt(first.replaceAll('-', '').slice(0, 12), 16);
+  assert.equal(conversationView('workspace', [handoff]).queue[0]?.at, at);
+  assert.equal(conversationView('workspace', [{ ...handoff, terminated: true }]).messages[0]?.at, at);
+  assert.equal(conversationView('workspace', [{ ...handoff, requestId: 'legacy-id' }]).queue[0]?.at, undefined);
+});
+
+test('daemon attachment references restore both sides of a turn and retain tombstones over accepted replay', () => {
+  const requestId = '0192f3a0-0000-7000-8000-00000000abcd';
+  const upload = { id: '0192f3a0-0000-7000-8000-000000000001', name: 'photo.jpg', mediaType: 'image/jpeg', size: 3, sha256: 'a'.repeat(64), origin: 'upload' as const };
+  const generated = { ...upload, id: '0192f3a0-0000-7000-8000-000000000002', name: 'result.jpg', origin: 'generated' as const };
+  const result = conversationView('work', [{ requestId, prompt: 'Look', terminated: true, attachments: [{ ...upload, deleted: true }], frames: [
+    { type: 'accepted', requestId, seq: 1, attachments: [upload] },
+    { type: 'attachment', requestId, seq: 2, attachment: generated },
+    { type: 'attachment', requestId, seq: 3, attachment: generated },
+    { type: 'done', requestId, seq: 4, text: '' },
+  ] }]);
+  assert.equal(result.messages[0]?.attachments?.[0]?.deleted, true);
+  assert.deepEqual(result.messages[1]?.attachments, [generated]);
+  assert.equal(result.messages[1]?.attachmentRequestId, requestId);
+});
+
+test('steering attachments read with the owning parent turn', () => {
+  const attachment = { id: '01900000-0000-7000-8000-000000000088', name: 'screen.jpg', mediaType: 'image/jpeg', size: 5, sha256: 'a'.repeat(64), origin: 'upload' as const };
+  const view = conversationView('work', [{ requestId: first, prompt: 'Start', terminated: true,
+    steering: [{ id: second, prompt: 'Use this', attachments: [attachment], afterSeq: 1 }],
+    frames: [{ type: 'delta', seq: 1, text: 'Before' }, { type: 'done', seq: 2, text: 'After' }] }]);
+  const correction = view.messages.find(message => message.text === 'Use this');
+  assert.deepEqual(correction?.attachments, [attachment]);
+  assert.equal(correction?.attachmentRequestId, first);
+});
+
+test('stale snapshots cannot resurrect incoming, generated or steering attachment tombstones', () => {
+  const attachment = { id: '01900000-0000-7000-8000-000000000088', name: 'file.txt', mediaType: 'text/plain', size: 3, sha256: 'a'.repeat(64), origin: 'upload' as const };
+  const old = { requestId: first, prompt: 'Look', attachments: [attachment], terminated: true,
+    steering: [{ id: second, prompt: 'Use', attachments: [attachment], afterSeq: 0 }],
+    frames: [{ type: 'attachment', seq: 1, attachment }, { type: 'done', seq: 2, text: '' }] };
+  const deleted = { ...old, attachments: [{ ...attachment, deleted: true as const }],
+    steering: [{ ...old.steering[0], attachments: [{ ...attachment, deleted: true as const }] }],
+    frames: [{ ...old.frames[0], attachment: { ...attachment, deleted: true } }, old.frames[1]] };
+  const view = conversationView('work', [mergeRun(deleted, old)]);
+  const refs = view.messages.flatMap(message => message.attachments ?? []);
+  assert.equal(refs.length, 3);
+  assert.ok(refs.every(item => item.deleted));
+});
+
+test('a classified provider failure keeps its kind and original text for the notice', () => {
+  const detail = '{"error":{"message":"Model unavailable.","code":"model_not_found"}}';
+  const failed = run([{ seq: 1, type: 'error', message: 'Model unavailable.', kind: 'model_unavailable', detail }], true);
+  const notice = conversationView('workspace', [failed]).messages.find(m => m.id.endsWith(':error'));
+  assert.deepEqual(notice?.failure, { kind: 'model_unavailable', detail });
+  const unknown = run([{ seq: 1, type: 'error', message: 'Failed', kind: 'invented' }], true);
+  assert.equal(conversationView('workspace', [unknown]).messages.find(m => m.id.endsWith(':error'))?.failure, undefined);
 });

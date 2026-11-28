@@ -52,3 +52,17 @@ test('another device sees the same saved turn timing', () => {
   assert.equal(messages.at(-1)?.startedAt, 10_000);
   assert.equal(messages.at(-1)?.finishedAt, 70_000);
 });
+
+test('incoming Ask attachments appear on observers without generating a new prompt', () => {
+  const attachment = { id: '71fb8e94-af3a-40e4-8180-ced37d35c5b2', name: 'image.png', mediaType: 'image/png', size: 3, sha256: 'a'.repeat(64), origin: 'upload' as const };
+  const event = { type: 'accepted' as const, requestId: 'turn', attachments: [attachment] };
+  let messages = observeChatTurn([], event, 1, { kind: 'ask' });
+  messages = observeChatTurn(messages, event, 1, { kind: 'ask' });
+  assert.equal(messages.length, 1);
+  assert.equal(messages[0].role, 'user');
+  assert.equal(messages[0].observed, true);
+  assert.deepEqual(messages[0].attachments, [attachment]);
+  messages = observeChatTurn(messages, { ...event, attachments: [{ ...attachment, deleted: true }] }, 2, { kind: 'ask' });
+  messages = observeChatTurn(messages, event, 3, { kind: 'ask' });
+  assert.equal(messages[0].attachments?.[0].deleted, true);
+});

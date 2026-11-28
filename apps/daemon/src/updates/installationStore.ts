@@ -1,7 +1,7 @@
 import { lstat, mkdir, open, readFile, readdir, readlink, realpath, rename, rm } from 'node:fs/promises';
 import type { Stats } from 'node:fs';
 import { createReadStream } from 'node:fs';
-import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
+import { basename, dirname, isAbsolute, join, relative, resolve, sep, toNamespacedPath } from 'node:path';
 import { createHash, randomUUID } from 'node:crypto';
 import { DaemonLease } from '../daemonLease.js';
 
@@ -19,7 +19,7 @@ const RECEIPT = '.lucidity-installation.json';
 const SLOT = /^\d+\.\d+\.\d+(?:[-+][A-Za-z0-9.-]+)?$/;
 
 export function inside(parent: string, path: string): boolean {
-  const part = relative(parent, path);
+  const part = relative(toNamespacedPath(parent), toNamespacedPath(path));
   return part === '' || (!isAbsolute(part) && part !== '..' && !part.startsWith(`..${sep}`));
 }
 
@@ -64,7 +64,8 @@ export async function inspectTree(root: string, quarantineOriginal?: string): Pr
       throw new Error(`Unsafe installation ownership: ${path}`);
     if (info.isSymbolicLink()) {
       let target = resolve(dirname(path), await readlink(path));
-      if (quarantineOriginal && inside(quarantineOriginal, target)) target = join(root, relative(quarantineOriginal, target));
+      if (quarantineOriginal && inside(quarantineOriginal, target))
+        target = join(root, relative(toNamespacedPath(quarantineOriginal), toNamespacedPath(target)));
       if (!inside(root, target)) throw new Error(`Installation link escapes slot: ${path}`);
       try {
         if (!inside(root, await realpath(target))) throw new Error(`Installation link escapes slot: ${path}`);

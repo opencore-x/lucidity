@@ -40,7 +40,7 @@ async function fixture(run: (context: {
     resolveRuntime: async (version) => ({ entry: fileURLToPath(new URL('./__fixtures__/managedDaemon.ts', import.meta.url)), cwd: directory,
       env: { TEST_TRACE: tracePath, TEST_CONFIG: join(directory, 'config'), TEST_VERSION: version, TEST_MODE: modes[version] ?? '', TEST_WORK_MS: workMs } }),
     assertStopped: () => { const lease = new DaemonLease(join(directory, 'config')); lease.close(); },
-    execArgv: ['--import', fileURLToPath(import.meta.resolve('tsx'))], startupTimeoutMs: 5_000, commandTimeoutMs: 500, drainTimeoutMs: 2_000,
+    execArgv: ['--import', import.meta.resolve('tsx')], startupTimeoutMs: 5_000, commandTimeoutMs: 500, drainTimeoutMs: 2_000,
   });
   const supervisor = new UpdateSupervisor(journal, host, { environment, now: () => now, onStatus: (status) => statuses.push(status) });
   try {

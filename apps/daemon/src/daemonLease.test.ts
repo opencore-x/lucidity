@@ -1,11 +1,29 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { chmodSync, existsSync, lstatSync, mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
 import { DaemonLease } from './daemonLease.js';
+
+test('existing-only acquisition neither provisions a missing lease nor changes its permissions', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'lucid-owner-existing-'));
+  const path = join(dir, 'daemon-owner.sqlite');
+  try {
+    assert.throws(() => new DaemonLease(join(dir, 'missing'), { existingOnly: true }), /ENOENT/);
+    assert.equal(existsSync(join(dir, 'missing')), false);
+    assert.throws(() => new DaemonLease(dir, { existingOnly: true }), /ENOENT/);
+    assert.equal(existsSync(path), false);
+    new DaemonLease(dir).close();
+    if (process.platform !== 'win32') chmodSync(path, 0o640);
+    const before = lstatSync(path);
+    new DaemonLease(dir, { existingOnly: true }).close();
+    const after = lstatSync(path);
+    assert.equal(after.mode, before.mode);
+    assert.equal(after.ino, before.ino);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
 
 test('only one daemon owns a configuration, independent of chat port or working directory', () => {
   const dir = mkdtempSync(join(tmpdir(), 'lucid-owner-'));

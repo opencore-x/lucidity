@@ -1,6 +1,6 @@
-# Lucidity Code
+# Lucidity Build
 
-Lucidity Code is the Electron/React/Monaco workbench restored from
+Lucidity Build is the Electron/React/Monaco workbench restored from
 `feat/lucidity-code` at `f19f3fda`, connected to the same paired computer as the
 mobile app. Sign-in is mandatory. Every desktop starts as an observer; **Use on
 this device** transfers control through the existing relay rules.
@@ -56,6 +56,28 @@ not a live feed of messages typed or queued later.
 
 Before changing the desktop layout, inspect the [Conductor screenshot reference](../../docs/design-references/conductor.md) and [confirmed taste guidance](../../docs/taste.md#desktop-layout-8-november-2026). The reference records the desired minimal UI; it does not replace Lucidity's branding, terminology or paired-computer behavior.
 
+## First-run computer setup
+
+New profiles choose whether to work on this computer or control their already
+paired computer. The guided screens appear only during first-run onboarding for a new desktop
+profile. Completing or skipping setup dismisses them permanently for that account
+on this device; the More menu contains Settings only. The existing optional handle
+offer follows setup without adding a second handle form.
+
+On a connected local computer, **Add repository folders** opens the native
+multi-folder picker. Choose Git checkout roots wherever they live; they stay in
+place and are added to the daemon's explicit allowlist. This also remains
+available in **Open repository**. Remote clients cannot use this action to grant
+local paths. Both desktop and daemon need this endpoint; older daemons report
+that an update is required. No whole-drive discovery runs during setup.
+
+Automatic background-agent installation is still unavailable in this beta flow.
+A new local host needs the verified bootstrap/release feed and native installation
+acceptance before this can replace the daemon's existing guided setup. The screens
+do not claim that pairing or background installation has succeeded merely from
+account login. Lucidity coding sessions receive scoped MCP wiring from the daemon;
+independent Claude Code/Codex MCP registration remains an optional daemon setup choice.
+
 ## Development
 
 For a private Windows x64 trial, build the desktop installer with `package:installer win32 x64 --unsigned-test` and the daemon with `npm run pack:npm` from the same clean revision. Use a clean checkout so deleted compiler outputs cannot survive into a package. The daemon pack report records the source commit/tree and whether the checkout was dirty. Then assemble on Windows:
@@ -66,7 +88,7 @@ npm run pack:windows-test -- --installer "apps/desktop/release/<release-id>-inst
 
 Supply clean portable Node 22 and Git/MinGit distributions from their official releases. The assembler checks artifact identity and hashes, installs the locked daemon dependencies without package scripts, includes Node/Git and their notices, and verifies the kit after relocating it. npm's internal library junctions become real directories; external links, local configuration and existing output folders are refused. `Check-Installation.cmd` checks file hashes and executable startup without signing in. These hashes detect accidental changes; they are not a signing certificate or independent proof of the supplied tool distributions' authenticity.
 
-Copy the entire output folder to a permanent location on the test PC. It contains the desktop installer and relative launchers for Codex sign-in, computer pairing and foreground agent startup. No globally installed Node/npm or published daemon is needed. The test kit does not enable automatic startup or managed updates. It includes daemon source/license notices and remains private until distribution/license review. Claude's Git Bash requirement, actual sign-in/coding, phone continuation and reboot recovery require separate acceptance.
+Copy the entire output folder to a permanent location on the test PC. It contains the desktop installer and relative launchers for Codex sign-in, computer pairing and foreground agent startup. No globally installed Node/npm or published daemon is needed. The test kit does not enable automatic startup or managed updates. It includes compiled daemon code and license notices and remains private until distribution review. Claude's Git Bash requirement, actual sign-in/coding, phone continuation and reboot recovery require separate acceptance.
 
 ```sh
 corepack pnpm install --frozen-lockfile

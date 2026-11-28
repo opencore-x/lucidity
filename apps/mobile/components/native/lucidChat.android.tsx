@@ -1,3 +1,5 @@
+import { formatProviderErrorDetail, providerErrorHint } from '@lucidity/shared';
+import { ChatAttachments } from '@/components/code/chat-attachments';
 import { AgentIdentity } from './AgentIdentity';
 import { useRevealedText } from '@/hooks/useRevealedText';
 import { useTurnConnectionNotice } from '@/hooks/useTurnConnectionNotice';
@@ -248,11 +250,13 @@ function SelectTextSheet({
   text,
   scheme,
   onClose,
+  title = 'Select text',
 }: {
   visible: boolean;
   text: string;
   scheme: 'dark' | 'light';
   onClose: () => void;
+  title?: string;
 }) {
   const c = COLORS[scheme];
   return (
@@ -274,7 +278,7 @@ function SelectTextSheet({
         />
         <View style={[styles.dialog, { backgroundColor: SURFACES[scheme].card, maxHeight: '80%' }]}>
           <View style={styles.dialogHead}>
-            <Text style={[styles.dialogTitle, { color: c.foreground }]}>Select text</Text>
+            <Text style={[styles.dialogTitle, { color: c.foreground }]}>{title}</Text>
             <Pressable onPress={onClose} hitSlop={8}>
               <Text style={[styles.dialogAction, { color: ANDROID_ACCENT[scheme] }]}>Done</Text>
             </Pressable>
@@ -441,7 +445,9 @@ const UserBubble = React.memo(function UserBubble({
   scheme,
   onTap,
   handoff,
+  attachmentMessage,
 }: {
+  attachmentMessage?: AskMessage;
   text: string;
   handoff?: AskMessage['agentHandoff'];
   images?: import('@/lib/videoTypes').AttachmentEcho[];
@@ -458,6 +464,7 @@ const UserBubble = React.memo(function UserBubble({
   return (
     <View style={styles.leadingColumn}>
       {handoff ? <AgentIdentity handoff={handoff} /> : null}
+      {attachmentMessage?.attachments?.length ? <ChatAttachments attachments={attachmentMessage.attachments} requestId={attachmentMessage.attachmentRequestId ?? attachmentMessage.requestId} computerId={attachmentMessage.attachmentComputerId} dark={scheme === 'dark'} /> : null}
       {images && images.length > 0 ? (
         // Echo the photos the user attached, above their text — a leading-aligned strip so the
         // thumbnails hug the left edge like the bubble. Local file uris (already downscaled).
@@ -492,12 +499,17 @@ function TurnStatus({
   note,
   hasBody,
   elapsed,
+  failure,
+  scheme,
 }: {
   state: AskMessage['state'];
   note?: string;
   hasBody: boolean;
   elapsed: number;
+  failure?: AskMessage['failure'];
+  scheme: 'dark' | 'light';
 }) {
+  const [details, setDetails] = React.useState(false);
   if (state === 'incomplete') {
     return <Text style={styles.statusText}>Waiting to sync messages…</Text>;
   }
@@ -510,10 +522,30 @@ function TurnStatus({
       </View>
     );
   }
-  return (
+  const status = (
     <View style={styles.inlineRow}>
       <SfIcon name="exclamationmark.triangle.fill" size={13} color={WARN} />
       <Text style={styles.statusText}>{turnStatusText(state, note, hasBody)}</Text>
+    </View>
+  );
+  if (state !== 'error' || !failure) return status;
+  return (
+    <View style={{ gap: 4 }}>
+      {status}
+      {failure.kind ? (
+        <Text style={{ color: COLORS[scheme].foreground, fontSize: 13 }}>
+          {providerErrorHint(failure.kind, failure.provider)}
+        </Text>
+      ) : null}
+      {failure.detail ? (
+        <>
+          <Pressable onPress={() => setDetails(true)} accessibilityRole="button" hitSlop={8} style={{ alignSelf: 'flex-start', paddingVertical: 4 }}>
+            <Text style={{ color: ANDROID_ACCENT[scheme], fontSize: 13, fontWeight: '600' }}>Details</Text>
+          </Pressable>
+          <SelectTextSheet visible={details} title="Error details" text={formatProviderErrorDetail(failure.detail)}
+            scheme={scheme} onClose={() => setDetails(false)} />
+        </>
+      ) : null}
     </View>
   );
 }
@@ -687,7 +719,7 @@ const LucidBubble = React.memo(function LucidBubble({
   onTap?: () => void;
 }) {
   const hasTools = !!msg.tools && msg.tools.length > 0;
-  const hasBody = !!msg.text || hasTools || !!msg.approvals?.length || !!msg.artifacts?.length;
+  const hasBody = !!msg.text || hasTools || !!msg.approvals?.length || !!msg.artifacts?.length || !!msg.attachments?.length;
   const working = msg.state === 'streaming';
   // A turn that ended abnormally (connection dropped, cut off, or a real error) — its partial
   // content is rendered normally (markdown), followed by a calm TurnStatus line.
@@ -735,7 +767,7 @@ const LucidBubble = React.memo(function LucidBubble({
     return (
       <View style={styles.tightColumn}>
         {showConnectionNotice
-          ? <TurnStatus state={msg.state} note={msg.note} hasBody={false} elapsed={elapsed} />
+          ? <TurnStatus state={msg.state} note={msg.note} hasBody={false} elapsed={elapsed} failure={msg.failure} scheme={scheme} />
           : <WorkingGlyph />}
         {resendButton}
       </View>
@@ -773,14 +805,8 @@ const LucidBubble = React.memo(function LucidBubble({
           </Text>
         ) : null}
         {msg.checkpointWarning ? <Text style={styles.warnNote}>{msg.checkpointWarning}</Text> : null}
-        {msg.movedFrom ? (
-          // The Mac's checkout had drifted off the branch the composer showed, so the turn ran
-          // where the repo actually is now. A quiet heads-up — nothing was committed either way.
-          <Text style={styles.warnNote}>
-            {`↪ Your checkout had moved — ran on ${msg.branch ?? 'the live branch'}, not ${msg.movedFrom}.`}
-          </Text>
-        ) : null}
         {msg.text ? <MarkdownView content={revealed} dark={dark} /> : null}
+        {msg.attachments?.length ? <ChatAttachments attachments={msg.attachments} requestId={msg.attachmentRequestId ?? msg.requestId} computerId={msg.attachmentComputerId} dark={dark} /> : null}
         {msg.artifacts?.length ? <ArtifactCards artifacts={msg.artifacts} dark={dark} /> : null}
         {!isActiveTurn(msg) ? (
           <ToolLine tools={msg.tools ?? []} working={false} elapsed={elapsed} />
@@ -804,7 +830,7 @@ const LucidBubble = React.memo(function LucidBubble({
         ) : null}
         {working ? msg.compacting ? <View style={styles.inlineRow}><Text style={styles.thinking}>Compacting context…</Text><View style={styles.grow} /><ElapsedLabel secs={elapsed} /></View> : <ToolLine tools={msg.tools ?? []} working elapsed={elapsed} /> : null}
         {abnormal ? showConnectionNotice
-          ? <TurnStatus state={msg.state} note={msg.note} hasBody elapsed={elapsed} />
+          ? <TurnStatus state={msg.state} note={msg.note} hasBody elapsed={elapsed} failure={msg.failure} scheme={scheme} />
           : <WorkingGlyph /> : null}
         {resendButton}
         {msg.state === 'cancelled' ? <Text style={styles.footnote}>Stopped</Text> : null}
@@ -1004,8 +1030,8 @@ export function ChatSurface({
   scheme: 'dark' | 'light';
   dark: boolean;
   suggestions?: Suggestion[];
-  /** Caller-supplied session controls floated just above the composer on the right, so they ride
-   *  up with the keyboard. Several stack into a column, last one nearest the composer. */
+  /** Session controls on the right: a row above the visible composer, or a column while the
+   *  composer is tucked away. */
   fab?: React.ReactNode;
   /** When set it REPLACES the messages/suggestions block; the composer, fabs, keyboard, and
    *  bottom reserve are untouched. A replacement view rides in here so the worktree screen keeps the
@@ -1054,6 +1080,7 @@ export function ChatSurface({
   // latched composer height keeps the reserve constant through a hide/show, instead of resizing
   // the transcript's content underneath an in-progress scroll.
   const [fabStackHeight, setFabStackHeight] = React.useState(FAB_DIAMETER);
+  const [sessionFabsWidth, setSessionFabsWidth] = React.useState(FAB_DIAMETER);
   const [composerHeight, setComposerHeight] = React.useState(BOTTOM_RESERVE_MIN - FAB_DIAMETER);
 
   // With no composer or fabs docked there's nothing to reserve space for — keeping the 154pt
@@ -1372,7 +1399,7 @@ export function ChatSurface({
   });
   const slideRight = fabSlide.interpolate({
     inputRange: [0, 1],
-    outputRange: [0, FAB_HIDE_OFFSET],
+    outputRange: [0, sessionFabsWidth + 16],
   });
 
   // ---------------------------------------------------------------------------
@@ -1457,6 +1484,7 @@ export function ChatSurface({
                 <NoticeRow key={m.id} text={m.text} />
               ) : m.role === 'user' ? (
                 <UserBubble
+                  attachmentMessage={m}
                   key={m.id}
                   text={m.text}
                   handoff={m.agentHandoff}
@@ -1524,7 +1552,15 @@ export function ChatSurface({
               <View style={styles.grow} pointerEvents="none" />
               <Animated.View
                 pointerEvents={fabHidden ? 'none' : 'box-none'}
-                style={[styles.fabColumnTrailing, { transform: [{ translateX: slideRight }] }]}>
+                onLayout={(e) => {
+                  const width = e.nativeEvent.layout.width;
+                  setSessionFabsWidth((w) => (Math.abs(w - width) > 1 ? width : w));
+                }}
+                style={[
+                  styles.fabColumnTrailing,
+                  !composerHidden && styles.fabInline,
+                  { transform: [{ translateX: slideRight }] },
+                ]}>
                 {fab}
               </Animated.View>
             </Animated.View>
@@ -1784,6 +1820,7 @@ const styles = StyleSheet.create({
   fabRow: { flexDirection: 'row', alignItems: 'flex-end' },
   fabColumn: { alignItems: 'flex-start', gap: 12, paddingLeft: 16 },
   fabColumnTrailing: { alignItems: 'flex-end', gap: 12, paddingRight: 16 },
+  fabInline: { flexDirection: 'row', alignItems: 'center' },
   fab: {
     width: FAB_DIAMETER,
     height: FAB_DIAMETER,

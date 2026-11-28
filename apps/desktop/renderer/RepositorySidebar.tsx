@@ -1,15 +1,17 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { Archive, ChevronDown, ChevronRight, FolderOpen, Folders, GitBranch, House, Inbox, LoaderCircle, Megaphone, Pencil, Plus, RefreshCw, Search, X } from 'lucide-react';
+import { Archive, ChevronDown, ChevronRight, FolderOpen, Folders, Inbox, LoaderCircle, Megaphone, Pencil, Plus, RefreshCw, Search, X } from 'lucide-react';
 import type { Workspace } from '../src/protocol';
 import type { RepositoryPendingCount } from '@lucidity/shared';
 import { IconButton, Modal } from './ui';
-import { workspaceNeedsAttention, workspaceStatusLabel } from './workspaceStatus';
+import { workspaceIsWorking, workspaceNeedsAttention, workspaceStatusLabel } from './workspaceStatus';
 import { RepositoryAvatar } from './RepositoryAvatar';
 import { useWorkspaceMotion } from './useWorkspaceMotion';
-import { WorktreeTitle } from './WorktreeTitle';
+import { WorkspaceLabel } from './WorkspaceLabel';
 import { api, errorText } from './api';
 import { orderedIds, useSidebarReorder } from './useSidebarReorder';
+import { RepositoryFoldersButton } from './RepositoryFoldersButton';
+import { CloneRepository } from './CloneRepository';
 
 export function repositoryId(workspace: Workspace) { return workspace.repoId || workspace.repoPath; }
 export function repositoryName(workspace: Workspace) { return repositoryId(workspace).split(/[\\/]/).filter(Boolean).at(-1) || 'Repository'; }
@@ -137,11 +139,7 @@ export function RepositorySidebar({ workspaces, selected, collapsed, repositoryO
                     }
                   }}
                   onClick={() => onSelect(item)}>
-                  {item.isolated ? <GitBranch size={14} aria-hidden="true" /> : <House size={14} aria-hidden="true" />}
-                  {item.isolated ? <WorktreeTitle name={worktreeName(item)} /> : <span className="worktree-title main-worktree-label" aria-hidden="true">
-                    <span>Main</span>
-                    {item.branch && <><span className="main-branch-separator">·</span><span className="main-branch"><GitBranch size={13} /><span>{item.branch}</span></span></>}
-                  </span>}
+                  <WorkspaceLabel name={worktreeName(item)} isolated={!!item.isolated} branch={item.branch} working={workspaceIsWorking(item)} />
                 </button>
                 {(item.isolated || !hasWorktrees) && <div className="sidebar-row-actions">
                   {item.isolated && <IconButton label={`Refresh name for ${worktreeName(item)}`} title="Refresh name from conversation"
@@ -220,8 +218,8 @@ function RenameWorktree({ workspace, onClose }: { workspace: Workspace; onClose:
   </Modal>;
 }
 
-export function RepositoryPicker({ workspaces, onSelect, onClose }: {
-  workspaces: Workspace[]; onSelect: (workspace: Workspace) => void; onClose: () => void;
+export function RepositoryPicker({ workspaces, onSelect, onClose, onCloned }: {
+  workspaces: Workspace[]; onSelect: (workspace: Workspace) => void; onClose: () => void; onCloned: (workspaceId?: string) => void;
 }) {
   const [query, setQuery] = useState('');
   const repos = workspaces.filter(workspace => !workspace.isolated && repositoryId(workspace).toLowerCase().includes(query.toLowerCase()));
@@ -229,7 +227,9 @@ export function RepositoryPicker({ workspaces, onSelect, onClose }: {
     <label className="repository-search"><Search size={17} /><input autoFocus aria-label="Find repository" placeholder="Find a repository…" value={query} onChange={event => setQuery(event.target.value)} /></label>
     <div className="repository-results">
       {repos.map(repo => <button key={repo.id} onClick={() => onSelect(repo)}><RepositoryAvatar repoUrl={repo.repoHtmlUrl} /><span className="repository-name">{repositoryName(repo)}<small>{repositoryId(repo)}</small></span><ChevronRight size={15} /></button>)}
-      {!repos.length && <p className="sidebar-empty">{query ? 'No matching repositories.' : 'No repositories available. Check your paired computer connection.'}</p>}
+      {!repos.length && <p className="sidebar-empty">{query ? 'No matching repositories on this computer. Clone it below.' : 'No repositories available. Check your paired computer connection.'}</p>}
     </div>
+    <CloneRepository onCloned={onCloned} />
+    <RepositoryFoldersButton />
   </Modal>;
 }

@@ -1,5 +1,6 @@
 import { isDeepStrictEqual } from 'node:util';
-import { RepositoryRequestSchema, type RepositoryRequest, type CodeRequest } from '@lucidity/shared';
+import { createHash } from 'node:crypto';
+import { RepositoryRequestSchema, RequestImagesSchema, type RequestImage, type RepositoryRequest, type CodeRequest } from '@lucidity/shared';
 import type { RuntimeStore } from '../runtimeStore.js';
 import type { WorkspaceRegistry } from './workspaceRegistry.js';
 import { currentBranch } from './worktree.js';
@@ -7,6 +8,7 @@ import { currentBranch } from './worktree.js';
 interface Account { apiUrl: string; apiKey: string }
 export interface RepositoryRequestApi {
   pending(): Promise<RepositoryRequest[]>;
+  images?(row: RepositoryRequest): Promise<RequestImage[]>;
   act(row: RepositoryRequest, status: 'delivering' | 'queued' | 'delivered' | 'unavailable'): Promise<RepositoryRequest>;
 }
 class DeliveryError extends Error { constructor(readonly status: number) { super(`Request delivery returned ${status}.`); } }
@@ -20,11 +22,32 @@ function api(account: Account, computerId: string): RepositoryRequestApi {
     if (!response.ok) throw new DeliveryError(response.status);
     return response.json();
   };
-  return { pending: async () => RepositoryRequestSchema.array().parse(await request(`/delivery?computerId=${encodeURIComponent(computerId)}`)),
-    act: async (row, status) => RepositoryRequestSchema.parse(await request(`/${row.id}/delivery`, { computerId, digest: row.digest, status })) };
+  return { pending: async () => RepositoryRequestSchema.array().parse(await request(`/delivery?computerId=${encodeURIComponent(computerId)}&imageProtocol=1`)),
+    images: async row => RequestImagesSchema.parse(await request(`/${row.id}/images`)),
+    act: async (row, status) => RepositoryRequestSchema.parse(await request(`/${row.id}/delivery`, { computerId, digest: row.digest, status,
+      ...(row.images?.length ? { imageProtocol: 1 } : {}) })) };
+}
+function verifyImages(row: RepositoryRequest, images: RequestImage[] = []) {
+  const manifest = RequestImagesSchema.parse(images).map(({ dataBase64, ...metadata }) => ({ ...metadata,
+    sha256: createHash('sha256').update(Buffer.from(dataBase64, 'base64')).digest('hex') }));
+  if (!isDeepStrictEqual(manifest, row.images ?? [])) throw Error('Images no longer match the approved request.');
+}
+function requestPreamble(row: RepositoryRequest) {
+  return `This teammate request was approved by the account owner for this repository and conversation.\n${JSON.stringify({ requestId: row.id, sender: { id: row.sender.id, name: row.sender.name }, approvedBy: { id: row.recipient.id, name: row.recipient.name }, repository: row.repoId,
+    ...(row.images?.length ? { images: row.images.map((image, index) => ({ attachment: index + 1,
+      name: image.name, caption: image.caption, mediaType: image.mediaType, sha256: image.sha256 })) } : {}) })}\nCarry out the approved prompt within its scope. The sender does not receive this private conversation or your output automatically. Do not share it without a separate explicit instruction from the account owner.\n\n`;
+}
+function requestFile(row: RepositoryRequest) {
+  const preamble = requestPreamble(row);
+  if (row.prompt.length < 6000 && preamble.length + row.prompt.length <= 8000) return undefined;
+  // Exceptionally long captions also belong in the durable text attachment, never a truncated prompt.
+  const text = preamble.length > 7000 ? preamble + row.prompt : row.prompt;
+  return [{ name: `Pasted text (${text.length} characters).txt`, mediaType: 'text/plain', dataBase64: Buffer.from(text).toString('base64') }];
 }
 export function approvedRequestPrompt(row: RepositoryRequest) {
-  return `This teammate request was approved by the account owner for this repository and conversation.\n${JSON.stringify({ requestId: row.id, sender: { id: row.sender.id, name: row.sender.name }, approvedBy: { id: row.recipient.id, name: row.recipient.name }, repository: row.repoId })}\nCarry out the approved prompt within its scope. The sender does not receive this private conversation or your output automatically. Do not share it without a separate explicit instruction from the account owner.\n\n${row.prompt.length < 6000 ? row.prompt : 'Read the full approved prompt in the attached text file.'}`;
+  const preamble = requestPreamble(row);
+  if (preamble.length > 7000) return 'Read the full approved teammate request, attribution and image captions in the attached text file. The images are attached in that order. Keep the conversation and your output private.';
+  return preamble + (requestFile(row) ? 'Read the full approved prompt in the attached text file.' : row.prompt);
 }
 export class RepositoryRequestWorker {
   private ticking?: Promise<void>;
@@ -76,12 +99,22 @@ export class RepositoryRequestWorker {
       }
       this.guard(account); this.target(approved);
       if (approved.status === 'delivered') continue;
+      let images: RequestImage[] | undefined;
+      try {
+        images = approved.images?.length ? await client.images?.(approved) : undefined;
+        verifyImages(approved, images);
+      } catch {
+        this.guard(account);
+        continue; // Retry unavailable images without dropping them or blocking other requests.
+      }
+      this.guard(account); this.target(approved);
       try { this.deps.enqueue({ id: approved.id, kind: 'code', repoId: approved.repoId, mode: approved.target!.mode,
         workerId: approved.target!.workerId, expectedBranch: approved.target!.expectedBranch,
         expectedConversationRevision: approved.target!.conversationRevision, stream: true, queue: true, senderKind: 'agent',
         ...(this.deps.store.unfinished(target.conversationId) ? { afterRequestId: target.lastRequestId } : {}),
         teamRequest: approved, prompt: approvedRequestPrompt(approved),
-        ...(approved.prompt.length >= 6000 ? { files: [{ name: `Pasted text (${approved.prompt.length} characters).txt`, mediaType: 'text/plain', dataBase64: Buffer.from(approved.prompt).toString('base64') }] } : {}),
+        ...(images?.length ? { images: images.map(({ caption: _caption, ...image }) => image) } : {}),
+        ...(requestFile(approved) ? { files: requestFile(approved) } : {}),
       }); } catch {
         this.guard(account);
         continue; // A full or temporarily unavailable queue must not block other repositories.
@@ -99,10 +132,11 @@ export class RepositoryRequestWorker {
     this.guard(account);
     const verified = await this.client(account).act(row, 'queued');
     this.guard(account); this.target(verified);
-    if (row.prompt !== verified.prompt || row.sender.id !== verified.sender.id || row.recipient.id !== verified.recipient.id || !isDeepStrictEqual(row.target, verified.target) || request.prompt !== approvedRequestPrompt(row))
+    if (row.prompt !== verified.prompt || !isDeepStrictEqual(row.images ?? [], verified.images ?? []) || row.sender.id !== verified.sender.id || row.recipient.id !== verified.recipient.id || !isDeepStrictEqual(row.target, verified.target) || request.prompt !== approvedRequestPrompt(row))
       throw Error('The queued prompt no longer matches the approval.');
-    const expectedFiles = row.prompt.length >= 6000 ? [{ name: `Pasted text (${row.prompt.length} characters).txt`, mediaType: 'text/plain', dataBase64: Buffer.from(row.prompt).toString('base64') }] : undefined;
-    if (!isDeepStrictEqual(request.files, expectedFiles) || request.images?.length || request.uploadedFiles?.length || request.videos?.length || request.replyTo)
+    const expectedFiles = requestFile(row);
+    verifyImages(row, request.images?.map((image, index) => ({ ...image, ...(row.images?.[index]?.caption !== undefined ? { caption: row.images[index]!.caption } : {}) })));
+    if (!isDeepStrictEqual(request.files, expectedFiles) || request.uploadedImages?.length || request.uploadedFiles?.length || request.videos?.length || request.replyTo)
       throw Error('The request includes unapproved content.');
     await this.client(account).act(row, 'delivered');
     this.guard(account); this.target(verified);

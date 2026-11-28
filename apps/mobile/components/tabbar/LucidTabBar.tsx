@@ -11,19 +11,19 @@ import Animated, {
   withTiming,
 } from 'react-native-reanimated';
 import { scheduleOnRN } from 'react-native-worklets';
-import { ChevronsUpDown, type LucideIcon } from 'lucide-react-native';
+import { ChevronUp, type LucideIcon } from 'lucide-react-native';
 import { usePathname } from 'expo-router';
 import { useTabSlots, type TabDestination } from '@/hooks/useTabSlots';
 import { findDestination, useDestinationNavigator } from './navigation';
 import type { BottomTabBarProps } from 'expo-router/js-tabs';
 import { useTabBarStore } from '@/stores/tabBarStore';
 import GlassMaterial from './GlassMaterial';
+import MenuPanel from './MenuPanel';
 import TabBarPill, { type PillTab } from './TabBarPill';
 import { LucidCapsule } from './LucidCapsule';
 import { selectionTick } from './haptics';
 import {
   LUCID_BUTTON_SIZE,
-  MENU_BORDER_RADIUS,
   PILL_BORDER_RADIUS,
   PILL_HEIGHT,
   SPRING_BOUNCY,
@@ -35,7 +35,6 @@ import {
 } from './theme';
 import {
   MENU_DRAG_THRESHOLD,
-  menuHeight,
   useBarMetrics,
   TAB_BAR_BOTTOM_PADDING,
   TABS_START,
@@ -43,33 +42,8 @@ import {
   BAR_SAFE_AREA_OVERLAP,
 } from './barGeometry';
 
-/**
- * The custom tab bar (GH #96), ported from SchroederNathan/linear-tab-bar.
- *
- * The reference drives everything from its own `useState(0)`; ours is the one part that had to be
- * rewritten, because the source of truth is expo-router's navigation state. Everything else —
- * material, gestures, deformation, menu morph — is kept as close to the original as it goes.
- *
- * Slot mapping: Dash, Code, Chat, Search, then a trailing chevron circle that toggles the menu
- * instead of navigating, then Lucid detached in the reference's search-button position. Lucid is
- * detached precisely because it is *not* a route — it fires the voice overlay on whatever screen
- * you're already reading, which is exactly what a native tab could never do (the navigator emits
- * `tabPress` without `canPreventDefault` and dispatches `JUMP_TO` regardless).
- *
- * NOT ported: the reference's SearchBar — its morphing text input needs
- * `react-native-keyboard-controller`, and our Search is a destination rather than an input.
- */
-
-/**
- * The chevron circle. Not a route — toggles the menu. A double chevron rather than `⋯` (which said
- * "more of something" without saying where from, leaving the drag-up gesture with no affordance)
- * and rather than a single one, which had to be animated to stop lying about the direction. The
- * pair states both at rest: up expands, down collapses. Same glyph Linear uses for this.
- *
- * The destination slots ahead of it come from `useTabSlots`, so the bar is whatever the person left
- * switched on rather than a fixed five.
- */
-const CIRCLE_TAB: PillTab = { icon: ChevronsUpDown, label: 'More' };
+/** The compact bar stays anchored while overflow destinations fan out above More. */
+const CIRCLE_TAB: PillTab = { icon: ChevronUp, label: 'More' };
 
 /**
  * Which slot the bar should light, given where you're standing.
@@ -92,7 +66,10 @@ function resolveActiveSlot(
   const found = findDestination(pathname, activeName, [...onBar, ...offBar]);
   if (found < 0) return { activeTab: circleIndex };
   if (found < onBar.length) return { activeTab: found };
-  return { activeTab: circleIndex, overflowIcon: offBar[found - onBar.length]?.icon };
+  return {
+    activeTab: circleIndex,
+    overflowIcon: offBar[found - onBar.length]?.icon,
+  };
 }
 
 export function LucidTabBar({
@@ -129,12 +106,15 @@ export function LucidTabBar({
   const pathname = usePathname();
 
   // Which slots are on the bar, and the geometry that follows from how many there are. Everything
-  // downstream — glow seeding, drag hit-testing, the icons' collapse — reads this rather than a
+  // downstream, including glow seeding and drag hit-testing, reads this rather than a
   // module constant, because the bar is whatever arrangement the person chose.
   const { destinations, geometry, overflow } = useTabSlots(showAllDestinations);
   const { circleIndex, centerXs: slotCenterXs, pillWidth } = geometry;
   const expandedBarStyle = showAllDestinations
-    ? { width: pillWidth + TAB_BAR_GAP + LUCID_BUTTON_SIZE, alignSelf: 'center' as const }
+    ? {
+        width: pillWidth + TAB_BAR_GAP + LUCID_BUTTON_SIZE,
+        alignSelf: 'center' as const,
+      }
     : undefined;
   // Only the backdrop's height is needed here; the pill's width arrives already baked into the
   // geometry above, so there is one live-width path rather than two that can disagree.
@@ -146,9 +126,6 @@ export function LucidTabBar({
     ],
     [destinations, circleIndex]
   );
-
-  // The panel is as tall as its list, and the list is exactly what isn't on the bar.
-  const expandedHeight = menuHeight(overflow.length);
 
   const activeName = state.routes[state.index]?.name;
   const { activeTab, overflowIcon } = resolveActiveSlot(
@@ -176,6 +153,13 @@ export function LucidTabBar({
     menuProgress.set(withSpring(0, SPRING_MENU_CLOSE));
     setIsMenuOpen(false);
   }, [menuProgress, menuTarget]);
+
+  // A wider layout has direct destinations and no fan trigger.
+  useEffect(() => {
+    if (circleIndex >= 0) return;
+    const frame = requestAnimationFrame(closeMenu);
+    return () => cancelAnimationFrame(frame);
+  }, [circleIndex, closeMenu]);
 
   // `closeMenu` is the bar's `onBeforeNavigate`: it runs ahead of every early return inside the
   // navigator, which is what stops a destination committed by the pill's pan from leaving the
@@ -206,38 +190,18 @@ export function LucidTabBar({
     return () => sub.remove();
   }, [isMenuOpen, closeMenu]);
 
-  // Width/height/radius morph from pill to panel. Separate from the deformation, which rides on
-  // an outer view inside TabBarPill.
-  const pillAnimatedStyle = useAnimatedStyle(() => {
-    const mp = menuProgress.get();
-    if (mp > 0.01) {
-      return {
-        width: pillWidth,
-        height: interpolate(mp, [0, 0.1, 1], [PILL_HEIGHT, PILL_HEIGHT, expandedHeight]),
-        marginRight: TAB_BAR_GAP,
-        borderRadius: interpolate(mp, [0, 0.8], [PILL_BORDER_RADIUS, MENU_BORDER_RADIUS], 'clamp'),
-        // Do not retune piecemeal — the four points are what make it read as a squeeze.
-        transform: [{ scaleX: interpolate(mp, [0, 0.15, 0.5, 0.85], [1, 0.7, 0.85, 1], 'clamp') }],
-      };
-    }
-    return {
-      width: pillWidth,
-      height: PILL_HEIGHT,
-      marginRight: TAB_BAR_GAP,
-      borderRadius: PILL_BORDER_RADIUS,
-      transform: [{ scaleX: 1 }],
-    };
-  });
+  const pillAnimatedStyle = useAnimatedStyle(() => ({
+    width: pillWidth,
+    height: PILL_HEIGHT,
+    marginRight: TAB_BAR_GAP,
+    borderRadius: PILL_BORDER_RADIUS,
+  }));
 
   const gestures = usePillGestures(setActiveTab, menuTarget, toggleMenu, geometry);
 
   const stopping = stopAction != null;
 
-  // The pill's 0ms long-press latches a hovered slot the instant you touch down — including a
-  // touch that lands on a menu row (the row's own tap is cancelled by that long-press, so it never
-  // clears anything; see MenuPanel). Left stale, `activeBgStyle` reads it and suppresses the
-  // active-slot highlight. Clear it whenever the menu settles closed, so the destination you just
-  // picked — the circle for a menu-only route, or any tab — actually lights up.
+  // Clear the drag highlight when navigation closes the fan.
   useEffect(() => {
     if (!isMenuOpen) gestures.hoveredTab.set(-1);
   }, [isMenuOpen, gestures.hoveredTab]);
@@ -259,7 +223,8 @@ export function LucidTabBar({
   // through the transcript is exactly what you do while a reply streams — which would slide the
   // interrupt off-screen at the one moment it's the control you want. Pinned, not exempted from
   // the store, so the scroll surface needs to know nothing about this.
-  const hidden = useTabBarStore((s) => s.hidden) && !stopping && !showAllDestinations;
+  const hidden =
+    useTabBarStore((s) => s.hidden) && !stopping && !showAllDestinations && !isMenuOpen;
   const hideProgress = useSharedValue(0);
   const barTravel =
     (accessory ? ACCESSORY_HEIGHT + TAB_BAR_GAP : 0) +
@@ -282,6 +247,8 @@ export function LucidTabBar({
 
   return (
     <Animated.View
+      accessibilityViewIsModal={isMenuOpen}
+      onAccessibilityEscape={closeMenu}
       pointerEvents="box-none"
       style={[
         styles.wrap,
@@ -313,13 +280,34 @@ export function LucidTabBar({
           supplied the glass itself, which is why LucidAccessory draws no background of its own —
           so GlassMaterial has to supply it here. Its `Host` needs a definite width and a short,
           fixed height or the single line inside it overflows. Hidden while the menu is open, so
-          the 420pt panel doesn't grow up through it. */}
+          the fan has a clear path above its trigger. */}
       {accessory ? (
-        <Animated.View style={[accessoryStyle, expandedBarStyle]}>
+        <Animated.View
+          pointerEvents={isMenuOpen ? 'none' : 'auto'}
+          style={[accessoryStyle, expandedBarStyle]}>
           <GlassMaterial borderRadius={ACCESSORY_HEIGHT / 2} style={styles.accessory}>
             {accessory}
           </GlassMaterial>
         </Animated.View>
+      ) : null}
+      {isMenuOpen && circleIndex >= 0 ? (
+        <MenuPanel
+          menuProgress={menuProgress}
+          items={overflow}
+          activeKey={
+            overflowIcon
+              ? overflow[findDestination(pathname, activeName, overflow)]?.key
+              : undefined
+          }
+          anchorX={slotCenterXs[circleIndex]}
+          bottom={
+            Math.max(0, insets.bottom + TAB_BAR_BOTTOM_PADDING - BAR_SAFE_AREA_OVERLAP) +
+            PILL_HEIGHT +
+            12
+          }
+          onNavigate={closeMenu}
+          onSelectDestination={goToDestination}
+        />
       ) : null}
       <View style={[styles.row, expandedBarStyle]} pointerEvents="box-none">
         <TabBarPill
@@ -327,12 +315,11 @@ export function LucidTabBar({
           circleIndex={circleIndex}
           slotCenterXs={slotCenterXs}
           pillWidth={pillWidth}
-          onSelectDestination={goToDestination}
           triggerReservedWidth={geometry.triggerReservedWidth}
           activeTab={activeTab}
           overflowIcon={overflowIcon}
           onTabPress={(index) => (index === circleIndex ? toggleMenu() : setActiveTab(index))}
-          onMenuNavigate={closeMenu}
+          menuOpen={isMenuOpen}
           menuProgress={menuProgress}
           pillAnimatedStyle={pillAnimatedStyle}
           pillPressed={gestures.pillPressed}
@@ -483,11 +470,8 @@ function usePillGestures(
         overflowX.set(withSpring(0, SPRING_BOUNCY));
         overflowY.set(withSpring(0, SPRING_BOUNCY));
 
-        // While the panel is open the pill's slots are behind it and unreachable, but this pan
-        // still spans the whole panel: a touch in its top PILL_HEIGHT band (the "Menu" header)
-        // keeps a slot latched, so a small drag there navigated to a tab nobody aimed at. The
-        // panel's own rows and the backdrop own every gesture once it's open.
-        if (wasDragMenu || menuTarget.get() > 0.5) {
+        // A menu pull must not also commit the tab underneath its starting point.
+        if (wasDragMenu) {
           hoveredTab.set(-1);
           return;
         }

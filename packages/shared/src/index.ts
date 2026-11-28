@@ -1,3 +1,4 @@
+export * from './worktreePlan.js';
 export * from './files.js';
 export * from './dayPlanning.js';
 export * from './workspaces.js';
@@ -90,6 +91,7 @@ export {
   ORG_CAPABILITY_DEFAULTS,
   ORG_CAPABILITY_VALUES,
   orgCapabilityAllows,
+  PAIRING_WEB_ORIGIN,
 } from './constants.js';
 export type {
   AgentMode,
@@ -295,8 +297,9 @@ export {
   VoiceDiagReportRequestSchema,
   VoiceDiagAckResponseSchema,
   ProviderHandoffSchema,
+  ClonePlanSchema,
 } from './schemas/harness.js';
-export type { ProviderHandoff, ProviderRole } from './schemas/harness.js';
+export type { ProviderHandoff, ProviderRole, ClonePlan } from './schemas/harness.js';
 
 // Types
 export type {
@@ -431,11 +434,13 @@ export type {
 } from './types.js';
 
 export { AgentModelOptionSchema } from './schemas/harness.js';
+export { findAgentModel, unavailableModelMessage } from './modelSelection.js';
 export type { AgentModelOption } from './schemas/harness.js';
 export { AgentMcpServerSchema } from './schemas/harness.js';
 export type { AgentMcpServer } from './schemas/harness.js';
 
 export * from './computer.js';
+export * from './providerErrors.js';
 export * from './daemonUpdates.js';
 export * from './releaseCompatibility.js';
 export * from './cardStudio.js';
@@ -475,6 +480,7 @@ export * from './codingActivity.js';
 export * from './taskSharing.js';
 export * from './workspaceIO.js';
 export * from './fileUploads.js';
+export * from './chatAttachments.js';
 export * from './turnTiming.js';
 export * from './agentMessages.js';
 export * from './doctor.js';
@@ -482,5 +488,7 @@ export * from './activityRecovery.js';
 export * from './accountDevices.js';
 export * from './deviceInteraction.js';
 export * from './repositoryRequests.js';
+export * from './requestImages.js';
 
 export * from './handleCandidates.js';
+export * from './providerAccounts.js';

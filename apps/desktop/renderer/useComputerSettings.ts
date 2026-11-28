@@ -9,7 +9,7 @@ type Loaded = { server: ComputerSettingsState; base: ComputerSettingsState['conf
 const online = (view: ConnectionView | null) => !!(view?.auth === 'signed-in' && view.connected && view.presence?.daemonConnected && view.workReady !== false);
 const identity = (view: ConnectionView | null) => `${view?.account?.id ?? ''}:${view?.presence?.computer?.id ?? ''}`;
 
-export function useComputerSettings() {
+export function useComputerSettings(readConfig = true) {
   const [connection, setConnection] = useState<ConnectionView | null>(null);
   const [loaded, setLoaded] = useState<Loaded | null>(null);
   const [loading, setLoading] = useState(false), [busy, setBusy] = useState(false);
@@ -17,13 +17,15 @@ export function useComputerSettings() {
   const [restarting, setRestarting] = useState(false);
   const generation = useRef(0), alive = useRef(true), mutating = useRef(false);
   const reading = useRef<number | null>(null);
+  const readsConfig = useRef(readConfig);
+  readsConfig.current = readConfig;
   const restart = useRef<{ offline: boolean; deadline: number } | null>(null);
   const dirty = !!loaded && Object.keys(restartPatch(loaded.base, loaded.draft)).length > 0;
   const current = useRef({ connection, loaded, dirty }); current.current = { connection, loaded, dirty };
 
   const load = useCallback(async (discard = false) => {
     const state = current.current;
-    if (mutating.current || (!discard && (state.dirty || reading.current !== null)) || !online(state.connection)) return;
+    if (!readsConfig.current || mutating.current || (!discard && (state.dirty || reading.current !== null)) || !online(state.connection)) return;
     const token = ++generation.current, owner = identity(state.connection);
     reading.current = token;
     setLoading(true);
@@ -75,6 +77,7 @@ export function useComputerSettings() {
     }, 5000);
     return () => { alive.current = false; generation.current++; unsubscribe(); clearInterval(timer); window.removeEventListener('focus', refresh); };
   }, [load]);
+  useEffect(() => { if (readConfig) void load(); }, [readConfig, load]);
 
   const edit = (patch: Partial<RestartDraft>) => {
     generation.current++; reading.current = null; setLoading(false); setNotice('');

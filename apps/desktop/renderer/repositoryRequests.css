@@ -64,3 +64,11 @@
 @media(max-width:640px) { .request-toolbar { flex-wrap:wrap; } .request-toolbar nav { width:100%; } .request-row-top { flex-wrap:wrap; } .request-heading { flex-direction:column; gap:8px; } }
 @media(max-width:900px) { .request-review-layout { grid-template-columns:minmax(0, 1fr); gap:20px; } .request-approval { padding:20px 0 0; border-left:0; border-top:1px solid var(--line); } .request-prompt { max-height:38vh; } }
 @media(hover:none) { .repository-inbox-button { opacity:1; pointer-events:auto; } }
+.request-images, .request-image-drafts { display: flex; flex-wrap: wrap; gap: 12px; }
+.request-images h4 { flex-basis: 100%; margin-bottom: 0; }
+.request-images figure, .request-image-drafts figure { margin: 0; min-width: 0; width: 180px; }
+.request-images figure button { width: 100%; padding: 6px; }
+.request-images img, .request-image-drafts img { display: block; width: 100%; height: 120px; object-fit: contain; border-radius: 6px; }
+.request-images figcaption { color: var(--muted); font-size: 12px; margin-top: 6px; overflow-wrap: anywhere; }
+.request-image-drafts label { margin-top: 8px; }
+.request-image-drafts input { min-width: 0; width: 100%; }

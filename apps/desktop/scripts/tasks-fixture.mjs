@@ -393,6 +393,8 @@ async function run() {
       ),
     );
     await window.loadURL(`http://127.0.0.1:${server.address().port}`);
+    await until(`!!document.querySelector('.onboarding')`);
+    await click('.onboarding-later');
     await until(`!!document.querySelector('.mode-switcher')`);
     await mode('Tasks');
     await until(
@@ -848,6 +850,7 @@ async function run() {
     await until(`!document.querySelector('.tasks-mode')`);
     connection.auth = 'signed-in';
     connection.account = { id: uuidv7(), name: 'Jordan' };
+    await evaluate(`localStorage.setItem('desktop-onboarding:${connection.account.id}', 'done')`);
     window.webContents.send('code:event', { type: 'connection', connection });
     await until(`!!document.querySelector('.mode-switcher')`);
     await mode('Tasks');

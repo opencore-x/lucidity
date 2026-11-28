@@ -44,13 +44,19 @@ export interface Message {
   finishedAt?: number;
   stopped?: boolean;
   tools?: ToolMark[];
+  changes?: { added: number; removed: number };
   images?: MessageImage[];
+  attachments?: import('@lucidity/shared').ChatAttachment[];
+  attachmentRequestId?: string;
   shell?: ShellCommand;
   fileNames?: string[];
   agentHandoff?: import('@lucidity/shared').AgentHandoff;
   delivery?: { id: string; label: string; retryable: boolean };
+  /** A failed provider turn's meaning and original text, for its hint and Details. */
+  failure?: { kind?: import('@lucidity/shared').ProviderErrorKind; detail?: string };
 }
 export interface QueuedPrompt {
+  at?: number;
   delivery?: Message['delivery'];
   replyTo?: ConversationSource;
   agentHandoff?: import('@lucidity/shared').AgentHandoff;
@@ -61,6 +67,7 @@ export interface QueuedPrompt {
   pending?: boolean;
 }
 export interface Workspace {
+  planRevision?: number;
   id: string;
   mcpScope?: string;
   mcp?: import('./mcpInventory.js').McpInventoryState;
@@ -82,6 +89,7 @@ export interface Workspace {
   queue: QueuedPrompt[];
   queuePaused: boolean;
   queueManuallyPaused?: boolean;
+  queueBlocked?: boolean;
   queueChecking?: boolean;
   canPauseQueue?: boolean;
   status: TurnStatus;
@@ -162,9 +170,15 @@ export type SaveResult =
   | { ok: true; file: FileContent }
   | { ok: false; disk: FileContent | null };
 export interface Requests extends ChatRequests, TaskRequests, NotesRequests, ComputerSettingsRequests, PeopleRequests, RepositoryRequestMethods {
+  prepareChatAttachment: { input: { workspaceId: string; requestId: string; attachment: import('@lucidity/shared').ChatAttachment }; output: string };
+  saveChatAttachment: { input: { workspaceId: string; requestId: string; attachment: import('@lucidity/shared').ChatAttachment }; output: void };
+  readChatAttachment: { input: { workspaceId: string; command: import('@lucidity/shared').AttachmentReadCommand }; output: import('@lucidity/shared').AttachmentReadResult };
+  addRepositoryFolders: { input: void; output: { id: string; path: string }[] };
+  stageDocument: { input: { workspaceId: string; command: import('./documentTypes.js').DocumentStageCommand }; output: { fileId: string; document?: import('./documentTypes.js').UploadedDocument } };
   prepareImages: { input: { workspaceId: string; images: HarnessImage[] }; output: void };
   providerMcpStatus: { input: { workspaceId: string; refresh?: boolean }; output: import('@lucidity/shared').AgentMcpServer[] };
   notificationHealth: { input: void; output: { available: boolean; issue?: 'daemon_updating' } };
+  updateWorktreePlan: { input: { workspaceId: string; update: import('@lucidity/shared').PlanUpdate }; output: import('@lucidity/shared').WorktreePlan };
   conversationOverview: { input: { workspaceId: string; retry?: boolean }; output: ConversationOverviewState };
   messageSource: { input: { workspaceId: string; messageId?: string; source?: ConversationSource }; output: ConversationSourceResult };
   overviewSource: { input: { workspaceId: string; source: ConversationSource }; output: ConversationSourceResult };
@@ -173,10 +187,13 @@ export interface Requests extends ChatRequests, TaskRequests, NotesRequests, Com
   shellStart: { input: { workspaceId: string; command: string }; output: Snapshot };
   shellStop: { input: { workspaceId: string; id: string }; output: Snapshot };
   windowState: { input: void; output: { fullscreen: boolean } };
+  applicationMenu: { input: { id: 'file' | 'edit' | 'view' | 'window'; x: number; y: number }; output: void };
   connection: { input: void; output: ConnectionView };
   signIn: { input: void; output: ConnectionView };
   signOut: { input: void; output: ConnectionView };
   takeControl: { input: void; output: ConnectionView };
+  daemonSetupState: { input: void; output: import('./daemonSetup.js').DaemonSetupState };
+  startDaemonSetup: { input: void; output: import('./daemonSetup.js').DaemonSetupState };
   deviceActivity: { input: { state: import('@lucidity/shared').DeviceActivity }; output: void };
   listDevices: { input: void; output: import('@lucidity/shared').DeviceList };
   renameAccountDevice: { input: { id: string; name: string }; output: void };
@@ -195,6 +212,11 @@ export interface Requests extends ChatRequests, TaskRequests, NotesRequests, Com
   providerModels: {
     input: { workspaceId: string; provider: Provider };
     output: AgentModelOption[];
+  };
+  /** Preview where a repository will be cloned, or clone it and return its Main workspace. */
+  cloneRepository: {
+    input: { source: string; root?: string; plan?: boolean };
+    output: { plan: import('@lucidity/shared').ClonePlan; cloned?: boolean; workspaceId?: string };
   };
   confirmClose: { input: { saved: boolean }; output: void };
   createFile: {
@@ -256,8 +278,8 @@ export interface Requests extends ChatRequests, TaskRequests, NotesRequests, Com
   };
   pastedText: { input: { workspaceId: string; requestId: string; index: number; offset?: number; limit?: number }; output: { text: string; nextOffset?: number } };
   messageImage: { input: { workspaceId: string; requestId: string; steeringId?: string; index: number }; output: string };
-  send: { input: { workspaceId: string; text: string; replyTo?: ConversationSource; images?: HarnessImage[]; files?: HarnessFile[] }; output: Snapshot };
-  steer: { input: { workspaceId: string; text: string; images?: HarnessImage[]; files?: HarnessFile[] }; output: Snapshot };
+  send: { input: { workspaceId: string; text: string; replyTo?: ConversationSource; images?: HarnessImage[]; files?: HarnessFile[]; uploadedFiles?: import('./documentTypes.js').UploadedDocument[] }; output: Snapshot };
+  steer: { input: { workspaceId: string; text: string; images?: HarnessImage[]; files?: HarnessFile[]; uploadedFiles?: import('./documentTypes.js').UploadedDocument[]; queueIfUnavailable?: boolean }; output: Snapshot };
   stop: { input: { workspaceId: string }; output: Snapshot };
   approve: {
     input: { workspaceId: string; approvalId: string; allow: boolean };
@@ -270,7 +292,7 @@ export interface Requests extends ChatRequests, TaskRequests, NotesRequests, Com
   };
   editQueued: {
     input: { workspaceId: string; promptId: string };
-    output: { snapshot: Snapshot; text: string; images?: HarnessImage[]; files?: HarnessFile[] };
+    output: { snapshot: Snapshot; text: string; images?: HarnessImage[]; files?: HarnessFile[]; uploadedFiles?: import('./documentTypes.js').UploadedDocument[] };
   };
   steerQueued: {
     input: { workspaceId: string; promptId: string };
@@ -331,7 +353,7 @@ export type HostEvent =
       kind: 'shell' | 'run';
       exitCode: number;
     }
-  | { type: 'hostError'; message: string; workspaceId?: string; code?: string };
+  | { type: 'hostError'; message: string; workspaceId?: string; code?: string; settled?: boolean };
 export interface DesktopBridge {
   platform: string;
   request<K extends RequestMethod>(

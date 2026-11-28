@@ -1,8 +1,19 @@
 # API certificates are issued with DNS validation before traffic moves.
 api.lucidity.my, lucidity.my, www.lucidity.my {
 	tls /etc/caddy/certs/lucidity-api/fullchain.pem /etc/caddy/certs/lucidity-api/privkey.pem
-	reverse_proxy 127.0.0.1:3001 {
-		flush_interval -1
+	route {
+		@daemonDownloads {
+			host api.lucidity.my
+			path /computer-releases/*
+		}
+		handle @daemonDownloads {
+			import /etc/caddy/lucidity-downloads.caddy
+		}
+		handle {
+			reverse_proxy 127.0.0.1:3001 {
+				flush_interval -1
+			}
+		}
 	}
 }
 
@@ -19,4 +30,28 @@ sync-staging.lucidity.my {
 
 api-sync-staging.lucidity.my {
 	respond "Staging API is stopped." 503
+}
+
+# Serve the new domain from the same process so both domains share relay rooms.
+api.lucidity.build {
+	route {
+		redir /connect-computer https://lucidity.build{uri} 307
+		handle /computer-releases/* {
+			import /etc/caddy/lucidity-downloads.caddy
+		}
+		handle {
+			reverse_proxy 127.0.0.1:3001 {
+				flush_interval -1
+			}
+		}
+	}
+}
+
+lucidity.build {
+	route {
+		rewrite / /about
+		reverse_proxy 127.0.0.1:3001 {
+			flush_interval -1
+		}
+	}
 }

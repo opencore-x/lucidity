@@ -22,7 +22,7 @@ function unavailable(health: ProviderHealth) {
 export class ProviderFallback {
   constructor(
     private readonly deps: {
-      executor: Pick<AgentExecutor, 'run'>;
+      executor: Pick<AgentExecutor, 'run' | 'allowsAutomaticFallback'>;
       enabled: () => boolean;
       provider: () => AgentProvider;
       health: (provider: AgentProvider) => ProviderHealth;
@@ -32,6 +32,7 @@ export class ProviderFallback {
   ) {}
 
   async run(job: string, input: ExecutorRunInput) {
+    const fallbackAllowed = this.deps.executor.allowsAutomaticFallback?.(input) !== false;
     try {
       const result = await this.deps.executor.run({ ...input, automaticFallback: false });
       this.deps.onRun?.(job, null);
@@ -42,6 +43,8 @@ export class ProviderFallback {
       const to = from === 'claude' ? 'codex' : 'claude';
       if (
         !this.deps.enabled() ||
+        !fallbackAllowed ||
+        this.deps.executor.allowsAutomaticFallback?.(input) === false ||
         input.resume ||
         input.signal?.aborted ||
         (reason !== 'login' && reason !== 'allowance') ||

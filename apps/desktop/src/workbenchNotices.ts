@@ -1,5 +1,5 @@
 import type { ConnectionView, Snapshot } from './protocol';
-import { errorText } from './errorText';
+import { CONTROL_UNAVAILABLE_MESSAGE, errorText } from './errorText';
 import { NoticeDiagnostics } from './noticeDiagnostics';
 
 export type NoticeKind = 'computer-update' | 'computer-offline' | 'control' | 'activity-read' | 'activity-update' | 'action' | 'background';
@@ -8,19 +8,24 @@ export interface Notice {
   dismissed: boolean; condition: boolean; failedAction: boolean;
   visibleAt: number; recoveredAt?: number;
   action?: { label: string; run: () => void; disabled?: boolean };
+  /** Background failures only: how often this one has repeated in the current window. */
+  repeats?: number; windowStartedAt?: number;
 }
 const updateMessage = 'Computer update in progress; new work is paused';
-const controlErrors = new Set(['This device is observing. Choose Use here before controlling AI work.', 'Choose “Use on this device” before making changes.']);
 export function computerIssue(error: unknown, code?: string): NoticeKind | undefined {
   const message = errorText(error);
   if (code === 'daemon_updating' || message === updateMessage) return 'computer-update';
   if (code === 'computer_offline' || ['Your paired computer is offline. Your work has not been sent.', 'Your computer is unavailable. Your request has not been sent.'].includes(message)) return 'computer-offline';
-  if (controlErrors.has(message)) return 'control';
+  if (message === CONTROL_UNAVAILABLE_MESSAGE) return 'control';
   return undefined;
 }
 const computerKinds = new Set<NoticeKind>(['computer-update', 'computer-offline']);
 export const NOTICE_GRACE_MS = 2500;
 export const NOTICE_RECOVERY_MS = 5000;
+/** A background failure the person didn't cause is recorded quietly. It becomes a notice only
+ * when the same failure keeps coming back, because the polls and refreshes retry on their own. */
+export const BACKGROUND_REPEATS = 3;
+export const BACKGROUND_WINDOW_MS = 120_000;
 
 /** One episode per issue/scope. Dismissal hides an episode, not its recovery tracking.
  * Time alone never resolves a condition: a successful probe/read must come first. */
@@ -57,7 +62,7 @@ export class WorkbenchNotices {
     if (!existing || occurrence) this.diagnostics.occurrence(item.id, item.kind, item.workspaceId ? 'worktree' : computerKinds.has(item.kind) || item.kind === 'control' ? 'computer' : 'app');
     this.publish();
   }
-  report = (error: unknown, workspaceId?: string, options: { background?: boolean; code?: string } = {}) => {
+  report = (error: unknown, workspaceId?: string, options: { background?: boolean; code?: string; settled?: boolean } = {}) => {
     const message = errorText(error);
     if (!message) { for (const item of this.items) this.diagnostics.event(item.id, 'dismissedAt'); this.items = []; this.publish(); return; }
     if (workspaceId && this.workspaces && !this.workspaces.has(workspaceId)) return;
@@ -66,6 +71,15 @@ export class WorkbenchNotices {
     const computer = computerKinds.has(kind) || kind === 'control';
     if (computer) { this.failures++; this.invalidateComputerRecovery(); }
     const failedAction = !options.background;
+    if (kind === 'background') {
+      const key = JSON.stringify([kind, workspaceId, message]), now = this.now();
+      const existing = this.items.find(item => item.key === key);
+      const fresh = existing?.windowStartedAt === undefined || now - existing.windowStartedAt > BACKGROUND_WINDOW_MS;
+      const repeats = fresh ? 1 : (existing!.repeats ?? 1) + 1;
+      this.upsert({ key, kind, message, workspaceId, condition: false, failedAction: false, repeats,
+        windowStartedAt: fresh ? now : existing!.windowStartedAt, visibleAt: options.settled || repeats >= BACKGROUND_REPEATS ? now : Infinity }, true);
+      return;
+    }
     this.upsert({ key: computer ? kind : JSON.stringify([kind, workspaceId, message]), kind,
       message: kind === 'control' && this.controlling ? 'The request was blocked before reaching your computer. Please try again.'
         : kind === 'computer-update' ? updateMessage : kind === 'computer-offline' && options.background ? 'Reconnecting to your computer…' : message,
@@ -166,6 +180,12 @@ export class WorkbenchNotices {
     this.publish();
   };
   tick = () => {
+    // A quiet background failure that stopped repeating has recovered on its own.
+    for (const item of this.items) if (item.kind === 'background' && item.visibleAt === Infinity &&
+      this.now() - (item.windowStartedAt ?? 0) > BACKGROUND_WINDOW_MS) {
+      this.diagnostics.event(item.id, 'recoveredAt');
+      this.items = this.items.filter(other => other !== item);
+    }
     for (const item of this.items) if (item.recoveredAt !== undefined && this.now() - item.recoveredAt >= NOTICE_RECOVERY_MS)
       this.resolve(item.kind, item.workspaceId);
     if (this.items.some(item => !item.dismissed && item.visibleAt <= this.now() && !this.visible.includes(item))) this.publish();

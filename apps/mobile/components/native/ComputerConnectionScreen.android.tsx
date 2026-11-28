@@ -294,6 +294,7 @@ export function ComputerConnectionScreen({ settings = false }: { settings?: bool
             <Text style={{ ...mutedText, marginLeft: 4 }}>{STALE_PROVIDERS}</Text>
           ) : null}
           <View style={card}>
+            <Pressable accessibilityRole="button" onPress={() => router.push('/provider-accounts' as Href)} style={{ padding: 16, minHeight: 48 }}><Text style={{ color: s.foreground, fontSize: 17 }}>Accounts & assignments</Text></Pressable>
             {PROVIDERS.map((provider, index) => {
               const health = presence.runtime!.providers[provider];
               const label = providerLabel(provider);

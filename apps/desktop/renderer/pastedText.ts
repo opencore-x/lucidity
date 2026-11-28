@@ -1,12 +1,12 @@
 import { FILE_MAX_BYTES } from '@lucidity/shared';
-import type { ComposerFile } from './composerFiles';
+import type { ComposerFile, ComposerInlineFile } from './composerFiles';
 
 export const INLINE_TEXT_LIMIT = 8000;
 export const isPastedTextName = (name: string) => /^Pasted text \(\d+ characters\)\.txt$/.test(name);
 
-export function pastedTextFile(text: string): ComposerFile {
+export function pastedTextFile(text: string): ComposerInlineFile {
   const bytes = new TextEncoder().encode(text);
-  if (bytes.length > FILE_MAX_BYTES) throw new Error('Pasted text is too large. Attach a text file up to 10 MB.');
+  if (bytes.length > FILE_MAX_BYTES) throw new Error('Pasted text exceeds 10 MB. Attach a text file up to 100 MB.');
   let binary = '';
   for (let offset = 0; offset < bytes.length; offset += 8192)
     binary += String.fromCharCode(...bytes.subarray(offset, offset + 8192));
@@ -15,7 +15,7 @@ export function pastedTextFile(text: string): ComposerFile {
 }
 
 export function readPastedText(file: ComposerFile): string | undefined {
-  if (file.mediaType !== 'text/plain' || !isPastedTextName(file.name)) return;
+  if (!('dataBase64' in file) || file.mediaType !== 'text/plain' || !isPastedTextName(file.name)) return;
   try { return new TextDecoder('utf-8', { fatal: true }).decode(Uint8Array.from(atob(file.dataBase64), c => c.charCodeAt(0))); }
   catch { return; }
 }

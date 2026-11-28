@@ -99,22 +99,24 @@ export class MemoryService {
       .filter(m => this.store.allows({ id: m.id, text: m.text, projectId: m.projectId, sourceIds: m.sources }));
     const ranked = selectMemories(eligible, query);
     const selected = ranked.slice(0, 50);
-    const records = await Promise.all(selected.map(async m => {
+    const records = await Promise.all(selected.map(async ({ memory: m, reason }) => {
       const originals: RecallDocument[] = [];
       const memory = await this.bounded<MemoryRecord | undefined>(this.evidence(m, originals), undefined);
-      return { memory, originals };
+      return { memory, originals, reason };
     }));
     if (projectId) await this.sources.project(projectId);
     this.sources.authorize();
     if (revision !== this.store.revision()) return undefined; // A concurrent correction/forget wins over this snapshot.
-    const usable = records.filter((r): r is { memory: MemoryRecord; originals: RecallDocument[] } =>
+    const usable = records.filter((r): r is typeof r & { memory: MemoryRecord } =>
       !!r.memory?.text && ['available', 'unknown'].includes(r.memory.evidenceStatus!));
-    return usable.length ? JSON.stringify({ coverage: 'Pinned and question-relevant private memories; recency fallback when no terms match. Source checks are bounded, not complete.',
+    return usable.length ? JSON.stringify({ coverage: query?.trim()
+        ? 'Pinned preferences and memories that match this question. Unrelated memories are left out, not absent. Source checks are bounded, not complete.'
+        : 'Pinned preferences and the most recent memories, because there was no question to match. Source checks are bounded, not complete.',
       scope: { personal: true, ...(projectId ? { projectId } : {}) },
       omittedRecords: eligible.length - usable.length,
       omittedPinnedRecords: eligible.filter(m => m.pinned && !usable.some(u => u.memory.id === m.id)).length,
       continuation: 'Use read_memory for more records or an explicit project scope.',
-      memories: usable.map(({ memory: m, originals }) => ({ id: m.id, text: m.text, certainty: m.certainty, pinned: m.pinned,
+      memories: usable.map(({ memory: m, originals, reason }) => ({ id: m.id, text: m.text, selectedBecause: reason, certainty: m.certainty, pinned: m.pinned,
         projectId: m.projectId, evidenceStatus: m.evidenceStatus,
         provenance: m.provenance, sources: originals.map(doc => ({ id: doc.id, revision: doc.revision,
           authority: doc.authority, kind: doc.kind, speaker: doc.speaker,
