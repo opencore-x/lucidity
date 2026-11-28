@@ -10,7 +10,7 @@ export async function checkOnboarding({ call, evaluate, click, button, waitFor, 
   const pairedComputer = connection.view.presence.computer;
   settings.update({ computer: null, daemonConnected: false });
   await until(() => evaluate(`document.querySelectorAll('.onboarding-options button')[1].disabled`));
-  assert.equal(await evaluate(`!!document.querySelector('.onboarding-recommended')`), true);
+  assert.equal(await evaluate(`!!document.querySelector('.option-card-emphasis .onboarding-recommendation')`), true);
   assert.match(await evaluate(`document.querySelectorAll('.onboarding-options button')[1].textContent`), /No computer is paired/);
   assert.equal(await evaluate(`document.querySelector('.onboarding-progress [aria-current]').textContent`), '1Choose your computer', 'recommendation does not skip a step or start installation');
   await screenshot('onboarding-no-computer');
@@ -32,7 +32,7 @@ export async function checkOnboarding({ call, evaluate, click, button, waitFor, 
   await button('Back');
   settings.update({ computer: pairedComputer, daemonConnected: false });
   await until(() => evaluate(`!document.querySelectorAll('.onboarding-options button')[1].disabled`));
-  assert.equal(await evaluate(`!!document.querySelector('.onboarding-recommended')`), false, 'offline does not mean absent');
+  assert.equal(await evaluate(`!!document.querySelector('.onboarding-options .option-card-emphasis')`), false, 'offline does not mean absent');
   connection.view.connected = false; settings.update({});
   await until(() => evaluate(`document.querySelectorAll('.onboarding-options button')[1].disabled`));
   assert.match(await evaluate(`document.querySelectorAll('.onboarding-options button')[1].textContent`), /Checking/);
