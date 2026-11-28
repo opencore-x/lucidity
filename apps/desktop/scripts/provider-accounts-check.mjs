@@ -80,7 +80,10 @@ try {
   await until(() => evaluate(`!!document.querySelector('.settings-sidebar nav')`));
   await evaluate(`[...document.querySelectorAll('.settings-sidebar nav button')].find(b=>b.textContent==='AI accounts').click()`);
   await until(() => evaluate(`document.querySelectorAll('.provider-account').length===2`));
-  assert.equal(await evaluate(`document.querySelectorAll('.provider-account-routing select').length`),0,'single accounts show their default status without a redundant picker');
+  const visibleFields = () => evaluate(`[...document.querySelectorAll('.provider-account-settings input, .provider-account-settings select')].filter(field => field.checkVisibility()).length`);
+  assert.match(await evaluate(`document.querySelector('.settings-intro').textContent`), /multiple Claude or Codex accounts/);
+  assert.match(await evaluate(`document.querySelector('.provider-account-assignments > summary').textContent`), /Assign accounts to repositories.*personal account/s);
+  assert.equal(await visibleFields(), 0, 'the first view introduces the actions before showing fields');
   assert.equal(await evaluate(`document.querySelector('.provider-account-assignments').open`),false);
   await writeFile(path.join(output,'accounts-overview.png'), Buffer.from((await call('Page.captureScreenshot')).data,'base64'));
   const button = async label => evaluate(`([...document.querySelectorAll('.provider-account-settings button')].find(b=>(b.getAttribute('aria-label') ?? b.textContent)===${JSON.stringify(label)})).click()`);
@@ -93,8 +96,12 @@ try {
   assert.deepEqual(await evaluate('window.writes.map(c=>c.action)'), ['add','login']);
   await button('Cancel sign-in');
   await until(() => evaluate(`!document.querySelector('.provider-account-settings').textContent.includes('TEST-CODE')`));
-  await select('[aria-label="Default Codex account"]','11111111-1111-4111-8111-111111111111');
-  await until(() => evaluate(`window.accountView.routing.defaults.codex!=='current'`));
+  assert.equal(await visibleFields(), 0, 'adding an account does not expose extra settings fields');
+  await click('[aria-label="Manage Codex account Work"]');
+  await button('Make default');
+  await until(() => evaluate(`document.querySelector('[aria-label="Manage Codex account Work"]').closest('.provider-account').querySelector('.provider-account-default')?.textContent === 'Default'`));
+  assert.equal(await evaluate(`window.accountView.routing.defaults.codex`), '11111111-1111-4111-8111-111111111111');
+  assert.equal(await evaluate(`document.activeElement.getAttribute('aria-label')`), 'Manage Codex account Work');
   await button('Check sign-in for Claude account Current computer account');
   await until(() => evaluate(`document.querySelector('.provider-account-status[data-status="signed-in"]')?.textContent==='Signed in'`));
   await click('[aria-label="Manage Claude account Current computer account"]');

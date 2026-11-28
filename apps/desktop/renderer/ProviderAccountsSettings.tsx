@@ -8,13 +8,14 @@ const providerNames = { claude: 'Claude', codex: 'Codex' } as const;
 const statusLabels = { 'signed-in': 'Signed in', 'sign-in-needed': 'Sign-in needed', unknown: 'Sign-in not checked' } as const;
 type SendAccountCommand = (command: ProviderAccountCommand) => Promise<ProviderAccountsView | null>;
 
-function AccountRow({ account, isDefault, signingIn, disabled, send }: {
-  account: ProviderAccount; isDefault: boolean; signingIn: boolean; disabled: boolean; send: SendAccountCommand;
+function AccountRow({ account, isDefault, signingIn, disabled, send, makeDefault }: {
+  account: ProviderAccount; isDefault: boolean; signingIn: boolean; disabled: boolean; send: SendAccountCommand; makeDefault: () => Promise<ProviderAccountsView | null>;
 }) {
   const { provider, id: accountId } = account;
   const name = providerNames[provider];
   const current = account.source === 'current';
   const check = () => void send({ action: 'check', provider, accountId });
+  const manage = useRef<HTMLElement>(null);
 
   return <li className="provider-account">
     <div className="provider-account-row">
@@ -31,7 +32,7 @@ function AccountRow({ account, isDefault, signingIn, disabled, send }: {
     </div>
     {current && account.status === 'sign-in-needed' && <p className="provider-account-hint">Sign in to {name} on your paired computer, then check again here.</p>}
     <details className="provider-account-manage">
-      <summary aria-label={`Manage ${name} account ${account.label}`}><ChevronRight size={14} aria-hidden="true" />Manage account</summary>
+      <summary ref={manage} aria-label={`Manage ${name} account ${account.label}`}><ChevronRight size={14} aria-hidden="true" />Manage account</summary>
       <div className="provider-account-management">
         <form className="provider-account-rename" onSubmit={event => {
           event.preventDefault();
@@ -43,6 +44,7 @@ function AccountRow({ account, isDefault, signingIn, disabled, send }: {
           <button className="quiet-button" type="submit" disabled={disabled}>Save name</button>
         </form>
         <div className="provider-account-actions">
+          {!isDefault && <button className="quiet-button" disabled={disabled} onClick={async () => { if (await makeDefault()) manage.current?.focus(); }}>Make default</button>}
           {(!current || account.status === 'signed-in') && <button className="quiet-button" disabled={disabled || signingIn} onClick={check}>Check sign-in</button>}
           {!current && <>
             {account.status === 'signed-in' && <button className="quiet-button" disabled={disabled || signingIn} onClick={() => void send({ action: 'login', provider, accountId })}>Sign in again</button>}
@@ -65,9 +67,16 @@ function AccountAssignments({ view, disabled, send, onError }: {
   const [assignment, setAssignment] = useState('codex:current');
   const { rules } = view.routing;
   return <details className="provider-account-assignments">
-    <summary><ChevronRight size={16} aria-hidden="true" />Repository &amp; organization assignments{rules.length > 0 && <span className="provider-account-count">{rules.length}</span>}</summary>
+    <summary>
+      <ChevronRight size={16} aria-hidden="true" />
+      <span className="provider-account-assignment-copy">
+        <span>Assign accounts to repositories</span>
+        <small>Use your work account for work repositories and your personal account for side projects.</small>
+      </span>
+      {rules.length > 0 && <span className="provider-account-count">{rules.length}</span>}
+    </summary>
     <div className="provider-account-assignment-content">
-      <p className="settings-section-description">Choose a different account for a repository or organization. A repository assignment takes priority. Work pauses if its assigned account is unavailable.</p>
+      <p className="settings-section-description">Unassigned repositories use the default account. A repository assignment overrides its organization’s assignment. Work pauses if the assigned account is unavailable.</p>
       {rules.map(rule => <div className="provider-account-rule" key={`${rule.provider}:${rule.scope}:${rule.target}`}>
         <div className="provider-account-copy"><strong>{rule.target}</strong><span>{providerNames[rule.provider]} · {view.accounts.find(a => a.provider === rule.provider && a.id === rule.accountId)?.label ?? 'Account unavailable'}</span></div>
         <button className="quiet-button" disabled={disabled} onClick={() => void send({ action: 'route', revision: view.revision, routing: { ...view.routing, rules: rules.filter(item => item !== rule) } })}>Remove assignment</button>
@@ -162,19 +171,16 @@ export function ProviderAccountsSettings({ computerId, connected, writable }: { 
           <button className="quiet-button" disabled={disabled} onClick={() => void send({ action: 'cancel', loginId: login.id })}>Cancel sign-in</button>
         </div>}
       </div>)}
+      <AccountAssignments view={view} disabled={disabled} send={send} onError={setError} />
       {(Object.keys(providerNames) as Provider[]).map(p => {
         const name = providerNames[p], accounts = view.accounts.filter(account => account.provider === p);
         return <section className="provider-account-group" key={p} aria-labelledby={`provider-heading-${p}`}>
           <h3 id={`provider-heading-${p}`}>{name}</h3>
           <ul>{accounts.map(account => <AccountRow key={account.id} account={account} isDefault={view.routing.defaults[p] === account.id}
+            makeDefault={() => send({ action: 'route', revision: view.revision, routing: { ...view.routing, defaults: { ...view.routing.defaults, [p]: account.id } } })}
             signingIn={view.logins.some(login => login.provider === p && login.accountId === account.id && login.state === 'waiting')} disabled={disabled} send={send} />)}</ul>
-          {accounts.length > 1 && <label className="provider-account-routing"><span>Default account<small>Used for work without an assignment.</small></span>
-            <select aria-label={`Default ${name} account`} disabled={disabled} value={view.routing.defaults[p]} onChange={event => void send({ action: 'route', revision: view.revision, routing: { ...view.routing, defaults: { ...view.routing.defaults, [p]: event.target.value } } })}>
-              {accounts.map(account => <option key={account.id} value={account.id}>{account.label}</option>)}
-            </select></label>}
         </section>;
       })}
-      <AccountAssignments view={view} disabled={disabled} send={send} onError={setError} />
     </>}
   </section>;
 }

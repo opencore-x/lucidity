@@ -25,6 +25,19 @@ scope, identify what it supersedes, and add a repeatable lesson/check when usefu
 Keep this knowledge in reviewed repository commits so every updated checkout can
 use it. Avoid parallel preference lists in private agent memory.
 
+## Teach through the next action
+
+The first view should help someone understand what the screen does, what is
+already set up, and where to start. Show real status and the main action. Use a
+short, concrete example beside an action when its value is hard to infer.
+Reveal fields and advanced choices when someone starts the task. Keep warnings
+and recovery actions visible when they are needed.
+
+In AI accounts, show the Claude and Codex accounts and mark their defaults.
+Make it clear that each provider can have multiple accounts. An assignment
+action can show how work and personal repositories can use different accounts.
+Open the relevant form from that action and keep edits inside account management.
+
 ## References and platform context
 
 Before extending the app's visual design, inspect the [native UI reference](design-references/lucidity-ui.md) and relevant source components. Preserve useful native screenshots with their date, source and capture context using that guide. HTML studies are retained as concepts; the daily planning screen should adapt the selected structure to Expo UI and Lucidity's existing typography, adaptive surfaces and native Liquid Glass controls on iOS.

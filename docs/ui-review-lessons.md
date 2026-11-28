@@ -868,8 +868,9 @@ computer-switch isolation checks when changing the presentation.
 The 28 November AI accounts review found that opening the page exposed edit
 fields and one-option selectors before showing which account each provider uses.
 Show account names, sign-in status and the default on the first screen. Reveal
-rename and disconnect controls on demand, and show a default picker when there
-is a choice. Check both one-account and multiple-account states.
+rename, disconnect and default changes under account management. Show the
+assignment action with a short work and personal example before revealing the
+fields. Check the first view with one account and with several accounts.
 
 ## Keep mobile request navigation compact
 
