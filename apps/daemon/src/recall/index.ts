@@ -1,22 +1,20 @@
 import { recallTerms, type RecallDocument, type RecallQuery, type RecallResult } from '@lucidity/shared';
 import { hit } from './documents.js';
 
-/** Newest order sorts this many of the most relevant matches by date, so weak matches can't crowd them out. */
-const NEWEST_CANDIDATES = 100;
-
 /** Builds the FTS5 expression. Quoted phrases and identifiers that mix letters and digits (a commit
  * such as b932f16) are required; other words are optional and rank matches. Single characters are
- * too common to rank anything and are dropped. */
+ * too common to rank anything and are dropped. A short commit hash also matches the full hash. */
 export function recallMatch(text: string): string | undefined {
   const phrases: string[] = [];
   const rest = text.replace(/"([^"]+)"/g, (_, inner: string) => { phrases.push(inner); return ' '; });
   const quote = (value: string) => `"${value.replaceAll('"', '""')}"`;
   const terms = recallTerms(rest);
   const identifier = (term: string) => term.length >= 4 && /\p{N}/u.test(term) && /\p{L}/u.test(term);
+  const commit = (term: string) => /^[0-9a-f]{7,39}$/.test(term);
   const required = [
-    ...phrases.map(phrase => (phrase.toLowerCase().match(/[\p{L}\p{N}_-]+/gu) ?? []).join(' ')).filter(Boolean),
-    ...terms.filter(identifier),
-  ].map(quote);
+    ...phrases.map(phrase => (phrase.toLowerCase().match(/[\p{L}\p{N}_-]+/gu) ?? []).join(' ')).filter(Boolean).map(quote),
+    ...terms.filter(identifier).map(term => commit(term) ? `${quote(term)}*` : quote(term)),
+  ];
   const optional = terms.filter(term => !identifier(term) && term.length > 1).map(quote);
   if (!required.length) return optional.length ? optional.join(' OR ') : undefined;
   return required.join(' AND ') + (optional.length ? ` AND (${[...optional, ...required].join(' OR ')})` : '');
@@ -92,12 +90,11 @@ export class RecallIndex {
       FROM recall_fts JOIN recall_documents d ON d.id=recall_fts.id
       WHERE recall_fts MATCH ? AND (? IS NULL OR repo=?) AND (? IS NULL OR project=?) AND (? IS NULL OR conversation=?)
       AND (?=0 OR json_extract(d.document,'$.kind')='message')`;
-    const rows = query.order === 'newest'
-      ? this.db.prepare(`WITH relevant AS (${matching} ORDER BY bm25(recall_fts), d.id LIMIT ${NEWEST_CANDIDATES})
-          SELECT document, excerpt FROM relevant ORDER BY
-          julianday(COALESCE(json_extract(document,'$.recordedAt'),json_extract(document,'$.savedAt'))) DESC, row DESC LIMIT ? OFFSET ?`)
-        .all(...filters, query.limit + 1, query.offset)
-      : this.db.prepare(`${matching} ORDER BY bm25(recall_fts), d.id LIMIT ? OFFSET ?`).all(...filters, query.limit + 1, query.offset);
+    // Newest pages through every qualifying match: a later correction must never fall out of reach.
+    const order = query.order === 'newest'
+      ? "julianday(COALESCE(json_extract(d.document,'$.recordedAt'),json_extract(d.document,'$.savedAt'))) DESC, d.rowid DESC"
+      : 'bm25(recall_fts), d.id';
+    const rows = this.db.prepare(`${matching} ORDER BY ${order} LIMIT ? OFFSET ?`).all(...filters, query.limit + 1, query.offset);
     return {
       hits: rows.slice(0, query.limit).map((r: { document: string; excerpt: string }) => {
         const { text: _, ...document } = JSON.parse(r.document) as RecallDocument;
