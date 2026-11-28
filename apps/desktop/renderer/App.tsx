@@ -1789,7 +1789,9 @@ export function App({ active = true, modeSwitcher, personalContent, onActivateCo
         {errors.filter(notice => (!notice.kind.startsWith('activity-') || (notice.workspaceId === wsId && ui.right && watchActivity)) &&
           !(notice.kind === 'activity-update' && errors.some(item => item.kind === 'activity-read' && item.workspaceId === notice.workspaceId)) &&
           !(notice.kind === 'activity-read' && errors.some(item => item.kind === 'computer-update' || item.kind === 'computer-offline')) &&
-          !(notice.kind === 'computer-offline' && errors.some(item => item.kind === 'computer-update'))).map(notice => <InlineNotice key={notice.id}
+          !(notice.kind === 'computer-offline' && errors.some(item => item.kind === 'computer-update')) &&
+          // The composer already says the computer is offline or reconnecting; only a rejected action needs a notice.
+          !(notice.kind === 'computer-offline' && !notice.failedAction)).map(notice => <InlineNotice key={notice.id}
           className={notice.kind.startsWith('activity-') ? 'activity-notice' : 'error-toast'} text={notice.message}
           pending={notice.kind === 'computer-offline'} onDismiss={() => dismissError(notice.id)}
           dismissLabel={notice.kind.startsWith('activity-') ? 'Dismiss summary notice' : 'Dismiss message'}

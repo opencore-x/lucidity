@@ -7,6 +7,8 @@ import { uuidv7 } from 'uuidv7';
 import { RuntimeStore, conversationKey } from '../runtimeStore.js';
 import { WorkspaceRegistry } from '../coding/workspaceRegistry.js';
 import { ConversationRecall } from './conversations.js';
+import { recallContext } from './context.js';
+import type { RecallReadResult } from '@lucidity/shared';
 
 function fixture() {
   const root = mkdtempSync(join(tmpdir(), 'recall-'));
@@ -147,5 +149,51 @@ test('original messages retain speakers and distinct saved timestamps, including
     const read = f.recall.read(imported.id, imported.revision);
     assert.equal(read.status, 'available');
     if (read.status === 'available') assert.equal(read.document.speaker, 'assistant');
+  } finally { f.close(); }
+});
+
+test('quoted phrases and identifiers constrain search, and newest orders only relevant matches', () => {
+  const f = fixture();
+  try {
+    const phrase = f.add('The corruption came from selector 0 being reused as the background.');
+    f.add('The selector moved to 1 after the 0 check.');
+    const commit = f.add('Fixed in b932f16 by guarding the allocator.');
+    f.add('Allocator notes without the commit.');
+    for (let n = 0; n < 30; n++) f.add(`Later status 0 of ${n}`);
+    const quoted = f.recall.search({ query: '"selector 0"', order: 'newest', messagesOnly: true, limit: 5 });
+    assert.deepEqual(quoted.hits.map(h => h.location.source?.requestId), [phrase], 'only the exact phrase matches');
+    const identified = f.recall.search({ query: 'allocator b932f16', order: 'newest', messagesOnly: true, limit: 5 });
+    assert.deepEqual(identified.hits.map(h => h.location.source?.requestId), [commit], 'an identifier is required');
+    const loose = f.recall.search({ query: 'selector 0', order: 'newest', messagesOnly: true, limit: 5 });
+    assert.ok(loose.hits.every(h => /selector/.test(h.excerpt)), 'a lone 0 is too common to match on its own');
+    assert.equal(f.recall.search({ query: '"unbalanced quote' }).hits.length, 0);
+  } finally { f.close(); }
+});
+
+test('newest reaches a later correction behind many older exact matches, and a short hash finds the full one', () => {
+  const f = fixture();
+  try {
+    for (let n = 0; n < 105; n++) f.add(`selector 0 ${n}`);
+    const correction = f.add('Correction after more testing: the selector 0 overlap came back on the second screen and still needs the allocator guard.');
+    const newest = f.recall.search({ query: '"selector 0"', order: 'newest', messagesOnly: true, limit: 5 });
+    assert.equal(newest.hits[0]!.location.source?.requestId, correction, 'the latest exact match comes first however it ranks');
+    const full = f.add('Fixed in b932f16fdb023c30e3049c9ddef75254b4e7b0f3 by guarding the allocator.');
+    f.add('Unrelated fix in b932f17aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.');
+    const short = f.recall.search({ query: 'allocator b932f16', limit: 5 });
+    assert.deepEqual(short.hits.map(h => h.location.source?.requestId), [full]);
+  } finally { f.close(); }
+});
+
+test('automatic recall keeps a quoted phrase whole', async () => {
+  const f = fixture();
+  try {
+    const phrase = f.add('Selector 0 was reused as the background and corrupted the screen.');
+    const other = f.add('Selector 1 is fixed now after the reset.');
+    const packet = JSON.parse((await recallContext({ search: input => f.recall.search(input), read: async (id, revision) => f.recall.read(id, revision) as RecallReadResult }, 'Was "selector 0" fixed?', 'org-a/same-name', () => {}))!);
+    assert.equal(packet.searches[0].query, '"selector 0"');
+    const ids = packet.evidence.filter((e: any) => e.relation === 'match').map((e: any) => e.id);
+    const byRequest = (requestId: string) => f.recall.search({ query: requestId === phrase ? 'background' : 'reset' }).hits[0]!.id;
+    assert.ok(ids.includes(byRequest(phrase)));
+    assert.ok(!ids.includes(byRequest(other)), 'a message about selector 1 is not a match');
   } finally { f.close(); }
 });
