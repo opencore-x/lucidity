@@ -1,3 +1,8 @@
 .repository-folder-add { padding: 18px 22px; border-top: 1px solid var(--line); }
 .repository-folder-add > button { display: inline-flex; align-items: center; gap: 8px; }
 .repository-folder-add p { margin: 10px 0 0; color: var(--muted); font-size: 12px; line-height: 1.5; }
+.repository-folder-selection { margin-top: 14px; padding: 12px 14px; border: 1px solid var(--line); border-radius: 8px; }
+.repository-folder-selection ul { margin: 0; padding: 0; list-style: none; display: grid; gap: 8px; }
+.repository-folder-selection li { display: flex; align-items: center; gap: 8px; font-size: 13px; overflow-wrap: anywhere; }
+.repository-folder-selection li svg { flex: none; color: var(--muted); }
+.repository-folder-selection p { margin-top: 6px; }

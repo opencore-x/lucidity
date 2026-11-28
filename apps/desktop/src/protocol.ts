@@ -169,11 +169,17 @@ export interface FileDiff {
 export type SaveResult =
   | { ok: true; file: FileContent }
   | { ok: false; disk: FileContent | null };
+export type RepositoryFolderScan = {
+  accountId: string;
+  computerId: string;
+  folders: { name: string; path: string }[];
+} & ({ status: 'scanning' } | { status: 'complete'; count: number } | { status: 'failed'; message: string });
 export interface Requests extends ChatRequests, TaskRequests, NotesRequests, ComputerSettingsRequests, PeopleRequests, RepositoryRequestMethods {
   prepareChatAttachment: { input: { workspaceId: string; requestId: string; attachment: import('@lucidity/shared').ChatAttachment }; output: string };
   saveChatAttachment: { input: { workspaceId: string; requestId: string; attachment: import('@lucidity/shared').ChatAttachment }; output: void };
   readChatAttachment: { input: { workspaceId: string; command: import('@lucidity/shared').AttachmentReadCommand }; output: import('@lucidity/shared').AttachmentReadResult };
   addRepositoryFolders: { input: void; output: { id: string; path: string }[] | null };
+  repositoryFolderScan: { input: void; output: RepositoryFolderScan | null };
   stageDocument: { input: { workspaceId: string; command: import('./documentTypes.js').DocumentStageCommand }; output: { fileId: string; document?: import('./documentTypes.js').UploadedDocument } };
   prepareImages: { input: { workspaceId: string; images: HarnessImage[] }; output: void };
   providerMcpStatus: { input: { workspaceId: string; refresh?: boolean }; output: import('@lucidity/shared').AgentMcpServer[] };
@@ -340,6 +346,7 @@ export type HostEvent =
   | { type: 'windowState'; fullscreen: boolean }
   | { type: 'command'; command: DesktopCommand }
   | { type: 'connection'; connection: ConnectionView }
+  | { type: 'repositoryFolderScan'; scan: RepositoryFolderScan }
   | { type: 'prepareClose' }
   | { type: 'snapshot'; snapshot: Snapshot }
   | {

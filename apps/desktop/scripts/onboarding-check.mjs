@@ -100,8 +100,13 @@ export async function checkOnboarding({ call, evaluate, click, button, waitFor, 
   await button('Add folder');
   await until(() => folderCalls() === 1);
   await until(() => evaluate(`document.querySelector('.repository-folder-add [role=status]')?.textContent.includes('Looking for Git repositories')`));
+  assert.equal(await evaluate(`document.querySelector('.repository-folder-selection li')?.textContent`), 'Projects');
+  await screenshot('onboarding-folder-scan');
   await button('Open Lucidity'); await waitFor('.welcome');
   finishFolderScan();
+  await click('.sidebar [aria-label="Open repository"]');
+  await until(() => evaluate(`document.querySelector('.repository-picker .repository-folder-selection [role=status]')?.textContent.includes('2 repositories available')`));
+  assert.equal(await evaluate(`document.querySelector('.repository-picker .repository-folder-selection li')?.textContent`), 'Projects');
   assert.equal(await evaluate(`localStorage.getItem('desktop-onboarding:fixture')`), 'done');
   await call('Page.reload'); await waitFor('.mode-switcher');
   assert.equal(await evaluate(`!!document.querySelector('.onboarding')`), false);

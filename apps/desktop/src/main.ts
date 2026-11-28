@@ -69,6 +69,7 @@ const icon = path.join(__dirname, process.platform === 'win32' ? '../assets/icon
 let window: BrowserWindow | undefined;
 let connection: DesktopConnection;
 let workbench: RemoteWorkbench;
+let repositoryFolders: RepositoryFolders;
 let tasks: TaskService;
 let people: PeopleService;
 let chat: ChatService;
@@ -326,12 +327,9 @@ app.whenReady().then(async () => {
       if (method === 'reviewDevices') { await connection.devices.reviewed((input as { through: string }).through); await connection.listDevices(); return; }
       if (method === 'renameDevice') return connection.renameDevice((input as { name: string })?.name);
       if (method === 'chooseRepository') return openRepository();
+      if (method === 'repositoryFolderScan') return repositoryFolders.scan;
       if (method === 'addRepositoryFolders') {
-        const local = new LocalWorkspaceReader();
-        const folders = new RepositoryFolders({ view: () => connection.view,
-          choose: async () => (await dialog.showOpenDialog(window!, { title: 'Choose folders to scan', buttonLabel: 'Scan folders', properties: ['openDirectory', 'multiSelections'] })).filePaths,
-          add: (id, paths) => local.addRepositories(id, paths, true) });
-        const result = await folders.choose();
+        const result = await repositoryFolders.choose();
         if (result?.length) void workbench.refresh().catch(() => {});
         return result;
       }
@@ -394,6 +392,11 @@ app.whenReady().then(async () => {
       openBrowser: openExternal,
       emit: (event) => { broadcast(event); if (event.type === 'connection') workbench?.reconcile(); },
     });
+    const localRepositories = new LocalWorkspaceReader();
+    repositoryFolders = new RepositoryFolders({ view: () => connection.view,
+      choose: async () => (await dialog.showOpenDialog(window!, { title: 'Choose folders to scan', buttonLabel: 'Scan folders', properties: ['openDirectory', 'multiSelections'] })).filePaths,
+      add: (id, paths) => localRepositories.addRepositories(id, paths, true),
+      changed: scan => broadcast({ type: 'repositoryFolderScan', scan }) });
     daemonSetup = new DesktopDaemonSetup({ payload: path.join(process.resourcesPath, 'daemon-setup'),
       retained: path.join(homedir(), '.lucidity', 'desktop-bootstrap'), managed: path.join(homedir(), '.lucidity', 'managed'),
       apiUrl: (!app.isPackaged && process.env.LUCIDITY_CODE_API) || 'https://api.lucidity.my', view: () => connection.view });

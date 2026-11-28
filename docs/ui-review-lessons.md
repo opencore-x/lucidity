@@ -866,6 +866,8 @@ matching local identity and authenticated ready host before choosing folders.
 Describe folder selection as optional and explain that choosing a parent folder
 scans for Git repositories in the background. Tell users their configured
 repositories are already available.
+Show the selected folders as soon as the picker closes. Keep the folder names
+visible with the scan result when the user opens the repository picker later.
 
 
 ## Keep settings diagnostics behind a readable overview
