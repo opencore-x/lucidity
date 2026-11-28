@@ -442,7 +442,7 @@ export function App({ active = true, modeSwitcher, personalContent, onActivateCo
   useEffect(() => {
     if (!api) {
       setError(
-        'Open Lucidity Code through the desktop app to access your paired computer.',
+        'Open Lucidity Build through the desktop app to access your paired computer.',
       );
       return;
     }
@@ -912,7 +912,7 @@ export function App({ active = true, modeSwitcher, personalContent, onActivateCo
     >
       <header className="titlebar">
         <div className="titlebar-sidebar">
-          {modeSwitcher?.(() => setModal('appearance')) ?? <div className="brand" role="img" aria-label="Lucidity Code" title="Lucidity Code"><BrandMark size={14} /></div>}
+          {modeSwitcher?.(() => setModal('appearance')) ?? <div className="brand" role="img" aria-label="Lucidity Build" title="Lucidity Build"><BrandMark size={14} /></div>}
         </div>
         <div className="window-actions">
           {active && ws && <>

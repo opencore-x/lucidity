@@ -25,7 +25,7 @@ export function storePackageConfig({ identity, application, resources, output, e
     artifactName: `Lucidity-Store-${identity.packageVersion}-\${arch}.appx`,
     win: { target: 'appx', signExecutable: false, signAndEditExecutable: false },
     appx: { identityName: identity.identityName, publisher: identity.publisher,
-      publisherDisplayName: identity.publisherDisplayName, applicationId: 'Lucidity', displayName: 'Lucidity',
+      publisherDisplayName: identity.publisherDisplayName, applicationId: 'Lucidity', displayName: 'Lucidity Build',
       setBuildNumber: false, electronUpdaterAware: false, backgroundColor: 'transparent',
       minVersion: '10.0.19041.0', maxVersionTested: '10.0.19045.0', languages: ['en-US'],
       capabilities: ['internetClient', 'runFullTrust'] },

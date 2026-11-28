@@ -102,7 +102,7 @@ This unsigned test installer may show an unknown-publisher warning.
 1. Run 1-Sign-in-Codex.cmd and complete your own provider sign-in.
 2. Run 2-Connect-Computer.cmd. Connect this PC to your Lucidity account,
    select Codex, and keep the agent window open after setup.
-3. Open Lucidity Code and sign in to the same Lucidity account.
+3. Open Lucidity Build and sign in to the same Lucidity account.
 4. Try a small test repository, then continue from your phone.
 
 Use Start-Agent.cmd later if the agent window has closed. Do not start a

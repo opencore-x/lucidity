@@ -34,7 +34,7 @@ import { applicationMenu } from './menu.js';
 import { FileDeliveryStore } from './deliveryStore.js';
 import { developmentOrigin } from './development.js';
 import { browserLink } from './messageLinks.js';
-import { applicationIdentity } from './applicationIdentity.js';
+import { applicationIdentity, desktopDisplayName } from './applicationIdentity.js';
 import { popupApplicationMenu, windowChrome } from './windowsChrome.js';
 import { RepositoryFolders } from './repositoryFolders.js';
 import { LocalWorkspaceReader } from './localWorkspace.js';
@@ -174,7 +174,7 @@ async function createWindow() {
     height: 960,
     minWidth: 1000,
     minHeight: 650,
-    title: identity.name,
+    title: desktopDisplayName,
     show: process.env.LUCIDITY_CODE_TEST_HIDE !== '1',
     backgroundColor: '#202020',
     // Vibrancy needs an alpha-backed window from creation. Changing only the
@@ -369,6 +369,7 @@ app.whenReady().then(async () => {
       return callHost(method, input);
     },
   );
+  app.setAboutPanelOptions({ applicationName: desktopDisplayName });
   Menu.setApplicationMenu(Menu.buildFromTemplate(applicationMenu(process.platform,
     command => broadcast({ type: 'command', command }),
   )));
@@ -388,7 +389,7 @@ app.whenReady().then(async () => {
       release: __LUCIDITY_CODE_RELEASE_ID__ ?? undefined,
       apiUrl: (!app.isPackaged && process.env.LUCIDITY_CODE_API) || 'https://api.lucidity.my',
       webUrl: (!app.isPackaged && process.env.LUCIDITY_CODE_WEB) || 'https://lucidity.my',
-      name: `Lucidity Code on ${hostname()}`.slice(0, 120),
+      name: `Lucidity Build on ${hostname()}`.slice(0, 120),
       encryption,
       openBrowser: openExternal,
       emit: (event) => { broadcast(event); if (event.type === 'connection') workbench?.reconcile(); },
@@ -443,7 +444,7 @@ app.whenReady().then(async () => {
     await createWindow();
     startDesktopAppUpdates(diagnostic);
   } catch (error) {
-    dialog.showErrorBox('Lucidity Code could not start', String(error));
+    dialog.showErrorBox('Lucidity Build could not start', String(error));
     app.quit();
   }
 });
@@ -471,7 +472,7 @@ function requestClose() {
         type: 'warning',
         message: 'The editor is not responding.',
         detail:
-          'Lucidity Code could not confirm that the latest drafts were saved. You can keep waiting or close the app now.',
+          'Lucidity Build could not confirm that the latest drafts were saved. You can keep waiting or close the app now.',
         buttons: ['Keep waiting', 'Close now'],
         defaultId: 0,
         cancelId: 0,

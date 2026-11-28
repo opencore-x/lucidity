@@ -1,4 +1,4 @@
-# Lucidity Code continuity
+# Lucidity Build continuity
 
 Updated 11 November 2026. Live task status belongs to the Lucidity task service.
 

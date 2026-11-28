@@ -43,11 +43,13 @@ export function installerConfig({ desktop, application, output, electronVersion,
     },
     nsis: { oneClick: true, perMachine: false, allowElevation: false, deleteAppDataOnUninstall: false,
       // These filenames share a directory even though the channels have separate app IDs.
-      shortcutName: windowsTester ? 'Lucidity (Tester)' : 'Lucidity' },
+      shortcutName: windowsTester ? 'Lucidity Build (Tester)' : 'Lucidity Build',
+      uninstallDisplayName: windowsTester ? 'Lucidity Build (Tester)' : 'Lucidity Build' },
     mac: {
       target: ['dmg', 'zip'], icon: path.join(desktop, 'assets/icon.icns'),
       category: 'public.app-category.developer-tools', hardenedRuntime: true,
       notarize: !unsignedTest,
+      extendInfo: { CFBundleName: 'Lucidity Build', CFBundleDisplayName: 'Lucidity Build' },
       // These native files are signed and verified before the inventory is sealed.
       // Re-signing them here would change the bytes referenced by the release.
       ...(daemonSetup ? { signIgnore: ['[/]Contents[/]Resources[/]daemon-setup(?:[/]|$)'] } : {}),

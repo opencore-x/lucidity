@@ -96,8 +96,8 @@ Native acceptance uses an isolated desktop profile and disposable paired agent. 
 ## Opt-in unsigned Windows tester channel
 
 For the user-authorized Windows trial, `package:installer win32 x64 --windows-tester`
-builds **Lucidity Code Tester**. It has its own NSIS identity, shortcuts, profile and
-updater cache; installing it does not replace Lucidity Code. Sign in once in the
+builds **Lucidity Build (Tester)**. It has its own NSIS identity, shortcuts, profile and
+updater cache. It installs alongside Lucidity Build. Sign in once in the
 tester app. It uses the `windows-tester` prerelease tag in the public binary-only
 repository and `tester-win32-x64.yml`, never the stable/latest feed. Keep this
 release marked prerelease and `--latest=false`. The old unsigned Lucidity Code

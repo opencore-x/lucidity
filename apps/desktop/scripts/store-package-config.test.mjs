@@ -29,6 +29,8 @@ test('Store conversion matches the pinned builder and cannot inherit NSIS delive
   assert.equal(config.appx.electronUpdaterAware, false);
   assert.equal(config.appx.setBuildNumber, false);
   assert.equal(config.appx.publisher, identity.publisher);
+  assert.equal(config.appx.displayName, 'Lucidity Build');
+  assert.equal(config.appx.applicationId, 'Lucidity');
   assert.deepEqual(config.appx.capabilities, ['internetClient', 'runFullTrust']);
   assert.equal(config.executableName, 'Lucidity Code');
   const require = createRequire(import.meta.url);

@@ -361,7 +361,7 @@ export class RemoteWorkbench {
     await this.deliver(item);
   }
   private doctorProblem(problem: DoctorProgress['problem']) {
-    if (problem === 'unknown_client') return 'Update Lucidity Code on this device to continue. Your command is saved.';
+    if (problem === 'unknown_client') return 'Update Lucidity Build on this device to continue. Your command is saved.';
     if (problem === 'startup') return 'Your computer restored its previous version. Your command is saved for recovery.';
     if (problem === 'verification') return 'The computer update could not be verified. Your command is saved.';
     if (problem === 'live_capability') return 'Your computer could not confirm command support. Your command is saved.';
