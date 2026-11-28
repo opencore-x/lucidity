@@ -26,6 +26,7 @@ import { NAV_THEME } from '../../lib/theme';
 import { BAR_RESERVED, BAR_SAFE_AREA_OVERLAP, TAB_BAR_BOTTOM_PADDING } from '../../components/tabbar/barGeometry';
 import { PILL_HEIGHT } from '../../components/tabbar/theme';
 import { useComputerDraftStore } from '../../stores/computerDraftStore';
+import type { AskMessage } from '../../hooks/useLucidAsk';
 import type { ComposerImage } from '../../lib/imageAttachments';
 const Stack = createNativeStackNavigator();
 const client = new QueryClient();
@@ -80,9 +81,9 @@ function Chat({ navigation, route }: any) {
     })();
     return () => { current = false; };
   }, [queuedImage, draftKey]);
-  const [messages, setMessages] = React.useState<any[]>(() => state === 'History'
-    ? Array.from({ length: 30 }, (_, i) => ({ id: `history-${i}`, role: 'user', state: 'done', text: `Earlier message ${i}. Review the keyboard and keep the draft while scrolling.` }))
-    : queuedImage ? Array.from({ length: 3 }, (_, i) => [
+  const [messages, setMessages] = React.useState<AskMessage[]>(() => state === 'History'
+    ? Array.from({ length: 30 }, (_, i): AskMessage => ({ id: `history-${i}`, role: 'user', state: 'done', text: `Earlier message ${i}. Review the keyboard and keep the draft while scrolling.` }))
+    : queuedImage ? Array.from({ length: 3 }, (_, i): AskMessage[] => [
       { id: `prompt-${i}`, role: 'user', text: `Queued request ${i + 1}: review the pending changes and preserve this draft.` },
       { id: `queued-${i}`, role: 'lucid', text: '', state: 'queued', requestId: `receipt-${i}` },
     ]).flat() : []);
@@ -134,7 +135,7 @@ function Chat({ navigation, route }: any) {
             composerRole="code"
             onSubmit={(text, images) =>
               setMessages([
-                { id: 'preview-user', role: 'user', text, images: images?.map(image => image.uri), state: 'done' },
+                { id: 'preview-user', role: 'user', text, images: images?.map(({ uri }) => ({ uri })), state: 'done' },
               ])
             }
             topInset={insets.top + 44}

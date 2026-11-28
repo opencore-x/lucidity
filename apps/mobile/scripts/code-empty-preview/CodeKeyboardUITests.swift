@@ -136,7 +136,7 @@ final class CodeKeyboardUITests: XCTestCase {
       XCTAssertLessThanOrEqual(field.frame.maxY, controls.frame.minY, "Draft must end above controls: \(app.debugDescription)")
       send.tap()
       let sentText = text.trimmingCharacters(in: .whitespacesAndNewlines)
-      XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label == %@", sentText)).firstMatch.waitForExistence(timeout: 10))
+      XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label == %@", sentText)).firstMatch.waitForExistence(timeout: 10), app.debugDescription)
       XCTAssertTrue(image.waitForNonExistence(timeout: 5), "The attachment draft must clear after sending")
       app.navigationBars.buttons.element(boundBy: 0).tap()
       app.buttons["Appearance"].tap()
