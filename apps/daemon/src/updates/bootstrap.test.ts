@@ -283,22 +283,37 @@ async function migrationFixture(run: (f: {
   journal(): UpdateJournal;
 }) => Promise<void>, platform: 'darwin' | 'linux' = 'darwin') {
   return fixture(async ({ config, catalog, fetch, publish }) => {
-    const prepared = await prepareUpdateBootstrap(config, { fetch });
-    const servicePath = join(config.directory, platform === 'linux' ? 'linux-updater.service' : 'test-updater.plist');
-    const definition = (node: string, supervisorEntry: string, configPath: string) => updateServicePlan({
-      platform, home: config.directory, node, supervisorEntry, configPath, logs: join(config.directory, 'logs'), uid: 501,
-    }).contents;
-    const original = definition(process.execPath, prepared.supervisorEntry, prepared.configPath);
-    await writeFile(servicePath, original, { mode: 0o600 });
-    const next = await publish('0.11.0');
-    const request = { schema: 1 as const, currentConfig: prepared.configPath, previousNode: process.execPath, candidate: { ...config, release: next } };
-    await run({ request, original, catalog,
-      options: { daemonDirectory: join(config.directory, 'test-daemon'), servicePath, definition, assertUnloaded: async () => {},
-        ...(platform === 'linux' ? linuxBootstrapService({ home: config.directory, directory: config.directory,
-          logs: join(config.directory, 'logs'), daemonDirectory: join(config.directory, 'test-daemon') },
-          async (_command, args) => ({ stdout: `Id=${args[2]}\nLoadState=not-found\nActiveState=inactive\nSubState=dead\n` })) : {}), fetch },
-      journal: () => new UpdateJournal(join(config.directory, 'journal'), { ...config.release, channel: config.channel }),
-    });
+    // Model the private, operator-provisioned tools required by migration. Hosted
+    // CI Node/npm may belong to root or be group-writable; never chmod that install.
+    const originalNode = process.execPath;
+    const tools = join(config.directory, 'test-tools');
+    await mkdir(tools, { recursive: true, mode: 0o700 });
+    const node = join(tools, process.platform === 'win32' ? 'node.exe' : 'node');
+    await copyFile(originalNode, node, constants.COPYFILE_FICLONE);
+    await chmod(node, 0o700);
+    config.npmCli = join(tools, 'npm.mjs');
+    await writeFile(config.npmCli, `await import(${JSON.stringify(pathToFileURL(npmCli!).href)});`, { mode: 0o600 });
+    // Tests in this file are serial. The replacement has the running executable's
+    // exact bytes, and real version probes still execute it through the guard.
+    process.execPath = node;
+    try {
+      const prepared = await prepareUpdateBootstrap(config, { fetch });
+      const servicePath = join(config.directory, platform === 'linux' ? 'linux-updater.service' : 'test-updater.plist');
+      const definition = (node: string, supervisorEntry: string, configPath: string) => updateServicePlan({
+        platform, home: config.directory, node, supervisorEntry, configPath, logs: join(config.directory, 'logs'), uid: 501,
+      }).contents;
+      const original = definition(process.execPath, prepared.supervisorEntry, prepared.configPath);
+      await writeFile(servicePath, original, { mode: 0o600 });
+      const next = await publish('0.11.0');
+      const request = { schema: 1 as const, currentConfig: prepared.configPath, previousNode: process.execPath, candidate: { ...config, release: next } };
+      await run({ request, original, catalog,
+        options: { daemonDirectory: join(config.directory, 'test-daemon'), servicePath, definition, assertUnloaded: async () => {},
+          ...(platform === 'linux' ? linuxBootstrapService({ home: config.directory, directory: config.directory,
+            logs: join(config.directory, 'logs'), daemonDirectory: join(config.directory, 'test-daemon') },
+            async (_command, args) => ({ stdout: `Id=${args[2]}\nLoadState=not-found\nActiveState=inactive\nSubState=dead\n` })) : {}), fetch },
+        journal: () => new UpdateJournal(join(config.directory, 'journal'), { ...config.release, channel: config.channel }),
+      });
+    } finally { process.execPath = originalNode; }
   });
 }
 
