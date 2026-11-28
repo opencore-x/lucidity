@@ -21,7 +21,9 @@ test('Mac signing refuses debugger entitlements and unreviewed inventory before 
   t.after(() => rm(root, { recursive: true, force: true }));
   const bundle = path.join(root, 'bundle'); await mkdir(bundle);
   const files: Record<string, string> = {};
+  const claude = 'lucidity/node_modules/@anthropic-ai/claude-agent-sdk-darwin-arm64/claude';
   const content: Record<string, Buffer> = { node: Buffer.from('cffaedfe00000000', 'hex'),
+    [claude]: Buffer.from('cffaedfe00000000', 'hex'),
     'lucidity/dist/index.js': Buffer.from('fixture'), 'npm/bin/npm-cli.js': Buffer.from('fixture'),
     'lucidity/package.json': Buffer.from(JSON.stringify({ name: '@opencorelabs/lucidity', lucidityUpdate: { protocol: 1 } })) };
   for (const [file, bytes] of Object.entries(content)) {
@@ -40,6 +42,7 @@ test('Mac signing refuses debugger entitlements and unreviewed inventory before 
     identity: 'Developer ID Application: Fixture', team: 'AAAAAAAAAA', entitlements: { node: plist } };
   const output = path.join(root, 'signed');
   await assert.rejects(signMacDaemonSetup(config, output), /debugger/);
+  await assert.rejects(signMacDaemonSetup({ ...config, entitlements: { [claude]: plist, node: plist } }, output), /upstream Claude Code entitlements/);
   await assert.rejects(stat(output), /ENOENT/);
   await assert.rejects(signMacDaemonSetup({ ...config, bundle: { ...config.bundle, manifestSha256: '0'.repeat(64) } }, output), /reviewed bundle/);
 });

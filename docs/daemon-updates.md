@@ -1395,15 +1395,17 @@ From `apps/desktop`, run `node --import tsx scripts/sign-daemon-setup.ts CONFIG.
 OUTPUT_DIRECTORY` on macOS. Inputs are the reviewed `bundle` directory/digest,
 the full Developer ID Application `identity`, its ten-character `team`, and an
 `entitlements` map from native payload paths to absolute reviewed plist paths.
-Node requires an explicit entitlement file; supply appropriate runtime
-entitlements for other JIT executables such as the bundled Claude binary.
+Node requires an explicit entitlement file. The bundled Claude Code executable
+keeps the entitlements and signature from Anthropic’s published binary.
 Debugger attachment (`com.apple.security.get-task-allow`) is refused. Do not copy
 development entitlements into distribution inputs without review.
 
-The tool verifies and copies the original payload, identifies Mach-O executables
-and libraries by their headers, signs each with hardened runtime and a secure
-timestamp, verifies Developer ID/team requirements, then seals the changed
-inventory. The original input is preserved and failed output is removed. Pack
+The tool verifies and copies the original payload and identifies Mach-O executables
+and libraries by their headers. It preserves the pinned `claude` executable at
+the exact Darwin SDK package paths and verifies its Anthropic Developer ID and
+code identifier. It signs the other native files with the Lucidity Developer ID,
+then verifies hardened runtime and secure timestamps before sealing the inventory.
+The original input is preserved and failed output is removed. Pack
 runtime archives from this signed result, assemble the platform matrix, then
 finalize the installer payload. Signing after finalization is refused because it
 would invalidate the archive declaration.

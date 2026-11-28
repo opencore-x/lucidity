@@ -8,6 +8,9 @@ import { DaemonSetupManifestSchema, DesktopDaemonSetup } from '../src/daemonSetu
 
 const exec = promisify(execFile);
 const magic = new Set(['feedface', 'cefaedfe', 'feedfacf', 'cffaedfe', 'cafebabe', 'bebafeca', 'cafebabf', 'bfbafeca']);
+const upstreamClaudeTeam = 'Q6L2SF6YDW';
+const upstreamClaudePaths = new Set(['arm64', 'x64'].map(arch =>
+  `lucidity/node_modules/@anthropic-ai/claude-agent-sdk-darwin-${arch}/claude`));
 const configSchema = z.object({
   bundle: z.object({ directory: z.string().refine(path.isAbsolute), manifestSha256: z.string().regex(/^[a-f0-9]{64}$/) }).strict(),
   identity: z.string().regex(/^Developer ID Application: .+/), team: z.string().regex(/^[A-Z0-9]{10}$/),
@@ -31,9 +34,16 @@ export async function verifyMacDaemonSignatures(directory: string, files: string
   if (process.platform !== 'darwin' || !/^[A-Z0-9]{10}$/.test(team)) throw Error('Mac signing requires a target team on macOS');
   const native = await nativePayloadFiles(directory, files);
   if (!native.includes('node')) throw Error('Setup must include a native Node executable');
-  const requirement = `anchor apple generic and certificate 1[field.1.2.840.113635.100.6.2.6] exists and certificate leaf[field.1.2.840.113635.100.6.1.13] exists and certificate leaf[subject.OU] = "${team}"`;
+  for (const file of files) {
+    if (upstreamClaudePaths.has(file) && !native.includes(file)) throw Error(`Expected native Claude Code: ${file}`);
+  }
+  const developerId = 'anchor apple generic and certificate 1[field.1.2.840.113635.100.6.2.6] exists and certificate leaf[field.1.2.840.113635.100.6.1.13] exists';
   for (const file of native) {
     const full = path.join(directory, file);
+    const upstream = upstreamClaudePaths.has(file);
+    const signingTeam = upstream ? upstreamClaudeTeam : team;
+    const identifier = upstream ? ' and identifier "com.anthropic.claude-code"' : '';
+    const requirement = `${developerId} and certificate leaf[subject.OU] = "${signingTeam}"${identifier}`;
     await exec('/usr/bin/codesign', ['--verify', '--strict', '-R', `=${requirement}`, full]);
     const { stderr } = await exec('/usr/bin/codesign', ['--display', '--verbose=4', full]);
     if (!/flags=.*\bruntime\b/.test(stderr) || !/^Timestamp=/m.test(stderr))
@@ -59,6 +69,7 @@ export async function signMacDaemonSetup(input: unknown, destination: string) {
   const native = await nativePayloadFiles(source, Object.keys(manifest.files));
   if (!native.includes('node') || !config.entitlements.node) throw Error('Supply reviewed Node entitlements');
   for (const [file, plist] of Object.entries(config.entitlements)) {
+    if (upstreamClaudePaths.has(file)) throw Error(`Cannot change upstream Claude Code entitlements: ${file}`);
     if (!native.includes(file)) throw Error(`Entitlements target is not native payload code: ${file}`);
     const { stdout } = await exec('/usr/bin/plutil', ['-convert', 'json', '-o', '-', plist]);
     const entitlements = JSON.parse(stdout);
@@ -77,7 +88,8 @@ export async function signMacDaemonSetup(input: unknown, destination: string) {
     }
     await writeFile(path.join(output, 'manifest.json'), raw, { flag: 'wx' });
     await verifier(output).verifyPayload();
-    for (const file of native) {
+    const signedFiles = native.filter(file => !upstreamClaudePaths.has(file));
+    for (const file of signedFiles) {
       const target = path.join(output, file), entitlements = config.entitlements[file];
       await chmod(target, 0o755);
       await exec('/usr/bin/codesign', ['--force', '--sign', config.identity, '--timestamp', '--options', 'runtime',
@@ -87,6 +99,7 @@ export async function signMacDaemonSetup(input: unknown, destination: string) {
     await verifyMacDaemonSignatures(output, Object.keys(manifest.files), config.team);
     await writeFile(path.join(output, 'manifest.json'), `${JSON.stringify(manifest, null, 2)}\n`);
     const verified = await verifier(output).verifyPayload();
-    return { directory: output, manifestSha256: verified.id, signedFiles: native, team: config.team };
+    return { directory: output, manifestSha256: verified.id, signedFiles,
+      preservedFiles: native.filter(file => upstreamClaudePaths.has(file)), team: config.team };
   } catch (error) { await rm(output, { recursive: true, force: true }); throw error; }
 }
