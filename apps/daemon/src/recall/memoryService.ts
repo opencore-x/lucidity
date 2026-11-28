@@ -1,6 +1,6 @@
 import { mkdirSync, renameSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { MemoryCommandSchema, recallTerms, type MemoryRecord, type MemoryResult, type RecallReadResult, type RecallDocument } from '@lucidity/shared';
+import { MemoryCommandSchema, type MemoryRecord, type MemoryResult, type RecallReadResult, type RecallDocument } from '@lucidity/shared';
 import { MemoryStore } from './memories.js';
 import { selectMemories } from './memorySelection.js';
 
@@ -109,7 +109,7 @@ export class MemoryService {
     if (revision !== this.store.revision()) return undefined; // A concurrent correction/forget wins over this snapshot.
     const usable = records.filter((r): r is typeof r & { memory: MemoryRecord } =>
       !!r.memory?.text && ['available', 'unknown'].includes(r.memory.evidenceStatus!));
-    return usable.length ? JSON.stringify({ coverage: query && recallTerms(query).length
+    return usable.length ? JSON.stringify({ coverage: query?.trim()
         ? 'Pinned preferences and memories that match this question. Unrelated memories are left out, not absent. Source checks are bounded, not complete.'
         : 'Pinned preferences and the most recent memories, because there was no question to match. Source checks are bounded, not complete.',
       scope: { personal: true, ...(projectId ? { projectId } : {}) },
