@@ -16,7 +16,7 @@ import './renderer/styles.css'; import './renderer/settings.css';
 const connection = { auth: 'signed-in', account: { id: 'fixture-user' }, connected: true, presence: { daemonConnected: true, readOnly: false, computer: { id: 'fixture-computer', name: 'Test computer' } } };
 const config = { chatProvider:'claude', codeProvider:'codex', briefingTime:'08:00', weeklyReview:true, weeklyReviewDay:0, weeklyReviewTime:'18:00', delivery:'stdout', machineName:'Test computer', timezone:null, capabilities:{tasks:false,memory:false,automations:false}, agentMode:'off', shellCwd:'/fixture', repos:[], hasOauthToken:false };
 window.accountView = { revision: 0, accounts: ['claude','codex'].map(provider=>({provider,id:'current',label:'Current computer account',source:'current',status:'unknown'})), routing:{defaults:{claude:'current',codex:'current'},rules:[]},logins:[] };
-window.writes=[]; window.failAccounts=false;
+window.writes=[]; window.failAccounts=false; window.claudeConnected=true;
 Object.defineProperty(navigator, 'clipboard', { value: { async writeText(value) { window.copiedCommand = value; } } });
 window.lucidityCode = { platform:'darwin', subscribe(listener){ window.connectionEvent=listener; return ()=>{}; }, async request(method,input){
  if(method==='connection')return connection;
@@ -24,7 +24,14 @@ window.lucidityCode = { platform:'darwin', subscribe(listener){ window.connectio
  if(method==='providerAccounts'){
   if(window.failAccounts)throw Error('Fixture computer unavailable');
   const c=input.command, v=window.accountView;
-  if(c.action!=='list')window.writes.push(c);
+  if(c.action!=='list'){
+    if(window.blockWrites)throw Error('This action is not supported by the connected relay.');
+    window.writes.push(c);
+  }
+  if(c.action==='list' && c.inspectCurrent)for(const current of v.accounts.filter(a=>a.id==='current')){
+    if(current.provider==='codex' || window.claudeConnected)Object.assign(current,{status:'signed-in',identity:current.provider+'@example.test',plan:current.provider==='claude'?'Claude Max':undefined});
+    else current.status='sign-in-needed';
+  }
   if(c.action==='add')v.accounts.push({id:'11111111-1111-4111-8111-111111111111',provider:c.provider,label:c.label,source:c.directory?'existing':'managed',status:'unknown'});
   if(c.action==='rename')v.accounts.find(a=>a.provider===c.provider&&a.id===c.accountId).label=c.label;
   if(c.action==='check' && c.provider==='claude' && !window.claudeConnected)Object.assign(v.accounts.find(a=>a.provider===c.provider&&a.id===c.accountId),{status:'sign-in-needed'});
@@ -92,9 +99,16 @@ try {
   const button = async label => evaluate(`([...document.querySelectorAll('.provider-account-settings button')].find(b=>(b.getAttribute('aria-label') ?? b.textContent)===${JSON.stringify(label)})).click()`);
   const text = async (selector,value) => evaluate(`(()=>{const e=document.querySelector(${JSON.stringify(selector)});Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(e,${JSON.stringify(value)});e.dispatchEvent(new Event('input',{bubbles:true}));})()`);
   const select = async (selector,value) => evaluate(`(()=>{const e=document.querySelector(${JSON.stringify(selector)});e.value=${JSON.stringify(value)};e.dispatchEvent(new Event('change',{bubbles:true}));})()`);
-  assert.match(await evaluate(`document.querySelector('.settings-computer-status').textContent`), /Test computer/);
-  assert.equal(await evaluate(`[...document.querySelectorAll('.provider-account-option')].every(e => Math.abs(e.offsetWidth-e.offsetHeight) <= 1)`), true);
-  await button('Check sign-in for Claude account Current computer account');
+  assert.equal(await evaluate(`!!document.querySelector('.settings-computer-status')`), false);
+  const cardSizes = await evaluate(`[...document.querySelectorAll('.provider-account-options .option-card')].map(e => [e.offsetWidth, e.offsetHeight])`);
+  assert.equal(cardSizes.length, 2);
+  assert.ok(cardSizes.every(([width, height]) => Math.abs(width - height) <= 1), JSON.stringify(cardSizes));
+  assert.equal(await evaluate(`document.querySelector('.provider-account-options').getBoundingClientRect().bottom < document.querySelector('.provider-account-group').getBoundingClientRect().top`), true);
+  assert.match(await evaluate(`document.querySelector('.provider-account-copy').textContent`), /claude@example.test.*Claude Max/);
+  assert.match(await evaluate(`document.querySelector('.provider-account-options').textContent`), /Connect a second Claude account/);
+  assert.deepEqual(await evaluate('window.writes'), []);
+  await evaluate(`window.claudeConnected=false; delete window.accountView.accounts[0].identity;`);
+  await button('Refresh accounts');
   await until(() => evaluate(`document.querySelector('.provider-account-status')?.textContent === 'Signed out'`));
   await button('Copy command');
   assert.equal(await evaluate('window.copiedCommand'), 'claude auth login');
@@ -110,20 +124,21 @@ try {
   await until(() => evaluate(`document.querySelector('.provider-account-name strong')?.textContent==='example@example.test'`));
   assert.match(await evaluate(`document.querySelector('.provider-account-copy').textContent`), /Claude Max/);
   assert.equal(await evaluate(`document.querySelector('.provider-account-status').textContent`), 'Connected');
-  await click('[aria-label="Manage Claude account Current computer account"]');
+  await click('[aria-label="Rename Claude account Terminal account"]');
   await text('input[aria-label="Claude account name"]','Personal');
   await button('Save name');
   await until(() => evaluate(`document.querySelector('.provider-account-copy')?.textContent.includes('Personal')`));
   await evaluate(`window.claudeConnected=false`);
-  await button('Check sign-in for Claude account Personal');
+  await button('Refresh accounts');
   await until(() => evaluate(`document.querySelector('.provider-account-status')?.textContent==='Sign-in needed'`));
-  assert.match(await evaluate(`document.querySelector('.provider-account-copy').textContent`), /Last connected as example@example.test/);
+  assert.match(await evaluate(`document.querySelector('.provider-account-copy').textContent`), /example@example.test/);
   assert.equal(await evaluate(`document.querySelector('.provider-account-copy').textContent.includes('Claude Max')`), false);
 
   await button('Codex');
   assert.equal(await visibleFields(), 0, 'switching providers closes the previous profile controls');
-  await button('Check sign-in for Codex account Current computer account');
   await until(() => evaluate(`document.querySelector('.provider-account-status')?.textContent==='Connected'`));
+  assert.match(await evaluate(`document.querySelector('.provider-account-copy').textContent`), /codex@example.test/);
+  assert.match(await evaluate(`document.querySelector('.provider-account-options').textContent`), /Connect a second Codex account/);
   await click('.provider-account-option-primary');
   await text('#provider-add-account input[placeholder="Work or Personal"]','Work');
   await evaluate(`document.querySelector('#provider-add-account').requestSubmit()`);
@@ -132,11 +147,12 @@ try {
   await button('Cancel sign-in');
   await until(() => evaluate(`!document.querySelector('.provider-account-settings').textContent.includes('TEST-CODE')`));
   assert.equal(await visibleFields(), 0, 'adding an account does not expose extra settings fields');
-  await click('[aria-label="Manage Codex account Work"]');
+  assert.match(await evaluate(`document.querySelector('.provider-account-options').textContent`), /Connect a third Codex account/);
+  await click('[aria-label="Actions for Codex account Work"]');
   await button('Make default');
-  await until(() => evaluate(`document.querySelector('[aria-label="Manage Codex account Work"]').closest('.provider-account').querySelector('.provider-account-default')?.textContent === 'Default'`));
+  await until(() => evaluate(`document.querySelector('[aria-label="Rename Codex account Work"]').closest('.provider-account').querySelector('.provider-account-default')?.textContent === 'Default'`));
   assert.equal(await evaluate(`window.accountView.routing.defaults.codex`), '11111111-1111-4111-8111-111111111111');
-  assert.equal(await evaluate(`document.activeElement.getAttribute('aria-label')`), 'Manage Codex account Work');
+  await until(() => evaluate(`document.activeElement.getAttribute('aria-label') === 'Rename Codex account Work'`));
   await click('.provider-account-assignments > summary');
   await text('input[placeholder="github.com/acme"]','github.com/flowbi');
   await select('.provider-account-assignment-content label:last-of-type select','codex:11111111-1111-4111-8111-111111111111');
@@ -153,7 +169,14 @@ try {
   assert.equal(await evaluate(`(()=>{const e=document.querySelector('.settings-scroll');return e.scrollWidth<=e.clientWidth+1})()`),true,'narrow zoomed settings must not overflow horizontally');
   assert.equal(await evaluate(`!!document.querySelector('.settings-save-bar')`),false,'account settings do not require restarting Lucid');
   await writeFile(path.join(output,'accounts-desktop.png'), Buffer.from((await call('Page.captureScreenshot')).data,'base64'));
+  await evaluate('window.blockWrites=true');
+  await button('Rename Codex account Work');
+  await text('input[aria-label="Codex account name"]','Office');
+  await button('Save name');
+  await until(() => evaluate(`document.querySelector('.provider-account-settings').textContent.includes('Account changes require a relay update.')`));
+  assert.equal(await evaluate(`document.querySelector('[aria-label="Refresh accounts"]').disabled`), false, 'old relays may still serve passive reads');
+  assert.equal(await evaluate(`document.querySelector('.provider-account-option-primary').disabled`), true);
   await evaluate(`window.connectionEvent({type:'connection',connection:{auth:'signed-out',connected:false}})`);
   await until(() => evaluate(`!document.querySelector('.provider-account-settings')`));
-  console.log('AI accounts: square options, current Claude sign-in, copy, expiry and retry, account identity, Codex login/cancel, defaults, assignments, refresh recovery, shrink and sign-out passed with synthetic accounts.');
+  console.log('AI accounts: shared square cards, passive sign-in detection, ordinals, Claude and Codex sign-in, rename, defaults, assignments, older relay handling, narrow layout and sign-out passed.');
 } finally { socket?.close(); const exited = new Promise(resolve => chrome.once('exit', resolve)); chrome.kill(); await exited; server.close(); await rm(profile, {recursive: true, force: true, maxRetries: 4, retryDelay: 200}); }

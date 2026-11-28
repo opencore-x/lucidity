@@ -10,9 +10,10 @@ its native credentials and history.
 
 - Desktop: Settings > AI accounts.
 - Mobile: Your computer > AI providers > Accounts & assignments.
-- Desktop shows the selected provider’s default account first, with its last
-  checked sign-in state and provider-reported identity and plan when available.
-  **Check sign-in** verifies the profile on the paired computer.
+- Desktop puts the sign-in choices above a compact account list. Opening or
+  refreshing the page reads both terminal sign-ins on the paired computer
+  without enrolling either identity or changing routing. The list shows the
+  provider-reported identity and plan when available.
 - Give an account a label, then choose a new sign-in or an existing profile folder
   on the paired computer. Labels do not establish company membership. The
   provider-reported identity appears separately after verification.
@@ -23,7 +24,7 @@ its native credentials and history.
   existing CLI login first. If it is signed out, Lucidity runs the bundled
   `auth login --claudeai` command on the paired computer and verifies the profile
   when the command completes. **Copy command** lets you run `claude auth login`
-  in Terminal on that same computer and check the profile afterward. Separate
+  in Terminal on that same computer and refresh the account list afterward. Separate
   Claude accounts continue to use separate profile folders.
 - Login has waiting, complete, failed, cancelled and expired states. Challenges
   expire after ten minutes and are held in memory, not the profile registry.

@@ -865,15 +865,14 @@ the main pane's left edge, outside the sidebar and native window controls. Check
 expanded diagnostics at narrow widths and app zoom, and retain copy/clear and
 computer-switch isolation checks when changing the presentation.
 
-The 28 November AI accounts review found that opening the page exposed edit
-fields and one-option selectors before showing which account each provider uses.
-Show account names, sign-in status and the default on the first screen. Reveal
-rename, disconnect and default changes under account management. Show the
-assignment action with a short work and personal example before revealing the
-fields. Check the first view with one account and with several accounts.
-When switching providers, key the account row by provider and profile ID.
-Claude and Codex both use the ID `current`. The desktop browser fixture checks
-that changing providers closes the previous provider’s management fields.
+The AI accounts review put the setup choices above the account list and removed
+the repeated computer banner. Reuse the onboarding option-card styles. Keep
+identity, status, refresh and rename in the list, with secondary actions behind
+the row menu. Check labels with one account and with several accounts. When
+switching providers, key each row by provider and profile ID. Claude and Codex
+both use the ID `current`. The browser fixture checks both existing sign-ins
+appear on open, switching providers closes the previous provider’s editing
+controls, and an older relay can still serve read-only status.
 
 ## Keep mobile request navigation compact
 
