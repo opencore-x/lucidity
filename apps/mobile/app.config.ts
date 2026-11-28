@@ -54,9 +54,32 @@ const iCloudVaultPlugin: [string, { container: string; name: string }] = [
 ];
 
 const clerkPublishableKey = process.env.EXPO_PUBLIC_CLERK_PUBLISHABLE_KEY;
-if (APP_ENV === 'production' && !clerkPublishableKey?.startsWith('pk_live_')) {
-  throw new Error('Production mobile builds require a live Clerk publishable key.');
+const apiUrl = process.env.EXPO_PUBLIC_API_URL;
+const hostedApiUrl = process.env.EXPO_PUBLIC_HOSTED_API_URL;
+const roomOverride = process.env.EXPO_PUBLIC_ROOM_API_URL;
+const buildApiUrl = 'https://api.lucidity.build';
+const usesBuildDomain = !devVariant && [apiUrl, hostedApiUrl, roomOverride].some(
+  url => url?.replace(/\/+$/, '') === buildApiUrl,
+);
+if (!devVariant) {
+  if (!clerkPublishableKey?.startsWith('pk_live_')) {
+    throw new Error('Production mobile builds require a live Clerk publishable key.');
+  }
+  if (usesBuildDomain && hostedApiUrl !== buildApiUrl) {
+    throw new Error('Set EXPO_PUBLIC_HOSTED_API_URL to https://api.lucidity.build for the domain cutover.');
+  }
+  if (hostedApiUrl && (apiUrl !== hostedApiUrl || (roomOverride && roomOverride !== hostedApiUrl))) {
+    throw new Error('Use the same hosted API URL for REST, the relay, and Live Activities in production builds.');
+  }
+  if (usesBuildDomain) {
+    const clerkFrontend = Buffer.from(clerkPublishableKey.slice('pk_live_'.length), 'base64').toString();
+    if (clerkFrontend !== 'clerk.lucidity.build$') {
+      throw new Error('lucidity.build production builds require the matching Clerk publishable key.');
+    }
+  }
 }
+// Keep updates for the old Clerk domain off the new binaries and vice versa.
+const runtimeDomainSuffix = usesBuildDomain ? '-lucidity-build' : '';
 
 // Local Xcode/Gradle builds derive their build number from Git unless explicitly overridden.
 // EAS cloud builds use remote version management and autoIncrement in eas.json. The cloud
@@ -130,12 +153,12 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
   // above is deliberately separate, since a release with no native change should not strand
   // updates for builds that could have taken them.
   // DocumentPicker adds native file selection for chat attachments on Android.
-  runtimeVersion: '8-android-chat-artifacts',
+  runtimeVersion: `8-android-chat-artifacts${runtimeDomainSuffix}`,
   ios: {
     // App-owned collection declarations survive clean prebuilds. SDK reason APIs still merge in.
     privacyManifests,
     // The app-owned privacy manifest requires a new native iOS build.
-    runtimeVersion: iCloudVaultEnabled ? '13-icloud-live-activity' : '13-live-activity',
+    runtimeVersion: `${iCloudVaultEnabled ? '13-icloud-live-activity' : '13-live-activity'}${runtimeDomainSuffix}`,
     supportsTablet: true,
     bundleIdentifier: bundleId,
     buildNumber: iosBuildNumber,
@@ -272,7 +295,8 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
     taskSyncEnabled: process.env.EXPO_PUBLIC_TASK_SYNC_ENABLED === '1',
     notesStorage: iCloudVaultEnabled ? 'icloud' : 'local',
     clerkPublishableKey,
-    apiUrl: process.env.EXPO_PUBLIC_API_URL,
+    apiUrl,
+    hostedApiUrl,
     // Read by lib/keychain.ts, which shares the API key with App Intents through the group.
     appGroup,
     // The branch and commit a release build or OTA update was made from, shown in Settings.
