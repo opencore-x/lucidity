@@ -23,6 +23,22 @@ its native credentials and history.
   expire after ten minutes and are held in memory, not the profile registry.
   Lucidity never asks for a provider password or MFA secret.
 
+## Claude CLI sign-in proposal, 28 November 2026
+
+The proposed release flow is to let users sign in through the official Claude Code CLI on their paired computer, then connect the existing profile in Lucidity. Most intended users already have Claude subscriptions, so a Claude Console API key is out of scope for this flow. Asking Anthropic for approval was deferred. The sign-in flow above describes the current implementation.
+
+Conductor documents a **CLI auth** option for an existing Claude Code login and says it runs native Claude Code through the Agent SDK. Anthropic says the previously announced subscription billing changes were paused. Any product-specific approvals remain unverified. [Conductor setup](https://www.conductor.build/docs/guides/providers#claude-code) · [Conductor SDK disclosure](https://www.conductor.build/blog/claude-subscription-update) · [Anthropic billing update](https://support.claude.com/en/articles/15036540-use-the-claude-agent-sdk-with-your-claude-plan)
+
+Anthropic describes preinstalling or running Claude Code under the Commercial Terms, with the executable as published, its built-in authentication methods available and usage billed directly to each user. Users may sign in to the unmodified binary with their own subscription. The Agent SDK guidance separately requires prior approval for third-party developers to offer Claude login or rate limits through their products. Whether that covers Lucidity’s use of an existing CLI profile through the SDK remains open. [Claude Code terms](https://code.claude.com/docs/en/legal-and-compliance#can-customers-offer-claude-code-in-their-products) · [Authentication rules](https://code.claude.com/docs/en/legal-and-compliance#authentication-and-credential-use) · [Agent SDK guidance](https://code.claude.com/docs/en/agent-sdk/overview#get-started)
+
+The retained Lucidity 0.2.0 Mac installers passed Apple notarization after Lucidity re-signed the bundled Claude Code 2.1.332 executable from Agent SDK 0.3.332. The upstream Apple Silicon SDK executable was verified locally with Anthropic’s Developer ID signature, hardened runtime and a secure timestamp. For the next packaging pass, preserve the vendor signature and test notarization on the complete installer. This still needs verification on the exact Apple Silicon and Intel artifacts. [Apple’s notarization requirements](https://developer.apple.com/documentation/security/notarizing-macos-software-before-distribution/)
+
+### Proposed AI accounts page
+
+- **Claude Code** shows the detected profile and its sign-in status. If signed out, use **Sign in on Mac mini** as the instruction heading, using the paired computer’s name. Show the command `claude auth login` with **Copy command** and **Check sign-in**. Users run the command and finish sign-in on that computer. If Claude Code is missing, link to Anthropic’s install instructions.
+- Once detected, show the provider-confirmed account identity when available and offer **Use this account**. Claude Code owns the credentials. Lucidity can check status with `claude auth status` and keep a reference to the profile. Keep **Connect another profile** as a secondary action. Show **Sign-in needed** if a connected profile expires. [Claude CLI reference](https://code.claude.com/docs/en/cli-reference)
+- **Codex** keeps its **Sign in with ChatGPT** flow. Keep default-account selectors and repository or organization assignments below the provider rows.
+
 ## Account selection
 
 Select each provider's default account. Save `github.com/flowbi` against Work Codex
