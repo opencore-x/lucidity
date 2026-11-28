@@ -100,6 +100,7 @@ test('response timeouts identify the operation without exposing file contents or
 test('timeout retry eligibility is limited to explicit reads', () => {
   const reads: HarnessRequestInput[] = [
     { id, kind: 'repos' }, { id, kind: 'getConfig' },
+    { id, kind: 'provider-accounts', command: { action: 'list', inspectCurrent: true } },
     { id, kind: 'attachment-session' },
     { id, kind: 'attachment-read', command: { attachmentId: id, requestId: id, offset: 0, length: 1 } },
     { id, kind: 'workspaces', command: { action: 'history', repoId: 'repo', checkout: true } },
@@ -109,6 +110,7 @@ test('timeout retry eligibility is limited to explicit reads', () => {
   const mutations: HarnessRequestInput[] = [
     { id, kind: 'code', repoId: 'repo', prompt: 'Change code' },
     { id, kind: 'steer', targetId: id, prompt: 'Change direction' },
+    { id, kind: 'provider-accounts', command: { action: 'check', provider: 'claude', accountId: 'current' } },
     { id, kind: 'workspaces', command: { action: 'history', repoId: 'repo', checkout: true, open: true } },
     { id, kind: 'workspaces', command: { action: 'save-model-settings', repoId: 'repo', checkout: true } },
     { id, kind: 'workspaces', command: { action: 'refresh-title', repoId: 'repo', workerId: id } },

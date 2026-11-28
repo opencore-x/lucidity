@@ -74,6 +74,32 @@ test('login challenges are cancellable, profiles stay isolated and failed verifi
   await assert.rejects(service.command({ action: 'login', provider: 'codex', accountId: 'current' }), /Add account/);
 });
 
+test('opening account settings inspects both terminal sign-ins without binding their identities', async t => {
+  const store = fixture(t);
+  const checked: string[] = [];
+  let signedIn = true;
+  const service = new ProviderAccountService(store, {
+    async check(provider, _directory, current) {
+      assert.equal(current, true);
+      checked.push(provider);
+      return signedIn ? { key: provider, label: `${provider}@example.test` } : null;
+    },
+    async login() {},
+  });
+  const command = { action: 'list', inspectCurrent: true } as const;
+  const [view, concurrent] = await Promise.all([service.command(command), service.command(command)]);
+  assert.deepEqual(checked.sort(), ['claude', 'codex']);
+  assert.deepEqual(concurrent, view);
+  assert.deepEqual(view.accounts.map(account => account.identity), ['claude@example.test', 'codex@example.test']);
+  assert.equal(view.revision, 0);
+  assert.equal(store.get('claude', 'current').identityKey, undefined);
+  assert.equal(store.get('codex', 'current').identityKey, undefined);
+  assert.equal((await service.command({ action: 'list' })).accounts[0]?.status, 'signed-in');
+  signedIn = false;
+  assert.equal((await service.command(command)).accounts[0]?.status, 'sign-in-needed');
+  assert.equal(store.get('claude', 'current').status, 'unknown');
+});
+
 test('current Claude sign-in verifies its native profile and keeps its routing', async t => {
   const store = fixture(t);
   const identity = { key: 'native-account', label: 'person@example.test', plan: 'Claude Max' };

@@ -7,19 +7,46 @@ import { ProviderAccountStore, AccountPolicyError } from './store.js';
 
 type Provider = ProviderAccount['provider'];
 type Login = ProviderAccountsView['logins'][number];
+type AccountIdentity = { key: string; label: string; plan?: string };
 class AccountSignInRequired extends AccountPolicyError {}
 export interface AccountDriver {
-  check(provider: Provider, directory: string, current: boolean): Promise<{ key: string; label: string; plan?: string } | null>;
+  check(provider: Provider, directory: string, current: boolean): Promise<AccountIdentity | null>;
   login(provider: Provider, directory: string, update: (patch: Partial<Login>) => void, signal: AbortSignal, current: boolean): Promise<void>;
 }
 
 /** Login challenges are transient and returned only through the authenticated computer room. */
 export class ProviderAccountService {
   private logins = new Map<string, { view: Login; abort: AbortController }>();
+  private inspected = new Map<Provider, AccountIdentity | null | undefined>();
+  private inspecting = new Map<Provider, Promise<void>>();
   constructor(readonly store: ProviderAccountStore, private driver: AccountDriver,
     private reset: (provider: Provider, id: string) => Promise<void> = async () => {}) {}
   signingIn(provider: Provider, id: string) { return [...this.logins.values()].some(l => l.view.provider === provider && l.view.accountId === id && l.view.state === 'waiting'); }
-  view(): ProviderAccountsView { return { ...this.store.view(), logins: [...this.logins.values()].map(l => ({ ...l.view })) }; }
+  view(): ProviderAccountsView {
+    const view = this.store.view();
+    const accounts = view.accounts.map(account => {
+      const { provider, id } = account;
+      if (id !== 'current' || !this.inspected.has(provider) || this.signingIn(provider, id)) return account;
+      const identity = this.inspected.get(provider);
+      const bound = this.store.get(provider, id).identityKey;
+      if (identity === undefined) return { ...account, status: 'unknown' as const };
+      if (!identity || (bound && bound !== identity.key)) return { ...account, status: 'sign-in-needed' as const };
+      return { ...account, status: 'signed-in' as const, identity: identity.label, plan: identity.plan };
+    });
+    return { ...view, accounts, logins: [...this.logins.values()].map(l => ({ ...l.view })) };
+  }
+  private inspectCurrent(provider: Provider): Promise<void> {
+    if (this.signingIn(provider, 'current')) return Promise.resolve();
+    const existing = this.inspecting.get(provider);
+    if (existing) return existing;
+    const inspection = this.driver.check(provider, this.store.directory(provider, 'current'), true).catch(() => undefined).then(identity => {
+      if (this.inspecting.get(provider) !== inspection) return;
+      this.inspecting.delete(provider);
+      this.inspected.set(provider, identity);
+    });
+    this.inspecting.set(provider, inspection);
+    return inspection;
+  }
   async verify(provider: Provider, id: string, signal?: AbortSignal) {
     try {
       signal?.throwIfAborted();
@@ -32,11 +59,19 @@ export class ProviderAccountService {
       this.store.unavailable(provider, id, error instanceof AccountPolicyError ? 'sign-in-needed' : 'unknown');
       if (error instanceof AccountPolicyError) throw error;
       throw new AccountPolicyError('Could not verify this account. Check sign-in in AI providers before continuing.');
+    } finally {
+      if (id === 'current') {
+        this.inspected.delete(provider);
+        this.inspecting.delete(provider);
+      }
     }
   }
   async command(raw: ProviderAccountCommand): Promise<ProviderAccountsView> {
     const command = ProviderAccountCommandSchema.parse(raw);
-    if (command.action === 'list') return this.view();
+    if (command.action === 'list') {
+      if (command.inspectCurrent) await Promise.all([this.inspectCurrent('claude'), this.inspectCurrent('codex')]);
+      return this.view();
+    }
     if (command.action === 'route') this.store.route(command.revision, command.routing);
     else if (command.action === 'cancel') {
       const login = this.logins.get(command.loginId);
