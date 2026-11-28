@@ -44,7 +44,7 @@ interface Conversation {
   shellLoading?: Promise<void>;
   shellReadAt?: number;
   project?: ReturnType<typeof createConversationProjector>;
-  pendingSteering?: { targetId: string; instruction: NonNullable<ConversationRun['steering']>[number] };
+  pendingSteering?: { targetId: string; instruction: NonNullable<ConversationRun['steering']>[number]; confirming?: boolean };
 }
 interface Receipt { resolve(): void; reject(error: Error): void; timer: ReturnType<typeof setTimeout> }
 type Repo = Extract<HarnessResponse, { kind: 'repos' }>['repos'][number];
@@ -283,7 +283,8 @@ export class RemoteWorkbench {
         ? mergeRun(run, { ...run, steering: [steering.instruction] }) : run), entry.legacy, entry.workspace.provider);
     const computer = this.connection.view.presence?.computer?.name || 'your computer';
     if (steering) view.messages = view.messages.map(message => message.id === `${steering.instruction.id}:user`
-      ? { ...message, delivery: { id: steering.instruction.id, retryable: false, label: `Sending to ${computer}…` } } : message);
+      ? { ...message, delivery: { id: steering.instruction.id, retryable: false,
+        label: steering.confirming ? `Checking that ${computer} received this…` : `Sending to ${computer}…` } } : message);
     const overlays: typeof view.messages = [];
     for (const item of pending) {
       if (isShellDelivery(item)) {
@@ -315,6 +316,22 @@ export class RemoteWorkbench {
     return view;
   }
   private get shellAvailable() { return this.connection.view.presence?.runtime?.features.includes('shell-commands') ?? false; }
+  /** Read history a few times for a correction whose reply was lost; only a correction that never appears is reported. */
+  private async confirmSteering(entry: Conversation, targetId: string, id: string): Promise<void> {
+    const delivered = () => !!entry.runs.get(targetId)?.steering?.some(item => item.id === id);
+    const base = this.deliveryOptions.retryMs ?? 2000, epoch = this.epoch;
+    try {
+      for (const factor of [1, 2.5, 5]) {
+        await new Promise(resolve => setTimeout(resolve, base * factor));
+        if (this.closed || epoch !== this.epoch || this.entries.get(entry.workspace.id) !== entry || delivered()) return;
+        try { await this.history(entry); } catch { /* The next read tries again. */ }
+        if (delivered()) return;
+      }
+      throw new Error('Your computer didn’t confirm your correction. If it’s missing from the conversation, send it again.');
+    } finally {
+      if (entry.pendingSteering?.instruction.id === id) { entry.pendingSteering = undefined; this.publish(); }
+    }
+  }
   private async readShell(entry: Conversation): Promise<void> {
     if (!this.shellAvailable) return;
     if (entry.shellLoading) return entry.shellLoading;
@@ -1426,7 +1443,7 @@ export class RemoteWorkbench {
       entry.pendingSteering = { targetId, instruction };
       this.queueControls.add(entry);
       this.publish();
-      let queueRejected = false;
+      let queueRejected = false, confirming = false;
       try {
         const response = await this.request({ id, kind: 'steer', targetId, prompt: text, imageOnly, ...(uploadedImages ? { uploadedImages } : images ? { images } : {}) });
         // Older daemons also hide uncertain RPC failures behind the generic message.
@@ -1445,8 +1462,15 @@ export class RemoteWorkbench {
         }
       } catch (error) {
         // A concurrent history read can confirm delivery even if its control reply was lost.
-        if (!entry.runs.get(targetId)?.steering?.some(item => item.id === id)) throw error;
-      } finally { entry.pendingSteering = undefined; this.queueControls.delete(entry); this.publish(); }
+        // A lost reply may still have been applied, so check history quietly instead of warning.
+        if (error instanceof RoomRequestTimeoutError) confirming = true;
+        else if (!entry.runs.get(targetId)?.steering?.some(item => item.id === id)) throw error;
+      } finally {
+        if (confirming && entry.pendingSteering) entry.pendingSteering.confirming = true;
+        else entry.pendingSteering = undefined;
+        this.queueControls.delete(entry); this.publish();
+      }
+      if (confirming) this.background(this.confirmSteering(entry, targetId, id), entry, true);
       if (queueRejected) return this.call('send', args);
     } else if (method === 'stop') {
       this.requireControl(entry); const view = this.project(entry);

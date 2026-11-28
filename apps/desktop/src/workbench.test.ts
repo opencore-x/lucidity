@@ -2951,8 +2951,10 @@ for (const outcome of ['unavailable', 'legacy-unavailable', 'accepted', 'timeout
     };
     const images = [{ name: 'Screenshot.png', mediaType: 'image/png', dataBase64: 'aGVsbG8=' }];
     const sending = d.workbench.call('steer', { workspaceId, text: 'Use this screenshot', images, queueIfUnavailable: outcome !== 'strict' });
-    if (outcome === 'unavailable' || outcome === 'accepted') await sending;
+    // A lost reply is checked against history quietly rather than rejected.
+    if (outcome === 'unavailable' || outcome === 'accepted' || outcome === 'timeout') await sending;
     else await assert.rejects(sending);
+    if (outcome === 'timeout') await until(() => !d.current().messages.some(message => message.delivery));
     assert.equal(attempts, 1, 'never retry the steering mutation');
     const followups = f.requests.filter(r => r.kind === 'code' && r.id !== targetId);
     assert.equal(followups.length, Number(outcome === 'unavailable'));
@@ -3160,5 +3162,31 @@ test('cloning previews without control, clones only with control and opens the c
     assert.equal(cloned.cloned, true);
     assert.equal(cloned.workspaceId, d.workbench.snapshot.workspaces.find(w => w.repoId === 'repo' && !w.isolated)!.id);
     assert.deepEqual(sent.map(r => ({ plan: r.plan, root: r.root })), [{ plan: true, root: undefined }, { plan: undefined, root: '/r/acme' }]);
+  } finally { await f.close(); }
+});
+
+for (const delivered of [true, false]) test(`a correction whose reply is lost ${delivered ? 'is confirmed from history without a notice' : 'is reported once after history never shows it'}`, async () => {
+  const f = await fixture();
+  try {
+    const d = f.desktop(); await until(() => !!d.current() && !d.current().historyLoading);
+    d.client.takeControl(); await until(() => !!d.current().canSend);
+    const workspaceId = d.current().id;
+    await d.workbench.call('send', { workspaceId, text: 'Current work' });
+    const targetId = String(f.requests.find(r => r.kind === 'code')!.id);
+    f.append(targetId, { type: 'delta', text: 'Working' });
+    await until(() => d.current().messages.some(m => m.text === 'Working'));
+    const request = d.client.request.bind(d.client);
+    d.client.request = async input => {
+      if (input.kind !== 'steer') return request(input);
+      if (delivered) f.runs.get(targetId)!.steering = [{ id: input.id, prompt: input.prompt, afterSeq: 1 }];
+      throw new RoomRequestTimeoutError(input);
+    };
+    await d.workbench.call('steer', { workspaceId, text: 'Correction' });
+    assert.match(d.current().messages.find(m => m.text === 'Correction')?.delivery?.label ?? '', /Checking that .* received this/);
+    await until(() => !d.current().messages.some(m => !!m.delivery));
+    assert.equal(d.current().messages.filter(m => m.text === 'Correction').length, Number(delivered));
+    const errors = d.events.filter(event => event.type === 'hostError');
+    assert.deepEqual(errors.map((event: any) => [event.settled, /didn’t confirm your correction/.test(event.message)]), delivered ? [] : [[true, true]]);
+    assert.ok(!errors.some((event: any) => /has not confirmed steer/.test(event.message)));
   } finally { await f.close(); }
 });
