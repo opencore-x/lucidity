@@ -856,9 +856,11 @@ The 22 November Windows device-menu screenshot showed Mac mini twice: once as th
 ## Distinguish unpaired from offline during onboarding
 
 Recommend local setup only after authenticated presence confirms no paired
-computer. An offline paired host still belongs in the remote choice; unknown
-presence must not look like an empty account. Keep the explicit setup step and
-allow exploration. Installer exit is not connection readiness: wait for the
+computer. An offline remote host still belongs in the remote choice. Keep an
+already paired local host in the local choice and test when its identity arrives
+after the user opens the remote step. Show connectivity and build compatibility
+separately. A live host that requires a compatible build needs the compatibility
+message instead of an installer action. Keep exploration available. Wait for the
 matching local identity and authenticated ready host before choosing folders.
 
 

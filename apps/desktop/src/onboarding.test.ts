@@ -24,6 +24,7 @@ test('setup only advances for the chosen host with a live compatible connection'
   }
   assert.equal(onboardingComputer({ ...view, presence: { ...view.presence!, readOnly: true } }, 'remote').writable, false);
   assert.equal(onboardingComputer({ ...view, presence: { ...view.presence!, daemonConnected: false } }, 'remote').ready, false);
+  assert.equal(onboardingComputer({ ...view, workReady: false }, 'remote').online, true);
   assert.equal(onboardingComputer({ ...view, localComputerId: 'remote' }, 'local').writable, true);
   assert.equal(onboardingComputer({ ...view, localComputerId: 'remote' }, 'remote').ready, false);
 });
@@ -41,4 +42,8 @@ test('only confirmed absence recommends local setup; an offline paired host rema
   const paired = { ...view, presence: { type: 'presence' as const, daemonConnected: false, computer: { id: 'remote', name: 'Studio PC', pairedAt: new Date().toISOString(), lastSeenAt: new Date().toISOString() } } };
   assert.equal(onboardingChoices(paired).remoteAvailable, true);
   assert.equal(onboardingChoices(paired).unpaired, false);
+  const local = { ...paired, localComputerId: paired.presence.computer.id };
+  assert.equal(onboardingChoices(local).pairedHere, true);
+  assert.equal(onboardingChoices(local).remoteAvailable, false);
+  assert.match(onboardingChoices(local).remoteDescription, /this one/);
 });

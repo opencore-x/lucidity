@@ -21,18 +21,20 @@ export function DesktopEntry({ connection }: { connection: ConnectionView }) {
 }
 
 export function Onboarding({ connection, onFinish }: { connection: ConnectionView; onFinish: () => void }) {
-  const [step, setStep] = useState(0), [choice, setChoice] = useState<ComputerChoice>('local');
+  const [step, setStep] = useState(0), [chosenComputer, setChosenComputer] = useState<ComputerChoice>('local');
   const [error, setError] = useState(''), [busy, setBusy] = useState(false);
   const [selectedComputer, setSelectedComputer] = useState<string>();
   const [setup, setSetup] = useState<DaemonSetupState>();
   const heading = useRef<HTMLHeadingElement>(null), alive = useRef(true);
-  const computer = onboardingComputer(connection, choice);
   const choices = onboardingChoices(connection);
+  const choice = choices.pairedHere ? 'local' : chosenComputer;
+  const computer = onboardingComputer(connection, choice);
+  const needsControl = computer.ready && !computer.writable;
   const canSetUpHere = choices.unpaired || computer.local;
   const sameComputer = connection.presence?.computer?.id === selectedComputer;
   useEffect(() => { heading.current?.focus(); }, [step]);
   useEffect(() => {
-    if (step !== 1 || choice !== 'local' || computer.ready) return;
+    if (step !== 1 || choice !== 'local' || computer.online) return;
     let active = true, timer: ReturnType<typeof setTimeout>;
     const refresh = async () => {
       try { const state = await api.request('daemonSetupState', undefined); if (active) setSetup(state); }
@@ -41,7 +43,7 @@ export function Onboarding({ connection, onFinish }: { connection: ConnectionVie
     };
     void refresh();
     return () => { active = false; clearTimeout(timer); };
-  }, [step, choice, computer.ready]);
+  }, [step, choice, computer.online]);
   useEffect(() => {
     alive.current = true;
     const unsubscribe = api.subscribe(event => { if (event.type === 'prepareClose') void api.request('confirmClose', { saved: true }); });
@@ -71,15 +73,15 @@ export function Onboarding({ connection, onFinish }: { connection: ConnectionVie
       <header>{step > 0 && <button className="quiet-button" disabled={busy} onClick={() => { setError(''); setStep(step - 1); }}><ArrowLeft size={15} /> Back</button>}<span>{connection.account?.name}</span></header>
       <div className="onboarding-content">
         <span className="onboarding-eyebrow">{step + 1} / 3</span>
-        <h2 tabIndex={-1} ref={heading}>{step === 0 ? 'Where will you work?' : step === 1 ? choice === 'local' ? 'Make this computer yours.' : 'Your work is already there.' : 'Keep your folders your way.'}</h2>
+        <h2 tabIndex={-1} ref={heading}>{step === 0 ? 'Where will you work?' : step === 1 ? choices.pairedHere ? 'Use this computer.' : choice === 'local' ? 'Make this computer yours.' : 'Your work is already there.' : 'Keep your folders your way.'}</h2>
         {step === 0 && <>
           <p className="onboarding-lead">Choose the computer that holds your code and runs your agents.</p>
           <div className="onboarding-options">
-            <button className={choices.unpaired ? 'option-card option-card-emphasis' : 'option-card'} onClick={() => { setChoice('local'); setStep(1); }}>
+            <button className={choices.unpaired ? 'option-card option-card-emphasis' : 'option-card'} onClick={() => { setChosenComputer('local'); setStep(1); }}>
               <span className="option-card-icon" aria-hidden="true"><Laptop size={38} strokeWidth={1.5} /><ArrowRight size={18} /></span>
-              <span>{choices.unpaired && <span className="onboarding-recommendation">Recommended</span>}<strong>Set up this computer</strong><small>Work with local repositories. Continue from your phone anytime.</small></span>
+              <span>{choices.unpaired && <span className="onboarding-recommendation">Recommended</span>}<strong>{choices.pairedHere ? 'Use this computer' : 'Set up this computer'}</strong><small>{choices.pairedHere ? 'Use the Lucidity agent already paired on this computer.' : 'Work with local repositories. Continue from your phone anytime.'}</small></span>
             </button>
-            <button className="option-card" disabled={!choices.remoteAvailable} onClick={() => { setChoice('remote'); setStep(1); }}>
+            <button className="option-card" disabled={!choices.remoteAvailable} onClick={() => { setChosenComputer('remote'); setStep(1); }}>
               <span className="option-card-icon" aria-hidden="true"><Network size={38} strokeWidth={1.5} /><ArrowRight size={18} /></span>
               <span><strong>Another computer</strong><small>{choices.remoteDescription}</small></span>
             </button>
@@ -87,18 +89,18 @@ export function Onboarding({ connection, onFinish }: { connection: ConnectionVie
           <button className="onboarding-later" onClick={onFinish}>Explore first, set up later</button>
         </>}
         {step === 1 && <>
-          <p className="onboarding-lead">{choice === 'local' ? 'Lucidity uses a separate background agent, so closing the desktop app won’t interrupt work on a configured computer.' : 'Sign in with the same account on both devices. Your repositories and agents stay on the paired computer.'}</p>
-          <div className="onboarding-connection"><Monitor size={24} /><div><strong>{computer.matches ? computer.name : choice === 'local' ? 'This computer' : 'Paired computer'}</strong><span>{computer.ready ? 'Connected' : computer.matches ? 'Waiting for connection' : choice === 'local' ? 'Background agent not connected here' : 'No remote computer connected'}</span></div>{computer.ready && <Check size={20} />}</div>
-          {!computer.ready && <p className="onboarding-explanation" role="status">{connection.workReady === false && computer.matches ? connection.message || 'This computer needs a compatible Lucidity update.' : choice === 'local'
+          <p className="onboarding-lead">{choices.pairedHere ? 'Your repositories and agents are already paired with this computer.' : choice === 'local' ? 'Lucidity uses a separate background agent, so closing the desktop app won’t interrupt work on a configured computer.' : 'Sign in with the same account on both devices. Your repositories and agents stay on the paired computer.'}</p>
+          <div className="onboarding-connection"><Monitor size={24} /><div><strong>{computer.matches ? computer.name : choice === 'local' ? 'This computer' : 'Paired computer'}</strong><span>{computer.online ? 'Connected' : computer.matches ? 'Waiting for connection' : choice === 'local' ? 'Background agent not connected here' : 'No remote computer connected'}</span></div>{computer.ready && <Check size={20} />}</div>
+          {!computer.ready && <p className="onboarding-explanation" role="status">{computer.online ? connection.message || 'This computer needs a compatible Lucidity update.' : choice === 'local'
             ? !canSetUpHere ? choices.remoteAvailable
               ? 'Your account already has a paired computer. Go back and choose Another computer. Setting up here will not replace it.'
               : 'Checking your account before setting up this computer…'
               : setup?.message ?? (setup?.available ? 'Open guided setup to connect your account and enable background startup. Continue here once this computer connects.' : 'Checking computer setup…')
             : 'Open Lucidity’s agent on your paired computer and keep it online. It will appear here when connected.'}</p>}
-          {computer.ready && !computer.writable && !connection.presence?.automaticControl && <p className="onboarding-explanation">Another device currently controls this computer. Use it here to choose repositories.</p>}
-          {actions(choice === 'local' && !computer.ready
+          {needsControl && <p className="onboarding-explanation">Another device currently controls this computer. Use it here to choose repositories.</p>}
+          {actions(choice === 'local' && !computer.online
             ? <button className="primary-button" disabled={busy || !canSetUpHere || !setup?.available || setup.running} onClick={() => void startSetup()}>{setup?.running ? 'Setup in progress…' : busy ? 'Opening setup…' : 'Set up background agent'}</button>
-            : computer.ready && !computer.writable && !connection.presence?.automaticControl
+            : needsControl
             ? <button className="primary-button" disabled={busy} onClick={() => void control()}>{busy ? 'Connecting…' : 'Use on this device'}</button>
             : <button className="primary-button" disabled={!computer.writable} onClick={next}>Continue <ArrowRight size={16} /></button>)}
         </>}
