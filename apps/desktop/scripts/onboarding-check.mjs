@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 
 /** Runs against the built renderer. No real pairing, folder access or installation. */
-export async function checkOnboarding({ call, evaluate, click, button, waitFor, until, screenshot, connection, settings, daemonSetup, folderCalls }) {
+export async function checkOnboarding({ call, evaluate, click, button, waitFor, until, screenshot, connection, settings, daemonSetup, folderCalls, finishFolderScan }) {
   await waitFor('.onboarding');
   assert.equal(await evaluate(`!!document.querySelector('.handle-dialog')`), false, 'handle offer does not overlap computer setup');
   assert.equal(await evaluate(`document.querySelector('.onboarding').getBoundingClientRect().height === innerHeight`), true, 'onboarding fills the window');
@@ -86,14 +86,22 @@ export async function checkOnboarding({ call, evaluate, click, button, waitFor, 
   connection.view.workReady = true; connection.view.message = undefined; settings.update({});
   await button('Use on this device'); await button('Continue');
   settings.update({ automaticControl: undefined });
-  await button('Add repository folders');
-  await until(() => evaluate(`document.querySelector('.repository-folder-add [role=status]')?.textContent.includes('2 repositories')`));
-  assert.equal(folderCalls(), 1);
+  await waitFor('.repository-folder-add');
+  assert.match(await evaluate(`document.querySelector('.onboarding-lead').textContent`), /Repositories already configured on Studio Mac/);
+  await until(() => evaluate(`document.querySelector('.repository-folder-add p')?.textContent.includes('a parent folder')`));
+  assert.ok(await evaluate(`document.querySelector('.repository-folder-add button').getBoundingClientRect().height >= 44`));
+  assert.equal(await evaluate(`document.querySelector('.onboarding-actions .primary-button').disabled`), false, 'adding folders is optional');
+  assert.equal(await evaluate(`document.querySelectorAll('.onboarding-actions button').length`), 1, 'ready users can open Lucidity directly');
   await screenshot('onboarding-repositories');
   settings.update({ computer: { id: 'changed' } });
   await until(() => evaluate(`document.querySelector('.onboarding-actions .primary-button').disabled`));
+  assert.match(await evaluate(`document.querySelector('.onboarding-actions').textContent`), /Set up later/);
   settings.update({ computer: pairedComputer });
+  await button('Add folder');
+  await until(() => folderCalls() === 1);
+  await until(() => evaluate(`document.querySelector('.repository-folder-add [role=status]')?.textContent.includes('Looking for Git repositories')`));
   await button('Open Lucidity'); await waitFor('.welcome');
+  finishFolderScan();
   assert.equal(await evaluate(`localStorage.getItem('desktop-onboarding:fixture')`), 'done');
   await call('Page.reload'); await waitFor('.mode-switcher');
   assert.equal(await evaluate(`!!document.querySelector('.onboarding')`), false);
@@ -106,6 +114,7 @@ export async function checkOnboarding({ call, evaluate, click, button, waitFor, 
   await until(async () => (await optionText(remoteOption)).includes('Connect to Studio Mac'));
   await click(remoteOption); await button('Continue');
   assert.equal(await evaluate(`!!document.querySelector('.repository-folder-add')`), false, 'remote setup cannot grant local folders');
+  await button('Back');
   await button('Set up later'); await waitFor('.welcome');
   await call('Page.reload'); await waitFor('.mode-switcher');
   assert.equal(await evaluate(`!!document.querySelector('.onboarding')`), false, 'skipping setup also persists across restarts');

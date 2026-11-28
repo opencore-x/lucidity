@@ -859,10 +859,13 @@ Offer local setup only after authenticated presence confirms no paired
 computer. Keep the two square computer options. Name the paired computer on
 its card, show whether the agent is connected, and explain unavailable options.
 Test an offline paired computer and a local identity arriving after the user
-opens the connection step. Show connectivity
-and build compatibility separately. Show the compatibility message when a live
-host requires a compatible build. Keep exploration available. Wait for the
+opens the connection step. Show connectivity and build compatibility
+separately. Show the compatibility message when a live host requires a
+compatible build. Keep exploration available. Wait for the
 matching local identity and authenticated ready host before choosing folders.
+Describe folder selection as optional and explain that choosing a parent folder
+scans for Git repositories in the background. Tell users their configured
+repositories are already available.
 
 
 ## Keep settings diagnostics behind a readable overview

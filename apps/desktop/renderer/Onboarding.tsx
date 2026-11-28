@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
-import { ArrowLeft, ArrowRight, Check, FolderOpen, Laptop, Monitor, Network } from 'lucide-react';
+import { ArrowLeft, ArrowRight, Check, Laptop, Monitor, Network } from 'lucide-react';
 import type { ConnectionView } from '../src/protocol';
 import type { DaemonSetupState } from '../src/daemonSetup';
 import { needsOnboarding, onboardingChoice, onboardingComputer, type ComputerChoice } from '../src/onboarding';
@@ -35,7 +35,7 @@ export function Onboarding({ connection, onFinish }: { connection: ConnectionVie
   const canSetUpHere = needsSetup || computer.local;
   const pairedOnline = connection.presence?.daemonConnected;
   const pairedStatus = pairedOnline ? 'Connected · Agent already running' : 'Paired · Waiting for connection';
-  const sameComputer = connection.presence?.computer?.id === selectedComputer;
+  const repositoriesReady = computer.ready && connection.presence?.computer?.id === selectedComputer;
   useEffect(() => { heading.current?.focus(); }, [step]);
   useEffect(() => {
     if (step !== 1 || choice !== 'local' || computer.online) return;
@@ -66,7 +66,7 @@ export function Onboarding({ connection, onFinish }: { connection: ConnectionVie
     catch (cause) { if (alive.current) setError(errorText(cause)); }
     finally { if (alive.current) setBusy(false); }
   };
-  const actions = (primary: ReactNode) => <div className="onboarding-actions">{primary}<button className="quiet-button" disabled={busy} onClick={onFinish}>Set up later</button></div>;
+  const actions = (primary: ReactNode, showSkip = true) => <div className="onboarding-actions">{primary}{showSkip && <button className="quiet-button" disabled={busy} onClick={onFinish}>Set up later</button>}</div>;
   return <main className="onboarding" aria-label="Welcome to Lucidity">
     <aside className="onboarding-story">
       <div className="onboarding-brand"><BrandMark size={32} /><span>Lucidity</span></div>
@@ -77,7 +77,7 @@ export function Onboarding({ connection, onFinish }: { connection: ConnectionVie
       <header>{step > 0 && <button className="quiet-button" disabled={busy} onClick={() => { setError(''); setStep(step - 1); }}><ArrowLeft size={15} /> Back</button>}<span>{connection.account?.name}</span></header>
       <div className="onboarding-content">
         <span className="onboarding-eyebrow">{step + 1} / 3</span>
-        <h2 tabIndex={-1} ref={heading}>{step === 0 ? 'Where will you work?' : step === 1 ? pairedHere ? 'Use this computer.' : choice === 'local' ? 'Make this computer yours.' : 'Your work is already there.' : 'Keep your folders your way.'}</h2>
+        <h2 tabIndex={-1} ref={heading}>{step === 0 ? 'Where will you work?' : step === 1 ? pairedHere ? 'Use this computer.' : choice === 'local' ? 'Make this computer yours.' : 'Your work is already there.' : 'Repositories'}</h2>
         {step === 0 && <>
           <p className="onboarding-lead">Choose the computer that holds your code and runs your agents.</p>
           <div className="onboarding-options">
@@ -116,13 +116,11 @@ export function Onboarding({ connection, onFinish }: { connection: ConnectionVie
             : <button className="primary-button" disabled={!computer.writable} onClick={next}>Continue <ArrowRight size={16} /></button>)}
         </>}
         {step === 2 && <>
-          <p className="onboarding-lead">Repositories can live in different folders or drives. There’s no need to move them into Projects.</p>
-          {computer.ready && sameComputer ? <>
-            <div className="onboarding-connection"><FolderOpen size={24} /><div><strong>{computer.name}</strong><span>{computer.local ? 'Add only the checkouts you want to use.' : 'Your paired computer supplies its repository list.'}</span></div></div>
-            {computer.local ? <RepositoryFoldersButton /> : <p className="onboarding-explanation">You can browse configured repositories after setup. To grant access to another folder, open Lucidity on {computer.name} and choose Add repository folders.</p>}
+          {repositoriesReady ? <>
+            <p className="onboarding-lead">Repositories already configured on {computer.name} will be available when you open Lucidity.</p>
+            {computer.local ? <RepositoryFoldersButton /> : <p className="onboarding-explanation">To add repositories later, open Lucidity on {computer.name} and choose Add folder.</p>}
           </> : <p className="onboarding-explanation" role="status">The computer connection changed. Go back to check it before adding repositories.</p>}
-          {actions(<button className="primary-button" disabled={!computer.ready || !sameComputer} onClick={onFinish}>Open Lucidity <ArrowRight size={16} /></button>)}
-          <p className="onboarding-footnote">You can add more repositories later.</p>
+          {actions(<button className="primary-button" disabled={!repositoriesReady} onClick={onFinish}>Open Lucidity <ArrowRight size={16} /></button>, !repositoriesReady)}
         </>}
         {error && <p className="form-error" role="alert">{error}</p>}
       </div>

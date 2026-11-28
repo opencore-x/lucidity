@@ -329,10 +329,10 @@ app.whenReady().then(async () => {
       if (method === 'addRepositoryFolders') {
         const local = new LocalWorkspaceReader();
         const folders = new RepositoryFolders({ view: () => connection.view,
-          choose: async () => (await dialog.showOpenDialog(window!, { title: 'Add repository folders', buttonLabel: 'Add repositories', properties: ['openDirectory', 'multiSelections'] })).filePaths,
-          add: (id, paths) => local.addRepositories(id, paths) });
+          choose: async () => (await dialog.showOpenDialog(window!, { title: 'Choose folders to scan', buttonLabel: 'Scan folders', properties: ['openDirectory', 'multiSelections'] })).filePaths,
+          add: (id, paths) => local.addRepositories(id, paths, true) });
         const result = await folders.choose();
-        if (result.length) await workbench.refresh();
+        if (result?.length) void workbench.refresh().catch(() => {});
         return result;
       }
       if (method === 'prepareChatAttachment' || method === 'saveChatAttachment') {

@@ -77,7 +77,7 @@ import { createDeliverer, isDeliveryChannel } from './delivery/index.js';
 import { createAttentionPublisher } from './attention.js';
 import { installAgent, uninstallAgent, agentStatus } from './install.js';
 import { createChatServer } from './chat/server.js';
-import { addRepositories } from './coding/addRepositories.js';
+import { addRepositories, scanRepositoryFolders } from './coding/addRepositories.js';
 import { ensureChatToken } from './chat/token.js';
 import { runChatCli } from './chat/client.js';
 import { createVault } from './vault.js';
@@ -554,7 +554,15 @@ async function main(): Promise<void> {
     automations,
     workspaces,
     editor: { computerId: computerId(), read: command => editor.command(command),
-      addRepositories: input => addRepositories(config, CONFIG_PATH, input) },
+      addRepositories: input => addRepositories(config, CONFIG_PATH, input),
+      scanRepositoryFolders: async input => {
+        const result = await scanRepositoryFolders(config, CONFIG_PATH, input);
+        if (result.length) {
+          for (const repo of result) if (!attachmentRoots.includes(repo.path)) attachmentRoots.push(repo.path);
+          void roomClient.pushRepos().catch(() => {});
+        }
+        return result;
+      } },
   });
   publishLocalEditor(chatServer, CONFIG_DIR, computerId());
   const chatListening = once(chatServer, 'listening');
@@ -648,43 +656,42 @@ async function main(): Promise<void> {
     // The same lane queue the scheduler and local chat use, so a phone turn can't run a second
     // `claude` on a session that a briefing (or another device) already has open.
     queue,
-    // Coding (M7/#78) is enabled when the config declares explicit repos OR
-    // trusted roots. Each turn resolves against the LIVE allowlist so a repo
-    // cloned into a root is codeable without a restart.
+    // Evaluate repository setup per turn so a first folder scan can enable coding live.
     progressChecks,
-    codeHandler:
-      config.repos.length || config.repoRoots.length
-        ? async (request, ctx) => {
-            await repositoryRequests.validate({ ...request, kind: 'code' });
-            const initial = await agents.prepareExecution({ ...request, kind: 'code' });
-            if (initial) workspaces.initializeAgentSettings(request, initial);
-            const linkedResult = agents.continuationContext({ ...request, kind: 'code' });
-            return runCodeTurn({ ...request, linkedResult }, {
-              agentSourceId: () => agents.sourceFor(request),
-              onExecutionSettings: request.agentMessage ? report => agents.recordExecution({ ...request, kind: 'code' }, report) : undefined,
-              recall: (query, repoId) => recallContext(recall, query, repoId ? codeRecallRepository(query, repoId) : undefined),
-              memoryContext: query => recall.memoryContext(query),
-              progress: progressChecks,
-              uploadedFileContext: ids => attachments.context(ids),
-              onAttachment: async attachment => { await attachments.bind([attachment.id], request.id); },
-              videoContext: (ids, signal) => videoContext(videos, ids, speech, signal),
-              prepareWorkspace: (request) => workspaces.prepare(request),
-              planContext: request => workspaces.planContext(request),
-              replyContext: request => workspaces.replyContext(request),
-              recoveryContext: (requestId) => workspaces.recoveryContext(requestId),
-              repos: listAllowlist(config),
-              executor,
-              mcp: codingMcp,
-              onApproval: (approval) =>
-                controls.request(request.id, approval, ctx.signal, ctx.send, null),
-              send: ctx.send,
-              signal: ctx.signal,
-              // ProviderRouter resolves live coding defaults and records their provenance.
-              modelPreferences: workspaces.modelPreferences(request, config.codeProvider ?? 'claude'),
-              allowInPlace: config.allowInPlace,
-            });
-          }
-        : undefined,
+    codeHandler: async (request, ctx) => {
+      if (!config.repos.length && !config.repoRoots.length) {
+        ctx.send({ type: 'error', requestId: request.id, message: 'Coding is not enabled on this daemon yet.' });
+        return;
+      }
+      await repositoryRequests.validate({ ...request, kind: 'code' });
+      const initial = await agents.prepareExecution({ ...request, kind: 'code' });
+      if (initial) workspaces.initializeAgentSettings(request, initial);
+      const linkedResult = agents.continuationContext({ ...request, kind: 'code' });
+      return runCodeTurn({ ...request, linkedResult }, {
+        agentSourceId: () => agents.sourceFor(request),
+        onExecutionSettings: request.agentMessage ? report => agents.recordExecution({ ...request, kind: 'code' }, report) : undefined,
+        recall: (query, repoId) => recallContext(recall, query, repoId ? codeRecallRepository(query, repoId) : undefined),
+        memoryContext: query => recall.memoryContext(query),
+        progress: progressChecks,
+        uploadedFileContext: ids => attachments.context(ids),
+        onAttachment: async attachment => { await attachments.bind([attachment.id], request.id); },
+        videoContext: (ids, signal) => videoContext(videos, ids, speech, signal),
+        prepareWorkspace: (request) => workspaces.prepare(request),
+        planContext: request => workspaces.planContext(request),
+        replyContext: request => workspaces.replyContext(request),
+        recoveryContext: (requestId) => workspaces.recoveryContext(requestId),
+        repos: listAllowlist(config),
+        executor,
+        mcp: codingMcp,
+        onApproval: (approval) =>
+          controls.request(request.id, approval, ctx.signal, ctx.send, null),
+        send: ctx.send,
+        signal: ctx.signal,
+        // ProviderRouter resolves live coding defaults and records their provenance.
+        modelPreferences: workspaces.modelPreferences(request, config.codeProvider ?? 'claude'),
+        allowInPlace: config.allowInPlace,
+      });
+    },
     // Phone-initiated clone (#78) is enabled when a workspace root is configured.
     cloneRepository: (input, signal) => cloneRepository(input, { roots: config.repoRoots, signal }),
     cloneHandler: config.workspaceRoot

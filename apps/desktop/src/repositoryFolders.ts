@@ -16,7 +16,7 @@ export class RepositoryFolders {
     if (!allowed(before)) throw Error('Add folders from Lucidity on the computer running your agents, with control on this device.');
     const paths = await this.options.choose();
     if (!allowed(this.options.view())) throw Error('The connected account or computer changed. Choose your folders again.');
-    if (!paths.length) return [];
+    if (!paths.length) return null;
     const added = await this.options.add(computerId!, paths);
     if (!allowed(this.options.view())) throw Error('The connection changed. Refresh repositories to check the saved folders.');
     return added;
