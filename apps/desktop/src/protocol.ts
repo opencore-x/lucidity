@@ -336,6 +336,7 @@ export interface Requests extends ChatRequests, TaskRequests, NotesRequests, Com
 export type RequestMethod = keyof Requests;
 export type HostEvent =
   | { type: 'chat'; accountId: string; event: ChatEvent }
+  | { type: 'memoryActivity'; checking: boolean }
   | { type: 'windowState'; fullscreen: boolean }
   | { type: 'command'; command: DesktopCommand }
   | { type: 'connection'; connection: ConnectionView }

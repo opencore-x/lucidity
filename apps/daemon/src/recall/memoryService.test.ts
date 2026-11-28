@@ -22,6 +22,41 @@ function fixture(t: test.TestContext) {
 const remember = (extra = {}) => ({ action: 'remember', operationId: randomUUID(), text: 'Prefers mornings', key: 'Work hours',
   certainty: 'explicit', sources: [{ id: 'original', revision: 'one' }], ...extra });
 
+test('memory activity spans overlapping automatic and explicit reads and settles on failure', async t => {
+  const f = fixture(t);
+  const saved = (await f.service.command(remember())).memories[0]!;
+  let release!: () => void;
+  const gate = new Promise<void>(resolve => { release = resolve; });
+  let reads = 0, allowed = true;
+  const service = new MemoryService(f.store, {
+    authorize() { if (!allowed) throw Error('Revoked'); }, project: async () => {},
+    read: async () => {
+      if (++reads === 1) await gate;
+      return { status: 'available', document: { id: 'original', revision: 'one', kind: 'message', authority: 'original',
+        title: 'Original', text: saved.text, location: {} } };
+    },
+  }, f.root);
+  const activity: boolean[] = [];
+  const unsubscribe = service.subscribeActivity(checking => activity.push(checking));
+  const automatic = service.context();
+  assert.deepEqual(activity, [true]);
+  await service.command({ action: 'list' });
+  assert.deepEqual(activity, [true]);
+  allowed = false;
+  release();
+  await assert.rejects(automatic, /Revoked/);
+  assert.deepEqual(activity, [true, false]);
+  await assert.rejects(service.command({ action: 'list' }), /Revoked/);
+  allowed = true;
+  await service.command(remember({ key: 'Another preference', sources: [] }));
+  assert.deepEqual(activity, [true, false]);
+  await service.command({ action: 'list' });
+  assert.deepEqual(activity, [true, false, true, false]);
+  unsubscribe();
+  await service.context();
+  assert.deepEqual(activity, [true, false, true, false]);
+});
+
 test('changed/deleted sources disappear from context and exports, and are visibly unavailable in inspection', async t => {
   const f = fixture(t);
   await f.service.command(remember());

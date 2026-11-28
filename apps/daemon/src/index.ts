@@ -726,6 +726,10 @@ async function main(): Promise<void> {
   // Now that the socket exists, the publisher wired into the jobs above can actually reach the
   // phone. A board composed before this point is logged and dropped rather than queued (#320).
   attention.attach(roomClient.push);
+  const memoryComputerId = computerId();
+  const unsubscribeMemoryActivity = recall.subscribeMemoryActivity(checking => {
+    roomClient.push({ kind: 'memory-activity', computerId: memoryComputerId, checking });
+  });
   repositoryRequests.start();
 
   // Live branch in the phone's header (#121 follow-up): watch each in-place repo's HEAD and push a
@@ -796,6 +800,7 @@ async function main(): Promise<void> {
     clearInterval(mergedSweep);
     const stoppedAttachmentCleanup = attachmentCleanup.stop();
     clearInterval(lifecycleSweep);
+    unsubscribeMemoryActivity?.();
     roomClient.stop();
     editor.close();
     roomController.abort();

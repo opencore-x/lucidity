@@ -683,6 +683,8 @@ The 11 November settings check found that a full-page dialog sized with `100vw` 
 
 The shared-settings check also produced native dialog `cancel` events with `cancelable: false`. Opening a discard confirmation from that event closed the settings page underneath it despite `preventDefault()`, and a subsequent Escape cancelled both nested dialogs. Intercept Escape in each dialog before the native close action, stopping propagation and closing only that dialog. Verify both cancelling the discard and retaining the typed draft.
 
+The 28 November Memory check found its idle sentence wrapping at 130% native zoom even though the popover itself fit. The standard popover width fits the sentence and holds the panel steady while checking. Measure the rendered text as well as the panel bounds when copy is meant to stay on one line. After resizing the test window, confirm the renderer has focus before testing Tab dismissal. An unfocused renderer can change `activeElement` without delivering a blur event.
+
 ## Preserve worktree lifecycle state in desktop views
 
 The 11 November aurora review found that desktop discarded worker creation/setup states and durable archive operations when projecting daemon snapshots. Carry those fields through to the selected conversation. A waiting archive receipt is not an active archive, and a queued prompt is not an executing turn. Keep partial snapshots from clearing lifecycle state, but clear the glow on failure, completion, or navigation. Setup must publish when its running flag is added or cleared, so both success and failure reach connected apps. Animate the decorative columns with transforms and opacity, without React updates per frame; pause hidden views and honor Reduced Motion.

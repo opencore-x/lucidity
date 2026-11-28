@@ -37,6 +37,80 @@ const key = async (keyCode, modifiers = []) => {
   await new Promise(resolve => setTimeout(resolve, 50));
 };
 const primary = process.platform === 'darwin' ? 'meta' : 'control';
+async function checkMemoryIndicator() {
+  const trigger = '.memory-indicator .popover-trigger';
+  const tooltip = '.memory-indicator .popover-tooltip';
+  const status = `document.querySelector('.memory-indicator [role="status"]')?.textContent`;
+  const idle = 'Lucidity stores durable memory on your computer.';
+  const checking = 'Checking memory…';
+  const activity = (checking) => window.webContents.send('code:event', { type: 'memoryActivity', checking });
+  const labelVisible = `getComputedStyle(document.querySelector('${tooltip}')).display !== 'none' && document.querySelector('${tooltip}').textContent === 'Lucidity Memory'`;
+  const options = await evaluate(`Array.from(document.querySelectorAll('.window-actions button'), button => button.getAttribute('aria-label'))`);
+  assert.deepEqual(options.slice(0, 2), ['Lucidity Memory', 'Main settings']);
+  assert.match(options[2], /Repository requests/);
+  window.webContents.debugger.attach();
+  const motion = value => window.webContents.debugger.sendCommand('Emulation.setEmulatedMedia', {
+    features: [{ name: 'prefers-reduced-motion', value }],
+  });
+  await motion('no-preference');
+  window.show(); window.focus();
+  await until('document.hasFocus()');
+  const point = await evaluate(`(() => { const r = document.querySelector('${trigger}').getBoundingClientRect(); return { x: Math.round(r.x + r.width / 2), y: Math.round(r.y + r.height / 2) }; })()`);
+  const movePointer = point => window.webContents.debugger.sendCommand('Input.dispatchMouseEvent', { type: 'mouseMoved', ...point });
+  // The native window can dispatch its initial pointer position after web focus arrives.
+  for (let attempt = 0; attempt < 10 && !await evaluate(labelVisible); attempt++) {
+    await movePointer({ x: 500, y: 80 });
+    await movePointer(point);
+    window.webContents.sendInputEvent({ type: 'mouseMove', ...point });
+    await new Promise(resolve => setTimeout(resolve, 100));
+  }
+  assert.equal(await evaluate(labelVisible), true, 'memory hover label');
+  for (const type of ['mousePressed', 'mouseReleased']) {
+    await window.webContents.debugger.sendCommand('Input.dispatchMouseEvent', { type, ...point, button: 'left', clickCount: 1 });
+  }
+  await until(`${status} === ${JSON.stringify(idle)}`, 'memory opens on pointer click');
+  await movePointer({ x: 500, y: 80 });
+  await evaluate(`document.querySelector('.mode-more button').focus()`);
+  await key('Tab');
+  await until(`document.activeElement === document.querySelector('${trigger}') && ${labelVisible}`, 'memory keyboard focus label');
+  await key('Space');
+  await until(`${status} === ${JSON.stringify(idle)}`);
+  assert.equal(await evaluate(`!!document.querySelector('.memory-indicator-shimmer')`), false, 'opening does not start a lookup');
+  activity(true);
+  await until(`${status} === ${JSON.stringify(checking)}`);
+  await until(`document.querySelector('.memory-indicator-shimmer')?.getAnimations().length === 1`, 'lookup shimmers once');
+  activity(false);
+  await until(`${status} === ${JSON.stringify(idle)}`);
+  await until(`document.querySelector('.memory-indicator-shimmer')?.getAnimations().length === 0`, 'shimmer ends');
+  await key('Escape');
+  await until(`!document.querySelector('.memory-indicator [role="dialog"]') && document.activeElement === document.querySelector('${trigger}')`);
+
+  window.setContentSize(1000, 650);
+  window.webContents.setZoomFactor(1.3);
+  await until(`Math.abs(innerWidth - 1000 / 1.3) < 2`);
+  try {
+    await motion('reduce');
+    await window.webContents.debugger.sendCommand('Emulation.setFocusEmulationEnabled', { enabled: true });
+    await until('document.hasFocus()');
+    await evaluate(`document.querySelector('${trigger}').focus()`);
+    await key('Space');
+    activity(true);
+    await until(`${status} === ${JSON.stringify(checking)}`);
+    assert.equal(await evaluate(`getComputedStyle(document.querySelector('.memory-indicator-shimmer')).animationName`), 'none');
+    activity(false);
+    await until(`${status} === ${JSON.stringify(idle)}`);
+    assert.equal(await evaluate(`(() => { const panel = document.querySelector('.memory-indicator [role="dialog"]');
+      const r = panel.getBoundingClientRect(), text = document.createRange(); text.selectNodeContents(panel.firstElementChild);
+      return r.left >= 0 && r.right <= innerWidth && text.getClientRects().length === 1; })()`), true, 'one line fits at 130% zoom');
+    await key('Tab');
+    await until(`!document.querySelector('.memory-indicator [role="dialog"]')`);
+  } finally {
+    window.webContents.debugger.detach();
+    window.webContents.setZoomFactor(1);
+    window.setContentSize(1280, 900);
+  }
+  console.log('PASS: Lucidity Memory toolbar, hover/focus, idle and checking copy, shimmer, Reduced Motion, and 130% zoom.');
+}
 async function run() {
   try {
     await app.whenReady();
@@ -88,6 +162,7 @@ async function run() {
     await until(`!!document.querySelector('.composer-editor')`);
     if (process.env.LUCIDITY_WINDOWS_CHROME_ONLY) { await checkWindowsChrome({ window, root, evaluate, until, click, key, menu: Menu.getApplicationMenu() }); return; }
     if (process.env.LUCIDITY_HANDLES_ONLY) { await checkHandles({ window, chat, connection, root, evaluate, until, click, key, primary }); return; }
+    await checkMemoryIndicator();
     await until(`!!document.querySelector('.file-tree') || document.body.textContent.includes('a.txt')`);
     await evaluate(`document.querySelector('.composer-editor').focus()`);
     await window.webContents.insertText('chat draft');

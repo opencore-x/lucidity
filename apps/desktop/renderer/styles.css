@@ -2135,7 +2135,14 @@ kbd {
 .repository-clone .modal-actions { margin-top: 0; }
 .popover { position: relative; -webkit-app-region: no-drag; }
 .popover-trigger { display: flex; gap: 8px; align-items: center; min-height: 30px; padding: 6px; border-radius: 5px; color: var(--muted); }
+.popover-tooltip { display: none; position: absolute; top: calc(100% + 8px); right: 0; padding: 4px 8px; border: 1px solid var(--overlay-border); border-radius: 5px; background: var(--overlay-surface); color: var(--text); box-shadow: var(--overlay-shadow); font-size: 12px; white-space: nowrap; z-index: 30; pointer-events: none; }
+.popover-trigger:is(:hover, :focus-visible) + .popover-tooltip { display: block; }
 .popover-content { position: absolute; top: calc(100% + 8px); right: 0; width: 310px; max-width: calc(100vw - 24px); border: 1px solid var(--overlay-border); border-radius: 8px; background: var(--overlay-surface); box-shadow: var(--overlay-shadow); padding: 6px; z-index: 30; }
+.memory-indicator .popover-trigger { position: relative; justify-content: center; width: 28px; min-height: 28px; padding: 0; border: 1px solid var(--overlay-border); overflow: hidden; }
+.memory-indicator.is-checking .popover-trigger { color: var(--accent); }
+.memory-indicator .popover-content { padding: 9px 11px; font-size: 12px; }
+.memory-indicator-shimmer { position: absolute; inset: 0; pointer-events: none; background: linear-gradient(110deg, transparent 25%, color-mix(in srgb, var(--accent) 22%, transparent) 50%, transparent 75%); transform: translateX(-100%); animation: control-shimmer 900ms ease-out 1; }
+@media (prefers-reduced-motion: reduce) { .memory-indicator-shimmer { display: none; animation: none; } }
 .popover-content .connection-bar { flex-wrap: wrap; border: 0; background: transparent; padding: 10px; }
 .popover-content .connection-description { flex-basis: calc(100% - 30px); gap: 6px; line-height: 1.5; }
 .computer-badge .popover-trigger { display: inline-flex; align-items: stretch; gap: 0; padding: 0; max-width: 220px; min-height: 28px; border: 1px solid var(--overlay-border); border-radius: 5px; background: var(--surface); color: var(--muted); font-size: 12px; overflow: hidden; -webkit-app-region: no-drag; }
