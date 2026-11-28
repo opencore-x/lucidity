@@ -873,6 +873,10 @@ switching providers, key each row by provider and profile ID. Claude and Codex
 both use the ID `current`. The browser fixture checks both existing sign-ins
 appear on open, switching providers closes the previous provider’s editing
 controls, and an older relay can still serve read-only status.
+Show the sign-in cards while the account requests are pending. Keep the
+account list independent of computer configuration and verify the layout
+with both the connection response and the provider check delayed. Mask
+provider email addresses by default and reveal them on hover or keyboard focus.
 
 ## Keep mobile request navigation compact
 

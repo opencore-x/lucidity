@@ -10,10 +10,11 @@ its native credentials and history.
 
 - Desktop: Settings > AI accounts.
 - Mobile: Your computer > AI providers > Accounts & assignments.
-- Desktop puts the sign-in choices above a compact account list. Opening or
-  refreshing the page reads both terminal sign-ins on the paired computer
-  without enrolling either identity or changing routing. The list shows the
-  provider-reported identity and plan when available.
+- Desktop shows sign-in choices immediately, then loads the account list and
+  checks both CLI sign-ins in the background. Refresh repeats the sign-in
+  check without enrolling either identity or changing routing. Provider plans
+  are visible when reported. Email addresses are masked until hover or
+  keyboard focus.
 - Give an account a label, then choose a new sign-in or an existing profile folder
   on the paired computer. Labels do not establish company membership. The
   provider-reported identity appears separately after verification.
