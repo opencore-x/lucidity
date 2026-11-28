@@ -167,3 +167,17 @@ test('quoted phrases and identifiers constrain search, and newest orders only re
     assert.equal(f.recall.search({ query: '"unbalanced quote' }).hits.length, 0);
   } finally { f.close(); }
 });
+
+test('newest reaches a later correction behind many older exact matches, and a short hash finds the full one', () => {
+  const f = fixture();
+  try {
+    for (let n = 0; n < 105; n++) f.add(`selector 0 ${n}`);
+    const correction = f.add('Correction after more testing: the selector 0 overlap came back on the second screen and still needs the allocator guard.');
+    const newest = f.recall.search({ query: '"selector 0"', order: 'newest', messagesOnly: true, limit: 5 });
+    assert.equal(newest.hits[0]!.location.source?.requestId, correction, 'the latest exact match comes first however it ranks');
+    const full = f.add('Fixed in b932f16fdb023c30e3049c9ddef75254b4e7b0f3 by guarding the allocator.');
+    f.add('Unrelated fix in b932f17aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.');
+    const short = f.recall.search({ query: 'allocator b932f16', limit: 5 });
+    assert.deepEqual(short.hits.map(h => h.location.source?.requestId), [full]);
+  } finally { f.close(); }
+});
