@@ -60,6 +60,11 @@ derive the tester profile from the bundled package identity before renaming the
 running app. Configuration checks cover the collision; native upgrade, pinning
 and uninstall checks are still required before publishing a renamed installer.
 
+The 29 November signed Mac launch found that Electron uses `CFBundleName` to
+locate its helper binaries. Use `CFBundleDisplayName` for branding and keep the
+builder's internal name aligned with the helper names. Launch the installer
+bundle itself, since an unpacked Electron build can find its own default helpers.
+
 ## Recover operation timeouts before asking the user to investigate
 
 A missing response is not proof that an operation failed. Background history and shell reads should retry quietly while preserving loaded content. For queue changes, reconcile live events or saved queue state without replaying the mutation; an unchanged queue or a successful unrelated read is not confirmation. Keep pending status in the queue, stop recovery on scope changes, and surface explicit refusals or conflicting terminal outcomes. Exercise lost acknowledgement plus lost push, reconnect, draft restoration and stale recovery completion.

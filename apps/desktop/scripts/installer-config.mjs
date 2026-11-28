@@ -49,7 +49,8 @@ export function installerConfig({ desktop, application, output, electronVersion,
       target: ['dmg', 'zip'], icon: path.join(desktop, 'assets/icon.icns'),
       category: 'public.app-category.developer-tools', hardenedRuntime: true,
       notarize: !unsignedTest,
-      extendInfo: { CFBundleName: 'Lucidity Build', CFBundleDisplayName: 'Lucidity Build' },
+      // Electron locates its helpers by the internal bundle name set by the builder.
+      extendInfo: { CFBundleDisplayName: 'Lucidity Build' },
       // These native files are signed and verified before the inventory is sealed.
       // Re-signing them here would change the bytes referenced by the release.
       ...(daemonSetup ? { signIgnore: ['[/]Contents[/]Resources[/]daemon-setup(?:[/]|$)'] } : {}),
