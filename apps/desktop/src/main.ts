@@ -104,6 +104,7 @@ const rendererMethods = new Set([
   'pullRequest',
   'providerModels',
   'providerMcpStatus',
+  'cloneRepository',
   'createFile',
   'createFolder',
   'renameFile',

@@ -213,6 +213,11 @@ export interface Requests extends ChatRequests, TaskRequests, NotesRequests, Com
     input: { workspaceId: string; provider: Provider };
     output: AgentModelOption[];
   };
+  /** Preview where a repository will be cloned, or clone it and return its Main workspace. */
+  cloneRepository: {
+    input: { source: string; root?: string; plan?: boolean };
+    output: { plan: import('@lucidity/shared').ClonePlan; cloned?: boolean; workspaceId?: string };
+  };
   confirmClose: { input: { saved: boolean }; output: void };
   createFile: {
     input: { workspaceId: string; path: string };

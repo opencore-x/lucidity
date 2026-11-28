@@ -67,7 +67,7 @@ async function fixture(navigation = false, imagePreviews = false, resume = 'cano
   let holdSteer: ((finish: (accepted: boolean) => void) => void) | undefined;
   let muteQueuePush = false;
   const presence = (readOnly = true) => ({ type: 'presence' as const, readOnly, daemonConnected: true,
-    runtime: { protocol: 1, features: ['code', ...(repliesAvailable ? ['message-replies'] : []), 'file-attachments', ...(imageUploadsAvailable ? ['file-upload', 'image-uploads'] : []), 'models', 'workspace-io', 'queue-control', 'queue-status', ...(queuePauseAvailable ? ['queue-pause'] : []), ...(deliverySupport ? ['durable-delivery'] : []), ...(shellSupport ? ['shell-commands', 'shell-receipts'] : []), ...(draftsAvailable ? ['queue-draft'] : []), ...(steeringAvailable ? ['steer', 'steer-unavailable-receipt'] : []), ...(imageSteeringAvailable ? ['steer-images'] : []), ...(imagePreviews ? ['image-preview'] : [])], permissions: ['coding'], defaults: { chat: 'claude' as const, code: 'claude' as const }, providers },
+    runtime: { protocol: 1, features: ['code', ...(repliesAvailable ? ['message-replies'] : []), 'file-attachments', ...(imageUploadsAvailable ? ['file-upload', 'image-uploads'] : []), 'models', 'workspace-io', 'clone-repository', 'queue-control', 'queue-status', ...(queuePauseAvailable ? ['queue-pause'] : []), ...(deliverySupport ? ['durable-delivery'] : []), ...(shellSupport ? ['shell-commands', 'shell-receipts'] : []), ...(draftsAvailable ? ['queue-draft'] : []), ...(steeringAvailable ? ['steer', 'steer-unavailable-receipt'] : []), ...(imageSteeringAvailable ? ['steer-images'] : []), ...(imagePreviews ? ['image-preview'] : [])], permissions: ['coding'], defaults: { chat: 'claude' as const, code: 'claude' as const }, providers },
     computer: { id: computer, name: 'Fixture host', pairedAt: new Date().toISOString(), lastSeenAt: new Date().toISOString() } });
   const broadcast = (frame: RoomFrame) => { for (const socket of wss.clients) if (socket.readyState === 1) socket.send(JSON.stringify(frame)); };
   const append = (id: string, event: RoomFrame) => {
@@ -3137,5 +3137,28 @@ test('model lists name Main as the in-place checkout and a worktree by its worke
     const worker = created.workspaces.find(workspace => workspace.id === created.activeId)!;
     await d.workbench.call('providerModels', { workspaceId: worker.id, provider: 'codex' });
     assert.deepEqual(f.requests.filter(r => r.kind === 'models').at(-1)?.context, { repoId: 'repo', mode: 'worktree', workerId: worker.workerId });
+  } finally { await f.close(); }
+});
+
+test('cloning previews without control, clones only with control and opens the cloned Main', async () => {
+  const f = await fixture(true);
+  try {
+    const d = f.desktop(); await until(() => !!d.current() && !d.current().historyLoading);
+    const request = d.client.request.bind(d.client);
+    const sent: any[] = [];
+    const plan = { url: 'https://github.com/acme/widgets.git', name: 'widgets', owner: 'acme', roots: ['/r/acme'], root: '/r/acme', destination: '/r/acme/widgets', repoId: 'repo' };
+    d.client.request = async input => {
+      if (input.kind !== 'clone-repository') return request(input);
+      sent.push(input);
+      return { kind: 'clone-repository', requestId: input.id, plan, ...(input.plan ? {} : { cloned: true }) } as any;
+    };
+    assert.deepEqual(await d.workbench.call('cloneRepository', { source: 'acme/widgets', plan: true }), { plan });
+    await assert.rejects(d.workbench.call('cloneRepository', { source: 'acme/widgets', root: '/r/acme' }), /not been sent|Use here|action was not sent|blocked/i);
+    assert.equal(sent.length, 1, 'cloning without control never reaches the computer');
+    d.client.takeControl(); await until(() => !!d.current().canSend);
+    const cloned = await d.workbench.call('cloneRepository', { source: 'acme/widgets', root: '/r/acme' }) as any;
+    assert.equal(cloned.cloned, true);
+    assert.equal(cloned.workspaceId, d.workbench.snapshot.workspaces.find(w => w.repoId === 'repo' && !w.isolated)!.id);
+    assert.deepEqual(sent.map(r => ({ plan: r.plan, root: r.root })), [{ plan: true, root: undefined }, { plan: undefined, root: '/r/acme' }]);
   } finally { await f.close(); }
 });
