@@ -20,7 +20,8 @@ const artifactSchema = z.object({
   protocols: z.array(z.number().int().positive()).min(1), signing: z.enum(['distribution', 'test-only']),
   files: z.array(z.object({ path: z.string(), sha512: hashSchema }).strict()).min(1).max(10),
 }).strict();
-const requiredTargets = ['macos-arm64', 'macos-x64', 'windows-x64'];
+const macTargets = ['macos-arm64', 'macos-x64'];
+const requiredTargets = [...macTargets, 'windows-x64'];
 
 async function regularFile(file, maxBytes) {
   const info = await lstat(file);
@@ -75,11 +76,14 @@ export async function verifyInstaller(directory, { allowUnsignedTest = false } =
 }
 
 /** Assembles only public binaries, never source trees, credentials or build directories. Does not publish. */
-export async function assembleDesktopRelease(directories, destination) {
+export async function assembleDesktopRelease(directories, destination, { macOnly = false } = {}) {
   const releases = await Promise.all(directories.map(directory => verifyInstaller(path.resolve(directory))));
   const targets = releases.map(({ artifact }) => `${artifact.platform}-${artifact.arch}`).sort();
-  if (JSON.stringify(targets) !== JSON.stringify(requiredTargets))
-    throw Error('A stable release requires exactly Apple Silicon, Intel Mac and Windows x64 installers');
+  if (JSON.stringify(targets) !== JSON.stringify(macOnly ? macTargets : requiredTargets)) {
+    throw Error(macOnly
+      ? 'A Mac-only release requires exactly Apple Silicon and Intel Mac installers'
+      : 'A stable release requires exactly Apple Silicon, Intel Mac and Windows x64 installers');
+  }
   const first = releases[0].artifact;
   for (const { artifact } of releases) {
     for (const field of ['version', 'commit', 'tree', 'electronVersion', 'protocols'])
@@ -144,8 +148,11 @@ export async function assembleWindowsTester(directory, destination) {
 
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   const tester = process.argv[2] === '--windows-tester';
-  const [output, ...inputs] = process.argv.slice(tester ? 3 : 2);
-  if (!output || inputs.length !== (tester ? 1 : 3)) throw Error('Usage: node scripts/release-assets.mjs [--windows-tester] OUTPUT INSTALLER...');
-  const release = tester ? await assembleWindowsTester(inputs[0], output) : await assembleDesktopRelease(inputs, output);
+  const macOnly = process.argv[2] === '--mac-only';
+  const [output, ...inputs] = process.argv.slice(tester || macOnly ? 3 : 2);
+  const targetCount = tester ? 1 : (macOnly ? macTargets : requiredTargets).length;
+  if (!output || inputs.length !== targetCount || [output, ...inputs].some(arg => arg.startsWith('--')))
+    throw Error('Usage: node scripts/release-assets.mjs [--mac-only|--windows-tester] OUTPUT INSTALLER...');
+  const release = tester ? await assembleWindowsTester(inputs[0], output) : await assembleDesktopRelease(inputs, output, { macOnly });
   console.log(`Assembled ${release.tag} at ${path.resolve(output)}. Not published; exact-candidate approval and native upgrade acceptance are still required.`);
 }

@@ -81,6 +81,26 @@ test('rejects missing/duplicate platforms, unsigned packages and mixed source ca
   await assert.rejects(readFile(path.join(f.output, 'downloads.json')), { code: 'ENOENT' });
 });
 
+test('explicit Mac-only assembly requires both signed Mac architectures from the same source', async t => {
+  const f = await fixture(t);
+  const [arm, intel, windows] = f.inputs;
+  const options = { macOnly: true };
+  for (const inputs of [[arm], [arm, arm], [arm, windows], f.inputs]) {
+    await assert.rejects(assembleDesktopRelease(inputs, f.output, options), /Mac-only release requires exactly/);
+  }
+  await changeReceipt(intel, receipt => { receipt.signing = 'test-only'; });
+  await assert.rejects(assembleDesktopRelease([arm, intel], f.output, options), /Unsigned test/);
+  await changeReceipt(intel, receipt => { receipt.signing = 'distribution'; receipt.commit = 'c'.repeat(40); });
+  await assert.rejects(assembleDesktopRelease([arm, intel], f.output, options), /disagree on commit/);
+  await changeReceipt(intel, receipt => { receipt.commit = 'b'.repeat(40); });
+  const manifest = await assembleDesktopRelease([intel, arm], f.output, options);
+  assert.equal(manifest.tag, 'desktop-v1.2.3');
+  assert.deepEqual(manifest.downloads.map(item => item.arch), ['arm64', 'x64']);
+  assert.ok(manifest.downloads.every(item => item.platform === 'macos'));
+  assert.equal(manifest.assets.length, 10);
+  assert.deepEqual((await readdir(f.output)).sort(), [...manifest.assets.map(file => file.name), 'downloads.json', 'SHA512SUMS'].sort());
+});
+
 test('rejects damaged binaries, links, missing blockmaps and unexpected files even with matching receipts', async t => {
   const f = await fixture(t);
   const dir = f.inputs[0];
