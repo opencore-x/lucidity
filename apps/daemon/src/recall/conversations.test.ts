@@ -7,6 +7,8 @@ import { uuidv7 } from 'uuidv7';
 import { RuntimeStore, conversationKey } from '../runtimeStore.js';
 import { WorkspaceRegistry } from '../coding/workspaceRegistry.js';
 import { ConversationRecall } from './conversations.js';
+import { recallContext } from './context.js';
+import type { RecallReadResult } from '@lucidity/shared';
 
 function fixture() {
   const root = mkdtempSync(join(tmpdir(), 'recall-'));
@@ -179,5 +181,19 @@ test('newest reaches a later correction behind many older exact matches, and a s
     f.add('Unrelated fix in b932f17aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.');
     const short = f.recall.search({ query: 'allocator b932f16', limit: 5 });
     assert.deepEqual(short.hits.map(h => h.location.source?.requestId), [full]);
+  } finally { f.close(); }
+});
+
+test('automatic recall keeps a quoted phrase whole', async () => {
+  const f = fixture();
+  try {
+    const phrase = f.add('Selector 0 was reused as the background and corrupted the screen.');
+    const other = f.add('Selector 1 is fixed now after the reset.');
+    const packet = JSON.parse((await recallContext({ search: input => f.recall.search(input), read: async (id, revision) => f.recall.read(id, revision) as RecallReadResult }, 'Was "selector 0" fixed?', 'org-a/same-name', () => {}))!);
+    assert.equal(packet.searches[0].query, '"selector 0"');
+    const ids = packet.evidence.filter((e: any) => e.relation === 'match').map((e: any) => e.id);
+    const byRequest = (requestId: string) => f.recall.search({ query: requestId === phrase ? 'background' : 'reset' }).hits[0]!.id;
+    assert.ok(ids.includes(byRequest(phrase)));
+    assert.ok(!ids.includes(byRequest(other)), 'a message about selector 1 is not a match');
   } finally { f.close(); }
 });

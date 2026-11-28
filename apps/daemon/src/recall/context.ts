@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from 'node:crypto';
-import type { RecallHit } from '@lucidity/shared';
+import { recallTerms, type RecallHit } from '@lucidity/shared';
 import type { RecallService } from './service.js';
 import { needsRecall, recallSubjectTerms } from './query.js';
 import { hit } from './documents.js';
@@ -15,7 +15,10 @@ export async function recallContext(service: Pick<RecallService, 'search' | 'rea
     { excerptTruncated: boolean; relation: 'match' | 'nearby'; mentionsSubject?: boolean }> = [];
   try {
     const subjects = recallSubjectTerms(query);
-    const terms = subjects.join(' ').slice(0, 500);
+    // Keep a quoted phrase whole, so "selector 0" can't match a message about selector 1.
+    const phrases = [...query.matchAll(/"([^"]+)"/g)].map(match => match[1]!.replaceAll('"', '').trim()).filter(Boolean);
+    const phraseWords = new Set(phrases.flatMap(phrase => recallTerms(phrase)));
+    const terms = [...phrases.map(phrase => `"${phrase}"`), ...subjects.filter(term => !phraseWords.has(term))].join(' ').slice(0, 500);
     if (!terms) return JSON.stringify({ retrievalId: id, scope: repoId ? { repoId } : { repositories: 'all' }, evidence: [],
       coverage: 'Automatic recall did not search because the subject is unspecified. Resolve references such as "this" from the current conversation, then use search_conversations. This is not evidence of absence.' });
     const result = service.search({ query: terms, repoId, limit: 3 });
