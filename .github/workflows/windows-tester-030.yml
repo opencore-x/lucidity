@@ -33,16 +33,18 @@ jobs:
         run: |
           $release = @(Get-ChildItem apps/desktop/release -Directory -Filter 'windows-x64-0.3.0-*-installer-windows-tester')
           if ($release.Count -ne 1) { throw 'Expected one Windows tester installer' }
-          $output = Join-Path $PWD '.context/windows-tester'
+          $context = New-Item -ItemType Directory (Join-Path $PWD '.context')
+          $output = Join-Path $context.FullName 'windows-tester'
           node apps/desktop/scripts/release-assets.mjs --windows-tester $output $release[0].FullName
           if ($LASTEXITCODE -ne 0) { throw 'Installer assembly failed' }
           $installer = @(Get-ChildItem $output -File -Filter '*.exe')
           if ($installer.Count -ne 1) { throw 'Expected one verified installer executable' }
-          $install = Start-Process $installer[0].FullName -ArgumentList '/S' -Wait -PassThru
+          $installDir = Join-Path $env:RUNNER_TEMP 'lucidity-build-tester'
+          $install = Start-Process $installer[0].FullName -ArgumentList "/S /D=$installDir" -Wait -PassThru
           if ($install.ExitCode -ne 0) { throw "Installer failed with exit code $($install.ExitCode)" }
-          $installed = @(Get-ChildItem (Join-Path $env:LOCALAPPDATA 'Programs') -File -Recurse -Filter 'Lucidity Code Tester.exe')
-          if ($installed.Count -ne 1) { throw 'Expected one installed Lucidity Build tester executable' }
-          node apps/desktop/scripts/smoke.mjs $installed[0].FullName .context/windows-tester-smoke
+          $installed = Join-Path $installDir 'Lucidity Code Tester.exe'
+          if (!(Test-Path -LiteralPath $installed -PathType Leaf)) { throw 'Expected the installed Lucidity Build tester executable' }
+          node apps/desktop/scripts/smoke.mjs $installed .context/windows-tester-smoke
           if ($LASTEXITCODE -ne 0) { throw 'Installed app smoke test failed' }
       - uses: actions/upload-artifact@v4
         with:
