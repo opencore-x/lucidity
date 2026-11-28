@@ -58,3 +58,13 @@ Keep the identity mapping for audit and rollback until the cutover is confirmed.
 Before completion, compare application user UUIDs and data counts with the
 pre-cutover backup. If rollback is necessary, restore the previous API key pair
 and the explicit old Clerk IDs from that backup; do not delete application data.
+
+## Moving the production domain to lucidity.build
+
+This is a domain change on the existing production instance. Keep the existing Clerk user IDs, Lucidity user UUIDs and application data. The import and identity remapping above were for the earlier move from development to production.
+
+The Cloudflare zone has DNS-only CNAMEs for `clerk`, `accounts`, `clkmail`, `clk._domainkey` and `clk2._domainkey`, copied from the live instance’s domain metadata. After the primary-domain change, compare all five targets against the new Clerk domain record and confirm Clerk verifies DNS and TLS. The staged records do not activate Clerk on `.build`. Keep the `.my` records available while validating the cutover. [Clerk domain change guide](https://clerk.com/docs/guides/development/deployment/changing-domains)
+
+1. Prepare the replacement mobile build configuration and the API configuration before starting the cutover. Keep the `com.lucidity.app` application ID and `lucidity://sso-callback` native redirect. Record the current Clerk domain, API and EAS key configuration, and OAuth callbacks in protected rollback notes.
+2. Change the Clerk primary domain, obtain the new publishable key, and apply the corresponding production API and EAS configuration. Verify each configured OAuth provider’s callback and the mobile and browser builds before distributing them. Clerk generates a new publishable key when the primary domain changes.
+3. With an existing account, verify the same Lucidity user UUID, sign-in and pairing at `https://lucidity.build/connect-computer`, the API and relay on `api.lucidity.build`, and account continuity on replacement mobile builds. If validation fails, restore the previous domain and its verified configuration on the same instance, then confirm existing client access.
