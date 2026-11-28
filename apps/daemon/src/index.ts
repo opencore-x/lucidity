@@ -91,7 +91,7 @@ import { DaemonLease } from './daemonLease.js';
 import { RecoveryExecutor, recoverProviderRuns } from './providerRecovery.js';
 import { commandContext } from './coding/commandContext.js';
 import { runCodeTurn } from './coding/runCodeTurn.js';
-import { cloneRepo } from './coding/cloneRepo.js';
+import { cloneRepo, cloneRepository } from './coding/cloneRepo.js';
 import { listAllowlist } from './coding/discover.js';
 import { resolveRepo } from './coding/repos.js';
 import { watchBranches } from './coding/branchWatch.js';
@@ -685,10 +685,12 @@ async function main(): Promise<void> {
           }
         : undefined,
     // Phone-initiated clone (#78) is enabled when a workspace root is configured.
+    cloneRepository: (input, signal) => cloneRepository(input, { roots: config.repoRoots, signal }),
     cloneHandler: config.workspaceRoot
       ? (req, ctx) =>
           cloneRepo(req, {
             workspaceRoot: config.workspaceRoot,
+            roots: config.repoRoots,
             send: ctx.send,
             signal: ctx.signal,
           })

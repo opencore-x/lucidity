@@ -130,6 +130,12 @@ export type CodeHandler = (
   ctx: { send: (obj: unknown) => void; signal?: AbortSignal },
 ) => Promise<void>;
 
+/** Desktop clone into the person's repository folders: preview, or clone and reply once. */
+export type CloneRepositoryHandler = (
+  input: { source: string; root?: string; plan?: boolean },
+  signal?: AbortSignal,
+) => Promise<{ plan: import('@lucidity/shared').ClonePlan; cloned?: boolean }>;
+
 export type CloneHandler = (
   req: { id: string; url: string },
   ctx: { send: (obj: unknown) => void; signal?: AbortSignal },
@@ -186,6 +192,7 @@ export interface DispatchDeps {
   codeHandler?: CodeHandler;
   /** Handle a `clone` turn (#78). Absent → phone cloning stays disabled. */
   cloneHandler?: CloneHandler;
+  cloneRepository?: CloneRepositoryHandler;
   /** The phone's repo picker (`repos` request). A callback, not a value: resolving each
    *  repo's live branch shells out to git, and only this one request kind needs it. */
   listRepos?: () => Promise<RepoInfo[]>;
@@ -980,6 +987,11 @@ async function dispatchParsedRequest(req: HarnessRequest, deps: DispatchDeps): P
         prs: r.prs,
         error: r.error,
       });
+    } else if (req.kind === 'clone-repository') {
+      if (!deps.cloneRepository) throw new Error('Update Lucidity on your computer to clone repositories from here.');
+      if (!req.plan && req.senderKind !== 'human') throw new Error('Cloning a repository requires a human client.');
+      const result = await deps.cloneRepository({ source: req.source, root: req.root, plan: req.plan }, signal);
+      send({ requestId: req.id, kind: 'clone-repository', ...result });
     } else if (req.kind === 'clone') {
       if (deps.cloneHandler)
         await deps.cloneHandler({ id: req.id, url: req.url }, { send, signal });
@@ -1141,6 +1153,7 @@ export interface RoomClientOptions {
   queue?: LaneQueue;
   /** Handle `clone` turns (#78). Absent → phone cloning disabled. */
   cloneHandler?: CloneHandler;
+  cloneRepository?: CloneRepositoryHandler;
   /** Read the daemon's redacted config for the phone's Daemon Settings screen. */
   getConfig?: () => DaemonConfigView;
   automations?: AutomationService;
@@ -1286,6 +1299,7 @@ export function startRoomClient(opts: RoomClientOptions): RoomClientHandle {
     signal,
     codeHandler,
     cloneHandler,
+    cloneRepository,
     queue,
     getConfig,
     setConfig,
@@ -1465,6 +1479,7 @@ export function startRoomClient(opts: RoomClientOptions): RoomClientHandle {
           : request, context);
       } : undefined,
         cloneHandler,
+        cloneRepository,
       queue: executionLanes,
       inFlight,
       attention: opts.attention,
