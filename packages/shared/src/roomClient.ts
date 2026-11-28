@@ -9,6 +9,7 @@ function requestContext(input: HarnessRequestInput): { operation: string; readOn
   if (input.kind === 'attachment-session') return { operation: 'local attachment session', readOnly: true };
   if (input.kind === 'repos') return { operation: 'repository list', readOnly: true };
   if (input.kind === 'getConfig') return { operation: 'computer settings', readOnly: true };
+  if (input.kind === 'provider-accounts' && input.command.action === 'list') return { operation: 'AI accounts', readOnly: true };
   if (input.kind === 'models') return { operation: 'provider model list', readOnly: true };
   if (input.kind === 'mcp-status') return { operation: 'MCP status', readOnly: true };
   if (input.kind === 'workspace-io') {

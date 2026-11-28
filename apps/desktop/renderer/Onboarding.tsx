@@ -75,12 +75,12 @@ export function Onboarding({ connection, onFinish }: { connection: ConnectionVie
         {step === 0 && <>
           <p className="onboarding-lead">Choose the computer that holds your code and runs your agents.</p>
           <div className="onboarding-options">
-            <button className={choices.unpaired ? 'onboarding-recommended' : undefined} onClick={() => { setChoice('local'); setStep(1); }}>
-              <span className="onboarding-option-icon" aria-hidden="true"><Laptop size={38} strokeWidth={1.5} /><ArrowRight size={18} /></span>
+            <button className={choices.unpaired ? 'option-card option-card-emphasis' : 'option-card'} onClick={() => { setChoice('local'); setStep(1); }}>
+              <span className="option-card-icon" aria-hidden="true"><Laptop size={38} strokeWidth={1.5} /><ArrowRight size={18} /></span>
               <span>{choices.unpaired && <span className="onboarding-recommendation">Recommended</span>}<strong>Set up this computer</strong><small>Work with local repositories. Continue from your phone anytime.</small></span>
             </button>
-            <button disabled={!choices.remoteAvailable} onClick={() => { setChoice('remote'); setStep(1); }}>
-              <span className="onboarding-option-icon" aria-hidden="true"><Network size={38} strokeWidth={1.5} /><ArrowRight size={18} /></span>
+            <button className="option-card" disabled={!choices.remoteAvailable} onClick={() => { setChoice('remote'); setStep(1); }}>
+              <span className="option-card-icon" aria-hidden="true"><Network size={38} strokeWidth={1.5} /><ArrowRight size={18} /></span>
               <span><strong>Another computer</strong><small>{choices.remoteDescription}</small></span>
             </button>
           </div>

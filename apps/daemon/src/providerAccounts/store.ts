@@ -65,13 +65,13 @@ export class ProviderAccountStore {
     // Disconnect only. Native credentials and history belong to the user.
     this.save({ ...this.data, accounts: this.data.accounts.filter(a => a.provider !== provider || a.id !== id) });
   }
-  verified(provider: Provider, id: string, identityKey: string, identity: string) {
+  verified(provider: Provider, id: string, identityKey: string, identity: string, plan?: string) {
     const old = this.get(provider, id);
     if (old.identityKey && old.identityKey !== identityKey)
       throw new AccountPolicyError('This profile is signed into a different account. Reconnect the original account or add a separate profile.');
-    this.patch(provider, id, { identityKey, identity, status: 'signed-in' });
+    this.patch(provider, id, { identityKey, identity, plan, status: 'signed-in' });
   }
-  unavailable(provider: Provider, id: string) { this.patch(provider, id, { status: 'sign-in-needed' }); }
+  unavailable(provider: Provider, id: string, status: 'sign-in-needed' | 'unknown' = 'sign-in-needed') { this.patch(provider, id, { status }); }
   route(revision: number, routing: ProviderAccountsRouting) {
     if (revision !== this.data.revision) throw new Error('Accounts changed on another device. Reload before saving.');
     routing = ProviderAccountsRoutingSchema.parse(routing);

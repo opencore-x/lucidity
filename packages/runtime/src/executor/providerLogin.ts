@@ -11,9 +11,10 @@ export function claudeLoginBinary() {
   return join(dirname(sdk.resolve(`${name}/package.json`)), process.platform === 'win32' ? 'claude.exe' : 'claude');
 }
 
-export function isolatedClaudeEnv(directory: string): NodeJS.ProcessEnv {
+export function isolatedClaudeEnv(directory?: string): NodeJS.ProcessEnv {
   const env = claudeSubscriptionEnv();
   delete env.CLAUDE_CODE_OAUTH_TOKEN;
   delete env.CLAUDE_CODE_OAUTH_TOKEN_FILE_DESCRIPTOR;
-  return { ...env, CLAUDE_CONFIG_DIR: directory };
+  if (directory !== undefined) env.CLAUDE_CONFIG_DIR = directory;
+  return env;
 }

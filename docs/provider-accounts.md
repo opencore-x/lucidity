@@ -10,15 +10,23 @@ its native credentials and history.
 
 - Desktop: Settings > AI accounts.
 - Mobile: Your computer > AI providers > Accounts & assignments.
+- Desktop shows sign-in choices immediately, then loads the account list and
+  checks both CLI sign-ins in the background. Refresh repeats the sign-in
+  check without enrolling either identity or changing routing. Provider plans
+  are visible when reported. Email addresses are masked until hover or
+  keyboard focus.
 - Give an account a label, then choose a new sign-in or an existing profile folder
   on the paired computer. Labels do not establish company membership. The
   provider-reported identity appears separately after verification.
 - Codex uses the bundled app-server's device-code flow. Open the provider URL,
   enter the code and choose the intended account. Provider or organization device
   authorization restrictions can prevent this flow; Lucidity reports failure.
-- Claude runs the bundled native `auth login --claudeai` command. Finish the
-  provider's browser flow **on the paired computer**. Completing Claude login from
-  a phone browser is not implemented or claimed.
+- For the current Claude Code profile, **Open Claude Code sign-in** checks the
+  existing CLI login first. If it is signed out, Lucidity runs the bundled
+  `auth login --claudeai` command on the paired computer and verifies the profile
+  when the command completes. **Copy command** lets you run `claude auth login`
+  in Terminal on that same computer and refresh the account list afterward. Separate
+  Claude accounts continue to use separate profile folders.
 - Login has waiting, complete, failed, cancelled and expired states. Challenges
   expire after ten minutes and are held in memory, not the profile registry.
   Lucidity never asks for a provider password or MFA secret.
@@ -82,6 +90,10 @@ recovery, login cancellation, observer write restrictions and account-scoped
 readiness. Native Mac arm64 probes with the bundled Claude and Codex binaries
 confirmed two independent fresh profiles were signed out; they did not change
 the existing computer login or run inference.
+
+An isolated macOS arm64 probe with bundled Claude Code 2.1.332 reached browser
+sign-in from `auth login --claudeai` without a folder-trust prompt. The probe
+stopped before opening the browser or authenticating.
 
 The desktop browser fixture exercises the production settings shell with
 synthetic accounts: create/login/cancel, assignment, refresh failure/recovery,

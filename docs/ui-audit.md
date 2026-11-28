@@ -37,6 +37,7 @@ claims about the owner's taste.
 | Hierarchy | Repeated headings, large secondary buttons, raw technical reports dominating useful content | Identify the screen's main task and compare the weight of content, primary action and secondary details. |
 | Ownership | Back in the wrong pane, reply actions below execution details, errors far from the triggering item | Follow each action to the content it controls; check placement before and after the action. |
 | Disclosure | A tidy collapsed row revealing narrow, over-indented or clipped text | Open every accordion, menu and diagnostics section with long realistic content and unbroken identifiers. |
+| First view | Forms before their purpose is clear, or useful actions hidden behind vague labels | Start with a fresh profile. Check that the overview shows what is possible and where to begin, then open the action and verify that it reveals the right controls. |
 | Stable layout | New counts, loading hints or status text moving the composer or targets | Delay responses and observe idle → loading → loaded → failed → retry; inspect intermediate frames. |
 | Density and copy | Multi-paragraph introductions, oversized thumbnails, unnecessary nested cards, unexplained internal terms | Compare sibling screens and use realistic filenames, names and message lengths. Let essential copy wrap. |
 | Availability | Offline shown as unpaired, unavailable shown as empty, connected items buried among failures | Exercise offline, unknown, denied, empty and populated states separately; preserve useful recovery. |
