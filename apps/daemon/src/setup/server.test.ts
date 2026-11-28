@@ -154,7 +154,7 @@ it('authenticates local requests, resumes pairing, verifies approval and writes 
     );
     assert.equal(
       started.approvalUrl,
-      'https://lucidity.my/connect-computer#code=ABCDEF012345ABCDEF012345',
+      'https://lucidity.build/connect-computer#code=ABCDEF012345ABCDEF012345',
     );
     assert.equal(started.key, undefined);
     assert.equal(

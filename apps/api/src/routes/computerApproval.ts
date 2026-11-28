@@ -4,6 +4,7 @@ import {
   setupPage,
   setupIllustration,
   escapeSetupHtml,
+  PAIRING_WEB_ORIGIN,
 } from '@lucidity/shared';
 
 export function clerkFrontend(key: string): string {
@@ -99,13 +100,21 @@ lucidity --deliver stdout</code></pre><p class="fine">Your connection and settin
 router.get('/', (c) => {
   c.header('Cache-Control', 'no-store');
   c.header('Referrer-Policy', 'no-referrer');
-  if (new URL(c.req.url).hostname === 'api.lucidity.my') {
-    // Browsers carry the original URL fragment through a redirect whose target
-    // has no fragment, keeping existing pairing links usable on the public host.
-    return c.redirect('https://lucidity.my/connect-computer', 307);
-  }
+  const hostname = new URL(c.req.url).hostname;
   const key = process.env.CLERK_PUBLISHABLE_KEY ?? '';
   const origin = clerkFrontend(key);
+  const buildActive = origin === 'https://clerk.lucidity.build';
+  const apiHost = hostname === 'api.lucidity.my' || hostname === 'api.lucidity.build';
+  const legacyWebHost = hostname === 'lucidity.my' || hostname === 'www.lucidity.my';
+  const useLegacySignIn = hostname === 'lucidity.build' && origin === 'https://clerk.lucidity.my';
+  if (apiHost || (buildActive && legacyWebHost) || useLegacySignIn) {
+    // Browsers carry the original URL fragment through a redirect whose target
+    // has no fragment, keeping existing pairing links usable on the public host.
+    const publicOrigin = buildActive || hostname === 'api.lucidity.build'
+      ? PAIRING_WEB_ORIGIN
+      : 'https://lucidity.my';
+    return c.redirect(`${publicOrigin}/connect-computer`, 307);
+  }
   const nonce = randomBytes(18).toString('base64');
   c.header('X-Content-Type-Options', 'nosniff');
   c.header(

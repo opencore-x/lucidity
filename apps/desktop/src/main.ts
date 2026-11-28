@@ -1,5 +1,5 @@
 import { ChatAttachmentCache } from './chatAttachments.js';
-import { ChatAttachmentSchema } from '@lucidity/shared';
+import { ChatAttachmentSchema, PAIRING_WEB_ORIGIN } from '@lucidity/shared';
 import { copyFile } from 'node:fs/promises';
 import {
   app,
@@ -388,7 +388,7 @@ app.whenReady().then(async () => {
       directory: app.getPath('userData'),
       release: __LUCIDITY_CODE_RELEASE_ID__ ?? undefined,
       apiUrl: (!app.isPackaged && process.env.LUCIDITY_CODE_API) || 'https://api.lucidity.my',
-      webUrl: (!app.isPackaged && process.env.LUCIDITY_CODE_WEB) || 'https://lucidity.my',
+      webUrl: (!app.isPackaged && process.env.LUCIDITY_CODE_WEB) || PAIRING_WEB_ORIGIN,
       name: `Lucidity Build on ${hostname()}`.slice(0, 120),
       encryption,
       openBrowser: openExternal,
