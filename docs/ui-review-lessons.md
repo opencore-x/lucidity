@@ -885,6 +885,16 @@ account list independent of computer configuration and verify the layout
 with both the connection response and the provider check delayed. Mask
 provider email addresses by default and reveal them on hover or keyboard focus.
 
+## Make an empty request inbox explain teamwork
+
+The 28 November desktop review found that a generic empty inbox gave newcomers
+little sense of how teammates use requests. Show a clearly labeled example of a
+teammate sending a prompt and the recipient choosing a worktree. Pair it with
+short copy about approval and a direct action to open Sharing. Keep the example
+understandable when still, keep any motion brief, and respect Reduced Motion.
+Test that the setup action only navigates, and that unavailable requests get
+their recovery message.
+
 ## Keep mobile request navigation compact
 
 The 22 November Repository requests screenshot exposed a route-group back label,
