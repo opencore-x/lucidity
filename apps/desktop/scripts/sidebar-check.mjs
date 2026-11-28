@@ -739,7 +739,10 @@ try {
   await until(() => evaluate(`document.querySelector('.activity-notice .inline-notice-actions button')?.disabled === false`));
   failActivityRead = true;
   await click('.activity-notice .inline-notice-actions button');
-  await until(() => evaluate(`document.querySelector('.activity-notice')?.textContent.includes('Retrying automatically')`));
+  // A failed read retries on its own and keeps the last summary, so it adds no notice of its own.
+  await until(() => commands.filter(command => command.action === 'overview').length > 1);
+  await new Promise(resolve => setTimeout(resolve, 300));
+  assert.doesNotMatch(await evaluate(`document.querySelector('.notification-stack')?.textContent ?? ''`), /Retrying automatically|Couldn’t read Activity/);
   assert.doesNotMatch(await evaluate(`document.querySelector('.notification-stack').textContent`), /SECRET/);
   assert.equal(await evaluate(`document.querySelector('.activity-panel h2').textContent`), overview.title);
   await click('[aria-label="Toggle files · ⌘⌥B"]');

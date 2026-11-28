@@ -47,7 +47,6 @@ export function ActivityPanel({ workspace, enabled = true, onReady, notices }: {
       } catch (cause) {
         if (!stale) {
           if (computerIssue(cause)) notices.report(cause, workspace.id, { background: true });
-          notices.condition('activity-read', workspace.id, 'read', 'Couldn’t read Activity. Retrying automatically.', undefined, true);
           setError('Couldn’t read Activity. Retrying automatically.');
           timer = setTimeout(refresh, Math.min(30_000, 2000 * 2 ** Math.min(failures++, 4)));
         }
@@ -73,8 +72,7 @@ export function ActivityPanel({ workspace, enabled = true, onReady, notices }: {
   const busy = loading || state?.status === 'updating';
   useEffect(() => {
     if (!enabled) return;
-    if (error) notices.condition('activity-read', workspace.id, 'read', error,
-      { label: 'Try again', disabled: loading, run: () => { retry.current = false; setAttempt(value => value + 1); } });
+    // A failed read retries on its own and keeps the last Activity on screen, so it raises no notice.
     if (recovery.notice) notices.condition('activity-update', workspace.id,
       `${state?.recovery?.id ?? 'update'}:${recovery.canRetry ? 'action' : 'waiting'}`, recovery.notice,
       recovery.canRetry ? { label: 'Try again', disabled: loading, run: () => { retry.current = true; setAttempt(value => value + 1); } } : undefined);
