@@ -1,0 +1,56 @@
+name: Lucidity Build 0.3.0 Windows tester
+
+on:
+  push:
+    branches: [ops/windows-tester-030-20261129]
+    paths: [.github/workflows/windows-tester-030.yml]
+
+permissions:
+  contents: read
+
+jobs:
+  installer:
+    runs-on: windows-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 1cafefeb6db0e9090af134f86a5b9c22737f3b0e
+          persist-credentials: false
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22.17.0
+          cache: pnpm
+      - run: pnpm install --filter '@lucidity/desktop...' --frozen-lockfile
+      - run: pnpm --filter '@lucidity/desktop^...' build
+      - run: pnpm --filter '@lucidity/desktop' check-types
+      - run: pnpm --filter '@lucidity/desktop' test
+      - run: pnpm --filter '@lucidity/desktop' test:installer
+      - run: pnpm --filter '@lucidity/desktop' package:installer win32 x64 --windows-tester
+      - name: Verify and install the tester package
+        shell: pwsh
+        run: |
+          $release = @(Get-ChildItem apps/desktop/release -Directory -Filter 'windows-x64-0.3.0-*-installer-windows-tester')
+          if ($release.Count -ne 1) { throw 'Expected one Windows tester installer' }
+          $output = Join-Path $PWD '.context/windows-tester'
+          node apps/desktop/scripts/release-assets.mjs --windows-tester $output $release[0].FullName
+          if ($LASTEXITCODE -ne 0) { throw 'Installer assembly failed' }
+          $installer = @(Get-ChildItem $output -File -Filter '*.exe')
+          if ($installer.Count -ne 1) { throw 'Expected one verified installer executable' }
+          $install = Start-Process $installer[0].FullName -ArgumentList '/S' -Wait -PassThru
+          if ($install.ExitCode -ne 0) { throw "Installer failed with exit code $($install.ExitCode)" }
+          $installed = @(Get-ChildItem (Join-Path $env:LOCALAPPDATA 'Programs') -File -Recurse -Filter 'Lucidity Code Tester.exe')
+          if ($installed.Count -ne 1) { throw 'Expected one installed Lucidity Build tester executable' }
+          node apps/desktop/scripts/smoke.mjs $installed[0].FullName .context/windows-tester-smoke
+          if ($LASTEXITCODE -ne 0) { throw 'Installed app smoke test failed' }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: lucidity-build-0.3.0-windows-x64-tester
+          path: |
+            .context/windows-tester/*.exe
+            apps/desktop/release/**/artifact.json
+            .context/windows-tester-smoke/result.json
+          include-hidden-files: true
+          if-no-files-found: error
+          retention-days: 14
