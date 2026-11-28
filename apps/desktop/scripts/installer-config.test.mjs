@@ -109,8 +109,11 @@ test('Windows testers have an isolated identity and fixed feed without changing 
   assert.equal(stable.productName, 'Lucidity');
   assert.equal(stable.executableName, 'Lucidity Code');
   assert.equal(tester.executableName, 'Lucidity Code Tester');
-  assert.equal(tester.nsis.shortcutName, 'Lucidity (Tester)');
-  assert.equal(stable.nsis.shortcutName, 'Lucidity');
+  assert.equal(tester.nsis.shortcutName, 'Lucidity Build (Tester)');
+  assert.equal(stable.nsis.shortcutName, 'Lucidity Build');
+  assert.equal(tester.nsis.uninstallDisplayName, 'Lucidity Build (Tester)');
+  assert.equal(stable.nsis.uninstallDisplayName, 'Lucidity Build');
+  assert.equal(stable.mac.extendInfo.CFBundleDisplayName, 'Lucidity Build');
   assert.equal(tester.appId, 'com.opencore.lucidity.code.tester');
   assert.equal(tester.publish[0].url, WINDOWS_TESTER_DOWNLOADS);
   assert.equal(tester.publish[0].channel, 'tester-win32-x64');

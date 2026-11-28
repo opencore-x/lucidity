@@ -20,10 +20,10 @@ class ErrorBoundary extends React.Component<
   render() {
     return this.state.error ? (
       <div className="fatal-error">
-        <h1>Lucidity Code needs to reopen.</h1>
+        <h1>Lucidity Build needs to reopen.</h1>
         <p>Your saved files and recovered drafts are retained.</p>
         <pre>{this.state.error}</pre>
-        <button onClick={() => location.reload()}>Reopen Lucidity Code</button>
+        <button onClick={() => location.reload()}>Reopen Lucidity Build</button>
       </div>
     ) : (
       this.props.children

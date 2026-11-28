@@ -73,15 +73,15 @@ export class DesktopUpdates {
 export function desktopCompatibility(managed: boolean, release: string | undefined, computerId: string | undefined,
   protocol: number | undefined, state: UpdatePhoneState | null): { ready: boolean; message?: string } {
   if (!managed) return { ready: true };
-  if (!release) return { ready: false, message: 'This development build has no published compatibility record. Use a supported Lucidity Code release.' };
+  if (!release) return { ready: false, message: 'This development build has no published compatibility record. Use a supported Lucidity Build release.' };
   if (!state?.connected || !computerId || state.computerId !== computerId || !state.status || !state.device)
     return { ready: false, message: 'Checking compatibility with your paired computer…' };
   const device = state.device;
-  if (device.releaseId !== release) return { ready: false, message: 'Checking this Lucidity Code build…' };
-  if (device.state === 'unknown_release') return { ready: false, message: 'This Lucidity Code build is not in the computer’s signed release catalog.' };
-  if (device.state === 'update_app') return { ready: false, message: 'Update Lucidity Code on this device to continue.' };
+  if (device.releaseId !== release) return { ready: false, message: 'Checking this version of Lucidity Build…' };
+  if (device.state === 'unknown_release') return { ready: false, message: 'This version of Lucidity Build is not in the computer’s signed release catalog.' };
+  if (device.state === 'update_app') return { ready: false, message: 'Update Lucidity Build on this device to continue.' };
   if (device.state === 'update_computer' || ['waiting_for_work', 'restarting', 'verifying'].includes(state.status.phase))
     return { ready: false, message: 'Your paired computer is updating. Existing work stays on that computer.' };
   return device.state === 'ready' && device.protocol === protocol ? { ready: true }
-    : { ready: false, message: 'This Lucidity Code build and computer do not support the same protocol.' };
+    : { ready: false, message: 'This version of Lucidity Build and your computer do not support the same protocol.' };
 }

@@ -3,7 +3,7 @@
   "private": true,
   "license": "SEE LICENSE IN LICENSE",
   "version": "0.3.0",
-  "description": "Lucidity Code desktop workbench for your paired computer.",
+  "description": "Lucidity Build desktop workbench for your paired computer.",
   "main": "dist-main/main.cjs",
   "scripts": {
     "icons:generate": "node scripts/generate-icons.mjs",

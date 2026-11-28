@@ -156,6 +156,8 @@ Keep tip copy to one line where space allows, with a small leading icon like the
 
 Use Lucidity's original head-and-star mark in the desktop app and its violet palette in place of the tan accent. Give the desktop app icon rounded corners. This is explicit feedback for Lucidity Code, separate from the earlier Deck concept review.
 
+On 29 November 2026, the owner confirmed **Lucidity Build** as the desktop product name. Use it for desktop display labels.
+
 
 ## Desktop layout, 8 November 2026
 

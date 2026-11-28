@@ -62,7 +62,7 @@ async function fixture() {
   const clients: DesktopAuth[] = [];
   const make = (crypto = encryption) => {
     const auth = new DesktopAuth({ directory, apiUrl: 'https://api.example.com', webUrl: 'https://example.com',
-      name: 'Lucidity Code on fixture', encryption: crypto, openBrowser: async (url) => { browser.push(url); },
+      name: 'Lucidity Build on fixture', encryption: crypto, openBrowser: async (url) => { browser.push(url); },
       changed() {}, fetch: request, pollMs: 60_000 });
     clients.push(auth); return auth;
   };

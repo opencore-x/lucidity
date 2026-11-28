@@ -1,24 +1,27 @@
 import type { MenuItemConstructorOptions } from 'electron';
 import { desktopCommands, type DesktopCommand } from './commands.js';
+import { desktopDisplayName } from './applicationIdentity.js';
 
 export function applicationMenu(platform: string, dispatch: (command: DesktopCommand) => void): MenuItemConstructorOptions[] {
   const command = (id: DesktopCommand): MenuItemConstructorOptions => ({
     id, ...desktopCommands[id], click: () => dispatch(id),
   });
+  const about = { role: 'about' as const, label: 'About ' + desktopDisplayName };
+  const quit = { role: 'quit' as const, label: 'Quit ' + desktopDisplayName };
   return [
-    ...(platform === 'darwin' ? [{ role: 'appMenu' as const, submenu: [
-      { role: 'about' as const }, { type: 'separator' as const }, command('settings'),
+    ...(platform === 'darwin' ? [{ role: 'appMenu' as const, label: desktopDisplayName, submenu: [
+      about, { type: 'separator' as const }, command('settings'),
       { type: 'separator' as const }, { role: 'services' as const },
-      { type: 'separator' as const }, { role: 'hide' as const }, { role: 'hideOthers' as const }, { role: 'unhide' as const },
-      { type: 'separator' as const }, { role: 'quit' as const },
+      { type: 'separator' as const }, { role: 'hide' as const, label: 'Hide ' + desktopDisplayName }, { role: 'hideOthers' as const }, { role: 'unhide' as const },
+      { type: 'separator' as const }, quit,
     ] }] : []),
     { id: 'application-file', label: 'File', submenu: [
       command('openRepository'), command('quickOpen'), command('save'),
       { type: 'separator' }, command('closeTab'), command('reopenTab'),
       ...(platform === 'darwin' ? [] : [
         { type: 'separator' as const }, command('settings'),
-        { role: 'about' as const, label: 'About Lucidity' },
-        { type: 'separator' as const }, { role: 'quit' as const },
+        about,
+        { type: 'separator' as const }, quit,
       ]),
     ] },
     { id: 'application-edit', role: 'editMenu' },

@@ -1,6 +1,6 @@
-# Lucidity Code
+# Lucidity Build
 
-Lucidity Code is the Electron/React/Monaco workbench restored from
+Lucidity Build is the Electron/React/Monaco workbench restored from
 `feat/lucidity-code` at `f19f3fda`, connected to the same paired computer as the
 mobile app. Sign-in is mandatory. Every desktop starts as an observer; **Use on
 this device** transfers control through the existing relay rules.

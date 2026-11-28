@@ -29,7 +29,7 @@ const initialSettings = z.object({
 async function result(command: Record<string, unknown>) {
   try {
     const sourceId = process.env.LUCIDITY_AGENT_SOURCE_ID;
-    if (!sourceId) throw new Error('Agent messaging requires an existing Lucidity Code conversation.');
+    if (!sourceId) throw new Error('Agent messaging requires an existing Lucidity Build conversation.');
     const data = await localDaemonRequest('agents', { ...command, sourceId });
     return { content: [{ type: 'text' as const, text: JSON.stringify(data) }] };
   } catch (error) {
@@ -50,7 +50,7 @@ export function registerAgentTools(server: McpServer) {
     { provider: z.enum(['claude', 'codex']) }, readOnly,
     ({ provider }) => result({ action: 'models', provider }));
   server.tool('list_agents',
-    'Find Lucidity Code conversations and ready worktrees on this computer by repository, checkout path, title and provider. A worktree with started=false can receive its first message. ' +
+    'Find Lucidity Build conversations and ready worktrees on this computer by repository, checkout path, title and provider. A worktree with started=false can receive its first message. ' +
     'Returns currentAgentId, nextRequestId and currentOwner (verified account name/handle when available) for sending. Select the exact id; ask if multiple agents match. ' +
     'Omit repo_id to include all accessible repositories. Limit: integer 1-20 (default 10); offset: integer 0-10000 (default 0). Follow nextOffset. Does not start agents.',
     { repo_id: z.string().min(1).max(300).optional(),
