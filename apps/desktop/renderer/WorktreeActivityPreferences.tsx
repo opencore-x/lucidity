@@ -2,7 +2,7 @@ import { createContext, useContext, useMemo, useState, type ReactNode } from 're
 
 export type WorktreeActivityStyle = 'none' | 'orb' | 'shimmer';
 const storageKey = 'lucidity.worktree-activity.v1';
-const defaultStyle: WorktreeActivityStyle = 'shimmer';
+const defaultStyle: WorktreeActivityStyle = 'orb';
 const ActivityContext = createContext<{ style: WorktreeActivityStyle; setStyle: (style: WorktreeActivityStyle) => void }>({
   style: defaultStyle, setStyle: () => {},
 });
