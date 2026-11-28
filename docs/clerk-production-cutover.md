@@ -63,6 +63,8 @@ and the explicit old Clerk IDs from that backup; do not delete application data.
 
 This is a domain change on the existing production instance. Keep the existing Clerk user IDs, Lucidity user UUIDs and application data. The import and identity remapping above were for the earlier move from development to production.
 
+Desktop and CLI pairing open `https://lucidity.build/connect-computer`. While the production key points to Clerk on `.my`, the new page redirects to the working `.my` sign-in. After the key switches to `.build`, the old pairing addresses redirect to the new page. Both redirects preserve browser pairing fragments.
+
 The Cloudflare zone has DNS-only CNAMEs for `clerk`, `accounts`, `clkmail`, `clk._domainkey` and `clk2._domainkey`, copied from the live instance’s domain metadata. After the primary-domain change, compare all five targets against the new Clerk domain record and confirm Clerk verifies DNS and TLS. The staged records do not activate Clerk on `.build`. Keep the `.my` records available while validating the cutover. [Clerk domain change guide](https://clerk.com/docs/guides/development/deployment/changing-domains)
 
 1. Prepare the replacement mobile build configuration and the API configuration before starting the cutover. Keep the `com.lucidity.app` application ID and `lucidity://sso-callback` native redirect. Record the current Clerk domain, API and EAS key configuration, and OAuth callbacks in protected rollback notes.

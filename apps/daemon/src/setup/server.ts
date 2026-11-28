@@ -17,6 +17,7 @@ import {
 import { join } from 'node:path';
 import { spawn } from 'node:child_process';
 import { z } from 'zod';
+import { PAIRING_WEB_ORIGIN } from '@lucidity/shared';
 import {
   ClaudeAgentExecutor,
   CodexExecutor,
@@ -201,18 +202,16 @@ export async function createSetupServer(options: SetupOptions = {}) {
       );
     return value;
   };
+  const approvalOrigin = apiUrl === 'https://api.lucidity.my' || apiUrl === 'https://api.lucidity.build'
+    ? PAIRING_WEB_ORIGIN
+    : apiUrl;
   const publicState = () => ({
     background: !!options.background,
     ...(pending
       ? {
           name: pending.name,
           code: pending.code,
-          approvalUrl:
-            (apiUrl === 'https://api.lucidity.my'
-              ? 'https://lucidity.my'
-              : apiUrl) +
-            '/connect-computer#code=' +
-            pending.code,
+          approvalUrl: `${approvalOrigin}/connect-computer#code=${pending.code}`,
         }
       : {}),
   });

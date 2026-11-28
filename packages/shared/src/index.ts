@@ -91,6 +91,7 @@ export {
   ORG_CAPABILITY_DEFAULTS,
   ORG_CAPABILITY_VALUES,
   orgCapabilityAllows,
+  PAIRING_WEB_ORIGIN,
 } from './constants.js';
 export type {
   AgentMode,

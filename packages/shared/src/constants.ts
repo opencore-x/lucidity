@@ -1,3 +1,5 @@
+export const PAIRING_WEB_ORIGIN = 'https://lucidity.build';
+
 export const TASK_STATUS_VALUES = [
   'pending',
   'in_progress',

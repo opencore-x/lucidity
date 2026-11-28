@@ -29,11 +29,45 @@ it('moves old API-host approval links to the public domain without caching', asy
 });
 
 it('serves public and local approval pages without a redirect loop', async () => {
-  for (const origin of ['https://lucidity.my', 'http://localhost:3001']) {
+  for (const origin of ['https://lucidity.build', 'https://lucidity.my', 'http://localhost:3001']) {
     const response = await app.request(origin + '/connect-computer');
     assert.equal(response.status, 200);
     assert.equal(response.headers.get('Location'), null);
     assert.match(await response.text(), /Clerk\.mountSignIn/);
+  }
+});
+
+it('uses the working production sign-in from lucidity.build while Clerk is on lucidity.my', async () => {
+  const previousKey = process.env.CLERK_PUBLISHABLE_KEY!;
+  process.env.CLERK_PUBLISHABLE_KEY =
+    'pk_live_' + Buffer.from('clerk.lucidity.my$').toString('base64');
+  try {
+    const response = await app.request('https://lucidity.build/connect-computer');
+    assert.equal(response.status, 307);
+    assert.equal(response.headers.get('Location'), 'https://lucidity.my/connect-computer');
+    const page = await app.request(response.headers.get('Location')!);
+    assert.equal(page.status, 200);
+    assert.match(await page.text(), /https:\/\/clerk\.lucidity\.my/);
+  } finally {
+    process.env.CLERK_PUBLISHABLE_KEY = previousKey;
+  }
+});
+
+it('redirects hosted aliases to lucidity.build after the Clerk domain switch', async () => {
+  const previousKey = process.env.CLERK_PUBLISHABLE_KEY!;
+  process.env.CLERK_PUBLISHABLE_KEY =
+    'pk_live_' + Buffer.from('clerk.lucidity.build$').toString('base64');
+  try {
+    for (const host of ['api.lucidity.build', 'api.lucidity.my', 'lucidity.my', 'www.lucidity.my']) {
+      const response = await app.request(`https://${host}/connect-computer`);
+      assert.equal(response.status, 307);
+      assert.equal(response.headers.get('Location'), 'https://lucidity.build/connect-computer');
+    }
+    const response = await app.request('https://lucidity.build/connect-computer');
+    assert.equal(response.status, 200);
+    assert.match(await response.text(), /https:\/\/clerk\.lucidity\.build/);
+  } finally {
+    process.env.CLERK_PUBLISHABLE_KEY = previousKey;
   }
 });
 
