@@ -117,6 +117,8 @@ test('question selection finds old relevant memories beyond the recent cap and r
   const noMatch = JSON.parse((await f.service.context('Quantum aquarium'))!);
   assert.deepEqual(noMatch.memories.map((m: any) => m.id), [pinned.id], 'a question that matches nothing gets no unrelated memories');
   assert.match(noMatch.coverage, /left out, not absent/);
+  const unsearchable = JSON.parse((await f.service.context('Why?'))!);
+  assert.deepEqual(unsearchable.memories.map((m: any) => m.id), [pinned.id], 'a question with no searchable words is still a question');
   const general = JSON.parse((await f.service.context())!);
   assert.equal(general.memories.length, 50, 'without a question, the newest memories still fill the context');
   assert.equal(general.memories[1].selectedBecause, 'recent');
