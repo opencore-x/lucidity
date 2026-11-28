@@ -185,8 +185,14 @@ the additive table. It does not prove launcher/supervisor exit or track provider
 descendants, so it cannot yet replace `stoppedOwnership`'s independent callback.
 Next: finish that process coverage and protected provisioning, remaining OS
 adapters and production integration, then installed-account acceptance. Resume
-Windows testing with `childLaunch.test.ts`, `processHost.test.ts` and
+Windows testing with `childLaunch.test.ts`, `processHost.integration.ts` and
 `journal.test.ts`, plus their fixtures, when the test PC is reachable.
+
+The real-process integration file runs through `pnpm --filter @lucidity/daemon
+test:process`, also required by the normal daemon test command. Its file budget
+is 120 seconds: CI completed 18 scenarios in 28 seconds before the former
+30-second file limit interrupted the last scenario. Ordinary test files retain
+their 30-second limit; process startup, command and drain deadlines are unchanged.
 
 ## Previous checkpoint, 24 November 2026
 
