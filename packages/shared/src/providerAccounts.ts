@@ -8,6 +8,7 @@ export const ProviderAccountSchema = z.object({
   source: z.enum(['current', 'managed', 'existing']),
   status: z.enum(['unknown', 'signed-in', 'sign-in-needed']),
   identity: z.string().max(300).optional(),
+  plan: z.string().max(80).optional(),
 });
 export type ProviderAccount = z.infer<typeof ProviderAccountSchema>;
 export const ProviderAccountRuleSchema = z.object({

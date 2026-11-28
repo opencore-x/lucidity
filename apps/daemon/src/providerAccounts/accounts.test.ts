@@ -74,6 +74,49 @@ test('login challenges are cancellable, profiles stay isolated and failed verifi
   await assert.rejects(service.command({ action: 'login', provider: 'codex', accountId: 'current' }), /Add account/);
 });
 
+test('current Claude sign-in verifies its native profile and keeps its routing', async t => {
+  const store = fixture(t);
+  const identity = { key: 'native-account', label: 'person@example.test', plan: 'Claude Max' };
+  let reported: typeof identity | null = null;
+  let checkFailed = false;
+  let finishLogin!: () => void;
+  const loginFinished = new Promise<void>(resolve => { finishLogin = resolve; });
+  const service = new ProviderAccountService(store, {
+    async check() {
+      if (checkFailed) throw Error('Provider unreachable');
+      return reported;
+    },
+    async login(provider, directory, update, _signal, current) {
+      assert.equal(provider, 'claude');
+      assert.equal(directory, store.directory('claude', 'current'));
+      assert.equal(current, true);
+      update({ message: 'Finish in browser' });
+      await loginFinished;
+    },
+  });
+  t.after(() => service.dispose());
+  const check = { action: 'check', provider: 'claude', accountId: 'current' } as const;
+  await service.command(check);
+  assert.equal(store.get('claude', 'current').status, 'sign-in-needed');
+  const started = await service.command({ ...check, action: 'login' });
+  assert.equal(started.logins[0]?.message, 'Finish in browser');
+  reported = identity;
+  finishLogin();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(service.view().logins[0]?.state, 'complete');
+  assert.equal(store.get('claude', 'current').identity, identity.label);
+  assert.equal(store.get('claude', 'current').plan, identity.plan);
+  assert.equal(store.view().routing.defaults.claude, 'current');
+  checkFailed = true;
+  await assert.rejects(service.command(check), /Could not verify/);
+  assert.equal(store.get('claude', 'current').status, 'unknown');
+  checkFailed = false;
+  reported = null;
+  await service.command(check);
+  assert.equal(store.get('claude', 'current').status, 'sign-in-needed');
+  await assert.rejects(service.verify('claude', 'current'), /Sign in to this account/);
+});
+
 test('changing defaults while a work turn fails cannot enable personal fallback', async t => {
   const store = fixture(t), work = store.add('codex', 'Work');
   store.route(store.view().revision, { defaults: { claude: 'current', codex: work.id }, rules: [] });
@@ -107,4 +150,5 @@ test('cancellation during identity verification cannot report login success', as
   finishCheck({ key: 'work', label: 'Work' });
   await new Promise(resolve => setImmediate(resolve));
   assert.equal(service.view().logins[0]!.state, 'cancelled');
+  assert.equal(store.get('codex', account.id).status, 'unknown');
 });

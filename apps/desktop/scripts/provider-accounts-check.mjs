@@ -17,6 +17,7 @@ const connection = { auth: 'signed-in', account: { id: 'fixture-user' }, connect
 const config = { chatProvider:'claude', codeProvider:'codex', briefingTime:'08:00', weeklyReview:true, weeklyReviewDay:0, weeklyReviewTime:'18:00', delivery:'stdout', machineName:'Test computer', timezone:null, capabilities:{tasks:false,memory:false,automations:false}, agentMode:'off', shellCwd:'/fixture', repos:[], hasOauthToken:false };
 window.accountView = { revision: 0, accounts: ['claude','codex'].map(provider=>({provider,id:'current',label:'Current computer account',source:'current',status:'unknown'})), routing:{defaults:{claude:'current',codex:'current'},rules:[]},logins:[] };
 window.writes=[]; window.failAccounts=false;
+Object.defineProperty(navigator, 'clipboard', { value: { async writeText(value) { window.copiedCommand = value; } } });
 window.lucidityCode = { platform:'darwin', subscribe(listener){ window.connectionEvent=listener; return ()=>{}; }, async request(method,input){
  if(method==='connection')return connection;
  if(method==='computerSettings')return {computerId:'fixture-computer',config};
@@ -26,9 +27,12 @@ window.lucidityCode = { platform:'darwin', subscribe(listener){ window.connectio
   if(c.action!=='list')window.writes.push(c);
   if(c.action==='add')v.accounts.push({id:'11111111-1111-4111-8111-111111111111',provider:c.provider,label:c.label,source:c.directory?'existing':'managed',status:'unknown'});
   if(c.action==='rename')v.accounts.find(a=>a.provider===c.provider&&a.id===c.accountId).label=c.label;
-  if(c.action==='check')Object.assign(v.accounts.find(a=>a.provider===c.provider&&a.id===c.accountId),{status:'signed-in',identity:'example@example.test'});
+  if(c.action==='check' && c.provider==='claude' && !window.claudeConnected)Object.assign(v.accounts.find(a=>a.provider===c.provider&&a.id===c.accountId),{status:'sign-in-needed'});
+  else if(c.action==='check')Object.assign(v.accounts.find(a=>a.provider===c.provider&&a.id===c.accountId),{status:'signed-in',identity:'example@example.test'});
   if(c.action==='route'){v.routing=c.routing;v.revision++;}
-  if(c.action==='login')v.logins=[{id:'22222222-2222-4222-8222-222222222222',provider:c.provider,accountId:c.accountId,state:'waiting',message:'Open provider sign-in',code:'TEST-CODE',url:'https://auth.openai.com/codex/device',expiresAt:Date.now()+600000}];
+  if(c.action==='login')v.logins=[{id:'22222222-2222-4222-8222-222222222222',provider:c.provider,accountId:c.accountId,state:'waiting',
+    ...(c.provider==='claude' ? {message:'Finish Claude sign-in in the browser on your paired computer.'} :
+      {message:'Open provider sign-in',code:'TEST-CODE',url:'https://auth.openai.com/codex/device'}),expiresAt:Date.now()+600000}];
   if(c.action==='cancel')v.logins=[];
   return structuredClone(v);
  }
@@ -79,21 +83,52 @@ try {
 
   await until(() => evaluate(`!!document.querySelector('.settings-sidebar nav')`));
   await evaluate(`[...document.querySelectorAll('.settings-sidebar nav button')].find(b=>b.textContent==='AI accounts').click()`);
-  await until(() => evaluate(`document.querySelectorAll('.provider-account').length===2`));
+  await until(() => evaluate(`document.querySelectorAll('.provider-account').length===1`));
   const visibleFields = () => evaluate(`[...document.querySelectorAll('.provider-account-settings input, .provider-account-settings select')].filter(field => field.checkVisibility()).length`);
   assert.match(await evaluate(`document.querySelector('.settings-intro').textContent`), /multiple Claude or Codex accounts/);
   assert.match(await evaluate(`document.querySelector('.provider-account-assignments > summary').textContent`), /Assign accounts to repositories.*personal account/s);
   assert.equal(await visibleFields(), 0, 'the first view introduces the actions before showing fields');
   assert.equal(await evaluate(`document.querySelector('.provider-account-assignments').open`),false);
-  await writeFile(path.join(output,'accounts-overview.png'), Buffer.from((await call('Page.captureScreenshot')).data,'base64'));
   const button = async label => evaluate(`([...document.querySelectorAll('.provider-account-settings button')].find(b=>(b.getAttribute('aria-label') ?? b.textContent)===${JSON.stringify(label)})).click()`);
   const text = async (selector,value) => evaluate(`(()=>{const e=document.querySelector(${JSON.stringify(selector)});Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(e,${JSON.stringify(value)});e.dispatchEvent(new Event('input',{bubbles:true}));})()`);
   const select = async (selector,value) => evaluate(`(()=>{const e=document.querySelector(${JSON.stringify(selector)});e.value=${JSON.stringify(value)};e.dispatchEvent(new Event('change',{bubbles:true}));})()`);
-  await button('Add account');
+  assert.match(await evaluate(`document.querySelector('.settings-computer-status').textContent`), /Test computer/);
+  assert.equal(await evaluate(`[...document.querySelectorAll('.provider-account-option')].every(e => Math.abs(e.offsetWidth-e.offsetHeight) <= 1)`), true);
+  await button('Check sign-in for Claude account Current computer account');
+  await until(() => evaluate(`document.querySelector('.provider-account-status')?.textContent === 'Signed out'`));
+  await button('Copy command');
+  assert.equal(await evaluate('window.copiedCommand'), 'claude auth login');
+  await writeFile(path.join(output,'accounts-overview.png'), Buffer.from((await call('Page.captureScreenshot')).data,'base64'));
+  await click('.provider-account-option-primary');
+  await until(() => evaluate(`document.querySelector('.provider-account-login')?.textContent.includes('Finish Claude sign-in')`));
+  assert.deepEqual(await evaluate('window.writes.at(-1)'), {action:'login', provider:'claude', accountId:'current'});
+  await evaluate(`Object.assign(window.accountView.logins[0], {state:'expired',message:'Sign-in expired. Try again.'})`);
+  await until(() => evaluate(`document.querySelector('.provider-account-login[data-state="expired"]')?.textContent.includes('Try sign-in again')`));
+  await button('Try sign-in again');
+  await until(() => evaluate(`!!document.querySelector('.provider-account-login[data-state="waiting"]')`));
+  await evaluate(`window.claudeConnected=true; Object.assign(window.accountView.accounts[0],{status:'signed-in',identity:'example@example.test',plan:'Claude Max'}); window.accountView.logins[0].state='complete'`);
+  await until(() => evaluate(`document.querySelector('.provider-account-name strong')?.textContent==='example@example.test'`));
+  assert.match(await evaluate(`document.querySelector('.provider-account-copy').textContent`), /Claude Max/);
+  assert.equal(await evaluate(`document.querySelector('.provider-account-status').textContent`), 'Connected');
+  await click('[aria-label="Manage Claude account Current computer account"]');
+  await text('input[aria-label="Claude account name"]','Personal');
+  await button('Save name');
+  await until(() => evaluate(`document.querySelector('.provider-account-copy')?.textContent.includes('Personal')`));
+  await evaluate(`window.claudeConnected=false`);
+  await button('Check sign-in for Claude account Personal');
+  await until(() => evaluate(`document.querySelector('.provider-account-status')?.textContent==='Sign-in needed'`));
+  assert.match(await evaluate(`document.querySelector('.provider-account-copy').textContent`), /Last connected as example@example.test/);
+  assert.equal(await evaluate(`document.querySelector('.provider-account-copy').textContent.includes('Claude Max')`), false);
+
+  await button('Codex');
+  assert.equal(await visibleFields(), 0, 'switching providers closes the previous profile controls');
+  await button('Check sign-in for Codex account Current computer account');
+  await until(() => evaluate(`document.querySelector('.provider-account-status')?.textContent==='Connected'`));
+  await click('.provider-account-option-primary');
   await text('#provider-add-account input[placeholder="Work or Personal"]','Work');
   await evaluate(`document.querySelector('#provider-add-account').requestSubmit()`);
   await until(() => evaluate(`document.querySelector('.provider-account-settings').textContent.includes('TEST-CODE')`));
-  assert.deepEqual(await evaluate('window.writes.map(c=>c.action)'), ['add','login']);
+  assert.deepEqual(await evaluate('window.writes.slice(-2).map(c=>c.action)'), ['add','login']);
   await button('Cancel sign-in');
   await until(() => evaluate(`!document.querySelector('.provider-account-settings').textContent.includes('TEST-CODE')`));
   assert.equal(await visibleFields(), 0, 'adding an account does not expose extra settings fields');
@@ -102,12 +137,6 @@ try {
   await until(() => evaluate(`document.querySelector('[aria-label="Manage Codex account Work"]').closest('.provider-account').querySelector('.provider-account-default')?.textContent === 'Default'`));
   assert.equal(await evaluate(`window.accountView.routing.defaults.codex`), '11111111-1111-4111-8111-111111111111');
   assert.equal(await evaluate(`document.activeElement.getAttribute('aria-label')`), 'Manage Codex account Work');
-  await button('Check sign-in for Claude account Current computer account');
-  await until(() => evaluate(`document.querySelector('.provider-account-status[data-status="signed-in"]')?.textContent==='Signed in'`));
-  await click('[aria-label="Manage Claude account Current computer account"]');
-  await text('input[aria-label="Claude account name"]','Personal');
-  await button('Save name');
-  await until(() => evaluate(`document.querySelector('.provider-account-name strong')?.textContent==='Personal'`));
   await click('.provider-account-assignments > summary');
   await text('input[placeholder="github.com/acme"]','github.com/flowbi');
   await select('.provider-account-assignment-content label:last-of-type select','codex:11111111-1111-4111-8111-111111111111');
@@ -116,7 +145,7 @@ try {
   assert.equal(await evaluate('window.accountView.routing.rules[0].accountId'),'11111111-1111-4111-8111-111111111111');
   await evaluate('window.failAccounts=true'); await button('Refresh accounts');
   await until(() => evaluate(`document.querySelector('.provider-account-settings [role="alert"]')?.textContent.includes('unavailable')`));
-  assert.equal(await evaluate(`document.querySelectorAll('.provider-account').length`),3);
+  assert.equal(await evaluate(`document.querySelectorAll('.provider-account').length`),2);
   await evaluate('window.failAccounts=false'); await button('Refresh accounts');
   await until(() => evaluate(`!document.querySelector('.provider-account-settings [role="alert"]')`));
   await call('Emulation.setDeviceMetricsOverride', {width:615,height:630,deviceScaleFactor:1.3,mobile:false});
@@ -126,5 +155,5 @@ try {
   await writeFile(path.join(output,'accounts-desktop.png'), Buffer.from((await call('Page.captureScreenshot')).data,'base64'));
   await evaluate(`window.connectionEvent({type:'connection',connection:{auth:'signed-out',connected:false}})`);
   await until(() => evaluate(`!document.querySelector('.provider-account-settings')`));
-  console.log('AI accounts: Settings navigation, add/login/cancel, check sign-in, rename, default switching, organization assignment, refresh recovery, narrow 130% preview and sign-out passed with synthetic accounts.');
+  console.log('AI accounts: square options, current Claude sign-in, copy, expiry and retry, account identity, Codex login/cancel, defaults, assignments, refresh recovery, shrink and sign-out passed with synthetic accounts.');
 } finally { socket?.close(); const exited = new Promise(resolve => chrome.once('exit', resolve)); chrome.kill(); await exited; server.close(); await rm(profile, {recursive: true, force: true, maxRetries: 4, retryDelay: 200}); }

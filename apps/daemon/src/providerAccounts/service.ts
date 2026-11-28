@@ -1,14 +1,16 @@
 import { randomUUID } from 'node:crypto';
-import { spawn } from 'node:child_process';
+import { execFile, spawn } from 'node:child_process';
+import { homedir } from 'node:os';
 import { ClaudeAgentExecutor, CodexRpc, initializeCodex, claudeLoginBinary, isolatedClaudeEnv } from '@lucidity/runtime';
 import { ProviderAccountCommandSchema, type ProviderAccountCommand, type ProviderAccountsView, type ProviderAccount } from '@lucidity/shared';
 import { ProviderAccountStore, AccountPolicyError } from './store.js';
 
 type Provider = ProviderAccount['provider'];
 type Login = ProviderAccountsView['logins'][number];
+class AccountSignInRequired extends AccountPolicyError {}
 export interface AccountDriver {
-  check(provider: Provider, directory: string, current: boolean): Promise<{ key: string; label: string }>;
-  login(provider: Provider, directory: string, update: (patch: Partial<Login>) => void, signal: AbortSignal): Promise<void>;
+  check(provider: Provider, directory: string, current: boolean): Promise<{ key: string; label: string; plan?: string } | null>;
+  login(provider: Provider, directory: string, update: (patch: Partial<Login>) => void, signal: AbortSignal, current: boolean): Promise<void>;
 }
 
 /** Login challenges are transient and returned only through the authenticated computer room. */
@@ -18,12 +20,16 @@ export class ProviderAccountService {
     private reset: (provider: Provider, id: string) => Promise<void> = async () => {}) {}
   signingIn(provider: Provider, id: string) { return [...this.logins.values()].some(l => l.view.provider === provider && l.view.accountId === id && l.view.state === 'waiting'); }
   view(): ProviderAccountsView { return { ...this.store.view(), logins: [...this.logins.values()].map(l => ({ ...l.view })) }; }
-  async verify(provider: Provider, id: string) {
+  async verify(provider: Provider, id: string, signal?: AbortSignal) {
     try {
+      signal?.throwIfAborted();
       const identity = await this.driver.check(provider, this.store.directory(provider, id), id === 'current');
-      this.store.verified(provider, id, identity.key, identity.label);
+      signal?.throwIfAborted();
+      if (!identity) throw new AccountSignInRequired('Sign in to this account in AI providers before continuing.');
+      this.store.verified(provider, id, identity.key, identity.label, identity.plan);
     } catch (error) {
-      this.store.unavailable(provider, id);
+      signal?.throwIfAborted();
+      this.store.unavailable(provider, id, error instanceof AccountPolicyError ? 'sign-in-needed' : 'unknown');
       if (error instanceof AccountPolicyError) throw error;
       throw new AccountPolicyError('Could not verify this account. Check sign-in in AI providers before continuing.');
     }
@@ -40,7 +46,10 @@ export class ProviderAccountService {
       const { provider, accountId } = command;
       this.store.get(provider, accountId);
       if (command.action === 'rename') this.store.rename(provider, accountId, command.label);
-      else if (command.action === 'check') await this.verify(provider, accountId);
+      else if (command.action === 'check') {
+        try { await this.verify(provider, accountId); }
+        catch (error) { if (!(error instanceof AccountSignInRequired)) throw error; }
+      }
       else {
         if (this.signingIn(provider, accountId)) throw new Error('This account already has a sign-in in progress.');
         if (command.action === 'remove') { await this.reset(provider, accountId); this.store.remove(provider, accountId); }
@@ -50,8 +59,8 @@ export class ProviderAccountService {
     return this.view();
   }
   private async start(provider: Provider, accountId: string) {
-    // Native current profiles may be shared with terminal sessions we cannot observe.
-    if (accountId === 'current') throw new Error('Use Add account for a separate sign-in. The current terminal account stays unchanged.');
+    const current = accountId === 'current';
+    if (current && provider !== 'claude') throw new Error('Use Add account for a separate sign-in. The current terminal account stays unchanged.');
     const id = randomUUID(), abort = new AbortController();
     const view: Login = { id, provider, accountId, state: 'waiting', message: 'Starting provider sign-in…', expiresAt: Date.now() + 600_000 };
     this.logins.set(id, { view, abort });
@@ -61,9 +70,9 @@ export class ProviderAccountService {
     timer.unref();
     void (async () => {
       try {
-        await this.driver.login(provider, this.store.directory(provider, accountId), patch => { if (view.state === 'waiting') Object.assign(view, patch); }, abort.signal);
+        await this.driver.login(provider, this.store.directory(provider, accountId), patch => { if (view.state === 'waiting') Object.assign(view, patch); }, abort.signal, current);
         if (abort.signal.aborted) return;
-        await this.verify(provider, accountId);
+        await this.verify(provider, accountId, abort.signal);
         if (abort.signal.aborted) return;
         view.state = 'complete'; view.message = 'Account connected.';
       } catch {
@@ -77,6 +86,25 @@ export class ProviderAccountService {
   dispose() { for (const login of this.logins.values()) login.abort.abort(); }
 }
 
+function claudeCliSignedIn(binary: string, env: NodeJS.ProcessEnv, signal?: AbortSignal): Promise<boolean> {
+  return new Promise((resolve, reject) => {
+    execFile(binary, ['auth', 'status', '--json'], { env, cwd: homedir(), signal, timeout: 10_000, maxBuffer: 64 * 1024, windowsHide: true }, (error, stdout) => {
+      try {
+        const { loggedIn } = JSON.parse(stdout);
+        if (!error && loggedIn === true) { resolve(true); return; }
+        if (error?.code === 1 && loggedIn === false) { resolve(false); return; }
+      } catch {}
+      reject(new Error('Could not check the existing Claude Code sign-in.'));
+    });
+  });
+}
+
+function providerPlan(value: unknown) {
+  if (typeof value !== 'string') return undefined;
+  const plan = value.trim();
+  return plan && plan.length <= 80 && plan.toLowerCase() !== 'unknown' ? plan : undefined;
+}
+
 export function nativeAccountDriver(oauthToken?: string): AccountDriver {
   return {
     async check(provider, directory, current) {
@@ -85,23 +113,34 @@ export function nativeAccountDriver(oauthToken?: string): AccountDriver {
         try {
           const account = await adapter.account();
           if (!account.email) throw new Error('Provider did not identify this account.');
-          return { key: JSON.stringify([account.email.toLowerCase(), account.organization ?? '']), label: [account.email, account.organization].filter(Boolean).join(' · ') };
+          return { key: JSON.stringify([account.email.toLowerCase(), account.organization ?? '']), label: [account.email, account.organization].filter(Boolean).join(' · '), plan: providerPlan(account.subscriptionType) };
+        } catch (error) {
+          const signedIn = await claudeCliSignedIn(claudeLoginBinary(), isolatedClaudeEnv(current ? undefined : directory)).catch(() => undefined);
+          if (signedIn === false) return null;
+          throw error;
         } finally { await adapter.dispose(); }
       }
       const rpc = new CodexRpc(undefined, undefined, current ? undefined : { CODEX_HOME: directory });
       try {
         await initializeCodex(rpc);
-        const result = await rpc.request<{ account: { type: string; email?: string; workspaceName?: string }; workspaceRouting?: { chatgptAccountId?: string } }>('account/read', { refreshToken: false });
+        const result = await rpc.request<{ account: { type: string; email?: string; workspaceName?: string; planType?: string } | null; workspaceRouting?: { chatgptAccountId?: string } }>('account/read', { refreshToken: false });
+        if (result.account === null) return null;
         if (result.account?.type !== 'chatgpt' || !result.account.email) throw new Error('Provider did not identify this account.');
-        return { key: JSON.stringify([result.account.email.toLowerCase(), result.workspaceRouting?.chatgptAccountId ?? result.account.workspaceName ?? '']), label: [result.account.email, result.account.workspaceName].filter(Boolean).join(' · ') };
+        return { key: JSON.stringify([result.account.email.toLowerCase(), result.workspaceRouting?.chatgptAccountId ?? result.account.workspaceName ?? '']), label: [result.account.email, result.account.workspaceName].filter(Boolean).join(' · '), plan: providerPlan(result.account.planType) };
       } finally { await rpc.close(); }
     },
-    async login(provider, directory, update, signal) {
+    async login(provider, directory, update, signal, current) {
       if (provider === 'claude') {
+        signal.throwIfAborted();
+        const binary = claudeLoginBinary();
+        // An explicit config directory changes the native credential store on some platforms.
+        const env = isolatedClaudeEnv(current ? undefined : directory);
+        if (current && await claudeCliSignedIn(binary, env, signal)) return;
+        signal.throwIfAborted();
         // Claude owns its browser callback and SSO. A phone never receives a localhost callback.
         update({ message: 'Finish Claude sign-in in the browser on your paired computer.' });
         await new Promise<void>((resolve, reject) => {
-          const child = spawn(claudeLoginBinary(), ['auth', 'login', '--claudeai'], { env: isolatedClaudeEnv(directory), stdio: ['ignore', 'ignore', 'ignore'], signal, windowsHide: true });
+          const child = spawn(binary, ['auth', 'login', '--claudeai'], { env, cwd: homedir(), stdio: 'ignore', signal, windowsHide: true });
           child.once('error', () => reject(new Error('Claude sign-in failed.')));
           child.once('close', code => code === 0 ? resolve() : reject(new Error('Claude sign-in failed.')));
         });

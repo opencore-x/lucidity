@@ -1,11 +1,13 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { ChevronRight, Plus, RefreshCw } from 'lucide-react';
+import { ArrowRight, ChevronRight, FolderOpen, LogIn, Plus, RefreshCw, Terminal } from 'lucide-react';
 import { assignProviderAccount, type ProviderAccount, type ProviderAccountsView, type ProviderAccountCommand } from '@lucidity/shared';
 import { api, errorText } from './api';
 
 type Provider = ProviderAccount['provider'];
 const providerNames = { claude: 'Claude', codex: 'Codex' } as const;
-const statusLabels = { 'signed-in': 'Signed in', 'sign-in-needed': 'Sign-in needed', unknown: 'Sign-in not checked' } as const;
+const providerTitles = { claude: 'Claude Code', codex: 'Codex' } as const;
+const claudeLoginCommand = 'claude auth login';
+const statusLabels = { 'signed-in': 'Connected', 'sign-in-needed': 'Signed out', unknown: 'Sign-in not checked' } as const;
 type SendAccountCommand = (command: ProviderAccountCommand) => Promise<ProviderAccountsView | null>;
 
 function AccountRow({ account, isDefault, signingIn, disabled, send, makeDefault }: {
@@ -14,23 +16,32 @@ function AccountRow({ account, isDefault, signingIn, disabled, send, makeDefault
   const { provider, id: accountId } = account;
   const name = providerNames[provider];
   const current = account.source === 'current';
+  const status = signingIn ? 'Signing in…' : account.status === 'sign-in-needed' && account.identity ? 'Sign-in needed' : statusLabels[account.status];
   const check = () => void send({ action: 'check', provider, accountId });
   const manage = useRef<HTMLElement>(null);
+  const restoreFocus = useRef(false);
+  useEffect(() => {
+    if (isDefault && restoreFocus.current) {
+      restoreFocus.current = false;
+      manage.current?.focus();
+    }
+  }, [isDefault]);
 
   return <li className="provider-account">
     <div className="provider-account-row">
       <div className="provider-account-copy">
-        <div className="provider-account-name"><strong>{account.label}</strong>{isDefault && <span className="provider-account-default">Default</span>}</div>
-        <span>{account.identity ?? (current ? 'Uses the sign-in from your computer’s terminal' : account.source === 'existing' ? 'Existing profile folder' : 'Separate account profile')}</span>
+        <div className="provider-account-name"><strong>{account.status === 'signed-in' && account.identity ? account.identity : account.label}</strong>{isDefault && <span className="provider-account-default">Default</span>}</div>
+        {account.status === 'signed-in' && account.identity
+          ? <span>{[account.label, account.plan].filter(Boolean).join(' · ')}</span>
+          : <span>{account.identity ? `Last connected as ${account.identity}` : current ? 'Uses your computer’s terminal sign-in' : account.source === 'existing' ? 'Connected profile folder' : 'Separate account profile'}</span>}
       </div>
       <div className="provider-account-actions">
-        <span className="provider-account-status" data-status={signingIn ? 'waiting' : account.status}>{signingIn ? 'Signing in…' : statusLabels[account.status]}</span>
-        {!signingIn && account.status !== 'signed-in' && (current
-          ? <button className="quiet-button" disabled={disabled} onClick={check} aria-label={`Check sign-in for ${name} account ${account.label}`}>Check sign-in</button>
-          : <button className="quiet-button" disabled={disabled} onClick={() => void send({ action: 'login', provider, accountId })} aria-label={`Sign in to ${name} account ${account.label}`}>Sign in</button>)}
+        <span className="provider-account-status" data-status={signingIn ? 'waiting' : account.status} role="status">{status}</span>
+        <button className="quiet-button provider-account-refresh" disabled={disabled || signingIn} onClick={check} aria-label={`Check sign-in for ${name} account ${account.label}`}>
+          <RefreshCw size={13} aria-hidden="true" />{account.status === 'signed-in' ? 'Refresh' : 'Check sign-in'}
+        </button>
       </div>
     </div>
-    {current && account.status === 'sign-in-needed' && <p className="provider-account-hint">Sign in to {name} on your paired computer, then check again here.</p>}
     <details className="provider-account-manage">
       <summary ref={manage} aria-label={`Manage ${name} account ${account.label}`}><ChevronRight size={14} aria-hidden="true" />Manage account</summary>
       <div className="provider-account-management">
@@ -44,10 +55,13 @@ function AccountRow({ account, isDefault, signingIn, disabled, send, makeDefault
           <button className="quiet-button" type="submit" disabled={disabled}>Save name</button>
         </form>
         <div className="provider-account-actions">
-          {!isDefault && <button className="quiet-button" disabled={disabled} onClick={async () => { if (await makeDefault()) manage.current?.focus(); }}>Make default</button>}
-          {(!current || account.status === 'signed-in') && <button className="quiet-button" disabled={disabled || signingIn} onClick={check}>Check sign-in</button>}
+          {!isDefault && <button className="quiet-button" disabled={disabled} onClick={async () => {
+            restoreFocus.current = true;
+            if (!await makeDefault()) restoreFocus.current = false;
+          }}>Make default</button>}
+          {current && provider === 'claude' && !isDefault && account.status !== 'signed-in' && <button className="quiet-button" disabled={disabled || signingIn} onClick={() => void send({ action: 'login', provider, accountId })}>Open Claude Code sign-in</button>}
           {!current && <>
-            {account.status === 'signed-in' && <button className="quiet-button" disabled={disabled || signingIn} onClick={() => void send({ action: 'login', provider, accountId })}>Sign in again</button>}
+            <button className="quiet-button" disabled={disabled || signingIn} onClick={() => void send({ action: 'login', provider, accountId })}>{account.status === 'signed-in' ? 'Sign in again' : 'Sign in'}</button>
             <button className="quiet-button" disabled={disabled || signingIn} onClick={() => {
               if (window.confirm('Disconnect this profile? Its credentials and conversations stay on the computer.'))
                 void send({ action: 'remove', provider, accountId });
@@ -99,16 +113,19 @@ function AccountAssignments({ view, disabled, send, onError }: {
   </details>;
 }
 
-export function ProviderAccountsSettings({ computerId, connected, writable }: { computerId: string; connected: boolean; writable: boolean }) {
+export function ProviderAccountsSettings({ computerId, computerName, connected, writable }: {
+  computerId: string; computerName: string; connected: boolean; writable: boolean;
+}) {
   const [view, setView] = useState<ProviderAccountsView | null>(null);
   const [error, setError] = useState(''), [busy, setBusy] = useState(false);
-  const [provider, setProvider] = useState<Provider>('codex');
+  const [provider, setProvider] = useState<Provider>('claude');
   const [label, setLabel] = useState(''), [directory, setDirectory] = useState('');
-  const [existing, setExisting] = useState(false), [adding, setAdding] = useState(false);
+  const [adding, setAdding] = useState<'new' | 'existing' | null>(null);
+  const [copyStatus, setCopyStatus] = useState('');
   const alive = useRef(true), working = useRef(false);
-  const addButton = useRef<HTMLButtonElement>(null), addProvider = useRef<HTMLSelectElement>(null);
+  const formOpener = useRef<HTMLButtonElement>(null), accountName = useRef<HTMLInputElement>(null);
   useEffect(() => { alive.current = true; return () => { alive.current = false; }; }, []);
-  useEffect(() => { if (adding) addProvider.current?.focus(); }, [adding]);
+  useEffect(() => { if (adding) accountName.current?.focus(); }, [adding]);
   const send = useCallback<SendAccountCommand>(async command => {
     if (working.current || !connected) return null;
     working.current = true; setBusy(true);
@@ -127,60 +144,95 @@ export function ProviderAccountsSettings({ computerId, connected, writable }: { 
     } finally { working.current = false; if (alive.current) setBusy(false); }
   }, [computerId, connected]);
   useEffect(() => { void send({ action: 'list' }); }, [send]);
-  const waiting = view?.logins.some(login => login.state === 'waiting');
+  const waiting = connected && view?.logins.some(login => login.state === 'waiting');
   useEffect(() => { if (!waiting) return; const timer = setInterval(() => void send({ action: 'list' }), 2000); return () => clearInterval(timer); }, [waiting, send]);
   const disabled = !connected || !writable || busy;
+  const accounts = view?.accounts.filter(account => account.provider === provider) ?? [];
+  const active = accounts.find(account => account.id === view?.routing.defaults[provider]);
+  const logins = [...new Map(view?.logins.filter(login => login.provider === provider).map(login => [login.accountId, login])).values()];
+  const signingIn = (id: string) => logins.some(login => login.accountId === id && login.state === 'waiting');
+  const recoverClaude = provider === 'claude' && active && active.status !== 'signed-in';
+  const primaryLabel = provider === 'codex' ? 'Sign in with ChatGPT' : recoverClaude ? 'Open Claude Code sign-in' : 'Add Claude account';
+  const PrimaryIcon = provider === 'claude' ? Terminal : LogIn;
+  const closeForm = () => {
+    setAdding(null); setLabel(''); setDirectory('');
+    formOpener.current?.focus();
+  };
+  const showForm = (mode: NonNullable<typeof adding>, opener: HTMLButtonElement) => {
+    if (adding === mode) { closeForm(); return; }
+    formOpener.current = opener;
+    setAdding(mode);
+  };
+  const renderAccount = (account: ProviderAccount) => <AccountRow key={`${account.provider}:${account.id}`} account={account} isDefault={account.id === active?.id}
+    makeDefault={() => view ? send({ action: 'route', revision: view.revision, routing: { ...view.routing, defaults: { ...view.routing.defaults, [provider]: account.id } } }) : Promise.resolve(null)}
+    signingIn={signingIn(account.id)} disabled={disabled} send={send} />;
   return <section className="settings-section provider-account-settings" aria-label="Provider accounts">
     <div className="provider-accounts-header">
-      <div className="provider-account-actions">
-        <button className="icon-button toolbar-icon-button" aria-label="Refresh accounts" title="Refresh accounts" disabled={!connected || busy} onClick={() => void send({ action: 'list' })}><RefreshCw size={15} /></button>
-        {view && <button ref={addButton} className="primary-button" aria-expanded={adding} aria-controls={adding ? 'provider-add-account' : undefined}
-          disabled={disabled} onClick={() => setAdding(!adding)}><Plus size={15} aria-hidden="true" />Add account</button>}
+      <div className="provider-account-tabs" role="group" aria-label="AI provider">
+        {(Object.keys(providerTitles) as Provider[]).map(item => <button key={item} type="button" disabled={busy} aria-pressed={provider === item} onClick={() => {
+          if (provider === item) return;
+          setProvider(item); setAdding(null); setLabel(''); setDirectory(''); setCopyStatus('');
+        }}>{providerTitles[item]}</button>)}
       </div>
+      <button className="icon-button toolbar-icon-button" aria-label="Refresh accounts" title="Refresh accounts" disabled={!connected || busy} onClick={() => void send({ action: 'list' })}><RefreshCw size={15} aria-hidden="true" /></button>
     </div>
     {error && <p role="alert" className="settings-error">{error}</p>}
     {!view && !error && <p role="status" className="settings-message">{connected ? 'Loading accounts…' : 'Reconnect to your paired computer to see your accounts.'}</p>}
-    {view && <>
+    {view && active && <>
+      <section className="provider-account-group" aria-label={`${providerTitles[provider]} default account`}>
+        <ul>{[active, ...accounts.filter(account => account.id !== active.id)].map(renderAccount)}</ul>
+      </section>
+      <div className="provider-account-options">
+        <button className="provider-account-option provider-account-option-primary" disabled={disabled || (!!recoverClaude && signingIn(active.id))}
+          aria-expanded={recoverClaude ? undefined : adding === 'new'} aria-controls={adding === 'new' ? 'provider-add-account' : undefined}
+          onClick={event => recoverClaude ? void send({ action: 'login', provider, accountId: active.id }) : showForm('new', event.currentTarget)}>
+          <span className="provider-account-option-icon"><PrimaryIcon size={26} strokeWidth={1.6} aria-hidden="true" /><ArrowRight size={15} aria-hidden="true" /></span>
+          <span><strong>{primaryLabel}</strong><small>{provider === 'codex' ? 'Use your ChatGPT account.' : recoverClaude ? `Opens on ${computerName}.` : 'Sign in to a separate profile.'}</small></span>
+        </button>
+        <button className="provider-account-option" disabled={disabled} aria-expanded={adding === 'existing'}
+          aria-controls={adding === 'existing' ? 'provider-add-account' : undefined} onClick={event => showForm('existing', event.currentTarget)}>
+          <span className="provider-account-option-icon"><FolderOpen size={26} strokeWidth={1.6} aria-hidden="true" /><Plus size={15} aria-hidden="true" /></span>
+          <span><strong>Connect another profile</strong><small>Use a profile already on {computerName}.</small></span>
+        </button>
+      </div>
+      {recoverClaude && active.source === 'current' && <div className="provider-account-fallback">
+        <span>To sign in from Terminal on {computerName}, run <code>{claudeLoginCommand}</code>, then check sign-in here.</span>
+        <button className="quiet-button" disabled={!connected} onClick={() => void navigator.clipboard.writeText(claudeLoginCommand).then(
+          () => setCopyStatus('Command copied.'), () => setCopyStatus('Select the command to copy it.')
+        )}>Copy command</button>
+        <span role="status">{copyStatus}</span>
+      </div>}
       {adding && <form id="provider-add-account" className="provider-add-account" onSubmit={async event => {
         event.preventDefault();
+        const existing = adding === 'existing';
         const before = new Set(view.accounts.map(account => `${account.provider}:${account.id}`));
         const result = await send({ action: 'add', provider, label, ...(existing ? { directory } : {}) });
         const account = result?.accounts.find(item => !before.has(`${item.provider}:${item.id}`));
         if (account) {
-          setAdding(false); setLabel(''); setDirectory(''); setExisting(false);
+          closeForm();
           await send({ action: existing ? 'check' : 'login', provider, accountId: account.id });
         }
       }}>
         <fieldset className="provider-account-form" disabled={disabled}>
-          <legend>Add an account</legend>
-          <label>Provider<select ref={addProvider} value={provider} onChange={event => setProvider(event.target.value as Provider)}><option value="codex">Codex</option><option value="claude">Claude</option></select></label>
-          <label>Account name<input value={label} onChange={event => setLabel(event.target.value)} placeholder="Work or Personal" required maxLength={60} /></label>
-          <label className="provider-account-checkbox"><input type="checkbox" checked={existing} onChange={event => setExisting(event.target.checked)} />Use an existing profile folder</label>
-          {existing && <label>Folder on paired computer<input required value={directory} onChange={event => setDirectory(event.target.value)} placeholder="/path/to/provider-profile" /></label>}
+          <legend>{adding === 'existing' ? 'Connect a local profile' : `Add a ${providerNames[provider]} account`}</legend>
+          <label>Account name<input ref={accountName} value={label} onChange={event => setLabel(event.target.value)} placeholder="Work or Personal" required maxLength={60} /></label>
+          {adding === 'existing' && <label>Profile folder on {computerName}<input required value={directory} onChange={event => setDirectory(event.target.value)} placeholder="/path/to/provider-profile" /></label>}
           <div className="provider-account-actions">
-            <button className="primary-button" type="submit">{existing ? 'Connect profile' : 'Continue to sign-in'}</button>
-            <button className="quiet-button" type="button" onClick={() => { setAdding(false); addButton.current?.focus(); }}>Cancel</button>
+            <button className="primary-button" type="submit">{adding === 'existing' ? 'Connect profile' : 'Continue to sign-in'}</button>
+            <button className="quiet-button" type="button" onClick={closeForm}>Cancel</button>
           </div>
         </fieldset>
       </form>}
-      {view.logins.map(login => <div key={login.id} role="status" className="provider-account-login">
+      {logins.map(login => <div key={login.id} role="status" className="provider-account-login" data-state={login.state}>
         <strong>{providerNames[login.provider]} sign-in</strong><p>{login.message}</p>
         {login.state === 'waiting' && <div className="provider-account-actions">
           {login.code && <span>Code <code>{login.code}</code></span>}
-          {login.url && <a className="settings-link" href={login.url} target="_blank" rel="noreferrer">Open provider sign-in</a>}
+          {login.url && <a className="settings-link" href={login.url} target="_blank" rel="noreferrer">Open ChatGPT sign-in</a>}
           <button className="quiet-button" disabled={disabled} onClick={() => void send({ action: 'cancel', loginId: login.id })}>Cancel sign-in</button>
         </div>}
+        {['failed', 'expired'].includes(login.state) && <button className="quiet-button" disabled={disabled} onClick={() => void send({ action: 'login', provider, accountId: login.accountId })}>Try sign-in again</button>}
       </div>)}
       <AccountAssignments view={view} disabled={disabled} send={send} onError={setError} />
-      {(Object.keys(providerNames) as Provider[]).map(p => {
-        const name = providerNames[p], accounts = view.accounts.filter(account => account.provider === p);
-        return <section className="provider-account-group" key={p} aria-labelledby={`provider-heading-${p}`}>
-          <h3 id={`provider-heading-${p}`}>{name}</h3>
-          <ul>{accounts.map(account => <AccountRow key={account.id} account={account} isDefault={view.routing.defaults[p] === account.id}
-            makeDefault={() => send({ action: 'route', revision: view.revision, routing: { ...view.routing, defaults: { ...view.routing.defaults, [p]: account.id } } })}
-            signingIn={view.logins.some(login => login.provider === p && login.accountId === account.id && login.state === 'waiting')} disabled={disabled} send={send} />)}</ul>
-        </section>;
-      })}
     </>}
   </section>;
 }

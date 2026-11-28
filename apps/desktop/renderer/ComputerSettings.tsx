@@ -34,7 +34,7 @@ export function ComputerSettings({ page, onPendingChange }: { page: ComputerPage
     {error && <div className="settings-error" role="alert">{error} <button className="settings-link" disabled={!connected || busy || restarting} onClick={refresh}>Reload settings</button></div>}
     {notice && <p className="settings-message" role="status">{notice}</p>}
     {config && draft && loaded && <>
-      {page === 'accounts' && <ProviderAccountsSettings key={`${connection?.account?.id}:${loaded.server.computerId}`} computerId={loaded.server.computerId} connected={connected} writable={writable} />}
+      {page === 'accounts' && <ProviderAccountsSettings key={`${connection?.account?.id}:${loaded.server.computerId}`} computerId={loaded.server.computerId} computerName={label} connected={connected} writable={writable} />}
       {page === 'models' && <>
         <DefaultModelSettings computerId={loaded.server.computerId} role="chat" config={config} disabled={!writable} onChange={patch => void state.save(patch, false)} />
         <DefaultModelSettings computerId={loaded.server.computerId} role="code" config={config} disabled={!writable} onChange={patch => void state.save(patch, false)} />

@@ -871,6 +871,9 @@ Show account names, sign-in status and the default on the first screen. Reveal
 rename, disconnect and default changes under account management. Show the
 assignment action with a short work and personal example before revealing the
 fields. Check the first view with one account and with several accounts.
+When switching providers, key the account row by provider and profile ID.
+Claude and Codex both use the ID `current`. The desktop browser fixture checks
+that changing providers closes the previous provider’s management fields.
 
 ## Keep mobile request navigation compact
 
