@@ -865,6 +865,12 @@ the main pane's left edge, outside the sidebar and native window controls. Check
 expanded diagnostics at narrow widths and app zoom, and retain copy/clear and
 computer-switch isolation checks when changing the presentation.
 
+The 28 November AI accounts review found that opening the page exposed edit
+fields and one-option selectors before showing which account each provider uses.
+Show account names, sign-in status and the default on the first screen. Reveal
+rename and disconnect controls on demand, and show a default picker when there
+is a choice. Check both one-account and multiple-account states.
+
 ## Keep mobile request navigation compact
 
 The 22 November Repository requests screenshot exposed a route-group back label,

@@ -26,6 +26,7 @@ window.lucidityCode = { platform:'darwin', subscribe(listener){ window.connectio
   if(c.action!=='list')window.writes.push(c);
   if(c.action==='add')v.accounts.push({id:'11111111-1111-4111-8111-111111111111',provider:c.provider,label:c.label,source:c.directory?'existing':'managed',status:'unknown'});
   if(c.action==='rename')v.accounts.find(a=>a.provider===c.provider&&a.id===c.accountId).label=c.label;
+  if(c.action==='check')Object.assign(v.accounts.find(a=>a.provider===c.provider&&a.id===c.accountId),{status:'signed-in',identity:'example@example.test'});
   if(c.action==='route'){v.routing=c.routing;v.revision++;}
   if(c.action==='login')v.logins=[{id:'22222222-2222-4222-8222-222222222222',provider:c.provider,accountId:c.accountId,state:'waiting',message:'Open provider sign-in',code:'TEST-CODE',url:'https://auth.openai.com/codex/device',expiresAt:Date.now()+600000}];
   if(c.action==='cancel')v.logins=[];
@@ -36,7 +37,7 @@ const { SettingsPage } = await import('./renderer/SettingsPage');
 createRoot(document.getElementById('root')).render(<SettingsPage onClose={()=>{}} />);
 `;
 // The unrelated hidden Appearance pane loads Monaco workers through Vite.
-// Keep this fixture on the production Settings shell and Devices pane only.
+// Keep this fixture on the production Settings shell and AI accounts pane.
 const plugins = [{ name: 'omit-appearance-preview', setup(builder) {
   builder.onResolve({ filter: /^\.\/AppearanceSettings$/ }, () => ({ path: 'appearance', namespace: 'fixture' }));
   builder.onLoad({ filter: /.*/, namespace: 'fixture' }, () => ({ contents: 'export function AppearanceSettings() { return null; }' }));
@@ -79,17 +80,30 @@ try {
   await until(() => evaluate(`!!document.querySelector('.settings-sidebar nav')`));
   await evaluate(`[...document.querySelectorAll('.settings-sidebar nav button')].find(b=>b.textContent==='AI accounts').click()`);
   await until(() => evaluate(`document.querySelectorAll('.provider-account').length===2`));
-  const button = async label => evaluate(`([...document.querySelectorAll('.provider-account-settings button')].find(b=>b.textContent===${JSON.stringify(label)})).click()`);
+  assert.equal(await evaluate(`document.querySelectorAll('.provider-account-routing select').length`),0,'single accounts show their default status without a redundant picker');
+  assert.equal(await evaluate(`document.querySelector('.provider-account-assignments').open`),false);
+  await writeFile(path.join(output,'accounts-overview.png'), Buffer.from((await call('Page.captureScreenshot')).data,'base64'));
+  const button = async label => evaluate(`([...document.querySelectorAll('.provider-account-settings button')].find(b=>(b.getAttribute('aria-label') ?? b.textContent)===${JSON.stringify(label)})).click()`);
   const text = async (selector,value) => evaluate(`(()=>{const e=document.querySelector(${JSON.stringify(selector)});Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(e,${JSON.stringify(value)});e.dispatchEvent(new Event('input',{bubbles:true}));})()`);
+  const select = async (selector,value) => evaluate(`(()=>{const e=document.querySelector(${JSON.stringify(selector)});e.value=${JSON.stringify(value)};e.dispatchEvent(new Event('change',{bubbles:true}));})()`);
   await button('Add account');
-  await text('input[placeholder="Work, Personal, Client A"]','Work');
-  await evaluate(`document.querySelector('input[placeholder="Work, Personal, Client A"]').form.requestSubmit()`);
+  await text('#provider-add-account input[placeholder="Work or Personal"]','Work');
+  await evaluate(`document.querySelector('#provider-add-account').requestSubmit()`);
   await until(() => evaluate(`document.querySelector('.provider-account-settings').textContent.includes('TEST-CODE')`));
   assert.deepEqual(await evaluate('window.writes.map(c=>c.action)'), ['add','login']);
   await button('Cancel sign-in');
   await until(() => evaluate(`!document.querySelector('.provider-account-settings').textContent.includes('TEST-CODE')`));
-  await text('input[placeholder="github.com/flowbi"]','github.com/flowbi');
-  await evaluate(`(()=>{const e=[...document.querySelectorAll('.provider-account-settings select')].at(-1);e.value='codex:11111111-1111-4111-8111-111111111111';e.dispatchEvent(new Event('change',{bubbles:true}));})()`);
+  await select('[aria-label="Default Codex account"]','11111111-1111-4111-8111-111111111111');
+  await until(() => evaluate(`window.accountView.routing.defaults.codex!=='current'`));
+  await button('Check sign-in for Claude account Current computer account');
+  await until(() => evaluate(`document.querySelector('.provider-account-status[data-status="signed-in"]')?.textContent==='Signed in'`));
+  await click('[aria-label="Manage Claude account Current computer account"]');
+  await text('input[aria-label="Claude account name"]','Personal');
+  await button('Save name');
+  await until(() => evaluate(`document.querySelector('.provider-account-name strong')?.textContent==='Personal'`));
+  await click('.provider-account-assignments > summary');
+  await text('input[placeholder="github.com/acme"]','github.com/flowbi');
+  await select('.provider-account-assignment-content label:last-of-type select','codex:11111111-1111-4111-8111-111111111111');
   await button('Save assignment');
   await until(() => evaluate(`document.querySelector('.provider-account-rule')?.textContent.includes('github.com/flowbi')`));
   assert.equal(await evaluate('window.accountView.routing.rules[0].accountId'),'11111111-1111-4111-8111-111111111111');
@@ -98,12 +112,12 @@ try {
   assert.equal(await evaluate(`document.querySelectorAll('.provider-account').length`),3);
   await evaluate('window.failAccounts=false'); await button('Refresh accounts');
   await until(() => evaluate(`!document.querySelector('.provider-account-settings [role="alert"]')`));
-  await call('Emulation.setDeviceMetricsOverride', {width:800,height:820,deviceScaleFactor:1,mobile:false});
-  await evaluate(`document.documentElement.style.zoom='1.3'; document.querySelector('.settings-scroll').scrollTop=0`);
+  await call('Emulation.setDeviceMetricsOverride', {width:615,height:630,deviceScaleFactor:1.3,mobile:false});
+  await evaluate(`document.querySelector('.settings-scroll').scrollTop=0`);
   assert.equal(await evaluate(`(()=>{const e=document.querySelector('.settings-scroll');return e.scrollWidth<=e.clientWidth+1})()`),true,'narrow zoomed settings must not overflow horizontally');
   assert.equal(await evaluate(`!!document.querySelector('.settings-save-bar')`),false,'account settings do not require restarting Lucid');
   await writeFile(path.join(output,'accounts-desktop.png'), Buffer.from((await call('Page.captureScreenshot')).data,'base64'));
   await evaluate(`window.connectionEvent({type:'connection',connection:{auth:'signed-out',connected:false}})`);
   await until(() => evaluate(`!document.querySelector('.provider-account-settings')`));
-  console.log('AI accounts: real Settings navigation, add/login/cancel, organization assignment, refresh failure/recovery, narrow 130% layout and sign-out privacy passed. Synthetic provider data; no native authentication performed.');
+  console.log('AI accounts: Settings navigation, add/login/cancel, check sign-in, rename, default switching, organization assignment, refresh recovery, narrow 130% preview and sign-out passed with synthetic accounts.');
 } finally { socket?.close(); const exited = new Promise(resolve => chrome.once('exit', resolve)); chrome.kill(); await exited; server.close(); await rm(profile, {recursive: true, force: true, maxRetries: 4, retryDelay: 200}); }

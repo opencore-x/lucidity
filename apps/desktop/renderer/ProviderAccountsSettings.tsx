@@ -1,18 +1,106 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { assignProviderAccount, type ProviderAccountsView, type ProviderAccountCommand, type ProviderAccountRule } from '@lucidity/shared';
+import { ChevronRight, Plus, RefreshCw } from 'lucide-react';
+import { assignProviderAccount, type ProviderAccount, type ProviderAccountsView, type ProviderAccountCommand } from '@lucidity/shared';
 import { api, errorText } from './api';
+
+type Provider = ProviderAccount['provider'];
+const providerNames = { claude: 'Claude', codex: 'Codex' } as const;
+const statusLabels = { 'signed-in': 'Signed in', 'sign-in-needed': 'Sign-in needed', unknown: 'Sign-in not checked' } as const;
+type SendAccountCommand = (command: ProviderAccountCommand) => Promise<ProviderAccountsView | null>;
+
+function AccountRow({ account, isDefault, signingIn, disabled, send }: {
+  account: ProviderAccount; isDefault: boolean; signingIn: boolean; disabled: boolean; send: SendAccountCommand;
+}) {
+  const { provider, id: accountId } = account;
+  const name = providerNames[provider];
+  const current = account.source === 'current';
+  const check = () => void send({ action: 'check', provider, accountId });
+
+  return <li className="provider-account">
+    <div className="provider-account-row">
+      <div className="provider-account-copy">
+        <div className="provider-account-name"><strong>{account.label}</strong>{isDefault && <span className="provider-account-default">Default</span>}</div>
+        <span>{account.identity ?? (current ? 'Uses the sign-in from your computer’s terminal' : account.source === 'existing' ? 'Existing profile folder' : 'Separate account profile')}</span>
+      </div>
+      <div className="provider-account-actions">
+        <span className="provider-account-status" data-status={signingIn ? 'waiting' : account.status}>{signingIn ? 'Signing in…' : statusLabels[account.status]}</span>
+        {!signingIn && account.status !== 'signed-in' && (current
+          ? <button className="quiet-button" disabled={disabled} onClick={check} aria-label={`Check sign-in for ${name} account ${account.label}`}>Check sign-in</button>
+          : <button className="quiet-button" disabled={disabled} onClick={() => void send({ action: 'login', provider, accountId })} aria-label={`Sign in to ${name} account ${account.label}`}>Sign in</button>)}
+      </div>
+    </div>
+    {current && account.status === 'sign-in-needed' && <p className="provider-account-hint">Sign in to {name} on your paired computer, then check again here.</p>}
+    <details className="provider-account-manage">
+      <summary aria-label={`Manage ${name} account ${account.label}`}><ChevronRight size={14} aria-hidden="true" />Manage account</summary>
+      <div className="provider-account-management">
+        <form className="provider-account-rename" onSubmit={event => {
+          event.preventDefault();
+          const next = new FormData(event.currentTarget).get('label');
+          if (typeof next === 'string' && next.trim() && next.trim() !== account.label)
+            void send({ action: 'rename', provider, accountId, label: next });
+        }}>
+          <label>Account name<input name="label" aria-label={`${name} account name`} defaultValue={account.label} key={account.label} maxLength={60} required disabled={disabled} /></label>
+          <button className="quiet-button" type="submit" disabled={disabled}>Save name</button>
+        </form>
+        <div className="provider-account-actions">
+          {(!current || account.status === 'signed-in') && <button className="quiet-button" disabled={disabled || signingIn} onClick={check}>Check sign-in</button>}
+          {!current && <>
+            {account.status === 'signed-in' && <button className="quiet-button" disabled={disabled || signingIn} onClick={() => void send({ action: 'login', provider, accountId })}>Sign in again</button>}
+            <button className="quiet-button" disabled={disabled || signingIn} onClick={() => {
+              if (window.confirm('Disconnect this profile? Its credentials and conversations stay on the computer.'))
+                void send({ action: 'remove', provider, accountId });
+            }}>Disconnect</button>
+          </>}
+        </div>
+      </div>
+    </details>
+  </li>;
+}
+
+function AccountAssignments({ view, disabled, send, onError }: {
+  view: ProviderAccountsView; disabled: boolean; send: SendAccountCommand; onError: (message: string) => void;
+}) {
+  const [target, setTarget] = useState('');
+  const [scope, setScope] = useState<'organization' | 'repository'>('organization');
+  const [assignment, setAssignment] = useState('codex:current');
+  const { rules } = view.routing;
+  return <details className="provider-account-assignments">
+    <summary><ChevronRight size={16} aria-hidden="true" />Repository &amp; organization assignments{rules.length > 0 && <span className="provider-account-count">{rules.length}</span>}</summary>
+    <div className="provider-account-assignment-content">
+      <p className="settings-section-description">Choose a different account for a repository or organization. A repository assignment takes priority. Work pauses if its assigned account is unavailable.</p>
+      {rules.map(rule => <div className="provider-account-rule" key={`${rule.provider}:${rule.scope}:${rule.target}`}>
+        <div className="provider-account-copy"><strong>{rule.target}</strong><span>{providerNames[rule.provider]} · {view.accounts.find(a => a.provider === rule.provider && a.id === rule.accountId)?.label ?? 'Account unavailable'}</span></div>
+        <button className="quiet-button" disabled={disabled} onClick={() => void send({ action: 'route', revision: view.revision, routing: { ...view.routing, rules: rules.filter(item => item !== rule) } })}>Remove assignment</button>
+      </div>)}
+      <form onSubmit={async event => {
+        event.preventDefault();
+        const [provider, accountId] = assignment.split(':');
+        try {
+          if (await send(assignProviderAccount(view, { scope, target, provider: provider as Provider, accountId: accountId! }))) setTarget('');
+        } catch (cause) { onError(errorText(cause)); }
+      }}>
+        <fieldset className="provider-account-form" disabled={disabled}>
+          <label>Apply to<select value={scope} onChange={event => setScope(event.target.value as typeof scope)}><option value="organization">Organization</option><option value="repository">One repository</option></select></label>
+          <label>{scope === 'organization' ? 'Git host and organization' : 'Repository'}<input value={target} onChange={event => setTarget(event.target.value)} placeholder={scope === 'organization' ? 'github.com/acme' : 'github.com/acme/app'} required /></label>
+          <label>Account<select value={assignment} onChange={event => setAssignment(event.target.value)}>{view.accounts.map(account => <option key={`${account.provider}:${account.id}`} value={`${account.provider}:${account.id}`}>{providerNames[account.provider]} · {account.label}</option>)}</select></label>
+          <button className="quiet-button" type="submit">Save assignment</button>
+        </fieldset>
+      </form>
+    </div>
+  </details>;
+}
 
 export function ProviderAccountsSettings({ computerId, connected, writable }: { computerId: string; connected: boolean; writable: boolean }) {
   const [view, setView] = useState<ProviderAccountsView | null>(null);
   const [error, setError] = useState(''), [busy, setBusy] = useState(false);
-  const [provider, setProvider] = useState<'claude' | 'codex'>('codex');
+  const [provider, setProvider] = useState<Provider>('codex');
   const [label, setLabel] = useState(''), [directory, setDirectory] = useState('');
   const [existing, setExisting] = useState(false), [adding, setAdding] = useState(false);
-  const [target, setTarget] = useState(''), [scope, setScope] = useState<'organization' | 'repository'>('organization');
-  const [assignment, setAssignment] = useState('codex:current');
   const alive = useRef(true), working = useRef(false);
+  const addButton = useRef<HTMLButtonElement>(null), addProvider = useRef<HTMLSelectElement>(null);
   useEffect(() => { alive.current = true; return () => { alive.current = false; }; }, []);
-  const send = useCallback(async (command: ProviderAccountCommand) => {
+  useEffect(() => { if (adding) addProvider.current?.focus(); }, [adding]);
+  const send = useCallback<SendAccountCommand>(async command => {
     if (working.current || !connected) return null;
     working.current = true; setBusy(true);
     try {
@@ -20,62 +108,73 @@ export function ProviderAccountsSettings({ computerId, connected, writable }: { 
       if (!alive.current) return null;
       setView(result); setError('');
       return result;
-    } catch (cause) { if (alive.current) setError(errorText(cause)); return null; }
-    finally { working.current = false; if (alive.current) setBusy(false); }
+    } catch (cause) {
+      if (command.action === 'check' && alive.current) {
+        const latest = await api.request('providerAccounts', { computerId, command: { action: 'list' } }).catch(() => null);
+        if (latest && alive.current) setView(latest);
+      }
+      if (alive.current) setError(errorText(cause));
+      return null;
+    } finally { working.current = false; if (alive.current) setBusy(false); }
   }, [computerId, connected]);
   useEffect(() => { void send({ action: 'list' }); }, [send]);
   const waiting = view?.logins.some(login => login.state === 'waiting');
   useEffect(() => { if (!waiting) return; const timer = setInterval(() => void send({ action: 'list' }), 2000); return () => clearInterval(timer); }, [waiting, send]);
-  const disabled = !writable || busy;
-  const route = (rules: ProviderAccountRule[]) => view && void send({ action: 'route', revision: view.revision, routing: { ...view.routing, rules } });
-  return <section className="settings-section provider-account-settings">
-    <h3>Connected accounts</h3>
-    <p className="settings-section-description">Connect work and personal accounts on this computer. Each keeps its own sign-in and conversations.</p>
+  const disabled = !connected || !writable || busy;
+  return <section className="settings-section provider-account-settings" aria-label="Provider accounts">
+    <div className="provider-accounts-header">
+      <div className="provider-account-actions">
+        <button className="icon-button toolbar-icon-button" aria-label="Refresh accounts" title="Refresh accounts" disabled={!connected || busy} onClick={() => void send({ action: 'list' })}><RefreshCw size={15} /></button>
+        {view && <button ref={addButton} className="primary-button" aria-expanded={adding} aria-controls={adding ? 'provider-add-account' : undefined}
+          disabled={disabled} onClick={() => setAdding(!adding)}><Plus size={15} aria-hidden="true" />Add account</button>}
+      </div>
+    </div>
     {error && <p role="alert" className="settings-error">{error}</p>}
-    {!view && <p role="status">{busy ? 'Reading accounts…' : 'Account settings are unavailable. Update Lucidity on the paired computer if needed.'}</p>}
-    <button className="settings-link" disabled={!connected || busy} onClick={() => void send({ action: 'list' })}>Refresh accounts</button>
+    {!view && !error && <p role="status" className="settings-message">{connected ? 'Loading accounts…' : 'Reconnect to your paired computer to see your accounts.'}</p>}
     {view && <>
-      {(['claude', 'codex'] as const).map(p => <fieldset key={p} disabled={disabled}>
-        <legend>{p === 'claude' ? 'Claude' : 'Codex'}</legend>
-        {view.accounts.filter(account => account.provider === p).map(account => <div className="provider-account" key={`${p}:${account.id}`}>
-          <form onSubmit={e => { e.preventDefault(); const next = new FormData(e.currentTarget).get('label'); if (typeof next === 'string' && next.trim() !== account.label) void send({ action: 'rename', provider: p, accountId: account.id, label: next }); }}>
-            <label>Account label<input name="label" aria-label={`${p} account label`} defaultValue={account.label} key={account.label} maxLength={60} required /></label>
-            <button className="quiet-button" type="submit">Save label</button>
-          </form>
-          <p>{account.identity ?? (account.source === 'current' ? 'Existing terminal login' : 'Identity not checked')} · {account.status === 'signed-in' ? 'Signed in' : account.status === 'sign-in-needed' ? 'Sign-in needed' : 'Not checked'}</p>
-          <div className="provider-account-actions">
-            <button className="quiet-button" onClick={() => void send({ action: 'check', provider: p, accountId: account.id })}>Check sign-in</button>
-            {account.id !== 'current' && <>
-              <button className="quiet-button" onClick={() => void send({ action: 'login', provider: p, accountId: account.id })}>Sign in</button>
-              <button className="quiet-button" onClick={() => { if (window.confirm('Disconnect this profile? Its native credentials and history will stay on the computer.')) void send({ action: 'remove', provider: p, accountId: account.id }); }}>Disconnect</button>
-            </>}
-          </div>
-        </div>)}
-        <label>Default {p === 'claude' ? 'Claude' : 'Codex'} account<select value={view.routing.defaults[p]} onChange={e => void send({ action: 'route', revision: view.revision, routing: { ...view.routing, defaults: { ...view.routing.defaults, [p]: e.target.value } } })}>{view.accounts.filter(a => a.provider === p).map(a => <option key={a.id} value={a.id}>{a.label}</option>)}</select></label>
-      </fieldset>)}
-      {view.logins.map(login => <div key={login.id} role="status" className="settings-message"><p>{login.message}</p>{login.code && <p>Code: <strong>{login.code}</strong></p>}{login.url && <a href={login.url} target="_blank" rel="noreferrer">Open provider sign-in</a>}{login.state === 'waiting' && <button className="quiet-button" disabled={disabled} onClick={() => void send({ action: 'cancel', loginId: login.id })}>Cancel sign-in</button>}</div>)}
-      <button className="quiet-button" disabled={disabled} onClick={() => setAdding(!adding)}>{adding ? 'Close add account' : 'Add account'}</button>
-      {adding && <form onSubmit={async e => {
-        e.preventDefault(); const before = new Set(view.accounts.map(a => `${a.provider}:${a.id}`));
+      {adding && <form id="provider-add-account" className="provider-add-account" onSubmit={async event => {
+        event.preventDefault();
+        const before = new Set(view.accounts.map(account => `${account.provider}:${account.id}`));
         const result = await send({ action: 'add', provider, label, ...(existing ? { directory } : {}) });
-        const account = result?.accounts.find(a => !before.has(`${a.provider}:${a.id}`));
-        if (account) { setAdding(false); setLabel(''); setDirectory(''); await send({ action: existing ? 'check' : 'login', provider, accountId: account.id }); }
-      }}><fieldset disabled={disabled}>
-        <label>Provider<select value={provider} onChange={e => setProvider(e.target.value as typeof provider)}><option value="codex">Codex</option><option value="claude">Claude</option></select></label>
-        <label>Label<input value={label} onChange={e => setLabel(e.target.value)} placeholder="Work, Personal, Client A" required maxLength={60} /></label>
-        <label><input type="checkbox" checked={existing} onChange={e => setExisting(e.target.checked)} />Connect an existing profile folder</label>
-        {existing && <label>Folder on paired computer<input required value={directory} onChange={e => setDirectory(e.target.value)} placeholder="/path/to/provider-profile" /></label>}
-        <button className="quiet-button" type="submit">{existing ? 'Connect profile' : 'Continue to sign-in'}</button>
-      </fieldset></form>}
-      <h3>Organization assignments</h3>
-      <p className="settings-section-description">A repository override wins over its organization, then the default applies. Assigned work pauses if its account is unavailable. It never switches to a personal account automatically.</p>
-      {view.routing.rules.map((rule, index) => <div className="provider-account-rule" key={`${rule.provider}:${rule.scope}:${rule.target}`}><span>{rule.target} → {rule.provider} / {view.accounts.find(a => a.provider === rule.provider && a.id === rule.accountId)?.label}</span><button className="quiet-button" disabled={disabled} onClick={() => route(view.routing.rules.filter((_, i) => i !== index))}>Remove assignment</button></div>)}
-      <form onSubmit={e => { e.preventDefault(); const [p, id] = assignment.split(':'); try { void send(assignProviderAccount(view, { scope, target, provider: p as 'claude' | 'codex', accountId: id! })); } catch (cause) { setError(errorText(cause)); } }}><fieldset disabled={disabled}>
-        <label>Apply to<select value={scope} onChange={e => setScope(e.target.value as typeof scope)}><option value="organization">Organization</option><option value="repository">One repository</option></select></label>
-        <label>{scope === 'organization' ? 'Git host and organization' : 'Repository'}<input value={target} onChange={e => setTarget(e.target.value)} placeholder={scope === 'organization' ? 'github.com/flowbi' : 'github.com/flowbi/app'} required /></label>
-        <label>Account<select value={assignment} onChange={e => setAssignment(e.target.value)}>{view.accounts.map(a => <option key={`${a.provider}:${a.id}`} value={`${a.provider}:${a.id}`}>{a.provider} / {a.label}</option>)}</select></label>
-        <button className="quiet-button" type="submit">Save assignment</button>
-      </fieldset></form>
+        const account = result?.accounts.find(item => !before.has(`${item.provider}:${item.id}`));
+        if (account) {
+          setAdding(false); setLabel(''); setDirectory(''); setExisting(false);
+          await send({ action: existing ? 'check' : 'login', provider, accountId: account.id });
+        }
+      }}>
+        <fieldset className="provider-account-form" disabled={disabled}>
+          <legend>Add an account</legend>
+          <label>Provider<select ref={addProvider} value={provider} onChange={event => setProvider(event.target.value as Provider)}><option value="codex">Codex</option><option value="claude">Claude</option></select></label>
+          <label>Account name<input value={label} onChange={event => setLabel(event.target.value)} placeholder="Work or Personal" required maxLength={60} /></label>
+          <label className="provider-account-checkbox"><input type="checkbox" checked={existing} onChange={event => setExisting(event.target.checked)} />Use an existing profile folder</label>
+          {existing && <label>Folder on paired computer<input required value={directory} onChange={event => setDirectory(event.target.value)} placeholder="/path/to/provider-profile" /></label>}
+          <div className="provider-account-actions">
+            <button className="primary-button" type="submit">{existing ? 'Connect profile' : 'Continue to sign-in'}</button>
+            <button className="quiet-button" type="button" onClick={() => { setAdding(false); addButton.current?.focus(); }}>Cancel</button>
+          </div>
+        </fieldset>
+      </form>}
+      {view.logins.map(login => <div key={login.id} role="status" className="provider-account-login">
+        <strong>{providerNames[login.provider]} sign-in</strong><p>{login.message}</p>
+        {login.state === 'waiting' && <div className="provider-account-actions">
+          {login.code && <span>Code <code>{login.code}</code></span>}
+          {login.url && <a className="settings-link" href={login.url} target="_blank" rel="noreferrer">Open provider sign-in</a>}
+          <button className="quiet-button" disabled={disabled} onClick={() => void send({ action: 'cancel', loginId: login.id })}>Cancel sign-in</button>
+        </div>}
+      </div>)}
+      {(Object.keys(providerNames) as Provider[]).map(p => {
+        const name = providerNames[p], accounts = view.accounts.filter(account => account.provider === p);
+        return <section className="provider-account-group" key={p} aria-labelledby={`provider-heading-${p}`}>
+          <h3 id={`provider-heading-${p}`}>{name}</h3>
+          <ul>{accounts.map(account => <AccountRow key={account.id} account={account} isDefault={view.routing.defaults[p] === account.id}
+            signingIn={view.logins.some(login => login.provider === p && login.accountId === account.id && login.state === 'waiting')} disabled={disabled} send={send} />)}</ul>
+          {accounts.length > 1 && <label className="provider-account-routing"><span>Default account<small>Used for work without an assignment.</small></span>
+            <select aria-label={`Default ${name} account`} disabled={disabled} value={view.routing.defaults[p]} onChange={event => void send({ action: 'route', revision: view.revision, routing: { ...view.routing, defaults: { ...view.routing.defaults, [p]: event.target.value } } })}>
+              {accounts.map(account => <option key={account.id} value={account.id}>{account.label}</option>)}
+            </select></label>}
+        </section>;
+      })}
+      <AccountAssignments view={view} disabled={disabled} send={send} onError={setError} />
     </>}
   </section>;
 }
