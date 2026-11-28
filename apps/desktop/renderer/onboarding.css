@@ -16,13 +16,18 @@
 .onboarding-content { margin: auto 0; padding: 42px 0; width: 100%; max-width: 600px; align-self: center; }
 .onboarding-content h2 { font-size: 30px; font-weight: 550; letter-spacing: -.035em; line-height: 1.2; margin: 16px 0; outline: none; }
 .onboarding-lead { color: var(--muted); font-size: 14px; line-height: 1.65; margin-bottom: 28px; }
-.onboarding-option { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; width: 100%; gap: clamp(10px, 2vw, 18px); min-height: 88px; padding: 16px clamp(12px, 2vw, 20px); text-align: left; border: 1px solid #a78bfa60; border-radius: 12px; background: #a78bfa0d; color: var(--text); }
-.onboarding-option:hover { border-color: #a78bfa99; background: #a78bfa16; }
-.onboarding-option:active { background: #a78bfa24; }
-.onboarding-option > svg { color: #c9b5ff; }
-.onboarding-option strong, .onboarding-option small { display: block; overflow-wrap: anywhere; }
-.onboarding-option strong { font-size: 17px; font-weight: 550; margin-bottom: 4px; }
-.onboarding-option small { font-size: 13px; line-height: 1.6; color: var(--muted); }
+.onboarding-options { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; }
+.onboarding-options button { display: flex; flex-direction: column; align-items: stretch; justify-content: space-between; aspect-ratio: 1; gap: 24px; min-width: 0; text-align: left; padding: clamp(20px, 2.2vw, 28px); background: #ffffff04; border: 1px solid #ffffff26; border-radius: 14px; color: var(--text); }
+.onboarding-options button:hover:not(:disabled) { border-color: #ffffff70; background: #ffffff09; }
+.onboarding-options button:active:not(:disabled) { background: #ffffff12; }
+.onboarding-options .onboarding-recommended { border-color: #a78bfa99; background: #a78bfa0d; }
+.onboarding-recommendation { display: block; color: #c9b5ff; font-size: 11px; margin-bottom: 8px; }
+.onboarding-option-icon { display: flex; align-items: flex-start; justify-content: space-between; }
+.onboarding-option-icon > svg { flex-shrink: 0; }
+.onboarding-option-icon > svg:last-child { color: var(--muted); }
+.onboarding-options strong, .onboarding-options small { display: block; overflow-wrap: anywhere; }
+.onboarding-options strong { font-size: 18px; font-weight: 550; letter-spacing: -.02em; margin-bottom: 10px; }
+.onboarding-options small { font-size: 13px; line-height: 1.6; color: var(--muted); }
 .onboarding-later { display: block; margin: 24px auto 0; padding: 8px; border: none; background: none; color: var(--muted); font-size: 12px; }
 .onboarding-connection { display: flex; align-items: center; gap: 16px; padding: 22px 0; border-top: 1px solid #ffffff18; border-bottom: 1px solid #ffffff18; }
 .onboarding-connection > div { flex: 1; min-width: 0; }
@@ -37,6 +42,7 @@
 .onboarding button:disabled { opacity: .5; cursor: default; }
 .onboarding .repository-folder-add { border-top: none; padding: 22px 0 0; }
 @media (max-width: 800px) { .onboarding { grid-template-columns: 1fr; } .onboarding-story { padding: 24px; border: none; } .onboarding-promise { display: none; } .onboarding-progress { display: flex; flex-wrap: wrap; gap: 12px; margin-top: 24px; } .onboarding-panel { padding: 20px 24px; } .onboarding-content { padding: 26px 0; } }
+@media (max-width: 480px) { .onboarding-options { grid-template-columns: 1fr; max-width: 300px; margin-inline: auto; } }
 
 .onboarding-brand, .onboarding-panel > header { -webkit-app-region: drag; }
 .onboarding button { -webkit-app-region: no-drag; }

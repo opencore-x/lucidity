@@ -34,6 +34,7 @@ export function Onboarding({ connection, onFinish }: { connection: ConnectionVie
   const needsControl = computer.ready && !computer.writable;
   const canSetUpHere = needsSetup || computer.local;
   const pairedOnline = connection.presence?.daemonConnected;
+  const pairedStatus = pairedOnline ? 'Connected · Agent already running' : 'Paired · Waiting for connection';
   const sameComputer = connection.presence?.computer?.id === selectedComputer;
   useEffect(() => { heading.current?.focus(); }, [step]);
   useEffect(() => {
@@ -76,17 +77,26 @@ export function Onboarding({ connection, onFinish }: { connection: ConnectionVie
       <header>{step > 0 && <button className="quiet-button" disabled={busy} onClick={() => { setError(''); setStep(step - 1); }}><ArrowLeft size={15} /> Back</button>}<span>{connection.account?.name}</span></header>
       <div className="onboarding-content">
         <span className="onboarding-eyebrow">{step + 1} / 3</span>
-        <h2 tabIndex={-1} ref={heading}>{step === 0 ? 'Connect your coding computer' : step === 1 ? pairedHere ? 'Use this computer.' : choice === 'local' ? 'Make this computer yours.' : 'Your work is already there.' : 'Keep your folders your way.'}</h2>
+        <h2 tabIndex={-1} ref={heading}>{step === 0 ? 'Where will you work?' : step === 1 ? pairedHere ? 'Use this computer.' : choice === 'local' ? 'Make this computer yours.' : 'Your work is already there.' : 'Keep your folders your way.'}</h2>
         {step === 0 && <>
-          <p className="onboarding-lead">This is where Lucidity runs your agents and accesses your repositories.</p>
-          {available ? <button className="onboarding-option" onClick={() => { setChosenComputer(available === 'remote' ? 'remote' : 'local'); setStep(1); }}>
-            {available === 'remote' ? <Network size={26} aria-hidden="true" /> : <Laptop size={26} aria-hidden="true" />}
-            <span>
-              <strong>{needsSetup ? 'Set up this computer' : `${pairedHere && pairedOnline ? 'Continue with' : 'Connect to'} ${computer.name}`}</strong>
-              <small>{needsSetup ? 'Set up the background agent to work with your local repositories.' : pairedOnline ? 'Connected · Agent already running' : 'Paired · Waiting for connection'}</small>
-            </span>
-            <ArrowRight size={18} aria-hidden="true" />
-          </button> : <p className="onboarding-explanation" role="status">Checking for your paired computer…</p>}
+          <p className="onboarding-lead">Choose the computer that holds your code and runs your agents.</p>
+          <div className="onboarding-options">
+            <button className={needsSetup ? 'onboarding-recommended' : undefined} disabled={!needsSetup && !pairedHere} onClick={() => { setChosenComputer('local'); setStep(1); }}>
+              <span className="onboarding-option-icon" aria-hidden="true"><Laptop size={38} strokeWidth={1.5} /><ArrowRight size={18} /></span>
+              <span>
+                {needsSetup && <span className="onboarding-recommendation">Recommended</span>}
+                <strong>{pairedHere ? `${pairedOnline ? 'Continue with' : 'Connect to'} ${computer.name}` : 'Set up this computer'}</strong>
+                <small>{pairedHere ? pairedStatus : needsSetup ? 'Set up the background agent to work with your local repositories.' : available === 'remote' ? `Your account is paired with ${computer.name}.` : 'Checking your account before setup…'}</small>
+              </span>
+            </button>
+            <button disabled={available !== 'remote'} onClick={() => { setChosenComputer('remote'); setStep(1); }}>
+              <span className="onboarding-option-icon" aria-hidden="true"><Network size={38} strokeWidth={1.5} /><ArrowRight size={18} /></span>
+              <span>
+                <strong>{available === 'remote' ? `Connect to ${computer.name}` : 'Connect to a different computer'}</strong>
+                <small>{available === 'remote' ? pairedStatus : available ? 'No other computer is paired.' : 'Checking for your paired computer…'}</small>
+              </span>
+            </button>
+          </div>
           <button className="onboarding-later" onClick={onFinish}>Explore first, set up later</button>
         </>}
         {step === 1 && <>

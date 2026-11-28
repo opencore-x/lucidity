@@ -856,9 +856,10 @@ The 22 November Windows device-menu screenshot showed Mac mini twice: once as th
 ## Distinguish unpaired from offline during onboarding
 
 Offer local setup only after authenticated presence confirms no paired
-computer. When an account has a paired computer, name it in one action and show
-whether its agent is connected. Test an offline paired computer and a local
-identity arriving after the user opens the connection step. Show connectivity
+computer. Keep the two square computer options. Name the paired computer on
+its card, show whether the agent is connected, and explain unavailable options.
+Test an offline paired computer and a local identity arriving after the user
+opens the connection step. Show connectivity
 and build compatibility separately. Show the compatibility message when a live
 host requires a compatible build. Keep exploration available. Wait for the
 matching local identity and authenticated ready host before choosing folders.
