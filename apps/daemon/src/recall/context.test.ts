@@ -100,9 +100,32 @@ test('nearby conversation is labelled apart from the match, with whether it name
     read: async () => ({ status: 'available', document: match, related: [hit(later)] }) }, 'Was the selector overlap fixed?', 'display', () => {}))!);
   const byId = Object.fromEntries(packet.evidence.map((e: any) => [e.id, e]));
   assert.equal(byId.selector.relation, 'match');
-  assert.equal(byId.selector.mentionsSubject, undefined);
+  assert.equal(byId.selector.subjectMatch, undefined);
   assert.equal(byId.touch.relation, 'nearby');
-  assert.equal(byId.touch.mentionsSubject, false);
+  assert.equal(byId.touch.subjectMatch, 'none');
   assert.match(packet.instruction, /different incident/);
   assert.match(packet.instruction, /one repository is not evidence that it reached another/);
+});
+
+test('an original reached through a matching topic is labelled with that topic, not as a match', async () => {
+  const original: RecallDocument = { id: 'flashing', revision: 'one', kind: 'message', authority: 'original', speaker: 'user',
+    title: 'Touch', text: 'Issue solved after flashing.', location: {}, repoId: 'display' };
+  const topic = { ...hit({ ...original, id: 'topic', kind: 'topic', authority: 'derived', text: 'Selector overlap and touch flashing' }),
+    sourceIds: [{ id: 'flashing', revision: 'one' }] };
+  const packet = JSON.parse((await recallContext({ search: () => ({ hits: [topic], coverage: [] }),
+    read: async () => ({ status: 'available', document: original, related: [] }) }, 'Was the selector overlap fixed?', 'display', () => {}))!);
+  assert.deepEqual(packet.evidence.map((e: any) => [e.id, e.relation, e.topicId, e.subjectMatch]), [['flashing', 'topic', 'topic', 'none']]);
+});
+
+test('nearby messages that share only a broad word are told apart from ones about the subject', async () => {
+  const base: RecallDocument = { id: 'corruption', revision: 'one', kind: 'message', authority: 'original', speaker: 'user',
+    title: 'Display', text: 'Display corruption from the background selector.', location: {}, repoId: 'display' };
+  const fonts = { ...base, id: 'fonts', text: 'Display fonts have rough glyph edges.' };
+  const touch = { ...base, id: 'touch', text: 'Display touch flashing is solved.' };
+  const sameIssue = { ...base, id: 'same', text: 'The display corruption came back once.' };
+  const packet = JSON.parse((await recallContext({ search: () => ({ hits: [hit(base)], coverage: [] }),
+    read: async () => ({ status: 'available', document: base, related: [hit(fonts), hit(touch), hit(sameIssue)] }) },
+    'Was the display corruption fixed?', 'display', () => {}))!);
+  const byId = Object.fromEntries(packet.evidence.map((e: any) => [e.id, e.subjectMatch]));
+  assert.deepEqual(byId, { corruption: undefined, fonts: 'some', touch: 'some', same: 'all' });
 });
