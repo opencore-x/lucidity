@@ -399,9 +399,10 @@ test(
     assert.match(instructions, /search_conversations for chats, search_journal for Journal/);
 
     const { tools } = await client.listTools();
-    assert.equal(tools.length, 45);
+    assert.equal(tools.length, 46);
     assert.ok(!tools.some((tool) => tool.name === 'read_memory'));
     const reads = new Set([
+      'get_local_connection_status',
       'get_task',
       'list_tasks',
       'list_task_assignees',
@@ -510,7 +511,7 @@ test(
   async (t) => {
     const { client, root } = await connect(t, { memory: true });
     const { tools } = await client.listTools();
-    assert.equal(tools.length, 49);
+    assert.equal(tools.length, 50);
     for (const name of ['read_memory', 'remember', 'correct_memory', 'forget']) {
       const tool = tools.find((tool) => tool.name === name)!;
       assert.equal(tool.annotations?.openWorldHint, false, name);
