@@ -50,6 +50,7 @@ export const PLACE_ROUTES: Record<Exclude<CommandDestination, 'standups' | 'proc
 
 /** Screens that are deliberately not places, each with why. Routes with a `[param]` never are. */
 export const NOT_PLACES: Record<string, string> = {
+  '/provider-accounts': 'provider account management for the selected computer, opened from Settings; no Fast AI phrase yet',
   '/repository-requests': 'repository request review opened from Settings or a project; no Fast AI phrase yet',
   '/devices': 'account device management opened from Settings',
   '/memory': 'private memory controls opened from Settings; no Fast AI phrase yet',
