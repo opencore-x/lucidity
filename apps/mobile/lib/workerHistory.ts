@@ -12,6 +12,10 @@ export function workerRunMessages(
   run: WorkspaceRun,
   cached: AskMessage[] = [],
 ): AskMessage[] {
+  if (run.linkedCompletion) {
+    const text = run.frames.at(-1)?.text;
+    return typeof text === 'string' ? [{ id: `${run.requestId}:handoff-completion`, role: 'lucid', text, state: 'done' }] : [];
+  }
   const at = cached.findIndex(
     (m) => m.role === 'lucid' && m.requestId === run.requestId,
   );

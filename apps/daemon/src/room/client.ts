@@ -110,6 +110,7 @@ export type CodeHandler = (
   req: {
     senderKind?: 'human' | 'agent';
     agentMessage?: import('@lucidity/shared').AgentMessage;
+    agentContinuationOf?: string;
     teamRequest?: import('@lucidity/shared').RepositoryRequest;
     replyTo?: import('@lucidity/shared').ConversationSource;
     recoveryOf?: string;
@@ -342,6 +343,10 @@ export async function dispatchRequest(
     return;
   }
   const req = parsed.data;
+  if (deps.recordAcceptance && req.kind === 'code' && (req.agentContinuationOf || req.agentMessage?.continuation || req.agentMessage?.dispatch?.source.revision !== undefined)) {
+    deps.sendRaw({ type: 'error', requestId: req.id, message: 'Linked agent completions must be admitted by the local handoff service.' });
+    return;
+  }
   const execute = () => dispatchParsedRequest(req, deps);
   if (!deps.admission) return execute();
   try {
@@ -1062,6 +1067,7 @@ async function dispatchParsedRequest(req: HarnessRequest, deps: DispatchDeps): P
           {
             id: req.id,
             ...(req.agentMessage ? { agentMessage: req.agentMessage, senderKind: req.senderKind } : {}),
+            ...(req.agentContinuationOf ? { agentContinuationOf: req.agentContinuationOf, senderKind: req.senderKind } : {}),
             ...(req.teamRequest ? { teamRequest: req.teamRequest, senderKind: req.senderKind } : {}),
             repoId: req.repoId,
             prompt: req.prompt,
@@ -1741,7 +1747,7 @@ export function startRoomClient(opts: RoomClientOptions): RoomClientHandle {
   return { stop, push: sendRaw, pushRepos, enqueueCode(request) {
     if (stopped) throw new Error('Lucidity is stopping. Reconnect before sending.');
     const parsed = HarnessRequestSchema.parse(request);
-    if (parsed.kind !== 'code' || !(parsed.agentMessage || parsed.teamRequest) || parsed.senderKind !== 'agent')
+    if (parsed.kind !== 'code' || !(parsed.agentMessage || parsed.teamRequest || parsed.agentContinuationOf) || parsed.senderKind !== 'agent')
       throw new Error('Expected an attributed Code agent message.');
     durableQueue!.enqueue(parsed);
   }, async drain() {

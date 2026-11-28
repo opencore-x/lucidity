@@ -4,6 +4,16 @@ import type { WorkspaceRun } from '@lucidity/shared';
 import { conversationView, createConversationProjector, insertConversationOverlays, mergeRun, type ConversationRun } from './conversation.js';
 import { orbStateForTurn, toolLineLabel } from '@lucidity/shared/chat-activity';
 
+test('a linked completion adds a single transcript reply without changing queue state', () => {
+  const text = 'Worker · Reply received\n\nChecked.';
+  const report = { requestId: '01900000-0000-7000-8000-000000000008', prompt: '', frames: [{ type: 'done', seq: 1, text }], terminated: true,
+    linkedCompletion: { handoffId: '01900000-0000-7000-8000-000000000007' } };
+  const view = conversationView('source', [mergeRun(report, report)]);
+  assert.deepEqual(view.messages.map(({ role, text }) => ({ role, text })), [{ role: 'assistant', text }]);
+  assert.equal(view.status, 'idle');
+  assert.deepEqual(view.queue, []);
+});
+
 const first = '01900000-0000-7000-8000-000000000001', second = '01900000-0000-7000-8000-000000000002';
 const run = (frames: WorkspaceRun['frames'], terminated = false): WorkspaceRun => ({ requestId: first, prompt: 'Started on mobile', frames, terminated });
 

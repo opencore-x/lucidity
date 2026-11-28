@@ -16,6 +16,6 @@ export function AgentIdentity({ handoff }: { handoff: AgentHandoff }) {
       <RNMonogram {...owner} size={24} />
       <Text style={{ fontFamily: 'DMSans_600SemiBold', fontSize: 13, flexShrink: 1, color: COLORS[colorScheme].foreground }}>{owner.name}</Text>
     </Pressable> : null}
-    <Text style={{ fontFamily: 'DMSans_400Regular', fontSize: 12, flexShrink: 1, color: COLORS[colorScheme].mutedForeground }}>{handoff.kind === 'team-request' ? `Approved by ${handoff.approvedBy?.name ?? 'you'}` : `Agent · ${handoff.sender}`}</Text>
+    <Text style={{ fontFamily: 'DMSans_400Regular', fontSize: 12, flexShrink: 1, color: COLORS[colorScheme].mutedForeground }}>{handoff.continuationOf ? 'Linked continuation' : handoff.kind === 'team-request' ? `Approved by ${handoff.approvedBy?.name ?? 'you'}` : `Agent · ${handoff.sender}`}</Text>
   </View>;
 }

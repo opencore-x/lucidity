@@ -20,7 +20,7 @@ export function AgentIdentity({ handoff }: { handoff: AgentHandoff }) {
       </HStack>
     </Button> : null}
     <Text modifiers={[font({ size: 12 }), foregroundStyle(COLORS[colorScheme].mutedForeground)]}>
-      {handoff.kind === 'team-request' ? `Approved by ${handoff.approvedBy?.name ?? 'you'}` : `Agent · ${handoff.sender}`}
+      {handoff.continuationOf ? 'Linked continuation' : handoff.kind === 'team-request' ? `Approved by ${handoff.approvedBy?.name ?? 'you'}` : `Agent · ${handoff.sender}`}
     </Text>
   </HStack>;
 }

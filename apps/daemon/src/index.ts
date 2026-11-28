@@ -658,7 +658,8 @@ async function main(): Promise<void> {
             await repositoryRequests.validate({ ...request, kind: 'code' });
             const initial = await agents.prepareExecution({ ...request, kind: 'code' });
             if (initial) workspaces.initializeAgentSettings(request, initial);
-            return runCodeTurn(request, {
+            const linkedResult = agents.continuationContext({ ...request, kind: 'code' });
+            return runCodeTurn({ ...request, linkedResult }, {
               agentSourceId: () => agents.sourceFor(request),
               onExecutionSettings: request.agentMessage ? report => agents.recordExecution({ ...request, kind: 'code' }, report) : undefined,
               recall: (query, repoId) => recallContext(recall, query, repoId ? codeRecallRepository(query, repoId) : undefined),
@@ -726,6 +727,10 @@ async function main(): Promise<void> {
   // Now that the socket exists, the publisher wired into the jobs above can actually reach the
   // phone. A board composed before this point is logged and dropped rather than queued (#320).
   attention.attach(roomClient.push);
+  workspaces.linkAgentCompletions(agents.completions.bind(agents));
+  const stopAgentCompletions = agents.startCompletions(({ repoId, workerId, mode }, requestId) => {
+    roomClient.push({ kind: 'control', requestId, accepted: true, historyScope: { kind: 'code', repoId, workerId, mode } });
+  });
   const memoryComputerId = computerId();
   const unsubscribeMemoryActivity = recall.subscribeMemoryActivity(checking => {
     roomClient.push({ kind: 'memory-activity', computerId: memoryComputerId, checking });
@@ -801,6 +806,7 @@ async function main(): Promise<void> {
     const stoppedAttachmentCleanup = attachmentCleanup.stop();
     clearInterval(lifecycleSweep);
     unsubscribeMemoryActivity?.();
+    stopAgentCompletions();
     roomClient.stop();
     editor.close();
     roomController.abort();

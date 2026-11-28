@@ -164,7 +164,7 @@ export function QueueStrip({
                           )}
                         </HStack>
                       }>
-                      {onEdit && message.agentHandoff?.kind !== 'team-request' ? (
+                      {onEdit && !message.agentHandoff?.continuationOf && message.agentHandoff?.kind !== 'team-request' ? (
                         <Button
                           label="Edit"
                           systemImage="pencil"
@@ -175,7 +175,7 @@ export function QueueStrip({
                           ]}
                         />
                       ) : null}
-                      {onSteer && message.agentHandoff?.kind !== 'team-request' ? (
+                      {onSteer && !message.agentHandoff?.continuationOf && message.agentHandoff?.kind !== 'team-request' ? (
                         <Button
                           label="Send to current turn"
                           systemImage="arrow.up"

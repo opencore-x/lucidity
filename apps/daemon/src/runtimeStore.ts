@@ -31,6 +31,10 @@ export class RuntimeStore {
     this.changes.on(id, listener);
     return () => { this.changes.off(id, listener); };
   }
+  subscribeTerminal(listener: (id: string) => void): () => void {
+    this.changes.on('terminal', listener);
+    return () => { this.changes.off('terminal', listener); };
+  }
   private db: any;
   private storageError?: Error;
   get writable(): boolean { return !this.storageError; }
@@ -209,6 +213,8 @@ export class RuntimeStore {
       if (references) this.set('request-attachments', request.id, references);
       this.db.prepare('INSERT INTO runs (id,command,conversation,updated) VALUES (?,?,?,?)')
         .run(request.id, payload, conversationKey(request), Date.now());
+      if (request.kind === 'code' && request.agentMessage?.dispatch?.source.revision !== undefined)
+        this.set('pending-agent-completion', request.id, request.id);
       const scope = {
         kind: request.kind,
         ...('repoId' in request ? { repoId: request.repoId } : {}),
@@ -244,12 +250,17 @@ export class RuntimeStore {
   append(id: string, event: Record<string, unknown>): TurnFrame {
     const frame = this.transaction(() => this.appendInside(id, event));
     this.changes.emit(id); // Notify only after the durable transaction commits.
+    if (terminalTypes.has(String(event.type))) this.changes.emit('terminal', id);
     return frame;
   }
 
   status(id: string): Omit<TurnState, 'frames'> {
     const run = this.db.prepare('SELECT cursor, terminal FROM runs WHERE id=?').get(id);
     return { exists: !!run, maxSeq: run?.cursor ?? 0, terminated: !!run?.terminal };
+  }
+  terminal(id: string): TurnFrame | undefined {
+    const row = this.db.prepare('SELECT terminal FROM runs WHERE id=?').get(id);
+    return row?.terminal ? JSON.parse(row.terminal) : undefined;
   }
   read(id: string): TurnState {
     const status = this.status(id);

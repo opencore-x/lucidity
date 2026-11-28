@@ -4,6 +4,15 @@ import { workerHistory, workerRunMessages } from './workerHistory';
 import type { AskMessage } from '@/hooks/useLucidAsk';
 import { createSendingTurn, isQueuedTurn, transcriptMessages } from './chat-transcript';
 
+test('linked completions survive history refresh as a single display-only reply', () => {
+  const text = 'Worker · Reply received\n\nChecked.';
+  const report = { requestId: '01900000-0000-7000-8000-000000000008', prompt: '', frames: [{ type: 'done', seq: 1, text }], terminated: true,
+    linkedCompletion: { handoffId: '01900000-0000-7000-8000-000000000007' } };
+  const snapshot = { workers: [], runs: [report] };
+  const messages = workerHistory(snapshot, workerHistory(snapshot, []));
+  assert.deepEqual(messages, [{ id: `${report.requestId}:handoff-completion`, role: 'lucid', text, state: 'done' }]);
+});
+
 test('history refresh preserves idle placement through queued receipts, restart and explicit holds', () => {
   const requestId = 'idle';
   const run = { requestId, prompt: 'Fix it', terminated: false, frames: [{ seq: 1, type: 'queue_state', state: 'queued' }] };
