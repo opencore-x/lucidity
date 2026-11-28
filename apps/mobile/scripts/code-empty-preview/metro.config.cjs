@@ -1,10 +1,12 @@
 const config = require('../chat-switch-preview/metro.config.cjs');
 const path = require('node:path');
 const resolve = config.resolver.resolveRequest;
+const imagePreupload = path.resolve(__dirname, '../../lib/imagePreupload.ts');
 config.resolver.resolveRequest = (context, name, platform) => {
   if (name === 'expo-router')
     return { type: 'sourceFile', filePath: path.join(__dirname, 'router.ts') };
-  if (['@/lib/roomClient', '@/stores/computerStore', '@/hooks/useComputerUpdates'].includes(name))
+  if (['@/lib/roomClient', '@/stores/computerStore', '@/hooks/useComputerUpdates'].includes(name)
+    || (name === './roomClient' && context.originModulePath === imagePreupload))
     return { type: 'sourceFile', filePath: path.join(__dirname, 'mocks.ts') };
   return resolve(context, name, platform);
 };
