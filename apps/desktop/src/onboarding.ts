@@ -1,15 +1,10 @@
 import type { ConnectionView } from './protocol.js';
 export type ComputerChoice = 'local' | 'remote';
-export function onboardingChoices(view: ConnectionView) {
+export function onboardingChoice(view: ConnectionView): ComputerChoice | 'unpaired' | undefined {
   const computer = view.presence?.computer;
-  const known = view.connected && computer !== undefined;
-  const unpaired = known && computer === null;
-  const pairedHere = known && onboardingComputer(view, 'local').local;
-  return { unpaired, pairedHere, remoteAvailable: known && !!computer && !pairedHere,
-    remoteDescription: !known ? 'Checking for paired computers…' : unpaired
-      ? 'No computer is paired yet. Set up this computer, or set up another one first.'
-      : pairedHere ? 'Your paired computer is this one.'
-      : 'Connect to a paired computer. Your code and agents stay there.' };
+  if (!view.connected || computer === undefined) return;
+  if (computer === null) return 'unpaired';
+  return onboardingComputer(view, 'local').local ? 'local' : 'remote';
 }
 export function onboardingComputer(view: ConnectionView, choice: ComputerChoice) {
   const computer = view.presence?.computer;

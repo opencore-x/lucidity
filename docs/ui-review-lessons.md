@@ -855,12 +855,12 @@ The 22 November Windows device-menu screenshot showed Mac mini twice: once as th
 
 ## Distinguish unpaired from offline during onboarding
 
-Recommend local setup only after authenticated presence confirms no paired
-computer. An offline remote host still belongs in the remote choice. Keep an
-already paired local host in the local choice and test when its identity arrives
-after the user opens the remote step. Show connectivity and build compatibility
-separately. A live host that requires a compatible build needs the compatibility
-message instead of an installer action. Keep exploration available. Wait for the
+Offer local setup only after authenticated presence confirms no paired
+computer. When an account has a paired computer, name it in one action and show
+whether its agent is connected. Test an offline paired computer and a local
+identity arriving after the user opens the connection step. Show connectivity
+and build compatibility separately. Show the compatibility message when a live
+host requires a compatible build. Keep exploration available. Wait for the
 matching local identity and authenticated ready host before choosing folders.
 
 

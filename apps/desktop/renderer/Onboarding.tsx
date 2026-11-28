@@ -2,7 +2,7 @@ import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { ArrowLeft, ArrowRight, Check, FolderOpen, Laptop, Monitor, Network } from 'lucide-react';
 import type { ConnectionView } from '../src/protocol';
 import type { DaemonSetupState } from '../src/daemonSetup';
-import { needsOnboarding, onboardingChoices, onboardingComputer, type ComputerChoice } from '../src/onboarding';
+import { needsOnboarding, onboardingChoice, onboardingComputer, type ComputerChoice } from '../src/onboarding';
 import { DesktopShell } from './DesktopShell';
 import { BrandMark } from './BrandMark';
 import { RepositoryFoldersButton } from './RepositoryFoldersButton';
@@ -26,11 +26,14 @@ export function Onboarding({ connection, onFinish }: { connection: ConnectionVie
   const [selectedComputer, setSelectedComputer] = useState<string>();
   const [setup, setSetup] = useState<DaemonSetupState>();
   const heading = useRef<HTMLHeadingElement>(null), alive = useRef(true);
-  const choices = onboardingChoices(connection);
-  const choice = choices.pairedHere ? 'local' : chosenComputer;
+  const available = onboardingChoice(connection);
+  const pairedHere = available === 'local';
+  const needsSetup = available === 'unpaired';
+  const choice = pairedHere ? 'local' : chosenComputer;
   const computer = onboardingComputer(connection, choice);
   const needsControl = computer.ready && !computer.writable;
-  const canSetUpHere = choices.unpaired || computer.local;
+  const canSetUpHere = needsSetup || computer.local;
+  const pairedOnline = connection.presence?.daemonConnected;
   const sameComputer = connection.presence?.computer?.id === selectedComputer;
   useEffect(() => { heading.current?.focus(); }, [step]);
   useEffect(() => {
@@ -73,27 +76,25 @@ export function Onboarding({ connection, onFinish }: { connection: ConnectionVie
       <header>{step > 0 && <button className="quiet-button" disabled={busy} onClick={() => { setError(''); setStep(step - 1); }}><ArrowLeft size={15} /> Back</button>}<span>{connection.account?.name}</span></header>
       <div className="onboarding-content">
         <span className="onboarding-eyebrow">{step + 1} / 3</span>
-        <h2 tabIndex={-1} ref={heading}>{step === 0 ? 'Where will you work?' : step === 1 ? choices.pairedHere ? 'Use this computer.' : choice === 'local' ? 'Make this computer yours.' : 'Your work is already there.' : 'Keep your folders your way.'}</h2>
+        <h2 tabIndex={-1} ref={heading}>{step === 0 ? 'Connect your coding computer' : step === 1 ? pairedHere ? 'Use this computer.' : choice === 'local' ? 'Make this computer yours.' : 'Your work is already there.' : 'Keep your folders your way.'}</h2>
         {step === 0 && <>
-          <p className="onboarding-lead">Choose the computer that holds your code and runs your agents.</p>
-          <div className="onboarding-options">
-            <button className={choices.unpaired ? 'option-card option-card-emphasis' : 'option-card'} onClick={() => { setChosenComputer('local'); setStep(1); }}>
-              <span className="option-card-icon" aria-hidden="true"><Laptop size={38} strokeWidth={1.5} /><ArrowRight size={18} /></span>
-              <span>{choices.unpaired && <span className="onboarding-recommendation">Recommended</span>}<strong>{choices.pairedHere ? 'Use this computer' : 'Set up this computer'}</strong><small>{choices.pairedHere ? 'Use the Lucidity agent already paired on this computer.' : 'Work with local repositories. Continue from your phone anytime.'}</small></span>
-            </button>
-            <button className="option-card" disabled={!choices.remoteAvailable} onClick={() => { setChosenComputer('remote'); setStep(1); }}>
-              <span className="option-card-icon" aria-hidden="true"><Network size={38} strokeWidth={1.5} /><ArrowRight size={18} /></span>
-              <span><strong>Another computer</strong><small>{choices.remoteDescription}</small></span>
-            </button>
-          </div>
+          <p className="onboarding-lead">This is where Lucidity runs your agents and accesses your repositories.</p>
+          {available ? <button className="onboarding-option" onClick={() => { setChosenComputer(available === 'remote' ? 'remote' : 'local'); setStep(1); }}>
+            {available === 'remote' ? <Network size={26} aria-hidden="true" /> : <Laptop size={26} aria-hidden="true" />}
+            <span>
+              <strong>{needsSetup ? 'Set up this computer' : `${pairedHere && pairedOnline ? 'Continue with' : 'Connect to'} ${computer.name}`}</strong>
+              <small>{needsSetup ? 'Set up the background agent to work with your local repositories.' : pairedOnline ? 'Connected · Agent already running' : 'Paired · Waiting for connection'}</small>
+            </span>
+            <ArrowRight size={18} aria-hidden="true" />
+          </button> : <p className="onboarding-explanation" role="status">Checking for your paired computer…</p>}
           <button className="onboarding-later" onClick={onFinish}>Explore first, set up later</button>
         </>}
         {step === 1 && <>
-          <p className="onboarding-lead">{choices.pairedHere ? 'Your repositories and agents are already paired with this computer.' : choice === 'local' ? 'Lucidity uses a separate background agent, so closing the desktop app won’t interrupt work on a configured computer.' : 'Sign in with the same account on both devices. Your repositories and agents stay on the paired computer.'}</p>
+          <p className="onboarding-lead">{pairedHere ? 'Your repositories and agents are already paired with this computer.' : choice === 'local' ? 'Lucidity uses a separate background agent, so closing the desktop app won’t interrupt work on a configured computer.' : 'Sign in with the same account on both devices. Your repositories and agents stay on the paired computer.'}</p>
           <div className="onboarding-connection"><Monitor size={24} /><div><strong>{computer.matches ? computer.name : choice === 'local' ? 'This computer' : 'Paired computer'}</strong><span>{computer.online ? 'Connected' : computer.matches ? 'Waiting for connection' : choice === 'local' ? 'Background agent not connected here' : 'No remote computer connected'}</span></div>{computer.ready && <Check size={20} />}</div>
           {!computer.ready && <p className="onboarding-explanation" role="status">{computer.online ? connection.message || 'This computer needs a compatible Lucidity update.' : choice === 'local'
-            ? !canSetUpHere ? choices.remoteAvailable
-              ? 'Your account already has a paired computer. Go back and choose Another computer. Setting up here will not replace it.'
+            ? !canSetUpHere ? available === 'remote'
+              ? `Your account is paired with ${computer.name}. Go back to connect to it.`
               : 'Checking your account before setting up this computer…'
               : setup?.message ?? (setup?.available ? 'Open guided setup to connect your account and enable background startup. Continue here once this computer connects.' : 'Checking computer setup…')
             : 'Open Lucidity’s agent on your paired computer and keep it online. It will appear here when connected.'}</p>}
