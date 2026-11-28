@@ -531,6 +531,11 @@ export class RemoteWorkbench {
   private scope(entry: Conversation) {
     return { repoId: entry.workspace.repoId!, ...(entry.workspace.workerId ? { workerId: entry.workspace.workerId } : { checkout: true }) };
   }
+  /** Model, command and MCP discovery name the checkout with `mode`; the request schema drops `checkout`. */
+  private commandContext(entry: Conversation) {
+    return { repoId: entry.workspace.repoId!, ...(entry.workspace.workerId
+      ? { mode: 'worktree' as const, workerId: entry.workspace.workerId } : { mode: 'in-place' as const }) };
+  }
   private async request(input: HarnessRequestInput): Promise<HarnessResponse> {
     const client = this.connection.client, epoch = this.epoch;
     if (this.closed) throw new Error('The editor closed.');
@@ -998,7 +1003,7 @@ export class RemoteWorkbench {
       if (availability().state !== 'provider') continue;
       const check = computerAvailability(this.connection.view.presence, 'online', 'models', provider);
       if (!check.canSend) throw new Error(`${check.title}. ${check.detail}`);
-      const response = await this.request({ id: uuidv7(), kind: 'models', provider, context: this.scope(entry), sessionId: entry.resume });
+      const response = await this.request({ id: uuidv7(), kind: 'models', provider, context: this.commandContext(entry), sessionId: entry.resume });
       this.requireControl(entry);
       if (!this.ready || !entry.loaded || this.entries.get(entry.workspace.id) !== entry)
         throw new Error('The connection changed. Reopen the conversation.');
@@ -1343,13 +1348,13 @@ export class RemoteWorkbench {
         if (!this.ready) throw new Error('Reconnect to your computer to check MCP connections.');
         if (!this.connection.view.presence?.runtime?.features.includes('mcp-status'))
           throw new Error('Update Lucidity on your computer to view MCP connections.');
-        const response = await this.request({ id: uuidv7(), kind: 'mcp-status', provider, context: this.scope(entry) });
+        const response = await this.request({ id: uuidv7(), kind: 'mcp-status', provider, context: this.commandContext(entry) });
         if (response.kind !== 'mcp-status' || response.provider !== provider)
           throw new Error('Could not check MCP connections for this agent. Try again.');
         return response.servers;
       }, args.refresh === true);
     } else if (method === 'providerModels') {
-      const response = await this.request({ id: uuidv7(), kind: 'models', provider: args.provider as Provider, context: this.scope(entry), sessionId: entry.resume });
+      const response = await this.request({ id: uuidv7(), kind: 'models', provider: args.provider as Provider, context: this.commandContext(entry), sessionId: entry.resume });
       if (response.kind !== 'models' || response.provider !== args.provider) throw new Error('The computer returned models for a different agent. Retry loading models.');
       return response.models;
     } else if (method === 'settings') {

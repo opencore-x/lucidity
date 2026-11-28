@@ -3124,3 +3124,18 @@ test('an archiving worktree is not polled and its refusals never become notices'
     assert.deepEqual(d.events.filter(event => event.type === 'hostError'), []);
   } finally { await f.close(); }
 });
+
+test('model lists name Main as the in-place checkout and a worktree by its worker', async () => {
+  const f = await fixture(true);
+  try {
+    const d = f.desktop(); await until(() => !!d.current() && !d.current().historyLoading);
+    d.client.takeControl(); await until(() => !!d.current().canSend);
+    const mainId = d.current().id;
+    await d.workbench.call('providerModels', { workspaceId: mainId, provider: 'codex' });
+    assert.deepEqual(f.requests.filter(r => r.kind === 'models').at(-1)?.context, { repoId: 'repo', mode: 'in-place' });
+    const created = await d.workbench.call('newTask', { workspaceId: mainId }) as Snapshot;
+    const worker = created.workspaces.find(workspace => workspace.id === created.activeId)!;
+    await d.workbench.call('providerModels', { workspaceId: worker.id, provider: 'codex' });
+    assert.deepEqual(f.requests.filter(r => r.kind === 'models').at(-1)?.context, { repoId: 'repo', mode: 'worktree', workerId: worker.workerId });
+  } finally { await f.close(); }
+});
