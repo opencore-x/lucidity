@@ -56,7 +56,7 @@ try {
   if (target === 'darwin') {
     const plist = path.join(bundle, 'Contents/Info.plist');
     const set = (key, value) => run('/usr/libexec/PlistBuddy', ['-c', `Set :${key} ${value}`, plist], { stdio: 'pipe' });
-    set('CFBundleName', 'Lucidity Build'); set('CFBundleDisplayName', 'Lucidity Build');
+    set('CFBundleDisplayName', 'Lucidity Build');
     set('CFBundleIdentifier', 'com.opencore.lucidity.code'); set('CFBundleShortVersionString', manifest.version);
     set('CFBundleVersion', manifest.version); set('CFBundleIconFile', 'lucidity-code.icns');
     await fs.copyFile(path.join(desktop, 'assets/icon.icns'), path.join(resources, 'lucidity-code.icns'));

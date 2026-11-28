@@ -46,6 +46,7 @@ test('Mac distribution includes the updater ZIP and requires notarization; platf
   assert.deepEqual(config.mac.target, ['dmg', 'zip']);
   assert.equal(config.mac.notarize, true);
   assert.equal(config.forceCodeSigning, true);
+  assert.deepEqual(config.mac.extendInfo, { CFBundleDisplayName: 'Lucidity Build' });
   const names = ['darwin', 'win32'].flatMap(platform => ['arm64', 'x64'].map(arch => updateMetadataName(platform, arch)));
   assert.equal(new Set(names).size, 4);
 });
@@ -113,7 +114,6 @@ test('Windows testers have an isolated identity and fixed feed without changing 
   assert.equal(stable.nsis.shortcutName, 'Lucidity Build');
   assert.equal(tester.nsis.uninstallDisplayName, 'Lucidity Build (Tester)');
   assert.equal(stable.nsis.uninstallDisplayName, 'Lucidity Build');
-  assert.equal(stable.mac.extendInfo.CFBundleDisplayName, 'Lucidity Build');
   assert.equal(tester.appId, 'com.opencore.lucidity.code.tester');
   assert.equal(tester.publish[0].url, WINDOWS_TESTER_DOWNLOADS);
   assert.equal(tester.publish[0].channel, 'tester-win32-x64');
