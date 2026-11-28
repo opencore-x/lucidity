@@ -15,17 +15,28 @@ function Toggle({ id, checked, onChange }: { id: string; checked: boolean; onCha
 }
 
 export function ComputerSettings({ page, onPendingChange }: { page: ComputerPage; onPendingChange: (dirty: boolean, busy: boolean) => void }) {
-  const state = useComputerSettings();
+  const state = useComputerSettings(page !== 'accounts');
   const { loaded, connection, loading, busy, dirty, error, notice, restarting, connected, writable } = state;
   const [confirm, setConfirm] = useState<'restart' | 'access' | 'reload' | null>(null);
   useEffect(() => { onPendingChange(dirty, busy); }, [dirty, busy, onPendingChange]);
   const config = loaded?.server.config, draft = loaded?.draft;
   const refresh = () => dirty ? setConfirm('reload') : void state.load(true);
   const label = connection?.presence?.computer?.name ?? connection?.presence?.machine ?? 'Paired computer';
+  const needsControl = connected && !connection?.presence?.automaticControl && connection?.presence?.readOnly;
+  const computerId = connection?.presence?.computer?.id;
+  if (page === 'accounts' && connection?.auth === 'signed-out')
+    return <p className="settings-message" role="status">Sign in to Lucidity to see your AI accounts.</p>;
+  if (page === 'accounts') return <>
+    {needsControl && <button className="primary-button" disabled={busy} onClick={() => void state.takeControl()}>Use on this device</button>}
+    {(needsControl || !connection) && error && <p className="settings-error" role="alert">{error}</p>}
+    <ProviderAccountsSettings key={`${connection?.account?.id}:${computerId}`} computerId={computerId} computerName={label}
+      connected={connected} writable={writable} connectionPending={!connection && !error} connectionMessage={connection?.message}
+      health={connection?.presence?.runtime?.providers} />
+  </>;
   return <>
     <div className="settings-computer-status">
       <div><strong>{label}</strong><span>{!connection ? 'Checking connection…' : !connected ? 'Computer unavailable' : connection.presence?.readOnly ? 'Viewing' : 'Connected'}</span></div>
-      {connected && !connection?.presence?.automaticControl && connection?.presence?.readOnly && <button className="primary-button" disabled={busy} onClick={() => void state.takeControl()}>Use on this device</button>}
+      {needsControl && <button className="primary-button" disabled={busy} onClick={() => void state.takeControl()}>Use on this device</button>}
       <button className="settings-refresh" aria-label="Reload computer settings" title="Reload computer settings" disabled={!connected || busy || restarting || loading} onClick={refresh}><RefreshCw size={16} /></button>
     </div>
     {connection && !connected && <p className="settings-message" role="status">{connection.message || 'Connect to your paired computer to read or change these settings.'}</p>}
@@ -34,7 +45,6 @@ export function ComputerSettings({ page, onPendingChange }: { page: ComputerPage
     {error && <div className="settings-error" role="alert">{error} <button className="settings-link" disabled={!connected || busy || restarting} onClick={refresh}>Reload settings</button></div>}
     {notice && <p className="settings-message" role="status">{notice}</p>}
     {config && draft && loaded && <>
-      {page === 'accounts' && <ProviderAccountsSettings key={`${connection?.account?.id}:${loaded.server.computerId}`} computerId={loaded.server.computerId} connected={connected} writable={writable} />}
       {page === 'models' && <>
         <DefaultModelSettings computerId={loaded.server.computerId} role="chat" config={config} disabled={!writable} onChange={patch => void state.save(patch, false)} />
         <DefaultModelSettings computerId={loaded.server.computerId} role="code" config={config} disabled={!writable} onChange={patch => void state.save(patch, false)} />

@@ -8,6 +8,7 @@ export const ProviderAccountSchema = z.object({
   source: z.enum(['current', 'managed', 'existing']),
   status: z.enum(['unknown', 'signed-in', 'sign-in-needed']),
   identity: z.string().max(300).optional(),
+  plan: z.string().max(80).optional(),
 });
 export type ProviderAccount = z.infer<typeof ProviderAccountSchema>;
 export const ProviderAccountRuleSchema = z.object({
@@ -22,7 +23,7 @@ export const ProviderAccountsRoutingSchema = z.object({
 });
 export type ProviderAccountsRouting = z.infer<typeof ProviderAccountsRoutingSchema>;
 export const ProviderAccountCommandSchema = z.discriminatedUnion('action', [
-  z.object({ action: z.literal('list') }),
+  z.object({ action: z.literal('list'), inspectCurrent: z.boolean().optional() }),
   z.object({ action: z.literal('add'), provider, label, directory: z.string().min(1).max(2000).optional() }),
   z.object({ action: z.literal('rename'), provider, accountId: ProviderAccountIdSchema, label }),
   z.object({ action: z.literal('remove'), provider, accountId: ProviderAccountIdSchema }),
