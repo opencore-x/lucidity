@@ -38,26 +38,22 @@ export function AppearanceSettings() {
       </select>
     </SettingRow>
     <div className="settings-code-preview"><CodeBlock text={preview} language="javascript" /></div>
-    <section className="settings-section" aria-labelledby="worktree-activity-heading">
-      <h3 id="worktree-activity-heading">Worktree activity</h3>
-      <SettingRow label="While working" htmlFor="worktree-activity" description="Show activity in the sidebar throughout a running turn, including tool commands. Stops when finished or waiting for you.">
+    <section className="settings-section" aria-labelledby="code-activity-heading">
+      <h3 id="code-activity-heading">Code activity</h3>
+      <SettingRow label="Worktree activity" htmlFor="worktree-activity" description="Show activity in the sidebar during a running turn, including tool commands.">
         <select id="worktree-activity" value={activity.style} onChange={event => activity.setStyle(event.target.value as WorktreeActivityStyle)}>
           <option value="none">None</option><option value="orb">Orb</option><option value="shimmer">Shimmer</option>
         </select>
       </SettingRow>
-      <div className="worktree-activity-preview" role="img" aria-label={`Working worktree preview: ${activity.style}`}>
-        <WorkspaceLabel name="Refine the sidebar" isolated working />
-        <span className="worktree-activity-preview-caption">Preview · Working</span>
-      </div>
-      <p className="settings-section-description">Animations respect your system’s reduced motion setting.</p>
-    </section>
-    <section className="settings-section" aria-labelledby="aurora-settings-heading">
-      <h3 id="aurora-settings-heading">Code auroras</h3>
-      <p className="settings-section-description">Choose which background glows appear in Code conversations.</p>
       {auroras.map(([variant, label, description]) => <SettingRow key={variant} label={label} description={description} htmlFor={`aurora-${variant}`}>
         <input id={`aurora-${variant}`} className="settings-toggle" type="checkbox" role="switch"
           checked={preferences[variant]} onChange={event => setEnabled(variant, event.target.checked)} />
       </SettingRow>)}
+      <div className="worktree-activity-preview" role="img" aria-label={`Working worktree preview: ${activity.style}`}>
+        <WorkspaceLabel name="Refine the sidebar" isolated working />
+        <span className="worktree-activity-preview-caption">Sidebar preview</span>
+      </div>
+      <p className="settings-section-description">Animations respect your system’s reduced motion setting.</p>
     </section>
   </>;
 }
