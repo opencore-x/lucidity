@@ -54,6 +54,7 @@ async function checkMemoryIndicator() {
   });
   await motion('no-preference');
   window.show(); window.focus();
+  await window.webContents.debugger.sendCommand('Emulation.setFocusEmulationEnabled', { enabled: true });
   await until('document.hasFocus()');
   const point = await evaluate(`(() => { const r = document.querySelector('${trigger}').getBoundingClientRect(); return { x: Math.round(r.x + r.width / 2), y: Math.round(r.y + r.height / 2) }; })()`);
   const movePointer = point => window.webContents.debugger.sendCommand('Input.dispatchMouseEvent', { type: 'mouseMoved', ...point });
@@ -90,7 +91,6 @@ async function checkMemoryIndicator() {
   await until(`Math.abs(innerWidth - 1000 / 1.3) < 2`);
   try {
     await motion('reduce');
-    await window.webContents.debugger.sendCommand('Emulation.setFocusEmulationEnabled', { enabled: true });
     await until('document.hasFocus()');
     await evaluate(`document.querySelector('${trigger}').focus()`);
     await key('Space');
