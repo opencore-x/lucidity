@@ -28,6 +28,7 @@ function fixture(t) {
   };
   write('npm/package.json', JSON.stringify(manifest));
   write('package/package.json', JSON.stringify(manifest));
+  write('package/vendor/mcp-server/package.json', JSON.stringify({ name: '@lucidity/mcp-server', version: manifest.version }));
   for (const path of [
     'dist/assets/speech/lucidity-speech',
     'LICENSE',
@@ -56,6 +57,13 @@ function fixture(t) {
 test('accepts a matching stable release archive with speech support', (t) => {
   const { root, archive } = fixture(t);
   assert.equal(checkArchive('1.2.3', root), archive);
+});
+
+test('rejects an archive with a stale bundled MCP version', (t) => {
+  const { root, write, pack } = fixture(t);
+  write('package/vendor/mcp-server/package.json', JSON.stringify({ name: '@lucidity/mcp-server', version: '1.2.2' }));
+  pack();
+  assert.throws(() => checkArchive('1.2.3', root), /Bundled MCP version differs/);
 });
 
 test('rejects omitted, prerelease, malformed and mismatched versions', (t) => {
