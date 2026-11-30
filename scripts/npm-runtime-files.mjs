@@ -41,6 +41,10 @@ export function copyRuntimePackage(source, destination) {
   cpSync(join(source, 'LICENSE'), join(destination, 'LICENSE'));
 }
 
+export function tarListingPaths(listing) {
+  return listing.split(/\r?\n/).filter(Boolean);
+}
+
 export function assertRuntimePackagePaths(paths) {
   for (const path of paths) {
     // External dependencies retain upstream source and licensing material.
