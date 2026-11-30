@@ -127,6 +127,7 @@ try {
     const { path, scripts, devDependencies, ...packageManifest } = pkg;
     writeJson(join(bundled, 'package.json'), {
       ...runtimeManifest(packageManifest),
+      ...(pkg.name === '@lucidity/mcp-server' ? { version: publicManifest.version } : {}),
       dependencies: {},
       files: ['dist', 'vendor', 'LICENSE', 'README.md'],
     });

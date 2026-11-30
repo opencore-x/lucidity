@@ -68,6 +68,7 @@ export function checkArchive(version, directory = root) {
   for (const path of [
     'dist/assets/speech/lucidity-speech',
     'LICENSE',
+    'vendor/mcp-server/package.json',
     'vendor/runtime/dist/executor/codexProtocol/LICENSE',
     'vendor/shared/dist/thinking-orb/ATTRIBUTION.md',
     'dist/assets/speech/licenses/FluidAudio/LICENSE',
@@ -78,6 +79,8 @@ export function checkArchive(version, directory = root) {
     );
   }
   assertRuntimePackagePaths([...files].map(path => path.replace(/^package\//, '')));
+  const mcpManifest = JSON.parse(execFileSync('tar', ['-xOf', archive, 'package/vendor/mcp-server/package.json'], { encoding: 'utf8' }));
+  assert.equal(mcpManifest.version, version, 'Bundled MCP version differs from the npm release.');
   assert.equal(execFileSync('tar', ['-xOf', archive, 'package/LICENSE'], { encoding: 'utf8' }),
     readFileSync(join(directory, 'npm/LICENSE'), 'utf8'), 'Archive license differs from source.');
   return archive;
