@@ -81,16 +81,16 @@ export function Onboarding({ connection, onFinish }: { connection: ConnectionVie
         {step === 0 && <>
           <p className="onboarding-lead">Choose the computer that holds your code and runs your agents.</p>
           <div className="onboarding-options">
-            <button className={needsSetup ? 'onboarding-recommended' : undefined} disabled={!needsSetup && !pairedHere} onClick={() => { setChosenComputer('local'); setStep(1); }}>
-              <span className="onboarding-option-icon" aria-hidden="true"><Laptop size={38} strokeWidth={1.5} /><ArrowRight size={18} /></span>
+            <button className={needsSetup ? 'option-card option-card-emphasis' : 'option-card'} disabled={!needsSetup && !pairedHere} onClick={() => { setChosenComputer('local'); setStep(1); }}>
+              <span className="option-card-icon" aria-hidden="true"><Laptop size={38} strokeWidth={1.5} /><ArrowRight size={18} /></span>
               <span>
                 {needsSetup && <span className="onboarding-recommendation">Recommended</span>}
                 <strong>{pairedHere ? `${pairedOnline ? 'Continue with' : 'Connect to'} ${computer.name}` : 'Set up this computer'}</strong>
                 <small>{pairedHere ? pairedStatus : needsSetup ? 'Set up the background agent to work with your local repositories.' : available === 'remote' ? `Your account is paired with ${computer.name}.` : 'Checking your account before setup…'}</small>
               </span>
             </button>
-            <button disabled={available !== 'remote'} onClick={() => { setChosenComputer('remote'); setStep(1); }}>
-              <span className="onboarding-option-icon" aria-hidden="true"><Network size={38} strokeWidth={1.5} /><ArrowRight size={18} /></span>
+            <button className="option-card" disabled={available !== 'remote'} onClick={() => { setChosenComputer('remote'); setStep(1); }}>
+              <span className="option-card-icon" aria-hidden="true"><Network size={38} strokeWidth={1.5} /><ArrowRight size={18} /></span>
               <span>
                 <strong>{available === 'remote' ? `Connect to ${computer.name}` : 'Connect to a different computer'}</strong>
                 <small>{available === 'remote' ? pairedStatus : available ? 'No other computer is paired.' : 'Checking for your paired computer…'}</small>
