@@ -16,7 +16,7 @@ test('shows the Windows preview and keeps draft Mac downloads off the product pa
   const preview = await router.request('https://lucidity.build/about');
   const html = await preview.text();
   assert.match(html, /id="desktop-downloads"/);
-  assert.match(html, /windows-tester\/Lucidity-Build-Tester-0\.3\.0-win32-x64\.exe/);
+  assert.match(html, /windows-tester\/Lucidity-Build-0\.3\.0-windows-x64\.exe/);
   assert.match(html, /The Windows preview is unsigned/);
   assert.doesNotMatch(html, /\.dmg/);
 
