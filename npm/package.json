@@ -4,7 +4,7 @@
   "description": "Lucidity's local personal agent, command-line interface, and MCP server",
   "type": "module",
   "license": "SEE LICENSE IN LICENSE",
-  "homepage": "https://github.com/opencore-x/lucidity#readme",
+  "homepage": "https://lucidity.build/",
   "repository": {
     "type": "git",
     "url": "git+https://github.com/opencore-x/lucidity.git"
