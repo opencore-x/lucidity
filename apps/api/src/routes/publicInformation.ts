@@ -2,6 +2,8 @@ import { randomBytes } from 'node:crypto';
 import { Hono } from 'hono';
 import { setupPage } from '@lucidity/shared';
 
+const analyticsScript = 'https://static.cloudflareinsights.com/beacon.min.js';
+
 // Public product and policy information must remain readable without signing in.
 const pages = {
   about: {
@@ -14,9 +16,10 @@ const pages = {
   },
   privacy: {
     title: 'Privacy policy',
-    body: `<p class="fine">Updated 27 October 2026</p>
+    body: `<p class="fine">Updated 30 November 2026</p>
 <p>This policy describes what Lucidity’s website, phone, tablet and watch apps, and connected-computer software do with your information. For privacy questions or requests, contact the Lucidity team at <a href="mailto:dev@opencore.in">dev@opencore.in</a>.</p>
-<h2>The short version</h2><p>Lucidity has no advertising, does not track you across other apps or sites, includes no analytics or crash-reporting kit, and does not sell or rent your information. Your tasks, projects and messages are stored on Lucidity’s servers so they reach your devices and the people you share with. Notes and new Journal entries are files in your personal vault. Chat and coding with Lucid run on a computer you connect yourself. Task text goes to a hosted AI provider only after you allow it in the app.</p>
+<h2>The short version</h2><p>Lucidity has no advertising, does not track you across other apps or sites, and does not sell or rent your information. The public product page can use Cloudflare Web Analytics. The Lucidity apps include no analytics or crash-reporting kit. Your tasks, projects and messages are stored on Lucidity’s servers so they reach your devices and the people you share with. Notes and new Journal entries are files in your personal vault. Chat and coding with Lucid run on a computer you connect yourself. Task text goes to a hosted AI provider only after you allow it in the app.</p>
+<h2>Website analytics</h2><p>When enabled on the public product page at lucidity.build, Cloudflare Web Analytics measures page views, referring sites and page performance. Cloudflare’s analytics script does not use cookies or browser storage.</p>
 <h2>What Lucidity stores on its servers</h2><p>Your account: email, name, profile image, the handle and short bio you choose, and identifiers from your sign-in provider. Your work: tasks and their history, projects, milestones, comments, time and focus sessions, goals, habits, day plans, and requests. Collaboration: organizations, memberships, invitations (including the email addresses you invite), connections, direct and standup messages, blocks, and safety reports. Old Journal entries from the retired hosted service may remain until account deletion; new Journal entries are never stored here. Devices and access: the names of computers you connect, hashed API keys and device credentials, a push notification token for reminders and comment mentions, and your GitHub username with a sealed access credential if you connect GitHub. Lucidity does not store your IP address in its database and does not store audio.</p>
 <p>Hosted data is kept in Singapore, on DigitalOcean servers and a Neon database running in Amazon Web Services’ Singapore region. If you live elsewhere, your information is transferred there.</p>
 <h2>What stays on your devices</h2><p>Notes are files. On iPhone and iPad they are kept in your own iCloud Drive container, which Apple stores under your Apple Account; on Android they are kept in the app’s storage on the phone. Lucidity’s servers have no copy. Journal uses your personal iCloud vault on Apple devices. Android cloud Journal access is planned. The hosted Journal and migration controls are retired; older server copies are not used by the app and may remain until account deletion. Chat history with Lucid, voice models, drafts and the connection diagnostics log are kept on your phone. Speech is turned into text on your device. On Android, when the phone cannot recognize speech offline, its speech service (Google’s on most phones) may process the audio instead.</p>
@@ -53,24 +56,38 @@ const router = new Hono();
 for (const [path, page] of Object.entries(pages)) {
   router.get(`/${path}`, (c) => {
     const nonce = randomBytes(18).toString('base64');
+    const token = process.env.CLOUDFLARE_WEB_ANALYTICS_TOKEN;
+    const analytics =
+      path === 'about' &&
+      new URL(c.req.url).hostname === 'lucidity.build' &&
+      token !== undefined &&
+      /^[a-f0-9]{32}$/i.test(token);
+    const scriptSource = analytics ? ` ${analyticsScript}` : '';
+    const connectPolicy = analytics ? ' connect-src https://cloudflareinsights.com;' : '';
     c.header('X-Content-Type-Options', 'nosniff');
     c.header('Cache-Control', 'public, max-age=300');
     c.header(
       'Content-Security-Policy',
-      `default-src 'none'; style-src 'nonce-${nonce}'; script-src 'nonce-${nonce}'; img-src data:; base-uri 'none'; frame-ancestors 'none'`,
+      `default-src 'none'; style-src 'nonce-${nonce}'; script-src 'nonce-${nonce}'${scriptSource};${connectPolicy} img-src data:; base-uri 'none'; frame-ancestors 'none'`,
     );
     const body = `<main class="frame public-info"><article class="content"><p class="eyebrow">Lucidity</p><h1>${page.title}</h1>${page.body}<nav class="actions" aria-label="About Lucidity"><a href="/about">About</a><a href="/privacy">Privacy</a><a href="/terms">Terms</a><a href="mailto:dev@opencore.in">Contact</a></nav></article></main>`;
+    const html = setupPage(
+      body,
+      '',
+      nonce,
+      `<style nonce="${nonce}">.public-info{display:block}.public-info h2{font-size:22px;margin:20px 0 14px}</style>`,
+      'light',
+    ).replace(
+      '<title>Connect your computer · Lucidity</title>',
+      `<title>${page.title} · Lucidity</title>`,
+    );
+    if (!analytics) return c.html(html);
+
+    const beacon = `<script defer src="${analyticsScript}" data-cf-beacon='{"token":"${token}","spa":false}'></script>`;
     return c.html(
-      setupPage(
-        body,
-        '',
-        nonce,
-        `<style nonce="${nonce}">.public-info{display:block}.public-info h2{font-size:22px;margin:20px 0 14px}</style>`,
-        'light',
-      ).replace(
-        '<title>Connect your computer · Lucidity</title>',
-        `<title>${page.title} · Lucidity</title>`,
-      ),
+      html
+        .replace('<meta name="referrer" content="no-referrer">', '<meta name="referrer" content="strict-origin">')
+        .replace('</body>', `${beacon}</body>`),
     );
   });
 }
