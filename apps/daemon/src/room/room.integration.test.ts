@@ -71,6 +71,13 @@ test('local agent messages use the room queue and canonical provider session wit
       await gate;
       send({ type: 'done', requestId: request.id, text: 'Review completed.', sessionId: request.resume });
     } });
+  workspaces.linkAgentCompletions(agents.completions.bind(agents));
+  const updates: unknown[] = [];
+  const stopCompletions = agents.startCompletions(({ repoId, workerId, mode }, requestId) => {
+    const update = { kind: 'control', requestId, accepted: true, historyScope: { kind: 'code', repoId, workerId, mode } };
+    updates.push(update);
+    daemon.push(update);
+  });
   const http = createChatServer({ config, token: 'local-token', agents,
     executor: { name: 'unused', run: async () => { throw new Error('No Ask turn'); } } });
   await new Promise<void>(resolve => http.listen(0, '127.0.0.1', resolve));
@@ -96,10 +103,16 @@ test('local agent messages use the room queue and canonical provider session wit
     assert.deepEqual(await command({ action: 'await', requestId: request.requestId }), reply, 'a later connection catches up from the durable receipt');
     assert.equal(reply.status, 'done', JSON.stringify(reply)); assert.equal(reply.reply, 'Review completed.');
     assert.equal((await command(request)).requestId, request.requestId); assert.equal(calls, 1);
+    const history = await workspaces.command({ action: 'history', repoId: 'source', checkout: true });
+    const completed = history.runs?.find(run => run.linkedCompletion?.handoffId === request.requestId);
+    assert.match(String(completed?.frames[0]?.text), /Review completed\./);
+    assert.deepEqual(updates, [{ kind: 'control', requestId: completed?.requestId, accepted: true,
+      historyScope: { kind: 'code', repoId: 'source', workerId: undefined, mode: 'in-place' } }]);
     assert.ok(roles.every(role => role === 'daemon'), 'delivery never opens a phone/controller connection');
     daemon.stop(); assert.throws(() => daemon.enqueueCode(logs.runtime.command(request.requestId) as any), /stopping/);
   } finally {
     release();
+    stopCompletions();
     daemon.stop(); await daemon.drain();
     http.closeAllConnections(); await new Promise<void>(r => http.close(() => r()));
     for (const client of wss.clients) client.terminate();

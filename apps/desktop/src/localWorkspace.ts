@@ -33,15 +33,16 @@ export class LocalWorkspaceReader {
     return (await this.endpoint())?.computerId;
   }
 
-  async addRepositories(computerId: string, paths: string[]) {
+  async addRepositories(computerId: string, paths: string[], scan = false) {
     const endpoint = await this.endpoint();
     if (!endpoint || endpoint.computerId !== computerId) throw Error('Choose folders on the computer running your agents.');
-    const response = await (this.options.fetch ?? fetch)(`http://127.0.0.1:${endpoint.port}/editor/repositories`, {
-      method: 'POST', redirect: 'error', signal: AbortSignal.timeout(30_000),
+    const route = scan ? '/editor/repository-scan' : '/editor/repositories';
+    const response = await (this.options.fetch ?? fetch)(`http://127.0.0.1:${endpoint.port}${route}`, {
+      method: 'POST', redirect: 'error', signal: AbortSignal.timeout(scan ? 300_000 : 30_000),
       headers: { Authorization: `Bearer ${endpoint.token}`, 'Content-Type': 'application/json', 'X-Lucidity-Computer': computerId },
       body: JSON.stringify({ paths }),
     });
-    if (response.status === 404) throw Error('Update the daemon on this computer to add repository folders from the app.');
+    if (response.status === 404) throw Error(scan ? 'Update Lucidity’s background agent on this computer to scan folders.' : 'Update the daemon on this computer to add repository folders from the app.');
     const body = await response.json();
     if (!response.ok) throw Error(typeof body?.error === 'string' ? body.error : 'Could not add repositories. Refresh the list before retrying.');
     return z.object({ computerId: z.literal(computerId), result: z.array(z.object({ id: z.string(), path: z.string() })) }).parse(body).result;

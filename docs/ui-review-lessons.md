@@ -683,6 +683,8 @@ The 11 November settings check found that a full-page dialog sized with `100vw` 
 
 The shared-settings check also produced native dialog `cancel` events with `cancelable: false`. Opening a discard confirmation from that event closed the settings page underneath it despite `preventDefault()`, and a subsequent Escape cancelled both nested dialogs. Intercept Escape in each dialog before the native close action, stopping propagation and closing only that dialog. Verify both cancelling the discard and retaining the typed draft.
 
+The 28 November Memory check found its idle sentence wrapping at 130% native zoom even though the popover itself fit. The standard popover width fits the sentence and holds the panel steady while checking. Measure the rendered text as well as the panel bounds when copy is meant to stay on one line. After resizing the test window, confirm the renderer has focus before testing Tab dismissal. An unfocused renderer can change `activeElement` without delivering a blur event.
+
 ## Preserve worktree lifecycle state in desktop views
 
 The 11 November aurora review found that desktop discarded worker creation/setup states and durable archive operations when projecting daemon snapshots. Carry those fields through to the selected conversation. A waiting archive receipt is not an active archive, and a queued prompt is not an executing turn. Keep partial snapshots from clearing lifecycle state, but clear the glow on failure, completion, or navigation. Setup must publish when its running flag is added or cleared, so both success and failure reach connected apps. Animate the decorative columns with transforms and opacity, without React updates per frame; pause hidden views and honor Reduced Motion.
@@ -853,11 +855,19 @@ The 22 November Windows device-menu screenshot showed Mac mini twice: once as th
 
 ## Distinguish unpaired from offline during onboarding
 
-Recommend local setup only after authenticated presence confirms no paired
-computer. An offline paired host still belongs in the remote choice; unknown
-presence must not look like an empty account. Keep the explicit setup step and
-allow exploration. Installer exit is not connection readiness: wait for the
+Offer local setup only after authenticated presence confirms no paired
+computer. Keep the two square computer options. Name the paired computer on
+its card, show whether the agent is connected, and explain unavailable options.
+Test an offline paired computer and a local identity arriving after the user
+opens the connection step. Show connectivity and build compatibility
+separately. Show the compatibility message when a live host requires a
+compatible build. Keep exploration available. Wait for the
 matching local identity and authenticated ready host before choosing folders.
+Describe folder selection as optional and explain that choosing a parent folder
+scans for Git repositories in the background. Tell users their configured
+repositories are already available.
+Show the selected folders as soon as the picker closes. Keep the folder names
+visible with the scan result when the user opens the repository picker later.
 
 
 ## Keep settings diagnostics behind a readable overview
@@ -882,6 +892,16 @@ Show the sign-in cards while the account requests are pending. Keep the
 account list independent of computer configuration and verify the layout
 with both the connection response and the provider check delayed. Mask
 provider email addresses by default and reveal them on hover or keyboard focus.
+
+## Make an empty request inbox explain teamwork
+
+The 28 November desktop review found that a generic empty inbox gave newcomers
+little sense of how teammates use requests. Show a clearly labeled example of a
+teammate sending a prompt and the recipient choosing a worktree. Pair it with
+short copy about approval and a direct action to open Sharing. Keep the example
+understandable when still, keep any motion brief, and respect Reduced Motion.
+Test that the setup action only navigates, and that unavailable requests get
+their recovery message.
 
 ## Keep mobile request navigation compact
 

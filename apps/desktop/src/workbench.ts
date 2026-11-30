@@ -932,6 +932,11 @@ export class RemoteWorkbench {
     this.frame(event.frame);
   }
   private frame(frame: RoomFrame): void {
+    if (frame.kind === 'repos' && typeof frame.requestId !== 'string' && this.ready) {
+      const pending = this.listing;
+      this.background(pending ? pending.catch(() => {}).then(() => this.refresh()) : this.refresh());
+      return;
+    }
     if (frame.kind === 'control' && frame.accepted && frame.historyScope) {
       const parsed = ControlResponseSchema.safeParse(frame);
       const scope = parsed.success ? parsed.data.historyScope : undefined;

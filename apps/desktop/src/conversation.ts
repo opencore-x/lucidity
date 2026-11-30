@@ -102,6 +102,11 @@ export function conversationView(workspaceId: string, runs: ConversationRun[], l
   const anchored = new Set(runs.flatMap(run => (run.steering ?? []).map(item => item.id)));
   const runsById = new Map(runs.map(run => [run.requestId, run]));
   for (const run of [...runs].sort((a, b) => a.requestId.localeCompare(b.requestId))) {
+    if (run.linkedCompletion) {
+      const text = run.frames.at(-1)?.text;
+      if (typeof text === 'string') messages.push({ id: `${run.requestId}:handoff-completion`, role: 'assistant', text, at: timestamp(run.requestId) });
+      continue;
+    }
     let text = '', state: 'queued' | 'running' | 'done' | 'failed' | 'cancelled' = 'queued';
     let failure: string | undefined, progress: string | undefined, blocked = false, paused = false;
     let failureInfo: Message['failure'];

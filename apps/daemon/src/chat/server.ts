@@ -38,7 +38,7 @@ export interface ChatServerDeps {
   signal?: AbortSignal;
   automations?: AutomationService;
   workspaces?: WorkspaceRegistry;
-  editor?: { computerId: string; read(command: WorkspaceIOCommand): Promise<unknown>; addRepositories?(input: unknown): unknown };
+  editor?: { computerId: string; read(command: WorkspaceIOCommand): Promise<unknown>; addRepositories?(input: unknown): unknown; scanRepositoryFolders?(input: unknown): unknown };
   /** Same-computer attachment transfer: uploads, bound reads and agent imports without the relay. */
   attachments?: { store: AttachmentStore; computerId: string; roots: string[]; retained: (requestId: string) => boolean;
     /** sha256(apiUrl + newline + apiKey): what a process holding the pairing key can prove. */
@@ -106,7 +106,7 @@ export function createChatServer(deps: ChatServerDeps): Server {
     }
     if (
       req.method !== 'POST' ||
-      !['/chat', '/automations', '/recall', '/worktrees', '/editor/read', '/editor/repositories', '/agents', '/maintenance',
+      !['/chat', '/automations', '/recall', '/worktrees', '/editor/read', '/editor/repositories', '/editor/repository-scan', '/agents', '/maintenance',
         '/attachments/upload', '/attachments/read', '/attachments/import'].includes(req.url ?? '')
     ) {
       res.writeHead(404);
@@ -176,7 +176,7 @@ export function createChatServer(deps: ChatServerDeps): Server {
       }
       return;
     }
-    if (req.url === '/editor/read' || req.url === '/editor/repositories') {
+    if (req.url === '/editor/read' || req.url === '/editor/repositories' || req.url === '/editor/repository-scan') {
       res.setHeader('Content-Type', 'application/json');
       res.setHeader('Cache-Control', 'no-store');
       if (!deps.editor) { res.writeHead(404); res.end('{}'); return; }
@@ -184,10 +184,11 @@ export function createChatServer(deps: ChatServerDeps): Server {
         res.writeHead(403); res.end('{}'); return;
       }
       try {
-        if (req.url === '/editor/repositories') {
-          if (!deps.editor.addRepositories) { res.writeHead(404); res.end('{}'); return; }
+        if (req.url !== '/editor/read') {
+          const add = req.url === '/editor/repositories' ? deps.editor.addRepositories : deps.editor.scanRepositoryFolders;
+          if (!add) { res.writeHead(404); res.end('{}'); return; }
           const input = JSON.parse(await readBody(req));
-          const execute = async () => deps.editor!.addRepositories!(input);
+          const execute = async () => add(input);
           const result = deps.admission ? await deps.admission.run(execute) : await execute();
           res.writeHead(200); res.end(JSON.stringify({ computerId: deps.editor.computerId, result })); return;
         }

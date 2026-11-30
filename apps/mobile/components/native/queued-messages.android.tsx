@@ -75,7 +75,7 @@ export function QueueStrip({
             const attachmentLabel = `${attachments} ${attachments === 1 ? 'attachment' : 'attachments'}`;
             const canChange = pending === null && message.state === 'queued';
             const actions: MenuAction[] = [
-              ...(onEdit && message.agentHandoff?.kind !== 'team-request'
+              ...(onEdit && !message.agentHandoff?.continuationOf && message.agentHandoff?.kind !== 'team-request'
                 ? [
                     {
                       id: 'edit',
@@ -85,7 +85,7 @@ export function QueueStrip({
                     },
                   ]
                 : []),
-              ...(onSteer && message.agentHandoff?.kind !== 'team-request'
+              ...(onSteer && !message.agentHandoff?.continuationOf && message.agentHandoff?.kind !== 'team-request'
                 ? [
                     {
                       id: 'send',

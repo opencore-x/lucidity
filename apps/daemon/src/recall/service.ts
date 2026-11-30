@@ -11,6 +11,9 @@ export class RecallService {
   private memories?: MemoryService;
   constructor(private conversations: ConversationRecall, private projects: ProjectRecall, private personal?: PersonalRecall, private computerId?: string) {}
   binding() { return this.conversations.binding(); }
+  subscribeMemoryActivity(listener: (checking: boolean) => void) {
+    return this.memories?.subscribeActivity(listener);
+  }
   enableMemory(store: RuntimeStore, root: string) {
     const memories = new MemoryStore(store, () => this.conversations.assertAccount());
     this.memories = new MemoryService(memories, { authorize: () => this.conversations.assertAccount(),

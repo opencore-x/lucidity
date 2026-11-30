@@ -11,6 +11,7 @@ export type ParticipantIdentity = z.infer<typeof ParticipantIdentitySchema>;
 export const AgentHandoffSchema = z.object({
   sender: z.string(), message: z.string(), owner: ParticipantIdentitySchema.optional(),
   sourceConversationId: z.string().optional(),
+  continuationOf: z.uuidv7().optional(),
   kind: z.literal('team-request').optional(), approvedBy: ParticipantIdentitySchema.optional(),
 });
 export type AgentHandoff = z.infer<typeof AgentHandoffSchema>;
@@ -63,11 +64,14 @@ export const AgentMessageSchema = z.object({
   context: AgentHandoffContextSchema.optional(),
   images: z.array(AgentImageReferenceSchema).min(1).max(6).optional(),
   initialSettings: AgentInitialSettingsSchema.optional(),
+  /** Optional follow-up requested at dispatch, never inferred from the worker reply. */
+  continuation: z.object({ nextAction: z.string().trim().min(1).max(1500) }).strict().optional(),
   /** Daemon-owned admission snapshot, never accepted from send callers. */
   dispatch: z.object({
     at: z.string(),
     owner: ParticipantIdentitySchema.optional(),
-    source: z.object({ title: z.string(), conversationId: z.string() }),
+    source: z.object({ title: z.string(), conversationId: z.string(), revision: z.string().optional(), branch: z.string().optional(),
+      scope: z.object({ repoId: z.string(), workerId: z.uuidv7().optional(), mode: z.enum(['in-place', 'worktree']) }).optional() }),
     target: z.object({ title: z.string(), conversationId: z.string(), revision: z.string() }),
     resolved: AgentExecutionSettingsSchema.nullable(),
   }).optional(),

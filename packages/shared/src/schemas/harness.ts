@@ -137,6 +137,8 @@ export const JournalRequestSchema = HarnessRequestBase.extend({
 // never sends a filesystem path.
 export const CodeRequestSchema = HarnessRequestBase.extend({
   agentMessage: AgentMessageSchema.optional(),
+  /** Daemon-owned link from a queued continuation to the original handoff. */
+  agentContinuationOf: z.uuidv7().optional(),
   /** Revalidated against server approval immediately before execution. */
   teamRequest: RepositoryRequestSchema.optional(),
   /** Original message resolved by the daemon within this conversation. */

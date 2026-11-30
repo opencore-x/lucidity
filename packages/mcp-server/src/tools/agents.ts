@@ -64,12 +64,14 @@ export function registerAgentTools(server: McpServer) {
     'Optional initial_settings selects provider/model/effort only for a new worktree conversation (started=false); read list_agent_models first. ' +
     'Omit initial_settings to preserve conversation and coding defaults. Explicit selection disables cross-provider fallback for this first turn. Worktree creation/setup remains separate. ' +
     'Message: 1-6000 characters. Queues behind existing work without taking the app send control. ' +
-    'Queued is not delivered or answered. Wait for the linked reply with await_agent_message or read its saved status with read_agent_message. The recipient can continue the delegated coding scope without duplicate user approval; explicit user limits and separately required approvals still apply. Share only context authorized for that recipient. Do not start autonomous exchanges.',
+    'The linked reply appears in the sending conversation without starting another turn. Supply continuation only when the user explicitly authorizes a coordinator turn and its specific next action. Reuse the same continuation on retry. ' +
+    'Queued is not delivered or answered. Read or wait for the saved reply with read_agent_message or await_agent_message. The recipient can continue the delegated coding scope without duplicate user approval; explicit user limits and separately required approvals still apply. Share only context authorized for that recipient. Do not start autonomous exchanges.',
     { target_id: id, request_id: requestId, message: z.string().trim().min(1).max(6000).describe('Requested work, 1-6000 characters. Name the human requester using verified identity (currentOwner from list_agents) instead of "the user" when known; keep agent authorship and exact quotes. Put references and constraints in context instead of copying history.'), context: handoffContext.optional(), initial_settings: initialSettings.optional(),
+      continuation: z.object({ nextAction: z.string().trim().min(1).max(1500) }).strict().optional(),
       images: z.array(z.object({ requestId: sourceRequestId, steeringId: requestId.describe('Exact steeringId returned by list_agent_images; omit for original turn attachments.').optional(), imageIndex: z.number().int().min(0).max(5),
         caption: z.string().trim().max(500).optional() }).strict()).min(1).max(6).optional() },
     { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: true },
-    ({ target_id, request_id, message, context, initial_settings, images }) => result({ action: 'send', targetId: target_id, requestId: request_id, message, context, images, initialSettings: initial_settings }));
+    ({ target_id, request_id, message, context, initial_settings, images, continuation }) => result({ action: 'send', targetId: target_id, requestId: request_id, message, context, images, continuation, initialSettings: initial_settings }));
   server.tool('await_agent_message',
     'Wait for a linked completion, failure or cancellation by request ID without polling. Runs no agent. ' +
     'Returns immediately for a saved terminal result, including after reconnect. A timeout returns pending status; ' +

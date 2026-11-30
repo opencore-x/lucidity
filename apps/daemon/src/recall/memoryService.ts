@@ -10,7 +10,22 @@ type Sources = { read: (id: string, revision: string) => Promise<RecallReadResul
 const notice = 'Private memories on this computer. Unknown provenance is not verified evidence. Forget removes learned memory and suppresses its retained sources in recall; it does not erase original chats or context already sent to a provider. Start a fresh chat after forgetting previously supplied context.';
 
 export class MemoryService {
+  private lookups = 0;
+  private readonly activityListeners = new Set<(checking: boolean) => void>();
   constructor(readonly store: MemoryStore, private sources: Sources, private root: string, private budgetMs = 1500) { store.importLegacy(root); }
+  subscribeActivity(listener: (checking: boolean) => void): () => void {
+    this.activityListeners.add(listener);
+    return () => this.activityListeners.delete(listener);
+  }
+  private async lookup<T>(read: () => Promise<T>): Promise<T> {
+    const first = ++this.lookups === 1;
+    try {
+      if (first) for (const listener of this.activityListeners) listener(true);
+      return await read();
+    } finally {
+      if (--this.lookups === 0) for (const listener of this.activityListeners) listener(false);
+    }
+  }
   private async bounded<T>(work: Promise<T>, fallback: T): Promise<T> {
     let timer: ReturnType<typeof setTimeout> | undefined;
     try { return await Promise.race([work.catch(() => fallback), new Promise<T>(resolve => {
@@ -39,6 +54,9 @@ export class MemoryService {
     const command = MemoryCommandSchema.parse(input);
     this.sources.authorize();
     if (command.projectId) await this.sources.project(command.projectId);
+    return command.action === 'list' ? this.lookup(() => this.runCommand(command, requestId)) : this.runCommand(command, requestId);
+  }
+  private async runCommand(command: ReturnType<typeof MemoryCommandSchema.parse>, requestId?: string): Promise<MemoryResult> {
     const suppressed: string[] = [];
     if (command.action === 'forget') {
       const prior = this.store.list(command.projectId).find(m => m.id === command.id);
@@ -93,6 +111,9 @@ export class MemoryService {
   async context(query?: string, projectId?: string): Promise<string | undefined> {
     this.sources.authorize();
     if (projectId) await this.sources.project(projectId);
+    return this.lookup(() => this.selectContext(query, projectId));
+  }
+  private async selectContext(query?: string, projectId?: string): Promise<string | undefined> {
     const revision = this.store.revision();
     // Context is a bounded selection; the paginated memory tools expose the rest.
     const eligible = [...this.store.list(), ...(projectId ? this.store.list(projectId) : [])]

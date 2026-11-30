@@ -26,12 +26,10 @@ export async function checkWorktreeActivity({ call, evaluate, click, until, clie
   };
   workspace.status = 'running'; workspace.hasActiveTurn = true;
   publish(snapshot);
-  await until(() => evaluate(`document.querySelector(${JSON.stringify(label)})?.classList.contains('workspace-label-shimmer')`));
-  await until(() => evaluate(`getComputedStyle(document.querySelector(${JSON.stringify(title)})).animationPlayState === 'running'`));
-  assert.equal(await evaluate(`getComputedStyle(document.querySelector(${JSON.stringify(title)})).animationDuration`), '2s');
-  await screenshot('worktree-shimmer');
+  await until(() => evaluate(`!!document.querySelector(${JSON.stringify(`${label} canvas`)})`));
   await settings();
-  assert.equal(await evaluate(`document.querySelector('#worktree-activity').value`), 'shimmer', 'silver shimmer is the default');
+  assert.equal(await evaluate(`document.querySelector('#worktree-activity').value`), 'orb', 'orb is the default');
+  assert.equal(await evaluate(`!!document.querySelector('.worktree-activity-preview canvas')`), true);
   await screenshot('worktree-activity-settings');
   // Keep the setting keyboard reachable; choices use the same change event as the native select.
   await evaluate(`document.querySelector('#worktree-activity').focus()`);
@@ -39,8 +37,13 @@ export async function checkWorktreeActivity({ call, evaluate, click, until, clie
   await call('Input.dispatchKeyEvent', {type:'keyDown', key:'Tab', code:'Tab', windowsVirtualKeyCode:9, modifiers:8});
   await call('Input.dispatchKeyEvent', {type:'keyUp', key:'Tab', code:'Tab', windowsVirtualKeyCode:9, modifiers:8});
   assert.equal(await evaluate(`document.activeElement === document.querySelector('#worktree-activity') && document.activeElement.matches(':focus-visible')`), true);
-  await choose('orb');
-  assert.equal(await evaluate(`!!document.querySelector('.worktree-activity-preview canvas')`), true);
+  await choose('shimmer');
+  await click('.settings-back');
+  await until(() => evaluate(`document.querySelector(${JSON.stringify(label)})?.classList.contains('workspace-label-shimmer')`));
+  await until(() => evaluate(`getComputedStyle(document.querySelector(${JSON.stringify(title)})).animationPlayState === 'running'`));
+  assert.equal(await evaluate(`getComputedStyle(document.querySelector(${JSON.stringify(title)})).animationDuration`), '2s');
+  await screenshot('worktree-shimmer');
+  await settings();
   await choose('none');
   await click('.settings-back');
   assert.equal(await evaluate(`!!document.querySelector(${JSON.stringify(`${label} canvas`)})`), false);
@@ -85,13 +88,11 @@ export async function checkWorktreeActivity({ call, evaluate, click, until, clie
   await evaluate(`document.querySelector('#worktree-activity').scrollIntoView({block:'center'})`);
   assert.equal(await evaluate(`document.querySelector('.settings-main').scrollWidth > document.querySelector('.settings-main').clientWidth`), false);
   await screenshot('worktree-activity-settings-narrow');
-  await choose('orb');
   await click('.settings-back');
   await call('Page.reload');
   await until(() => evaluate(`!!document.querySelector('.composer-editor')`));
   await settings();
-  assert.equal(await evaluate(`document.querySelector('#worktree-activity').value`), 'orb', 'non-default preference survives reopening');
-  await choose('shimmer');
+  assert.equal(await evaluate(`document.querySelector('#worktree-activity').value`), 'shimmer', 'non-default preference survives reopening');
   await click('.settings-back');
   await call('Emulation.setDeviceMetricsOverride', { width: 1280, height: 800, deviceScaleFactor: 1, mobile: false });
   Object.keys(workspace).forEach(key => delete workspace[key]); Object.assign(workspace, saved);

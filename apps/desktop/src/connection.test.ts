@@ -58,8 +58,25 @@ test('desktop main signs in through the browser and joins only as a UI client', 
     assert.equal(connection.view.account?.id, account.id);
     assert.equal(connection.view.presence?.computer?.id, 'existing-computer');
     assert.equal(connection.view.presence?.readOnly, true);
+    const [observer] = wss.clients;
+    assert.ok(observer);
+    const publishMemory = (computerId: string, checking: unknown) => observer.send(JSON.stringify({
+      kind: 'memory-activity', computerId, checking, extra: 'private fixture detail',
+    }));
+    const memoryEvents = () => events.filter(event => event.type === 'memoryActivity');
+    publishMemory('old-computer', true);
+    publishMemory('existing-computer', 'true');
+    publishMemory('existing-computer', true);
+    await until(() => memoryEvents().length > 0);
+    assert.deepEqual(memoryEvents(), [{ type: 'memoryActivity', checking: true }]);
+    publishMemory('existing-computer', false);
+    await until(() => memoryEvents().length === 2);
+    assert.equal(memoryEvents()[1]?.checking, false);
+    publishMemory('existing-computer', true);
+    await until(() => memoryEvents().length === 3);
     connection.takeControl();
     await until(() => connection.view.presence?.readOnly === false);
+    assert.equal(memoryEvents().at(-1)?.checking, false, 'reconnecting clears ephemeral lookup activity');
     assert.deepEqual(handshakes.map(({ role, takeover }) => ({ role, takeover })), [
       { role: 'phone', takeover: false }, { role: 'phone', takeover: true },
     ]);

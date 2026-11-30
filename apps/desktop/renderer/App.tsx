@@ -2,6 +2,7 @@ import { ChatAttachments } from './ChatAttachments';
 import './agentHandoff.css';
 import { AgentMessageLabel, agentMessageLabel } from './AgentMessageLabel';
 import { RepositoryRequests } from './RepositoryRequests';
+import { MemoryIndicator } from './MemoryIndicator';
 import type { RepositoryPendingCount } from '@lucidity/shared';
 import { turnElapsedSeconds } from '@lucidity/shared';
 import { useDesktopCommands } from './useDesktopCommands';
@@ -915,10 +916,9 @@ export function App({ active = true, modeSwitcher, personalContent, onActivateCo
           {modeSwitcher?.(() => setModal('appearance')) ?? <div className="brand" role="img" aria-label="Lucidity Build" title="Lucidity Build"><BrandMark size={14} /></div>}
         </div>
         <div className="window-actions">
-          {active && ws && <>
-            {needsAttention && <span className={`status-label ${ws.status}`} title={statusLabel[ws.status]}><span className={`workspace-dot ${ws.status}`} /><span>{statusLabel[ws.status]}</span></span>}
-            <IconButton label={ws.isolated ? 'Worktree settings' : 'Main settings'} onClick={() => setModal('settings')}><Settings2 size={16} /></IconButton>
-          </>}
+          {active && ws && needsAttention && <span className={`status-label ${ws.status}`} title={statusLabel[ws.status]}><span className={`workspace-dot ${ws.status}`} /><span>{statusLabel[ws.status]}</span></span>}
+          <MemoryIndicator />
+          {active && ws && <IconButton label={ws.isolated ? 'Worktree settings' : 'Main settings'} onClick={() => setModal('settings')}><Settings2 size={16} /></IconButton>}
           <RepositoryRequests workspaces={snapshot?.workspaces ?? []} repository={requestRepository} clearRepository={() => setRequestRepository(undefined)} onPendingChange={setRequestCounts} />
           <ConnectionBar compact onSettings={() => setModal('devices')} />
           {!active && <IconButton label="Appearance settings" onClick={() => setModal('appearance')}><Settings2 size={16} /></IconButton>}

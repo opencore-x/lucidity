@@ -278,6 +278,7 @@ async function fixture(navigation = false, imagePreviews = false, resume = 'cano
     setShellSupport: (value: boolean) => { shellSupport = value; broadcast(presence(false)); },
     holdCreate: (callback: (release: () => void) => void) => { holdCreate = callback; },
     workspaceUpdate: (snapshot: WorkspaceSnapshot) => broadcast({ kind: 'workspace-update', computerId: computer, snapshot }),
+    repositoriesChanged: () => broadcast({ kind: 'repos', repos: [] }),
     setProviderHealth: (provider: 'claude' | 'codex', health: ProviderHealth) => { providers[provider] = health; broadcast(presence(false)); },
     onModelCheck: (check: typeof modelCheck) => { modelCheck = check; },
     holdModelPreferences: (hold: typeof holdModelPreferences) => { holdModelPreferences = hold; },
@@ -310,6 +311,17 @@ async function fixture(navigation = false, imagePreviews = false, resume = 'cano
     async close() { for (const workbench of workbenches) workbench.close(); for (const client of clients) client.close(); for (const socket of wss.clients) socket.terminate(); await new Promise<void>((resolve) => wss.close(() => resolve())); },
   };
 }
+
+test('a repository catalog push refreshes the desktop list', async () => {
+  const f = await fixture(true);
+  try {
+    const d = f.desktop(); await until(() => !!d.current() && !d.current().historyLoading);
+    const lists = () => f.requests.filter(request => request.kind === 'repos').length;
+    const before = lists();
+    f.repositoriesChanged();
+    await until(() => lists() > before);
+  } finally { await f.close(); }
+});
 
 test('file reads prefer the local host, fall back remotely, and discard a changed computer response', async () => {
   const f = await fixture(true);

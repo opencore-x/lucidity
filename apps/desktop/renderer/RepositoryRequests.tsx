@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { Inbox, Plus, RefreshCw, Paperclip } from 'lucide-react';
+import { ArrowDown, ArrowRight, GitBranch, Inbox, Paperclip, Plus, RefreshCw, Send, UserRound, UsersRound } from 'lucide-react';
 import { uuidv7 } from 'uuidv7';
 import { repositoryRequestStatus, RequestImagesSchema, REQUEST_IMAGE_LIMIT, type RequestImage, type RepositoryInbox, type RepositoryRequest, type RepositoryPendingCount } from '@lucidity/shared';
 import type { ConnectionView, Workspace } from '../src/protocol';
@@ -59,6 +59,7 @@ export function RepositoryInboxDialog({ accountId, computerId, deliveryReady = f
   const lock = useRef(false), alive = useRef(true);
   const loadVersion = useRef(0), initialReview = useRef(!!repository);
   const [tab, setTab] = useState<'inbox' | 'sent' | 'sharing'>('inbox');
+  const sharingTab = useRef<HTMLButtonElement>(null);
   const [selected, setSelected] = useState<string>();
   const [targetId, setTargetId] = useState('');
   const [compose, setCompose] = useState(false);
@@ -113,8 +114,14 @@ export function RepositoryInboxDialog({ accountId, computerId, deliveryReady = f
   const target = targets.find(w => w.id === targetId);
   const repositories = [...new Set(workspaces.flatMap(w => w.repoId ? [w.repoId] : []))];
   const choices = data?.destinations.filter(d => d.enabled && d.owner.id !== accountId && (!repository || d.repoId === repository)) ?? [];
+  const ownedDestinations = data?.destinations.filter(d => d.owner.id === accountId && (!repository || d.repoId === repository)) ?? [];
   const actionFeedback = actionError && <p ref={actionFeedbackRef} className="request-error" role="alert">{actionError}</p>;
   const reviewing = !compose && detail;
+  const showTeamIntro = !!data && !loadError && !compose && tab === 'inbox' && !rows.length;
+  const selectTab = (next: typeof tab) => {
+    initialReview.current = false;
+    setActionError(''); setTab(next); setSelected(undefined); setCompose(false);
+  };
   const awaitingApproval = reviewing && detail.recipient.id === accountId && detail.status === 'pending';
   const imagesReady = !detail?.images?.length || (imageDeliveryReady && reviewedImages === `${detail.id}:${detail.digest}`);
   const decision = awaitingApproval && <>
@@ -122,9 +129,9 @@ export function RepositoryInboxDialog({ accountId, computerId, deliveryReady = f
     <button className="primary-button" disabled={busy || !target || !imagesReady} onClick={() => { if (target && imagesReady) void act({ action: 'approve', id: detail.id, input: { digest: detail.digest, ...(detail.images?.length ? { imageProtocol: 1 } : {}), target: { workerId: target.workerId, mode: target.mode ?? (target.workerId ? 'worktree' : 'in-place'), conversationRevision: target.conversationRevision!, expectedBranch: target.branch } } }); }}>{busy ? 'Saving…' : 'Approve & queue'}</button>
   </>;
   return <Modal title={reviewing ? 'Review request' : repository ? `Requests · ${repository}` : 'Repository requests'} onClose={onClose} className="repository-inbox" footer={decision}>
-    {!reviewing && <><p className="request-intro">Teammates send to a repository. You choose the worktree and approve each prompt.</p>
-    <div className="request-toolbar"><nav aria-label="Request folders">{(['inbox', 'sent', 'sharing'] as const).map(key => <button key={key} aria-pressed={tab === key} disabled={busy || !data}
-      onClick={() => { initialReview.current = false; setActionError(''); setTab(key); setSelected(undefined); setCompose(false); }}>{key === 'inbox' ? `Inbox${data ? ` (${data.requests.filter(r => r.recipient.id === accountId && r.status === 'pending' && (!repository || r.repoId === repository)).length})` : ''}` : key === 'sent' ? 'Sent' : 'Sharing'}</button>)}</nav>
+    {!reviewing && <>
+    <div className="request-toolbar"><nav aria-label="Request folders">{(['inbox', 'sent', 'sharing'] as const).map(key => <button key={key} ref={key === 'sharing' ? sharingTab : undefined} aria-pressed={tab === key} disabled={busy || !data}
+      onClick={() => selectTab(key)}>{key === 'inbox' ? `Inbox${data ? ` (${data.requests.filter(r => r.recipient.id === accountId && r.status === 'pending' && (!repository || r.repoId === repository)).length})` : ''}` : key === 'sent' ? 'Sent' : 'Sharing'}</button>)}</nav>
       <button aria-label="Refresh requests" onClick={() => void load()} disabled={busy}><RefreshCw size={15} /></button>
       <button onClick={() => { initialReview.current = false; setActionError(''); setCompose(true); setSelected(undefined); setTab('sent'); }} disabled={busy || !data}><Plus size={15} /> New request</button></div></>}
     {loadError && <div className="request-error" role="alert"><p>{loadError}</p><button onClick={() => void load()} disabled={busy}>Try again</button></div>}
@@ -150,7 +157,7 @@ export function RepositoryInboxDialog({ accountId, computerId, deliveryReady = f
     </form> : tab === 'sharing' ? <div className="request-sharing">
       <p>Share a repository with a project to accept requests from its members.</p>
       {actionFeedback}
-      {data?.destinations.filter(d => d.owner.id === accountId && (!repository || d.repoId === repository)).map(d => <div className="request-sharing-row" key={d.id}><div><strong>{d.repoId}</strong><p>{d.projectName} · {d.enabled ? 'Accepting requests' : 'Paused'}</p></div>
+      {ownedDestinations.map(d => <div className="request-sharing-row" key={d.id}><div><strong>{d.repoId}</strong><p>{d.projectName} · {d.enabled ? 'Accepting requests' : 'Paused'}</p></div>
         <button disabled={busy} onClick={() => void act({ action: 'share', input: { id: d.id, repoId: d.repoId, projectId: d.projectId, computerId: d.computerId, enabled: !d.enabled } })}>{d.enabled ? 'Pause sharing' : 'Enable sharing'}</button></div>)}
       <form onSubmit={event => { event.preventDefault(); if (computerId) void act({ action: 'share', input: { id: uuidv7(), repoId, projectId, computerId, enabled: true } }); }}>
         <label>Repository<select value={repoId} onChange={e => setRepoId(e.target.value)} disabled={busy}><option value="">Choose your repository</option>{repositories.map(id => <option key={id}>{id}</option>)}</select></label>
@@ -180,7 +187,8 @@ export function RepositoryInboxDialog({ accountId, computerId, deliveryReady = f
       {detail.status === 'approved' && detail.recipient.id === accountId && <button disabled={busy} onClick={() => void act({ action: 'close', id: detail.id })}>Withdraw approval</button>}
       {detail.status === 'delivered' && <p className="request-note">Delivered means it entered the agent’s conversation. It does not mean the work is complete.</p>}
     </div> : <div className="request-list">
-      {data && !rows.length && <div className="request-empty"><Inbox size={28} /><h3>{tab === 'inbox' ? 'No requests yet' : 'Nothing sent yet'}</h3><p>{tab === 'inbox' ? 'Enable a repository in Sharing so your project teammates can send a request.' : 'Send a prompt to a teammate’s shared repository. You can follow its status here.'}</p></div>}
+      {showTeamIntro && <RequestTeamIntro sharing={ownedDestinations.some(d => d.enabled)} disabled={busy} onSharing={() => { selectTab('sharing'); sharingTab.current?.focus(); }} />}
+      {data && !loadError && !rows.length && tab === 'sent' && <div className="request-empty"><Send size={28} aria-hidden="true" /><h3>Nothing sent yet</h3><p>Start a new request to send a prompt to a teammate’s shared repository. You can follow its status here.</p></div>}
       {rows.map(row => <button className="request-row" key={row.id} onClick={() => { setActionError(''); setSelected(row.id); setTargetId(''); }}>
         <span className="request-row-top"><span className="request-row-identity"><PersonAvatar person={tab === 'inbox' ? row.sender : row.recipient} /><strong>{tab === 'inbox' ? row.sender.name : row.recipient.name}</strong></span><span className="request-status" data-status={row.status}>{repositoryRequestStatus[row.status]}</span></span>
         <span className="request-repository">{row.repoId} · {row.projectName}</span><span className="request-snippet">{row.prompt}</span>
@@ -189,6 +197,27 @@ export function RepositoryInboxDialog({ accountId, computerId, deliveryReady = f
       {data && rows.length > 0 && <p className="request-note">Active requests and recent history, up to 200 requests. Completed history is kept here for 30 days.</p>}
     </div>}
   </Modal>;
+}
+function RequestTeamIntro({ sharing, disabled, onSharing }: { sharing: boolean; disabled: boolean; onSharing: () => void }) {
+  return <section className="request-team-intro" aria-label="Team requests">
+    <div className="request-team-example" aria-hidden="true">
+      <div className="request-team-example-label"><UsersRound size={17} /> Example request</div>
+      <div className="request-team-person">
+        <span className="request-team-avatar"><UserRound size={17} /></span>
+        <div><strong>@teammate</strong><span>Could you review the sign-in flow?</span></div>
+      </div>
+      <div className="request-team-route"><ArrowDown size={14} /></div>
+      <div className="request-team-person">
+        <span className="request-team-avatar"><GitBranch size={17} /></span>
+        <div><strong>@you</strong><span>Review and choose a worktree</span></div>
+      </div>
+    </div>
+    <div className="request-team-copy">
+      <h3>Work with teammates in Code</h3>
+      <p>Share a repository with your project so teammates can send prompts to your agent. You choose the worktree and approve each request before it runs.</p>
+      <button type="button" className="primary-button" disabled={disabled} onClick={onSharing}>{sharing ? 'Manage sharing' : 'Set up sharing'}<ArrowRight size={15} aria-hidden="true" /></button>
+    </div>
+  </section>;
 }
 function RequestHeading({ row }: { row: RepositoryRequest }) {
   return <><div className="request-person"><PersonButton person={row.sender} />{row.sender.handle && <span>@{row.sender.handle}</span>}<span>to {row.recipient.name}’s agent</span></div><h3>{row.repoId}</h3><p className="request-note">{row.projectName} · {new Date(row.createdAt).toLocaleString()}</p></>;

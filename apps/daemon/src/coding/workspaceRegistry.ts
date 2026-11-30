@@ -19,6 +19,7 @@ import { overviewEntry, sourceKey, recallMessageId } from './overviewSources.js'
 import { existingWorkspace } from '../editor/existingWorkspace.js';
 import type { RecallDocument } from '@lucidity/shared';
 import { isGreetingTitle, worktreeTitleSchema } from './workspaceTitle.js';
+import type { AgentMessages } from './agentMessages.js';
 
 function imageMetadata(input?: { images?: (HarnessImage | null)[]; imageOnly?: boolean }) {
   return input?.images?.length ? { imageCount: input.images.length,
@@ -27,6 +28,9 @@ function imageMetadata(input?: { images?: (HarnessImage | null)[]; imageOnly?: b
 }
 
 function agentMetadata(request: ReturnType<RuntimeStore['command']>) {
+  if (request?.kind === 'code' && request.agentContinuationOf) return {
+    agentHandoff: { sender: 'Lucidity', message: request.prompt, continuationOf: request.agentContinuationOf },
+  };
   return {
     ...(request?.kind === 'code' && request.senderKind === 'agent' && request.agentMessage
       ? { agentHandoff: { sender: request.agentMessage.dispatch?.source.title || 'Another agent', message: request.agentMessage.message,
@@ -66,6 +70,7 @@ type SavedCheckout = { revision: string; clearedThrough?: string; legacyMessages
 
 /** Workspace lifetime is independent of runs, provider sessions, PRs, and phone storage. */
 export class WorkspaceRegistry {
+  private agentCompletions?: AgentMessages['completions'];
   private plans: WorktreePlans;
   private lanes = new LaneQueue();
   private setups = new Map<string, Promise<void>>();
@@ -109,6 +114,17 @@ export class WorkspaceRegistry {
   subscribe(listener: () => void): () => void {
     this.listeners.add(listener);
     return () => { this.listeners.delete(listener); };
+  }
+  linkAgentCompletions(read: AgentMessages['completions']): void { this.agentCompletions = read; }
+
+  private withAgentCompletions(runs: NonNullable<WorkspaceSnapshot['runs']>, scope: Parameters<AgentMessages['completions']>[0],
+    revision: string, before?: string) {
+    const anchors = new Set(runs.map(run => run.requestId));
+    for (const report of this.agentCompletions?.(scope, revision, anchors, !!before) ?? []) {
+      const index = runs.findIndex(run => run.requestId > report.requestId);
+      runs.splice(index < 0 ? runs.length : index, 0, report);
+    }
+    return runs;
   }
   private changed(): void {
     this.store.set('workspace-revision', 'current', this.revision() + 1);
@@ -958,7 +974,8 @@ export class WorkspaceRegistry {
         resume: this.store.latestSession(conversationId, checkout.clearedThrough) ?? checkout.resume },
       continuationProvider: checkout.importContext?.provider,
       legacyMessages: command.before ? [] : checkout.legacyMessages,
-      runs: this.historyRuns(this.includeActive(page, conversationId, command.before)),
+      runs: this.withAgentCompletions(this.historyRuns(this.includeActive(page, conversationId, command.before)),
+        { repoId: command.repoId, mode: 'in-place' }, checkout.revision, command.before),
       ...(page.length === 10 ? { nextBefore: page[0]!.request.id } : {}),
     };
   }
@@ -968,7 +985,7 @@ export class WorkspaceRegistry {
     return this.store.withActiveCommands(conversation, page);
   }
 
-  private historyRuns(page: ReturnType<RuntimeStore['commands']>): WorkspaceSnapshot['runs'] {
+  private historyRuns(page: ReturnType<RuntimeStore['commands']>): NonNullable<WorkspaceSnapshot['runs']> {
     return page.map(({ request, state }) => ({ requestId: request.id, prompt: 'prompt' in request ? request.prompt : '',
       ...agentMetadata(request),
       ...(request.kind === 'code' && request.replyTo ? { replyTo: request.replyTo } : {}),
@@ -1136,7 +1153,8 @@ export class WorkspaceRegistry {
         return { workers: [{ ...this.public(worker), ...(typeof resume === 'string' ? { resume } : {}) }],
           continuationProvider: worker.importContext?.provider,
           legacyMessages: command.before ? [] : worker.legacyMessages,
-          runs: this.historyRuns(this.includeActive(page, worker.conversationId, command.before)),
+          runs: this.withAgentCompletions(this.historyRuns(this.includeActive(page, worker.conversationId, command.before)),
+            { repoId, workerId, mode: 'worktree' }, '0', command.before),
           ...(page.length === 10 ? { nextBefore: page[0]!.request.id } : {}) };
       }
       if (action === 'archive') {

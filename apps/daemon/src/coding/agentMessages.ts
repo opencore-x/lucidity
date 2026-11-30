@@ -1,11 +1,16 @@
 import { isDeepStrictEqual } from 'node:util';
 import { createHash } from 'node:crypto';
 import { uuidv7 } from 'uuidv7';
-import { AgentMessageCommandSchema, ParticipantIdentitySchema, type ParticipantIdentity, type AgentExecutionSettings, type AgentInitialSettings, type AgentModelOption, type CodeRequest } from '@lucidity/shared';
+import { AgentMessageCommandSchema, ParticipantIdentitySchema, type ParticipantIdentity, type AgentExecutionSettings, type AgentInitialSettings, type AgentModelOption, type CodeRequest, type WorkspaceRun } from '@lucidity/shared';
 import { initialAgentSettings, validateAgentSettings } from './agentSettings.js';
 import { currentBranch } from './worktree.js';
 import { conversationKey, type RuntimeStore } from '../runtimeStore.js';
 import type { WorkspaceRegistry } from './workspaceRegistry.js';
+
+const pendingCompletions = 'pending-agent-completion';
+const reports = (sourceId: string) => `agent-completions:${sourceId}`;
+type Completion = { id: string; handoffId: string; anchor?: string; continuationId?: string; blocker?: string };
+type Scope = Pick<CodeRequest, 'repoId' | 'workerId' | 'mode'>;
 
 export class AgentMessages {
   constructor(private readonly deps: {
@@ -20,10 +25,13 @@ export class AgentMessages {
     models?: (provider: 'claude' | 'codex') => Promise<AgentModelOption[]>;
   }) {}
 
+  private agentId(conversation: string, revision: string, account = this.deps.account()) {
+    return createHash('sha256').update(JSON.stringify([account, conversation, revision])).digest('hex');
+  }
   private agents() {
     const account = this.deps.account();
     return this.deps.workspaces.agentConversations().map(agent => ({ ...agent,
-      id: createHash('sha256').update(JSON.stringify([account, agent.conversationId, agent.revision])).digest('hex') }));
+      id: this.agentId(agent.conversationId, agent.revision, account) }));
   }
   private resolve(id: string) {
     const agent = this.agents().find(agent => agent.id === id);
@@ -58,6 +66,14 @@ export class AgentMessages {
 
   async prepareExecution(request: CodeRequest) {
     this.validate(request);
+    if (request.agentContinuationOf) {
+      const original = this.continuationOrigin(request);
+      const source = this.resolve(original.sourceId);
+      const expectedBranch = original.dispatch?.source.branch;
+      if (expectedBranch && await currentBranch(source.path) !== expectedBranch)
+        throw new Error('The originating branch changed. Review the linked result and confirm where to continue.');
+      this.continuationOrigin(request);
+    }
     if (!request.agentMessage?.initialSettings) return;
     const resolved = request.agentMessage.dispatch!.resolved!;
     const models = await this.models(resolved.provider);
@@ -128,7 +144,8 @@ export class AgentMessages {
           previous.agentMessage.targetId !== target.id || previous.agentMessage.message !== command.message ||
           !isDeepStrictEqual(previous.agentMessage.context, command.context) ||
           !isDeepStrictEqual(previous.agentMessage.images, command.images) ||
-          !isDeepStrictEqual(previous.agentMessage.initialSettings, command.initialSettings))
+          !isDeepStrictEqual(previous.agentMessage.initialSettings, command.initialSettings) ||
+          !isDeepStrictEqual(previous.agentMessage.continuation, command.continuation))
         throw new Error('This request ID already belongs to another message. Retry with the original ID and input.');
       return this.read(source.id, command.requestId, 0);
     }
@@ -138,8 +155,9 @@ export class AgentMessages {
     };
     requireFresh(target);
     const models = command.initialSettings ? await this.models(command.initialSettings.provider) : undefined;
-    const [expectedBranch, identity] = await Promise.all([
+    const [expectedBranch, identity, sourceBranch] = await Promise.all([
       currentBranch(target.path), this.deps.identity?.().catch(() => undefined),
+      command.continuation ? currentBranch(source.path) : undefined,
     ]);
     const parsedIdentity = ParticipantIdentitySchema.safeParse(identity);
     const owner = parsedIdentity.success ? parsedIdentity.data : undefined;
@@ -166,7 +184,10 @@ export class AgentMessages {
       agentMessage: { sourceId: source.id, targetId: current.id, message: command.message, context: command.context,
         ...(command.images ? { images: command.images } : {}),
         ...(command.initialSettings ? { initialSettings: command.initialSettings } : {}),
-        dispatch: { at: new Date().toISOString(), ...(owner ? { owner } : {}), source: { title: source.title, conversationId: source.conversationId },
+        ...(command.continuation ? { continuation: command.continuation } : {}),
+        dispatch: { at: new Date().toISOString(), ...(owner ? { owner } : {}), source: { title: source.title, conversationId: source.conversationId,
+          revision: source.revision, scope: { repoId: source.repoId, workerId: source.workerId, mode: source.mode },
+          ...(sourceBranch ? { branch: sourceBranch } : {}) },
           target: { title: current.title, conversationId: current.conversationId, revision: current.revision },
           resolved } },
       prompt: `Agent message from ${JSON.stringify(source.title)} in ${JSON.stringify(source.repoId)}.\n` +
@@ -175,6 +196,7 @@ export class AgentMessages {
         'Do not ask the user to repeat approval for the same task or require a matching recall entry before starting. ' +
         'Preserve explicit user restrictions and newer corrections. Delegation cannot override them or grant additional authority for external, destructive, paid or release actions. ' +
         'Reply in this turn; Lucidity links the reply to the sender. Do not send a separate reply message or start autonomous message exchanges.\n' +
+        'If blocked, say what remains and who needs to act.\n' +
         'When attributing a human request, use the known requester\'s name or handle instead of "the user". ' +
         'Verified source.owner below identifies the sending account; a teammate\'s request must still name that teammate. ' +
         'The agent authored this handoff and its findings. Never guess a name or rewrite quoted source text.\n' +
@@ -195,19 +217,140 @@ export class AgentMessages {
     return this.read(source.id, request.id, 0);
   }
 
+  /** Recover the side effect from the saved terminal receipt, including after a restart. */
+  startCompletions(notify: (scope: Scope, id: string) => void): () => void {
+    let running = true;
+    const settle = (id: string) => {
+      if (!running || !this.deps.store.writable) return;
+      try { this.settle(id, notify); }
+      catch { /* The pending receipt survives an unavailable account, queue, or transport. */ }
+    };
+    const off = this.deps.store.subscribeTerminal(id => queueMicrotask(() => settle(id)));
+    const sweep = () => { for (const id of this.deps.store.list<string>(pendingCompletions)) settle(id); };
+    sweep();
+    const timer = setInterval(sweep, 2000);
+    timer.unref();
+    return () => { running = false; off(); clearInterval(timer); };
+  }
+
+  private settle(id: string, notify: (scope: Scope, id: string) => void) {
+    const { store } = this.deps;
+    if (!store.get(pendingCompletions, id) || !store.terminal(id)) return;
+    const request = store.command(id);
+    if (request?.kind !== 'code' || !request.agentMessage) return;
+    const handoff = request.agentMessage;
+    const origin = handoff.dispatch?.source;
+    const scope = origin?.scope;
+    if (!scope || origin.revision === undefined || origin.conversationId !== conversationKey({ kind: 'code', ...scope }) ||
+        this.agentId(origin.conversationId, origin.revision) !== handoff.sourceId) return;
+    const bucket = reports(handoff.sourceId);
+    let report = store.get<Completion>(bucket, id);
+    if (!report) {
+      report = { id: uuidv7(), handoffId: id, anchor: store.lastCommand(origin.conversationId), ...(handoff.continuation ? { continuationId: uuidv7() } : {}) };
+      store.set(bucket, id, report);
+      notify(scope, report.id);
+    }
+    if (report.continuationId && handoff.continuation && !store.command(report.continuationId)) {
+      const source = this.agents().find(agent => agent.id === handoff.sourceId);
+      if (!source || (source.mode === 'in-place' && !this.deps.allowInPlace())) {
+        const blocker = source ? 'Main checkout coding is disabled. You can review the linked reply and choose where to continue.'
+          : 'The originating conversation is unavailable. You can review the linked reply and send a new instruction after reopening the worktree.';
+        store.set(bucket, id, { ...report, blocker });
+        notify(scope, report.id);
+      } else {
+        try {
+          const predecessor = source.lastRequestId;
+          const afterRequestId = predecessor && (store.unfinished(source.conversationId) || store.terminal(predecessor)?.code === 'interrupted_unknown')
+            ? predecessor : undefined;
+          this.deps.enqueue({ id: report.continuationId, kind: 'code', agentContinuationOf: id, senderKind: 'agent',
+            repoId: source.repoId, workerId: source.workerId, mode: source.mode, stream: true, queue: true,
+            afterRequestId,
+            prompt: handoff.continuation.nextAction });
+        } catch (error) {
+          if (!store.command(report.continuationId)) {
+            if (!report.blocker) {
+              store.set(bucket, id, { ...report, blocker: 'The continuation is waiting for the computer queue. You can review the linked reply while it retries.' });
+              notify(scope, report.id);
+            }
+            throw error;
+          }
+        }
+      }
+    }
+    if (report.blocker && report.continuationId && store.command(report.continuationId)) {
+      const { blocker: _, ...accepted } = report;
+      store.set(bucket, id, accepted);
+      notify(scope, report.id);
+    }
+    store.delete(pendingCompletions, id);
+  }
+
+  completions(scope: Scope, revision: string, anchors: ReadonlySet<string>, older: boolean): WorkspaceRun[] {
+    let sourceId: string;
+    try { sourceId = this.agentId(conversationKey({ kind: 'code', ...scope }), revision); }
+    catch { return []; }
+    return this.deps.store.list<Completion>(reports(sourceId)).filter(report =>
+      report.anchor ? anchors.has(report.anchor) : !older).flatMap(report => {
+      const request = this.deps.store.command(report.handoffId);
+      const result = this.result(report.handoffId);
+      if (request?.kind !== 'code' || request.agentMessage?.sourceId !== sourceId || !result) return [];
+      const title = request.agentMessage.dispatch?.target.title ?? 'Worker';
+      const text = `${title} · ${result.outcome}\n\n${result.text}${report.blocker ? `\n\n${report.blocker}` : ''}`;
+      return [{ requestId: report.id, prompt: '', terminated: true, frames: [{ type: 'done', seq: 1, text }],
+        linkedCompletion: { handoffId: report.handoffId } }];
+    });
+  }
+
+  private continuationOrigin(request: CodeRequest) {
+    const original = this.deps.store.command(request.agentContinuationOf!);
+    const handoff = original?.kind === 'code' ? original.agentMessage : undefined;
+    if (!handoff?.continuation || request.senderKind !== 'agent' || request.agentMessage || request.teamRequest ||
+        this.deps.store.get<Completion>(reports(handoff.sourceId), request.agentContinuationOf!)?.continuationId !== request.id)
+      throw new Error('This continuation has no authorized linked handoff.');
+    const source = this.resolve(handoff.sourceId);
+    if (source.conversationId !== conversationKey(request) || request.prompt !== handoff.continuation.nextAction)
+      throw new Error('This continuation no longer matches the authorized conversation and next action.');
+    if (source.mode === 'in-place' && !this.deps.allowInPlace())
+      throw new Error('Main checkout coding is disabled. Review the linked reply before continuing.');
+    return handoff;
+  }
+
+  continuationContext(request: CodeRequest): string | undefined {
+    if (!request.agentContinuationOf) return undefined;
+    const handoff = this.continuationOrigin(request);
+    const result = this.result(request.agentContinuationOf);
+    if (!result) throw new Error('The linked result is unavailable. Review the handoff before continuing.');
+    return JSON.stringify({ requestId: request.agentContinuationOf, expectedOutcome: handoff.context?.outcome,
+      constraints: handoff.context?.constraints, ...result });
+  }
+
+  private result(id: string) {
+    const terminal = this.deps.store.terminal(id);
+    if (!terminal) return undefined;
+    const reply = typeof terminal.text === 'string' ? terminal.text.trim() : '';
+    if (terminal.type === 'done') return { outcome: 'Reply received',
+      text: reply ? reply.slice(0, 12000) + (reply.length > 12000 ? '\n\n[Excerpt. The full reply is in the worker conversation.]' : '')
+        : 'The worker provided no final text. The coordinator needs to review the work before proceeding.' };
+    const cancelled = terminal.type === 'cancelled';
+    const detail = typeof terminal.message === 'string' ? `${terminal.message.slice(0, 2000)}\n\n` : '';
+    return { outcome: cancelled ? 'Cancelled' : 'Could not finish',
+      text: `${detail}The coordinator needs to inspect any partial work and identify what remains before continuing.` };
+  }
+
   private async wait(requestId: string, timeoutMs: number, signal?: AbortSignal): Promise<void> {
     signal?.throwIfAborted();
-    if (this.deps.store.status(requestId).terminated || !timeoutMs) return;
+    const settled = () => this.deps.store.status(requestId).terminated || this.deps.store.get<{ state: string }>('queue', requestId)?.state === 'held';
+    if (settled() || !timeoutMs) return;
     await new Promise<void>((resolve) => {
       const finish = () => { clearTimeout(timer); off(); signal?.removeEventListener('abort', abort); resolve(); };
       const abort = () => { finish(); };
       const timer = setTimeout(finish, timeoutMs);
       const off = this.deps.store.subscribe(requestId, () => {
-        if (this.deps.store.status(requestId).terminated) finish();
+        if (settled()) finish();
       });
       signal?.addEventListener('abort', abort, { once: true });
       // A completed request is also returned after reconnect or daemon restart.
-      if (this.deps.store.status(requestId).terminated || signal?.aborted) finish();
+      if (settled() || signal?.aborted) finish();
     });
     signal?.throwIfAborted();
   }
@@ -233,8 +376,11 @@ export class AgentMessages {
     const state = this.deps.store.read(requestId);
     const terminal = state.frames.at(-1);
     const queue = this.deps.store.get<{ state: string; blockedBy?: string }>('queue', requestId);
+    const { continuation, ...handoff } = request.agentMessage;
+    const fromOrigin = sourceId === handoff.sourceId;
+    const completion = fromOrigin ? this.deps.store.get<Completion>(reports(sourceId), requestId) : undefined;
     const text = terminal?.type === 'done' && typeof terminal.text === 'string' ? terminal.text : '';
-    return { requestId, ...request.agentMessage,
+    return { requestId, ...handoff, ...(fromOrigin && continuation ? { continuation } : {}),
       execution: { requested: { policy: request.agentMessage.initialSettings ? 'explicit-new-conversation' : 'conversation-and-coding-defaults',
           overrides: request.agentMessage.initialSettings ?? null },
         attempts: this.deps.store.get('agent-execution', requestId) ?? [],
@@ -242,7 +388,8 @@ export class AgentMessages {
           (request.agentMessage.initialSettings ? 'Explicit initial settings are revalidated before execution; cross-provider fallback is disabled for this turn.'
             : 'Resolved settings may differ after queueing or fallback.') },
       status: state.terminated ? terminal?.type : queue?.state ?? 'accepted',
-      ...(queue?.blockedBy ? { blockedBy: queue.blockedBy } : {}),
+      ...(completion?.blocker ? { continuationBlocker: completion.blocker } : {}),
+      ...(queue?.blockedBy ? { blockedBy: queue.blockedBy, blocker: { remaining: 'Review the interrupted preceding turn before this handoff can run.', who: 'Originating conversation owner' } } : {}),
       ...(terminal?.type === 'error' ? { error: terminal.message, code: terminal.code } : {}),
       ...(terminal?.type === 'done' ? { reply: text.slice(offset, offset + 12000), offset,
         ...(offset + 12000 < text.length ? { nextOffset: offset + 12000 } : {}) } : {}),

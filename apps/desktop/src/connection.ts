@@ -53,6 +53,7 @@ export class DesktopConnection {
   private credential?: string;
   private updates?: DesktopUpdates;
   private message?: string;
+  private memoryComputerId?: string;
   private localComputerId?: string;
   private profile: ControlDeviceProfile = { name: 'Desktop', kind: 'desktop' };
   private foreground = true;
@@ -200,6 +201,13 @@ export class DesktopConnection {
           if (event.type === 'frame' && this.view.account?.id) {
             const chat = ChatEventSchema.safeParse(event.frame);
             if (chat.success) this.options.emit({ type: 'chat', accountId: this.view.account.id, event: chat.data });
+            const { kind, computerId, checking } = event.frame;
+            const presence = client.presence;
+            if (kind === 'memory-activity' && typeof checking === 'boolean' && typeof computerId === 'string'
+              && presence?.daemonConnected && presence.computer?.id === computerId) {
+              this.memoryComputerId = checking ? computerId : undefined;
+              this.options.emit({ type: 'memoryActivity', checking });
+            }
           }
           for (const listener of this.listeners) listener(event);
         });
@@ -209,5 +217,13 @@ export class DesktopConnection {
     }
     this.publish();
   }
-  private publish(): void { this.options.emit({ type: 'connection', connection: this.view }); }
+  private publish(): void {
+    const connection = this.view;
+    if (this.memoryComputerId && (connection.auth !== 'signed-in' || !connection.presence?.daemonConnected
+      || connection.presence.computer?.id !== this.memoryComputerId)) {
+      this.memoryComputerId = undefined;
+      this.options.emit({ type: 'memoryActivity', checking: false });
+    }
+    this.options.emit({ type: 'connection', connection });
+  }
 }
