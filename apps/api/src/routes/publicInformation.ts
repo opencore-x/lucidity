@@ -1,6 +1,7 @@
 import { randomBytes } from 'node:crypto';
 import { Hono } from 'hono';
 import { setupPage } from '@lucidity/shared';
+import { desktopDownloads } from './desktopDownloads.js';
 
 const analyticsScript = 'https://static.cloudflareinsights.com/beacon.min.js';
 
@@ -12,12 +13,7 @@ const pages = {
 <h2>Keep your day together</h2><p>Capture tasks and ideas, organize projects, keep a journal, and collaborate with the people you choose.</p>
 <h2>Bring your own AI</h2><p>Connect your computer to use supported AI providers from your phone. You choose the provider and authorize the connection.</p>
 <h2>One account across your devices</h2><p>Your Lucidity account connects your saved work and authorized computers.</p>
-<div class="actions"><a class="primary" href="/connect-computer">Connect your computer →</a></div>
-<h2>Download Lucidity Build for Mac</h2>
-<div class="actions">
-  <a class="primary" href="https://github.com/opencore-x/lucidity-releases/releases/download/desktop-v0.3.0/Lucidity-Code-0.3.0-darwin-arm64.dmg">Download for Apple Silicon</a>
-  <a class="secondary" href="https://github.com/opencore-x/lucidity-releases/releases/download/desktop-v0.3.0/Lucidity-Code-0.3.0-darwin-x64.dmg">Download for Intel Mac</a>
-</div>`,
+<div class="actions"><a class="primary" href="/connect-computer">Connect your computer →</a></div>`,
   },
   privacy: {
     title: 'Privacy policy',
@@ -75,7 +71,8 @@ for (const [path, page] of Object.entries(pages)) {
       'Content-Security-Policy',
       `default-src 'none'; style-src 'nonce-${nonce}'; script-src 'nonce-${nonce}'${scriptSource};${connectPolicy} img-src data:; base-uri 'none'; frame-ancestors 'none'`,
     );
-    const body = `<main class="frame public-info"><article class="content"><p class="eyebrow">Lucidity</p><h1>${page.title}</h1>${page.body}<nav class="actions" aria-label="About Lucidity"><a href="/about">About</a><a href="/privacy">Privacy</a><a href="/terms">Terms</a><a href="mailto:dev@opencore.in">Contact</a></nav></article></main>`;
+    const downloads = path === 'about' ? desktopDownloads() : '';
+    const body = `<main class="frame public-info"><article class="content"><p class="eyebrow">Lucidity</p><h1>${page.title}</h1>${page.body}${downloads}<nav class="actions" aria-label="About Lucidity"><a href="/about">About</a><a href="/privacy">Privacy</a><a href="/terms">Terms</a><a href="mailto:dev@opencore.in">Contact</a></nav></article></main>`;
     const html = setupPage(
       body,
       '',
