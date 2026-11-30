@@ -12,7 +12,12 @@ const pages = {
 <h2>Keep your day together</h2><p>Capture tasks and ideas, organize projects, keep a journal, and collaborate with the people you choose.</p>
 <h2>Bring your own AI</h2><p>Connect your computer to use supported AI providers from your phone. You choose the provider and authorize the connection.</p>
 <h2>One account across your devices</h2><p>Your Lucidity account connects your saved work and authorized computers.</p>
-<div class="actions"><a class="primary" href="/connect-computer">Connect your computer →</a></div>`,
+<div class="actions"><a class="primary" href="/connect-computer">Connect your computer →</a></div>
+<h2>Download Lucidity Build for Mac</h2>
+<div class="actions">
+  <a class="primary" href="https://github.com/opencore-x/lucidity-releases/releases/download/desktop-v0.3.0/Lucidity-Code-0.3.0-darwin-arm64.dmg">Download for Apple Silicon</a>
+  <a class="secondary" href="https://github.com/opencore-x/lucidity-releases/releases/download/desktop-v0.3.0/Lucidity-Code-0.3.0-darwin-x64.dmg">Download for Intel Mac</a>
+</div>`,
   },
   privacy: {
     title: 'Privacy policy',
