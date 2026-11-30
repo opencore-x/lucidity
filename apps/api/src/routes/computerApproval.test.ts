@@ -81,17 +81,26 @@ it('includes install, pairing, MCP and update instructions for direct visitors',
   assert.match(html, /includes the code in the link automatically/);
   assert.match(html, /Claude Code or Codex/);
   assert.match(html, /lucidity --deliver stdout/);
+  assert.match(html, /windows-tester\/Lucidity-Build-0\.3\.0-windows-x64\.exe/);
 });
 
 for (const [hash, hidden] of [['', false], ['#code=ABCDEF123456', true]] as const) {
   it(`keeps installation guidance ${hidden ? 'hidden during pairing' : 'visible without a pairing code'}`, () => {
     const guide = { hidden: true };
+    const downloads = { hidden: true };
     runInNewContext(approvalScript, {
       URLSearchParams,
       location: { hash },
-      document: { getElementById: (id: string) => id === 'setup-guide' ? guide : {} },
+      document: {
+        getElementById: (id: string) => {
+          if (id === 'setup-guide') return guide;
+          if (id === 'desktop-downloads') return downloads;
+          return {};
+        },
+      },
       window: { addEventListener: () => {} },
     });
     assert.equal(guide.hidden, hidden);
+    assert.equal(downloads.hidden, hidden);
   });
 }

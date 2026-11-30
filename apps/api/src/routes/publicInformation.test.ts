@@ -5,6 +5,29 @@ import router from './publicInformation.js';
 const token = '0123456789abcdef0123456789abcdef';
 const tokenVariable = 'CLOUDFLARE_WEB_ANALYTICS_TOKEN';
 
+test('shows the Windows preview and keeps draft Mac downloads off the product page', async (t) => {
+  const original = process.env.LUCIDITY_MAC_DOWNLOADS_ENABLED;
+  t.after(() => {
+    if (original === undefined) delete process.env.LUCIDITY_MAC_DOWNLOADS_ENABLED;
+    else process.env.LUCIDITY_MAC_DOWNLOADS_ENABLED = original;
+  });
+
+  delete process.env.LUCIDITY_MAC_DOWNLOADS_ENABLED;
+  const preview = await router.request('https://lucidity.build/about');
+  const html = await preview.text();
+  assert.match(html, /id="desktop-downloads"/);
+  assert.match(html, /windows-tester\/Lucidity-Build-0\.3\.0-windows-x64\.exe/);
+  assert.match(html, /The Windows preview is unsigned/);
+  assert.doesNotMatch(html, /\.dmg/);
+
+  process.env.LUCIDITY_MAC_DOWNLOADS_ENABLED = '1';
+  const published = await router.request('https://lucidity.build/about');
+  const publishedHtml = await published.text();
+  for (const arch of ['arm64', 'x64']) {
+    assert.ok(publishedHtml.includes(`/desktop-v0.3.0/Lucidity-Code-0.3.0-darwin-${arch}.dmg`));
+  }
+});
+
 test('Cloudflare Web Analytics only runs on the .build product page with a valid site token', async (t) => {
   const originalToken = process.env[tokenVariable];
   t.after(() => {
