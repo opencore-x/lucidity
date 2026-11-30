@@ -1,0 +1,77 @@
+name: Windows installer naming acceptance
+
+on:
+  push:
+    branches: [ops/windows-tester-name-20261130]
+    paths: [.github/workflows/windows-tester-name.yml]
+
+permissions:
+  contents: read
+
+jobs:
+  installer:
+    runs-on: windows-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 87810713a896ebe35701d8281c73105231d2545b
+          persist-credentials: false
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22.17.0
+          cache: pnpm
+      - run: pnpm install --filter '@lucidity/desktop...' --frozen-lockfile
+      - run: pnpm --filter '@lucidity/desktop^...' build
+      - run: pnpm --filter '@lucidity/desktop' check-types
+      - run: pnpm --filter '@lucidity/desktop' test
+      - run: pnpm --filter '@lucidity/desktop' test:installer
+      - run: pnpm --filter '@lucidity/desktop' package:installer win32 x64 --windows-tester
+      - name: Verify and install the tester package
+        shell: pwsh
+        run: |
+          $release = @(Get-ChildItem apps/desktop/release -Directory -Filter 'windows-x64-0.3.0-*-installer-windows-tester')
+          if ($release.Count -ne 1) { throw 'Expected one Windows tester installer' }
+          $context = New-Item -ItemType Directory (Join-Path $PWD '.context')
+          $output = Join-Path $context.FullName 'windows-tester'
+          node apps/desktop/scripts/release-assets.mjs --windows-tester $output $release[0].FullName
+          if ($LASTEXITCODE -ne 0) { throw 'Installer assembly failed' }
+          $installer = @(Get-ChildItem $output -File -Filter '*.exe')
+          if ($installer.Count -ne 1) { throw 'Expected one verified installer executable' }
+          if ($installer[0].Name -ne 'Lucidity-Build-0.3.0-windows-x64.exe') { throw 'Incorrect tester download filename' }
+          $installDir = Join-Path $env:RUNNER_TEMP 'lucidity-build-tester'
+          $previous = Join-Path $env:RUNNER_TEMP 'previous-lucidity.exe'
+          Invoke-WebRequest -Uri 'https://github.com/opencore-x/lucidity-releases/releases/download/windows-tester/Lucidity-Build-Tester-0.3.0-win32-x64.exe' -OutFile $previous
+          if ((Get-FileHash $previous -Algorithm SHA256).Hash -ne 'a85996abbcf0ed1a58733d6754bef8215ee622ebec211bb9fbf1247971485e1c') { throw 'Previous installer checksum mismatch' }
+          $install = Start-Process $previous -ArgumentList "/S /D=$installDir" -Wait -PassThru
+          if ($install.ExitCode -ne 0) { throw "Previous installer failed with exit code $($install.ExitCode)" }
+          $old = Join-Path $installDir 'Lucidity Code Tester.exe'
+          if (!(Test-Path -LiteralPath $old -PathType Leaf)) { throw 'Expected the previous installed tester executable' }
+          $profile = New-Item -ItemType Directory -Force (Join-Path $env:APPDATA 'Lucidity Code Tester')
+          $marker = Join-Path $profile.FullName 'installer-acceptance'
+          Set-Content $marker 'keep tester data'
+          $install = Start-Process $installer[0].FullName -ArgumentList "/S /D=$installDir" -Wait -PassThru
+          if ($install.ExitCode -ne 0) { throw "Renamed installer failed with exit code $($install.ExitCode)" }
+          $installed = Join-Path $installDir 'Lucidity Build.exe'
+          if (!(Test-Path -LiteralPath $installed -PathType Leaf)) { throw 'Expected Lucidity Build.exe' }
+          if (Test-Path -LiteralPath $old) { throw 'Previous tester executable remains after reinstall' }
+          if ((Get-Content $marker -Raw).Trim() -ne 'keep tester data') { throw 'Tester profile data was lost' }
+          $shell = New-Object -ComObject WScript.Shell
+          foreach ($folder in @('Desktop', 'Programs')) {
+            $shortcut = Join-Path ([Environment]::GetFolderPath($folder)) 'Lucidity Build (Tester).lnk'
+            if (!(Test-Path -LiteralPath $shortcut -PathType Leaf)) { throw "Expected tester shortcut in $folder" }
+            if ($shell.CreateShortcut($shortcut).TargetPath -ne $installed) { throw "Tester shortcut points to the wrong executable in $folder" }
+          }
+          node apps/desktop/scripts/smoke.mjs $installed .context/windows-tester-smoke
+          if ($LASTEXITCODE -ne 0) { throw 'Installed app smoke test failed' }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: lucidity-build-0.3.0-windows-x64-acceptance
+          path: |
+            .context/windows-tester/*.exe
+            apps/desktop/release/**/artifact.json
+            .context/windows-tester-smoke/result.json
+          include-hidden-files: true
+          if-no-files-found: error
+          retention-days: 14
