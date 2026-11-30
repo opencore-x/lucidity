@@ -81,7 +81,7 @@ it('includes install, pairing, MCP and update instructions for direct visitors',
   assert.match(html, /includes the code in the link automatically/);
   assert.match(html, /Claude Code or Codex/);
   assert.match(html, /lucidity --deliver stdout/);
-  assert.match(html, /windows-tester\/Lucidity-Build-Tester-0\.3\.0-win32-x64\.exe/);
+  assert.match(html, /windows-tester\/Lucidity-Build-0\.3\.0-windows-x64\.exe/);
 });
 
 for (const [hash, hidden] of [['', false], ['#code=ABCDEF123456', true]] as const) {
