@@ -9,7 +9,7 @@ export function desktopDownloads(hidden = false): string {
 <h2 id="desktop-download-title">Download Lucidity Build</h2>
 <div class="actions">
 ${mac}
-<a class="secondary" href="${releases}/windows-tester/Lucidity-Build-Tester-0.3.0-win32-x64.exe" aria-describedby="windows-preview-note">Windows x64 preview</a>
+<a class="secondary" href="${releases}/windows-tester/Lucidity-Build-0.3.0-windows-x64.exe" aria-describedby="windows-preview-note">Windows x64 preview</a>
 </div>
 <p id="windows-preview-note" class="fine">The Windows preview is unsigned. Windows may show a SmartScreen warning.</p>
 </section>`;
