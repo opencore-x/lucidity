@@ -3,7 +3,7 @@ import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync, existsSync
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { test } from 'node:test';
-import { assertRuntimePackagePaths, copyRuntimePackage, runtimeManifest } from './npm-runtime-files.mjs';
+import { assertRuntimePackagePaths, copyRuntimePackage, runtimeManifest, tarListingPaths } from './npm-runtime-files.mjs';
 
 test('copies runtime assets and upstream notices without original source, tests or maps', t => {
   const root = mkdtempSync(join(tmpdir(), 'lucidity-runtime-files-'));
@@ -40,6 +40,14 @@ test('rejects Lucidity source/maps even in stale dist while preserving third-par
   for (const path of ['src/index.ts', 'native/speech/Speech.swift', 'dist/index.js.map', 'dist/src/leak.js', 'vendor/runtime/src/prompt.ts', 'vendor/notes/dist/index.d.ts'])
     assert.throws(() => assertRuntimePackagePaths([path]), /Lucidity source/);
   assertRuntimePackagePaths(['dist/index.js', 'vendor/runtime/dist/index.js', 'vendor/mcp-server/vendor/zod/src/index.ts', 'node_modules/example/src/index.ts']);
+});
+
+test('checks Windows tar listings without rejecting vendored Zod tests or allowing private source', () => {
+  const archivePaths = entries => tarListingPaths(entries.join('\r\n') + '\r\n')
+    .map(path => path.replace(/^package\//, ''));
+  const paths = ['package/vendor/mcp-server/vendor/zod/src/v3/tests/all-errors.test.ts', 'package/dist/index.js'];
+  assert.doesNotThrow(() => assertRuntimePackagePaths(archivePaths(paths)));
+  assert.throws(() => assertRuntimePackagePaths(archivePaths([...paths, 'package/dist/src/private.ts'])), /Lucidity source/);
 });
 
 test('removes declaration entrypoints while preserving runtime exports', () => {

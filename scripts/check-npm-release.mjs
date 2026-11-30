@@ -5,7 +5,7 @@ import { readFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-import { assertRuntimePackagePaths } from './npm-runtime-files.mjs';
+import { assertRuntimePackagePaths, tarListingPaths } from './npm-runtime-files.mjs';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
 const packageName = '@opencorelabs/lucidity';
@@ -64,11 +64,7 @@ export function checkArchive(version, directory = root) {
     repository,
     'Archive repository differs from source.',
   );
-  const files = new Set(
-    execFileSync('tar', ['-tzf', archive], { encoding: 'utf8' })
-      .trim()
-      .split('\n'),
-  );
+  const files = new Set(tarListingPaths(execFileSync('tar', ['-tzf', archive], { encoding: 'utf8' })));
   for (const path of [
     'dist/assets/speech/lucidity-speech',
     'LICENSE',
