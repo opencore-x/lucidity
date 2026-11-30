@@ -71,7 +71,7 @@ const bundle =
         output,
         'package',
         process.arch === 'arm64' ? 'mac-arm64' : 'mac',
-        'Lucidity Security Fixture.app',
+        `${config.mac.executableName}.app`,
       )
     : path.join(
         output,
@@ -80,7 +80,7 @@ const bundle =
       );
 const binary =
   process.platform === 'darwin'
-    ? path.join(bundle, 'Contents/MacOS/Lucidity Security Fixture')
+    ? path.join(bundle, 'Contents/MacOS', config.mac.executableName)
     : path.join(bundle, 'Lucidity Security Fixture.exe');
 const resources = path.join(
   bundle,
