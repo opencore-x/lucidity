@@ -4,12 +4,14 @@ Lucidity's local personal agent, CLI, and MCP server. Manage tasks, projects,
 milestones, comments, and local markdown notes from an MCP client, or run Lucid
 on your machine for scheduled briefings and interactive chat.
 
+Visit [lucidity.build](https://lucidity.build/) to learn about Lucidity.
+
 ## Install
 
 Requires Node.js 22 or newer.
 
 ```sh
-npm install -g @opencorelabs/lucidity@0.9.6
+npm install -g @opencorelabs/lucidity
 lucidity setup
 ```
 
@@ -40,7 +42,7 @@ For clients using JSON configuration:
       "args": ["-y", "@opencorelabs/lucidity", "mcp"],
       "env": {
         "LUCIDITY_API_KEY": "luc_your_api_key_here",
-        "LUCIDITY_API_URL": "https://api.lucidity.my"
+        "LUCIDITY_API_URL": "https://api.lucidity.build"
       }
     }
   }
@@ -77,7 +79,8 @@ background installation, `status`, and `uninstall` currently support macOS only.
 Closing the terminal or sleeping the computer makes its AI features unavailable.
 Core mobile data remains available through the hosted API.
 
-Run `lucidity setup` to open the guided page. Sign in at `lucidity.my` and approve
+Run `lucidity setup` to open the guided page. Sign in on the
+[computer pairing page](https://lucidity.build/connect-computer) and approve
 this computer, then select an authenticated provider. If you use both Claude and
 Codex, keep both provider logins on the computer; Lucid uses the provider selected
 for each conversation. The optional client checkboxes can connect Lucidity's MCP
