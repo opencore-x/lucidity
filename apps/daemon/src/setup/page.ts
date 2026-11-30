@@ -1,4 +1,4 @@
-import { setupPage, setupIllustration } from '@lucidity/shared';
+import { PAIRING_WEB_ORIGIN, setupPage, setupIllustration } from '@lucidity/shared';
 
 export const setupScript = `
 let token = new URLSearchParams(location.hash.slice(1)).get('session');
@@ -86,6 +86,7 @@ async function clientChoices() {
 }
 function selectedClients() { return Array.from(document.querySelectorAll('#clients input:checked:not(:disabled)')).map(input => input.value); }
 const clientSection = '<h2>Bring your tasks along.</h2><p>Access your Lucidity tasks, projects and comments in your own AI conversations. We’ll add the connection for you.</p><div id="clients"><p class="status" role="status">Checking your apps…</p></div><p class="fine">Your AI app may ask you to approve its tools. Local files and memories are not shared by this connection.</p>';
+const desktopDownload = '<p><a href="${PAIRING_WEB_ORIGIN}/about#desktop-downloads">Download Lucidity Build</a></p>';
 function backgroundSetup(rows = []) {
   render(4, '<p class="eyebrow">Account connected</p><h1>Keep Lucidity<br>within reach.</h1><p class="lead">Start Lucidity when you sign in to this computer. It can keep working after you close the app or browser, without an open terminal.</p><div class="notice">For phone control, keep this computer awake, online and signed in. Background updates finish active work before restarting the agent.</div>' + clientResults(rows) + '<div class="actions"><button class="primary" id="start-background">Enable background startup</button></div><p class="fine">If startup fails, your account and preferences stay saved. You can retry here.</p>');
   button('start-background', async () => {
@@ -93,7 +94,7 @@ function backgroundSetup(rows = []) {
     control.textContent = 'Setting up background startup…';
     try {
       await request('start-background');
-      render(4, '<div class="seal" aria-hidden="true">✓</div><p class="eyebrow">Background startup enabled</p><h1>Ready when<br>you sign in.</h1><p class="lead">Lucidity has been asked to start on this computer and will start again when you sign in.</p><div class="card"><strong>Open Lucidity on your phone</strong><p>Wait for this computer to show as ready before sending work.</p></div><p class="fine">You can close this browser and the setup terminal. Keep the computer awake, online and signed in for phone control.</p>');
+      render(4, '<div class="seal" aria-hidden="true">✓</div><p class="eyebrow">Background startup enabled</p><h1>Ready when<br>you sign in.</h1><p class="lead">Lucidity has been asked to start on this computer and will start again when you sign in.</p><div class="card"><strong>Open Lucidity on your phone</strong><p>Wait for this computer to show as ready before sending work.</p></div>' + desktopDownload + '<p class="fine">You can close this browser and the setup terminal. Keep the computer awake, online and signed in for phone control.</p>');
       document.getElementById('cancel').hidden = true;
     } finally { if(control.isConnected) control.textContent = 'Enable background startup'; }
   });
@@ -117,7 +118,7 @@ async function preferences() {
   button('finish', async () => {
     const result = await request('finish', {provider:selected,tasks:document.getElementById('tasks').checked,scheduledWork:document.getElementById('schedules').checked,clients:selectedClients()});
     if(result.backgroundPending) return backgroundSetup(result.clients || []);
-    render(4, '<div class="seal" aria-hidden="true">✓</div><p class="eyebrow">Setup complete</p><h1>A clearer day<br>starts here.</h1><p class="lead">Your account and preferences are saved. Lucidity is starting on this computer.</p><div class="card"><strong>Open Lucidity on your phone</strong><p>Go to Connect a computer. Once it shows this computer as ready, send your first message.</p></div>' + clientResults(result.clients || []) + '<p class="fine">You can close this browser window. Keep the terminal open for AI to remain available.</p>');
+    render(4, '<div class="seal" aria-hidden="true">✓</div><p class="eyebrow">Setup complete</p><h1>A clearer day<br>starts here.</h1><p class="lead">Your account and preferences are saved. Lucidity is starting on this computer.</p><div class="card"><strong>Open Lucidity on your phone</strong><p>Go to Connect a computer. Once it shows this computer as ready, send your first message.</p></div>' + clientResults(result.clients || []) + desktopDownload + '<p class="fine">You can close this browser window. Keep the terminal open for AI to remain available.</p>');
     document.getElementById('cancel').hidden = true;
   });
   try { await clientChoices(); } catch(e) { document.getElementById('clients').textContent = 'Could not check your apps. You can add them later with lucidity setup-mcp.'; }

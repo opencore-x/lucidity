@@ -6,6 +6,7 @@ import {
   escapeSetupHtml,
   PAIRING_WEB_ORIGIN,
 } from '@lucidity/shared';
+import { desktopDownloads } from './desktopDownloads.js';
 
 export function clerkFrontend(key: string): string {
   if (!/^pk_(test|live)_[A-Za-z0-9_=\-]+$/.test(key))
@@ -22,6 +23,8 @@ export const approvalScript = `
 const box = document.getElementById('body');
 const error = document.getElementById('error');
 const code = new URLSearchParams(location.hash.slice(1)).get('code') || '';
+const downloads = document.getElementById('desktop-downloads');
+downloads.hidden = Boolean(code);
 document.getElementById('setup-guide').hidden = Boolean(code);
 const showError = e => { error.textContent = e.message || 'Could not connect. Please try again.'; error.hidden = false; };
 const escape = s => String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -64,6 +67,7 @@ async function renderAccount() {
       box.querySelectorAll('button').forEach(b => b.disabled = true); error.hidden = true;
       try {
         await request('/' + action, {code});
+        if (action === 'approve') downloads.hidden = false;
         box.innerHTML = action === 'approve' ? '<div class="seal" aria-hidden="true">✓</div><p class="eyebrow">Account connected</p><h1>Back to your<br>computer.</h1><p class="lead">Your account is connected. Return to the Lucidity window to continue.</p><a href="/connect-computer">Manage connected computers</a>' : '<h1>Request declined.</h1><p class="lead">This computer has not been given access.</p>';
       } catch(e) { showError(e); box.querySelectorAll('button').forEach(b => b.disabled = false); }
     };
@@ -125,7 +129,7 @@ router.get('/', (c) => {
   const legalLinks = '<nav class="fine" aria-label="About Lucidity"><a href="/about">About Lucidity</a> · <a href="/privacy">Privacy</a> · <a href="/terms">Terms</a></nav>';
   return c.html(
     setupPage(
-      body.replace('</section></main>', setupGuide + legalLinks + '</section></main>'),
+      body.replace('</section></main>', desktopDownloads(true) + setupGuide + legalLinks + '</section></main>'),
       approvalScript,
       nonce,
       `<script nonce="${nonce}" defer crossorigin="anonymous" src="${origin}/npm/@clerk/ui@1/dist/ui.browser.js"></script><script nonce="${nonce}" defer crossorigin="anonymous" data-clerk-publishable-key="${escapeSetupHtml(key)}" src="${origin}/npm/@clerk/clerk-js@6/dist/clerk.browser.js"></script>`,

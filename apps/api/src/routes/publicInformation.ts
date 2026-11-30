@@ -1,6 +1,7 @@
 import { randomBytes } from 'node:crypto';
 import { Hono } from 'hono';
 import { setupPage } from '@lucidity/shared';
+import { desktopDownloads } from './desktopDownloads.js';
 
 const analyticsScript = 'https://static.cloudflareinsights.com/beacon.min.js';
 
@@ -70,7 +71,8 @@ for (const [path, page] of Object.entries(pages)) {
       'Content-Security-Policy',
       `default-src 'none'; style-src 'nonce-${nonce}'; script-src 'nonce-${nonce}'${scriptSource};${connectPolicy} img-src data:; base-uri 'none'; frame-ancestors 'none'`,
     );
-    const body = `<main class="frame public-info"><article class="content"><p class="eyebrow">Lucidity</p><h1>${page.title}</h1>${page.body}<nav class="actions" aria-label="About Lucidity"><a href="/about">About</a><a href="/privacy">Privacy</a><a href="/terms">Terms</a><a href="mailto:dev@opencore.in">Contact</a></nav></article></main>`;
+    const downloads = path === 'about' ? desktopDownloads() : '';
+    const body = `<main class="frame public-info"><article class="content"><p class="eyebrow">Lucidity</p><h1>${page.title}</h1>${page.body}${downloads}<nav class="actions" aria-label="About Lucidity"><a href="/about">About</a><a href="/privacy">Privacy</a><a href="/terms">Terms</a><a href="mailto:dev@opencore.in">Contact</a></nav></article></main>`;
     const html = setupPage(
       body,
       '',
