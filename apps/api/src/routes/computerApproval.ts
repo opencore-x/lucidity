@@ -129,7 +129,7 @@ router.get('/', (c) => {
   const legalLinks = '<nav class="fine" aria-label="About Lucidity"><a href="/about">About Lucidity</a> · <a href="/privacy">Privacy</a> · <a href="/terms">Terms</a></nav>';
   return c.html(
     setupPage(
-      body.replace('</section></main>', desktopDownloads(true) + setupGuide + legalLinks + '</section></main>'),
+      body.replace('</section></main>', desktopDownloads({ hidden: true }) + setupGuide + legalLinks + '</section></main>'),
       approvalScript,
       nonce,
       `<script nonce="${nonce}" defer crossorigin="anonymous" src="${origin}/npm/@clerk/ui@1/dist/ui.browser.js"></script><script nonce="${nonce}" defer crossorigin="anonymous" data-clerk-publishable-key="${escapeSetupHtml(key)}" src="${origin}/npm/@clerk/clerk-js@6/dist/clerk.browser.js"></script>`,
