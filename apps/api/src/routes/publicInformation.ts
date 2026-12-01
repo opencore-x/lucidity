@@ -9,8 +9,8 @@ const analyticsScript = 'https://static.cloudflareinsights.com/beacon.min.js';
 const pages = {
   about: {
     title: 'Your tasks, projects, and ideas. One place.',
-    body: `<p class="lead">Lucidity brings your work into focus across your phone and computer.</p>
-<h2>Keep your day together</h2><p>Capture tasks and ideas, organize projects, keep a journal, and collaborate with the people you choose.</p>
+    intro: '<p class="lead">Lucidity brings your work into focus across your phone and computer.</p>',
+    body: `<h2>Keep your day together</h2><p>Capture tasks and ideas, organize projects, keep a journal, and collaborate with the people you choose.</p>
 <h2>Bring your own AI</h2><p>Connect your computer to use supported AI providers from your phone. You choose the provider and authorize the connection.</p>
 <h2>One account across your devices</h2><p>Your Lucidity account connects your saved work and authorized computers.</p>
 <div class="actions"><a class="primary" href="/connect-computer">Connect your computer →</a></div>`,
@@ -71,13 +71,21 @@ for (const [path, page] of Object.entries(pages)) {
       'Content-Security-Policy',
       `default-src 'none'; style-src 'nonce-${nonce}'; script-src 'nonce-${nonce}'${scriptSource};${connectPolicy} img-src data:; base-uri 'none'; frame-ancestors 'none'`,
     );
-    const downloads = path === 'about' ? desktopDownloads() : '';
-    const body = `<main class="frame public-info"><article class="content"><p class="eyebrow">Lucidity</p><h1>${page.title}</h1>${page.body}${downloads}<nav class="actions" aria-label="About Lucidity"><a href="/about">About</a><a href="/privacy">Privacy</a><a href="/terms">Terms</a><a href="mailto:dev@opencore.in">Contact</a></nav></article></main>`;
+    const intro = 'intro' in page ? page.intro + desktopDownloads({ prominent: true }) : '';
+    const body = `<main class="frame public-info"><article class="content"><p class="eyebrow">Lucidity</p><h1>${page.title}</h1>${intro}${page.body}<nav class="actions" aria-label="About Lucidity"><a href="/about">About</a><a href="/privacy">Privacy</a><a href="/terms">Terms</a><a href="mailto:dev@opencore.in">Contact</a></nav></article></main>`;
     const html = setupPage(
       body,
       '',
       nonce,
-      `<style nonce="${nonce}">.public-info{display:block}.public-info h2{font-size:22px;margin:20px 0 14px}</style>`,
+      `<style nonce="${nonce}">
+.public-info{display:block}
+.public-info h2{font-size:22px;margin:20px 0 14px}
+#desktop-downloads .actions{gap:12px;margin-top:0}
+#desktop-downloads .download-button{border-radius:8px;padding:14px 18px}
+#desktop-downloads .download-button svg{flex-shrink:0}
+#desktop-downloads .fine{margin:10px 0 8px}
+@media(max-width:600px){#desktop-downloads .download-button{width:100%;justify-content:flex-start}}
+</style>`,
       'light',
     ).replace(
       '<title>Connect your computer · Lucidity</title>',
