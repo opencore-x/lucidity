@@ -49,7 +49,9 @@ export function installerConfig({ desktop, application, output, electronVersion,
       target: ['dmg', 'zip'], icon: path.join(desktop, 'assets/icon.icns'),
       category: 'public.app-category.developer-tools', hardenedRuntime: true,
       notarize: !unsignedTest,
-      // Electron locates its helpers by the internal bundle name set by the builder.
+      // The executable name also sets the .app filename. Keep CFBundleName
+      // aligned with the helper names generated from productName.
+      executableName: 'Lucidity Build',
       extendInfo: { CFBundleDisplayName: 'Lucidity Build' },
       // These native files are signed and verified before the inventory is sealed.
       // Re-signing them here would change the bytes referenced by the release.
