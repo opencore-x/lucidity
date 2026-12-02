@@ -2,21 +2,13 @@ import { randomBytes } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { Hono } from 'hono';
 import { setupPage } from '@lucidity/shared';
-import { desktopDownloads, desktopDownloadAssets } from './desktopDownloads.js';
+import { marketingPage } from './marketingPage.js';
 
 const analyticsScript = 'https://static.cloudflareinsights.com/beacon.min.js';
 
 // Public product and policy information must remain readable without signing in.
 const pages = {
-  about: {
-    title: 'Plan the work. Build with context.',
-    intro: '<p class="lead">Tasks, projects and AI-assisted development in one app. Organize what needs doing, build with Claude or Codex, and review the result without losing the thread.</p>',
-    body: `<h2>A home for your projects</h2><p>Break work into tasks, organize it by project, and keep track of what comes next. Bring the plan and the work together.</p>
-<h2>From a task to a working change</h2><p>Use Claude or Codex on your connected computer. Give each piece of work its own worktree and conversation, then review files and changes in the same workspace.</p>
-<h2>Pick up with the context</h2><p>Return to saved conversations and worktree history. Your connected computer keeps work running when you close the desktop window.</p>
-<h2>Coming to more of your day</h2><p>iPhone, iPad, Android and Apple Watch are coming soon through early previews.</p>
-<div class="actions"><a class="primary" href="/connect-computer">Connect your computer →</a></div>`,
-  },
+  about: { title: 'Plan the work. Build with context.', body: '' },
   privacy: {
     title: 'Privacy policy',
     body: `<p class="fine">Updated 3 December 2026</p>
@@ -57,6 +49,22 @@ const pages = {
 } as const;
 
 const router = new Hono();
+// Explicit filenames keep internal templates, scripts and source maps private.
+const websiteAssets = {
+  'desktop-app.png': 'image/png',
+  'lucidity-mark-chalk.svg': 'image/svg+xml',
+  'lucidity-wordmark-chalk.svg': 'image/svg+xml',
+  'geist-mono.woff2': 'font/woff2',
+};
+for (const [file, contentType] of Object.entries(websiteAssets)) {
+  router.get(`/assets/website/${file}`, async c => {
+    const bytes = await readFile(new URL(`../../assets/website/${file}`, import.meta.url));
+    c.header('Content-Type', contentType);
+    c.header('Cache-Control', 'public, max-age=86400');
+    c.header('X-Content-Type-Options', 'nosniff');
+    return c.body(bytes);
+  });
+}
 router.get('/assets/geist.woff2', async (c) => {
   const font = await readFile(new URL('../../assets/Geist.woff2', import.meta.url));
   c.header('Content-Type', 'font/woff2');
@@ -74,20 +82,19 @@ for (const [path, page] of Object.entries(pages)) {
       token !== undefined &&
       /^[a-f0-9]{32}$/i.test(token);
     const scriptSource = analytics ? ` ${analyticsScript}` : '';
-    const connectPolicy = analytics ? ' connect-src https://cloudflareinsights.com;' : '';
+    const connectPolicy = path === 'about' ? ` connect-src 'self'${analytics ? ' https://cloudflareinsights.com' : ''};` : '';
     c.header('X-Content-Type-Options', 'nosniff');
     c.header('Cache-Control', 'public, max-age=300');
     c.header(
       'Content-Security-Policy',
-      `default-src 'none'; style-src 'nonce-${nonce}'; script-src 'nonce-${nonce}'${scriptSource};${connectPolicy} font-src 'self'; img-src data:; base-uri 'none'; frame-ancestors 'none'`,
+      `default-src 'none'; style-src 'nonce-${nonce}'; script-src 'nonce-${nonce}'${scriptSource};${connectPolicy} font-src 'self'; img-src 'self' data:; base-uri 'none'; frame-ancestors 'none'; form-action 'none'`,
     );
-    const intro = 'intro' in page ? page.intro + desktopDownloads() : '';
-    const body = `<main class="frame public-info"><article class="content"><p class="eyebrow">Lucidity</p><h1>${page.title}</h1>${intro}${page.body}</article></main>`;
-    const html = setupPage(
+    const body = `<main class="frame public-info"><article class="content"><p class="eyebrow">Lucidity</p><h1>${page.title}</h1>${page.body}</article></main>`;
+    const html = path === 'about' ? marketingPage(nonce) : setupPage(
       body,
       '',
       nonce,
-      `${path === 'about' ? desktopDownloadAssets(nonce) : ''}<style nonce="${nonce}">
+      `<style nonce="${nonce}">
 .public-info{display:block}
 .public-info h2{font-size:22px;margin:20px 0 14px}
 </style>`,
@@ -101,7 +108,7 @@ for (const [path, page] of Object.entries(pages)) {
     const beacon = `<script defer src="${analyticsScript}" data-cf-beacon='{"token":"${token}","spa":false}'></script>`;
     return c.html(
       html
-        .replace('<meta name="referrer" content="no-referrer">', '<meta name="referrer" content="strict-origin">')
+        .replace(/<meta name="referrer" content="no-referrer"\s*\/?>/, '<meta name="referrer" content="strict-origin">')
         .replace('</body>', `${beacon}</body>`),
     );
   });

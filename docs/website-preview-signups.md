@@ -1,5 +1,18 @@
 # Website preview requests
 
+The production homepage template and licensed local assets live in
+`apps/api/assets/website`. `/about` renders it; the existing lucidity.build proxy
+maps `/` to that route. The rest of the public pages use the shared website shell.
+Downloads use the shared Mac chooser and retain the production Mac release gate.
+The earlier `.claude/design/lucidity-build` files remain the approved design study.
+
+After building the API, run `node apps/api/scripts/check-website.mjs` on a Mac with
+Chrome. It uses an isolated profile and local fixture server, checks public pages
+at 320, 390, 768 and 1440px, and writes screenshots to `.context/website-release`.
+It exercises signup loading, failure, retry and success, CSP, fonts, images, dialogs
+and no-JavaScript fallbacks. Clerk and storage are fixtures; run the API tests with
+a disposable `TEST_DATABASE_URL` for actual persistence and migration coverage.
+
 The public website posts email and device choices to `/early-preview`. The API
 saves them in `early_preview_requests` in the existing production database before
 confirming success. Migration 0089 only adds a table, so older API code can still
