@@ -87,12 +87,13 @@ export function QueuedMessages({ workspace, workspaces, onOpenWorkspace, onActio
     : batchMode ? 'Batch on. Turn off to finish edits, run checks and commit.' : 'Batch off. Group edits, then check and commit after the last message.';
 
   if (!workspace.queue.length && !viewed) return null;
+  const failedDelivery = workspace.queue.some(prompt => prompt.delivery?.retryable);
   const delivery = workspace.queue.find(prompt => prompt.delivery && !prompt.delivery.retryable)?.delivery;
   const received = workspace.queue.filter(prompt => !prompt.pending && !prompt.delivery).length;
 
   return <>{workspace.queue.length > 0 && <div className="queue" data-collapsed={!expanded || undefined} aria-busy={workspace.queueChecking || !!pending || changingBatch || changingPause}>
     <div className="queue-heading"><span className="queue-heading-status" role="status">
-      {delivery ? delivery.label : workspace.queueChecking ? 'Updating queue…' : workspace.queuePaused ? 'Paused queue' : 'Up next'}
+      {failedDelivery ? 'Saved message needs attention' : delivery ? delivery.label : workspace.queueChecking ? 'Updating queue…' : workspace.queuePaused ? 'Paused queue' : 'Up next'}
       {received > 0 && ` · ${received}`}
     </span>
       <div className="queue-header-controls">
@@ -124,13 +125,13 @@ export function QueuedMessages({ workspace, workspaces, onOpenWorkspace, onActio
       </div>
     </div>
     <div className="queue-messages" id={queueContentId} hidden={!expanded}>
-    {workspace.queue.map(prompt => <div className={`queue-message${prompt.agentHandoff ? ' agent-handoff' : ''}`} aria-busy={prompt.pending || pending?.id === prompt.id}
+    {workspace.queue.map(prompt => <div className={`queue-message${prompt.agentHandoff ? ' agent-handoff' : ''}`} aria-busy={(prompt.pending && !prompt.delivery?.retryable) || pending?.id === prompt.id}
       data-pending={pending?.id === prompt.id || undefined} key={prompt.id}>
       <div className="queue-message-content">{prompt.agentHandoff && <AgentMessageLabel at={prompt.at} handoff={prompt.agentHandoff} workspaces={workspaces} onOpenWorkspace={onOpenWorkspace} />}
         {prompt.delivery?.retryable && <InlineNotice className="message-delivery" text={prompt.delivery.label}
           actions={<>
             <button disabled={!!pending || !workspace.writable} title="Retry sending this message." onClick={() => void run('retryDelivery', prompt.id)}>Try again</button>
-            <button disabled={!!pending || !workspace.writable} title="Remove this unsent message." onClick={() => void run('discardDelivery', prompt.id)}>Remove</button>
+            <button disabled={!!pending} title="Remove this saved message from this device." onClick={() => void run('discardDelivery', prompt.id)}>Remove</button>
           </>} />}
         <div className="queue-message-preview"><QueueAttachments prompt={prompt} />
         {prompt.fileNames?.some(isPastedTextName) && ['Please read the attached files.', 'Please read my full message in the attached text file.'].includes(prompt.text) ? null : prompt.text}
