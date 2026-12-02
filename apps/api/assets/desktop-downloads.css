@@ -1,0 +1,175 @@
+.download-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+}
+.download-actions > [hidden],
+.mac-download-fallback[hidden] {
+  display: none !important;
+}
+.download-platform {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  min-height: 48px;
+  padding: 12px 18px;
+  border: 1px solid #4b554e;
+  border-radius: 6px;
+  background: transparent;
+  color: #f3f4ee;
+  font: inherit;
+  font-size: 14px;
+  font-weight: 550;
+  text-decoration: none;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.download-platform svg {
+  flex-shrink: 0;
+  width: 20px;
+  height: 20px;
+}
+.download-platform.mac {
+  background: #c3e5cb;
+  color: #18291e;
+  border-color: #c3e5cb;
+}
+.download-platform:hover {
+  background: #28322b;
+}
+.download-platform.mac:hover {
+  background: #daf2df;
+}
+.mac-download-fallback {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 16px;
+  align-items: center;
+}
+.mac-download-fallback a {
+  padding: 12px 0;
+  color: #c3e5cb;
+}
+.download-dialog-open {
+  overflow: hidden;
+}
+#mac-download-dialog {
+  box-sizing: border-box;
+  width: min(480px, calc(100% - 32px));
+  max-width: none;
+  max-height: calc(100dvh - 32px);
+  padding: 28px;
+  margin: auto;
+  overflow: auto;
+  color: #f3f4ee;
+  background: #191c1a;
+  border: 1px solid #414a43;
+  border-radius: 14px;
+  box-shadow: 0 24px 100px #0008;
+  font-family: Geist, system-ui, sans-serif;
+}
+#mac-download-dialog::backdrop {
+  background: #080a09c9;
+  backdrop-filter: blur(6px);
+}
+#mac-download-dialog .download-dialog-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 20px;
+}
+#mac-download-dialog .download-dialog-top > svg {
+  width: 28px;
+  height: 28px;
+  color: #c3e5cb;
+}
+#mac-download-dialog form {
+  margin: 0;
+}
+#mac-download-dialog .download-close {
+  display: grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  padding: 0;
+  border: 1px solid #414a43;
+  border-radius: 50%;
+  color: #f3f4ee;
+  background: transparent;
+  cursor: pointer;
+}
+#mac-download-dialog .download-close:hover {
+  background: #28322b;
+}
+#mac-download-dialog h2 {
+  font-size: 29px;
+  font-weight: 500;
+  letter-spacing: -0.04em;
+  line-height: 1.15;
+  margin: 0 0 12px;
+}
+#mac-download-dialog p {
+  color: #a5afa8;
+  font-size: 14px;
+  line-height: 1.6;
+  margin: 0;
+}
+#mac-download-dialog .mac-options {
+  display: grid;
+  gap: 12px;
+  margin: 24px 0;
+}
+#mac-download-dialog .mac-options a {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 18px;
+  background: #222924;
+  border: 1px solid #414a43;
+  border-radius: 8px;
+  color: #f3f4ee;
+  text-decoration: none;
+}
+#mac-download-dialog .mac-options a:hover {
+  border-color: #c3e5cb;
+  background: #2a352d;
+}
+#mac-download-dialog .mac-options strong {
+  display: block;
+  font-size: 16px;
+  font-weight: 550;
+}
+#mac-download-dialog .mac-options small {
+  display: block;
+  font-size: 13px;
+  color: #a5afa8;
+  margin-top: 4px;
+}
+#mac-download-dialog .mac-options svg {
+  width: 20px;
+  height: 20px;
+  flex-shrink: 0;
+  color: #c3e5cb;
+}
+#mac-download-dialog .chip-help {
+  padding-top: 18px;
+  border-top: 1px solid #303631;
+  font-size: 13px;
+}
+@media (max-width: 480px) {
+  #mac-download-dialog {
+    padding: 22px;
+  }
+  #mac-download-dialog h2 {
+    font-size: 26px;
+  }
+  .download-actions {
+    gap: 10px;
+  }
+}
+
+#desktop-downloads .download-actions {
+  margin: 16px 0;
+}

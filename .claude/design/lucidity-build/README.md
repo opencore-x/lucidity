@@ -79,8 +79,38 @@ need a staging check before release. These source changes have not been deployed
 
 ![Connection approval on phone](connect-mobile.png)
 
-
 The mobile hero now scales the complete desktop image to the available width.
 It no longer uses a 760px image in a narrow scrolling crop; the image remains a
 link to the full-size capture. Image-container and page overflow checks pass at
 320, 390, 768 and 1440 CSS pixels.
+
+
+## Platform downloads
+
+The hero and lower download section use explicit Apple and Windows icon buttons.
+Mac opens one native modal with Apple Silicon and Intel downloads plus a short
+About This Mac hint. Windows opens the existing x64 preview installer directly.
+The same CSS and JavaScript in `apps/api/assets/desktop-downloads.*` enhance the
+About and pairing routes, with their existing CSP nonces and Mac release gate.
+Without JavaScript, the two direct Mac links remain available.
+
+Browser checks cover both homepage triggers, native dialog keyboard containment,
+returning focus to the opener, Escape, close and backdrop dismissal, all three
+installer destinations, no-JavaScript fallback, and 320/390/768/1440px layouts.
+The API build and 23 route tests pass. Local route fixtures verified the modal
+under the About and pairing content security policies. These are Chrome checks,
+not on-device Safari or live installer execution.
+
+From the checkout root on this Mac:
+
+```sh
+node .claude/design/lucidity-build/check.mjs
+node .claude/design/lucidity-build/bundle.mjs
+node .claude/design/lucidity-build/check.mjs --standalone
+```
+
+The checks use an isolated Chrome profile and write captures to
+`.context/website-design`. The bundle creates a self-contained HTML attachment
+there, including the shared chooser assets. Nothing is published by these tools.
+
+![Mac download chooser on mobile](mac-chooser.png)
