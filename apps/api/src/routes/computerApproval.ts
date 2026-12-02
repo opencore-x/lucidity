@@ -72,9 +72,13 @@ function hideAccount() {
   error.hidden = true;
   error.textContent = '';
 }
+function sessionUser() {
+  return Clerk.session ? Clerk.session.user : Clerk.user;
+}
 function current(view) {
   return active === view && !view.controller.signal.aborted &&
-    Clerk.session?.id === view.session?.id && Clerk.user?.id === view.user?.id;
+    Clerk.session?.id === view.sessionId && Clerk.session?.status === view.status &&
+    sessionUser()?.id === view.userId;
 }
 async function request(view, path, body, method = 'POST') {
   const token = await view.session.getToken();
@@ -171,19 +175,22 @@ async function endSession(view) {
 }
 async function renderAccount(force = false) {
   if (signingOut) return;
-  const { session, user } = Clerk;
+  const { session } = Clerk;
+  const user = sessionUser();
+  const status = session?.status;
+  const signedIn = status === 'active' && !!user;
   if (!force && active && current(active)) return;
   active?.controller.abort();
-  const view = active = { session, user, controller: new AbortController(), busy: false };
+  const view = active = { session, sessionId: session?.id, status, userId: user?.id, controller: new AbortController(), busy: false };
   hideAccount();
   downloads.hidden = guide.hidden = Boolean(code || lostCode || signingOutPage);
 
-  if (session && user && signInMounted) {
+  if (signedIn && signInMounted) {
     Clerk.unmountSignIn(signIn);
     signInMounted = false;
   }
   signIn.hidden = true;
-  if (session && user) {
+  if (signedIn) {
     identity.textContent = 'Signed in as ' + (user.primaryEmailAddress?.emailAddress || user.primaryPhoneNumber?.phoneNumber || user.fullName || user.username || 'your Lucidity account');
     account.hidden = false;
     openSignOut.hidden = switchAccount.hidden = signingOutPage;
@@ -192,7 +199,7 @@ async function renderAccount(force = false) {
     switchAccount.onclick = () => { void endSession(view); };
   }
   if (signingOutPage) {
-    box.innerHTML = session && user
+    box.innerHTML = session
       ? '<h1>Sign out of this browser?</h1><p class="lead">Your connected computers and other devices will stay signed in.</p><div class="actions"><button class="primary" id="confirm-sign-out" type="button">Sign out</button><a class="secondary" id="back-to-computers">Cancel</a></div>'
       : '<h1>You’re signed out.</h1><a class="secondary" id="back-to-computers">Back to computer setup</a>';
     box.querySelector('#back-to-computers').href = pairingLink(pairingPath);
@@ -205,10 +212,21 @@ async function renderAccount(force = false) {
     restart('This connection can’t be used.');
     return;
   }
-  if (!session || !user) {
-    box.innerHTML = '<p class="eyebrow">Your Lucidity account</p><h1>Sign in to Lucidity</h1><p class="lead">Use the same account you use on your phone.</p>';
-    signIn.hidden = false;
-    if (!signInMounted) {
+  if (!signedIn) {
+    const pending = status === 'pending';
+    const finishing = status === 'active' || (!session && !!user);
+    const title = pending ? 'Finish signing in' : finishing ? 'Finishing sign-in…' : 'Sign in to Lucidity';
+    const detail = pending ? 'Complete the remaining steps below.' : finishing ? 'Waiting for your browser session.' : 'Use the same account you use on your phone.';
+    const restartLink = pending || status === 'active' ? '<a class="secondary" id="restart-sign-in">Start sign-in again</a>' : '';
+    box.innerHTML = '<p class="eyebrow">Your Lucidity account</p><h1>' + title + '</h1><p class="lead" role="status">' + detail + '</p><div class="actions"><button class="secondary" id="reload-sign-in" type="button">Reload sign-in</button>' + restartLink + '</div>';
+    if (restartLink) box.querySelector('#restart-sign-in').href = pairingLink(signOutPath);
+    box.querySelector('#reload-sign-in').onclick = () => {
+      if (code && new URLSearchParams(location.hash.slice(1)).get('code') !== code)
+        history.replaceState(null, '', pairingLink(pairingPath));
+      location.reload();
+    };
+    signIn.hidden = finishing;
+    if (!finishing && !signInMounted) {
       const redirect = returnUrl();
       Clerk.mountSignIn(signIn, {forceRedirectUrl:redirect, signUpForceRedirectUrl:redirect});
       signInMounted = true;

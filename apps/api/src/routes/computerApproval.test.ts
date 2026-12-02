@@ -123,6 +123,7 @@ class Element {
   textContent = '';
   hidden = false;
   disabled = false;
+  href?: string;
   onclick?: () => unknown;
   private children = new Map<string, Element>();
   private html = '';
@@ -160,18 +161,20 @@ function browser({
   const origin = 'https://lucidity.build';
   const auth = (name?: string, id = name) => name ? {
     user: { id: name, primaryEmailAddress: { emailAddress: name + '@example.test' } },
-    session: { id, getToken: async () => 'session-' + id },
+    session: { id, status: 'active', user: { id: name, primaryEmailAddress: { emailAddress: name + '@example.test' } },
+      getToken: async () => 'session-' + id },
   } : { user: null, session: null };
   const navigation: string[] = [], mounts: {forceRedirectUrl: string; signUpForceRedirectUrl: string}[] = [];
   const logout: {redirectUrl: string}[] = [];
   let onAccountChange: () => void;
   let failLoad = false, failLogout = false;
+  let unmounts = 0;
   const Clerk = {
     ...auth(principal),
     async load() { if (failLoad) throw new Error('network unavailable'); },
     addListener(listener: () => void) { onAccountChange = listener; },
     mountSignIn(_: Element, options: typeof mounts[number]) { mounts.push(options); },
-    unmountSignIn() {},
+    unmountSignIn() { unmounts++; },
     async signOut(options: typeof logout[number]) {
       logout.push(options);
       if (failLogout) throw new Error('network unavailable');
@@ -192,8 +195,17 @@ function browser({
   });
   return {
     element, navigation, mounts, logout, storage,
+    get unmounts() { return unmounts; },
     load: async () => { await pageEvents.get('load')!(); await settle(); },
-    setAccount: async (name?: string, id?: string) => { Object.assign(Clerk, auth(name, id)); onAccountChange(); await settle(); },
+    setAccount: async (name?: string, id?: string, status = 'active', includeUser = true) => {
+      Object.assign(Clerk, auth(name, id));
+      if (Clerk.session) Clerk.session.status = status;
+      if (!includeUser) Clerk.user = null;
+      onAccountChange();
+      await settle();
+    },
+    setSessionStatus: async (status: string) => { Clerk.session!.status = status; onAccountChange(); await settle(); },
+    setUserOnly: async (name: string) => { Clerk.user = auth(name).user; Clerk.session = null; onAccountChange(); await settle(); },
     failLoad: () => { failLoad = true; },
     failLogout: () => { failLogout = true; },
   };
@@ -315,4 +327,47 @@ it('keeps the code available when Clerk fails to load on the OAuth return page',
   assert.deepEqual(callback.navigation, []);
   assert.deepEqual([...start.storage.values()], [pairingCode]);
   assert.match(callback.element('body').innerHTML, /Sign-in couldn’t load/);
+});
+
+it('recovers from a blank sign-in widget on return and continues when the session arrives first', async () => {
+  const start = browser({hash: '#code=' + pairingCode});
+  await start.load();
+  const requests: RequestInit[] = [];
+  const returned = browser({pathname: '/connect-computer/return', storage: start.storage,
+    fetch: (_, init) => { requests.push(init); return reply({name: 'Fixture computer', code: pairingCode}); }});
+  await returned.load();
+  assert.deepEqual(returned.navigation, ['/connect-computer#code=' + pairingCode]);
+  assert.equal(returned.element('sign-in').innerHTML, '', 'Clerk did not render the widget');
+  returned.element('body').querySelector('#reload-sign-in')!.onclick!();
+  assert.equal(returned.navigation.at(-1), 'reload');
+  assert.equal(requests.length, 0);
+
+  await returned.setAccount('bob', 'new-session', 'active', false);
+  assert.equal(returned.element('account-identity').textContent, 'Signed in as bob@example.test');
+  assert.equal(returned.element('sign-in').hidden, true);
+  assert.equal(returned.unmounts, 1);
+  assert.ok(returned.element('body').querySelector('#approve'));
+  assert.equal(requests[0]?.body, JSON.stringify({code: pairingCode}));
+});
+
+it('waits for an active session and notices a pending session completing in place', async () => {
+  let inspections = 0;
+  const page = browser({hash: '#code=' + pairingCode, fetch: () => {
+    inspections++;
+    return reply({name: 'Fixture computer', code: pairingCode});
+  }});
+  await page.load();
+  await page.setUserOnly('bob');
+  assert.match(page.element('body').innerHTML, /Finishing sign-in/);
+  assert.equal(page.element('sign-in').hidden, true);
+  await page.setAccount('bob', 'pending-session', 'pending');
+  assert.match(page.element('body').innerHTML, /Finish signing in/);
+  assert.equal(page.element('body').querySelector('#restart-sign-in')?.href, '/connect-computer/sign-out#code=' + pairingCode);
+  assert.equal(page.element('sign-in').hidden, false);
+  assert.equal(page.element('account').hidden, true);
+  assert.equal(inspections, 0);
+  await page.setSessionStatus('active');
+  assert.ok(page.element('body').querySelector('#approve'));
+  assert.equal(page.element('sign-in').hidden, true);
+  assert.equal(inspections, 1);
 });
