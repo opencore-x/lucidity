@@ -1,5 +1,5 @@
 import { randomBytes } from 'node:crypto';
-import { Hono } from 'hono';
+import { Hono, type Context } from 'hono';
 import {
   setupPage,
   setupIllustration,
@@ -22,67 +22,252 @@ export function clerkFrontend(key: string): string {
 export const approvalScript = `
 const box = document.getElementById('body');
 const error = document.getElementById('error');
-const code = new URLSearchParams(location.hash.slice(1)).get('code') || '';
+const signIn = document.getElementById('sign-in');
+const account = document.getElementById('account');
+const identity = document.getElementById('account-identity');
+const switchAccount = document.getElementById('switch-account');
+const openSignOut = document.getElementById('open-sign-out');
 const downloads = document.getElementById('desktop-downloads');
-downloads.hidden = Boolean(code);
-document.getElementById('setup-guide').hidden = Boolean(code);
-const showError = e => { error.textContent = e.message || 'Could not connect. Please try again.'; error.hidden = false; };
-const escape = s => String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
-async function request(path, body, method = 'POST') {
-  const token = await Clerk.session.getToken();
-  if (!token) throw new Error('Please sign in again.');
-  const r = await fetch('/api/auth/computers' + path, { method, headers: { Authorization: 'Bearer ' + token, 'Content-Type': 'application/json' }, body: body === undefined ? undefined : JSON.stringify(body) });
-  if (r.status === 204) return;
-  const value = await r.json();
-  if (!r.ok) throw new Error(value.error || 'Please try again.');
-  return value;
+const guide = document.getElementById('setup-guide');
+const pairingPath = '/connect-computer';
+const returnPath = pairingPath + '/return';
+const signOutPath = pairingPath + '/sign-out';
+const storageKey = 'lucidity:pairing-return';
+const signingOutPage = location.pathname === signOutPath;
+const returning = location.pathname === returnPath;
+let code = new URLSearchParams(location.hash.slice(1)).get('code') || '';
+let lostCode = false;
+if (returning) {
+  try { code = sessionStorage.getItem(storageKey) || ''; }
+  catch { code = ''; }
+  lostCode = !code;
 }
-async function manage() {
-  const computers = await request('', undefined, 'GET');
+downloads.hidden = guide.hidden = Boolean(code || returning || signingOutPage);
+
+function pairingLink(path) {
+  return path + (code ? '#' + new URLSearchParams({code}) : '');
+}
+function returnUrl() {
+  // Clerk can carry its redirect URL through a provider's query string.
+  if (code) sessionStorage.setItem(storageKey, code);
+  return location.origin + (code ? returnPath : pairingPath);
+}
+const escape = s => String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+let active;
+let signingOut = false;
+let signInMounted = false;
+
+function showError(message) {
+  error.textContent = message;
+  error.hidden = false;
+}
+function focusHeading() {
+  const heading = box.querySelector('h1');
+  heading.tabIndex = -1;
+  heading.focus();
+}
+function hideAccount() {
+  account.hidden = true;
+  identity.textContent = '';
+  error.hidden = true;
+  error.textContent = '';
+}
+function sessionUser() {
+  return Clerk.session ? Clerk.session.user : Clerk.user;
+}
+function current(view) {
+  return active === view && !view.controller.signal.aborted &&
+    Clerk.session?.id === view.sessionId && Clerk.session?.status === view.status &&
+    sessionUser()?.id === view.userId;
+}
+async function request(view, path, body, method = 'POST') {
+  const token = await view.session.getToken();
+  if (!current(view)) throw new Error('Account changed');
+  if (!token) throw Object.assign(new Error('Please sign in again.'), {status: 401});
+  const r = await fetch('/api/auth/computers' + path, { method, credentials: 'omit', redirect: 'error',
+    signal: view.controller.signal, headers: { Authorization: 'Bearer ' + token, 'Content-Type': 'application/json' },
+    body: body === undefined ? undefined : JSON.stringify(body) });
+  if (!r.ok) throw Object.assign(new Error('Could not complete the request.'), {status: r.status});
+  if (r.status !== 204) return await r.json();
+}
+function restart(title) {
+  box.innerHTML = '<h1>' + title + '</h1><p class="lead">Return to the Lucidity setup window, cancel the old request and start a new connection.</p><a href="/connect-computer">Manage connected computers</a>';
+  focusHeading();
+}
+function loadError(view, e) {
+  if (!current(view)) return;
+  if (code && e.status === 410) {
+    restart('This connection expired or was already used.');
+    return;
+  }
+  box.innerHTML = '<h1>Couldn’t load this page.</h1><button class="primary" id="retry" type="button">Try again</button>';
+  box.querySelector('#retry').onclick = () => { void renderAccount(true); };
+  showError(e.status === 401 ? 'Try again or use another account to sign in again.' : 'Check your connection and try again.');
+  focusHeading();
+}
+function setBusy(view, busy) {
+  view.busy = busy;
+  switchAccount.disabled = openSignOut.disabled = busy;
+  box.querySelectorAll('button').forEach(button => { button.disabled = busy; });
+}
+async function manage(view) {
+  const computers = await request(view, '', undefined, 'GET');
+  if (!current(view)) return;
   box.innerHTML = computers.length
-    ? '<p class="eyebrow">Your connections</p><h1>Make yourself<br>at home.</h1><p class="lead">Manage the computers you have authorized. Disconnecting one leaves your other credentials intact.</p><div class="manage"></div>'
-    : '<p class="eyebrow">Your first connection</p><h1>Connect your<br>computer.</h1><p class="lead">Install Lucidity on your computer, then link it to the account you use on your phone.</p><div class="manage"></div>';
+    ? '<p class="eyebrow">Your connections</p><h1>Connected computers</h1><p class="lead">Manage the computers you’ve authorized for this account.</p><div class="manage"></div>'
+    : '<p class="eyebrow">Your first connection</p><h1>Connect your<br>computer.</h1><p class="lead">Install Lucidity on your computer and link it to the account you use on your phone.</p><div class="manage"></div>';
   const list = box.querySelector('.manage');
   for (const computer of computers) {
     const card = document.createElement('div'); card.className = 'card';
-    card.innerHTML = '<div><strong>' + escape(computer.name) + '</strong><p>Connected ' + escape(new Date(computer.createdAt).toLocaleDateString()) + '</p></div><button class="secondary">Disconnect</button>';
+    card.innerHTML = '<div style="min-width:0;overflow-wrap:anywhere"><strong>' + escape(computer.name) + '</strong><p>Connected ' + escape(new Date(computer.createdAt).toLocaleDateString()) + '</p></div><button class="secondary" type="button">Disconnect</button>';
     card.querySelector('button').onclick = async () => {
-      if (!confirm('Disconnect ' + computer.name + '? Its AI connection will stop.')) return;
-      try { await request('/' + computer.id, undefined, 'DELETE'); await manage(); } catch(e) { showError(e); }
-    }; list.append(card);
+      if (!current(view) || view.busy || !confirm('Disconnect ' + computer.name + '? Its AI connection will stop.')) return;
+      setBusy(view, true);
+      error.hidden = true;
+      try { await request(view, '/' + encodeURIComponent(computer.id), undefined, 'DELETE'); await manage(view); }
+      catch { if (current(view)) showError('Couldn’t disconnect this computer. Try again.'); }
+      finally { if (current(view)) { setBusy(view, false); focusHeading(); } }
+    };
+    list.append(card);
   }
 }
-let accountId;
-async function renderAccount() {
-  if (!Clerk.user || !Clerk.session) return;
-  if (accountId === Clerk.user.id) return;
-  accountId = Clerk.user.id;
-  document.getElementById('sign-in').hidden = true;
-  document.getElementById('account').textContent = Clerk.user.primaryEmailAddress?.emailAddress || 'Signed in';
-  try {
-    if (!code) return await manage();
-    const candidate = await request('/inspect', {code});
-    box.innerHTML = '<p class="eyebrow">One last check</p><h1>Is this your<br>computer?</h1><p class="lead">Only approve a request you started in Lucidity. Match this code with the one in the requesting window.</p><div class="card"><strong>' + escape(candidate.name) + '</strong><p class="code">' + escape(candidate.code.match(/.{1,4}/g).join(' ')) + '</p></div><p class="fine">This gives your computer access to your Lucidity account. You can disconnect it here at any time.</p><div class="actions"><button class="primary" id="approve">Connect this computer <span aria-hidden="true">→</span></button><button class="secondary" id="deny">This isn’t mine</button></div>';
-    for (const action of ['approve','deny']) box.querySelector('#' + action).onclick = async () => {
-      box.querySelectorAll('button').forEach(b => b.disabled = true); error.hidden = true;
-      try {
-        await request('/' + action, {code});
-        if (action === 'approve') downloads.hidden = false;
-        box.innerHTML = action === 'approve' ? '<div class="seal" aria-hidden="true">✓</div><p class="eyebrow">Account connected</p><h1>Back to your<br>computer.</h1><p class="lead">Your account is connected. Return to the Lucidity window to continue.</p><a href="/connect-computer">Manage connected computers</a>' : '<h1>Request declined.</h1><p class="lead">This computer has not been given access.</p>';
-      } catch(e) { showError(e); box.querySelectorAll('button').forEach(b => b.disabled = false); }
-    };
-    box.querySelector('h1').tabIndex = -1; box.querySelector('h1').focus();
-  } catch(e) { box.innerHTML = '<h1>Let’s try that again.</h1><p class="lead">Start a new connection from the Lucidity window on your computer.</p>'; showError(e); }
+async function inspect(view) {
+  const candidate = await request(view, '/inspect', {code});
+  if (!current(view)) return;
+  box.innerHTML = '<p class="eyebrow">One last check</p><h1>Is this your<br>computer?</h1><p class="lead">Only approve a request you started in Lucidity. Match this code with the one in the requesting window.</p><div class="card" style="overflow-wrap:anywhere"><strong>' + escape(candidate.name) + '</strong><p class="code">' + escape(candidate.code.match(/.{1,4}/g).join(' ')) + '</p></div><p class="fine">This gives your computer access to the account shown above. You can disconnect it here at any time.</p><div class="actions"><button class="primary" id="approve" type="button">Connect this computer <span aria-hidden="true">→</span></button><button class="secondary" id="deny" type="button">This isn’t mine</button></div>';
+  for (const action of ['approve','deny']) box.querySelector('#' + action).onclick = async () => {
+    if (!current(view) || view.busy) return;
+    setBusy(view, true);
+    error.hidden = true;
+    try {
+      await request(view, '/' + action, {code});
+      if (!current(view)) return;
+      code = '';
+      try { sessionStorage.removeItem(storageKey); } catch { /* The request is already complete. */ }
+      history.replaceState(null, '', pairingPath);
+      if (action === 'approve') downloads.hidden = false;
+      box.innerHTML = action === 'approve' ? '<div class="seal" aria-hidden="true">✓</div><p class="eyebrow">Account connected</p><h1>Back to your<br>computer.</h1><p class="lead">Your account is connected. Return to the Lucidity window to continue.</p><a href="/connect-computer">Manage connected computers</a>' : '<h1>Request declined.</h1><p class="lead">This computer has not been given access.</p>';
+      focusHeading();
+    } catch(e) {
+      if (!current(view)) return;
+      if (e.status === 410) restart('This connection expired or was already used.');
+      else showError(e.status === 401 ? 'Use another account to sign in again.' : 'Couldn’t update the connection. Try again.');
+    } finally {
+      if (current(view)) setBusy(view, false);
+    }
+  };
+  focusHeading();
 }
+async function endSession(view) {
+  if (!current(view) || view.busy || signingOut) return;
+  signingOut = true;
+  view.controller.abort();
+  hideAccount();
+  box.innerHTML = '<h1>Signing out…</h1>';
+  focusHeading();
+  try {
+    await Clerk.signOut({redirectUrl: returnUrl()});
+  } catch {
+    signingOut = false;
+    void renderAccount(true).catch(signInError);
+    showError('Couldn’t sign out. Try again.');
+  }
+}
+async function renderAccount(force = false) {
+  if (signingOut) return;
+  const { session } = Clerk;
+  const user = sessionUser();
+  const status = session?.status;
+  const signedIn = status === 'active' && !!user;
+  if (!force && active && current(active)) return;
+  active?.controller.abort();
+  const view = active = { session, sessionId: session?.id, status, userId: user?.id, controller: new AbortController(), busy: false };
+  hideAccount();
+  downloads.hidden = guide.hidden = Boolean(code || lostCode || signingOutPage);
+
+  if (signedIn && signInMounted) {
+    Clerk.unmountSignIn(signIn);
+    signInMounted = false;
+  }
+  signIn.hidden = true;
+  if (signedIn) {
+    identity.textContent = 'Signed in as ' + (user.primaryEmailAddress?.emailAddress || user.primaryPhoneNumber?.phoneNumber || user.fullName || user.username || 'your Lucidity account');
+    account.hidden = false;
+    openSignOut.hidden = switchAccount.hidden = signingOutPage;
+    setBusy(view, false);
+    openSignOut.onclick = () => { if (current(view) && !view.busy) location.assign(pairingLink(signOutPath)); };
+    switchAccount.onclick = () => { void endSession(view); };
+  }
+  if (signingOutPage) {
+    box.innerHTML = session
+      ? '<h1>Sign out of this browser?</h1><p class="lead">Your connected computers and other devices will stay signed in.</p><div class="actions"><button class="primary" id="confirm-sign-out" type="button">Sign out</button><a class="secondary" id="back-to-computers">Cancel</a></div>'
+      : '<h1>You’re signed out.</h1><a class="secondary" id="back-to-computers">Back to computer setup</a>';
+    box.querySelector('#back-to-computers').href = pairingLink(pairingPath);
+    const signOut = box.querySelector('#confirm-sign-out');
+    if (signOut) signOut.onclick = () => { void endSession(view); };
+    focusHeading();
+    return;
+  }
+  if (lostCode || (code && !/^[A-F0-9]{24}$/.test(code))) {
+    restart('This connection can’t be used.');
+    return;
+  }
+  if (!signedIn) {
+    const pending = status === 'pending';
+    const finishing = status === 'active' || (!session && !!user);
+    const title = pending ? 'Finish signing in' : finishing ? 'Finishing sign-in…' : 'Sign in to Lucidity';
+    const detail = pending ? 'Complete the remaining steps below.' : finishing ? 'Waiting for your browser session.' : 'Use the same account you use on your phone.';
+    const restartLink = pending || status === 'active' ? '<a class="secondary" id="restart-sign-in">Start sign-in again</a>' : '';
+    box.innerHTML = '<p class="eyebrow">Your Lucidity account</p><h1>' + title + '</h1><p class="lead" role="status">' + detail + '</p><div class="actions"><button class="secondary" id="reload-sign-in" type="button">Reload sign-in</button>' + restartLink + '</div>';
+    if (restartLink) box.querySelector('#restart-sign-in').href = pairingLink(signOutPath);
+    box.querySelector('#reload-sign-in').onclick = () => {
+      if (code && new URLSearchParams(location.hash.slice(1)).get('code') !== code)
+        history.replaceState(null, '', pairingLink(pairingPath));
+      location.reload();
+    };
+    signIn.hidden = finishing;
+    if (!finishing && !signInMounted) {
+      const redirect = returnUrl();
+      Clerk.mountSignIn(signIn, {forceRedirectUrl:redirect, signUpForceRedirectUrl:redirect});
+      signInMounted = true;
+    }
+    focusHeading();
+    return;
+  }
+  box.innerHTML = '<h1>' + (code ? 'Check your connection' : 'Connected computers') + '</h1><p role="status">Loading…</p>';
+  try {
+    if (code) await inspect(view);
+    else await manage(view);
+  } catch(e) { loadError(view, e); }
+}
+
+function signInError() {
+  hideAccount();
+  signIn.hidden = true;
+  box.innerHTML = '<h1>Sign-in couldn’t load.</h1><p class="lead">Check your connection and try again.</p><button class="primary" id="reload" type="button">Try again</button>';
+  box.querySelector('#reload').onclick = () => location.reload();
+  focusHeading();
+}
+function updateAccount() { void renderAccount().catch(signInError); }
 window.addEventListener('load', async () => {
   try {
-    if (!window.Clerk) throw new Error('Sign-in could not load. Check your connection and reload this page.');
+    if (!window.Clerk) return signInError();
     await Clerk.load({ui:{ClerkUI:window.__internal_ClerkUICtor}});
-    if (!Clerk.user) { box.innerHTML = '<p class="eyebrow">Your Lucidity account</p><h1>A familiar place.<br>A new connection.</h1><p class="lead">Sign in with the same account you use on your phone.</p>'; Clerk.mountSignIn(document.getElementById('sign-in'), {forceRedirectUrl:location.href, signUpForceRedirectUrl:location.href}); }
-    Clerk.addListener(() => { void renderAccount(); });
-    await renderAccount();
-  } catch(e) { showError(e); }
+    if (returning && code) {
+      sessionStorage.removeItem(storageKey);
+      history.replaceState(null, '', pairingLink(pairingPath));
+    }
+    Clerk.addListener(updateAccount);
+    updateAccount();
+  } catch { signInError(); }
 });
+window.addEventListener('pagehide', () => {
+  active?.controller.abort();
+  hideAccount();
+  signIn.hidden = true;
+  box.textContent = '';
+});
+window.addEventListener('pageshow', event => { if (event.persisted) location.reload(); });
 `;
 
 const router = new Hono();
@@ -101,10 +286,10 @@ lucidity setup</code></pre></li>
 <details><summary>Updating an existing installation</summary><p>Stop the foreground agent with Ctrl+C, then run:</p><pre style="white-space:pre-wrap;overflow-wrap:anywhere"><code>npm install -g @opencorelabs/lucidity@latest
 lucidity --deliver stdout</code></pre><p class="fine">Your connection and settings stay saved. If you installed the macOS background agent, run <code>lucidity install</code> after updating to restart it.</p></details>
 </section>`;
-router.get('/', (c) => {
+function renderPage(c: Context) {
   c.header('Cache-Control', 'no-store');
   c.header('Referrer-Policy', 'no-referrer');
-  const hostname = new URL(c.req.url).hostname;
+  const { hostname, pathname } = new URL(c.req.url);
   const key = process.env.CLERK_PUBLISHABLE_KEY ?? '';
   const origin = clerkFrontend(key);
   const buildActive = origin === 'https://clerk.lucidity.build';
@@ -117,7 +302,7 @@ router.get('/', (c) => {
     const publicOrigin = buildActive || hostname === 'api.lucidity.build'
       ? PAIRING_WEB_ORIGIN
       : 'https://lucidity.my';
-    return c.redirect(`${publicOrigin}/connect-computer`, 307);
+    return c.redirect(`${publicOrigin}${pathname}`, 307);
   }
   const nonce = randomBytes(18).toString('base64');
   c.header('X-Content-Type-Options', 'nosniff');
@@ -125,16 +310,24 @@ router.get('/', (c) => {
     'Content-Security-Policy',
     `default-src 'self'; script-src 'nonce-${nonce}' 'strict-dynamic'; style-src 'self' 'unsafe-inline'; img-src 'self' data: https:; font-src 'self' data: https:; connect-src 'self' ${origin} https://*.clerk.com https://*.clerk.accounts.dev; frame-src ${origin} https://*.clerk.com https://*.clerk.accounts.dev https://challenges.cloudflare.com; frame-ancestors 'none'; base-uri 'none'; form-action 'self'`,
   );
-  const body = `<main class="frame"><aside class="rail"><span class="tiny">Connect a computer</span><h2>A little setup.<br>A lot of possibility.</h2>${setupIllustration}<p class="rail-note">Your tasks stay with you. Your computer brings the AI.</p></aside><section class="content"><div id="body"><p class="eyebrow">A secure connection</p><h1>Welcome back.</h1><p class="lead">Getting your sign-in ready…</p></div><div id="sign-in"></div><p id="account" class="fine"></p><div id="error" class="notice error" role="alert" hidden></div></section></main>`;
+  const body = `<main class="frame"><aside class="rail"><span class="tiny">Connect a computer</span><h2>A little setup.<br>A lot of possibility.</h2>${setupIllustration}<p class="rail-note">Your tasks stay with you. Your computer brings the AI.</p></aside><section class="content">
+<div id="account" role="region" aria-label="Browser account" hidden>
+  <p id="account-identity"></p>
+  <div class="account-actions"><button class="secondary" id="switch-account" type="button">Use another account</button><button class="secondary" id="open-sign-out" type="button">Sign out</button></div>
+</div>
+<div id="body"><p class="eyebrow">A secure connection</p><h1>Welcome back.</h1><p class="lead" role="status">Getting your sign-in ready…</p></div><div id="sign-in" hidden></div><div id="error" class="notice error" role="alert" hidden></div></section></main>`;
   const legalLinks = '<nav class="fine" aria-label="About Lucidity"><a href="/about">About Lucidity</a> · <a href="/privacy">Privacy</a> · <a href="/terms">Terms</a></nav>';
   return c.html(
     setupPage(
       body.replace('</section></main>', desktopDownloads({ hidden: true }) + setupGuide + legalLinks + '</section></main>'),
       approvalScript,
       nonce,
-      `<script nonce="${nonce}" defer crossorigin="anonymous" src="${origin}/npm/@clerk/ui@1/dist/ui.browser.js"></script><script nonce="${nonce}" defer crossorigin="anonymous" data-clerk-publishable-key="${escapeSetupHtml(key)}" src="${origin}/npm/@clerk/clerk-js@6/dist/clerk.browser.js"></script>`,
+      `<style nonce="${nonce}">#account{border-bottom:1px solid var(--line);margin-bottom:24px;padding-bottom:4px}#account-identity{font-size:14px;font-weight:600;overflow-wrap:anywhere;margin:0}.account-actions{display:flex;gap:20px;flex-wrap:wrap}.account-actions button{font-size:14px}</style><script nonce="${nonce}" defer crossorigin="anonymous" src="${origin}/npm/@clerk/ui@1/dist/ui.browser.js"></script><script nonce="${nonce}" defer crossorigin="anonymous" data-clerk-publishable-key="${escapeSetupHtml(key)}" src="${origin}/npm/@clerk/clerk-js@6/dist/clerk.browser.js"></script>`,
       'light',
     ),
   );
-});
+}
+router.get('/', renderPage);
+router.get('/sign-out', renderPage);
+router.get('/return', renderPage);
 export default router;

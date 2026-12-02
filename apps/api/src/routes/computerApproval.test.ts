@@ -90,7 +90,7 @@ for (const [hash, hidden] of [['', false], ['#code=ABCDEF123456', true]] as cons
     const downloads = { hidden: true };
     runInNewContext(approvalScript, {
       URLSearchParams,
-      location: { hash },
+      location: { hash, pathname: '/connect-computer' },
       document: {
         getElementById: (id: string) => {
           if (id === 'setup-guide') return guide;
@@ -104,3 +104,270 @@ for (const [hash, hidden] of [['', false], ['#code=ABCDEF123456', true]] as cons
     assert.equal(downloads.hidden, hidden);
   });
 }
+
+it('serves the sign-out and OAuth return pages under the same browser restrictions', async () => {
+  for (const path of ['/sign-out', '/return']) {
+    const alias = await app.request('https://api.lucidity.my/connect-computer' + path);
+    assert.equal(alias.headers.get('Location'), 'https://lucidity.my/connect-computer' + path);
+    const response = await app.request(alias.headers.get('Location')!);
+    assert.equal(response.status, 200);
+    assert.equal(response.headers.get('Cache-Control'), 'no-store');
+    assert.equal(response.headers.get('Referrer-Policy'), 'no-referrer');
+    const policy = response.headers.get('Content-Security-Policy')!;
+    assert.match(policy, /frame-ancestors 'none'; base-uri 'none'; form-action 'self'/);
+    assert.match(await response.text(), /<script nonce="[^"]+" defer crossorigin="anonymous" data-clerk-publishable-key=/);
+  }
+});
+
+class Element {
+  textContent = '';
+  hidden = false;
+  disabled = false;
+  href?: string;
+  onclick?: () => unknown;
+  private children = new Map<string, Element>();
+  private html = '';
+  get innerHTML() { return this.html; }
+  set innerHTML(value: string) { this.html = value; this.children.clear(); }
+  focus() {}
+  append(child: Element) { this.children.set(String(this.children.size), child); }
+  querySelector(selector: string) {
+    const exists = selector.startsWith('#') ? this.html.includes('id="' + selector.slice(1) + '"')
+      : selector === '.manage' ? this.html.includes('class="manage"')
+      : this.html.includes('<' + selector);
+    if (!exists) return null;
+    if (!this.children.has(selector)) this.children.set(selector, new Element());
+    return this.children.get(selector)!;
+  }
+  querySelectorAll() { return [...this.children.values()]; }
+}
+
+const pairingCode = 'ABCDEF012345ABCDEF012345';
+const settle = () => new Promise(resolve => setImmediate(resolve));
+const reply = (body: unknown, status = 200) => Response.json(body, {status});
+
+function browser({
+  pathname = '/connect-computer', hash = '', storage = new Map<string, string>(),
+  principal, fetch: fetchRequest = () => reply([]),
+}: {
+  pathname?: string; hash?: string; storage?: Map<string, string>; principal?: string;
+  fetch?: (path: string, init: RequestInit) => Response | Promise<Response>;
+} = {}) {
+  const elements = new Map<string, Element>();
+  const element = (id: string) => {
+    if (!elements.has(id)) elements.set(id, new Element());
+    return elements.get(id)!;
+  };
+  const origin = 'https://lucidity.build';
+  const auth = (name?: string, id = name) => name ? {
+    user: { id: name, primaryEmailAddress: { emailAddress: name + '@example.test' } },
+    session: { id, status: 'active', user: { id: name, primaryEmailAddress: { emailAddress: name + '@example.test' } },
+      getToken: async () => 'session-' + id },
+  } : { user: null, session: null };
+  const navigation: string[] = [], mounts: {forceRedirectUrl: string; signUpForceRedirectUrl: string}[] = [];
+  const logout: {redirectUrl: string}[] = [];
+  let onAccountChange: () => void;
+  let failLoad = false, failLogout = false;
+  let unmounts = 0;
+  const Clerk = {
+    ...auth(principal),
+    async load() { if (failLoad) throw new Error('network unavailable'); },
+    addListener(listener: () => void) { onAccountChange = listener; },
+    mountSignIn(_: Element, options: typeof mounts[number]) { mounts.push(options); },
+    unmountSignIn() { unmounts++; },
+    async signOut(options: typeof logout[number]) {
+      logout.push(options);
+      if (failLogout) throw new Error('network unavailable');
+      Object.assign(this, auth());
+      onAccountChange();
+      navigation.push(options.redirectUrl);
+    },
+  };
+  const pageEvents = new Map<string, (event?: unknown) => unknown>();
+  runInNewContext(approvalScript, {
+    AbortController, URLSearchParams, Clerk,
+    location: { pathname, hash, origin, assign: (url: string) => navigation.push(url), reload: () => navigation.push('reload') },
+    history: { replaceState: (_: unknown, _title: string, url: string) => navigation.push(url) },
+    sessionStorage: { getItem: storage.get.bind(storage), setItem: storage.set.bind(storage), removeItem: storage.delete.bind(storage) },
+    fetch: fetchRequest,
+    document: { getElementById: element, createElement: () => new Element() },
+    window: { Clerk, addEventListener: (name: string, cb: () => void) => pageEvents.set(name, cb) },
+  });
+  return {
+    element, navigation, mounts, logout, storage,
+    get unmounts() { return unmounts; },
+    load: async () => { await pageEvents.get('load')!(); await settle(); },
+    setAccount: async (name?: string, id?: string, status = 'active', includeUser = true) => {
+      Object.assign(Clerk, auth(name, id));
+      if (Clerk.session) Clerk.session.status = status;
+      if (!includeUser) Clerk.user = null;
+      onAccountChange();
+      await settle();
+    },
+    setSessionStatus: async (status: string) => { Clerk.session!.status = status; onAccountChange(); await settle(); },
+    setUserOnly: async (name: string) => { Clerk.user = auth(name).user; Clerk.session = null; onAccountChange(); await settle(); },
+    failLoad: () => { failLoad = true; },
+    failLogout: () => { failLogout = true; },
+  };
+}
+
+it('shows sign-in on the public page and offers a reload when Clerk fails', async () => {
+  const fresh = browser();
+  await fresh.load();
+  assert.match(fresh.element('body').innerHTML, /Sign in to Lucidity/);
+  assert.equal(fresh.element('account').hidden, true);
+  assert.equal(fresh.mounts[0]?.forceRedirectUrl, 'https://lucidity.build/connect-computer');
+  const failed = browser();
+  failed.failLoad();
+  await failed.load();
+  assert.match(failed.element('body').innerHTML, /Sign-in couldn’t load/);
+  failed.element('body').querySelector('#reload')!.onclick!();
+  assert.deepEqual(failed.navigation, ['reload']);
+});
+
+it('shows the signed-in account and requires a separate click on the sign-out page', async () => {
+  const management = browser({principal: 'alice', fetch: () => reply([{id: 'test', name: 'Fixture computer', createdAt: '2026-12-02'}])});
+  await management.load();
+  assert.match(management.element('body').innerHTML, /Connected computers/);
+  assert.match(management.element('body').querySelector('.manage')!.querySelectorAll()[0]!.innerHTML, /Fixture computer/);
+  assert.equal(management.element('account-identity').textContent, 'Signed in as alice@example.test');
+  management.element('open-sign-out').onclick!();
+  assert.deepEqual(management.navigation, ['/connect-computer/sign-out']);
+  assert.deepEqual(management.logout, []);
+
+  const signOut = browser({principal: 'alice', pathname: '/connect-computer/sign-out', fetch: () => assert.fail('No computer calls during sign-out')});
+  await signOut.load();
+  assert.match(signOut.element('body').innerHTML, /Sign out of this browser/);
+  assert.equal(signOut.logout.length, 0);
+  signOut.element('body').querySelector('#confirm-sign-out')!.onclick!();
+  await settle();
+  assert.equal(signOut.element('account').hidden, true);
+  assert.equal(signOut.logout[0]?.redirectUrl, 'https://lucidity.build/connect-computer');
+});
+
+it('keeps the unexpired code through account switching and sends it only in the pairing request body', async () => {
+  const inspected = (name: string) => reply({name, code: pairingCode});
+  let finishOld!: (response: Response) => void;
+  const alice = browser({principal: 'alice', hash: '#code=' + pairingCode, fetch: () => new Promise(resolve => { finishOld = resolve; })});
+  await alice.load();
+  alice.element('switch-account').onclick!();
+  await settle();
+  finishOld(inspected('Alice’s old response'));
+  await settle();
+  assert.equal(alice.element('account-identity').textContent, '');
+  assert.equal(alice.element('body').querySelector('#approve'), null);
+  assert.equal(alice.logout[0]?.redirectUrl, 'https://lucidity.build/connect-computer/return');
+
+  const signIn = browser({pathname: '/connect-computer/return', storage: alice.storage});
+  await signIn.load();
+  assert.equal(signIn.navigation[0], '/connect-computer#code=' + pairingCode);
+  for (const target of Object.values(signIn.mounts[0]!)) assert.equal(target, 'https://lucidity.build/connect-computer/return');
+  const requests: {path: string; init: RequestInit}[] = [];
+  const bob = browser({principal: 'bob', pathname: '/connect-computer/return', storage: alice.storage,
+    fetch: (path, init) => { requests.push({path, init}); return inspected('Bob’s computer'); }});
+  await bob.load();
+  assert.equal(bob.element('account-identity').textContent, 'Signed in as bob@example.test');
+  assert.match(bob.element('body').innerHTML, /Bob’s computer/);
+  await bob.element('body').querySelector('#approve')!.onclick!();
+  assert.match(bob.element('body').innerHTML, /Account connected/);
+  assert.equal(bob.navigation.at(-1), '/connect-computer');
+  assert.equal(bob.storage.size, 0);
+  assert.deepEqual(requests.map(({path, init}) => [path, init.body]), [
+    ['/api/auth/computers/inspect', JSON.stringify({code: pairingCode})],
+    ['/api/auth/computers/approve', JSON.stringify({code: pairingCode})],
+  ]);
+  for (const {init} of requests) assert.equal(new Headers(init.headers).get('Authorization'), 'Bearer session-bob');
+  for (const {init} of requests) assert.equal(init.redirect, 'error');
+});
+
+it('discards late approval results across session changes, even for the same user', async () => {
+  let finish!: (response: Response) => void;
+  const page = browser({principal: 'alice', hash: '#code=' + pairingCode, fetch: (path, init) => {
+    if (path.endsWith('/approve')) return new Promise(resolve => { finish = resolve; });
+    return reply({name: new Headers(init.headers).get('Authorization'), code: pairingCode});
+  }});
+  await page.load();
+  const approval = page.element('body').querySelector('#approve')!.onclick!();
+  await settle();
+  await page.setAccount('alice', 'new-session');
+  finish(reply({ok: true}));
+  await approval;
+  assert.match(page.element('body').innerHTML, /Bearer session-new-session/);
+  assert.doesNotMatch(page.element('body').innerHTML, /Account connected/);
+  assert.deepEqual(page.navigation, []);
+});
+
+it('offers restart for an expired code and retry for transient lookups or failed sign-out', async () => {
+  let attempts = 0;
+  const page = browser({principal: 'alice', hash: '#code=' + pairingCode, fetch: () => ++attempts === 1 ? reply({}, 503) : reply({}, 410)});
+  await page.load();
+  assert.match(page.element('body').innerHTML, /Try again/);
+  page.element('body').querySelector('#retry')!.onclick!();
+  await settle();
+  assert.match(page.element('body').innerHTML, /cancel the old request and start a new connection/);
+  const lost = browser({pathname: '/connect-computer/return'});
+  await lost.load();
+  assert.match(lost.element('body').innerHTML, /start a new connection/);
+  assert.deepEqual(lost.mounts, []);
+  const signOut = browser({principal: 'alice', pathname: '/connect-computer/sign-out'});
+  signOut.failLogout();
+  await signOut.load();
+  signOut.element('body').querySelector('#confirm-sign-out')!.onclick!();
+  await settle();
+  assert.equal(signOut.element('error').textContent, 'Couldn’t sign out. Try again.');
+  assert.ok(signOut.element('body').querySelector('#confirm-sign-out'));
+});
+
+it('keeps the code available when Clerk fails to load on the OAuth return page', async () => {
+  const start = browser({hash: '#code=' + pairingCode});
+  await start.load();
+  const callback = browser({pathname: '/connect-computer/return', storage: start.storage});
+  callback.failLoad();
+  await callback.load();
+  assert.deepEqual(callback.navigation, []);
+  assert.deepEqual([...start.storage.values()], [pairingCode]);
+  assert.match(callback.element('body').innerHTML, /Sign-in couldn’t load/);
+});
+
+it('recovers from a blank sign-in widget on return and continues when the session arrives first', async () => {
+  const start = browser({hash: '#code=' + pairingCode});
+  await start.load();
+  const requests: RequestInit[] = [];
+  const returned = browser({pathname: '/connect-computer/return', storage: start.storage,
+    fetch: (_, init) => { requests.push(init); return reply({name: 'Fixture computer', code: pairingCode}); }});
+  await returned.load();
+  assert.deepEqual(returned.navigation, ['/connect-computer#code=' + pairingCode]);
+  assert.equal(returned.element('sign-in').innerHTML, '', 'Clerk did not render the widget');
+  returned.element('body').querySelector('#reload-sign-in')!.onclick!();
+  assert.equal(returned.navigation.at(-1), 'reload');
+  assert.equal(requests.length, 0);
+
+  await returned.setAccount('bob', 'new-session', 'active', false);
+  assert.equal(returned.element('account-identity').textContent, 'Signed in as bob@example.test');
+  assert.equal(returned.element('sign-in').hidden, true);
+  assert.equal(returned.unmounts, 1);
+  assert.ok(returned.element('body').querySelector('#approve'));
+  assert.equal(requests[0]?.body, JSON.stringify({code: pairingCode}));
+});
+
+it('waits for an active session and notices a pending session completing in place', async () => {
+  let inspections = 0;
+  const page = browser({hash: '#code=' + pairingCode, fetch: () => {
+    inspections++;
+    return reply({name: 'Fixture computer', code: pairingCode});
+  }});
+  await page.load();
+  await page.setUserOnly('bob');
+  assert.match(page.element('body').innerHTML, /Finishing sign-in/);
+  assert.equal(page.element('sign-in').hidden, true);
+  await page.setAccount('bob', 'pending-session', 'pending');
+  assert.match(page.element('body').innerHTML, /Finish signing in/);
+  assert.equal(page.element('body').querySelector('#restart-sign-in')?.href, '/connect-computer/sign-out#code=' + pairingCode);
+  assert.equal(page.element('sign-in').hidden, false);
+  assert.equal(page.element('account').hidden, true);
+  assert.equal(inspections, 0);
+  await page.setSessionStatus('active');
+  assert.ok(page.element('body').querySelector('#approve'));
+  assert.equal(page.element('sign-in').hidden, true);
+  assert.equal(inspections, 1);
+});
