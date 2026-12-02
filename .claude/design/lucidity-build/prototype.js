@@ -15,10 +15,3 @@ form.addEventListener('submit', (event) => {
 });
 
 form.querySelector('button[type="submit"]').disabled = false;
-
-document.querySelectorAll('[data-download]').forEach((button) => {
-  button.addEventListener('click', () => {
-    document.querySelector('#download-status').textContent =
-      `${button.dataset.download}: this is a design preview. The verified installer will be linked here before launch.`;
-  });
-});

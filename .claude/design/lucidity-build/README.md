@@ -1,12 +1,12 @@
 # Lucidity website study
 
-3 December 2026. Proposed direction for lucidity.build, not an approved brand change or a production website. The request emphasizes a dark design, distinctive typography and text animation, Mac and Windows downloads, and email signup for upcoming iOS, iPadOS, Android and Apple Watch previews.
+3 December 2026. Revised direction for lucidity.build. The user approved the dark direction and requested a real desktop hero, separate head and wordmark, product-specific copy, and matching public pages. The homepage is a local design study, not a deployed website. The request emphasizes a dark design, distinctive typography and text animation, Mac and Windows downloads, and email signup for upcoming iOS, iPadOS, Android and Apple Watch previews.
 
-Open `index.html` in a browser from this checkout. It uses the original shared SVG artwork and the desktop app's existing Geist and Geist Mono files. No dependency installation or build is needed. The HTML is the complete responsive design; the [editable Figma board](https://www.figma.com/design/OGXz2VEZ5ty3otbhbK7V7X/Lucidity?node-id=653-167) records typography and art direction only. The Figma button-library import failed twice with an oversized response, so it does not contain the page's interactive sections.
+Open `index.html` in a browser from this checkout. It uses the original shared SVG artwork and the desktop app's existing Geist and Geist Mono files. No dependency installation or build is needed. The HTML is the complete responsive design; the [editable Figma board](https://www.figma.com/design/OGXz2VEZ5ty3otbhbK7V7X/Lucidity?node-id=653-167) records typography and art direction only. The Figma board records the first study and is not the current copy or a complete page layout.
 
-The palette is charcoal `#101211`, chalk `#F3F4EE`, and soft mint `#C3E5CB`. Geist carries the headlines and body; Geist Mono is confined to small editorial labels and the illustrated product's technical details. The existing head, star and wordmark remain unchanged. The green website accent is an exploration, not a change to the desktop application's violet branding.
+The palette is charcoal `#101211`, chalk `#F3F4EE`, and soft mint `#C3E5CB`. Geist carries the headlines and body; Geist Mono is confined to small editorial labels. The original vector geometry remains unchanged. The head stands alone in the header; the “lucidity + tick” wordmark stands separately in the footer, following the user’s correction. The green website accent is an exploration, not a change to the desktop application's violet branding.
 
-The page moves from the main promise and workspace demonstration to three concrete uses, mobile continuity, desktop downloads and the early-preview form. The workspace, phone and watch are explicitly labeled illustrations with synthetic content, not captures of shipped UI. They establish composition while final product media is prepared.
+The opening promise is “Plan the work. Build with context.” Tasks and projects lead the story, alongside Claude/Codex development and review. Four sections cover planning, building, reviewing and returning to saved context. Mobile platforms remain coming soon. The phone and watch are labeled concepts; the desktop hero is now an actual renderer capture with synthetic demo content.
 
 The headline enters once, line by line, over 900ms with a 130ms offset; supporting content fades in. Reduced Motion disables animation and smooth scrolling. All content stays visible without JavaScript. There is no repeating typewriter, scroll hijacking, or animation-dependent navigation.
 
@@ -20,21 +20,30 @@ Review included live HTML and fully rendered desktop browser captures of all thr
 
 | Needed | Useful specification | Purpose |
 | --- | --- | --- |
-| Desktop hero capture | Clean dark Lucidity Build window, about 2400px wide, synthetic project and conversation, no personal data | Replace the illustrative workspace with the actual product |
 | Product recording | 15–25 seconds showing one idea becoming a reviewed result, plus a still poster; no notifications or private content | Demonstrate the product instead of relying on decorative motion |
 | Mobile captures | One clean screen each for iPhone, iPad, Android and Apple Watch, preferably the same workflow | Replace device illustrations and support the coming-soon story |
-| Verified installers | Public Windows x64 and Mac Apple Silicon/Intel URLs, minimum supported OS versions, signing status and current version | Activate accurate download links |
 | Preview operations | Confirm invitation owner and collection destination; collect email and selected platforms, record consent, deduplicate, rate-limit and support removal | Turn the designed form into a reliable invitation queue |
 
-The logo and starter font assets already exist. Real screenshots can be captured with synthetic data once the showcase workflow is chosen; stock photography and AI-generated product screens are unnecessary. A paid font is optional, not a prerequisite.
+The logo, fonts and desktop hero are already available; stock photography and AI-generated product screens are unnecessary. A paid font is optional, not a prerequisite.
 
-The checked-out `apps/api/src/routes/desktopDownloads.ts` exposes the unsigned Windows 0.3.0 preview and hides Mac links unless `LUCIDITY_MAC_DOWNLOADS_ENABLED=1`. This is source configuration, not independent verification that any release binary is suitable for public launch. The study deliberately does not bypass the gate. No installers were downloaded or executed.
+All three installer URLs now match the live homepage and pairing page, fetched on 3 December 2026: Mac Apple Silicon and Intel 0.3.0, plus the unsigned Windows x64 preview. The user reported verifying the two Mac installers. This revision independently checked the page destinations, not the binaries. The API’s existing `LUCIDITY_MAC_DOWNLOADS_ENABLED` gate remains intact.
+
+## Product evidence and capture
+
+The copy was checked against the desktop renderer and services, rather than the older root README roadmap:
+
+- `apps/desktop/renderer/Tasks.tsx`: projects, milestones, tasks, subtasks, status, due dates and Today.
+- `apps/desktop/renderer/DesktopShell.tsx`: Code, Tasks and Chat are available modes. Desktop Notes is not promoted as an available mode.
+- `apps/desktop/src/workbench.ts` and `apps/desktop/README.md`: Claude/Codex, repositories, worktrees, saved turns, files, diffs and terminal; paired-computer execution continues when the desktop window closes.
+- Mobile/watch availability follows the user’s coming-soon requirement, not unfinished screens or old roadmap entries.
+
+`desktop-app.png` is the actual desktop React renderer from source base `4b6d3019`, captured on macOS in Chrome at 1440 × 900 CSS pixels, 2× density, dark theme and 100% zoom. The synthetic Fieldnotes repository, account, filenames and saved conversation are fixture data. The capture does not verify a live agent execution or native Electron window; no product UI was rebuilt or overpainted for it. `apps/desktop/scripts/website-capture.mjs` reproduces the capture after building the renderer. It uses an isolated browser profile and never opens the installed app’s personal data.
 
 The form demonstrates email validity, device selection and a clear preview response. It never sends or stores the address and never claims an invitation was sent. Production should only show a successful request after durable server acceptance, retain input on failure, explain retry, and distinguish a request from an actual TestFlight or Google Play invitation. Apple Watch access should be coordinated with the iPhone/TestFlight distribution path. Review the published privacy notice against the final collection behavior before enabling it.
 
 ## Verification
 
-Headless Chrome on this Mac, 3 December 2026: images and local font loading; no horizontal overflow at 320, 390, 768 and 1440 CSS pixels; invalid email handling; missing and multiple platform selection; honest form response; download preview feedback; skip-link focus; reduced-motion behavior. Full-page desktop and phone captures were visually inspected. This is browser verification of a design prototype, not native app, screen-reader, live signup, installer or production-release acceptance.
+Headless Chrome on this Mac, 3 December 2026: images and local font loading; no horizontal overflow at 320, 390, 768 and 1440 CSS pixels; invalid email handling; missing and multiple platform selection; honest form response; three live download destinations; skip-link focus; reduced-motion behavior. Full-page desktop and phone captures were visually inspected. This is browser verification of a design prototype, not native app, screen-reader, live signup, installer or production-release acceptance.
 
 ![Desktop design](desktop.png)
 
