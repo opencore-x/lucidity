@@ -30,6 +30,7 @@ test('shows the Windows preview and keeps draft Mac downloads off the product pa
   assert.match(html, /windows-tester\/Lucidity-Build-0\.3\.0-windows-x64\.exe/);
   assert.match(html, /The Windows preview is unsigned/);
   assert.doesNotMatch(html, /\.dmg/);
+  assert.doesNotMatch(html, /<dialog|data-mac-download aria-haspopup/);
 
   process.env.LUCIDITY_MAC_DOWNLOADS_ENABLED = '1';
   const published = await router.request('https://lucidity.build/about');
@@ -37,6 +38,10 @@ test('shows the Windows preview and keeps draft Mac downloads off the product pa
   for (const arch of ['arm64', 'x64']) {
     assert.ok(publishedHtml.includes(`/desktop-v0.3.0/Lucidity-Code-0.3.0-darwin-${arch}.dmg`));
   }
+  assert.equal(publishedHtml.match(/<dialog id="mac-download-dialog"/g)?.length, 1);
+  const nonce = published.headers.get('Content-Security-Policy')!.match(/'nonce-([^']+)'/)![1];
+  assert.ok(publishedHtml.includes(`<script nonce="${nonce}">`));
+  assert.ok(publishedHtml.includes('class="mac-download-fallback"'));
 });
 
 test('Cloudflare Web Analytics only runs on the .build product page with a valid site token', async (t) => {

@@ -6,7 +6,7 @@ import {
   escapeSetupHtml,
   PAIRING_WEB_ORIGIN,
 } from '@lucidity/shared';
-import { desktopDownloads } from './desktopDownloads.js';
+import { desktopDownloads, desktopDownloadAssets } from './desktopDownloads.js';
 
 export function clerkFrontend(key: string): string {
   if (!/^pk_(test|live)_[A-Za-z0-9_=\-]+$/.test(key))
@@ -325,10 +325,10 @@ function renderPage(c: Context) {
 
   return c.html(
     setupPage(
-      body.replace('</section></main>', desktopDownloads({ hidden: true, prominent: true }) + setupGuide + '</section></main>'),
+      body.replace('</section></main>', desktopDownloads({ hidden: true }) + setupGuide + '</section></main>'),
       approvalScript,
       nonce,
-      `<style nonce="${nonce}">#account{border-bottom:1px solid var(--line);margin-bottom:24px;padding-bottom:4px}#account-identity{font-size:14px;font-weight:600;overflow-wrap:anywhere;margin:0}.account-actions{display:flex;gap:20px;flex-wrap:wrap}.account-actions button{font-size:14px}</style><script nonce="${nonce}" defer crossorigin="anonymous" src="${origin}/npm/@clerk/ui@1/dist/ui.browser.js"></script><script nonce="${nonce}" defer crossorigin="anonymous" data-clerk-publishable-key="${escapeSetupHtml(key)}" src="${origin}/npm/@clerk/clerk-js@6/dist/clerk.browser.js"></script>`,
+      `${desktopDownloadAssets(nonce)}<style nonce="${nonce}">#account{border-bottom:1px solid var(--line);margin-bottom:24px;padding-bottom:4px}#account-identity{font-size:14px;font-weight:600;overflow-wrap:anywhere;margin:0}.account-actions{display:flex;gap:20px;flex-wrap:wrap}.account-actions button{font-size:14px}</style><script nonce="${nonce}" defer crossorigin="anonymous" src="${origin}/npm/@clerk/ui@1/dist/ui.browser.js"></script><script nonce="${nonce}" defer crossorigin="anonymous" data-clerk-publishable-key="${escapeSetupHtml(key)}" src="${origin}/npm/@clerk/clerk-js@6/dist/clerk.browser.js"></script>`,
       'website',
     ),
   );
