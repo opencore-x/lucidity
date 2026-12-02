@@ -115,7 +115,7 @@ async function manage(view) {
   if (!current(view)) return;
   box.innerHTML = computers.length
     ? '<p class="eyebrow">Your connections</p><h1>Connected computers</h1><p class="lead">Manage the computers you’ve authorized for this account.</p><div class="manage"></div>'
-    : '<p class="eyebrow">Your first connection</p><h1>Connect your<br>computer.</h1><p class="lead">Install Lucidity on your computer and link it to the account you use on your phone.</p><div class="manage"></div>';
+    : '<p class="eyebrow">Your first connection</p><h1>Connect your<br>computer.</h1><p class="lead">Download Lucidity Build, then open the app and follow the setup steps to connect this computer.</p><div class="manage"></div>';
   const list = box.querySelector('.manage');
   for (const computer of computers) {
     const card = document.createElement('div'); card.className = 'card';
@@ -216,7 +216,7 @@ async function renderAccount(force = false) {
     const pending = status === 'pending';
     const finishing = status === 'active' || (!session && !!user);
     const title = pending ? 'Finish signing in' : finishing ? 'Finishing sign-in…' : 'Sign in to Lucidity';
-    const detail = pending ? 'Complete the remaining steps below.' : finishing ? 'Waiting for your browser session.' : 'Use the same account you use on your phone.';
+    const detail = pending ? 'Complete the remaining steps below.' : finishing ? 'Waiting for your browser session.' : 'Connect a computer or manage the ones already linked to your account.';
     const restartLink = pending || status === 'active' ? '<a class="secondary" id="restart-sign-in">Start sign-in again</a>' : '';
     box.innerHTML = '<p class="eyebrow">Your Lucidity account</p><h1>' + title + '</h1><p class="lead" role="status">' + detail + '</p><div class="actions"><button class="secondary" id="reload-sign-in" type="button">Reload sign-in</button>' + restartLink + '</div>';
     if (restartLink) box.querySelector('#restart-sign-in').href = pairingLink(signOutPath);
@@ -252,7 +252,12 @@ function updateAccount() { void renderAccount().catch(signInError); }
 window.addEventListener('load', async () => {
   try {
     if (!window.Clerk) return signInError();
-    await Clerk.load({ui:{ClerkUI:window.__internal_ClerkUICtor}});
+    await Clerk.load({ui:{ClerkUI:window.__internal_ClerkUICtor}, appearance:{variables:{
+      colorPrimary:'#c3e5cb', colorPrimaryForeground:'#18291e', colorBackground:'#171b18',
+      colorForeground:'#f3f4ee', colorMutedForeground:'#a5afa8', colorInput:'#101211',
+      colorInputForeground:'#f3f4ee', colorNeutral:'#f3f4ee', colorBorder:'#303631',
+      colorMuted:'#1c221e', colorDanger:'#ffb2a8', fontFamily:'Geist, system-ui, sans-serif', borderRadius:'6px'
+    }}});
     if (returning && code) {
       sessionStorage.removeItem(storageKey);
       history.replaceState(null, '', pairingLink(pairingPath));
@@ -273,18 +278,19 @@ window.addEventListener('pageshow', event => { if (event.persisted) location.rel
 const router = new Hono();
 const setupGuide = `<section id="setup-guide" aria-labelledby="setup-title" hidden>
 <h2 id="setup-title">Start on your computer</h2>
-<p>Your phone works on its own. Connect a computer to add AI conversations and local tools.</p>
+<p>Open Lucidity Build and sign in. Choose <strong>Set up this computer</strong> to connect your repositories and AI providers, or choose a computer you have already connected.</p>
+<details><summary>Set up with the command line</summary>
 <ol class="details">
 <li>Install <a href="https://nodejs.org/en/download">Node.js 22.13 or newer</a>. On Windows, install <a href="https://git-scm.com/downloads/win">Git for Windows</a>, including Git Bash, for Claude and local coding.</li>
 <li>Open PowerShell on Windows or Terminal on macOS/Linux and run these commands, one at a time:
 <pre style="white-space:pre-wrap;overflow-wrap:anywhere"><code>npm install -g @opencorelabs/lucidity@latest
 lucidity setup</code></pre></li>
-<li>In the setup window, choose <strong>Connect my account</strong>. Sign in with the same Lucidity account as your phone, match the displayed code, and approve your computer. Setup includes the code in the link automatically.</li>
+<li>In the setup window, choose <strong>Connect my account</strong>. Sign in with your Lucidity account, match the displayed code, and approve your computer. Setup includes the code in the link automatically.</li>
 <li>Return to the setup window, choose a signed-in AI provider, and finish. To add Lucidity tools to your own Claude Code or Codex sessions, select that app under <strong>Make it yours</strong>.</li>
 </ol>
-<p class="fine">Keep the terminal open while using AI on Windows. On your phone, open <strong>Connect a computer</strong> to check its status.</p>
+<p class="fine">Keep the terminal open while using the command-line agent on Windows.</p>
 <details><summary>Updating an existing installation</summary><p>Stop the foreground agent with Ctrl+C, then run:</p><pre style="white-space:pre-wrap;overflow-wrap:anywhere"><code>npm install -g @opencorelabs/lucidity@latest
-lucidity --deliver stdout</code></pre><p class="fine">Your connection and settings stay saved. If you installed the macOS background agent, run <code>lucidity install</code> after updating to restart it.</p></details>
+lucidity --deliver stdout</code></pre><p class="fine">Your connection and settings stay saved. If you installed the macOS background agent, run <code>lucidity install</code> after updating to restart it.</p></details></details>
 </section>`;
 function renderPage(c: Context) {
   c.header('Cache-Control', 'no-store');
@@ -310,20 +316,20 @@ function renderPage(c: Context) {
     'Content-Security-Policy',
     `default-src 'self'; script-src 'nonce-${nonce}' 'strict-dynamic'; style-src 'self' 'unsafe-inline'; img-src 'self' data: https:; font-src 'self' data: https:; connect-src 'self' ${origin} https://*.clerk.com https://*.clerk.accounts.dev; frame-src ${origin} https://*.clerk.com https://*.clerk.accounts.dev https://challenges.cloudflare.com; frame-ancestors 'none'; base-uri 'none'; form-action 'self'`,
   );
-  const body = `<main class="frame"><aside class="rail"><span class="tiny">Connect a computer</span><h2>A little setup.<br>A lot of possibility.</h2>${setupIllustration}<p class="rail-note">Your tasks stay with you. Your computer brings the AI.</p></aside><section class="content">
+  const body = `<main class="frame"><aside class="rail"><span class="tiny">Connect a computer</span><h2>Your workspace.<br>Ready when you are.</h2>${setupIllustration}<p class="rail-note">Link your computer to Lucidity to work with your repositories and AI providers.</p></aside><section class="content">
 <div id="account" role="region" aria-label="Browser account" hidden>
   <p id="account-identity"></p>
   <div class="account-actions"><button class="secondary" id="switch-account" type="button">Use another account</button><button class="secondary" id="open-sign-out" type="button">Sign out</button></div>
 </div>
 <div id="body"><p class="eyebrow">A secure connection</p><h1>Welcome back.</h1><p class="lead" role="status">Getting your sign-in ready…</p></div><div id="sign-in" hidden></div><div id="error" class="notice error" role="alert" hidden></div></section></main>`;
-  const legalLinks = '<nav class="fine" aria-label="About Lucidity"><a href="/about">About Lucidity</a> · <a href="/privacy">Privacy</a> · <a href="/terms">Terms</a></nav>';
+
   return c.html(
     setupPage(
-      body.replace('</section></main>', desktopDownloads({ hidden: true }) + setupGuide + legalLinks + '</section></main>'),
+      body.replace('</section></main>', desktopDownloads({ hidden: true, prominent: true }) + setupGuide + '</section></main>'),
       approvalScript,
       nonce,
       `<style nonce="${nonce}">#account{border-bottom:1px solid var(--line);margin-bottom:24px;padding-bottom:4px}#account-identity{font-size:14px;font-weight:600;overflow-wrap:anywhere;margin:0}.account-actions{display:flex;gap:20px;flex-wrap:wrap}.account-actions button{font-size:14px}</style><script nonce="${nonce}" defer crossorigin="anonymous" src="${origin}/npm/@clerk/ui@1/dist/ui.browser.js"></script><script nonce="${nonce}" defer crossorigin="anonymous" data-clerk-publishable-key="${escapeSetupHtml(key)}" src="${origin}/npm/@clerk/clerk-js@6/dist/clerk.browser.js"></script>`,
-      'light',
+      'website',
     ),
   );
 }

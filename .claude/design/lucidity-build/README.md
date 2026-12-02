@@ -48,3 +48,33 @@ Headless Chrome on this Mac, 3 December 2026: images and local font loading; no 
 ![Desktop design](desktop.png)
 
 ![Phone design](mobile.png)
+
+
+## Matching public pages
+
+The API source now applies the same charcoal/mint palette, Geist typography,
+standalone head and separate footer wordmark to `/about`, `/privacy`, `/terms`,
+`/connect-computer` (including return/sign-out), invitation landings and task/comment
+links. Privacy and terms text is unchanged. Local daemon setup keeps its existing
+system theme. Hosted pages load the licensed Geist file from `/assets/geist.woff2`;
+`apps/api/assets` is included by the existing API release archive.
+
+The pairing page leads with desktop installation and puts the optional CLI
+instructions in a disclosure. Download destinations and the Mac release gate are
+unchanged. Account switching, code handling and approval logic retain their
+existing behavior. Clerk receives the website color/font variables.
+
+Verification on 3 December 2026: shared/API TypeScript builds; 23 focused API tests
+covering account switching, late responses, return/sign-out, pairing expiration,
+recovery, download gating, analytics, font delivery, escaped invitation content
+and exact task/comment deep links. Browser fixtures checked About, Privacy, Terms,
+invitation/task pages, connected/empty/signed-out states, approval, expiry and
+errors at 320, 390, 768 and 1440 CSS pixels. Font loading, CSP, horizontal overflow,
+approval success and heading focus, transient failure/retry and Reduced Motion
+passed. The captures below use synthetic accounts in the actual route HTML.
+External Clerk authentication is mocked, so the live widget and OAuth flows still
+need a staging check before release. These source changes have not been deployed.
+
+![Pairing page on desktop](connect-desktop.png)
+
+![Connection approval on phone](connect-mobile.png)

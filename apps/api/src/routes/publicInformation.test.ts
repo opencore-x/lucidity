@@ -5,6 +5,17 @@ import router from './publicInformation.js';
 const token = '0123456789abcdef0123456789abcdef';
 const tokenVariable = 'CLOUDFLARE_WEB_ANALYTICS_TOKEN';
 
+test('website font is served from the release assets with the correct type', async () => {
+  const response = await router.request('/assets/geist.woff2');
+  assert.equal(response.status, 200);
+  assert.equal(response.headers.get('Content-Type'), 'font/woff2');
+  assert.equal(response.headers.get('X-Content-Type-Options'), 'nosniff');
+  const bytes = Buffer.from(await response.arrayBuffer());
+  assert.equal(bytes.subarray(0, 4).toString(), 'wOF2');
+  const page = await router.request('/privacy');
+  assert.match(page.headers.get('Content-Security-Policy') ?? '', /font-src 'self'/);
+});
+
 test('shows the Windows preview and keeps draft Mac downloads off the product page', async (t) => {
   const original = process.env.LUCIDITY_MAC_DOWNLOADS_ENABLED;
   t.after(() => {

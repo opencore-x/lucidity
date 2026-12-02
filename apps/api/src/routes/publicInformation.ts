@@ -1,4 +1,5 @@
 import { randomBytes } from 'node:crypto';
+import { readFile } from 'node:fs/promises';
 import { Hono } from 'hono';
 import { setupPage } from '@lucidity/shared';
 import { desktopDownloads } from './desktopDownloads.js';
@@ -8,11 +9,12 @@ const analyticsScript = 'https://static.cloudflareinsights.com/beacon.min.js';
 // Public product and policy information must remain readable without signing in.
 const pages = {
   about: {
-    title: 'Your tasks, projects, and ideas. One place.',
-    intro: '<p class="lead">Lucidity brings your work into focus across your phone and computer.</p>',
-    body: `<h2>Keep your day together</h2><p>Capture tasks and ideas, organize projects, keep a journal, and collaborate with the people you choose.</p>
-<h2>Bring your own AI</h2><p>Connect your computer to use supported AI providers from your phone. You choose the provider and authorize the connection.</p>
-<h2>One account across your devices</h2><p>Your Lucidity account connects your saved work and authorized computers.</p>
+    title: 'Plan the work. Build with context.',
+    intro: '<p class="lead">Tasks, projects and AI-assisted development in one app. Organize what needs doing, build with Claude or Codex, and review the result without losing the thread.</p>',
+    body: `<h2>A home for your projects</h2><p>Break work into tasks, organize it by project, and keep track of what comes next. Bring the plan and the work together.</p>
+<h2>From a task to a working change</h2><p>Use Claude or Codex on your connected computer. Give each piece of work its own worktree and conversation, then review files and changes in the same workspace.</p>
+<h2>Pick up with the context</h2><p>Return to saved conversations and worktree history. Your connected computer keeps work running when you close the desktop window.</p>
+<h2>Coming to more of your day</h2><p>iPhone, iPad, Android and Apple Watch are coming soon through early previews.</p>
 <div class="actions"><a class="primary" href="/connect-computer">Connect your computer →</a></div>`,
   },
   privacy: {
@@ -54,6 +56,13 @@ const pages = {
 } as const;
 
 const router = new Hono();
+router.get('/assets/geist.woff2', async (c) => {
+  const font = await readFile(new URL('../../assets/Geist.woff2', import.meta.url));
+  c.header('Content-Type', 'font/woff2');
+  c.header('Cache-Control', 'public, max-age=86400');
+  c.header('X-Content-Type-Options', 'nosniff');
+  return c.body(font);
+});
 for (const [path, page] of Object.entries(pages)) {
   router.get(`/${path}`, (c) => {
     const nonce = randomBytes(18).toString('base64');
@@ -69,10 +78,10 @@ for (const [path, page] of Object.entries(pages)) {
     c.header('Cache-Control', 'public, max-age=300');
     c.header(
       'Content-Security-Policy',
-      `default-src 'none'; style-src 'nonce-${nonce}'; script-src 'nonce-${nonce}'${scriptSource};${connectPolicy} img-src data:; base-uri 'none'; frame-ancestors 'none'`,
+      `default-src 'none'; style-src 'nonce-${nonce}'; script-src 'nonce-${nonce}'${scriptSource};${connectPolicy} font-src 'self'; img-src data:; base-uri 'none'; frame-ancestors 'none'`,
     );
     const intro = 'intro' in page ? page.intro + desktopDownloads({ prominent: true }) : '';
-    const body = `<main class="frame public-info"><article class="content"><p class="eyebrow">Lucidity</p><h1>${page.title}</h1>${intro}${page.body}<nav class="actions" aria-label="About Lucidity"><a href="/about">About</a><a href="/privacy">Privacy</a><a href="/terms">Terms</a><a href="mailto:dev@opencore.in">Contact</a></nav></article></main>`;
+    const body = `<main class="frame public-info"><article class="content"><p class="eyebrow">Lucidity</p><h1>${page.title}</h1>${intro}${page.body}</article></main>`;
     const html = setupPage(
       body,
       '',
@@ -86,7 +95,7 @@ for (const [path, page] of Object.entries(pages)) {
 #desktop-downloads .fine{margin:10px 0 8px}
 @media(max-width:600px){#desktop-downloads .download-button{width:100%;justify-content:flex-start}}
 </style>`,
-      'light',
+      'website',
     ).replace(
       '<title>Connect your computer · Lucidity</title>',
       `<title>${page.title} · Lucidity</title>`,
