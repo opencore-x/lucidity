@@ -175,6 +175,10 @@ async function fixture(navigation = false, imagePreviews = false, resume = 'cano
           workspaceRevision++;
           broadcast({ kind: 'workspace-update', computerId: computer, snapshot: { workers, scope: workspaceScope() } });
           reply({ kind: 'workspaces', snapshot: { workers: workers.filter(worker => worker.repoId === command.repoId), scope: workspaceScope([command.repoId]) } });
+        } else if (command.action === 'rename') {
+          const worker = workers.find(worker => worker.workerId === command.workerId && worker.repoId === command.repoId)!;
+          worker.title = command.title.trim(); workspaceRevision++;
+          reply({ kind: 'workspaces', snapshot: { workers, scope: workspaceScope() } });
         } else if (command.action === 'list') reply({ kind: 'workspaces', snapshot: { workers, scope: workspaceScope(), ...(navigation ? { openedCheckouts: [...openedCheckouts] } : {}) } });
         else if (command.action === 'model-settings' || command.action === 'save-model-settings') {
           if (command.modelPreferences) preferences.set(command.provider, command.modelPreferences);
@@ -3200,5 +3204,42 @@ for (const delivered of [true, false]) test(`a correction whose reply is lost ${
     const errors = d.events.filter(event => event.type === 'hostError');
     assert.deepEqual(errors.map((event: any) => [event.settled, /didn’t confirm your correction/.test(event.message)]), delivered ? [] : [[true, true]]);
     assert.ok(!errors.some((event: any) => /has not confirmed steer/.test(event.message)));
+  } finally { await f.close(); }
+});
+
+for (const landed of [true, false]) test(`a worktree whose creation reply is lost ${landed ? 'opens once the computer shows it' : 'is reported once if it never appears'}`, async () => {
+  const f = await fixture(true);
+  try {
+    const d = f.desktop(); await until(() => !!d.current() && !d.current().historyLoading);
+    d.client.takeControl(); await until(() => !!d.current().canSend);
+    const request = d.client.request.bind(d.client);
+    d.client.request = async input => {
+      if (input.kind === 'workspaces' && input.command.action === 'create') {
+        if (landed) await request(input);
+        throw new RoomRequestTimeoutError(input);
+      }
+      return request(input);
+    };
+    const created = d.workbench.call('newTask', { workspaceId: d.current().id });
+    if (!landed) { await assert.rejects(created, /worktree wasn’t created/); return; }
+    const snapshot = await created as Snapshot;
+    assert.ok(snapshot.workspaces.find(workspace => workspace.id === snapshot.activeId)?.isolated, 'the new worktree is open');
+    assert.ok(!d.events.some(event => event.type === 'hostError'));
+  } finally { await f.close(); }
+});
+
+test('a rename whose reply is lost settles once the new name shows up', async () => {
+  const f = await fixture(true);
+  try {
+    const d = f.desktop(); await until(() => !!d.current() && !d.current().historyLoading);
+    d.client.takeControl(); await until(() => !!d.current().canSend);
+    const created = await d.workbench.call('newTask', { workspaceId: d.current().id }) as Snapshot;
+    const request = d.client.request.bind(d.client);
+    d.client.request = async input => {
+      if (input.kind === 'workspaces' && input.command.action === 'rename') { await request(input); throw new RoomRequestTimeoutError(input); }
+      return request(input);
+    };
+    await d.workbench.call('renameWorkspace', { workspaceId: created.activeId, title: 'Better name' });
+    assert.equal(d.workbench.snapshot.workspaces.find(workspace => workspace.id === created.activeId)?.name, 'Better name');
   } finally { await f.close(); }
 });
