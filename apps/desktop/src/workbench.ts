@@ -1,5 +1,6 @@
 import { AttachmentReadCommandSchema, AttachmentReadResultSchema, type AttachmentReadCommand, type AttachmentReadResult, type FileUploadCommand, type FileUploadReceipt, WORKTREE_UNAVAILABLE_CODE } from '@lucidity/shared';
 import { computerIssue } from './workbenchNotices.js';
+import { settleLostReply } from './lostReply.js';
 import { CONTROL_UNAVAILABLE_MESSAGE } from './errorText.js';
 import { uuidv7 } from 'uuidv7';
 import { createHash } from 'node:crypto';
@@ -568,6 +569,11 @@ export class RemoteWorkbench {
     }
     if (epoch !== this.epoch || client !== this.connection.client) throw new Error('The connection changed. Reopen the conversation.');
     return response;
+  }
+  /** Read a change back after its reply was lost; see settleLostReply. */
+  private settle(error: unknown, landed: () => Promise<boolean>, failure: string): Promise<void> {
+    const epoch = this.epoch;
+    return settleLostReply(error, landed, failure, { retryMs: this.deliveryOptions.retryMs, stopped: () => this.closed || epoch !== this.epoch });
   }
   private async command(command: WorkspaceCommand): Promise<SavedWorkspace> {
     const response = await this.request({ id: uuidv7(), kind: 'workspaces', command });
@@ -1183,8 +1189,22 @@ export class RemoteWorkbench {
         throw new Error('Update Lucidity on your computer to clone repositories from here.');
       const plan = args.plan === true;
       if (!plan) this.requireControl();
-      const response = await this.request({ id: uuidv7(), kind: 'clone-repository', source: String(args.source ?? ''),
-        ...(typeof args.root === 'string' ? { root: args.root } : {}), ...(plan ? { plan: true } : {}) });
+      const source = String(args.source ?? ''), root = typeof args.root === 'string' ? { root: args.root } : {};
+      let response: HarnessResponse;
+      try { response = await this.request({ id: uuidv7(), kind: 'clone-repository', source, ...root, ...(plan ? { plan: true } : {}) }); }
+      catch (error) {
+        // A long clone can outlast the reply; the repository appearing is the answer.
+        let landed: HarnessResponse | undefined;
+        await this.settle(error, async () => {
+          const preview = await this.request({ id: uuidv7(), kind: 'clone-repository', source, ...root, plan: true });
+          if (preview.kind !== 'clone-repository' || !preview.plan.repoId) return false;
+          await this.refresh();
+          if (!this.snapshot.workspaces.some(workspace => workspace.repoId === preview.plan.repoId)) return false;
+          landed = { ...preview, cloned: true };
+          return true;
+        }, 'The repository wasn’t cloned. Try again.');
+        response = landed!;
+      }
       if (response.kind !== 'clone-repository') throw new Error('The computer returned an unexpected clone response.');
       if (!response.cloned) return { plan: response.plan };
       await this.refresh();
@@ -1330,12 +1350,25 @@ export class RemoteWorkbench {
       this.requireControl();
       if (!entry.workspace.isolated) throw new Error('Main keeps its name.');
       if (typeof args.title !== 'string') throw new Error('Enter a worktree name.');
-      this.applyList(await this.command({ action: 'rename', ...this.scope(entry), title: args.title }));
+      const title = args.title;
+      try { this.applyList(await this.command({ action: 'rename', ...this.scope(entry), title })); }
+      catch (error) {
+        await this.settle(error, async () => {
+          const saved = await this.command({ action: 'list', repoId: entry.workspace.repoId });
+          this.applyList(saved);
+          return saved.workers.some(worker => worker.workerId === entry.workspace.workerId && worker.title === title.trim());
+        }, 'The worktree wasn’t renamed. Try again.');
+      }
     }
     else if (method === 'refreshWorkspaceName') {
       this.requireControl();
       if (!entry.workspace.isolated || !entry.workspace.workerId) throw new Error('Main keeps its name.');
-      this.applyList(await this.command({ action: 'refresh-title', ...this.scope(entry) }));
+      try { this.applyList(await this.command({ action: 'refresh-title', ...this.scope(entry) })); }
+      catch (error) {
+        // A suggested name is cosmetic: show whatever the computer has now.
+        await this.settle(error, async () => { this.applyList(await this.command({ action: 'list', repoId: entry.workspace.repoId })); return true; },
+          'Couldn’t refresh the worktree name. Try again.');
+      }
     }
     else if (method === 'archiveWorkspace') {
       this.requireControl();
@@ -1372,7 +1405,16 @@ export class RemoteWorkbench {
       const workerId = uuidv7();
       this.creatingWorker = { workerId, from: this.activeId };
       try {
-        const saved = await this.command({ action: 'create', repoId: entry.workspace.repoId, workerId });
+        let saved: SavedWorkspace;
+        try { saved = await this.command({ action: 'create', repoId: entry.workspace.repoId, workerId }); }
+        catch (error) {
+          let found: SavedWorkspace | undefined;
+          await this.settle(error, async () => {
+            found = await this.command({ action: 'list', repoId: entry.workspace.repoId });
+            return found.workers.some(item => item.workerId === workerId);
+          }, 'The worktree wasn’t created. Try again.');
+          saved = found!;
+        }
         this.applyList(saved); const worker = saved.workers.find((item) => item.workerId === workerId);
         if (!worker) throw new Error('The computer did not confirm this worktree. Refresh repositories before trying again.');
         const id = this.workspaceId(worker.repoId, worker.workerId);
@@ -1398,7 +1440,13 @@ export class RemoteWorkbench {
       const values = args as unknown as Requests['settings']['input'];
       if (values.permissionMode !== 'auto') throw new Error('The paired computer uses automatic approval review.');
       const preferences = WorkspaceModelPreferencesSchema.parse({ provider: values.provider, model: values.model, effort: values.effort });
-      await this.command({ action: 'save-model-settings', ...this.scope(entry), provider: preferences.provider, modelPreferences: preferences });
+      try { await this.command({ action: 'save-model-settings', ...this.scope(entry), provider: preferences.provider, modelPreferences: preferences }); }
+      catch (error) {
+        await this.settle(error, async () => {
+          const saved = (await this.command({ action: 'model-settings', ...this.scope(entry), provider: preferences.provider })).modelPreferences;
+          return saved?.model === preferences.model && saved.effort === preferences.effort;
+        }, 'The settings weren’t saved. Try again.');
+      }
       entry.preferencesRevision = (entry.preferencesRevision ?? 0) + 1;
       if (preferences.provider !== this.provider(entry)) entry.providerChoice = preferences.provider;
       else entry.providerChoice = undefined;
@@ -1486,7 +1534,14 @@ export class RemoteWorkbench {
       this.requireControl(entry);
       const view = this.project(entry);
       if (!view.activeId || !view.approvals.some((a) => a.id === args.approvalId)) throw new Error('This approval is no longer pending.');
-      const response = await this.request({ id: uuidv7(), kind: 'permission', targetId: view.activeId, approvalId: String(args.approvalId), decision: args.allow === true ? 'allow' : 'deny' });
+      const approvalId = String(args.approvalId);
+      let response: HarnessResponse;
+      try { response = await this.request({ id: uuidv7(), kind: 'permission', targetId: view.activeId, approvalId, decision: args.allow === true ? 'allow' : 'deny' }); }
+      catch (error) {
+        await this.settle(error, async () => { await this.history(entry); return !this.project(entry).approvals.some(a => a.id === approvalId); },
+          'Your computer didn’t receive that answer. Choose again.');
+        response = { kind: 'control', requestId: approvalId, accepted: true };
+      }
       if (response.kind !== 'control' || !response.accepted) throw new Error(response.kind === 'control' ? response.message ?? 'The computer did not accept this action.' : 'Unexpected control response.');
       await this.history(entry);
     } else if (method === 'setQueuePaused') {
