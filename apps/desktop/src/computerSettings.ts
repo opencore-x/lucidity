@@ -8,6 +8,7 @@ import {
 } from '@lucidity/shared';
 import type { WorkbenchConnection } from './workbench.js';
 import { CONTROL_UNAVAILABLE_MESSAGE } from './errorText.js';
+import { settleLostReply } from './lostReply.js';
 
 export interface ComputerSettingsState {
   computerId: string;
@@ -93,7 +94,19 @@ export class ComputerSettingsService {
           throw Error('Computer settings changed on another device. Reload settings before saving.');
         }
       }
-      result = ConfigResponseSchema.parse(await request({ id: uuidv7(), kind: 'setConfig', patch: args.patch, restart: args.restart }));
+      try { result = ConfigResponseSchema.parse(await request({ id: uuidv7(), kind: 'setConfig', patch: args.patch, restart: args.restart })); }
+      catch (error) {
+        // A restart or slow write can lose the reply; the saved values are the answer.
+        await settleLostReply(error, async () => {
+          const saved = ConfigResponseSchema.parse(await request({ id: uuidv7(), kind: 'getConfig' }));
+          const matches = (Object.keys(args.patch) as (keyof DaemonConfigPatch)[]).every(field => field === 'capabilities'
+            ? Object.entries(args.patch.capabilities ?? {}).every(([capability, value]) =>
+              (saved.config.capabilities[capability as keyof typeof saved.config.capabilities] ?? false) === value)
+            : JSON.stringify(saved.config[field]) === JSON.stringify(args.patch[field]));
+          if (matches) result = saved;
+          return matches;
+        }, 'The computer settings weren’t saved. Try again.');
+      }
     }
     return { computerId: session.computerId, config: result.config, needsRestart: result.needsRestart, restarting: result.restarting } satisfies ComputerSettingsState;
   }
