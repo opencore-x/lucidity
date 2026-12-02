@@ -862,6 +862,9 @@ kbd {
 .inline-notice-text { overflow-wrap: anywhere; white-space: pre-wrap; }
 .inline-notice-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
 .inline-notice-actions button {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
   min-height: 28px;
   padding: 4px 10px;
   border: 1px solid var(--overlay-border);
