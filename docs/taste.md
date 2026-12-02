@@ -296,3 +296,13 @@ implementation's interpretation, pending review of the native result.
 The owner called the native result “Nearly perfect” and corrected the fan to
 curve toward the right edge like macOS. Keep its bottom item anchored above More,
 with the higher items bending right and the labels upright.
+
+## Website direction (3 December 2026, confirmed scope)
+
+The owner approved the dark website direction, then requested an actual desktop
+app capture for the main hero, the head mark used separately from the
+“lucidity + tick” wordmark, and copy based on the product’s real capabilities.
+Tasks and projects must be prominent: the owner explicitly described Lucidity
+as a project management tool with tasks and projects in one place. Carry the
+website theme into existing public pages such as `/connect-computer`.
+This feedback applies to the website; it does not replace native app branding.
