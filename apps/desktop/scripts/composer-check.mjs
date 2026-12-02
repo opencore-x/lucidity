@@ -180,7 +180,7 @@ connection.client = { watchTurn() {}, unwatchTurn() {}, send(request) {
 } };
 const workbench = new RemoteWorkbench(connection, event => {
   for (const response of clients) response.write(`data: ${JSON.stringify(event)}\n\n`);
-});
+}, undefined, { retryMs: 750 });
 // These fixtures exercise an existing account; onboarding has its own acceptance check.
 const bridge = `localStorage.setItem('desktop-onboarding:fixture', 'done'); const listeners = new Set(); new EventSource('/events').onmessage = event => { for (const listener of listeners) listener(JSON.parse(event.data)); };
 window.lucidityCode = { subscribe(listener) { listeners.add(listener); return () => listeners.delete(listener); },
@@ -1094,6 +1094,20 @@ try {
   holdAcceptance = false; confirmSend();
   await until(() => evaluate(`!document.querySelector('.message-delivery')`));
   console.log('PASS: pending messages show computer-specific sending/reconnect states and settle automatically after acceptance.');
+  holdAcceptance = true;
+  await workbench.call('send', { workspaceId: workbench.snapshot.activeId, text: 'Saved during a delivery failure' });
+  await evaluate(`document.querySelector('.composer-editor').focus()`);
+  await call('Input.insertText', { text: 'My next draft' });
+  await until(() => evaluate(`[...document.querySelectorAll('.message-delivery button')].some(button => button.textContent === 'Try again')`));
+  assert.equal(await evaluate(`document.querySelector('.send-button').disabled`), true);
+  assert.ok(await evaluate(`document.querySelector('.chat-panel').textContent.includes('Retry or remove the saved message above.')`));
+  await evaluate(`[...document.querySelectorAll('.message-delivery button')].find(button => button.textContent === 'Remove').click()`);
+  await until(() => evaluate(`!document.querySelector('.send-button').disabled && document.querySelector('.composer-editor').textContent === 'My next draft'`));
+  assert.equal(await evaluate(`Boolean(document.querySelector('.message-delivery'))`), false);
+  await evaluate(`document.querySelector('.composer-editor').focus(); window.getSelection().selectAllChildren(document.querySelector('.composer-editor'))`);
+  await key('Backspace', 'Backspace', 8);
+  holdAcceptance = false;
+  console.log('PASS: a stalled send offers recovery and removing it unlocks Send with the next draft intact.');
   const queuedHandoffText = 'Please review the handoff styling.\n\n' + Array.from({length:24},(_,i)=>`Review detail ${i+1}: preserve the original request and verify the result.`).join('\n');
   const handoffAt = Math.floor(Date.now()/60000)*60000 - 55*60000;
   const handoffPrefix = handoffAt.toString(16).padStart(12,'0');
@@ -1103,6 +1117,17 @@ try {
   queuedRuns.push(handoffRun);
   await workbench.refresh();
   await until(() => evaluate(`document.querySelector('.queue-message.agent-handoff')?.textContent.includes('Agent message · Desktop Distribution Implementation')`));
+  await evaluate(`document.querySelector('.queue-toggle').click()`);
+  holdAcceptance = true;
+  await workbench.call('send', { workspaceId: workbench.snapshot.activeId, text: 'Saved behind the current queue' });
+  await until(() => evaluate(`document.querySelector('.queue-heading-status')?.textContent.includes('Saved message needs attention')`));
+  assert.equal(await evaluate(`document.querySelector('.queue-toggle').getAttribute('aria-expanded')`), 'false');
+  await evaluate(`document.querySelector('.queue-toggle').click()`);
+  await until(() => evaluate(`!!document.querySelector('.queue-message[aria-busy="false"] .message-delivery button')`));
+  await evaluate(`[...document.querySelectorAll('.queue-message .message-delivery button')].find(button => button.textContent === 'Remove').click()`);
+  await until(() => evaluate(`!document.querySelector('.queue-message .message-delivery')`));
+  holdAcceptance = false;
+  console.log('PASS: a collapsed queue signals a failed send and offers recovery after expansion.');
   assert.equal(await evaluate(`document.querySelectorAll('.queue-message.agent-handoff .queue-actions button').length`), 3);
   assert.equal(await evaluate(`document.querySelector('.queue-message.agent-handoff time').textContent`),'55 min ago');
   assert.equal(await evaluate(`document.querySelector('.queue-message.agent-handoff .agent-handoff-origin').textContent`), 'Agent message · Desktop Distribution Implementation · 55 min ago');
