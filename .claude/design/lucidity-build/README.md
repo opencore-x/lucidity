@@ -78,3 +78,9 @@ need a staging check before release. These source changes have not been deployed
 ![Pairing page on desktop](connect-desktop.png)
 
 ![Connection approval on phone](connect-mobile.png)
+
+
+The mobile hero now scales the complete desktop image to the available width.
+It no longer uses a 760px image in a narrow scrolling crop; the image remains a
+link to the full-size capture. Image-container and page overflow checks pass at
+320, 390, 768 and 1440 CSS pixels.

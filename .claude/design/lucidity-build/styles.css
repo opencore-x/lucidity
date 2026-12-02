@@ -711,13 +711,6 @@ footer nav {
   .hero-actions {
     align-items: flex-start;
   }
-  .product-capture {
-    overflow: auto;
-  }
-  .product-capture img {
-    width: 760px;
-    max-width: none;
-  }
   figcaption {
     font-size: 9px;
     align-items: flex-start;
