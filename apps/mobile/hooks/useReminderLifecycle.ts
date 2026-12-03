@@ -27,6 +27,16 @@ export function useReminderLifecycle() {
       const key = response.notification.request.identifier;
       const data = response.notification.request.content.data ?? {};
       if (handled.has(key)) return;
+      if (data.kind === 'webhook-automation') {
+        try {
+          const account = await meApi.get();
+          if (!alive || !reminderAccountIs(userId) || handled.has(key)) return;
+          handled.add(key);
+          if (data.accountId === account.id) router.push('/notifications');
+          await Notifications.clearLastNotificationResponseAsync();
+        } catch { /* Keep the response available if the account could not be checked. */ }
+        return;
+      }
       if (data.kind === 'coding-progress') {
         try {
           const account = await meApi.get();
