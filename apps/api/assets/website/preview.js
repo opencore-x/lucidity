@@ -3,6 +3,7 @@
     const form = document.querySelector('#preview-form');
     const status = document.querySelector('#form-status');
     const button = form.querySelector('button[type="submit"]');
+    const buttonLabel = button.textContent.trim();
     let pending = false;
     form.addEventListener('submit', async (event) => {
       event.preventDefault();
@@ -29,6 +30,7 @@
             email: form.elements.email.value,
             platforms,
             consent: true,
+            willingToTest: form.elements.willingToTest.checked,
           }),
           signal: AbortSignal.timeout(15000),
         });
@@ -47,7 +49,7 @@
       } finally {
         pending = false;
         button.disabled = false;
-        button.textContent = 'Join early preview';
+        button.textContent = buttonLabel;
         form.removeAttribute('aria-busy');
       }
     });

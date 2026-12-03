@@ -5,6 +5,7 @@ import path from 'node:path';
 import assert from 'node:assert/strict';
 import { Hono } from 'hono';
 import { createEarlyPreviewRouter } from '../dist/routes/earlyPreview.js';
+import { resetRateLimits } from '../dist/lib/rateLimit.js';
 import information from '../dist/routes/publicInformation.js';
 import approval from '../dist/routes/computerApproval.js';
 import tasks from '../dist/routes/taskShareLanding.js';
@@ -160,6 +161,7 @@ return Response.json(scenario==='empty'?[]:[{id:'demo',name:'Studio Mac',created
   };
   const pages = [
     ['about', '/about'],
+    ['early-access', '/early-access'],
     ['privacy', '/privacy'],
     ['terms', '/terms'],
     ['task', '/task/01a18632-3af2-7971-99e0-9ef5dc9a5b37'],
@@ -178,6 +180,7 @@ return Response.json(scenario==='empty'?[]:[{id:'demo',name:'Studio Mac',created
     ]),
   ];
   for (const [name, route] of pages) {
+    resetRateLimits();
     await call('Emulation.setDeviceMetricsOverride', {
       width: 1440,
       height: 1000,
@@ -189,7 +192,7 @@ return Response.json(scenario==='empty'?[]:[{id:'demo',name:'Studio Mac',created
       ev('document.readyState==="complete" && !!document.querySelector("h1")'),
     );
     await ev('document.fonts.ready');
-    if (name === 'about') await ev('Promise.all(document.getAnimations().map(animation => animation.finished))');
+    if (name === 'about' || name === 'early-access') await ev('Promise.all(document.getAnimations().map(animation => animation.finished))');
     await new Promise((r) => setTimeout(r, 150));
     assert.equal(await ev('document.fonts.check("16px Geist")'), true);
     assert.deepEqual(await ev('__violations'), [], name + ' CSP');
@@ -212,7 +215,13 @@ return Response.json(scenario==='empty'?[]:[{id:'demo',name:'Studio Mac',created
       );
       if ([390, 1440].includes(width)) await shot(`public-${name}-${width}`);
     }
-    if (name === 'about') {
+    if (name === 'about' || name === 'early-access') {
+      const savedBefore = savedRequests.length;
+      assert.equal(await ev('document.querySelector("input[name=willingToTest]").checked'), false);
+      await ev('document.querySelector("input[name=willingToTest]").focus()');
+      await call('Input.dispatchKeyEvent', { type: 'keyDown', key: ' ', code: 'Space', windowsVirtualKeyCode: 32 });
+      await call('Input.dispatchKeyEvent', { type: 'keyUp', key: ' ', code: 'Space', windowsVirtualKeyCode: 32 });
+      assert.equal(await ev('document.querySelector("input[name=willingToTest]").checked'), true);
       await ev('document.querySelector("#email").value="not-an-email"');
       assert.equal(
         await ev('document.querySelector("#email").validity.valid'),
@@ -227,7 +236,7 @@ return Response.json(scenario==='empty'?[]:[{id:'demo',name:'Studio Mac',created
       );
       failSignup = true;
       await ev(
-        'document.querySelector("input[value=iOS]").checked=true;document.querySelector("input[value=Android]").checked=true;document.querySelector("#preview-form").requestSubmit()',
+        'document.querySelector("input[name=willingToTest]").checked=true;document.querySelector("input[value=iOS]").checked=true;document.querySelector("input[value=Android]").checked=true;document.querySelector("#preview-form").requestSubmit()',
       );
       assert.equal(
         await ev('document.querySelector("#preview-form button").disabled'),
@@ -253,14 +262,17 @@ return Response.json(scenario==='empty'?[]:[{id:'demo',name:'Studio Mac',created
         await ev('document.querySelector("#form-status").textContent'),
         /on the list/,
       );
-      assert.equal(savedRequests.length, 1);
-      assert.deepEqual(savedRequests[0], {
+      assert.equal(savedRequests.length, savedBefore + 1);
+      assert.deepEqual(savedRequests[savedBefore], {
         email: 'preview@example.com',
         platforms: ['iOS', 'Android'],
         consent: true,
+        willingToTest: true,
       });
       assert.equal(await ev('document.querySelector("#email").value'), '');
       assert.deepEqual(await ev('__violations'), [], 'Signup CSP');
+    }
+    if (name === 'about') {
       for (const width of [320, 390, 768, 1440]) {
         await call('Emulation.setDeviceMetricsOverride', {
           width,

@@ -538,6 +538,27 @@ form > label {
   min-height: 42px;
   color: var(--mint);
 }
+.tester-choice {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  margin: 0 0 24px;
+  cursor: pointer;
+  font-size: 14px;
+}
+.tester-choice input {
+  flex: 0 0 auto;
+  width: 18px;
+  height: 18px;
+  margin: 3px 0 0;
+  accent-color: var(--mint);
+}
+.tester-choice small {
+  display: block;
+  color: var(--muted);
+  font-size: 14px;
+  margin-top: 4px;
+}
 footer {
   border-top: 1px solid var(--line);
   min-height: 150px;

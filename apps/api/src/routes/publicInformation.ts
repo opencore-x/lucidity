@@ -2,19 +2,20 @@ import { randomBytes } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { Hono } from 'hono';
 import { setupPage } from '@lucidity/shared';
-import { marketingPage } from './marketingPage.js';
+import { earlyAccessPage, marketingPage } from './marketingPage.js';
 
 const analyticsScript = 'https://static.cloudflareinsights.com/beacon.min.js';
 
 // Public product and policy information must remain readable without signing in.
 const pages = {
   about: { title: 'Plan the work. Build with context.', body: '' },
+  'early-access': { title: 'Early access', body: '' },
   privacy: {
     title: 'Privacy policy',
     body: `<p class="fine">Updated 3 December 2026</p>
 <p>This policy describes what Lucidity’s website, phone, tablet and watch apps, and connected-computer software do with your information. For privacy questions or requests, contact the Lucidity team at <a href="mailto:dev@opencore.in">dev@opencore.in</a>.</p>
 <h2>The short version</h2><p>Lucidity has no advertising, does not track you across other apps or sites, and does not sell or rent your information. The public product page can use Cloudflare Web Analytics. The Lucidity apps include no analytics or crash-reporting kit. Your tasks, projects and messages are stored on Lucidity’s servers so they reach your devices and the people you share with. Notes and new Journal entries are files in your personal vault. Chat and coding with Lucid run on a computer you connect yourself. Task text goes to a hosted AI provider only after you allow it in the app.</p>
-<h2>Early preview requests</h2><p>If you join an early preview, we store the email address and device choices you submit, the date, and the invitation consent version. We use these to arrange preview access and related updates. Signing up does not create a Lucidity account or immediately send a TestFlight or Google Play invitation. Contact <a href="mailto:dev@opencore.in">dev@opencore.in</a> from that address to withdraw or ask us to delete your request. We keep the request until you withdraw or the preview program ends.</p>
+<h2>Early preview requests</h2><p>If you join an early preview, we store the email address and device choices you submit, the date, the invitation consent version, and whether you volunteer to test early builds and share feedback. We use these to arrange preview access and related updates. Signing up does not create a Lucidity account or immediately send a TestFlight or Google Play invitation. Contact <a href="mailto:dev@opencore.in">dev@opencore.in</a> from that address to withdraw or ask us to delete your request. We keep the request until you withdraw or the preview program ends.</p>
 <h2>Website analytics</h2><p>When enabled on the public product page at lucidity.build, Cloudflare Web Analytics measures page views, referring sites and page performance. Cloudflare’s analytics script does not use cookies or browser storage.</p>
 <h2>What Lucidity stores on its servers</h2><p>Your account: email, name, profile image, the handle and short bio you choose, and identifiers from your sign-in provider. Your work: tasks and their history, projects, milestones, comments, time and focus sessions, goals, habits, day plans, and requests. Collaboration: organizations, memberships, invitations (including the email addresses you invite), connections, direct and standup messages, blocks, and safety reports. Old Journal entries from the retired hosted service may remain until account deletion; new Journal entries are never stored here. Devices and access: the names of computers you connect, hashed API keys and device credentials, a push notification token for reminders and comment mentions, and your GitHub username with a sealed access credential if you connect GitHub. Lucidity does not store your IP address in its database and does not store audio.</p>
 <p>Hosted data is kept in Singapore, on DigitalOcean servers and a Neon database running in Amazon Web Services’ Singapore region. If you live elsewhere, your information is transferred there.</p>
@@ -82,7 +83,7 @@ for (const [path, page] of Object.entries(pages)) {
       token !== undefined &&
       /^[a-f0-9]{32}$/i.test(token);
     const scriptSource = analytics ? ` ${analyticsScript}` : '';
-    const connectPolicy = path === 'about' ? ` connect-src 'self'${analytics ? ' https://cloudflareinsights.com' : ''};` : '';
+    const connectPolicy = path === 'about' || path === 'early-access' ? ` connect-src 'self'${analytics ? ' https://cloudflareinsights.com' : ''};` : '';
     c.header('X-Content-Type-Options', 'nosniff');
     c.header('Cache-Control', 'public, max-age=300');
     c.header(
@@ -90,7 +91,7 @@ for (const [path, page] of Object.entries(pages)) {
       `default-src 'none'; style-src 'nonce-${nonce}'; script-src 'nonce-${nonce}'${scriptSource};${connectPolicy} font-src 'self'; img-src 'self' data:; base-uri 'none'; frame-ancestors 'none'; form-action 'none'`,
     );
     const body = `<main class="frame public-info"><article class="content"><p class="eyebrow">Lucidity</p><h1>${page.title}</h1>${page.body}</article></main>`;
-    const html = path === 'about' ? marketingPage(nonce) : setupPage(
+    const html = path === 'about' ? marketingPage(nonce) : path === 'early-access' ? earlyAccessPage(nonce) : setupPage(
       body,
       '',
       nonce,
