@@ -50,6 +50,16 @@ test('returns an honest retryable error without exposing storage errors', async 
   assert.doesNotMatch(await response.text(), /database|alex|on the list/);
 });
 
+test('accepts explicit tester preferences and preserves omission from older forms', async () => {
+  const saved: EarlyPreviewRequest[] = [];
+  const router = createEarlyPreviewRouter(async request => { saved.push(request); });
+  for (const choice of [true, false, undefined]) {
+    assert.equal((await post(router, { ...valid, willingToTest: choice })).status, 200);
+  }
+  assert.deepEqual(saved.map(request => request.willingToTest), [true, false, undefined]);
+  assert.equal((await post(router, { ...valid, willingToTest: 'yes' })).status, 400);
+});
+
 test('limits repeats by normalized address and has a global request ceiling', async () => {
   const router = createEarlyPreviewRouter(async () => {});
   for (let n = 0; n < 3; n++) assert.equal((await post(router)).status, 200);

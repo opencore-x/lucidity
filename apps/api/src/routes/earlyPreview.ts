@@ -9,6 +9,7 @@ const requestSchema = z.object({
   platforms: z.array(z.enum(['iOS', 'iPadOS', 'Android', 'watchOS'])).min(1).max(4)
     .transform(values => [...new Set(values)]),
   consent: z.literal(true),
+  willingToTest: z.boolean().optional(),
 }).strict();
 export type EarlyPreviewRequest = z.infer<typeof requestSchema>;
 
@@ -19,10 +20,15 @@ export function createEarlyPreviewRouter(save = async (request: EarlyPreviewRequ
     email: request.email,
     platforms: request.platforms,
     consentVersion: 'preview-invitations-2026-12-03',
+    willingToTest: request.willingToTest ?? false,
   }).onConflictDoUpdate({
     target: earlyPreviewRequests.email,
     // A retry is harmless, and a second device choice keeps the earlier choices.
-    set: { platforms: sql`ARRAY(SELECT DISTINCT unnest(${earlyPreviewRequests.platforms} || excluded.platforms) ORDER BY 1)` },
+    set: {
+      platforms: sql`ARRAY(SELECT DISTINCT unnest(${earlyPreviewRequests.platforms} || excluded.platforms) ORDER BY 1)`,
+      // Older forms omit this field; only an explicit choice changes the preference.
+      ...(request.willingToTest === undefined ? {} : { willingToTest: request.willingToTest }),
+    },
   });
 }) {
   const router = new Hono();
