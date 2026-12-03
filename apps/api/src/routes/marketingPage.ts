@@ -13,10 +13,20 @@ const asset = (file: string) =>
 const template = asset('index.html');
 const styles = asset('styles.css');
 const script = asset('preview.js');
+const previewForm = asset('preview-form.html');
+const earlyTemplate = asset('early-access.html');
+const earlyStyles = asset('early-access.css');
+
+export function earlyAccessPage(nonce: string): string {
+  return earlyTemplate
+    .replace('{{assets}}', `<style nonce="${nonce}">${styles}\n${earlyStyles}</style><script nonce="${nonce}">${script}</script>`)
+    .replace('{{previewForm}}', previewForm);
+}
 
 export function marketingPage(nonce: string): string {
   const macEnabled = process.env.LUCIDITY_MAC_DOWNLOADS_ENABLED === '1';
   return template
+    .replace('{{previewForm}}', previewForm)
     .replace(
       '{{assets}}',
       `<style nonce="${nonce}">${styles}</style>${desktopDownloadAssets(nonce)}<script nonce="${nonce}">${script}</script>`,
