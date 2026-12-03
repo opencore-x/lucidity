@@ -22,7 +22,7 @@ export const reminderDeliveries = pgTable('reminder_deliveries', {
   taskId: uuid('task_id').references(() => tasks.id, { onDelete: 'cascade' }),
   followupId: uuid('followup_id').references(() => lucidFollowups.id, { onDelete: 'cascade' }),
   occurrenceId: uuid('occurrence_id').references(() => taskOccurrences.id, { onDelete: 'cascade' }),
-  /** Mention alerts share the durable device queue; the chat copy never queues another push. */
+  /** Mentions have a task and notification. Webhook alerts have only a notification. */
   notificationId: uuid('notification_id').references(() => notifications.id, { onDelete: 'cascade' }),
   deliveryKey: varchar('delivery_key', { length: 150 }).notNull(),
   scheduledAt: timestamp('scheduled_at', { withTimezone: true }).notNull(),
@@ -37,7 +37,8 @@ export const reminderDeliveries = pgTable('reminder_deliveries', {
   receiptCheckedAt: timestamp('receipt_checked_at', { withTimezone: true }),
   lastError: varchar('last_error', { length: 200 }),
 }, (table) => [
-  check('reminder_deliveries_target', sql`num_nonnulls(${table.taskId}, ${table.followupId}) = 1 AND (${table.taskId} IS NOT NULL OR (${table.occurrenceId} IS NULL AND ${table.notificationId} IS NULL))`),
+  check('reminder_deliveries_target', sql`(${table.taskId} IS NOT NULL AND ${table.followupId} IS NULL) OR
+    (${table.taskId} IS NULL AND ${table.occurrenceId} IS NULL AND num_nonnulls(${table.followupId}, ${table.notificationId}) = 1)`),
   unique('reminder_deliveries_device_key').on(table.deviceId, table.deliveryKey),
   index('reminder_deliveries_queue_idx').on(table.state, table.nextAttemptAt),
 ]);

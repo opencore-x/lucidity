@@ -19,6 +19,7 @@ export * from './projectMembers.js';
 export * from './organizations.js';
 export * from './requests.js';
 export * from './notifications.js';
+export * from './webhookAutomations.js';
 export * from './connections.js';
 export * from './conversations.js';
 export * from './journal.js';
