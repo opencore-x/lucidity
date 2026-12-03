@@ -1,0 +1,63 @@
+<form id="preview-form">
+  <fieldset>
+    <legend>Where would you like to try Lucidity?</legend>
+    <div class="platforms">
+      <label
+        ><input type="checkbox" name="platform" value="iOS" /><span
+          >iPhone</span
+        ></label
+      ><label
+        ><input type="checkbox" name="platform" value="iPadOS" /><span
+          >iPad</span
+        ></label
+      ><label
+        ><input type="checkbox" name="platform" value="Android" /><span
+          >Android</span
+        ></label
+      ><label
+        ><input type="checkbox" name="platform" value="watchOS" /><span
+          >Apple Watch</span
+        ></label
+      >
+    </div>
+  </fieldset>
+  <label class="tester-choice">
+    <input type="checkbox" name="willingToTest" />
+    <span
+      >I’m happy to test early builds and share feedback.<small
+        >Optional. You can join just for preview updates.</small
+      ></span
+    >
+  </label>
+  <label for="email">Email address</label>
+  <div class="email-row">
+    <input
+      type="email"
+      id="email"
+      name="email"
+      maxlength="254"
+      autocomplete="email"
+      placeholder="you@example.com"
+      required
+      aria-describedby="preview-help form-status"
+    /><button class="button primary" type="submit" disabled>
+      Join early preview
+    </button>
+  </div>
+  <p id="preview-help" class="fine">
+    Apple previews use TestFlight. Android previews use Google Play internal
+    testing. Use the email associated with your testing account.
+  </p>
+  <p class="fine">
+    By joining, you agree to receive preview invitations and related updates.
+    <a href="/privacy">Privacy policy</a>
+  </p>
+  <p class="form-status" id="form-status" role="status"></p>
+  <noscript
+    ><p>
+      Enable JavaScript to join the early preview, or email
+      <a href="mailto:dev@opencore.in">dev@opencore.in</a> with your device
+      choices.
+    </p></noscript
+  >
+</form>

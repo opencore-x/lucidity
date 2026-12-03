@@ -1,0 +1,1 @@
+ALTER TABLE "early_preview_requests" ADD COLUMN "willing_to_test" boolean DEFAULT false NOT NULL;

@@ -1,5 +1,11 @@
 # Lucidity brand direction
 
+This document preserves an earlier colour study and setup-page implementation.
+For the website and npm README, the [3 December 2026 confirmed preference](taste.md#npm-branding-follow-up-3-december-2026)
+supersedes its combined-header lockup: place the head/star mark and wordmark
+separately. Follow [current public brand guidance](design.md#public-brand-artwork)
+when applying the original assets to those surfaces.
+
 Keep the original head, star, lettering and arrow. The head gives the identity a
 recognizable silhouette; the star suggests clarity, and the arrow contributes a
 human, playful accent. The useful next step is consistent application and a small

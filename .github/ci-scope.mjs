@@ -23,11 +23,18 @@ const docsOnly = (path) => /^(docs\/|\.claude\/|\.agents\/)/.test(path)
   || /(^|\/)(README|AGENTS|CLAUDE|CONTRIBUTING|CHANGELOG)\.md$/.test(path)
   || /^(apps|packages)\/[^/]+\/docs\//.test(path);
 
+// These files are exercised by the unconditional CI scope/receipt guard tests.
+export const isCiSelectionFile = (path) => [
+  '.github/ci-scope.mjs', '.github/ci-scope.test.mjs',
+  '.github/prerelease-policy.mjs', '.github/prerelease-policy.test.mjs',
+  '.github/workflows/ci.yml',
+].includes(path);
+
 export function affectedPackages(files, packages) {
   if (files === null) return packages.map((pkg) => pkg.name).sort();
   const selected = new Set();
   for (const file of files) {
-    if (docsOnly(file)) continue;
+    if (docsOnly(file) || isCiSelectionFile(file)) continue;
     const owner = packages.find((pkg) => file.startsWith(`${pkg.path}/`));
     // Shared tooling, dependency files and unknown paths must not silently skip checks.
     if (!owner) return packages.map((pkg) => pkg.name).sort();

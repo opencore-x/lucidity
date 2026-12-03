@@ -5,6 +5,29 @@ import router from './publicInformation.js';
 const token = '0123456789abcdef0123456789abcdef';
 const tokenVariable = 'CLOUDFLARE_WEB_ANALYTICS_TOKEN';
 
+test('early access is public, shares durable signup, and keeps volunteering optional', async () => {
+  const response = await router.request('https://lucidity.build/early-access');
+  assert.equal(response.status, 200);
+  const html = await response.text();
+  assert.match(html, /rel="canonical" href="https:\/\/lucidity.build\/early-access"/);
+  assert.match(html, /fetch\('\/early-preview'/);
+  assert.match(html, /name="willingToTest"\s*\/>/);
+  assert.doesNotMatch(html, /name="willingToTest"[^>]*(required|checked)/);
+  assert.match(html, /Joining the list doesn’t send an invitation immediately/);
+  assert.equal(html.match(/id="preview-form"/g)?.length, 1);
+  for (const platform of ['iOS', 'iPadOS', 'Android', 'watchOS']) {
+    assert.ok(html.includes(`value="${platform}"`));
+  }
+  assert.doesNotMatch(html, /\{\{|data-cf-beacon/);
+  const policy = response.headers.get('Content-Security-Policy')!;
+  assert.match(policy, /connect-src 'self'/);
+  const nonce = policy.match(/'nonce-([^']+)'/)![1];
+  assert.ok(html.includes(`<script nonce="${nonce}">`));
+  const homepage = await (await router.request('/about')).text();
+  assert.ok(homepage.includes('href="/early-access"'));
+  assert.ok(homepage.includes('name="willingToTest"'));
+});
+
 test('website font is served from the release assets with the correct type', async () => {
   const response = await router.request('/assets/geist.woff2');
   assert.equal(response.status, 200);

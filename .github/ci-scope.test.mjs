@@ -22,12 +22,20 @@ test('database and shared changes select their consumers transitively', () => {
 
 test('configuration, unknown files and unavailable comparison run all packages', () => {
   const all = packages.map((pkg) => pkg.name).sort();
-  for (const file of ['pnpm-lock.yaml', 'turbo.json', '.github/workflows/ci.yml', 'new-workspace/index.ts']) {
+  for (const file of ['pnpm-lock.yaml', 'turbo.json', '.github/workflows/prerelease.yml', 'new-workspace/index.ts']) {
     assert.deepEqual(select(file), all);
   }
   assert.deepEqual(affectedPackages(null, packages), all);
   assert.equal(changedFiles('', 'head'), null);
   assert.equal(changedFiles('a'.repeat(40), 'b'.repeat(40), () => { throw new Error('missing base'); }), null);
+});
+
+test('CI selector changes use unconditional guards without hiding product changes', () => {
+  const selectors = ['.github/ci-scope.mjs', '.github/ci-scope.test.mjs', '.github/prerelease-policy.mjs', '.github/prerelease-policy.test.mjs', '.github/workflows/ci.yml'];
+  assert.deepEqual(select(...selectors), []);
+  assert.deepEqual(select(...selectors, 'apps/mobile/app/index.tsx'), ['@lucidity/mobile']);
+  assert.deepEqual(select(...selectors, 'packages/db/src/schema/earlyPreview.ts'), select('packages/db/src/schema/earlyPreview.ts'));
+  assert.ok(select(...selectors, 'packages/shared/src/task.ts').includes('@lucidity/desktop'));
 });
 
 test('renames retain both old and new package paths in selection', () => {
