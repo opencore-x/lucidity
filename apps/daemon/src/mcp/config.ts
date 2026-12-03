@@ -85,6 +85,8 @@ export function buildLucidityMcpConfig(
               'mcp__lucidity__get_automations',
               'mcp__lucidity__get_automation_run',
               'mcp__lucidity__manage_automation',
+              'mcp__lucidity__list_webhook_automations',
+              'mcp__lucidity__manage_webhook_automation',
             ]
           : []),
       ];

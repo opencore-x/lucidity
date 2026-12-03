@@ -93,6 +93,40 @@ function emitAsAdvertised(description: string, result: unknown) {
   return JSON.parse(output[0]!);
 }
 
+test('agent webhook setup uses the hosted API and keeps signing secrets out of tools', { timeout: 30000 }, async t => {
+  const id = '0190bd5e-6c3f-7abc-8def-000000000001';
+  const input = { name: 'Signups', eventType: 'user.created', message: 'New signup' };
+  const rule = { ...input, id, endpointPath: `/webhooks/automations/${id}`, enabled: false,
+    hasSecret: false, verifiedAt: null, lastDeliveryAt: null, push: false };
+  const requests: { method: string | undefined; path: string | undefined; body: unknown }[] = [];
+  const api = createServer(async (req, res) => {
+    assert.equal(req.headers.authorization, 'Bearer luc_test_key_not_a_real_credential');
+    const chunks: Buffer[] = [];
+    for await (const chunk of req) chunks.push(chunk);
+    requests.push({ method: req.method, path: req.url, body: chunks.length ? JSON.parse(Buffer.concat(chunks).toString()) : null });
+    res.setHeader('Content-Type', 'application/json');
+    res.end(JSON.stringify(req.method === 'GET' ? [rule] : rule));
+  });
+  await new Promise<void>(resolve => api.listen(0, '127.0.0.1', resolve));
+  t.after(() => { api.closeAllConnections(); api.close(); });
+  const address = api.address();
+  assert.ok(address && typeof address !== 'string');
+  const apiUrl = `http://127.0.0.1:${address.port}`;
+  const { client } = await connect(t, { apiUrl, daemonConfig: '/offline/computer.json' });
+  const list = await client.callTool({ name: 'list_webhook_automations', arguments: {} });
+  assert.match(JSON.stringify(list.content), new RegExp(`${apiUrl}${rule.endpointPath}`));
+  const invalid = await client.callTool({ name: 'manage_webhook_automation', arguments: {
+    command: { action: 'create', input: { ...input, secret: 'fixture' } },
+  } });
+  assert.equal(invalid.isError, true);
+  const created = await client.callTool({ name: 'manage_webhook_automation', arguments: { command: { action: 'create', input } } });
+  assert.notEqual(created.isError, true);
+  assert.deepEqual(requests, [
+    { method: 'GET', path: '/api/webhook-automations', body: null },
+    { method: 'POST', path: '/api/webhook-automations', body: input },
+  ]);
+});
+
 test('agent tools expose bounded inputs and one payload through real MCP stdio', { timeout: 30000 }, async t => {
   const root = mkdtempSync(join(tmpdir(), 'agent-stdio-'));
   const sourceId = 'a'.repeat(64), targetId = 'b'.repeat(64);

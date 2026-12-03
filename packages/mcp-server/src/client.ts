@@ -1,7 +1,7 @@
 import { commentProvider } from './commentProvider.js';
 
 const API_KEY = process.env['LUCIDITY_API_KEY'];
-const API_URL = process.env['LUCIDITY_API_URL'] || 'https://api.lucidity.my';
+export const API_URL = process.env['LUCIDITY_API_URL'] || 'https://api.lucidity.my';
 
 let getClientName: () => string | undefined = () => undefined;
 export function setClientNameReader(reader: () => string | undefined) {
