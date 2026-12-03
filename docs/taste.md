@@ -316,3 +316,13 @@ the website and npm README: use the original head/star mark and the original
 lettering; do not join the head and wordmark into one lockup on these surfaces.
 This supersedes the older combined-header treatment in [brand direction](brand-direction.md)
 for these public surfaces, without changing native app icons or Deck guidance.
+
+### Public account form follow-up, 3 December 2026
+
+The owner requested “Join Mobile Preview” in the homepage's top-right action
+because desktop downloads are already in the hero. On mobile computer setup,
+make the Mac and Windows download buttons full width and equal size. Remove the
+repeated sign-in heading, make input and button borders visible, and give sign-in
+and sign-up the same website theme. These are scoped public-page corrections;
+the embedded Clerk implementation and recovery disclosure are implementation
+choices, not a new global card style.
