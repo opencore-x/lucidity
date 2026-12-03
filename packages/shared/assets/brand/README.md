@@ -23,6 +23,11 @@ ratios and leave clear space around the artwork. Prefer the mark alone when the
 full lockup would make its lettering too small. Keep the arrow with the wordmark.
 Do not stretch, add effects to, or crop parts of the logo.
 
+For the website and npm README, use the head/star mark and wordmark in separate
+placements, following the [confirmed public brand guidance](../../../../docs/design.md#public-brand-artwork).
+Keep the arrow with the lettering. The full lockup remains a source asset, not
+the preferred composition for these public surfaces.
+
 `node scripts/sync-brand-artwork.mjs` generates `src/brandArtwork.ts` from the ink
 SVGs. That adapter changes only colour handling, SVG accessibility attributes, and
 the favicon theme. Paths and viewBoxes remain those exported from Figma. It embeds
