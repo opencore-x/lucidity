@@ -1,7 +1,7 @@
 {
   "name": "@opencorelabs/lucidity",
-  "version": "0.10.0",
-  "description": "Lucidity's local personal agent, command-line interface, and MCP server",
+  "version": "0.10.1",
+  "description": "Lucidity's standalone daemon, CLI and MCP server for tasks, projects, notes and AI coding. Get the desktop app at lucidity.build.",
   "type": "module",
   "license": "SEE LICENSE IN LICENSE",
   "homepage": "https://lucidity.build/",

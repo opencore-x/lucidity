@@ -1,6 +1,6 @@
 name: npm release checks
 
-# Publishing is an explicit manual action after the full install matrix passes.
+# Runtime releases require the install matrix. Documentation patches reuse published runtime bytes.
 on:
   push:
     tags:
@@ -13,6 +13,10 @@ on:
         default: false
       version:
         description: Exact stable version in npm/package.json (required for publishing)
+        type: string
+        default: ''
+      docs_base_version:
+        description: Documentation-only patch using this published runtime version (skips builds/install matrix)
         type: string
         default: ''
       managed:
@@ -28,7 +32,31 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  docs-pack:
+    if: inputs.publish && inputs.docs_base_version != '' && !inputs.managed
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - name: Reuse the published runtime for a documentation-only patch
+        env:
+          BASE_VERSION: ${{ inputs.docs_base_version }}
+          RELEASE_VERSION: ${{ inputs.version }}
+        run: |
+          test "$GITHUB_REF" = refs/heads/main
+          python3 scripts/repack-npm-docs.py "$BASE_VERSION" "$RELEASE_VERSION"
+          node scripts/check-npm-release.mjs --archive "$RELEASE_VERSION"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: lucidity-npm
+          path: dist/npm/*
+          retention-days: 7
+          if-no-files-found: error
   pack:
+    if: inputs.docs_base_version == ''
     runs-on: ${{ inputs.publish && fromJSON('["self-hosted","macOS","ARM64","lucidity-mac-mini"]') || 'ubuntu-latest' }}
     timeout-minutes: 30
     steps:
@@ -107,8 +135,8 @@ jobs:
       - run: npm run verify:managed
 
   publish:
-    needs: [pack, install]
-    if: github.event_name == 'workflow_dispatch' && inputs.publish && github.ref == 'refs/heads/main' && github.repository == 'opencore-x/lucidity'
+    needs: [pack, install, docs-pack]
+    if: always() && ((needs.pack.result == 'success' && needs.install.result == 'success' && needs.docs-pack.result == 'skipped') || (needs.docs-pack.result == 'success' && needs.pack.result == 'skipped' && needs.install.result == 'skipped')) && github.event_name == 'workflow_dispatch' && inputs.publish && github.ref == 'refs/heads/main' && github.repository == 'opencore-x/lucidity'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
