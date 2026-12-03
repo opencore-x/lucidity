@@ -326,3 +326,13 @@ repeated sign-in heading, make input and button borders visible, and give sign-i
 and sign-up the same website theme. These are scoped public-page corrections;
 the embedded Clerk implementation and recovery disclosure are implementation
 choices, not a new global card style.
+
+**Later refinement:** the owner identified clipped left and right control edges,
+asked for a mobile icon beside “Join Mobile Preview”, and requested slightly
+heavier uppercase labels such as “LUCIDITY BUILD · TASKS, PROJECTS & AI” without
+going bold. Use the website's variable Geist Mono at medium (500) for these
+labels, preserving their size and spacing. Keep these changes scoped to the
+public website. Brief mentions of durable memory, continuing tasks across
+devices, automations and webhooks belong in the existing copy for now; dedicated
+feature sections remain future work. Availability claims must match the released
+feature, with coming-soon wording where implementation is not established.

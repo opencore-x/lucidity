@@ -286,8 +286,8 @@ window.addEventListener('load', async () => {
       colorInputForeground:'#f3f4ee', colorNeutral:'#f3f4ee', colorBorder:'#758078', colorRing:'#c3e5cb',
       colorMuted:'#1c221e', colorDanger:'#ffb2a8', fontFamily:'Geist, system-ui, sans-serif', borderRadius:'6px', fontSize:'16px'
     }, elements:{
-      rootBox:{width:'100%'}, cardBox:{width:'100%',maxWidth:'100%',boxShadow:'none',border:'none',borderRadius:'0'},
-      card:{background:'transparent',boxShadow:'none',border:'none',padding:'0',gap:'24px'},
+      rootBox:{width:'100%'}, cardBox:{width:'100%',maxWidth:'100%',boxShadow:'none',border:'none',borderRadius:'0',overflow:'visible'},
+      card:{background:'transparent',boxShadow:'none',border:'none',padding:'0',margin:'0',gap:'24px'},
       headerTitle:{fontSize:'28px',fontWeight:500,letterSpacing:'-.04em'},
       headerSubtitle:{color:'#a5afa8',fontSize:'15px'},
       socialButtonsIconButton:{minHeight:'48px',background:'#202722',boxShadow:'none'},
