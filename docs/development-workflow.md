@@ -105,6 +105,8 @@ after promotion, integrate `main` back into `dev` through a reviewed sync PR
 (or fast-forward when possible) before the next batch. This also carries release
 version changes back to development. Do not delete `dev` after promotion.
 
+CI selector changes run the scope, runner and receipt guard tests unconditionally, including documentation-only PRs. The selectors and their tests, plus `ci.yml`, do not by themselves require product rebuilds. Database source and migrations require API/migration and replication checks; native checks are selected when native or shared runtime files also change. Public website assets, the marketing/public-information renderers and their browser harness require API checks without replication. Unknown tooling, database manifests, lockfiles and shared runtime changes retain the full conservative selection.
+
 For a hotfix, branch from current `main`, target `main` and run the same prerelease
 gate. Promote with the command above, then merge the hotfix back into `dev`.
 
