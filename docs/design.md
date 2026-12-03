@@ -56,6 +56,31 @@ See the [npm release runbook](npm-release.md) for publication of the bundled ima
 
 For public signup pages, reuse the [shared preview form](../apps/api/assets/website/preview-form.html) so the homepage and dedicated page retain the same validation and consent language. Put optional choices before the submit action, retain input after errors, and reserve room for save status. The [early-access captures](design-references/early-access.md) record the implemented layout and its verification limits; they are not a new global component-style approval.
 
+### Public account forms
+
+The computer setup page mounts Clerk's prebuilt sign-in and sign-up components
+directly into the document. Keep both routes under `/connect-computer` and apply
+one `Clerk.load` appearance configuration. Let Clerk own the form heading and
+authentication steps; avoid a second page heading repeating the same instruction.
+Keep reload recovery available in a disclosure without dominating the normal form.
+
+Use the website's dark surfaces, Geist typography and mint actions. Give inputs
+and social buttons visible borders, 48px targets and a distinct focus outline.
+Scope any CSS overrides to `#sign-in` and Clerk's documented stable classes,
+never generated `cl-internal-*` classes. Check the rendered SDK: appearance
+settings alone do not prove that its cascade preserves a border. Keep validation,
+verification and MFA states visible when customizing presentation.
+
+Check the real signed-out widgets at narrow and wide widths alongside the local
+auth-state fixtures. Cover sign-in/sign-up navigation, recovery, field focus and
+equal-width mobile downloads. Preserve pairing codes when switching forms and
+keep them out of OAuth redirect URLs. Use Clerk's virtual routing on this surface:
+its default hash routing can rewrite the pairing-code fragment. Clerk also
+normalizes fragments in navigation links, so form-switch links carry only a
+`pairing=1` marker and recover the code from session storage. A rendered form
+check does not establish
+that an account creation, OAuth or MFA round trip has passed.
+
 ## Teach through the next action
 
 The first view should help someone understand what the screen does, what is

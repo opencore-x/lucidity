@@ -173,3 +173,12 @@
 #desktop-downloads .download-actions {
   margin: 16px 0;
 }
+
+@media (max-width: 760px) {
+  .frame #desktop-downloads .download-actions {
+    flex-direction: column;
+  }
+  .frame #desktop-downloads .download-platform {
+    width: 100%;
+  }
+}

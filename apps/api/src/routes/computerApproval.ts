@@ -23,6 +23,7 @@ export const approvalScript = `
 const box = document.getElementById('body');
 const error = document.getElementById('error');
 const signIn = document.getElementById('sign-in');
+const authHelp = document.getElementById('auth-help');
 const account = document.getElementById('account');
 const identity = document.getElementById('account-identity');
 const switchAccount = document.getElementById('switch-account');
@@ -30,14 +31,17 @@ const openSignOut = document.getElementById('open-sign-out');
 const downloads = document.getElementById('desktop-downloads');
 const guide = document.getElementById('setup-guide');
 const pairingPath = '/connect-computer';
+const signUpPath = pairingPath + '/sign-up';
+const creatingAccount = location.pathname === signUpPath;
 const returnPath = pairingPath + '/return';
 const signOutPath = pairingPath + '/sign-out';
 const storageKey = 'lucidity:pairing-return';
 const signingOutPage = location.pathname === signOutPath;
 const returning = location.pathname === returnPath;
+const authTransfer = new URLSearchParams(location.search).get('pairing') === '1';
 let code = new URLSearchParams(location.hash.slice(1)).get('code') || '';
 let lostCode = false;
-if (returning) {
+if (returning || (authTransfer && !code)) {
   try { code = sessionStorage.getItem(storageKey) || ''; }
   catch { code = ''; }
   lostCode = !code;
@@ -46,6 +50,10 @@ downloads.hidden = guide.hidden = Boolean(code || returning || signingOutPage);
 
 function pairingLink(path) {
   return path + (code ? '#' + new URLSearchParams({code}) : '');
+}
+// Clerk normalizes link fragments, so only a non-secret marker crosses forms.
+function authLink(path) {
+  return path + (code ? '?pairing=1' : '');
 }
 function returnUrl() {
   // Clerk can carry its redirect URL through a provider's query string.
@@ -56,6 +64,7 @@ const escape = s => String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;',
 let active;
 let signingOut = false;
 let signInMounted = false;
+let signUpMounted = false;
 
 function showError(message) {
   error.textContent = message;
@@ -63,6 +72,7 @@ function showError(message) {
 }
 function focusHeading() {
   const heading = box.querySelector('h1');
+  if (!heading) return;
   heading.tabIndex = -1;
   heading.focus();
 }
@@ -189,7 +199,12 @@ async function renderAccount(force = false) {
     Clerk.unmountSignIn(signIn);
     signInMounted = false;
   }
+  if (signedIn && signUpMounted) {
+    Clerk.unmountSignUp(signIn);
+    signUpMounted = false;
+  }
   signIn.hidden = true;
+  authHelp.hidden = true;
   if (signedIn) {
     identity.textContent = 'Signed in as ' + (user.primaryEmailAddress?.emailAddress || user.primaryPhoneNumber?.phoneNumber || user.fullName || user.username || 'your Lucidity account');
     account.hidden = false;
@@ -219,17 +234,29 @@ async function renderAccount(force = false) {
     const detail = pending ? 'Complete the remaining steps below.' : finishing ? 'Waiting for your browser session.' : 'Connect a computer or manage the ones already linked to your account.';
     const restartLink = pending || status === 'active' ? '<a class="secondary" id="restart-sign-in">Start sign-in again</a>' : '';
     box.innerHTML = '<p class="eyebrow">Your Lucidity account</p><h1>' + title + '</h1><p class="lead" role="status">' + detail + '</p><div class="actions"><button class="secondary" id="reload-sign-in" type="button">Reload sign-in</button>' + restartLink + '</div>';
+    const recovering = pending || finishing;
+    authHelp.hidden = recovering;
+    if (!recovering) {
+      box.innerHTML = '';
+      authHelp.innerHTML = '<details><summary>Trouble signing in?</summary><button class="secondary" id="reload-sign-in" type="button">Reload sign-in</button></details>';
+    }
     if (restartLink) box.querySelector('#restart-sign-in').href = pairingLink(signOutPath);
-    box.querySelector('#reload-sign-in').onclick = () => {
+    (recovering ? box : authHelp).querySelector('#reload-sign-in').onclick = () => {
       if (code && new URLSearchParams(location.hash.slice(1)).get('code') !== code)
         history.replaceState(null, '', pairingLink(pairingPath));
       location.reload();
     };
     signIn.hidden = finishing;
-    if (!finishing && !signInMounted) {
+    if (!finishing && !signInMounted && !signUpMounted) {
       const redirect = returnUrl();
-      Clerk.mountSignIn(signIn, {forceRedirectUrl:redirect, signUpForceRedirectUrl:redirect});
-      signInMounted = true;
+      // Keep Clerk's internal steps from rewriting the pairing-code fragment.
+      if (creatingAccount) {
+        Clerk.mountSignUp(signIn, {routing:'virtual', forceRedirectUrl:redirect, signInForceRedirectUrl:redirect, signInUrl:authLink(pairingPath)});
+        signUpMounted = true;
+      } else {
+        Clerk.mountSignIn(signIn, {routing:'virtual', forceRedirectUrl:redirect, signUpForceRedirectUrl:redirect, signUpUrl:authLink(signUpPath)});
+        signInMounted = true;
+      }
     }
     focusHeading();
     return;
@@ -243,6 +270,7 @@ async function renderAccount(force = false) {
 
 function signInError() {
   hideAccount();
+  authHelp.hidden = true;
   signIn.hidden = true;
   box.innerHTML = '<h1>Sign-in couldn’t load.</h1><p class="lead">Check your connection and try again.</p><button class="primary" id="reload" type="button">Try again</button>';
   box.querySelector('#reload').onclick = () => location.reload();
@@ -255,8 +283,21 @@ window.addEventListener('load', async () => {
     await Clerk.load({ui:{ClerkUI:window.__internal_ClerkUICtor}, appearance:{variables:{
       colorPrimary:'#c3e5cb', colorPrimaryForeground:'#18291e', colorBackground:'#171b18',
       colorForeground:'#f3f4ee', colorMutedForeground:'#a5afa8', colorInput:'#101211',
-      colorInputForeground:'#f3f4ee', colorNeutral:'#f3f4ee', colorBorder:'#303631',
-      colorMuted:'#1c221e', colorDanger:'#ffb2a8', fontFamily:'Geist, system-ui, sans-serif', borderRadius:'6px'
+      colorInputForeground:'#f3f4ee', colorNeutral:'#f3f4ee', colorBorder:'#758078', colorRing:'#c3e5cb',
+      colorMuted:'#1c221e', colorDanger:'#ffb2a8', fontFamily:'Geist, system-ui, sans-serif', borderRadius:'6px', fontSize:'16px'
+    }, elements:{
+      rootBox:{width:'100%'}, cardBox:{width:'100%',maxWidth:'100%',boxShadow:'none',border:'none',borderRadius:'0'},
+      card:{background:'transparent',boxShadow:'none',border:'none',padding:'0',gap:'24px'},
+      headerTitle:{fontSize:'28px',fontWeight:500,letterSpacing:'-.04em'},
+      headerSubtitle:{color:'#a5afa8',fontSize:'15px'},
+      socialButtonsIconButton:{minHeight:'48px',background:'#202722',boxShadow:'none'},
+      socialButtonsBlockButton:{minHeight:'48px',background:'#202722',boxShadow:'none'},
+      formFieldInput:{minHeight:'48px',background:'#101211',fontSize:'16px',boxShadow:'none'},
+      formButtonPrimary:{minHeight:'48px',background:'#c3e5cb',color:'#18291e',fontSize:'16px',boxShadow:'none'},
+      footer:{background:'transparent',backgroundImage:'none',padding:'24px 0 0'},
+      footerAction:{gap:'4px',flexWrap:'wrap',justifyContent:'center'},
+      footerActionText:{fontSize:'14px',margin:0}, footerActionLink:{color:'#c3e5cb',fontSize:'14px',whiteSpace:'nowrap'},
+      formFieldLabel:{color:'#f3f4ee',fontSize:'14px'}
     }}});
     if (returning && code) {
       sessionStorage.removeItem(storageKey);
@@ -269,6 +310,7 @@ window.addEventListener('load', async () => {
 window.addEventListener('pagehide', () => {
   active?.controller.abort();
   hideAccount();
+  authHelp.hidden = true;
   signIn.hidden = true;
   box.textContent = '';
 });
@@ -321,19 +363,20 @@ function renderPage(c: Context) {
   <p id="account-identity"></p>
   <div class="account-actions"><button class="secondary" id="switch-account" type="button">Use another account</button><button class="secondary" id="open-sign-out" type="button">Sign out</button></div>
 </div>
-<div id="body"><p class="eyebrow">A secure connection</p><h1>Welcome back.</h1><p class="lead" role="status">Getting your sign-in ready…</p></div><div id="sign-in" hidden></div><div id="error" class="notice error" role="alert" hidden></div></section></main>`;
+<div id="body"><p class="eyebrow">A secure connection</p><h1>Welcome back.</h1><p class="lead" role="status">Getting your sign-in ready…</p></div><div id="sign-in" hidden></div><div id="auth-help" hidden></div><div id="error" class="notice error" role="alert" hidden></div></section></main>`;
 
   return c.html(
     setupPage(
       body.replace('</section></main>', desktopDownloads({ hidden: true }) + setupGuide + '</section></main>'),
       approvalScript,
       nonce,
-      `${desktopDownloadAssets(nonce)}<style nonce="${nonce}">#account{border-bottom:1px solid var(--line);margin-bottom:24px;padding-bottom:4px}#account-identity{font-size:14px;font-weight:600;overflow-wrap:anywhere;margin:0}.account-actions{display:flex;gap:20px;flex-wrap:wrap}.account-actions button{font-size:14px}</style><script nonce="${nonce}" defer crossorigin="anonymous" src="${origin}/npm/@clerk/ui@1/dist/ui.browser.js"></script><script nonce="${nonce}" defer crossorigin="anonymous" data-clerk-publishable-key="${escapeSetupHtml(key)}" src="${origin}/npm/@clerk/clerk-js@6/dist/clerk.browser.js"></script>`,
+      `${desktopDownloadAssets(nonce)}<style nonce="${nonce}">#account{border-bottom:1px solid var(--line);margin-bottom:24px;padding-bottom:4px}#account-identity{font-size:14px;font-weight:600;overflow-wrap:anywhere;margin:0}.account-actions{display:flex;gap:20px;flex-wrap:wrap}.account-actions button{font-size:14px}#sign-in{margin-top:0}#auth-help{margin:20px 0 28px;color:var(--muted);font-size:14px}#auth-help summary{cursor:pointer;min-height:44px;padding:12px 0}#desktop-downloads{margin-top:28px}#sign-in .cl-formFieldInput,#sign-in .cl-socialButtonsIconButton,#sign-in .cl-socialButtonsBlockButton{border:1px solid #758078}#sign-in .cl-formFieldInput[aria-invalid=true]{border-color:#ffb2a8}#sign-in :focus-visible{outline:2px solid #c3e5cb;outline-offset:3px}</style><script nonce="${nonce}" defer crossorigin="anonymous" src="${origin}/npm/@clerk/ui@1/dist/ui.browser.js"></script><script nonce="${nonce}" defer crossorigin="anonymous" data-clerk-publishable-key="${escapeSetupHtml(key)}" src="${origin}/npm/@clerk/clerk-js@6/dist/clerk.browser.js"></script>`,
       'website',
     ),
   );
 }
 router.get('/', renderPage);
+router.get('/sign-up', renderPage);
 router.get('/sign-out', renderPage);
 router.get('/return', renderPage);
 export default router;
