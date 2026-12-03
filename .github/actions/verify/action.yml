@@ -4,6 +4,9 @@ inputs:
   packages:
     description: JSON array of affected workspace names
     required: true
+  api_package:
+    description: API checks are owned by the required prerelease packaging job
+    default: 'false'
   feature:
     description: Run unit checks without integration databases
     default: 'false'
@@ -33,6 +36,7 @@ runs:
       run: python3 -m unittest discover -s .github/scripts -p 'test_*.py'
     - shell: bash
       env:
+        CI_API_PACKAGE: ${{ inputs.api_package }}
         CI_FEATURE: ${{ inputs.feature }}
         CI_PACKAGES: ${{ inputs.packages }}
       run: node .github/run-ci.mjs
