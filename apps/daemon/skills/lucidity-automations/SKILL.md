@@ -1,11 +1,19 @@
 ---
 name: lucidity-automations
-description: Create, trial, schedule, review, revise, and troubleshoot Lucidity automations shared with the mobile app. Use when someone wants recurring work on their paired computer, asks about Lucidity jobs or run history, or wants a UI designer, briefing, notes review, or custom research automation.
+description: Set up and troubleshoot Lucidity automations. Use for incoming webhook alerts, recurring jobs on a paired computer, run history, briefings, notes review, research, and UI design jobs.
 ---
 
 # Lucidity automations
 
 Use Lucidity's `get_automations`, `get_automation_run`, and `manage_automation` MCP tools. They operate on the same jobs shown in the app's Automations screen. This skill supplies a workflow; it does not add permissions or start a separate scheduler.
+
+## Incoming webhook alerts
+
+Use `list_webhook_automations` and `manage_webhook_automation` for an account-owned alert that runs on Lucidity’s server, including while the paired computer is offline. List rules first. Create a paused rule with a name, the provider’s exact JSON `type`, a fixed Activity message and optional push. The sender must support Standard Webhooks or Svix HMAC signatures.
+
+Give the user the callback URL and tell them to add it at their provider. Have them enter the provider’s signing secret in the rule under **Automations → Webhook automations** in the Lucidity app. Keep the secret out of chat, tool arguments and files. Then ask them to send a matching signed test from the provider. Use the list tool to check `verifiedAt`. On authorization, update `enabled` to `true`. Setup tests while paused create no alert. Use `lastDeliveryAt` to verify that a live event created an Activity entry. It does not confirm device delivery.
+
+For Clerk account creation, select `user.created` in the relevant instance’s Webhooks settings and set the message to something like “New Lucidity signup.” Account creation through Clerk’s dashboard or API also emits that event. Use a fixed message without personal data.
 
 ## Establish the job
 

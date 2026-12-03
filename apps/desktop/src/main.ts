@@ -21,6 +21,8 @@ import { pathToFileURL } from 'node:url';
 import { hostname, homedir } from 'node:os';
 import { startDesktopAppUpdates } from './desktopAppUpdates.js';
 import { DesktopConnection } from './connection.js';
+import { readWebhookRows } from './automations.js';
+import { AutomationChatTransport } from './automationChat.js';
 import { RemoteWorkbench } from './workbench.js';
 import { TaskService, taskMethods } from './taskService.js';
 import { ChatService, chatMethods } from './chatService.js';
@@ -69,6 +71,7 @@ const icon = path.join(__dirname, process.platform === 'win32' ? '../assets/icon
 let window: BrowserWindow | undefined;
 let connection: DesktopConnection;
 let workbench: RemoteWorkbench;
+let automationChat: AutomationChatTransport;
 let repositoryFolders: RepositoryFolders;
 let tasks: TaskService;
 let people: PeopleService;
@@ -124,6 +127,7 @@ const rendererMethods = new Set([
   'conversationOverview',
   'updateWorktreePlan',
   'notificationHealth',
+  'automationJobs',
   'overviewSource',
   'files',
   'read',
@@ -349,6 +353,16 @@ app.whenReady().then(async () => {
       if (method === 'openExternal')
         return openExternal((input as { url?: unknown })?.url);
       if (typeof method === 'string' && taskMethods.has(method)) return tasks.call(method, input);
+      if (method === 'webhookAutomations') return readWebhookRows(
+        (!app.isPackaged && process.env.LUCIDITY_CODE_API) || 'https://api.lucidity.my', () => {
+          const { account, auth } = connection.view;
+          const credential = connection.auth.credential;
+          return auth === 'signed-in' && account && credential ? { accountId: account.id, credential } : undefined;
+        });
+      if (method === 'automationChatSend') return automationChat.send(input);
+      if (method === 'automationChatWatch') return automationChat.watch(input);
+      if (method === 'automationChatApprove') return automationChat.approve(input);
+      if (method === 'automationChatStop') return automationChat.stop(input);
       if (typeof method === 'string' && chatMethods.has(method)) return chat.call(method, input);
       if (method === 'personProfile') return people.profile(input);
       if (method === 'repositoryInbox') return repositoryRequests.inbox();
@@ -403,6 +417,7 @@ app.whenReady().then(async () => {
     workbench = new RemoteWorkbench(connection, broadcast,
       () => !!window && !window.isDestroyed() && window.isVisible() && !window.isMinimized(),
       { store: new FileDeliveryStore(app.getPath('userData'), encryption) });
+    automationChat = new AutomationChatTransport(connection, broadcast);
     chatAttachments = new ChatAttachmentCache(path.join(app.getPath('userData'), 'Cache', 'chat-attachments'),
       () => workbench.attachmentIdentity ? JSON.stringify([(!app.isPackaged && process.env.LUCIDITY_CODE_API) || 'https://api.lucidity.my', workbench.attachmentIdentity]) : undefined,
       (workspaceId, command) => workbench.call('readChatAttachment', { workspaceId, command }) as Promise<import('@lucidity/shared').AttachmentReadResult>);
@@ -456,6 +471,7 @@ function finishClose() {
   clearTimeout(closeTimer);
   quitting = true;
   workbench?.close();
+  automationChat?.close();
   connection?.close();
   app.quit();
 }

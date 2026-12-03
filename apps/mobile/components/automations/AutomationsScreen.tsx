@@ -1,4 +1,5 @@
 import * as React from 'react';
+import { useWebhookAutomations, webhookStatus } from '@/api/webhookAutomations';
 import { Alert } from 'react-native';
 import { Stack, useLocalSearchParams, useRouter, type Href } from 'expo-router';
 import {
@@ -63,6 +64,7 @@ export default function AutomationsScreen() {
   const router = useRouter();
   const params = useLocalSearchParams<{ view?: string }>();
   const history = params.view === 'history';
+  const webhooks = useWebhookAutomations(!history);
   const state = useAutomationStore();
   const availability = useAutomationRefresh();
   const creating = useComputerAvailability('automation');
@@ -147,7 +149,7 @@ export default function AutomationsScreen() {
           modifiers={[
             listStyle('insetGrouped'),
             padding({ horizontal: palette.gutter }),
-            refreshable(() => state.refresh()),
+            refreshable(async () => { await Promise.allSettled([state.refresh(), ...(history ? [] : [webhooks.refetch()])]); }),
           ]}>
           {status}
           {history ? (
@@ -273,6 +275,16 @@ export default function AutomationsScreen() {
                   })}
                 </Section>
               ) : null}
+
+              {((webhooks.data?.length ?? 0) > 0 || webhooks.showError) && (
+                <Section title="Webhook automations">
+                  {webhooks.data?.map(rule => (
+                    <ListRow key={rule.id} symbol="bell.badge" title={rule.name} subtitle={webhookStatus(rule)}
+                      onPress={() => router.push({ pathname: '/automation-webhook/[id]', params: { id: rule.id } } as Href)} />
+                  ))}
+                  {webhooks.showError && <ActionRow label="Retry loading webhook automations" onPress={() => void webhooks.refetch()} />}
+                </Section>
+              )}
 
               {system.length ? (
                 <Section>

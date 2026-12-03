@@ -16,6 +16,7 @@ import { ImageUploads } from './imageUploads.js';
 import { DocumentUploads } from './documentUploads.js';
 import { UploadedDocumentSchema, type UploadedDocument } from './documentTypes.js';
 import { McpInventoryCache } from './mcpInventory.js';
+import { automationJobRows } from './automations.js';
 import type { ConnectionView, HostEvent, Snapshot, Workspace, Provider, Requests } from './protocol.js';
 
 const MAX_DELIVERY_CHECKS = 5;
@@ -1186,6 +1187,14 @@ export class RemoteWorkbench {
     return id;
   }
   async call(method: string, input?: unknown): Promise<unknown> {
+    if (method === 'automationJobs') {
+      const presence = this.connection.view.presence;
+      const availability = computerAvailability(presence, this.online ? 'online' : 'offline', 'getAutomations');
+      if (!availability.canSend) throw new Error(availability.title);
+      const response = await this.request({ id: uuidv7(), kind: 'getAutomations', limit: 20 });
+      if (response.kind !== 'automations') throw new Error('Could not load automations from your computer.');
+      return automationJobRows(response.snapshot);
+    }
     if (method === 'notificationHealth') {
       if (!this.ready) return { available: false };
       // Repos passes the daemon's work-admission gate; presence/socket liveness does not.

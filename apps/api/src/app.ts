@@ -49,6 +49,7 @@ import proposalRouter from './routes/proposals.js';
 import organizationRouter from './routes/organizations.js';
 import requestRouter from './routes/requests.js';
 import notificationRouter from './routes/notifications.js';
+import { receiverPath, webhookAutomationRouter, webhookReceiverRouter } from './routes/webhookAutomations.js';
 import standupRouter from './routes/standup.js';
 import dayPlanRouter from './routes/dayPlans.js';
 import { createDayPlanDraftRouter } from './routes/dayPlanDrafts.js';
@@ -88,6 +89,7 @@ export function createApp(options: { commandClient?: DecisionClient; planningCli
   // the sign-in UI has a chance to recover during the production cutover.
   app.use('/api/*', clerkMigrationMiddleware());
   app.use('/api/*', wakeTaskWorkersAfterWrite);
+  app.use(`${receiverPath}/*`, wakeTaskWorkersAfterWrite);
   app.use('/api/*', taskSyncUpload);
 
   app.onError((err, c) => {
@@ -147,6 +149,8 @@ export function createApp(options: { commandClient?: DecisionClient; planningCli
   app.route('/api/devices', accountDevicesRouter);
   app.route('/api/agent-requests', repositoryRequestsRouter);
   app.route('/api/notifications', notificationRouter);
+  app.route('/api/webhook-automations', webhookAutomationRouter);
+  app.route(receiverPath, webhookReceiverRouter);
   app.route('/api/standup', standupRouter);
   app.route('/api/day-plans', dayPlanningRouter);
   app.route('/api/day-plans', createDayPlanDraftRouter({ client: options.planningClient }));

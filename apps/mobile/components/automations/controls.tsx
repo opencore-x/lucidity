@@ -25,7 +25,7 @@ export {
   useAutomationRefresh,
 } from './automationShared';
 
-/** The React Native automation screens are Android's; iOS draws its own in SwiftUI. */
+/** Shared React Native styling for Android automations and webhook setup. */
 export function useAutomationColors() {
   const { colorScheme } = useColorScheme();
   const s = SURFACES[colorScheme === 'dark' ? 'dark' : 'light'];
@@ -219,15 +219,47 @@ export function Page({
   title,
   children,
   runId,
+  refreshExtra,
 }: {
   title: string;
   children: React.ReactNode;
   runId?: string;
+  refreshExtra?: () => Promise<unknown>;
+}) {
+  const colors = useAutomationColors();
+  const state = useAutomationStore();
+  const availability = useAutomationRefresh(runId);
+  return (
+    <AutomationPage title={title} refreshing={state.loading} onRefresh={() => {
+      void Promise.allSettled([state.refresh(runId ? { runId } : {}), refreshExtra?.()]);
+    }}>
+      {!availability.canSend && (
+        <Panel>
+          <Copy title>{availability.title}</Copy>
+          <Copy muted>{availability.detail}</Copy>
+          {state.updatedAt && (
+            <Copy muted>Saved results · {new Date(state.updatedAt).toLocaleString()}</Copy>
+          )}
+        </Panel>
+      )}
+      {state.error && (
+        <Text selectable accessibilityRole="alert" style={{ color: colors.error, fontSize: 15 }}>
+          {state.error}
+        </Text>
+      )}
+      {children}
+    </AutomationPage>
+  );
+}
+
+export function AutomationPage({ title, children, refreshing, onRefresh }: {
+  title: string;
+  children: React.ReactNode;
+  refreshing: boolean;
+  onRefresh: () => void;
 }) {
   const colors = useAutomationColors();
   const insets = useSafeAreaInsets();
-  const state = useAutomationStore();
-  const availability = useAutomationRefresh(runId);
   return (
     <>
       <Stack.Screen
@@ -245,8 +277,8 @@ export function Page({
         style={{ backgroundColor: colors.bg, flex: 1 }}
         refreshControl={
           <RefreshControl
-            refreshing={state.loading}
-            onRefresh={() => void state.refresh(runId ? { runId } : {})}
+            refreshing={refreshing}
+            onRefresh={onRefresh}
             tintColor={colors.accent}
           />
         }
@@ -258,20 +290,6 @@ export function Page({
           maxWidth: 700,
           alignSelf: 'center',
         }}>
-        {!availability.canSend && (
-          <Panel>
-            <Copy title>{availability.title}</Copy>
-            <Copy muted>{availability.detail}</Copy>
-            {state.updatedAt && (
-              <Copy muted>Saved results · {new Date(state.updatedAt).toLocaleString()}</Copy>
-            )}
-          </Panel>
-        )}
-        {state.error && (
-          <Text selectable accessibilityRole="alert" style={{ color: colors.error, fontSize: 15 }}>
-            {state.error}
-          </Text>
-        )}
         {children}
       </ScrollView>
     </>

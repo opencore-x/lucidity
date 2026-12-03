@@ -3,6 +3,7 @@ import './agentHandoff.css';
 import { AgentMessageLabel, agentMessageLabel } from './AgentMessageLabel';
 import { RepositoryRequests } from './RepositoryRequests';
 import { MemoryIndicator } from './MemoryIndicator';
+import { AutomationsIndicator } from './AutomationsIndicator';
 import type { RepositoryPendingCount } from '@lucidity/shared';
 import { turnElapsedSeconds } from '@lucidity/shared';
 import { useDesktopCommands } from './useDesktopCommands';
@@ -918,6 +919,7 @@ export function App({ active = true, modeSwitcher, personalContent, onActivateCo
         <div className="window-actions">
           {active && ws && needsAttention && <span className={`status-label ${ws.status}`} title={statusLabel[ws.status]}><span className={`workspace-dot ${ws.status}`} /><span>{statusLabel[ws.status]}</span></span>}
           <MemoryIndicator />
+          <AutomationsIndicator />
           {active && ws && <IconButton label={ws.isolated ? 'Worktree settings' : 'Main settings'} onClick={() => setModal('settings')}><Settings2 size={16} /></IconButton>}
           <RepositoryRequests workspaces={snapshot?.workspaces ?? []} repository={requestRepository} clearRepository={() => setRequestRepository(undefined)} onPendingChange={setRequestCounts} />
           <ConnectionBar compact onSettings={() => setModal('devices')} />

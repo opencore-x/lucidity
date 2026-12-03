@@ -1,0 +1,46 @@
+import { isSystemAutomation, type AutomationSnapshot } from '@lucidity/shared';
+import { z } from 'zod';
+
+export interface AutomationJobRow {
+  id: string;
+  name: string;
+  status: string;
+  latestRun?: string;
+}
+
+export function automationJobRows(snapshot: AutomationSnapshot, now = Date.now()): AutomationJobRow[] {
+  return snapshot.jobs.filter(job => !isSystemAutomation(job.id)).map(job => {
+    const pending = snapshot.pendingRuns.filter(run => run.jobId === job.id);
+    const latest = snapshot.runs.find(run => run.jobId === job.id);
+    const status = pending.some(run => run.status === 'running') ? 'Running'
+      : pending.some(run => run.status === 'needs_review') ? 'Needs review'
+      : pending.some(run => run.status === 'failed') ? 'Failed'
+      : pending.some(run => run.status === 'interrupted') ? 'Interrupted'
+      : job.schedule.frequency === 'manual' ? 'Manual'
+      : !job.enabled || (job.pausedUntil && Date.parse(job.pausedUntil) > now) ? 'Paused'
+      : !snapshot.scheduledWork ? 'Schedule off' : 'Scheduled';
+    return { id: job.id, name: job.name, status, latestRun: latest?.startedAt };
+  });
+}
+
+const WebhookRowSchema = z.object({
+  id: z.uuid(), name: z.string(), enabled: z.boolean(), hasSecret: z.boolean(),
+  verifiedAt: z.string().nullable(), lastDeliveryAt: z.string().nullable(),
+});
+export type WebhookRow = z.infer<typeof WebhookRowSchema>;
+type Session = { accountId: string; credential: string };
+
+export async function readWebhookRows(apiUrl: string, session: () => Session | undefined, request = fetch): Promise<WebhookRow[]> {
+  const saved = session();
+  if (!saved) throw Error('Sign in to view webhook automations.');
+  const response = await request(new URL('/api/webhook-automations', apiUrl), {
+    headers: { Authorization: `Bearer ${saved.credential}` }, redirect: 'error', signal: AbortSignal.timeout(10_000),
+  });
+  const result: unknown = await response.json().catch(() => null);
+  const current = session();
+  if (current?.accountId !== saved.accountId || current?.credential !== saved.credential)
+    throw Error('Account changed. Reopen Automations to continue.');
+  if (response.status === 404) throw Error('Webhooks are unavailable on this version of the Lucidity API.');
+  if (!response.ok) throw Error('Could not load webhook automations.');
+  return z.array(WebhookRowSchema).parse(result);
+}

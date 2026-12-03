@@ -91,6 +91,9 @@ export async function ensureReminderDelivery(prompt: boolean, force = false): Pr
     if (Platform.OS === 'android') await Notifications.setNotificationChannelAsync('task-mentions', {
       name: 'Comment mentions', importance: Notifications.AndroidImportance.HIGH,
     });
+    if (Platform.OS === 'android') await Notifications.setNotificationChannelAsync('automation-alerts', {
+      name: 'Automation alerts', importance: Notifications.AndroidImportance.DEFAULT,
+    });
     if (scope !== generation) return 'denied';
     if (await SecureStore.getItemAsync(OWNER_KEY) === owner && scope === generation) serverReady = true;
     if (await SecureStore.getItemAsync(PENDING_OWNER_KEY) === owner && scope === generation) remotePending = true;

@@ -105,6 +105,7 @@ export function buildChatToolsNote(
   if (hasTools && caps?.automations)
     parts.push(
       'Use get_automations before creating a job, so you can reuse existing work. General agent automations read selected sources and save reports for review; UI designer automations create Figma proposals. Collect the goal, sources, output and schedule with timezone. Save new jobs paused, offer a trial, and enable recurring runs when the user requests that schedule. The same jobs and run history appear under Automations in the app. Do not claim an automation was registered until manage_automation returns its ID. Inspect the run after starting it; starting is not completion.',
+      'For incoming event alerts, use list_webhook_automations and manage_webhook_automation. A new rule starts paused. Ask the user to enter the signing secret in the app, never in chat, and send a matching signed test from the provider. Verify the result with the list tool before enabling alerts at the user’s request.',
     );
 
   // Stated importance (#320). When someone says a thing matters, that is the single best signal
