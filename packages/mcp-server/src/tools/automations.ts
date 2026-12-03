@@ -1,6 +1,7 @@
 import { localDaemonRequest, localDaemonToolError } from '../localDaemon.js';
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { z } from 'zod';
+import { registerWebhookAutomationTools } from './webhookAutomations.js';
 
 export function automationRequest(body: unknown, configPath = process.env.LUCIDITY_DAEMON_CONFIG_PATH, request = fetch) {
   return localDaemonRequest('automations', body, configPath, request);
@@ -107,6 +108,7 @@ async function reply(body: unknown) {
   }
 }
 export function registerAutomationTools(server: McpServer) {
+  registerWebhookAutomationTools(server);
   server.tool(
     'get_automations',
     'Read this computer’s saved automation jobs, next run times, connection configuration, and recent run history. Continue with nextBefore. Shared with the Lucidity mobile Automations screen. Connection flags mean configured, not verified authentication.',

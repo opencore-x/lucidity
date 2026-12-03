@@ -2,7 +2,7 @@
 
 The Dashboard clock-arrow button opens Automations. It highlights results needing review and failed/interrupted runs. Activity remains in the avatar menu with its unread indicator. Automations is also available in Settings.
 
-This is a general feature for users with a paired computer. It does not create a personal Deck designer for everyone. Jobs, history and credentials belong to that computer; the app caches results by account. Jobs run while the computer is awake and connected, even with the app closed.
+Scheduled and manual jobs use a paired computer. Their settings, history and credentials belong to that computer, and the app caches results by account. Jobs run while the computer is awake and connected, even with the app closed. Incoming webhook rules run on the Lucidity API.
 
 ## Create and review
 
@@ -29,6 +29,18 @@ Ask: “Create a paused weekday briefing from my tasks at 09:00 Asia/Kolkata. Tr
 The optional [lucidity-automations skill](../apps/daemon/skills/lucidity-automations/SKILL.md) teaches this workflow. This repo exposes it through `.agents/skills` and `.claude/skills`. Other projects can run `lucidity automations install-skill both` from their root (or choose `claude` / `codex`). Installation refuses to replace a customized skill. Tools also work without the skill; it adds no execution privileges.
 
 CLI scripts can use `lucidity automations list`, `get <run-id>`, or `command <json-file>`. OS crontabs and client-specific scheduled tasks are separate and do not appear here.
+
+## Incoming webhook alerts
+
+Ask an agent to create a webhook automation with an exact event type and a message, for example “When Clerk sends `user.created`, add ‘New Lucidity signup’ to my Activity.” The agent uses `list_webhook_automations` and `manage_webhook_automation` and gives you the callback URL. The rule is personal and starts paused.
+
+1. Add the callback URL to your provider and subscribe to the matching event. The sender must use Standard Webhooks or Svix signatures and send a JSON object with a `type` field.
+2. Open **Automations → Webhook automations**, select the rule, and enter the signing secret. Send a matching test from your provider and check its status in the app or with your agent.
+3. Enable the verified rule. Each matching delivery adds a private Activity entry. Turn on push in the rule if you also want device alerts. The latest Activity delivery time appears on the rule.
+
+The server stores the signing secret encrypted and a hash of each matched delivery ID for deduplication. It discards the event payload and uses your saved message in Activity. Push shows a generic alert. Replacing the signing secret or changing the event filter pauses the rule for a fresh test. The paired computer can be offline.
+
+The API needs a stable `WEBHOOK_AUTOMATION_ENCRYPTION_KEY` (32 random bytes encoded as base64). Push uses the existing `REMINDER_PUSH_ENABLED` worker and registered devices. Apply the webhook automation database migration before deploying the API.
 
 ## UI designer
 
