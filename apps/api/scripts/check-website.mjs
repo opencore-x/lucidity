@@ -126,7 +126,7 @@ window.__fail=scenario==='error';
 const user={id:'demo',primaryEmailAddress:{emailAddress:'alex@example.test'}};
 window.Clerk={user,session:['signedout','auth-error'].includes(scenario)?null:{id:'demo',status:'active',user,getToken:async()=>'fixture'},
 load:async(options)=>{window.__appearance=options.appearance;if(scenario==='auth-error')throw Error('offline');},
-addListener:()=>{},mountSignIn:(element)=>{element.innerHTML='<div class="card"><strong>Sign-in provider fixture</strong><p>This browser review does not exercise the external authentication widget.</p></div>';},unmountSignIn:()=>{},signOut:async()=>{}};
+addListener:()=>{},mountSignIn:(element)=>{element.innerHTML='<div class="card"><h1>Sign-in provider fixture</h1><p>This browser review does not exercise the external authentication widget.</p></div>';},unmountSignIn:()=>{},mountSignUp:(element)=>{element.innerHTML='<h1>Create your account</h1>';},unmountSignUp:()=>{},signOut:async()=>{}};
 if(['signedout','auth-error'].includes(scenario))Clerk.user=null;
 const realFetch=window.fetch;
 window.fetch=async(url,options)=>{
