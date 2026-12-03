@@ -105,8 +105,8 @@ for (const [hash, hidden] of [['', false], ['#code=ABCDEF123456', true]] as cons
   });
 }
 
-it('serves the sign-out and OAuth return pages under the same browser restrictions', async () => {
-  for (const path of ['/sign-out', '/return']) {
+it('serves the signup, sign-out and OAuth return pages under the same browser restrictions', async () => {
+  for (const path of ['/sign-up', '/sign-out', '/return']) {
     const alias = await app.request('https://api.lucidity.my/connect-computer' + path);
     assert.equal(alias.headers.get('Location'), 'https://lucidity.my/connect-computer' + path);
     const response = await app.request(alias.headers.get('Location')!);
@@ -147,10 +147,10 @@ const settle = () => new Promise(resolve => setImmediate(resolve));
 const reply = (body: unknown, status = 200) => Response.json(body, {status});
 
 function browser({
-  pathname = '/connect-computer', hash = '', storage = new Map<string, string>(),
+  pathname = '/connect-computer', hash = '', search = '', storage = new Map<string, string>(),
   principal, fetch: fetchRequest = () => reply([]),
 }: {
-  pathname?: string; hash?: string; storage?: Map<string, string>; principal?: string;
+  pathname?: string; hash?: string; search?: string; storage?: Map<string, string>; principal?: string;
   fetch?: (path: string, init: RequestInit) => Response | Promise<Response>;
 } = {}) {
   const elements = new Map<string, Element>();
@@ -164,7 +164,8 @@ function browser({
     session: { id, status: 'active', user: { id: name, primaryEmailAddress: { emailAddress: name + '@example.test' } },
       getToken: async () => 'session-' + id },
   } : { user: null, session: null };
-  const navigation: string[] = [], mounts: {forceRedirectUrl: string; signUpForceRedirectUrl: string}[] = [];
+  const navigation: string[] = [], mounts: {routing: string; forceRedirectUrl: string; signUpForceRedirectUrl: string; signUpUrl: string}[] = [];
+  const signUps: {routing: string; forceRedirectUrl: string; signInForceRedirectUrl: string; signInUrl: string}[] = [];
   const logout: {redirectUrl: string}[] = [];
   let onAccountChange: () => void;
   let failLoad = false, failLogout = false;
@@ -175,6 +176,8 @@ function browser({
     addListener(listener: () => void) { onAccountChange = listener; },
     mountSignIn(_: Element, options: typeof mounts[number]) { mounts.push(options); },
     unmountSignIn() { unmounts++; },
+    mountSignUp(_: Element, options: typeof signUps[number]) { signUps.push(options); },
+    unmountSignUp() { unmounts++; },
     async signOut(options: typeof logout[number]) {
       logout.push(options);
       if (failLogout) throw new Error('network unavailable');
@@ -186,7 +189,7 @@ function browser({
   const pageEvents = new Map<string, (event?: unknown) => unknown>();
   runInNewContext(approvalScript, {
     AbortController, URLSearchParams, Clerk,
-    location: { pathname, hash, origin, assign: (url: string) => navigation.push(url), reload: () => navigation.push('reload') },
+    location: { pathname, hash, search, origin, assign: (url: string) => navigation.push(url), reload: () => navigation.push('reload') },
     history: { replaceState: (_: unknown, _title: string, url: string) => navigation.push(url) },
     sessionStorage: { getItem: storage.get.bind(storage), setItem: storage.set.bind(storage), removeItem: storage.delete.bind(storage) },
     fetch: fetchRequest,
@@ -194,7 +197,7 @@ function browser({
     window: { Clerk, addEventListener: (name: string, cb: () => void) => pageEvents.set(name, cb) },
   });
   return {
-    element, navigation, mounts, logout, storage,
+    element, navigation, mounts, signUps, logout, storage,
     get unmounts() { return unmounts; },
     load: async () => { await pageEvents.get('load')!(); await settle(); },
     setAccount: async (name?: string, id?: string, status = 'active', includeUser = true) => {
@@ -214,7 +217,10 @@ function browser({
 it('shows sign-in on the public page and offers a reload when Clerk fails', async () => {
   const fresh = browser();
   await fresh.load();
-  assert.match(fresh.element('body').innerHTML, /Sign in to Lucidity/);
+  assert.equal(fresh.element('body').innerHTML, '', 'Clerk owns the only authentication heading');
+  assert.match(fresh.element('auth-help').innerHTML, /<details>/);
+  assert.equal(fresh.mounts[0]?.routing, 'virtual');
+  assert.equal(fresh.mounts[0]?.signUpUrl, '/connect-computer/sign-up');
   assert.equal(fresh.element('account').hidden, true);
   assert.equal(fresh.mounts[0]?.forceRedirectUrl, 'https://lucidity.build/connect-computer');
   const failed = browser();
@@ -261,7 +267,8 @@ it('keeps the unexpired code through account switching and sends it only in the 
   const signIn = browser({pathname: '/connect-computer/return', storage: alice.storage});
   await signIn.load();
   assert.equal(signIn.navigation[0], '/connect-computer#code=' + pairingCode);
-  for (const target of Object.values(signIn.mounts[0]!)) assert.equal(target, 'https://lucidity.build/connect-computer/return');
+  for (const target of [signIn.mounts[0]!.forceRedirectUrl, signIn.mounts[0]!.signUpForceRedirectUrl]) assert.equal(target, 'https://lucidity.build/connect-computer/return');
+  assert.equal(signIn.mounts[0]!.signUpUrl, '/connect-computer/sign-up?pairing=1');
   const requests: {path: string; init: RequestInit}[] = [];
   const bob = browser({principal: 'bob', pathname: '/connect-computer/return', storage: alice.storage,
     fetch: (path, init) => { requests.push({path, init}); return inspected('Bob’s computer'); }});
@@ -338,7 +345,7 @@ it('recovers from a blank sign-in widget on return and continues when the sessio
   await returned.load();
   assert.deepEqual(returned.navigation, ['/connect-computer#code=' + pairingCode]);
   assert.equal(returned.element('sign-in').innerHTML, '', 'Clerk did not render the widget');
-  returned.element('body').querySelector('#reload-sign-in')!.onclick!();
+  returned.element('auth-help').querySelector('#reload-sign-in')!.onclick!();
   assert.equal(returned.navigation.at(-1), 'reload');
   assert.equal(requests.length, 0);
 
@@ -370,4 +377,31 @@ it('waits for an active session and notices a pending session completing in plac
   assert.ok(page.element('body').querySelector('#approve'));
   assert.equal(page.element('sign-in').hidden, true);
   assert.equal(inspections, 1);
+});
+
+it('keeps signup on the public page and preserves pairing through signup and OAuth return', async () => {
+  const signIn = browser({hash: '#code=' + pairingCode});
+  await signIn.load();
+  const page = browser({pathname: '/connect-computer/sign-up', search: '?pairing=1', storage: signIn.storage});
+  await page.load();
+  assert.equal(page.mounts.length, 0);
+  assert.equal(page.signUps.length, 1);
+  assert.equal(page.signUps[0]!.routing, 'virtual');
+  assert.equal(page.signUps[0]!.signInUrl, '/connect-computer?pairing=1');
+  assert.equal(page.signUps[0]!.forceRedirectUrl, 'https://lucidity.build/connect-computer/return');
+  assert.equal(page.signUps[0]!.signInForceRedirectUrl, 'https://lucidity.build/connect-computer/return');
+  assert.deepEqual([...page.storage.values()], [pairingCode]);
+  assert.equal(page.element('body').innerHTML, '');
+  assert.equal(page.element('desktop-downloads').hidden, true);
+  await page.setAccount('new-user');
+  assert.equal(page.unmounts, 1);
+  assert.equal(page.element('auth-help').hidden, true);
+});
+
+
+it('asks to restart pairing if switching forms loses the browser pairing state', async () => {
+  const page = browser({pathname: '/connect-computer/sign-up', search: '?pairing=1'});
+  await page.load();
+  assert.match(page.element('body').innerHTML, /This connection can’t be used/);
+  assert.equal(page.signUps.length, 0);
 });
