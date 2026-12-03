@@ -213,6 +213,11 @@ return Response.json(scenario==='empty'?[]:[{id:'demo',name:'Studio Mac',created
         true,
         `${name}: overflow at ${width}`,
       );
+      if (name === 'signedout' && width <= 760) {
+        const buttons = await ev('[...document.querySelectorAll(".download-platform")].map(e=>({width:e.getBoundingClientRect().width,container:e.parentElement.getBoundingClientRect().width}))');
+        assert.equal(buttons.length, 2);
+        for (const button of buttons) assert.equal(button.width, button.container, `full-width download at ${width}`);
+      }
       if ([390, 1440].includes(width)) await shot(`public-${name}-${width}`);
     }
     if (name === 'about' || name === 'early-access') {
@@ -273,6 +278,8 @@ return Response.json(scenario==='empty'?[]:[{id:'demo',name:'Studio Mac',created
       assert.deepEqual(await ev('__violations'), [], 'Signup CSP');
     }
     if (name === 'about') {
+      assert.equal(await ev('document.querySelector("header a.button").textContent'), 'Join Mobile Preview');
+      assert.equal(await ev('document.querySelector("header a.button").getAttribute("href")'), '/early-access');
       for (const width of [320, 390, 768, 1440]) {
         await call('Emulation.setDeviceMetricsOverride', {
           width,
