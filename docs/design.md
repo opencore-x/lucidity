@@ -38,8 +38,8 @@ Keep the entry points in AGENTS.md and CLAUDE.md pointing here. Reference status
 
 Follow the [confirmed website and npm preference](taste.md#npm-branding-follow-up-3-december-2026):
 place the head/star mark and the “lucidity + tick” wordmark separately. The website
-uses the head in navigation and the wordmark in its footer; the npm README uses
-the head at the opening and the wordmark beside its closing desktop download link.
+uses the head in navigation and the wordmark in its footer. In the npm README,
+use the head at the opening and the wordmark beside its closing desktop download link.
 These are separate uses of the identity, not a combined logo lockup.
 
 Reuse the [original artwork](../packages/shared/assets/brand/README.md), preserving
@@ -48,7 +48,7 @@ on dark surfaces and ink on light ones. For third-party pages with uncontrolled
 themes, provide a contrasting backing, descriptive alt text and a public image
 URL. Check the result at narrow and wide widths in light and dark themes.
 
-The npm wordmark at `npm/assets/lucidity-wordmark.png` places the existing
+The wordmark queued for the next npm release at `npm/assets/lucidity-wordmark.png` places the existing
 `apps/mobile/assets/images/lucidity-wordmark.png` export on a `#111315` canvas:
 729 × 342 pixels, with the unscaled 609 × 246 artwork at (60, 48). It displays at
 243 × 114 pixels. This is a presentation export, not a new drawing of the logo.
