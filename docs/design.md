@@ -13,6 +13,7 @@ for current status rather than treating a handoff as a current release report.
 | [UI audit](ui-audit.md) | A repeatable review across screens and interaction states, with findings tied to evidence. |
 | [UI review lessons](ui-review-lessons.md) | Repeatable implementation mistakes, reusable components and regression checks. |
 | [Visual references](design-references/lucidity-ui.md) | Dated rendered captures with source revision, platform, state and coverage limits. |
+| [Reference index](design-references/README.md) | Saved pins and examples, observed details, intended scope and approval status. |
 
 Before changing a surface, read its applicable taste sections, inspect the actual
 screen and use the audit guide. Read the relevant headings in the review lessons;
@@ -24,6 +25,67 @@ After a correction, update the relevant existing section with the source and
 scope, identify what it supersedes, and add a repeatable lesson/check when useful.
 Keep this knowledge in reviewed repository commits so every updated checkout can
 use it. Avoid parallel preference lists in private agent memory.
+
+## From a reference to a reusable pattern
+
+Use the [reference index](design-references/README.md) to retain small details such as buttons, card composition, gradients and typography. Record the source and the owner's specific feedback before proposing an adaptation. Show one example in the intended Lucidity surface with realistic content, narrow layouts and relevant interaction states. A static pin does not establish motion or accessible behavior.
+
+Once the owner approves the adaptation, put the scoped choice in taste.md, link the implementation and evidence here, and update the existing component or token source. Website presentation values currently live in [website styles](../apps/api/assets/website/styles.css); mobile has its own [theme](../apps/mobile/lib/theme.ts). Reuse the appropriate source rather than creating a parallel global token file from every pin. Do not carry a website preference into native UI without an explicit scope decision.
+
+Keep the entry points in AGENTS.md and CLAUDE.md pointing here. Reference status and approved preferences belong in reviewed repository commits so other worktrees receive them after integration into dev.
+
+## Public brand artwork
+
+Follow the [confirmed website and npm preference](taste.md#npm-branding-follow-up-3-december-2026):
+place the head/star mark and the “lucidity + tick” wordmark separately. The website
+uses the head in navigation and the wordmark in its footer. In the npm README,
+use the head at the opening and the wordmark beside its closing desktop download link.
+These are separate uses of the identity, not a combined logo lockup.
+
+Reuse the [original artwork](../packages/shared/assets/brand/README.md), preserving
+its geometry, proportions and the tick/arrow attached to the lettering. Use chalk
+on dark surfaces and ink on light ones. For third-party pages with uncontrolled
+themes, provide a contrasting backing, descriptive alt text and a public image
+URL. Check the result at narrow and wide widths in light and dark themes.
+
+The wordmark queued for the next npm release at `npm/assets/lucidity-wordmark.png` places the existing
+`apps/mobile/assets/images/lucidity-wordmark.png` export on a `#111315` canvas:
+729 × 342 pixels, with the unscaled 609 × 246 artwork at (60, 48). It displays at
+243 × 114 pixels. This is a presentation export, not a new drawing of the logo.
+See the [npm release runbook](npm-release.md) for publication of the bundled image.
+
+For public signup pages, reuse the [shared preview form](../apps/api/assets/website/preview-form.html) so the homepage and dedicated page retain the same validation and consent language. Put optional choices before the submit action, retain input after errors, and reserve room for save status. The [early-access captures](design-references/early-access.md) record the implemented layout and its verification limits; they are not a new global component-style approval.
+
+### Public account forms
+
+The computer setup page mounts Clerk's prebuilt sign-in and sign-up components
+directly into the document. Keep both routes under `/connect-computer` and apply
+one `Clerk.load` appearance configuration. Let Clerk own the form heading and
+authentication steps; avoid a second page heading repeating the same instruction.
+Keep reload recovery available in a disclosure without dominating the normal form.
+
+Use the website's dark surfaces, Geist typography and mint actions. Give inputs
+and social buttons visible borders, 48px targets and a distinct focus outline.
+Scope any CSS overrides to `#sign-in` and Clerk's documented stable classes,
+never generated `cl-internal-*` classes. Check the rendered SDK: appearance
+settings alone do not prove that its cascade preserves a border. Keep validation,
+verification and MFA states visible when customizing presentation.
+
+When removing Clerk's card border and padding, also reset its negative card
+margin. The default card extends one pixel past each side of its clipped wrapper,
+which cuts off input and button borders. Keep the card wrapper overflow visible
+for focus outlines. Check control bounds against clipping ancestors in the real
+sign-in and sign-up widgets, not just their computed border styles.
+
+Check the real signed-out widgets at narrow and wide widths alongside the local
+auth-state fixtures. Cover sign-in/sign-up navigation, recovery, field focus and
+equal-width mobile downloads. Preserve pairing codes when switching forms and
+keep them out of OAuth redirect URLs. Use Clerk's virtual routing on this surface:
+its default hash routing can rewrite the pairing-code fragment. Clerk also
+normalizes fragments in navigation links, so form-switch links carry only a
+`pairing=1` marker and recover the code from session storage. A rendered form
+check does not establish
+that an account creation, OAuth or MFA round trip has passed.
 
 ## Teach through the next action
 

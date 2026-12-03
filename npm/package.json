@@ -16,6 +16,7 @@
     "lucidity-mcp": "bin/mcp.js"
   },
   "files": [
+    "assets",
     "bin",
     "dist",
     "LICENSE",

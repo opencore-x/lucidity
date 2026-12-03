@@ -1,0 +1,126 @@
+.early-intro {
+  display: grid;
+  grid-template-columns: 1.1fr 1fr;
+  gap: clamp(36px, 7vw, 100px);
+  align-items: start;
+  padding-block: 76px 100px;
+}
+.early-story h1 {
+  font-size: clamp(48px, 5.5vw, 76px);
+}
+.early-lead {
+  font-size: 19px;
+  line-height: 1.7;
+  max-width: 470px;
+  margin-top: 28px;
+}
+.early-note {
+  font-size: 14px;
+  margin-top: 25px;
+}
+.early-context {
+  border-top: 1px solid var(--line);
+  padding-top: 28px;
+  margin-top: 54px;
+  max-width: 400px;
+}
+.early-context .eyebrow {
+  display: block;
+  margin-bottom: 8px;
+}
+.early-context p {
+  font-size: 14px;
+  margin-bottom: 12px;
+}
+.early-panel {
+  padding: 32px;
+  border: 1px solid #414d44;
+  border-radius: 16px;
+  background: var(--surface);
+}
+.early-panel > .eyebrow {
+  font-size: 12px;
+  margin-bottom: 12px;
+}
+.early-panel h2 {
+  font-size: 28px;
+  letter-spacing: -0.04em;
+  line-height: 1.25;
+}
+.panel-intro {
+  margin: 12px 0 30px;
+}
+.early-panel .email-row {
+  flex-direction: column;
+}
+.early-panel .email-row .button {
+  margin-top: 4px;
+  font-size: 16px;
+}
+.early-panel .fine {
+  margin-top: 14px;
+  font-size: 14px;
+}
+.early-panel .form-status {
+  font-size: 14px;
+  margin-bottom: 0;
+}
+.early-panel .platforms {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+}
+.early-panel .platforms span {
+  text-align: center;
+}
+.early-details {
+  display: grid;
+  grid-template-columns: 1.1fr 1fr;
+  gap: clamp(36px, 7vw, 100px);
+  padding-block: 64px 96px;
+  border-top: 1px solid var(--line);
+}
+.early-details h2 {
+  font-size: clamp(30px, 3.5vw, 44px);
+  line-height: 1.2;
+  letter-spacing: -0.045em;
+}
+.early-steps article + article {
+  margin-top: 28px;
+  padding-top: 28px;
+  border-top: 1px solid var(--line);
+}
+.early-steps h3 {
+  font-size: 18px;
+  font-weight: 500;
+  margin-bottom: 8px;
+}
+@media (max-width: 850px) {
+  .early-intro,
+  .early-details {
+    grid-template-columns: 1fr;
+    gap: 38px;
+  }
+  .early-intro {
+    padding-block: 36px 60px;
+  }
+  .early-context {
+    display: none;
+  }
+  .early-details {
+    padding-block: 42px 60px;
+  }
+}
+@media (max-width: 450px) {
+  .early-panel {
+    padding: 24px 20px;
+  }
+  .early-story h1 {
+    font-size: 48px;
+  }
+  .early-lead {
+    font-size: 17px;
+  }
+  .early-access .eyebrow {
+    font-size: 12px;
+  }
+}

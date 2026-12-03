@@ -19,6 +19,8 @@ import { McpInventoryCache } from './mcpInventory.js';
 import { automationJobRows } from './automations.js';
 import type { ConnectionView, HostEvent, Snapshot, Workspace, Provider, Requests } from './protocol.js';
 
+const MAX_DELIVERY_CHECKS = 5;
+
 export interface WorkbenchConnection {
   readonly view: ConnectionView;
   readonly client?: RoomClient;
@@ -89,6 +91,7 @@ export class RemoteWorkbench {
   private savingDeliveries = new Set<string>();
   private deliveryBusy = new Set<string>();
   private deliveryTimers = new Map<string, ReturnType<typeof setTimeout>>();
+  private deliveryChecks = new Map<string, number>();
   private deliveriesLoaded?: string;
   private readonly deliveryStore: DeliveryStore;
   private queueControls = new Set<Conversation>();
@@ -164,6 +167,8 @@ export class RemoteWorkbench {
       approvals.push(...view.approvals);
       const provider = entry.providerChoice ?? this.provider(entry);
       const archiveDoctor = this.archiveAttempts.get(entry)?.doctor;
+      const failedMessage = view.messages.some(message => message.role === 'user' && message.delivery?.retryable);
+      const failedFollowUp = view.queue.some(prompt => prompt.delivery?.retryable);
       return { ...entry.workspace, ...view, provider,
         mcpScope: this.mcpKey(entry), mcp: this.mcp.get(this.mcpKey(entry)),
         conversationRevision: entry.revision,
@@ -200,7 +205,9 @@ export class RemoteWorkbench {
           : !entry.workspace.writable ? 'This checkout is unavailable for changes.'
           : !entry.loaded ? 'Loading saved conversation…'
           : view.activeId && this.stops.has(view.activeId) ? 'Stopping…'
-          : this.sending.has(entry) ? 'Sending…' : undefined,
+          : this.sending.has(entry) ? 'Sending…'
+          : failedFollowUp ? 'Retry or remove the saved message in the queue.'
+          : failedMessage ? 'Retry or remove the saved message above.' : undefined,
         historyLoading: (!!entry.loading || this.historyRecovery.has(entry)) && !entry.loaded };
     });
     return { version: 1, revision: this.revision, workReady: this.ready, activeId: this.activeId, workspaces, approvals };
@@ -215,7 +222,7 @@ export class RemoteWorkbench {
       for (const attempt of this.archiveAttempts.values()) attempt.doctor?.close();
       this.archiveAttempts.clear(); this.archiving.clear();
       for (const timer of this.deliveryTimers.values()) clearTimeout(timer);
-      this.deliveryTimers.clear(); this.deliveries.clear(); this.deliveriesLoaded = undefined;
+      this.deliveryTimers.clear(); this.deliveryChecks.clear(); this.deliveries.clear(); this.deliveriesLoaded = undefined;
       for (const stop of this.stops.values()) stop.finish(new Error('The signed-in account or paired computer changed.'));
       this.epoch++; this.identity = identity; this.documentUploads.clear(); this.entries.clear(); this.runOwners.clear();
       this.historyPreloadQueue = [];
@@ -466,6 +473,7 @@ export class RemoteWorkbench {
     // arrived, but only the saved request digest proves that this draft arrived.
     if (!isShellDelivery(item) && item.request.recoveryOf && !verified) { this.scheduleDelivery(item); return; }
     this.deliveries.delete(id); clearTimeout(this.deliveryTimers.get(id)); this.deliveryTimers.delete(id);
+    this.deliveryChecks.delete(id);
     const entry = this.entries.get(item.workspaceId);
     if (entry) entry.providerChoice = undefined;
     // A stale disk receipt can only cause another lookup, never a new message ID.
@@ -476,6 +484,7 @@ export class RemoteWorkbench {
     if (this.deliveries.get(item.request.id) !== item) return;
     const failed = { ...item, error: message };
     this.deliveries.set(item.request.id, failed);
+    this.deliveryChecks.delete(item.request.id);
     clearTimeout(this.deliveryTimers.get(item.request.id)); this.deliveryTimers.delete(item.request.id);
     void this.deliveryStore.put(failed).catch(() => {});
     this.publish();
@@ -497,6 +506,11 @@ export class RemoteWorkbench {
     }
     this.deliveryBusy.add(id);
     const current = () => !this.closed && epoch === this.epoch && this.deliveries.get(id) === item && this.entries.get(item.workspaceId) === entry;
+    const checks = (this.deliveryChecks.get(id) ?? 0) + 1;
+    this.deliveryChecks.set(id, checks);
+    // Check once more after the last dispatch so a lost acknowledgement can settle the outbox.
+    const lastCheck = checks >= MAX_DELIVERY_CHECKS;
+    const unconfirmed = 'Your computer hasn’t confirmed this message. It’s saved here.';
     try {
       const saved = await this.command({ action: 'delivery-status', ...this.scope(entry), requestId: id });
       if (!current()) return;
@@ -517,11 +531,16 @@ export class RemoteWorkbench {
       }
       if (receipt.state !== 'missing') { this.failDelivery(item, 'This message needs attention on your computer before it can continue.'); return; }
       if (receipt.revision !== item.revision) { this.failDelivery(item, 'This conversation changed before the message arrived. Open the current conversation to continue.'); return; }
-      if (!this.ready || this.connection.view.presence?.readOnly !== false || !entry.workspace.writable || this.archiving.has(entry)) return;
+      if (!this.ready) return;
+      if (this.connection.view.presence?.readOnly !== false || !entry.workspace.writable || this.archiving.has(entry)) {
+        if (lastCheck) this.failDelivery(item, 'This conversation can’t send right now. Your message is saved here.');
+        return;
+      }
+      if (lastCheck) { this.failDelivery(item, unconfirmed); return; }
       this.connection.client!.watchTurn(id, 0, false); this.watches.add(id);
       this.connection.client!.send(item.request);
     } catch {
-      // Connection failures keep the exact saved request for the next reconciliation.
+      if (current() && this.ready && lastCheck) this.failDelivery(item, unconfirmed);
     } finally {
       this.deliveryBusy.delete(id);
       if (current()) this.scheduleDelivery(item);
@@ -1261,22 +1280,29 @@ export class RemoteWorkbench {
       return this.documentUploads.stage(args.command as import('./documentTypes.js').DocumentStageCommand);
     }
     else if (method === 'olderHistory') await this.history(entry, true);
-    else if (method === 'discardDelivery') {
-      const delivery = this.deliveries.get(String(args.id));
-      if (!delivery?.error || delivery.workspaceId !== entry.workspace.id) throw new Error('Wait for this message to finish sending.');
-      await this.deliveryStore.remove(delivery.identity, delivery.request.id);
-      if (this.deliveries.get(delivery.request.id) === delivery) {
-        this.deliveries.delete(delivery.request.id); entry.runs.delete(delivery.request.id); this.runOwners.delete(delivery.request.id);
-        this.connection.client?.unwatchTurn(delivery.request.id); this.watches.delete(delivery.request.id); this.publish();
-      }
-    }
-    else if (method === 'retryDelivery') {
-      this.requireControl(entry);
-      const delivery = this.deliveries.get(String(args.id));
-      if (!delivery || delivery.workspaceId !== entry.workspace.id) throw new Error('This message is no longer waiting to send.');
-      const retry = { ...delivery, error: undefined };
-      await this.deliveryStore.put(retry);
-      if (this.identity === retry.identity) { this.deliveries.set(retry.request.id, retry); await this.deliver(retry); }
+    else if (method === 'discardDelivery' || method === 'retryDelivery') {
+      const id = String(args.id), delivery = this.deliveries.get(id);
+      if (!delivery?.error || delivery.workspaceId !== entry.workspace.id || this.deliveryBusy.has(id))
+        throw new Error('This saved message is no longer waiting for attention.');
+      const retry = method === 'retryDelivery' ? { ...delivery, error: undefined } : undefined;
+      if (retry) this.requireControl(entry);
+      this.deliveryBusy.add(id);
+      try {
+        if (retry) await this.deliveryStore.put(retry);
+        else await this.deliveryStore.remove(delivery.identity, id);
+        if (this.closed || this.deliveries.get(id) !== delivery) return this.snapshot;
+        if (retry) this.deliveries.set(id, retry);
+        else {
+          this.deliveries.delete(id);
+          if (!entry.runs.get(id)?.frames.length) {
+            entry.runs.delete(id); this.runOwners.delete(id);
+            this.connection.client?.unwatchTurn(id); this.watches.delete(id);
+          }
+          if (!isShellDelivery(delivery) && this.ready) this.scheduleHistory(entry);
+        }
+        this.publish();
+      } finally { this.deliveryBusy.delete(id); }
+      if (retry) await this.deliver(retry);
     }
     else if (method === 'shellStart') await this.startShell(entry, args.command);
     else if (method === 'shellStop') {

@@ -5,6 +5,7 @@ import path from 'node:path';
 import assert from 'node:assert/strict';
 import { Hono } from 'hono';
 import { createEarlyPreviewRouter } from '../dist/routes/earlyPreview.js';
+import { resetRateLimits } from '../dist/lib/rateLimit.js';
 import information from '../dist/routes/publicInformation.js';
 import approval from '../dist/routes/computerApproval.js';
 import tasks from '../dist/routes/taskShareLanding.js';
@@ -125,7 +126,7 @@ window.__fail=scenario==='error';
 const user={id:'demo',primaryEmailAddress:{emailAddress:'alex@example.test'}};
 window.Clerk={user,session:['signedout','auth-error'].includes(scenario)?null:{id:'demo',status:'active',user,getToken:async()=>'fixture'},
 load:async(options)=>{window.__appearance=options.appearance;if(scenario==='auth-error')throw Error('offline');},
-addListener:()=>{},mountSignIn:(element)=>{element.innerHTML='<div class="card"><strong>Sign-in provider fixture</strong><p>This browser review does not exercise the external authentication widget.</p></div>';},unmountSignIn:()=>{},signOut:async()=>{}};
+addListener:()=>{},mountSignIn:(element)=>{element.innerHTML='<div class="card"><h1>Sign-in provider fixture</h1><p>This browser review does not exercise the external authentication widget.</p></div>';},unmountSignIn:()=>{},mountSignUp:(element)=>{element.innerHTML='<h1>Create your account</h1>';},unmountSignUp:()=>{},signOut:async()=>{}};
 if(['signedout','auth-error'].includes(scenario))Clerk.user=null;
 const realFetch=window.fetch;
 window.fetch=async(url,options)=>{
@@ -160,6 +161,7 @@ return Response.json(scenario==='empty'?[]:[{id:'demo',name:'Studio Mac',created
   };
   const pages = [
     ['about', '/about'],
+    ['early-access', '/early-access'],
     ['privacy', '/privacy'],
     ['terms', '/terms'],
     ['task', '/task/01a18632-3af2-7971-99e0-9ef5dc9a5b37'],
@@ -178,6 +180,7 @@ return Response.json(scenario==='empty'?[]:[{id:'demo',name:'Studio Mac',created
     ]),
   ];
   for (const [name, route] of pages) {
+    resetRateLimits();
     await call('Emulation.setDeviceMetricsOverride', {
       width: 1440,
       height: 1000,
@@ -189,7 +192,7 @@ return Response.json(scenario==='empty'?[]:[{id:'demo',name:'Studio Mac',created
       ev('document.readyState==="complete" && !!document.querySelector("h1")'),
     );
     await ev('document.fonts.ready');
-    if (name === 'about') await ev('Promise.all(document.getAnimations().map(animation => animation.finished))');
+    if (name === 'about' || name === 'early-access') await ev('Promise.all(document.getAnimations().map(animation => animation.finished))');
     await new Promise((r) => setTimeout(r, 150));
     assert.equal(await ev('document.fonts.check("16px Geist")'), true);
     assert.deepEqual(await ev('__violations'), [], name + ' CSP');
@@ -210,9 +213,20 @@ return Response.json(scenario==='empty'?[]:[{id:'demo',name:'Studio Mac',created
         true,
         `${name}: overflow at ${width}`,
       );
+      if (name === 'signedout' && width <= 760) {
+        const buttons = await ev('[...document.querySelectorAll(".download-platform")].map(e=>({width:e.getBoundingClientRect().width,container:e.parentElement.getBoundingClientRect().width}))');
+        assert.equal(buttons.length, 2);
+        for (const button of buttons) assert.equal(button.width, button.container, `full-width download at ${width}`);
+      }
       if ([390, 1440].includes(width)) await shot(`public-${name}-${width}`);
     }
-    if (name === 'about') {
+    if (name === 'about' || name === 'early-access') {
+      const savedBefore = savedRequests.length;
+      assert.equal(await ev('document.querySelector("input[name=willingToTest]").checked'), false);
+      await ev('document.querySelector("input[name=willingToTest]").focus()');
+      await call('Input.dispatchKeyEvent', { type: 'keyDown', key: ' ', code: 'Space', windowsVirtualKeyCode: 32 });
+      await call('Input.dispatchKeyEvent', { type: 'keyUp', key: ' ', code: 'Space', windowsVirtualKeyCode: 32 });
+      assert.equal(await ev('document.querySelector("input[name=willingToTest]").checked'), true);
       await ev('document.querySelector("#email").value="not-an-email"');
       assert.equal(
         await ev('document.querySelector("#email").validity.valid'),
@@ -227,7 +241,7 @@ return Response.json(scenario==='empty'?[]:[{id:'demo',name:'Studio Mac',created
       );
       failSignup = true;
       await ev(
-        'document.querySelector("input[value=iOS]").checked=true;document.querySelector("input[value=Android]").checked=true;document.querySelector("#preview-form").requestSubmit()',
+        'document.querySelector("input[name=willingToTest]").checked=true;document.querySelector("input[value=iOS]").checked=true;document.querySelector("input[value=Android]").checked=true;document.querySelector("#preview-form").requestSubmit()',
       );
       assert.equal(
         await ev('document.querySelector("#preview-form button").disabled'),
@@ -253,14 +267,19 @@ return Response.json(scenario==='empty'?[]:[{id:'demo',name:'Studio Mac',created
         await ev('document.querySelector("#form-status").textContent'),
         /on the list/,
       );
-      assert.equal(savedRequests.length, 1);
-      assert.deepEqual(savedRequests[0], {
+      assert.equal(savedRequests.length, savedBefore + 1);
+      assert.deepEqual(savedRequests[savedBefore], {
         email: 'preview@example.com',
         platforms: ['iOS', 'Android'],
         consent: true,
+        willingToTest: true,
       });
       assert.equal(await ev('document.querySelector("#email").value'), '');
       assert.deepEqual(await ev('__violations'), [], 'Signup CSP');
+    }
+    if (name === 'about') {
+      assert.equal(await ev('document.querySelector("header a.button").textContent'), 'Join Mobile Preview');
+      assert.equal(await ev('document.querySelector("header a.button").getAttribute("href")'), '/early-access');
       for (const width of [320, 390, 768, 1440]) {
         await call('Emulation.setDeviceMetricsOverride', {
           width,

@@ -1,5 +1,5 @@
 {
-  "id": "e25154d2-bdb3-4cd4-ac15-d1af7a12b1a1",
+  "id": "aac17d54-3f10-41bb-bc3b-51995c1c1ff1",
   "prevId": "c3464a59-6020-4aea-9a99-1637a37be8d7",
   "version": "7",
   "dialect": "postgresql",
@@ -2223,6 +2223,13 @@
           "primaryKey": false,
           "notNull": true
         },
+        "willing_to_test": {
+          "name": "willing_to_test",
+          "type": "boolean",
+          "primaryKey": false,
+          "notNull": true,
+          "default": false
+        },
         "created_at": {
           "name": "created_at",
           "type": "timestamp with time zone",
@@ -4322,7 +4329,7 @@
       "checkConstraints": {
         "reminder_deliveries_target": {
           "name": "reminder_deliveries_target",
-          "value": "(\"reminder_deliveries\".\"task_id\" IS NOT NULL AND \"reminder_deliveries\".\"followup_id\" IS NULL) OR\n    (\"reminder_deliveries\".\"task_id\" IS NULL AND \"reminder_deliveries\".\"occurrence_id\" IS NULL AND num_nonnulls(\"reminder_deliveries\".\"followup_id\", \"reminder_deliveries\".\"notification_id\") = 1)"
+          "value": "num_nonnulls(\"reminder_deliveries\".\"task_id\", \"reminder_deliveries\".\"followup_id\") = 1 AND (\"reminder_deliveries\".\"task_id\" IS NOT NULL OR (\"reminder_deliveries\".\"occurrence_id\" IS NULL AND \"reminder_deliveries\".\"notification_id\" IS NULL))"
         }
       },
       "isRLSEnabled": false
@@ -5503,151 +5510,6 @@
         }
       },
       "compositePrimaryKeys": {},
-      "uniqueConstraints": {},
-      "policies": {},
-      "checkConstraints": {},
-      "isRLSEnabled": false
-    },
-    "public.webhook_automations": {
-      "name": "webhook_automations",
-      "schema": "",
-      "columns": {
-        "id": {
-          "name": "id",
-          "type": "uuid",
-          "primaryKey": true,
-          "notNull": true
-        },
-        "user_id": {
-          "name": "user_id",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "name": {
-          "name": "name",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "event_type": {
-          "name": "event_type",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "message": {
-          "name": "message",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "push": {
-          "name": "push",
-          "type": "boolean",
-          "primaryKey": false,
-          "notNull": true,
-          "default": false
-        },
-        "enabled": {
-          "name": "enabled",
-          "type": "boolean",
-          "primaryKey": false,
-          "notNull": true,
-          "default": false
-        },
-        "encrypted_secret": {
-          "name": "encrypted_secret",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "verified_at": {
-          "name": "verified_at",
-          "type": "timestamp with time zone",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "last_delivery_at": {
-          "name": "last_delivery_at",
-          "type": "timestamp with time zone",
-          "primaryKey": false,
-          "notNull": false
-        }
-      },
-      "indexes": {},
-      "foreignKeys": {
-        "webhook_automations_user_id_users_id_fk": {
-          "name": "webhook_automations_user_id_users_id_fk",
-          "tableFrom": "webhook_automations",
-          "tableTo": "users",
-          "columnsFrom": [
-            "user_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
-        }
-      },
-      "compositePrimaryKeys": {},
-      "uniqueConstraints": {
-        "webhook_automations_user_name": {
-          "name": "webhook_automations_user_name",
-          "nullsNotDistinct": false,
-          "columns": [
-            "user_id",
-            "name"
-          ]
-        }
-      },
-      "policies": {},
-      "checkConstraints": {},
-      "isRLSEnabled": false
-    },
-    "public.webhook_receipts": {
-      "name": "webhook_receipts",
-      "schema": "",
-      "columns": {
-        "automation_id": {
-          "name": "automation_id",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "delivery_hash": {
-          "name": "delivery_hash",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        }
-      },
-      "indexes": {},
-      "foreignKeys": {
-        "webhook_receipts_automation_id_webhook_automations_id_fk": {
-          "name": "webhook_receipts_automation_id_webhook_automations_id_fk",
-          "tableFrom": "webhook_receipts",
-          "tableTo": "webhook_automations",
-          "columnsFrom": [
-            "automation_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
-        }
-      },
-      "compositePrimaryKeys": {
-        "webhook_receipts_automation_id_delivery_hash_pk": {
-          "name": "webhook_receipts_automation_id_delivery_hash_pk",
-          "columns": [
-            "automation_id",
-            "delivery_hash"
-          ]
-        }
-      },
       "uniqueConstraints": {},
       "policies": {},
       "checkConstraints": {},
@@ -9377,8 +9239,7 @@
         "commented",
         "stale",
         "digest",
-        "mentioned",
-        "webhook"
+        "mentioned"
       ]
     },
     "public.notification_target": {
@@ -9388,8 +9249,7 @@
         "task",
         "request",
         "organization",
-        "proposal",
-        "automation"
+        "proposal"
       ]
     },
     "public.journal_observation_kind": {

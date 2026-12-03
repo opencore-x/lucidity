@@ -105,6 +105,8 @@ after promotion, integrate `main` back into `dev` through a reviewed sync PR
 (or fast-forward when possible) before the next batch. This also carries release
 version changes back to development. Do not delete `dev` after promotion.
 
+CI selector changes run the scope, runner and receipt guard tests unconditionally, including documentation-only PRs. The selectors and their tests, plus `ci.yml`, do not by themselves require product rebuilds. Database source and migrations require API/migration and replication checks; native checks are selected when native or shared runtime files also change. Public website assets, the marketing/public-information renderers and their browser harness require API checks without replication. Unknown tooling, database manifests, lockfiles and shared runtime changes retain the full conservative selection.
+
 For a hotfix, branch from current `main`, target `main` and run the same prerelease
 gate. Promote with the command above, then merge the hotfix back into `dev`.
 
@@ -186,10 +188,29 @@ path, and resolution of billing and server-side branch protection. Unit tests
 exercise failed/skipped native results and stale receipts locally; they do not
 replace that hosted exercise. Inspect retained xcresults/screenshots too.
 
-Future optimization: compatible native-client caching, more focused unit scripts
-for other packages, redundant dependency installation and build setup, and API
-suite overlap between package CI and archive validation. Retain deployment
-verification and exact-source provenance when reducing work.
+General verification installs the selected workspace dependency closures plus root
+Turbo tooling, using the frozen lockfile. It no longer installs every application
+for an API-only change. During prerelease, the required API packaging job owns API
+build/type validation, optional lint, the full API suite and migration/archive
+checks. General verification omits that duplicate API work and skips its worker
+entirely when only the API is selected. Standalone/manual CI still runs API checks;
+mixed API/mobile changes retain their cross-package database test. API packaging
+failure, cancellation or skipping still blocks approval even when general
+verification has no package work.
+
+Changes limited to npm/package.json version, description, homepage and keywords
+are classified from both committed manifests at the same merge base as the path
+diff. They run the unconditional CI/release guards without product builds. Missing
+history, malformed/added/deleted manifests, other fields and mixed runtime changes
+keep the conservative checks. This does not publish npm or bypass the separate
+npm archive/install checks; the documentation publisher still enforces its own
+unchanged-runtime and next-patch requirements.
+
+CI selection, installer and dispatch wiring changes run guard tests rather than
+native builds by themselves; unknown/native workflow changes retain full scope.
+Future optimization includes compatible native-client caching and redundant build
+setup. Retain deployment verification and exact-source provenance when reducing
+work. Measured results belong on task #549; local checks are not hosted savings.
 
 ## Daemon development refresh and installation retention
 

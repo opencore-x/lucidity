@@ -10,7 +10,7 @@ import { RoomClient, RoomRequestError, RoomRequestTimeoutError, type RoomFrame }
 import { CodeRequestSchema, computerAvailability, type ProviderHealth, type WorkspaceRun, type WorkspaceModelPreferences, type WorkerWorkspace, type WorkspaceSnapshot, type WorktreeOperation, type ShellCommand, WORKTREE_UNAVAILABLE_CODE } from '@lucidity/shared';
 import { workspaceAurora } from '../renderer/workspaceStatus';
 import { BATCH_ON, BATCH_OFF, requestBatchMode } from '../renderer/batchMode';
-import { MemoryDeliveryStore, type DeliveryStore } from './deliveryStore.js';
+import { FileDeliveryStore, MemoryDeliveryStore, type DeliveryStore } from './deliveryStore.js';
 import { RemoteWorkbench, type WorkbenchConnection } from './workbench.js';
 import type { Snapshot, HostEvent } from './protocol.js';
 
@@ -2393,6 +2393,7 @@ test('failed queued delivery keeps recovery actions in the queue', async () => {
     await until(() => !!d.current().queue.some(q => q.delivery?.retryable));
     const queued = d.current().queue.find(q => q.delivery)!;
     assert.match(queued.delivery!.label, /conversation changed/);
+    assert.match(d.current().composerNotice ?? '', /saved message in the queue/);
     assert.equal(d.current().messages.some(m => m.text === queued.text), false);
     await d.workbench.call('discardDelivery', { workspaceId: d.current().id, id: queued.id });
     assert.equal(d.current().queue.some(q => q.id === queued.id), false);
@@ -2424,21 +2425,86 @@ test('saved delivery survives reopening, waits for control, and keeps document b
   } finally { await f.close(); }
 });
 
-test('a lost acceptance is recovered from durable history without another send', async () => {
+for (const lookupFails of [false, true]) test(`a saved send becomes actionable after reopening when ${lookupFails ? 'receipt checks fail' : 'the relay drops the send'}`, async () => {
   const f = await fixture(true, false, 'canonical-phone-session', false, true);
+  const directory = await mkdtemp(join(tmpdir(), 'desktop-delivery-recovery-'));
+  const openStore = () => new FileDeliveryStore(directory, {
+    available: async () => true,
+    encrypt: async value => Buffer.from(Buffer.from(value).toString('base64')),
+    decrypt: async value => Buffer.from(value.toString(), 'base64').toString(),
+  });
+  const identity = JSON.stringify(['owner', 'host-one']);
+  const text = '  Preserve  these spaces\nAnd this line.  ';
+  const codeSends = () => f.requests.filter(request => request.kind === 'code');
   try {
-    const d = f.desktop(); await until(() => !!d.current() && !d.current().historyLoading);
+    const store = openStore();
+    const d = f.desktop('owner', undefined, undefined, store);
+    await until(() => !!d.current() && !d.current().historyLoading);
+    d.client.takeControl(); await until(() => !!d.current().canSend);
+    f.onDeliveryCheck(finish => finish(undefined, undefined, 'Connection lost'));
+    await d.workbench.call('send', { workspaceId: d.current().id, text });
+    assert.equal(codeSends().length, 0);
+    const [pending] = await store.list(identity);
+    const id = pending!.request.id;
+    f.daemonOffline();
+    await until(() => d.current().messages.some(message => message.delivery?.label.includes('reconnect')));
+    d.workbench.close(); d.client.close();
+
+    const reopenedStore = openStore();
+    const reopened = f.desktop('owner', undefined, undefined, reopenedStore);
+    if (!lookupFails) {
+      f.onDeliveryCheck();
+      f.holdAcceptance();
+    }
+    await until(() => reopened.current()?.messages.some(message => message.delivery?.id === id) ?? false);
+    reopened.client.takeControl();
+    await until(() => reopened.current().messages.some(message => message.delivery?.retryable));
+    assert.equal(reopened.current().canSend, false, 'new messages wait behind the saved prompt');
+    assert.match(reopened.current().composerNotice ?? '', /saved message above/);
+    assert.equal(f.runs.has(id), false);
+    const [failed] = await reopenedStore.list(identity);
+    assert.ok(failed?.error, 'a second reopen preserves the recovery state');
+    assert.equal(codeSends().length, lookupFails ? 0 : 4, 'automatic dispatch is bounded and requires a receipt check');
+
+    f.onDeliveryCheck(); f.resumeAcceptance();
+    if (lookupFails) {
+      await reopened.workbench.call('discardDelivery', { workspaceId: reopened.current().id, id });
+      assert.equal(reopened.current().canSend, true);
+    } else {
+      await reopened.workbench.call('retryDelivery', { workspaceId: reopened.current().id, id });
+      await until(() => f.runs.has(id) && !!reopened.current().canSend);
+      assert.deepEqual(new Set(codeSends().map(request => request.id)), new Set([id]));
+      assert.deepEqual(new Set(codeSends().map(request => request.prompt)), new Set([text]));
+    }
+    assert.deepEqual(await reopenedStore.list(identity), []);
+  } finally { await f.close(); await rm(directory, { recursive: true, force: true }); }
+});
+
+test('a lost acceptance is recovered after reopening without another send', async () => {
+  const f = await fixture(true, false, 'canonical-phone-session', false, true);
+  const store = new MemoryDeliveryStore();
+  try {
+    const d = f.desktop('owner', undefined, undefined, store);
+    await until(() => !!d.current() && !d.current().historyLoading);
     d.client.takeControl(); await until(() => !!d.current().canSend);
     f.holdAcceptance();
     await d.workbench.call('send', { workspaceId: d.current().id, text: 'Already on the computer' });
     await until(() => f.requests.some(r => r.kind === 'code'));
     const sent = f.requests.filter(r => r.kind === 'code').at(-1)!;
-    f.runs.set(String(sent.id), { requestId: String(sent.id), prompt: String(sent.prompt), terminated: false,
-      frames: [{ seq: 1, type: 'accepted' }, { seq: 2, type: 'queue_state', state: 'running' }] });
+    d.workbench.close(); d.client.close();
+    f.accept(sent);
     const before = f.requests.filter(r => r.kind === 'code').length;
-    await until(() => !d.current().messages.some(m => m.delivery));
+    let releaseHistory: (() => void) | undefined;
+    f.holdHistory(release => { releaseHistory = release; });
+    const reopened = f.desktop('owner', undefined, undefined, store);
+    await until(() => !!releaseHistory && f.requests.some(request => request.kind === 'workspaces' &&
+      (request.command as { action?: string; requestId?: string }).action === 'delivery-status' &&
+      (request.command as { requestId?: string }).requestId === sent.id && !reopened.current()?.messages.some(message => message.delivery)));
+    assert.deepEqual(await store.list(JSON.stringify(['owner', 'host-one'])), [], 'the receipt clears the outbox with history still held');
+    releaseHistory!();
+    await until(() => reopened.current()?.hasActiveTurn === true);
     assert.equal(f.requests.filter(r => r.kind === 'code').length, before);
-    await until(() => d.current().hasActiveTurn === true);
+    assert.equal(reopened.current().messages.some(m => m.delivery), false);
   } finally { await f.close(); }
 });
 

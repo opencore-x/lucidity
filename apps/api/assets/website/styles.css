@@ -152,11 +152,19 @@ footer a:hover {
   min-height: 42px;
   padding: 8px 18px;
 }
+.preview-link {
+  gap: 8px;
+}
+.preview-link svg {
+  flex: 0 0 18px;
+  width: 18px;
+  height: 18px;
+}
 .hero {
   padding-top: 78px;
 }
 .eyebrow {
-  font: 12px/1.5 var(--mono);
+  font: 500 12px/1.5 var(--mono);
   letter-spacing: 0.11em;
   color: var(--mint);
   margin-bottom: 28px;
@@ -230,6 +238,9 @@ figcaption {
   font: 11px/1.5 var(--mono);
   letter-spacing: 0.04em;
 }
+figcaption > span:first-child {
+  font-weight: 500;
+}
 .section {
   padding-block: 130px;
 }
@@ -266,7 +277,7 @@ h3 {
   padding-bottom: 0;
 }
 .category {
-  font: 10px var(--mono);
+  font: 500 10px var(--mono);
   letter-spacing: 0.07em;
   color: var(--mint);
   width: 70px;
@@ -427,7 +438,7 @@ h3 {
   position: absolute;
   bottom: 0;
   left: 76px;
-  font: 10px var(--mono);
+  font: 500 10px var(--mono);
   color: #acb9af;
   letter-spacing: 0.1em;
 }
@@ -537,6 +548,27 @@ form > label {
   margin-top: 18px;
   min-height: 42px;
   color: var(--mint);
+}
+.tester-choice {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  margin: 0 0 24px;
+  cursor: pointer;
+  font-size: 14px;
+}
+.tester-choice input {
+  flex: 0 0 auto;
+  width: 18px;
+  height: 18px;
+  margin: 3px 0 0;
+  accent-color: var(--mint);
+}
+.tester-choice small {
+  display: block;
+  color: var(--muted);
+  font-size: 14px;
+  margin-top: 4px;
 }
 footer {
   border-top: 1px solid var(--line);

@@ -830,6 +830,13 @@ reconnect retry path while the save is held to prove nothing dispatches early.
 Pre-uploaded image references must retain vision bytes with the accepted turn,
 so temporary upload expiry cannot remove history previews or queued drafts.
 
+Test a lost send separately from a lost acknowledgement. A disk-backed outbox
+fixture should reopen with the original request ID and text. Repeated failures
+need a recovery action beside the saved message and a hint at Send, including
+when the queue is collapsed. An accepted receipt must clear the outbox even
+while history is loading. Test that removing a failed item unlocks Send with
+the next draft still in the composer.
+
 ## Give compound fields one input focus frame
 
 The Windows Profile review found overlapping yellow frames: the handle wrapper's
