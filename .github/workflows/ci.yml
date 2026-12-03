@@ -23,6 +23,8 @@ jobs:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
+      - name: Verify CI selection and release guards for every change
+        run: node --test .github/*.test.mjs scripts/prerelease/*.test.mjs
       - id: scope
         env:
           CI_FULL: ${{ github.event_name == 'workflow_dispatch' }}
