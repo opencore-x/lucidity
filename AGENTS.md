@@ -53,6 +53,8 @@ The taste profile marks unconfirmed preferences;
 do not turn hypotheses into requirements. Use Lucidity's automation tools to read
 saved design runs and feedback before continuing a run from another client.
 See [docs/deck-designer.md](docs/deck-designer.md) for setup and the review workflow.
+For saved pins and small UI details, use the [reference index](docs/design-references/README.md).
+Keep inspiration separate from approved patterns and code tokens.
 
 For Lucidity Code desktop UI work, also inspect the dated [Conductor screenshot reference](docs/design-references/conductor.md) before changing the layout. Keep Lucidity branding and mobile terminology while simplifying the interface.
 

@@ -1,13 +1,23 @@
 # Design references
 
-For existing app screens, start with the [Lucidity native UI reference](lucidity-ui.md). It indexes dated native screenshots, source components and the capture convention for future changes. The [daily planning HTML study](../../.claude/design/day-planning/README.md) is retained separately as a concept reference.
+Start here when a brief includes a saved pin, screenshot or small UI detail. [Design guidance](../design.md) explains how to apply references; [taste](../taste.md) records confirmed owner preferences. A saved reference alone does not approve a palette, component or global redesign.
 
-For Lucidity Build, use the [Conductor desktop reference](conductor.md). It indexes real app captures and explains the minimal UI patterns behind the owner's reference choice.
+| Reference | Useful for | Status |
+| --- | --- | --- |
+| [Editorial About section and cards](pinterest-about-cards.md) | Section composition, card groups, typography and small accents | Reference supplied 3 December 2026. The preferred details and target surface are still to be discussed. |
+| [Early-access website](early-access.md) | Shared public signup, responsive form hierarchy and brand placement | Local implementation captures from 3 December 2026; see recorded verification limits. |
+| [Lucidity native captures](lucidity-ui.md) | Existing app composition and capture requirements | Implementation evidence; check each capture's date and coverage. |
+| [Daily planning HTML study](../../.claude/design/day-planning/README.md) | Retained planning concepts | See the scoped choices and later corrections in taste.md before adapting. |
+| [Conductor](conductor.md) | Desktop layout and navigation | Follow the scoped desktop choices in taste.md. |
 
-Keep selected references and notes about what each example demonstrates here.
-Link to the original source and distinguish an observed pattern from an approved
-preference. Prefer a small, explained set to an unannotated image collection.
+For a new reference, record the original link, a viewable capture when available, the date inspected, what can actually be seen, the owner's exact feedback and the intended Lucidity surface. Keep observations, proposals, approvals and rejections separate. Mark an inaccessible source as unread; do not infer its appearance from its title. If attribution is available, retain it. Reference images are for design study, not assets to ship in the product.
 
-The scheduled designer reads its configured board on each run. The public RSS
-fallback samples recent pins (at most 25; up to six images); private boards need
-an authenticated Pinterest MCP connection. A sample is not the complete board.
+Suggested Pinterest sections are Buttons and controls, Cards and containers, Typography, Colour and surfaces, Motion, and Complete screens. These are browsing categories, not instructions to copy a whole pin. One example may be relevant to several categories.
+
+A useful request is: “Study this pin for the card composition. Record the source and what I like in the reference index, then show one Lucidity adaptation with real content and its interaction states. Keep it a proposal until I approve it.” Name the part you like when possible: the pressed state, spacing, border, image crop or gradient placement.
+
+After approval, update the relevant scoped entry in taste.md and link the actual component, screenshots and checks from design.md. Record reusable values in the existing code tokens for that surface. A card's composition belongs in component guidance; colour, radius, spacing and motion values can become tokens when they have a demonstrated reusable role. Keep speculative values out of the approved token set.
+
+New agents should read only the references relevant to their task, then inspect the current implementation. A broad board sample is not a complete review of a board, and an automation's inference does not supersede explicit feedback. The [designer workflow](../deck-designer.md) explains saved runs, review and implementation.
+
+The public Pinterest RSS collector samples up to 25 recent pins and attempts their available images in batches. Private boards require authenticated access. Keep the collection small and annotated, and retain the sampling limits with any findings.

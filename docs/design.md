@@ -13,6 +13,7 @@ for current status rather than treating a handoff as a current release report.
 | [UI audit](ui-audit.md) | A repeatable review across screens and interaction states, with findings tied to evidence. |
 | [UI review lessons](ui-review-lessons.md) | Repeatable implementation mistakes, reusable components and regression checks. |
 | [Visual references](design-references/lucidity-ui.md) | Dated rendered captures with source revision, platform, state and coverage limits. |
+| [Reference index](design-references/README.md) | Saved pins and examples, observed details, intended scope and approval status. |
 
 Before changing a surface, read its applicable taste sections, inspect the actual
 screen and use the audit guide. Read the relevant headings in the review lessons;
@@ -24,6 +25,14 @@ After a correction, update the relevant existing section with the source and
 scope, identify what it supersedes, and add a repeatable lesson/check when useful.
 Keep this knowledge in reviewed repository commits so every updated checkout can
 use it. Avoid parallel preference lists in private agent memory.
+
+## From a reference to a reusable pattern
+
+Use the [reference index](design-references/README.md) to retain small details such as buttons, card composition, gradients and typography. Record the source and the owner's specific feedback before proposing an adaptation. Show one example in the intended Lucidity surface with realistic content, narrow layouts and relevant interaction states. A static pin does not establish motion or accessible behavior.
+
+Once the owner approves the adaptation, put the scoped choice in taste.md, link the implementation and evidence here, and update the existing component or token source. Website presentation values currently live in [website styles](../apps/api/assets/website/styles.css); mobile has its own [theme](../apps/mobile/lib/theme.ts). Reuse the appropriate source rather than creating a parallel global token file from every pin. Do not carry a website preference into native UI without an explicit scope decision.
+
+Keep the entry points in AGENTS.md and CLAUDE.md pointing here. Reference status and approved preferences belong in reviewed repository commits so other worktrees receive them after integration into dev.
 
 ## Public brand artwork
 
@@ -44,6 +53,8 @@ The wordmark queued for the next npm release at `npm/assets/lucidity-wordmark.pn
 729 × 342 pixels, with the unscaled 609 × 246 artwork at (60, 48). It displays at
 243 × 114 pixels. This is a presentation export, not a new drawing of the logo.
 See the [npm release runbook](npm-release.md) for publication of the bundled image.
+
+For public signup pages, reuse the [shared preview form](../apps/api/assets/website/preview-form.html) so the homepage and dedicated page retain the same validation and consent language. Put optional choices before the submit action, retain input after errors, and reserve room for save status. The [early-access captures](design-references/early-access.md) record the implemented layout and its verification limits; they are not a new global component-style approval.
 
 ## Teach through the next action
 
