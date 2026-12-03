@@ -28,6 +28,7 @@ export const isCiSelectionFile = (path) => [
   '.github/ci-scope.mjs', '.github/ci-scope.test.mjs',
   '.github/prerelease-policy.mjs', '.github/prerelease-policy.test.mjs',
   '.github/workflows/ci.yml',
+  '.github/install-ci.mjs', '.github/install-ci.test.mjs', '.github/actions/verify/action.yml',
 ].includes(path);
 
 export function affectedPackages(files, packages) {
