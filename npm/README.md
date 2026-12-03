@@ -1,14 +1,26 @@
+<a href="https://lucidity.build/?utm_source=npm&amp;utm_medium=readme&amp;utm_campaign=desktop">
+  <img src="https://github.com/opencore-x/lucidity-releases/releases/download/npm-assets/lucidity-mark.png" alt="Lucidity" width="72" height="72">
+</a>
+
 # Lucidity
 
 Plan the work. Build with context. Lucidity brings tasks, projects, notes and AI coding into one workspace, with Claude and Codex working alongside your plans and repositories.
 
-**[Download Lucidity Build](https://lucidity.build/)** for the desktop experience. This npm package provides the standalone daemon, command-line tools and MCP server.
+**[Download Lucidity Build](https://lucidity.build/?utm_source=npm&utm_medium=readme&utm_campaign=desktop)** for the desktop experience. This npm package provides the standalone daemon, command-line tools and MCP server.
+
+[![Lucidity Build showing a project, Git worktrees and an AI coding conversation](https://lucidity.build/assets/website/desktop-app.png)](https://lucidity.build/?utm_source=npm&utm_medium=readme&utm_campaign=desktop#desktop-downloads)
+
+*Actual desktop interface with a demo project.*
+
+- **Plan:** keep tasks, projects and notes together.
+- **Build:** work with Claude or Codex in separate Git worktrees.
+- **Review:** inspect changes and continue the conversation alongside your files.
 
 ## Start with the desktop app
 
 The **Mac app for Apple Silicon and Intel includes the daemon and its runtime**. You do not need to install Node.js or this npm package to set up your Mac. Open Lucidity Build, sign in and choose **Set up this computer**. Guided setup connects your account and provider and offers background startup.
 
-[Download for Mac](https://lucidity.build/#desktop-downloads) · [Windows preview](https://github.com/opencore-x/lucidity-releases/releases/tag/windows-tester)
+[Download for Mac](https://lucidity.build/?utm_source=npm&utm_medium=readme&utm_campaign=desktop#desktop-downloads) · [Windows preview](https://github.com/opencore-x/lucidity-releases/releases/tag/windows-tester)
 
 Windows is currently an unsigned preview with separate local daemon setup. Follow its release notes for installation details; the Mac bundled-setup instructions above do not apply to that preview.
 
@@ -18,7 +30,7 @@ AI features use your authenticated Claude or ChatGPT account and its subscriptio
 
 If you already use the bundled Mac daemon, you do not need a second npm daemon. Use the app's setup flow for that computer. The npm package is useful for standalone CLI use, Linux computers and MCP clients.
 
-iPhone, iPad, Android and Apple Watch are coming soon. [Join the early preview](https://lucidity.build/#preview) with your email and device choices for TestFlight or Android testing invitations as places become available.
+iPhone, iPad, Android and Apple Watch are coming soon. [Join the early preview](https://lucidity.build/?utm_source=npm&utm_medium=readme&utm_campaign=mobile-preview#preview) with your email and device choices for TestFlight or Android testing invitations as places become available.
 
 ## Standalone daemon and CLI
 
