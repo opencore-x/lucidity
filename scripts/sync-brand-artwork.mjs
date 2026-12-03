@@ -28,6 +28,7 @@ const favicon = mark.replace(
 const values = {
   brandLockupSvg: inline(read('lockup'), 'brand-lockup'),
   brandMarkSvg: inline(mark, 'mark'),
+  brandWordmarkSvg: inline(read('wordmark'), 'brand-wordmark'),
   brandFavicon: 'data:image/svg+xml,' + encodeURIComponent(favicon),
 };
 writeFileSync(

@@ -1,6 +1,7 @@
 import { codingActivitiesRouter } from './routes/codingActivities.js';
 import dayPlanningRouter from './routes/dayPlanning.js';
 import goalsRouter from './routes/goals.js';
+import { createEarlyPreviewRouter } from './routes/earlyPreview.js';
 import { createNodeWebSocket } from '@hono/node-ws';
 import { Hono } from 'hono';
 import { cors } from 'hono/cors';
@@ -121,6 +122,7 @@ export function createApp(options: { commandClient?: DecisionClient; planningCli
   app.route('/api/sync', syncRouter);
   app.route('/api/auth/computers', createComputerPairingRouter());
   app.route('/connect-computer', computerApprovalRouter);
+  app.route('/early-preview', createEarlyPreviewRouter());
   app.route('/api/tasks', commentRouter); // :taskId/comments/* must be before /:id
   app.route('/api/tasks', taskActivityRouter);
   app.route('/api/tasks', timeSessionRouter); // :taskId/timer/*, :taskId/time-sessions/* before /:id
