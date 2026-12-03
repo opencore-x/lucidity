@@ -3,9 +3,9 @@ import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 
-function plan(packages, feature, database = '') {
+function plan(packages, feature, database = '', apiPackage = false) {
   return execFileSync(process.execPath, ['.github/run-ci.mjs', '--dry-run'], {
-    encoding: 'utf8', env: { ...process.env, CI_PACKAGES: JSON.stringify(packages), CI_FEATURE: String(feature), TEST_DATABASE_URL: database },
+    encoding: 'utf8', env: { ...process.env, CI_PACKAGES: JSON.stringify(packages), CI_FEATURE: String(feature), CI_API_PACKAGE: String(apiPackage), TEST_DATABASE_URL: database },
   });
 }
 test('local mobile feature checks run focused units without selecting every Turbo package', () => {
@@ -40,4 +40,25 @@ test('dev runs no automatic CI; promotion retains package and native gates', () 
   assert.match(release, /desktop:\n    needs: plan\n    if: needs.plan.outputs.desktop == 'true'\n    uses: \.\/\.github\/workflows\/desktop-package.yml/);
   assert.match(release, /needs: \[plan, verify, api, sync, pilot, watch, keyboard, desktop\]/);
   assert.doesNotMatch(readFileSync('.github/workflows/api-deploy.yml', 'utf8'), /  pull_request:|build-release.sh/);
+});
+
+
+test('prerelease packages the API once while standalone verification keeps its tests', () => {
+  assert.equal(plan(['@lucidity/api'], false, '', true), '');
+  assert.match(plan(['@lucidity/api'], false), /check-types lint test --filter=@lucidity\/api/);
+  const mixed = plan(['@lucidity/api', '@lucidity/mobile'], false, 'postgresql://localhost/test', true);
+  assert.match(mixed, /check-types lint test --filter=@lucidity\/mobile --concurrency/);
+  assert.match(mixed, /@lucidity\/api\.\.\. build/);
+  assert.match(mixed, /task-api.test.mts/);
+  assert.doesNotMatch(mixed, /--filter=@lucidity\/api(?: |$)/);
+  const feature = plan(['@lucidity/api', '@lucidity/mobile'], true, '', true);
+  assert.doesNotMatch(feature, /turbo run test/);
+  assert.match(feature, /test:unit/);
+  const release = readFileSync('.github/workflows/prerelease.yml', 'utf8');
+  assert.match(release, /api_package: \$\{\{ needs.plan.outputs.api == 'true' \}\}/);
+  assert.match(readFileSync('.github/workflows/ci.yml', 'utf8'), /api_package:[\s\S]*?default: false/);
+  const packaging = readFileSync('infra/api/build-release.sh', 'utf8');
+  assert.match(packaging, /pnpm --filter @lucidity\/api\.\.\. build/);
+  assert.match(packaging, /pnpm --filter @lucidity\/api --if-present lint/);
+  assert.match(packaging, /pnpm --filter @lucidity\/api test/);
 });

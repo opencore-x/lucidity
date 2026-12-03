@@ -2,7 +2,7 @@ import { appendFileSync, readFileSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';
 import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { changedFiles, isCiSelectionFile } from './ci-scope.mjs';
+import { ciChangedFiles, isCiSelectionFile } from './ci-scope.mjs';
 
 export function releaseScope(files) {
   const all = { verify: true, api: true, sync: true, pilot: true, watch: true, keyboard: true, desktop: true };
@@ -56,7 +56,7 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
   } else if (process.env.GITHUB_EVENT_NAME !== 'workflow_dispatch' || process.env.GITHUB_REF !== 'refs/heads/main') {
     throw new Error('Manual release verification must target main.');
   }
-  const scope = releaseScope(pr ? changedFiles(pr.base.sha, pr.head.sha) : null);
+  const scope = releaseScope(pr ? ciChangedFiles(pr.base.sha, pr.head.sha) : null);
   const tree = execFileSync('git', ['rev-parse', 'HEAD^{tree}'], { encoding: 'utf8' }).trim();
   appendFileSync(process.env.GITHUB_OUTPUT, Object.entries({ ...scope, scope: JSON.stringify(scope), tree })
     .map(([key, value]) => `${key}=${value}\n`).join(''));

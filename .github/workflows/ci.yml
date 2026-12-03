@@ -3,6 +3,11 @@ name: CI
 on:
   workflow_dispatch:
   workflow_call:
+    inputs:
+      api_package:
+        description: The prerelease API job owns API build, lint and tests
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -27,6 +32,7 @@ jobs:
         run: node --test .github/*.test.mjs scripts/prerelease/*.test.mjs
       - id: scope
         env:
+          CI_API_PACKAGE: ${{ inputs.api_package == true }}
           CI_FULL: ${{ github.event_name == 'workflow_dispatch' }}
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
@@ -43,6 +49,7 @@ jobs:
       - uses: ./.github/actions/verify
         with:
           packages: ${{ needs.scope.outputs.packages }}
+          api_package: ${{ inputs.api_package == true }}
 
   verify-database:
     name: Verify with PostgreSQL
@@ -71,6 +78,7 @@ jobs:
           TEST_DATABASE_URL: postgresql://postgres:postgres@localhost:5432/lucidity_test
         with:
           packages: ${{ needs.scope.outputs.packages }}
+          api_package: ${{ inputs.api_package == true }}
 
   result:
     name: Package checks
