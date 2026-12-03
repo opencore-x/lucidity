@@ -175,6 +175,8 @@ export type RepositoryFolderScan = {
   folders: { name: string; path: string }[];
 } & ({ status: 'scanning' } | { status: 'complete'; count: number } | { status: 'failed'; message: string });
 export interface Requests extends ChatRequests, TaskRequests, NotesRequests, ComputerSettingsRequests, PeopleRequests, RepositoryRequestMethods {
+  automationJobs: { input: void; output: import('./automations.js').AutomationJobRow[] };
+  webhookAutomations: { input: void; output: import('./automations.js').WebhookRow[] };
   prepareChatAttachment: { input: { workspaceId: string; requestId: string; attachment: import('@lucidity/shared').ChatAttachment }; output: string };
   saveChatAttachment: { input: { workspaceId: string; requestId: string; attachment: import('@lucidity/shared').ChatAttachment }; output: void };
   readChatAttachment: { input: { workspaceId: string; command: import('@lucidity/shared').AttachmentReadCommand }; output: import('@lucidity/shared').AttachmentReadResult };

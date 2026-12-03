@@ -21,6 +21,7 @@ import { pathToFileURL } from 'node:url';
 import { hostname, homedir } from 'node:os';
 import { startDesktopAppUpdates } from './desktopAppUpdates.js';
 import { DesktopConnection } from './connection.js';
+import { readWebhookRows } from './automations.js';
 import { RemoteWorkbench } from './workbench.js';
 import { TaskService, taskMethods } from './taskService.js';
 import { ChatService, chatMethods } from './chatService.js';
@@ -124,6 +125,7 @@ const rendererMethods = new Set([
   'conversationOverview',
   'updateWorktreePlan',
   'notificationHealth',
+  'automationJobs',
   'overviewSource',
   'files',
   'read',
@@ -349,6 +351,12 @@ app.whenReady().then(async () => {
       if (method === 'openExternal')
         return openExternal((input as { url?: unknown })?.url);
       if (typeof method === 'string' && taskMethods.has(method)) return tasks.call(method, input);
+      if (method === 'webhookAutomations') return readWebhookRows(
+        (!app.isPackaged && process.env.LUCIDITY_CODE_API) || 'https://api.lucidity.my', () => {
+          const { account, auth } = connection.view;
+          const credential = connection.auth.credential;
+          return auth === 'signed-in' && account && credential ? { accountId: account.id, credential } : undefined;
+        });
       if (typeof method === 'string' && chatMethods.has(method)) return chat.call(method, input);
       if (method === 'personProfile') return people.profile(input);
       if (method === 'repositoryInbox') return repositoryRequests.inbox();

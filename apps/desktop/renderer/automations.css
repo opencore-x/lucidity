@@ -1,0 +1,69 @@
+.automations-indicator .popover-trigger {
+  justify-content: center;
+  width: 28px;
+  min-height: 28px;
+  padding: 0;
+  border: 1px solid var(--overlay-border);
+}
+.automations-indicator .popover-trigger[aria-expanded='true'] { color: var(--accent); }
+.automations-indicator .popover-content {
+  display: flex;
+  flex-direction: column;
+  width: 336px;
+  max-height: min(420px, calc(100dvh - 58px));
+  padding: 0;
+  overflow: hidden;
+  user-select: text;
+}
+.automation-overlay-heading { padding: 11px 12px 8px; font-size: 13px; }
+.automation-overlay-rows { min-height: 0; overflow: auto; padding: 0 10px 6px; }
+.automation-overlay-row {
+  display: grid;
+  grid-template-columns: 14px minmax(0, 1fr) auto;
+  gap: 8px;
+  min-height: 32px;
+  padding: 5px 2px;
+  align-items: center;
+  border-bottom: 1px solid var(--overlay-border);
+  font-size: 12px;
+}
+.automation-overlay-row:last-child { border-bottom: 0; }
+.automation-overlay-row svg { color: var(--accent); }
+.automation-overlay-row span, .automation-overlay-form p { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.automation-overlay-row small, .automation-overlay-rows p, .automation-overlay-form p { color: var(--muted); font-size: 11px; }
+.automation-overlay-rows p, .automation-overlay-form p { margin: 5px 2px; }
+.automation-overlay-problems button { padding: 3px 5px; color: var(--accent); font-size: 11px; }
+.automation-overlay-form { flex: none; border-top: 1px solid var(--overlay-border); padding: 9px 10px 5px; }
+.automation-overlay-composer {
+  display: flex;
+  align-items: flex-end;
+  gap: 6px;
+  padding: 6px;
+  border: 1px solid var(--overlay-border);
+  border-radius: 7px;
+}
+.automation-overlay-composer:focus-within { border-color: var(--accent); }
+.automation-overlay-composer textarea {
+  flex: 1;
+  min-width: 0;
+  padding: 1px 2px;
+  resize: none;
+  border: 0;
+  outline: 0;
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+  font-size: 12px;
+  line-height: 1.4;
+}
+.automation-overlay-composer button {
+  display: grid;
+  place-items: center;
+  width: 25px;
+  height: 25px;
+  border-radius: 6px;
+  background: var(--accent);
+  color: var(--overlay-surface);
+}
+.automation-overlay-composer button:disabled { opacity: .4; }
+.automation-overlay-form p[role='alert'] { white-space: normal; overflow-wrap: anywhere; }
