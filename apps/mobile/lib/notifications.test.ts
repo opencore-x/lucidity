@@ -143,7 +143,7 @@ test('Android registers its package for permitted repeating reminders without a 
   const f = setup(undefined, 'android');
   f.api.setReminderAccount('alice');
   await f.api.reconcileSavedTaskReminder({ id: 'task', title: 'Birthday', recurringReminder: { daysBefore: 1, time: '22:00' } } as any);
-  assert.deepEqual(f.channels, ['task-reminders', 'coding-progress', 'task-mentions']);
+  assert.deepEqual(f.channels, ['task-reminders', 'coding-progress', 'task-mentions', 'automation-alerts']);
   assert.equal(JSON.parse(f.requests[0].body).appId, 'com.lucidity.app.dev');
   assert.equal(f.scheduled.size, 0);
   assert.equal(f.alerts.length, 0);
