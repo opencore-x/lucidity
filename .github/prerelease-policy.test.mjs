@@ -10,7 +10,7 @@ test('release scope retains keyboard coverage for any mobile change, including O
   assert.equal(releaseScope(['apps/mobile/lib/request-timeout.ts']).pilot, true);
 });
 test('shared tooling and missing diffs fail safe to the full candidate suite', () => {
-  for (const files of [null, ['pnpm-lock.yaml'], ['.github/workflows/prerelease.yml'], ['packages/shared/src/task.ts'], ['packages/db/package.json'], ['packages/db/drizzle.config.ts'], ['npm/package.json']]) {
+  for (const files of [null, ['pnpm-lock.yaml'], ['.github/workflows/desktop-package.yml'], ['packages/shared/src/task.ts'], ['packages/db/package.json'], ['packages/db/drizzle.config.ts'], ['npm/package.json']]) {
     assert.ok(Object.values(releaseScope(files)).every(Boolean));
   }
 });
