@@ -177,6 +177,10 @@ export type RepositoryFolderScan = {
 export interface Requests extends ChatRequests, TaskRequests, NotesRequests, ComputerSettingsRequests, PeopleRequests, RepositoryRequestMethods {
   automationJobs: { input: void; output: import('./automations.js').AutomationJobRow[] };
   webhookAutomations: { input: void; output: import('./automations.js').WebhookRow[] };
+  automationChatSend: { input: { scope: string; id: string; text: string; resume?: string }; output: void };
+  automationChatWatch: { input: { scope: string; id: string; seq: number }; output: void };
+  automationChatApprove: { input: { scope: string; id: string; approvalId: string; allow: boolean }; output: void };
+  automationChatStop: { input: { scope: string; id: string }; output: void };
   prepareChatAttachment: { input: { workspaceId: string; requestId: string; attachment: import('@lucidity/shared').ChatAttachment }; output: string };
   saveChatAttachment: { input: { workspaceId: string; requestId: string; attachment: import('@lucidity/shared').ChatAttachment }; output: void };
   readChatAttachment: { input: { workspaceId: string; command: import('@lucidity/shared').AttachmentReadCommand }; output: import('@lucidity/shared').AttachmentReadResult };
@@ -344,6 +348,7 @@ export interface Requests extends ChatRequests, TaskRequests, NotesRequests, Com
 export type RequestMethod = keyof Requests;
 export type HostEvent =
   | { type: 'chat'; accountId: string; event: ChatEvent }
+  | { type: 'automationChat'; scope: string; frame: import('./automationChat.js').AutomationFrame }
   | { type: 'memoryActivity'; checking: boolean }
   | { type: 'windowState'; fullscreen: boolean }
   | { type: 'command'; command: DesktopCommand }

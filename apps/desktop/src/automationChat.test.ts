@@ -1,0 +1,61 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import { COMPUTER_PROTOCOL } from '@lucidity/shared';
+import type { RoomClientEvent } from '@lucidity/shared/room-client';
+import { applyAutomationFrame, automationResume, automationScope, AutomationChatTransport, type AutomationThread } from './automationChat.js';
+import type { HostEvent } from './protocol.js';
+import type { WorkbenchConnection } from './workbench.js';
+
+const id = '01900000-0000-7000-8000-000000000001';
+const now = Date.parse('2026-12-03T12:00:00Z');
+
+test('Automations drops idle provider context and keeps the visible transcript', () => {
+  const thread: AutomationThread = { messages: [{ id, role: 'user', text: 'Check the signed delivery.' }],
+    context: { sessionId: 'saved', updatedAt: now } };
+  assert.equal(automationResume(thread.context, now + 1), 'saved');
+  assert.equal(automationResume(thread.context, now + 3 * 86_400_000), undefined);
+  assert.equal(thread.messages.length, 1);
+});
+
+test('replayed output is deduplicated and the latest provider session is saved', () => {
+  const state: AutomationThread = { messages: [], pending: { id, seq: 0, text: '' },
+    context: { sessionId: 'old', updatedAt: now - 1000 } };
+  const partial = applyAutomationFrame(state, { type: 'delta', requestId: id, seq: 1, text: 'A signed ' });
+  assert.equal(applyAutomationFrame(partial, { type: 'delta', requestId: id, seq: 1, text: 'A signed ' }), partial);
+  const done = applyAutomationFrame(partial, { type: 'done', requestId: id, seq: 2, text: 'A signed test arrived.', sessionId: 'new' }, now);
+  assert.deepEqual(done.context, { sessionId: 'new', updatedAt: now });
+  assert.equal(done.messages[0]?.text, 'A signed test arrived.');
+  assert.equal(done.pending, undefined);
+});
+
+test('Automations uses a queued Ask with no repository and validates the paired account and capability', async () => {
+  const requests: Record<string, unknown>[] = [];
+  const views: HostEvent[] = [];
+  const watches: [string, number, boolean][] = [];
+  let receive!: (event: RoomClientEvent) => void;
+  let enabled = false;
+  const client = { request: async () => ({ kind: 'config', config: { capabilities: { automations: enabled } } }),
+    send: (request: Record<string, unknown>) => requests.push(request),
+    watchTurn: (requestId: string, seq: number, recover = true) => watches.push([requestId, seq, recover]),
+    unwatchTurn: () => {} };
+  const view = { auth: 'signed-in', account: { id: 'alice' }, connected: true, presence: { daemonConnected: true,
+    computer: { id: 'mac' }, runtime: { protocol: COMPUTER_PROTOCOL, features: ['ask', 'turn-queue'],
+      defaults: { chat: 'claude' }, providers: { claude: { auth: 'authenticated' }, codex: { auth: 'unknown' } } } } };
+  const connection = { client, view, subscribe(listener: typeof receive) { receive = listener; return () => {}; } } as unknown as WorkbenchConnection;
+  const scope = automationScope(connection.view)!;
+  const chat = new AutomationChatTransport(connection, frame => views.push(frame));
+  await assert.rejects(chat.send({ scope, id, text: 'Create a signup alert' }), /Enable Automations/);
+  assert.equal(requests.length, 0);
+  enabled = true;
+  await chat.send({ scope, id, text: 'Create a signup alert', resume: 'followup-session' });
+  assert.deepEqual(watches, [[id, 0, false]]);
+  assert.equal(requests[0]?.kind, 'ask');
+  assert.equal(requests[0]?.queue, true);
+  assert.equal(requests[0]?.resume, 'followup-session');
+  assert.equal('repoId' in requests[0]!, false);
+  receive({ type: 'frame', frame: { type: 'done', requestId: id, seq: 1, text: 'Done.' } });
+  assert.equal(views[0]?.type, 'automationChat');
+  view.account.id = 'bob';
+  await assert.rejects(chat.send({ scope, id, text: 'Wrong account' }), /paired computer changed/);
+  chat.close();
+});

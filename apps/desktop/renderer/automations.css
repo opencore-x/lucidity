@@ -15,8 +15,19 @@
   overflow: hidden;
   user-select: text;
 }
-.automation-overlay-heading { padding: 11px 12px 8px; font-size: 13px; }
-.automation-overlay-rows { min-height: 0; overflow: auto; padding: 0 10px 6px; }
+.automation-overlay-heading { display: flex; align-items: center; gap: 8px; padding: 11px 12px 8px; font-size: 13px; }
+.automation-overlay-heading strong { margin-right: auto; }
+.automation-overlay-heading button, .automation-overlay-approval button { color: var(--accent); font-size: 11px; }
+.automation-overlay-heading button:disabled, .automation-overlay-approval button:disabled { opacity: .45; }
+.automation-overlay-content { min-height: 0; overflow: auto; }
+.automation-overlay-rows { padding: 0 10px 6px; }
+.automation-overlay-transcript { padding: 8px 12px; border-top: 1px solid var(--overlay-border); font-size: 12px; overflow-wrap: anywhere; }
+.automation-overlay-transcript small { color: var(--muted); }
+.automation-overlay-thread + .automation-overlay-thread, .automation-overlay-message + .automation-overlay-message { margin-top: 8px; }
+.automation-overlay-message p { margin: 3px 0; }
+.automation-overlay-message > div { white-space: pre-wrap; }
+.automation-overlay-transcript pre { max-height: 80px; overflow: auto; }
+.automation-overlay-approval button { padding-right: 8px; }
 .automation-overlay-row {
   display: grid;
   grid-template-columns: 14px minmax(0, 1fr) auto;

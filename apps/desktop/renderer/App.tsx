@@ -878,25 +878,6 @@ export function App({ active = true, modeSwitcher, personalContent, onActivateCo
     sending.current = false;
     setBusy(false);
   }
-  async function sendAutomation(text: string) {
-    if (!wsId || !ws?.canSend || sending.current || busy || editingQueue.current === wsId)
-      throw new Error('The conversation is unavailable. Try again when it is ready.');
-    sending.current = true;
-    setBusy(true);
-    if (activeWorkspace.current === wsId) followChat.current = true;
-    try {
-      const state = await api.request('send', { workspaceId: wsId,
-        text: `Use the Lucidity automation tools for this request.\n\n${text}` });
-      setSnapshot(state);
-      if (activeWorkspace.current === wsId) {
-        onActivateCode?.();
-        showConversation();
-      }
-    } finally {
-      sending.current = false;
-      setBusy(false);
-    }
-  }
   const approval = snapshot?.approvals.find((a) => a.workspaceId === wsId);
   const recovered = buffers.filter(
     (b) => b.workspaceId === wsId && dirty(b) && !tabs.includes(b.path),
@@ -938,7 +919,7 @@ export function App({ active = true, modeSwitcher, personalContent, onActivateCo
         <div className="window-actions">
           {active && ws && needsAttention && <span className={`status-label ${ws.status}`} title={statusLabel[ws.status]}><span className={`workspace-dot ${ws.status}`} /><span>{statusLabel[ws.status]}</span></span>}
           <MemoryIndicator />
-          <AutomationsIndicator chat={ws && { name: ws.name, canSend: !!ws.canSend && !busy && editingQueueWorkspace !== ws.id }} send={sendAutomation} />
+          <AutomationsIndicator />
           {active && ws && <IconButton label={ws.isolated ? 'Worktree settings' : 'Main settings'} onClick={() => setModal('settings')}><Settings2 size={16} /></IconButton>}
           <RepositoryRequests workspaces={snapshot?.workspaces ?? []} repository={requestRepository} clearRepository={() => setRequestRepository(undefined)} onPendingChange={setRequestCounts} />
           <ConnectionBar compact onSettings={() => setModal('devices')} />
