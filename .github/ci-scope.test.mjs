@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { affectedPackages, changedFiles, workspaces } from './ci-scope.mjs';
+import { affectedPackages, changedFiles, workspaces, verificationPlan } from './ci-scope.mjs';
 
 const packages = workspaces();
 const select = (...files) => affectedPackages(files, packages);
@@ -22,7 +22,7 @@ test('database and shared changes select their consumers transitively', () => {
 
 test('configuration, unknown files and unavailable comparison run all packages', () => {
   const all = packages.map((pkg) => pkg.name).sort();
-  for (const file of ['pnpm-lock.yaml', 'turbo.json', '.github/workflows/prerelease.yml', 'new-workspace/index.ts']) {
+  for (const file of ['pnpm-lock.yaml', 'turbo.json', '.github/workflows/desktop-package.yml', 'new-workspace/index.ts']) {
     assert.deepEqual(select(file), all);
   }
   assert.deepEqual(affectedPackages(null, packages), all);
@@ -45,4 +45,14 @@ test('renames retain both old and new package paths in selection', () => {
     return 'apps/mobile/old.ts\0apps/web/new.ts\0';
   });
   assert.deepEqual(affectedPackages(files, packages), ['@lucidity/mobile', '@lucidity/web']);
+});
+
+
+test('API packaging removes the redundant verification job, not mixed integration coverage', () => {
+  assert.deepEqual(verificationPlan(['@lucidity/api'], true), {packages: ['@lucidity/api'], run: false, database: false});
+  assert.equal(verificationPlan(['@lucidity/api']).database, true);
+  assert.deepEqual(select('infra/api/build-release.sh'), ['@lucidity/api']);
+  assert.equal(verificationPlan(['@lucidity/api', '@lucidity/db'], true).run, true);
+  assert.equal(verificationPlan(['@lucidity/api', '@lucidity/db'], true).database, false);
+  assert.equal(verificationPlan(['@lucidity/api', '@lucidity/mobile'], true).database, true);
 });

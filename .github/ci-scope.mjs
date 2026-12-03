@@ -27,7 +27,8 @@ const docsOnly = (path) => /^(docs\/|\.claude\/|\.agents\/)/.test(path)
 export const isCiSelectionFile = (path) => [
   '.github/ci-scope.mjs', '.github/ci-scope.test.mjs',
   '.github/prerelease-policy.mjs', '.github/prerelease-policy.test.mjs',
-  '.github/workflows/ci.yml',
+  '.github/workflows/ci.yml', '.github/workflows/prerelease.yml',
+  '.github/run-ci.mjs', '.github/run-ci.test.mjs',
   '.github/install-ci.mjs', '.github/install-ci.test.mjs', '.github/actions/verify/action.yml',
 ].includes(path);
 
@@ -36,6 +37,7 @@ export function affectedPackages(files, packages) {
   const selected = new Set();
   for (const file of files) {
     if (docsOnly(file) || isCiSelectionFile(file)) continue;
+    if (file.startsWith('infra/api/')) { selected.add('@lucidity/api'); continue; }
     const owner = packages.find((pkg) => file.startsWith(`${pkg.path}/`));
     // Shared tooling, dependency files and unknown paths must not silently skip checks.
     if (!owner) return packages.map((pkg) => pkg.name).sort();
@@ -47,6 +49,15 @@ export function affectedPackages(files, packages) {
     for (const pkg of packages) if (pkg.dependencies.some((dependency) => selected.has(dependency))) selected.add(pkg.name);
   }
   return [...selected].sort();
+}
+
+export function verificationPlan(packages, apiPackage = false) {
+  const crossApiMobile = packages.includes('@lucidity/api') && packages.includes('@lucidity/mobile');
+  return {
+    packages,
+    run: packages.some((name) => !apiPackage || name !== '@lucidity/api'),
+    database: packages.includes('@lucidity/api') && (!apiPackage || crossApiMobile),
+  };
 }
 
 export function changedFiles(base, head, run = execFileSync) {
@@ -61,7 +72,8 @@ export function changedFiles(base, head, run = execFileSync) {
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   const files = process.env.CI_FULL === 'true' ? null : changedFiles(process.env.BASE_SHA, process.env.HEAD_SHA);
   const packages = affectedPackages(files, workspaces());
-  const output = `packages=${JSON.stringify(packages)}\nrun=${packages.length > 0}\ndatabase=${process.env.CI_FEATURE !== 'true' && packages.includes('@lucidity/api')}\n`;
+  const plan = verificationPlan(packages, process.env.CI_API_PACKAGE === 'true');
+  const output = `packages=${JSON.stringify(packages)}\nrun=${plan.run}\ndatabase=${process.env.CI_FEATURE !== 'true' && plan.database}\n`;
   console.log(files === null ? 'Full verification (manual run or no usable diff).' : `Changed files: ${files.length}`);
   console.log(output);
   if (process.env.GITHUB_OUTPUT) appendFileSync(process.env.GITHUB_OUTPUT, output);

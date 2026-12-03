@@ -22,6 +22,7 @@ node --input-type=module -e '
 export MIGRATION_TEST_DATABASE_URL="$TEST_DATABASE_URL"
 pnpm install --filter @lucidity/api... --frozen-lockfile --ignore-scripts
 pnpm --filter @lucidity/api... build
+pnpm --filter @lucidity/api --if-present lint
 pnpm --filter @lucidity/api test
 node --test infra/api/test/*.test.mjs
 stage=$(mktemp -d)
