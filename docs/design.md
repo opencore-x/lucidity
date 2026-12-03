@@ -71,6 +71,12 @@ never generated `cl-internal-*` classes. Check the rendered SDK: appearance
 settings alone do not prove that its cascade preserves a border. Keep validation,
 verification and MFA states visible when customizing presentation.
 
+When removing Clerk's card border and padding, also reset its negative card
+margin. The default card extends one pixel past each side of its clipped wrapper,
+which cuts off input and button borders. Keep the card wrapper overflow visible
+for focus outlines. Check control bounds against clipping ancestors in the real
+sign-in and sign-up widgets, not just their computed border styles.
+
 Check the real signed-out widgets at narrow and wide widths alongside the local
 auth-state fixtures. Cover sign-in/sign-up navigation, recovery, field focus and
 equal-width mobile downloads. Preserve pairing codes when switching forms and
