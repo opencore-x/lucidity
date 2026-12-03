@@ -107,6 +107,7 @@ try {
       cpSync(join(dependency, name), join(notices, name), { recursive: true });
     }
   }
+  cpSync(join(root, 'npm/assets'), join(destination, 'assets'), { recursive: true });
   cpSync(join(root, 'npm/bin'), join(destination, 'bin'), { recursive: true });
   cpSync(join(root, 'npm/README.md'), join(destination, 'README.md'));
   const publicManifest = readJson(join(root, 'npm/package.json'));

@@ -10,6 +10,13 @@ gh workflow run npm-package.yml --ref main -f publish=true -f version=0.10.1 -f 
 
 The new version must match `npm/package.json` and be the next patch after the registry's current `latest`. This path verifies the published archive's SHA-512, changes only README, public metadata and package/MCP version fields, and compares every other file byte-for-byte. It preserves dependencies and their lock entries. The normal archive/license checks and OIDC publication still run. Runtime source changes are not included in this path; they need the ordinary release below. Do not use it to advertise new executable behavior.
 
+README images in `npm/assets/` are included by the ordinary packer and served
+publicly through UNPKG after publication. The wordmark URL uses `@latest`, so keep
+that asset path in later releases. Adding or changing these files requires the
+ordinary release path; the README/metadata-only repacker does not copy new assets.
+The first release containing `assets/lucidity-wordmark.png` must therefore omit
+`docs_base_version`. After publishing, verify the README's public image URL.
+
 From the repository root, install workspace dependencies and run:
 
 ```sh

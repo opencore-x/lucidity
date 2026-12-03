@@ -306,3 +306,13 @@ Tasks and projects must be prominent: the owner explicitly described Lucidity
 as a project management tool with tasks and projects in one place. Carry the
 website theme into existing public pages such as `/connect-computer`.
 This feedback applies to the website; it does not replace native app branding.
+
+### npm branding follow-up, 3 December 2026
+
+The owner confirmed: “The current setup with logo and logo mark separately looks
+better” and asked for this choice to be recorded for future agents. Apply it to
+the website and npm README: use the original head/star mark and the original
+“lucidity + tick” wordmark in separate placements. Keep the tick/arrow with the
+lettering; do not join the head and wordmark into one lockup on these surfaces.
+This supersedes the older combined-header treatment in [brand direction](brand-direction.md)
+for these public surfaces, without changing native app icons or Deck guidance.
