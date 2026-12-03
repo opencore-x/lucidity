@@ -38,6 +38,8 @@ For UI or Deck design work, read `docs/taste.md` and `docs/design.md`. Treat
 unconfirmed taste hypotheses as hypotheses. Use Lucidity's automation tools to
 read saved runs and feedback before continuing a design from another client.
 See `docs/deck-designer.md` for setup and the review workflow.
+For saved pins and small UI details, use `docs/design-references/README.md`.
+Keep inspiration separate from approved patterns and code tokens.
 
 For native implementation or review, also read `docs/ui-review-lessons.md` and update it when a review reveals a repeatable mistake.
 
