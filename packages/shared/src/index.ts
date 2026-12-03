@@ -244,6 +244,7 @@ export {
   NotificationActorSchema,
   UnreadCountSchema,
 } from './schemas/notification.js';
+export { CreateWebhookAutomationSchema, UpdateWebhookAutomationSchema, type WebhookAutomation } from './schemas/webhookAutomation.js';
 
 export {
   AgentProviderSchema,

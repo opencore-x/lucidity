@@ -1,7 +1,7 @@
 import { z } from 'zod';
 
-export const NOTIFICATION_KINDS = ['assigned', 'commented', 'stale', 'digest', 'mentioned'] as const;
-export const NOTIFICATION_TARGETS = ['task', 'request', 'organization', 'proposal'] as const;
+export const NOTIFICATION_KINDS = ['assigned', 'commented', 'stale', 'digest', 'mentioned', 'webhook'] as const;
+export const NOTIFICATION_TARGETS = ['task', 'request', 'organization', 'proposal', 'automation'] as const;
 
 /**
  * Who did it, for the row's avatar. Absent when it was Lucid, which is how the
