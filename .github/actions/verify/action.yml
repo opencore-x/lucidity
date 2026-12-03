@@ -24,7 +24,9 @@ runs:
         ffmpeg -version
         ffprobe -version
     - shell: bash
-      run: pnpm install --frozen-lockfile
+      env:
+        CI_PACKAGES: ${{ inputs.packages }}
+      run: node .github/install-ci.mjs
     - shell: bash
       run: node --test .github/*.test.mjs scripts/prerelease/*.test.mjs
     - shell: bash
