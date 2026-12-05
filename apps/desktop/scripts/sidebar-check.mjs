@@ -320,6 +320,53 @@ try {
   assert.equal(await evaluate(`document.querySelectorAll('.aurora-curtain').length`), 3, 'gold creation aurora remains enabled by default');
   publishAurora(originalSnapshot);
   await until(() => evaluate(`!document.querySelector('.chat-aurora')?.dataset.variant`));
+  const worker = workers[0];
+  const workerRow = '.repository-group:first-child .workspace-row:has([aria-label^="Archive Sidebar navigation"])';
+  const workerButton = `${workerRow} .workspace-select`;
+  const workerStatus = () => evaluate(`document.querySelector('${workerButton}')?.getAttribute('aria-label')`);
+  const warning = `${workerRow} .workspace-turn-warning`;
+  const emitTurn = (requestId, frame) => receive({ type: 'frame', frame: { requestId, ...frame } });
+  const begin = requestId => {
+    emitTurn(requestId, { seq: 1, type: 'accepted', scope: { kind: 'code', repoId: worker.repoId, workerId: worker.workerId, mode: 'worktree' } });
+    emitTurn(requestId, { seq: 2, type: 'queue_state', state: 'running' });
+  };
+  const errorMessage = 'API Error: Unable to connect to API (EPROTO)';
+  for (const [index, message] of [errorMessage, 'Claude is busy right now. Try again in a minute.'].entries()) {
+    const requestId = `01900000-0001-7000-8000-00000000000${index}`;
+    begin(requestId);
+    emitTurn(requestId, { seq: 3, type: 'delta', text: message });
+    await until(async () => (await workerStatus())?.includes('Working'));
+    assert.equal(await evaluate(`document.querySelector('.workspace-turn-warning') === null`), true);
+    emitTurn(requestId, { seq: 4, type: 'error', provider: 'claude', kind: 'busy', message });
+    await until(async () => (await workerStatus())?.includes('Provider error stopped the turn'));
+    assert.equal(await evaluate(`document.querySelectorAll('.workspace-turn-warning').length`), 1);
+    assert.equal(await evaluate(`!!document.querySelector('${warning}') && !document.querySelector('${workerRow}').classList.contains('selected')`), true);
+  }
+  await hover(workerButton);
+  assert.equal(await evaluate(`(() => {
+    const icon = document.querySelector('${warning}').getBoundingClientRect();
+    return icon.width === 14 && document.elementFromPoint(icon.x + 7, icon.y + 7)?.closest('.workspace-select') === document.querySelector('${workerButton}');
+  })()`), true, 'hover actions do not cover the warning or intercept navigation');
+  const repositoryToggle = '.repository-group:first-child .repository-toggle';
+  await click(repositoryToggle);
+  await until(() => evaluate(`document.querySelector('${repositoryToggle}').getAttribute('aria-label')?.includes('Sidebar navigation and archive controls: Provider error stopped the turn')`));
+  await click(repositoryToggle);
+  await until(() => evaluate(`!!document.querySelector('${warning}')`));
+  await evaluate(`document.querySelector('${workerButton}').focus()`);
+  await call('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13, text: '\r' });
+  await call('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13 });
+  await until(() => workbench.snapshot.activeId === sourceWorkspace.id);
+  await until(() => evaluate(`!!document.querySelector('.workspace-row.selected .workspace-turn-warning')`));
+  const recovery = '01900000-0001-7000-8000-000000000002';
+  begin(recovery);
+  await until(async () => (await workerStatus())?.includes('Working'));
+  assert.equal(await evaluate(`document.querySelector('.workspace-turn-warning') === null`), true);
+  emitTurn(recovery, { seq: 3, type: 'done', text: `The earlier failure was "${errorMessage}".` });
+  await until(async () => (await workerStatus())?.includes('Idle'));
+  assert.equal(await evaluate(`document.querySelector('.workspace-turn-warning') === null`), true);
+  await click('.repository-group:first-child .workspace-row:first-child .workspace-select');
+  await until(() => workbench.snapshot.activeId === originalWorkspace);
+  console.log('PASS: terminal provider errors mark only their worktree, and running and recovered turns clear the warning.');
   const action = label => `[aria-label="${label}"]`;
   const archive = action('Archive Sidebar navigation and archive controls');
   const row = '.repository-group:first-child .repository-row';

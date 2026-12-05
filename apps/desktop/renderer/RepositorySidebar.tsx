@@ -21,6 +21,10 @@ export function worktreeName(workspace: Workspace) {
   return workspace.name.startsWith(prefix) ? workspace.name.slice(prefix.length) : workspace.name;
 }
 
+function sidebarStatus(workspace: Workspace) {
+  return workspace.providerTurnFailed ? 'Provider error stopped the turn' : workspaceStatusLabel[workspace.status];
+}
+
 export function RepositorySidebar({ workspaces, selected, collapsed, repositoryOrder, worktreeOrder, onReorder, creatingRepository, archiving, onToggle, onSelect, onNew, onBrowse, onAnnounce, onRequests, requestCounts, onClose, onArchive }: {
   workspaces: Workspace[]; selected?: string; collapsed: Record<string, boolean>;
   repositoryOrder: string[]; worktreeOrder: Record<string, string[]>;
@@ -88,7 +92,7 @@ export function RepositorySidebar({ workspaces, selected, collapsed, repositoryO
         const expanded = !collapsed[id];
         const itemIds = reorder.order(id, orderedIds([...items].sort((a, b) => Number(a.isolated) - Number(b.isolated)).map(item => item.id), worktreeOrder[id]));
         const statusSummary = !expanded ? items.filter(item => item.status !== 'idle')
-          .map(item => `${worktreeName(item)}: ${workspaceStatusLabel[item.status]}`).join('; ') : '';
+          .map(item => `${worktreeName(item)}: ${sidebarStatus(item)}`).join('; ') : '';
         return <section className="repository-group" key={id} {...reorder.containerProps(undefined, id, groupIds)}>
           <div className={`repository-row ${creatingRepository === id ? 'is-creating' : ''}`} aria-busy={creatingRepository === id}>
             <button className={`repository-toggle ${!expanded && items.some(workspaceNeedsAttention) ? 'has-status' : ''}`}
@@ -126,8 +130,8 @@ export function RepositorySidebar({ workspaces, selected, collapsed, repositoryO
                 }}>
                 <button className="workspace-select"
                   {...reorder.props(id, item.id, itemIds, worktreeName(item))}
-                  title={[item.isolated ? worktreeName(item) : item.branch, item.status !== 'idle' && workspaceStatusLabel[item.status]].filter(Boolean).join(' · ')}
-                  aria-label={`${worktreeName(item)}, ${workspaceStatusLabel[item.status]}${!item.isolated && item.branch ? `, branch ${item.branch}` : ''}`}
+                  title={[item.isolated ? worktreeName(item) : item.branch, item.status !== 'idle' && sidebarStatus(item)].filter(Boolean).join(' · ')}
+                  aria-label={`${worktreeName(item)}, ${sidebarStatus(item)}${!item.isolated && item.branch ? `, branch ${item.branch}` : ''}`}
                   aria-current={item.id === selected ? 'page' : undefined}
                   aria-haspopup={item.isolated ? 'menu' : undefined}
                   onKeyDown={event => {
@@ -139,7 +143,8 @@ export function RepositorySidebar({ workspaces, selected, collapsed, repositoryO
                     }
                   }}
                   onClick={() => onSelect(item)}>
-                  <WorkspaceLabel name={worktreeName(item)} isolated={!!item.isolated} branch={item.branch} working={workspaceIsWorking(item)} />
+                  <WorkspaceLabel name={worktreeName(item)} isolated={!!item.isolated} branch={item.branch}
+                    working={workspaceIsWorking(item)} failed={item.providerTurnFailed} />
                 </button>
                 {(item.isolated || !hasWorktrees) && <div className="sidebar-row-actions">
                   {item.isolated && <IconButton label={`Refresh name for ${worktreeName(item)}`} title="Refresh name from conversation"

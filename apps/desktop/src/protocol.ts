@@ -93,6 +93,7 @@ export interface Workspace {
   queueChecking?: boolean;
   canPauseQueue?: boolean;
   status: TurnStatus;
+  providerTurnFailed?: boolean;
   activity?: string;
   error?: string;
   repoId?: string;
