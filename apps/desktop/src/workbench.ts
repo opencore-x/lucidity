@@ -16,10 +16,13 @@ import { ImageUploads } from './imageUploads.js';
 import { DocumentUploads } from './documentUploads.js';
 import { UploadedDocumentSchema, type UploadedDocument } from './documentTypes.js';
 import { McpInventoryCache } from './mcpInventory.js';
+import { ReadCache } from './readCache.js';
+import type { AgentModelOption } from '@lucidity/shared';
 import { automationJobRows } from './automations.js';
 import type { ConnectionView, HostEvent, Snapshot, Workspace, Provider, Requests } from './protocol.js';
 
 const MAX_DELIVERY_CHECKS = 5;
+const MODEL_CATALOG_MAX_AGE = 60_000;
 
 export interface WorkbenchConnection {
   readonly view: ConnectionView;
@@ -77,6 +80,7 @@ export class RemoteWorkbench {
   }
   private epoch = 0;
   private mcp = new McpInventoryCache(() => this.publish());
+  private modelCatalogs = new ReadCache<AgentModelOption[]>();
   private revision = 0;
   private online = false;
   private ready = false;
@@ -143,6 +147,7 @@ export class RemoteWorkbench {
     this.clearRecovery();
     this.historyPreloadQueue = [];
     this.mcp.clear();
+    this.modelCatalogs.clear();
     for (const attempt of this.archiveAttempts.values()) attempt.doctor?.close();
     this.archiveAttempts.clear(); this.archiving.clear();
     for (const timer of this.deliveryTimers.values()) clearTimeout(timer);
@@ -227,6 +232,7 @@ export class RemoteWorkbench {
       this.epoch++; this.identity = identity; this.documentUploads.clear(); this.entries.clear(); this.runOwners.clear();
       this.historyPreloadQueue = [];
       this.mcp.clear();
+      this.modelCatalogs.clear();
       this.activeId = undefined; this.creatingWorker = undefined; this.config = undefined; this.repos = []; this.listRevision = -1; this.listing = undefined;
       for (const id of this.watches) this.connection.client?.unwatchTurn(id);
       this.watches.clear();
@@ -235,7 +241,10 @@ export class RemoteWorkbench {
     const online = !!identity && view.connected && !!view.presence?.daemonConnected;
     const ready = online && view.workReady !== false;
     const cameOnline = ready && !this.ready;
-    if (ready !== this.ready) this.mcp.clear();
+    if (ready !== this.ready) {
+      this.mcp.clear();
+      this.modelCatalogs.clear();
+    }
     if (!ready || view.presence?.readOnly !== false) {
       for (const stop of this.stops.values()) stop.finish(new Error('Stop could not be confirmed. Reconnect and take control before trying again.'));
     }
@@ -630,6 +639,7 @@ export class RemoteWorkbench {
   private mcpKey(entry: Conversation): string {
     return JSON.stringify([this.epoch, this.mcp.revision, entry.workspace.id, this.provider(entry), entry.resume, entry.revision]);
   }
+  invalidateModelCatalogs(): void { this.modelCatalogs.clear(); }
   async refresh(): Promise<void> {
     if (!this.ready) return;
     if (this.listing) return this.listing;
@@ -1467,9 +1477,14 @@ export class RemoteWorkbench {
         return response.servers;
       }, args.refresh === true);
     } else if (method === 'providerModels') {
-      const response = await this.request({ id: uuidv7(), kind: 'models', provider: args.provider as Provider, context: this.commandContext(entry), sessionId: entry.resume });
-      if (response.kind !== 'models' || response.provider !== args.provider) throw new Error('The computer returned models for a different agent. Retry loading models.');
-      return response.models;
+      const provider = args.provider as Provider, sessionId = entry.resume;
+      const key = JSON.stringify([entry.workspace.id, provider, sessionId]);
+      return this.modelCatalogs.load(key, async () => {
+        const response = await this.request({ id: uuidv7(), kind: 'models', provider, context: this.commandContext(entry), sessionId });
+        if (response.kind !== 'models' || response.provider !== provider) throw new Error('The computer returned models for a different agent. Retry loading models.');
+        if (!response.models.length) throw new Error('No models are available for this agent. Reload models or choose another agent.');
+        return response.models;
+      }, args.refresh === true ? 0 : MODEL_CATALOG_MAX_AGE);
     } else if (method === 'settings') {
       this.requireControl(entry);
       const values = args as unknown as Requests['settings']['input'];

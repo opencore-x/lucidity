@@ -24,7 +24,7 @@
 .request-count.has-pending { background:#e6b94a18; color:#e6b94a; }
 .repository-inbox-button { display:inline-flex; flex-shrink:0; align-items:center; justify-content:center; gap:5px; min-width:28px; height:28px; padding:4px 6px; border:0; border-radius:5px; color:var(--muted); background:transparent; opacity:0; pointer-events:none; }
 .repository-inbox-button.has-pending { color:#e6b94a; background:#e6b94a18; font-size:12px; font-weight:600; font-variant-numeric:tabular-nums; }
-.repository-inbox-button.has-pending, .repository-row:hover > .repository-inbox-button, .repository-row:focus-within > .repository-inbox-button { opacity:1; pointer-events:auto; }
+.repository-inbox-button.has-pending { opacity:1; pointer-events:auto; }
 .repository-inbox-button:hover { background:#ffffff10; }
 .repository-inbox-button:focus-visible { outline:2px solid #e6b94a; outline-offset:1px; }
 .request-row-top > span, .request-repository { color:var(--muted); font-size:12px; }
@@ -103,7 +103,6 @@
 .request-sharing-row p { color:var(--muted); font-size:12px; }
 @media(max-width:640px) { .request-toolbar { flex-wrap:wrap; } .request-toolbar nav { width:100%; } .request-row-top { flex-wrap:wrap; } .request-heading { flex-direction:column; gap:8px; } }
 @media(max-width:900px) { .request-review-layout { grid-template-columns:minmax(0, 1fr); gap:20px; } .request-approval { padding:20px 0 0; border-left:0; border-top:1px solid var(--line); } .request-prompt { max-height:38vh; } }
-@media(hover:none) { .repository-inbox-button { opacity:1; pointer-events:auto; } }
 .request-images, .request-image-drafts { display: flex; flex-wrap: wrap; gap: 12px; }
 .request-images h4 { flex-basis: 100%; margin-bottom: 0; }
 .request-images figure, .request-image-drafts figure { margin: 0; min-width: 0; width: 180px; }

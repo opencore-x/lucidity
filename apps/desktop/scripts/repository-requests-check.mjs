@@ -177,9 +177,14 @@ try {
   assert.equal(await evaluate(`getComputedStyle(document.querySelector('.repository-inbox-button.has-pending')).opacity`),'1');
   assert.equal(await evaluate(`getComputedStyle(document.querySelector('.repository-inbox-button.has-pending')).color`),'rgb(230, 185, 74)');
   assert.equal(await evaluate(`document.querySelector('.repository-toggle').getAttribute('aria-expanded')`),'false');
-  const badgeBounds = () => evaluate(`(()=>{const b=document.querySelector('.repository-inbox-button.has-pending'),r=b.closest('.repository-row');return {right:b.getBoundingClientRect().right,rowRight:r.getBoundingClientRect().right}})()`);
+  const badgeBounds = () => evaluate(`(()=>{
+    const b=document.querySelector('.repository-inbox-button.has-pending'),r=b.closest('.repository-row');
+    const {left,right}=b.getBoundingClientRect();
+    return {left,right,rowRight:r.getBoundingClientRect().right,toggleRight:r.querySelector('.repository-toggle').getBoundingClientRect().right};
+  })()`);
   const restingBadge = await badgeBounds();
   assert.ok(restingBadge.rowRight - restingBadge.right <= 5, 'pending inbox sits at the trailing edge without a gap for hidden actions');
+  assert.equal(restingBadge.toggleRight, restingBadge.left, 'the name uses all the width up to the visible pending badge');
   await call('Input.dispatchMouseEvent',{type:'mouseMoved',x:restingBadge.right-10,y:await evaluate(`document.querySelector('.repository-inbox-button.has-pending').getBoundingClientRect().top+10`)});
   assert.deepEqual(await badgeBounds(),restingBadge,'hover actions do not move the inbox badge');
   await call('Input.dispatchMouseEvent',{type:'mouseMoved',x:600,y:400});

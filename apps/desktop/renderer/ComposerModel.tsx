@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useState } from 'react';
 import { ChevronDown } from 'lucide-react';
 import type { AgentModelOption } from '@lucidity/shared';
 import type { Workspace } from '../src/protocol';
@@ -8,23 +8,15 @@ export function ComposerModel({ workspace, onClick }: { workspace: Workspace; on
   const { id, provider, model, effort } = workspace;
   const automatic = !model || model === 'default';
   const needsCatalog = !workspace.historyLoading && (automatic || (provider === 'claude' && /^(opus|sonnet|haiku)(\[1m\])?$/.test(model)));
-  const key = JSON.stringify([id, provider]);
-  const cache = useRef(new Map<string, Promise<AgentModelOption[]>>());
+  const key = JSON.stringify([id, provider, workspace.sessions?.[provider]]);
   const [catalog, setCatalog] = useState<{ key: string; models: AgentModelOption[] }>();
   useEffect(() => {
     if (!needsCatalog) return;
     let active = true;
-    let request = cache.current.get(key);
-    if (!request) {
-      request = api.request('providerModels', { workspaceId: id, provider }).catch(() => {
-        cache.current.delete(key);
-        return [];
-      });
-      // Keep discovery bounded as conversations are opened. It never runs inference.
-      if (cache.current.size >= 20) cache.current.delete(cache.current.keys().next().value!);
-      cache.current.set(key, request);
-    }
-    void request.then(models => { if (active) setCatalog({ key, models }); });
+    void api.request('providerModels', { workspaceId: id, provider }).then(
+      models => { if (active) setCatalog({ key, models }); },
+      () => { if (active) setCatalog({ key, models: [] }); },
+    );
     return () => { active = false; };
   }, [id, provider, key, needsCatalog]);
   const models = catalog?.key === key ? catalog.models : [];
