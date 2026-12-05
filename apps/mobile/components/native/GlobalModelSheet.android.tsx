@@ -16,12 +16,11 @@ export function GlobalModelSheet() {
   const { isPresented, close, role } = useModelSheetStore();
   const {
     ready, scoped, saving, provider, catalog, model, effort, writable, setProvider, setModel, setEffort,
-    error: settingsError, refresh: refreshSettings,
+    notice, error: settingsError, refresh: refreshSettings,
   } = useModelSheetSettings();
   const { models, error, loading, refreshing, refresh, availability } = catalog;
   const enabled = ready && writable.canSend && !saving;
   const canChoose = enabled && availability.canSend && models.length > 0;
-  const notice = !writable.canSend ? writable : !availability.canSend ? availability : null;
   const { colorScheme } = useColorScheme();
   const dark = colorScheme === 'dark';
   const color = dark ? '#F5F5F5' : '#202124';
@@ -86,7 +85,7 @@ export function GlobalModelSheet() {
           contentContainerStyle={{ paddingHorizontal: 24, paddingBottom: insets.bottom + 24 }}>
           {notice ? (
             <Text selectable style={{ color: muted, paddingVertical: 12 }}>
-              {notice.title}. {notice.detail}
+              {notice}
             </Text>
           ) : null}
           {!ready && !notice && !settingsError ? <Text style={{ color: muted }}>Loading settings…</Text> : null}

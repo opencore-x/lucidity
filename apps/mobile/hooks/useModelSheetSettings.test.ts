@@ -7,7 +7,7 @@ import ts from 'typescript';
 import * as models from '../lib/agentModels';
 import { roleModel, roleEffort } from '../lib/daemon-config-state';
 import type { ModelSheetTarget } from '../stores/modelSheetStore';
-import type { WorkspaceModelPreferences } from '@lucidity/shared';
+import type { Availability, WorkspaceModelPreferences } from '@lucidity/shared';
 
 function fixture() {
   const config = {
@@ -25,6 +25,10 @@ function fixture() {
   const saved = new Map<string, WorkspaceModelPreferences>();
   const globalWrites: unknown[][] = [];
   const discoveries: unknown[][] = [];
+  const retries: string[] = [];
+  let availability: Availability = { state: 'ready', canSend: true, title: 'Connected', detail: '' };
+  let settingsError: string | undefined;
+  let catalogError: string | undefined;
   const global = {
     config,
     saving: false,
@@ -61,9 +65,12 @@ function fixture() {
         if (name === '@/stores/daemonConfigStore')
           return { useDaemonConfigStore: () => global, roleModel, roleEffort };
         if (name === '@/stores/computerStore')
-          return { useComputerAvailability: () => ({ canSend: true }) };
+          return { useComputerAvailability: () => availability };
         if (name === './useAgentModels')
-          return { useAgentModels: (...args: unknown[]) => { discoveries.push(args); return {}; } };
+          return { useAgentModels: (...args: unknown[]) => {
+            discoveries.push(args);
+            return { availability, error: catalogError, refresh: () => retries.push('models') };
+          } };
         assert.equal(name, './useWorkspaceModelSettings');
         return {
           useWorkspaceModelSettings: (
@@ -73,7 +80,9 @@ function fixture() {
             return {
               preferences: saved.get(key),
               ready: true,
-              availability: { canSend: true },
+              availability,
+              error: settingsError,
+              refresh: () => retries.push('settings'),
               save: (value: WorkspaceModelPreferences) => saved.set(key, value),
             };
           },
@@ -86,6 +95,12 @@ function fixture() {
     saved,
     globalWrites,
     discoveries,
+    retries,
+    errors: (settings?: string, models?: string) => { settingsError = settings; catalogError = models; },
+    offline: () => { availability = {
+      state: 'offline', canSend: false, title: 'Mac Mini is offline',
+      detail: 'Last seen 2026-12-05T14:19:02.491Z. Your draft and saved output stay here.',
+    }; },
     target: (value?: ModelSheetTarget) => {
       target = value;
     },
@@ -110,6 +125,30 @@ test('both picker actions edit the captured worktree without writing shared defa
   f.target();
   f.read().setEffort('code', 'low');
   assert.deepEqual(f.globalWrites, [['code', 'low']]);
+});
+
+test('the offline picker replaces both failed reads with one short connection notice', () => {
+  const f = fixture();
+  const interrupted = 'The reply was interrupted. Saved output will be checked.';
+  f.errors(interrupted, interrupted);
+  f.offline();
+  const sheet = f.read();
+  assert.equal(sheet.notice, 'Mac Mini is offline. Reconnect it to change models.');
+  assert.equal(sheet.error, undefined);
+  assert.equal(sheet.catalog.error, undefined);
+});
+
+test('when both online reads fail the settings retry can reload both', () => {
+  const f = fixture();
+  f.errors('Couldn’t load conversation model settings.', 'Couldn’t load available models.');
+  const sheet = f.read();
+  assert.equal(sheet.notice, undefined);
+  assert.equal(sheet.error, 'Couldn’t load conversation model settings.');
+  assert.equal(sheet.catalog.error, undefined);
+  sheet.refresh();
+  assert.deepEqual(f.retries, ['settings', 'models']);
+  f.errors(undefined, 'Couldn’t load available models.');
+  assert.equal(f.read().catalog.error, 'Couldn’t load available models.');
 });
 
 test('model discovery uses the open conversation checkout and retained provider session', () => {

@@ -134,12 +134,11 @@ export function GlobalModelSheet() {
   const { isPresented, close, role } = useModelSheetStore();
   const {
     ready, scoped, saving, provider, catalog, model, effort, writable, setProvider, setModel, setEffort,
-    error: settingsError, refresh: refreshSettings,
+    notice, error: settingsError, refresh: refreshSettings,
   } = useModelSheetSettings();
   const { models, error, loading, refreshing, refresh, availability } = catalog;
   const enabled = ready && writable.canSend && !saving;
   const canChoose = enabled && availability.canSend && models.length > 0;
-  const notice = !writable.canSend ? writable : !availability.canSend ? availability : null;
 
   return (
     <Host style={{ position: 'absolute' }} pointerEvents="none" colorScheme={scheme}>
@@ -161,7 +160,7 @@ export function GlobalModelSheet() {
                 <Section>
                   {notice ? (
                     <Text modifiers={[fixedSize({ horizontal: false, vertical: true })]}>
-                      {notice.title}. {notice.detail}
+                      {notice}
                     </Text>
                   ) : null}
                   {!ready && !notice && !settingsError ? <Text>Loading settings…</Text> : null}

@@ -246,6 +246,8 @@ export interface AskCallbacks {
     meta: { sessionId?: string; costUsd?: number; freshStart?: boolean; seq?: number }
   ) => void;
   onError: (message: string, seq?: number, code?: string, failure?: ProviderFailure) => void;
+  /** Model settings and discovery use request-specific copy, without turn recovery. */
+  modelRequestFailure?: string;
   /** A drop/timeout interrupted the turn but it's kept recoverable for the grace window —
    *  the daemon may still be working and the room replays the turn on reconnect. Distinct
    *  from {@link onError}: the UI keeps the partial reply and shows a "reconnecting" spinner
@@ -1234,7 +1236,7 @@ export class LucidRoomClient {
 
   listModels(provider: 'claude' | 'codex', context?: import('@lucidity/shared').AgentCommandContext, sessionId?: string): Promise<AgentModelOption[]> {
     if (this.status !== 'open')
-      return Promise.reject(new Error('Connect to Lucid to load models.'));
+      return Promise.reject(new Error('Reconnect to your computer to load models.'));
     return new Promise((resolve, reject) => {
       this.enqueue(
         { kind: 'models', provider, context, sessionId },
@@ -1242,6 +1244,7 @@ export class LucidRoomClient {
           onDelta: () => {},
           onDone: () => {},
           onError: (message) => reject(new Error(message)),
+          modelRequestFailure: 'Couldn’t load available models.',
           onModels: resolve,
         }
       );
@@ -1376,9 +1379,13 @@ export class LucidRoomClient {
   }
 
   workspaces(command: import('@lucidity/shared').WorkspaceCommand): Promise<import('@lucidity/shared').WorkspaceSnapshot> {
+    const modelRequestFailure = command.action === 'model-settings' ? 'Couldn’t load conversation model settings.'
+      : command.action === 'save-model-settings' ? 'Couldn’t confirm your model settings were saved. Reopen the picker to check.'
+      : undefined;
     return new Promise((resolve, reject) => {
       this.enqueue({ kind: 'workspaces', command }, {
         onDelta: () => {}, onDone: () => {}, onError: (message) => reject(new Error(message)),
+        modelRequestFailure,
         onInterrupted: (message) => reject(new Error(message)),
         onGaveUp: () => reject(new Error('Could not read workspaces. Reconnect and retry.')),
         onWorkspaces: resolve,
@@ -1539,7 +1546,7 @@ export class LucidRoomClient {
       this.finish(id);
       queueMicrotask(() =>
         cb.onError(
-          'Connection changed. Your request was not queued. Review your draft before sending again.'
+          cb.modelRequestFailure ?? 'Connection changed. Your request was not queued. Review your draft before sending again.'
         )
       );
       return id;
@@ -1549,7 +1556,7 @@ export class LucidRoomClient {
     } catch {
       this.finish(id);
       queueMicrotask(() =>
-        cb.onError('The request could not be sent. Review your draft before sending again.')
+        cb.onError(cb.modelRequestFailure ?? 'The request could not be sent. Review your draft before sending again.')
       );
       return id;
     }
@@ -1706,6 +1713,9 @@ export class LucidRoomClient {
       if (m) this.daemonMachine = m;
       this.diag('presence', `daemon=${connected}${m ? ` (${m})` : ''}`);
       this.opts.onPresence?.(connected, m);
+      if (msg.daemonConnected === false) {
+        for (const [id, cb] of this.pending) this.failModelRequest(id, cb);
+      }
       return;
     }
 
@@ -2015,6 +2025,7 @@ export class LucidRoomClient {
       if (!cb) return;
       this.clearTimeout(id);
       this.diag('timeout', undefined, id);
+      if (this.failModelRequest(id, cb)) return;
       this.recorder.timeout(id);
       this.markLost(
         id,
@@ -2196,10 +2207,18 @@ export class LucidRoomClient {
 
   private failAll(message: string): void {
     for (const [id, cb] of this.pending) {
+      if (this.failModelRequest(id, cb)) continue;
       if (this.lost.has(id)) continue; // already given up on from an earlier failure
       this.clearTimeout(id);
       this.markLost(id, cb, message);
     }
+  }
+
+  private failModelRequest(id: string, cb: AskCallbacks): boolean {
+    if (!cb.modelRequestFailure) return false;
+    this.finish(id);
+    cb.onError(cb.modelRequestFailure);
+    return true;
   }
 
   private clearAllTimers(): void {
