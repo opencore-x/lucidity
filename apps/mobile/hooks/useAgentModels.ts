@@ -24,6 +24,7 @@ export function useAgentModels(provider: 'claude' | 'codex', enabled = true, con
     models: query.data ?? [],
     error: query.error?.message,
     loading: canDiscover && query.isPending,
+    refreshing: canDiscover && query.isFetching,
     availability,
     refresh: () => {
       if (canDiscover) void query.refetch();

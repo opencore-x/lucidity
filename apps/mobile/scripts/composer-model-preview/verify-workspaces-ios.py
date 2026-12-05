@@ -13,11 +13,11 @@ args = parser.parse_args()
 args.output.mkdir(parents=True, exist_ok=True)
 checks = []
 
-def element(label):
+def element(label, min_height=0):
     until = time.monotonic() + 15
     while time.monotonic() < until:
         nodes = json.loads(subprocess.check_output([args.idb, 'ui', 'describe-all', '--udid', args.udid]))
-        found = [n for n in nodes if n.get('AXLabel') == label]
+        found = [n for n in nodes if n.get('AXLabel') == label and n['frame']['height'] >= min_height]
         if found:
             return next((n['frame'] for n in found if n.get('type') == 'Button'), found[0]['frame'])
         time.sleep(.2)
@@ -38,20 +38,24 @@ def check(name, label):
     checks.append({'state': name, 'label': label})
     print(json.dumps(checks[-1]), flush=True)
 
+def effort(stop, label):
+    f = element('Reasoning effort', min_height=44)
+    x = f['x'] + 12 + (f['width'] - 24) * stop / 4
+    subprocess.run([args.idb, 'ui', 'tap', str(round(x)), str(round(f['y'] + f['height']/2)), '--udid', args.udid], check=True)
+    element(label)
+
 base = 'Model and effort, Codex GPT-5.4'
 tap('Worktree A')
 check('a-inherited', base)
 tap(base)
 element('Conversation model')
-tap('Effort, Automatic')
-tap('High')
+effort(3, 'High')
 tap('Done')
 check('a-high', base + ', High')
 tap('Worktree B')
 check('b-inherited', base)
 tap(base)
-tap('Effort, Automatic')
-tap('XHigh')
+effort(4, 'XHigh')
 tap('Done')
 check('b-xhigh', base + ', XHigh')
 tap('Main checkout')
