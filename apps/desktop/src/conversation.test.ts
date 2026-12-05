@@ -410,3 +410,25 @@ test('a classified provider failure keeps its kind and original text for the not
   const unknown = run([{ seq: 1, type: 'error', message: 'Failed', kind: 'invented' }], true);
   assert.equal(conversationView('workspace', [unknown]).messages.find(m => m.id.endsWith(':error'))?.failure, undefined);
 });
+
+test('only the current terminal provider failure marks a conversation', () => {
+  const message = 'API Error: Unable to connect to API (EPROTO)';
+  const recover = (frames: WorkspaceRun['frames'], terminated = false) => ({ ...run(frames, terminated), requestId: second });
+  for (const metadata of [{ kind: 'busy' }, { provider: 'claude' }]) {
+    const failed = run([{ seq: 1, type: 'error', message, ...metadata }], true);
+    assert.equal(conversationView('workspace', [failed]).providerTurnFailed, true);
+    const retrying = recover([{ seq: 1, type: 'queue_state', state: 'running' }]);
+    assert.equal(conversationView('workspace', [failed, retrying]).providerTurnFailed, false);
+    const recovered = recover([{ seq: 1, type: 'done', text: `The original error was "${message}".` }], true);
+    const view = conversationView('workspace', [failed, recovered]);
+    assert.equal(view.providerTurnFailed, false);
+    assert.equal(view.messages.some(item => item.role === 'notice' && item.text === message), true);
+  }
+  for (const runWithoutProviderFailure of [
+    run([{ seq: 1, type: 'delta', text: message }]),
+    run([{ seq: 1, type: 'error', message }], true),
+    run([{ seq: 1, type: 'error', code: 'interrupted_unknown', provider: 'claude' }], true),
+  ]) {
+    assert.equal(conversationView('workspace', [runWithoutProviderFailure]).providerTurnFailed, false);
+  }
+});

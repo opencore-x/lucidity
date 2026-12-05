@@ -98,6 +98,7 @@ export function conversationView(workspaceId: string, runs: ConversationRun[], l
     at: typeof message.at === 'number' ? message.at : undefined }));
   const queue: QueuedPrompt[] = [], approvals: Approval[] = [];
   let status: TurnStatus = 'idle', error: string | undefined, activity: string | undefined;
+  let providerTurnFailed = false;
   let resume: string | undefined, activeId: string | undefined, reviewRequestId: string | undefined, queuePaused = false, queueManuallyPaused = false, queueBlocked = false;
   const anchored = new Set(runs.flatMap(run => (run.steering ?? []).map(item => item.id)));
   const runsById = new Map(runs.map(run => [run.requestId, run]));
@@ -110,6 +111,7 @@ export function conversationView(workspaceId: string, runs: ConversationRun[], l
     let text = '', state: 'queued' | 'running' | 'done' | 'failed' | 'cancelled' = 'queued';
     let failure: string | undefined, progress: string | undefined, blocked = false, paused = false;
     let failureInfo: Message['failure'];
+    let providerError = false;
     let timing: import('@lucidity/shared').TurnTiming = {};
     let compacting = false;
     let changes: Message['changes'];
@@ -176,6 +178,7 @@ export function conversationView(workspaceId: string, runs: ConversationRun[], l
         const kind = PROVIDER_ERROR_KINDS.find(value => value === frame.kind);
         const detail = typeof frame.detail === 'string' && frame.detail.trim() ? frame.detail : undefined;
         failureInfo = kind || detail ? { ...(kind ? { kind } : {}), ...(detail ? { detail } : {}) } : undefined;
+        providerError = !!failureInfo || frame.provider === 'claude' || frame.provider === 'codex';
         if (frame.provider === 'claude' || frame.provider === 'codex') provider = frame.provider;
         if (frame.code === 'interrupted_unknown') {
           interrupted = true;
@@ -215,8 +218,10 @@ export function conversationView(workspaceId: string, runs: ConversationRun[], l
     } else if (!activeId) {
       status = interrupted || state === 'cancelled' ? 'interrupted' : state === 'failed' ? 'failed' : 'idle';
       error = interrupted ? undefined : failure;
+      providerTurnFailed = providerError;
     }
   }
   if (queue.length && !activeId && !queuePaused) status = 'running';
-  return { messages, queue, approvals, status, error, activity, resume, activeId, reviewRequestId, queuePaused, queueManuallyPaused, queueBlocked };
+  return { messages, queue, approvals, status, error, activity, resume, activeId, reviewRequestId, queuePaused, queueManuallyPaused, queueBlocked,
+    providerTurnFailed: status === 'failed' && providerTurnFailed };
 }

@@ -11,12 +11,12 @@ out.mkdir(parents=True, exist_ok=True)
 checks = []
 def tree():
     return json.loads(subprocess.check_output([idb, 'ui', 'describe-all', '--udid', udid]))
-def element(label):
+def element(label, min_height=0):
     until = time.monotonic() + 12
     while time.monotonic() < until:
         nodes = tree()
         assert not any('provider default' in str(n.get('AXLabel', '')).lower() for n in nodes)
-        found = [n for n in nodes if n.get('AXLabel') == label]
+        found = [n for n in nodes if n.get('AXLabel') == label and n['frame']['height'] >= min_height]
         if found: return found[0]['frame']
         time.sleep(.2)
     raise AssertionError('Missing: ' + label)
@@ -32,9 +32,10 @@ def check(name, label):
 check('codex-dark', 'Model and effort, Codex GPT-5.4')
 tap('Model and effort, Codex GPT-5.4')
 element('GPT-5.4 · Automatic')
-tap('Effort, Automatic')
-element('Automatic')
-tap('High')
+f = element('Reasoning effort', min_height=44)
+x = f['x'] + 12 + (f['width'] - 24) * 3 / 4
+subprocess.run([idb, 'ui', 'tap', '--udid', udid, str(round(x)), str(round(f['y'] + f['height']/2))], check=True)
+element('High')
 tap('Done')
 check('codex-high', 'Model and effort, Codex GPT-5.4, High')
 tap('Use Claude')

@@ -1564,6 +1564,52 @@ kbd {
   display: flex;
   gap: 13px;
 }
+.worktree-settings .model-field {
+  flex: 1.35;
+  min-width: 0;
+  margin-bottom: 16px;
+}
+.worktree-settings .model-field label { margin-bottom: 8px; }
+.worktree-settings .model-input { display: flex; align-items: stretch; gap: 6px; }
+.worktree-settings .model-reload {
+  flex: 0 0 36px;
+  width: 36px;
+  height: auto;
+  border: 1px solid var(--overlay-border);
+  border-radius: 6px;
+}
+.worktree-settings .effort-heading { display: flex; flex-wrap: wrap; gap: 4px 12px; justify-content: space-between; }
+.worktree-settings .effort-heading > :last-child { color: var(--muted); }
+.worktree-settings .effort-range {
+  --effort-gradient: linear-gradient(90deg, #4d7dff, #a17bff 70%, #7455e7);
+  appearance: none;
+  height: 32px;
+  margin: 0;
+  padding: 0;
+  background: transparent;
+  border: 0;
+  cursor: pointer;
+}
+.worktree-settings .effort-range[data-provider='claude'] {
+  --effort-gradient: linear-gradient(90deg, #ffd166, #ffae56 65%, #e77d49);
+}
+.effort-range::-webkit-slider-runnable-track { height: 16px; border-radius: 999px; background: var(--effort-gradient); }
+.effort-range::-webkit-slider-thumb {
+  appearance: none;
+  width: 24px;
+  height: 24px;
+  margin-top: -4px;
+  border: 1px solid #0003;
+  border-radius: 50%;
+  background: #fff;
+  box-shadow: 0 1px 4px #0005;
+}
+.worktree-settings .effort-range:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.worktree-settings .effort-range:disabled { opacity: .4; cursor: default; }
+@media (forced-colors: active) {
+  .effort-range::-webkit-slider-runnable-track { border: 1px solid ButtonText; }
+  .effort-range::-webkit-slider-thumb { border: 2px solid ButtonText; }
+}
 .modal .field-hint {
   font-size: 11px;
   color: var(--muted);
@@ -2068,12 +2114,20 @@ kbd {
   background: #ffffff06;
   pointer-events: none;
 }
-.repository-row { display: flex; align-items: center; padding-right: 4px; border-radius: 6px; }
+.repository-row {
+  --repository-overlay-end: -1;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto auto;
+  align-items: center;
+  padding-right: 4px;
+  border-radius: 6px;
+}
+.repository-row:has(> .repository-inbox-button.has-pending) { --repository-overlay-end: 3; }
 .repository-row:hover, .repository-row:focus-within,
 .workspace-row:hover, .workspace-row:focus-within { background: #ffffff08; }
 .workspace-row.selected:hover, .workspace-row.selected:focus-within { background: #ffffff12; }
 .repository-toggle:hover:not(:disabled), .workspace-select:hover:not(:disabled) { background: transparent; }
-.repository-toggle { display: flex; flex: 1; min-width: 0; align-items: center; gap: 8px; padding: 7px 5px; text-align: left; font-size: 14px; font-weight: 600; }
+.repository-toggle { grid-area: 1 / 1 / 2 / var(--repository-overlay-end); display: flex; min-width: 0; align-items: center; gap: 8px; padding: 7px 5px; text-align: left; font-size: 14px; font-weight: 600; }
 .repository-toggle > svg { flex-shrink: 0; }
 .repository-toggle > .repository-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .repository-avatar { display: inline-flex; width: 18px; height: 18px; flex: 0 0 18px; align-items: center; justify-content: center; color: var(--muted); }
@@ -2085,16 +2139,35 @@ kbd {
 .sidebar-row-actions { display: flex; flex-shrink: 0; opacity: 0; pointer-events: none; }
 .sidebar-row-actions > .icon-button { width: 28px; height: 28px; color: var(--muted); }
 .sidebar-row-actions > .icon-button:hover:not(:disabled) { color: var(--text); background: #ffffff10; }
-.repository-row:hover > .sidebar-row-actions, .repository-row:focus-within > .sidebar-row-actions,
-.repository-row.is-creating > .sidebar-row-actions,
+.repository-row > .sidebar-row-actions { grid-area: 1 / 2; z-index: 2; }
+.repository-row > .repository-inbox-button { grid-area: 1 / 3; z-index: 2; }
+.repository-row:is(:hover, :has(:focus-visible), .is-creating) > :is(.sidebar-row-actions, .repository-inbox-button),
 .workspace-row:hover > .sidebar-row-actions, .workspace-row:has(:focus-visible) > .sidebar-row-actions,
 .workspace-row.is-archiving > .sidebar-row-actions { opacity: 1; pointer-events: auto; }
 @media (hover: hover) {
+  .repository-row:is(:hover, :has(:focus-visible), .is-creating)::after {
+    content: '';
+    grid-area: 1 / 2 / 2 / var(--repository-overlay-end);
+    z-index: 1;
+    align-self: stretch;
+    margin-left: -20px;
+    border-radius: inherit;
+    background: #ffffff08;
+    backdrop-filter: blur(14px) saturate(140%);
+    mask-image: linear-gradient(to right, transparent, #000 20px);
+    pointer-events: none;
+  }
   .workspace-row:has(> .sidebar-row-actions):is(:hover, :has(:focus-visible), .is-archiving) .worktree-title {
     mask-image: linear-gradient(to right, #000 calc(100% - 84px), transparent calc(100% - 56px));
   }
 }
-@media (hover: none) { .sidebar-row-actions { opacity: 1; pointer-events: auto; } }
+@media (hover: none) {
+  .repository-toggle { grid-column-end: 2; }
+  .sidebar-row-actions, .repository-row > .repository-inbox-button { opacity: 1; pointer-events: auto; }
+}
+@media (prefers-reduced-transparency: reduce), (prefers-contrast: more) {
+  .repository-row:is(:hover, :has(:focus-visible), .is-creating)::after { background: #383838; backdrop-filter: none; }
+}
 @media (prefers-reduced-motion: reduce) {
   .worktree-spinner { animation: none !important; }
   .workspace-row > .sidebar-row-actions { transition: none; }
@@ -2104,6 +2177,7 @@ kbd {
 .worktree-title { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .workspace-label { display:flex; align-items:center; gap:10px; flex:1; min-width:0; }
 .workspace-icon { display:flex; align-items:center; justify-content:center; width:14px; height:20px; flex:0 0 14px; color:var(--muted); }
+.workspace-turn-warning { color: #dfbf81; }
 .workspace-icon .thinking-orb { width:20px; height:20px; }
 .workspace-label-shimmer .worktree-descriptive-name {
   display:inline-block; max-width:100%; overflow:hidden; text-overflow:ellipsis; vertical-align:bottom;

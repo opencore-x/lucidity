@@ -38,7 +38,8 @@ The check selects High in Worktree A and XHigh in Worktree B, checks Main and
 shared defaults are unchanged, revisits A, reconnects, and edits the model of a
 retained Claude conversation after the global default changed to Codex. The real
 picker and composer share the same query; only the computer and catalogs are
-synthetic. Supply `EXPO_PUBLIC_API_URL=http://127.0.0.1:8098` when starting Metro
+synthetic. The fixture now taps the labelled Reasoning effort slider at its
+High and XHigh stops. Supply `EXPO_PUBLIC_API_URL=http://127.0.0.1:8098` when starting Metro
 if the checkout does not already have a valid API URL. The preview never contacts it.
 
 The daemon regression separately runs the production coding pipeline into a

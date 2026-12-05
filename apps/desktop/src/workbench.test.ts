@@ -1463,6 +1463,28 @@ test('model discovery rejects catalogs from a different provider', async () => {
   } finally { await f.close(); }
 });
 
+test('model discovery shares recent worktree reads, reloads on request and expires on disconnect', async () => {
+  const f = await fixture();
+  try {
+    const d = f.desktop(); await until(() => !!d.current() && !d.current().historyLoading);
+    const input = { workspaceId: d.current().id, provider: 'codex' };
+    const discover = (refresh = false) => d.workbench.call('providerModels', { ...input, refresh });
+    const requests = () => f.requests.filter(r => r.kind === 'models');
+    const first = await Promise.all([discover(), discover()]);
+    assert.deepEqual(first[0], first[1]);
+    assert.deepEqual(await discover(), first[0]);
+    assert.equal(requests().length, 1);
+    await discover(true);
+    assert.equal(requests().length, 2, 'explicit reload bypasses a fresh catalog');
+    await d.workbench.call('providerModels', { ...input, provider: 'claude' });
+    assert.equal(requests().length, 3, 'providers do not share catalogs');
+    f.daemonOffline(); await until(() => !d.workbench.snapshot.workReady);
+    f.daemonOnline(); await until(() => !!d.workbench.snapshot.workReady);
+    await discover();
+    assert.equal(requests().length, 4);
+  } finally { await f.close(); }
+});
+
 test('provider switching saves conversation settings and sends an explicit transcript handoff', async () => {
   const f = await fixture();
   try {

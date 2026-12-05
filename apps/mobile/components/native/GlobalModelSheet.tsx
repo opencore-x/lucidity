@@ -1,6 +1,7 @@
 import * as React from 'react';
 import {
   Host,
+  RNHostView,
   BottomSheet,
   Group,
   VStack,
@@ -32,19 +33,16 @@ import {
   contentShape,
   shapes,
 } from '@/lib/ui/modifiers';
-import { effortLabel } from '@lucidity/shared';
-import { useComputerAvailability } from '@/stores/computerStore';
 import {
   agentModelChoices,
-  agentEffortChoices,
   agentModelDescription,
-  agentModelName,
   findAgentModel,
 } from '@/lib/agentModels';
-import { useAgentModels } from '@/hooks/useAgentModels';
 import { useColorScheme } from '@/hooks/useColorScheme';
 import { useModelSheetStore } from '@/stores/modelSheetStore';
 import { useModelSheetSettings } from '@/hooks/useModelSheetSettings';
+import { ModelEffortSlider } from './ModelEffortSlider';
+import { effortLabel } from '@lucidity/shared';
 
 /** A wrapping, full-width target with a reserved checkmark column. */
 function OptionRow({
@@ -109,182 +107,109 @@ function OptionRow({
   );
 }
 
-/** A single bounded sheet: native scrolling for the catalog and an inline effort page. */
+function EffortRow(props: React.ComponentProps<typeof ModelEffortSlider>) {
+  const [preview, setPreview] = React.useState<string>();
+  return (
+    <VStack alignment="leading" spacing={0}>
+      <HStack spacing={8}>
+        <Text>Reasoning effort</Text>
+        <Spacer />
+        <Text modifiers={[foregroundStyle(props.muted)]}>{preview ?? effortLabel(props.effort)}</Text>
+      </HStack>
+      <VStack modifiers={[frame({ maxWidth: Infinity, height: 44 })]}>
+        <RNHostView>
+          <ModelEffortSlider {...props} onPreview={setPreview} />
+        </RNHostView>
+      </VStack>
+    </VStack>
+  );
+}
+
 export function GlobalModelSheet() {
   const { colorScheme } = useColorScheme();
   const scheme = colorScheme === 'dark' ? 'dark' : 'light';
   const accent = scheme === 'dark' ? '#0A84FF' : '#007AFF';
   const muted = scheme === 'dark' ? '#AEAEB2' : '#48484A';
-  const { isPresented, level, close, onDismissed, drillToEffort, back, role } =
-    useModelSheetStore();
+  const color = scheme === 'dark' ? '#F5F5F5' : '#202124';
+  const { isPresented, close, role } = useModelSheetStore();
   const {
-    ready, scoped, saving, provider, model: currentModel, effort: currentEffort, writable, setProvider, setModel, setEffort,
-    error: settingsError, refresh: refreshSettings,
+    ready, scoped, saving, provider, catalog, model, effort, writable, setProvider, setModel, setEffort,
+    notice, error: settingsError, refresh: refreshSettings,
   } = useModelSheetSettings();
-  const availability = useComputerAvailability('models');
-  const { models, error, loading, refresh } = useAgentModels(
-    provider,
-    isPresented && availability.canSend
-  );
-  const selected = findAgentModel(models, currentModel);
+  const { models, error, loading, refreshing, refresh, availability } = catalog;
   const enabled = ready && writable.canSend && !saving;
-  const notice = !writable.canSend ? writable : !availability.canSend ? availability : null;
-  const effortPage = level === 1;
+  const canChoose = enabled && availability.canSend && models.length > 0;
 
   return (
     <Host style={{ position: 'absolute' }} pointerEvents="none" colorScheme={scheme}>
       <BottomSheet
         isPresented={isPresented}
-        onIsPresentedChange={(open) => {
-          if (!open) close();
-        }}
-        onDismiss={onDismissed}>
-        <Group
-          modifiers={[
-            presentationDetents(['medium', 'large']),
-            presentationDragIndicator('visible'),
-          ]}>
+        onIsPresentedChange={(open) => { if (!open) close(); }}>
+        <Group modifiers={[presentationDetents(['medium', 'large']), presentationDragIndicator('visible')]}>
           <VStack spacing={0} modifiers={[frame({ maxWidth: Infinity, maxHeight: Infinity })]}>
             <HStack spacing={12} modifiers={[padding({ top: 24, bottom: 12, horizontal: 20 })]}>
-              {effortPage ? (
-                <Button
-                  label="Back"
-                  onPress={back}
-                  modifiers={[accessibilityIdentifier('model-picker-back')]}
-                />
-              ) : null}
-              <Text
-                modifiers={[
-                  font({ size: 20, weight: 'semibold' }),
-                  fixedSize({ horizontal: false, vertical: true }),
-                ]}>
-                {effortPage
-                  ? 'Reasoning effort'
-                  : role === 'chat'
-                    ? 'Chat & Voice model'
-                    : scoped ? 'Conversation model' : 'Coding model'}
+              <Text modifiers={[font({ size: 20, weight: 'semibold' }), fixedSize({ horizontal: false, vertical: true })]}>
+                {role === 'chat' ? 'Chat & Voice model' : scoped ? 'Conversation model' : 'Coding model'}
               </Text>
               <Spacer />
               {saving ? <ProgressView /> : null}
-              <Button
-                label="Done"
-                onPress={close}
-                modifiers={[accessibilityIdentifier('model-picker-done')]}
-              />
+              <Button label="Done" onPress={close} modifiers={[accessibilityIdentifier('model-picker-done')]} />
             </HStack>
-            <Form
-              key={effortPage ? 'effort' : 'models'}
-              modifiers={[frame({ maxWidth: Infinity, maxHeight: Infinity })]}>
-              {notice ? (
+            <Form modifiers={[frame({ maxWidth: Infinity, maxHeight: Infinity })]}>
+              {notice || !ready || settingsError ? (
                 <Section>
-                  <Text modifiers={[fixedSize({ horizontal: false, vertical: true })]}>
-                    {notice.title}. {notice.detail}
-                  </Text>
-                </Section>
-              ) : null}
-              {!ready && !notice && !settingsError ? (
-                <Section>
-                  <Text>Loading settings…</Text>
-                </Section>
-              ) : null}
-              {settingsError ? (
-                <Section>
-                  <Text>{settingsError}</Text>
-                  <Button label="Retry loading settings" onPress={refreshSettings} />
-                </Section>
-              ) : null}
-              {error ? (
-                <Section>
-                  <Text>{error}</Text>
-                  <Button label="Retry loading models" onPress={refresh} />
-                </Section>
-              ) : null}
-              {effortPage ? (
-                <Section
-                  title={agentModelName(models, currentModel) ?? 'Reasoning effort'}
-                  footer={
-                    <Text>
-                      {scoped
-                        ? 'Higher effort spends more time reasoning. Applies only to this conversation.'
-                        : 'Higher effort spends more time reasoning. Applies to the next message using this provider.'}
+                  {notice ? (
+                    <Text modifiers={[fixedSize({ horizontal: false, vertical: true })]}>
+                      {notice}
                     </Text>
-                  }>
-                  {loading ? <ProgressView /> : null}
-                  {agentEffortChoices(selected, currentEffort).map((option) => (
-                    <OptionRow
-                      key={option.value}
-                      id={`effort-${option.value}`}
-                      label={option.label}
-                      blurb={option.blurb}
-                      selected={option.value === currentEffort}
-                      accent={accent}
-                      muted={muted}
-                      enabled={enabled && !loading}
-                      onPress={() => setEffort(role, option.value)}
-                    />
-                  ))}
+                  ) : null}
+                  {!ready && !notice && !settingsError ? <Text>Loading settings…</Text> : null}
+                  {settingsError ? (
+                    <>
+                      <Text>{settingsError}</Text>
+                      <Button label="Retry loading settings" onPress={refreshSettings} />
+                    </>
+                  ) : null}
                 </Section>
-              ) : (
-                <>
-                  <Section
-                    footer={
-                      <Text>
-                        {scoped
-                          ? 'Model and effort changes apply only to this conversation.'
-                          : 'New conversations use this provider. Existing conversations keep theirs.'}
-                      </Text>
-                    }>
-                    {scoped ? <Text>{provider === 'claude' ? 'Claude' : 'Codex'}</Text> : (
-                      <Picker
-                        label="Provider"
-                        selection={provider}
-                        onSelectionChange={(value) => setProvider(role, value)}
-                        modifiers={[pickerStyle('segmented'), disabled(!enabled)]}>
-                        <Text modifiers={[tag('claude')]}>Claude</Text>
-                        <Text modifiers={[tag('codex')]}>Codex</Text>
-                      </Picker>
-                    )}
-                    <Button
-                      onPress={drillToEffort}
-                      modifiers={[
-                        buttonStyle('plain'),
-                        accessibilityIdentifier('model-picker-effort'),
-                      ]}>
-                      <HStack
-                        spacing={8}
-                        modifiers={[frame({ minHeight: 44 }), contentShape(shapes.rectangle())]}>
-                        <Text>Effort</Text>
-                        <Spacer />
-                        <Text modifiers={[foregroundStyle(muted)]}>
-                          {effortLabel(currentEffort)}
-                        </Text>
-                        <Image systemName="chevron.right" size={13} color={muted} />
-                      </HStack>
-                    </Button>
-                  </Section>
-                  <Section title="Model">
-                    {loading ? (
-                      <HStack spacing={10}>
-                        <ProgressView />
-                        <Text>Loading models…</Text>
-                      </HStack>
-                    ) : null}
-                    {agentModelChoices(models, currentModel).map((option) => (
-                      <OptionRow
-                        key={option.id}
-                        id={`model-${option.id}`}
-                        label={option.label}
-                        blurb={agentModelDescription(option, models)}
-                        selected={option.id === currentModel}
-                        accent={accent}
-                        muted={muted}
-                        enabled={enabled && !loading}
-                        onPress={() => setModel(role, option.id, option)}
-                      />
-                    ))}
-                  </Section>
-                </>
-              )}
+              ) : null}
+              <Section title="Agent" footer={
+                <Text>{scoped
+                  ? 'Model and effort changes apply only to this conversation.'
+                  : 'New conversations use this agent. Existing conversations keep theirs.'}</Text>
+              }>
+                {scoped ? <Text>{provider === 'claude' ? 'Claude' : 'Codex'}</Text> : (
+                  <Picker label="Agent" selection={provider} onSelectionChange={(value) => setProvider(role, value)}
+                    modifiers={[pickerStyle('segmented'), disabled(!enabled)]}>
+                    <Text modifiers={[tag('claude')]}>Claude</Text>
+                    <Text modifiers={[tag('codex')]}>Codex</Text>
+                  </Picker>
+                )}
+              </Section>
+              <Section>
+                <EffortRow key={`${provider}:${model}`} provider={provider} model={findAgentModel(models, model)}
+                  effort={effort} enabled={canChoose} color={color} muted={muted} onChange={(value) => setEffort(role, value)} />
+              </Section>
+              <Section>
+                <HStack spacing={8}>
+                  <Text modifiers={[font({ size: 16, weight: 'semibold' })]}>Model</Text>
+                  <Spacer />
+                  <Button onPress={refresh} modifiers={[
+                    buttonStyle('plain'), disabled(refreshing || !availability.canSend),
+                    accessibilityLabel('Reload models'), accessibilityIdentifier('reload-models'),
+                  ]}>
+                    <HStack modifiers={[frame({ minWidth: 44, minHeight: 44 }), contentShape(shapes.rectangle())]}>
+                      {refreshing ? <ProgressView /> : <Image systemName="arrow.clockwise" size={16} color={accent} />}
+                    </HStack>
+                  </Button>
+                </HStack>
+                {loading ? <Text>Loading models…</Text> : null}
+                {error ? <Text>{error}</Text> : null}
+                {agentModelChoices(models, model).map((option) => (
+                  <OptionRow key={option.id} id={`model-${option.id}`} label={option.label}
+                    blurb={agentModelDescription(option, models)} selected={option.id === model} accent={accent} muted={muted}
+                    enabled={canChoose && (option.id === 'default' || !!findAgentModel(models, option.id))} onPress={() => setModel(role, option.id, option)} />
+                ))}
+              </Section>
             </Form>
           </VStack>
         </Group>

@@ -21,6 +21,47 @@ import { checkoutMessages, loadWorkspaceHistory } from './checkoutHistory';
 
 const NOOP: AskCallbacks = { onDelta: () => {}, onDone: () => {}, onError: () => {} };
 
+test('offline presence settles model reads without interrupting or replaying an agent turn', async t => {
+  const { client, socket } = await makeClient();
+  t.after(() => client.close()); socket().open();
+  let interrupted = false;
+  client.ask('Keep working', { ...NOOP, onInterrupted: () => { interrupted = true; } });
+  const settings = assert.rejects(
+    client.workspaces({ action: 'model-settings', repoId: 'repo', checkout: true, provider: 'claude' }),
+    /load conversation model settings/,
+  );
+  const models = assert.rejects(client.listModels('claude'), /load available models/);
+  presence(socket(), false);
+  await Promise.all([settings, models]);
+  assert.equal(client.snapshot().pending, 1, 'only the actual turn can still recover');
+  assert.equal(interrupted, false);
+  presence(socket(), true);
+  const discovered = client.listModels('claude');
+  const request = JSON.parse(socket().sent.at(-1)!);
+  socket().message({ kind: 'models', requestId: request.id, provider: 'claude', models: [] });
+  assert.deepEqual(await discovered, []);
+  assert.equal(socket().sent.filter(message => JSON.parse(message).kind === 'models').length, 2, 'only the explicit reload sends again');
+  assert.equal(socket().sent.some(message => JSON.parse(message).kind === 'pull'), false);
+});
+
+test('model catalog timeout reports a model read failure and leaves no recoverable reply', async t => {
+  const { client, socket } = await makeClient({ firstTokenTimeoutMs: 10 });
+  t.after(() => client.close()); socket().open();
+  await assert.rejects(client.listModels('codex'), { message: 'Couldn’t load available models.' });
+  assert.equal(client.snapshot().pending, 0);
+});
+
+test('a dropped model save reports an unconfirmed settings change', async t => {
+  const { client, socket } = await makeClient();
+  t.after(() => client.close()); socket().open();
+  const saving = assert.rejects(client.workspaces({ action: 'save-model-settings', repoId: 'repo',
+    checkout: true, provider: 'codex', modelPreferences: { provider: 'codex', model: 'default', effort: 'high' } }),
+  /confirm your model settings were saved/);
+  socket().drop();
+  await saving;
+  assert.equal(client.snapshot().pending, 0);
+});
+
 test('provider accounts validate replies and block observer mutations', async t => {
   const { client, socket } = await makeClient();
   t.after(() => client.close()); socket().open();
