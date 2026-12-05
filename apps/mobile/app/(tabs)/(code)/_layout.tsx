@@ -16,6 +16,8 @@ export default function CodeLayout() {
           headerTitleStyle: { fontFamily: NATIVE_FONTS.bold, fontSize: 19 },
         }}
       >
+        {/* A tab tap opens the first screen declared here; `unstable_settings` only covers links. */}
+        <Stack.Screen name="index" />
         <Stack.Screen name="archived-worktrees" options={LARGE_TITLE_SCREEN_OPTIONS} />
         <Stack.Screen name="repo-settings" options={LARGE_TITLE_SCREEN_OPTIONS} />
       </Stack>
