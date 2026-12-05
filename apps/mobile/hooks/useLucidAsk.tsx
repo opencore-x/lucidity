@@ -13,6 +13,10 @@ import { workingLogText } from '@/lib/workingLog';
 import { useComputerStore, useComputerAvailability } from '@/stores/computerStore';
 import { useComputerDraftStore, restoreRejectedDraft } from '@/stores/computerDraftStore';
 import * as React from 'react';
+import { uuidv7 } from 'uuidv7';
+import { trackDelivery, type Attempt, type DispatchContext, type OutboxItem } from '@/lib/outbox';
+import { useOutboxStore, isSaved } from '@/stores/outboxStore';
+import { useOutbox, uploadSaved, queuesFor } from '@/hooks/useOutbox';
 import { useAutomationStore } from '@/stores/automationStore';
 import { Alert, AppState } from 'react-native';
 import Constants from 'expo-constants';
@@ -54,6 +58,8 @@ import {
 } from '@/lib/providerHandoff';
 
 export interface AskMessage {
+  /** A queue row for a message still saved on this phone. */
+  outbox?: { failed?: boolean; unconfirmed?: boolean };
   agentHandoff?: import('@lucidity/shared').AgentHandoff;
   progress?: import('@lucidity/shared').CodingProgress;
   artifacts?: Artifact[];
@@ -346,6 +352,7 @@ function useLucidAskState() {
     if (!accountId) return;
     void useComputerStore.getState().activate(accountId);
     void useComputerDraftStore.getState().activate(accountId);
+    void useOutboxStore.getState().activate(accountId);
     void useDaemonConfigStore.getState().activate(accountId);
   }, [accountId]);
 
@@ -807,10 +814,12 @@ function useLucidAskState() {
   // Hand every message to the computer immediately. The predecessor identifies continuity;
   // the daemon resolves its final provider session when this turn actually starts.
   const runTurn = React.useCallback(
-    (session: string, userLabel: string, invoke: TurnInvoke, userImages?: import('@/lib/videoTypes').AttachmentEcho[], handoffContext?: string) => {
+    (session: string, userLabel: string, invoke: TurnInvoke, userImages?: import('@/lib/videoTypes').AttachmentEcho[], handoffContext?: string,
+      /** A saved message being sent. Bubbles from an earlier attempt are replaced. */
+      saved?: { id: string; context?: DispatchContext }) => {
       const userId = `u-${nextStamp()}`;
       const lucidId = `l-${nextStamp()}`;
-      const history = sessionsRef.current[session] ?? [];
+      const history = (sessionsRef.current[session] ?? []).filter((m) => !saved || m.requestId !== saved.id);
       const boundary = history.findLastIndex((m) => m.role === 'notice');
       const previous = history
         .slice(boundary + 1)
@@ -821,38 +830,54 @@ function useLucidAskState() {
             m.requestId &&
             ['sending', 'queued', 'streaming', 'interrupted'].includes(m.state ?? '')
         );
-      const afterRequestId = submittedRef.current[session]?.requestId ?? previous?.requestId;
+      const submitted = submittedRef.current[session]?.requestId;
+      const afterRequestId = (submitted !== saved?.id ? submitted : undefined) ?? previous?.requestId;
       const resume = sessionIdsRef.current[session];
       const moving = resume ? undefined : pendingSwitch(history);
-      const requestId = invoke(makeCallbacks(session, lucidId), {
+      const requestId = invoke(makeCallbacks(session, lucidId), saved?.context ?? {
         resume,
         afterRequestId,
         switchTo: moving ? switchFields(history, moving, !!afterRequestId) : undefined,
       });
       submittedRef.current[session] = { requestId, lucidId };
-      setSessions((prev) => ({
-        ...prev,
-        [session]: [
-          ...(prev[session] ?? []),
-          {
-            id: userId,
-            role: 'user',
-            text: userLabel,
-            requestId,
-            ...(handoffContext ? { handoffContext } : {}),
-            ...(userImages?.length ? { images: userImages } : {}),
-          },
-          createSendingTurn(lucidId, requestId, prev[session] ?? []),
-        ],
-      }));
+      setSessions((prev) => {
+        const kept = (prev[session] ?? []).filter((m) => m.requestId !== requestId);
+        return {
+          ...prev,
+          [session]: [
+            ...kept,
+            {
+              id: userId,
+              role: 'user',
+              text: userLabel,
+              requestId,
+              ...(handoffContext ? { handoffContext } : {}),
+              ...(userImages?.length ? { images: userImages } : {}),
+            },
+            createSendingTurn(lucidId, requestId, kept),
+          ],
+        };
+      });
       setCloseCode(null);
       return requestId;
     },
     [makeCallbacks]
   );
 
+  /** Take back the bubbles of a message the computer never received. */
+  const discardTurn = React.useCallback((session: string, requestId: string) => {
+    if (submittedRef.current[session]?.requestId === requestId) delete submittedRef.current[session];
+    const without = (all: Record<string, AskMessage[]>) =>
+      all[session]
+        ? { ...all, [session]: all[session].filter((m) => m.requestId !== requestId) }
+        : all;
+    sessionsRef.current = without(sessionsRef.current);
+    setSessions(without);
+  }, []);
+
   // Read already-produced output, including partially received replies. A failed settled read
   // gets one attempt per foreground/connection; workspace head refresh continues independently.
+  const outboxLoaded = useOutboxStore((s) => s.hydrated);
   const syncInflightTurns = React.useCallback((onlyMissing = false) => {
     const client = clientRef.current;
     if (!client) return;
@@ -862,7 +887,8 @@ function useLucidAskState() {
       if (context && context.computerId !== useComputerStore.getState().presence?.computer?.id) continue;
       for (const m of msgs) {
         if (m.observed) continue;
-        if (m.role !== 'lucid' || !m.requestId) continue;
+        // A saved message is the outbox's to resend until the computer confirms it.
+        if (m.role !== 'lucid' || !m.requestId || isSaved(m.requestId)) continue;
         if (onlyMissing && client.hasSubscription(m.requestId)) continue;
         if (!needsReplyRecovery(m, now)) continue;
         const hasBody = hasTurnBody(m);
@@ -891,14 +917,14 @@ function useLucidAskState() {
   // when the daemon re-joins after being offline (presence flips true). `client.pull` dedups a
   // pull already in flight, so re-firing is a safe retry.
   React.useEffect(() => {
-    if (hydrated && status === 'open' && daemonConnected) {
+    if (hydrated && outboxLoaded && status === 'open' && daemonConnected) {
       healedOnce.current.clear();
       syncInflightTurns();
     }
-  }, [hydrated, status, daemonConnected, syncInflightTurns]);
+  }, [hydrated, outboxLoaded, status, daemonConnected, syncInflightTurns]);
   React.useEffect(() => {
-    if (hydrated && status === 'open' && daemonConnected) syncInflightTurns(true);
-  }, [receiptKey, hydrated, status, daemonConnected, syncInflightTurns]);
+    if (hydrated && outboxLoaded && status === 'open' && daemonConnected) syncInflightTurns(true);
+  }, [receiptKey, hydrated, outboxLoaded, status, daemonConnected, syncInflightTurns]);
   // A bubble showing a turn as running with nothing subscribed to it has no trigger left to
   // wait for, so look again every minute. Subscribed turns are the room client's own watchdog.
   React.useEffect(() => {
@@ -929,10 +955,12 @@ function useLucidAskState() {
       const available = client.availability('ask', providerFor(CHAT_SESSION));
       if (!available.canSend) {
         restoreRejectedDraft('chat', { text: p, images: options?.images }, accountId);
-        Alert.alert(
-          available.title,
-          `${available.detail} Your message is saved as an editable draft in Connect a computer.`
-        );
+        // The Lucid pill says why in place. Other callers have nowhere else to show it.
+        if (!options?.spoken)
+          Alert.alert(
+            available.title,
+            `${available.detail} Your message is saved as an editable draft in Connect a computer.`
+          );
         return;
       }
       // Image-only turns display an empty bubble (just the photos) but send a caption so the
@@ -982,56 +1010,105 @@ function useLucidAskState() {
     );
   }, []);
 
+  // Main checkout messages the computer has not confirmed. `attemptRef` is filled in below,
+  // once the checkout preparation it needs exists.
+  const attemptRef = React.useRef<(item: OutboxItem) => Promise<Attempt>>(null);
+  const outbox = useOutbox('code:', hydrated, {
+    provider: (item) => item.sent?.switchTo?.provider ?? providerFor(item.key.slice(5)),
+    attempt: (item) => attemptRef.current!(item),
+  });
+
+  // One coding message on the wire. A saved one reports whether the computer took it.
+  const dispatchCode = React.useCallback(
+    (repoId: string, text: string, expectedBranch: string | undefined, images: ComposerImage[] | undefined,
+      saved?: { item: OutboxItem; settle: (attempt: Attempt) => void; mode?: WorkspaceMode }) => {
+      const { wire, echo } = splitImages(images);
+      const sent = saved?.item.sent;
+      const mode: WorkspaceMode = sent?.mode ?? saved?.mode ?? modeFor(repoId);
+      const branch = sent ? sent.expectedBranch : expectedBranch;
+      if (saved) clientRef.current!.forget(saved.item.id);
+      runTurn(
+        repoId,
+        text,
+        // `resume` is resolved at dispatch. A queued coding turn that sent `undefined` here would
+        // make the daemon rebuild the workspace `fresh` and wipe the previous turn's branch.
+        (cb, context) => {
+          let callbacks: AskCallbacks = {
+            ...cb,
+            onError: (m, seq, errorCode, failure) => {
+              if (errorCode !== 'interrupted_unknown') restoreRejectedDraft(`code:${repoId}`, { text, images }, accountId);
+              refreshRepos();
+              cb.onError(m, seq, errorCode, failure);
+            },
+          };
+          if (saved) {
+            useOutboxStore.getState().patch(saved.item.id, { sent: { ...context, mode, expectedBranch: branch } });
+            callbacks = trackDelivery(callbacks, (attempt) =>
+              // The client is still inside its own bookkeeping when it reports.
+              queueMicrotask(() => {
+                if (attempt.state !== 'accepted') {
+                  clientRef.current?.forget(saved.item.id);
+                  discardTurn(repoId, saved.item.id);
+                  refreshRepos();
+                }
+                saved.settle(attempt);
+              })
+            );
+          }
+          return clientRef.current!.code(
+            repoId,
+            text || IMAGE_ONLY_CODE_PROMPT,
+            callbacks,
+            context.resume,
+            mode,
+            branch,
+            wire,
+            undefined,
+            context.afterRequestId,
+            context.switchTo,
+            saved?.item.id
+          );
+        },
+        echo,
+        undefined,
+        saved && { id: saved.item.id, context: sent }
+      );
+    },
+    [runTurn, modeFor, refreshRepos, discardTurn, accountId]
+  );
+
   // The Code tab: code in `repoId`, resuming that repo's prior Claude session, in the
   // workspace that repo is set to (#121). `expectedBranch` is what the caller last showed
   // the user, so the daemon can refuse a turn aimed at a branch that has since moved.
+  // `later` says why the composer could not finish the attachments now.
   const code = React.useCallback(
-    (repoId: string, prompt: string, expectedBranch?: string, images?: ComposerImage[]) => {
+    (repoId: string, prompt: string, expectedBranch?: string, images?: ComposerImage[], later?: string) => {
       const client = clientRef.current;
       const p = prompt.trim();
-      const { wire, echo } = splitImages(images);
-      if (!client || (!p && !wire) || !repoId) return;
+      if (!client || (!p && !images?.length) || !repoId) return;
       if (mainClearing.current.has(repoId)) {
         restoreRejectedDraft(`code:${repoId}`, { text: p, images }, accountId);
         Alert.alert('Clearing conversation', 'Wait for the computer to confirm before sending.');
         return;
       }
       const available = client.availability('code', providerFor(repoId));
+      const computerId = useComputerStore.getState().presence?.computer?.id;
+      const item: OutboxItem | undefined = computerId
+        ? { id: uuidv7(), key: `code:${repoId}`, computerId, text: p, images, branch: expectedBranch, createdAt: Date.now() }
+        : undefined;
+      if (item && (later || queuesFor(available) || outbox.holds(item.key))) {
+        useOutboxStore.getState().add({ ...item, note: later });
+        return;
+      }
       if (!available.canSend) {
         restoreRejectedDraft(`code:${repoId}`, { text: p, images }, accountId);
         Alert.alert(available.title, available.detail);
         return;
       }
-      const toSend = p || IMAGE_ONLY_CODE_PROMPT;
-      runTurn(
-        repoId,
-        p,
-        (cb, { resume, afterRequestId, switchTo }) =>
-          clientRef.current!.code(
-            repoId,
-            toSend,
-            {
-              ...cb,
-              onError: (m, seq, errorCode, failure) => {
-                if (errorCode !== 'interrupted_unknown') restoreRejectedDraft(`code:${repoId}`, { text: p, images }, accountId);
-                refreshRepos();
-                cb.onError(m, seq, errorCode, failure);
-              },
-            },
-            // Resolved at dispatch. A queued coding turn that sent `undefined` here would make
-            // the daemon rebuild the workspace `fresh` and wipe the previous turn's branch.
-            resume,
-            modeFor(repoId),
-            expectedBranch,
-            wire,
-            undefined,
-            afterRequestId,
-            switchTo
-          ),
-        echo
-      );
+      if (!item) dispatchCode(repoId, p, expectedBranch, images);
+      else outbox.submit(item, () => new Promise((settle) => dispatchCode(repoId, p, expectedBranch, images, { item, settle })));
     },
-    [runTurn, modeFor, refreshRepos, accountId, providerFor]
+    [dispatchCode, accountId, providerFor, outbox]
   );
 
   // Re-send the prompt behind a settled turn (the Resend affordance on a cut-off reply, shown
@@ -1480,6 +1557,20 @@ function useLucidAskState() {
     setModes((current) => ({ ...current, [repoId]: 'in-place' }));
     await refreshMainHistory(repoId, sessionsRef.current[repoId] ?? []);
   }, [modeFor, forgetThread, refreshMainHistory]);
+
+  attemptRef.current = async (item) => {
+    const repoId = item.key.slice(5);
+    if (mainClearing.current.has(repoId)) return { state: 'waiting', note: 'Clearing the conversation…' };
+    if (repos.find((r) => r.id === repoId)?.allowInPlace === false)
+      return { state: 'failed', note: 'This computer only allows work in worktrees.' };
+    await prepareMainCheckout(repoId);
+    const images = await uploadSaved(item);
+    const latest = useOutboxStore.getState().items.find((saved) => saved.id === item.id);
+    if (!latest || !clientRef.current) return { state: 'waiting' };
+    // Preparing leaves this repository in Main checkout, which this render's `modeFor` predates.
+    return new Promise((settle) =>
+      dispatchCode(repoId, latest.text, latest.branch, images, { item: latest, settle, mode: 'in-place' }));
+  };
 
   // For rendering: the provider a conversation's next turn goes to (see `providerFor`).
   const providerOf = React.useCallback(

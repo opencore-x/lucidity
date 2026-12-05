@@ -11,6 +11,7 @@ import { uuidv7 } from 'uuidv7';
 import { DraftUploads } from '../lib/draftUploads';
 import { transferFiles } from '../lib/fileUpload';
 import { transferVideos } from '../lib/videoUpload';
+import * as outbox from '../lib/outbox';
 import type { ComposerImage } from '../lib/imageAttachments';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -69,14 +70,32 @@ function fixture() {
     '@/lib/imageAttachments': { MAX_IMAGES: 6 },
     '@/lib/attachmentPayload': {},
     '@/lib/documentValidation': {},
-    '@/lib/videoUpload': { transferVideos },
-    '@/lib/fileUpload': { transferFiles },
     '@/lib/draftUploads': { DraftUploads },
     '@/lib/imagePreupload': { prepareImagesForSend: async () => {} },
     '@/lib/roomClient': { getSharedRoomClient: () => client },
     '@/stores/computerStore': { useComputerStore: computerStore },
     '@/stores/computerDraftStore': { useComputerDraftStore: draftStore },
   };
+  // The real transfer helper, against the same stubbed file system.
+  const transfer = {};
+  runInNewContext(
+    ts.transpileModule(readFileSync(new URL('../lib/outboxTransfer.ts', import.meta.url), 'utf8'), {
+      compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
+    }).outputText,
+    {
+      exports: transfer,
+      require: (name: string) =>
+        ({
+          'expo-file-system/legacy': modules['expo-file-system/legacy'],
+          uuidv7: { uuidv7 },
+          './fileUpload': { transferFiles },
+          './videoUpload': { transferVideos },
+          './outbox': outbox,
+        })[name],
+    }
+  );
+  modules['@/lib/outboxTransfer'] = transfer;
+  modules['@/lib/outbox'] = outbox;
   const exports = {} as typeof import('./useVideoAttachment');
   runInNewContext(
     ts.transpileModule(readFileSync(new URL('./useVideoAttachment.ts', import.meta.url), 'utf8'), {
@@ -93,6 +112,8 @@ function fixture() {
       },
       setInterval,
       clearInterval,
+      // Shared with the real modules above, so `instanceof Error` holds across the two.
+      Error,
     }
   );
   const images: ComposerImage[] = [
@@ -141,13 +162,13 @@ test('documents pre-upload on mount without locking the composer and Send waits 
   await f.mount();
   assert.deepEqual(f.calls, ['start']);
   assert.equal(f.hook().busy, false);
-  let sending!: Promise<boolean>;
+  let sending!: ReturnType<ReturnType<typeof f.hook>['upload']>;
   await act(async () => {
     sending = f.hook().upload(f.images);
   });
   await act(async () => {
     f.release();
-    assert.equal(await sending, true);
+    assert.equal((await sending).state, 'ready');
   });
   assert.deepEqual(f.calls, ['start', 'chunk', 'finish']);
   assert.equal(f.alerts.length, 0);
@@ -157,16 +178,18 @@ test('documents pre-upload on mount without locking the composer and Send waits 
 test('account changes cannot turn a late upload acknowledgement into an accepted send', async () => {
   const f = fixture();
   await f.mount();
-  let sending!: Promise<boolean>;
+  let sending!: ReturnType<ReturnType<typeof f.hook>['upload']>;
   await act(async () => {
     sending = f.hook().upload(f.images);
   });
   f.changeAccount();
   await act(async () => {
     f.release();
-    assert.equal(await sending, false);
+    const outcome = await sending;
+    assert.equal(outcome.state, 'blocked');
+    assert.match('note' in outcome ? outcome.note : '', /account changed/);
   });
   assert.deepEqual(f.calls, ['start']);
-  assert.match(f.alerts[0]!, /account changed/);
+  assert.equal(f.alerts.length, 0);
   await f.unmount();
 });

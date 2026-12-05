@@ -12,6 +12,7 @@ import type { DiffChanges } from '@/lib/diffChanges';
 import { noteChatRender, perf } from '@/lib/perfMeter';
 import { watchFrames } from '@/lib/perfMonitor';
 import { useQueuedMessageEditing } from '@/hooks/useQueuedMessageEditing';
+import { useOutboxQueue } from '@/hooks/useOutboxQueue';
 import { canResendTurn, isActiveTurn, isPendingTurn, isQueuedTurn, transcriptMessages } from '@/lib/chat-transcript';
 import { QueueStrip } from '@/components/native/queued-messages';
 import * as React from 'react';
@@ -999,7 +1000,7 @@ export function ChatSurface({
   emptyTip?: string;
   /** Required unless `readOnly` — there's no composer to place it in. */
   placeholder?: string;
-  onSubmit?: (text: string, images?: ComposerImage[]) => void;
+  onSubmit?: (text: string, images?: ComposerImage[], later?: string) => void;
   /** Send a queued message to the running turn instead of starting a later turn. */
   onSteer?: (text: string) => Promise<void>;
   onSteerQueued?: (lucidId: string) => Promise<void>;
@@ -1058,6 +1059,14 @@ export function ChatSurface({
     messages,
     draftKey: draftKey ?? (composerRole === 'chat' ? 'chat' : 'code'),
     cancel: onDropQueued,
+    focus: () => composerRef.current?.focus({ atEnd: true }),
+    voiceOpen: voice?.open,
+  });
+  const queue = useOutboxQueue({
+    draftKey: draftKey ?? (composerRole === 'chat' ? 'chat' : 'code'),
+    messages,
+    drop: onDropQueued,
+    edit,
     focus: () => composerRef.current?.focus({ atEnd: true }),
     voiceOpen: voice?.open,
   });
@@ -1591,10 +1600,11 @@ export function ChatSurface({
               }}>
               {/* Send queues follow-ups; the composer has a separate Stop control. */}
               <QueueStrip
-                messages={messages}
+                messages={queue.messages}
                 scheme={scheme}
-                onDrop={onDropQueued}
-                onEdit={onDropQueued ? edit : undefined}
+                onDrop={queue.onDrop}
+                onEdit={queue.onEdit}
+                onRetry={queue.onRetry}
                 onSteer={onSteerQueued}
               />
               <LucidComposer

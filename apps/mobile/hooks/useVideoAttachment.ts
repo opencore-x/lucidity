@@ -9,12 +9,22 @@ import NativeVideo from '@/modules/video-attachments';
 import { MAX_IMAGES, prepareImage, type ComposerImage } from '@/lib/imageAttachments';
 import { VIDEO_MAX_CLIPS, FILE_UPLOAD_MAX_BYTES, FileUploadMetadataSchema } from '@lucidity/shared';
 import { validateDocumentInfo } from '@/lib/documentValidation';
-import { transferVideos } from '@/lib/videoUpload';
-import { transferFiles } from '@/lib/fileUpload';
+import { transferAttachment } from '@/lib/outboxTransfer';
+import { OutboxRejected } from '@/lib/outbox';
 import { DraftUploads } from '@/lib/draftUploads';
 import { getSharedRoomClient } from '@/lib/roomClient';
 import { useComputerStore } from '@/stores/computerStore';
 import { useComputerDraftStore } from '@/stores/computerDraftStore';
+
+/** What Send should do after trying to finish the attachments. */
+export type UploadOutcome =
+  | { state: 'ready' }
+  /** The computer did not take them. The message can wait in the queue. */
+  | { state: 'later'; note: string }
+  /** The draft has to change first. */
+  | { state: 'blocked'; note: string }
+  /** Cancelled, or the draft moved on. */
+  | { state: 'stopped' };
 
 export function useVideoAttachment(
   draftKey: string,
@@ -53,62 +63,10 @@ export function useVideoAttachment(
             computerId !== state.presence?.computer?.id ||
             (image.upload ?? image.video)?.computerId !== computerId
           )
-            throw new Error('The paired computer or account changed. Attach these files again.');
+            throw new OutboxRejected('The paired computer or account changed. Attach these files again.');
         };
         assertActive();
-        const file = image.upload;
-        const video = image.video;
-        if (file) {
-          const availability = client!.availability('file-upload');
-          if (!availability.canSend) throw new Error(availability.detail);
-          await transferFiles([file], {
-            assertActive,
-            request: (command) => client!.uploadFile(command),
-            validate: async (item) => {
-              const info = await FileSystem.getInfoAsync(item.uri, {
-                md5: true,
-              });
-              if (!info.exists || info.size !== item.size || info.md5 !== item.md5)
-                throw new Error('A local file is missing or changed. Attach it again.');
-            },
-            read: (item, position, length) =>
-              FileSystem.readAsStringAsync(item.uri, {
-                encoding: FileSystem.EncodingType.Base64,
-                position,
-                length,
-              }),
-            progress: (_index, _total, fraction) =>
-              progress(
-                fraction === 1
-                  ? `Checking ${file.name}…`
-                  : `Uploading ${file.name}… ${Math.round(fraction * 100)}%`
-              ),
-          });
-        } else if (video) {
-          const availability = client!.availability('video-upload');
-          if (!availability.canSend) throw new Error(availability.detail);
-          await transferVideos([video], {
-            assertActive,
-            request: (command) => client!.uploadVideo(command),
-            validate: async (item) => {
-              const info = await FileSystem.getInfoAsync(item.uri);
-              if (!info.exists || info.size !== item.size)
-                throw new Error('A local video is missing or changed. Attach it again.');
-            },
-            read: (item, position, length) =>
-              FileSystem.readAsStringAsync(item.uri, {
-                encoding: FileSystem.EncodingType.Base64,
-                position,
-                length,
-              }),
-            progress: (_index, _total, fraction) =>
-              progress(
-                fraction === 1
-                  ? `Checking ${video.name}…`
-                  : `Uploading ${video.name}… ${Math.round(fraction * 100)}%`
-              ),
-          });
-        }
+        await transferAttachment(client!, image, computerId!, assertActive, progress);
         assertActive();
       },
       setUploadStatus
@@ -128,7 +86,9 @@ export function useVideoAttachment(
     cancelled: boolean;
     preparing: boolean;
   } | null>(null);
+  const stopped = React.useRef(false);
   const cancel = React.useCallback(() => {
+    stopped.current = true;
     uploads.current?.cancel();
     if (operation.current) {
       operation.current.cancelled = true;
@@ -309,30 +269,28 @@ export function useVideoAttachment(
     }
   }
 
-  async function upload(selected: ComposerImage[]) {
+  async function upload(selected: ComposerImage[]): Promise<UploadOutcome> {
     const pending = uploads.current;
-    if (!pending || operation.current || sending.current) return false;
+    if (!pending || operation.current || sending.current) return { state: 'stopped' };
     sending.current = true;
+    stopped.current = false;
     const activeAccount = account, activeComputer = computerId;
     const assertScope = () => {
       if (!activeAccount || activeAccount !== useComputerDraftStore.getState().account ||
         activeAccount !== useComputerStore.getState().account || activeComputer !== useComputerStore.getState().presence?.computer?.id)
-        throw new Error('The paired computer or account changed. Review your draft.');
+        throw new OutboxRejected('The paired computer or account changed. Review your draft.');
     };
+    const superseded = () => pending !== uploads.current || selected !== currentImages.current;
     try {
       assertScope();
       await prepareImagesForSend(selected);
       await pending.wait(selected.filter((image) => image.upload || image.video));
       assertScope();
-      if (pending !== uploads.current || selected !== currentImages.current)
-        throw new Error('The attachments changed. Review your draft and send again.');
-      return true;
+      return superseded() ? { state: 'stopped' } : { state: 'ready' };
     } catch (error) {
-      Alert.alert(
-        'Attachments not sent',
-        `${error instanceof Error ? error.message : 'Upload failed.'} Your draft is kept.`
-      );
-      return false;
+      if (stopped.current || superseded()) return { state: 'stopped' };
+      const note = error instanceof Error ? error.message : 'Upload failed.';
+      return { state: error instanceof OutboxRejected ? 'blocked' : 'later', note };
     } finally {
       sending.current = false;
     }

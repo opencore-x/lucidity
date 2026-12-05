@@ -231,6 +231,7 @@ export function useQueuedActions(actions: {
   edit?: (id: string) => Promise<void>;
   remove?: (id: string) => Promise<void>;
   send?: (id: string) => Promise<void>;
+  retry?: (id: string) => Promise<void>;
 }) {
   type Action = keyof typeof actions;
   const [pending, setPending] = React.useState<{ id: string; action: Action } | null>(null);
@@ -244,7 +245,9 @@ export function useQueuedActions(actions: {
       await perform(id);
     } catch (error) {
       Alert.alert(
-        action === 'send'
+        action === 'retry'
+          ? 'Could not retry'
+          : action === 'send'
           ? 'Could not send to the current turn'
           : action === 'edit'
             ? 'Could not edit queued message'

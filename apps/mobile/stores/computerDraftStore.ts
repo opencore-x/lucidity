@@ -5,7 +5,6 @@ import type { ComposerImage } from '@/lib/imageAttachments';
 export interface ComputerDraft {
   text: string;
   images?: ComposerImage[];
-  queuedFor?: string;
   restoredAt?: number;
 }
 interface DraftState {

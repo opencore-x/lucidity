@@ -25,6 +25,9 @@ import type {
   WorkerStatus,
 } from '@lucidity/shared';
 import { getSharedRoomClient, type AskCallbacks } from '@/lib/roomClient';
+import { trackDelivery, type Attempt, type OutboxItem } from '@/lib/outbox';
+import { useOutboxStore, isSaved } from '@/stores/outboxStore';
+import { useOutbox, uploadSaved, queuesFor } from '@/hooks/useOutbox';
 import { setupWorktree, workspaceLane } from '@/lib/worktree-setup';
 import { selectionKey, selectedWorktree } from '@/lib/worktree-selection';
 import { deleteWorktreePrompt } from '@/lib/worktree-menu';
@@ -353,6 +356,8 @@ export function useWorktrees() {
         if (
           message.role !== 'lucid' ||
           !message.requestId ||
+          // A saved message is the outbox's to resend until the computer confirms it.
+          isSaved(message.requestId) ||
           (onlyMissing && client.hasSubscription(message.requestId)) ||
           !needsReplyRecovery(message)
         )
@@ -373,9 +378,10 @@ export function useWorktrees() {
   // Runtime/usage heartbeats replace the presence object even while connected.
   // Only a connection or computer change needs to recover existing subscriptions;
   // pulling on every heartbeat falsely marks a healthy reply as interrupted.
+  const outboxLoaded = useOutboxStore((s) => s.hydrated);
   React.useEffect(() => {
-    if (hydrated && canRecover) { healedOnce.current.clear(); recoverWorkerTurns(); }
-  }, [computerId, canRecover, hydrated, recoverWorkerTurns]);
+    if (hydrated && outboxLoaded && canRecover) { healedOnce.current.clear(); recoverWorkerTurns(); }
+  }, [computerId, canRecover, hydrated, outboxLoaded, recoverWorkerTurns]);
   // Same once-a-minute look as the main chat, for a worktree turn nothing is subscribed to.
   React.useEffect(() => {
     if (!hydrated || roomStatus !== 'open') return;
@@ -392,8 +398,136 @@ export function useWorktrees() {
     return () => subscription.remove();
   }, [recoverWorkerTurns, accountId]);
 
+  const attemptRef = React.useRef<(item: OutboxItem) => Promise<Attempt>>(null);
+  const outbox = useOutbox('worker:', hydrated, {
+    provider: (item) => {
+      const lane = stateRef.current.workers[item.key.slice(7)];
+      return item.sent?.switchTo?.provider ?? sessionProvider(lane?.resume) ?? pendingSwitch(lane?.messages ?? [])?.to;
+    },
+    attempt: (item) => attemptRef.current!(item),
+  });
+
+  /** Take back the bubbles of a message the computer never received. */
+  const discardWorkerTurn = React.useCallback((workerId: string, requestId: string) => {
+    if (submittedRef.current[workerId]?.requestId === requestId) delete submittedRef.current[workerId];
+    const without = (current: WorktreesState) => {
+      const lane = current.workers[workerId];
+      if (!lane) return current;
+      const messages = lane.messages.filter((m) => m.requestId !== requestId);
+      return { ...current, workers: { ...current.workers, [workerId]: { ...lane, messages } } };
+    };
+    stateRef.current = without(stateRef.current);
+    setState(without);
+  }, []);
+
+  // One worktree message on the wire. A saved one reports whether the computer took it.
+  const dispatchWorker = React.useCallback(
+    (repoId: string, workerId: string, prompt: string, images: ComposerImage[] | undefined, resendId?: string,
+      saved?: { item: OutboxItem; settle: (attempt: Attempt) => void }) => {
+      const client = getSharedRoomClient()!;
+      const lane = stateRef.current.workers[workerId]!;
+      const history = lane.messages.filter((m) => !saved || m.requestId !== saved.item.id);
+      const messageId = uuidv7();
+      const previous = history.findLast(
+        (m) =>
+          m.role === 'lucid' &&
+          m.requestId &&
+          ['sending', 'queued', 'streaming', 'interrupted'].includes(
+            m.state ?? '',
+          ),
+      );
+      const submitted = submittedRef.current[workerId]?.requestId;
+      const afterRequestId =
+        (submitted !== saved?.item.id ? submitted : undefined) ?? previous?.requestId;
+      const switching = pendingSwitch(history);
+      const context = saved?.item.sent ?? {
+        resume: lane.resume,
+        afterRequestId,
+        switchTo: switching ? switchFields(history, switching, !!afterRequestId) : undefined,
+      };
+      const cb = workerTurnCallbacks(workerId, messageId);
+      const draftAccount = useComputerDraftStore.getState().account;
+      let callbacks: AskCallbacks = {
+        ...cb,
+        onError: (error, seq, errorCode, failure) => {
+          if (errorCode !== 'interrupted_unknown') restoreRejectedDraft(
+            `worker:${workerId}`,
+            { text: prompt, images },
+            draftAccount,
+          );
+          cb.onError(error, seq, errorCode, failure);
+        },
+      };
+      if (saved) {
+        client.forget(saved.item.id);
+        useOutboxStore.getState().patch(saved.item.id, { sent: context });
+        callbacks = trackDelivery(callbacks, (attempt) =>
+          // The client is still inside its own bookkeeping when it reports.
+          queueMicrotask(() => {
+            if (attempt.state !== 'accepted') {
+              client.forget(saved.item.id);
+              discardWorkerTurn(workerId, saved.item.id);
+            }
+            saved.settle(attempt);
+          })
+        );
+      }
+      const requestId = client.code(
+        repoId,
+        prompt.trim() ? prompt : 'Inspect the attachments.',
+        callbacks,
+        context.resume,
+        undefined,
+        undefined,
+        images,
+        workerId,
+        context.afterRequestId,
+        context.switchTo,
+        saved?.item.id,
+      );
+      submittedRef.current[workerId] = { requestId, messageId };
+      setState((s) => {
+        const current = s.workers[workerId];
+        if (!current) return s;
+        const kept = current.messages.filter((m) => m.requestId !== requestId);
+        return {
+          ...s,
+          workers: {
+            ...s.workers,
+            [workerId]: {
+              ...current,
+              messages: [
+                ...kept.map((m) =>
+                  m.id === resendId ? { ...m, resent: true } : m,
+                ),
+                { id: uuidv7(), role: 'user', text: prompt, requestId, images: images?.map(attachmentEcho) },
+                createSendingTurn(messageId, requestId, kept),
+              ],
+            },
+          },
+        };
+      });
+      return requestId;
+    },
+    [workerTurnCallbacks, discardWorkerTurn],
+  );
+
+  attemptRef.current = async (item) => {
+    const workerId = item.key.slice(7);
+    const lane = stateRef.current.workers[workerId];
+    if (!lane) return { state: 'failed', note: 'This worktree is no longer on this phone.' };
+    if (lane.archived) return { state: 'failed', note: 'This worktree is archived. Restore it, then retry.' };
+    const images = await uploadSaved(item);
+    const latest = useOutboxStore.getState().items.find((saved) => saved.id === item.id);
+    if (!latest || !stateRef.current.workers[workerId]) return { state: 'waiting' };
+    return new Promise((settle) =>
+      dispatchWorker(latest.repoId!, workerId, latest.text, images, undefined, { item: latest, settle }));
+  };
+
   const sendToWorker = React.useCallback(
-    (repoId: string, workerId: string, prompt: string, resendId?: string, images?: ComposerImage[]) => {
+    (repoId: string, workerId: string, prompt: string, resendId?: string, images?: ComposerImage[],
+      /** Why the composer could not finish the attachments now. */
+      later?: string) => {
       const client = getSharedRoomClient();
       const lane = stateRef.current.workers[workerId];
       if (!client || !lane) return;
@@ -424,6 +558,15 @@ export function useWorktrees() {
         'code',
         sessionProvider(lane.resume) ?? pendingSwitch(lane.messages)?.to,
       );
+      const computerId = useComputerStore.getState().presence?.computer?.id;
+      const item: OutboxItem | undefined = computerId
+        ? { id: uuidv7(), key: `worker:${workerId}`, computerId, repoId, text: prompt, images, createdAt: Date.now() }
+        : undefined;
+      if (item && (later || queuesFor(available) || outbox.holds(item.key))) {
+        useOutboxStore.getState().add({ ...item, note: later });
+        if (resendId) patchWorker(workerId, { messages: lane.messages.map((m) => m.id === resendId ? { ...m, resent: true } : m) });
+        return item.id;
+      }
       if (!available.canSend || !client.availability('turn-queue').canSend) {
         restoreRejectedDraft(`worker:${workerId}`, { text: prompt, images });
         Alert.alert(
@@ -434,65 +577,12 @@ export function useWorktrees() {
         );
         return;
       }
-      const messageId = uuidv7();
-      const previous = lane.messages.findLast(
-        (m) =>
-          m.role === 'lucid' &&
-          m.requestId &&
-          ['sending', 'queued', 'streaming', 'interrupted'].includes(
-            m.state ?? '',
-          ),
-      );
-      const afterRequestId =
-        submittedRef.current[workerId]?.requestId ?? previous?.requestId;
-      const cb = workerTurnCallbacks(workerId, messageId);
-      const draftAccount = useComputerDraftStore.getState().account;
-      const requestId = client.code(
-        repoId,
-        prompt.trim() ? prompt : 'Inspect the attachments.',
-        {
-          ...cb,
-          onError: (error, seq, errorCode, failure) => {
-            if (errorCode !== 'interrupted_unknown') restoreRejectedDraft(
-              `worker:${workerId}`,
-              { text: prompt, images },
-              draftAccount,
-            );
-            cb.onError(error, seq, errorCode, failure);
-          },
-        },
-        lane.resume,
-        undefined,
-        undefined,
-        images,
-        workerId,
-        afterRequestId,
-        pendingSwitch(lane.messages) ? switchFields(lane.messages, pendingSwitch(lane.messages)!, !!afterRequestId) : undefined,
-      );
-      submittedRef.current[workerId] = { requestId, messageId };
-      setState((s) =>
-        s.workers[workerId]
-          ? {
-              ...s,
-              workers: {
-                ...s.workers,
-                [workerId]: {
-                  ...s.workers[workerId],
-                  messages: [
-                    ...s.workers[workerId].messages.map((m) =>
-                      m.id === resendId ? { ...m, resent: true } : m,
-                    ),
-                    { id: uuidv7(), role: 'user', text: prompt, requestId, images: images?.map(attachmentEcho) },
-                    createSendingTurn(messageId, requestId, s.workers[workerId].messages),
-                  ],
-                },
-              },
-            }
-          : s,
-      );
-      return requestId;
+      if (!item) return dispatchWorker(repoId, workerId, prompt, images, resendId);
+      outbox.submit(item, () =>
+        new Promise((settle) => dispatchWorker(repoId, workerId, prompt, images, resendId, { item, settle })));
+      return item.id;
     },
-    [workerTurnCallbacks],
+    [dispatchWorker, outbox, patchWorker],
   );
 
   const continueWith = React.useCallback((workerId: string, to: ComputerProvider) => {
@@ -722,6 +812,8 @@ export function useWorktrees() {
         }
         delete submittedRef.current[workerId];
         activeFollowups.current.delete(workerId);
+        for (const item of useOutboxStore.getState().items)
+          if (item.key === `worker:${workerId}`) useOutboxStore.getState().remove(item.id);
         setState((current) => {
           const { [workerId]: _, ...workers } = current.workers;
           const next = { ...current, workers };
