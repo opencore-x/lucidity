@@ -1550,7 +1550,8 @@ export class LucidRoomClient {
     this.sent.set(id, { payload, timeoutMs });
     const kind = typeof body.kind === 'string' ? body.kind : undefined;
     this.diag('send', kind, id);
-    // Fresh execution never enters an outbox. Reconnection only pulls saved output.
+    // The client never queues fresh work itself; reconnection only pulls saved output. A saved
+    // message is resent by the app's outbox, under the same id.
     if (!this.ws || this.status !== 'open' || this.isSocketLikelyDead()) {
       this.finish(id);
       queueMicrotask(() =>
