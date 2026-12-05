@@ -1,5 +1,5 @@
 import type { ProviderAccountCommand, ProviderAccountsView } from '@lucidity/shared';
-import { diskFullError } from '../diskSpace.js';
+import { diskFailure } from '../diskSpace.js';
 import type { AttachmentStore } from '../attachments/store.js';
 import type { AttachmentSessions } from '../attachments/sessions.js';
 import type { CodingProgressChecks } from '../coding/progress.js';
@@ -613,7 +613,7 @@ async function dispatchParsedRequest(req: HarnessRequest, deps: DispatchDeps): P
       if (!deps.attachments) throw new Error('Update Lucidity on your computer to upload files.');
       send({ kind: 'file-upload', requestId: req.id, receipt: await deps.attachments.command(req.command) });
     } catch (error) {
-      send({ type: 'error', requestId: req.id, message: error instanceof Error ? error.message : 'File upload failed.', ...diskFullError(error) });
+      send({ type: 'error', requestId: req.id, message: error instanceof Error ? error.message : 'File upload failed.', ...diskFailure(error) });
     }
     return;
   }
@@ -622,7 +622,7 @@ async function dispatchParsedRequest(req: HarnessRequest, deps: DispatchDeps): P
       if (!deps.videos) throw new Error('Update Lucidity on your computer to attach videos.');
       send({ kind: 'video-upload', requestId: req.id, receipt: await deps.videos.command(req.command) });
     } catch (error) {
-      send({ type: 'error', requestId: req.id, message: error instanceof Error ? error.message : 'Video upload failed.', ...diskFullError(error) });
+      send({ type: 'error', requestId: req.id, message: error instanceof Error ? error.message : 'Video upload failed.', ...diskFailure(error) });
     }
     return;
   }
@@ -765,7 +765,7 @@ async function dispatchParsedRequest(req: HarnessRequest, deps: DispatchDeps): P
         type: 'error',
         requestId: req.id,
         message: (error as Error).message,
-        ...diskFullError(error),
+        ...diskFailure(error),
       });
     }
     return;
@@ -793,7 +793,7 @@ async function dispatchParsedRequest(req: HarnessRequest, deps: DispatchDeps): P
     } catch (error) {
       deps.sendRaw({ type: 'error', requestId: req.id,
         message: `Cannot accept this request safely: ${error instanceof Error ? error.message : String(error)}`,
-        ...diskFullError(error) });
+        ...diskFailure(error) });
       return;
     }
   }

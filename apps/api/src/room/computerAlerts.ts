@@ -1,9 +1,12 @@
-import { ComputerAlertSchema } from '@lucidity/shared';
+import { ComputerAlertSchema, type ComputerAlert } from '@lucidity/shared';
 
-export type ComputerWarning = { accountId: string; computerId: string; computerName: string; freeBytes: number };
-const QUIET_MS = 12 * 60 * 60_000;
+export type ComputerWarning = {
+  accountId: string; computerId: string; computerName: string; freeBytes: number; alert: ComputerAlert['alert'];
+};
+/** The computer paces its own warnings. This only stops a faulty one flooding the phone. */
+const QUIET_MS = 30 * 60_000;
 
-/** Only the authenticated daemon calls this. One warning per computer, however often it reports. */
+/** Only the authenticated daemon calls this. */
 export class ComputerAlerts {
   private sent = new Map<string, number>();
   constructor(private deliver: (warning: ComputerWarning) => Promise<void>, private now: () => number = Date.now) {}
@@ -19,9 +22,10 @@ export class ComputerAlerts {
     this.sent.set(key, this.now());
     if (this.sent.size > 5000) this.sent.delete(this.sent.keys().next().value!);
     try {
-      await this.deliver({ accountId, computerId: computer.id, computerName: computer.name, freeBytes: parsed.data.freeBytes });
+      await this.deliver({ accountId, computerId: computer.id, computerName: computer.name,
+        freeBytes: parsed.data.freeBytes, alert: parsed.data.alert });
     } catch {
-      /* The computer shows its own notification and reports again tomorrow. */
+      /* The computer has shown its own notification. */
     }
   }
 }

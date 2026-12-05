@@ -11,9 +11,13 @@ export function sendCodingProgressPush(alert: CodingAlert): Promise<void> {
 }
 
 export function sendComputerWarningPush(warning: ComputerWarning): Promise<void> {
-  const free = (warning.freeBytes / 1024 ** 3).toFixed(1);
-  return pushToAccount(warning.accountId, { title: `${warning.computerName} is low on disk space`,
-    body: `${free} GB free. Photos, replies and automations can fail until you free some.`,
+  const megabytes = warning.freeBytes / 1024 ** 2;
+  const free = megabytes < 1024 ? `${Math.round(megabytes)} MB` : `${(megabytes / 1024).toFixed(1)} GB`;
+  const full = warning.alert === 'disk_full';
+  return pushToAccount(warning.accountId, {
+    title: `${warning.computerName} ${full ? 'ran out of disk space' : 'is low on disk space'}`,
+    body: full ? `Something just failed for lack of space. ${free} free now.`
+      : `${free} free. Photos, replies and automations can fail until you free some.`,
     ttl: 3600, data: { kind: 'computer-alert', accountId: warning.accountId, computerId: warning.computerId } });
 }
 

@@ -7,6 +7,7 @@ import {
   statSync,
   unlinkSync,
 } from 'node:fs';
+import { diskFailure } from './diskSpace.js';
 import { join } from 'node:path';
 import { TURNS_DIR } from './config.js';
 import { RuntimeStore } from './runtimeStore.js';
@@ -96,6 +97,7 @@ function appendLine(path: string, line: string): boolean {
     appendFileSync(path, line, 'utf8');
     return true;
   } catch (err) {
+    diskFailure(err);
     console.error(
       `[turnlog] could not append: ${err instanceof Error ? err.message : String(err)}`,
     );

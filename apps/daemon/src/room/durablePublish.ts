@@ -1,3 +1,4 @@
+import { diskFailure } from '../diskSpace.js';
 import type { TurnLogStore } from '../turnLog.js';
 
 const terminalTypes = new Set(['done', 'error', 'cancelled']);
@@ -13,6 +14,7 @@ export function publishDurably(
   try {
     frame = logs.append(event.requestId, event);
   } catch (error) {
+    diskFailure(error);
     for (const controller of inFlight.values()) controller.abort();
     if (terminalTypes.has(String(event.type)) && !inFlight.has(event.requestId)) {
       send({ type: 'error', requestId: event.requestId, code: 'durability_fault',

@@ -12,8 +12,9 @@ test('a low disk report reaches the phone once, only for the reporting computer 
   await alerts.receive('owner', computer, frame({ checkedAt: now - 600_000 }));
   await alerts.receive('owner', computer, frame());
   await alerts.receive('owner', computer, frame());
-  assert.deepEqual(delivered, [{ accountId: 'owner', computerId: 'mac', computerName: 'Mac mini', freeBytes: 1024 }]);
-  now += 13 * 60 * 60_000;
+  assert.deepEqual(delivered, [{ accountId: 'owner', computerId: 'mac', computerName: 'Mac mini', freeBytes: 1024, alert: 'disk_low' }]);
+  await alerts.receive('owner', computer, frame({ alert: 'disk_full' }));
+  now += 60 * 60_000;
   await alerts.receive('owner', computer, frame());
-  assert.equal(delivered.length, 2);
+  assert.deepEqual(delivered.map(warning => warning.alert), ['disk_low', 'disk_full', 'disk_low']);
 });
