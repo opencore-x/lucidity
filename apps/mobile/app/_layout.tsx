@@ -138,7 +138,8 @@ function Routes() {
 
   const screens = (
     <>
-      <Stack>
+      {/* Back is a bare chevron everywhere, including on routes nobody declares below. */}
+      <Stack screenOptions={{ headerBackButtonDisplayMode: 'minimal' }}>
         {/* Screens only shown when the user is NOT signed in */}
         <Stack.Protected guard={!isSignedIn}>
           {/* One route for the whole signed-out flow. Sign-up, verify-email, forgot- and
@@ -257,6 +258,19 @@ function Routes() {
               sheetGrabberVisible: true,
               headerLargeTitle: false,
               headerTransparent: false,
+            }}
+          />
+          {/* A citation is a quick look from an answer, so it opens over it and swipes away. */}
+          <Stack.Screen
+            name="recall/source"
+            options={{
+              title: 'Source',
+              presentation: 'formSheet',
+              sheetAllowedDetents: [0.75, 1],
+              sheetGrabberVisible: true,
+              headerLargeTitle: false,
+              headerTransparent: false,
+              headerShadowVisible: false,
             }}
           />
           <Stack.Screen name="github-connect" options={{ title: 'Connecting GitHub' }} />

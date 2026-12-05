@@ -1,5 +1,6 @@
 import { deviceEpoch, trackDevice } from './deviceSockets.js';
 import { codingActivityRelay } from '../liveActivities/service.js';
+import { ComputerAlerts } from './computerAlerts.js';
 import { CodingProgressAlerts } from './codingProgressAlerts.js';
 import type { Context } from 'hono';
 import type { WSContext, UpgradeWebSocket } from 'hono/ws';
@@ -71,6 +72,10 @@ export const accountControlState = (userId: string) => {
 const codingAlerts = new CodingProgressAlerts(async (alert) => {
   const { sendCodingProgressPush } = await import('../lib/codingProgressPush.js');
   await sendCodingProgressPush(alert);
+});
+const computerWarnings = new ComputerAlerts(async (warning) => {
+  const { sendComputerWarningPush } = await import('../lib/codingProgressPush.js');
+  await sendComputerWarningPush(warning);
 });
 let accountEpoch = 0;
 export function closeAccountConnections(userId: string): void {
@@ -175,6 +180,7 @@ export function createRoomHandler(
   authenticate: RoomAuthenticator = defaultAuthenticate,
   computers: ComputerStore = computerStore,
   progressAlerts: Pick<CodingProgressAlerts, 'receive'> = codingAlerts,
+  computerAlerts: Pick<ComputerAlerts, 'receive'> = computerWarnings,
 ) {
   // Runtime health is live only. Durable computer identity belongs to the authenticated account.
   const runtimes = new Map<string, ComputerRuntime>();
@@ -422,6 +428,10 @@ export function createRoomHandler(
                 lastActivityRevision = parsed.data.revision;
                 codingActivityRelay.accept(userId, ws, parsed.data);
               }
+              return;
+            }
+            if (frame?.type === 'computer_alert') {
+              if (role === 'daemon' && identity) void computerAlerts.receive(userId, identity, frame);
               return;
             }
             if (frame?.type === 'daemon_update_probe' || frame?.type === 'daemon_update_ready') {

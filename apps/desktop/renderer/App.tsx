@@ -809,7 +809,7 @@ export function App({ active = true, modeSwitcher, personalContent, onActivateCo
     }
   }
   async function send(steer = false) {
-    if (!wsId || busy || sending.current || editingQueue.current === wsId || preparing.current.has(wsId) || !ws?.canSend) return;
+    if (!wsId || busy || sending.current || editingQueue.current === wsId || preparing.current.has(wsId) || !(ws?.canSend || ws?.canQueue)) return;
     const id = wsId;
     const draft = ui.drafts[id] || '';
     const tag = ui.messageTags[id];
@@ -826,6 +826,7 @@ export function App({ active = true, modeSwitcher, personalContent, onActivateCo
     if (!draft.trim() && !attachedImages.length && !attachedFiles.length) return;
     const shellCommand = draft.trimStart().startsWith('!') ? draft.trimStart().slice(1).trim() : undefined;
     if (shellCommand !== undefined) {
+      if (!ws.canSend) { setError('Commands need your computer. Your draft is kept.'); return; }
       if (!shellCommand) { setError('Type a shell command after !.'); return; }
       if (attached || attachedImages.length || attachedFiles.length) { setError('Remove attachments before running a shell command.'); return; }
       if (!ws.shellCommandsAvailable) { setError('Update Lucidity on your paired computer to run !commands.'); return; }
@@ -859,7 +860,8 @@ export function App({ active = true, modeSwitcher, personalContent, onActivateCo
     setImages(current => ({ ...current, [id]: [] }));
     const state = await act(() => shellCommand !== undefined
       ? api.request('shellStart', { workspaceId: id, command: shellCommand })
-      : steer && !tag ? api.request('steer', { ...input, queueIfUnavailable: true }) : api.request('send', input));
+      // A computer that is away has no turn to steer.
+      : steer && !tag && ws.canSend ? api.request('steer', { ...input, queueIfUnavailable: true }) : api.request('send', input));
     if (state) {
       setSnapshot(state);
     } else {
@@ -1383,10 +1385,10 @@ export function App({ active = true, modeSwitcher, personalContent, onActivateCo
                         {message.agentHandoff && <AgentMessageLabel at={message.at} handoff={message.agentHandoff} workspaces={snapshot?.workspaces}
                           onOpenWorkspace={item => void openAgentWorkspace(item)} />}
                         {message.delivery && <InlineNotice className="message-delivery" text={message.delivery.label}
-                          pending={!message.delivery.retryable} actions={message.delivery.retryable ? <>
-                          <button onClick={() => void act(async () => {
+                          pending={!message.delivery.retryable} actions={message.delivery.retryable || message.delivery.removable ? <>
+                          {message.delivery.retryable && <button onClick={() => void act(async () => {
                             setSnapshot(await api.request('retryDelivery', { workspaceId: ws.id, id: message.delivery!.id }));
-                          })}>Try again</button>
+                          })}>Try again</button>}
                           <button onClick={() => void act(async () => {
                             setSnapshot(await api.request('discardDelivery', { workspaceId: ws.id, id: message.delivery!.id }));
                           })}>Remove</button>
@@ -1616,7 +1618,7 @@ export function App({ active = true, modeSwitcher, personalContent, onActivateCo
                           aria-label={
                             shellDraft ? 'Run command' : working ? 'Queue follow-up' : 'Send message'
                           }
-                          disabled={busy || editingQueueWorkspace === ws.id || preparingImages[ws.id] || !ws.canSend || (!!ui.messageTags[ws.id] && (!ui.messageTags[ws.id]?.source || !ws.messageRepliesAvailable)) || (!(ui.drafts[ws.id] || '').trim() && !images[ws.id]?.length)}
+                          disabled={busy || editingQueueWorkspace === ws.id || preparingImages[ws.id] || !(ws.canSend || ws.canQueue) || (!!ui.messageTags[ws.id] && (!ui.messageTags[ws.id]?.source || !ws.messageRepliesAvailable)) || (!(ui.drafts[ws.id] || '').trim() && !images[ws.id]?.length)}
                           onClick={() => void send()}
                         >
                           <ArrowUp size={17} />

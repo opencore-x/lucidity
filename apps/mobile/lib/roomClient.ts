@@ -246,6 +246,8 @@ export interface AskCallbacks {
     meta: { sessionId?: string; costUsd?: number; freshStart?: boolean; seq?: number }
   ) => void;
   onError: (message: string, seq?: number, code?: string, failure?: ProviderFailure) => void;
+  /** The computer answered for this request, so it has it. */
+  onAccepted?: () => void;
   /** Model settings and discovery use request-specific copy, without turn recovery. */
   modelRequestFailure?: string;
   /** A drop/timeout interrupted the turn but it's kept recoverable for the grace window —
@@ -1154,7 +1156,9 @@ export class LucidRoomClient {
     /** The worktree this turn belongs to. Absent → the repository's main session. */
     workerId?: string,
     afterRequestId?: string,
-    switchTo?: ProviderSwitchFields
+    switchTo?: ProviderSwitchFields,
+    /** A saved message keeps its id across attempts, so the computer runs it once. */
+    id?: string
   ): string {
     return this.enqueue(
       {
@@ -1171,7 +1175,8 @@ export class LucidRoomClient {
         ...switchTo,
       },
       cb,
-      CODE_FIRST_TOKEN_TIMEOUT
+      CODE_FIRST_TOKEN_TIMEOUT,
+      id
     );
   }
 
@@ -1307,7 +1312,7 @@ export class LucidRoomClient {
       const failed = (message: string) => {
         // markLost installs its recovery timer after invoking onInterrupted.
         queueMicrotask(() => this.finish(id));
-        reject(new Error(message || 'File upload interrupted. Tap Send to retry.'));
+        reject(new Error(message || 'Upload interrupted.'));
       };
       const id = this.enqueue(
         { kind: 'file-upload', command },
@@ -1315,8 +1320,9 @@ export class LucidRoomClient {
           onDelta: () => {},
           onDone: () => {},
           onError: failed,
-          onInterrupted: failed,
-          onGaveUp: () => failed('Upload interrupted. Tap Send to retry.'),
+          // The interruption text describes a reply, which an upload does not have.
+          onInterrupted: () => failed('Upload interrupted.'),
+          onGaveUp: () => failed('Upload interrupted.'),
           onFileUpload: resolve,
         },
         command.action === 'finish' ? 30_000 : 15_000,
@@ -1331,7 +1337,7 @@ export class LucidRoomClient {
       const failed = (message: string) => {
         // markLost installs its recovery timer after invoking onInterrupted.
         queueMicrotask(() => this.finish(id));
-        reject(new Error(message || 'Video upload interrupted. Tap Send to retry.'));
+        reject(new Error(message || 'Upload interrupted.'));
       };
       const id = this.enqueue(
         { kind: 'video-upload', command },
@@ -1339,8 +1345,9 @@ export class LucidRoomClient {
           onDelta: () => {},
           onDone: () => {},
           onError: failed,
-          onInterrupted: failed,
-          onGaveUp: () => failed('Upload interrupted. Tap Send to retry.'),
+          // The interruption text describes a reply, which an upload does not have.
+          onInterrupted: () => failed('Upload interrupted.'),
+          onGaveUp: () => failed('Upload interrupted.'),
           onVideoUpload: resolve,
         },
         command.action === 'finish' ? 30_000 : 15_000,
@@ -1511,7 +1518,9 @@ export class LucidRoomClient {
       body.kind === 'attachment-read' || passiveRoomRequest(body)
     );
     if (!availability.canSend) {
-      queueMicrotask(() => cb.onError(`${availability.title}. ${availability.detail}`));
+      queueMicrotask(() =>
+        cb.onError(`${availability.title}. ${availability.detail}`, undefined, 'unsent')
+      );
       return id;
     }
     if (body.queue === true && !this.availability('turn-queue').canSend) {
@@ -1541,12 +1550,15 @@ export class LucidRoomClient {
     this.sent.set(id, { payload, timeoutMs });
     const kind = typeof body.kind === 'string' ? body.kind : undefined;
     this.diag('send', kind, id);
-    // Fresh execution never enters an outbox. Reconnection only pulls saved output.
+    // The client never queues fresh work itself; reconnection only pulls saved output. A saved
+    // message is resent by the app's outbox, under the same id.
     if (!this.ws || this.status !== 'open' || this.isSocketLikelyDead()) {
       this.finish(id);
       queueMicrotask(() =>
         cb.onError(
-          cb.modelRequestFailure ?? 'Connection changed. Your request was not queued. Review your draft before sending again.'
+          cb.modelRequestFailure ?? 'Connection changed. Your request was not queued. Review your draft before sending again.',
+          undefined,
+          'unsent'
         )
       );
       return id;
@@ -1556,7 +1568,11 @@ export class LucidRoomClient {
     } catch {
       this.finish(id);
       queueMicrotask(() =>
-        cb.onError(cb.modelRequestFailure ?? 'The request could not be sent. Review your draft before sending again.')
+        cb.onError(
+          cb.modelRequestFailure ?? 'The request could not be sent. Review your draft before sending again.',
+          undefined,
+          'unsent'
+        )
       );
       return id;
     }
@@ -1821,6 +1837,7 @@ export class LucidRoomClient {
         this.opts.onObservedEvent?.(ev, seq, scope);
       return;
     }
+    if (ev.type !== 'error') cb.onAccepted?.();
     if (ev.type === 'accepted' && ev.attachments) cb.onAttachments?.(ev.attachments, ev.requestId);
     cb.onTiming?.(ev);
     // Proof of life — this request wasn't actually dead. An `error` frame is NOT proof of life,
@@ -2042,6 +2059,11 @@ export class LucidRoomClient {
       clearTimeout(t);
       this.timers.delete(id);
     }
+  }
+
+  /** Drop everything held for a request that is about to be sent again. */
+  forget(requestId: string): void {
+    this.finish(requestId);
   }
 
   private finish(id: string): void {

@@ -17,15 +17,18 @@ export function QueueStrip({
   onDrop,
   onEdit,
   onSteer,
+  onRetry,
 }: {
   messages: AskMessage[];
   scheme: 'dark' | 'light';
   onDrop?: (lucidId: string) => Promise<void>;
   onEdit?: (lucidId: string) => Promise<void>;
   onSteer?: (lucidId: string) => Promise<void>;
+  /** Try a message saved on this phone again. */
+  onRetry?: (lucidId: string) => Promise<void>;
 }) {
   const [open, setOpen] = React.useState(true);
-  const { pending, run } = useQueuedActions({ edit: onEdit, remove: onDrop, send: onSteer });
+  const { pending, run } = useQueuedActions({ edit: onEdit, remove: onDrop, send: onSteer, retry: onRetry });
   const queued = useVisibleQueue(messages);
   const title = `${queued.length} ${queued.some((m) => m.state === 'sending') ? 'pending' : 'queued'}`;
   const running = streamingTurnOf(messages);
@@ -85,7 +88,10 @@ export function QueueStrip({
                     },
                   ]
                 : []),
-              ...(onSteer && !message.agentHandoff?.continuationOf && message.agentHandoff?.kind !== 'team-request'
+              ...(onRetry && message.outbox?.failed
+                ? [{ id: 'retry', title: 'Try again', attributes: { disabled: pending !== null } }]
+                : []),
+              ...(onSteer && !message.outbox && !message.agentHandoff?.continuationOf && message.agentHandoff?.kind !== 'team-request'
                 ? [
                     {
                       id: 'send',
@@ -140,6 +146,12 @@ export function QueueStrip({
                     {message.state === 'sending' ? (
                       <Text style={{ fontSize: 12, color: muted }}>Sending…</Text>
                     ) : null}
+                    {message.outbox ? (
+                      <Text testID={`queue-status-${message.id}`} numberOfLines={3}
+                        style={{ fontSize: 12, color: message.outbox.failed ? '#D93025' : muted }}>
+                        {message.outbox.unconfirmed ? `${message.note} · It may already have arrived` : message.note}
+                      </Text>
+                    ) : null}
                   </View>
                   {actions.length ? (
                     <MenuView
@@ -147,6 +159,7 @@ export function QueueStrip({
                       testID={`queue-actions-${message.id}`}
                       onPressAction={({ nativeEvent: { event } }) => {
                         if (event === 'send' && canSend) void run('send', message.id);
+                        if (event === 'retry') void run('retry', message.id);
                         if ((event === 'edit' || event === 'remove') && canChange)
                           void run(event, message.id);
                       }}>

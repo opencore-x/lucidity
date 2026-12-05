@@ -1,4 +1,6 @@
 #!/usr/bin/env node
+import { homedir } from 'node:os';
+import { DiskWatch, diskFailure, formatSpace, freeDiskBytes, onDiskFailure } from './diskSpace.js';
 import { decodeSession } from '@lucidity/runtime';
 import { ProviderAccountStore } from './providerAccounts/store.js';
 import { ProviderAccountService, nativeAccountDriver } from './providerAccounts/service.js';
@@ -376,7 +378,10 @@ async function main(): Promise<void> {
     saveGuidance: designer.saveGuidance,
     connections: designer.connections,
     scheduledWork: () => config.scheduledWork !== false,
-    logger: (message) => console.error(message),
+    logger: (message) => {
+      console.error(message);
+      diskFailure(message);
+    },
     execute: async (job, run, signal) => {
       if (job.kind === 'agent') return agentAutomation.execute(run, signal);
       if (job.kind === 'deck-designer')
@@ -759,6 +764,21 @@ async function main(): Promise<void> {
         })
       : null;
 
+  // A full disk fails uploads, replies and automations with errors that name nothing. Say so
+  // when it happens, and once beforehand when very little is left.
+  const diskWatch = new DiskWatch({
+    free: () => freeDiskBytes(homedir()),
+    notify: (free, kind) => deliverer.deliver(kind === 'disk_full'
+      ? { title: 'Lucidity: disk full', body: `Something just failed on ${config.machineName} for lack of space. ${formatSpace(free)} free now.` }
+      : { title: 'Lucidity: low disk space', body: `${formatSpace(free)} free on ${config.machineName}. Photos, replies and automations can fail until you free some.` }),
+    alert: (freeBytes, kind) => roomClient.push({
+      type: 'computer_alert', alert: kind, computerId: memoryComputerId, freeBytes, checkedAt: Date.now(),
+    }),
+  });
+  const logDiskError = (error: unknown) => console.error(`[disk] ${String(error)}`);
+  onDiskFailure(() => void diskWatch.failure().catch(logDiskError));
+  const diskSweep = setInterval(() => void diskWatch.check().catch(logDiskError), 60_000);
+  diskSweep.unref();
   // Archive-on-merge has no event to hang on (the merge happens on GitHub), so look every few
   // minutes. It asks gh only for worktrees in repositories that turned the setting on.
   const mergedSweep = setInterval(() => {
@@ -810,6 +830,8 @@ async function main(): Promise<void> {
     chatServer.close();
     branchWatcher?.stop();
     clearInterval(mergedSweep);
+    clearInterval(diskSweep);
+    onDiskFailure(undefined);
     const stoppedAttachmentCleanup = attachmentCleanup.stop();
     clearInterval(lifecycleSweep);
     unsubscribeMemoryActivity?.();
