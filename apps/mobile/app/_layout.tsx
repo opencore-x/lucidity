@@ -138,7 +138,8 @@ function Routes() {
 
   const screens = (
     <>
-      <Stack>
+      {/* Back is a bare chevron everywhere, including on routes nobody declares below. */}
+      <Stack screenOptions={{ headerBackButtonDisplayMode: 'minimal' }}>
         {/* Screens only shown when the user is NOT signed in */}
         <Stack.Protected guard={!isSignedIn}>
           {/* One route for the whole signed-out flow. Sign-up, verify-email, forgot- and
