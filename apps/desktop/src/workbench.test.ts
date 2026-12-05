@@ -2529,6 +2529,40 @@ test('delivery waits through failed receipt checks and offline periods before se
   } finally { await f.close(); }
 });
 
+test('messages written while the computer is away are saved in order and upload photos at delivery', async () => {
+  const f = await fixture(true, false, 'canonical-phone-session', false, true);
+  const store = new MemoryDeliveryStore();
+  try {
+    const d = f.desktop('owner', undefined, undefined, store); await until(() => !!d.current() && !d.current().historyLoading);
+    d.client.takeControl(); await until(() => !!d.current().canSend);
+    f.setImageUploadsAvailable(); await until(() => d.client.presence?.runtime?.features.includes('image-uploads') === true);
+    f.daemonOffline(); await until(() => d.current().canQueue === true);
+    assert.equal(d.current().canSend, false);
+    assert.match(d.current().composerNotice ?? '', /send when it is back/);
+    const workspaceId = d.current().id;
+    await d.workbench.call('send', { workspaceId, text: 'Look at this', images: [{ mediaType: 'image/png', dataBase64: 'eA==' }] });
+    await d.workbench.call('send', { workspaceId, text: 'Removed before it left' });
+    await d.workbench.call('send', { workspaceId, text: 'Then fix it' });
+    const identity = JSON.stringify(['owner', 'host-one']);
+    const saved = await store.list(identity) as any[];
+    assert.deepEqual(saved.map(item => item.unsent), [true, true, true]);
+    assert.equal(f.requests.some(r => r.kind === 'code' || r.kind === 'file-upload'), false);
+    const removed = d.current().queue.find(prompt => prompt.text === 'Removed before it left')!;
+    assert.equal(removed.delivery?.removable, true);
+    await d.workbench.call('discardDelivery', { workspaceId, id: removed.id });
+    f.daemonOnline();
+    await until(() => f.requests.filter(r => r.kind === 'code').length >= 2);
+    await until(() => !d.current().messages.some(m => m.delivery) && !d.current().queue.some(p => p.delivery));
+    const sent = f.requests.filter(r => r.kind === 'code') as any[];
+    assert.deepEqual(sent.map(r => r.prompt), ['Look at this', 'Then fix it']);
+    assert.equal(sent[0].images, undefined);
+    assert.equal(sent[0].uploadedImages.length, 1);
+    assert.equal(sent[1].afterRequestId, sent[0].id);
+    assert.ok(f.requests.findIndex(r => r.kind === 'file-upload') < f.requests.findIndex(r => r.kind === 'code'));
+    assert.deepEqual(await store.list(identity), []);
+  } finally { await f.close(); }
+});
+
 test('delivery lookup cannot send into a newly selected computer', async () => {
   const f = await fixture(true, false, 'canonical-phone-session', false, true);
   const store = new MemoryDeliveryStore();

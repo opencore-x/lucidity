@@ -51,7 +51,7 @@ export interface Message {
   shell?: ShellCommand;
   fileNames?: string[];
   agentHandoff?: import('@lucidity/shared').AgentHandoff;
-  delivery?: { id: string; label: string; retryable: boolean };
+  delivery?: { id: string; label: string; retryable: boolean; removable?: boolean };
   /** A failed provider turn's meaning and original text, for its hint and Details. */
   failure?: { kind?: import('@lucidity/shared').ProviderErrorKind; detail?: string };
 }
@@ -104,6 +104,8 @@ export interface Workspace {
   nextBefore?: string;
   historyLoading?: boolean;
   canSend?: boolean;
+  /** The computer is away, and this saved conversation can hold a message for it. */
+  canQueue?: boolean;
   canArchive?: boolean;
   hasActiveTurn?: boolean;
   stopping?: boolean;
