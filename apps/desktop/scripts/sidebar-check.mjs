@@ -38,7 +38,8 @@ const overview = { title: 'Improve the sidebar', summary: 'You refined worktree 
 const workers = [{ workerId: '01900000-0000-7000-8000-000000000001', repoId: 'fixture/lucidity',
   title: 'Sidebar navigation and archive controls', brief: '', workspaceId: 'fixture-worker',
   conversationId: 'worker:fixture', state: 'ready', createdAt: new Date().toISOString(), updatedAt: new Date().toISOString() }];
-const repos = ['fixture/lucidity', 'fixture/journal'];
+const longRepoName = 'iocl-hydraulic-model';
+const repos = ['fixture/lucidity', `fixture/${longRepoName}`];
 let avatarUnavailable = false;
 const avatarRequests = [];
 const connection = { view: { auth: 'signed-in', account: { id: 'fixture', name: 'Fixture', email: 'fixture@example.test' },
@@ -381,7 +382,7 @@ try {
   assert.equal(avatarRequests.some(request => Object.keys(request.headers).some(key => key.toLowerCase() === 'referer')), false, 'avatar requests do not disclose the app or repository URL');
   assert.equal(await evaluate(`Boolean(document.querySelector('.repository-group:nth-child(2) .repository-avatar svg'))`), true, 'local repository keeps its folder icon');
   assert.equal(await evaluate(`Boolean(document.querySelector('[aria-label="Close Main in lucidity"]'))`), false);
-  assert.equal(await evaluate(`Boolean(document.querySelector('[aria-label="Close Main in journal"]'))`), true);
+  assert.equal(await evaluate(`Boolean(document.querySelector('[aria-label="Close Main in ${longRepoName}"]'))`), true);
   const dragRow = async (from, to, after = true) => {
     await evaluate(`(() => { window.sidebarDrag = new DataTransfer(); document.querySelector(${JSON.stringify(from)}).dispatchEvent(new DragEvent('dragstart', { bubbles: true, dataTransfer: window.sidebarDrag })); })()`);
     await evaluate(`(() => { const target = document.querySelector(${JSON.stringify(to)}), box = target.getBoundingClientRect(); target.dispatchEvent(new DragEvent('dragover', { bubbles: true, cancelable: true, dataTransfer: window.sidebarDrag, clientY: box.top + box.height * ${after ? 0.8 : 0.2} })); })()`);
@@ -414,7 +415,7 @@ try {
   assert.equal(await evaluate(`getComputedStyle(document.querySelector('.repository-group[data-sidebar-dragging] .repository-row')).opacity`), '0', 'the source is an empty placeholder, not a second copy');
   await writeFile(path.join(output, 'repository-block-drag.png'), Buffer.from((await call('Page.captureScreenshot', { format: 'png' })).data, 'base64'));
   for (const type of ['dragEnter', 'dragOver']) await call('Input.dispatchDragEvent', { type, ...dragPoints[1], data: interceptedDrag });
-  assert.deepEqual(await evaluate(repoOrder), ['journal', 'lucidity'], 'groups preview their new positions before the drop');
+  assert.deepEqual(await evaluate(repoOrder), [longRepoName, 'lucidity'], 'groups preview their new positions before the drop');
   assert.ok(await evaluate('window.sidebarAnimations.includes(200)'), 'surrounding groups animate into position');
   assert.deepEqual(await evaluate(`JSON.parse(localStorage.getItem('workbench')).repositoryOrder`), [], 'preview does not persist before drop');
   await until(() => evaluate(`[...document.querySelectorAll('.repository-group')].every(node => node.getAnimations().every(animation => animation.playState === 'finished'))`));
@@ -423,23 +424,23 @@ try {
   await call('Input.dispatchDragEvent', { type: 'drop', ...dropPoint, data: interceptedDrag });
   await call('Input.dispatchMouseEvent', { type: 'mouseReleased', button: 'left', clickCount: 1, ...dropPoint });
   await call('Input.setInterceptDrags', { enabled: false });
-  assert.deepEqual(await evaluate(repoOrder), ['journal', 'lucidity']);
+  assert.deepEqual(await evaluate(repoOrder), [longRepoName, 'lucidity']);
   await call('Page.reload');
   await until(() => evaluate(`document.querySelectorAll('.repository-group').length === 2`));
-  assert.deepEqual(await evaluate(repoOrder), ['journal', 'lucidity'], 'repository order survives a renderer reload');
+  assert.deepEqual(await evaluate(repoOrder), [longRepoName, 'lucidity'], 'repository order survives a renderer reload');
   await evaluate(`document.querySelector('.repository-group:nth-child(2) .repository-toggle').focus()`);
   await call('Input.dispatchKeyEvent', { type: 'keyDown', key: 'ArrowUp', code: 'ArrowUp', modifiers: 1 });
   await call('Input.dispatchKeyEvent', { type: 'keyUp', key: 'ArrowUp', code: 'ArrowUp', modifiers: 1 });
-  assert.deepEqual(await evaluate(repoOrder), ['lucidity', 'journal']);
+  assert.deepEqual(await evaluate(repoOrder), ['lucidity', longRepoName]);
   await until(() => evaluate(`document.querySelectorAll('.repository-group')[0].getAnimations().every(animation => animation.playState === 'finished')`));
   // Cancellation restores the saved order, including when motion is disabled.
   await call('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'reduce' }] });
   await evaluate(`(() => { window.sidebarDrag = new DataTransfer(); document.querySelector('.repository-toggle').dispatchEvent(new DragEvent('dragstart', { bubbles: true, dataTransfer: window.sidebarDrag })); })()`);
   await evaluate(`(() => { const target = document.querySelectorAll('.repository-group')[1], box = target.getBoundingClientRect(); target.dispatchEvent(new DragEvent('dragover', { bubbles: true, cancelable: true, dataTransfer: window.sidebarDrag, clientY: box.bottom - 2 })); })()`);
-  assert.deepEqual(await evaluate(repoOrder), ['journal', 'lucidity']);
+  assert.deepEqual(await evaluate(repoOrder), [longRepoName, 'lucidity']);
   assert.equal(await evaluate(`[...document.querySelectorAll('.repository-group')].flatMap(node => node.getAnimations()).filter(animation => animation.playState === 'running').length`), 0);
   await evaluate(`document.querySelector('.repository-group[data-sidebar-dragging] .repository-toggle').dispatchEvent(new DragEvent('dragend', { bubbles: true, dataTransfer: window.sidebarDrag }))`);
-  assert.deepEqual(await evaluate(repoOrder), ['lucidity', 'journal'], 'cancel restores the saved order');
+  assert.deepEqual(await evaluate(repoOrder), ['lucidity', longRepoName], 'cancel restores the saved order');
   assert.equal(await evaluate(`document.querySelectorAll('[data-sidebar-dragging]').length`), 0);
   await call('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'no-preference' }] });
   const mainSelect = '.repository-group:first-child .workspace-select[aria-label^="Main,"]';
@@ -459,6 +460,25 @@ try {
   assert.ok(await evaluate(`document.querySelector('.repository-group:first-child .workspace-select').getAttribute('aria-label').startsWith('Main,')`));
   console.log('PASS: repository and worktree drag order persists across reloads, keyboard reordering works, selection is preserved, and cross-repository drops are rejected.');
   await hover('.composer-editor');
+  const longRow = '.repository-group:nth-child(2) .repository-row';
+  const repoGeometry = () => evaluate(`(() => {
+    const row = document.querySelector('${longRow}');
+    const toggle = row.querySelector('.repository-toggle');
+    const name = toggle.querySelector('.repository-name');
+    return { rowRight: row.getBoundingClientRect().right, toggleRight: toggle.getBoundingClientRect().right,
+      title: toggle.title, textWidth: name.clientWidth, fullWidth: name.scrollWidth };
+  })()`);
+  const restingRepo = await repoGeometry();
+  assert.ok(restingRepo.rowRight - restingRepo.toggleRight <= 5, 'hidden actions do not reserve any label width');
+  assert.equal(restingRepo.textWidth, restingRepo.fullWidth, 'the full repository name fits at the default sidebar width');
+  assert.equal(restingRepo.title, `fixture/${longRepoName}`);
+  assert.equal(await evaluate(`getComputedStyle(document.querySelector('${longRow} .repository-inbox-button')).pointerEvents`), 'none');
+  await writeFile(path.join(output, 'repository-name-idle.png'), Buffer.from((await call('Page.captureScreenshot')).data, 'base64'));
+  await hover(longRow);
+  assert.deepEqual(await repoGeometry(), restingRepo, 'hover overlays the label without reflow');
+  assert.equal(await evaluate(`getComputedStyle(document.querySelector('${longRow} .repository-inbox-button')).opacity`), '1');
+  await writeFile(path.join(output, 'repository-name-hover.png'), Buffer.from((await call('Page.captureScreenshot')).data, 'base64'));
+  await hover('.composer-editor');
   assert.equal(await evaluate(`getComputedStyle(document.querySelector('${row} .sidebar-row-actions')).opacity`), '0');
   const before = await evaluate(`document.querySelector('${row}').getBoundingClientRect().width`);
   await hover(row);
@@ -474,6 +494,7 @@ try {
     await evaluate(`document.body.style.zoom = ${zoom}; document.querySelector('.workbench').style.setProperty('--sidebar-width', '180px')`);
     await hover(row);
     assert.equal(await evaluate(`(() => { const list=document.querySelector('.workspace-list'); return list.scrollWidth <= list.clientWidth; })()`), true, 'sidebar never overflows');
+    assert.ok(await evaluate(`(() => { const name = document.querySelector('${longRow} .repository-name'); return name.scrollWidth > name.clientWidth; })()`), 'long repository names only truncate when the sidebar is too narrow');
     assert.ok(await evaluate(`(() => { const heading=document.querySelector('.repository-heading'); return heading.scrollWidth <= heading.clientWidth; })()`), 'Repositories controls fit the narrow sidebar');
     assert.ok(await evaluate(`(() => { const branch=document.querySelector('.repository-group:nth-child(2) .main-branch > span'); return branch.scrollWidth > branch.clientWidth && branch.getBoundingClientRect().width > 8; })()`), 'long branches truncate without hiding Main');
     assert.ok(await evaluate(`document.querySelector('.repository-group:nth-child(2) .workspace-select').title.includes('feature/a-long-working-branch-name')`), 'the complete branch remains available in the tooltip');
@@ -493,7 +514,7 @@ try {
   // Closing a background project must not change the selected conversation or send a command.
   await click('.composer-editor'); await call('Input.insertText', {text:'Retain this draft'});
   const count = commands.length;
-  await click(action('Close Main in journal'));
+  await click(action(`Close Main in ${longRepoName}`));
   await until(() => evaluate(`document.querySelectorAll('.repository-group').length === 1`));
   assert.equal(commands.length, count);
   assert.equal(await evaluate(`document.querySelector('.composer-editor').getAttribute('data-draft')`), 'Retain this draft');
