@@ -48,6 +48,15 @@ export const ComputerRuntimeSchema = z.object({
   }),
 });
 export type ComputerRuntime = z.infer<typeof ComputerRuntimeSchema>;
+/** A computer warning the relay turns into a phone notification. */
+export const ComputerAlertSchema = z.object({
+  type: z.literal('computer_alert'),
+  alert: z.literal('disk_low'),
+  computerId: z.string().min(1).max(128),
+  freeBytes: z.number().int().nonnegative(),
+  checkedAt: z.number().int().positive(),
+});
+export type ComputerAlert = z.infer<typeof ComputerAlertSchema>;
 export const ComputerHelloSchema = z.object({
   type: z.literal('computer_hello'),
   id: z.string().min(1).max(128),

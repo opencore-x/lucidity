@@ -1,4 +1,6 @@
 #!/usr/bin/env node
+import { homedir } from 'node:os';
+import { DiskWatch, formatGigabytes, freeDiskBytes } from './diskSpace.js';
 import { decodeSession } from '@lucidity/runtime';
 import { ProviderAccountStore } from './providerAccounts/store.js';
 import { ProviderAccountService, nativeAccountDriver } from './providerAccounts/service.js';
@@ -761,6 +763,22 @@ async function main(): Promise<void> {
 
   // Archive-on-merge has no event to hang on (the merge happens on GitHub), so look every few
   // minutes. It asks gh only for worktrees in repositories that turned the setting on.
+  // A full disk fails uploads, replies and automations with errors that name nothing, so say
+  // so while there is still room to act.
+  const diskWatch = new DiskWatch({
+    free: () => freeDiskBytes(homedir()),
+    notify: free => deliverer.deliver({
+      title: 'Lucidity: low disk space',
+      body: `${formatGigabytes(free)} free on ${config.machineName}. Photos, replies and automations can fail until you free some.`,
+    }),
+    alert: freeBytes => roomClient.push({
+      type: 'computer_alert', alert: 'disk_low', computerId: memoryComputerId, freeBytes, checkedAt: Date.now(),
+    }),
+  });
+  const diskSweep = setInterval(() => {
+    void diskWatch.check().catch(error => console.error(`[disk] ${String(error)}`));
+  }, 60_000);
+  diskSweep.unref();
   const mergedSweep = setInterval(() => {
     if (!admission.accepting) return;
     void admission.run(() => workspaces.archiveMerged(mergedPrHead)).catch(() => {});
@@ -810,6 +828,7 @@ async function main(): Promise<void> {
     chatServer.close();
     branchWatcher?.stop();
     clearInterval(mergedSweep);
+    clearInterval(diskSweep);
     const stoppedAttachmentCleanup = attachmentCleanup.stop();
     clearInterval(lifecycleSweep);
     unsubscribeMemoryActivity?.();

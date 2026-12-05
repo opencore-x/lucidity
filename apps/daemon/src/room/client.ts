@@ -1,4 +1,5 @@
 import type { ProviderAccountCommand, ProviderAccountsView } from '@lucidity/shared';
+import { diskFullError } from '../diskSpace.js';
 import type { AttachmentStore } from '../attachments/store.js';
 import type { AttachmentSessions } from '../attachments/sessions.js';
 import type { CodingProgressChecks } from '../coding/progress.js';
@@ -612,7 +613,7 @@ async function dispatchParsedRequest(req: HarnessRequest, deps: DispatchDeps): P
       if (!deps.attachments) throw new Error('Update Lucidity on your computer to upload files.');
       send({ kind: 'file-upload', requestId: req.id, receipt: await deps.attachments.command(req.command) });
     } catch (error) {
-      send({ type: 'error', requestId: req.id, message: error instanceof Error ? error.message : 'File upload failed.' });
+      send({ type: 'error', requestId: req.id, message: error instanceof Error ? error.message : 'File upload failed.', ...diskFullError(error) });
     }
     return;
   }
@@ -621,7 +622,7 @@ async function dispatchParsedRequest(req: HarnessRequest, deps: DispatchDeps): P
       if (!deps.videos) throw new Error('Update Lucidity on your computer to attach videos.');
       send({ kind: 'video-upload', requestId: req.id, receipt: await deps.videos.command(req.command) });
     } catch (error) {
-      send({ type: 'error', requestId: req.id, message: error instanceof Error ? error.message : 'Video upload failed.' });
+      send({ type: 'error', requestId: req.id, message: error instanceof Error ? error.message : 'Video upload failed.', ...diskFullError(error) });
     }
     return;
   }
@@ -764,6 +765,7 @@ async function dispatchParsedRequest(req: HarnessRequest, deps: DispatchDeps): P
         type: 'error',
         requestId: req.id,
         message: (error as Error).message,
+        ...diskFullError(error),
       });
     }
     return;
@@ -790,7 +792,8 @@ async function dispatchParsedRequest(req: HarnessRequest, deps: DispatchDeps): P
       if (receipt.duplicate || inFlight?.has(req.id)) return;
     } catch (error) {
       deps.sendRaw({ type: 'error', requestId: req.id,
-        message: `Cannot accept this request safely: ${error instanceof Error ? error.message : String(error)}` });
+        message: `Cannot accept this request safely: ${error instanceof Error ? error.message : String(error)}`,
+        ...diskFullError(error) });
       return;
     }
   }
@@ -1196,7 +1199,7 @@ export interface RoomClientHandle {
    * relay won't buffer a requestId-less frame either, and every producer recomposes on its next
    * trigger, so a missed push heals instead of needing to be replayed.
    */
-  push(frame: unknown): void;
+  push(frame: unknown): boolean;
   /**
    * Recompute the repo list and push it unsolicited (#121 follow-up). The branch watcher calls
    * this when the Mac's checkout moves, so the phone's header refreshes near-instantly instead of
@@ -1338,9 +1341,10 @@ export function startRoomClient(opts: RoomClientOptions): RoomClientHandle {
   // on a socket that later dropped must deliver its remaining frames to the reconnected
   // socket, not the dead closure it began with (the frames are also in the turn log, so a
   // gap the phone missed is still pullable).
-  const sendRaw = (obj: unknown): void => {
-    if (socket && socket.readyState === WebSocket.OPEN)
-      socket.send(JSON.stringify(obj));
+  const sendRaw = (obj: unknown): boolean => {
+    if (!socket || socket.readyState !== WebSocket.OPEN) return false;
+    socket.send(JSON.stringify(obj));
+    return true;
   };
   const codingActivity = new CodingActivityTracker(identity, sendRaw);
   const activityTimer = setInterval(() => codingActivity.publish(), 60_000);

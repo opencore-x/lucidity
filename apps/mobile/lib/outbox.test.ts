@@ -140,6 +140,13 @@ test('connection trouble before the computer answers never reaches the transcrip
   }
 });
 
+test('a full disk keeps the message waiting and says why', () => {
+  let attempt: Attempt | undefined;
+  const cb: AskCallbacks = { onDelta: () => {}, onDone: () => {}, onError: () => {} };
+  trackDelivery(cb, (result) => void (attempt = result)).onError('Your computer is out of disk space.', undefined, 'disk_full');
+  assert.deepEqual(attempt, { state: 'waiting', note: 'Your computer is out of disk space.' });
+});
+
 test('a refusal waits for the user, and an answered turn behaves like any other', () => {
   const refused = callbacks();
   refused.tracked.onError('This conversation changed.');

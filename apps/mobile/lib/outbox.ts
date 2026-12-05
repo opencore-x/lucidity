@@ -43,7 +43,9 @@ export type Attempt =
 export class OutboxRejected extends Error {}
 
 /** Codes for a request that never reached the computer. */
-const UNDELIVERED = new Set(['unsent', 'computer_offline', 'daemon_updating', 'interaction_changed']);
+const UNDELIVERED = new Set([
+  'unsent', 'computer_offline', 'daemon_updating', 'interaction_changed', 'disk_full',
+]);
 
 /**
  * Report whether a fresh request reached the computer. Until it has, connection trouble
@@ -69,7 +71,10 @@ export function trackDelivery(cb: AskCallbacks, settle: (attempt: Attempt) => vo
       // A sequenced error is a saved outcome: the computer ran this turn.
       if (!outcome && seq === undefined)
         return decide(
-          code && UNDELIVERED.has(code) ? { state: 'waiting' } : { state: 'failed', note: message }
+          !code || !UNDELIVERED.has(code)
+            ? { state: 'failed', note: message }
+            : // A full disk is worth reading. The other codes clear without the user.
+              { state: 'waiting', ...(code === 'disk_full' ? { note: message } : {}) }
         );
       decide({ state: 'accepted' });
       cb.onError(message, seq, code, failure);
