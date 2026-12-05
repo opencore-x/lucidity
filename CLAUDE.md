@@ -1373,6 +1373,17 @@ when running EAS locally. Clerk imports get new IDs, so preserve Lucidity UUIDs 
 explicit `legacy_clerk_id` mapping, never automatic email linking. See
 `docs/clerk-production-cutover.md` for the temporary verifier and deployment order.
 
+**"Could not sign in with Google" on a dev build can be an old Clerk key left in the local env.**
+The app boots with `clerk isLoaded = true` and every Google sign-in fails with the generic error.
+On 5 December 2026 the production Clerk instance had moved to `lucidity.build`, while `.env` and
+`.env.local` still carried the `pk_live_` key for `clerk.lucidity.my`, which now answers every
+request with Cloudflare error 1000, "DNS points to prohibited IP". Decode the key
+(`echo ${KEY#pk_live_} | base64 -d`) and curl `https://<that host>/v1/environment` before reading
+any app code. Sign-in worked again with the `.build` key and
+`EXPO_PUBLIC_API_URL=https://api.lucidity.build` in `.env.local`, after restarting Metro with
+`--clear`. The same night the Mac's default DNS returned nothing for `*.neon.tech` while 1.1.1.1
+answered, so a local API could not reach the database either.
+
 **"Could not sign in with Google" on iOS, while Clerk's dashboard shows the sign-in succeeded.**
 The Google sheet completes and closes, then the app shows the generic error. Underneath it is a
 Clerk `401 signed_out` ("You are signed out") on `GET /v1/client/sign_ins/<id>?rotating_token_nonce=...`,
