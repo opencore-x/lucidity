@@ -223,7 +223,7 @@ export interface Requests extends ChatRequests, TaskRequests, NotesRequests, Com
     output: { url: string; state: string };
   };
   providerModels: {
-    input: { workspaceId: string; provider: Provider };
+    input: { workspaceId: string; provider: Provider; refresh?: boolean };
     output: AgentModelOption[];
   };
   /** Preview where a repository will be cloned, or clone it and return its Main workspace. */

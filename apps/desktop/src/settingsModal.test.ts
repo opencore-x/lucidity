@@ -29,10 +29,14 @@ test('settings load full catalogs automatically and isolate agent changes, retri
   const saved: any[] = [];
   let renderer!: ReactTestRenderer;
   const props = { workspace, onClose() {}, onSave: async (values: unknown) => { saved.push(values); } };
-  const field = (name: string) => renderer.root.findAllByType('label').find(label => label.children.includes(name))!.findByType('select');
+  const field = (name: string) => {
+    const label = renderer.root.findAllByType('label').find(label => label.children.includes(name))!;
+    return label.props.htmlFor ? renderer.root.findByProps({ id: label.props.htmlFor }) : label.findByType('select');
+  };
+  const effort = () => renderer.root.findByProps({ type: 'range' });
   const choices = () => field('Model').findAllByType('option').map(option => option.props.value);
   const save = () => renderer.root.findAllByType('button').find(button => button.props.className === 'primary-button')!;
-  const refresh = () => renderer.root.findAllByType('button').find(button => button.props.className?.includes('connection-check'))!;
+  const refresh = () => renderer.root.findByProps({ 'aria-label': 'Reload models' });
   const change = async (name: string, value: string) => { await act(async () => { field(name).props.onChange({ target: { value } }); }); };
   try {
     await act(async () => { renderer = create(createElement(SettingsModal, props)); });
@@ -44,23 +48,24 @@ test('settings load full catalogs automatically and isolate agent changes, retri
     await act(async () => { requests[1].resolve(claude); });
     assert.deepEqual(choices(), ['default', 'opus', 'sonnet']);
     assert.equal(field('Model').props.value, 'default');
-    assert.equal(field('Effort').props.value, 'auto');
+    assert.equal(effort().props['aria-valuetext'], 'Automatic');
     await act(async () => { requests[0].resolve(codex); });
     assert.deepEqual(choices(), ['default', 'opus', 'sonnet'], 'a late Codex response cannot populate Claude');
     assert.equal(field('Model').props.value, 'default');
 
     await change('Model', 'sonnet');
-    await change('Effort', 'low');
+    await act(async () => { effort().props.onChange({ target: { value: '1' } }); });
     await change('Agent', 'codex');
     await act(async () => { requests[2].resolve(codex); });
     assert.deepEqual(choices(), ['default', 'gpt-a', 'gpt-b', 'gpt-c'], 'selected text never filters the catalog to one model');
     assert.equal(field('Model').props.value, 'gpt-a', 'returning restores the previous agent selection');
     await change('Model', 'gpt-b');
-    assert.equal(field('Effort').props.value, 'auto', 'unsupported effort is reset when changing models');
+    assert.equal(effort().props['aria-valuetext'], 'Automatic', 'unsupported effort is reset when changing models');
+    assert.equal(effort().props.max, 1, 'the slider exposes only Automatic and Low for this model');
     await change('Agent', 'claude');
     await act(async () => { requests[3].resolve(claude); });
     assert.equal(field('Model').props.value, 'sonnet');
-    assert.equal(field('Effort').props.value, 'low');
+    assert.equal(effort().props['aria-valuetext'], 'Low');
     assert.equal(save().props.disabled, false);
     await act(async () => { renderer.root.findByType('form').props.onSubmit({ preventDefault() {} }); });
     assert.deepEqual(saved[0], { provider: 'claude', model: 'sonnet', effort: 'low', permissionMode: 'auto', runCommand: 'npm run dev' });
@@ -79,6 +84,7 @@ test('settings load full catalogs automatically and isolate agent changes, retri
 
     await act(async () => { refresh().props.onClick(); });
     assert.equal(save().props.disabled, true);
+    assert.equal((requests[7] as { refresh?: boolean }).refresh, true);
     await act(async () => { requests[7].reject(Error('Provider offline')); });
     assert.equal(save().props.disabled, true);
     assert.match(renderer.root.findByProps({ role: 'alert' }).children.join(''), /Provider offline/);

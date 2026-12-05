@@ -372,6 +372,8 @@ app.whenReady().then(async () => {
       if (typeof method === 'string' && noteMethods.has(method)) return notes.call(method, input);
       if (typeof method === 'string' && computerSettingsMethods.has(method)) {
         const result = await computerSettings.call(method, input);
+        if (method === 'providerAccounts' && (input as { command: { action: string } }).command.action !== 'list')
+          workbench.invalidateModelCatalogs();
         if (method === 'saveComputerSettings' && !(result as { restarting?: boolean }).restarting)
           void workbench.refresh().catch(() => {});
         return result;
