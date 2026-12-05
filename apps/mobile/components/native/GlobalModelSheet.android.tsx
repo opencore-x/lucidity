@@ -3,7 +3,6 @@ import { Modal, Pressable, ScrollView, Text, View, ActivityIndicator } from 'rea
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { effortLabel } from '@lucidity/shared';
 import { useColorScheme } from '@/hooks/useColorScheme';
-import { useAgentModels } from '@/hooks/useAgentModels';
 import {
   agentModelChoices,
   agentEffortChoices,
@@ -12,20 +11,15 @@ import {
 } from '@/lib/agentModels';
 import { useModelSheetStore } from '@/stores/modelSheetStore';
 import { useModelSheetSettings } from '@/hooks/useModelSheetSettings';
-import { useComputerAvailability } from '@/stores/computerStore';
 
 export function GlobalModelSheet() {
   const { isPresented, close, onDismissed, role, level, back, drillToEffort } =
     useModelSheetStore();
   const {
-    ready, scoped, saving, provider, model, effort, writable, setProvider, setModel, setEffort,
+    ready, scoped, saving, provider, catalog, model, effort, writable, setProvider, setModel, setEffort,
     error: settingsError, refresh: refreshSettings,
   } = useModelSheetSettings();
-  const available = useComputerAvailability('models');
-  const { models, error, loading, refresh } = useAgentModels(
-    provider,
-    isPresented && available.canSend
-  );
+  const { models, error, loading, refresh, availability: available } = catalog;
   const selected = findAgentModel(models, model);
   const enabled = ready && writable.canSend && !saving;
   const notice = !writable.canSend ? writable : !available.canSend ? available : null;

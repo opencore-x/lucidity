@@ -11,6 +11,7 @@ import {
 } from '@/stores/daemonConfigStore';
 import { useComputerAvailability } from '@/stores/computerStore';
 import { useWorkspaceModelSettings } from './useWorkspaceModelSettings';
+import { useAgentModels } from './useAgentModels';
 
 /** The sheet and both composer platforms use the same conversation-scoped query. */
 export function useModelSheetSettings() {
@@ -32,6 +33,7 @@ export function useModelSheetSettings() {
   const provider = target
     ? target.provider
     : (global.config?.[`${role}Provider`] ?? 'claude');
+  const catalog = useAgentModels(provider, isPresented, target?.context, target?.resume);
   const model = target
     ? selected.model
     : global.config
@@ -56,6 +58,7 @@ export function useModelSheetSettings() {
     error: target ? scope.error : undefined,
     refresh: scope.refresh,
     provider,
+    catalog,
     model,
     effort,
     setModel: (_role: typeof role, value: string, option?: AgentModelOption) =>

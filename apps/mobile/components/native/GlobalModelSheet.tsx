@@ -33,7 +33,6 @@ import {
   shapes,
 } from '@/lib/ui/modifiers';
 import { effortLabel } from '@lucidity/shared';
-import { useComputerAvailability } from '@/stores/computerStore';
 import {
   agentModelChoices,
   agentEffortChoices,
@@ -41,7 +40,6 @@ import {
   agentModelName,
   findAgentModel,
 } from '@/lib/agentModels';
-import { useAgentModels } from '@/hooks/useAgentModels';
 import { useColorScheme } from '@/hooks/useColorScheme';
 import { useModelSheetStore } from '@/stores/modelSheetStore';
 import { useModelSheetSettings } from '@/hooks/useModelSheetSettings';
@@ -118,14 +116,10 @@ export function GlobalModelSheet() {
   const { isPresented, level, close, onDismissed, drillToEffort, back, role } =
     useModelSheetStore();
   const {
-    ready, scoped, saving, provider, model: currentModel, effort: currentEffort, writable, setProvider, setModel, setEffort,
+    ready, scoped, saving, provider, catalog, model: currentModel, effort: currentEffort, writable, setProvider, setModel, setEffort,
     error: settingsError, refresh: refreshSettings,
   } = useModelSheetSettings();
-  const availability = useComputerAvailability('models');
-  const { models, error, loading, refresh } = useAgentModels(
-    provider,
-    isPresented && availability.canSend
-  );
+  const { models, error, loading, refresh, availability } = catalog;
   const selected = findAgentModel(models, currentModel);
   const enabled = ready && writable.canSend && !saving;
   const notice = !writable.canSend ? writable : !availability.canSend ? availability : null;

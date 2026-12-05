@@ -24,6 +24,7 @@ function fixture() {
   };
   const saved = new Map<string, WorkspaceModelPreferences>();
   const globalWrites: unknown[][] = [];
+  const discoveries: unknown[][] = [];
   const global = {
     config,
     saving: false,
@@ -61,6 +62,8 @@ function fixture() {
           return { useDaemonConfigStore: () => global, roleModel, roleEffort };
         if (name === '@/stores/computerStore')
           return { useComputerAvailability: () => ({ canSend: true }) };
+        if (name === './useAgentModels')
+          return { useAgentModels: (...args: unknown[]) => { discoveries.push(args); return {}; } };
         assert.equal(name, './useWorkspaceModelSettings');
         return {
           useWorkspaceModelSettings: (
@@ -82,6 +85,7 @@ function fixture() {
     read: () => exports.useModelSheetSettings(),
     saved,
     globalWrites,
+    discoveries,
     target: (value?: ModelSheetTarget) => {
       target = value;
     },
@@ -106,6 +110,17 @@ test('both picker actions edit the captured worktree without writing shared defa
   f.target();
   f.read().setEffort('code', 'low');
   assert.deepEqual(f.globalWrites, [['code', 'low']]);
+});
+
+test('model discovery uses the open conversation checkout and retained provider session', () => {
+  const f = fixture();
+  const context = { repoId: 'org/repo', workerId: 'account-routed-worker' };
+  f.target({ context, provider: 'claude', resume: 'retained-session' });
+  f.read();
+  assert.deepEqual(f.discoveries[0], ['claude', true, context, 'retained-session']);
+  f.target();
+  f.read();
+  assert.deepEqual(f.discoveries[1], ['codex', true, undefined, undefined]);
 });
 
 test('the picker edits a retained conversation provider instead of the new global provider', () => {
