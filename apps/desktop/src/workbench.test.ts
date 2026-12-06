@@ -2314,6 +2314,7 @@ test('durable delivery retries lost sends with one ID, then removes the saved ou
     const sent = f.requests.filter(r => r.kind === 'code');
     assert.equal(new Set(sent.map(r => r.id)).size, 1);
     assert.match(d.current().messages.find(m => m.delivery)?.delivery?.label ?? '', /Sending to Fixture host/);
+    assert.equal(d.current().messages.find(m => m.delivery)?.delivery?.transient, true, 'a plain send is held back by the screen');
     assert.equal(d.current().queue.length, 0, 'unconfirmed work is not shown as queued');
     f.resumeAcceptance();
     await until(() => !d.current().messages.some(m => m.delivery));
@@ -2571,6 +2572,8 @@ test('messages written while the computer is away are saved in order and upload 
     assert.equal(f.requests.some(r => r.kind === 'code' || r.kind === 'file-upload'), false);
     const removed = d.current().queue.find(prompt => prompt.text === 'Removed before it left')!;
     assert.equal(removed.delivery?.removable, true);
+    assert.match(removed.delivery!.label, /to reconnect/);
+    assert.equal(removed.delivery!.transient, undefined, 'waiting for the computer is shown at once');
     await d.workbench.call('discardDelivery', { workspaceId, id: removed.id });
     f.daemonOnline();
     await until(() => f.requests.filter(r => r.kind === 'code').length >= 2);
@@ -3143,6 +3146,7 @@ for (const accepted of [true, false]) test(`steering appears before its ${accept
     await until(() => d.current().messages.some(m => m.text === 'Correction' && !!m.delivery));
     const pending = d.current().messages.find(m => m.text === 'Correction')!;
     assert.equal(pending.delivery?.label, 'Sending to Fixture host…');
+    assert.equal(pending.delivery?.transient, true);
     assert.equal(pending.images?.[0]?.dataUrl, 'data:image/png;base64,aGVsbG8=');
     assert.equal(d.current().queue.length, 0);
     await d.workbench.refresh();

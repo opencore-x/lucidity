@@ -307,7 +307,7 @@ export class RemoteWorkbench {
         ? mergeRun(run, { ...run, steering: [steering.instruction] }) : run), entry.legacy, entry.workspace.provider);
     const computer = this.connection.view.presence?.computer?.name || 'your computer';
     if (steering) view.messages = view.messages.map(message => message.id === `${steering.instruction.id}:user`
-      ? { ...message, delivery: { id: steering.instruction.id, retryable: false,
+      ? { ...message, delivery: { id: steering.instruction.id, retryable: false, transient: true,
         label: steering.confirming ? `Checking that ${computer} received this…` : `Sending to ${computer}…` } } : message);
     const overlays: typeof view.messages = [];
     for (const item of pending) {
@@ -327,9 +327,10 @@ export class RemoteWorkbench {
       const projected = conversationView(entry.workspace.id, [{ requestId: request.id, prompt: request.prompt, replyTo: request.replyTo,
         files: request.files, images: previewImages, imageOnly: request.imageOnly, fileNames: [...(request.files?.map(file => file.name) ?? []), ...(item.uploadedDocuments?.map(file => file.name) ?? [])],
         frames: [], terminated: false, submittedWhileIdle: item.submittedWhileIdle ?? !request.afterRequestId }], [], entry.workspace.provider);
-      const delivery = { id: request.id, retryable: !!item.error, removable: !!item.unsent,
+      const connected = this.online && this.ready && this.connection.view.presence?.readOnly === false;
+      const delivery = { id: request.id, retryable: !!item.error, removable: !!item.unsent, ...(connected && !item.error ? { transient: true } : {}),
         label: item.error || (!this.online ? `Waiting for ${computer} to reconnect` : !this.ready ? 'Waiting for your computer to be ready'
-          : this.connection.view.presence?.readOnly !== false ? 'Waiting for the computer connection…' : `Sending to ${computer}…`) };
+          : !connected ? 'Waiting for the computer connection…' : `Sending to ${computer}…`) };
       overlays.push(...projected.messages.map(message => ({ ...message, delivery })));
       view.queue.push(...projected.queue.map(prompt => ({ ...prompt, delivery })));
     }

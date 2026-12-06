@@ -2,6 +2,7 @@ import { useId, useRef, useState, type ComponentProps } from 'react';
 import { createPortal } from 'react-dom';
 import { ArrowUp, ChevronDown, ChevronUp, File, FileImage, FileText, Hammer, Maximize2, LoaderCircle, Pause, Pencil, Play, Trash2 } from 'lucide-react';
 import type { QueuedPrompt, Workspace } from '../src/protocol';
+import { HeldNotice } from './HeldNotice';
 import { BATCH_OFF } from './batchMode';
 import { AgentMessageLabel } from './AgentMessageLabel';
 import { PastedMessage } from './PastedMessage';
@@ -90,10 +91,11 @@ export function QueuedMessages({ workspace, workspaces, onOpenWorkspace, onActio
   const failedDelivery = workspace.queue.some(prompt => prompt.delivery?.retryable);
   const delivery = workspace.queue.find(prompt => prompt.delivery && !prompt.delivery.retryable)?.delivery;
   const received = workspace.queue.filter(prompt => !prompt.pending && !prompt.delivery).length;
+  const idle = workspace.queueChecking ? 'Updating queue…' : workspace.queuePaused ? 'Paused queue' : 'Up next';
 
   return <>{workspace.queue.length > 0 && <div className="queue" data-collapsed={!expanded || undefined} aria-busy={workspace.queueChecking || !!pending || changingBatch || changingPause}>
     <div className="queue-heading"><span className="queue-heading-status" role="status">
-      {failedDelivery ? 'Saved message needs attention' : delivery ? delivery.label : workspace.queueChecking ? 'Updating queue…' : workspace.queuePaused ? 'Paused queue' : 'Up next'}
+      {failedDelivery ? 'Saved message needs attention' : delivery?.transient ? <HeldNotice fallback={idle}>{delivery.label}</HeldNotice> : delivery ? delivery.label : idle}
       {received > 0 && ` · ${received}`}
     </span>
       <div className="queue-header-controls">

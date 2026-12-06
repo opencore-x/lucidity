@@ -20,7 +20,7 @@ test('short waits stay silent; sustained waits appear and reset between workspac
     assert.equal(renderer.root.findByProps({ role: 'status' }).children.join(''), 'Reading files…');
     await act(async () => { renderer.update(waiting()); });
     assert.equal(renderer.toJSON(), null, 'a new wait gets its own grace period');
-    await act(async () => { t.mock.timers.tick(1_999); });
+    await act(async () => { t.mock.timers.tick(2_999); });
     assert.equal(renderer.toJSON(), null);
     await act(async () => { t.mock.timers.tick(1); });
     assert.equal(renderer.root.findByProps({ role: 'status' }).children.join(''), 'Waiting for computer…');
