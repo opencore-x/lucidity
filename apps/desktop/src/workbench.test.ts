@@ -43,6 +43,8 @@ async function fixture(navigation = false, imagePreviews = false, resume = 'cano
   let inspectError: string | undefined;
   let deliveryCheck: ((finish: (state?: 'accepted' | 'missing' | 'unavailable', revision?: string, error?: string) => void) => void) | undefined;
   let holdInspection: ((release: () => void) => void) | undefined;
+  // Like the computer, refuse a new message that was written for a conversation that has since changed.
+  let conversationRevision = '0';
   const recoveries = new Map<string, { reviewId: string; continuationId: string; continuedAt?: string }>();
   const providers: Record<'claude' | 'codex', ProviderHealth> = {
     claude: { auth: 'authenticated', allowance: 'unknown' }, codex: { auth: 'authenticated', allowance: 'unknown' },
@@ -127,7 +129,7 @@ async function fixture(navigation = false, imagePreviews = false, resume = 'cano
       if (request.kind === 'workspaces') {
         const command = request.command;
         if (command.action === 'delivery-status') {
-          const finish = (state = runs.has(command.requestId) ? 'accepted' : 'missing', revision = '0', error?: string) => {
+          const finish = (state = runs.has(command.requestId) ? 'accepted' : 'missing', revision = conversationRevision, error?: string) => {
             if (error) reply({ type: 'error', message: error });
             else reply({ kind: 'workspaces', snapshot: { workers: [], delivery: { requestId: command.requestId, state, revision,
               ...(state === 'accepted' ? { requestDigest: requestDigests.get(command.requestId) } : {}) } } });
@@ -192,6 +194,8 @@ async function fixture(navigation = false, imagePreviews = false, resume = 'cano
       if (request.kind === 'code' && !holdAcceptance) {
         const availability = computerAvailability(presence(false), 'online', 'code', request.provider);
         if (!availability.canSend) reply({ type: 'error', message: `${availability.title}. ${availability.detail}` });
+        else if (request.expectedConversationRevision !== undefined && !runs.has(String(request.id)) && request.expectedConversationRevision !== conversationRevision)
+          reply({ type: 'error', message: 'This conversation changed before your message arrived. Remove the saved message and send it in the current conversation.' });
         else accept(request);
       }
       if (request.kind === 'workspace-io') {
@@ -289,6 +293,7 @@ async function fixture(navigation = false, imagePreviews = false, resume = 'cano
     yieldControl: () => broadcast(presence(true)),
     setInspectError: (message?: string) => { inspectError = message; },
     onDeliveryCheck: (check?: typeof deliveryCheck) => { deliveryCheck = check; },
+    resetConversation: (revision: string) => { conversationRevision = revision; },
     holdInspection: (callback: (release: () => void) => void) => { holdInspection = callback; },
     setArchiveError: (message?: string) => { archiveError = message; },
     archiveRemotely: (workerId: string) => {
@@ -586,10 +591,10 @@ test('sending during reconnect still checks the saved conversation revision', as
     f.holdHistory(finish => { release = finish; });
     f.daemonOffline(); await until(() => !d.workbench.snapshot.workReady);
     f.daemonOnline(); await until(() => !!release);
-    f.onDeliveryCheck(finish => finish('missing', 'reset-on-phone'));
+    f.resetConversation('reset-on-phone');
     await d.workbench.call('send', { workspaceId: d.current().id, text: 'Keep this draft' });
     await until(() => !!d.current().messages.find(message => message.text === 'Keep this draft')?.delivery?.retryable);
-    assert.equal(f.requests.some(request => request.kind === 'code'), false, 'a reset conversation must not receive a stale message');
+    assert.equal([...f.runs.values()].some(run => run.prompt === 'Keep this draft'), false, 'a reset conversation must not receive a stale message');
     const message = d.current().messages.find(message => message.text === 'Keep this draft')!;
     assert.equal(message.text, 'Keep this draft');
     assert.match(message.delivery!.label, /conversation changed/);
@@ -2411,7 +2416,7 @@ test('failed queued delivery keeps recovery actions in the queue', async () => {
     d.client.takeControl(); await until(() => !!d.current().canSend);
     await d.workbench.call('send', { workspaceId: d.current().id, text: 'Current work' });
     await until(() => !!d.current().canSend && !!d.current().hasActiveTurn);
-    f.onDeliveryCheck(finish => finish('missing', 'new-conversation'));
+    f.resetConversation('new-conversation');
     await d.workbench.call('send', { workspaceId: d.current().id, text: 'Unsent follow-up' });
     await until(() => !!d.current().queue.some(q => q.delivery?.retryable));
     const queued = d.current().queue.find(q => q.delivery)!;
@@ -2464,9 +2469,10 @@ for (const lookupFails of [false, true]) test(`a saved send becomes actionable a
     const d = f.desktop('owner', undefined, undefined, store);
     await until(() => !!d.current() && !d.current().historyLoading);
     d.client.takeControl(); await until(() => !!d.current().canSend);
-    f.onDeliveryCheck(finish => finish(undefined, undefined, 'Connection lost'));
+    f.holdAcceptance();
     await d.workbench.call('send', { workspaceId: d.current().id, text });
-    assert.equal(codeSends().length, 0);
+    await until(() => codeSends().length === 1);
+    f.onDeliveryCheck(finish => finish(undefined, undefined, 'Connection lost'));
     const [pending] = await store.list(identity);
     const id = pending!.request.id;
     f.daemonOffline();
@@ -2487,7 +2493,7 @@ for (const lookupFails of [false, true]) test(`a saved send becomes actionable a
     assert.equal(f.runs.has(id), false);
     const [failed] = await reopenedStore.list(identity);
     assert.ok(failed?.error, 'a second reopen preserves the recovery state');
-    assert.equal(codeSends().length, lookupFails ? 0 : 4, 'automatic dispatch is bounded and requires a receipt check');
+    assert.equal(codeSends().length, lookupFails ? 1 : 5, 'the first send goes out at once; every later dispatch is bounded and requires a receipt check');
 
     f.onDeliveryCheck(); f.resumeAcceptance();
     if (lookupFails) {
@@ -2531,23 +2537,40 @@ test('a lost acceptance is recovered after reopening without another send', asyn
   } finally { await f.close(); }
 });
 
-test('delivery waits through failed receipt checks and offline periods before sending', async () => {
+test('a send the computer has not confirmed waits through failed receipt checks and offline periods before going out again', async () => {
+  const f = await fixture(true, false, 'canonical-phone-session', false, true);
+  const codeSends = () => f.requests.filter(r => r.kind === 'code');
+  try {
+    const d = f.desktop(); await until(() => !!d.current() && !d.current().historyLoading);
+    d.client.takeControl(); await until(() => !!d.current().canSend);
+    f.holdAcceptance();
+    await d.workbench.call('send', { workspaceId: d.current().id, text: 'Keep this message safe' });
+    await until(() => codeSends().length === 1);
+    f.onDeliveryCheck(finish => finish(undefined, undefined, 'Connection lost'));
+    await until(() => f.requests.some(r => r.kind === 'workspaces' && (r.command as any)?.action === 'delivery-status'));
+    assert.equal(codeSends().length, 1, 'failed lookup never authorizes another send');
+    f.daemonOffline();
+    await until(() => d.current().messages.some(m => m.delivery?.label.includes('reconnect')));
+    f.onDeliveryCheck();
+    await new Promise(resolve => setTimeout(resolve, 70));
+    assert.equal(codeSends().length, 1);
+    f.daemonOnline();
+    await until(() => codeSends().length >= 2);
+    f.resumeAcceptance();
+    await until(() => !d.current().messages.some(m => m.delivery));
+    assert.equal(new Set(codeSends().map(r => r.id)).size, 1);
+  } finally { await f.close(); }
+});
+
+test('a first send goes out without asking the computer for a receipt', async () => {
   const f = await fixture(true, false, 'canonical-phone-session', false, true);
   try {
     const d = f.desktop(); await until(() => !!d.current() && !d.current().historyLoading);
     d.client.takeControl(); await until(() => !!d.current().canSend);
     f.onDeliveryCheck(finish => finish(undefined, undefined, 'Connection lost'));
-    await d.workbench.call('send', { workspaceId: d.current().id, text: 'Keep this message safe' });
-    await until(() => f.requests.filter(r => r.kind === 'workspaces' && (r.command as any)?.action === 'delivery-status').length >= 2);
-    assert.equal(f.requests.some(r => r.kind === 'code'), false, 'failed lookup never authorizes a send');
-    f.daemonOffline();
-    await until(() => d.current().messages.some(m => m.delivery?.label.includes('reconnect')));
-    f.onDeliveryCheck();
-    await new Promise(resolve => setTimeout(resolve, 70));
-    assert.equal(f.requests.some(r => r.kind === 'code'), false);
-    f.daemonOnline();
-    await until(() => f.requests.some(r => r.kind === 'code'));
-    await until(() => !d.current().messages.some(m => m.delivery));
+    await d.workbench.call('send', { workspaceId: d.current().id, text: 'No lookup needed' });
+    await until(() => !d.current().messages.some(m => m.delivery) && f.requests.some(r => r.kind === 'code'));
+    assert.equal(f.requests.some(r => r.kind === 'workspaces' && (r.command as any)?.action === 'delivery-status'), false);
     assert.equal(f.requests.filter(r => r.kind === 'code').length, 1);
   } finally { await f.close(); }
 });
@@ -2595,12 +2618,14 @@ test('delivery lookup cannot send into a newly selected computer', async () => {
     const d = f.desktop('owner', undefined, undefined, store); await until(() => !!d.current() && !d.current().historyLoading);
     d.client.takeControl(); await until(() => !!d.current().canSend);
     let release: (() => void) | undefined;
-    f.onDeliveryCheck(finish => { release = () => finish('missing'); });
+    f.holdAcceptance();
     await d.workbench.call('send', { workspaceId: d.current().id, text: 'Only host one' });
+    await until(() => f.requests.some(r => r.kind === 'code'));
+    f.onDeliveryCheck(finish => { release = () => finish('missing'); });
     await until(() => !!release);
     f.switchComputer(); await until(() => d.client.presence?.computer?.id === 'host-two');
     release!(); await new Promise(resolve => setTimeout(resolve, 80));
-    assert.equal(f.requests.some(r => r.kind === 'code'), false);
+    assert.equal(f.requests.filter(r => r.kind === 'code').length, 1, 'the retry never reaches the new computer');
     assert.equal((await store.list(JSON.stringify(['owner', 'host-one']))).length, 1);
     assert.equal((await store.list(JSON.stringify(['owner', 'host-two']))).length, 0);
   } finally { await f.close(); }
@@ -2612,12 +2637,12 @@ test('changed conversation stops delivery and lets the user remove the saved mes
   try {
     const d = f.desktop('owner', undefined, undefined, store); await until(() => !!d.current() && !d.current().historyLoading);
     d.client.takeControl(); await until(() => !!d.current().canSend);
-    f.onDeliveryCheck(finish => finish('missing', 'new-conversation'));
+    f.resetConversation('new-conversation');
     await d.workbench.call('send', { workspaceId: d.current().id, text: 'Old conversation' });
     await until(() => d.current().messages.some(m => m.delivery?.retryable));
     const delivery = d.current().messages.find(m => m.delivery)!.delivery!;
     assert.match(delivery.label, /conversation changed/);
-    assert.equal(f.requests.some(r => r.kind === 'code'), false);
+    assert.equal([...f.runs.values()].some(run => run.prompt === 'Old conversation'), false, 'the computer never accepted it');
     await d.workbench.call('discardDelivery', { workspaceId: d.current().id, id: delivery.id });
     assert.equal(d.current().messages.some(m => m.delivery), false);
     assert.equal(d.current().canSend, true);
