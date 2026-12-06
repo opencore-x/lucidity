@@ -1125,7 +1125,8 @@ try {
   holdAcceptance = false;
   console.log('PASS: a stalled send offers recovery and removing it unlocks Send with the next draft intact.');
   const queuedHandoffText = 'Please review the handoff styling.\n\n' + Array.from({length:24},(_,i)=>`Review detail ${i+1}: preserve the original request and verify the result.`).join('\n');
-  const handoffAt = Math.floor(Date.now()/60000)*60000 - 55*60000;
+  // Half a minute of margin, so the "55 min ago" label cannot tick over to 56 while the check runs.
+  const handoffAt = Date.now() - 55.5*60000;
   const handoffPrefix = handoffAt.toString(16).padStart(12,'0');
   const handoffRun = { requestId: `${handoffPrefix.slice(0,8)}-${handoffPrefix.slice(8)}-7000-8000-000000000001`, prompt: 'Canonical execution instructions',
     agentHandoff: { sender: 'Desktop Distribution Implementation', message: queuedHandoffText }, terminated: false,
