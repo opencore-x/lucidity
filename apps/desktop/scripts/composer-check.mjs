@@ -827,11 +827,11 @@ try {
   await until(() => confirmSteer);
   assert.equal((await measure()).draft, '');
   assert.equal(await evaluate(`document.querySelectorAll('.composer-image').length`), 0, 'steering clears images before confirmation');
-  await until(() => evaluate(`[...document.querySelectorAll('.message')].some(m => m.querySelector('.message-image-open') && m.textContent.includes('Sending to Mac mini'))`));
+  await until(() => evaluate(`[...document.querySelectorAll('.message-delivery')].some(note => note.textContent.includes('Sending to Mac mini') && note.previousElementSibling?.querySelector('.message-image-open'))`));
   await call('Input.insertText', { text: 'A normal follow-up' });
   holdSteer = false; confirmSteer();
   await until(() => evaluate(`!document.querySelector('.composer-image') && !document.querySelector('.send-button').disabled`));
-  assert.equal(await evaluate(`[...document.querySelectorAll('.message')].some(m => m.textContent.includes('Sending to Mac mini'))`), false);
+  assert.equal(await evaluate(`[...document.querySelectorAll('.message-delivery')].some(note => note.textContent.includes('Sending to Mac mini'))`), false);
   assert.equal((await measure()).draft, 'A normal follow-up', 'typing during delivery retains the new draft but removes sent image IDs');
   assert.equal(await evaluate(`document.querySelector('.composer-image')`), null, 'confirmation cannot restore sent images');
   assert.equal(steers[2].prompt, 'Please look at the attached images.');
@@ -1100,6 +1100,9 @@ try {
   await workbench.call('send', { workspaceId: workbench.snapshot.activeId, text: 'Recover my delivery' });
   await until(() => !!confirmSend);
   await until(() => evaluate(`document.querySelector('.message-delivery')?.textContent.includes('Sending to Fixture computer')`));
+  assert.equal(await evaluate(`document.querySelector('.message-delivery').previousElementSibling.matches('.message.user')`), true, 'the sending note sits under the message');
+  await evaluate(`document.querySelector('.message-delivery').scrollIntoView({ block: 'center' })`);
+  await writeFile(path.join(output, 'message-sending.png'), Buffer.from((await call('Page.captureScreenshot', { format: 'png' })).data, 'base64'));
   assert.equal(await evaluate(`Boolean(document.querySelector('.message-delivery button'))`), false, 'ordinary delivery needs no manual retry');
   connection.view.presence.daemonConnected = false; workbench.reconcile();
   await until(() => evaluate(`document.querySelector('.message-delivery')?.textContent.includes('Waiting for Fixture computer to reconnect')`));
