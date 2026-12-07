@@ -18,7 +18,7 @@ import {
   sql,
 } from '@lucidity/db';
 import { getCurrentUser } from '../lib/auth.js';
-import { assertOrgRole } from '../lib/authz.js';
+import { accessibleProjectIds, assertOrgRole, orgRoleFor, removedFromOrg } from '../lib/authz.js';
 import { badRequestError, forbiddenError, notFoundError } from '../lib/errors.js';
 
 const router = new Hono();
@@ -35,7 +35,8 @@ const router = new Hono();
  *
  * The seed is the project's owner, its explicit members, and anyone currently
  * holding a task in it. That last one is what catches the person who was pulled
- * onto the job without anybody updating a list.
+ * onto the job without anybody updating a list. All three outlive access, so only
+ * those who can still read one of the projects are kept.
  */
 async function seedMembers(projectIds: string[]): Promise<string[]> {
   if (projectIds.length === 0) return [];
@@ -55,13 +56,21 @@ async function seedMembers(projectIds: string[]): Promise<string[]> {
     .from(tasks)
     .where(and(sql`${tasks.deletedAt} IS NULL`, inArray(tasks.projectId, projectIds), sql`${tasks.assigneeId} is not null`)!);
 
-  return [
-    ...new Set([
-      ...owners.map((o) => o.userId),
-      ...members.map((m) => m.userId),
-      ...assignees.map((a) => a.userId!).filter(Boolean),
-    ]),
-  ];
+  const named = new Set([
+    ...owners.map((o) => o.userId),
+    ...members.map((m) => m.userId),
+    ...assignees.map((a) => a.userId!).filter(Boolean),
+  ]);
+  const seed: string[] = [];
+  for (const userId of named) {
+    if ((await readableAmong(userId, projectIds)).length > 0) seed.push(userId);
+  }
+  return seed;
+}
+
+async function readableAmong(userId: string, projectIds: string[]): Promise<string[]> {
+  const readable = new Set(await accessibleProjectIds(userId));
+  return projectIds.filter((id) => readable.has(id));
 }
 
 async function addParticipants(conversationId: string, userIds: string[]) {
@@ -82,7 +91,10 @@ async function addParticipants(conversationId: string, userIds: string[]) {
     .values(missing.map((userId) => ({ id: uuidv7(), conversationId, userId })));
 }
 
-/** The standup, if it's one and this person is in it. */
+/**
+ * The standup, if it's one, this person is in it and they still belong. The
+ * participant row stays after someone is removed, so it cannot decide that alone.
+ */
 async function loadStandup(conversationId: string, userId: string) {
   const [thread] = await db
     .select()
@@ -103,7 +115,25 @@ async function loadStandup(conversationId: string, userId: string) {
   // it exists, which is the whole reason these are per-team.
   if (!participant) throw notFoundError('Standup not found');
 
+  if (thread.organizationId && !(await orgRoleFor(userId, thread.organizationId))) {
+    // Someone outside the organization stays only while they hold one of its projects.
+    if (
+      (await removedFromOrg(userId, thread.organizationId)) ||
+      (await readableAmong(userId, await standupProjectIds(thread.id))).length === 0
+    ) {
+      throw notFoundError('Standup not found');
+    }
+  }
+
   return thread;
+}
+
+async function standupProjectIds(conversationId: string): Promise<string[]> {
+  const links = await db
+    .select({ projectId: standupProjects.projectId })
+    .from(standupProjects)
+    .where(eq(standupProjects.conversationId, conversationId));
+  return links.map((l) => l.projectId);
 }
 
 /** GET /api/standup?organizationId=… — the standups you're in, at this org. */
@@ -304,11 +334,7 @@ router.get('/:id/draft', async (c) => {
   const user = await getCurrentUser(c);
   const thread = await loadStandup(c.req.param('id'), user.id);
 
-  const links = await db
-    .select({ projectId: standupProjects.projectId })
-    .from(standupProjects)
-    .where(eq(standupProjects.conversationId, thread.id));
-  const projectIds = links.map((l) => l.projectId);
+  const projectIds = await readableAmong(user.id, await standupProjectIds(thread.id));
   if (projectIds.length === 0) return c.json({ finished: [], inProgress: [], overdue: [] });
 
   const since = new Date(Date.now() - 24 * 3600_000);
@@ -356,17 +382,14 @@ router.post('/:id/sync', async (c) => {
   if (!thread.organizationId) throw forbiddenError('That standup has no organization');
   await assertOrgRole(user.id, thread.organizationId, 'admin');
 
-  const links = await db
-    .select({ projectId: standupProjects.projectId })
-    .from(standupProjects)
-    .where(eq(standupProjects.conversationId, thread.id));
+  const projectIds = await standupProjectIds(thread.id);
 
   const before = await db
     .select({ userId: conversationParticipants.userId })
     .from(conversationParticipants)
     .where(eq(conversationParticipants.conversationId, thread.id));
 
-  await addParticipants(thread.id, await seedMembers(links.map((l) => l.projectId)));
+  await addParticipants(thread.id, await seedMembers(projectIds));
 
   const after = await db
     .select({ userId: conversationParticipants.userId })

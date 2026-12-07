@@ -237,6 +237,24 @@ describe('a removed organization member', { skip: !hasDb && 'set TEST_DATABASE_U
     await refused('GET', `/api/projects/${mine.project}`);
   });
 
+  test('cannot read or post in the organization standup', async () => {
+    const standup = (
+      await ok(alice('POST', '/api/standup', { organizationId: org, title: 'Daily', projectIds: [mine.project] }))
+    ).id;
+    await ok(bob('GET', `/api/standup/${standup}`));
+    await suspend();
+    await refused('GET', `/api/standup/${standup}`);
+    await refused('GET', `/api/standup/${standup}/draft`);
+    await refused('POST', `/api/standup/${standup}/messages`, { content: 'Still posting' });
+    const later = (
+      await ok(alice('POST', '/api/standup', { organizationId: org, title: 'Later', projectIds: [mine.project] }))
+    ).id;
+    const seeded = (
+      await db.execute(`SELECT user_id FROM conversation_participants WHERE conversation_id = '${later}'`)
+    ).rows.map((row) => row.user_id);
+    assert.deepEqual(seeded, [ALICE.id]);
+  });
+
   test('someone outside the organization added to one project still has it', async () => {
     const carol = as(app, CAROL);
     await ok(alice('POST', `/api/projects/${shared.project}/members`, { identifier: '@carol', access: 'edit' }));
