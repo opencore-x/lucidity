@@ -57,10 +57,11 @@ export default function TabLayout() {
   const hasOnboarded = useNavPrefsStore((s) => s.hasOnboarded);
   const hasHydrated = useNavPrefsStore((s) => s.hasHydrated);
   const pendingInvite = usePendingInviteStore((s) => s.token);
+  const pendingJoin = usePendingInviteStore((s) => s.joinToken);
   const inviteHydrated = usePendingInviteStore((s) => s.hasHydrated);
   const pendingTask = usePendingTaskShareStore((s) => s.target);
   const taskShareHydrated = usePendingTaskShareStore((s) => s.hasHydrated);
-  useAiConsentPrompt(hasHydrated && inviteHydrated && taskShareHydrated && hasOnboarded && !pendingInvite && !pendingTask);
+  useAiConsentPrompt(hasHydrated && inviteHydrated && taskShareHydrated && hasOnboarded && !pendingInvite && !pendingJoin && !pendingTask);
 
   // Nothing below may run on either store's DEFAULTS. `persist` reads SecureStore asynchronously,
   // so for the first render or two every field is still its initial value — and BOTH redirects
@@ -89,6 +90,7 @@ export default function TabLayout() {
   // isn't skipped, just deferred — `hasOnboarded` is still false, so it fires the
   // next time anything lands on the tabs.
   if (pendingInvite) return <Redirect href={`/invite/${pendingInvite}`} />;
+  if (pendingJoin) return <Redirect href={`/join/${pendingJoin}`} />;
   if (pendingTask) return <Redirect href={{ pathname: '/task/[id]', params: { id: pendingTask.taskId, ...(pendingTask.commentId ? { commentId: pendingTask.commentId } : {}) } }} />;
 
   // The one-time welcome, redirected to from HERE rather than from the root layout.

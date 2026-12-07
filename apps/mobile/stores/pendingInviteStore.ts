@@ -27,6 +27,14 @@ interface PendingInviteState {
   clearPendingInvite: () => void;
 
   /**
+   * The same, for an organization's reusable join link. Kept apart because the two
+   * tokens open different screens and are accepted by different routes.
+   */
+  joinToken: string | null;
+  setPendingJoin: (token: string) => void;
+  clearPendingJoin: () => void;
+
+  /**
    * Whether the token has actually come back from SecureStore yet.
    *
    * Same guard, and same reason, as `hasHydrated` in `stores/navPrefsStore.ts` — keep the two in
@@ -49,6 +57,9 @@ export const usePendingInviteStore = create<PendingInviteState>()(
       token: null,
       setPendingInvite: (token) => set({ token }),
       clearPendingInvite: () => set({ token: null }),
+      joinToken: null,
+      setPendingJoin: (joinToken) => set({ joinToken }),
+      clearPendingJoin: () => set({ joinToken: null }),
       hasHydrated: false,
     }),
     {
@@ -56,7 +67,7 @@ export const usePendingInviteStore = create<PendingInviteState>()(
       storage: createJSONStorage(() => secureStorage),
       // Describes this launch, not the invitation. Left in the persisted set it would be restored
       // as `true` before it was true, which is the bug rather than the fix.
-      partialize: ({ token }) => ({ token }),
+      partialize: ({ token, joinToken }) => ({ token, joinToken }),
       // Fires on failure as well as success — a guard waiting on a rehydrate that never lands is
       // an app that never gets past the splash screen.
       onRehydrateStorage: () => () => {

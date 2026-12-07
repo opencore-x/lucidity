@@ -277,12 +277,13 @@ function Routes() {
         </Stack.Protected>
 
         {/* Screens outside the guards are accessible to everyone (e.g. not found).
-            The invitation screen HAS to be one of them: its whole reason to exist is
-            that the person opening it may not have an account yet, and putting it
-            behind the signed-in guard would make the link say "sign in to find out
+            The invitation and join-link screens HAVE to be among them: their whole reason
+            to exist is that the person opening one may not have an account yet, and putting
+            them behind the signed-in guard would make the link say "sign in to find out
             what you were invited to". */}
         <Stack.Screen name="coding-activity" options={{ title: 'Coding session' }} />
         <Stack.Screen name="invite/[token]" options={{ title: 'Invitation' }} />
+        <Stack.Screen name="join/[token]" options={{ title: 'Join' }} />
         <Stack.Screen name="task/[id]" options={{ title: 'Shared task', headerBackButtonDisplayMode: 'minimal' }} />
       </Stack>
 

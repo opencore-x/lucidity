@@ -46,6 +46,9 @@ function orgGrantsAccess(orgRole: OrgRole | null): boolean {
  *   read  = owner OR member (any access) OR public OR in the org (not guest)
  *   write = owner OR (member AND access = 'edit') OR in the org (not guest)
  *
+ * Visibility only matters when it is `public`. `shared` grants nothing beyond
+ * `private`: membership is how a project is shared.
+ *
  * `access` is a consumer-style view/edit picker (Google-Docs model), not RBAC,
  * and the org roles are four rungs rather than a role system for the same reason.
  */

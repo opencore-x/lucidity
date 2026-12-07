@@ -1,5 +1,5 @@
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
-import { organizationsApi } from '@/api/organizations';
+import { organizationsApi, type PublicJoinPreview } from '@/api/organizations';
 import { invalidateTasks } from '@/hooks/taskCache';
 import type {
   CreateOrganization,
@@ -7,6 +7,7 @@ import type {
   InviteOrganizationMember,
   OrgRole,
   CreateInvitation,
+  OrganizationPreview,
 } from '@lucidity/shared';
 
 /**
@@ -79,10 +80,17 @@ export function useDiscoverableOrganizations() {
   });
 }
 
-export function useInvitePreview(token: string | undefined) {
+/**
+ * What a join link leads to. Signed out it can only name the organization; signed
+ * in it also says whether you're already in it or waiting on an admin.
+ */
+export function useJoinPreview(token: string | undefined, signedIn: boolean) {
   return useQuery({
-    queryKey: ['organizations', 'invite', token ?? ''],
-    queryFn: () => organizationsApi.previewInvite(token!),
+    queryKey: ['organizations', 'join', token ?? '', signedIn],
+    queryFn: (): Promise<PublicJoinPreview | OrganizationPreview> =>
+      signedIn
+        ? organizationsApi.previewJoin(token!)
+        : organizationsApi.previewPublicJoin(token!),
     enabled: !!token,
     retry: false,
   });

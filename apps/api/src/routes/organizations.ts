@@ -41,6 +41,7 @@ import {
 } from '@lucidity/shared';
 import { getCurrentUser } from '../lib/auth.js';
 import { assertOrgRole, orgRoleFor } from '../lib/authz.js';
+import { findOrgByJoinToken } from '../lib/orgJoinLink.js';
 import { forbiddenError, notFoundError } from '../lib/errors.js';
 import { emailConfigured, sendEmail, APP_URL } from '../lib/email.js';
 import { consumeRateLimit } from '../lib/rateLimit.js';
@@ -222,7 +223,20 @@ async function joinOrRequest(
   mode: 'auto_join' | 'request',
   source: 'link' | 'domain',
 ): Promise<{ status: 'joined' | 'requested' | 'already_member' }> {
-  const existing = await orgRoleFor(userId, organizationId);
+  const [existing] = await db
+    .select({ suspendedAt: organizationMembers.suspendedAt })
+    .from(organizationMembers)
+    .where(
+      and(
+        eq(organizationMembers.organizationId, organizationId),
+        eq(organizationMembers.userId, userId),
+      ),
+    );
+  // A link or a matching domain doesn't undo an admin's removal. The row survives
+  // suspension, so without this the insert below does nothing and we report success.
+  if (existing?.suspendedAt) {
+    throw forbiddenError('Your access to this organization was removed. Ask an admin there.');
+  }
   if (existing) return { status: 'already_member' };
 
   if (mode === 'auto_join') {
@@ -611,16 +625,10 @@ router.post('/invitations/:token/accept', async (c) => {
 // GET /api/organizations/join/:token — what a join link leads to, before you commit.
 router.get('/join/:token', async (c) => {
   const user = await getCurrentUser(c);
-  const token = c.req.param('token');
+  const link = await findOrgByJoinToken(c.req.param('token'));
+  if (!link) throw notFoundError('That invite link is no longer valid');
+  const { org, mode } = link;
 
-  const [org] = await db
-    .select()
-    .from(organizations)
-    .where(eq(organizations.inviteToken, token));
-  if (!org) throw notFoundError('That invite link is no longer valid');
-
-  const settings = (org.settings ?? {}) as Record<string, unknown>;
-  const mode = settings.linkJoinMode === 'auto_join' ? 'auto_join' : 'request';
   const [pending] = await db
     .select({ id: membershipRequests.id })
     .from(membershipRequests)
@@ -649,16 +657,9 @@ router.get('/join/:token', async (c) => {
 // personal address, so the link is what actually gets a team onboarded.
 router.post('/join/:token', async (c) => {
   const user = await getCurrentUser(c);
-  const token = c.req.param('token');
-
-  const [org] = await db
-    .select()
-    .from(organizations)
-    .where(eq(organizations.inviteToken, token));
-  if (!org) throw notFoundError('That invite link is no longer valid');
-
-  const settings = (org.settings ?? {}) as Record<string, unknown>;
-  const mode = settings.linkJoinMode === 'auto_join' ? 'auto_join' : 'request';
+  const link = await findOrgByJoinToken(c.req.param('token'));
+  if (!link) throw notFoundError('That invite link is no longer valid');
+  const { org, mode } = link;
   const result = await joinOrRequest(org.id, user.id, mode, 'link');
 
   return c.json({ ...result, organizationId: org.id, name: org.name });

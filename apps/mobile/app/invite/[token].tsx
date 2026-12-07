@@ -25,13 +25,17 @@ import {
   padding,
   multilineTextAlignment,
 } from '@/lib/ui/modifiers';
+import {
+  LINK_MUTED as MUTED,
+  LinkMessage,
+  NotNowSection,
+  SignInChoices,
+} from '@/components/native/LinkLanding';
 import { useColorScheme } from '@/hooks/useColorScheme';
 import { Monogram } from '@/components/native/Monogram';
 import { OrgRoleChip } from '@/components/native/OrgChips';
 import { useInvitationPreview, useAcceptInvitation } from '@/hooks/useOrganizations';
 import { usePendingInviteStore } from '@/stores/pendingInviteStore';
-
-const MUTED = '#8E8E93';
 
 /**
  * Where an emailed invitation lands: /invite/<token>.
@@ -104,14 +108,14 @@ export default function InviteScreen() {
 
   const body = () => {
     if (!isLoaded || isLoading) {
-      return <Message title="Opening your invitation…" />;
+      return <LinkMessage title="Opening your invitation…" />;
     }
 
     // Unknown, revoked, or a typo'd token — the API answers 404 for all three on
     // purpose, so there is nothing more specific to say here.
     if (error || !invite) {
       return (
-        <Message
+        <LinkMessage
           title="This invitation isn't valid"
           detail="It may have been revoked, or already used by someone else. Ask whoever invited you to send a new one."
           action={{ label: 'Continue to Lucidity', onPress: handleDismiss }}
@@ -122,7 +126,7 @@ export default function InviteScreen() {
 
     if (joined) {
       return (
-        <Message
+        <LinkMessage
           title={`You're in — ${joined.name}`}
           detail="Their projects are on your Projects screen now, and the Team tab is on your tab bar."
           action={{
@@ -136,7 +140,7 @@ export default function InviteScreen() {
 
     if (invite.status === 'expired') {
       return (
-        <Message
+        <LinkMessage
           title="This invitation has expired"
           detail={`Invitations to ${invite.organization.name} last 30 days. Ask them to send another one.`}
           action={{ label: 'Continue to Lucidity', onPress: handleDismiss }}
@@ -147,7 +151,7 @@ export default function InviteScreen() {
 
     if (invite.status === 'accepted') {
       return (
-        <Message
+        <LinkMessage
           title="This invitation has already been used"
           detail={`If that was you, ${invite.organization.name} is already on your Projects screen.`}
           action={{ label: 'Continue to Lucidity', onPress: handleDismiss }}
@@ -210,46 +214,11 @@ export default function InviteScreen() {
               </HStack>
             </Button>
           ) : (
-            <>
-              <Button onPress={() => handleSignIn('sign-up')} modifiers={[buttonStyle('plain')]}>
-                <HStack spacing={12} modifiers={[contentShape(shapes.rectangle())]}>
-                  <Image
-                    systemName="person.crop.circle.badge.plus"
-                    size={17}
-                    color={accent}
-                    modifiers={[frame({ width: 26, alignment: 'center' })]}
-                  />
-                  <UIText modifiers={[font({ size: 17, weight: 'semibold' })]}>
-                    Create an account
-                  </UIText>
-                  <Spacer />
-                </HStack>
-              </Button>
-              <Button onPress={() => handleSignIn('sign-in')} modifiers={[buttonStyle('plain')]}>
-                <HStack spacing={12} modifiers={[contentShape(shapes.rectangle())]}>
-                  <Image
-                    systemName="arrow.right.to.line"
-                    size={17}
-                    color={accent}
-                    modifiers={[frame({ width: 26, alignment: 'center' })]}
-                  />
-                  <UIText>I already have one</UIText>
-                  <Spacer />
-                </HStack>
-              </Button>
-            </>
+            <SignInChoices accent={accent} onChoose={handleSignIn} />
           )}
         </Section>
 
-        <Section>
-          <Button onPress={handleDismiss} modifiers={[buttonStyle('plain')]}>
-            <HStack modifiers={[contentShape(shapes.rectangle())]}>
-              <Spacer />
-              <UIText modifiers={[foregroundStyle(MUTED)]}>Not now</UIText>
-              <Spacer />
-            </HStack>
-          </Button>
-        </Section>
+        <NotNowSection onPress={handleDismiss} />
       </>
     );
   };
@@ -260,63 +229,6 @@ export default function InviteScreen() {
       <Host style={{ flex: 1 }} colorScheme={scheme}>
         <List modifiers={[listStyle('insetGrouped')]}>{body()}</List>
       </Host>
-    </>
-  );
-}
-
-/**
- * Every terminal state of this screen — expired, revoked, already used, joined —
- * is one sentence and at most one button. Shared so they read as the same screen
- * rather than four near-identical ones that drifted.
- */
-function Message({
-  title,
-  detail,
-  action,
-  accent,
-}: {
-  title: string;
-  detail?: string;
-  action?: { label: string; onPress: () => void };
-  accent?: string;
-}) {
-  return (
-    <>
-      <Section>
-        <VStack spacing={10} modifiers={[padding({ vertical: 24 })]}>
-          <UIText
-            modifiers={[font({ size: 20, weight: 'semibold' }), multilineTextAlignment('center')]}>
-            {title}
-          </UIText>
-          {detail ? (
-            <UIText
-              modifiers={[
-                font({ size: 15 }),
-                foregroundStyle(MUTED),
-                multilineTextAlignment('center'),
-              ]}>
-              {detail}
-            </UIText>
-          ) : null}
-        </VStack>
-      </Section>
-      {action ? (
-        <Section>
-          <Button onPress={action.onPress} modifiers={[buttonStyle('plain')]}>
-            <HStack modifiers={[contentShape(shapes.rectangle())]}>
-              <Spacer />
-              <UIText
-                modifiers={[
-                  font({ size: 17, weight: 'semibold' }),
-                  ...(accent ? [foregroundStyle(accent)] : []),
-                ]}>
-                {action.label}
-              </UIText>
-              <Spacer />
-            </HStack>
-          </Button>
-        </Section>
-      ) : null}
     </>
   );
 }
