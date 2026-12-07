@@ -40,6 +40,8 @@ function computer() {
     if (method === 'taskGet') return { id: input.id, ...tasks[input.id] };
     if (method === 'taskComplete') { tasks[input.id].status = input.state; return { id: input.id, ...tasks[input.id] }; }
     if (method === 'taskCommentCreate') { comments.push(input); return {}; }
+    if (method === 'taskComments') return comments.filter(comment => comment.id === input.id);
+    if (method === 'taskUpdate') { Object.assign(tasks[input.id], input.changes); return { id: input.id, ...tasks[input.id] }; }
     throw Error(`Unexpected request: ${method}`);
   } } as unknown as DesktopBridge;
   const completions = () => calls.filter(([method]) => method === 'taskComplete').map(([, input]) => `${input.id}:${input.state}`);
@@ -183,10 +185,8 @@ test('Apply records successes, keeps failures for retry, never completes twice a
   await restarted.apply(set);
   record = restarted.record(set.id);
   assert.deepEqual(record.state.applied, ['built/done', 'built/fade', 'built/push']);
-  const draftIds = calls.filter(([method]) => method === 'taskCommentCreate').map(([, input]) => input.draftId);
-  assert.equal(draftIds.length, 3);
-  assert.equal(new Set(draftIds).size, 1, 'every retry reuses the comment id, so the server keeps one comment');
-  assert.equal(comments[0].content, 'Closed after checking.');
+  assert.deepEqual(comments.map(comment => comment.content), ['Closed after checking.'], 'a retry does not post the reason again');
+  assert.equal(calls.filter(([method]) => method === 'taskCommentCreate').length, 2, 'once refused, once saved');
   assert.deepEqual(completions(), [`${fade}:completed`, `${push}:completed`, `${fade}:completed`, `${push}:completed`]);
   assert.deepEqual(Object.keys(record.errors), ['built/weekly']);
   assert.deepEqual(record.undoable, ['built/push'], 'Undo covers what was just applied');

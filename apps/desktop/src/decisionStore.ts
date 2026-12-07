@@ -1,8 +1,8 @@
 import { z } from 'zod';
 import { uuidv7 } from 'uuidv7';
 import {
-  DecisionStateSchema, clearDecision, decisionKey, emptyDecisionState, markDecision, pendingChanges, undoDecision,
-  type Comment, type DecisionChange, type DecisionSet, type Task,
+  DecisionStateSchema, applyDecisionChange, clearDecision, decisionKey, emptyDecisionState, markDecision, pendingChanges,
+  revertDecisionChange, undoDecision, type Comment, type DecisionSet, type DecisionTaskApi, type Task,
 } from '@lucidity/shared';
 import type { DesktopBridge } from './protocol.js';
 import { errorText } from './errorText.js';
@@ -10,10 +10,10 @@ import { errorText } from './errorText.js';
 const RecordSchema = z.object({
   state: DecisionStateSchema,
   errors: z.record(z.string(), z.string()).default({}),
-  /** Comment ids chosen before sending, so a retry cannot post twice. */
-  comments: z.record(z.string(), z.string()).default({}),
   /** Items whose task the latest Apply completed. */
   undoable: z.array(z.string()).default([]),
+  /** The status each completed task had, so Undo can put it back. */
+  before: z.record(z.string(), z.string()).default({}),
 });
 export type DecisionRecord = z.infer<typeof RecordSchema>;
 
@@ -50,7 +50,7 @@ export class DecisionStore {
   record(setId: string): DecisionRecord {
     let record = this.records.get(setId);
     if (record) return record;
-    record = { state: emptyDecisionState(), errors: {}, comments: {}, undoable: [] };
+    record = { state: emptyDecisionState(), errors: {}, undoable: [], before: {} };
     try {
       const saved = RecordSchema.safeParse(JSON.parse(this.storage?.getItem(this.key(setId)) ?? 'null'));
       if (saved.success) record = saved.data;
@@ -105,14 +105,15 @@ export class DecisionStore {
       for (const change of pendingChanges(set, this.record(set.id).state)) {
         if (this.disposed) break;
         try {
-          const completed = await this.applyChange(set.id, change);
-          if (completed === undefined) break;
+          const result = await applyDecisionChange(change, this.tasks(), () => this.disposed);
+          if (!result) break;
+          const { before } = result;
           this.patch(set.id, record => ({
             state: { ...record.state, applied: [...record.state.applied, change.key] },
             errors: without(record.errors, change.key),
-            ...(completed ? { undoable: [...(completedAny ? record.undoable : []), change.key] } : {}),
+            ...(before ? { undoable: [...(completedAny ? record.undoable : []), change.key], before: { ...record.before, [change.key]: before } } : {}),
           }));
-          completedAny ||= completed;
+          completedAny ||= !!before;
         } catch (cause) {
           this.patch(set.id, record => ({ errors: { ...record.errors, [change.key]: `Not applied: ${errorText(cause)}` } }));
         }
@@ -121,23 +122,6 @@ export class DecisionStore {
       this.running.delete(set.id);
       this.emit();
     }
-  }
-
-  /** Whether this call completed the task, or undefined once the account is gone. */
-  private async applyChange(setId: string, change: DecisionChange): Promise<boolean | undefined> {
-    const task = await this.bridge.request('taskGet', { id: change.taskId });
-    if (this.disposed) return;
-    if (task.recurringFrequency) throw Error('this task repeats. Complete the right occurrence in Tasks.');
-    // The comment is saved first, so a task is never closed without its reason.
-    if (change.comment) {
-      const draftId = this.record(setId).comments[change.key] ?? uuidv7();
-      this.patch(setId, record => ({ comments: { ...record.comments, [change.key]: draftId } }));
-      await this.bridge.request('taskCommentCreate', { id: change.taskId, draftId, content: change.comment });
-      if (this.disposed) return;
-    }
-    if (task.status === 'completed') return false;
-    await this.bridge.request('taskComplete', { id: change.taskId, state: 'completed' });
-    return true;
   }
 
   /** Reopen the tasks the latest Apply completed. Their comments stay. */
@@ -152,10 +136,7 @@ export class DecisionStore {
         const taskId = tasks.get(key);
         if (!taskId) continue;
         try {
-          const task = await this.bridge.request('taskGet', { id: taskId });
-          if (task.recurringFrequency) throw Error('this task now repeats. Reopen it in Tasks.');
-          if (this.disposed) break;
-          if (task.status === 'completed') await this.bridge.request('taskComplete', { id: taskId, state: 'pending' });
+          if (!await revertDecisionChange(taskId, this.record(set.id).before[key], this.tasks(), () => this.disposed)) break;
           // Another item can point at the same task, and none of them is applied any more.
           const reopened = (entry: string) => tasks.get(entry) === taskId;
           this.patch(set.id, record => ({
@@ -171,6 +152,17 @@ export class DecisionStore {
       this.running.delete(set.id);
       this.emit();
     }
+  }
+
+  private tasks(): DecisionTaskApi {
+    const { bridge } = this;
+    return {
+      get: id => bridge.request('taskGet', { id }),
+      complete: (id, state) => bridge.request('taskComplete', { id, state }),
+      setStatus: (id, status) => bridge.request('taskUpdate', { id, changes: { status } }),
+      comments: id => bridge.request('taskComments', { id }),
+      addComment: (id, content) => bridge.request('taskCommentCreate', { id, draftId: uuidv7(), content }),
+    };
   }
 
   async readTask(id: string): Promise<{ task: Task; comments: Comment[] }> {
