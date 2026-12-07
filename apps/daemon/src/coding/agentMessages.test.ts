@@ -669,3 +669,23 @@ test('agent calls read only the history they need, however many worktrees exist'
   assert.equal(archived.some(conversation => looked.has(conversation)), false, 'archived history is never read');
   assert.equal(f.allowlistReads() - reads, 3);
 });
+
+test('a wait ends before the tool connection gives up, counting a slow computer against it', async t => {
+  const f = fixture(t);
+  await f.admission.pause();
+  await f.service.command(f.send);
+  t.mock.timers.enable({ apis: ['setTimeout', 'Date'] });
+  const listing = f.registry.agentConversations.bind(f.registry);
+  f.registry.agentConversations = wanted => { t.mock.timers.tick(2000); return listing(wanted); };
+  let status: unknown;
+  const waiting = f.service.command({ action: 'await', sourceId: f.ids[0], requestId: f.send.requestId, timeoutMs: 50000 })
+    .then(result => { status = result.status; });
+  // Three lookups run before the wait starts, so 6s of the 45s budget is already spent.
+  t.mock.timers.tick(38999);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(status, undefined);
+  t.mock.timers.tick(1);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(status, 'queued');
+  await waiting;
+});

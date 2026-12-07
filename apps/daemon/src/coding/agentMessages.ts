@@ -8,6 +8,9 @@ import { conversationKey, type RuntimeStore } from '../runtimeStore.js';
 import type { WorkspaceRegistry } from './workspaceRegistry.js';
 
 const pendingCompletions = 'pending-agent-completion';
+// The MCP server gives up on an await after 55s. A pending answer has to arrive before that,
+// so a longer wait is shortened and the lookups around it count against the same budget.
+const AWAIT_LIMIT_MS = 45_000;
 const reports = (sourceId: string) => `agent-completions:${sourceId}`;
 type Completion = { id: string; handoffId: string; anchor?: string; continuationId?: string; blocker?: string };
 type Scope = Pick<CodeRequest, 'repoId' | 'workerId' | 'mode'>;
@@ -93,6 +96,7 @@ export class AgentMessages {
   }
 
   async command(input: unknown, signal?: AbortSignal): Promise<Record<string, unknown>> {
+    const received = Date.now();
     const command = AgentMessageCommandSchema.parse(input);
     const source = this.resolve(command.sourceId);
     const imagesFor = (ref: { requestId: string; steeringId?: string }) => this.deps.workspaces.messageImages({
@@ -138,7 +142,8 @@ export class AgentMessages {
     }
     if (command.action === 'await') {
       this.read(source.id, command.requestId, command.offset); // Authorize before subscribing.
-      await this.wait(command.requestId, command.timeoutMs, signal);
+      const remaining = Math.min(command.timeoutMs, AWAIT_LIMIT_MS) - (Date.now() - received);
+      await this.wait(command.requestId, Math.max(0, remaining), signal);
       return this.read(source.id, command.requestId, command.offset); // Recheck ownership after waiting.
     }
     if (command.action === 'read') return this.read(command.sourceId, command.requestId, command.offset);
