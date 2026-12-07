@@ -8,6 +8,7 @@ import {
 import {
   decideProjectAccess,
   decideProjectOwnerAccess,
+  holdsAsCreator,
   type ProjectVisibility,
 } from './authz-policy.js';
 
@@ -174,4 +175,24 @@ test('owner-only ops: plain org members and guests do not qualify', () => {
   assert.equal(decideProjectOwnerAccess({ isOwner: false, orgRole: 'member' }), false);
   assert.equal(decideProjectOwnerAccess({ isOwner: false, orgRole: 'guest' }), false);
   assert.equal(decideProjectOwnerAccess({ isOwner: false, orgRole: null }), false);
+});
+
+test('removed from the organization: no grant counts, only what the public can read', () => {
+  for (const isOwner of [true, false])
+    for (const memberAccess of [null, ...MEMBER_ACCESS_VALUES])
+      for (const visibility of PROJECT_VISIBILITY_VALUES) {
+        const ctx = { isOwner, memberAccess, visibility, orgRole: null, removed: true };
+        assert.equal(decideProjectAccess('read', ctx), visibility === 'public');
+        assert.equal(decideProjectAccess('write', ctx), false);
+      }
+});
+
+test('creator rights: always on a personal project, only while a member inside an org', () => {
+  const personalProject = { userId: 'me', organizationId: null };
+  const orgProject = { userId: 'me', organizationId: 'org' };
+  assert.equal(holdsAsCreator('me', personalProject, null), true);
+  assert.equal(holdsAsCreator('someone', personalProject, null), false);
+  for (const role of ORG_ROLE_VALUES) assert.equal(holdsAsCreator('me', orgProject, role), true);
+  assert.equal(holdsAsCreator('me', orgProject, null), false);
+  assert.equal(holdsAsCreator('someone', orgProject, 'member'), false);
 });

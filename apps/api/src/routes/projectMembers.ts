@@ -9,7 +9,13 @@ import {
   classifyInvitee,
 } from '@lucidity/shared';
 import { getCurrentUser } from '../lib/auth.js';
-import { assertProjectMembership, assertProjectOwner } from '../lib/authz.js';
+import {
+  assertProjectMembership,
+  assertProjectOwner,
+  holdsAsCreator,
+  orgRoleFor,
+  removedFromOrg,
+} from '../lib/authz.js';
 
 const router = new Hono();
 
@@ -86,7 +92,16 @@ router.post('/:id/members', async (c) => {
     );
   }
 
-  if (invitee.id === project.userId) {
+  // A per-project row would grant nothing, so say so instead of reporting success.
+  if (await removedFromOrg(invitee.id, project.organizationId)) {
+    return c.json(
+      { error: 'That person was removed from this organization. Restore them there first.' },
+      409,
+    );
+  }
+
+  // A creator who has since left the org can be added back like anyone outside it.
+  if (holdsAsCreator(invitee.id, project, await orgRoleFor(invitee.id, project.organizationId))) {
     return c.json({ error: 'The owner already has full access' }, 400);
   }
 
