@@ -175,6 +175,42 @@ export function pendingChanges(set: DecisionSet, state: DecisionState, groupId?:
   }));
 }
 
+// ---- One run of questions ---------------------------------------------------
+// The person sees every group as one numbered run that ends in a single Send.
+
+export interface DecisionEntry { key: string; group: DecisionGroup; item: DecisionItem }
+
+export const decisionEntries = (set: DecisionSet): DecisionEntry[] =>
+  set.groups.flatMap(group => group.items.map(item => ({ key: decisionKey(group.id, item.id), group, item })));
+
+/** The next unanswered entry at or after `from`, wrapping once. */
+export function nextOpenEntry(entries: DecisionEntry[], state: DecisionState, from = 0): number | undefined {
+  for (let offset = 0; offset < entries.length; offset++) {
+    const index = (from + offset) % entries.length;
+    if (!(entries[index]!.key in state.marks)) return index;
+  }
+  return undefined;
+}
+
+/** What the person answered. `closes` means Send will still complete a task for it. */
+export function decisionAnswer(entry: DecisionEntry, state: DecisionState): { choiceId: string; label: string; closes: boolean } | undefined {
+  const choiceId = state.marks[entry.key];
+  if (!choiceId) return undefined;
+  if (choiceId === DECISION_SKIP) return { choiceId, label: 'Skipped', closes: false };
+  const choice = entry.group.choices.find(candidate => candidate.id === choiceId);
+  if (!choice) return undefined;
+  return { choiceId, label: choice.label, closes: choice.effect !== 'none' && !!entry.item.taskId && !state.applied.includes(entry.key) };
+}
+
+export const answeredCount = (set: DecisionSet, state: DecisionState) =>
+  decisionEntries(set).filter(entry => decisionAnswer(entry, state)).length;
+
+/** The label of the one button that sends the answers, naming exactly what it will close. */
+export function decisionSendLabel(set: DecisionSet, state: DecisionState): string {
+  const closing = pendingChanges(set, state).length;
+  return closing ? `Send and close ${closing} ${closing === 1 ? 'task' : 'tasks'}` : 'Send answers';
+}
+
 /** A short report the person can send back to the agent after deciding. */
 export function decisionReport(set: DecisionSet, state: DecisionState): string {
   const lines = [`Decisions for “${set.title}”:`];
@@ -187,7 +223,7 @@ export function decisionReport(set: DecisionSet, state: DecisionState): string {
     for (const part of parts) lines.push(`- ${part.label} (${part.titles.length}): ${part.titles.join('; ')}`);
   }
   const done = state.applied.length;
-  lines.push(done ? `${done} ${done === 1 ? 'change was' : 'changes were'} applied from the app.` : 'Nothing has been applied.');
+  lines.push(done ? `${done} ${done === 1 ? 'task was' : 'tasks were'} closed from the app.` : 'No task was closed.');
   return lines.join('\n').slice(0, 20_000);
 }
 
