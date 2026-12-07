@@ -160,6 +160,7 @@ function TaskDetails({
   const undoVisible = useToastStore((state) => state.visible);
   const undoMessage = useToastStore((state) => state.message);
   const undo = useToastStore((state) => state.handleUndo);
+  const undoLabel = useToastStore((state) => state.actionLabel);
   const drillDown = useSheetStore((state) => state.drillDown);
   const goBack = useSheetStore((state) => state.goBack);
 
@@ -326,6 +327,7 @@ function TaskDetails({
         onBack={goBack}
         onClose={onClose}
         onUndo={undo}
+        undoLabel={undoLabel}
         onEditingChange={onEditingChange}
       />
     </TaskSheetFrame>
