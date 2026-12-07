@@ -79,10 +79,12 @@ async function fixture() {
   await store.useDecisionStore.getState().activate('account');
   let composer!: ReturnType<typeof cards.useDecisionComposer>;
   const drafts: string[] = [];
-  const composerRef = { current: { setText: (text: string) => drafts.push(text), focus() {}, dismissKeyboard() {} } };
+  const reveals: string[] = [];
+  const onOpen = () => { reveals.push('composer shown'); };
+  const composerRef = { current: { setText: (text: string) => drafts.push(text), focus() {}, dismissKeyboard: () => { reveals.push('keyboard down'); } } };
   function Chat({ keyboardUp }: { keyboardUp: boolean }) {
     composer = cards.useDecisionComposer('chat-1', [set]);
-    return <cards.DecisionProvider conversation="chat-1" sets={[set]}>
+    return <cards.DecisionProvider conversation="chat-1" sets={[set]} composerRef={composerRef} onOpen={onOpen}>
       <cards.DecisionSummary sets={[set]} scheme="dark" />
       <cards.DecisionDock scheme="dark" keyboardUp={keyboardUp} />
       <cards.DecisionSheets scheme="dark" composerRef={composerRef} />
@@ -104,6 +106,7 @@ async function fixture() {
   return {
     calls, drafts, press, pressLabelled, identified,
     composer: () => composer,
+    reveals,
     text: () => tree.root.findAllByType('Text' as any).map(textOf),
     keyboard: async (up: boolean) => { await act(async () => { tree.update(<Chat keyboardUp={up} />); }); },
     saved: () => store.useDecisionStore.getState().saved[set.id]!,
@@ -169,5 +172,16 @@ test('the list arrives unmarked and marks only the rows the person picks', async
     await f.pressLabelled('Unmark: Task 2');
     assert.deepEqual(f.saved().state.marks, {});
     assert.deepEqual(f.calls, []);
+  } finally { await f.dispose(); }
+});
+
+test('opening a card drops the keyboard and puts the composer it docks on back on screen', async () => {
+  const f = await fixture();
+  try {
+    assert.deepEqual(f.reveals, []);
+    await f.press('decisions-open-built');
+    assert.deepEqual(f.reveals, ['keyboard down', 'composer shown']);
+    await f.press('decisions-keep');
+    assert.equal(f.reveals.length, 2, 'marking leaves the composer and keyboard alone');
   } finally { await f.dispose(); }
 });

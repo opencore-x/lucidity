@@ -1111,6 +1111,7 @@ export function ChatSurface({
   wideRef.current = wide;
   const [hideComposer, setComposerHidden] = React.useState(false);
   const composerHidden = !wide && hideComposer;
+  const showComposer = React.useCallback(() => setComposerHidden(false), []);
   // The session fabs slide fully off the right edge while the transcript is being actively
   // scrolled, and snap back the instant it settles. Unlike `composerHidden` this is keyed purely
   // on scroll PHASE, not on being near the bottom — so it can never get stuck hidden: any idle
@@ -1324,7 +1325,7 @@ export function ChatSurface({
 
   return (
     <Host style={{ flex: 1 }} colorScheme={scheme}>
-      <DecisionProvider conversation={conversationKey} sets={decisionSets}>
+      <DecisionProvider conversation={conversationKey} sets={decisionSets} composerRef={composerRef} onOpen={showComposer}>
       <ZStack alignment="bottom" modifiers={[frame({ maxWidth: Infinity, maxHeight: Infinity })]}>
         {/* This modifier list must keep the SAME LENGTH for the surface's whole life. A modifier
             that spreads in and out rebuilds the ScrollView on the SwiftUI side, and an `RNHostView`

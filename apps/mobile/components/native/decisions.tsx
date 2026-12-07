@@ -20,11 +20,14 @@ const MUTED = '#8E8E93';
 const warningColor = (scheme: 'dark' | 'light') => (scheme === 'dark' ? '#FFD60A' : '#8A5A00');
 const muted = (size = 13) => [foregroundStyle(MUTED), font({ size })];
 
-/** The conversation a card belongs to, and every set it has received. */
-const Conversation = React.createContext<{ key: string; sets: DecisionSet[] }>({ key: '', sets: [] });
+/** The conversation a card belongs to, every set it has received, and how to make room for a card. */
+type ComposerRef = React.RefObject<LucidComposerHandle | null>;
+const Conversation = React.createContext<{ key: string; sets: DecisionSet[]; composerRef?: ComposerRef; onOpen?: () => void }>({ key: '', sets: [] });
 
-export function DecisionProvider({ conversation, sets, children }: { conversation: string; sets: DecisionSet[]; children: React.ReactNode }) {
-  const value = React.useMemo(() => ({ key: conversation, sets }), [conversation, sets]);
+export function DecisionProvider({ conversation, sets, composerRef, onOpen, children }: {
+  conversation: string; sets: DecisionSet[]; composerRef: ComposerRef; onOpen: () => void; children: React.ReactNode;
+}) {
+  const value = React.useMemo(() => ({ key: conversation, sets, composerRef, onOpen }), [conversation, sets, composerRef, onOpen]);
   return <Conversation.Provider value={value}>{children}</Conversation.Provider>;
 }
 
@@ -62,12 +65,16 @@ export function DecisionSummary({ sets, scheme }: { sets: DecisionSet[]; scheme:
 }
 
 function SummaryCard({ set }: { set: DecisionSet; scheme: 'dark' | 'light' }) {
-  const { key } = React.useContext(Conversation);
+  const { key, composerRef, onOpen } = React.useContext(Conversation);
   const saved = useDecisionStore(state => savedFor(state.saved, set.id));
   const show = useDecisionStore(state => state.show);
   const open = (group: DecisionGroup) => {
     const next = nextUndecided(group, saved.state);
     const item = group.items[next ?? 0]!;
+    // The card docks on the composer. With the composer scrolled away or the keyboard up the card
+    // would not be on screen, and the tap would look dead.
+    composerRef?.current?.dismissKeyboard();
+    onOpen?.();
     show(key, { setId: set.id, groupId: group.id, itemId: item.id, mode: 'card', sheet: next === undefined ? 'review' : undefined });
   };
   const applied = saved.state.applied.length;
