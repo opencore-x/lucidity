@@ -1,5 +1,7 @@
 import { useRNBarReserve } from '@/components/tabbar/chrome';
 import { useState } from 'react';
+// Known exception: this menu has no Android version yet and draws through `shims/swift-ui`.
+// eslint-disable-next-line @typescript-eslint/no-restricted-imports
 import { Button, Menu } from '@expo/ui/swift-ui';
 import { frame } from '@/lib/ui/modifiers';
 import { FlatList, StyleSheet, Text, View } from 'react-native';
