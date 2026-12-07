@@ -9,7 +9,7 @@ import { restoreVideoDraft } from '@/lib/videoDraft';
 import { compactDiff, compactDiffs } from '@/lib/diffChanges';
 import { useAuth } from '@clerk/clerk-expo';
 import { pendingSwitch, switchFields, PROVIDER_NAMES, otherProvider } from '@/lib/providerHandoff';
-import { computerAvailability, sessionProvider, withArtifact, withAttachment, type ComputerProvider } from '@lucidity/shared';
+import { computerAvailability, sessionProvider, withArtifact, withAttachment, withDecisions, type ComputerProvider } from '@lucidity/shared';
 import { useWorktreeAttentionStore } from '@/stores/worktreeAttentionStore';
 import { workerNeedsAttention, workerReceipt } from '@/lib/workerAttention';
 import { anchorSteering, settleQueuedMessage, appendTurnDeltas, canResendTurn, createSendingTurn, interruptTurn, stoppableTurn } from '@/lib/chat-transcript';
@@ -261,6 +261,7 @@ export function useWorktrees() {
           attachments: withAttachment(m.attachments, attachment),
           attachmentComputerId: useComputerStore.getState().presence?.computer?.id,
           state: 'streaming', lastSeq: seq ?? m.lastSeq })),
+        onDecisions: (set, seq) => framePatch(seq, m => ({ ...m, decisions: withDecisions(m.decisions, set), state: 'streaming', lastSeq: seq ?? m.lastSeq })),
         onArtifact: (artifact, seq) =>
           framePatch(seq, (m) => ({
             ...m,
