@@ -224,6 +224,19 @@ describe('a removed organization member', { skip: !hasDb && 'set TEST_DATABASE_U
     assert.equal((await ok(alice('GET', `/api/tasks/${mine.task}`))).projectId, mine.project);
   });
 
+  test('is refused an emailed invitation, and the invitation stays unused', async () => {
+    await suspend();
+    const invitation = uuidv7();
+    await db.execute(`INSERT INTO invitations(id, organization_id, email, role, token, expires_at)
+      VALUES ('${invitation}', '${org}', '${BOB.email}', 'admin', 'removed-token', now() + interval '1 day')`);
+    const accepted = await bob('POST', '/api/organizations/invitations/removed-token/accept');
+    assert.equal(accepted.status, 403, JSON.stringify(accepted.body));
+    assert.match(accepted.body.error, /access to this organization was removed/);
+    const [row] = (await db.execute(`SELECT accepted_at, accepted_by FROM invitations WHERE id = '${invitation}'`)).rows;
+    assert.deepEqual(row, { accepted_at: null, accepted_by: null });
+    await refused('GET', `/api/projects/${mine.project}`);
+  });
+
   test('someone outside the organization added to one project still has it', async () => {
     const carol = as(app, CAROL);
     await ok(alice('POST', `/api/projects/${shared.project}/members`, { identifier: '@carol', access: 'edit' }));
