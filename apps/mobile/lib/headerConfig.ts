@@ -1,14 +1,18 @@
 import { Platform } from 'react-native';
 
-import { NATIVE_FONTS } from './fonts';
+import { FONTS, NATIVE_FONTS } from './fonts';
+
+/** iOS finds a header font by its PostScript name. Android only knows the name expo-font
+ *  registered it under, and draws the system font for anything else. */
+export const HEADER_FONT = Platform.OS === 'ios' ? NATIVE_FONTS.bold : FONTS.bold;
 
 const isIOS26 = Platform.OS === 'ios' && parseInt(Platform.Version as string, 10) >= 26;
 
 export const LARGE_TITLE_SCREEN_OPTIONS = {
   headerLargeTitle: true,
   headerBackButtonDisplayMode: 'minimal' as const,
-  headerLargeTitleStyle: { fontFamily: NATIVE_FONTS.bold, fontSize: 38 },
-  headerTitleStyle: { fontFamily: NATIVE_FONTS.bold, fontSize: 19 },
+  headerLargeTitleStyle: { fontFamily: HEADER_FONT, fontSize: 38 },
+  headerTitleStyle: { fontFamily: HEADER_FONT, fontSize: 19 },
   headerShadowVisible: false,
   headerLargeTitleShadowVisible: false,
   headerTransparent: Platform.OS === 'ios',
