@@ -25,10 +25,12 @@ import {
 } from '@lucidity/shared';
 import {
   changeIds,
+  dropChange,
   historyFolder,
   loadChange,
+  pruneChanges,
   saveChange,
-  withNoteLock,
+  withWriteLock,
   type NoteOperation,
 } from './history.js';
 import { revertChange } from './revert.js';
@@ -447,20 +449,27 @@ function changeNote(
     const content = next(previous);
     let changeId: string | undefined;
     if (content !== previous) {
-      atomicWrite(target, content, () => {
-        // Editors and sync do not take our lock, so look again just before replacing.
-        if (readExisting(target) !== previous)
-          throw new Error(
-            `note changed while writing: ${path}. Nothing was written. Read it again.`,
-          );
-        if (folder && previous !== null)
-          changeId = saveChange(folder, {
-            path,
-            operation,
-            before: previous,
-            after: content,
-          });
-      });
+      try {
+        atomicWrite(target, content, () => {
+          if (folder && previous !== null)
+            changeId = saveChange(folder, {
+              path,
+              operation,
+              before: previous,
+              after: content,
+            });
+          // Editors and sync do not take our lock, so this look stays last,
+          // right before the file is replaced.
+          if (readExisting(target) !== previous)
+            throw new Error(
+              `note changed while writing: ${path}. Nothing was written. Read it again.`,
+            );
+        });
+      } catch (error) {
+        if (folder && changeId) dropChange(folder, changeId);
+        throw error;
+      }
+      if (folder && changeId) pruneChanges(folder);
     }
     return {
       path,
@@ -471,7 +480,7 @@ function changeNote(
     };
   };
 
-  return folder ? withNoteLock(folder, apply) : apply();
+  return historyDir ? withWriteLock(historyDir, apply) : apply();
 }
 
 function readExisting(target: string): string | null {

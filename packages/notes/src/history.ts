@@ -41,10 +41,13 @@ export function historyFolder(
   return join(historyDir, noteRevision(vault), noteRevision(path));
 }
 
-/** Serialise tool writers, which run in separate processes, on one note. */
-export function withNoteLock<T>(folder: string, run: () => T): T {
-  mkdirSync(folder, { recursive: true, mode: 0o700 });
-  const lock = join(folder, '.lock');
+/**
+ * One lock for every tool write, since the writers are separate processes. Not one
+ * per note: a case or normalization insensitive disk gives a note many spellings.
+ */
+export function withWriteLock<T>(historyDir: string, run: () => T): T {
+  mkdirSync(historyDir, { recursive: true, mode: 0o700 });
+  const lock = join(historyDir, '.lock');
   // A deadline, since short sleeps can run several times long in a background process.
   const deadline = Date.now() + LOCK_WAIT_MS;
   for (;;) {
@@ -94,11 +97,12 @@ export function loadChange(folder: string, id: string): StoredChange {
   return JSON.parse(readFileSync(join(folder, `${id}.json`), 'utf8'));
 }
 
-/** Call while holding the note lock. */
+/** Call while holding the write lock. */
 export function saveChange(
   folder: string,
   change: Omit<StoredChange, 'id' | 'at'>,
 ): string {
+  mkdirSync(folder, { recursive: true, mode: 0o700 });
   const ids = changeIds(folder);
   const next = Number(ids.at(-1)?.slice(0, 6) ?? 0) + 1;
   const id = `${String(next).padStart(6, '0')}-${randomUUID().slice(0, 8)}`;
@@ -110,7 +114,15 @@ export function saveChange(
     { mode: 0o600 },
   );
   renameSync(temporary, target);
-  for (const old of ids.slice(0, Math.max(0, ids.length + 1 - KEPT_PER_NOTE)))
-    rmSync(join(folder, `${old}.json`), { force: true });
   return id;
+}
+
+export function dropChange(folder: string, id: string): void {
+  rmSync(join(folder, `${id}.json`), { force: true });
+}
+
+/** Only after the write landed, so a refused one never costs an old version. */
+export function pruneChanges(folder: string): void {
+  for (const id of changeIds(folder).slice(0, -KEPT_PER_NOTE))
+    dropChange(folder, id);
 }

@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {
+import fs, {
   existsSync,
   mkdtempSync,
   readdirSync,
@@ -9,6 +9,7 @@ import {
   utimesSync,
   writeFileSync,
 } from 'node:fs';
+import { syncBuiltinESMExports } from 'node:module';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
@@ -21,7 +22,6 @@ import {
   undoNoteChange,
   writeNote,
 } from './index.js';
-import { historyFolder } from './history.js';
 
 function withVault(fn: (root: string, historyDir: string) => void): void {
   const root = mkdtempSync(join(tmpdir(), 'lucidity-notes-'));
@@ -35,6 +35,23 @@ function withVault(fn: (root: string, historyDir: string) => void): void {
 }
 const content = (root: string, path = 'a.md') =>
   readFileSync(join(root, path), 'utf8');
+
+/** Run `body` with one node:fs function wrapped, to act as another writer mid change. */
+function during<K extends 'readFileSync' | 'renameSync' | 'writeFileSync'>(
+  name: K,
+  wrap: (real: (typeof fs)[K]) => (typeof fs)[K],
+  body: () => void,
+): void {
+  const real = fs[name];
+  fs[name] = wrap(real);
+  syncBuiltinESMExports();
+  try {
+    body();
+  } finally {
+    fs[name] = real;
+    syncBuiltinESMExports();
+  }
+}
 
 test('a write or edit based on an old revision is rejected and changes nothing', () => {
   withVault((root, historyDir) => {
@@ -191,7 +208,7 @@ test('a note another writer holds is not changed, and an abandoned lock is clear
   withVault((root, historyDir) => {
     writeNote(root, 'a.md', 'one');
     writeNote(root, 'a.md', 'two', 'overwrite', { historyDir });
-    const lock = join(historyFolder(historyDir, root, 'a.md'), '.lock');
+    const lock = join(historyDir, '.lock');
     writeFileSync(lock, '');
     assert.throws(
       () => writeNote(root, 'a.md', 'three', 'overwrite', { historyDir }),
@@ -278,4 +295,52 @@ test('notePart reads a heading section or a line range', () => {
     () => notePart(note, { startLine: 5, endLine: 4 }),
     /before startLine/,
   );
+});
+
+test('two spellings of one note are one writer at a time', () => {
+  withVault((root, historyDir) => {
+    writeNote(root, 'Inbox/Log.md', 'start\n');
+    let second: unknown;
+    during(
+      'renameSync',
+      (rename) => (from, to) => {
+        if (String(to).endsWith('.md') && second === undefined) {
+          second = null;
+          try {
+            writeNote(root, 'inbox/log.md', 'second\n', 'append', {
+              historyDir,
+            });
+          } catch (error) {
+            second = error;
+          }
+        }
+        rename(from, to);
+      },
+      () =>
+        writeNote(root, 'Inbox/Log.md', 'first\n', 'append', { historyDir }),
+    );
+    assert.match(String(second), /in progress/);
+    assert.equal(content(root, 'Inbox/Log.md'), 'start\nfirst\n');
+  });
+});
+
+test('a save from outside while history is being kept is not overwritten', () => {
+  withVault((root, historyDir) => {
+    writeNote(root, 'a.md', 'one');
+    during(
+      'writeFileSync',
+      (write) => (path, data, options) => {
+        if (String(path).endsWith('.json.tmp'))
+          write(join(root, 'a.md'), 'saved by an editor');
+        write(path, data, options);
+      },
+      () =>
+        assert.throws(
+          () => writeNote(root, 'a.md', 'two', 'overwrite', { historyDir }),
+          /changed while writing/,
+        ),
+    );
+    assert.equal(content(root), 'saved by an editor');
+    assert.deepEqual(listNoteChanges(root, 'a.md', historyDir), []);
+  });
 });
