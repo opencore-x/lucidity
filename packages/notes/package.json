@@ -15,7 +15,7 @@
   "scripts": {
     "build": "tsc",
     "dev": "tsc --watch --preserveWatchOutput",
-    "test": "tsx --test src/vault.test.ts src/artifacts.test.ts"
+    "test": "tsx --test src/vault.test.ts src/safety.test.ts src/artifacts.test.ts"
   },
   "dependencies": {
     "@lucidity/shared": "workspace:*"

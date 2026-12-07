@@ -547,6 +547,43 @@ test(
 );
 
 test(
+  'note tools reject a write based on a revision the file no longer has',
+  { timeout: 30_000 },
+  async (t) => {
+    const { client, root } = await connect(t, { notes: true });
+    const path = 'plan.md';
+    const file = join(root, path);
+    writeFileSync(file, 'walk\n');
+    const read = await client.callTool({ name: 'read_note', arguments: { path } });
+    const seen = (read.structuredContent as any).revision;
+    assert.equal(seen, createHash('sha256').update('walk\n').digest('hex'));
+
+    writeFileSync(file, 'walk\ntyped elsewhere\n');
+    const stale = { path, expectedRevision: seen };
+    for (const [name, args] of [
+      ['write_note', { ...stale, content: 'replaced', mode: 'overwrite' }],
+      ['edit_note', { ...stale, oldString: 'walk', newString: 'run' }],
+    ] as const) {
+      const rejected = await client.callTool({ name, arguments: args });
+      assert.equal(rejected.isError, true, name);
+      assert.match((rejected.content as any)[0].text, /changed since that revision/);
+    }
+    assert.equal(readFileSync(file, 'utf8'), 'walk\ntyped elsewhere\n');
+
+    const current = createHash('sha256').update(readFileSync(file)).digest('hex');
+    const edited = await client.callTool({
+      name: 'edit_note',
+      arguments: { path, oldString: 'walk', newString: 'run', expectedRevision: current },
+    });
+    assert.equal(edited.isError, false);
+    assert.equal(
+      (edited.structuredContent as any).revision,
+      createHash('sha256').update(readFileSync(file)).digest('hex'),
+    );
+  },
+);
+
+test(
   'opt-in memory advertises its scope and surfaces read failures',
   { timeout: 15_000 },
   async (t) => {

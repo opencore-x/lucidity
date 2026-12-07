@@ -7,6 +7,7 @@ export {
   searchNotes,
   readNotesContext,
 } from './vault.js';
+export { noteRevision } from './revision.js';
 export { openNodeJournalVault } from './journal.js';
 export { privateJournalBackend } from './journal-backend.js';
 export type {
@@ -14,6 +15,8 @@ export type {
   NoteContent,
   SearchHit,
   WriteMode,
+  WriteOptions,
+  NoteWrite,
 } from './vault.js';
 
 export { saveArtifact } from './artifacts.js';

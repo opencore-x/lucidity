@@ -1,5 +1,4 @@
 import { RECALL_OUTPUT_GUIDANCE } from '@lucidity/runtime';
-import { createHash } from 'node:crypto';
 import { recallRequest } from './recall.js';
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { z } from 'zod';
@@ -11,6 +10,7 @@ import {
   writeNote,
   editNote,
   searchNotes,
+  type NoteWrite,
 } from '@lucidity/notes';
 
 function expandHome(p: string): string {
@@ -23,8 +23,23 @@ function getVaultPath(): string | null {
   return p && p.trim() ? expandHome(p.trim()) : null;
 }
 
+const expectedRevision = z
+  .string()
+  .regex(/^[a-f0-9]{64}$/)
+  .optional()
+  .describe(
+    'revision from read_note or the last write. If the note differs now, nothing is written. Pass it whenever the change depends on what you read.',
+  );
+
 function text(body: string, isError = false) {
   return { content: [{ type: 'text' as const, text: body }], isError };
+}
+
+function written(summary: string, note: NoteWrite) {
+  return {
+    ...text(`${summary} Revision: ${note.revision}.`),
+    structuredContent: { path: note.path, revision: note.revision },
+  };
 }
 
 /**
@@ -59,7 +74,7 @@ async function noteSource(root: string, note: ReturnType<typeof readNote>) {
   if (!process.env.LUCIDITY_RECALL_CONFIG_PATH?.trim())
     return unavailable('Canonical citations require private recall on the paired computer.');
   try {
-    const revision = createHash('sha256').update(note.content).digest('hex');
+    const { revision } = note;
     const response = NoteSourceResponse.parse(await recallRequest({ action: 'note-source', path: note.path, revision, vaultPath: root }));
     if (response.status !== 'available') return response;
     const { document } = response;
@@ -99,7 +114,7 @@ export function registerNoteTools(server: McpServer) {
 
   server.tool(
     'read_note',
-    'Read a note by its vault-relative path. Returns the full note and canonical source id, revision and href when private recall is available. Citation status reports changed or unavailable sources; never invent a missing link. ' + RECALL_OUTPUT_GUIDANCE,
+    'Read a note by its vault-relative path. Returns the full note, its revision, and canonical source id, revision and href when private recall is available. Citation status reports changed or unavailable sources; never invent a missing link. ' + RECALL_OUTPUT_GUIDANCE,
     {
       path: z
         .string()
@@ -120,8 +135,8 @@ export function registerNoteTools(server: McpServer) {
         const citation = source.status === 'available'
           ? `[Source](${source.href}) (id: ${source.id}, revision: ${source.revision}, original note)`
           : `Citation ${source.status}: ${source.message}`;
-        return { ...text(`# ${note.title}\n(${note.path}, modified ${note.mtime})\n\n${note.content}\n\n${citation}`),
-          structuredContent: { path: note.path, title: note.title, mtime: note.mtime, content: note.content, source } };
+        return { ...text(`# ${note.title}\n(${note.path}, modified ${note.mtime}, revision ${note.revision})\n\n${note.content}\n\n${citation}`),
+          structuredContent: { path: note.path, title: note.title, mtime: note.mtime, revision: note.revision, content: note.content, source } };
       }),
   );
 
@@ -150,7 +165,7 @@ export function registerNoteTools(server: McpServer) {
 
   server.tool(
     'write_note',
-    'Create or update a note. mode "create" (default) refuses to overwrite an existing note; "append" adds to the end (creating it if absent); "overwrite" replaces it. Prefer "append" for adding to an existing note — writes are atomic but NOT undoable.',
+    'Create or update a note. mode "create" (default) refuses to overwrite an existing note; "append" adds to the end (creating it if absent); "overwrite" replaces it. Prefer "append" or edit_note for changing an existing note, and pass expectedRevision before an overwrite. Writes are atomic but NOT undoable.',
     {
       path: z
         .string()
@@ -160,6 +175,7 @@ export function registerNoteTools(server: McpServer) {
         .enum(['create', 'append', 'overwrite'])
         .optional()
         .describe('Write mode (default: create)'),
+      expectedRevision,
     },
     {
       readOnlyHint: false,
@@ -167,16 +183,18 @@ export function registerNoteTools(server: McpServer) {
       idempotentHint: false,
       openWorldHint: false,
     },
-    async ({ path, content, mode }) =>
+    async ({ path, content, mode, expectedRevision }) =>
       withVault((root) => {
-        const note = writeNote(root, path, content, mode ?? 'create');
-        return `Wrote ${note.path} (${mode ?? 'create'}).`;
+        const note = writeNote(root, path, content, mode ?? 'create', {
+          expectedRevision,
+        });
+        return written(`Wrote ${note.path} (${mode ?? 'create'}).`, note);
       }),
   );
 
   server.tool(
     'edit_note',
-    'Surgically edit an existing note: replace an exact string with another, leaving the rest of the file untouched. Prefer this over write_note "overwrite" for changing part of a note — overwrite rewrites the whole file. oldString must occur exactly once (include surrounding context to make it unique) unless replaceAll is true. Atomic but NOT undoable.',
+    'Surgically edit an existing note: replace an exact string with another, leaving the rest of the file untouched. Prefer this over write_note "overwrite" for changing part of a note, since overwrite rewrites the whole file. oldString must occur exactly once (include surrounding context to make it unique) unless replaceAll is true. Atomic but NOT undoable.',
     {
       path: z
         .string()
@@ -191,6 +209,7 @@ export function registerNoteTools(server: McpServer) {
         .boolean()
         .optional()
         .describe('Replace every occurrence of oldString (default: false)'),
+      expectedRevision,
     },
     {
       readOnlyHint: false,
@@ -198,7 +217,7 @@ export function registerNoteTools(server: McpServer) {
       idempotentHint: false,
       openWorldHint: false,
     },
-    async ({ path, oldString, newString, replaceAll }) =>
+    async ({ path, oldString, newString, replaceAll, expectedRevision }) =>
       withVault((root) => {
         const note = editNote(
           root,
@@ -206,8 +225,9 @@ export function registerNoteTools(server: McpServer) {
           oldString,
           newString,
           replaceAll ?? false,
+          { expectedRevision },
         );
-        return `Edited ${note.path}.`;
+        return written(`Edited ${note.path}.`, note);
       }),
   );
 }
