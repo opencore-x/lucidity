@@ -1,4 +1,5 @@
 import { reminderDeliveries, reminderDevices, tasks, taskOccurrences, notifications, commentMentions, webhookAutomations, eq, and, isNull, sql } from '@lucidity/db';
+import { TASK_REMINDER_CATEGORY } from '@lucidity/shared';
 import { db } from './db.js';
 import { assertTaskAccess } from './authz.js';
 import { isAppError } from './errors.js';
@@ -112,8 +113,11 @@ export async function runReminderSweep(transport: ReminderTransport = expoTransp
       // Keep source content out of a queued push after an offline account switch.
       body: mention ? 'Someone mentioned you in a task comment.' : 'You have a task reminder.',
       channelId: mention ? 'task-mentions' : 'task-reminders',
+      // Complete and Snooze act on this reminder time, for this account only.
+      ...(mention ? {} : { categoryId: TASK_REMINDER_CATEGORY }),
       data: { taskId: task.id, occurrenceId: job.occurrenceId, deliveryId: id,
-        ...(mention ? { commentId: mention.commentId, notificationId: mention.id } : {}) },
+        ...(mention ? { commentId: mention.commentId, notificationId: mention.id }
+          : { reminderAt: job.scheduledAt.toISOString(), accountId: device.userId }) },
     }, transport);
   }
   if (!signal?.aborted) await checkReminderReceipts(transport);

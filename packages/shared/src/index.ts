@@ -8,6 +8,7 @@ export * from './githubContributions.js';
 export * from './projectCapture.js';
 export * from './taskActivity.js';
 export * from './recurrence.js';
+export * from './reminderActions.js';
 export * from './taskSync.js';
 export * from './vault-search.js';
 export * from './journal-vault.js';
