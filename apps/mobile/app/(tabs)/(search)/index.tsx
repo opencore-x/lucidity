@@ -43,6 +43,7 @@ import {
 import { useColorScheme } from '@/hooks/useColorScheme';
 import { layout } from '@/lib/layout';
 import { COLORS } from '@/lib/theme';
+import { useIsLargeScreen, READABLE_CONTENT_WIDTH } from '@/lib/responsive';
 import { UserMenu } from '@/components/user-menu';
 import { HeaderGlassButton } from '@/components/native/HeaderGlassButton';
 import { SwipeableTaskRow } from '@/components/native/SwipeableTaskRow';
@@ -149,6 +150,9 @@ export default function TasksScreen() {
   const { scrollModifier, headerTitle } = useCollapsingTitle('Tasks');
   const router = useRouter();
   const { width: windowWidth } = useWindowDimensions();
+  const largeScreen = useIsLargeScreen();
+  // Center the list + composer into a readable column on a wide iPad; no-op on a phone (#304).
+  const gutter = largeScreen ? Math.max(0, (windowWidth - READABLE_CONTENT_WIDTH) / 2) : 0;
 
   // `query` holds the *committed* (debounced) search text used for filtering.
   // The native search bar is uncontrolled — it draws its own text — so we never
@@ -349,9 +353,9 @@ export default function TasksScreen() {
    * 82pt with a 16pt sliver of Milestones showing.
    */
   const tileSize = React.useMemo(() => {
-    const rowWidth = windowWidth - LIST_CARD_INSET * 2;
+    const rowWidth = windowWidth - gutter * 2 - LIST_CARD_INSET * 2;
     const fullPitch = squircleFootprint(SQUIRCLE_SIZE) + SQUIRCLE_GAP;
-    // Wide enough for the lot (iPad) — no peek to buy, and the row matches the Dashboard exactly.
+    // Wide enough for the lot: no peek to buy, and the row matches the Dashboard exactly.
     if (destinations.length * fullPitch - SQUIRCLE_GAP <= rowWidth) return SQUIRCLE_SIZE;
 
     // `ceil`, not `floor`: we want the smallest tile count whose share is *at most* full size.
@@ -362,7 +366,7 @@ export default function TasksScreen() {
       Math.max(1, Math.ceil((rowWidth - PEEK) / fullPitch))
     );
     return Math.floor((rowWidth - PEEK) / visible - SQUIRCLE_GAP - SQUIRCLE_PADDING * 2);
-  }, [windowWidth, destinations.length]);
+  }, [windowWidth, gutter, destinations.length]);
 
   // Native iOS search bar (UISearchController) rendered in the nav area via the Stack header.
   //
@@ -467,7 +471,10 @@ export default function TasksScreen() {
       <Host style={{ flex: 1 }} colorScheme={scheme}>
           <ZStack
             alignment="bottom"
-            modifiers={[frame({ maxWidth: Infinity, maxHeight: Infinity })]}>
+            modifiers={[
+              frame({ maxWidth: Infinity, maxHeight: Infinity }),
+              padding({ horizontal: gutter }),
+            ]}>
             <List
               modifiers={[
                 ...(scrollModifier ? [scrollModifier] : []),

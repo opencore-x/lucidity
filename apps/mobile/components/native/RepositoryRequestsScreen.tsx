@@ -11,7 +11,7 @@ import { useColorScheme } from '@/hooks/useColorScheme';
 import { COLORS } from '@/lib/theme';
 import { RNMonogram } from './RNMonogram';
 import { HeaderGlassButton } from './HeaderGlassButton';
-import { NATIVE_FONTS } from '@/lib/fonts';
+import { HEADER_FONT } from '@/lib/headerConfig';
 
 function Action({ title, onPress, disabled = false, variant = 'text' }: { title: string; onPress: () => void; disabled?: boolean; variant?: 'filled' | 'outlined' | 'text' }) {
   const { colorScheme } = useColorScheme();
@@ -121,7 +121,7 @@ export default function RepositoryRequestsScreen() {
       title: detail ? 'Review request' : compose ? 'New request' : 'Repository requests',
       headerBackButtonDisplayMode: 'minimal', headerLargeTitle: false, headerTransparent: false,
       headerShadowVisible: false, headerStyle: { backgroundColor: colors.background },
-      headerTintColor: colors.foreground, headerTitleStyle: { fontFamily: NATIVE_FONTS.bold },
+      headerTintColor: colors.foreground, headerTitleStyle: { fontFamily: HEADER_FONT },
       contentStyle: { backgroundColor: colors.background },
       headerLeft: detail || compose ? () => <HeaderGlassButton systemImage="chevron.left" accessibilityLabel="Back to requests" disabled={state.busy}
         onPress={() => { state.clearMutationError(); setSelected(undefined); setCompose(false); }} /> : undefined,
