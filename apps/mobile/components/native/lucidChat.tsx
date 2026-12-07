@@ -18,6 +18,7 @@ import { useQueuedMessageEditing } from '@/hooks/useQueuedMessageEditing';
 import { useOutboxQueue } from '@/hooks/useOutboxQueue';
 import { canResendTurn, isActiveTurn, isPendingTurn, isQueuedTurn, transcriptMessages } from '@/lib/chat-transcript';
 import { QueueStrip } from '@/components/native/queued-messages';
+import { DecisionDock, DecisionProvider, DecisionSheets, DecisionSummary, useDecisionComposer } from '@/components/native/decisions';
 import * as React from 'react';
 import {
   View,
@@ -735,7 +736,7 @@ const LucidBubble = React.memo(function LucidBubble({
   onReview?: (requestId: string) => void;
 }) {
   const hasTools = !!msg.tools && msg.tools.length > 0;
-  const hasBody = !!msg.text || hasTools || !!msg.approvals?.length || !!msg.artifacts?.length || !!msg.attachments?.length;
+  const hasBody = !!msg.text || hasTools || !!msg.approvals?.length || !!msg.artifacts?.length || !!msg.attachments?.length || !!msg.decisions?.length;
   const working = msg.state === 'streaming';
   // A turn that ended abnormally (connection dropped, cut off, or a real error) — its partial
   // content is rendered normally (markdown), followed by a calm TurnStatus line.
@@ -829,6 +830,7 @@ const LucidBubble = React.memo(function LucidBubble({
           </UIText>
         ) : null}
         {msg.text ? <MarkdownView content={revealed} dark={dark} /> : null}
+        {msg.decisions?.length ? <DecisionSummary sets={msg.decisions} scheme={dark ? 'dark' : 'light'} /> : null}
         {msg.attachments?.length ? <RNHostView matchContents><ChatAttachments attachments={msg.attachments} requestId={msg.attachmentRequestId ?? msg.requestId} computerId={msg.attachmentComputerId} dark={dark} /></RNHostView> : null}
         {msg.artifacts?.length ? (
           // Keep attachment taps out of the transcript's reveal-composer gesture.
@@ -1080,6 +1082,9 @@ export function ChatSurface({
 }) {
   const internalComposerRef = React.useRef<LucidComposerHandle>(null);
   const composerRef = externalComposerRef ?? internalComposerRef;
+  const conversationKey = draftKey ?? (composerRole === 'chat' ? 'chat' : 'code');
+  const decisionSets = React.useMemo(() => messages.flatMap((message) => message.decisions ?? []), [messages]);
+  const decisions = useDecisionComposer(conversationKey, decisionSets);
   const { editing, edit } = useQueuedMessageEditing({
     messages,
     draftKey: draftKey ?? (composerRole === 'chat' ? 'chat' : 'code'),
@@ -1112,7 +1117,8 @@ export function ChatSurface({
   // settle (even scrolled far up) returns them. It only ever translates + `disabled`s the column,
   // never fades it, because opacity/scaleEffect on a SwiftUI Menu breaks its tap target.
   const [hideFabs, setFabHidden] = React.useState(false);
-  const fabHidden = !wide && hideFabs;
+  // A decision card sits where the floating buttons are, so they leave while one is open.
+  const fabHidden = (!wide && hideFabs) || decisions.cardOpen;
   React.useEffect(() => {
     if (wide) {
       setComposerHidden(false);
@@ -1318,6 +1324,7 @@ export function ChatSurface({
 
   return (
     <Host style={{ flex: 1 }} colorScheme={scheme}>
+      <DecisionProvider conversation={conversationKey} sets={decisionSets}>
       <ZStack alignment="bottom" modifiers={[frame({ maxWidth: Infinity, maxHeight: Infinity })]}>
         {/* This modifier list must keep the SAME LENGTH for the surface's whole life. A modifier
             that spreads in and out rebuilds the ScrollView on the SwiftUI side, and an `RNHostView`
@@ -1515,6 +1522,7 @@ export function ChatSurface({
                     setComposerHeight((h) => (Math.abs(h - height) > 1 ? height : h));
                   }),
                 ]}>
+                {readOnly || transcriptOverride ? null : <DecisionDock scheme={scheme} keyboardUp={keyboardUp} />}
                 {/* Keep Stop reachable when the keyboard covers navigation or no navbar exists. */}
                 <QueueStrip
                   messages={queue.messages}
@@ -1528,8 +1536,8 @@ export function ChatSurface({
                 <LucidComposer
                   ref={composerRef}
                   disabled={editing}
-                  placeholder={placeholder ?? ''}
-                  onSubmit={onSubmit ?? (() => {})}
+                  placeholder={decisions.placeholder ?? placeholder ?? ''}
+                  onSubmit={(text, images, later) => onSubmit?.(decisions.prepare(text), images, later)}
                   onSteer={onSteer}
                   onStop={sending && !stopInNavbar ? onStop : undefined}
                   onChangeText={onChangeText}
@@ -1605,7 +1613,9 @@ export function ChatSurface({
             now rides in the left fab column (see <JumpToNewestFab>): floated separately it sat over
             the composer whenever the keyboard was up — the composer rises with the keys, this
             didn't — and it kept its own copy of the bar-lift geometry to do it. */}
+        {readOnly ? null : <DecisionSheets scheme={scheme} composerRef={composerRef} />}
       </ZStack>
+      </DecisionProvider>
     </Host>
   );
 }

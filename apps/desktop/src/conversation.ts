@@ -1,4 +1,4 @@
-import { ChatAttachmentSchema, withAttachment, applyTurnTiming, PROVIDER_ERROR_KINDS } from '@lucidity/shared';
+import { ChatAttachmentSchema, withAttachment, applyTurnTiming, PROVIDER_ERROR_KINDS, DecisionSetSchema, withDecisions, type DecisionSet } from '@lucidity/shared';
 import { sessionProvider, type HarnessImage, type WorkspaceRun, type WorkspaceSnapshot } from '@lucidity/shared';
 import type { ToolMark } from '@lucidity/shared/chat-activity';
 import type { Approval, Message, Provider, QueuedPrompt, TurnStatus } from './protocol.js';
@@ -119,6 +119,7 @@ export function conversationView(workspaceId: string, runs: ConversationRun[], l
     const pending = new Map<string, Approval>();
     let tools: ToolMark[] = [];
     let attachments: import('@lucidity/shared').ChatAttachment[] = [];
+    let decisions: DecisionSet[] = [];
     let userAttachments = run.attachments;
     const segments: Message[] = [];
     const fallbackSeq = Number(run.frames.slice().reverse().find(frame => !['done', 'error', 'cancelled'].includes(String(frame.type)))?.seq ?? 0);
@@ -129,12 +130,12 @@ export function conversationView(workspaceId: string, runs: ConversationRun[], l
       while (nextInstruction < instructions.length && (instructions[nextInstruction].afterSeq ?? fallbackSeq) < seq) {
         const instruction = instructions[nextInstruction++];
         const agentHandoff = instruction.agentHandoff ?? runsById.get(instruction.id)?.agentHandoff;
-        if (text || tools.length || attachments.length) segments.push({ id: `${run.requestId}:before:${instruction.id}`, role: 'assistant',
-          text, tools, ...(attachments.length ? { attachments, attachmentRequestId: run.requestId } : {}), provider, at: timestamp(run.requestId), live: false, canReply: run.terminated && !!text.trim() });
+        if (text || tools.length || attachments.length || decisions.length) segments.push({ id: `${run.requestId}:before:${instruction.id}`, role: 'assistant',
+          text, tools, ...(attachments.length ? { attachments, attachmentRequestId: run.requestId } : {}), ...(decisions.length ? { decisions } : {}), provider, at: timestamp(run.requestId), live: false, canReply: run.terminated && !!text.trim() });
         segments.push({ id: `${instruction.id}:user`, role: 'user', canReply: run.terminated,
           ...userContent(instruction, run.requestId, instruction.id),
           ...(agentHandoff ? { text: agentHandoff.message, agentHandoff } : {}), at: timestamp(instruction.id) });
-        text = ''; tools = []; attachments = [];
+        text = ''; tools = []; attachments = []; decisions = [];
       }
     };
     for (const frame of run.frames) {
@@ -151,6 +152,10 @@ export function conversationView(workspaceId: string, runs: ConversationRun[], l
       if (frame.type === 'attachment') {
         const ref = ChatAttachmentSchema.safeParse(frame.attachment);
         if (ref.success) attachments = withAttachment(attachments, ref.data);
+      }
+      if (frame.type === 'decisions') {
+        const set = DecisionSetSchema.safeParse(frame.set);
+        if (set.success) decisions = withDecisions(decisions, set.data);
       }
       if (frame.type === 'code_result') changes = lineChanges(frame.changes);
       if (frame.type === 'compaction') compacting = frame.phase === 'start';
@@ -206,7 +211,7 @@ export function conversationView(workspaceId: string, runs: ConversationRun[], l
     } else {
       if (run.prompt) messages.push({ id: `${run.requestId}:user`, role: 'user', canReply: run.terminated, replyTo: run.replyTo, ...userContent({ ...run, attachments: userAttachments }, run.requestId), ...(run.agentHandoff ? { text: run.agentHandoff.message, agentHandoff: run.agentHandoff } : {}), at });
       messages.push(...segments);
-      if (!waiting && queueAction !== 'steer') messages.push({ id: `${run.requestId}:reply`, role: 'assistant', text, ...(attachments.length ? { attachments, attachmentRequestId: run.requestId } : {}), provider, at, ...timing, canReply: run.terminated && !!text.trim(),
+      if (!waiting && queueAction !== 'steer') messages.push({ id: `${run.requestId}:reply`, role: 'assistant', text, ...(attachments.length ? { attachments, attachmentRequestId: run.requestId } : {}), ...(decisions.length ? { decisions } : {}), provider, at, ...timing, canReply: run.terminated && !!text.trim(),
         compacting: !run.terminated && state === 'running' && compacting,
         live: !run.terminated && state === 'running', stopped: state === 'cancelled', tools, changes });
       if (failure) messages.push({ id: `${run.requestId}:error`, role: 'notice', text: failure, at, ...(failureInfo ? { failure: failureInfo, provider } : {}) });

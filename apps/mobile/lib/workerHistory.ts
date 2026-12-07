@@ -1,4 +1,4 @@
-import { ChatAttachmentSchema, withAttachment, applyTurnTiming, providerFailureFromFrame } from '@lucidity/shared';
+import { ChatAttachmentSchema, DecisionSetSchema, withAttachment, withDecisions, applyTurnTiming, providerFailureFromFrame } from '@lucidity/shared';
 import { CodingProgressSchema, ArtifactSchema, withArtifact } from '@lucidity/shared';
 import { compactDiff, type DiffChanges } from './diffChanges';
 import type { WorkspaceRun, WorkspaceSnapshot } from '@lucidity/shared';
@@ -76,6 +76,10 @@ export function workerRunMessages(
     if (frame.type === 'attachment') {
       const parsed = ChatAttachmentSchema.safeParse(frame.attachment);
       if (parsed.success) message.attachments = withAttachment(message.attachments, parsed.data);
+    }
+    if (frame.type === 'decisions') {
+      const parsed = DecisionSetSchema.safeParse(frame.set);
+      if (parsed.success) message.decisions = withDecisions(message.decisions, parsed.data);
     }
     if (frame.type === 'artifact') {
       const parsed = ArtifactSchema.safeParse(frame.artifact);

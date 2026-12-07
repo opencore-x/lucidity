@@ -48,6 +48,7 @@ export interface Message {
   images?: MessageImage[];
   attachments?: import('@lucidity/shared').ChatAttachment[];
   attachmentRequestId?: string;
+  decisions?: import('@lucidity/shared').DecisionSet[];
   shell?: ShellCommand;
   fileNames?: string[];
   agentHandoff?: import('@lucidity/shared').AgentHandoff;

@@ -1,6 +1,6 @@
 import { applyTurnTiming, providerFailureFromFrame } from '@lucidity/shared';
 import { compactDiff } from './diffChanges';
-import { withArtifact, withAttachment, type HarnessStreamEvent } from '@lucidity/shared';
+import { withArtifact, withAttachment, withDecisions, type HarnessStreamEvent } from '@lucidity/shared';
 import type { AskMessage } from '@/hooks/useLucidAsk';
 
 /** Unidentified output waits for canonical history instead of entering the wrong chat. */
@@ -33,7 +33,7 @@ export function observeTurn(
       'delta',
       'session',
       'tool_call',
-      'artifact', 'attachment',
+      'artifact', 'attachment', 'decisions',
       'done',
       'error',
       'cancelled',
@@ -65,6 +65,7 @@ export function observeTurn(
   if (['done', 'error', 'cancelled'].includes(event.type)) message.compacting = false;
   if (event.type === 'delta') message.text += event.text;
   if (event.type === 'attachment') message.attachments = withAttachment(message.attachments, event.attachment);
+  if (event.type === 'decisions') message.decisions = withDecisions(message.decisions, event.set);
   if (event.type === 'artifact') message.artifacts = withArtifact(message.artifacts, event.artifact);
   if (event.type === 'done')
     message = { ...message, text: event.text || message.text, state: 'done', approvals: undefined };

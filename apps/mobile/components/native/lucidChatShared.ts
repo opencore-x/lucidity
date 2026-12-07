@@ -136,7 +136,7 @@ export function messagesToMarkdown(messages: AskMessage[]): string {
     // Skip an in-flight / cut-off placeholder with nothing to show yet.
     const inflightOrCutOff =
       msg.state === 'streaming' || msg.state === 'interrupted' || msg.state === 'incomplete';
-    if (inflightOrCutOff && !msg.text && !hasTools && !msg.artifacts?.length) continue;
+    if (inflightOrCutOff && !msg.text && !hasTools && !msg.artifacts?.length && !msg.decisions?.length) continue;
 
     // A seam, not a turn. Blocks are already joined by a rule below, so this is just the line
     // that says what the break was, and whoever pastes the log knows the halves were separate

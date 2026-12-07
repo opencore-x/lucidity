@@ -1,4 +1,4 @@
-import { withAttachment, type ChatAttachment, type ProviderFailure } from '@lucidity/shared';
+import { withAttachment, withDecisions, type ChatAttachment, type DecisionSet, type ProviderFailure } from '@lucidity/shared';
 import { hasTurnBody, needsReplyRecovery, restoreCachedTurn } from '@/lib/turnRecovery';
 import { applyTurnTiming } from '@lucidity/shared';
 import { attachmentEcho } from '@/lib/attachmentPayload';
@@ -16,6 +16,7 @@ import * as React from 'react';
 import { uuidv7 } from 'uuidv7';
 import { trackDelivery, type Attempt, type DispatchContext, type OutboxItem } from '@/lib/outbox';
 import { useOutboxStore, isSaved } from '@/stores/outboxStore';
+import { useDecisionStore } from '@/stores/decisionStore';
 import { useOutbox, uploadSaved, queuesFor } from '@/hooks/useOutbox';
 import { useAutomationStore } from '@/stores/automationStore';
 import { Alert, AppState } from 'react-native';
@@ -64,6 +65,8 @@ export interface AskMessage {
   progress?: import('@lucidity/shared').CodingProgress;
   artifacts?: Artifact[];
   attachments?: ChatAttachment[];
+  /** Decision cards the agent sent with this reply. */
+  decisions?: DecisionSet[];
   attachmentComputerId?: string;
   attachmentRequestId?: string;
   observed?: boolean;
@@ -353,6 +356,7 @@ function useLucidAskState() {
     void useComputerStore.getState().activate(accountId);
     void useComputerDraftStore.getState().activate(accountId);
     void useOutboxStore.getState().activate(accountId);
+    void useDecisionStore.getState().activate(accountId);
     void useDaemonConfigStore.getState().activate(accountId);
   }, [accountId]);
 
@@ -667,6 +671,10 @@ function useLucidAskState() {
           const computerId = useComputerStore.getState().presence?.computer?.id;
           patch(m => { const r = prep(m); return { ...r, attachments: withAttachment(r.attachments, attachment),
             attachmentComputerId: computerId, state: 'streaming', lastSeq: seq ?? r.lastSeq }; });
+        },
+        onDecisions: (set, seq) => {
+          flush();
+          patch(m => { const r = prep(m); return { ...r, decisions: withDecisions(r.decisions, set), state: 'streaming', lastSeq: seq ?? r.lastSeq }; });
         },
         onArtifact: (artifact, seq) => {
           flush();
@@ -1187,7 +1195,7 @@ function useLucidAskState() {
         : stoppableTurn(messages, runningRef.current[session]);
       if (!running?.requestId) return;
       const sinceSeq = running.lastSeq ?? 0;
-      const hasBody = !!running.text || !!running.tools?.length || !!running.artifacts?.length;
+      const hasBody = !!running.text || !!running.tools?.length || !!running.artifacts?.length || !!running.decisions?.length;
       client.stop(running.requestId, {
         sinceSeq,
         cb: makeCallbacks(session, running.id, { resetOnFirstFrame: sinceSeq === 0 && hasBody }),

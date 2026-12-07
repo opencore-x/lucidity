@@ -87,6 +87,7 @@ const STREAM_EVENT_TYPES = new Set([
   'tool_call',
   'artifact',
   'attachment',
+  'decisions',
   'compaction',
   'done',
   'code_result',
@@ -246,7 +247,7 @@ function sendStreamEvent(
     send({ type: 'session', requestId, sessionId: ev.sessionId });
   else if (ev.type === 'delta')
     send({ type: 'delta', requestId, text: ev.text });
-  else if (ev.type === 'tool_call' || ev.type === 'attachment' || ev.type === 'compaction')
+  else if (ev.type === 'tool_call' || ev.type === 'attachment' || ev.type === 'decisions' || ev.type === 'compaction')
     send({ ...ev, requestId });
   else
     send({

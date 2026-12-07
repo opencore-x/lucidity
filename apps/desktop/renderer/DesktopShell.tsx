@@ -20,7 +20,7 @@ export function DesktopShell({ accountId }: { accountId: string }) {
     setMode(next); setVisited(current => new Set([...current, next]));
     try { localStorage.setItem(`desktop-mode:${accountId}`, next); } catch { /* current mode still works */ }
   };
-  return <AccountProfileProvider accountId={accountId}><App active={mode === 'code'} onActivateCode={() => select('code')}
+  return <AccountProfileProvider accountId={accountId}><App accountId={accountId} active={mode === 'code'} onActivateCode={() => select('code')}
     modeSwitcher={(openSettings) => <div className="mode-navigation">
       <nav className="mode-switcher" aria-label="Workspace mode">{modes.map(([key, label, Icon]) =>
         <button key={key} aria-pressed={mode === key} onClick={() => select(key)}><Icon size={key === 'chat' ? 14 : 15} /><span>{label}</span>{key === 'chat' && unread > 0 && <span className="chat-mode-unread" aria-label={`${unread} unread messages`}>{unread > 99 ? '99+' : unread}</span>}</button>)}</nav>

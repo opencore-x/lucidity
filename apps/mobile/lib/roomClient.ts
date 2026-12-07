@@ -4,6 +4,7 @@ import { FileUploadReceiptSchema, type FileUploadCommand, type FileUploadReceipt
 import { WorkspaceSnapshotSchema, type WorkspaceSnapshot as WorkspaceUpdateSnapshot, CodingProgressSchema, type CodingProgress } from '@lucidity/shared';
 import { attachmentPayload } from './attachmentPayload';
 import { ArtifactSchema, type Artifact } from '@lucidity/shared';
+import { DecisionSetSchema, type DecisionSet } from '@lucidity/shared';
 import type { DiffChanges } from './diffChanges';
 import { perf } from './perfMeter';
 import {
@@ -213,6 +214,7 @@ export interface AskCallbacks {
   onVideoUpload?: (receipt: VideoUploadReceipt) => void;
   onAttachments?: (attachments: ChatAttachment[], requestId: string) => void;
   onAttachment?: (attachment: ChatAttachment, seq?: number) => void;
+  onDecisions?: (set: DecisionSet, seq?: number) => void;
   onAttachmentRead?: (result: AttachmentReadResult) => void;
   onArtifact?: (artifact: Artifact, seq?: number) => void;
   onWorkspaces?: (snapshot: import('@lucidity/shared').WorkspaceSnapshot) => void;
@@ -381,6 +383,7 @@ function asStreamEvent(m: Record<string, unknown>): HarnessStreamEvent | null {
   if (t === 'coding_progress' && !CodingProgressSchema.safeParse(m.progress).success) return null;
   if (t === 'compaction' && m.phase !== 'start' && m.phase !== 'end') return null;
   if (t === 'attachment' && !ChatAttachmentSchema.safeParse(m.attachment).success) return null;
+  if (t === 'decisions' && !DecisionSetSchema.safeParse(m.set).success) return null;
   if (t === 'accepted' && !HarnessStreamEventSchema.safeParse(m).success) return null;
   if (t === 'artifact' && !ArtifactSchema.safeParse(m.artifact).success) return null;
   if (
@@ -395,7 +398,7 @@ function asStreamEvent(m: Record<string, unknown>): HarnessStreamEvent | null {
       t === 'done' ||
       t === 'error' ||
       t === 'tool_call' ||
-      t === 'artifact' || t === 'attachment' ||
+      t === 'artifact' || t === 'attachment' || t === 'decisions' ||
       t === 'code_result' ||
       t === 'clone_result' ||
       t === 'cancelled')
@@ -1855,7 +1858,7 @@ export class LucidRoomClient {
     if (
       ev.type === 'delta' ||
       ev.type === 'tool_call' ||
-      ev.type === 'artifact' || ev.type === 'attachment' ||
+      ev.type === 'artifact' || ev.type === 'attachment' || ev.type === 'decisions' ||
       ev.type === 'code_result' ||
       ev.type === 'clone_result'
     )
@@ -1887,6 +1890,9 @@ export class LucidRoomClient {
     } else if (ev.type === 'attachment') {
       this.clearTimeout(ev.requestId);
       cb.onAttachment?.(ev.attachment, seq);
+    } else if (ev.type === 'decisions') {
+      this.clearTimeout(ev.requestId);
+      cb.onDecisions?.(ev.set, seq);
     } else if (ev.type === 'artifact') {
       this.clearTimeout(ev.requestId);
       cb.onArtifact?.(ev.artifact, seq);
