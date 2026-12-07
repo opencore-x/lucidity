@@ -56,8 +56,10 @@ The floating worktree and menu buttons on the Code screen sit where the card goe
 
 The owner said to build and to decide the open questions from the taste notes. Chosen that way, not confirmed: marked choices can be applied before the end, but only from the review, which shows what will change first; and the list arrives with nothing ticked.
 
-How it works: an agent in a coding chat calls the `present_decisions` MCP tool (`packages/mcp-server/src/tools/decisions.ts`). The format and the marking rules are in `packages/shared/src/decisions.ts`, shared by every client. The daemon carries the set like an attachment, each client keeps the marks on the device, and Apply is the only step that changes a task. iOS is in `apps/mobile/components/native/decisions.tsx`.
+How it works: an agent in a coding chat calls the `present_decisions` MCP tool (`packages/mcp-server/src/tools/decisions.ts`). The format and the marking rules are in `packages/shared/src/decisions.ts`, shared by every client. The daemon carries the set like an attachment, each client keeps the marks on the device, and Apply is the only step that changes a task. What Apply and Undo do is in `packages/shared/src/decisionApply.ts`, so it is the same everywhere. iOS is in `apps/mobile/components/native/decisions.tsx`, desktop in `apps/desktop/renderer/Decision*.tsx`.
 
 Not built yet: swiping the card, Android, a typed message that changes a card, and anything other than completing tasks as an effect. To reuse the cards elsewhere, add an effect to the shared format and its apply step on each client.
 
-Nothing has been seen running on a phone or simulator.
+Desktop has the same flow, with keys 1 to 3, S, U and L while the card has focus. Its review covers every group in the set, while the phone reviews one group at a time. It is dark only, like the rest of the desktop app.
+
+Nothing has been seen running on a phone or simulator. Desktop was checked in a browser against fixtures (`apps/desktop/scripts/decision-check.mjs`), not in the installed app.
