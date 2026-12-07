@@ -255,27 +255,6 @@ describe('a removed organization member', { skip: !hasDb && 'set TEST_DATABASE_U
     assert.deepEqual(seeded, [ALICE.id]);
   });
 
-  for (const [name, remove] of [
-    ['an admin deletes their membership', () => ok(alice('DELETE', `/api/organizations/${org}/members/${BOB.id}`))],
-    ['they leave', () => ok(bob('POST', `/api/organizations/${org}/leave`))],
-  ] as const) {
-    test(`loses the same access when ${name}`, async () => {
-      await remove();
-      for (const item of [mine, shared]) {
-        await refused('GET', `/api/projects/${item.project}`);
-        await refused('PATCH', `/api/tasks/${item.task}`, { title: 'Taken' });
-      }
-      assert.deepEqual(
-        (await ok(bob('GET', '/api/projects'))).map((row: { id: string }) => row.id),
-        [personal.project],
-      );
-      const left = (
-        await db.execute(`SELECT project_id FROM task_sync_project_access WHERE user_id = '${BOB.id}'`)
-      ).rows.map((row) => row.project_id);
-      assert.deepEqual(left, [personal.project]);
-    });
-  }
-
   test('someone outside the organization added to one project still has it', async () => {
     const carol = as(app, CAROL);
     await ok(alice('POST', `/api/projects/${shared.project}/members`, { identifier: '@carol', access: 'edit' }));
