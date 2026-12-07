@@ -254,6 +254,11 @@ test('worktree gateway authenticates, validates, and durably acknowledges withou
   assert.equal((await response.json()).operation.state, 'waiting');
   assert.equal(workspaces.list()[0]?.state, 'ready');
   assert.equal((await (await send({ action: 'list' })).json()).operations[0].id, request.id);
+  const found = await (await send({ action: 'list', workerId })).json() as { nextWorkerId: string; workers: object[] };
+  assert.deepEqual(found.workers.map(worker => Object.keys(worker).includes('brief')), [false]);
+  assert.ok(found.nextWorkerId);
+  assert.deepEqual((await (await send({ action: 'list', archived: true })).json()).workers, []);
+  assert.equal((await send({ action: 'list', offset: -1 })).status, 400);
   await admission.pause();
   assert.equal((await send({ ...request, id: uuidv7() })).status, 400);
 });

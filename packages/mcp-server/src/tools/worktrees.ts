@@ -22,10 +22,17 @@ export function registerWorktreeTools(server: McpServer) {
       }
     });
   server.tool('get_worktrees',
-    'List Lucidity worktrees on this computer, their exact checkout paths and durable creation/archive/delete receipts. Returns nextWorkerId for create_worktree. Match the current checkout path before changing its lifetime. Use again to inspect an uncertain result; do not assume a timed out tool call failed.',
-    {}, async () => {
+    'List Lucidity worktrees on this computer with their exact checkout paths, newest first, and recent creation/archive/delete receipts. Returns nextWorkerId for create_worktree. ' +
+    'Lists unarchived worktrees a page at a time: pass nextOffset back as offset, or archived=true for archived ones. ' +
+    'To find one, pass path (an exact checkout path, such as your working directory) or worker_id; this also returns its receipts, including after it is archived or deleted. ' +
+    'Match the current checkout path before changing its lifetime. Use again to inspect an uncertain result; do not assume a timed out tool call failed.',
+    { path: z.string().max(4096).optional(), worker_id: z.string().uuid().optional(), repo_id: z.string().max(300).optional(),
+      archived: z.boolean().optional(), offset: z.number().int().min(0).optional() },
+    { readOnlyHint: true, openWorldHint: false },
+    async ({ path, worker_id, repo_id, archived, offset }) => {
       try {
-        return { content: [{ type: 'text' as const, text: JSON.stringify(await localDaemonRequest('worktrees', { action: 'list' })) }] };
+        const result = await localDaemonRequest('worktrees', { action: 'list', path, workerId: worker_id, repoId: repo_id, archived, offset });
+        return { content: [{ type: 'text' as const, text: JSON.stringify(result) }] };
       } catch (error) {
         return localDaemonToolError(error);
       }
@@ -33,7 +40,7 @@ export function registerWorktreeTools(server: McpServer) {
   server.tool('create_worktree',
     'When the user asks to create or delegate work in a new Lucidity worktree, create one in a configured repository using its normal base and setup. ' +
     'Use nextWorkerId from get_worktrees as worker_id. Reuse that ID and identical input after a timeout, never create a replacement blindly. ' +
-    'Omit title for the next automatic Worktree number. Creation and setup may still be running; inspect get_worktrees and list_agents. ' +
+    'Omit title for the next automatic Worktree number. Creation and setup may still be running; inspect get_worktrees with this worker_id, and list_agents. ' +
     'Once listed, send_agent_message can start its first conversation. This tool does not send a prompt, change repository settings or start an agent.',
     { repo_id: z.string().min(1).max(300), worker_id: z.string().uuid().regex(/^[a-f0-9]{8}-[a-f0-9]{4}-7[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/i),
       title: z.string().trim().min(1).max(120).optional() },

@@ -19,6 +19,7 @@ import {
   assertOrgRole,
   assertProjectAccess,
   assertProjectOwner,
+  orgRoleFor,
   resolveProjectAccessLevels,
 } from '../lib/authz.js';
 
@@ -155,13 +156,24 @@ router.patch('/:id', async (c) => {
   // owner-level rights on the project AND membership of the destination.
   if (parsed.data.organizationId !== undefined) {
     const [current] = await db
-      .select({ organizationId: projects.organizationId })
+      .select({ organizationId: projects.organizationId, userId: projects.userId })
       .from(projects)
       .where(eq(projects.id, id));
     if (current && current.organizationId !== parsed.data.organizationId) {
       await assertProjectOwner(user.id, id);
       if (parsed.data.organizationId) {
         await assertOrgRole(user.id, parsed.data.organizationId, 'member');
+      } else if (!(await orgRoleFor(current.userId, current.organizationId))) {
+        // A personal project is its creator's alone, so this would give it back to
+        // someone no longer in the organization and lock the organization out.
+        return c.json(
+          {
+            error:
+              'The person who created this project is not an active member of the organization, so it cannot be made personal.',
+            code: 'CREATOR_NOT_ACTIVE',
+          },
+          409,
+        );
       }
     }
   }

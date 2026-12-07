@@ -40,7 +40,7 @@ import {
   type OrgRole,
 } from '@lucidity/shared';
 import { getCurrentUser } from '../lib/auth.js';
-import { assertOrgRole, orgRoleFor } from '../lib/authz.js';
+import { assertOrgRole, orgRoleFor, removedFromOrg } from '../lib/authz.js';
 import { findOrgByJoinToken } from '../lib/orgJoinLink.js';
 import { forbiddenError, notFoundError } from '../lib/errors.js';
 import { emailConfigured, sendEmail, APP_URL } from '../lib/email.js';
@@ -212,6 +212,8 @@ async function memberCount(organizationId: string): Promise<number> {
   return count;
 }
 
+const ACCESS_REMOVED = 'Your access to this organization was removed. Ask an admin there.';
+
 /**
  * Put someone into an org, or into the queue, depending on how that route is
  * configured. Returns what actually happened so the client can say either
@@ -234,9 +236,7 @@ async function joinOrRequest(
     );
   // A link or a matching domain doesn't undo an admin's removal. The row survives
   // suspension, so without this the insert below does nothing and we report success.
-  if (existing?.suspendedAt) {
-    throw forbiddenError('Your access to this organization was removed. Ask an admin there.');
-  }
+  if (existing?.suspendedAt) throw forbiddenError(ACCESS_REMOVED);
   if (existing) return { status: 'already_member' };
 
   if (mode === 'auto_join') {
@@ -595,6 +595,10 @@ router.post('/invitations/:token/accept', async (c) => {
   if (invitation.expiresAt.getTime() < Date.now()) {
     return c.json({ error: 'That invitation has expired' }, 410);
   }
+
+  // An emailed invitation doesn't undo an admin's removal either. Left pending, so
+  // it still works once an admin restores them.
+  if (await removedFromOrg(user.id, invitation.organizationId)) throw forbiddenError(ACCESS_REMOVED);
 
   const existing = await orgRoleFor(user.id, invitation.organizationId);
   if (!existing) {
