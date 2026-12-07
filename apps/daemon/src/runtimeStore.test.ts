@@ -192,3 +192,27 @@ test('deleting an attachment tombstones agent deliveries, drops its retained byt
     assert.deepEqual(f.store.attachmentBindings(), [{ requestId: request.id, ids: [ids[0]!] }], 'deleted references no longer rebind');
   } finally { f.close(); }
 });
+
+test('the latest session is found newest first without reading older events', () => {
+  const f = fixture();
+  try {
+    const conversation = conversationKey(f.request);
+    const turn = (sessions: Array<string | undefined>) => {
+      const request = { ...f.request, id: uuidv7() };
+      f.store.accept(request);
+      for (const sessionId of sessions) f.store.append(request.id, { type: 'delta', ...(sessionId ? { sessionId } : {}) });
+      return request.id;
+    };
+    const first = turn(['first']);
+    const second = turn(['early', 'second']);
+    const silent = turn([undefined]);
+    assert.equal(f.store.latestSession(conversation), 'second');
+    assert.equal(f.store.latestSession(conversation, first), 'second');
+    assert.equal(f.store.latestSession(conversation, second), undefined);
+    assert.equal(f.store.latestSession(conversation, silent), undefined);
+    // SQLite raises on this row if the lookup ever reads it, so a full scan fails here.
+    (f.store as unknown as { db: { prepare(sql: string): { run(...args: string[]): void } } }).db
+      .prepare('UPDATE events SET frame=? WHERE run_id=?').run('not json', first);
+    assert.equal(f.store.latestSession(conversation), 'second');
+  } finally { f.close(); }
+});
