@@ -20,6 +20,7 @@ import { existingWorkspace } from '../editor/existingWorkspace.js';
 import type { RecallDocument } from '@lucidity/shared';
 import { isGreetingTitle, worktreeTitleSchema } from './workspaceTitle.js';
 import type { AgentMessages } from './agentMessages.js';
+import type { WorktreeRecords } from './worktreeToolAnswer.js';
 
 function imageMetadata(input?: { images?: (HarnessImage | null)[]; imageOnly?: boolean }) {
   return input?.images?.length ? { imageCount: input.images.length,
@@ -148,10 +149,23 @@ export class WorkspaceRegistry {
       operations: this.store.list<SavedOperation>('worktree-operations')
         .filter(op => repoIds.includes(op.repoId)).filter((op, index, all) => op.state === 'waiting' || op.state === 'running' || index >= all.length - 100).map(({ force: _, ...op }) => op) };
   }
-  /** Local tools can match the exact checkout without guessing IDs from branch names. */
-  locations() {
-    return this.store.list<SavedWorker>('workers').filter(w => this.repos().some(r => r.id === w.repoId))
-      .map(w => ({ workerId: w.workerId, repoId: w.repoId, path: w.path }));
+  /**
+   * What local agent tools read. They match the exact checkout without guessing IDs from
+   * branch names, and none of the chat state that makes the app's snapshot large.
+   */
+  toolRecords(): WorktreeRecords {
+    const repoIds = this.repos().map(r => r.id);
+    const known = <T extends { repoId: string }>(items: T[]) => items.filter(item => repoIds.includes(item.repoId));
+    return {
+      repoIds,
+      worktrees: known(this.store.list<SavedWorker>('workers')).map(w => ({
+        workerId: w.workerId, repoId: w.repoId, title: w.title, shortName: w.shortName, state: w.state,
+        setup: this.setups.has(w.workerId) ? 'running' as const : w.setup,
+        branch: w.branch, port: w.port, updatedAt: w.updatedAt, error: w.error, path: w.path,
+      })),
+      operations: known(this.store.list<SavedOperation>('worktree-operations')).map(({ force: _, ...op }) => op),
+      creations: this.creations(),
+    };
   }
   /** Ready worktrees can receive their first turn; discovery itself never starts one. */
   agentConversations() {

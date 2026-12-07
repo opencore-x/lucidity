@@ -1029,6 +1029,9 @@ test('coding stdio exposes worktree tools only when enabled and forwards lifecyc
   assert.deepEqual(bodies, [{ action: 'list' }, { action: 'delete', repoId: args.repo_id, workerId: args.worker_id, id: args.request_id },
     ...[0, 1].map(() => ({ action: 'create', repoId: create.repo_id, workerId: create.worker_id, title: create.title }))]);
   assert.ok((await client.callTool({ name: 'create_worktree', arguments: { ...create, worker_id: 'not-an-id' } })).isError);
+  assert.ok(!(await client.callTool({ name: 'get_worktrees', arguments: {
+    path: '/tmp/checkout', worker_id: create.worker_id, repo_id: 'repo', archived: true, offset: 40 } })).isError);
+  assert.deepEqual(bodies.at(-1), { action: 'list', path: '/tmp/checkout', workerId: create.worker_id, repoId: 'repo', archived: true, offset: 40 });
   assert.ok(!(await client.listTools()).tools.some(tool => tool.name === 'suggest_worktree_title'));
   const scoped = await connect(t, { daemonConfig: config, worktrees: true, titleRequestId: args.request_id });
   assert.ok(!(await scoped.client.callTool({ name: 'suggest_worktree_title', arguments: { title: 'Repair billing checks' } })).isError);
