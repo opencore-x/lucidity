@@ -960,3 +960,10 @@ The tucked-away bar then showed its group name as `Draft pull requ...`, because
 the name, Resume, Review and Close shared one row. Words and buttons now take a
 row each. Count what shares a row at phone width with the keyboard open.
 
+A fifth round replaced those controls with one flow. Walking the real screens in a
+simulator then showed what the stubbed tests and the design study had not: a
+checkmark added to the chosen answer took enough width to break "Close task" in
+two. Short ticked labels now shrink instead. Render the built component in
+`apps/mobile/scripts/decision-preview` before asking the owner to look, including
+states the study did not draw.
+

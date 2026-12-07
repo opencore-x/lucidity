@@ -80,3 +80,11 @@ The worst part was behind the screen. Apply only completed tasks, so a Yes or No
 
 It drops Review, Resume, Read more, Ask about this, Undo last, Apply, Add report to message and the review sheet.
 
+## Built again, 8 December 2026
+
+The owner said the study "looks better", so `v4/SPEC.md` was built for iPhone and desktop. It replaces everything above about the review sheet, Apply, the resume bar, the separate list and the desktop U and L keys. Desktop keeps 1 to 3, S and Escape.
+
+The iPhone screens were walked in a simulator with `apps/mobile/scripts/decision-preview`: the reply block, questions with and without details, long choice labels, asking and the way back, the answers, Send, Reopen and the details sheet. Dark appearance only, on an iPhone 14 Pro size. That walk found a ticked "Close task" breaking onto two lines, now fixed. Desktop was walked in a browser (`apps/desktop/scripts/decision-check.mjs`). Neither has been used on the owner's phone or in the installed desktop app.
+
+Two limits remain. A report the computer later refuses still counts as sent, and the agent is not told when someone reopens a task.
+
