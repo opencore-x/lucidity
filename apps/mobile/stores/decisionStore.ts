@@ -1,15 +1,14 @@
 import { create } from 'zustand';
 import * as FileSystem from 'expo-file-system/legacy';
-import { uuidv7 } from 'uuidv7';
 import { DecisionStateSchema, emptyDecisionState, type DecisionState } from '@lucidity/shared';
 
 /** What the person marked on a set, kept on this phone so leaving a chat loses nothing. */
 export interface SavedDecisions {
   state: DecisionState;
-  /** Comment ids by item, so retrying an apply never posts the reason twice. */
-  commentIds: Record<string, string>;
   /** What the last apply completed, for undo. */
   lastApplied: string[];
+  /** The status each completed task had, so undo can put it back. */
+  before: Record<string, string>;
   failed: Record<string, string>;
 }
 
@@ -28,14 +27,16 @@ interface DecisionStore {
   saved: Record<string, SavedDecisions>;
   /** Which card each conversation is showing. Not saved. */
   views: Record<string, DecisionView | undefined>;
+  /** Sets being applied or undone right now, so closing the sheet cannot start a second run. */
+  running: Record<string, boolean>;
   activate: (account: string) => Promise<void>;
   update: (setId: string, change: (saved: SavedDecisions) => SavedDecisions) => void;
-  commentId: (setId: string, key: string) => string;
+  run: (setId: string, work: () => Promise<void>) => Promise<void>;
   show: (conversation: string, view: DecisionView | undefined) => void;
 }
 
 const KEPT_SETS = 30;
-const emptySaved = (): SavedDecisions => ({ state: emptyDecisionState(), commentIds: {}, lastApplied: [], failed: {} });
+const emptySaved = (): SavedDecisions => ({ state: emptyDecisionState(), lastApplied: [], before: {}, failed: {} });
 export const savedFor = (saved: Record<string, SavedDecisions>, setId: string): SavedDecisions => saved[setId] ?? NONE;
 const NONE = emptySaved();
 
@@ -60,9 +61,10 @@ export const useDecisionStore = create<DecisionStore>((set, get) => {
     hydrated: false,
     saved: {},
     views: {},
+    running: {},
     async activate(account) {
       if (get().account === account) return;
-      set({ account, hydrated: false, saved: {}, views: {} });
+      set({ account, hydrated: false, saved: {}, views: {}, running: {} });
       await writes;
       const saved: Record<string, SavedDecisions> = {};
       try {
@@ -84,12 +86,14 @@ export const useDecisionStore = create<DecisionStore>((set, get) => {
       set({ saved: Object.fromEntries(entries) });
       save();
     },
-    commentId(setId, key) {
-      const existing = get().saved[setId]?.commentIds[key];
-      if (existing) return existing;
-      const id = uuidv7();
-      get().update(setId, (saved) => ({ ...saved, commentIds: { ...saved.commentIds, [key]: id } }));
-      return id;
+    async run(setId, work) {
+      if (get().running[setId]) return;
+      set((current) => ({ running: { ...current.running, [setId]: true } }));
+      try {
+        await work();
+      } finally {
+        set((current) => ({ running: { ...current.running, [setId]: false } }));
+      }
     },
     show(conversation, view) {
       set((current) => ({ views: { ...current.views, [conversation]: view } }));

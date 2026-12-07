@@ -9,7 +9,6 @@ import ts from 'typescript';
 import * as zustand from 'zustand';
 import * as uuid from 'uuidv7';
 import * as shared from '@lucidity/shared';
-import * as apply from './decisionApply';
 
 (globalThis as any).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -41,13 +40,14 @@ const set = shared.DecisionSetSchema.parse({
 // Production card logic, store and apply with stubbed native views. Layout is not simulated.
 async function fixture() {
   const calls: string[] = [];
+  const statuses: Record<string, string> = {};
   const native = (name: string) => {
     const Component = (props: any) => React.createElement(name, props, props.label === undefined ? props.children : props.children ?? null);
     Component.displayName = name;
     return Component;
   };
   const store = load('../stores/decisionStore.ts', {
-    zustand, uuidv7: uuid, '@lucidity/shared': shared,
+    zustand, '@lucidity/shared': shared,
     'expo-file-system/legacy': { documentDirectory: '/tmp/', readAsStringAsync: async () => { throw new Error('none'); }, writeAsStringAsync: async () => {}, moveAsync: async () => {} },
   });
   const cards = load('../components/native/decisions.tsx', {
@@ -60,9 +60,19 @@ async function fixture() {
       ['accessibilityIdentifier', 'accessibilityLabel', 'buttonStyle', 'contentShape', 'controlSize', 'disabled', 'font', 'foregroundStyle', 'frame',
         'glassEffect', 'lineLimit', 'padding', 'presentationDetents', 'presentationDragIndicator'].map(name => [name, (value: any) => ({ [name]: value })])) },
     '@tanstack/react-query': { useQuery: () => ({ data: undefined, isPending: false, isError: false, refetch() {} }), useQueryClient: () => ({ invalidateQueries: async () => {} }) },
-    '@/api/tasks': { tasksApi: { get: async () => ({ status: 'pending' }), complete: async (id: string, state: string) => void calls.push(`${state}:${id.slice(-1)}`) } },
-    '@/api/comments': { commentsApi: { create: async (id: string, content: string) => void calls.push(`comment:${id.slice(-1)}:${content}`), list: async () => [] } },
-    '@/lib/decisionApply': apply,
+    uuidv7: uuid,
+    '@/api/tasks': { tasksApi: {
+      get: async (id: string) => ({ status: statuses[id] ?? 'blocked' }),
+      complete: async (id: string, state: string) => { statuses[id] = state; calls.push(`${state}:${id.slice(-1)}`); },
+      update: async (id: string, { status }: { status: string }) => { statuses[id] = status; calls.push(`${status}:${id.slice(-1)}`); },
+    } },
+    '@/api/comments': { commentsApi: {
+      create: async (id: string, content: string, _id: string, _reply: undefined, invoke: boolean) => {
+        assert.equal(invoke, false, 'a reason never starts agent work');
+        calls.push(`comment:${id.slice(-1)}:${content}`);
+      },
+      list: async () => [],
+    } },
     '@/stores/decisionStore': store,
     '@/stores/sheetStore': { useSheetStore: { getState: () => ({ openSheet() {} }) } },
   });
@@ -121,7 +131,7 @@ test('cards mark one at a time, change nothing until Apply, then apply only what
     assert.deepEqual(f.saved().state.applied, ['built/t1']);
 
     await f.press('Undo the last 1');
-    assert.equal(f.calls.at(-1), 'pending:1');
+    assert.deepEqual(f.calls.slice(-2), ['pending:1', 'blocked:1'], 'Undo puts back the status it had');
     assert.deepEqual(f.saved().state.applied, []);
   } finally { await f.dispose(); }
 });

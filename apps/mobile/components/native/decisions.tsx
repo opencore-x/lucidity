@@ -6,12 +6,12 @@ import {
 } from '@/lib/ui/modifiers';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import {
-  DECISION_SKIP, decisionKey, decisionReport, groupProgress, markDecision, nextUndecided, pendingChanges, undoDecision,
-  type DecisionChoice, type DecisionGroup, type DecisionItem, type DecisionSet,
+  DECISION_SKIP, applyDecisionChange, decisionKey, decisionReport, groupProgress, markDecision, nextUndecided, pendingChanges,
+  revertDecisionChange, undoDecision, type DecisionChoice, type DecisionGroup, type DecisionItem, type DecisionSet, type DecisionTaskApi,
 } from '@lucidity/shared';
+import { uuidv7 } from 'uuidv7';
 import { tasksApi } from '@/api/tasks';
 import { commentsApi } from '@/api/comments';
-import { applyDecisions, undoApplied } from '@/lib/decisionApply';
 import { savedFor, useDecisionStore, type DecisionView } from '@/stores/decisionStore';
 import { useSheetStore } from '@/stores/sheetStore';
 import type { LucidComposerHandle } from './LucidComposer';
@@ -344,17 +344,24 @@ function ItemList({ scheme }: { scheme: 'dark' | 'light' }) {
   );
 }
 
-const taskApi = {
-  get: (id: string) => tasksApi.get(id),
-  complete: (id: string, state: 'pending' | 'completed') => tasksApi.complete(id, state),
-  comment: (id: string, content: string, commentId: string) => commentsApi.create(id, content, commentId),
+const taskApi: DecisionTaskApi = {
+  get: id => tasksApi.get(id),
+  complete: (id, state) => tasksApi.complete(id, state),
+  setStatus: (id, status) => tasksApi.update(id, { status }),
+  comments: id => commentsApi.list(id),
+  // The reason comes from an agent, so a mention in it must not start more agent work.
+  addComment: (id, content) => commentsApi.create(id, content, uuidv7(), undefined, false),
 };
+
+const messageOf = (error: unknown) => (error instanceof Error ? error.message : 'This change did not save.');
+const without = <T,>(values: Record<string, T>, key: string): Record<string, T> =>
+  Object.fromEntries(Object.entries(values).filter(([entry]) => entry !== key));
 
 /** Counts, what was skipped, and the one button that changes anything. */
 function Review({ composerRef }: { composerRef: React.RefObject<LucidComposerHandle | null> }) {
   const { view, set, group, saved, open } = useCurrent();
   const queryClient = useQueryClient();
-  const [busy, setBusy] = React.useState(false);
+  const busy = useDecisionStore(state => !!state.running[set?.id ?? '']);
   if (!view || !set || !group) return null;
   const progress = groupProgress(group, saved.state);
   const changes = pendingChanges(set, saved.state, group.id);
@@ -365,25 +372,35 @@ function Review({ composerRef }: { composerRef: React.RefObject<LucidComposerHan
     const key = decisionKey(group.id, item.id);
     return item.taskId && saved.lastApplied.includes(key) ? [{ key, taskId: item.taskId }] : [];
   });
-  const run = async (work: () => Promise<void>) => {
-    if (busy) return;
-    setBusy(true);
-    try { await work(); } finally {
-      setBusy(false);
-      void queryClient.invalidateQueries();
-    }
-  };
+  const run = (work: () => Promise<void>) => useDecisionStore.getState().run(set.id, async () => {
+    try { await work(); } finally { void queryClient.invalidateQueries(); }
+  });
+  const update = useDecisionStore.getState().update;
+  const fail = (key: string, error: unknown) => update(set.id, current => ({ ...current, failed: { ...current.failed, [key]: messageOf(error) } }));
+  // Each result is saved as it happens, so leaving halfway forgets nothing.
   const apply = () => run(async () => {
-    const store = useDecisionStore.getState();
-    const result = await applyDecisions(changes, taskApi, change => store.commentId(set.id, change.key));
-    store.update(set.id, current => ({ ...current, state: { ...current.state, applied: [...current.state.applied, ...result.applied] },
-      lastApplied: result.changed, failed: result.failed }));
+    const completed: string[] = [];
+    for (const change of changes) {
+      try {
+        const before = (await applyDecisionChange(change, taskApi))?.before;
+        if (before) completed.push(change.key);
+        update(set.id, current => ({ ...current,
+          state: { ...current.state, applied: [...current.state.applied, change.key] },
+          failed: without(current.failed, change.key),
+          ...(before ? { lastApplied: [...completed], before: { ...current.before, [change.key]: before } } : {}) }));
+      } catch (error) { fail(change.key, error); }
+    }
   });
   const undo = () => run(async () => {
-    const result = await undoApplied(undoable, taskApi);
-    useDecisionStore.getState().update(set.id, current => ({ ...current,
-      state: { ...current.state, applied: current.state.applied.filter(key => !result.reopened.includes(key)) },
-      lastApplied: current.lastApplied.filter(key => !result.reopened.includes(key)), failed: result.failed }));
+    for (const { key, taskId } of undoable) {
+      try {
+        await revertDecisionChange(taskId, saved.before[key], taskApi);
+        update(set.id, current => ({ ...current,
+          state: { ...current.state, applied: current.state.applied.filter(entry => entry !== key) },
+          lastApplied: current.lastApplied.filter(entry => entry !== key),
+          before: without(current.before, key), failed: without(current.failed, key) }));
+      } catch (error) { fail(key, error); }
+    }
   });
   const goTo = (item: DecisionItem) => open({ ...view, itemId: item.id, mode: 'card', sheet: undefined });
   const counts = [...group.choices.map(choice => `${progress.byChoice[choice.id] ?? 0} ${choice.label.toLowerCase()}`),
