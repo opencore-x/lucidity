@@ -1,10 +1,11 @@
 import { viewingCodingNotification } from './codingProgressNotification';
+import { REMINDER_BUTTONS } from './reminderActions';
 import * as Notifications from 'expo-notifications';
 import * as SecureStore from 'expo-secure-store';
 import Constants from 'expo-constants';
 import { Alert, AppState, Platform } from 'react-native';
 import { uuidv7 } from 'uuidv7';
-import type { Task } from '@lucidity/shared';
+import { TASK_REMINDER_CATEGORY, type Task } from '@lucidity/shared';
 import { apiClient, apiFetch, getApiUrl } from '@/api/client';
 
 let account: string | null = null;
@@ -85,6 +86,8 @@ export async function ensureReminderDelivery(prompt: boolean, force = false): Pr
     const permitted = prompt ? await requestNotificationPermissions() : (await Notifications.getPermissionsAsync()).granted;
     if (scope !== generation) return 'denied';
     if (!permitted) { serverReady = false; return 'denied'; }
+    // Buttons only. A failure here must not stop reminders from being delivered.
+    await Notifications.setNotificationCategoryAsync(TASK_REMINDER_CATEGORY, REMINDER_BUTTONS).catch(() => {});
     if (Platform.OS === 'android') await Notifications.setNotificationChannelAsync('coding-progress', {
       name: 'Coding progress', importance: Notifications.AndroidImportance.DEFAULT,
     });
@@ -176,27 +179,31 @@ export async function disableReminderDelivery(): Promise<void> {
   } catch { /* Offline sign-out still clears local content; remote payloads contain no task title. */ }
 }
 
-async function scheduleLocal(taskId: string, title: string, reminderAt: Date, scope: number) {
+type LocalReminder = Pick<Task, 'id' | 'title' | 'recurringFrequency' | 'currentOccurrenceId'>;
+async function scheduleLocal(task: LocalReminder, reminderAt: Date, scope: number) {
   if (scope !== generation || !account || serverReady || remotePending || reminderAt.getTime() <= Date.now()) return;
-  await Notifications.scheduleNotificationAsync({ identifier: taskId,
-    content: { title: 'Reminder', body: title, data: { taskId } },
+  await Notifications.scheduleNotificationAsync({ identifier: task.id,
+    content: { title: 'Reminder', body: task.title, categoryIdentifier: TASK_REMINDER_CATEGORY,
+      data: { taskId: task.id, occurrenceId: task.recurringFrequency ? task.currentOccurrenceId : null,
+        reminderAt: reminderAt.toISOString(), owner: account } },
     trigger: { type: Notifications.SchedulableTriggerInputTypes.DATE, date: reminderAt, channelId: 'task-reminders' },
   });
-  if (scope !== generation || serverReady || remotePending) await Notifications.cancelScheduledNotificationAsync(taskId);
+  if (scope !== generation || serverReady || remotePending) await Notifications.cancelScheduledNotificationAsync(task.id);
 }
 export async function scheduleTaskReminder(taskId: string, title: string, reminderAt: Date): Promise<void> {
   const scope = generation;
   const mode = await ensureReminderDelivery(true);
-  const eligible = mode === 'local' ? await localReminderEligible(taskId, reminderAt) : false;
+  const eligible = mode === 'local' ? await localReminderTask(taskId, reminderAt) : undefined;
   await serialize(async () => {
     if (scope !== generation) return;
     await Notifications.cancelScheduledNotificationAsync(taskId);
-    if (eligible) await scheduleLocal(taskId, title, new Date(reminderAt), scope);
+    if (eligible) await scheduleLocal({ ...eligible, title }, new Date(reminderAt), scope);
   });
 }
-async function localReminderEligible(taskId: string, reminderAt: Date): Promise<boolean> {
+/** The server's copy, only when this account is the one to remind at that time. */
+async function localReminderTask(taskId: string, reminderAt: Date): Promise<Task | undefined> {
   const result = await apiClient<{ tasks: Task[] }>('/api/tasks/reminders');
-  return result.tasks.some((task) => task.id === taskId && task.reminderAt
+  return result.tasks.find((task) => task.id === taskId && task.reminderAt
     && new Date(task.reminderAt).getTime() === new Date(reminderAt).getTime());
 }
 export async function cancelTaskReminder(taskId: string): Promise<void> {
@@ -216,8 +223,9 @@ export async function reconcileSavedTaskReminder(task: Task, prompt = true): Pro
         : 'This device could not connect to server reminders. Future alerts are not active here yet. Open the app to retry.');
     }
     if (mode === 'local' && task.status !== 'completed' && task.reminderAt) {
-      if (await localReminderEligible(task.id, task.reminderAt)) {
-        await serialize(() => scheduleLocal(task.id, task.title, new Date(task.reminderAt!), scope));
+      const eligible = await localReminderTask(task.id, task.reminderAt);
+      if (eligible) {
+        await serialize(() => scheduleLocal({ ...eligible, title: task.title }, new Date(task.reminderAt!), scope));
       }
     }
   } catch { Alert.alert('Task saved', 'The reminder could not be scheduled on this device.'); }
@@ -231,6 +239,6 @@ export async function reconcileDeviceReminders(): Promise<void> {
   await serialize(async () => {
     if (scope !== generation || serverReady || remotePending) return;
     await cancelLocalTaskReminders();
-    for (const task of result.tasks) if (task.reminderAt) await scheduleLocal(task.id, task.title, new Date(task.reminderAt), scope);
+    for (const task of result.tasks) if (task.reminderAt) await scheduleLocal(task, new Date(task.reminderAt), scope);
   });
 }

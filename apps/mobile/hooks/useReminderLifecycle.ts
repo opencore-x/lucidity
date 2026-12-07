@@ -8,9 +8,11 @@ import * as Notifications from 'expo-notifications';
 import { useAuth } from '@clerk/clerk-expo';
 import { useQueryClient } from '@tanstack/react-query';
 import { setReminderAccount, reconcileDeviceReminders, reminderAccountIs } from '@/lib/notifications';
+import { isReminderButton } from '@/lib/reminderActions';
 import { tasksApi } from '@/api/tasks';
 import { useSheetStore } from '@/stores/sheetStore';
 import { taskKey } from './taskCache';
+import { handleReminderButton } from './reminderButton';
 
 const handled = new Set<string>();
 export function useReminderLifecycle() {
@@ -22,10 +24,32 @@ export function useReminderLifecycle() {
     if (!userId) return;
     let alive = true;
     const refresh = () => { void reconcileDeviceReminders().catch(() => {}); };
+    const openTask = async (data: Record<string, unknown>, key?: string) => {
+      if (typeof data.taskId !== 'string') return;
+      const target = data.taskId;
+      try {
+        const [task, occurrence] = await Promise.all([
+          tasksApi.get(target),
+          typeof data.occurrenceId === 'string' ? tasksApi.occurrence(target, data.occurrenceId) : Promise.resolve(undefined),
+        ]);
+        // A tap on the notification itself carries a key. A later "Open task" button does not.
+        if ((key && !alive) || !reminderAccountIs(userId)) return;
+        if (key) handled.add(key);
+        cache.setQueryData(taskKey(task.id), task);
+        useSheetStore.getState().openSheet(task, occurrence, typeof data.commentId === 'string' ? data.commentId : undefined);
+        if (key) await Notifications.clearLastNotificationResponseAsync();
+      } catch {
+        if ((!key || alive) && reminderAccountIs(userId)) Alert.alert('Task unavailable', 'Connect to the account that can access this task. It may also have been deleted.');
+      }
+    };
     const open = async (response: Notifications.NotificationResponse | null) => {
       if (!response || !alive) return;
       const key = response.notification.request.identifier;
       const data = response.notification.request.content.data ?? {};
+      if (isReminderButton(response.actionIdentifier)) {
+        await handleReminderButton(response, { userId, cache, openTask: () => void openTask(data) });
+        return;
+      }
       if (handled.has(key)) return;
       if (data.kind === 'webhook-automation') {
         try {
@@ -72,21 +96,7 @@ export function useReminderLifecycle() {
         }
         return;
       }
-      if (typeof data.taskId !== 'string') return;
-      const target = data.taskId;
-      try {
-        const [task, occurrence] = await Promise.all([
-          tasksApi.get(target),
-          typeof data.occurrenceId === 'string' ? tasksApi.occurrence(target, data.occurrenceId) : Promise.resolve(undefined),
-        ]);
-        if (!alive || !reminderAccountIs(userId)) return;
-        handled.add(key);
-        cache.setQueryData(taskKey(task.id), task);
-        useSheetStore.getState().openSheet(task, occurrence, typeof data.commentId === 'string' ? data.commentId : undefined);
-        await Notifications.clearLastNotificationResponseAsync();
-      } catch {
-        if (alive && reminderAccountIs(userId)) Alert.alert('Task unavailable', 'Connect to the account that can access this task. It may also have been deleted.');
-      }
+      await openTask(data, key);
     };
     refresh();
     const app = AppState.addEventListener('change', (state) => { if (state === 'active') refresh(); });
