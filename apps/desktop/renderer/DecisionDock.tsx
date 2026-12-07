@@ -1,36 +1,45 @@
-import { useEffect, useLayoutEffect, useRef, useSyncExternalStore, type KeyboardEvent as ReactKeyboardEvent } from 'react';
-import { ArrowLeft, ChevronRight, List, Undo2, X } from 'lucide-react';
-import { DECISION_SKIP, decisionKey, decisionShortTitle, groupProgress, pendingChanges, type DecisionSet } from '@lucidity/shared';
-import { advanceDeck, deckForKey, deckGroup, deckItem, hasUndecided, openDeck, type Deck } from '../src/decisionDeck';
+import { useEffect, useLayoutEffect, useRef, useSyncExternalStore, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from 'react';
+import { ChevronDown, ChevronLeft, ChevronUp, Info, X } from 'lucide-react';
+import { DECISION_SKIP, decisionEntries, type DecisionEntry, type DecisionSet } from '@lucidity/shared';
+import { advanceDeck, deckEntry, type Deck } from '../src/decisionDeck';
 import type { DecisionStore } from '../src/decisionStore';
-import { IconButton } from './ui';
+import { DecisionAnswers } from './DecisionAnswers';
 import { DecisionChoices } from './DecisionChoices';
 import { DecisionDetail, DecisionWarning } from './DecisionDetail';
-import { DecisionList } from './DecisionList';
-import { DecisionReview } from './DecisionReview';
 
-/** One set docked above the composer: a card at a time, or a slim bar once hidden. */
-export function DecisionDock({ set, deck, store, active, onDeck, onReport }: {
+function IconAction({ label, title = label, onClick, children }: { label: string; title?: string; onClick: () => void; children: ReactNode }) {
+  return <button type="button" className="decision-button is-icon" aria-label={label} title={title} onClick={onClick}>{children}</button>;
+}
+
+/** What sits above the composer for one set: a card, a quote while asking, or the way back. */
+export function DecisionDock({ set, deck, store, active, asking, blocked, onDeck, onClose, onDismiss, onSend, onOpenTask }: {
   set: DecisionSet; deck: Deck; store: DecisionStore; active: boolean;
-  onDeck: (deck: Deck) => void; onReport: (text: string) => void;
+  /** The question being typed about, if any. */
+  asking?: DecisionEntry;
+  /** The composer cannot send, so the answers cannot either. */
+  blocked: boolean;
+  onDeck: (deck: Deck) => void;
+  /** Close from the card, handing focus back to the reply. */
+  onClose: () => void;
+  /** Drop the card from beside the composer, where focus belongs. */
+  onDismiss: () => void;
+  onSend: () => void;
+  onOpenTask?: (taskId: string) => void;
 }) {
   useSyncExternalStore(store.subscribe, store.getSnapshot);
   const { state, errors } = store.record(set.id);
-  const group = deckGroup(set, deck), item = deckItem(set, deck);
-  const index = group.items.indexOf(item), key = decisionKey(group.id, item.id);
-  const panel = useRef<HTMLElement>(null), resume = useRef<HTMLButtonElement>(null), refocus = useRef(false);
+  const entries = decisionEntries(set);
+  const entry = deckEntry(set, deck), { item, key } = entry;
+  const index = Math.min(deck.index, entries.length - 1);
+  const panel = useRef<HTMLElement>(null), refocus = useRef(false);
+  const open = !deck.tucked && !asking;
 
   /** A move made from inside the dock keeps keyboard focus inside it. */
-  const go = (next: Deck) => { refocus.current = true; onDeck(next); };
-  const hide = () => go({ ...deck, hidden: true });
-  const back = () => go({ ...deck, screen: 'card' });
-  const escape = () => deck.screen === 'detail' || deck.screen === 'list' ? back() : hide();
+  const go = (next: Deck) => { refocus.current = true; onDeck({ ...next, typing: false }); };
+  const question = (at: number) => go({ ...deck, index: at, screen: 'question', tucked: false });
+  const escape = () => deck.screen === 'detail' ? question(index) : onClose();
   const choose = (choiceId: string) => {
     if (store.mark(set.id, key, choiceId)) go(advanceDeck(set, store.record(set.id).state, deck));
-  };
-  const undo = () => {
-    const undone = store.undoMark(set.id, group.id);
-    if (undone) go(deckForKey(set, deck, undone));
   };
 
   useLayoutEffect(() => {
@@ -41,15 +50,14 @@ export function DecisionDock({ set, deck, store, active, onDeck, onReport }: {
   useLayoutEffect(() => {
     if (!refocus.current) return;
     refocus.current = false;
-    if (deck.hidden) resume.current?.focus({ preventScroll: true });
-    else if (panel.current && !panel.current.contains(document.activeElement)) panel.current.focus({ preventScroll: true });
-  }, [deck.hidden, deck.screen, deck.groupId, deck.index]);
+    if (panel.current && !panel.current.contains(document.activeElement)) panel.current.focus({ preventScroll: true });
+  }, [deck.screen, deck.index, deck.tucked]);
 
-  // Clicking the transcript leaves nothing focused. Escape still hides the card, while
+  // Clicking the transcript leaves nothing focused. Escape still closes the card, while
   // keys typed in the composer or any other control never reach this.
   const latestEscape = useRef(escape); latestEscape.current = escape;
   useEffect(() => {
-    if (!active || deck.hidden || typeof window === 'undefined') return;
+    if (!active || !open || typeof window === 'undefined') return;
     const keydown = (event: KeyboardEvent) => {
       if (event.key !== 'Escape' || event.defaultPrevented || event.target !== document.body || document.querySelector('dialog[open]')) return;
       event.preventDefault();
@@ -57,78 +65,74 @@ export function DecisionDock({ set, deck, store, active, onDeck, onReport }: {
     };
     window.addEventListener('keydown', keydown);
     return () => window.removeEventListener('keydown', keydown);
-  }, [active, deck.hidden]);
+  }, [active, open]);
 
   const onKeyDown = (event: ReactKeyboardEvent) => {
     if (event.defaultPrevented || event.metaKey || event.ctrlKey || event.altKey) return;
-    // A held key must not walk through the cards.
+    // A held key must not walk through the questions.
     if (event.repeat) { if (event.key === 'Enter' || event.key === ' ') event.preventDefault(); return; }
     if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); escape(); return; }
-    if (deck.screen !== 'card' && deck.screen !== 'detail') return;
+    if (deck.screen === 'answers') return;
     const pressed = event.key.toLowerCase();
-    const choice = group.choices[Number(pressed) - 1];
+    const choice = entry.group.choices[Number(pressed) - 1];
     if (choice) choose(choice.id);
     else if (pressed === 's') choose(DECISION_SKIP);
-    else if (pressed === 'u') undo();
-    else if (pressed === 'l') go({ ...deck, screen: 'list' });
     else return;
     event.preventDefault();
   };
 
-  const undecided = hasUndecided(set, state);
-  const pending = pendingChanges(set, state).length;
-  if (deck.hidden) {
-    // A finished set needs no reminder. Its summary in the chat still opens it.
-    if (!undecided && !pending) return null;
-    return <div className="decision-bar" role="group" aria-label={`Decisions: ${set.title}`}>
-      <span>{undecided ? `${decisionShortTitle(item.title)} · ${index + 1} of ${group.items.length}` : `All decided · ${pending} to apply`}</span>
-      <button ref={resume} type="button" onClick={() => go({ ...deck, screen: 'card', hidden: false })}>Back to card</button>
-      <button type="button" onClick={() => go({ ...deck, screen: 'review', hidden: false })}>Review</button>
-    </div>;
-  }
+  if (asking) return <div className="decision-quote" role="group" aria-label="Asking about">
+    <div><small>Asking about</small><p>{asking.item.title}</p></div>
+    <IconAction label="Stop asking about this question" onClick={onDismiss}><X size={15} /></IconAction>
+  </div>;
 
-  const progress = groupProgress(group, state);
-  const where = `${group.title} · ${index + 1} of ${group.items.length}`;
-  const locked = store.locked(set.id, key);
-  const suggested = group.choices.find(choice => choice.id === item.suggested);
-  const choices = (className: string) => <DecisionChoices group={group} item={item} mark={state.marks[key]} disabled={locked}
-    shortcuts className={className} onChoose={choose} />;
+  if (deck.tucked) return <div className="decision-return" role="group" aria-label={`Questions: ${set.title}`}>
+    <button type="button" className="decision-button" onClick={() => question(index)}>
+      Back to question {index + 1} of {entries.length}<ChevronUp size={14} aria-hidden="true" />
+    </button>
+    <IconAction label="Close questions" onClick={onDismiss}><X size={15} /></IconAction>
+  </div>;
+
+  const close = <IconAction label="Close" title="Close · Esc" onClick={onClose}><X size={15} /></IconAction>;
+  const choices = (className = '') => <DecisionChoices key={key} entry={entry} mark={state.marks[key]} disabled={store.locked(set.id, key)}
+    className={className} onChoose={choose} />;
   return <section ref={panel} className={`decision-dock is-${deck.screen}`} tabIndex={-1} onKeyDown={onKeyDown}
-    aria-label={`Decisions: ${set.title}`}>
-    <header>
-      {deck.screen !== 'card' && <IconButton label="Back to card" onClick={back}><ArrowLeft size={15} /></IconButton>}
-      <span className="decision-where">{deck.screen === 'review' ? `Review · ${set.title}` : deck.screen === 'list' ? group.title : where}</span>
-      {deck.screen === 'card' && <IconButton label="Show list" title="Show list · L" onClick={() => go({ ...deck, screen: 'list' })}><List size={15} /></IconButton>}
-      {deck.screen === 'list' && <button type="button" className="decision-link" onClick={() => go({ ...deck, screen: 'review' })}>Review</button>}
-      <IconButton label="Hide decision card" title="Hide · Esc" onClick={hide}><X size={15} /></IconButton>
-    </header>
-    {deck.screen === 'card' && <>
-      <div className="decision-progress" aria-hidden="true"><i style={{ width: `${(100 * (progress.total - progress.left)) / progress.total}%` }} /></div>
+    aria-label={`Questions: ${set.title}`}>
+    {deck.screen === 'question' && <>
+      <header>
+        {index > 0 && <IconAction label="Previous question" onClick={() => question(index - 1)}><ChevronLeft size={16} /></IconAction>}
+        <button type="button" className="decision-button decision-position" title="Your answers" onClick={() => go({ ...deck, screen: 'answers' })}>
+          {index + 1} of {entries.length}<ChevronDown size={13} aria-hidden="true" />
+        </button>
+        <span className="spacer" />
+        {(item.taskId || item.detail) && <IconAction label="Details" onClick={() => go({ ...deck, screen: 'detail' })}><Info size={15} /></IconAction>}
+        {close}
+      </header>
       <div className="decision-scroll">
         <h3>{item.title}</h3>
-        {(suggested || item.reason) && <p className="decision-reason">{suggested && <strong>Suggested: {suggested.label}. </strong>}{item.reason}</p>}
+        {item.reason && <p className="decision-reason">{item.reason}</p>}
         {item.warning && <DecisionWarning text={item.warning} />}
+        {state.applied.includes(key) && <p className="decision-muted">Task closed.</p>}
         {errors[key] && <p className="decision-error" role="alert">{errors[key]}</p>}
       </div>
-      <div className="decision-links">
-        {(item.taskId || item.detail) && <button type="button" className="decision-link" onClick={() => go({ ...deck, screen: 'detail' })}>Read more<ChevronRight size={13} aria-hidden="true" /></button>}
-        <span className="spacer" />
-        {state.applied.includes(key) && <span className="decision-applied">Applied</span>}
-        <button type="button" className="decision-quiet" title="Undo last mark · U" disabled={!store.canUndoMark(set.id)} onClick={undo}><Undo2 size={13} aria-hidden="true" />Undo</button>
-      </div>
-      {choices('')}
+      {choices()}
     </>}
-    {deck.screen === 'detail' && <div className="decision-reading">
-      <DecisionDetail key={key} item={item} store={store} />
-      {choices('is-floating')}
-    </div>}
-    {deck.screen === 'list' && <DecisionList setId={set.id} group={group} store={store}
-      onOpen={next => go({ ...deck, index: next, screen: 'card' })} />}
-    {deck.screen === 'review' && <DecisionReview set={set} store={store} onReport={onReport}
-      onOpen={target => go(deckForKey(set, deck, target))}
-      onNext={undecided ? () => go(openDeck(set, store.record(set.id).state)) : undefined}
-      onUndoMark={undo} />}
+    {deck.screen === 'detail' && <>
+      <header>
+        <IconAction label="Back to question" onClick={() => question(index)}><ChevronLeft size={16} /></IconAction>
+        <span className="spacer" />
+        {close}
+      </header>
+      <div className="decision-reading">
+        <DecisionDetail key={key} item={item} store={store} onOpenTask={onOpenTask} />
+        {choices('is-floating')}
+      </div>
+    </>}
+    {deck.screen === 'answers' && <>
+      <header><h3>Your answers</h3><span className="spacer" />{close}</header>
+      <DecisionAnswers set={set} store={store} blocked={blocked} onOpen={question} onSend={onSend} />
+    </>}
     {store.storageError && <p className="decision-error" role="alert">{store.storageError}</p>}
-    <span className="sr-only" role="status">{deck.screen === 'card' ? `Item ${index + 1} of ${group.items.length}: ${item.title}` : ''}</span>
+    <span className="sr-only" role="status">{deck.screen === 'question' ? `Question ${index + 1} of ${entries.length}: ${item.title}` : ''}</span>
   </section>;
 }
