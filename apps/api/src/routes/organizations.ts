@@ -223,7 +223,20 @@ async function joinOrRequest(
   mode: 'auto_join' | 'request',
   source: 'link' | 'domain',
 ): Promise<{ status: 'joined' | 'requested' | 'already_member' }> {
-  const existing = await orgRoleFor(userId, organizationId);
+  const [existing] = await db
+    .select({ suspendedAt: organizationMembers.suspendedAt })
+    .from(organizationMembers)
+    .where(
+      and(
+        eq(organizationMembers.organizationId, organizationId),
+        eq(organizationMembers.userId, userId),
+      ),
+    );
+  // A link or a matching domain doesn't undo an admin's removal. The row survives
+  // suspension, so without this the insert below does nothing and we report success.
+  if (existing?.suspendedAt) {
+    throw forbiddenError('Your access to this organization was removed. Ask an admin there.');
+  }
   if (existing) return { status: 'already_member' };
 
   if (mode === 'auto_join') {

@@ -101,4 +101,20 @@ describe('organization join link', { skip: !hasDb && 'set TEST_DATABASE_URL' }, 
       'already_member'
     );
   });
+
+  for (const mode of ['request', 'auto_join']) {
+    test(`a removed member is not told they are back in (${mode})`, async () => {
+      await autoJoin();
+      await bob('POST', `/api/organizations/join/${org.inviteToken}`);
+      await alice('POST', `/api/organizations/${org.id}/members/${BOB.id}/suspend`, {});
+      await alice('PATCH', `/api/organizations/${org.id}/settings`, { linkJoinMode: mode });
+
+      const again = await bob('POST', `/api/organizations/join/${org.inviteToken}`);
+
+      assert.equal(again.status, 403);
+      assert.match(again.body.error, /removed/);
+      assert.equal((await bob('GET', `/api/organizations/${org.id}`)).status, 404);
+      assert.deepEqual((await alice('GET', `/api/organizations/${org.id}/requests`)).body, []);
+    });
+  }
 });
