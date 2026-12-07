@@ -50,7 +50,7 @@ const sizes = shared.DecisionSetSchema.parse({
 
 const SYMBOL_VIEWS = ['Button', 'Divider', 'Group', 'HStack', 'Image', 'ProgressView', 'RoundedRectangle', 'ScrollView', 'Spacer', 'Text', 'VStack', 'ZStack'];
 const MODIFIERS = ['accessibilityIdentifier', 'accessibilityLabel', 'buttonBorderShape', 'buttonStyle', 'contentShape', 'disabled', 'fixedSize', 'font',
-  'foregroundStyle', 'frame', 'glassEffect', 'lineLimit', 'multilineTextAlignment', 'onGeometryChange', 'padding', 'presentationDetents',
+  'foregroundStyle', 'frame', 'glassEffect', 'lineLimit', 'minimumScaleFactor', 'multilineTextAlignment', 'onGeometryChange', 'padding', 'presentationDetents',
   'presentationDragIndicator', 'tint'];
 
 // Production card logic, store and apply with stubbed native views. Layout is not simulated.

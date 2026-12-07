@@ -3,7 +3,7 @@ import { useWindowDimensions } from 'react-native';
 import { BottomSheet, Button, Divider, Group, HStack, Image, ProgressView, RoundedRectangle, ScrollView, Spacer, Text as UIText, VStack, ZStack } from '@expo/ui/swift-ui';
 import {
   accessibilityIdentifier, accessibilityLabel, buttonBorderShape, buttonStyle, contentShape, disabled, fixedSize, font, foregroundStyle, frame,
-  glassEffect, lineLimit, multilineTextAlignment, onGeometryChange, padding, presentationDetents, presentationDragIndicator, shapes, tint,
+  glassEffect, lineLimit, minimumScaleFactor, multilineTextAlignment, onGeometryChange, padding, presentationDetents, presentationDragIndicator, shapes, tint,
 } from '@/lib/ui/modifiers';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import {
@@ -90,10 +90,12 @@ function Wide({ label, onPress, id, prominent = false, off = false, checked = fa
   return (
     <Button onPress={onPress} modifiers={[buttonStyle(prominent ? 'glassProminent' : 'glass'), ...(prominent ? [tint(ACCENT)] : []), disabled(off),
       accessibilityLabel(checked ? `${label}, chosen` : label), accessibilityIdentifier(id)]}>
-      <HStack spacing={5} modifiers={[frame({ maxWidth: Infinity, minHeight: 28, ...(fill ? { maxHeight: Infinity } : {}) }), contentShape(shapes.rectangle())]}>
+      <HStack spacing={4} modifiers={[frame({ maxWidth: Infinity, minHeight: 28, ...(fill ? { maxHeight: Infinity } : {}) }), contentShape(shapes.rectangle())]}>
         {busy ? <ProgressView /> : null}
-        {checked ? <Image systemName="checkmark" size={13} /> : null}
-        <UIText modifiers={[font({ size: 16, weight: 'semibold' }), multilineTextAlignment('center'), whole()]}>{label}</UIText>
+        {checked ? <Image systemName="checkmark" size={12} /> : null}
+        {/* The checkmark takes room, so a short label shrinks a little instead of breaking in two. */}
+        <UIText modifiers={[font({ size: 16, weight: 'semibold' }), multilineTextAlignment('center'),
+          ...(checked && label.length <= 11 ? [lineLimit(1), minimumScaleFactor(0.7)] : []), whole()]}>{label}</UIText>
       </HStack>
     </Button>
   );
