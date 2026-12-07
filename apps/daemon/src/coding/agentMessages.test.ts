@@ -24,7 +24,8 @@ function fixture(t: TestContext) {
     return { id, path };
   });
   const logs = new TurnLogStore({ dir: join(root, 'logs') });
-  const registry = new WorkspaceRegistry(logs.runtime, () => repos);
+  let allowlistReads = 0;
+  const registry = new WorkspaceRegistry(logs.runtime, () => { allowlistReads++; return repos; });
   const requests = repos.map((repo, index) => {
     const request = HarnessRequestSchema.parse({ id: uuidv7(), kind: 'code', repoId: repo.id,
       mode: 'in-place', prompt: 'Existing conversation', stream: true });
@@ -73,7 +74,7 @@ function fixture(t: TestContext) {
   const ids = repos.map(repo => service.sourceFor({ repoId: repo.id, mode: 'in-place' })!);
   const send = { action: 'send', sourceId: ids[0]!, targetId: ids[1]!, requestId: uuidv7(), message: 'Review the committed change.' };
   return { service, registry, logs, ids, send, calls, requests, repos, admission, start, root,
-    queue: () => queue,
+    queue: () => queue, allowlistReads: () => allowlistReads,
     blockContinuation: (value: boolean) => { blockContinuation = value; },
     setExecute: (handler: typeof execute) => { execute = handler; },
     linkCompletions: (notify: Parameters<AgentMessages['startCompletions']>[0]) => {
@@ -640,4 +641,31 @@ test('an outstanding wait suppresses replies after ownership changes and returns
       allowInPlace: () => true, enqueue: () => assert.fail('Reading a receipt cannot execute work') });
     assert.equal((await recovered.command(command)).status, 'cancelled');
   } finally { reopened.close(); }
+});
+
+test('agent calls read only the history they need, however many worktrees exist', async t => {
+  const f = fixture(t);
+  await f.admission.pause();
+  const worktrees = (state: 'ready' | 'archived') => Array.from({ length: 10 }, () => {
+    const workerId = uuidv7(), conversationId = JSON.stringify(['code', 'three/app', workerId]);
+    f.logs.runtime.set('workers', workerId, { workerId, workspaceId: workerId, repoId: 'three/app', conversationId,
+      title: state, state, path: f.repos[2]!.path, branch: 'dev',
+      createdAt: new Date().toISOString(), updatedAt: new Date().toISOString() });
+    return conversationId;
+  });
+  const ready = worktrees('ready'), archived = worktrees('archived');
+  const looked = new Set<string>();
+  const latestSession = f.logs.runtime.latestSession.bind(f.logs.runtime);
+  f.logs.runtime.latestSession = (conversation, after) => { looked.add(conversation); return latestSession(conversation, after); };
+  const main = (index: number) => JSON.stringify(['code', f.repos[index]!.id, 'in-place']);
+  let reads = f.allowlistReads();
+  await f.service.command(f.send);
+  await f.service.command({ action: 'read', sourceId: f.ids[0], requestId: f.send.requestId });
+  assert.deepEqual([...looked].sort(), [main(0), main(1)].sort());
+  assert.ok(f.allowlistReads() - reads <= 11, 'send and read do not rescan the repo roots per worktree');
+  looked.clear(); reads = f.allowlistReads();
+  const listed = await f.service.command({ action: 'list', sourceId: f.ids[0], limit: 20 }) as any;
+  assert.equal(listed.agents.length, 3 + ready.length);
+  assert.equal(archived.some(conversation => looked.has(conversation)), false, 'archived history is never read');
+  assert.equal(f.allowlistReads() - reads, 3);
 });

@@ -28,19 +28,25 @@ export class AgentMessages {
   private agentId(conversation: string, revision: string, account = this.deps.account()) {
     return createHash('sha256').update(JSON.stringify([account, conversation, revision])).digest('hex');
   }
-  private agents() {
+  /** Pass `wanted` whenever one conversation is needed. This runs synchronously on the
+   * daemon's only thread, and a send checks its two agents several times. */
+  private agents(wanted?: (conversationId: string, id: string) => boolean) {
     const account = this.deps.account();
-    return this.deps.workspaces.agentConversations().map(agent => ({ ...agent,
-      id: this.agentId(agent.conversationId, agent.revision, account) }));
+    return this.deps.workspaces.agentConversations(wanted &&
+      ((conversationId, revision) => wanted(conversationId, this.agentId(conversationId, revision, account))))
+      .map(agent => ({ ...agent, id: this.agentId(agent.conversationId, agent.revision, account) }));
+  }
+  private find(id: string) {
+    return this.agents((_, candidate) => candidate === id).find(agent => agent.id === id);
   }
   private resolve(id: string) {
-    const agent = this.agents().find(agent => agent.id === id);
+    const agent = this.find(id);
     if (!agent) throw new Error('This agent is unavailable or its conversation changed. Refresh list_agents.');
     return agent;
   }
   sourceFor(request: { repoId: string; workerId?: string; mode?: string }) {
     const key = conversationKey({ ...request, kind: 'code' });
-    try { return this.agents().find(agent => agent.conversationId === key)?.id; }
+    try { return this.agents(conversationId => conversationId === key).find(agent => agent.conversationId === key)?.id; }
     catch { return undefined; } // Unavailable private history must not block an ordinary coding turn.
   }
 
@@ -251,7 +257,7 @@ export class AgentMessages {
       notify(scope, report.id);
     }
     if (report.continuationId && handoff.continuation && !store.command(report.continuationId)) {
-      const source = this.agents().find(agent => agent.id === handoff.sourceId);
+      const source = this.find(handoff.sourceId);
       if (!source || (source.mode === 'in-place' && !this.deps.allowInPlace())) {
         const blocker = source ? 'Main checkout coding is disabled. You can review the linked reply and choose where to continue.'
           : 'The originating conversation is unavailable. You can review the linked reply and send a new instruction after reopening the worktree.';
