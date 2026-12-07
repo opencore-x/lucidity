@@ -20,7 +20,7 @@ Read on the phone, in 1 to 3 ms.
 | Said | Does |
 | --- | --- |
 | "open projects", "take me to my milestones please", "go home", "get to the inbox" | Goes to that screen |
-| "open voice settings", "settings voice", "open organization settings" | A screen inside another, by its name or with its parent's |
+| "open voice settings", "settings voice", "open organization settings", "open API" (the API key screen) | A screen inside another, by its name or with its parent's |
 | "open Lucidity", "open the Q3 launch milestone", "open nucleus soft" | A project or milestone by name, misheard names repaired first |
 | "open Neucleosoft procurement", "standups for OpenCore" | A place that belongs to an organization |
 | "open the first task", "the second one", "open the last project" | Counted on the screen, top to bottom |

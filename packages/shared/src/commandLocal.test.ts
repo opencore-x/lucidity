@@ -53,6 +53,16 @@ test('"get to" asks for a place, only at the start', () => {
     assert.equal(resolveLocalCommand(said, withWork), null, said);
 });
 
+test('"API" on its own is the API key screen', () => {
+  for (const said of ['Navigate to API', 'open the API', 'API', 'open API settings']) // the first said to Fast AI on 2026-09-27
+    assert.deepEqual(resolveLocalCommand(said, context), go('api_key'), said);
+  const withApi = { ...context, projects: [...context.projects, { id: 'p-api', name: 'API' }] };
+  assert.equal(resolveLocalCommand('open API', withApi), null, 'the screen, or the project');
+  assert.deepEqual(resolveLocalCommand('open the API project', withApi), open('project', 'p-api', 'API'));
+  for (const said of ['Navigate to ABI', 'open the API docs', 'fix the API'])
+    assert.equal(resolveLocalCommand(said, context), null, said);
+});
+
 test('places inside other places, by name or together with where they sit', () => {
   for (const [said, destination] of [
     ['open voice', 'voice'],

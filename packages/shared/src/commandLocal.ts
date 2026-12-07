@@ -62,7 +62,7 @@ const ALIASES: Record<CommandDestination, readonly string[]> = {
   apple_watch: ['watch'],
   tab_bar: ['tab bar settings', 'bottom bar'],
   organizations: ['manage organizations'],
-  api_key: ['api keys'],
+  api_key: ['api keys', 'api'],
   profile: ['my profile'],
   edit_profile: ['profile settings'],
   connections: ['people', 'contacts'],
