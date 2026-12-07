@@ -136,6 +136,10 @@ router.patch('/:taskId/time-sessions/:sessionId', async (c) => {
   const parsed = UpdateTimeSessionSchema.safeParse(body);
   if (!parsed.success) return c.json({ error: parsed.error.flatten() }, 400);
 
+  // Their own session, but on a task they may since have lost.
+  const task = await loadTask(user.id, taskId, 'write');
+  if (!task) return c.json({ error: 'Task not found' }, 404);
+
   const [updated] = await db
     .update(timeSessions)
     .set({ ...parsed.data, updatedAt: new Date() })
@@ -157,6 +161,9 @@ router.delete('/:taskId/time-sessions/:sessionId', async (c) => {
   const user = await getCurrentUser(c);
   const taskId = c.req.param('taskId');
   const sessionId = c.req.param('sessionId');
+
+  const task = await loadTask(user.id, taskId, 'write');
+  if (!task) return c.json({ error: 'Task not found' }, 404);
 
   const [session] = await db
     .select()

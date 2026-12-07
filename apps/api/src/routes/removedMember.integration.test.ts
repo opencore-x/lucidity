@@ -96,6 +96,8 @@ describe('a removed organization member', { skip: !hasDb && 'set TEST_DATABASE_U
       await refused('GET', `${task}/time-sessions`);
       await refused('GET', `${task}/time-total`);
       await refused('POST', `${task}/timer/start`, {});
+      await refused('PATCH', `${task}/time-sessions/${item.session}`, { notes: 'Rewritten' });
+      await refused('DELETE', `${task}/time-sessions/${item.session}`);
       await refused('GET', `/api/milestones/${item.milestone}`);
       await refused('GET', `/api/milestones/${item.milestone}/progress`);
       await refused('POST', '/api/milestones', { name: 'Added', projectId: item.project });
@@ -182,19 +184,34 @@ describe('a removed organization member', { skip: !hasDb && 'set TEST_DATABASE_U
     await ok(bob('PATCH', `/api/tasks/${shared.task}`, { title: 'Back again' }));
   });
 
-  test('cannot be assigned, mentioned or shared back in', async () => {
+  test('cannot be assigned, mentioned, notified or shared back in', async () => {
     await suspend();
+    await db.execute('DELETE FROM notifications');
     const task = `/api/tasks/${mine.task}`;
     const offered = await ok(alice('GET', `${task}/assignees`));
     assert.deepEqual(offered.map((person: { id: string }) => person.id), [ALICE.id]);
     assert.equal((await alice('PATCH', task, { assigneeId: BOB.id })).status, 403);
     assert.deepEqual(await ok(alice('GET', `${task}/comment-mentions?q=bob`)), []);
+    await ok(alice('POST', `${task}/comments`, { content: '@bob this is private now' }));
+    const told = await ok(bob('GET', '/api/notifications'));
+    assert.deepEqual(told, []);
     const again = await alice('POST', `/api/projects/${shared.project}/members`, { identifier: '@carol', access: 'view' });
     assert.equal(again.status, 201);
     await ok(alice('DELETE', `/api/projects/${shared.project}/members/${BOB.id}`));
     const readd = await alice('POST', `/api/projects/${shared.project}/members`, { identifier: '@bob', access: 'edit' });
     assert.equal(readd.status, 409);
     assert.match(readd.body.error, /removed from this organization/);
+  });
+
+  test('a stalled request they held goes to the admins, not to them', async () => {
+    const request = await ok(alice('POST', '/api/requests', {
+      organizationId: org, title: 'Needle bearings', assigneeId: BOB.id, isPrivate: false,
+    }));
+    await ok(bob('POST', `/api/organizations/${org}/leave`));
+    await db.execute(`DELETE FROM notifications; UPDATE requests SET updated_at = now() - interval '30 days'`);
+    assert.equal((await ok(alice('POST', '/api/requests/sweep-stale'))).swept, 1);
+    const told = (await db.execute('SELECT user_id, target_id FROM notifications')).rows;
+    assert.deepEqual(told, [{ user_id: ALICE.id, target_id: request.id }]);
   });
 
   test('cannot move a task out by accepting a suggestion', async () => {

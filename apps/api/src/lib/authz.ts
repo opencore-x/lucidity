@@ -13,7 +13,7 @@ import {
 import type { SQL } from '@lucidity/db';
 import { ORG_ROLE_RANK } from '@lucidity/shared';
 import { db } from './db.js';
-import { forbiddenError, notFoundError } from './errors.js';
+import { forbiddenError, isAppError, notFoundError } from './errors.js';
 import {
   decideProjectAccess,
   decideProjectOwnerAccess,
@@ -418,6 +418,27 @@ export async function assertTaskAccess(
   if (task.userId !== userId) {
     throw mode === 'read' ? notFoundError('Task not found') : forbiddenError();
   }
+}
+
+/**
+ * Of `userIds`, those who may still read `task`. For telling people about it: having
+ * created or been given a task doesn't survive losing access to its project.
+ */
+export async function taskReaders(
+  userIds: (string | null)[],
+  task: { id: string; projectId: string | null; userId: string },
+): Promise<string[]> {
+  const readers: string[] = [];
+  for (const userId of new Set(userIds)) {
+    if (!userId) continue;
+    try {
+      await assertTaskAccess(userId, task, 'read');
+      readers.push(userId);
+    } catch (error) {
+      if (!isAppError(error)) throw error;
+    }
+  }
+  return readers;
 }
 
 /** Private requests and their descendants keep the request's audience on every
