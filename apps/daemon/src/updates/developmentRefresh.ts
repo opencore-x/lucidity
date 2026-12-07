@@ -1,5 +1,6 @@
 import { join } from 'node:path';
 import { randomUUID } from 'node:crypto';
+import { setTimeout as delay } from 'node:timers/promises';
 import { z } from 'zod';
 import { InstallationStore, readMetadata, writeMetadata } from './installationStore.js';
 import { prepareDevelopmentRuntime } from './installer.js';
@@ -28,7 +29,7 @@ export type DevelopmentService = {
  * It holds the same store lease from preparation through activation and cleanup. */
 export class DevelopmentRefresh {
   readonly statePath: string;
-  constructor(readonly store: InstallationStore, private service: DevelopmentService) {
+  constructor(readonly store: InstallationStore, private service: DevelopmentService, private retryMs = 1000) {
     this.statePath = join(store.metadata, 'development.json');
   }
   async state(): Promise<DevelopmentState> {
@@ -51,9 +52,18 @@ export class DevelopmentRefresh {
       ...state.verified.filter(v => v.slot !== name)].slice(0, 100);
     await this.save(state);
   }
+  /** One slow health answer must not decide that a running daemon is unverified. */
+  private async inspectSettled() {
+    let live = await this.service.inspect();
+    for (let attempt = 1; !live.healthy && live.loaded && attempt < 3; attempt++) {
+      await delay(this.retryMs);
+      live = await this.service.inspect();
+    }
+    return live;
+  }
   async cleanup(dryRun = false, extra: Reference[] = []): Promise<RetentionReport> {
     return retainInstallations(this.store, async () => {
-      const state = await this.state(), live = await this.service.inspect();
+      const state = await this.state(), live = await this.inspectSettled();
       const pending = state.pending;
       return { healthy: live.healthy, active: this.store.slot(live.slot),
         rollback: state.rollback && state.verified.some(v => v.slot === state.rollback) ? this.store.slot(state.rollback) : undefined,
@@ -66,7 +76,7 @@ export class DevelopmentRefresh {
     }, { dryRun });
   }
   async prepare(archive: string, version: string, npmCli: string) {
-    const state = await this.state(), live = await this.service.inspect();
+    const state = await this.state(), live = await this.inspectSettled();
     if (state.resume || state.pending && state.pending.phase !== 'prepared') throw new Error('Recover the interrupted activation before preparing another candidate');
     if (live.healthy) { state.active = live.slot; this.verified(state, live.slot, 'live service readiness'); }
     // Existing accumulation and a superseded prepared candidate can be reclaimed before a large install.

@@ -28,7 +28,7 @@ async function fixture(run: (f: { store: InstallationStore; refresh: Development
       activate: async slot => { events.push(`activate:${slot}`); live.slot = slot; live.healthy = true; },
       verify: async slot => { events.push(`ready:${slot}`); assert.equal(live.slot, slot); },
       resume: async () => { events.push('resumed'); } };
-    await run({ store, live, events, service, refresh: new DevelopmentRefresh(store, service), archive: async text => {
+    await run({ store, live, events, service, refresh: new DevelopmentRefresh(store, service, 0), archive: async text => {
       await packageFiles(join(directory, 'package'), text);
       const path = join(directory, 'local.tgz'); await create({ file: path, cwd: directory, portable: true, gzip: true }, ['package']); return path;
     } });
@@ -103,4 +103,35 @@ test('cleanup retains an unresolved resume even after the service selects anothe
   assert.ok(result.retained.find(slot => slot.name === runtime.name)?.reasons.includes('development resume in progress'));
   assert.ok(existsSync(f.store.slot(runtime.name)));
   assert.equal((await f.refresh.state()).resume?.slot, runtime.name);
+}));
+
+/** Fails the health answers whose position (1 for the first) is listed. */
+function slowHealth(service: DevelopmentService, ...failures: number[]) {
+  const inspect = service.inspect;
+  let asked = 0;
+  service.inspect = async () => ({ ...await inspect(), ...(failures.includes(++asked) ? { healthy: false } : {}) });
+}
+
+test('one slow health answer at preparation does not cost the previous installation', () => fixture(async f => {
+  slowHealth(f.service, 1);
+  await f.refresh.prepare(await f.archive('candidate'), '0.9.6', npmCli);
+  await f.refresh.activate();
+  assert.equal((await f.refresh.state()).rollback, '0.9.6-dev-old');
+  assert.ok(existsSync(f.store.slot('0.9.6-dev-old')));
+}));
+
+test('one slow health answer does not abandon a cleanup halfway', () => fixture(async f => {
+  await packageFiles(join(f.store.slot('0.9.6-dev-stale'), f.store.packageRelative()), 'stale');
+  slowHealth(f.service, 3);
+  const report = await f.refresh.cleanup();
+  assert.deepEqual(report.errors, []);
+  assert.deepEqual(report.deleted, ['0.9.6-dev-stale']);
+}));
+
+test('a service that stays unhealthy still deletes nothing', () => fixture(async f => {
+  await packageFiles(join(f.store.slot('0.9.6-dev-stale'), f.store.packageRelative()), 'stale');
+  f.live.healthy = false;
+  const report = await f.refresh.cleanup();
+  assert.match(report.errors.join(), /verified healthy/);
+  assert.ok(existsSync(f.store.slot('0.9.6-dev-stale')));
 }));
