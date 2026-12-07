@@ -44,6 +44,15 @@ test('places, however they are asked for', () => {
   ] as const) assert.deepEqual(resolveLocalCommand(said, context), go(destination), said);
 });
 
+test('"get to" asks for a place, only at the start', () => {
+  assert.deepEqual(resolveLocalCommand('Get to API key', context), go('api_key'), 'said to Fast AI on 2026-09-27');
+  assert.deepEqual(resolveLocalCommand('get to the inbox please', context), go('inbox'));
+  assert.deepEqual(resolveLocalCommand('get to Lucidity', context), open('project', 'p-lucidity', 'Lucidity'));
+  const withWork = { ...context, projects: [...context.projects, { id: 'p-work', name: 'Work' }] };
+  for (const said of ['I need to get to work', 'I want to get to the inbox', 'get to work on the report', 'get to inbox zero', 'get to it', 'get today'])
+    assert.equal(resolveLocalCommand(said, withWork), null, said);
+});
+
 test('places inside other places, by name or together with where they sit', () => {
   for (const [said, destination] of [
     ['open voice', 'voice'],

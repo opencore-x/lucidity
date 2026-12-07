@@ -107,8 +107,9 @@ function otherNumber(words: string): string {
   return head + last + 's';
 }
 
+// "get to" only starts an instruction: "I need to get to work" is not asking for a screen.
 const LEAD = new RegExp(
-  '^(?:(?:i (?:want|wanna|need|would like|d like) to |lets |let me )?' +
+  '^(?:get to|(?:i (?:want|wanna|need|would like|d like) to |lets |let me )?' +
     '(?:(?:go|take me|bring me|get me|navigate|jump|switch|head|move)(?: back)?(?: over)? (?:to|into)|back to|' +
     'open(?: up)?|show(?: me)?|bring up|pull up|view|display|see))(?: |$)'
 );
