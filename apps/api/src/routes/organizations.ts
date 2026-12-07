@@ -900,8 +900,8 @@ async function assertNotLastOwner(organizationId: string, userId: string): Promi
 }
 
 /**
- * Drop a membership for good, along with the per-project grants held in this org —
- * otherwise someone who left keeps whatever they had been added to by name.
+ * Drop a membership for good, along with the per-project grants held in this org.
+ * Otherwise someone who left keeps whatever they had been added to by name.
  * Suspension keeps both, so that it can be undone.
  */
 async function endMembership(organizationId: string, userId: string): Promise<void> {

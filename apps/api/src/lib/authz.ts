@@ -324,7 +324,7 @@ export async function resolveProjectAccessLevels(
 
 /**
  * Assert that `userId` is the OWNER of `projectId`. Used for owner-only operations
- * like managing members or changing visibility — a level above the read/write
+ * like managing members or changing visibility, a level above the read/write
  * access the membership model grants. Returns the project for convenience. Throws
  * notFound if missing, forbidden if the caller is not the owner.
  */
@@ -372,7 +372,7 @@ export async function assertAssignable(
 
 /**
  * Creator, named member, or in the owning org (guests aside, so anyone there can
- * be handed work without a per-project row) — and not removed from that org.
+ * be handed work without a per-project row), and not removed from that org.
  */
 async function belongsToProject(userId: string, projectId: string): Promise<boolean> {
   const { orgRole, removed, isOwner } = await projectStanding(userId, projectId);
