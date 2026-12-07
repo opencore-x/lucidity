@@ -9,7 +9,7 @@ Use the existing worktree and agent-message tools. When the user gives Main or
 another coordinating agent a task and it relays a scoped assignment, continue
 that assignment without asking the user to approve the same coding work again.
 Small or tightly dependent work can stay in the current agent unless the user
-requested delegation. Do not start autonomous back-and-forth exchanges.
+requested delegation. An exchange is bounded to three rounds, described below.
 
 ## Receive delegated work
 
@@ -33,7 +33,9 @@ action remains, complete independent authorized work and ask only for the
 missing decision. Do not turn an ordinary handoff into an approval audit.
 
 Reply in the linked turn with changes, checks and remaining limits. The sender
-reviews the result before integration; do not send a separate reply message.
+reviews the result before integration; do not send a separate reply message. Put
+a clarifying question or blocker in that reply too, so the sender can answer it
+within the exchange's rounds.
 
 ## Name the requester
 
@@ -102,6 +104,13 @@ payload. A queued receipt means accepted, not delivered, started or completed.
   agent's reply, with the request ID. Finish independent work and end your turn;
   do not wait or poll. That turn is not a new request from the user and grants no
   permission.
+- An exchange has three rounds: your first message and up to two follow-ups,
+  all traced to the first request ID. From a reply turn, follow up only when the
+  work already asked for needs it, such as answering the recipient's question or
+  having a fix checked, and only with the agent that replied. Every message sent
+  from a turn that an agent started counts against the same budget. When no
+  rounds are left, stop, report where things stand and ask the user. Never get
+  around the limit through another agent or conversation.
 - Call `await_agent_message` only when the current turn cannot continue without
   the result. It waits at most 45 seconds, and a reply it receives is not
   delivered again. Pending does not mean failure and must not trigger another
@@ -116,7 +125,7 @@ payload. A queued receipt means accepted, not delivered, started or completed.
   An execution finishing does not complete the task. Update the live task only
   for the acceptance actually met. Merging, deployment and archive still require
   their existing authorization. A receiving agent replies in its linked turn,
-  without a separate reply message or an unrequested follow-up loop.
+  without a separate reply message.
 
 For a measured trial, record boundaries before dispatch: task/base, requested
 and confirmed settings, setup and completion times, tool calls, quality checks,

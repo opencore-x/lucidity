@@ -71,6 +71,8 @@ export const AgentMessageSchema = z.object({
     at: z.string(),
     /** The finished reply starts a turn for the sender. Absent on messages sent before that existed. */
     delivery: z.literal('turn').optional(),
+    /** The exchange this message belongs to: its first request ID and this message's position. */
+    chain: z.object({ id: z.uuidv7(), round: z.number().int().min(1) }).optional(),
     owner: ParticipantIdentitySchema.optional(),
     source: z.object({ title: z.string(), conversationId: z.string(), revision: z.string().optional(), branch: z.string().optional(),
       scope: z.object({ repoId: z.string(), workerId: z.uuidv7().optional(), mode: z.enum(['in-place', 'worktree']) }).optional() }),

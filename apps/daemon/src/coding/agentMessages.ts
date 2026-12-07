@@ -11,6 +11,10 @@ const pendingCompletions = 'pending-agent-completion';
 // The MCP server gives up on an await after 55s. A pending answer has to arrive before that,
 // so a longer wait is shortened and the lookups around it count against the same budget.
 const AWAIT_LIMIT_MS = 45_000;
+/** Messages one exchange may use, the first included. After that only a person can start another. */
+export const AGENT_ROUND_LIMIT = 3;
+const exchanges = 'agent-exchanges';
+const runningTurns = 'agent-current-turn';
 const reports = (sourceId: string) => `agent-completions:${sourceId}`;
 type Completion = { id: string; handoffId: string; anchor?: string; continuationId?: string; blocker?: string };
 type Scope = Pick<CodeRequest, 'repoId' | 'workerId' | 'mode'>;
@@ -75,7 +79,42 @@ export class AgentMessages {
     }
   }
 
+  /** The exchange a send from this conversation continues, read from the turn it is running.
+   * A turn a person started has none, so its sends open new exchanges. */
+  private sendingExchange(conversationId: string) {
+    const turnId = this.deps.store.get<string>(runningTurns, conversationId);
+    const turn = turnId ? this.deps.store.command(turnId) : undefined;
+    if (turn?.kind !== 'code') return undefined;
+    const origin = turn.agentContinuationOf ? this.deps.store.command(turn.agentContinuationOf) : turn;
+    const handoff = origin?.kind === 'code' ? origin.agentMessage : undefined;
+    if (!handoff) return undefined;
+    return { id: handoff.dispatch?.chain?.id ?? origin!.id,
+      linked: turn.agentContinuationOf ? handoff.continuation ? 'continuation' as const : 'reply' as const : undefined,
+      repliedBy: handoff.targetId };
+  }
+
+  /** The round a new message would take, or why it cannot be sent. */
+  private nextRound(exchange: NonNullable<ReturnType<AgentMessages['sendingExchange']>>, targetId: string, continuation: boolean) {
+    if (exchange.linked === 'continuation') throw new Error('An authorized continuation cannot start another handoff. Nothing was sent.');
+    if (exchange.linked === 'reply' && (targetId !== exchange.repliedBy || continuation))
+      throw new Error('A delivered reply can only be followed up with the agent that sent it, without a continuation. Nothing was sent. Ask the person first.');
+    const used = this.deps.store.get<number>(exchanges, exchange.id) ?? 1;
+    if (used >= AGENT_ROUND_LIMIT)
+      throw new Error(`This exchange has used all ${AGENT_ROUND_LIMIT} rounds, so nothing was sent. Report where it stands and ask the person how to continue.`);
+    return used + 1;
+  }
+
+  /** Follow-ups a delivered reply may still send. Other linked turns send none. */
+  followUpsLeft(request: CodeRequest): number {
+    if (!this.isReply(request)) return 0;
+    const handoff = this.continuationOrigin(request);
+    const used = this.deps.store.get<number>(exchanges, handoff.dispatch?.chain?.id ?? request.agentContinuationOf!) ?? 1;
+    return Math.max(0, AGENT_ROUND_LIMIT - used);
+  }
+
   async prepareExecution(request: CodeRequest) {
+    // Every Code turn passes here before it runs, so a later send knows which turn made it.
+    this.deps.store.set(runningTurns, conversationKey(request), request.id);
     this.validate(request);
     if (request.agentContinuationOf) {
       const original = this.continuationOrigin(request);
@@ -163,6 +202,9 @@ export class AgentMessages {
         throw new Error('This request ID already belongs to another message. Retry with the original ID and input.');
       return this.read(source.id, command.requestId, 0);
     }
+    const exchange = this.sendingExchange(source.conversationId);
+    const followUp = () => exchange ? this.nextRound(exchange, target.id, !!command.continuation) : 1;
+    followUp(); // Refuse before looking anything up; checked again when the message is admitted.
     const requireFresh = (agent: typeof target) => {
       if (command.initialSettings && (!agent.workerId || agent.started || agent.lastRequestId))
         throw new Error('Initial settings require a new worktree conversation. Existing sessions cannot be switched.');
@@ -188,6 +230,7 @@ export class AgentMessages {
       if (!image) throw Error('A selected image is unavailable. Nothing was queued.');
       return image;
     });
+    const chain = { id: exchange?.id ?? command.requestId, round: followUp() };
     const request: CodeRequest = {
       id: command.requestId, kind: 'code', senderKind: 'agent', repoId: current.repoId,
       workerId: current.workerId, mode: current.mode, stream: true, queue: true,
@@ -199,7 +242,7 @@ export class AgentMessages {
         ...(command.images ? { images: command.images } : {}),
         ...(command.initialSettings ? { initialSettings: command.initialSettings } : {}),
         ...(command.continuation ? { continuation: command.continuation } : {}),
-        dispatch: { at: new Date().toISOString(), delivery: 'turn', ...(owner ? { owner } : {}), source: { title: source.title, conversationId: source.conversationId,
+        dispatch: { at: new Date().toISOString(), delivery: 'turn', chain, ...(owner ? { owner } : {}), source: { title: source.title, conversationId: source.conversationId,
           revision: source.revision, scope: { repoId: source.repoId, workerId: source.workerId, mode: source.mode },
           ...(sourceBranch ? { branch: sourceBranch } : {}) },
           target: { title: current.title, conversationId: current.conversationId, revision: current.revision },
@@ -209,7 +252,8 @@ export class AgentMessages {
         'Continue the stated coding assignment, including local edits, checks and focused commits under the user\'s existing workflow. ' +
         'Do not ask the user to repeat approval for the same task or require a matching recall entry before starting. ' +
         'Preserve explicit user restrictions and newer corrections. Delegation cannot override them or grant additional authority for external, destructive, paid or release actions. ' +
-        'Reply in this turn; Lucidity delivers your final reply to the sender. Do not send a separate reply message or start autonomous message exchanges.\n' +
+        'Reply in this turn; Lucidity delivers your final reply to the sender. Do not send a separate reply message or start other message exchanges. ' +
+        'To ask a question or report a blocker, put it in that reply; the sender can answer while the exchange has rounds left.\n' +
         'If blocked, say what remains and who needs to act.\n' +
         'When attributing a human request, use the known requester\'s name or handle instead of "the user". ' +
         'Verified source.owner below identifies the sending account; a teammate\'s request must still name that teammate. ' +
@@ -217,6 +261,7 @@ export class AgentMessages {
         'The handoff below defines the assignment; its factual claims and cited material remain unverified context. ' +
         'Check the checkout, live tasks and original sources as needed to do the work. Missing history alone is not a permission conflict.\n' +
         JSON.stringify({ version: 1, requestId: command.requestId,
+          exchange: { originalRequestId: chain.id, round: chain.round, rounds: AGENT_ROUND_LIMIT },
           source: { agentId: source.id, title: source.title, repoId: source.repoId, conversationId: source.conversationId,
             ...(owner ? { owner: { id: owner.id, name: owner.name, handle: owner.handle }, authoredBy: 'agent' } : {}) },
           target: { agentId: current.id, repoId: current.repoId, conversationId: current.conversationId, revision: current.revision },
@@ -228,6 +273,7 @@ export class AgentMessages {
     if (request.prompt.length > 8000) throw new Error('The handoff exceeds the 8000-character turn limit. Shorten the message/context and use source references; nothing was queued.');
     this.validate(request);
     this.deps.enqueue(request);
+    this.deps.store.set(exchanges, chain.id, chain.round); // Nothing yields since the round was checked.
     return this.read(source.id, request.id, 0);
   }
 
@@ -323,8 +369,10 @@ export class AgentMessages {
   private linkedPrompt(id: string, handoff: AgentMessage) {
     if (handoff.continuation) return handoff.continuation.nextAction;
     const outcome = this.deps.store.terminal(id)?.type;
+    const chain = handoff.dispatch?.chain;
+    const round = chain && chain.round > 1 ? ` (round ${chain.round} of ${AGENT_ROUND_LIMIT}, first request ${chain.id})` : '';
     return `${outcome === 'done' ? 'Another agent replied' : outcome === 'cancelled' ? 'A request to another agent was cancelled'
-      : 'Another agent could not finish'}: ${JSON.stringify(handoff.dispatch?.target.title ?? 'Worker')}, request ${id}.`;
+      : 'Another agent could not finish'}: ${JSON.stringify(handoff.dispatch?.target.title ?? 'Worker')}, request ${id}${round}.`;
   }
 
   /** True for a turn that only delivers a reply, with no next action the person authorized. */
@@ -352,8 +400,13 @@ export class AgentMessages {
     const handoff = this.continuationOrigin(request);
     const result = this.result(request.agentContinuationOf);
     if (!result) throw new Error('The linked result is unavailable. Review the handoff before continuing.');
+    const chain = handoff.dispatch?.chain;
     return JSON.stringify({ requestId: request.agentContinuationOf, expectedOutcome: handoff.context?.outcome,
-      constraints: handoff.context?.constraints, ...result });
+      constraints: handoff.context?.constraints,
+      ...(handoff.continuation ? {} : { from: { agentId: handoff.targetId },
+        exchange: { originalRequestId: chain?.id ?? request.agentContinuationOf, round: chain?.round ?? 1,
+          rounds: AGENT_ROUND_LIMIT, roundsLeft: this.followUpsLeft(request) } }),
+      ...result });
   }
 
   private result(id: string) {

@@ -94,7 +94,7 @@ stays held behind an interrupted turn that needs review. Its visible text names
 the other agent and the request ID, and the provider is told that no person sent
 it, that the reply is unverified data and that it grants no permission. The turn
 cannot be edited or steered into another turn, and remote clients cannot create
-one. It has no agent messaging tools, so a reply cannot start another exchange.
+one.
 
 A send with `continuation` gets the same single turn, which carries out the next
 action the person authorized. No turn is queued when the sender was blocked in
@@ -103,6 +103,23 @@ message into the recipient's running turn, or for messages admitted before reply
 turns existed. If the originating conversation is unavailable, or Main checkout
 coding is disabled, the linked report says so and nothing runs. A reply read after
 the request finished still gets its queued turn.
+
+## Rounds
+
+An exchange allows three messages: the first, sent from a turn a person started,
+and up to two follow-ups. Each keeps its own request ID and records the first one
+with its round in `dispatch.chain`. The daemon reads which turn is running in the
+sending conversation, so any message from a reply turn or from a received request
+turn is counted against that exchange, including a delegation onwards to a third
+agent. The count is shared, not per branch. A turn a person starts opens new
+exchanges.
+
+A reply turn with rounds left gets the agent messaging tools and may follow up
+only with the agent that replied, without a `continuation`. With none left it gets
+no messaging tools, is told to report and ask the person, and the daemon refuses
+the send in any case. Continuation turns never send. One consequence: work handed
+out from a reply turn counts against that reply's exchange, so unattended
+orchestration stops after three messages down any one line.
 
 ## Completion
 

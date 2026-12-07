@@ -787,3 +787,75 @@ test('steered messages and messages sent before delivery existed start no turn',
     && !f.logs.runtime.get('pending-agent-completion', f.send.requestId));
   assert.equal(delivered(f).length, 0);
 });
+
+const personTurn = (f: ReturnType<typeof fixture>, prompt: string) => ({ id: uuidv7(), kind: 'code' as const,
+  senderKind: 'human' as const, repoId: f.repos[0]!.id, mode: 'in-place' as const, prompt, stream: true, queue: true });
+
+test('two agents exchange up to three rounds under the first request ID, then stop', async t => {
+  const f = fixture(t);
+  f.linkCompletions(() => {});
+  const first = uuidv7();
+  const left: number[] = [], rounds: unknown[] = [], refused: string[] = [];
+  const send = (overrides: Record<string, unknown> = {}) => f.service.command({ ...f.send, requestId: uuidv7(), ...overrides });
+  const refusal = async (attempt: Promise<unknown>) => { try { await attempt; } catch (error) { refused.push((error as Error).message); } };
+  const start = personTurn(f, 'Ask the reviewer');
+  f.setExecute(async request => {
+    if (request.id === start.id) await send({ requestId: first });
+    else if (request.agentMessage) {
+      rounds.push(request.agentMessage.dispatch!.chain);
+      assert.match(request.prompt, new RegExp(`"originalRequestId":"${first}"`));
+      // A recipient delegating onwards spends the same budget.
+      if (request.agentMessage.dispatch!.chain!.round === 3) await refusal(send({ sourceId: f.ids[1], targetId: f.ids[2] }));
+    } else if (request.agentContinuationOf) {
+      const remaining = f.service.followUpsLeft(request);
+      left.push(remaining);
+      const context = JSON.parse(f.service.continuationContext(request)!);
+      assert.equal(context.exchange.originalRequestId, first);
+      assert.equal(context.from.agentId, f.ids[1]);
+      if (remaining === 2) {
+        await refusal(send({ targetId: f.ids[2] }));
+        await refusal(send({ continuation: { nextAction: 'Publish.' } }));
+        await send();
+      } else if (remaining === 1) {
+        // Two sends at once cannot both take the last round.
+        await Promise.all([refusal(send()), refusal(send())]);
+      } else await refusal(send());
+    }
+    f.logs.append(request.id, { type: 'done', text: 'Reply', sessionId: 'claude-session' });
+  });
+  f.queue().enqueue(start);
+  await until(() => left.length === 3 && delivered(f).every(turn => f.logs.runtime.status(turn.id).terminated));
+  assert.deepEqual(left, [2, 1, 0]);
+  assert.deepEqual(rounds, [1, 2, 3].map(round => ({ id: first, round })));
+  assert.equal(f.calls.filter(call => call.agentMessage).length, 3);
+  assert.match(delivered(f)[1]!.prompt, new RegExp(`\\(round 2 of 3, first request ${first}\\)`));
+  assert.deepEqual(refused.map(message => /only be followed up|used all 3 rounds/.exec(message)?.[0]),
+    ['only be followed up', 'only be followed up', 'used all 3 rounds', 'used all 3 rounds', 'used all 3 rounds']);
+
+  // A person's next turn starts a new exchange.
+  const again = personTurn(f, 'Ask once more');
+  const fresh = uuidv7();
+  f.setExecute(async request => {
+    if (request.id === again.id) await send({ requestId: fresh });
+    f.logs.append(request.id, { type: 'done', text: 'Reply', sessionId: 'claude-session' });
+  });
+  f.queue().enqueue(again);
+  await until(() => !!f.logs.runtime.command(fresh));
+  assert.deepEqual((f.logs.runtime.command(fresh) as CodeRequest).agentMessage?.dispatch?.chain, { id: fresh, round: 1 });
+});
+
+test('an authorized continuation turn cannot send, whatever the model tries', async t => {
+  const f = fixture(t);
+  f.linkCompletions(() => {});
+  let refused = '';
+  f.setExecute(async request => {
+    if (request.agentContinuationOf) {
+      assert.equal(f.service.followUpsLeft(request), 0);
+      await f.service.command({ ...f.send, requestId: uuidv7() }).catch(error => { refused = error.message; });
+    }
+    f.logs.append(request.id, { type: 'done', text: 'Reply', sessionId: 'claude-session' });
+  });
+  await f.service.command({ ...f.send, continuation: { nextAction: 'Inspect locally.' } });
+  await until(() => !!refused);
+  assert.match(refused, /cannot start another handoff/);
+});
