@@ -9,6 +9,7 @@ import {
   organizationDomains,
   membershipRequests,
   invitations,
+  projectMembers,
   projects,
   tasks,
   users,
@@ -898,6 +899,39 @@ async function assertNotLastOwner(organizationId: string, userId: string): Promi
   }
 }
 
+/**
+ * Drop a membership for good, along with the per-project grants held in this org —
+ * otherwise someone who left keeps whatever they had been added to by name.
+ * Suspension keeps both, so that it can be undone.
+ */
+async function endMembership(organizationId: string, userId: string): Promise<void> {
+  const membership = and(
+    eq(organizationMembers.organizationId, organizationId),
+    eq(organizationMembers.userId, userId),
+  );
+  // Someone never in the org was added to its projects deliberately, as an outsider.
+  const [member] = await db
+    .select({ id: organizationMembers.id })
+    .from(organizationMembers)
+    .where(membership);
+  if (!member) return;
+
+  // Grants first: a failure in between leaves a member with less, not an outsider with more.
+  await db.delete(projectMembers).where(
+    and(
+      eq(projectMembers.userId, userId),
+      inArray(
+        projectMembers.projectId,
+        db
+          .select({ id: projects.id })
+          .from(projects)
+          .where(eq(projects.organizationId, organizationId)),
+      ),
+    ),
+  );
+  await db.delete(organizationMembers).where(membership);
+}
+
 // PATCH /api/organizations/:id/members/:userId { role }
 router.patch('/:id/members/:userId', async (c) => {
   const user = await getCurrentUser(c);
@@ -936,15 +970,7 @@ router.delete('/:id/members/:userId', async (c) => {
   const targetId = c.req.param('userId');
   await assertOrgRole(user.id, id, 'admin');
   await assertNotLastOwner(id, targetId);
-
-  await db
-    .delete(organizationMembers)
-    .where(
-      and(
-        eq(organizationMembers.organizationId, id),
-        eq(organizationMembers.userId, targetId),
-      ),
-    );
+  await endMembership(id, targetId);
 
   return c.body(null, 204);
 });
@@ -1262,15 +1288,7 @@ router.post('/:id/leave', async (c) => {
   const id = c.req.param('id');
   await assertOrgRole(user.id, id, 'guest');
   await assertNotLastOwner(id, user.id);
-
-  await db
-    .delete(organizationMembers)
-    .where(
-      and(
-        eq(organizationMembers.organizationId, id),
-        eq(organizationMembers.userId, user.id),
-      ),
-    );
+  await endMembership(id, user.id);
 
   return c.body(null, 204);
 });
