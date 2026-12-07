@@ -335,6 +335,21 @@ test('repeat, reminder and milestone of the open task', () => {
   assert.deepEqual(namedTarget(milestones, 'the Q3 launches'), milestones[0]);
 });
 
+test('"should" or "will" before the repeat', () => {
+  for (const [said, frequency] of [
+    ['This task should repeat yearly?', 'yearly'], // said to Fast AI on 2026-09-26
+    ['it should recur every month', 'monthly'],
+    ['this will repeat weekly', 'weekly'],
+  ] as const) assert.deepEqual(taskEdit(said, []), { kind: 'repeat', frequency }, said);
+  for (const said of [
+    'should it repeat weekly',
+    'it should not repeat weekly',
+    'the standup should repeat weekly',
+    'it should be done weekly',
+    'This task should repeat clearly', // "yearly" misheard, which is not ours to guess
+  ]) assert.equal(taskEdit(said, []), null, said);
+});
+
 test('reading the open task out', () => {
   for (const [said, edit] of [
     ['Read the description', { kind: 'read', what: 'description' }],

@@ -50,7 +50,7 @@ With a task open in its sheet, "it", "this" and "the task" mean that task. All o
 | "add a description take the 6 AM train" | Writes one, or adds to the end of the one there |
 | "change the description to ...", "add ... to the description", "clear the description" | Replaces, appends, clears |
 | "make it high priority", "mark it urgent", "priority 3", "it's low priority" | Priority |
-| "make it repeat weekly", "make it a monthly task", "stop repeating it" | Repeat |
+| "make it repeat weekly", "this should repeat yearly", "make it a monthly task", "stop repeating it" | Repeat |
 | "remind me tomorrow at 9", "remind me in 30 minutes" | One-time reminder |
 | "remind me the day before at 10pm", "remind me two days before at 22:00" | Reminder rule for every occurrence of a repeating task |
 | "remove the reminder" | Clears both one-time and repeating reminders; Undo restores both |

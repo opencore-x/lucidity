@@ -441,7 +441,7 @@ const PENDING_THIS = new RegExp(`^(?:unblock ${THIS}|(?:mark|set) ${THIS} (?:as 
 
 const FREQUENCY = '(daily|weekly|monthly|yearly|annually|(?:every|each) (?:day|week|month|year))';
 const REPEAT_THIS = [
-  new RegExp(`^(?:(?:make|set|have) ${THIS} (?:to )?|${THIS} )?(?:repeat|recur|repeats|recurs|repeating|recurring)(?: ${THIS})? ${FREQUENCY}$`),
+  new RegExp(`^(?:(?:make|set|have) ${THIS} (?:to )?|${THIS} (?:(?:should|will) )?)?(?:repeat|recur|repeats|recurs|repeating|recurring)(?: ${THIS})? ${FREQUENCY}$`),
   new RegExp(`^(?:make|set) ${THIS} (?:to )?(?:a )?(?:recurring |repeating )?${FREQUENCY}(?: task| thing)?$`),
   new RegExp(`^set (?:the )?(?:repeat|recurrence) to ${FREQUENCY}$`),
 ];
