@@ -432,7 +432,8 @@ const DELETE_THIS = new RegExp(`^(?:delete|remove|trash|bin|get rid of) ${THIS}$
 // "Close the task" said over an open sheet means the sheet: it completed a task on 2026-09-26.
 const CLOSE_THIS = new RegExp(`^(?:close|dismiss|hide|shut) (?:${THIS}|the sheet|this sheet|the details)$`);
 const COMPLETE_THIS = new RegExp(`^(?:(?:complete|finish|tick off) ${THIS}|tick ${THIS} off|(?:mark|set) ${THIS} (?:as )?(?:done|complete|completed|finished)|(?:its|this is|thats) done)$`);
-const REOPEN_THIS = new RegExp(`^(?:reopen(?: ${THIS})?|(?:mark|set) ${THIS} (?:as )?(?:not done|incomplete|open|undone))$`);
+// Not "show it again": that asks to see the task, and this changes its status.
+const REOPEN_THIS = new RegExp(`^(?:reopen(?: ${THIS})?|open(?: ${THIS})? again|(?:mark|set) ${THIS} (?:as )?(?:not done|incomplete|open|undone))$`);
 const START_THIS = new RegExp(`^(?:(?:start|begin)(?: working on)? ${THIS}|(?:mark|set) ${THIS} (?:as )?(?:in progress|started))$`);
 const BLOCKED_THIS = new RegExp(`^(?:(?:mark|set|flag) ${THIS} (?:as )?blocked|block ${THIS}|(?:${THIS} is|its) blocked)$`);
 const DEFERRED_THIS = new RegExp(`^(?:defer ${THIS}|(?:mark|set) ${THIS} (?:as )?deferred|put ${THIS} on hold|(?:${THIS} is|its) (?:deferred|on hold))$`);

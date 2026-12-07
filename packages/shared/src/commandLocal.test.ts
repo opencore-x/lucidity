@@ -189,6 +189,14 @@ test('changes to the task that is open, said without naming it', () => {
     assert.equal(taskEdit(said, projects), null, said);
 });
 
+test('"open again" reopens the open task', () => {
+  for (const said of ['Open again', 'open it again', 'open this task again', 'open that again please'])
+    assert.deepEqual(taskEdit(said, []), { kind: 'status', status: 'reopen' }, said);
+  assert.equal(resolveLocalCommand('open again', context), null, 'no place is called that');
+  for (const said of ['show it again', 'show again', 'open projects again', 'open the car wash again', 'open it', 'try again', 'open again tomorrow'])
+    assert.equal(taskEdit(said, []), null, said);
+});
+
 test('going back, and only when that is all it says', () => {
   for (const said of ['Go back', 'back', 'take me back', 'go back to the previous screen', 'previous page', 'Go back please'])
     assert.deepEqual(resolveLocalCommand(said, context), { kind: 'back' }, said);

@@ -40,7 +40,7 @@ With a task open in its sheet, "it", "this" and "the task" mean that task. All o
 | --- | --- |
 | "make it due Friday", "push it to next monday", "remove the due date" | Due date |
 | "move it to Lucidity", "put this in the inbox" | Project |
-| "mark it done", "reopen it", "start working on it" | Done, reopened, in progress |
+| "mark it done", "reopen it", "open it again", "start working on it" | Done, reopened, in progress |
 | "mark it blocked", "put it on hold", "unblock it" | Blocked, deferred, pending |
 | "delete this task" | Moves to Trash; Undo restores it |
 | "close the task" | Closes the sheet |
@@ -67,7 +67,7 @@ Leaving the words out asks for them, and the next words answer: "add a comment" 
 
 ## With no task open
 
-The edits above said without naming a task ("add a comment saying ...", "mark it blocked") need a task to land on, and with none open they don't go to Jev. Due date, project, done, reopen, start and delete are the exception: those still go to Jev, which reads "it" as the task the last instruction touched. Before this rule, "Add a comment that" and "Add a description Segovia one day Bharat train" each made a junk task on 2026-09-25. Fast AI instead offers the tasks it just acted on as a "Which task?" choice; tap one or say "the first one". With none, it asks for the task to be opened first. "Read the description of the first task" counts the task on screen, and "close the task" answers "No task is open."
+The edits above said without naming a task ("add a comment saying ...", "mark it blocked") need a task to land on, and with none open they don't go to Jev. Due date, project, done, reopen, start and delete are the exception: those still go to Jev, which reads "it" as the task the last instruction touched. That includes "open again" said after the task's sheet has been closed. Before this rule, "Add a comment that" and "Add a description Segovia one day Bharat train" each made a junk task on 2026-09-25. Fast AI instead offers the tasks it just acted on as a "Which task?" choice; tap one or say "the first one". With none, it asks for the task to be opened first. "Read the description of the first task" counts the task on screen, and "close the task" answers "No task is open."
 
 ## Projects
 
