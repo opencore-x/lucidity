@@ -135,3 +135,57 @@ test('a service that stays unhealthy still deletes nothing', () => fixture(async
   assert.match(report.errors.join(), /verified healthy/);
   assert.ok(existsSync(f.store.slot('0.9.6-dev-stale')));
 }));
+
+/** One refresh, then another installation selected without the refresh knowing and the
+ *  recorded rollback removed by hand. */
+async function lostRollback(f: Parameters<Parameters<typeof fixture>[0]>[0]) {
+  const { runtime } = await f.refresh.prepare(await f.archive('previous'), '0.9.6', npmCli);
+  await f.refresh.activate();
+  await packageFiles(join(f.store.slot('0.9.6-dev-manual'), f.store.packageRelative()), 'manual');
+  f.live.slot = '0.9.6-dev-manual';
+  await rm(f.store.slot('0.9.6-dev-old'), { recursive: true });
+  return runtime.name;
+}
+
+test('a rollback missing from disk is reported and replaced instead of deleting the next fallback', () => fixture(async f => {
+  const previous = await lostRollback(f);
+  const before = await readFile(f.refresh.statePath, 'utf8');
+  const inventory = await f.refresh.cleanup(true);
+  assert.equal(await readFile(f.refresh.statePath, 'utf8'), before);
+  assert.deepEqual(inventory.eligible, []);
+  assert.match(inventory.errors.join(), /0\.9\.6-dev-old is missing.*would take its place/);
+  const report = await f.refresh.cleanup();
+  assert.deepEqual(report.deleted, []);
+  assert.match(report.errors.join(), /0\.9\.6-dev-old is missing/);
+  assert.equal((await f.refresh.state()).rollback, previous);
+  assert.ok(existsSync(f.store.slot(previous)));
+  assert.deepEqual((await f.refresh.cleanup()).errors, []);
+}));
+
+test('preparing after the rollback went missing keeps the replacement', () => fixture(async f => {
+  const previous = await lostRollback(f);
+  const { cleanup } = await f.refresh.prepare(await f.archive('next'), '0.9.6', npmCli);
+  assert.match(cleanup.errors.join(), /is missing/);
+  assert.equal((await f.refresh.state()).rollback, previous);
+}));
+
+test('a lost rollback with nothing to replace it keeps being reported', () => fixture(async f => {
+  await f.refresh.prepare(await f.archive('candidate'), '0.9.6', npmCli);
+  await f.refresh.activate();
+  // A rollback gutted in place counts the same as one removed.
+  await rm(join(f.store.slot('0.9.6-dev-old'), 'node_modules'), { recursive: true });
+  for (let run = 0; run < 2; run++) {
+    const report = await f.refresh.cleanup();
+    assert.match(report.errors.join(), /Recorded rollback 0\.9\.6-dev-old is missing/);
+    assert.equal((await f.refresh.state()).rollback, '0.9.6-dev-old');
+  }
+}));
+
+test('failing to replace a lost rollback deletes nothing and says why', () => fixture(async f => {
+  const previous = await lostRollback(f);
+  f.service.inspect = async () => { throw new Error('service definition changed'); };
+  const report = await f.refresh.cleanup();
+  assert.deepEqual(report.errors, ['service definition changed']);
+  assert.deepEqual(report.deleted, []);
+  assert.ok(existsSync(f.store.slot(previous)));
+}));

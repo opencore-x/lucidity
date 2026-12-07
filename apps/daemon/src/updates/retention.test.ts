@@ -77,3 +77,10 @@ test('unhealthy daemon, failed reference inspection, escaping links and forged j
   const forged = await retainInstallations(s, async () => refs);
   assert.equal(forged.deleted.length, 0); assert.match(forged.errors.join(), /Invalid installation slot/);
 }));
+
+test('a recorded rollback that is not on disk is reported', () => fixture(async (s, refs) => {
+  refs.rollback = s.slot('0.9.6-dev-gone');
+  const report = await retainInstallations(s, async () => refs);
+  assert.match(report.errors.join(), /Recorded rollback 0\.9\.6-dev-gone is missing/);
+  assert.match(await readFile(join(s.metadata, 'cleanup-report.json'), 'utf8'), /dev-gone is missing/);
+}));
