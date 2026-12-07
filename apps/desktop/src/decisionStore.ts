@@ -1,8 +1,8 @@
 import { z } from 'zod';
 import { uuidv7 } from 'uuidv7';
 import {
-  DecisionStateSchema, answeredCount, applyDecisionChange, clearDecision, decisionKey, decisionReport, emptyDecisionState, markDecision,
-  pendingChanges, revertDecisionChange, undoDecision, type Comment, type DecisionSet, type DecisionTaskApi, type Task,
+  DecisionStateSchema, answeredCount, applyDecisionChange, decisionKey, decisionReport, emptyDecisionState, markDecision,
+  pendingChanges, revertDecisionChange, type Comment, type DecisionSet, type DecisionTaskApi, type Task,
 } from '@lucidity/shared';
 import type { DesktopBridge } from './protocol.js';
 import { errorText } from './errorText.js';
@@ -29,7 +29,7 @@ function taskIds(set: DecisionSet) {
     item.taskId ? [[decisionKey(group.id, item.id), item.taskId] as const] : [])));
 }
 
-/** One instance per signed-in account. Marks stay on this computer; only Send and Reopen write tasks. */
+/** One instance per signed-in account. Answers stay on this computer until sent; only Send and Reopen write tasks. */
 export class DecisionStore {
   private records = new Map<string, DecisionRecord>();
   private running = new Set<string>();
@@ -48,7 +48,7 @@ export class DecisionStore {
   dispose() { this.disposed = true; }
 
   get storageError() {
-    return this.unsaved ? 'Your marks are kept in this window, but could not be saved for restart.' : undefined;
+    return this.unsaved ? 'Your answers are kept in this window, but could not be saved for restart.' : undefined;
   }
 
   record(setId: string): DecisionRecord {
@@ -58,12 +58,13 @@ export class DecisionStore {
     try {
       const saved = RecordSchema.safeParse(JSON.parse(this.storage?.getItem(this.key(setId)) ?? 'null'));
       if (saved.success) record = saved.data;
-    } catch { /* Unreadable marks must not hide the cards. */ }
+    } catch { /* Unreadable answers must not hide the cards. */ }
     this.records.set(setId, record);
     return record;
   }
 
-  applying(setId: string) { return this.running.has(setId); }
+  /** A Send or Reopen is running. */
+  busy(setId: string) { return this.running.has(setId); }
 
   locked(setId: string, key: string) {
     return this.running.has(setId) || this.record(setId).state.applied.includes(key);
@@ -73,31 +74,6 @@ export class DecisionStore {
     if (this.locked(setId, key)) return false;
     this.patch(setId, record => ({ state: markDecision(record.state, key, choiceId), errors: without(record.errors, key), unsent: undefined }));
     return true;
-  }
-
-  clear(setId: string, key: string) {
-    if (this.locked(setId, key)) return;
-    this.patch(setId, record => ({ state: clearDecision(record.state, key), errors: without(record.errors, key) }));
-  }
-
-  canUndoMark(setId: string) {
-    const { state } = this.record(setId);
-    return !this.running.has(setId) && state.history.some(key => !state.applied.includes(key));
-  }
-
-  /** The latest mark in this group, or the latest anywhere once the card has moved to a new group. */
-  undoMark(setId: string, groupId: string): string | undefined {
-    if (!this.canUndoMark(setId)) return;
-    const { state } = this.record(setId);
-    let result = undoDecision(state, groupId);
-    if (!result.key) {
-      const last = [...state.history].reverse().find(key => !state.applied.includes(key));
-      if (last) result = undoDecision(state, last.split('/')[0]!);
-    }
-    const { key } = result;
-    if (!key) return;
-    this.patch(setId, record => ({ state: result.state, errors: without(record.errors, key) }));
-    return key;
   }
 
   /**
@@ -117,10 +93,6 @@ export class DecisionStore {
       this.patch(set.id, () => ({ sent: true }));
       return true;
     }) ?? false;
-  }
-
-  async apply(set: DecisionSet): Promise<void> {
-    await this.exclusive(set.id, () => this.close(set));
   }
 
   /** Put back every task closed from this set. Their comments stay. */
