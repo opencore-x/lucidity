@@ -175,6 +175,12 @@ try {
   assert.equal(await textOf('.composer-placeholder'), 'Ask about #272…');
   assert.equal(await composerHeight(), restingHeight, 'the composer keeps its height');
   assert.ok((await box('.decision-dock')).bottom <= (await box('.composer-input')).y, 'the card sits above the composer');
+  const sameWidth = async () => {
+    const summary = await box('.decision-summary'), card = await box('.decision-dock');
+    assert.ok(Math.abs(summary.x - card.x) < 1 && Math.abs(summary.width - card.width) < 1,
+      `the summary lines up with the card (summary ${summary.x} + ${summary.width}, card ${card.x} + ${card.width})`);
+  };
+  await sameWidth();
   await shot('02-card');
 
   await press('Escape');
@@ -257,6 +263,7 @@ try {
   assert.ok(dock.y >= chat.y && dock.bottom <= input.y && input.bottom <= chat.bottom, 'a small window keeps card and composer inside the conversation');
   assert.equal(await evaluate(`(() => { const card = document.querySelector('.decision-dock').getBoundingClientRect();
     return [...document.querySelectorAll('.decision-choices button')].every(button => { const r = button.getBoundingClientRect(); return r.bottom <= card.bottom && r.top >= card.top; }); })()`), true, 'choices stay visible');
+  await sameWidth();
   await shot('08-small-window');
 
   assert.deepEqual(exceptions, []);

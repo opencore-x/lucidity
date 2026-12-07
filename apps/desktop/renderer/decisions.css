@@ -4,7 +4,8 @@
   --decision-hover: color-mix(in srgb, var(--text) 11%, transparent);
   --decision-warn: #e6b94a;
 }
-.decision-summary { max-width: 520px; margin-top: 12px; padding: 12px; border: 1px solid var(--overlay-border); border-radius: 10px; background: var(--surface); }
+/* The side margins cancel the message's inset, so this lines up with the card and composer below. */
+.decision-summary { margin: 12px -2px 0; padding: 12px; border: 1px solid var(--overlay-border); border-radius: 10px; background: var(--surface); }
 .message > .decision-summary:last-child { margin-bottom: 0; }
 .decision-summary-title { display: block; font-size: 14px; font-weight: 600; overflow-wrap: anywhere; }
 .decision-summary > ul { margin: 8px 0 10px; padding: 0; list-style: none; }
