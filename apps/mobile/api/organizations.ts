@@ -17,6 +17,11 @@ import type {
   InvitationPreview,
 } from '@lucidity/shared';
 
+/** What a join link says to someone who hasn't signed in. */
+export type PublicJoinPreview = Pick<OrganizationPreview, 'name' | 'handle' | 'avatarUrl'> & {
+  joinMode: 'auto_join' | 'request';
+};
+
 type JoinResult = {
   status: 'joined' | 'requested' | 'already_member';
   organizationId?: string;
@@ -55,8 +60,11 @@ export const organizationsApi = {
    */
   discover: () => apiClient<OrganizationPreview[]>('/api/organizations/discover'),
 
-  previewInvite: (token: string) =>
+  previewJoin: (token: string) =>
     apiClient<OrganizationPreview>(`/api/organizations/join/${token}`),
+
+  previewPublicJoin: (token: string) =>
+    apiClient<PublicJoinPreview>(`/api/public/join/${token}`),
 
   join: (token: string) =>
     apiClient<JoinResult>(`/api/organizations/join/${token}`, { method: 'POST' }),
