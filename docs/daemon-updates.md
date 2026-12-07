@@ -191,11 +191,15 @@ Windows testing with `childLaunch.test.ts`, `processHost.integration.ts` and
 The bootstrap and real-process integration suites run via `pnpm --filter
 @lucidity/daemon test:bootstrap` and `pnpm --filter @lucidity/daemon test:process`.
 The normal daemon test command runs both, and the crash suite, after its
-ordinary test files, and still runs them when an earlier suite fails. CI hit
-the 30-second file limit after completing 26 bootstrap scenarios and, in an
-earlier run, 18 process scenarios. Each integration file has a 120-second budget.
-Ordinary test files retain their 30-second limit; process startup, command and
-drain deadlines are unchanged.
+ordinary test files, and still runs them when an earlier suite fails.
+
+`--test-timeout` limits each test file, not each test. Measured on the Mac mini
+on 7 December 2026 with a load average of 9 to 17 from other work: the heaviest
+ordinary file took 98 seconds alone and 107 seconds at four files at once, and
+the bootstrap file took about 110 seconds. Both have a 300-second budget; the
+process and crash files take about 50 seconds and keep 120. Four files at once
+took 261 seconds with no failures. Node's default of nine took 215 seconds and
+failed eight tests on their own startup and child-process timers.
 
 ## Previous checkpoint, 24 November 2026
 

@@ -17,8 +17,8 @@
     "start": "node dist/index.js",
     "check-types": "tsc --noEmit",
     "test": "node scripts/run-tests.mjs",
-    "test:unit": "tsx --test --test-force-exit --test-timeout=30000 \"src/**/*.test.ts\"",
-    "test:bootstrap": "tsx --test --test-force-exit --test-timeout=120000 src/updates/bootstrap.integration.ts",
+    "test:unit": "tsx --test --test-force-exit --test-concurrency=4 --test-timeout=300000 \"src/**/*.test.ts\"",
+    "test:bootstrap": "tsx --test --test-force-exit --test-timeout=300000 src/updates/bootstrap.integration.ts",
     "test:process": "tsx --test --test-force-exit --test-timeout=120000 src/updates/processHost.integration.ts",
     "test:crash": "tsx --test --test-force-exit --test-timeout=120000 src/automations/workflowCrash.integration.ts"
   },
