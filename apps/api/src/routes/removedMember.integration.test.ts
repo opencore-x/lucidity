@@ -159,6 +159,29 @@ describe('a removed organization member', { skip: !hasDb && 'set TEST_DATABASE_U
     assert.equal(await upload({ kind: 'update', taskId: personal.task, data: { title: 'Offline edit' } }), 200);
   });
 
+  test('drops out of the download projection that PowerSync replicates', async () => {
+    const granted = async () => ({
+      projects: (
+        await db.execute(`SELECT project_id AS id FROM task_sync_project_access WHERE user_id = '${BOB.id}'`)
+      ).rows.map((row) => row.id).sort(),
+      tasks: (await db.execute(`SELECT id FROM task_sync_tasks WHERE audience ? '${BOB.id}'`)).rows
+        .map((row) => row.id).sort(),
+      milestones: (await db.execute(`SELECT id FROM task_sync_milestones WHERE audience ? '${BOB.id}'`)).rows
+        .map((row) => row.id).sort(),
+    });
+    assert.equal((await granted()).projects.length, 3);
+    await suspend();
+    assert.deepEqual(await granted(), {
+      projects: [personal.project],
+      tasks: [personal.task],
+      milestones: [personal.milestone],
+    });
+    await ok(alice('POST', `/api/organizations/${org}/members/${BOB.id}/unsuspend`));
+    assert.equal((await granted()).projects.length, 3);
+    await ok(bob('GET', `/api/tasks/${mine.task}`));
+    await ok(bob('PATCH', `/api/tasks/${shared.task}`, { title: 'Back again' }));
+  });
+
   test('cannot be assigned, mentioned or shared back in', async () => {
     await suspend();
     const task = `/api/tasks/${mine.task}`;
