@@ -23,7 +23,7 @@ test('a reservation survives abrupt exit before PID publication and blocks recov
     journal.reserveChildLaunch(${JSON.stringify(id)});
     process.exit(23);`;
   const child = spawnSync(process.execPath, ['--import', import.meta.resolve('tsx'), '--input-type=module', '-e', code],
-    { encoding: 'utf8', timeout: 10_000 });
+    { encoding: 'utf8', timeout: 60_000 });
   assert.equal(child.status, 23, child.stderr);
   const recovered = new UpdateJournal(directory, bootstrap);
   try {

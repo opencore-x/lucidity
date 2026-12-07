@@ -59,7 +59,7 @@ for (const boundary of ['schedule-written', 'committed']) test(`SIGKILL at ${bou
       }
       store.admit(${JSON.stringify(run)}, ${JSON.stringify(claim)});
       process.kill(process.pid, 'SIGKILL');
-    `], { timeout: 10_000, encoding: 'utf8' });
+    `], { timeout: 60_000, encoding: 'utf8' });
     assert.equal(child.signal, 'SIGKILL', child.stderr);
     store.runtime.close(); store = new AutomationStore(dir);
     assert.equal(store.runs().length, boundary === 'committed' ? 1 : 0);

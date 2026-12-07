@@ -199,7 +199,9 @@ ordinary file took 98 seconds alone and 107 seconds at four files at once, and
 the bootstrap file took about 110 seconds. Both have a 300-second budget; the
 process and crash files take about 50 seconds and keep 120. Four files at once
 took 261 seconds with no failures. Node's default of nine took 215 seconds and
-failed eight tests on their own startup and child-process timers.
+failed eight tests on their own startup and child-process timers. Fixtures that
+fork a daemon child now give it 30 seconds to start, and one-shot crash scripts
+get 60.
 
 ## Previous checkpoint, 24 November 2026
 

@@ -527,7 +527,7 @@ for (const localControl of [false, true]) test(`handover survives journal and ho
     },
     assertStopped: () => { const lease = new DaemonLease(config); lease.close(); },
     execArgv: ['--import', import.meta.resolve('tsx')],
-    startupTimeoutMs: 5000, drainTimeoutMs: 5000, commandTimeoutMs: 5000,
+    startupTimeoutMs: 30_000, drainTimeoutMs: 5000, commandTimeoutMs: 5000,
   });
   let host = createHost(), journal = f.journal;
   const createService = () => new UpdateService({ ...f.options, host, journal,

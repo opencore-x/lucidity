@@ -31,6 +31,10 @@ test('admission closes synchronously and drains successes and failures without c
   assert.equal(await gate.run(async () => 42), 42);
 });
 
+// A forked tsx child can take several seconds to boot on a busy machine. Tests that
+// expect a timer to expire pass their own shorter one.
+const CHILD_STEP_MS = 30_000;
+
 async function fixture(run: (host: ProcessRuntimeHost, trace: () => { event: string; pid: number }[], directory: string) => Promise<void>, env: NodeJS.ProcessEnv = {}, timeouts = {}) {
   const directory = mkdtempSync(join(tmpdir(), 'lucidity-managed-process-'));
   const config = join(directory, 'config');
@@ -43,7 +47,7 @@ async function fixture(run: (host: ProcessRuntimeHost, trace: () => { event: str
       env: { TEST_TRACE: tracePath, TEST_CONFIG: config, TEST_VERSION: version, ...env } }),
     assertStopped: () => { const lease = new DaemonLease(config); lease.close(); },
     execArgv: ['--import', import.meta.resolve('tsx')],
-    startupTimeoutMs: 5_000, commandTimeoutMs: 2_000, drainTimeoutMs: 2_000, ...timeouts,
+    startupTimeoutMs: CHILD_STEP_MS, commandTimeoutMs: CHILD_STEP_MS, drainTimeoutMs: CHILD_STEP_MS, ...timeouts,
   });
   try { await run(host, trace, directory); }
   finally {
@@ -146,13 +150,13 @@ test('supervisor death closes admission and lets the orphan finish active work b
   catch (error) { throw new Error(`Orphan ownership trace: ${JSON.stringify(trace())}`, { cause: error }); }
   // Parent exit can reach this process before the child observes IPC closure.
   // Hold the work until the orphan has actually closed admission.
-  const pauseDeadline = Date.now() + 5_000;
+  const pauseDeadline = Date.now() + CHILD_STEP_MS;
   while (!trace().some(event => event.event === 'pause') && Date.now() < pauseDeadline)
     await new Promise(resolve => setTimeout(resolve, 20));
   assert.ok(trace().some(event => event.event === 'pause'), 'orphan must pause after parent loss');
   assert.equal(trace().some(event => event.event === 'work_finished'), false);
   writeFileSync(release, 'finish');
-  const deadline = Date.now() + 5_000;
+  const deadline = Date.now() + CHILD_STEP_MS;
   while (!trace().some((event) => event.event === 'shutdown') && Date.now() < deadline)
     await new Promise((resolve) => setTimeout(resolve, 20));
   assert.deepEqual(trace().map((event) => event.event).slice(-3), ['pause', 'work_finished', 'shutdown']);
@@ -172,7 +176,7 @@ test('readiness timeout during initialization shuts down without admitting work'
   await assert.rejects(host.start('0.10.0'), /timed out/);
   await host.stop();
   assert.deepEqual(trace().map((event) => event.event), ['started_paused', 'initialized', 'shutdown']);
-}, { TEST_MANAGED_STARTUP: '1', TEST_INITIALIZE_MS: '1600' }, { startupTimeoutMs: 1200, commandTimeoutMs: 5000 }));
+}, { TEST_MANAGED_STARTUP: '1', TEST_INITIALIZE_MS: '1600' }, { startupTimeoutMs: 1200 }));
 
 test('parent disconnect during managed startup waits for initialization and closes the lease', () => fixture(async (host, trace, directory) => {
   const child = fork(fileURLToPath(new URL('./__fixtures__/managedStartup.ts', import.meta.url)), [], {
@@ -181,7 +185,7 @@ test('parent disconnect during managed startup waits for initialization and clos
   });
   const exited = new Promise<number | null>((resolve, reject) => { child.once('exit', resolve); child.once('error', reject); });
   try {
-    const deadline = Date.now() + 5000;
+    const deadline = Date.now() + CHILD_STEP_MS;
     while (!trace().some((event) => event.event === 'started_paused') && Date.now() < deadline)
       await new Promise((resolve) => setTimeout(resolve, 10));
     assert.equal(trace().some((event) => event.event === 'started_paused'), true);
@@ -264,7 +268,7 @@ test('a fresh supervisor refuses an orphan after its daemon lease is released', 
   let journal: UpdateJournal | undefined, host: ProcessRuntimeHost | undefined;
   try {
     assert.equal(await new Promise((resolve, reject) => { child.once('exit', resolve); child.once('error', reject); }), 77);
-    const deadline = Date.now() + 10_000;
+    const deadline = Date.now() + CHILD_STEP_MS;
     while (!trace().some(item => item.event === 'lease_released') && Date.now() < deadline)
       await new Promise(resolve => setTimeout(resolve, 20));
     assert.equal(trace().some(item => item.event === 'lease_released'), true);
@@ -278,7 +282,7 @@ test('a fresh supervisor refuses an orphan after its daemon lease is released', 
     await assert.rejects(host.start('0.10.0'), /still exists/);
     await assert.rejects(host.stop(), /still exists/);
     writeFileSync(exitRelease, 'exit');
-    const exited = Date.now() + 10_000;
+    const exited = Date.now() + CHILD_STEP_MS;
     while (true) {
       try { journal.assertChildExited(); break; }
       catch (error) {
