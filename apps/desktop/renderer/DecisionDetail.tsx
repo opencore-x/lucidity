@@ -8,8 +8,8 @@ export function DecisionWarning({ text }: { text: string }) {
   return <p className="decision-warning"><TriangleAlert size={15} aria-hidden="true" /><span><span className="sr-only">Warning: </span>{text}</span></p>;
 }
 
-/** Read more: the whole task when there is one, otherwise the agent's longer text. */
-export function DecisionDetail({ item, store }: { item: DecisionItem; store: DecisionStore }) {
+/** The whole task when there is one, otherwise the agent's longer text. */
+export function DecisionDetail({ item, store, onOpenTask }: { item: DecisionItem; store: DecisionStore; onOpenTask?: (taskId: string) => void }) {
   const [loaded, setLoaded] = useState<Awaited<ReturnType<DecisionStore['readTask']>>>();
   const [error, setError] = useState(''), [attempt, setAttempt] = useState(0);
   useEffect(() => {
@@ -24,7 +24,8 @@ export function DecisionDetail({ item, store }: { item: DecisionItem; store: Dec
     {loaded && <p className="decision-muted">{loaded.task.status.replace('_', ' ')}</p>}
     {item.warning && <DecisionWarning text={item.warning} />}
     {!item.taskId ? <p className="decision-text">{item.detail}</p>
-      : error ? <div className="decision-error" role="alert">Could not load this task. {error} <button type="button" onClick={() => setAttempt(value => value + 1)}>Try again</button></div>
+      : error ? <div className="decision-error" role="alert"><p>Could not load this task. {error}</p>
+        <button type="button" className="decision-button" onClick={() => setAttempt(value => value + 1)}>Try again</button></div>
       : !loaded ? <p className="decision-muted" role="status">Loading task…</p>
       : <>
         <h4>Description</h4>
@@ -35,6 +36,7 @@ export function DecisionDetail({ item, store }: { item: DecisionItem; store: Dec
           <small>{comment.authorName ?? (comment.authorKind === 'agent' ? 'Lucid' : 'You')} · {new Date(comment.createdAt).toLocaleDateString()}</small>
           <p className="decision-text">{comment.content}</p>
         </article>)}
+        {onOpenTask && <button type="button" className="decision-button decision-open-task" onClick={() => onOpenTask(item.taskId!)}>Open full task</button>}
       </>}
   </div>;
 }

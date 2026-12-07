@@ -6,7 +6,7 @@ import { HeldNotice } from './HeldNotice';
 import { BATCH_OFF } from './batchMode';
 import { AgentMessageLabel } from './AgentMessageLabel';
 import { PastedMessage } from './PastedMessage';
-import { isPastedTextName } from './pastedText';
+import { LONG_MESSAGE, isPastedTextName } from './pastedText';
 import { InlineNotice } from './InlineNotice';
 import { Modal } from './ui';
 
@@ -136,7 +136,7 @@ export function QueuedMessages({ workspace, workspaces, onOpenWorkspace, onActio
             <button disabled={!!pending} title="Remove this saved message from this device." onClick={() => void run('discardDelivery', prompt.id)}>Remove</button>
           </>} />}
         <div className="queue-message-preview"><QueueAttachments prompt={prompt} />
-        {prompt.fileNames?.some(isPastedTextName) && ['Please read the attached files.', 'Please read my full message in the attached text file.'].includes(prompt.text) ? null : prompt.text}
+        {prompt.fileNames?.some(isPastedTextName) && ['Please read the attached files.', LONG_MESSAGE].includes(prompt.text) ? null : prompt.text}
         {prompt.agentHandoff?.kind !== 'team-request' && prompt.fileNames?.map((name, index) => isPastedTextName(name) ? <PastedMessage key={`${prompt.id}:${index}`}
           workspaceId={workspace.id} requestId={prompt.id} index={index} name={name} compact /> : null)}
       </div></div>

@@ -1,57 +1,54 @@
-import { nextUndecided, pendingChanges, withDecisions, type DecisionSet, type DecisionState } from '@lucidity/shared';
+import { answeredCount, decisionEntries, nextOpenEntry, withDecisions, type DecisionSet, type DecisionState } from '@lucidity/shared';
 import type { Message } from './protocol.js';
 
-export type DeckScreen = 'card' | 'detail' | 'list' | 'review';
-
-/** Where the person is in one set. Marks live in the store; this is only the view. */
+/** Where the person is in one set. Answers live in the store; this is only the view. */
 export interface Deck {
   setId: string;
-  groupId: string;
+  /** Position in the one numbered run of every group's items. */
   index: number;
-  screen: DeckScreen;
-  hidden: boolean;
-  /** Set by a deliberate open, so a restored or reloaded card never takes focus. */
+  screen: 'question' | 'detail' | 'answers';
+  /** A message was sent, so the card is folded to one button until they go back. */
+  tucked?: boolean;
+  /** They are typing about this question, so it is quoted above the composer. */
+  typing?: boolean;
+  /** Set by a deliberate open, so a restored card never takes focus. */
   focus?: boolean;
 }
 
 export const conversationDecisions = (messages: Message[]) =>
   messages.reduce<DecisionSet[]>((sets, message) => (message.decisions ?? []).reduce(withDecisions, sets), []);
 
-export const deckGroup = (set: DecisionSet, deck: Deck) => set.groups.find(group => group.id === deck.groupId) ?? set.groups[0]!;
-
-export function deckItem(set: DecisionSet, deck: Deck) {
-  const items = deckGroup(set, deck).items;
-  return items[Math.min(deck.index, items.length - 1)]!;
+export function deckEntry(set: DecisionSet, deck: Deck) {
+  const entries = decisionEntries(set);
+  return entries[Math.min(deck.index, entries.length - 1)]!;
 }
 
-export const hasUndecided = (set: DecisionSet, state: DecisionState) =>
-  set.groups.some(group => nextUndecided(group, state) !== undefined);
-
-export function openDeck(set: DecisionSet, state: DecisionState, groupId?: string): Deck {
-  const group = groupId ? set.groups.find(candidate => candidate.id === groupId)
-    : set.groups.find(candidate => nextUndecided(candidate, state) !== undefined);
-  if (!group) return { setId: set.id, groupId: set.groups[0]!.id, index: 0, screen: 'review', hidden: false };
-  return { setId: set.id, groupId: group.id, index: nextUndecided(group, state) ?? 0, screen: 'card', hidden: false };
+export function openDeck(set: DecisionSet, state: DecisionState, sent: boolean): Deck {
+  const next = sent ? undefined : nextOpenEntry(decisionEntries(set), state);
+  return { setId: set.id, index: next ?? 0, screen: next === undefined ? 'answers' : 'question' };
 }
 
-/** After a mark: the next undecided item here, then in later groups, then the review. */
+/** After a choice: the next unanswered question, or the answers once none are left. */
 export function advanceDeck(set: DecisionSet, state: DecisionState, deck: Deck): Deck {
-  const start = Math.max(0, set.groups.findIndex(group => group.id === deck.groupId));
-  for (let offset = 0; offset < set.groups.length; offset++) {
-    const group = set.groups[(start + offset) % set.groups.length]!;
-    const index = nextUndecided(group, state, offset ? 0 : deck.index + 1);
-    if (index !== undefined) return { ...deck, groupId: group.id, index, screen: 'card' };
-  }
-  return { ...deck, screen: 'review' };
+  const next = nextOpenEntry(decisionEntries(set), state, deck.index + 1);
+  return next === undefined ? { ...deck, screen: 'answers' } : { ...deck, index: next, screen: 'question' };
 }
 
-export function deckForKey(set: DecisionSet, deck: Deck, key: string): Deck {
-  const [groupId, itemId] = key.split('/');
-  const index = set.groups.find(group => group.id === groupId)?.items.findIndex(item => item.id === itemId) ?? -1;
-  return index < 0 ? deck : { ...deck, groupId: groupId!, index, screen: 'card', hidden: false };
+export function decisionAction(set: DecisionSet, state: DecisionState, sent: boolean): 'Answer' | 'Continue' | 'See answers' {
+  if (sent) return 'See answers';
+  return answeredCount(set, state) ? 'Continue' : 'Answer';
 }
 
-export function decisionAction(set: DecisionSet, state: DecisionState): 'Review' | 'Resume' | 'Done' {
-  if (!Object.keys(state.marks).length) return 'Review';
-  return hasUndecided(set, state) || pendingChanges(set, state).length ? 'Resume' : 'Done';
+const tasks = (count: number) => `${count} ${count === 1 ? 'task' : 'tasks'}`;
+
+/** The reply block's second line, and its button for putting closed tasks back. */
+export function decisionStatus(sent: boolean, closed: number) {
+  return {
+    line: sent ? closed ? `Answers sent. ${tasks(closed)} closed.` : 'Answers sent.'
+      : closed ? `${tasks(closed)} closed. Your answers are not sent yet.` : 'Nothing changes until you send your answers.',
+    reopen: closed ? `Reopen ${tasks(closed)}` : undefined,
+  };
 }
+
+/** A command goes as written, so it is never shown as being about a question. */
+export const asksAboutQuestion = (draft: string) => !!draft.trim() && !/^\s*[!/]/.test(draft);

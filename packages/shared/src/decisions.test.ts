@@ -1,8 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  DECISION_SKIP, DecisionSetSchema, aboutDecision, clearDecision, decisionPlaceholder, decisionKey, decisionReport, decisionSetFromToolResult, emptyDecisionState,
-  groupProgress, markDecision, nextUndecided, pendingChanges, undoDecision, withDecisions,
+  DECISION_SKIP, DecisionSetSchema, aboutDecision, answeredCount, clearDecision, decisionAnswer, decisionEntries, decisionPlaceholder, decisionKey, decisionReport,
+  decisionSendLabel, decisionSetFromToolResult, emptyDecisionState, groupProgress, markDecision, nextOpenEntry, nextUndecided, pendingChanges, undoDecision, withDecisions,
 } from './decisions.js';
 
 const taskId = (n: number) => `01900000-0000-7000-8000-00000000000${n}`;
@@ -71,8 +71,8 @@ test('undo takes back the latest mark, and applied items stay as they are', () =
 
 test('the report names what was chosen and says whether anything was applied', () => {
   const state = markDecision(markDecision(emptyDecisionState(), key(1), 'close'), key(2), DECISION_SKIP);
-  assert.equal(decisionReport(set, state), 'Decisions for “Task cleanup”:\nAlready built:\n- Close task (1): Task 1\n- Skipped (1): Task 2\nNothing has been applied.');
-  assert.match(decisionReport(set, { ...state, applied: [key(1)] }), /1 change was applied from the app\.$/);
+  assert.equal(decisionReport(set, state), 'Decisions for “Task cleanup”:\nAlready built:\n- Close task (1): Task 1\n- Skipped (1): Task 2\nNo task was closed.');
+  assert.match(decisionReport(set, { ...state, applied: [key(1)] }), /1 task was closed from the app\.$/);
 });
 
 test('a typed question names its card, while commands, reports and empty drafts go as written', () => {
@@ -82,5 +82,29 @@ test('a typed question names its card, while commands, reports and empty drafts 
   assert.equal(aboutDecision('Task 1', 'Why?'), 'About “Task 1”:\nWhy?');
   for (const text of ['', '  ', '/compact', ' !ls', 'About “Task 1”:\nWhy?', 'Decisions for “Cleanup”:'])
     assert.equal(aboutDecision('Task 1', text), text);
+});
+
+test('every group is one run of questions that ends in a Send naming what it closes', () => {
+  const two = DecisionSetSchema.parse({ ...set, groups: [...set.groups,
+    { id: 'ask', title: 'Yes or no', choices: [{ id: 'no', label: 'No' }, { id: 'yes', label: 'Yes' }], items: [{ id: 'q1', title: 'Ship it?' }] }] });
+  const entries = decisionEntries(two);
+  assert.deepEqual(entries.map(entry => entry.key), [key(1), key(2), key(3), 'ask/q1']);
+
+  let state = emptyDecisionState();
+  assert.equal(answeredCount(two, state), 0);
+  assert.equal(decisionAnswer(entries[0]!, state), undefined);
+  assert.equal(decisionSendLabel(two, state), 'Send answers');
+
+  state = markDecision(markDecision(state, key(1), 'close'), 'ask/q1', 'yes');
+  assert.equal(nextOpenEntry(entries, state, 3), 1, 'it wraps to what is still open');
+  assert.deepEqual(decisionAnswer(entries[0]!, state), { choiceId: 'close', label: 'Close task', closes: true });
+  assert.deepEqual(decisionAnswer(entries[3]!, state), { choiceId: 'yes', label: 'Yes', closes: false });
+  assert.equal(decisionSendLabel(two, state), 'Send and close 1 task');
+  assert.equal(decisionSendLabel(two, markDecision(state, key(2), 'close')), 'Send and close 2 tasks');
+
+  state = { ...state, applied: [key(1)] };
+  assert.equal(decisionAnswer(entries[0]!, state)?.closes, false, 'a closed task is not closed again');
+  assert.equal(decisionSendLabel(two, state), 'Send answers');
+  assert.equal(nextOpenEntry(entries, markDecision(markDecision(state, key(2), DECISION_SKIP), key(3), 'keep')), undefined);
 });
 

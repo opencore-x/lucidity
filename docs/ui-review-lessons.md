@@ -942,3 +942,28 @@ on the visible labels and icons, leaving blank space available for dismissal.
 Check repeated open/close, selection, cancelled drags, rotation, long overflow
 lists and large text in the native renderer. Accessibility modal grouping must
 include the bar's close control, not isolate only the fan's destinations.
+
+## Show a decision's words whole, and check where a docked card lands
+
+The 8 December phone review of decision cards found four problems that the card
+tests, which stub the native views, could not see. Tapping Review looked dead
+because the card docks on the composer, which may be scrolled away or covered by
+the keyboard. A question was cut off by line limits meant to keep the card small.
+Choice labels were cut off because three large glass buttons share one row. A
+disabled Undo read as stray grey text. Anything that opens on the composer now
+brings it on screen first, text the person has to judge has no line limit,
+buttons sharing a row use the regular size and may wrap, and Undo is absent until
+it works. Check cards with the longest titles and choice labels an agent can
+send, not short sample text.
+
+The tucked-away bar then showed its group name as `Draft pull requ...`, because
+the name, Resume, Review and Close shared one row. Words and buttons now take a
+row each. Count what shares a row at phone width with the keyboard open.
+
+A fifth round replaced those controls with one flow. Walking the real screens in a
+simulator then showed what the stubbed tests and the design study had not: a
+checkmark added to the chosen answer took enough width to break "Close task" in
+two. Short ticked labels now shrink instead. Render the built component in
+`apps/mobile/scripts/decision-preview` before asking the owner to look, including
+states the study did not draw.
+

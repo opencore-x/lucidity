@@ -2,23 +2,27 @@ import { create } from 'zustand';
 import * as FileSystem from 'expo-file-system/legacy';
 import { DecisionStateSchema, emptyDecisionState, type DecisionState } from '@lucidity/shared';
 
-/** What the person marked on a set, kept on this phone so leaving a chat loses nothing. */
+/** What the person answered on a set, kept on this phone so leaving a chat loses nothing. */
 export interface SavedDecisions {
   state: DecisionState;
-  /** What the last apply completed, for undo. */
-  lastApplied: string[];
-  /** The status each completed task had, so undo can put it back. */
+  /** The status each task closed from here had, so Reopen can put it back. */
   before: Record<string, string>;
+  /** Why a task could not be closed or reopened. */
   failed: Record<string, string>;
+  /** The answers have gone to the chat. */
+  sent?: boolean;
+  /** Something was answered again since they went. */
+  unsent?: boolean;
 }
 
 export interface DecisionView {
   setId: string;
-  groupId: string;
-  itemId?: string;
-  /** `bar` is the tucked-away form: marks are kept and the chat reads normally. */
-  mode: 'card' | 'bar';
-  sheet?: 'detail' | 'list' | 'review';
+  /** `back` is the way back to a question after asking about it. */
+  mode: 'question' | 'answers' | 'back';
+  /** The question showing, or the one `back` returns to. */
+  key?: string;
+  /** The details of that question are open. */
+  detail?: boolean;
 }
 
 interface DecisionStore {
@@ -27,7 +31,7 @@ interface DecisionStore {
   saved: Record<string, SavedDecisions>;
   /** Which card each conversation is showing. Not saved. */
   views: Record<string, DecisionView | undefined>;
-  /** Sets being applied or undone right now, so closing the sheet cannot start a second run. */
+  /** Sets being sent or reopened right now, so a second tap cannot start another run. */
   running: Record<string, boolean>;
   activate: (account: string) => Promise<void>;
   update: (setId: string, change: (saved: SavedDecisions) => SavedDecisions) => void;
@@ -36,7 +40,7 @@ interface DecisionStore {
 }
 
 const KEPT_SETS = 30;
-const emptySaved = (): SavedDecisions => ({ state: emptyDecisionState(), lastApplied: [], before: {}, failed: {} });
+const emptySaved = (): SavedDecisions => ({ state: emptyDecisionState(), before: {}, failed: {} });
 export const savedFor = (saved: Record<string, SavedDecisions>, setId: string): SavedDecisions => saved[setId] ?? NONE;
 const NONE = emptySaved();
 
