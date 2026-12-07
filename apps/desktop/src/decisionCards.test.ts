@@ -146,7 +146,7 @@ test('cards advance as they are marked by button or key, keep marks per account 
     button(renderer, 'Apply 4 changes');
     assert.match(text(renderer.root), /Comment: Closed after checking\./, 'what will be posted is shown first');
     await press('Add report to message');
-    assert.match(reports[0]!, /Close task \(4\)[\s\S]*Skipped \(1\): Ship it\?[\s\S]*Nothing has been applied\./);
+    assert.match(reports[0]!, /Close task \(4\)[\s\S]*Skipped \(1\): Ship it\?[\s\S]*No task was closed\./);
     assert.deepEqual(calls, [], 'nothing reaches the task service before Apply');
   } finally { await act(async () => renderer?.unmount()); }
 });
@@ -162,8 +162,8 @@ test('Apply records successes, keeps failures for retry, never completes twice a
   await Promise.all([store.apply(set), store.apply(set)]);
   let record = store.record(set.id);
   assert.deepEqual(record.state.applied, ['built/done']);
-  assert.equal(record.errors['built/push'], 'Not applied: Tasks request failed (503).');
-  assert.equal(record.errors['built/fade'], 'Not applied: Tasks request failed (503).');
+  assert.equal(record.errors['built/push'], 'Not closed: Tasks request failed (503).');
+  assert.equal(record.errors['built/fade'], 'Not closed: Tasks request failed (503).');
   assert.match(record.errors['built/weekly']!, /repeats/);
   assert.equal(tasks[push].status, 'pending', 'a task is not closed without its comment');
   assert.deepEqual(completions(), [`${fade}:completed`], 'repeating and finished tasks are never completed');
@@ -181,19 +181,65 @@ test('Apply records successes, keeps failures for retry, never completes twice a
   assert.equal(calls.filter(([method]) => method === 'taskCommentCreate').length, 2, 'once refused, once saved');
   assert.deepEqual(completions(), [`${fade}:completed`, `${push}:completed`, `${fade}:completed`, `${push}:completed`]);
   assert.deepEqual(Object.keys(record.errors), ['built/weekly']);
-  assert.deepEqual(record.undoable, ['built/push'], 'Undo covers what was just applied');
+  assert.deepEqual(record.undoable, ['built/fade', 'built/push'], 'every task closed from here can be reopened');
 
   await restarted.apply(set);
   assert.equal(completions().length, 4);
   failures.add(`taskComplete:${push}`);
-  await restarted.undoApplied(set);
-  assert.match(restarted.record(set.id).errors['built/push']!, /^Not undone/);
+  await restarted.reopen(set);
+  assert.match(restarted.record(set.id).errors['built/push']!, /^Not reopened/);
   assert.deepEqual(restarted.record(set.id).undoable, ['built/push']);
-  await restarted.undoApplied(set);
+  assert.equal(tasks[fade].status, 'in_progress', 'a reopened task gets its old status back');
+  await restarted.reopen(set);
   assert.equal(tasks[push].status, 'pending');
   assert.equal(tasks[done].status, 'completed', 'a task finished elsewhere is left alone');
-  assert.deepEqual(restarted.record(set.id).state.applied, ['built/done', 'built/fade']);
+  assert.deepEqual(restarted.record(set.id).state.applied, ['built/done']);
   assert.deepEqual(restarted.record(set.id).undoable, []);
+});
+
+test('Send closes every named task first, and sends nothing while one is still failing', async () => {
+  const { bridge, tasks, failures, completions } = computer(), storage = memory();
+  const store = new DecisionStore('alice', bridge, storage);
+  const reports: string[] = [];
+  const deliver = async (report: string) => { reports.push(report); };
+  assert.equal(await store.send(set, deliver), false, 'nothing answered, nothing sent');
+
+  store.mark(set.id, 'built/push', 'close');
+  store.mark(set.id, 'built/fade', 'close');
+  store.mark(set.id, 'ask/ship', 'yes');
+  failures.add(`taskComplete:${fade}`);
+  assert.deepEqual(await Promise.all([store.send(set, deliver), store.send(set, deliver)]), [false, false]);
+  assert.deepEqual(reports, []);
+  assert.deepEqual(completions(), [`${push}:completed`, `${fade}:completed`], 'a second press does nothing');
+  assert.equal(store.record(set.id).errors['built/fade'], 'Not closed: Tasks request failed (503).');
+  assert.equal(store.record(set.id).sent, false);
+
+  assert.equal(await store.send(set, async () => { throw Error('The connection changed.'); }), false);
+  assert.equal(tasks[fade].status, 'completed');
+  assert.equal(store.record(set.id).unsent, 'Your answers were not sent. The connection changed.');
+  assert.equal(store.record(set.id).sent, false);
+
+  assert.equal(await store.send(set, deliver), true);
+  assert.equal(completions().length, 3, 'closed tasks are not closed again');
+  assert.equal(reports.length, 1);
+  assert.match(reports[0]!, /Close task \(2\)[\s\S]*Yes \(1\): Ship it\?[\s\S]*2 tasks were closed from the app\./);
+  const restarted = new DecisionStore('alice', bridge, storage);
+  assert.equal(restarted.record(set.id).sent, true);
+  assert.equal(restarted.record(set.id).unsent, undefined);
+  await restarted.reopen(set);
+  assert.deepEqual([tasks[push].status, tasks[fade].status], ['pending', 'in_progress']);
+  assert.equal(restarted.record(set.id).sent, true);
+});
+
+test('nothing is sent once the account is gone', async () => {
+  const { bridge } = computer();
+  const store = new DecisionStore('alice', bridge, memory());
+  store.mark(set.id, 'built/push', 'close');
+  const reports: string[] = [];
+  const sending = store.send(set, async report => { reports.push(report); });
+  store.dispose();
+  assert.equal(await sending, false);
+  assert.deepEqual(reports, []);
 });
 
 test('Apply stops at the next task once its account is gone', async () => {

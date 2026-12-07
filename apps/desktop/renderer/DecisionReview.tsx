@@ -48,7 +48,7 @@ export function DecisionReview({ set, store, onOpen, onNext, onUndoMark, onRepor
       <button type="button" disabled={!store.canUndoMark(set.id)} onClick={onUndoMark}><Undo2 size={13} aria-hidden="true" />Undo last mark</button>
       <span className="spacer" />
       {undoable.length > 0 && <button type="button" disabled={applying} title="Reopen these tasks. Comments stay."
-        onClick={() => void store.undoApplied(set)}>Undo {changes(undoable.length)}</button>}
+        onClick={() => void store.reopen(set)}>Undo {changes(undoable.length)}</button>}
       <button type="button" disabled={applying || !Object.keys(state.marks).length}
         onClick={() => onReport(decisionReport(set, state))}>Add report to message</button>
       <button type="button" className="decision-primary" disabled={applying || !pending} onClick={() => void store.apply(set)}>
