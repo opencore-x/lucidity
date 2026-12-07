@@ -276,7 +276,7 @@ function FileTree({
   );
 }
 
-export function App({ accountId, active = true, modeSwitcher, personalContent, onActivateCode }: { accountId: string; active?: boolean; modeSwitcher?: (openSettings: () => void) => ReactNode; personalContent?: ReactNode; onActivateCode?: () => void }) {
+export function App({ accountId, active = true, modeSwitcher, personalContent, onActivateCode, onOpenTask }: { accountId: string; active?: boolean; modeSwitcher?: (openSettings: () => void) => ReactNode; personalContent?: ReactNode; onActivateCode?: () => void; onOpenTask?: (taskId: string) => void }) {
   useEffect(() => {
     let lastInput = -Infinity;
     const report = (state: 'input' | 'foreground' | 'background') => {
