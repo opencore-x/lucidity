@@ -307,10 +307,13 @@ test('Send closes every named task first, and sends nothing while one is still f
   assert.match(reports[0]!, /Close task \(2\)[\s\S]*Yes \(1\): Ship it\?[\s\S]*2 tasks were closed from the app\./);
   const restarted = new DecisionStore('alice', bridge, storage);
   assert.equal(restarted.record(set.id).sent, true);
+  assert.equal(restarted.record(set.id).changed, false, 'nothing to send until an answer changes');
   assert.equal(restarted.record(set.id).unsent, undefined);
   await restarted.reopen(set);
   assert.deepEqual([tasks[push].status, tasks[fade].status], ['pending', 'in_progress']);
   assert.equal(restarted.record(set.id).sent, true);
+  restarted.mark(set.id, 'ask/ship', 'no');
+  assert.equal(restarted.record(set.id).changed, true);
 });
 
 test('Send stops at the next task, and sends nothing, once its account is gone', async () => {

@@ -112,7 +112,7 @@ export function DecisionDock({ set, deck, store, active, asking, blocked, onDeck
         <h3>{item.title}</h3>
         {item.reason && <p className="decision-reason">{item.reason}</p>}
         {item.warning && <DecisionWarning text={item.warning} />}
-        {state.applied.includes(key) && <p className="decision-muted">Task closed.</p>}
+        {state.applied.includes(key) && <p className="decision-muted">This task is already closed.</p>}
         {errors[key] && <p className="decision-error" role="alert">{errors[key]}</p>}
       </div>
       {choices()}

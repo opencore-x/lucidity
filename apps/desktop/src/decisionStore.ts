@@ -16,6 +16,8 @@ const RecordSchema = z.object({
   before: z.record(z.string(), z.string()).default({}),
   /** The answers have reached the chat. */
   sent: z.boolean().default(false),
+  /** Something was answered again since they went. */
+  changed: z.boolean().default(false),
   /** Why the latest Send did not reach the chat. */
   unsent: z.string().optional(),
 });
@@ -54,7 +56,7 @@ export class DecisionStore {
   record(setId: string): DecisionRecord {
     let record = this.records.get(setId);
     if (record) return record;
-    record = { state: emptyDecisionState(), errors: {}, undoable: [], before: {}, sent: false };
+    record = { state: emptyDecisionState(), errors: {}, undoable: [], before: {}, sent: false, changed: false };
     try {
       const saved = RecordSchema.safeParse(JSON.parse(this.storage?.getItem(this.key(setId)) ?? 'null'));
       if (saved.success) record = saved.data;
@@ -72,7 +74,7 @@ export class DecisionStore {
 
   mark(setId: string, key: string, choiceId: string): boolean {
     if (this.locked(setId, key)) return false;
-    this.patch(setId, record => ({ state: markDecision(record.state, key, choiceId), errors: without(record.errors, key), unsent: undefined }));
+    this.patch(setId, record => ({ state: markDecision(record.state, key, choiceId), errors: without(record.errors, key), unsent: undefined, changed: record.sent }));
     return true;
   }
 
@@ -90,7 +92,7 @@ export class DecisionStore {
         this.patch(set.id, () => ({ unsent: `Your answers were not sent. ${errorText(cause)}` }));
         return false;
       }
-      this.patch(set.id, () => ({ sent: true }));
+      this.patch(set.id, () => ({ sent: true, changed: false }));
       return true;
     }) ?? false;
   }
