@@ -128,6 +128,16 @@ describe('reminder notification actions', { skip: !hasDb && 'set TEST_DATABASE_U
     assert.equal((await alice('GET', `/api/tasks/${task.id}`)).body.status, 'pending');
   });
 
+  test('neither button changes a task in Trash', async () => {
+    const task = await dueTask();
+    const { reminderAt: from } = messages[0]!.data;
+    await alice('DELETE', `/api/tasks/${task.id}`);
+    const completed = await alice('PATCH', `/api/tasks/${task.id}/complete`, { state: 'completed' });
+    const snoozed = await alice('POST', `/api/tasks/${task.id}/reminder/snooze`, { from, until: later() });
+    // The phone reads a 4xx as a definite refusal.
+    for (const { status } of [completed, snoozed]) assert.ok(status >= 400 && status < 500, `got ${status}`);
+  });
+
   test('a repeated Complete upload does not complete a reopened occurrence again', async () => {
     const { task, occurrenceId } = await dueOccurrence();
     const { path, method, body, headers } = taskSyncRequest({ version: 1, operationId: '5b0f7c1a-2d3e-8f40-9a1b-0c2d3e4f5a6b',
