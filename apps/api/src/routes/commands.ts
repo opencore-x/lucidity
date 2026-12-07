@@ -42,6 +42,7 @@ const STOPWORDS = new Set(('the and for from with this that these those one ones
   'were are all any its it’s there here first second third last next just added').split(' '));
 
 type TaskRow = typeof tasks.$inferSelect;
+type ListPlan = Extract<CommandPlan, { kind: 'list' }>;
 
 function keywords(text: string): string[] {
   const words = text.toLowerCase().match(/[\p{L}\p{N}]{3,}/gu) ?? [];
@@ -58,11 +59,57 @@ function hasTime(task: Pick<TaskRow, 'dueDate' | 'dueDatePrecision'>, timeZone: 
   const clock = new Intl.DateTimeFormat('en-GB', { timeZone, hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).format(task.dueDate);
   return clock !== '00:00';
 }
+const dueLabel = (at: Date | null, withTime: boolean, timeZone: string, now: string) =>
+  at ? friendlyDate(at, timeZone, now, withTime) : null;
 function spokenList(titles: string[]): string {
   const shown = titles.slice(0, 5).map((t) => `“${t}”`);
   const more = titles.length - shown.length;
   if (more > 0) return `${shown.join(', ')} and ${more} more`;
   return shown.length > 1 ? `${shown.slice(0, -1).join(', ')} and ${shown.at(-1)}` : shown[0] ?? '';
+}
+
+/**
+ * The rows and the reply for a list question. Whether Jev or the phone read the question, it is
+ * fetched and worded here, so the same words get the same answer.
+ */
+async function answerList(
+  plan: ListPlan,
+  asked: { userId: string; access: SQL | undefined; text: string; capturedAt: string; timeZone: string },
+): Promise<{ step: CommandStep; reply: string }> {
+  const { userId, access, text, capturedAt, timeZone } = asked;
+  const today = localDays(capturedAt, timeZone);
+  const open = sql`${tasks.status} <> 'completed'`;
+  const root = isNull(tasks.parentTaskId);
+  const dueIn = (offset: number, span: number) => {
+    const d = localDays(capturedAt, timeZone, offset, span);
+    return and(gte(tasks.dueDate, new Date(d.start)), lt(tasks.dueDate, new Date(d.end)));
+  };
+  // `counted` finishes "You have 20 tasks ..." for "how many" questions; recent has no count to give.
+  const scopes: Record<ListScope, { title: string; empty: string; counted?: string; where: SQL | undefined; order?: SQL }> = {
+    today: { title: 'Due today', empty: 'Nothing is due today.', counted: 'due today or overdue', where: and(open, lt(tasks.dueDate, new Date(today.end))) },
+    tomorrow: { title: 'Due tomorrow', empty: 'Nothing is due tomorrow.', counted: 'due tomorrow', where: and(open, dueIn(1, 1)) },
+    week: { title: 'Due this week', empty: 'Nothing is due in the next seven days.', counted: 'due in the next seven days', where: and(open, dueIn(0, 7)) },
+    overdue: { title: 'Overdue', empty: 'Nothing is overdue.', counted: 'overdue', where: and(open, lt(tasks.dueDate, new Date(today.start))) },
+    inbox: { title: 'Inbox', empty: 'Your Inbox is empty.', counted: 'open in your Inbox', where: and(open, isNull(tasks.projectId), eq(tasks.userId, userId)) },
+    project: { title: plan.projectName ?? 'Project', empty: `Nothing is open in ${plan.projectName}.`, counted: `open in ${plan.projectName}`, where: and(open, plan.projectId ? eq(tasks.projectId, plan.projectId) : sql`false`) },
+    recent: { title: 'Added recently', empty: 'You haven’t added anything yet.', where: undefined, order: desc(tasks.createdAt) },
+    done_today: { title: 'Done today', empty: 'Nothing is done yet today.', counted: 'done today', where: and(gte(tasks.completedAt, new Date(today.start)), lt(tasks.completedAt, new Date(today.end))), order: desc(tasks.completedAt) },
+  };
+  const scope = scopes[plan.scope];
+  const where = and(access, root, scope.where);
+  // "How many tasks are in my inbox?" was answered with five names and "15 more" on
+  // 2026-09-25. A count question gets the count first, from the whole set rather than the page.
+  const counting = /\bhow many\b|\bcount\b|\bnumber of\b/i.test(text) && scope.counted;
+  const [rows, [{ total } = { total: 0 }]] = await Promise.all([
+    db.select().from(tasks).where(where).orderBy(scope.order ?? sql`${tasks.dueDate} ASC NULLS LAST`).limit(plan.scope === 'recent' ? 5 : 20),
+    counting ? db.select({ total: sql<number>`count(*)::int` }).from(tasks).where(where) : Promise.resolve([{ total: 0 }]),
+  ]);
+  const list = rows.map((t) => ({ id: t.id, title: t.title, due: dueLabel(t.dueDate, hasTime(t, timeZone), timeZone, capturedAt) }));
+  const titles = list.map((t) => t.title);
+  const reply = !list.length ? scope.empty
+    : counting ? `${total === 1 ? 'One task' : `${total} tasks`} ${scope.counted}: ${spokenList(titles.slice(0, 3))}${total > 3 ? ` and ${total - 3} more` : ''}.`
+    : `${scope.title}: ${spokenList(titles)}.`;
+  return { step: { kind: 'list', title: scope.title, tasks: list }, reply };
 }
 
 export function createCommandRouter(options: { client?: DecisionClient } = {}) {
@@ -98,6 +145,13 @@ export function createCommandRouter(options: { client?: DecisionClient } = {}) {
 
     const { timeZone, capturedAt } = input;
     const access = taskAccessCondition(user.id, readable);
+    const asked = { userId: user.id, access, text: input.text, capturedAt, timeZone };
+    // The phone already read which list is wanted: no candidates to gather, no model call and
+    // nothing counted against the daily cap.
+    if (input.list) {
+      const answer = await answerList({ kind: 'list', scope: input.list, projectId: null, projectName: null }, asked);
+      return c.json({ ...answer, rest: [], elapsedMs: Date.now() - requestStart } satisfies CommandResponse);
+    }
     const words = keywords(input.text);
     const screenItems = (input.screen?.items ?? []).slice(0, MAX_SCREEN_ITEMS);
     const position = (kind: string, id: string) => {
@@ -156,7 +210,7 @@ export function createCommandRouter(options: { client?: DecisionClient } = {}) {
     const milestoneRank = (m: { id: string; name: string }) => (position('milestone', m.id) ? 100 - position('milestone', m.id)! : 0) + overlap(words, m.name) * 10;
     const milestoneOptions = milestoneRows.sort((a, b) => milestoneRank(b) - milestoneRank(a)).slice(0, MAX_MILESTONES);
 
-    const label = (at: Date | null, withTime: boolean) => (at ? friendlyDate(at, timeZone, capturedAt, withTime) : null);
+    const label = (at: Date | null, withTime: boolean) => dueLabel(at, withTime, timeZone, capturedAt);
     const taskOptions: CommandCandidateTask[] = [...candidates.values()].map((t) => ({
       id: t.id,
       title: t.title,
@@ -248,38 +302,7 @@ export function createCommandRouter(options: { client?: DecisionClient } = {}) {
           return { step: { kind: 'unclear' }, reply: `${plan.milestoneName} is in a different project from “${plan.task.title}”.`, rest };
       }
       if (plan.kind !== 'list') return { step: plan as CommandStep, reply: replyFor(plan, COMMAND_DESTINATIONS), rest };
-      const open = sql`${tasks.status} <> 'completed'`;
-      const root = isNull(tasks.parentTaskId);
-      const dueIn = (offset: number, span: number) => {
-        const d = localDays(capturedAt, timeZone, offset, span);
-        return and(gte(tasks.dueDate, new Date(d.start)), lt(tasks.dueDate, new Date(d.end)));
-      };
-      // `counted` finishes "You have 20 tasks ..." for "how many" questions; recent has no count to give.
-      const scopes: Record<ListScope, { title: string; empty: string; counted?: string; where: SQL | undefined; order?: SQL }> = {
-        today: { title: 'Due today', empty: 'Nothing is due today.', counted: 'due today or overdue', where: and(open, lt(tasks.dueDate, new Date(today.end))) },
-        tomorrow: { title: 'Due tomorrow', empty: 'Nothing is due tomorrow.', counted: 'due tomorrow', where: and(open, dueIn(1, 1)) },
-        week: { title: 'Due this week', empty: 'Nothing is due in the next seven days.', counted: 'due in the next seven days', where: and(open, dueIn(0, 7)) },
-        overdue: { title: 'Overdue', empty: 'Nothing is overdue.', counted: 'overdue', where: and(open, lt(tasks.dueDate, new Date(today.start))) },
-        inbox: { title: 'Inbox', empty: 'Your Inbox is empty.', counted: 'open in your Inbox', where: and(open, isNull(tasks.projectId), eq(tasks.userId, user.id)) },
-        project: { title: plan.projectName ?? 'Project', empty: `Nothing is open in ${plan.projectName}.`, counted: `open in ${plan.projectName}`, where: and(open, plan.projectId ? eq(tasks.projectId, plan.projectId) : sql`false`) },
-        recent: { title: 'Added recently', empty: 'You haven’t added anything yet.', where: undefined, order: desc(tasks.createdAt) },
-        done_today: { title: 'Done today', empty: 'Nothing is done yet today.', counted: 'done today', where: and(gte(tasks.completedAt, new Date(today.start)), lt(tasks.completedAt, new Date(today.end))), order: desc(tasks.completedAt) },
-      };
-      const scope = scopes[plan.scope];
-      const where = and(access, root, scope.where);
-      // "How many tasks are in my inbox?" was answered with five names and "15 more" on
-      // 2026-09-25. A count question gets the count first, from the whole set rather than the page.
-      const counting = /\bhow many\b|\bcount\b|\bnumber of\b/i.test(input.text) && scope.counted;
-      const [rows, [{ total } = { total: 0 }]] = await Promise.all([
-        db.select().from(tasks).where(where).orderBy(scope.order ?? sql`${tasks.dueDate} ASC NULLS LAST`).limit(plan.scope === 'recent' ? 5 : 20),
-        counting ? db.select({ total: sql<number>`count(*)::int` }).from(tasks).where(where) : Promise.resolve([{ total: 0 }]),
-      ]);
-      const list = rows.map((t) => ({ id: t.id, title: t.title, due: label(t.dueDate, hasTime(t, timeZone)) }));
-      const titles = list.map((t) => t.title);
-      const reply = !list.length ? scope.empty
-        : counting ? `${total === 1 ? 'One task' : `${total} tasks`} ${scope.counted}: ${spokenList(titles.slice(0, 3))}${total > 3 ? ` and ${total - 3} more` : ''}.`
-        : `${scope.title}: ${spokenList(titles)}.`;
-      return { step: { kind: 'list', title: scope.title, tasks: list }, reply, rest };
+      return { ...(await answerList(plan, asked)), rest };
     }
   });
 

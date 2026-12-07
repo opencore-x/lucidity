@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { addedTaskWords, answerTo, choiceBySaying, describeLocalStep, frequencyIn, isDismissal, isTaskEditPhrase, priorityIn, ordinalReference, namedTarget, organizationFor, phoneOnlyEdit, pickByOrdinal, planLocally, priorityLabel, projectEdit, resolveLocalCommand, spokenProject, taskEdit, type LocalCommandContext } from './commandLocal.js';
+import { addedTaskWords, answerTo, choiceBySaying, describeLocalStep, frequencyIn, isDismissal, isTaskEditPhrase, priorityIn, ordinalReference, namedTarget, organizationFor, phoneOnlyEdit, pickByOrdinal, planLocally, priorityLabel, listQuestion, planListQuestion, projectEdit, resolveLocalCommand, spokenProject, taskEdit, taskSearchWords, type LocalCommandContext } from './commandLocal.js';
 
 const context: LocalCommandContext = {
   projects: [
@@ -455,3 +455,126 @@ test('"second mile" is the second milestone, as speech recognition cuts it', () 
   assert.deepEqual(resolveLocalCommand('Open second Mile', { ...context, onScreen }), open('milestone', 'm2', 'M10: Journal'), 'said to Fast AI on 2026-09-26');
   assert.deepEqual(ordinalReference('the first mile'), { position: 1, kind: 'milestone' });
 });
+
+test('list questions the phone reads without a model', () => {
+  for (const [said, list] of [
+    ['which tasks are due this week', 'week'], // said to Fast AI on 2026-09-26
+    ['which tasks are overdue', 'overdue'], // said to Fast AI on 2026-09-26
+    ['how many tasks are overdue', 'overdue'], // said to Fast AI on 2026-09-26
+    ['How many task do I have in inbox?', 'inbox'], // said to Fast AI on 2026-09-26
+    ["What's overdue?", 'overdue'],
+    ['Can you tell me what is due tomorrow please', 'tomorrow'],
+    ["what's due this week", 'week'],
+    ['what is due in the next seven days', 'week'],
+    ["what's in my inbox", 'inbox'],
+    ['what do I have in the inbox', 'inbox'],
+    ['what tasks do I have due this week', 'week'],
+    ['which of my tasks are due today', 'today'],
+    ['how many tasks are due today', 'today'],
+    ['how many are due tomorrow', 'tomorrow'],
+    ['how many things are there in my inbox', 'inbox'],
+    ['how many overdue tasks do I have', 'overdue'],
+    ['show me my overdue tasks', 'overdue'],
+    ['what are my overdue tasks', 'overdue'],
+    ['show the tasks due tomorrow', 'tomorrow'],
+    ["show me what's due this week", 'week'],
+    ['list the tasks that are past due', 'overdue'],
+    ['show me the tasks in my inbox', 'inbox'],
+    ['what is overdue right now', 'overdue'],
+  ] as const) {
+    assert.equal(listQuestion(said), list, said);
+    assert.equal(resolveLocalCommand(said, context), null, `not a place: ${said}`);
+    assert.equal(addedTaskWords(said), null, `not a new task: ${said}`);
+    assert.equal(taskEdit(said, context.projects), null, `not an edit: ${said}`);
+  }
+});
+
+test('anything narrower or other than a list question is left alone', () => {
+  for (const said of [
+    "what's due",
+    'due this week', // sets the open task's date
+    'make it due today',
+    "what's due next week",
+    "what's due on Friday",
+    "what's due this week in Lucidity",
+    'how many tasks are overdue in the Finance project',
+    "what's due today or tomorrow",
+    'which are overdue',
+    'which of these are overdue',
+    'how many emails are in my inbox',
+    'how many tasks did I finish today',
+    'how many comments are on it',
+    "what's in it",
+    "what's in the project",
+    'why are my tasks overdue',
+    'complete the overdue tasks',
+    'move what is overdue to tomorrow',
+    'delete everything in my inbox',
+    'open the overdue task',
+    'add chase what is overdue',
+    'show me my inbox', // a place
+    "what's overdue about the rent",
+  ]) assert.equal(listQuestion(said), null, said);
+});
+
+test('places come before list questions, so Today still opens', () => {
+  for (const said of ["What's due today?", 'what is due today', "show me what's due today"])
+    assert.deepEqual(resolveLocalCommand(said, context), go('today'), said);
+});
+
+test('a list question followed by more is answered first, and the rest waits its turn', () => {
+  assert.deepEqual(planListQuestion("what's overdue and open projects"), { list: 'overdue', text: "what's overdue", rest: ['open projects'] });
+  assert.equal(planListQuestion('open projects and show my overdue tasks'), null);
+  assert.equal(planListQuestion("what's overdue and open projects", true), null);
+});
+
+test('a keyword search is read on the phone, in the words said', () => {
+  const search = (query: string) => ({ kind: 'search_tasks', query });
+  for (const [said, query] of [
+    ['Show the task that has SST in it', 'SST'], // said to Fast AI on 2026-10-25
+    ['Show the task that has SSD in it', 'SSD'], // said to Fast AI on 2026-10-25
+    ['show me the tasks that have SSD in them.', 'SSD'],
+    ['Can you show me the task that has Vande Bharat in it, please?', 'Vande Bharat'],
+    ['show me the tasks that have node.js in them', 'node.js'],
+    ['show the task that has log in in it', 'log in'],
+    ['show me the task that has “invoice” in it', 'invoice'],
+    ['show me the task that has Lucidity in it', 'Lucidity'], // a project's name is still just a word
+  ] as const) {
+    assert.deepEqual(resolveLocalCommand(said, context), search(query), said);
+    assert.equal(taskEdit(said, context.projects), null, `not an edit: ${said}`);
+    assert.equal(listQuestion(said), null, `not a list: ${said}`);
+  }
+  assert.deepEqual(planLocally('Show the task that has SST in it', context), { step: search('SST'), rest: [] });
+  assert.equal(describeLocalStep({ kind: 'search_tasks', query: 'SST' }), 'Searching tasks for “SST”.');
+});
+
+test('a description of a task, or any other instruction, is not a keyword search', () => {
+  for (const said of [
+    'Show me the SST task', // one particular task, perhaps
+    'show me the task that has SST',
+    'find the task that has SST in it',
+    'open the task that has SST in it',
+    'delete the task that has SST in it',
+    'complete the tasks that have SST in them',
+    'show me the task that has comments in it',
+    'show the tasks that have subtasks in them',
+    'show me the task that has a due date in it',
+    'show the tasks that have no date in them',
+    'show the task that has the most subtasks in it',
+    'show the tasks that have high priority in them',
+    'show the task that has something about the rent in it',
+    'show the tasks that have to be done before the end of the month in them',
+    'show me the task that has it in it',
+  ]) {
+    assert.equal(taskSearchWords(said), null, said);
+    assert.equal(resolveLocalCommand(said, context), null, said);
+  }
+});
+
+test('a search never leads on to a change, and can follow another step', () => {
+  assert.equal(planLocally('show the task that has SST in it and mark it done', context), null);
+  assert.deepEqual(planLocally('open projects and show the task that has SST in it', context), {
+    step: go('projects'), rest: ['show the task that has SST in it'],
+  });
+});
+

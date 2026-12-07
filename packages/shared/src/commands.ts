@@ -74,6 +74,10 @@ const DESTINATION_KEYS = COMMAND_DESTINATIONS.map((d) => d.key) as [CommandDesti
 const ItemKind = z.enum(['task', 'project', 'milestone']);
 export type CommandItemKind = z.infer<typeof ItemKind>;
 
+/** The task lists the phone can tell are being asked for. The API fetches and words them without Jev. */
+export const COMMAND_LIST_QUESTIONS = ['today', 'tomorrow', 'week', 'overdue', 'inbox'] as const;
+export type CommandListQuestion = (typeof COMMAND_LIST_QUESTIONS)[number];
+
 /** What the screen you're looking at shows, top to bottom. What "here" and "the first one" mean. */
 export const CommandScreenSchema = z.object({
   /** A destination key, or a detail screen such as `project` or `milestone`. */
@@ -108,6 +112,8 @@ export const CommandRequestSchema = z.object({
   recentTaskIds: z.array(z.uuid()).max(10).optional(),
   /** Already one clause of a split instruction, so the API must not split it again. */
   single: z.boolean().optional(),
+  /** The phone already read which list is asked for, so there is nothing for Jev to decide. */
+  list: z.enum(COMMAND_LIST_QUESTIONS).optional(),
   /** Older phones cannot execute a recurring-reminder step. */
   supportsRecurringReminders: z.boolean().optional(),
 });
@@ -130,6 +136,8 @@ const ExecutableStep = z.discriminatedUnion('kind', [
   z.object({ kind: z.literal('open'), item: Ref.extend({ kind: ItemKind }) }),
   /** The previous screen, or out of the task sheet. Only the phone reads this one. */
   z.object({ kind: z.literal('back') }),
+  /** The Tasks screen's search, for the words as said. Opens and changes nothing. Only the phone reads this one. */
+  z.object({ kind: z.literal('search_tasks'), query: z.string().min(1).max(100) }),
   z.object({
     kind: z.literal('create_task'),
     title: z.string().min(1).max(500),
