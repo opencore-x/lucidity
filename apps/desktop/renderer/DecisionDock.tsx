@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useSyncExternalStore, type KeyboardEvent as ReactKeyboardEvent } from 'react';
 import { ArrowLeft, ChevronRight, List, Undo2, X } from 'lucide-react';
-import { DECISION_SKIP, decisionKey, groupProgress, pendingChanges, type DecisionSet } from '@lucidity/shared';
-import { advanceDeck, deckForKey, deckGroup, deckItem, hasUndecided, openDeck, shortTitle, type Deck } from '../src/decisionDeck';
+import { DECISION_SKIP, decisionKey, decisionShortTitle, groupProgress, pendingChanges, type DecisionSet } from '@lucidity/shared';
+import { advanceDeck, deckForKey, deckGroup, deckItem, hasUndecided, openDeck, type Deck } from '../src/decisionDeck';
 import type { DecisionStore } from '../src/decisionStore';
 import { IconButton } from './ui';
 import { DecisionChoices } from './DecisionChoices';
@@ -81,7 +81,7 @@ export function DecisionDock({ set, deck, store, active, onDeck, onReport }: {
     // A finished set needs no reminder. Its summary in the chat still opens it.
     if (!undecided && !pending) return null;
     return <div className="decision-bar" role="group" aria-label={`Decisions: ${set.title}`}>
-      <span>{undecided ? `${shortTitle(item.title)} · ${index + 1} of ${group.items.length}` : `All decided · ${pending} to apply`}</span>
+      <span>{undecided ? `${decisionShortTitle(item.title)} · ${index + 1} of ${group.items.length}` : `All decided · ${pending} to apply`}</span>
       <button ref={resume} type="button" onClick={() => go({ ...deck, screen: 'card', hidden: false })}>Back to card</button>
       <button type="button" onClick={() => go({ ...deck, screen: 'review', hidden: false })}>Review</button>
     </div>;

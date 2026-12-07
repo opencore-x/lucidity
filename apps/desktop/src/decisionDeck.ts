@@ -55,18 +55,3 @@ export function decisionAction(set: DecisionSet, state: DecisionState): 'Review'
   if (!Object.keys(state.marks).length) return 'Review';
   return hasUndecided(set, state) || pendingChanges(set, state).length ? 'Resume' : 'Done';
 }
-
-export function shortTitle(title: string): string {
-  const reference = /^(#\d+|[A-Z][A-Z0-9]*-\d+)(?=[\s:]|$)/.exec(title)?.[1];
-  if (reference) return reference;
-  const characters = [...title];
-  return characters.length <= 36 ? title : `${characters.slice(0, 36).join('').trimEnd()}…`;
-}
-
-export const askPlaceholder = (title: string) => `Ask about ${shortTitle(title).replace(/…$/, '')}…`;
-
-/** Tell the agent which card a typed question is about. Commands and reports go as written. */
-export function aboutDecision(title: string, text: string): string {
-  if (!text.trim() || /^\s*[!/]/.test(text) || /^(About|Decisions for) “/.test(text)) return text;
-  return `About “${title}”:\n${text}`;
-}

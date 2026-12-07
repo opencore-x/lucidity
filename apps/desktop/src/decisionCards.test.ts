@@ -4,7 +4,7 @@ import { createElement, useState } from 'react';
 import { act, create, type ReactTestRenderer, type ReactTestInstance } from 'react-test-renderer';
 import { DecisionSetSchema, pendingChanges, type WorkspaceRun } from '@lucidity/shared';
 import { conversationView, mergeRun, type ConversationRun } from './conversation.js';
-import { aboutDecision, askPlaceholder, conversationDecisions, decisionAction, openDeck, type Deck } from './decisionDeck.js';
+import { conversationDecisions, decisionAction, openDeck, type Deck } from './decisionDeck.js';
 import { DecisionStore } from './decisionStore.js';
 import type { DesktopBridge } from './protocol.js';
 import { DecisionDock } from '../renderer/DecisionDock';
@@ -88,15 +88,6 @@ test('decision frames fold into the reply, replay the same and ignore invalid or
   const messages = conversationView('workspace', [steered]).messages;
   assert.deepEqual(messages.map(message => message.decisions?.length ?? 0), [0, 1, 0, 0]);
   assert.deepEqual(conversationDecisions(messages), [set]);
-});
-
-test('a typed question names its card, while commands, reports and empty drafts go as written', () => {
-  assert.equal(aboutDecision('#272 Push alerts', 'What is missing?'), 'About “#272 Push alerts”:\nWhat is missing?');
-  for (const draft of ['', '  ', '!git status', '/compact', 'About “#272 Push alerts”:\nAgain', 'Decisions for “Task cleanup”:\n- Keep'])
-    assert.equal(aboutDecision('#272 Push alerts', draft), draft);
-  assert.equal(askPlaceholder('#272 Push alerts'), 'Ask about #272…');
-  assert.equal(askPlaceholder('Scroll-edge fade'), 'Ask about Scroll-edge fade…');
-  assert.equal(askPlaceholder('A title that is much too long to sit inside a placeholder'), 'Ask about A title that is much too long to sit…');
 });
 
 test('cards advance as they are marked by button or key, keep marks per account and write nothing', async () => {

@@ -3,7 +3,7 @@ import './decisions.css';
 import { DecisionDock } from './DecisionDock';
 import { DecisionSummary } from './DecisionSummary';
 import { useDecisions } from './useDecisions';
-import { aboutDecision, askPlaceholder } from '../src/decisionDeck';
+import { aboutDecision, decisionPlaceholder } from '@lucidity/shared';
 import './agentHandoff.css';
 import { AgentMessageLabel, agentMessageLabel } from './AgentMessageLabel';
 import { RepositoryRequests } from './RepositoryRequests';
@@ -1601,7 +1601,7 @@ export function App({ accountId, active = true, modeSwitcher, personalContent, o
                         value={ui.drafts[ws.id] || ''} images={images[ws.id] ?? []}
                         readOnly={editingQueueWorkspace === ws.id} busy={busy}
                         onPasteFiles={files => void attachFiles(files)}
-                        placeholder={decisions.asking ? askPlaceholder(decisions.asking.title) : working ? 'Add a follow-up…' : 'Ask, build, or explore…'}
+                        placeholder={decisions.asking ? decisionPlaceholder(decisions.asking.title) : working ? 'Add a follow-up…' : 'Ask, build, or explore…'}
                         onChange={(text, nextImages, tag) => {
                           const added = nextImages.filter((item): item is ComposerImage => !isComposerDocument(item) &&
                             !(images[ws.id] ?? []).some(previous => previous.id === item.id));

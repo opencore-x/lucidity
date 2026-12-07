@@ -190,3 +190,19 @@ export function decisionReport(set: DecisionSet, state: DecisionState): string {
   lines.push(done ? `${done} ${done === 1 ? 'change was' : 'changes were'} applied from the app.` : 'Nothing has been applied.');
   return lines.join('\n').slice(0, 20_000);
 }
+
+/** A title short enough for a composer placeholder: its reference when it has one. */
+export function decisionShortTitle(title: string): string {
+  const reference = /^(#\d+|[A-Z][A-Z0-9]*-\d+)(?=[\s:]|$)/.exec(title)?.[1];
+  if (reference) return reference;
+  const characters = [...title];
+  return characters.length <= 36 ? title : `${characters.slice(0, 36).join('').trimEnd()}…`;
+}
+
+export const decisionPlaceholder = (title: string) => `Ask about ${decisionShortTitle(title).replace(/…$/, '')}…`;
+
+/** Tell the agent which card a typed question is about. Commands and reports go as written. */
+export function aboutDecision(title: string, text: string): string {
+  if (!text.trim() || /^\s*[!/]/.test(text) || /^(About|Decisions for) “/.test(text)) return text;
+  return `About “${title}”:\n${text}`;
+}

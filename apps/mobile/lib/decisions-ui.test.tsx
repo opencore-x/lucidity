@@ -143,7 +143,7 @@ test('a typed question tucks the card away and says what it is about', async () 
     assert.equal(f.composer().cardOpen, false);
     assert.equal(f.composer().prepare('hello'), 'hello');
     await f.press('decisions-open-built');
-    assert.equal(f.composer().placeholder, 'Ask about Task 1');
+    assert.equal(f.composer().placeholder, 'Ask about Task 1…');
 
     await f.keyboard(true);
     assert.equal(f.identified('decisions-close').length, 0, 'the card steps aside for the keyboard');

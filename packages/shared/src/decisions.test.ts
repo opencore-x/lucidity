@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  DECISION_SKIP, DecisionSetSchema, clearDecision, decisionKey, decisionReport, decisionSetFromToolResult, emptyDecisionState,
+  DECISION_SKIP, DecisionSetSchema, aboutDecision, clearDecision, decisionPlaceholder, decisionKey, decisionReport, decisionSetFromToolResult, emptyDecisionState,
   groupProgress, markDecision, nextUndecided, pendingChanges, undoDecision, withDecisions,
 } from './decisions.js';
 
@@ -74,3 +74,13 @@ test('the report names what was chosen and says whether anything was applied', (
   assert.equal(decisionReport(set, state), 'Decisions for “Task cleanup”:\nAlready built:\n- Close task (1): Task 1\n- Skipped (1): Task 2\nNothing has been applied.');
   assert.match(decisionReport(set, { ...state, applied: [key(1)] }), /1 change was applied from the app\.$/);
 });
+
+test('a typed question names its card, while commands, reports and empty drafts go as written', () => {
+  assert.equal(decisionPlaceholder('#272 Push alerts from the computer'), 'Ask about #272…');
+  assert.equal(decisionPlaceholder('Scroll-edge fade'), 'Ask about Scroll-edge fade…');
+  assert.equal(decisionPlaceholder('A title that is much too long to sit inside a placeholder'), 'Ask about A title that is much too long to sit…');
+  assert.equal(aboutDecision('Task 1', 'Why?'), 'About “Task 1”:\nWhy?');
+  for (const text of ['', '  ', '/compact', ' !ls', 'About “Task 1”:\nWhy?', 'Decisions for “Cleanup”:'])
+    assert.equal(aboutDecision('Task 1', text), text);
+});
+

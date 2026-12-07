@@ -6,7 +6,7 @@ import {
 } from '@/lib/ui/modifiers';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import {
-  DECISION_SKIP, applyDecisionChange, decisionKey, decisionReport, groupProgress, markDecision, nextUndecided, pendingChanges,
+  DECISION_SKIP, aboutDecision, applyDecisionChange, decisionKey, decisionPlaceholder, decisionReport, groupProgress, markDecision, nextUndecided, pendingChanges,
   revertDecisionChange, undoDecision, type DecisionChoice, type DecisionGroup, type DecisionItem, type DecisionSet, type DecisionTaskApi,
 } from '@lucidity/shared';
 import { uuidv7 } from 'uuidv7';
@@ -19,7 +19,6 @@ import type { LucidComposerHandle } from './LucidComposer';
 const MUTED = '#8E8E93';
 const warningColor = (scheme: 'dark' | 'light') => (scheme === 'dark' ? '#FFD60A' : '#8A5A00');
 const muted = (size = 13) => [foregroundStyle(MUTED), font({ size })];
-const short = (title: string) => (title.length > 28 ? `${title.slice(0, 27)}…` : title);
 
 /** The conversation a card belongs to, and every set it has received. */
 const Conversation = React.createContext<{ key: string; sets: DecisionSet[] }>({ key: '', sets: [] });
@@ -47,12 +46,12 @@ export function useDecisionComposer(conversation: string, sets: DecisionSet[]) {
   const item = view?.mode === 'card' ? group?.items.find(candidate => candidate.id === view.itemId) : undefined;
   return {
     cardOpen: !!item,
-    placeholder: item ? `Ask about ${short(item.title)}` : undefined,
+    placeholder: item ? decisionPlaceholder(item.title) : undefined,
     /** A question tucks the card away and carries what it is about. */
     prepare(text: string) {
       if (!item || !view) return text;
       useDecisionStore.getState().show(conversation, { ...view, mode: 'bar', sheet: undefined });
-      return `About “${item.title}”:\n${text}`;
+      return aboutDecision(item.title, text);
     },
   };
 }
