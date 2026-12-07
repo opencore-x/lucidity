@@ -672,7 +672,8 @@ async function main(): Promise<void> {
       const initial = await agents.prepareExecution({ ...request, kind: 'code' });
       if (initial) workspaces.initializeAgentSettings(request, initial);
       const linkedResult = agents.continuationContext({ ...request, kind: 'code' });
-      return runCodeTurn({ ...request, linkedResult }, {
+      const linkedReply = agents.isReply({ ...request, kind: 'code' });
+      return runCodeTurn({ ...request, linkedResult, linkedReply }, {
         agentSourceId: () => agents.sourceFor(request),
         onExecutionSettings: request.agentMessage ? report => agents.recordExecution({ ...request, kind: 'code' }, report) : undefined,
         recall: (query, repoId) => recallContext(recall, query, repoId ? codeRecallRepository(query, repoId) : undefined),

@@ -69,6 +69,8 @@ export const AgentMessageSchema = z.object({
   /** Daemon-owned admission snapshot, never accepted from send callers. */
   dispatch: z.object({
     at: z.string(),
+    /** The finished reply starts a turn for the sender. Absent on messages sent before that existed. */
+    delivery: z.literal('turn').optional(),
     owner: ParticipantIdentitySchema.optional(),
     source: z.object({ title: z.string(), conversationId: z.string(), revision: z.string().optional(), branch: z.string().optional(),
       scope: z.object({ repoId: z.string(), workerId: z.uuidv7().optional(), mode: z.enum(['in-place', 'worktree']) }).optional() }),

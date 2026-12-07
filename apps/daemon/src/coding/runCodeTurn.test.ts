@@ -104,6 +104,18 @@ test('linked continuations keep worker output in context and disable further age
     assert.equal(input.resume, 'coordinator');
     const env = JSON.parse(readFileSync(input.mcp!.configPath, 'utf8')).mcpServers.lucidity.env;
     assert.equal(env.LUCIDITY_AGENT_SOURCE_ID, '');
+
+    const reply = fakeExecutor([[{ type: 'done', text: 'Noted', sessionId: 'coordinator' }]]);
+    await runCodeTurn({ id: UUID, repoId: 'repo', mode: 'in-place', senderKind: 'agent', agentContinuationOf: UUID,
+      linkedReply: true, prompt: `Another agent replied: "Reviewer", request ${UUID}.`, linkedResult, resume: 'coordinator' }, {
+      repos: [{ id: 'repo', path: repo }], executor: reply, send: () => {}, allowInPlace: true, mcp,
+      agentSourceId: () => assert.fail('A delivered reply cannot start another handoff'),
+    });
+    const delivered = reply.calls[0]!.userPrompt;
+    assert.match(delivered, /\n\nReply from another agent:\n/);
+    assert.match(delivered, /not a message or a new request from a person/);
+    assert.ok(delivered.includes(`request ${UUID}.`) && delivered.endsWith(linkedResult));
+    assert.doesNotMatch(delivered, /User request:|Authorized next action/);
   } finally { rmSync(repo, { recursive: true, force: true }); }
 });
 

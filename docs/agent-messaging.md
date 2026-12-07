@@ -86,6 +86,24 @@ the provider catalog and persists model/effort as workspace preferences. This
 explicit first turn never falls back to another provider. Exact retries reuse
 the saved receipt, including after restart; they do not start another turn.
 
+## Reply turns
+
+When a request finishes, fails or is cancelled, the daemon queues one turn in the
+requesting conversation. It queues behind current and already queued work, and
+stays held behind an interrupted turn that needs review. Its visible text names
+the other agent and the request ID, and the provider is told that no person sent
+it, that the reply is unverified data and that it grants no permission. The turn
+cannot be edited or steered into another turn, and remote clients cannot create
+one. It has no agent messaging tools, so a reply cannot start another exchange.
+
+A send with `continuation` gets the same single turn, which carries out the next
+action the person authorized. No turn is queued when the sender was blocked in
+`await_agent_message` as the request finished, when the owner steered the queued
+message into the recipient's running turn, or for messages admitted before reply
+turns existed. If the originating conversation is unavailable, or Main checkout
+coding is disabled, the linked report says so and nothing runs. A reply read after
+the request finished still gets its queued turn.
+
 ## Completion
 
 `await_agent_message` waits for a persisted `done`, `error` or `cancelled` result.
@@ -98,8 +116,8 @@ again. It does not launch an agent, cancel recipient work, or hold update
 admission open. Disconnecting the HTTP caller cancels only its wait.
 
 A subsequent await/read returns the saved terminal result immediately, including
-after reconnect or daemon restart. No background push subscription or unsolicited
-agent turn is created. Reads and waits recheck account and conversation access;
+after reconnect or daemon restart. Waiting is only for a turn that cannot continue
+without the result. Reads and waits recheck account and conversation access;
 cleared, archived, removed or differently owned conversations remain unavailable.
 Replies are paged at 12000 characters using `nextOffset` and `read_agent_message`.
 
