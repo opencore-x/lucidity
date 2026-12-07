@@ -153,6 +153,7 @@ test('cards advance as they are marked by button or key, keep marks per account 
     await key('s');
     assert.equal(latest.screen, 'review');
     button(renderer, 'Apply 4 changes');
+    assert.match(text(renderer.root), /Comment: Closed after checking\./, 'what will be posted is shown first');
     await press('Add report to message');
     assert.match(reports[0]!, /Close task \(4\)[\s\S]*Skipped \(1\): Ship it\?[\s\S]*Nothing has been applied\./);
     assert.deepEqual(calls, [], 'nothing reaches the task service before Apply');

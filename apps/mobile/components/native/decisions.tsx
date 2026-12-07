@@ -422,7 +422,12 @@ function Review({ composerRef }: { composerRef: React.RefObject<LucidComposerHan
               <UIText modifiers={muted()}>{saved.failed[decisionKey(group.id, item.id)]!}</UIText>
             </VStack>
           ))}
-          {changes.map(change => <UIText key={change.key} modifiers={muted(14)}>{`Complete: ${change.title}`}</UIText>)}
+          {changes.map(change => (
+            <VStack key={change.key} alignment="leading" spacing={2}>
+              <UIText modifiers={[font({ size: 15 })]}>{`Complete: ${change.title}`}</UIText>
+              {change.comment ? <UIText modifiers={muted()}>{`Comment: ${change.comment}`}</UIText> : null}
+            </VStack>
+          ))}
           {undoable.length ? <Button label={`Undo the last ${undoable.length}`} onPress={() => void undo()} modifiers={[buttonStyle('borderless'), disabled(busy)]} /> : null}
           <Button label="Add report to message" modifiers={[buttonStyle('borderless')]} onPress={() => {
             open({ ...view, mode: 'bar', sheet: undefined });

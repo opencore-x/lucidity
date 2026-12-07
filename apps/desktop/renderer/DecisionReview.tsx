@@ -34,6 +34,7 @@ export function DecisionReview({ set, store, onOpen, onNext, onUndoMark, onRepor
               <span>{item.title}</span>
               <small>{state.applied.includes(key) ? 'Task completed' : item.comment ? 'Complete task and comment' : 'Complete task'}</small>
             </button>
+            {item.comment && !state.applied.includes(key) && <p className="decision-muted decision-change-note">Comment: {item.comment}</p>}
             {errors[key] && <p className="decision-error" role="alert">{errors[key]}</p>}
           </li>)}</ul>}
           {skipped.length > 0 && <ul className="decision-changes">{skipped.map(({ item, key }) => <li key={key}>

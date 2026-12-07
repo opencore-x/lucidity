@@ -124,6 +124,7 @@ test('cards mark one at a time, change nothing until Apply, then apply only what
     assert.ok(f.text().includes('Already built · 3 of 3'));
     await f.press('decisions-keep');
     assert.ok(f.text().includes('No task has changed yet'));
+    assert.ok(f.text().includes('Comment: Shipped.'), 'what will be posted is shown first');
     assert.deepEqual(f.calls, [], 'marking never touches a task');
 
     await f.press('decisions-apply');

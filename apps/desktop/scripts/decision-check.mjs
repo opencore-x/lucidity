@@ -229,7 +229,7 @@ try {
 
   await clickText('.decision-dock', 'Apply 4 changes');
   await until(async () => (await textOf('.decision-dock')).includes('Not applied: Tasks request failed (503).'), 'failure shown');
-  await until(async () => (await textOf('.decision-dock')).includes('this task repeats'), 'repeating task reported');
+  await until(async () => (await textOf('.decision-dock')).includes('This task repeats'), 'repeating task reported');
   assert.deepEqual(taskCalls.map(call => call.join(' ')), [`taskCommentCreate ${id(1)}`, `taskComplete ${id(1)} completed`,
     `taskComplete ${id(2)} completed`, `taskComplete ${id(3)} completed`]);
   await shot('07-applied-with-failures');
