@@ -52,7 +52,12 @@ Proposals added because closing a task needs oversight: the list arrives with no
 
 The floating worktree and menu buttons on the Code screen sit where the card goes, so they would hide while cards are open.
 
-## Open questions
+## Built, 7 December 2026
 
-- Can marked choices be applied midway from the bar, or only at the end?
-- Is a list with nothing pre-ticked right?
+The owner said to build and to decide the open questions from the taste notes. Chosen that way, not confirmed: marked choices can be applied before the end, but only from the review, which shows what will change first; and the list arrives with nothing ticked.
+
+How it works: an agent in a coding chat calls the `present_decisions` MCP tool (`packages/mcp-server/src/tools/decisions.ts`). The format and the marking rules are in `packages/shared/src/decisions.ts`, shared by every client. The daemon carries the set like an attachment, each client keeps the marks on the device, and Apply is the only step that changes a task. iOS is in `apps/mobile/components/native/decisions.tsx`.
+
+Not built yet: swiping the card, Android, a typed message that changes a card, and anything other than completing tasks as an effect. To reuse the cards elsewhere, add an effect to the shared format and its apply step on each client.
+
+Nothing has been seen running on a phone or simulator.
