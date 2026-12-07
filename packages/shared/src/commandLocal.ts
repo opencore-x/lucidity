@@ -1,4 +1,4 @@
-import { COMMAND_DESTINATIONS, DESTINATION_PARENTS, ORGANIZATION_DESTINATIONS, type CommandDestination, type CommandExecutableStep } from './commands.js';
+import { COMMAND_DESTINATIONS, DESTINATION_PARENTS, ORGANIZATION_DESTINATIONS, type CommandDestination, type CommandExecutableStep, type CommandListQuestion } from './commands.js';
 import { normalizeInstruction, proposeClauses } from './commandText.js';
 
 /**
@@ -40,7 +40,7 @@ const ALIASES: Record<CommandDestination, readonly string[]> = {
   plan: ['daily plan', 'day plan', 'plan my day'],
   deck: ['my deck'],
   search: ['task list', 'search'],
-  today: ['todays tasks', 'tasks for today', 'whats due today'],
+  today: ['todays tasks', 'tasks for today', 'whats due today', 'what is due today'],
   inbox: [],
   projects: ['project list', 'list of projects'],
   milestones: ['milestone list', 'list of milestones'],
@@ -261,6 +261,53 @@ export function planLocally(
   const clauses = single ? [] : proposeClauses(text);
   const step = resolveLocalCommand(clauses[0] ?? text, context);
   return step ? { step, rest: clauses.slice(1) } : null;
+}
+
+/** Which set of tasks the words end on, in the words each list is asked for with. */
+const LIST_SETS: readonly [CommandListQuestion, string][] = [
+  ['today', 'due today'],
+  ['tomorrow', 'due tomorrow'],
+  ['week', 'due (?:this week|in the next (?:seven|7) days)'],
+  ['overdue', '(?:overdue|over due|past due)'],
+  ['inbox', 'in (?:(?:my|the) )?inbox'],
+];
+const LIST_NOUN = '(?:tasks?|things|items|to ?dos?)';
+const SOME_TASKS = `(?:all )?(?:of )?(?:(?:my|the) )?${LIST_NOUN}`;
+const I_HAVE = '(?:do i have|have i got)';
+const LIST_FORMS: readonly [CommandListQuestion, readonly RegExp[]][] = LIST_SETS.map(([list, set]) => [list, [
+  // "what's overdue", "what is in my inbox", "what tasks do I have due this week".
+  new RegExp(`^(?:what|whats|what is|what are)(?: ${SOME_TASKS})?(?: (?:is|are))?(?: there)?(?: ${I_HAVE})? ${set}$`),
+  // "which" needs its noun: "which are overdue" could be about something just shown.
+  new RegExp(`^which ${SOME_TASKS}(?: (?:is|are))?(?: ${I_HAVE})? ${set}$`),
+  new RegExp(`^how many(?: (?:of )?(?:(?:my|the) )?${LIST_NOUN})?(?: (?:is|are))?(?: there)?(?: ${I_HAVE})? ${set}$`),
+  new RegExp(`^(?:show(?: me)?|list|tell me)(?: ${SOME_TASKS}(?: (?:that|which) (?:is|are))?| (?:what|whats|what is|what are)) ${set}$`),
+]]);
+/** "overdue" is the one set said in front of its noun: "show my overdue tasks". */
+const OVERDUE_TASKS = new RegExp(
+  `^(?:(?:show(?: me)?|list|tell me|what are)(?: all)?(?: of)?(?: (?:my|the))? overdue ${LIST_NOUN}|how many overdue ${LIST_NOUN}(?: (?:${I_HAVE}|are there))?)$`,
+);
+
+/**
+ * A question about which tasks are due or waiting, which needs the database but no model. Only the
+ * whole of a known shape: anything narrower ("due this week in Lucidity"), another time ("next
+ * week") and a bare "due Friday", which sets a date, are not these. Places are read first, so
+ * "what's due today" still opens Today.
+ */
+export function listQuestion(text: string): CommandListQuestion | null {
+  const said = fold(normalizeInstruction(text)).replace(TRAILING, '').trim();
+  if (OVERDUE_TASKS.test(said)) return 'overdue';
+  return LIST_FORMS.find(([, forms]) => forms.some((form) => form.test(said)))?.[0] ?? null;
+}
+
+/** As `planLocally`: the first clause when it is a list question, and the clauses after it. */
+export function planListQuestion(
+  text: string,
+  single = false,
+): { list: CommandListQuestion; text: string; rest: string[] } | null {
+  const clauses = single ? [] : proposeClauses(text);
+  const first = clauses[0] ?? text;
+  const list = listQuestion(first);
+  return list ? { list, text: first, rest: clauses.slice(1) } : null;
 }
 
 const placeOf = (words: string) => {

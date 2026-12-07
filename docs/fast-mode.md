@@ -81,9 +81,25 @@ Read on the phone, by name or as "this project" on a project's own screen ("arch
 
 Deleting a project deletes every task in it on the server, with no undo, so Fast AI asks the same question the project sheet does ("Delete "Vacation in goa" and all 2 of its tasks? That can't be undone.") and offers archiving beside it. "yes" or "delete" picks the delete, "archive it" the archive, and a position works as for any choice. "delete a project" asks which one; a name that matches none says so. An archived project is hidden from the phone's list, so it can't be named until it is unarchived. "Delete the project vacation in Goa" came back unclear from Jev on 2026-09-25, before any of this existed.
 
+## Asking what is due
+
+The phone reads these shapes itself (`listQuestion`) and asks the API for the rows with `list` set on `POST /api/commands`, which skips Jev: no model call, nothing counted against the daily cap. The reply and the count are written by the same code (`answerList` in `apps/api/src/routes/commands.ts`) whoever read the question. The account still needs Fast AI turned on, as for anything else sent to the API.
+
+| Said | Asks for |
+| --- | --- |
+| "which tasks are due today", "how many tasks are due today" | Due today or overdue |
+| "what's due tomorrow", "show the tasks due tomorrow" | Due tomorrow |
+| "what's due this week", "how many are due this week" | Due in the next seven days |
+| "which tasks are overdue", "show my overdue tasks", "how many overdue tasks do I have" | Overdue |
+| "what's in my inbox", "how many task do I have in inbox" | Open in the Inbox |
+
+They start with "what", "which" (which needs its noun: "which tasks"), "how many", "show", "list" or "tell me", and end on the set. Anything more ("due this week in Lucidity"), another time ("next week") or another set (done today, recently added, one project) goes to Jev as before. A bare "due this week" sets the open task's date. "What's due today?" and "what is due today" still open the Today screen, since places are read first.
+
+An API without this ignores `list` and asks Jev; its trace comes back and the row is recorded as Jev's.
+
 ## Asking Jev
 
-Anything naming a task by its words rather than "it" goes to Jev, which picks from candidates the API gathers (on screen, recently touched, sharing its words, on the days it names): "complete car wash", "delete the task book flight tickets", "open socks", "move the railway task to Friday". Lists too: "what's due this week", "which tasks are overdue", "what's in my inbox". Asked "how many", the answer leads with a count of the whole set and names the first three: "30 tasks open in your Inbox: ..." (live, 2026-09-26). The same question on 2026-09-25 got five names and "15 more", because the list stops at 20.
+Anything naming a task by its words rather than "it" goes to Jev, which picks from candidates the API gathers (on screen, recently touched, sharing its words, on the days it names): "complete car wash", "delete the task book flight tickets", "open socks", "move the railway task to Friday". Lists too, when the phone doesn't read the shape above: "what's due this week in Lucidity", "what did I add recently". Asked "how many", the answer leads with a count of the whole set and names the first three: "30 tasks open in your Inbox: ..." (live, 2026-09-26). The same question on 2026-09-25 got five names and "15 more", because the list stops at 20.
 
 Every open-task edit above also works on a task named this way, through one `edit` action with a second question for which edit. These came back right from live Jev on 2026-09-26, each in about a second:
 

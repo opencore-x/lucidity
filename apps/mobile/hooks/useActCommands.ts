@@ -15,6 +15,7 @@ import {
   organizationFor,
   phoneOnlyEdit,
   pickByOrdinal,
+  planListQuestion,
   planLocally,
   priorityLabel,
   readRelativeReminder,
@@ -881,7 +882,12 @@ export function useActCommands({ onOpenTask }: { onOpenTask: (task: Task) => voi
         }
         const local = edited || projectStep || isTitle ? null : planLocally(text, localContext(), isSingle);
         const added = edited || projectStep || local ? null : addLocally(text, isSingle, isTitle);
-        if (!edited && !projectStep) clause.current.rule = local ? `resolveLocalCommand:${local.step.kind}` : added ? (isTitle ? 'answer:title' : 'addedTaskWords') : 'jev';
+        // "What's overdue" needs the database but no model: read here, with the rows from the API.
+        const asked = edited || projectStep || local || added ? null : planListQuestion(text, isSingle);
+        if (!edited && !projectStep)
+          clause.current.rule = local ? `resolveLocalCommand:${local.step.kind}`
+            : added ? (isTitle ? 'answer:title' : 'addedTaskWords')
+              : asked ? `listQuestion:${asked.list}` : 'jev';
         if (added?.ask) {
           if (__DEV__) console.log('[act]', JSON.stringify({ heard: text, via: 'phone', did: 'asked for a title' }));
           note(heard, 'phone', 'asked', { did: 'create_task', reply: 'What should the task say?', ms: Date.now() - started });
@@ -898,19 +904,20 @@ export function useActCommands({ onOpenTask }: { onOpenTask: (task: Task) => voi
         else {
           try {
             const answered = await interpret({
-              text,
+              text: asked?.text ?? text,
+              ...(asked ? { list: asked.list } : {}),
               capturedAt: new Date().toISOString(),
               timeZone: timeZone(),
               screen: useCommandScreenStore.getState().screen ?? { name: pathRef.current.slice(0, 40) || 'home', items: [] },
               recentTaskIds: open ? [open.id, ...recentIds().filter((id) => id !== open.id)].slice(0, 10) : recentIds(),
-              single: isSingle,
+              single: asked ? true : isSingle,
             });
             if (answered.trace) clause.current.jev = answered.trace;
-            response = answered;
+            response = asked ? { ...answered, rest: asked.rest } : answered;
           } catch (error) {
             if (id !== runId.current) return;
             const reason = error instanceof Error ? error.message : 'Couldn’t reach Lucid.';
-            note(heard, 'jev', 'failed', { detail: reason, ms: Date.now() - started });
+            note(heard, asked ? 'phone' : 'jev', 'failed', { detail: reason, ms: Date.now() - started });
             setState({ status: 'error', reply: reason, canUndo: undos.current.length > 0 });
             return;
           }
@@ -927,9 +934,11 @@ export function useActCommands({ onOpenTask }: { onOpenTask: (task: Task) => voi
           if (completed !== response.step) response = { ...response, step: completed, reply: addedReply(completed) };
         }
         const step = response.step;
+        // An API from before list questions ignores `list` and asks Jev, which its trace shows.
+        if (asked && clause.current.jev) clause.current.rule = 'jev';
+        const handledBy = edited || projectStep || local || added || (asked && !clause.current.jev) ? 'phone' : 'jev';
         // Which instructions the phone handled and which went to Jev, for tuning what stays local.
-        if (__DEV__) console.log('[act]', JSON.stringify({ heard: text, via: edited || projectStep || local || added ? 'phone' : 'jev', did: step.kind, ms: Date.now() - started }));
-        const handledBy = edited || projectStep || local || added ? 'phone' : 'jev';
+        if (__DEV__) console.log('[act]', JSON.stringify({ heard: text, via: handledBy, did: step.kind, ms: Date.now() - started }));
         if (step.kind === 'clarify' || step.kind === 'lucid' || step.kind === 'unclear') {
           const eventId = note(heard, handledBy, step.kind, {
             did: step.kind,
@@ -949,7 +958,7 @@ export function useActCommands({ onOpenTask }: { onOpenTask: (task: Task) => voi
           return;
         }
         const from = pathRef.current;
-        lastHeard.current = { heard, readBy: edited || projectStep || local || added ? 'phone' : 'jev' };
+        lastHeard.current = { heard, readBy: handledBy };
         let outcome: Outcome;
         try {
           outcome = await execute(step, lastHeard.current);

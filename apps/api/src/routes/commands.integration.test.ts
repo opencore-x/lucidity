@@ -131,6 +131,49 @@ describe('Jev commands against real migrations', { skip: !hasDb && 'set TEST_DAT
     assert.equal(res.body.reply, 'Due today: “Call the dentist”.');
   });
 
+  test('a list the phone read gets the same answer as Jev’s, with no model call', async () => {
+    const day = (offset: number) => new Date(Date.parse(localDays(new Date().toISOString(), 'Asia/Kolkata', offset).start) + 12 * 3600_000);
+    await db.insert(s.tasks).values([
+      { id: uuidv7(), userId: ALICE.id, title: 'File the return', dueDate: day(-2) },
+      { id: uuidv7(), userId: ALICE.id, title: 'Book the cab', dueDate: day(1) },
+      { id: uuidv7(), userId: ALICE.id, title: 'Renew the domain', dueDate: day(3), projectId: office },
+      { id: uuidv7(), userId: CAROL.id, title: 'Carol’s late thing', dueDate: day(-2) },
+    ]);
+    const questions = {
+      today: ['which tasks are due today', 'how many tasks are due today'],
+      tomorrow: ['what is due tomorrow', 'how many tasks are due tomorrow'],
+      week: ['which tasks are due this week', 'how many are due this week'],
+      overdue: ['which tasks are overdue', 'how many tasks are overdue'],
+      inbox: ['what is in my inbox', 'how many task do I have in inbox'],
+    };
+    const direct = new Map<string, { step: unknown; reply: string }>();
+    for (const [list, texts] of Object.entries(questions)) for (const text of texts) {
+      const res = await as(app, ALICE)('POST', '/api/commands', { text, list, ...now() });
+      assert.equal(res.status, 200, text);
+      assert.deepEqual(res.body.rest, [], text);
+      assert.equal(res.body.trace, undefined, text);
+      direct.set(text, { step: res.body.step, reply: res.body.reply });
+    }
+    assert.equal(states.length, 0, 'no provider call');
+    const [{ n }] = await db.select({ n: s.sql<number>`count(*)::int` }).from(s.captureAttempts) as [{ n: number }];
+    assert.equal(n, 0, 'nothing counted against the daily cap');
+    assert.equal(direct.get('which tasks are overdue')!.reply, 'Overdue: “File the return”.');
+    assert.equal(direct.get('how many tasks are overdue')!.reply, 'One task overdue: “File the return”.');
+    assert.match(direct.get('how many task do I have in inbox')!.reply, /^3 tasks open in your Inbox: /);
+
+    for (const [list, texts] of Object.entries(questions)) for (const text of texts) {
+      script = () => ({ action: 'list', scope: list });
+      const res = await as(app, ALICE)('POST', '/api/commands', { text, ...now() });
+      assert.deepEqual({ step: res.body.step, reply: res.body.reply }, direct.get(text), text);
+    }
+  });
+
+  test('a list the phone read is still only for accounts with Fast AI', async () => {
+    script = () => ({});
+    const res = await as(app, CAROL)('POST', '/api/commands', { text: 'what is overdue', list: 'overdue', ...now() });
+    assert.equal(res.status, 403);
+  });
+
   test('"how many" is answered with a count of the whole set, then the first few', async () => {
     script = () => ({ action: 'list', scope: 'inbox' });
     const res = await as(app, ALICE)('POST', '/api/commands', { text: 'How many tasks do I have in my inbox?', ...now() });
