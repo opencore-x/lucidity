@@ -621,6 +621,33 @@ test(
 );
 
 test(
+  'read_note returns one section or line range with the whole-file revision',
+  { timeout: 30_000 },
+  async (t) => {
+    const { client, root } = await connect(t, { notes: true });
+    const path = 'plan.md';
+    const note = '# Plan\n## Today\nwalk\n## Later\nsail\n';
+    writeFileSync(join(root, path), note);
+    const revision = createHash('sha256').update(note).digest('hex');
+    const read = (args: Record<string, unknown>) =>
+      client.callTool({ name: 'read_note', arguments: { path, ...args } });
+
+    const section = (await read({ heading: 'Today' })).structuredContent as any;
+    assert.equal(section.content, '## Today\nwalk\n');
+    assert.deepEqual(section.range, { startLine: 2, endLine: 3, totalLines: 5, heading: 'Today' });
+    assert.equal(section.revision, revision);
+
+    const lines = await read({ startLine: 5 });
+    assert.equal((lines.structuredContent as any).content, 'sail\n');
+    assert.match((lines.content as any)[0].text, /Part of the note only: lines 5-5 of 5/);
+
+    const missing = await read({ heading: 'Tomorrow' });
+    assert.equal(missing.isError, true);
+    assert.match((missing.content as any)[0].text, /## Later/);
+  },
+);
+
+test(
   'opt-in memory advertises its scope and surfaces read failures',
   { timeout: 15_000 },
   async (t) => {
@@ -1180,6 +1207,14 @@ test('read_note exposes a citation for the returned revision over stdio and keep
     assert.deepEqual(emitAsAdvertised(description, response), { isError: false, data });
     assert.ok(!(response.content as any)[0].text.includes(href));
   }
+  mode = 'available';
+  const part = await connected.client.callTool({ name: 'read_note', arguments: { path, startLine: 2, endLine: 2 } });
+  const partData = part.structuredContent as any;
+  assert.equal(partData.content, 'Keep the original.\n');
+  assert.equal(partData.revision, revision);
+  assert.deepEqual(partData.source, payload.source, 'a partial read cites the whole file');
+  assert.ok((part.content as any)[0].text.includes(`[Source](${href})`));
+
   const before = calls;
   const rejected = await connected.client.callTool({ name: 'read_note', arguments: { path: '../outside.md' } });
   assert.equal(rejected.isError, true);

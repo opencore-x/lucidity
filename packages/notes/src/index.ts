@@ -11,6 +11,8 @@ export {
   undoNoteChange,
 } from './vault.js';
 export { noteRevision } from './revision.js';
+export { notePart } from './sections.js';
+export type { NotePart, NoteRange } from './sections.js';
 export { openNodeJournalVault } from './journal.js';
 export { privateJournalBackend } from './journal-backend.js';
 export type {

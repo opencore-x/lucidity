@@ -10,7 +10,7 @@ tasks." Node-only (uses `node:fs`), kept out of the mobile-facing `@lucidity/sha
 ```ts
 import {
   resolveInVault, listNotes, readNote, writeNote, editNote, searchNotes,
-  readNotesContext, listNoteChanges, readNoteChange, undoNoteChange,
+  readNotesContext, notePart, listNoteChanges, readNoteChange, undoNoteChange,
 } from '@lucidity/notes';
 ```
 
@@ -23,6 +23,8 @@ import {
   **atomic** (temp file + rename).
 - `readNote` returns `revision`, the SHA-256 of the whole file (the same one note
   citations carry). `writeNote` / `editNote` take `{ expectedRevision, historyDir }`.
+- `notePart(content, { heading?, startLine?, endLine? })`: one ATX heading section or
+  a line range, bytes unchanged.
 - `searchNotes(root, query, { limit? })` — naive case-insensitive substring (no index).
 - `readNotesContext(root, { limit?, maxBytes? })` — bounded recent-notes digest for
   prompts.

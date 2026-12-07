@@ -156,7 +156,7 @@ from `packages/mcp-server` to remove that optional link.
 - **Milestones:** `list_milestones` `create_milestone` `update_milestone` `delete_milestone` `merge_milestones` `get_milestone_progress`
 - **Comments:** `list_comments` `create_comment` `delete_comment`
 - **Queries:** `get_today` `get_week` `search` `get_task_stats` `get_unreviewed_tasks`
-- **Notes:** `list_notes` `read_note` `search_notes` `write_note` `edit_note` `note_history` `undo_note`. Writes take an `expectedRevision` and keep previous versions in `~/.lucidity/note-history` (`LUCIDITY_NOTE_HISTORY_DIR` moves it).
+- **Notes:** `list_notes` `read_note` `search_notes` `write_note` `edit_note` `note_history` `undo_note`. `read_note` takes a heading or line range; writes take an `expectedRevision` and keep previous versions in `~/.lucidity/note-history` (`LUCIDITY_NOTE_HISTORY_DIR` moves it).
 - **Journal:** `search_journal` `read_journal_day` — search spoken entries across all dates, then read a matching day. Searches use corrected transcripts and return local journal dates, excerpts, and `nextOffset` for pagination.
 - **Memory (opt-in):** `read_memory` `remember` `forget`
 

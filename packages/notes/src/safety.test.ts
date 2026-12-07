@@ -14,6 +14,7 @@ import { join } from 'node:path';
 import {
   editNote,
   listNoteChanges,
+  notePart,
   noteRevision,
   readNote,
   readNoteChange,
@@ -216,4 +217,65 @@ test('a note that is not UTF-8 is left byte for byte', () => {
     );
     assert.deepEqual(readFileSync(join(root, 'a.md')), bytes);
   });
+});
+
+test('notePart reads a heading section or a line range', () => {
+  const note = [
+    '---',
+    '# not a heading',
+    '---',
+    '# Trip',
+    'intro',
+    '## Flights ##',
+    '```sh',
+    '# a comment, not a heading',
+    '```',
+    '### Return',
+    'late',
+    '## Hotel',
+    'two nights',
+    '',
+  ].join('\n');
+
+  const flights = notePart(note, { heading: 'flights' });
+  assert.equal(
+    flights.content,
+    '## Flights ##\n```sh\n# a comment, not a heading\n```\n### Return\nlate\n',
+  );
+  assert.deepEqual(
+    [flights.startLine, flights.endLine, flights.totalLines, flights.heading],
+    [6, 11, 13, 'Flights'],
+  );
+  assert.equal(
+    notePart(note, { heading: '## Hotel' }).content,
+    '## Hotel\ntwo nights\n',
+  );
+  assert.equal(
+    notePart(note, { startLine: 4, endLine: 5 }).content,
+    '# Trip\nintro\n',
+  );
+  assert.equal(
+    notePart(note, { startLine: 13, endLine: 99 }).content,
+    'two nights\n',
+  );
+  assert.equal(notePart('a\r\nb\r\n', { startLine: 2 }).content, 'b\r\n');
+
+  assert.throws(() => notePart(note, { heading: '# Flights' }), /not found/);
+  assert.throws(
+    () => notePart(note, { heading: 'not a heading' }),
+    /## Flights/,
+  );
+  assert.throws(
+    () => notePart('## A\n1\n## A\n2', { heading: 'A' }),
+    /2 times, at lines 1, 3/,
+  );
+  assert.throws(
+    () => notePart(note, { heading: 'Hotel', startLine: 1 }),
+    /not both/,
+  );
+  assert.throws(() => notePart(note, { startLine: 40 }), /past the end/);
+  assert.throws(
+    () => notePart(note, { startLine: 5, endLine: 4 }),
+    /before startLine/,
+  );
 });

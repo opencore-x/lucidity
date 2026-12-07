@@ -10,6 +10,7 @@ import {
   writeNote,
   editNote,
   searchNotes,
+  notePart,
   listNoteChanges,
   readNoteChange,
   undoNoteChange,
@@ -130,13 +131,22 @@ export function registerNoteTools(server: McpServer) {
 
   server.tool(
     'read_note',
-    'Read a note by its vault-relative path. Returns the full note, its revision, and canonical source id, revision and href when private recall is available. Citation status reports changed or unavailable sources; never invent a missing link. ' + RECALL_OUTPUT_GUIDANCE,
+    'Read a note by its vault-relative path. Returns the note, its whole-file revision, and canonical source id, revision and href when private recall is available. Pass heading or startLine/endLine to read part of a long note; revision and citation still describe the whole file, and a partial read is never the content for a write_note overwrite. Citation status reports changed or unavailable sources; never invent a missing link. ' + RECALL_OUTPUT_GUIDANCE,
     {
       path: z
         .string()
         .describe(
           'Note path relative to the vault root (e.g. "Projects/ideas.md")',
         ),
+      heading: z
+        .string()
+        .min(1)
+        .optional()
+        .describe(
+          'Read one section: heading text, with or without its # marks. Includes subsections.',
+        ),
+      startLine: z.number().int().min(1).optional().describe('First line, 1-based'),
+      endLine: z.number().int().min(1).optional().describe('Last line, inclusive'),
     },
     {
       readOnlyHint: true,
@@ -144,15 +154,30 @@ export function registerNoteTools(server: McpServer) {
       idempotentHint: true,
       openWorldHint: false,
     },
-    async ({ path }) =>
+    async ({ path, heading, startLine, endLine }) =>
       withVault(async (root) => {
         const note = readNote(root, path);
+        const part =
+          heading !== undefined || startLine !== undefined || endLine !== undefined
+            ? notePart(note.content, { heading, startLine, endLine })
+            : undefined;
+        const content = part?.content ?? note.content;
+        const range = part && {
+          startLine: part.startLine,
+          endLine: part.endLine,
+          totalLines: part.totalLines,
+          ...(part.heading !== undefined ? { heading: part.heading } : {}),
+        };
+        const partial = part
+          ? `Part of the note only: lines ${part.startLine}-${part.endLine} of ${part.totalLines}.\n\n`
+          : '';
         const source = await noteSource(root, note);
         const citation = source.status === 'available'
           ? `[Source](${source.href}) (id: ${source.id}, revision: ${source.revision}, original note)`
           : `Citation ${source.status}: ${source.message}`;
-        return { ...text(`# ${note.title}\n(${note.path}, modified ${note.mtime}, revision ${note.revision})\n\n${note.content}\n\n${citation}`),
-          structuredContent: { path: note.path, title: note.title, mtime: note.mtime, revision: note.revision, content: note.content, source } };
+        return { ...text(`# ${note.title}\n(${note.path}, modified ${note.mtime}, revision ${note.revision})\n\n${partial}${content}\n\n${citation}`),
+          structuredContent: { path: note.path, title: note.title, mtime: note.mtime, revision: note.revision, content,
+            ...(range ? { range } : {}), source } };
       }),
   );
 
