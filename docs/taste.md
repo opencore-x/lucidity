@@ -339,7 +339,7 @@ feature, with coming-soon wording where implementation is not established.
 
 ## Decision cards in chat, 7 December 2026
 
-These are the owner's choices for deciding a batch of suggestions from mobile chat, made while reviewing the [wireframes](../.claude/design/decision-cards/README.md). Nothing is built yet, and no visual treatment has been approved.
+These are the owner's choices for deciding a batch of suggestions from mobile chat, made while reviewing the [wireframes](../.claude/design/decision-cards/README.md). The cards were then built; no visual treatment has been approved.
 
 - A summary in the conversation comes first. Its button opens one card at a time over the chat.
 - Offer a read more action that opens the full task, a way to skip, and a close button for the cards.
@@ -348,4 +348,6 @@ These are the owner's choices for deciding a batch of suggestions from mobile ch
 - Keep a list view for large groups. The owner's reason for reviewing each item: “deleting or completing each task is need an oversight in most teams as the tasks are super important sometimes”.
 
 The owner expects more interactive chat UI like this, so design these pieces for reuse by other surfaces.
+
+**8 December correction, after testing on the phone:** the owner rejected the built cards' design as “very amateurish”. “Some buttons are like buttons some are like text, the new button names doesn’t make a lot of sense. We are complicating the ui a lot, we should reduce the ui and just keep the focus on better UX. Be More thoughtful by stepping in the shoes of a user.” Give actions one consistent button treatment, use names a person understands without learning the feature, and remove controls before adding them. The [round 4 study](../.claude/design/decision-cards/README.md) responds to this and is not yet approved.
 
