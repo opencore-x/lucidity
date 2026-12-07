@@ -3,7 +3,7 @@ import { useWindowDimensions } from 'react-native';
 import { BottomSheet, Button, Group, HStack, Image, Menu, ProgressView, ScrollView, Spacer, Text as UIText, VStack, ZStack } from '@expo/ui/swift-ui';
 import {
   accessibilityIdentifier, accessibilityLabel, buttonStyle, contentShape, controlSize, disabled, fixedSize, font, foregroundStyle, frame,
-  glassEffect, lineLimit, onGeometryChange, padding, presentationDetents, presentationDragIndicator, shapes,
+  glassEffect, lineLimit, multilineTextAlignment, onGeometryChange, padding, presentationDetents, presentationDragIndicator, shapes,
 } from '@/lib/ui/modifiers';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import {
@@ -113,12 +113,15 @@ function SummaryCard({ set }: { set: DecisionSet; scheme: 'dark' | 'light' }) {
   );
 }
 
-function Wide({ label, onPress, prominent = false, off = false, id }: { label: string; onPress: () => void; prominent?: boolean; off?: boolean; id: string }) {
+/** `narrow` is for buttons sharing a row: a large control pads each side so much that labels were cut off. */
+function Wide({ label, onPress, prominent = false, off = false, narrow = false, id }: {
+  label: string; onPress: () => void; prominent?: boolean; off?: boolean; narrow?: boolean; id: string;
+}) {
   return (
-    <Button onPress={onPress} modifiers={[buttonStyle(prominent ? 'glassProminent' : 'glass'), controlSize('large'), disabled(off),
+    <Button onPress={onPress} modifiers={[buttonStyle(prominent ? 'glassProminent' : 'glass'), controlSize(narrow ? 'regular' : 'large'), disabled(off),
       accessibilityLabel(label), accessibilityIdentifier(id)]}>
-      <HStack modifiers={[frame({ maxWidth: Infinity, minHeight: 24 }), contentShape(shapes.rectangle())]}>
-        <UIText modifiers={[font({ size: 16, weight: 'semibold' }), lineLimit(1)]}>{label}</UIText>
+      <HStack modifiers={[frame({ maxWidth: Infinity, minHeight: narrow ? 34 : 24 }), contentShape(shapes.rectangle())]}>
+        <UIText modifiers={[font({ size: narrow ? 15 : 16, weight: 'semibold' }), lineLimit(2), multilineTextAlignment('center'), whole()]}>{label}</UIText>
       </HStack>
     </Button>
   );
@@ -146,9 +149,9 @@ function Warning({ text, scheme, lines }: { text: string; scheme: 'dark' | 'ligh
 
 /** The group's named choices with Skip between them. The suggested one is the prominent one. */
 function Choices({ group, item, onChoose, prefix }: { group: DecisionGroup; item: DecisionItem; onChoose: (id: string) => void; prefix: string }) {
-  const button = (choice: DecisionChoice) => <Wide key={choice.id} id={`${prefix}-${choice.id}`} label={choice.label}
+  const button = (choice: DecisionChoice) => <Wide key={choice.id} narrow id={`${prefix}-${choice.id}`} label={choice.label}
     prominent={item.suggested === choice.id} onPress={() => onChoose(choice.id)} />;
-  const skip = <Wide key="skip" id={`${prefix}-skip`} label="Skip" onPress={() => onChoose(DECISION_SKIP)} />;
+  const skip = <Wide key="skip" narrow id={`${prefix}-skip`} label="Skip" onPress={() => onChoose(DECISION_SKIP)} />;
   if (group.choices.length === 3) return <VStack spacing={8}><HStack spacing={8}>{group.choices.map(button)}</HStack>{skip}</VStack>;
   const [first, second] = group.choices;
   return <HStack spacing={8}>{button(first!)}{skip}{second ? button(second) : null}</HStack>;
@@ -204,6 +207,7 @@ export function DecisionDock({ scheme, keyboardUp }: { scheme: 'dark' | 'light';
   }
 
   const suggested = group.choices.find(choice => choice.id === item.suggested);
+  const undone = undoDecision(saved.state, group.id);
   return (
     <VStack alignment="leading" spacing={10}
       modifiers={[padding({ all: 14 }), glassEffect({ glass: { variant: 'regular' }, shape: 'roundedRectangle', cornerRadius: 28 }),
@@ -235,18 +239,16 @@ export function DecisionDock({ scheme, keyboardUp }: { scheme: 'dark' | 'light';
         ) : null}
         <Button label="Ask about this" onPress={() => composerRef?.current?.focus()}
           modifiers={[buttonStyle('borderless'), accessibilityIdentifier('decisions-ask')]} />
+        <Spacer />
+        {undone.key ? (
+          <Button label="Undo last" onPress={() => {
+            useDecisionStore.getState().update(set.id, current => ({ ...current, state: undone.state }));
+            open({ ...view, itemId: group.items.find(candidate => decisionKey(group.id, candidate.id) === undone.key)?.id });
+          }} modifiers={[buttonStyle('borderless'), accessibilityIdentifier('decisions-undo')]} />
+        ) : null}
       </HStack>
       <Choices group={group} item={item} onChoose={choose} prefix="decisions" />
-      <HStack>
-        <Button label="Undo last" onPress={() => {
-          const undone = undoDecision(saved.state, group.id);
-          if (!undone.key) return;
-          useDecisionStore.getState().update(set.id, current => ({ ...current, state: undone.state }));
-          open({ ...view, itemId: group.items.find(candidate => decisionKey(group.id, candidate.id) === undone.key)?.id });
-        }} modifiers={[buttonStyle('borderless'), controlSize('small'), disabled(!undoDecision(saved.state, group.id).key)]} />
-        <Spacer />
-        {marked ? <UIText modifiers={muted()}>{`Marked: ${marked}`}</UIText> : null}
-      </HStack>
+      {marked ? <UIText modifiers={muted()}>{`Marked: ${marked}`}</UIText> : null}
     </VStack>
   );
 }

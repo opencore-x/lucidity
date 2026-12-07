@@ -59,7 +59,7 @@ async function fixture() {
     },
     '@/lib/ui/modifiers': { shapes: { rectangle: () => 'rectangle', circle: () => 'circle' }, ...Object.fromEntries(
       ['accessibilityIdentifier', 'accessibilityLabel', 'buttonStyle', 'contentShape', 'controlSize', 'disabled', 'fixedSize', 'font', 'foregroundStyle', 'frame',
-        'glassEffect', 'lineLimit', 'onGeometryChange', 'padding', 'presentationDetents', 'presentationDragIndicator'].map(name => [name, (value: any) => ({ [name]: value })])) },
+        'glassEffect', 'lineLimit', 'multilineTextAlignment', 'onGeometryChange', 'padding', 'presentationDetents', 'presentationDragIndicator'].map(name => [name, (value: any) => ({ [name]: value })])) },
     '@tanstack/react-query': { useQuery: () => ({ data: undefined, isPending: false, isError: false, refetch() {} }), useQueryClient: () => ({ invalidateQueries: async () => {} }) },
     uuidv7: uuid,
     '@/api/tasks': { tasksApi: {
@@ -208,5 +208,21 @@ test('the card shows its text whole and offers a way to ask about it', async () 
     f.reveals.length = 0;
     await f.press('decisions-resume');
     assert.deepEqual(f.reveals, ['keyboard down'], 'Resume would otherwise leave the card behind the keyboard');
+  } finally { await f.dispose(); }
+});
+
+test('choice labels can wrap, and Undo shows only once there is something to undo', async () => {
+  const f = await fixture();
+  try {
+    await f.press('decisions-open-built');
+    assert.equal(f.modifiersOf('Close task').lineLimit, 2, 'a long label wraps instead of being cut off');
+    assert.equal(f.identified('decisions-undo').length, 0);
+
+    await f.press('decisions-close');
+    assert.ok(f.text().includes('Already built · 2 of 3'));
+    await f.press('decisions-undo');
+    assert.ok(f.text().includes('Already built · 1 of 3'));
+    assert.deepEqual(f.saved().state.marks, {});
+    assert.equal(f.identified('decisions-undo').length, 0);
   } finally { await f.dispose(); }
 });
