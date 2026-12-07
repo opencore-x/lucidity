@@ -110,6 +110,7 @@ export interface ExecutorRunInput {
 export type ExecutorStreamEvent =
   | { type: 'compaction'; phase: 'start' | 'end' }
   | { type: 'attachment'; attachment: import('@lucidity/shared').ChatAttachment }
+  | { type: 'decisions'; set: import('@lucidity/shared').DecisionSet }
   | { type: 'session'; sessionId: string }
   | { type: 'delta'; text: string }
   | { type: 'tool_call'; name: string; phase: 'start' | 'end'; itemId?: string; outcome?: string }

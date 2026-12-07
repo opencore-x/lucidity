@@ -1,6 +1,6 @@
 import { ClaudeSession } from './claudeSession.js';
 import { RetainedSessions, sessionBindingFingerprint, reportSession, type SessionRetention, type SessionObserver } from './sessionRetention.js';
-import { attachmentFromToolResult } from '@lucidity/shared';
+import { attachmentFromToolResult, decisionSetFromToolResult } from '@lucidity/shared';
 import { claudeUsage } from './usage.js';
 import {
   findAgentCommand,
@@ -581,6 +581,10 @@ export class ClaudeAgentExecutor implements AgentExecutor {
               if (name === 'mcp__lucidity__attach_file' && !block.is_error) {
                 const attachment = attachmentFromToolResult(block.content);
                 if (attachment) yield { type: 'attachment', attachment };
+              }
+              if (name === 'mcp__lucidity__present_decisions' && !block.is_error) {
+                const set = decisionSetFromToolResult(block.content);
+                if (set) yield { type: 'decisions', set };
               }
               if (name) {
                 yield { type: 'tool_call', name, phase: 'end', itemId: block.tool_use_id, outcome: block.is_error ? 'failed' : 'completed' };

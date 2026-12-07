@@ -1,4 +1,4 @@
-import { attachmentFromToolResult } from '@lucidity/shared';
+import { attachmentFromToolResult, decisionSetFromToolResult } from '@lucidity/shared';
 import { spawn } from 'node:child_process';
 import { createInterface } from 'node:readline';
 import type {
@@ -394,6 +394,10 @@ export class ClaudeCodeExecutor implements AgentExecutor {
             if (name === 'mcp__lucidity__attach_file' && !block.is_error) {
               const attachment = attachmentFromToolResult(block.content);
               if (attachment) yield { type: 'attachment', attachment };
+            }
+            if (name === 'mcp__lucidity__present_decisions' && !block.is_error) {
+              const set = decisionSetFromToolResult(block.content);
+              if (set) yield { type: 'decisions', set };
             }
             toolNames.delete(block.tool_use_id);
           }
