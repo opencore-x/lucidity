@@ -3,7 +3,7 @@
 // WebSocket to prove each socket event maps to the right ledger transition — the wiring that
 // otherwise only shows up on a device. Runs under node:test via tsx: the client is now
 // platform-agnostic (the file store + WebSocket are injected), so it loads without expo/RN.
-import test from 'node:test';
+import test, { type TestContext } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   LucidRoomClient,
@@ -856,6 +856,59 @@ test('a quiet turn that is still running stays running, with no first-token cloc
   assert.equal(turn(client, id)!.state, 'streaming');
   assert.equal(autoIncidents(socket()).length, 0);
   client.close();
+});
+
+/** A code turn that has gone quiet for three minutes and been asked about, on a clock the
+ *  test moves by hand. */
+async function probedTurn(t: TestContext) {
+  t.mock.timers.enable({ apis: ['Date'], now: 1_000_000 });
+  const { client, socket } = await makeClient({ lostGraceMs: 10_000 });
+  t.after(() => client.close());
+  socket().open();
+  const id = client.code('repo', 'build it', NOOP);
+  const frame = (body: object) => socket().message({ requestId: id, ...body });
+  const wait = (ms: number) => t.mock.timers.setTime(Date.now() + ms);
+  frame({ type: 'delta', text: 'working', seq: 1 });
+  wait(3 * 60_000);
+  client.probeQuietTurns();
+  assert.equal(pulls(socket()).length, 1);
+  return { client, socket, id, frame, wait };
+}
+
+test('a long turn that answered the watchdog and finished later is not a rescue', async (t) => {
+  const { client, socket, id, frame, wait } = await probedTurn(t);
+  frame({ type: 'queue_state', state: 'running', seq: 2 });
+  wait(5_000);
+  frame({ type: 'done', text: 'built', seq: 3 });
+  assert.equal(turn(client, id)!.state, 'done');
+  assert.equal(autoIncidents(socket()).length, 0);
+});
+
+test('a turn that finishes long after an unanswered ask is not a rescue', async (t) => {
+  const { socket, frame, wait } = await probedTurn(t);
+  wait(60_000); // a computer without queue receipts says nothing about a running turn
+  frame({ type: 'done', text: 'built', seq: 2 });
+  assert.equal(autoIncidents(socket()).length, 0);
+});
+
+test('a replayed ending is still a rescue when an earlier running receipt comes with it', async (t) => {
+  const { client, socket, frame, wait } = await probedTurn(t);
+  wait(2 * 60_000); // the first answer was lost
+  client.probeQuietTurns();
+  frame({ type: 'queue_state', state: 'running', seq: 2 });
+  frame({ type: 'done', text: 'built', seq: 3 });
+  assert.equal(autoIncidents(socket()).length, 1);
+});
+
+test('a reply recovered by reconnecting is not credited to the watchdog', async (t) => {
+  const { client, socket, frame, wait } = await probedTurn(t);
+  socket().drop();
+  client.reconnect();
+  await tick();
+  socket().open();
+  wait(1_000);
+  frame({ type: 'done', text: 'built', seq: 2 });
+  assert.equal(autoIncidents(socket()).length, 0);
 });
 
 test('nothing is asked while the computer is out of the room', async () => {

@@ -540,6 +540,12 @@ const LOST_PROBE_MS = 45 * 1000;
 // A pull that got no answer stops blocking the next one after this long. It used to block until
 // the socket closed, which on a half-working relay was never.
 const PULL_RETRY_MS = 20 * 1000;
+// A finished turn is replayed as soon as it is asked about, ending included. An ending that
+// comes later than these is the turn finishing by itself, which is not worth an incident.
+const PROBE_ANSWER_MS = PULL_RETRY_MS;
+// The computer answers `running` for a live turn. A replay can carry an older receipt like
+// that, with the ending right behind it.
+const REPLAY_BURST_MS = 2 * 1000;
 
 export type ProviderSwitchFields = {
   provider: ComputerProvider;
@@ -615,10 +621,10 @@ export class LucidRoomClient {
   // pulls, and routes an unrecoverable pull error to a settled cut-off reply (onGaveUp) rather
   // than a red error. Cleared on the turn's terminal frame and on a socket drop.
   private readonly pulling = new Map<string, number>();
-  // When each subscribed turn last heard from the computer, and which ones the watchdog had to
-  // ask about, so a turn it rescues is reported instead of passing as a normal finish.
+  // When each subscribed turn last heard from the computer, and the watchdog's latest ask about
+  // it, so a turn it rescues is reported instead of passing as a normal finish.
   private readonly heardAt = new Map<string, number>();
-  private readonly probed = new Set<string>();
+  private readonly probed = new Map<string, { at: number; runningAt?: number }>();
   private outbox: string[] = [];
   private closedByUser = false;
   // Auto-reconnect state: a dropped socket heals itself with capped backoff, so
@@ -709,7 +715,13 @@ export class LucidRoomClient {
    *  `enqueue`/`pull`, which reconnect to SEND and mustn't strand the turn they just queued). */
   private strandInFlight(): void {
     this.pulling.clear();
+    this.dropProbes();
     this.failAll('');
+  }
+
+  /** Asks sent on a socket that is gone cannot be what recovers a turn. */
+  private dropProbes(): void {
+    for (const ask of this.probed.values()) ask.at = -Infinity;
   }
 
   /** Call when the app returns to the foreground. A background freeze can leave the socket
@@ -1019,6 +1031,7 @@ export class LucidRoomClient {
       // Any outstanding pulls died with the socket; clear the guard so the reconnect can
       // re-issue them.
       this.pulling.clear();
+      this.dropProbes();
       this.failAll('');
       if (typeof e?.code === 'number') this.opts.onClose?.(e.code);
       // `yielded`: the close we were just told to expect — another device has the room, so
@@ -1871,8 +1884,9 @@ export class LucidRoomClient {
       cb.onQueueState?.(ev.state, seq, { blockedBy: ev.blockedBy, message: ev.message });
       // Not for a turn the watchdog asked about: its `running` is the answer to a question,
       // and a first-token clock on a turn that is quietly mid-build would mark it interrupted.
-      if (ev.state === 'running' && !this.probed.has(ev.requestId))
-        this.armTimeout(ev.requestId, CODE_FIRST_TOKEN_TIMEOUT);
+      const ask = this.probed.get(ev.requestId);
+      if (ask) ask.runningAt ??= Date.now();
+      else if (ev.state === 'running') this.armTimeout(ev.requestId, CODE_FIRST_TOKEN_TIMEOUT);
     } else if (ev.type === 'session') {
       cb.onSession?.(ev.sessionId, seq);
     } else if (ev.type === 'coding_progress') {
@@ -2201,7 +2215,7 @@ export class LucidRoomClient {
       const sinceSeq = this.seenSeq.get(id) ?? 0;
       this.pulling.set(id, now);
       this.heardAt.set(id, now); // one ask per quiet window, not one per keepalive
-      this.probed.add(id);
+      this.probed.set(id, { at: now });
       this.diag(
         'probe',
         `quiet ${Math.round(quietFor / 1000)}s, since=${sinceSeq}${this.lost.has(id) ? ', interrupted' : ''}`,
@@ -2212,10 +2226,13 @@ export class LucidRoomClient {
     }
   }
 
-  /** A turn the watchdog had to ask about has now settled. The computer finished it and the
-   *  phone was not told, which is the failure #505 is about, so file it. */
+  /** The ending arrived as the answer to the watchdog's ask: the computer had finished the turn
+   *  and the phone was not told, which is the failure #505 is about, so file it. */
   private reportRescue(id: string): void {
-    if (!this.probed.has(id)) return;
+    const ask = this.probed.get(id);
+    const now = Date.now();
+    if (!ask || now - ask.at > PROBE_ANSWER_MS) return;
+    if (ask.runningAt !== undefined && now - ask.runningAt > REPLAY_BURST_MS) return;
     this.diag('recover', 'settled after the watchdog asked again', id);
     this.maybeAutoIncident(id, 'finished turn recovered by watchdog');
   }
