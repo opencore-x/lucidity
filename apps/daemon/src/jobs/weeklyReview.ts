@@ -49,6 +49,8 @@ export async function runWeeklyReview(
     userPrompt: userPrompt + (goals ? '\n\nActive goals and dated observations (missing checks are not inactivity):\n' + JSON.stringify(goals.goals.filter((item) => item.goal.status === 'active').map(({ goal, checks }) => ({ goal, checks: checks.slice(0, 8) }))) : ''),
     model: config.codeModel,
     effort: config.codeEffort,
+    // Everything it may use is already in the prompt, which holds personal text.
+    noTools: true,
   });
   const text = result.text;
 
