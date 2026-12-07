@@ -44,6 +44,25 @@ test('places, however they are asked for', () => {
   ] as const) assert.deepEqual(resolveLocalCommand(said, context), go(destination), said);
 });
 
+test('"get to" asks for a place, only at the start', () => {
+  assert.deepEqual(resolveLocalCommand('Get to API key', context), go('api_key'), 'said to Fast AI on 2026-09-27');
+  assert.deepEqual(resolveLocalCommand('get to the inbox please', context), go('inbox'));
+  assert.deepEqual(resolveLocalCommand('get to Lucidity', context), open('project', 'p-lucidity', 'Lucidity'));
+  const withWork = { ...context, projects: [...context.projects, { id: 'p-work', name: 'Work' }] };
+  for (const said of ['I need to get to work', 'I want to get to the inbox', 'get to work on the report', 'get to inbox zero', 'get to it', 'get today'])
+    assert.equal(resolveLocalCommand(said, withWork), null, said);
+});
+
+test('"API" on its own is the API key screen', () => {
+  for (const said of ['Navigate to API', 'open the API', 'API', 'open API settings']) // the first said to Fast AI on 2026-09-27
+    assert.deepEqual(resolveLocalCommand(said, context), go('api_key'), said);
+  const withApi = { ...context, projects: [...context.projects, { id: 'p-api', name: 'API' }] };
+  assert.equal(resolveLocalCommand('open API', withApi), null, 'the screen, or the project');
+  assert.deepEqual(resolveLocalCommand('open the API project', withApi), open('project', 'p-api', 'API'));
+  for (const said of ['Navigate to ABI', 'open the API docs', 'fix the API'])
+    assert.equal(resolveLocalCommand(said, context), null, said);
+});
+
 test('places inside other places, by name or together with where they sit', () => {
   for (const [said, destination] of [
     ['open voice', 'voice'],
@@ -189,6 +208,22 @@ test('changes to the task that is open, said without naming it', () => {
     assert.equal(taskEdit(said, projects), null, said);
 });
 
+test('"open again" reopens the open task', () => {
+  for (const said of ['Open again', 'open it again', 'open this task again', 'open that again please'])
+    assert.deepEqual(taskEdit(said, []), { kind: 'status', status: 'reopen' }, said);
+  assert.equal(resolveLocalCommand('open again', context), null, 'no place is called that');
+  for (const said of ['show it again', 'show again', 'open projects again', 'open the car wash again', 'open it', 'try again', 'open again tomorrow'])
+    assert.equal(taskEdit(said, []), null, said);
+});
+
+test('"close it down" closes the sheet', () => {
+  for (const said of ['Close it down', 'shut it down', 'close the task down please']) // the first said to Fast AI on 2026-09-26
+    assert.deepEqual(taskEdit(said, []), { kind: 'close' }, said);
+  assert.equal(isDismissal('close it down'), false, 'it closes the sheet, not Fast AI');
+  for (const said of ['move it down', 'write it down', 'mark it down', 'hide it down', 'close down the shop', 'close the shop down', 'close down'])
+    assert.notEqual(taskEdit(said, [])?.kind, 'close', said);
+});
+
 test('going back, and only when that is all it says', () => {
   for (const said of ['Go back', 'back', 'take me back', 'go back to the previous screen', 'previous page', 'Go back please'])
     assert.deepEqual(resolveLocalCommand(said, context), { kind: 'back' }, said);
@@ -325,6 +360,21 @@ test('repeat, reminder and milestone of the open task', () => {
   assert.deepEqual(taskEdit('move it to tomorrow', context.projects, milestones), { kind: 'due', words: 'tomorrow' });
   assert.deepEqual(answerTo('reminder', 'Tomorrow at 9.'), { kind: 'remind', words: 'Tomorrow at 9' });
   assert.deepEqual(namedTarget(milestones, 'the Q3 launches'), milestones[0]);
+});
+
+test('"should" or "will" before the repeat', () => {
+  for (const [said, frequency] of [
+    ['This task should repeat yearly?', 'yearly'], // said to Fast AI on 2026-09-26
+    ['it should recur every month', 'monthly'],
+    ['this will repeat weekly', 'weekly'],
+  ] as const) assert.deepEqual(taskEdit(said, []), { kind: 'repeat', frequency }, said);
+  for (const said of [
+    'should it repeat weekly',
+    'it should not repeat weekly',
+    'the standup should repeat weekly',
+    'it should be done weekly',
+    'This task should repeat clearly', // "yearly" misheard, which is not ours to guess
+  ]) assert.equal(taskEdit(said, []), null, said);
 });
 
 test('reading the open task out', () => {

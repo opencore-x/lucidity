@@ -62,7 +62,7 @@ const ALIASES: Record<CommandDestination, readonly string[]> = {
   apple_watch: ['watch'],
   tab_bar: ['tab bar settings', 'bottom bar'],
   organizations: ['manage organizations'],
-  api_key: ['api keys'],
+  api_key: ['api keys', 'api'],
   profile: ['my profile'],
   edit_profile: ['profile settings'],
   connections: ['people', 'contacts'],
@@ -107,8 +107,9 @@ function otherNumber(words: string): string {
   return head + last + 's';
 }
 
+// "get to" only starts an instruction: "I need to get to work" is not asking for a screen.
 const LEAD = new RegExp(
-  '^(?:(?:i (?:want|wanna|need|would like|d like) to |lets |let me )?' +
+  '^(?:get to|(?:i (?:want|wanna|need|would like|d like) to |lets |let me )?' +
     '(?:(?:go|take me|bring me|get me|navigate|jump|switch|head|move)(?: back)?(?: over)? (?:to|into)|back to|' +
     'open(?: up)?|show(?: me)?|bring up|pull up|view|display|see))(?: |$)'
 );
@@ -430,9 +431,11 @@ const THIS = '(?:this task|this one|the task|it|this|that)';
 const CLEAR_DUE = new RegExp(`^(?:remove|clear|delete|drop|take off|get rid of)(?: ${THIS}s?)? (?:the |its )?(?:due date|deadline|date)$`);
 const DELETE_THIS = new RegExp(`^(?:delete|remove|trash|bin|get rid of) ${THIS}$`);
 // "Close the task" said over an open sheet means the sheet: it completed a task on 2026-09-26.
-const CLOSE_THIS = new RegExp(`^(?:close|dismiss|hide|shut) (?:${THIS}|the sheet|this sheet|the details)$`);
+const SHEET = `(?:${THIS}|the sheet|this sheet|the details)`;
+const CLOSE_THIS = new RegExp(`^(?:(?:close|dismiss|hide|shut) ${SHEET}|(?:close|shut) ${SHEET} down)$`);
 const COMPLETE_THIS = new RegExp(`^(?:(?:complete|finish|tick off) ${THIS}|tick ${THIS} off|(?:mark|set) ${THIS} (?:as )?(?:done|complete|completed|finished)|(?:its|this is|thats) done)$`);
-const REOPEN_THIS = new RegExp(`^(?:reopen(?: ${THIS})?|(?:mark|set) ${THIS} (?:as )?(?:not done|incomplete|open|undone))$`);
+// Not "show it again": that asks to see the task, and this changes its status.
+const REOPEN_THIS = new RegExp(`^(?:reopen(?: ${THIS})?|open(?: ${THIS})? again|(?:mark|set) ${THIS} (?:as )?(?:not done|incomplete|open|undone))$`);
 const START_THIS = new RegExp(`^(?:(?:start|begin)(?: working on)? ${THIS}|(?:mark|set) ${THIS} (?:as )?(?:in progress|started))$`);
 const BLOCKED_THIS = new RegExp(`^(?:(?:mark|set|flag) ${THIS} (?:as )?blocked|block ${THIS}|(?:${THIS} is|its) blocked)$`);
 const DEFERRED_THIS = new RegExp(`^(?:defer ${THIS}|(?:mark|set) ${THIS} (?:as )?deferred|put ${THIS} on hold|(?:${THIS} is|its) (?:deferred|on hold))$`);
@@ -440,7 +443,7 @@ const PENDING_THIS = new RegExp(`^(?:unblock ${THIS}|(?:mark|set) ${THIS} (?:as 
 
 const FREQUENCY = '(daily|weekly|monthly|yearly|annually|(?:every|each) (?:day|week|month|year))';
 const REPEAT_THIS = [
-  new RegExp(`^(?:(?:make|set|have) ${THIS} (?:to )?|${THIS} )?(?:repeat|recur|repeats|recurs|repeating|recurring)(?: ${THIS})? ${FREQUENCY}$`),
+  new RegExp(`^(?:(?:make|set|have) ${THIS} (?:to )?|${THIS} (?:(?:should|will) )?)?(?:repeat|recur|repeats|recurs|repeating|recurring)(?: ${THIS})? ${FREQUENCY}$`),
   new RegExp(`^(?:make|set) ${THIS} (?:to )?(?:a )?(?:recurring |repeating )?${FREQUENCY}(?: task| thing)?$`),
   new RegExp(`^set (?:the )?(?:repeat|recurrence) to ${FREQUENCY}$`),
 ];
