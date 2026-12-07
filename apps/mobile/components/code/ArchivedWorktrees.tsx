@@ -10,7 +10,7 @@ export function ArchivedWorktrees({ repoId }: { repoId: string }) {
       <ListRow
         title="Archived worktrees"
         symbol="archivebox"
-        subtitle="Browse and restore"
+        subtitle={state.canDelete ? 'Restore or delete' : 'Browse and restore'}
         trailing={state.loading ? '…' : String(state.workers.length)}
         onPress={() => router.push({ pathname: '/archived-worktrees', params: { repoId } })}
       />

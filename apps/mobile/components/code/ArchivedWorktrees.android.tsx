@@ -7,11 +7,12 @@ import { useArchivedWorktrees } from './use-archived-worktrees';
 export function ArchivedWorktrees({ repoId }: { repoId: string }) {
   const state = useArchivedWorktrees(repoId);
   const colors = useAutomationColors();
+  const summary = state.canDelete ? 'Restore or delete' : 'Browse and restore';
   return (
     <View>
       <Pressable
         accessibilityRole="button"
-        accessibilityLabel={`Archived worktrees, ${state.workers.length}. Browse and restore`}
+        accessibilityLabel={`Archived worktrees, ${state.workers.length}. ${summary}`}
         onPress={() => router.push({ pathname: '/archived-worktrees', params: { repoId } })}
         style={{
           flexDirection: 'row',
@@ -24,7 +25,7 @@ export function ArchivedWorktrees({ repoId }: { repoId: string }) {
         <SfIcon name="archivebox" size={22} color={colors.accent} />
         <View style={{ flex: 1 }}>
           <Text style={{ color: colors.text, fontSize: 16 }}>Archived worktrees</Text>
-          <Text style={{ color: colors.muted, fontSize: 13 }}>Browse and restore</Text>
+          <Text style={{ color: colors.muted, fontSize: 13 }}>{summary}</Text>
         </View>
         <Text style={{ color: colors.muted }}>{state.loading ? '…' : state.workers.length}</Text>
         <SfIcon name="chevron.right" size={16} color={colors.muted} />
