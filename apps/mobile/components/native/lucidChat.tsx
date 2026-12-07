@@ -18,7 +18,8 @@ import { useQueuedMessageEditing } from '@/hooks/useQueuedMessageEditing';
 import { useOutboxQueue } from '@/hooks/useOutboxQueue';
 import { canResendTurn, isActiveTurn, isPendingTurn, isQueuedTurn, transcriptMessages } from '@/lib/chat-transcript';
 import { QueueStrip } from '@/components/native/queued-messages';
-import { DecisionDock, DecisionProvider, DecisionSheets, DecisionSummary, useDecisionComposer } from '@/components/native/decisions';
+import { DecisionDetails, DecisionDock, DecisionProvider, DecisionSummary, useDecisionComposer } from '@/components/native/decisions';
+import { readyToSend } from '@/lib/readyToSend';
 import * as React from 'react';
 import {
   View,
@@ -1085,6 +1086,10 @@ export function ChatSurface({
   const conversationKey = draftKey ?? (composerRole === 'chat' ? 'chat' : 'code');
   const decisionSets = React.useMemo(() => messages.flatMap((message) => message.decisions ?? []), [messages]);
   const decisions = useDecisionComposer(conversationKey, decisionSets);
+  const readyForAnswers = React.useCallback(
+    () => readyToSend(feature ?? (composerRole === 'chat' ? 'ask' : 'code'), provider),
+    [feature, composerRole, provider]
+  );
   const { editing, edit } = useQueuedMessageEditing({
     messages,
     draftKey: draftKey ?? (composerRole === 'chat' ? 'chat' : 'code'),
@@ -1325,7 +1330,8 @@ export function ChatSurface({
 
   return (
     <Host style={{ flex: 1 }} colorScheme={scheme}>
-      <DecisionProvider conversation={conversationKey} sets={decisionSets} composerRef={composerRef} onOpen={showComposer}>
+      <DecisionProvider conversation={conversationKey} sets={decisionSets} composerRef={composerRef} onOpen={showComposer}
+        onSubmit={onSubmit} ready={readyForAnswers}>
       <ZStack alignment="bottom" modifiers={[frame({ maxWidth: Infinity, maxHeight: Infinity })]}>
         {/* This modifier list must keep the SAME LENGTH for the surface's whole life. A modifier
             that spreads in and out rebuilds the ScrollView on the SwiftUI side, and an `RNHostView`
@@ -1614,7 +1620,7 @@ export function ChatSurface({
             now rides in the left fab column (see <JumpToNewestFab>): floated separately it sat over
             the composer whenever the keyboard was up — the composer rises with the keys, this
             didn't — and it kept its own copy of the bar-lift geometry to do it. */}
-        {readOnly ? null : <DecisionSheets scheme={scheme} composerRef={composerRef} />}
+        {readOnly ? null : <DecisionDetails scheme={scheme} />}
       </ZStack>
       </DecisionProvider>
     </Host>
