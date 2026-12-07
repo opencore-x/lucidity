@@ -66,23 +66,30 @@ export function isSameNote(
  * there is no stale lock to take over. Never delete the database.
  */
 export function withWriteLock<T>(historyDir: string, run: () => T): T {
-  mkdirSync(historyDir, { recursive: true, mode: 0o700 });
-  // Loaded here so reading notes never depends on it. Needs Node 22.13.
-  const { DatabaseSync } = createRequire(import.meta.url)('node:sqlite');
-  const db = new DatabaseSync(join(historyDir, 'write-lock.sqlite'));
+  const db = openLock(historyDir);
   try {
-    try {
-      db.exec(`PRAGMA busy_timeout=${LOCK_WAIT_MS}; BEGIN EXCLUSIVE;`);
-    } catch (error) {
-      if ((error as { errcode?: number }).errcode === SQLITE_BUSY)
-        throw new Error(
-          'another change to this note is in progress; try again',
-        );
-      throw error;
-    }
     return run();
   } finally {
     db.close();
+  }
+}
+
+function openLock(historyDir: string): { close(): void } {
+  let db;
+  try {
+    mkdirSync(historyDir, { recursive: true, mode: 0o700 });
+    // Loaded here so reading notes never depends on it. Needs Node 22.13.
+    const { DatabaseSync } = createRequire(import.meta.url)('node:sqlite');
+    db = new DatabaseSync(join(historyDir, 'write-lock.sqlite'));
+    db.exec(`PRAGMA busy_timeout=${LOCK_WAIT_MS}; BEGIN EXCLUSIVE;`);
+    return db;
+  } catch (error) {
+    db?.close();
+    if ((error as { errcode?: number }).errcode === SQLITE_BUSY)
+      throw new Error('another change to this note is in progress; try again');
+    throw new Error(
+      `could not save a previous version, so the note was not changed: ${(error as Error).message}`,
+    );
   }
 }
 

@@ -451,3 +451,56 @@ test('a saved change belonging to another file is not offered for this one', () 
     assert.equal(content(root), 'two');
   });
 });
+
+test('a new note is written when its history folder cannot be created', () => {
+  withVault((root, historyDir) => {
+    writeFileSync(join(historyDir, 'in-the-way'), '');
+    const options = { historyDir: join(historyDir, 'in-the-way', 'history') };
+
+    writeNote(root, 'a.md', 'one', 'create', options);
+    writeNote(root, 'sub/b.md', 'two', 'append', options);
+    assert.equal(content(root), 'one');
+    assert.equal(content(root, 'sub/b.md'), 'two');
+
+    // An existing note would change with nothing to undo it.
+    for (const attempt of [
+      () => writeNote(root, 'a.md', 'x', 'overwrite', options),
+      () => writeNote(root, 'a.md', 'x', 'append', options),
+      () => editNote(root, 'a.md', 'one', 'x', false, options),
+    ])
+      assert.throws(attempt, /could not save a previous version/);
+    assert.equal(content(root), 'one');
+    assert.throws(
+      () => editNote(root, 'missing.md', 'a', 'b', false, options),
+      /note not found/,
+    );
+  });
+});
+
+test('a new note never replaces one that appears while it is being written', () => {
+  withVault((root, historyDir) => {
+    const target = join(root, 'a.md');
+    let misses = 0;
+    during(
+      'readFileSync',
+      (read) =>
+        ((path: string, options: BufferEncoding) => {
+          try {
+            return read(path, options);
+          } catch (error) {
+            // The second miss is the last look before the file is published.
+            if (path === target && ++misses === 2)
+              writeFileSync(target, 'theirs');
+            throw error;
+          }
+        }) as typeof read,
+      () =>
+        assert.throws(
+          () => writeNote(root, 'a.md', 'mine', 'create', { historyDir }),
+          /changed while writing/,
+        ),
+    );
+    assert.equal(content(root), 'theirs');
+    assert.deepEqual(readdirSync(root), ['a.md']);
+  });
+});

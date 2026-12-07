@@ -6,6 +6,7 @@ import {
   mkdirSync,
   statSync,
   rmSync,
+  linkSync,
   type Dirent,
 } from 'node:fs';
 import {
@@ -445,8 +446,15 @@ function changeNote(
     ? historyFolder(historyDir, rootResolved, path)
     : undefined;
 
-  const apply = (): NoteWrite => {
+  const changed = () =>
+    new Error(
+      `note changed while writing: ${path}. Nothing was written. Read it again.`,
+    );
+
+  const apply = (unlocked?: unknown): NoteWrite => {
     const previous = readExisting(target);
+    // Only a new note, with no version to keep, is written without the lock.
+    if (unlocked && previous !== null) throw unlocked;
     if (expectedRevision !== undefined) {
       if (previous === null)
         throw new Error(
@@ -461,7 +469,7 @@ function changeNote(
     let changeId: string | undefined;
     if (content !== previous) {
       try {
-        atomicWrite(target, content, () => {
+        atomicWrite(target, content, (temporary) => {
           if (folder && previous !== null)
             changeId = saveChange(folder, {
               path,
@@ -471,10 +479,16 @@ function changeNote(
             });
           // Editors and sync do not take our lock, so this look stays last,
           // right before the file is replaced.
-          if (readExisting(target) !== previous)
-            throw new Error(
-              `note changed while writing: ${path}. Nothing was written. Read it again.`,
-            );
+          if (readExisting(target) !== previous) throw changed();
+          if (previous !== null) return renameSync(temporary, target);
+          try {
+            // Unlike a rename, a link cannot replace a note that just appeared.
+            linkSync(temporary, target);
+          } catch (error) {
+            if ((error as NodeJS.ErrnoException).code === 'EEXIST')
+              throw changed();
+            renameSync(temporary, target); // A disk without hard links.
+          }
         });
       } catch (error) {
         if (folder && changeId) dropChange(folder, changeId);
@@ -491,7 +505,17 @@ function changeNote(
     };
   };
 
-  return historyDir ? withWriteLock(historyDir, apply) : apply();
+  if (!historyDir) return apply();
+  let locked = false;
+  try {
+    return withWriteLock(historyDir, () => {
+      locked = true;
+      return apply();
+    });
+  } catch (error) {
+    if (locked) throw error;
+    return apply(error);
+  }
 }
 
 function readExisting(target: string): string | null {
@@ -512,15 +536,14 @@ function readExisting(target: string): string | null {
 function atomicWrite(
   target: string,
   data: string,
-  beforeReplace: () => void,
+  publish: (temporary: string) => void,
 ): void {
   const dir = dirname(target);
   mkdirSync(dir, { recursive: true });
   const tmp = join(dir, `.${basename(target)}.${randomUUID()}.tmp`);
   writeFileSync(tmp, data, 'utf8');
   try {
-    beforeReplace();
-    renameSync(tmp, target);
+    publish(tmp);
   } finally {
     rmSync(tmp, { force: true });
   }

@@ -71,15 +71,17 @@ chat. Verify with `lucidity --run-now briefing`.
 A write or edit that passes `expectedRevision` is rejected when the file no longer
 matches it. Without one, calls behave as before.
 
-Writes that keep history take a lock through `node:sqlite`, so the note tools need
-Node 22.13 or newer to change a note, the version the published package requires.
-
 The MCP note tools also save the previous version of every existing note they
 change, in `~/.lucidity/note-history` on that computer (outside the vault, last 20
 per note, no age limit, so versions of a deleted note remain there). `undo_note`
 reverses one change and keeps later edits; when a later edit touches the same lines
 it writes nothing, and `note_history` returns the old text to apply by hand. History
 is keyed by path, so after a rename look it up under the old one.
+
+Writes that keep history take a lock through `node:sqlite`, so the note tools need
+Node 22.13 or newer to change a note, the version the published package requires.
+When the lock or history cannot be set up, a new note is still written but an
+existing one is left unchanged.
 
 Edits made in other apps or on the phone are not in that history. For those the
 backstop is still **iCloud file versions** and **Time Machine**. Git is **not** a
