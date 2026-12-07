@@ -10,6 +10,9 @@ import {
   writeNote,
   editNote,
   searchNotes,
+  listNoteChanges,
+  readNoteChange,
+  undoNoteChange,
   type NoteWrite,
 } from '@lucidity/notes';
 
@@ -21,6 +24,12 @@ function expandHome(p: string): string {
 function getVaultPath(): string | null {
   const p = process.env['LUCIDITY_NOTES_PATH'];
   return p && p.trim() ? expandHome(p.trim()) : null;
+}
+
+/** Previous versions stay on this computer, outside the synced vault. */
+function historyDir(): string {
+  const p = process.env['LUCIDITY_NOTE_HISTORY_DIR']?.trim();
+  return p ? expandHome(p) : join(homedir(), '.lucidity', 'note-history');
 }
 
 const expectedRevision = z
@@ -36,9 +45,16 @@ function text(body: string, isError = false) {
 }
 
 function written(summary: string, note: NoteWrite) {
+  const saved = note.changeId
+    ? ` Previous version saved as change ${note.changeId} (undo_note reverses it).`
+    : '';
   return {
-    ...text(`${summary} Revision: ${note.revision}.`),
-    structuredContent: { path: note.path, revision: note.revision },
+    ...text(`${summary} Revision: ${note.revision}.${saved}`),
+    structuredContent: {
+      path: note.path,
+      revision: note.revision,
+      ...(note.changeId ? { change: note.changeId } : {}),
+    },
   };
 }
 
@@ -165,7 +181,7 @@ export function registerNoteTools(server: McpServer) {
 
   server.tool(
     'write_note',
-    'Create or update a note. mode "create" (default) refuses to overwrite an existing note; "append" adds to the end (creating it if absent); "overwrite" replaces it. Prefer "append" or edit_note for changing an existing note, and pass expectedRevision before an overwrite. Writes are atomic but NOT undoable.',
+    'Create or update a note. mode "create" (default) refuses to overwrite an existing note; "append" adds to the end (creating it if absent); "overwrite" replaces it. Prefer "append" or edit_note for changing an existing note, and pass expectedRevision before an overwrite. Changes to an existing note save its previous version for undo_note.',
     {
       path: z
         .string()
@@ -187,6 +203,7 @@ export function registerNoteTools(server: McpServer) {
       withVault((root) => {
         const note = writeNote(root, path, content, mode ?? 'create', {
           expectedRevision,
+          historyDir: historyDir(),
         });
         return written(`Wrote ${note.path} (${mode ?? 'create'}).`, note);
       }),
@@ -194,7 +211,7 @@ export function registerNoteTools(server: McpServer) {
 
   server.tool(
     'edit_note',
-    'Surgically edit an existing note: replace an exact string with another, leaving the rest of the file untouched. Prefer this over write_note "overwrite" for changing part of a note, since overwrite rewrites the whole file. oldString must occur exactly once (include surrounding context to make it unique) unless replaceAll is true. Atomic but NOT undoable.',
+    'Surgically edit an existing note: replace an exact string with another, leaving the rest of the file untouched. Prefer this over write_note "overwrite" for changing part of a note, since overwrite rewrites the whole file. oldString must occur exactly once (include surrounding context to make it unique) unless replaceAll is true. Saves the previous version for undo_note.',
     {
       path: z
         .string()
@@ -225,9 +242,68 @@ export function registerNoteTools(server: McpServer) {
           oldString,
           newString,
           replaceAll ?? false,
-          { expectedRevision },
+          { expectedRevision, historyDir: historyDir() },
         );
         return written(`Edited ${note.path}.`, note);
+      }),
+  );
+
+  server.tool(
+    'note_history',
+    'Previous versions saved when note tools on this computer changed a note, newest first (the last 20 per note). Pass change to read the note as it was before that change. Edits made in other apps or on other devices are not listed. History is not a citation source.',
+    {
+      path: z.string().describe('Note path relative to the vault root'),
+      change: z.string().optional().describe('Change id to read the previous version of'),
+    },
+    {
+      readOnlyHint: true,
+      destructiveHint: false,
+      idempotentHint: true,
+      openWorldHint: false,
+    },
+    async ({ path, change }) =>
+      withVault((root) => {
+        if (change) {
+          const saved = readNoteChange(root, path, historyDir(), change);
+          return {
+            ...text(`Before change ${saved.id} (${saved.operation}, ${saved.at}), revision ${saved.previousRevision}:\n\n${saved.previousContent}`),
+            structuredContent: { path, ...saved },
+          };
+        }
+        const changes = listNoteChanges(root, path, historyDir());
+        if (changes.length === 0) return `No saved changes for ${path}.`;
+        return changes
+          .map((c) => `- ${c.id} ${c.operation} at ${c.at}, revision ${c.previousRevision} -> ${c.revision}`)
+          .join('\n');
+      }),
+  );
+
+  server.tool(
+    'undo_note',
+    'Reverse one saved change to a note while keeping edits made after it. If a later edit touches the same lines nothing is written; read the previous version with note_history and apply what is needed with edit_note. The undo is saved as a change too. It never deletes a note.',
+    {
+      path: z.string().describe('Note path relative to the vault root'),
+      change: z.string().describe('Change id from write_note, edit_note or note_history'),
+      expectedRevision,
+    },
+    {
+      readOnlyHint: false,
+      destructiveHint: true,
+      idempotentHint: false,
+      openWorldHint: false,
+    },
+    async ({ path, change, expectedRevision }) =>
+      withVault((root) => {
+        const note = undoNoteChange(root, path, change, {
+          expectedRevision,
+          historyDir: historyDir(),
+        });
+        return written(
+          note.changeId
+            ? `Undid change ${change} in ${note.path}.`
+            : `Change ${change} is already undone in ${note.path}. Nothing was written.`,
+          note,
+        );
       }),
   );
 }

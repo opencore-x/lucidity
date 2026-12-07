@@ -6,31 +6,43 @@ import {
   readdirSync,
   readFileSync,
   rmSync,
+  utimesSync,
   writeFileSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { editNote, noteRevision, readNote, writeNote } from './index.js';
+import {
+  editNote,
+  listNoteChanges,
+  noteRevision,
+  readNote,
+  readNoteChange,
+  undoNoteChange,
+  writeNote,
+} from './index.js';
+import { historyFolder } from './history.js';
 
-function withVault(fn: (root: string) => void): void {
+function withVault(fn: (root: string, historyDir: string) => void): void {
   const root = mkdtempSync(join(tmpdir(), 'lucidity-notes-'));
+  const historyDir = mkdtempSync(join(tmpdir(), 'lucidity-note-history-'));
   try {
-    fn(root);
+    fn(root, historyDir);
   } finally {
     rmSync(root, { recursive: true, force: true });
+    rmSync(historyDir, { recursive: true, force: true });
   }
 }
 const content = (root: string, path = 'a.md') =>
   readFileSync(join(root, path), 'utf8');
 
 test('a write or edit based on an old revision is rejected and changes nothing', () => {
-  withVault((root) => {
+  withVault((root, historyDir) => {
     writeNote(root, 'a.md', 'one\n');
     const seen = readNote(root, 'a.md').revision;
     assert.equal(seen, noteRevision('one\n'));
     writeFileSync(join(root, 'a.md'), 'one\nfrom another device\n');
 
-    const stale = { expectedRevision: seen };
+    const stale = { expectedRevision: seen, historyDir };
     for (const attempt of [
       () => writeNote(root, 'a.md', 'mine', 'overwrite', stale),
       () => writeNote(root, 'a.md', 'mine', 'append', stale),
@@ -38,6 +50,7 @@ test('a write or edit based on an old revision is rejected and changes nothing',
     ])
       assert.throws(attempt, /changed since that revision/);
     assert.equal(content(root), 'one\nfrom another device\n');
+    assert.deepEqual(listNoteChanges(root, 'a.md', historyDir), []);
     assert.deepEqual(readdirSync(root), ['a.md']);
 
     const current = readNote(root, 'a.md').revision;
@@ -60,5 +73,147 @@ test('a write or edit based on an old revision is rejected and changes nothing',
       /no longer exists/,
     );
     assert.equal(existsSync(join(root, 'a.md')), false);
+  });
+});
+
+test('previous versions are saved outside the vault and restore exactly', () => {
+  withVault((root, historyDir) => {
+    const options = { historyDir };
+    const created = writeNote(root, 'a.md', '# A\nkept', 'create', options);
+    assert.equal(created.changeId, undefined);
+
+    const overwritten = writeNote(root, 'a.md', 'gone', 'overwrite', options);
+    assert.ok(overwritten.changeId);
+    assert.deepEqual(readdirSync(root), ['a.md']);
+    assert.equal(
+      readNoteChange(root, 'a.md', historyDir, overwritten.changeId!)
+        .previousContent,
+      '# A\nkept',
+    );
+
+    const undone = undoNoteChange(root, 'a.md', overwritten.changeId!, options);
+    assert.equal(content(root), '# A\nkept');
+    // The undo is a change of its own, so it can be reversed too.
+    assert.deepEqual(
+      listNoteChanges(root, 'a.md', historyDir).map((c) => c.operation),
+      ['undo', 'overwrite'],
+    );
+    undoNoteChange(root, 'a.md', undone.changeId!, options);
+    assert.equal(content(root), 'gone');
+
+    assert.throws(
+      () => undoNoteChange(root, 'a.md', '../../outside', options),
+      /no saved change/,
+    );
+  });
+});
+
+test('undo keeps edits made after the change it reverses', () => {
+  withVault((root, historyDir) => {
+    const options = { historyDir };
+
+    // Appending to a note with no trailing newline, then typing below it.
+    writeNote(root, 'a.md', '# Log\nfirst');
+    const appended = writeNote(root, 'a.md', 'agent line', 'append', options);
+    writeFileSync(join(root, 'a.md'), content(root) + '\nmy later line');
+    undoNoteChange(root, 'a.md', appended.changeId!, options);
+    assert.equal(content(root), '# Log\nfirst\nmy later line');
+
+    // Every replaced occurrence goes back, and the other lines keep their edits.
+    writeNote(root, 'b.md', 'cat\nmiddle\ncat\nend\n');
+    const edited = editNote(root, 'b.md', 'cat', 'dog', true, options);
+    writeFileSync(join(root, 'b.md'), 'dog\nmiddle, edited\ndog\nend\nmore\n');
+    undoNoteChange(root, 'b.md', edited.changeId!, options);
+    assert.equal(
+      content(root, 'b.md'),
+      'cat\nmiddle, edited\ncat\nend\nmore\n',
+    );
+
+    // Undoing twice finds nothing left to do.
+    writeNote(root, 'twice.md', 'x\ny\n');
+    const once = editNote(root, 'twice.md', 'x', 'z', false, options);
+    undoNoteChange(root, 'twice.md', once.changeId!, options);
+    const again = undoNoteChange(root, 'twice.md', once.changeId!, options);
+    assert.equal(again.changeId, undefined);
+    assert.equal(content(root, 'twice.md'), 'x\ny\n');
+
+    // An older tool change can be reversed underneath a newer one.
+    writeNote(root, 'c.md', 'a\nb\nc\nd\ne');
+    const first = editNote(root, 'c.md', 'a', 'A', false, options);
+    editNote(root, 'c.md', 'e', 'E', false, options);
+    undoNoteChange(root, 'c.md', first.changeId!, options);
+    assert.equal(content(root, 'c.md'), 'a\nb\nc\nd\nE');
+  });
+});
+
+test('undo refuses rather than dropping a later edit to the same lines', () => {
+  withVault((root, historyDir) => {
+    const options = { historyDir };
+    writeNote(root, 'a.md', 'title\nprice: 10\n');
+    const edited = editNote(root, 'a.md', '10', '20', false, options);
+    writeFileSync(join(root, 'a.md'), 'title\nprice: 25, confirmed\n');
+
+    assert.throws(
+      () => undoNoteChange(root, 'a.md', edited.changeId!, options),
+      /was not undone/,
+    );
+    assert.equal(content(root), 'title\nprice: 25, confirmed\n');
+
+    rmSync(join(root, 'a.md'));
+    assert.throws(
+      () => undoNoteChange(root, 'a.md', edited.changeId!, options),
+      /note not found/,
+    );
+    assert.equal(
+      readNoteChange(root, 'a.md', historyDir, edited.changeId!)
+        .previousContent,
+      'title\nprice: 10\n',
+    );
+  });
+});
+
+test('history is capped per note', () => {
+  withVault((root, historyDir) => {
+    writeNote(root, 'a.md', '0');
+    for (let i = 1; i <= 23; i++)
+      writeNote(root, 'a.md', String(i), 'overwrite', { historyDir });
+    const changes = listNoteChanges(root, 'a.md', historyDir);
+    assert.equal(changes.length, 20);
+    assert.equal(
+      readNoteChange(root, 'a.md', historyDir, changes[0]!.id).previousContent,
+      '22',
+    );
+  });
+});
+
+test('a note another writer holds is not changed, and an abandoned lock is cleared', () => {
+  withVault((root, historyDir) => {
+    writeNote(root, 'a.md', 'one');
+    writeNote(root, 'a.md', 'two', 'overwrite', { historyDir });
+    const lock = join(historyFolder(historyDir, root, 'a.md'), '.lock');
+    writeFileSync(lock, '');
+    assert.throws(
+      () => writeNote(root, 'a.md', 'three', 'overwrite', { historyDir }),
+      /in progress/,
+    );
+    assert.equal(content(root), 'two');
+
+    const old = new Date(Date.now() - 60_000);
+    utimesSync(lock, old, old);
+    writeNote(root, 'a.md', 'three', 'overwrite', { historyDir });
+    assert.equal(content(root), 'three');
+    assert.equal(existsSync(lock), false);
+  });
+});
+
+test('a note that is not UTF-8 is left byte for byte', () => {
+  withVault((root, historyDir) => {
+    const bytes = Buffer.from([0x68, 0x69, 0xff, 0xfe]);
+    writeFileSync(join(root, 'a.md'), bytes);
+    assert.throws(
+      () => writeNote(root, 'a.md', 'x', 'append', { historyDir }),
+      /not valid UTF-8/,
+    );
+    assert.deepEqual(readFileSync(join(root, 'a.md')), bytes);
   });
 });

@@ -68,6 +68,8 @@ async function connect(
       LUCIDITY_SUMMARY_REQUEST_ID: options.summaryRequestId ?? '',
       LUCIDITY_MEMORY_REQUEST_ID: options.memoryRequestId ?? '',
       LUCIDITY_AGENT_SOURCE_ID: options.agentSourceId ?? '',
+      // Never let a test save note versions under the real ~/.lucidity.
+      LUCIDITY_NOTE_HISTORY_DIR: join(root, '.note-history'),
     },
     stderr: 'pipe',
   });
@@ -440,7 +442,7 @@ test(
     assert.match(instructions, /search_conversations for chats, search_journal for Journal/);
 
     const { tools } = await client.listTools();
-    assert.equal(tools.length, 46);
+    assert.equal(tools.length, 48);
     assert.ok(!tools.some((tool) => tool.name === 'read_memory'));
     const reads = new Set([
       'get_local_connection_status',
@@ -466,6 +468,7 @@ test(
       'list_notes',
       'read_note',
       'search_notes',
+      'note_history',
       'search_journal',
       'read_journal_day',
       'get_command_events',
@@ -487,6 +490,7 @@ test(
       'merge_milestones',
       'write_note',
       'edit_note',
+      'undo_note',
     ]) {
       const tool = tools.find((tool) => tool.name === name)!;
       assert.equal(tool.annotations?.destructiveHint, true, name);
@@ -584,12 +588,45 @@ test(
 );
 
 test(
+  'note tools undo a change without losing later edits',
+  { timeout: 30_000 },
+  async (t) => {
+    const { client, root } = await connect(t, { notes: true });
+    const call = async (name: string, args: Record<string, unknown>) => {
+      const result = await client.callTool({ name, arguments: args });
+      return {
+        isError: result.isError,
+        text: (result.content as { text: string }[])[0]!.text,
+        data: result.structuredContent as any,
+      };
+    };
+    const path = 'plan.md';
+    const file = join(root, path);
+    writeFileSync(file, 'walk\nsail\n');
+
+    const edited = await call('edit_note', { path, oldString: 'walk', newString: 'run' });
+    assert.equal(edited.isError, false);
+    assert.match(edited.text, /^Edited plan\.md\./);
+    writeFileSync(file, readFileSync(file, 'utf8') + 'typed later\n');
+
+    const history = await call('note_history', { path });
+    assert.ok(history.text.includes(edited.data.change));
+    const previous = await call('note_history', { path, change: edited.data.change });
+    assert.equal(previous.data.previousContent, 'walk\nsail\n');
+
+    const undone = await call('undo_note', { path, change: edited.data.change });
+    assert.equal(undone.isError, false);
+    assert.equal(readFileSync(file, 'utf8'), 'walk\nsail\ntyped later\n');
+  },
+);
+
+test(
   'opt-in memory advertises its scope and surfaces read failures',
   { timeout: 15_000 },
   async (t) => {
     const { client, root } = await connect(t, { memory: true });
     const { tools } = await client.listTools();
-    assert.equal(tools.length, 50);
+    assert.equal(tools.length, 52);
     for (const name of ['read_memory', 'remember', 'correct_memory', 'forget']) {
       const tool = tools.find((tool) => tool.name === name)!;
       assert.equal(tool.annotations?.openWorldHint, false, name);

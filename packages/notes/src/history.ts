@@ -1,0 +1,116 @@
+import {
+  closeSync,
+  existsSync,
+  mkdirSync,
+  openSync,
+  readdirSync,
+  readFileSync,
+  realpathSync,
+  renameSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from 'node:fs';
+import { join } from 'node:path';
+import { randomUUID } from 'node:crypto';
+import { noteRevision } from './revision.js';
+
+export type NoteOperation = 'append' | 'overwrite' | 'edit' | 'undo';
+
+export interface StoredChange {
+  id: string;
+  path: string;
+  at: string;
+  operation: NoteOperation;
+  before: string;
+  after: string;
+}
+
+const KEPT_PER_NOTE = 20;
+const CHANGE_ID = /^\d{6}-[a-f0-9]{8}$/;
+const STALE_LOCK_MS = 30_000;
+const LOCK_WAIT_MS = 2_000;
+
+/** One folder per vault and note, outside the vault so nothing extra syncs. */
+export function historyFolder(
+  historyDir: string,
+  root: string,
+  path: string,
+): string {
+  const vault = existsSync(root) ? realpathSync(root) : root;
+  return join(historyDir, noteRevision(vault), noteRevision(path));
+}
+
+/** Serialise tool writers, which run in separate processes, on one note. */
+export function withNoteLock<T>(folder: string, run: () => T): T {
+  mkdirSync(folder, { recursive: true, mode: 0o700 });
+  const lock = join(folder, '.lock');
+  // A deadline, since short sleeps can run several times long in a background process.
+  const deadline = Date.now() + LOCK_WAIT_MS;
+  for (;;) {
+    try {
+      closeSync(openSync(lock, 'wx', 0o600));
+      break;
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error;
+      const held = statSync(lock, { throwIfNoEntry: false });
+      if (!held) continue;
+      // A writer that crashed leaves its lock behind.
+      if (Date.now() - held.mtimeMs > STALE_LOCK_MS)
+        rmSync(lock, { force: true });
+      else if (Date.now() > deadline)
+        throw new Error(
+          'another change to this note is in progress; try again',
+        );
+      else Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 20);
+    }
+  }
+  try {
+    return run();
+  } finally {
+    rmSync(lock, { force: true });
+  }
+}
+
+/** Oldest first. */
+export function changeIds(folder: string): string[] {
+  let names: string[];
+  try {
+    names = readdirSync(folder);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return [];
+    throw error;
+  }
+  return names
+    .filter((name) => name.endsWith('.json'))
+    .map((name) => name.slice(0, -'.json'.length))
+    .filter((id) => CHANGE_ID.test(id))
+    .sort();
+}
+
+export function loadChange(folder: string, id: string): StoredChange {
+  if (!CHANGE_ID.test(id) || !changeIds(folder).includes(id))
+    throw new Error(`no saved change "${id}" for this note`);
+  return JSON.parse(readFileSync(join(folder, `${id}.json`), 'utf8'));
+}
+
+/** Call while holding the note lock. */
+export function saveChange(
+  folder: string,
+  change: Omit<StoredChange, 'id' | 'at'>,
+): string {
+  const ids = changeIds(folder);
+  const next = Number(ids.at(-1)?.slice(0, 6) ?? 0) + 1;
+  const id = `${String(next).padStart(6, '0')}-${randomUUID().slice(0, 8)}`;
+  const target = join(folder, `${id}.json`);
+  const temporary = `${target}.tmp`;
+  writeFileSync(
+    temporary,
+    JSON.stringify({ ...change, id, at: new Date().toISOString() }),
+    { mode: 0o600 },
+  );
+  renameSync(temporary, target);
+  for (const old of ids.slice(0, Math.max(0, ids.length + 1 - KEPT_PER_NOTE)))
+    rmSync(join(folder, `${old}.json`), { force: true });
+  return id;
+}

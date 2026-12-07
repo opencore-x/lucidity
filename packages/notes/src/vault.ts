@@ -23,6 +23,15 @@ import {
   noteTitle,
   isJournalRecordPath,
 } from '@lucidity/shared';
+import {
+  changeIds,
+  historyFolder,
+  loadChange,
+  saveChange,
+  withNoteLock,
+  type NoteOperation,
+} from './history.js';
+import { revertChange } from './revert.js';
 import { noteRevision } from './revision.js';
 
 export type WriteMode = 'create' | 'append' | 'overwrite';
@@ -46,9 +55,22 @@ export interface NoteContent extends NoteSummary {
 export interface WriteOptions {
   /** Revision of the read this change is based on. Any other current content rejects it. */
   expectedRevision?: string;
+  /** Folder outside the vault that keeps previous versions for undo. */
+  historyDir?: string;
 }
 
 export interface NoteWrite extends NoteSummary {
+  revision: string;
+  /** Present when the previous version was saved. */
+  changeId?: string;
+}
+
+export interface NoteChange {
+  id: string;
+  /** ISO 8601 time of the change. */
+  at: string;
+  operation: NoteOperation;
+  previousRevision: string;
   revision: string;
 }
 
@@ -143,8 +165,9 @@ export function writeNote(
 ): NoteWrite {
   const rootResolved = resolve(root);
   const target = resolveInVault(rootResolved, rel);
+  const operation = mode === 'append' ? 'append' : 'overwrite';
 
-  return changeNote(rootResolved, target, options, (prev) => {
+  return changeNote(rootResolved, target, operation, options, (prev) => {
     if (prev === null) return content;
     if (mode === 'create') {
       throw new Error(
@@ -184,7 +207,7 @@ export function editNote(
     throw new Error('oldString and newString are identical');
   }
 
-  return changeNote(rootResolved, target, options, (prev) => {
+  return changeNote(rootResolved, target, 'edit', options, (prev) => {
     if (prev === null) {
       throw new Error(`note not found: ${toRel(rootResolved, target)}`);
     }
@@ -204,6 +227,85 @@ export function editNote(
     if (replaceAll) return prev.split(oldString).join(newString);
     const idx = prev.indexOf(oldString);
     return prev.slice(0, idx) + newString + prev.slice(idx + oldString.length);
+  });
+}
+
+/** Saved previous versions of a note, newest first. */
+export function listNoteChanges(
+  root: string,
+  rel: string,
+  historyDir: string,
+): NoteChange[] {
+  const rootResolved = resolve(root);
+  const path = toRel(rootResolved, resolveInVault(rootResolved, rel));
+  const folder = historyFolder(historyDir, rootResolved, path);
+  return changeIds(folder)
+    .reverse()
+    .map((id) => {
+      const change = loadChange(folder, id);
+      return {
+        id,
+        at: change.at,
+        operation: change.operation,
+        previousRevision: noteRevision(change.before),
+        revision: noteRevision(change.after),
+      };
+    });
+}
+
+/** The note as it was before one saved change. */
+export function readNoteChange(
+  root: string,
+  rel: string,
+  historyDir: string,
+  id: string,
+): NoteChange & { previousContent: string } {
+  const rootResolved = resolve(root);
+  const path = toRel(rootResolved, resolveInVault(rootResolved, rel));
+  const change = loadChange(historyFolder(historyDir, rootResolved, path), id);
+  return {
+    id,
+    at: change.at,
+    operation: change.operation,
+    previousRevision: noteRevision(change.before),
+    revision: noteRevision(change.after),
+    previousContent: change.before,
+  };
+}
+
+/**
+ * Reverse one saved change and keep every edit made since. Refuses, leaving the
+ * note alone, when a later edit touches the same lines. An undo is itself saved
+ * and can be undone.
+ */
+export function undoNoteChange(
+  root: string,
+  rel: string,
+  id: string,
+  options: WriteOptions & { historyDir: string },
+): NoteWrite {
+  const rootResolved = resolve(root);
+  const target = resolveInVault(rootResolved, rel);
+  const path = toRel(rootResolved, target);
+  const change = loadChange(
+    historyFolder(options.historyDir, rootResolved, path),
+    id,
+  );
+
+  return changeNote(rootResolved, target, 'undo', options, (current) => {
+    if (current === null) {
+      throw new Error(
+        `note not found: ${path}. Read its previous version from the note history instead.`,
+      );
+    }
+    const next = revertChange(change.before, change.after, current);
+    if (next === null) {
+      throw new Error(
+        `later edits in ${path} touch the same lines, so change ${id} was not undone. ` +
+          'Read its previous version from the note history and apply what you need as an edit.',
+      );
+    }
+    return next;
   });
 }
 
@@ -317,50 +419,74 @@ function countOccurrences(haystack: string, needle: string): number {
   return count;
 }
 
-/** Every mutation goes through here: revision check, then atomic write. */
+/** Every mutation goes through here: revision check, saved previous version, atomic write. */
 function changeNote(
   rootResolved: string,
   target: string,
-  { expectedRevision }: WriteOptions,
+  operation: NoteOperation,
+  { expectedRevision, historyDir }: WriteOptions,
   next: (previous: string | null) => string,
 ): NoteWrite {
   const path = toRel(rootResolved, target);
-  const previous = readExisting(target);
-  if (expectedRevision !== undefined) {
-    if (previous === null)
-      throw new Error(
-        `note changed: ${path} no longer exists (it may have been moved or deleted). Nothing was written.`,
-      );
-    if (noteRevision(previous) !== expectedRevision)
-      throw new Error(
-        `note changed since that revision: ${path}. Nothing was written. Read it again and reapply the change to the current content.`,
-      );
-  }
-  const content = next(previous);
-  if (content !== previous) {
-    atomicWrite(target, content, () => {
-      // Another writer may have saved since we read, so look again just before replacing.
-      if (readExisting(target) !== previous)
+  const folder = historyDir
+    ? historyFolder(historyDir, rootResolved, path)
+    : undefined;
+
+  const apply = (): NoteWrite => {
+    const previous = readExisting(target);
+    if (expectedRevision !== undefined) {
+      if (previous === null)
         throw new Error(
-          `note changed while writing: ${path}. Nothing was written. Read it again.`,
+          `note changed: ${path} no longer exists (it may have been moved or deleted). Nothing was written.`,
         );
-    });
-  }
-  return {
-    path,
-    title: noteTitle(content, basename(target)),
-    mtime: new Date(safeMtimeMs(target)).toISOString(),
-    revision: noteRevision(content),
+      if (noteRevision(previous) !== expectedRevision)
+        throw new Error(
+          `note changed since that revision: ${path}. Nothing was written. Read it again and reapply the change to the current content.`,
+        );
+    }
+    const content = next(previous);
+    let changeId: string | undefined;
+    if (content !== previous) {
+      atomicWrite(target, content, () => {
+        // Editors and sync do not take our lock, so look again just before replacing.
+        if (readExisting(target) !== previous)
+          throw new Error(
+            `note changed while writing: ${path}. Nothing was written. Read it again.`,
+          );
+        if (folder && previous !== null)
+          changeId = saveChange(folder, {
+            path,
+            operation,
+            before: previous,
+            after: content,
+          });
+      });
+    }
+    return {
+      path,
+      title: noteTitle(content, basename(target)),
+      mtime: new Date(safeMtimeMs(target)).toISOString(),
+      revision: noteRevision(content),
+      ...(changeId ? { changeId } : {}),
+    };
   };
+
+  return folder ? withNoteLock(folder, apply) : apply();
 }
 
 function readExisting(target: string): string | null {
+  let bytes: Buffer;
   try {
-    return readFileSync(target, 'utf8');
+    bytes = readFileSync(target);
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code === 'ENOENT') return null;
     throw error;
   }
+  const text = bytes.toString('utf8');
+  // Rewriting would corrupt the other bytes, and the saved version could not restore them.
+  if (!Buffer.from(text, 'utf8').equals(bytes))
+    throw new Error('note is not valid UTF-8 text, so it was left unchanged');
+  return text;
 }
 
 function atomicWrite(
