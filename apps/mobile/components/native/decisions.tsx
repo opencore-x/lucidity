@@ -186,23 +186,28 @@ export function DecisionDock({ scheme, keyboardUp }: { scheme: 'dark' | 'light';
   // With the keyboard up there is no room for a card, so only the bar stays. A card that is still
   // open names its question there, because what is typed goes with it.
   if (view.mode === 'bar' || keyboardUp) {
+    const asking = view.mode === 'card';
+    // The words and the buttons take a row each. Side by side, the words were cut off.
     return (
-      <HStack spacing={8} modifiers={[padding({ leading: 16, trailing: 6, vertical: 6 }),
-        glassEffect({ glass: { variant: 'regular' }, shape: 'roundedRectangle', cornerRadius: 24 }), padding({ horizontal: 8, bottom: 8 })]}>
-        {view.mode === 'card' ? (
-          <VStack alignment="leading" spacing={2}>
-            <UIText modifiers={muted(12)}>Asking about</UIText>
-            <UIText modifiers={[font({ size: 14 }), lineLimit(3)]}>{item.title}</UIText>
+      <VStack alignment="leading" spacing={10} modifiers={[padding({ all: 12 }),
+        glassEffect({ glass: { variant: 'regular' }, shape: 'roundedRectangle', cornerRadius: 28 }), padding({ horizontal: 8, bottom: 8 })]}>
+        <HStack alignment="center" spacing={8}>
+          <VStack alignment="leading" spacing={2} modifiers={[padding({ leading: 4 })]}>
+            <UIText modifiers={muted(12)}>{asking ? 'Asking about' : `${progress.marked} marked · ${progress.left} left`}</UIText>
+            <UIText modifiers={[font({ size: 15, weight: 'semibold' }), lineLimit(3)]}>{asking ? item.title : group.title}</UIText>
           </VStack>
-        ) : <UIText modifiers={[font({ size: 14 }), lineLimit(1)]}>{`${group.title} · ${progress.marked} marked`}</UIText>}
-        <Spacer />
-        {view.mode === 'bar' ? <>
-          <Button label="Resume" onPress={() => { composerRef?.current?.dismissKeyboard(); open({ ...view, mode: 'card' }); }}
-            modifiers={[buttonStyle('glassProminent'), accessibilityIdentifier('decisions-resume')]} />
-          <Button label="Review" onPress={() => open({ ...view, sheet: 'review' })} modifiers={[buttonStyle('glass'), accessibilityIdentifier('decisions-review')]} />
-        </> : null}
-        <RoundIcon symbol="xmark" label="Dismiss the cards" onPress={() => open(undefined)} />
-      </HStack>
+          <Spacer />
+          <RoundIcon symbol="xmark" label="Dismiss the cards" onPress={() => open(undefined)} />
+        </HStack>
+        {asking ? null : (
+          <HStack spacing={8}>
+            <Wide narrow prominent id="decisions-resume" label="Resume"
+              onPress={() => { composerRef?.current?.dismissKeyboard(); open({ ...view, mode: 'card' }); }} />
+            <Wide narrow id="decisions-review" label="Review"
+              onPress={() => { composerRef?.current?.dismissKeyboard(); open({ ...view, sheet: 'review' }); }} />
+          </HStack>
+        )}
+      </VStack>
     );
   }
 

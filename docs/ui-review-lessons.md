@@ -956,3 +956,7 @@ buttons sharing a row use the regular size and may wrap, and Undo is absent unti
 it works. Check cards with the longest titles and choice labels an agent can
 send, not short sample text.
 
+The tucked-away bar then showed its group name as `Draft pull requ...`, because
+the name, Resume, Review and Close shared one row. Words and buttons now take a
+row each. Count what shares a row at phone width with the keyboard open.
+

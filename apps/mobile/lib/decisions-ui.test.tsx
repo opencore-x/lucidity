@@ -109,7 +109,7 @@ async function fixture() {
     composer: () => composer,
     reveals,
     text: () => tree.root.findAllByType('Text' as any).map(textOf),
-    modifiersOf: (text: string) => Object.assign({}, ...tree.root.findAllByType('Text' as any).find(node => textOf(node) === text)!.props.modifiers) as Record<string, unknown>,
+    modifiersOf: (text: string, at = 0) => Object.assign({}, ...tree.root.findAllByType('Text' as any).filter(node => textOf(node) === text).at(at)!.props.modifiers) as Record<string, unknown>,
     keyboard: async (up: boolean) => { await act(async () => { tree.update(<Chat keyboardUp={up} />); }); },
     saved: () => store.useDecisionStore.getState().saved[set.id]!,
     async dispose() { await act(async () => tree.unmount()); },
@@ -205,6 +205,9 @@ test('the card shows its text whole and offers a way to ask about it', async () 
     assert.ok(f.text().includes('Task 1'), 'the question stays in view while typing');
 
     await act(async () => { f.composer().prepare('What does this mean?'); });
+    assert.ok(f.text().includes('0 marked · 3 left'));
+    // The summary card names the group first, so the bar's copy is the last one.
+    assert.equal(f.modifiersOf('Already built', -1).lineLimit, 3, 'the tucked bar has room for its name');
     f.reveals.length = 0;
     await f.press('decisions-resume');
     assert.deepEqual(f.reveals, ['keyboard down'], 'Resume would otherwise leave the card behind the keyboard');
