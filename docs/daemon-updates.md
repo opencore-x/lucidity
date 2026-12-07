@@ -190,7 +190,8 @@ Windows testing with `childLaunch.test.ts`, `processHost.integration.ts` and
 
 The bootstrap and real-process integration suites run via `pnpm --filter
 @lucidity/daemon test:bootstrap` and `pnpm --filter @lucidity/daemon test:process`.
-The normal daemon test command runs both after its ordinary test files. CI hit
+The normal daemon test command runs both, and the crash suite, after its
+ordinary test files, and still runs them when an earlier suite fails. CI hit
 the 30-second file limit after completing 26 bootstrap scenarios and, in an
 earlier run, 18 process scenarios. Each integration file has a 120-second budget.
 Ordinary test files retain their 30-second limit; process startup, command and
