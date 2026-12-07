@@ -29,8 +29,20 @@ A sender hands over a set of items, each with a title, a reason, evidence, named
 
 The app already has one queue for things waiting on a yes or no (`apps/mobile/app/review.tsx`, `packages/db/src/schema/proposals.ts`). Grow that idea instead of adding a second queue. Note that the table is personal by design and must not gain an organization column.
 
+## Round 2, 7 December 2026
+
+`v2.html` (`?s=s1` to `s6`) follows the owner's feedback on the first round. Confirmed by the owner for this feature:
+
+- The summary in chat (B) comes first, and pressing its button opens the card (A).
+- A read more action opens the full task to read in detail.
+- There is a way to skip one.
+- The input box takes any other decision.
+- A close button on the cards is welcome.
+- Changes apply at the end.
+
+Everything else in `v2.html` is still a proposal: Skip as a middle button, typed text proposing a change that still needs "Use this", the "About #376" chip, the resume bar with Apply, and the list view behind the card header.
+
 ## Open questions
 
-- Apply at the end, or on each swipe with undo?
-- Which pieces are the first version? Suggested: B, C, A and E on this cleanup's closures.
-- Does the card collapse to a small pill while typing, or stay?
+- Keep the checklist (C) for large groups, behind the list button?
+- When the typed message is a question, collapse the card and answer in chat, or answer inside the card?
