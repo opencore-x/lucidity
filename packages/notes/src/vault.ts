@@ -27,11 +27,13 @@ import {
   changeIds,
   dropChange,
   historyFolder,
+  isSameNote,
   loadChange,
   pruneChanges,
   saveChange,
   withWriteLock,
   type NoteOperation,
+  type StoredChange,
 } from './history.js';
 import { revertChange } from './revert.js';
 import { noteRevision } from './revision.js';
@@ -243,16 +245,15 @@ export function listNoteChanges(
   const folder = historyFolder(historyDir, rootResolved, path);
   return changeIds(folder)
     .reverse()
-    .map((id) => {
-      const change = loadChange(folder, id);
-      return {
-        id,
-        at: change.at,
-        operation: change.operation,
-        previousRevision: noteRevision(change.before),
-        revision: noteRevision(change.after),
-      };
-    });
+    .map((id) => loadChange(folder, id))
+    .filter((change) => isSameNote(rootResolved, change.path, path))
+    .map((change) => ({
+      id: change.id,
+      at: change.at,
+      operation: change.operation,
+      previousRevision: noteRevision(change.before),
+      revision: noteRevision(change.after),
+    }));
 }
 
 /** The note as it was before one saved change. */
@@ -264,7 +265,7 @@ export function readNoteChange(
 ): NoteChange & { previousContent: string } {
   const rootResolved = resolve(root);
   const path = toRel(rootResolved, resolveInVault(rootResolved, rel));
-  const change = loadChange(historyFolder(historyDir, rootResolved, path), id);
+  const change = savedChange(historyDir, rootResolved, path, id);
   return {
     id,
     at: change.at,
@@ -289,10 +290,7 @@ export function undoNoteChange(
   const rootResolved = resolve(root);
   const target = resolveInVault(rootResolved, rel);
   const path = toRel(rootResolved, target);
-  const change = loadChange(
-    historyFolder(options.historyDir, rootResolved, path),
-    id,
-  );
+  const change = savedChange(options.historyDir, rootResolved, path, id);
 
   return changeNote(rootResolved, target, 'undo', options, (current) => {
     if (current === null) {
@@ -385,6 +383,19 @@ export function readNotesContext(
 }
 
 // ----- internals -----
+
+function savedChange(
+  historyDir: string,
+  rootResolved: string,
+  path: string,
+  id: string,
+): StoredChange {
+  const folder = historyFolder(historyDir, rootResolved, path);
+  const change = loadChange(folder, id);
+  if (!isSameNote(rootResolved, change.path, path))
+    throw new Error(`no saved change "${id}" for this note`);
+  return change;
+}
 
 function resolveDirInVault(rootResolved: string, rel: string): string {
   if (isAbsolute(rel)) throw new Error('folder must be relative to the vault');

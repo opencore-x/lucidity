@@ -11,7 +11,7 @@ import fs, {
 } from 'node:fs';
 import { syncBuiltinESMExports } from 'node:module';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { basename, dirname, join } from 'node:path';
 import {
   editNote,
   listNoteChanges,
@@ -342,5 +342,66 @@ test('a save from outside while history is being kept is not overwritten', () =>
     );
     assert.equal(content(root), 'saved by an editor');
     assert.deepEqual(listNoteChanges(root, 'a.md', historyDir), []);
+  });
+});
+
+const probe = mkdtempSync(join(tmpdir(), 'lucidity-spelling-'));
+writeFileSync(join(probe, 'a'), '');
+const manySpellings = existsSync(join(probe, 'A'));
+rmSync(probe, { recursive: true, force: true });
+
+test(
+  'history and undo follow a note however its path is spelled',
+  { skip: !manySpellings },
+  () => {
+    withVault((root, historyDir) => {
+      const options = { historyDir };
+      const path = 'Inbox/Caf\u00e9.md';
+      writeNote(root, path, 'one');
+      const written = writeNote(root, path, 'two', 'overwrite', options);
+
+      // Lower case, a decomposed accent, and the vault itself in capitals.
+      const spelled = 'inbox/cafe\u0301.md';
+      const shouted = join(dirname(root), basename(root).toUpperCase());
+      for (const vault of [root, shouted])
+        assert.deepEqual(
+          listNoteChanges(vault, spelled, historyDir).map((c) => c.id),
+          [written.changeId],
+        );
+      assert.equal(
+        readNoteChange(root, spelled, historyDir, written.changeId!)
+          .previousContent,
+        'one',
+      );
+      undoNoteChange(shouted, spelled, written.changeId!, options);
+      assert.equal(content(root, path), 'one');
+      assert.equal(listNoteChanges(root, path, historyDir).length, 2);
+    });
+  },
+);
+
+test('a saved change belonging to another file is not offered for this one', () => {
+  withVault((root, historyDir) => {
+    writeNote(root, 'a.md', 'one');
+    writeNote(root, 'other.md', 'not the same file');
+    const written = writeNote(root, 'a.md', 'two', 'overwrite', { historyDir });
+    // What a case sensitive disk produces: two files whose names fold together.
+    const [vault] = readdirSync(historyDir).filter((n) => !n.startsWith('.'));
+    const [note] = readdirSync(join(historyDir, vault!));
+    const record = join(historyDir, vault!, note!, `${written.changeId}.json`);
+    writeFileSync(
+      record,
+      JSON.stringify({
+        ...JSON.parse(readFileSync(record, 'utf8')),
+        path: 'other.md',
+      }),
+    );
+
+    assert.deepEqual(listNoteChanges(root, 'a.md', historyDir), []);
+    assert.throws(
+      () => undoNoteChange(root, 'a.md', written.changeId!, { historyDir }),
+      /no saved change/,
+    );
+    assert.equal(content(root), 'two');
   });
 });

@@ -31,14 +31,33 @@ const CHANGE_ID = /^\d{6}-[a-f0-9]{8}$/;
 const STALE_LOCK_MS = 30_000;
 const LOCK_WAIT_MS = 2_000;
 
-/** One folder per vault and note, outside the vault so nothing extra syncs. */
+/** Spellings a case or normalization insensitive disk treats as one name. */
+const fold = (path: string) =>
+  path.normalize('NFC').toUpperCase().toLowerCase().normalize('NFC');
+
+/**
+ * One folder per vault and note, outside the vault so nothing extra syncs. The
+ * folded name also finds the history of a note that has since been deleted.
+ */
 export function historyFolder(
   historyDir: string,
   root: string,
   path: string,
 ): string {
-  const vault = existsSync(root) ? realpathSync(root) : root;
-  return join(historyDir, noteRevision(vault), noteRevision(path));
+  // The native call returns the vault's spelling on disk, not the caller's.
+  const vault = existsSync(root) ? realpathSync.native(root) : root;
+  return join(historyDir, noteRevision(vault), noteRevision(fold(path)));
+}
+
+/** On a case sensitive disk two notes can fold to one name; keep them apart. */
+export function isSameNote(
+  root: string,
+  recorded: string,
+  asked: string,
+): boolean {
+  const onDisk = (path: string) =>
+    existsSync(join(root, path)) ? realpathSync.native(join(root, path)) : null;
+  return recorded === asked || onDisk(recorded) === onDisk(asked);
 }
 
 /**
