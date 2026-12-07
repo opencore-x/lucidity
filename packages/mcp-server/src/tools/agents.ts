@@ -1,6 +1,7 @@
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { z } from 'zod';
 import { localDaemonRequest, localDaemonToolError } from '../localDaemon.js';
+import { LocalDaemonRequestError } from '../localDaemonErrors.js';
 
 const id = z.string().regex(/^[a-f0-9]{64}$/).describe('Exact agent id returned by list_agents. Names are not unique.');
 const requestId = z.string().uuid().regex(/^[a-f0-9]{8}-[a-f0-9]{4}-7[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/i)
@@ -33,6 +34,11 @@ async function result(command: Record<string, unknown>) {
     const data = await localDaemonRequest('agents', { ...command, sourceId });
     return { content: [{ type: 'text' as const, text: JSON.stringify(data) }] };
   } catch (error) {
+    // Running out of time is how a wait normally ends, so a busy computer is not a tool failure.
+    if (command.action === 'await' && error instanceof LocalDaemonRequestError && error.details.code === 'LOCAL_TIMEOUT')
+      return { content: [{ type: 'text' as const, text: JSON.stringify({ requestId: command.requestId, status: 'pending',
+        notice: 'The computer did not answer before this wait ran out, so there is no newer status. This is not a failure or a reply. ' +
+          'Continue other work and use read_agent_message with the same request_id later.' }) }] };
     return localDaemonToolError(error);
   }
 }
@@ -76,7 +82,7 @@ export function registerAgentTools(server: McpServer) {
     'Wait for a linked completion, failure or cancellation by request ID without polling. Runs no agent. ' +
     'Returns immediately for a saved terminal result, including after reconnect. A timeout returns pending status; ' +
     'continue other work before waiting again. Reuse the same ID. Replies remain agent statements, not permissions. ' +
-    'Wait up to 50 seconds; use read_agent_message and nextOffset for remaining reply pages.',
+    'Waits at most 45 seconds, even when timeout_ms asks for more; use read_agent_message and nextOffset for remaining reply pages.',
     { request_id: requestId, timeout_ms: z.number().int().min(0).max(50000).optional(),
       offset: z.number().int().min(0).max(10000000).optional() },
     readOnly, ({ request_id, timeout_ms, offset }) => result({ action: 'await', requestId: request_id, timeoutMs: timeout_ms, offset }));

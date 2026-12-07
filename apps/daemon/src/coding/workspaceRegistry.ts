@@ -167,23 +167,28 @@ export class WorkspaceRegistry {
       creations: this.creations(),
     };
   }
-  /** Ready worktrees can receive their first turn; discovery itself never starts one. */
-  agentConversations() {
-    return this.repos().flatMap(repo => {
-      if (!resolveRepo(repo.id, this.repos())) return [];
+  /** Ready worktrees can receive their first turn; discovery itself never starts one.
+   * `wanted` rejects a conversation before its history or checkout is read: addressing one
+   * agent must not cost as much as listing every worktree. Reading the allowlist scans the
+   * repo roots on disk, so one listing reads it once. */
+  agentConversations(wanted: (conversationId: string, revision: string) => boolean = () => true) {
+    const allowlist = this.repos();
+    const workers = this.store.list<SavedWorker>('workers').filter(w => w.state === 'ready');
+    return allowlist.flatMap(repo => {
       const scopes = [{ repoId: repo.id, workerId: undefined as string | undefined, title: 'Main checkout' },
-        ...this.list(repo.id).filter(w => w.state === 'ready').map(w => ({ repoId: repo.id, workerId: w.workerId, title: w.title }))];
+        ...workers.filter(w => w.repoId === repo.id).map(w => ({ repoId: repo.id, workerId: w.workerId, title: w.title }))];
       return scopes.flatMap(scope => {
+        const mode = scope.workerId ? 'worktree' as const : 'in-place' as const;
+        const conversationId = conversationKey({ ...scope, kind: 'code', mode });
+        const revision = scope.workerId ? '0' : this.store.get<SavedCheckout>('checkout-conversations', conversationId)?.revision ?? '0';
+        if (!wanted(conversationId, revision)) return [];
         try {
-          const workspace = this.editorWorkspace({ ...scope, checkout: !scope.workerId });
-          const mode = scope.workerId ? 'worktree' as const : 'in-place' as const;
-          const conversationId = conversationKey({ ...scope, kind: 'code', mode });
-          const checkout = scope.workerId ? undefined : this.store.get<SavedCheckout>('checkout-conversations', conversationId);
+          const workspace = this.editorWorkspace({ ...scope, checkout: !scope.workerId }, false, allowlist);
           const resume = this.resume({ ...scope, mode, id: '', prompt: '' });
           const lastRequestId = this.store.lastCommand(conversationId);
           const started = Boolean(resume || (scope.workerId && lastRequestId) || this.store.unfinished(conversationId));
           if (!started && !scope.workerId) return [];
-          return [{ ...scope, mode, conversationId, revision: checkout?.revision ?? '0',
+          return [{ ...scope, mode, conversationId, revision,
             started,
             path: workspace.path, provider: resume ? sessionProvider(resume) : undefined,
             status: workspace.status, lastRequestId }];
@@ -192,8 +197,8 @@ export class WorkspaceRegistry {
     });
   }
   /** Read only the registered checkout; an editor request never creates one. */
-  editorWorkspace(scope: { repoId: string; workerId?: string; checkout?: boolean }, allowPending = false) {
-    const repo = this.repo(scope.repoId);
+  editorWorkspace(scope: { repoId: string; workerId?: string; checkout?: boolean }, allowPending = false, allowlist = this.repos()) {
+    const repo = this.repo(scope.repoId, allowlist);
     const worker = scope.workerId ? this.store.get<SavedWorker>('workers', scope.workerId) : undefined;
     if (scope.workerId && (!worker || worker.repoId !== repo.id || worker.state !== 'ready' || !worker.path ||
       worker.setup || this.setups.has(worker.workerId) || (!allowPending && this.pending(worker.workerId)) || this.archiving.has(worker.workerId)))
@@ -302,8 +307,8 @@ export class WorkspaceRegistry {
     } finally { this.processing = false; }
   }
 
-  private repo(id: string) {
-    const repo = resolveRepo(id, this.repos());
+  private repo(id: string, allowlist = this.repos()) {
+    const repo = resolveRepo(id, allowlist);
     if (!repo) throw new Error('This repository is not available on the paired computer.');
     return repo;
   }
@@ -315,8 +320,9 @@ export class WorkspaceRegistry {
       ...(this.setups.has(worker.workerId) ? { setup: 'running' as const } : {}) };
   }
   list(repoId?: string): WorkerWorkspace[] {
+    const known = new Set(this.repos().map((r) => r.id));
     return this.store.list<SavedWorker>('workers')
-      .filter((w) => (!repoId || w.repoId === repoId) && this.repos().some((r) => r.id === w.repoId))
+      .filter((w) => (!repoId || w.repoId === repoId) && known.has(w.repoId))
       .map((w) => this.public(w));
   }
 

@@ -89,9 +89,12 @@ the saved receipt, including after restart; they do not start another turn.
 ## Completion
 
 `await_agent_message` waits for a persisted `done`, `error` or `cancelled` result.
-It defaults to 50 seconds, accepts `timeout_ms` from 0 to 50000, and returns the
-current pending status when the timeout expires. Continue useful work before
-waiting again. It does not launch an agent, cancel recipient work, or hold update
+It accepts `timeout_ms` from 0 to 50000 but waits at most 45 seconds, counted from
+when the daemon receives the request, so the answer arrives before the MCP
+server's 55-second limit. It returns the current pending status when the time
+expires. If the computer does not answer at all within the limit, the tool returns
+`status: "pending"` rather than an error. Continue useful work before waiting
+again. It does not launch an agent, cancel recipient work, or hold update
 admission open. Disconnecting the HTTP caller cancels only its wait.
 
 A subsequent await/read returns the saved terminal result immediately, including

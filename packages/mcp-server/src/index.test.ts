@@ -16,6 +16,11 @@ import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { createServer } from 'node:http';
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
 
+// Every test here starts real server processes through tsx. One start took 2s on an idle
+// Mac mini and 7s with eight suites running at once, when the four-start tests took up to
+// 29s and overran their old 15s limit. These limits are only there to catch a hang.
+const hangGuard = { timeout: 90_000 };
+
 /** Exercise the real entry point from outside the repo, as a desktop client does.
  * Fake credentials and isolated vaults keep tests away from the user's data. */
 async function connect(
@@ -95,7 +100,7 @@ function emitAsAdvertised(description: string, result: unknown) {
   return JSON.parse(output[0]!);
 }
 
-test('agent webhook setup uses the hosted API and keeps signing secrets out of tools', { timeout: 30000 }, async t => {
+test('agent webhook setup uses the hosted API and keeps signing secrets out of tools', hangGuard, async t => {
   const id = '0190bd5e-6c3f-7abc-8def-000000000001';
   const input = { name: 'Signups', eventType: 'user.created', message: 'New signup' };
   const rule = { ...input, id, endpointPath: `/webhooks/automations/${id}`, enabled: false,
@@ -129,7 +134,7 @@ test('agent webhook setup uses the hosted API and keeps signing secrets out of t
   ]);
 });
 
-test('agent tools expose bounded inputs and one payload through real MCP stdio', { timeout: 30000 }, async t => {
+test('agent tools expose bounded inputs and one payload through real MCP stdio', hangGuard, async t => {
   const root = mkdtempSync(join(tmpdir(), 'agent-stdio-'));
   const sourceId = 'a'.repeat(64), targetId = 'b'.repeat(64);
   const requestId = '0190bd5e-6c3f-7abc-8def-000000000001';
@@ -238,7 +243,7 @@ test('agent tools expose bounded inputs and one payload through real MCP stdio',
   assert.equal(bodies.length, count, 'stale-account clients cannot send another request');
 });
 
-test('private recall is opt-in and searches then reads sources through stdio', { timeout: 30000 }, async t => {
+test('private recall is opt-in and searches then reads sources through stdio', hangGuard, async t => {
   const root = mkdtempSync(join(tmpdir(), 'recall-stdio-'));
   const bodies: any[] = [];
   const server = createServer(async (req, res) => {
@@ -357,7 +362,7 @@ test('private recall is opt-in and searches then reads sources through stdio', {
 
 test(
   'paired stdio clients discover automation tools and authenticate to their local daemon',
-  { timeout: 15000 },
+  hangGuard,
   async (t) => {
     const root = mkdtempSync(join(tmpdir(), 'lucidity-mcp-daemon-'));
     const bodies: any[] = [];
@@ -427,7 +432,7 @@ test(
 
 test(
   'stdio initialization exposes instructions and annotated tools without Claude configuration',
-  { timeout: 15_000 },
+  hangGuard,
   async (t) => {
     const { client } = await connect(t);
     assert.equal(client.getServerVersion()?.name, 'lucidity');
@@ -501,7 +506,7 @@ test(
 
 test(
   'missing configuration and invalid task arguments are MCP tool errors',
-  { timeout: 15_000 },
+  hangGuard,
   async (t) => {
     const { client } = await connect(t);
     for (const name of ['list_notes', 'get_task']) {
@@ -515,7 +520,7 @@ test(
 
 test(
   'note failures are distinguishable from successful local writes',
-  { timeout: 15_000 },
+  hangGuard,
   async (t) => {
     const { client, root } = await connect(t, { notes: true });
     const created = await client.callTool({
@@ -552,7 +557,7 @@ test(
 
 test(
   'note tools reject a write based on a revision the file no longer has',
-  { timeout: 30_000 },
+  hangGuard,
   async (t) => {
     const { client, root } = await connect(t, { notes: true });
     const path = 'plan.md';
@@ -589,7 +594,7 @@ test(
 
 test(
   'note tools undo a change without losing later edits',
-  { timeout: 30_000 },
+  hangGuard,
   async (t) => {
     const { client, root } = await connect(t, { notes: true });
     const call = async (name: string, args: Record<string, unknown>) => {
@@ -622,7 +627,7 @@ test(
 
 test(
   'read_note returns one section or line range with the whole-file revision',
-  { timeout: 30_000 },
+  hangGuard,
   async (t) => {
     const { client, root } = await connect(t, { notes: true });
     const path = 'plan.md';
@@ -649,7 +654,7 @@ test(
 
 test(
   'opt-in memory advertises its scope and surfaces read failures',
-  { timeout: 15_000 },
+  hangGuard,
   async (t) => {
     const { client, root } = await connect(t, { memory: true });
     const { tools } = await client.listTools();
@@ -677,7 +682,7 @@ test(
   },
 );
 
-test('journal tools retrieve dated evidence and distinguish API failures from no matches', async (t) => {
+test('journal tools retrieve dated evidence and distinguish API failures from no matches', hangGuard, async (t) => {
   const requests: URL[] = [];
   const server = createServer((req, res) => {
     const url = new URL(req.url!, 'http://localhost');
@@ -769,6 +774,7 @@ test('journal tools retrieve dated evidence and distinguish API failures from no
 
 test(
   'comment provider survives MCP transport without mislabelling unknown hosts or human comments',
+  hangGuard,
   async (t) => {
     const bodies: Record<string, unknown>[] = [];
     const server = createServer(async (req, res) => {
@@ -792,7 +798,7 @@ test(
       ['multi-provider-host', undefined],
       ['Conductor', undefined],
     ] as const) {
-      await t.test(clientName, { timeout: 20000 }, async (t) => {
+      await t.test(clientName, hangGuard, async (t) => {
         const { client } = await connect(t, { apiUrl, clientName });
         const post = async (args: Record<string, unknown>) => {
           const result = await client.callTool({
@@ -835,7 +841,7 @@ test(
   },
 );
 
-test('task activity exposes pagination and sends agent attribution to the API', { timeout: 15000 }, async (t) => {
+test('task activity exposes pagination and sends agent attribution to the API', hangGuard, async (t) => {
   const requests: { url: URL; actor: unknown; provider: unknown }[] = [];
   const server = createServer((req, res) => {
     requests.push({ url: new URL(req.url!, 'http://test'),
@@ -867,7 +873,7 @@ test('task activity exposes pagination and sends agent attribution to the API', 
   assert.equal(requests[0]!.provider, 'codex');
 });
 
-test('task detail distinguishes a repeating reminder from a one-time override', { timeout: 15000 }, async (t) => {
+test('task detail distinguishes a repeating reminder from a one-time override', hangGuard, async (t) => {
   const server = createServer((req, res) => {
     res.setHeader('Content-Type', 'application/json');
     res.end(JSON.stringify(req.url?.endsWith('/comments') ? [] : {
@@ -887,7 +893,7 @@ test('task detail distinguishes a repeating reminder from a one-time override', 
   assert.match(JSON.stringify(result.content), /occurrence_id: year-2027/);
 });
 
-test('task tools preserve bottom-sheet fields, explicit clears, assignee filters and complete metadata', { timeout: 15000 }, async (t) => {
+test('task tools preserve bottom-sheet fields, explicit clears, assignee filters and complete metadata', hangGuard, async (t) => {
   const id = '01900000-0000-7000-8000-0000000000a1';
   const requests: { url: URL; method: string; body: any }[] = [];
   const task = { id, title: 'Release', priority: 500, status: 'pending', assigneeId: id,
@@ -942,7 +948,7 @@ test('task tools preserve bottom-sheet fields, explicit clears, assignee filters
   assert.equal(requests.length, before);
 });
 
-test('task hierarchy can be discovered, paginated and edited through the stdio tools', { timeout: 15000 }, async (t) => {
+test('task hierarchy can be discovered, paginated and edited through the stdio tools', hangGuard, async (t) => {
   const parentId = '01900000-0000-7000-8000-0000000000a1';
   const childId = '01900000-0000-7000-8000-0000000000a2';
   const grandchildId = '01900000-0000-7000-8000-0000000000a3';
@@ -1041,7 +1047,7 @@ test('task hierarchy can be discovered, paginated and edited through the stdio t
   assert.equal(requests.slice(beforeMissing).some((r) => r.url.searchParams.has('parent_task_id')), false);
 });
 
-test('task-sheet action tools preserve reply links, goal revisions, suggestion decisions and partial failures', { timeout: 15000 }, async (t) => {
+test('task-sheet action tools preserve reply links, goal revisions, suggestion decisions and partial failures', hangGuard, async (t) => {
   const taskId = '01900000-0000-7000-8000-0000000000a1';
   const otherId = '01900000-0000-7000-8000-0000000000a2';
   const requests: { path: string; method: string; body: any }[] = [];
@@ -1099,7 +1105,7 @@ test('task-sheet action tools preserve reply links, goal revisions, suggestion d
 });
 
 
-test('coding stdio exposes worktree tools only when enabled and forwards lifecycle IDs without forcing deletion', { timeout: 15000 }, async t => {
+test('coding stdio exposes worktree tools only when enabled and forwards lifecycle IDs without forcing deletion', hangGuard, async t => {
   const root = mkdtempSync(join(tmpdir(), 'lucidity-mcp-worktrees-'));
   const bodies: any[] = [];
   const server = createServer(async (req, res) => {
@@ -1158,7 +1164,7 @@ test('coding stdio exposes worktree tools only when enabled and forwards lifecyc
 
 });
 
-test('read_note exposes a citation for the returned revision over stdio and keeps legacy text', { timeout: 30000 }, async t => {
+test('read_note exposes a citation for the returned revision over stdio and keeps legacy text', hangGuard, async t => {
   const root = mkdtempSync(join(tmpdir(), 'note-citation-stdio-'));
   const path = 'Choice.md', content = '# Choice\nKeep the original.\n' + 'Long note. '.repeat(1500);
   const revision = createHash('sha256').update(content).digest('hex');
