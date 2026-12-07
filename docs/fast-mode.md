@@ -43,7 +43,7 @@ With a task open in its sheet, "it", "this" and "the task" mean that task. All o
 | "mark it done", "reopen it", "open it again", "start working on it" | Done, reopened, in progress |
 | "mark it blocked", "put it on hold", "unblock it" | Blocked, deferred, pending |
 | "delete this task" | Moves to Trash; Undo restores it |
-| "close the task" | Closes the sheet |
+| "close the task", "close it down" | Closes the sheet |
 | "add a comment saying the plumber comes at 5", "comment: looks good" | Comment, in the words said |
 | "add a subtask call the hotel", "add subtasks pack, book flights and call the hotel" | One subtask, or one per item when "subtasks" is plural |
 | "rename it to Book the Vande Bharat", "change the title to ...", "call it ..." | Title |

@@ -430,7 +430,8 @@ const THIS = '(?:this task|this one|the task|it|this|that)';
 const CLEAR_DUE = new RegExp(`^(?:remove|clear|delete|drop|take off|get rid of)(?: ${THIS}s?)? (?:the |its )?(?:due date|deadline|date)$`);
 const DELETE_THIS = new RegExp(`^(?:delete|remove|trash|bin|get rid of) ${THIS}$`);
 // "Close the task" said over an open sheet means the sheet: it completed a task on 2026-09-26.
-const CLOSE_THIS = new RegExp(`^(?:close|dismiss|hide|shut) (?:${THIS}|the sheet|this sheet|the details)$`);
+const SHEET = `(?:${THIS}|the sheet|this sheet|the details)`;
+const CLOSE_THIS = new RegExp(`^(?:(?:close|dismiss|hide|shut) ${SHEET}|(?:close|shut) ${SHEET} down)$`);
 const COMPLETE_THIS = new RegExp(`^(?:(?:complete|finish|tick off) ${THIS}|tick ${THIS} off|(?:mark|set) ${THIS} (?:as )?(?:done|complete|completed|finished)|(?:its|this is|thats) done)$`);
 // Not "show it again": that asks to see the task, and this changes its status.
 const REOPEN_THIS = new RegExp(`^(?:reopen(?: ${THIS})?|open(?: ${THIS})? again|(?:mark|set) ${THIS} (?:as )?(?:not done|incomplete|open|undone))$`);

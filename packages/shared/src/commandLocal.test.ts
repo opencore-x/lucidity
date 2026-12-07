@@ -197,6 +197,14 @@ test('"open again" reopens the open task', () => {
     assert.equal(taskEdit(said, []), null, said);
 });
 
+test('"close it down" closes the sheet', () => {
+  for (const said of ['Close it down', 'shut it down', 'close the task down please']) // the first said to Fast AI on 2026-09-26
+    assert.deepEqual(taskEdit(said, []), { kind: 'close' }, said);
+  assert.equal(isDismissal('close it down'), false, 'it closes the sheet, not Fast AI');
+  for (const said of ['move it down', 'write it down', 'mark it down', 'hide it down', 'close down the shop', 'close the shop down', 'close down'])
+    assert.notEqual(taskEdit(said, [])?.kind, 'close', said);
+});
+
 test('going back, and only when that is all it says', () => {
   for (const said of ['Go back', 'back', 'take me back', 'go back to the previous screen', 'previous page', 'Go back please'])
     assert.deepEqual(resolveLocalCommand(said, context), { kind: 'back' }, said);
