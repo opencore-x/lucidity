@@ -52,13 +52,14 @@ async function fixture() {
   });
   const cards = load('../components/native/decisions.tsx', {
     react: React, 'react/jsx-runtime': jsx, '@lucidity/shared': shared,
+    'react-native': { useWindowDimensions: () => ({ width: 393, height: 852 }) },
     '@expo/ui/swift-ui': {
       ...Object.fromEntries(['Button', 'Group', 'HStack', 'Image', 'Menu', 'ProgressView', 'ScrollView', 'Spacer', 'Text', 'VStack', 'ZStack'].map(name => [name, native(name)])),
       BottomSheet: (props: any) => props.isPresented ? React.createElement('Sheet', null, props.children) : null,
     },
     '@/lib/ui/modifiers': { shapes: { rectangle: () => 'rectangle', circle: () => 'circle' }, ...Object.fromEntries(
-      ['accessibilityIdentifier', 'accessibilityLabel', 'buttonStyle', 'contentShape', 'controlSize', 'disabled', 'font', 'foregroundStyle', 'frame',
-        'glassEffect', 'lineLimit', 'padding', 'presentationDetents', 'presentationDragIndicator'].map(name => [name, (value: any) => ({ [name]: value })])) },
+      ['accessibilityIdentifier', 'accessibilityLabel', 'buttonStyle', 'contentShape', 'controlSize', 'disabled', 'fixedSize', 'font', 'foregroundStyle', 'frame',
+        'glassEffect', 'lineLimit', 'onGeometryChange', 'padding', 'presentationDetents', 'presentationDragIndicator'].map(name => [name, (value: any) => ({ [name]: value })])) },
     '@tanstack/react-query': { useQuery: () => ({ data: undefined, isPending: false, isError: false, refetch() {} }), useQueryClient: () => ({ invalidateQueries: async () => {} }) },
     uuidv7: uuid,
     '@/api/tasks': { tasksApi: {
@@ -81,7 +82,7 @@ async function fixture() {
   const drafts: string[] = [];
   const reveals: string[] = [];
   const onOpen = () => { reveals.push('composer shown'); };
-  const composerRef = { current: { setText: (text: string) => drafts.push(text), focus() {}, dismissKeyboard: () => { reveals.push('keyboard down'); } } };
+  const composerRef = { current: { setText: (text: string) => drafts.push(text), focus: () => { reveals.push('composer focused'); }, dismissKeyboard: () => { reveals.push('keyboard down'); } } };
   function Chat({ keyboardUp }: { keyboardUp: boolean }) {
     composer = cards.useDecisionComposer('chat-1', [set]);
     return <cards.DecisionProvider conversation="chat-1" sets={[set]} composerRef={composerRef} onOpen={onOpen}>
@@ -108,6 +109,7 @@ async function fixture() {
     composer: () => composer,
     reveals,
     text: () => tree.root.findAllByType('Text' as any).map(textOf),
+    modifiersOf: (text: string) => Object.assign({}, ...tree.root.findAllByType('Text' as any).find(node => textOf(node) === text)!.props.modifiers) as Record<string, unknown>,
     keyboard: async (up: boolean) => { await act(async () => { tree.update(<Chat keyboardUp={up} />); }); },
     saved: () => store.useDecisionStore.getState().saved[set.id]!,
     async dispose() { await act(async () => tree.unmount()); },
@@ -183,5 +185,28 @@ test('opening a card drops the keyboard and puts the composer it docks on back o
     assert.deepEqual(f.reveals, ['keyboard down', 'composer shown']);
     await f.press('decisions-keep');
     assert.equal(f.reveals.length, 2, 'marking leaves the composer and keyboard alone');
+  } finally { await f.dispose(); }
+});
+
+test('the card shows its text whole and offers a way to ask about it', async () => {
+  const f = await fixture();
+  try {
+    await f.press('decisions-open-built');
+    for (const text of ['Task 1', 'Suggested: close task. The code is in.', 'Built in part.']) {
+      assert.ok(!('lineLimit' in f.modifiersOf(text)), `${text} is not cut off`);
+      assert.ok('fixedSize' in f.modifiersOf(text), `${text} keeps its full height`);
+    }
+
+    f.reveals.length = 0;
+    await f.press('decisions-ask');
+    assert.deepEqual(f.reveals, ['composer focused']);
+    await f.keyboard(true);
+    assert.ok(f.text().includes('Asking about'));
+    assert.ok(f.text().includes('Task 1'), 'the question stays in view while typing');
+
+    await act(async () => { f.composer().prepare('What does this mean?'); });
+    f.reveals.length = 0;
+    await f.press('decisions-resume');
+    assert.deepEqual(f.reveals, ['keyboard down'], 'Resume would otherwise leave the card behind the keyboard');
   } finally { await f.dispose(); }
 });

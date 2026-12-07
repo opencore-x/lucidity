@@ -1,8 +1,9 @@
 import * as React from 'react';
+import { useWindowDimensions } from 'react-native';
 import { BottomSheet, Button, Group, HStack, Image, Menu, ProgressView, ScrollView, Spacer, Text as UIText, VStack, ZStack } from '@expo/ui/swift-ui';
 import {
-  accessibilityIdentifier, accessibilityLabel, buttonStyle, contentShape, controlSize, disabled, font, foregroundStyle, frame,
-  glassEffect, lineLimit, padding, presentationDetents, presentationDragIndicator, shapes,
+  accessibilityIdentifier, accessibilityLabel, buttonStyle, contentShape, controlSize, disabled, fixedSize, font, foregroundStyle, frame,
+  glassEffect, lineLimit, onGeometryChange, padding, presentationDetents, presentationDragIndicator, shapes,
 } from '@/lib/ui/modifiers';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import {
@@ -19,6 +20,8 @@ import type { LucidComposerHandle } from './LucidComposer';
 const MUTED = '#8E8E93';
 const warningColor = (scheme: 'dark' | 'light') => (scheme === 'dark' ? '#FFD60A' : '#8A5A00');
 const muted = (size = 13) => [foregroundStyle(MUTED), font({ size })];
+/** Text the person has to judge is never cut off. */
+const whole = () => fixedSize({ horizontal: false, vertical: true });
 
 /** The conversation a card belongs to, every set it has received, and how to make room for a card. */
 type ComposerRef = React.RefObject<LucidComposerHandle | null>;
@@ -136,7 +139,7 @@ function Warning({ text, scheme, lines }: { text: string; scheme: 'dark' | 'ligh
   return (
     <HStack alignment="top" spacing={8} modifiers={[frame({ maxWidth: Infinity, alignment: 'leading' })]}>
       <Image systemName="exclamationmark.triangle.fill" size={14} color={warningColor(scheme)} />
-      <UIText modifiers={[font({ size: 14 }), ...(lines ? [lineLimit(lines)] : [])]}>{text}</UIText>
+      <UIText modifiers={[font({ size: 14 }), lines ? lineLimit(lines) : whole()]}>{text}</UIText>
     </HStack>
   );
 }
@@ -168,20 +171,31 @@ function useChoose() {
 export function DecisionDock({ scheme, keyboardUp }: { scheme: 'dark' | 'light'; keyboardUp: boolean }) {
   const { view, set, group, saved, index, item, open } = useCurrent();
   const choose = useChoose();
+  const { composerRef } = React.useContext(Conversation);
+  // The text takes the height it needs, and only an unusually long one scrolls.
+  const textLimit = Math.round(useWindowDimensions().height * 0.34);
+  const [textHeight, setTextHeight] = React.useState(textLimit);
   if (!view || !set || !group || !item) return null;
   const progress = groupProgress(group, saved.state);
   const mark = saved.state.marks[decisionKey(group.id, item.id)];
   const marked = mark === DECISION_SKIP ? 'Skipped' : group.choices.find(choice => choice.id === mark)?.label;
 
-  // With the keyboard up there is no room for a card, so only the bar stays.
+  // With the keyboard up there is no room for a card, so only the bar stays. A card that is still
+  // open names its question there, because what is typed goes with it.
   if (view.mode === 'bar' || keyboardUp) {
     return (
-      <HStack spacing={8} modifiers={[padding({ leading: 16, trailing: 6, vertical: 6 }), padding({ bottom: 8 }),
-        glassEffect({ glass: { variant: 'regular' }, shape: 'capsule' })]}>
-        <UIText modifiers={[font({ size: 14 }), lineLimit(1)]}>{`${group.title} · ${progress.marked} marked`}</UIText>
+      <HStack spacing={8} modifiers={[padding({ leading: 16, trailing: 6, vertical: 6 }),
+        glassEffect({ glass: { variant: 'regular' }, shape: 'roundedRectangle', cornerRadius: 24 }), padding({ horizontal: 8, bottom: 8 })]}>
+        {view.mode === 'card' ? (
+          <VStack alignment="leading" spacing={2}>
+            <UIText modifiers={muted(12)}>Asking about</UIText>
+            <UIText modifiers={[font({ size: 14 }), lineLimit(3)]}>{item.title}</UIText>
+          </VStack>
+        ) : <UIText modifiers={[font({ size: 14 }), lineLimit(1)]}>{`${group.title} · ${progress.marked} marked`}</UIText>}
         <Spacer />
         {view.mode === 'bar' ? <>
-          <Button label="Resume" onPress={() => open({ ...view, mode: 'card' })} modifiers={[buttonStyle('glassProminent'), accessibilityIdentifier('decisions-resume')]} />
+          <Button label="Resume" onPress={() => { composerRef?.current?.dismissKeyboard(); open({ ...view, mode: 'card' }); }}
+            modifiers={[buttonStyle('glassProminent'), accessibilityIdentifier('decisions-resume')]} />
           <Button label="Review" onPress={() => open({ ...view, sheet: 'review' })} modifiers={[buttonStyle('glass'), accessibilityIdentifier('decisions-review')]} />
         </> : null}
         <RoundIcon symbol="xmark" label="Dismiss the cards" onPress={() => open(undefined)} />
@@ -193,24 +207,35 @@ export function DecisionDock({ scheme, keyboardUp }: { scheme: 'dark' | 'light';
   return (
     <VStack alignment="leading" spacing={10}
       modifiers={[padding({ all: 14 }), glassEffect({ glass: { variant: 'regular' }, shape: 'roundedRectangle', cornerRadius: 28 }),
-        padding({ bottom: 8 })]}>
+        padding({ horizontal: 8, bottom: 8 })]}>
       <HStack spacing={8}>
         <UIText modifiers={muted()}>{`${group.title} · ${index + 1} of ${group.items.length}`}</UIText>
         <Spacer />
         <RoundIcon symbol="list.bullet" label="List all items" onPress={() => open({ ...view, sheet: 'list' })} />
         <RoundIcon symbol="xmark" label="Hide the cards" onPress={() => open({ ...view, mode: 'bar' })} />
       </HStack>
-      <UIText modifiers={[font({ size: 19, weight: 'bold' }), lineLimit(3)]}>{item.title}</UIText>
-      {suggested || item.reason ? (
-        <UIText modifiers={[font({ size: 15 }), lineLimit(4)]}>
-          {[suggested ? `Suggested: ${suggested.label.toLowerCase()}.` : '', item.reason ?? ''].filter(Boolean).join(' ')}
-        </UIText>
-      ) : null}
-      {item.warning ? <Warning text={item.warning} scheme={scheme} lines={3} /> : null}
-      {item.taskId || item.detail ? (
-        <Button label="Read more" onPress={() => open({ ...view, sheet: 'detail' })}
-          modifiers={[buttonStyle('borderless'), accessibilityIdentifier('decisions-read-more')]} />
-      ) : null}
+      <ScrollView key={item.id} modifiers={[frame({ height: Math.min(textHeight, textLimit) })]}>
+        <VStack alignment="leading" spacing={10} modifiers={[frame({ maxWidth: Infinity, alignment: 'leading' }),
+          onGeometryChange(({ height }) => {
+            if (height > 0) setTextHeight(previous => Math.abs(previous - height) > 1 ? height : previous);
+          })]}>
+          <UIText modifiers={[font({ size: 19, weight: 'bold' }), whole()]}>{item.title}</UIText>
+          {suggested || item.reason ? (
+            <UIText modifiers={[font({ size: 15 }), whole()]}>
+              {[suggested ? `Suggested: ${suggested.label.toLowerCase()}.` : '', item.reason ?? ''].filter(Boolean).join(' ')}
+            </UIText>
+          ) : null}
+          {item.warning ? <Warning text={item.warning} scheme={scheme} /> : null}
+        </VStack>
+      </ScrollView>
+      <HStack spacing={20}>
+        {item.taskId || item.detail ? (
+          <Button label="Read more" onPress={() => open({ ...view, sheet: 'detail' })}
+            modifiers={[buttonStyle('borderless'), accessibilityIdentifier('decisions-read-more')]} />
+        ) : null}
+        <Button label="Ask about this" onPress={() => composerRef?.current?.focus()}
+          modifiers={[buttonStyle('borderless'), accessibilityIdentifier('decisions-ask')]} />
+      </HStack>
       <Choices group={group} item={item} onChoose={choose} prefix="decisions" />
       <HStack>
         <Button label="Undo last" onPress={() => {
