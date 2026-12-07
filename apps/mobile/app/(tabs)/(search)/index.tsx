@@ -8,7 +8,8 @@ import {
   type NativeSyntheticEvent,
   type TextInputChangeEventData,
 } from 'react-native';
-import { Stack, useRouter } from 'expo-router';
+import { Stack, useFocusEffect, useRouter } from 'expo-router';
+import type { SearchBarCommands } from 'react-native-screens';
 import {
   Host,
   ZStack,
@@ -74,6 +75,7 @@ import { OrgRoleChip } from '@/components/native/OrgChips';
 import { INBOX_PROJECT_ID } from '@/utils/helpers';
 import type { Task, Project } from '@lucidity/shared';
 import { useCommandScreen } from '@/hooks/useCommandScreen';
+import { takeTaskSearch, useTaskSearchRequest } from '@/lib/taskSearchRequest';
 
 const MUTED_GRAY = '#8E8E93';
 const ICON_BLUE = '#0A84FF';
@@ -202,6 +204,28 @@ export default function TasksScreen() {
       if (debounceRef.current) clearTimeout(debounceRef.current);
     };
   }, []);
+
+  // A search asked of Fast AI. Taken only while this screen is showing, so the bar is there to
+  // draw the words.
+  const searchBarRef = React.useRef<SearchBarCommands>(null);
+  const requestedSearch = useTaskSearchRequest((s) => s.query);
+  useFocusEffect(
+    React.useCallback(() => {
+      if (requestedSearch === null) return;
+      const words = takeTaskSearch();
+      if (words === null) return;
+      // Anything typed and still waiting would replace the search just asked for.
+      if (debounceRef.current) clearTimeout(debounceRef.current);
+      setQuery(words);
+      // On a first visit to this tab the header hasn't mounted its search bar yet. The wait shares
+      // the typing timer, so typing in the meantime wins.
+      const show = (tries: number) => {
+        if (searchBarRef.current) searchBarRef.current.setText(words);
+        else if (tries > 0) debounceRef.current = setTimeout(() => show(tries - 1), 100);
+      };
+      show(10);
+    }, [requestedSearch])
+  );
 
   const onRefresh = React.useCallback(async () => {
     await Promise.all([refetchRecent(), refetchCounts(), refetchProjects()]);
@@ -353,6 +377,7 @@ export default function TasksScreen() {
   // two things the screen exists to show you before you've decided to search.
   const searchBarOptions = React.useMemo(
     () => ({
+      ref: searchBarRef,
       placeholder: 'Search tasks, projects, orgs',
       textColor: COLORS[scheme].foreground,
       hintTextColor: COLORS[scheme].mutedForeground,

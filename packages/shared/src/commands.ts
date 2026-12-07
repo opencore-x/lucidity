@@ -136,6 +136,8 @@ const ExecutableStep = z.discriminatedUnion('kind', [
   z.object({ kind: z.literal('open'), item: Ref.extend({ kind: ItemKind }) }),
   /** The previous screen, or out of the task sheet. Only the phone reads this one. */
   z.object({ kind: z.literal('back') }),
+  /** The Tasks screen's search, for the words as said. Opens and changes nothing. Only the phone reads this one. */
+  z.object({ kind: z.literal('search_tasks'), query: z.string().min(1).max(100) }),
   z.object({
     kind: z.literal('create_task'),
     title: z.string().min(1).max(500),

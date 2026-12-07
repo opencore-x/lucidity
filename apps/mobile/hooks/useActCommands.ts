@@ -23,6 +23,7 @@ import {
   projectEdit,
   repairNames,
   proposeClauses,
+  taskSearchWords,
   type CommandDestination,
   type CommandExecutableStep,
   type CommandResponse,
@@ -73,6 +74,7 @@ import { useSheetStore } from '@/stores/sheetStore';
 import { useTranscriptSheetStore } from '@/stores/transcriptSheetStore';
 import type { FastHandoff } from '@/lib/fastHandoff';
 import { commandReminderChange } from '@/lib/commandReminder';
+import { requestTaskSearch } from '@/lib/taskSearchRequest';
 
 /** The screen name each destination publishes (see useCommandScreen), to know when it has arrived. */
 const SCREEN_OF: Partial<Record<CommandDestination, string>> = {
@@ -586,6 +588,12 @@ export function useActCommands({ onOpenTask }: { onOpenTask: (task: Task) => voi
           } else if (router.canGoBack()) router.back();
           return {};
         }
+        case 'search_tasks':
+          leaveSheet();
+          requestTaskSearch(step.query);
+          router.navigate(PLACE_ROUTES.search as Href);
+          // Nothing is picked, so a following "mark it done" must not land on some other task.
+          return { stop: true };
         case 'open': {
           if (step.item.kind === 'task') {
             onOpenTask(await loadTask(step.item.id));
@@ -787,9 +795,11 @@ export function useActCommands({ onOpenTask }: { onOpenTask: (task: Task) => voi
         // Your own names put back where recognition misheard them ("nucleus of" is Neucleosoft).
         // Everything reads the repaired words; the record keeps what was heard.
         const context = localContext();
+        // A search is for the words as heard: "SSD" must not become a name that sounds like it.
+        const literal = [heard, ...proposeClauses(heard)].some((c) => taskSearchWords(c) !== null);
         const { text, repaired } = repairNames(
           heard,
-          [...context.projects, ...context.milestones, ...(context.organizations ?? [])].map((t) => t.name)
+          literal ? [] : [...context.projects, ...context.milestones, ...(context.organizations ?? [])].map((t) => t.name)
         );
         readAs.current = repaired.length ? `read as: ${text}` : null;
         setState((s) => ({ ...s, status: 'thinking', heard: text }));
@@ -1111,6 +1121,7 @@ function targetOf(step: CommandExecutableStep, touched?: string[]): CommandEvent
     case 'create_task': return { kind: 'task', ...(touched?.[0] ? { id: touched[0] } : {}), title: clip200(step.title) };
     case 'create_project': return { kind: 'project', title: clip200(step.name) };
     case 'list': return { kind: 'list', title: clip200(step.title) };
+    case 'search_tasks': return { kind: 'search', title: clip200(step.query) };
     default: return undefined;
   }
 }
@@ -1131,7 +1142,8 @@ export function choicesOf(step: CommandStep | undefined): Choice[] {
 function describe(step: CommandExecutableStep): string {
   switch (step.kind) {
     case 'navigate': return 'Done.';
-    case 'back': return 'Going back.';
+    case 'back':
+    case 'search_tasks': return describeLocalStep(step);
     case 'open': return `Opening “${step.item.title}”.`;
     case 'create_task': return `Added “${step.title}”.`;
     case 'create_project': return `Created the project “${step.name}”.`;

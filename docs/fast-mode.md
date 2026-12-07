@@ -28,6 +28,12 @@ Read on the phone, in 1 to 3 ms.
 
 Going somewhere closes an open task sheet first. The sheet covers every screen, so on 2026-09-26 "Dashboard" changed the screen behind it and looked like nothing had happened.
 
+## Searching tasks by a word
+
+"show me the task that has SST in it", "show the tasks that have Vande Bharat in them". Read on the phone (`taskSearchWords`): it opens Tasks with the words in the search bar, and nothing is picked, opened or changed. "open the second one" then counts the results, as on any list. The words are searched as heard, without name repair, so "SST" and "SSD" stay different.
+
+Only "show (me) the task(s) that has/have ... in it/them". Words that describe a task ("comments", "a due date", "the most subtasks", "high priority") and more than six words go to Jev, as does "show me the SST task", which may mean one particular task. With more after the search ("... and mark it done") the whole sentence goes to Jev, since the phone has picked no task for "it". The results are the Tasks screen's own: top-level tasks only, matched on title, description, number and comments.
+
 ## Adding
 
 "add buy milk tomorrow to the shopping list", "remind me to water the plants at six", "create a task called review the PR". The phone reads the date and project the way the composer does, and on a project or milestone screen the task lands there. "add a new task" asks "What should the task say?" and the next words are the answer. Anything unsure (several tasks at once, "new york trip") goes to Jev.

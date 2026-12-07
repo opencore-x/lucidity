@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { addedTaskWords, answerTo, choiceBySaying, describeLocalStep, frequencyIn, isDismissal, isTaskEditPhrase, priorityIn, ordinalReference, namedTarget, organizationFor, phoneOnlyEdit, pickByOrdinal, planLocally, priorityLabel, listQuestion, planListQuestion, projectEdit, resolveLocalCommand, spokenProject, taskEdit, type LocalCommandContext } from './commandLocal.js';
+import { addedTaskWords, answerTo, choiceBySaying, describeLocalStep, frequencyIn, isDismissal, isTaskEditPhrase, priorityIn, ordinalReference, namedTarget, organizationFor, phoneOnlyEdit, pickByOrdinal, planLocally, priorityLabel, listQuestion, planListQuestion, projectEdit, resolveLocalCommand, spokenProject, taskEdit, taskSearchWords, type LocalCommandContext } from './commandLocal.js';
 
 const context: LocalCommandContext = {
   projects: [
@@ -527,3 +527,54 @@ test('a list question followed by more is answered first, and the rest waits its
   assert.equal(planListQuestion('open projects and show my overdue tasks'), null);
   assert.equal(planListQuestion("what's overdue and open projects", true), null);
 });
+
+test('a keyword search is read on the phone, in the words said', () => {
+  const search = (query: string) => ({ kind: 'search_tasks', query });
+  for (const [said, query] of [
+    ['Show the task that has SST in it', 'SST'], // said to Fast AI on 2026-10-25
+    ['Show the task that has SSD in it', 'SSD'], // said to Fast AI on 2026-10-25
+    ['show me the tasks that have SSD in them.', 'SSD'],
+    ['Can you show me the task that has Vande Bharat in it, please?', 'Vande Bharat'],
+    ['show me the tasks that have node.js in them', 'node.js'],
+    ['show the task that has log in in it', 'log in'],
+    ['show me the task that has “invoice” in it', 'invoice'],
+    ['show me the task that has Lucidity in it', 'Lucidity'], // a project's name is still just a word
+  ] as const) {
+    assert.deepEqual(resolveLocalCommand(said, context), search(query), said);
+    assert.equal(taskEdit(said, context.projects), null, `not an edit: ${said}`);
+    assert.equal(listQuestion(said), null, `not a list: ${said}`);
+  }
+  assert.deepEqual(planLocally('Show the task that has SST in it', context), { step: search('SST'), rest: [] });
+  assert.equal(describeLocalStep({ kind: 'search_tasks', query: 'SST' }), 'Searching tasks for “SST”.');
+});
+
+test('a description of a task, or any other instruction, is not a keyword search', () => {
+  for (const said of [
+    'Show me the SST task', // one particular task, perhaps
+    'show me the task that has SST',
+    'find the task that has SST in it',
+    'open the task that has SST in it',
+    'delete the task that has SST in it',
+    'complete the tasks that have SST in them',
+    'show me the task that has comments in it',
+    'show the tasks that have subtasks in them',
+    'show me the task that has a due date in it',
+    'show the tasks that have no date in them',
+    'show the task that has the most subtasks in it',
+    'show the tasks that have high priority in them',
+    'show the task that has something about the rent in it',
+    'show the tasks that have to be done before the end of the month in them',
+    'show me the task that has it in it',
+  ]) {
+    assert.equal(taskSearchWords(said), null, said);
+    assert.equal(resolveLocalCommand(said, context), null, said);
+  }
+});
+
+test('a search never leads on to a change, and can follow another step', () => {
+  assert.equal(planLocally('show the task that has SST in it and mark it done', context), null);
+  assert.deepEqual(planLocally('open projects and show the task that has SST in it', context), {
+    step: go('projects'), rest: ['show the task that has SST in it'],
+  });
+});
+

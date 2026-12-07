@@ -29,7 +29,7 @@ export interface OnScreenItem {
   id: string;
   title: string;
 }
-export type LocalCommandStep = Extract<CommandExecutableStep, { kind: 'navigate' | 'open' | 'back' }>;
+export type LocalCommandStep = Extract<CommandExecutableStep, { kind: 'navigate' | 'open' | 'back' | 'search_tasks' }>;
 
 /**
  * What people call each screen besides its label. Matched after `key()`, so no "my", "the" or
@@ -205,10 +205,27 @@ export function pickByOrdinal<T>(items: readonly T[], ref: OrdinalReference): T 
   return index >= 0 && index < pool.length ? pool[index]! : null;
 }
 
-/** One clause, carried out on the phone if it is certainly a place or a name. Null means ask Jev. */
+// Only this shape. "Show me the SST task" could mean one particular task, which is Jev's to find.
+const TASK_SEARCH = /^show (?:me )?the tasks? that (?:has|have) (.+?) in (?:it|them)(?:[\s,]+(?:please|now|right now|for me|thanks|thank you))*$/i;
+/** Words that describe a task rather than appear in it: "that has a due date in it". */
+const DESCRIBES_A_TASK = /^(?:(?:a|an|the|no|any|some|more|most|less|fewer|something|anything|nothing)\b|(?:it|this|that|them|these|those)$|(?:comments?|sub[\s-]?tasks?|descriptions?|details|attachments?|reminders?|due dates?|deadlines?|dates?|(?:(?:high|low|top|urgent|normal) )?priority)$)/i;
+
+/**
+ * The words to search tasks for in "show me the task that has SST in it", as said, so "SST" and
+ * "SSD" stay different searches. Null when the words are anything else.
+ */
+export function taskSearchWords(text: string): string | null {
+  const words = TASK_SEARCH.exec(normalizeInstruction(text))?.[1]!.replace(/^["“‘']+|["”’']+$/g, '').trim();
+  if (!words || words.length > 100 || words.split(/\s+/).length > 6) return null;
+  return DESCRIBES_A_TASK.test(words) ? null : words;
+}
+
+/** One clause, carried out on the phone if it is certainly a place, a name or a search. Null means ask Jev. */
 export function resolveLocalCommand(text: string, context: LocalCommandContext): LocalCommandStep | null {
   let said = fold(normalizeInstruction(text));
   if (BACK.test(said.replace(TRAILING, '').trim())) return { kind: 'back' };
+  const query = taskSearchWords(text);
+  if (query) return { kind: 'search_tasks', query };
   const lead = LEAD.exec(said);
   if (lead) said = said.slice(lead[0].length);
   said = said.replace(TRAILING, '').trim();
@@ -260,7 +277,9 @@ export function planLocally(
 ): { step: LocalCommandStep; rest: string[] } | null {
   const clauses = single ? [] : proposeClauses(text);
   const step = resolveLocalCommand(clauses[0] ?? text, context);
-  return step ? { step, rest: clauses.slice(1) } : null;
+  // A search picks nothing, so "... and mark it done" would have no task to land on here.
+  if (!step || (step.kind === 'search_tasks' && clauses.length > 1)) return null;
+  return { step, rest: clauses.slice(1) };
 }
 
 /** Which set of tasks the words end on, in the words each list is asked for with. */
@@ -350,6 +369,7 @@ export function organizationFor(
 /** The reply for a step done on the phone, worded as the API words it. */
 export function describeLocalStep(step: LocalCommandStep): string {
   if (step.kind === 'back') return 'Going back.';
+  if (step.kind === 'search_tasks') return `Searching tasks for “${step.query}”.`;
   if (step.kind === 'open') return `Opening “${step.item.title}”.`;
   return `Opening ${COMMAND_DESTINATIONS.find((d) => d.key === step.destination)?.label ?? step.destination}.`;
 }
