@@ -37,6 +37,7 @@ import timeSessionRouter from './routes/timeSessions.js';
 import { taskQueryRouter, searchRouter } from './routes/taskQueries.js';
 import publicRouter from './routes/public.js';
 import inviteLandingRouter from './routes/inviteLanding.js';
+import joinLandingRouter from './routes/joinLanding.js';
 import taskShareLandingRouter from './routes/taskShareLanding.js';
 import messagingSafetyRouter from './routes/messagingSafety.js';
 import connectionRouter from './routes/connections.js';
@@ -118,6 +119,7 @@ export function createApp(options: { commandClient?: DecisionClient; planningCli
   // HTML, not JSON — the destination of an invitation email, which is opened by a
   // browser. Sits outside /api because it's a page, and it's the URL we print in mail.
   app.route('/invite', inviteLandingRouter);
+  app.route('/join', joinLandingRouter);
   app.route('/task', taskShareLandingRouter);
 
   app.route('/api/auth/api-key', apiKeyRouter);
