@@ -1,5 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
+import { once } from 'node:events';
 import fs, {
   existsSync,
   mkdtempSync,
@@ -204,24 +206,68 @@ test('history is capped per note', () => {
   });
 });
 
-test('a note another writer holds is not changed, and an abandoned lock is cleared', () => {
-  withVault((root, historyDir) => {
-    writeNote(root, 'a.md', 'one');
-    writeNote(root, 'a.md', 'two', 'overwrite', { historyDir });
-    const lock = join(historyDir, '.lock');
-    writeFileSync(lock, '');
-    assert.throws(
-      () => writeNote(root, 'a.md', 'three', 'overwrite', { historyDir }),
-      /in progress/,
-    );
-    assert.equal(content(root), 'two');
+// Blocks inside its own write, still holding the lock, until it is killed.
+const HOLDER = `
+import fs from 'node:fs';
+import { syncBuiltinESMExports } from 'node:module';
+const [vault, root, historyDir] = process.argv.slice(2);
+const { writeNote } = await import(vault);
+const rename = fs.renameSync;
+fs.renameSync = (from, to) => {
+  if (String(to).endsWith('a.md')) {
+    fs.writeSync(1, 'holding');
+    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0);
+  }
+  rename(from, to);
+};
+syncBuiltinESMExports();
+writeNote(root, 'a.md', 'from the holder', 'overwrite', { historyDir });
+`;
 
-    const old = new Date(Date.now() - 60_000);
-    utimesSync(lock, old, old);
-    writeNote(root, 'a.md', 'three', 'overwrite', { historyDir });
-    assert.equal(content(root), 'three');
-    assert.equal(existsSync(lock), false);
-  });
+test('a running writer is never taken over, and a crashed one blocks nobody', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'lucidity-notes-'));
+  const historyDir = mkdtempSync(join(tmpdir(), 'lucidity-note-history-'));
+  const scripts = mkdtempSync(join(tmpdir(), 'lucidity-holder-'));
+  const script = join(scripts, 'holder.mjs');
+  writeFileSync(script, HOLDER);
+  writeNote(root, 'a.md', 'one');
+  const holder = spawn(
+    process.execPath,
+    [
+      '--import',
+      import.meta.resolve('tsx'),
+      script,
+      new URL('./vault.ts', import.meta.url).href,
+      root,
+      historyDir,
+    ],
+    { stdio: ['ignore', 'pipe', 'inherit'] },
+  );
+  const gone = once(holder, 'exit');
+  const write = () =>
+    writeNote(root, 'a.md', 'two', 'overwrite', { historyDir });
+  const age = (when: Date) => {
+    for (const name of readdirSync(historyDir, { recursive: true }))
+      utimesSync(join(historyDir, String(name)), when, when);
+  };
+  try {
+    await once(holder.stdout, 'data');
+    // However long it has held on, it is still writing.
+    age(new Date(Date.now() - 60 * 60_000));
+    assert.throws(write, /in progress/);
+    assert.equal(content(root), 'one');
+
+    age(new Date());
+    holder.kill('SIGKILL');
+    await gone;
+    write();
+    assert.equal(content(root), 'two');
+  } finally {
+    holder.kill('SIGKILL');
+    await gone;
+    for (const dir of [root, historyDir, scripts])
+      rmSync(dir, { recursive: true, force: true });
+  }
 });
 
 test('a note that is not UTF-8 is left byte for byte', () => {

@@ -1,16 +1,14 @@
 import {
-  closeSync,
   existsSync,
   mkdirSync,
-  openSync,
   readdirSync,
   readFileSync,
   realpathSync,
   renameSync,
   rmSync,
-  statSync,
   writeFileSync,
 } from 'node:fs';
+import { createRequire } from 'node:module';
 import { join } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { noteRevision } from './revision.js';
@@ -28,8 +26,8 @@ export interface StoredChange {
 
 const KEPT_PER_NOTE = 20;
 const CHANGE_ID = /^\d{6}-[a-f0-9]{8}$/;
-const STALE_LOCK_MS = 30_000;
 const LOCK_WAIT_MS = 2_000;
+const SQLITE_BUSY = 5;
 
 /** Spellings a case or normalization insensitive disk treats as one name. */
 const fold = (path: string) =>
@@ -63,34 +61,28 @@ export function isSameNote(
 /**
  * One lock for every tool write, since the writers are separate processes. Not one
  * per note: a case or normalization insensitive disk gives a note many spellings.
+ *
+ * The OS releases a SQLite lock when its holder exits, including a crash, so
+ * there is no stale lock to take over. Never delete the database.
  */
 export function withWriteLock<T>(historyDir: string, run: () => T): T {
   mkdirSync(historyDir, { recursive: true, mode: 0o700 });
-  const lock = join(historyDir, '.lock');
-  // A deadline, since short sleeps can run several times long in a background process.
-  const deadline = Date.now() + LOCK_WAIT_MS;
-  for (;;) {
+  // Loaded here so reading notes never depends on it. Needs Node 22.13.
+  const { DatabaseSync } = createRequire(import.meta.url)('node:sqlite');
+  const db = new DatabaseSync(join(historyDir, 'write-lock.sqlite'));
+  try {
     try {
-      closeSync(openSync(lock, 'wx', 0o600));
-      break;
+      db.exec(`PRAGMA busy_timeout=${LOCK_WAIT_MS}; BEGIN EXCLUSIVE;`);
     } catch (error) {
-      if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error;
-      const held = statSync(lock, { throwIfNoEntry: false });
-      if (!held) continue;
-      // A writer that crashed leaves its lock behind.
-      if (Date.now() - held.mtimeMs > STALE_LOCK_MS)
-        rmSync(lock, { force: true });
-      else if (Date.now() > deadline)
+      if ((error as { errcode?: number }).errcode === SQLITE_BUSY)
         throw new Error(
           'another change to this note is in progress; try again',
         );
-      else Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 20);
+      throw error;
     }
-  }
-  try {
     return run();
   } finally {
-    rmSync(lock, { force: true });
+    db.close();
   }
 }
 
