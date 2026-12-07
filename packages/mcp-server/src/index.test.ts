@@ -68,6 +68,8 @@ async function connect(
       LUCIDITY_SUMMARY_REQUEST_ID: options.summaryRequestId ?? '',
       LUCIDITY_MEMORY_REQUEST_ID: options.memoryRequestId ?? '',
       LUCIDITY_AGENT_SOURCE_ID: options.agentSourceId ?? '',
+      // Never let a test save note versions under the real ~/.lucidity.
+      LUCIDITY_NOTE_HISTORY_DIR: join(root, '.note-history'),
     },
     stderr: 'pipe',
   });
@@ -440,7 +442,7 @@ test(
     assert.match(instructions, /search_conversations for chats, search_journal for Journal/);
 
     const { tools } = await client.listTools();
-    assert.equal(tools.length, 46);
+    assert.equal(tools.length, 48);
     assert.ok(!tools.some((tool) => tool.name === 'read_memory'));
     const reads = new Set([
       'get_local_connection_status',
@@ -466,6 +468,7 @@ test(
       'list_notes',
       'read_note',
       'search_notes',
+      'note_history',
       'search_journal',
       'read_journal_day',
       'get_command_events',
@@ -487,6 +490,7 @@ test(
       'merge_milestones',
       'write_note',
       'edit_note',
+      'undo_note',
     ]) {
       const tool = tools.find((tool) => tool.name === name)!;
       assert.equal(tool.annotations?.destructiveHint, true, name);
@@ -547,12 +551,109 @@ test(
 );
 
 test(
+  'note tools reject a write based on a revision the file no longer has',
+  { timeout: 30_000 },
+  async (t) => {
+    const { client, root } = await connect(t, { notes: true });
+    const path = 'plan.md';
+    const file = join(root, path);
+    writeFileSync(file, 'walk\n');
+    const read = await client.callTool({ name: 'read_note', arguments: { path } });
+    const seen = (read.structuredContent as any).revision;
+    assert.equal(seen, createHash('sha256').update('walk\n').digest('hex'));
+
+    writeFileSync(file, 'walk\ntyped elsewhere\n');
+    const stale = { path, expectedRevision: seen };
+    for (const [name, args] of [
+      ['write_note', { ...stale, content: 'replaced', mode: 'overwrite' }],
+      ['edit_note', { ...stale, oldString: 'walk', newString: 'run' }],
+    ] as const) {
+      const rejected = await client.callTool({ name, arguments: args });
+      assert.equal(rejected.isError, true, name);
+      assert.match((rejected.content as any)[0].text, /changed since that revision/);
+    }
+    assert.equal(readFileSync(file, 'utf8'), 'walk\ntyped elsewhere\n');
+
+    const current = createHash('sha256').update(readFileSync(file)).digest('hex');
+    const edited = await client.callTool({
+      name: 'edit_note',
+      arguments: { path, oldString: 'walk', newString: 'run', expectedRevision: current },
+    });
+    assert.equal(edited.isError, false);
+    assert.equal(
+      (edited.structuredContent as any).revision,
+      createHash('sha256').update(readFileSync(file)).digest('hex'),
+    );
+  },
+);
+
+test(
+  'note tools undo a change without losing later edits',
+  { timeout: 30_000 },
+  async (t) => {
+    const { client, root } = await connect(t, { notes: true });
+    const call = async (name: string, args: Record<string, unknown>) => {
+      const result = await client.callTool({ name, arguments: args });
+      return {
+        isError: result.isError,
+        text: (result.content as { text: string }[])[0]!.text,
+        data: result.structuredContent as any,
+      };
+    };
+    const path = 'plan.md';
+    const file = join(root, path);
+    writeFileSync(file, 'walk\nsail\n');
+
+    const edited = await call('edit_note', { path, oldString: 'walk', newString: 'run' });
+    assert.equal(edited.isError, false);
+    assert.match(edited.text, /^Edited plan\.md\./);
+    writeFileSync(file, readFileSync(file, 'utf8') + 'typed later\n');
+
+    const history = await call('note_history', { path });
+    assert.ok(history.text.includes(edited.data.change));
+    const previous = await call('note_history', { path, change: edited.data.change });
+    assert.equal(previous.data.previousContent, 'walk\nsail\n');
+
+    const undone = await call('undo_note', { path, change: edited.data.change });
+    assert.equal(undone.isError, false);
+    assert.equal(readFileSync(file, 'utf8'), 'walk\nsail\ntyped later\n');
+  },
+);
+
+test(
+  'read_note returns one section or line range with the whole-file revision',
+  { timeout: 30_000 },
+  async (t) => {
+    const { client, root } = await connect(t, { notes: true });
+    const path = 'plan.md';
+    const note = '# Plan\n## Today\nwalk\n## Later\nsail\n';
+    writeFileSync(join(root, path), note);
+    const revision = createHash('sha256').update(note).digest('hex');
+    const read = (args: Record<string, unknown>) =>
+      client.callTool({ name: 'read_note', arguments: { path, ...args } });
+
+    const section = (await read({ heading: 'Today' })).structuredContent as any;
+    assert.equal(section.content, '## Today\nwalk\n');
+    assert.deepEqual(section.range, { startLine: 2, endLine: 3, totalLines: 5, heading: 'Today' });
+    assert.equal(section.revision, revision);
+
+    const lines = await read({ startLine: 5 });
+    assert.equal((lines.structuredContent as any).content, 'sail\n');
+    assert.match((lines.content as any)[0].text, /Part of the note only: lines 5-5 of 5/);
+
+    const missing = await read({ heading: 'Tomorrow' });
+    assert.equal(missing.isError, true);
+    assert.match((missing.content as any)[0].text, /## Later/);
+  },
+);
+
+test(
   'opt-in memory advertises its scope and surfaces read failures',
   { timeout: 15_000 },
   async (t) => {
     const { client, root } = await connect(t, { memory: true });
     const { tools } = await client.listTools();
-    assert.equal(tools.length, 50);
+    assert.equal(tools.length, 52);
     for (const name of ['read_memory', 'remember', 'correct_memory', 'forget']) {
       const tool = tools.find((tool) => tool.name === name)!;
       assert.equal(tool.annotations?.openWorldHint, false, name);
@@ -1106,6 +1207,14 @@ test('read_note exposes a citation for the returned revision over stdio and keep
     assert.deepEqual(emitAsAdvertised(description, response), { isError: false, data });
     assert.ok(!(response.content as any)[0].text.includes(href));
   }
+  mode = 'available';
+  const part = await connected.client.callTool({ name: 'read_note', arguments: { path, startLine: 2, endLine: 2 } });
+  const partData = part.structuredContent as any;
+  assert.equal(partData.content, 'Keep the original.\n');
+  assert.equal(partData.revision, revision);
+  assert.deepEqual(partData.source, payload.source, 'a partial read cites the whole file');
+  assert.ok((part.content as any)[0].text.includes(`[Source](${href})`));
+
   const before = calls;
   const rejected = await connected.client.callTool({ name: 'read_note', arguments: { path: '../outside.md' } });
   assert.equal(rejected.isError, true);

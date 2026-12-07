@@ -153,7 +153,9 @@ The `lucidity` command (and the `lucidity-daemon` alias) is the entry point. `in
   tasks (`GET /api/tasks/today`), in Lucid's voice. Afterward (if `reflect`), Lucid notes durable facts about
   you into `MEMORY.md`.
 - **Weekly review** (`weeklyReviewDay`/`Time`, default Sun 18:00) — a reflective look at the week from
-  `GET /api/tasks/week` + `/api/tasks/stats`.
+  `GET /api/tasks/week` + `/api/tasks/stats`, plus the past seven days of your journal (up to 12,000
+  characters, shared across the days). A private journal is read from the connected `notesPath` vault, as in
+  chat; if it cannot be read the review is written without it. The run has no tools.
 
 Jobs serialize on a per-lane queue (never two `claude` runs on one lane at once) and append to the run log.
 

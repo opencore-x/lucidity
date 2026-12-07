@@ -38,6 +38,11 @@ export interface LoadJournalContextOptions {
   /** The question being asked, so relevant older days can outrank merely recent ones. */
   query?: string;
   maxChars?: number;
+  /** Earliest local date (YYYY-MM-DD) to read. `days` alone counts days with entries,
+   *  which for an occasional journaller can reach back months. */
+  since?: string;
+  /** See `BuildJournalDigestInput.everyDay`. */
+  everyDay?: boolean;
 }
 
 interface DaySummary {
@@ -75,6 +80,7 @@ export async function loadJournalContext(
     // and a burst of fourteen requests is a worse neighbour than fourteen quick ones.
     const days: DigestDay[] = [];
     for (const summary of summaries) {
+      if (options.since && summary.localDate < options.since) continue;
       try {
         const day = options.backend
           ? await options.backend.day(summary.localDate)
@@ -106,6 +112,7 @@ export async function loadJournalContext(
       days,
       ...(options.query ? { query: options.query } : {}),
       ...(options.maxChars ? { maxChars: options.maxChars } : {}),
+      ...(options.everyDay ? { everyDay: true } : {}),
     });
 
     // Measured, not assumed. A digest that silently drops half the fortnight looks exactly
@@ -115,6 +122,12 @@ export async function loadJournalContext(
       console.error(
         `[journal] context budget: kept ${digest.includedDays.length} day(s), ` +
           `${digest.chars} chars; dropped ${digest.droppedDays.length} (${digest.droppedDays.join(', ')})`,
+      );
+    }
+
+    if (digest.truncatedDays?.length) {
+      console.error(
+        `[journal] context budget: cut ${digest.truncatedDays.length} day(s) short (${digest.truncatedDays.join(', ')})`,
       );
     }
 
