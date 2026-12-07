@@ -15,7 +15,7 @@ test('a decision set reaches the live reply, saved history and another device, o
     url: 'ws://test/api/room?role=phone&device=this-one',
     getToken: async () => 'tok',
     socketFactory: () => {
-      const socket = { send: () => {}, close: () => {} };
+      const socket: (typeof sockets)[number] & Record<'send' | 'close', () => void> = { send: () => {}, close: () => {} };
       sockets.push(socket);
       return socket as unknown as WebSocket;
     },
