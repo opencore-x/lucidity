@@ -30,7 +30,6 @@ import { useOutboxStore, isSaved } from '@/stores/outboxStore';
 import { useOutbox, uploadSaved, queuesFor } from '@/hooks/useOutbox';
 import { setupWorktree, workspaceLane } from '@/lib/worktree-setup';
 import { selectionKey, selectedWorktree } from '@/lib/worktree-selection';
-import { deleteWorktreePrompt } from '@/lib/worktree-menu';
 import type { ComposerImage } from '@/lib/imageAttachments';
 import { workerHistory } from '@/lib/workerHistory';
 import { HistoryPages } from '@/lib/historyPages';
@@ -787,49 +786,18 @@ export function useWorktrees() {
     return workerId;
   }, [retrySetup, selectWorktree]);
 
-  /** Delete an archived worktree for good. The computer answers with any work that would be lost
-   *  instead of deleting it; that is confirmed here and sent again with `force`. */
-  const deleteWorker = React.useCallback(async (workerId: string) => {
-    const lane = stateRef.current.workers[workerId];
-    const client = getSharedRoomClient();
-    if (!lane || !client) return;
-    const availability = client.availability('worktree-delete');
-    if (!availability.canSend) { Alert.alert(availability.title, availability.detail); return; }
-    const send = async (force: boolean) => {
-      try {
-        const snapshot = await client.workspaces({
-          action: 'delete',
-          repoId: lane.repoId,
-          workerId,
-          ...(force ? { force } : {}),
-        });
-        if (snapshot.workers.some((worker) => worker.workerId === workerId)) {
-          if (!snapshot.unmerged || force) throw new Error('The computer kept this worktree.');
-          Alert.alert('Unmerged work', deleteWorktreePrompt(snapshot.unmerged), [
-            { text: 'Cancel', style: 'cancel' },
-            { text: 'Delete', style: 'destructive', onPress: () => void send(true) },
-          ]);
-          return;
-        }
-        delete submittedRef.current[workerId];
-        activeFollowups.current.delete(workerId);
-        for (const item of useOutboxStore.getState().items)
-          if (item.key === `worker:${workerId}`) useOutboxStore.getState().remove(item.id);
-        setState((current) => {
-          const { [workerId]: _, ...workers } = current.workers;
-          const next = { ...current, workers };
-          stateRef.current = next;
-          return next;
-        });
-      } catch (error) {
-        Alert.alert('Could not delete worktree', (error as Error).message);
-      }
-    };
-    // Always asked: the row sits right under Restore and nothing brings a deleted worktree back.
-    Alert.alert(`Delete ${lane.title}?`, 'Its conversation, saved files and local branch are removed from your computer. This cannot be undone.', [
-      { text: 'Cancel', style: 'cancel' },
-      { text: 'Delete', style: 'destructive', onPress: () => void send(false) },
-    ]);
+  /** Drop what this phone still holds for a worktree the computer has deleted. */
+  const forgetWorker = React.useCallback((workerId: string) => {
+    delete submittedRef.current[workerId];
+    activeFollowups.current.delete(workerId);
+    for (const item of useOutboxStore.getState().items)
+      if (item.key === `worker:${workerId}`) useOutboxStore.getState().remove(item.id);
+    setState((current) => {
+      const { [workerId]: _, ...workers } = current.workers;
+      const next = { ...current, workers };
+      stateRef.current = next;
+      return next;
+    });
   }, []);
 
   const workspaceRevisions = React.useRef(new Map<string, number>());
@@ -1056,7 +1024,7 @@ export function useWorktrees() {
     selectWorktree,
     selectedWorker: (repoId: string) => selectedWorktree(state.selectedWorktrees, state.workers, computerId, repoId),
     restoreWorker,
-    deleteWorker,
+    forgetWorker,
     loadWorker,
     dropQueued,
     sendToWorker,

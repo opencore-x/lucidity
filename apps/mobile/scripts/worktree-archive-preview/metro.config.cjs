@@ -30,6 +30,7 @@ const mocks = {
   'expo-router': process.env.ARCHIVE_NAV_PREVIEW ? 'router.ts' : 'mocks.ts',
   '@/lib/roomClient': 'mocks.ts',
   '@/stores/computerStore': 'mocks.ts',
+  '@/hooks/useWorktreesContext': 'mocks.ts',
   ...(!process.env.ARCHIVE_NAV_PREVIEW ? { '@/components/tabbar/chrome': 'mocks.ts' } : {}),
   '@/hooks/useOrganizations': 'mocks.ts',
   '@/stores/navPrefsStore': 'mocks.ts',

@@ -34,6 +34,7 @@ export async function isParakeetInstalled(): Promise<boolean> {
 export async function installParakeet(onProgress: (fraction: number) => void): Promise<void> {
   const mod = await import('@/modules/parakeet-stt');
   const native = mod.default;
+  if (!native) throw new Error('Parakeet voice needs a native rebuild.');
 
   const sub = native.addListener('onDownloadProgress', ({ progress }) => onProgress(progress));
   try {
@@ -78,9 +79,10 @@ export function isParakeetInstallError(e: unknown): e is ParakeetInstallError {
 export async function removeParakeet(): Promise<void> {
   try {
     const mod = await import('@/modules/parakeet-stt');
-    await mod.default.clearModelCache();
+    // Null when not linked into this binary: nothing loaded to release.
+    await mod.default?.clearModelCache();
   } catch {
-    // not linked into this binary — nothing loaded to release
+    // The marker goes either way.
   }
   await FileSystem.deleteAsync(MARKER, { idempotent: true });
 }

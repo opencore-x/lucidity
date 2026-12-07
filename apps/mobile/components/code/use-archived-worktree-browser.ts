@@ -5,11 +5,13 @@ import type { NativeSyntheticEvent, TextInputChangeEventData } from 'react-nativ
 import { useColorScheme } from '@/hooks/useColorScheme';
 import { COLORS } from '@/lib/theme';
 import { searchArchivedWorktrees } from '@/lib/archivedWorktrees';
+import { useWorktreesState } from '@/hooks/useWorktreesContext';
 import { useArchivedWorktrees } from './use-archived-worktrees';
 
 export function useArchivedWorktreeBrowser() {
   const { repoId } = useLocalSearchParams<{ repoId?: string }>();
   const state = useArchivedWorktrees(repoId ?? '');
+  const { forgetWorker } = useWorktreesState();
   const searchBar = React.useRef<SearchBarCommands | null>(null);
   const [query, setQuery] = React.useState('');
   const { colorScheme } = useColorScheme();
@@ -40,6 +42,11 @@ export function useArchivedWorktreeBrowser() {
       searchBar.current?.blur();
       return state.restore(workerId);
     },
+    remove: async (workerId: string) => {
+      searchBar.current?.blur();
+      if (await state.remove(workerId)) forgetWorker(workerId);
+    },
+    busy: !!state.restoringId || !!state.deletingId,
     workers,
     searchBarOptions,
     summary,

@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { deleteWorktreePrompt, workspaceMenuGroups, type WorkspaceMenuProps } from './worktree-menu';
+import { workspaceMenuGroups, type WorkspaceMenuProps } from './worktree-menu';
 import type { WorkerLane } from '../hooks/useWorktrees';
 const lane = (workerId: string, repoId: string): WorkerLane => ({
   workerId,
@@ -100,9 +100,4 @@ test('archived worktrees are not listed in the menu', () => {
   const groups = workspaceMenuGroups(props);
   assert.deepEqual(groups.map((group) => group.title), ['New', 'Worktrees - jaquar', 'Repositories']);
   assert.deepEqual(groups[1]!.items.map((item) => item.title), ['Main']);
-});
-test('the delete question says what would be lost', () => {
-  assert.equal(deleteWorktreePrompt({ commits: 3, uncommitted: false }), "This worktree has 3 commits that aren't in main. Delete anyway?");
-  assert.equal(deleteWorktreePrompt({ commits: 1, uncommitted: true }), "This worktree has 1 commit that isn't in main, and uncommitted files. Delete anyway?");
-  assert.match(deleteWorktreePrompt({ commits: 0, uncommitted: true }), /uncommitted files/);
 });
