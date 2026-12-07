@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import test, { type TestContext } from 'node:test';
 import { act, create, type ReactTestRenderer } from 'react-test-renderer';
 import type { AskMessage } from './useLucidAsk';
-import { useTurnConnectionNotice } from './useTurnConnectionNotice';
+import { CONNECTION_NOTICE_DELAY_MS as DELAY, useTurnConnectionNotice } from './useTurnConnectionNotice';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -36,12 +36,12 @@ test('normal receipt and startup never reveal waiting copy', async t => {
   assert.equal(ui.shown(), false);
   await ui.tick(700);
   await ui.update({ state: 'streaming' });
-  await ui.tick(2_000);
+  await ui.tick(DELAY);
   await ui.update({ state: 'interrupted' });
   assert.equal(ui.shown(), false, 'the old send timer cannot reveal a new reconnect');
   await ui.tick(500);
   await ui.update({ state: 'streaming' });
-  await ui.tick(2_000);
+  await ui.tick(DELAY);
   await ui.update({ state: 'interrupted' });
   assert.equal(ui.shown(), false, 'a brief reconnect does not expire the next grace period');
 });
@@ -50,7 +50,7 @@ test('a sustained wait becomes visible without note or receipt changes resetting
   const ui = await setup(t);
   await ui.tick(1_000);
   await ui.update({ state: 'queued', note: 'Computer offline' });
-  await ui.tick(999);
+  await ui.tick(DELAY - 1_000 - 1);
   assert.equal(ui.shown(), false);
   await ui.tick(1);
   assert.equal(ui.shown(), true);
@@ -59,7 +59,7 @@ test('a sustained wait becomes visible without note or receipt changes resetting
   await ui.update({ state: 'streaming' });
   await ui.update({ state: 'interrupted' });
   assert.equal(ui.shown(), false);
-  await ui.tick(2_000);
+  await ui.tick(DELAY);
   assert.equal(ui.shown(), true);
 });
 
@@ -70,7 +70,7 @@ test('terminal failures show immediately and a different message gets a fresh gr
   await ui.update({ state: 'incomplete' });
   assert.equal(ui.shown(), true);
   await ui.update({ state: 'sending' });
-  await ui.tick(2_000);
+  await ui.tick(DELAY);
   assert.equal(ui.shown(), true);
   await ui.update({ id: 'two' });
   assert.equal(ui.shown(), false);

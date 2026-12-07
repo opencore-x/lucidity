@@ -180,7 +180,7 @@ connection.client = { watchTurn() {}, unwatchTurn() {}, send(request) {
 } };
 const workbench = new RemoteWorkbench(connection, event => {
   for (const response of clients) response.write(`data: ${JSON.stringify(event)}\n\n`);
-}, undefined, { retryMs: 750 });
+}, undefined, { retryMs: 1250 });
 // These fixtures exercise an existing account; onboarding has its own acceptance check.
 const bridge = `localStorage.setItem('desktop-onboarding:fixture', 'done'); const listeners = new Set(); new EventSource('/events').onmessage = event => { for (const listener of listeners) listener(JSON.parse(event.data)); };
 window.lucidityCode = { subscribe(listener) { listeners.add(listener); return () => listeners.delete(listener); },
@@ -213,7 +213,7 @@ await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
 const origin = `http://127.0.0.1:${server.address().port}`;
 let child, socket, captureFailure;
 const pending = new Map(); let next = 0;
-const until = async (check) => { for (let n = 0; n < 200; n++) { const value = await check(); if (value) return value; await new Promise(r => setTimeout(r, 25)); } throw Error('Fixture timed out'); };
+const until = async (check, tries = 200) => { for (let n = 0; n < tries; n++) { const value = await check(); if (value) return value; await new Promise(r => setTimeout(r, 25)); } throw Error('Fixture timed out'); };
 try {
   workbench.reconcile(); await workbench.refresh();
   child = spawn(chrome, ['--headless=new', '--no-first-run', '--no-default-browser-check', '--remote-debugging-port=0', `--user-data-dir=${profile}`, 'about:blank'], { stdio: 'ignore' });
@@ -827,11 +827,11 @@ try {
   await until(() => confirmSteer);
   assert.equal((await measure()).draft, '');
   assert.equal(await evaluate(`document.querySelectorAll('.composer-image').length`), 0, 'steering clears images before confirmation');
-  await until(() => evaluate(`[...document.querySelectorAll('.message')].some(m => m.querySelector('.message-image-open') && m.textContent.includes('Sending to Mac mini'))`));
+  await until(() => evaluate(`[...document.querySelectorAll('.message-delivery')].some(note => note.textContent.includes('Sending to Mac mini') && note.previousElementSibling?.querySelector('.message-image-open'))`));
   await call('Input.insertText', { text: 'A normal follow-up' });
   holdSteer = false; confirmSteer();
   await until(() => evaluate(`!document.querySelector('.composer-image') && !document.querySelector('.send-button').disabled`));
-  assert.equal(await evaluate(`[...document.querySelectorAll('.message')].some(m => m.textContent.includes('Sending to Mac mini'))`), false);
+  assert.equal(await evaluate(`[...document.querySelectorAll('.message-delivery')].some(note => note.textContent.includes('Sending to Mac mini'))`), false);
   assert.equal((await measure()).draft, 'A normal follow-up', 'typing during delivery retains the new draft but removes sent image IDs');
   assert.equal(await evaluate(`document.querySelector('.composer-image')`), null, 'confirmation cannot restore sent images');
   assert.equal(steers[2].prompt, 'Please look at the attached images.');
@@ -870,7 +870,7 @@ try {
   const receivedBefore = workbench.snapshot.workspaces.find(w => w.id === workbench.snapshot.activeId).queue.length;
   await enter(); await until(() => confirmSend);
   await until(() => evaluate(`[...document.querySelectorAll('.queue-message')].some(node => node.textContent.includes('Queued screenshot message'))`));
-  assert.equal(await evaluate(`document.querySelector('.queue-heading-status').textContent`), `Sending to Mac mini…${receivedBefore ? ` · ${receivedBefore}` : ''}`);
+  await until(() => evaluate(`document.querySelector('.queue-heading-status').textContent === ${JSON.stringify(`Sending to Mac mini…${receivedBefore ? ` · ${receivedBefore}` : ''}`)}`));
   assert.equal(await evaluate(`document.querySelectorAll('.queue-message .message-delivery').length`), 0, 'sending status appears once in the queue header');
   await writeFile(path.join(output, 'queue-sending.png'), Buffer.from((await call('Page.captureScreenshot', { format: 'png' })).data, 'base64'));
   assert.equal(await evaluate(`(() => {
@@ -1100,6 +1100,9 @@ try {
   await workbench.call('send', { workspaceId: workbench.snapshot.activeId, text: 'Recover my delivery' });
   await until(() => !!confirmSend);
   await until(() => evaluate(`document.querySelector('.message-delivery')?.textContent.includes('Sending to Fixture computer')`));
+  assert.equal(await evaluate(`document.querySelector('.message-delivery').previousElementSibling.matches('.message.user')`), true, 'the sending note sits under the message');
+  await evaluate(`document.querySelector('.message-delivery').scrollIntoView({ block: 'center' })`);
+  await writeFile(path.join(output, 'message-sending.png'), Buffer.from((await call('Page.captureScreenshot', { format: 'png' })).data, 'base64'));
   assert.equal(await evaluate(`Boolean(document.querySelector('.message-delivery button'))`), false, 'ordinary delivery needs no manual retry');
   connection.view.presence.daemonConnected = false; workbench.reconcile();
   await until(() => evaluate(`document.querySelector('.message-delivery')?.textContent.includes('Waiting for Fixture computer to reconnect')`));
@@ -1111,7 +1114,7 @@ try {
   await workbench.call('send', { workspaceId: workbench.snapshot.activeId, text: 'Saved during a delivery failure' });
   await evaluate(`document.querySelector('.composer-editor').focus()`);
   await call('Input.insertText', { text: 'My next draft' });
-  await until(() => evaluate(`[...document.querySelectorAll('.message-delivery button')].some(button => button.textContent === 'Try again')`));
+  await until(() => evaluate(`[...document.querySelectorAll('.message-delivery button')].some(button => button.textContent === 'Try again')`), 400);
   assert.equal(await evaluate(`document.querySelector('.send-button').disabled`), true);
   assert.ok(await evaluate(`document.querySelector('.chat-panel').textContent.includes('Retry or remove the saved message above.')`));
   await evaluate(`[...document.querySelectorAll('.message-delivery button')].find(button => button.textContent === 'Remove').click()`);
@@ -1122,7 +1125,8 @@ try {
   holdAcceptance = false;
   console.log('PASS: a stalled send offers recovery and removing it unlocks Send with the next draft intact.');
   const queuedHandoffText = 'Please review the handoff styling.\n\n' + Array.from({length:24},(_,i)=>`Review detail ${i+1}: preserve the original request and verify the result.`).join('\n');
-  const handoffAt = Math.floor(Date.now()/60000)*60000 - 55*60000;
+  // Half a minute of margin, so the "55 min ago" label cannot tick over to 56 while the check runs.
+  const handoffAt = Date.now() - 55.5*60000;
   const handoffPrefix = handoffAt.toString(16).padStart(12,'0');
   const handoffRun = { requestId: `${handoffPrefix.slice(0,8)}-${handoffPrefix.slice(8)}-7000-8000-000000000001`, prompt: 'Canonical execution instructions',
     agentHandoff: { sender: 'Desktop Distribution Implementation', message: queuedHandoffText }, terminated: false,
@@ -1133,7 +1137,7 @@ try {
   await evaluate(`document.querySelector('.queue-toggle').click()`);
   holdAcceptance = true;
   await workbench.call('send', { workspaceId: workbench.snapshot.activeId, text: 'Saved behind the current queue' });
-  await until(() => evaluate(`document.querySelector('.queue-heading-status')?.textContent.includes('Saved message needs attention')`));
+  await until(() => evaluate(`document.querySelector('.queue-heading-status')?.textContent.includes('Saved message needs attention')`), 400);
   assert.equal(await evaluate(`document.querySelector('.queue-toggle').getAttribute('aria-expanded')`), 'false');
   await evaluate(`document.querySelector('.queue-toggle').click()`);
   await until(() => evaluate(`!!document.querySelector('.queue-message[aria-busy="false"] .message-delivery button')`));

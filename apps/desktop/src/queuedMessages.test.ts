@@ -113,6 +113,13 @@ test('pending queue deliveries show their status and keep recovery actions reach
   assert.match(pending, /Sending to Mac mini/);
   assert.match(pending, /<button(?=[^>]*aria-label="Edit queued message")(?=[^>]*disabled)[^>]*>/);
   assert.doesNotMatch(pending, />Try again</);
+  const held = renderToStaticMarkup(createElement(QueuedMessages, {
+    workspace: { writable: true, canEditQueued: true, queue: [{ id: 'pending', text: 'Next instruction', pending: true,
+      delivery: { id: 'pending', label: 'Sending to Mac mini…', retryable: false, transient: true } }] } as Workspace,
+    onAction: async () => {}, onQueuePaused: async () => {}, batchMode: false, onBatchMode: async () => {},
+  }));
+  assert.doesNotMatch(held, /Sending to Mac mini/, 'a plain send shows the normal heading until it has taken a few seconds');
+  assert.match(held, /Up next/);
   const failed = render(true);
   assert.match(failed, /Delivery needs attention/);
   assert.match(failed, />Try again</);

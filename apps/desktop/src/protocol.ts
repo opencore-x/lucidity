@@ -51,7 +51,8 @@ export interface Message {
   shell?: ShellCommand;
   fileNames?: string[];
   agentHandoff?: import('@lucidity/shared').AgentHandoff;
-  delivery?: { id: string; label: string; retryable: boolean; removable?: boolean };
+  /** `transient` marks a plain send in flight, which the app shows only once it has taken a few seconds. */
+  delivery?: { id: string; label: string; retryable: boolean; removable?: boolean; transient?: boolean };
   /** A failed provider turn's meaning and original text, for its hint and Details. */
   failure?: { kind?: import('@lucidity/shared').ProviderErrorKind; detail?: string };
 }

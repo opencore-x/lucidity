@@ -27,6 +27,7 @@ import { clearFileResources, imageKey, imagePreviews } from './fileResources';
 import { activityOverviews } from './activityResources';
 import { useWorkspaceFiles } from './useWorkspaceFiles';
 import { ConversationActivity } from './ConversationActivity';
+import { MessageDelivery } from './MessageDelivery';
 import { useWorkbenchError } from './useWorkbenchError';
 import { MAX_COMPOSER_IMAGES, prepareComposerImage, type ComposerImage } from './composerImages';
 import { isComposerImage, isComposerDocument, isUploadedDocument, isInlineDocument, prepareComposerFile, uploadComposerFile, type ComposerAttachment } from './composerFiles';
@@ -1371,10 +1372,10 @@ export function App({ active = true, modeSwitcher, personalContent, onActivateCo
                         <p role="status">{worktreeActivity || ws.preparationError || (ws.historyLoading ? 'Loading your conversation…' : 'Ask a question or describe a change.')}</p>
                       </div>
                     )}
-                    {ws.messages.map((message) => message.shell ? (
+                    {ws.messages.flatMap((message) => message.shell ? (
                       <ShellCommandCard key={`${ws.id}:${message.id}`} command={message.shell} writable={!!ws.canStopShell}
                         onStop={async () => { const state = await act(() => api.request('shellStop', { workspaceId: ws.id, id: message.shell!.id })); if (state) setSnapshot(state); }} />
-                    ) : (
+                    ) : [
                       <article
                         key={`${ws.id}:${message.id}`}
                         data-message-id={message.id}
@@ -1384,15 +1385,6 @@ export function App({ active = true, modeSwitcher, personalContent, onActivateCo
                         {message.replyTo && <MessageReference workspaceId={ws.id} source={message.replyTo} />}
                         {message.agentHandoff && <AgentMessageLabel at={message.at} handoff={message.agentHandoff} workspaces={snapshot?.workspaces}
                           onOpenWorkspace={item => void openAgentWorkspace(item)} />}
-                        {message.delivery && <InlineNotice className="message-delivery" text={message.delivery.label}
-                          pending={!message.delivery.retryable} actions={message.delivery.retryable || message.delivery.removable ? <>
-                          {message.delivery.retryable && <button onClick={() => void act(async () => {
-                            setSnapshot(await api.request('retryDelivery', { workspaceId: ws.id, id: message.delivery!.id }));
-                          })}>Try again</button>}
-                          <button onClick={() => void act(async () => {
-                            setSnapshot(await api.request('discardDelivery', { workspaceId: ws.id, id: message.delivery!.id }));
-                          })}>Remove</button>
-                          </> : undefined} />}
                         {!!message.attachments?.length && message.attachmentRequestId && <ChatAttachments workspaceId={ws.id} requestId={message.attachmentRequestId} attachments={message.attachments} />}
                         {(!!message.images?.length || message.fileNames?.some(name => !isPastedTextName(name))) && <MessageImages workspaceId={ws.id} images={message.images ?? []} fileNames={message.fileNames?.filter(name => !isPastedTextName(name))} />}
                         {message.agentHandoff?.kind !== 'team-request' && message.fileNames?.map((name, index) => isPastedTextName(name) ? <PastedMessage
@@ -1426,8 +1418,15 @@ export function App({ active = true, modeSwitcher, personalContent, onActivateCo
                           <span className="message-lines-added" aria-label={`${message.changes.added} lines added`}>+{message.changes.added}</span>
                           <span className="message-lines-removed" aria-label={`${message.changes.removed} lines removed`}>−{message.changes.removed}</span>
                         </div>}
-                      </article>
-                    ))}
+                      </article>,
+                      message.delivery && <MessageDelivery key={`${ws.id}:${message.id}:delivery`} delivery={message.delivery}
+                        onRetry={() => void act(async () => {
+                          setSnapshot(await api.request('retryDelivery', { workspaceId: ws.id, id: message.delivery!.id }));
+                        })}
+                        onRemove={() => void act(async () => {
+                          setSnapshot(await api.request('discardDelivery', { workspaceId: ws.id, id: message.delivery!.id }));
+                        })} />,
+                    ])}
                     {!!ws.messages.length && worktreeActivity && <p className="activity" role="status">{worktreeActivity}</p>}
                     {!!ws.messages.length && ws.preparationError && <InlineNotice className="turn-error" text={ws.preparationError} />}
                     {ws.activity && !ws.messages.some(message => message.live) && (
