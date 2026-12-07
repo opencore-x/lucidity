@@ -61,7 +61,6 @@ const EMPTY_TASKS: Task[] = [];
 // Visibility chip on the project page (mirrors the row badge, with a label here).
 type SFSymbol = React.ComponentProps<typeof Image>['systemName'];
 const VISIBILITY_CHIP: Record<string, { glyph: SFSymbol; label: string }> = {
-  shared: { glyph: 'person.2.fill', label: 'Shared' },
   public: { glyph: 'globe', label: 'Public' },
 };
 

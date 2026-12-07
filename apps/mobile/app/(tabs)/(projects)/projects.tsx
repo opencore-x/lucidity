@@ -65,11 +65,10 @@ type ProjectRowData = { project: Project; total: number; completed: number };
  * The whole row is tappable via `contentShape` + `onTapGesture`. Swipe actions
  * (Edit / Delete) are attached by the parent.
  */
-// Non-solo projects get a subtle glyph: people for shared, globe for public.
-// Private/solo projects stay quiet (no badge). Keyed by visibility.
+// Public projects get a subtle globe. Everything else stays quiet, including the
+// stored `shared` value, which grants nothing.
 type SFSymbol = React.ComponentProps<typeof Image>['systemName'];
 const VISIBILITY_GLYPH: Record<string, SFSymbol> = {
-  shared: 'person.2.fill',
   public: 'globe',
 };
 
