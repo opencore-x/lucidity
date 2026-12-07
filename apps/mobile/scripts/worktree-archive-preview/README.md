@@ -12,8 +12,8 @@ xcrun simctl launch --terminate-running-process <simulator-udid> com.lucidity.ap
 
 Use the row’s Restore icon to check success. Reset puts the synthetic worktree back.
 Swipe a row to Delete it (Android has a trash button). The first sample reports unmerged
-work, so deleting it asks both questions. Delete was added on 7 December 2026 and has
-not been seen on a simulator or device.
+work, so deleting it asks both questions and names `dev` as the base branch. Delete was
+added on 7 December 2026 and has not been seen on a simulator or device.
 Fail restore checks inline failure and retry; Disconnect checks disabled recovery.
 Toast displays the single-line production message with Undo and settings icons.
 Settings marks the fixture header as opened; production navigates to Repo settings. Count reports synthetic

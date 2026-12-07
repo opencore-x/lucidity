@@ -3,7 +3,7 @@ import test from 'node:test';
 import type { WorkerWorkspace, WorkspaceSnapshot } from '@lucidity/shared';
 import { confirmWorktreeDelete, deleteWorktreePrompt } from './worktreeDelete';
 
-const worker = { workerId: 'w1', title: 'Fix search' } as WorkerWorkspace;
+const worker = { workerId: 'w1', title: 'Fix search', baseRef: 'origin/dev' } as WorkerWorkspace;
 const gone: WorkspaceSnapshot = { workers: [] };
 const kept: WorkspaceSnapshot = { workers: [worker] };
 const holdsWork: WorkspaceSnapshot = { ...kept, unmerged: { commits: 2, uncommitted: false } };
@@ -46,7 +46,7 @@ test('unmerged work is only forced after a second yes', async () => {
   assert.deepEqual(refused.sent, [false]);
   assert.deepEqual(refused.asked[1], [
     'Unmerged work',
-    "This worktree has 2 commits that aren't in main. Delete anyway?",
+    "This worktree has 2 commits that aren't in dev. Delete anyway?",
   ]);
 
   const agreed = run([true, true], [holdsWork, gone]);
@@ -59,14 +59,15 @@ test('a computer that keeps the worktree is reported, not treated as deleted', a
   await assert.rejects(run([true, true], [holdsWork, holdsWork]).result, /kept this worktree/);
 });
 
-test('the second question says what would be lost', () => {
+test('the second question names the branch the worktree started from', () => {
+  const three = { commits: 3, uncommitted: false };
+  assert.match(deleteWorktreePrompt(three, 'origin/release/2.0'), /aren't in release\/2\.0\./);
+  assert.match(deleteWorktreePrompt(three, 'origin/main'), /aren't in main\./);
+  for (const unknown of [undefined, 'HEAD'])
+    assert.match(deleteWorktreePrompt(three, unknown), /aren't in its base branch\./);
   assert.equal(
-    deleteWorktreePrompt({ commits: 3, uncommitted: false }),
-    "This worktree has 3 commits that aren't in main. Delete anyway?"
-  );
-  assert.equal(
-    deleteWorktreePrompt({ commits: 1, uncommitted: true }),
-    "This worktree has 1 commit that isn't in main, and uncommitted files. Delete anyway?"
+    deleteWorktreePrompt({ commits: 1, uncommitted: true }, 'origin/dev'),
+    "This worktree has 1 commit that isn't in dev, and uncommitted files. Delete anyway?"
   );
   assert.match(deleteWorktreePrompt({ commits: 0, uncommitted: true }), /uncommitted files/);
 });

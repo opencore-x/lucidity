@@ -32,7 +32,7 @@ function load(path: string, modules: Record<string, unknown>): any {
   return exports;
 }
 
-const row = { workerId: 'w1', repoId: 'repo', title: 'Fix search', state: 'archived' };
+const row = { workerId: 'w1', repoId: 'repo', title: 'Fix search', state: 'archived', baseRef: 'origin/dev' };
 
 async function hook(t: TestContext) {
   const client = new ReactQuery.QueryClient({ defaultOptions: { queries: { gcTime: Infinity } } });
@@ -104,7 +104,7 @@ test('the archive list deletes only after both questions', async (t) => {
   assert.equal(await f.result().remove('w1'), false);
   assert.equal(f.alerts.length, 1);
   await f.answer(0, 1);
-  assert.equal(f.alerts[1]!.message, "This worktree has 1 commit that isn't in main. Delete anyway?");
+  assert.equal(f.alerts[1]!.message, "This worktree has 1 commit that isn't in dev. Delete anyway?");
   assert.deepEqual(f.sent.map((command) => !!command.force), [false]);
   await f.answer(1, 1);
   assert.equal(await done, true);

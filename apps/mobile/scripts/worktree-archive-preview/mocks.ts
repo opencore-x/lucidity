@@ -54,6 +54,7 @@ const client = {
         repoId: 'example',
         title: titles[index % titles.length],
         branch: `fix/${['chat-command-suggestions', 'keyboard-focus', 'settings-navigation', 'setup-retry', 'attachment-loading', 'comment-sync', 'repo-permissions', 'chat-command-suggestions'][index % titles.length]}-${index + 1}`,
+        baseRef: 'origin/dev',
         state: restoredWorkers.has(index === 0 ? 'archived-one' : `archived-${index + 1}`)
           ? 'ready'
           : 'archived',

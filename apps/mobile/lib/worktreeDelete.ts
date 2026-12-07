@@ -1,13 +1,16 @@
 import type { UnmergedWork, WorkerWorkspace, WorkspaceSnapshot } from '@lucidity/shared';
 
 /** The question asked before an archived worktree that still holds work is deleted. */
-export function deleteWorktreePrompt(unmerged: UnmergedWork): string {
+export function deleteWorktreePrompt(unmerged: UnmergedWork, baseRef?: string): string {
   if (!unmerged.commits)
     return 'This worktree has uncommitted files that were never saved to a branch. Delete anyway?';
+  // A repository with no remote records `HEAD`, and older worktrees record nothing.
+  const base =
+    baseRef && baseRef !== 'HEAD' ? baseRef.replace(/^origin\//, '') : 'its base branch';
   const commits =
     unmerged.commits === 1
-      ? "1 commit that isn't in main"
-      : `${unmerged.commits} commits that aren't in main`;
+      ? `1 commit that isn't in ${base}`
+      : `${unmerged.commits} commits that aren't in ${base}`;
   return unmerged.uncommitted
     ? `This worktree has ${commits}, and uncommitted files. Delete anyway?`
     : `This worktree has ${commits}. Delete anyway?`;
@@ -24,7 +27,7 @@ export async function confirmWorktreeDelete({
   ask,
   send,
 }: {
-  worker: Pick<WorkerWorkspace, 'workerId' | 'title'>;
+  worker: Pick<WorkerWorkspace, 'workerId' | 'title' | 'baseRef'>;
   ask: (title: string, message: string) => Promise<boolean>;
   send: (force: boolean) => Promise<WorkspaceSnapshot>;
 }): Promise<WorkspaceSnapshot | undefined> {
@@ -37,7 +40,7 @@ export async function confirmWorktreeDelete({
   if (!first) return undefined;
   let snapshot = await send(false);
   if (kept(snapshot) && snapshot.unmerged) {
-    const second = await ask('Unmerged work', deleteWorktreePrompt(snapshot.unmerged));
+    const second = await ask('Unmerged work', deleteWorktreePrompt(snapshot.unmerged, worker.baseRef));
     if (!second) return undefined;
     snapshot = await send(true);
   }
