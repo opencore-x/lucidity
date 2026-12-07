@@ -255,6 +255,31 @@ describe('a removed organization member', { skip: !hasDb && 'set TEST_DATABASE_U
     assert.deepEqual(seeded, [ALICE.id]);
   });
 
+  // Personal means the creator's alone, so the move would hand it back to them.
+  for (const [state, remove] of [
+    ['suspended', () => suspend()],
+    ['gone', () => ok(bob('POST', `/api/organizations/${org}/leave`))],
+  ] as const) {
+    test(`an admin cannot make their project personal while they are ${state}`, async () => {
+      await remove();
+      const moved = await alice('PATCH', `/api/projects/${mine.project}`, { organizationId: null, name: 'Moved' });
+      assert.equal(moved.status, 409, JSON.stringify(moved.body));
+      assert.match(moved.body.error, /not an active member/);
+      const project = await ok(alice('GET', `/api/projects/${mine.project}`));
+      assert.deepEqual([project.organizationId, project.name], [org, 'Bob made this']);
+      await refused('GET', `/api/projects/${mine.project}`);
+      // Everything short of that move still works for the admin.
+      await ok(alice('PATCH', `/api/projects/${mine.project}`, { organizationId: org, name: 'Renamed' }));
+    });
+  }
+
+  test('their project can be made personal again once they are restored', async () => {
+    await suspend();
+    await ok(alice('POST', `/api/organizations/${org}/members/${BOB.id}/unsuspend`));
+    await ok(alice('PATCH', `/api/projects/${mine.project}`, { organizationId: null }));
+    assert.equal((await ok(bob('GET', `/api/projects/${mine.project}`))).userAccess, 'owner');
+  });
+
   test('someone outside the organization added to one project still has it', async () => {
     const carol = as(app, CAROL);
     await ok(alice('POST', `/api/projects/${shared.project}/members`, { identifier: '@carol', access: 'edit' }));
