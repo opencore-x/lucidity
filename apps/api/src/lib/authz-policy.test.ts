@@ -1,6 +1,15 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { decideProjectAccess, decideProjectOwnerAccess } from './authz-policy.js';
+import {
+  MEMBER_ACCESS_VALUES,
+  ORG_ROLE_VALUES,
+  PROJECT_VISIBILITY_VALUES,
+} from '@lucidity/shared';
+import {
+  decideProjectAccess,
+  decideProjectOwnerAccess,
+  type ProjectVisibility,
+} from './authz-policy.js';
 
 // A personal project — no organization involved. `orgRole: null` is what every
 // project looked like before orgs existed, so these cases also pin the promise
@@ -60,6 +69,36 @@ test('outsider on shared (no membership): read + write denied', () => {
 test('member view on public: write still denied', () => {
   const ctx = { isOwner: false, memberAccess: 'view' as const, visibility: 'public' as const, ...personal };
   assert.equal(decideProjectAccess('write', ctx), false);
+});
+
+// `shared` is stored but inert, and the app no longer offers it. If it ever gets a
+// meaning, this fails and the picker has to change with it.
+test('shared grants exactly what private does, in every context', () => {
+  for (const mode of ['read', 'write'] as const)
+    for (const isOwner of [true, false])
+      for (const memberAccess of [null, ...MEMBER_ACCESS_VALUES])
+        for (const orgRole of [null, ...ORG_ROLE_VALUES]) {
+          const ctx = { isOwner, memberAccess, orgRole };
+          assert.equal(
+            decideProjectAccess(mode, { ...ctx, visibility: 'shared' }),
+            decideProjectAccess(mode, { ...ctx, visibility: 'private' }),
+            JSON.stringify({ mode, ...ctx }),
+          );
+        }
+});
+
+test('every visibility value states what a stranger gets', () => {
+  // Typed by the enum, so a new value can't be added without deciding this.
+  const strangerCanRead: Record<ProjectVisibility, boolean> = {
+    private: false,
+    shared: false,
+    public: true,
+  };
+  for (const visibility of PROJECT_VISIBILITY_VALUES) {
+    const ctx = { isOwner: false, memberAccess: null, visibility, ...personal };
+    assert.equal(decideProjectAccess('read', ctx), strangerCanRead[visibility], visibility);
+    assert.equal(decideProjectAccess('write', ctx), false, visibility);
+  }
 });
 
 // --- organizations -------------------------------------------------------
