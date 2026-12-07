@@ -36,7 +36,7 @@ function fixture() {
     '@/lib/imageAttachments': { pickFromLibrary: async () => [] },
     '@/hooks/useColorScheme': { useColorScheme: () => ({ colorScheme: 'dark' }) },
     '@/lib/theme': { COLORS: { dark: { foreground: '#fff', background: '#111', mutedForeground: '#aaa', border: '#333' } } },
-    '@/lib/fonts': { NATIVE_FONTS: { bold: 'DMSans-Bold' } },
+    '@/lib/headerConfig': { HEADER_FONT: 'DMSans-Bold' },
     './RNMonogram': { RNMonogram: native('Monogram') }, './HeaderGlassButton': { HeaderGlassButton: native('HeaderButton') },
   };
   const exports: any = {};

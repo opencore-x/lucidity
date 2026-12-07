@@ -9,6 +9,7 @@ import {
 } from '@expo/ui';
 import { useColorScheme } from '@/hooks/useColorScheme';
 import { useNativeTextChange } from '@/hooks/useNativeTextChange';
+import { UNIVERSAL_FONT } from '@/lib/ui/universalFont';
 import { matchesDeletionConfirmation } from '@/lib/auth/account-deletion';
 import type { VerificationStep } from '@/lib/auth/account-reverification';
 
@@ -38,7 +39,7 @@ export function AccountDeletionForm(props: AccountDeletionFormProps) {
     !props.busy &&
     !props.step &&
     !props.needsSignIn;
-  const textStyle = { fontFamily: 'DMSans-Regular', fontSize: 16 };
+  const textStyle = { fontFamily: UNIVERSAL_FONT, fontSize: 16 };
   const errorSection = props.error && (
     <FieldGroup.Section>
       <Text

@@ -9,13 +9,14 @@ import { messagingSafetyApi } from '@/api/messaging-safety';
 import { useMessagingSafety } from '@/hooks/useMessagingSafety';
 import { useMyUserId } from '@/hooks/useMe';
 import { useColorScheme } from '@/hooks/useColorScheme';
+import { UNIVERSAL_FONT } from '@/lib/ui/universalFont';
 
 const reasons: Record<MessageReportInput['reason'], string> = {
   harassment: 'Harassment or bullying', hate: 'Hateful content', sexual_content: 'Sexual content',
   violence: 'Threats or violence', spam: 'Spam or scam', other: 'Something else',
 };
 type SafetyParams = { userId?: string; handle?: string; messageId?: string; contentType?: string; contentId?: string };
-const textStyle = { fontFamily: 'DMSans-Regular', fontSize: 16 };
+const textStyle = { fontFamily: UNIVERSAL_FONT, fontSize: 16 };
 
 export default function MessagingSafetyScreen() {
   const params = useLocalSearchParams<SafetyParams>();
