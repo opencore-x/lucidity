@@ -5,6 +5,7 @@ import { DoctorRequestSchema, UpdateClientHelloSchema, UpdatePublishSchema, type
 import type { RoomAuthenticator } from './index.js';
 import { computerStore, type ComputerStore } from './computers.js';
 import { credentialEpoch, trackCredential } from './credentialSockets.js';
+import { refuseSocket, relayLimits, type RelayLimits } from './limits.js';
 
 type Socket = WSContext<WebSocket>;
 type Phone = { socket: Socket; deviceId: string; releaseId?: string; doctor: boolean };
@@ -38,13 +39,16 @@ const authenticateDefault: RoomAuthenticator = async (context) => {
 };
 
 /** Separate from the AI room: supervisor ownership and status survive child replacement. */
-export function createUpdateHandler(upgrade: UpgradeWebSocket<WebSocket>, authenticate = authenticateDefault, computers: ComputerStore = computerStore) {
+export function createUpdateHandler(upgrade: UpgradeWebSocket<WebSocket>, authenticate = authenticateDefault, computers: ComputerStore = computerStore,
+  limits: RelayLimits = relayLimits) {
   return upgrade(async (context) => {
     const deviceGeneration = deviceEpoch();
     const epoch = credentialEpoch(), deletionEpoch = accountEpoch;
+    limits.admitNetwork(context);
     const user = await authenticate(context);
     const key = context.req.header('Authorization')?.replace(/^Bearer /, '');
     const role = context.req.query('role'), deviceId = context.req.query('device');
+    if (user) limits.admitAccount(user.id, `updates:${role === 'supervisor' || role === 'phone' ? role : null}`);
     const doctor = context.req.query('doctor') === '1';
     const valid = user && deviceId && /^[a-zA-Z0-9._-]{1,128}$/.test(deviceId) && context.req.query('protocol') === '1' &&
       (role === 'supervisor' ? key?.startsWith('luc_') : role === 'phone' && (!key?.startsWith('luc_') || key.startsWith('luc_pc_')));
@@ -63,7 +67,7 @@ export function createUpdateHandler(upgrade: UpgradeWebSocket<WebSocket>, authen
     return {
       onOpen(_event, socket) {
         if (deviceGeneration !== deviceEpoch() || !valid || (role === 'supervisor' && !paired) || epoch !== credentialEpoch() || deletionEpoch !== accountEpoch) {
-          socket.close(4401, 'Update connection not authorized'); return;
+          refuseSocket(socket, 4401, 'Update connection not authorized'); return;
         }
         room = rooms.get(user.id) ?? { phones: new Set() };
         if (role === 'phone' && room.phones.size >= 16) { socket.close(4429, 'Too many update connections'); return; }

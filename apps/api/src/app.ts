@@ -12,6 +12,7 @@ import { taskSyncUpload } from './lib/taskSync.js';
 import { isAppError } from './lib/errors.js';
 import { createRoomHandler } from './room/index.js';
 import { createUpdateHandler } from './room/updates.js';
+import { limitRelayFrames } from './room/limits.js';
 
 // Router
 import taskRouter from './routes/tasks.js';
@@ -73,7 +74,8 @@ import type { DecisionClient } from '@lucidity/decisions';
  */
 export function createApp(options: { commandClient?: DecisionClient; planningClient?: DecisionClient; repositoryClient?: DecisionClient } = {}) {
   const app = new Hono();
-  const { injectWebSocket, upgradeWebSocket } = createNodeWebSocket({ app });
+  const { injectWebSocket, upgradeWebSocket, wss } = createNodeWebSocket({ app });
+  limitRelayFrames(wss);
 
   // Request logging is noise in tests, where hundreds of requests run per file.
   if (process.env.NODE_ENV !== 'test') app.use('*', logger());

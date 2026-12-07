@@ -1,5 +1,5 @@
 import { lstat, readdir, rename, rm } from 'node:fs/promises';
-import { join } from 'node:path';
+import { basename, join } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { InstallationStore, inspectTree, inside, owned, readMetadata, writeMetadata } from './installationStore.js';
 
@@ -33,17 +33,23 @@ async function exists(path: string): Promise<boolean> {
   catch (error) { if ((error as NodeJS.ErrnoException).code === 'ENOENT') return false; throw error; }
 }
 
+/** A slot that lost its entry point is no more use to fall back to than a missing one. */
+export async function runnable(store: InstallationStore, slot: string): Promise<boolean> {
+  try { await owned(join(slot, store.packageRelative(), 'dist/index.js'), false); return true; }
+  catch { return false; }
+}
+
 /** Only known package slots or explicitly owned preparation directories are removed.
  * The journal survives interruption between rename and removal, including partial removal.
  * All callers (installer, activator, inventory and cleanup) share the store lease.
  */
 export async function retainInstallations(store: InstallationStore,
   readReferences: () => Promise<InstallationReferences>, options: {
-    dryRun?: boolean; remove?: (path: string) => Promise<void>;
+    dryRun?: boolean; remove?: (path: string) => Promise<void>; errors?: string[];
   } = {}): Promise<RetentionReport> {
   await store.assertLocked();
   const report: RetentionReport = { at: new Date().toISOString(), dryRun: options.dryRun ?? false,
-    deleted: [], eligible: [], retained: [], reclaimedBytes: 0, errors: [] };
+    deleted: [], eligible: [], retained: [], reclaimedBytes: 0, errors: [...options.errors ?? []] };
   const journalPath = join(store.metadata, 'deletions.json');
   let journal: Journal = { schema: 1, entries: [] };
   const save = () => writeMetadata(journalPath, journal);
@@ -58,7 +64,9 @@ export async function retainInstallations(store: InstallationStore,
   const retained = (name: string, why: string[]) => report.retained.push({ name, reasons: [...new Set(why)] });
   try {
     if (!process.getuid) throw new Error('Automatic installation cleanup requires a verified owner ACL implementation on this platform');
-    await snapshot();
+    const { rollback } = await snapshot();
+    if (rollback && !await runnable(store, rollback))
+      report.errors.push(`Recorded rollback ${basename(rollback)} is missing from disk`);
     if (await exists(journalPath)) journal = await readMetadata<Journal>(journalPath);
     if (journal.schema !== 1 || !Array.isArray(journal.entries) || journal.entries.length > 1000)
       throw new Error('Invalid deletion journal');
