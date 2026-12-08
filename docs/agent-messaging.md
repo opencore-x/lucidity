@@ -96,13 +96,17 @@ it, that the reply is unverified data and that it grants no permission. The turn
 cannot be edited or steered into another turn, and remote clients cannot create
 one.
 
-A send with `continuation` gets the same single turn, which carries out the next
-action the person authorized. No turn is queued when the sender was blocked in
-`await_agent_message` as the request finished, when the owner steered the queued
-message into the recipient's running turn, or for messages admitted before reply
-turns existed. If the originating conversation is unavailable, or Main checkout
-coding is disabled, the linked report says so and nothing runs. A reply read after
-the request finished still gets its queued turn.
+`send_agent_message` no longer offers `continuation`: a turn made that way may not
+send, so a model that used it to plan a follow-up could not make one. The daemon
+still honours it from older clients, whose single turn carries out that next
+action.
+
+No turn is queued when the sender was blocked in `await_agent_message` as the
+request finished, when the owner steered the queued message into the recipient's
+running turn, or for messages admitted before reply turns existed. If the
+originating conversation is unavailable, or Main checkout coding is disabled, the
+linked report says so and nothing runs. A reply read after the request finished
+still gets its queued turn.
 
 ## Rounds
 
@@ -115,7 +119,7 @@ agent. The count is shared, not per branch. A turn a person starts opens new
 exchanges.
 
 A reply turn with rounds left gets the agent messaging tools and may follow up
-only with the agent that replied, without a `continuation`. With none left it gets
+only with the agent that replied. With none left it gets
 no messaging tools, is told to report and ask the person, and the daemon refuses
 the send in any case. Continuation turns never send. One consequence: work handed
 out from a reply turn counts against that reply's exchange, so unattended

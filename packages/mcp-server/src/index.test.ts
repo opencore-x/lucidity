@@ -194,13 +194,10 @@ test('agent tools expose bounded inputs and one payload through real MCP stdio',
   assert.deepEqual(bodies[1].images, input.images);
   assert.ok(tools.some(tool => tool.name === 'list_agent_images'));
   assert.equal(Object.hasOwn(bodies[1], 'initialSettings'), false, 'old callers preserve defaults');
-  assert.equal(Object.hasOwn(bodies[1], 'continuation'), false, 'an ordinary handoff has no opt-in');
-  const continuation = { nextAction: 'Inspect the saved changes locally.' };
-  assert.equal((await client.callTool({ name: 'send_agent_message', arguments: { ...input, continuation } })).isError, undefined);
-  assert.deepEqual(bodies.at(-1).continuation, continuation);
-  const beforeEmpty = bodies.length;
-  assert.equal((await client.callTool({ name: 'send_agent_message', arguments: { ...input, continuation: { nextAction: ' ' } } })).isError, true);
-  assert.equal(bodies.length, beforeEmpty);
+  // A turn made by `continuation` cannot follow up, and every reply gets a turn without it.
+  assert.equal(send.inputSchema.properties!.continuation, undefined);
+  assert.equal((await client.callTool({ name: 'send_agent_message', arguments: { ...input, continuation: { nextAction: 'Answer it.' } } })).isError, undefined);
+  assert.equal(Object.hasOwn(bodies.at(-1), 'continuation'), false);
   const models = tools.find(tool => tool.name === 'list_agent_models')!;
   assert.equal(models.annotations?.readOnlyHint, true);
   assert.equal((await disabled.client.listTools()).tools.some(tool => tool.name === 'list_agent_models'), false);

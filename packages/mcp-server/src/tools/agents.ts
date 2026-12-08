@@ -71,15 +71,14 @@ export function registerAgentTools(server: McpServer) {
     'Omit initial_settings to preserve conversation and coding defaults. Explicit selection disables cross-provider fallback for this first turn. Worktree creation/setup remains separate. ' +
     'Message: 1-6000 characters. Queues behind existing work without taking the app send control. ' +
     'When the request finishes, fails or is cancelled, the reply arrives in this conversation as its own marked turn, queued behind current work, so finish other work and end the turn instead of waiting. ' +
-    'Supply continuation only when the user explicitly authorizes a specific next action; that reply turn then carries it out. Reuse the same continuation on retry. ' +
+    'That turn resumes this conversation, so carry out what the user asked to happen after the reply there; there is nothing to schedule now. ' +
     'Queued is not delivered or answered. The recipient can continue the delegated coding scope without duplicate user approval; explicit user limits and separately required approvals still apply. Share only context authorized for that recipient. ' +
-    'An exchange has 3 rounds, the first message and up to two follow-ups. A turn started by a delivered reply may follow up only with the agent that replied, without continuation. After the last round the computer refuses further sends: stop and ask the user.',
+    'An exchange has 3 rounds, the first message and up to two follow-ups. A turn started by a delivered reply may follow up only with the agent that replied. After the last round the computer refuses further sends: stop and ask the user.',
     { target_id: id, request_id: requestId, message: z.string().trim().min(1).max(6000).describe('Requested work, 1-6000 characters. Name the human requester using verified identity (currentOwner from list_agents) instead of "the user" when known; keep agent authorship and exact quotes. Put references and constraints in context instead of copying history.'), context: handoffContext.optional(), initial_settings: initialSettings.optional(),
-      continuation: z.object({ nextAction: z.string().trim().min(1).max(1500) }).strict().optional(),
       images: z.array(z.object({ requestId: sourceRequestId, steeringId: requestId.describe('Exact steeringId returned by list_agent_images; omit for original turn attachments.').optional(), imageIndex: z.number().int().min(0).max(5),
         caption: z.string().trim().max(500).optional() }).strict()).min(1).max(6).optional() },
     { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: true },
-    ({ target_id, request_id, message, context, initial_settings, images, continuation }) => result({ action: 'send', targetId: target_id, requestId: request_id, message, context, images, continuation, initialSettings: initial_settings }));
+    ({ target_id, request_id, message, context, initial_settings, images }) => result({ action: 'send', targetId: target_id, requestId: request_id, message, context, images, initialSettings: initial_settings }));
   server.tool('await_agent_message',
     'Rarely needed: a finished reply arrives as its own turn. Use only when this turn cannot continue without it. ' +
     'Wait for a linked completion, failure or cancellation by request ID without polling. Runs no agent. A reply this wait receives is not delivered again as a turn. ' +
