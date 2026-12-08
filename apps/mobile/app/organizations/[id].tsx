@@ -149,7 +149,7 @@ export default function OrganizationScreen() {
   const handleShareLink = React.useCallback(() => {
     if (!org?.inviteToken) return;
     Share.share({
-      message: `Join ${org.name} on Lucidity: https://lucidity.my/join/${org.inviteToken}`,
+      message: `Join ${org.name} on Lucidity: https://lucidity.build/join/${org.inviteToken}`,
     });
   }, [org]);
 
@@ -224,7 +224,7 @@ export default function OrganizationScreen() {
               title="Identity"
               footer={
                 <Text>
-                  The handle is the organization&apos;s address — lucidity.my/
+                  The handle is the organization&apos;s address — lucidity.build/
                   {org.handle} — and shares one namespace with people&apos;s handles, so no two can
                   be the same.
                 </Text>
