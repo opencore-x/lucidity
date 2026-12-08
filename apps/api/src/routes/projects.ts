@@ -19,6 +19,7 @@ import {
   assertOrgRole,
   assertProjectAccess,
   assertProjectOwner,
+  namesRemovedMember,
   orgRoleFor,
   resolveProjectAccessLevels,
 } from '../lib/authz.js';
@@ -171,6 +172,16 @@ router.patch('/:id', async (c) => {
             error:
               'The person who created this project is not an active member of the organization, so it cannot be made personal.',
             code: 'CREATOR_NOT_ACTIVE',
+          },
+          409,
+        );
+      }
+      if (current.organizationId && (await namesRemovedMember(id, current.organizationId))) {
+        return c.json(
+          {
+            error:
+              'Someone removed from this organization is still on this project. Take them off it before moving it.',
+            code: 'REMOVED_MEMBER_ON_PROJECT',
           },
           409,
         );

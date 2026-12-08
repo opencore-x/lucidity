@@ -305,6 +305,22 @@ describe('a removed organization member', { skip: !hasDb && 'set TEST_DATABASE_U
     assert.equal((await ok(bob('GET', `/api/projects/${mine.project}`))).userAccess, 'owner');
   });
 
+  // `shared` names Bob directly, which would work again outside the organization.
+  test('a project they are still named on cannot leave the organization', async () => {
+    const other = (await ok(alice('POST', '/api/organizations', { name: 'Other' }))).id;
+    await suspend();
+    for (const organizationId of [null, other]) {
+      const moved = await alice('PATCH', `/api/projects/${shared.project}`, { organizationId });
+      assert.equal(moved.status, 409, JSON.stringify(moved.body));
+      assert.match(moved.body.error, /removed from this organization/);
+      await refused('GET', `/api/projects/${shared.project}`);
+    }
+    // Taking them off the project is the way through.
+    await ok(alice('DELETE', `/api/projects/${shared.project}/members/${BOB.id}`));
+    await ok(alice('PATCH', `/api/projects/${shared.project}`, { organizationId: null }));
+    await refused('GET', `/api/projects/${shared.project}`);
+  });
+
   test('someone outside the organization added to one project still has it', async () => {
     const carol = as(app, CAROL);
     await ok(alice('POST', `/api/projects/${shared.project}/members`, { identifier: '@carol', access: 'edit' }));
