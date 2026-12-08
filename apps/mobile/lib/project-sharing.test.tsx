@@ -25,6 +25,7 @@ async function render(
   members: { userId: string; name: string; access: string }[] | undefined,
 ) {
   const changes: string[] = [];
+  const copied: string[] = [];
   const ui = Object.fromEntries(
     ['Section', 'Picker', 'HStack', 'VStack', 'Spacer', 'Text', 'Image'].map((name) => [
       name,
@@ -37,11 +38,15 @@ async function render(
     'react/jsx-runtime': jsx,
     '@expo/ui/swift-ui': ui,
     '@/lib/ui/modifiers': new Proxy(
-      { tag: (value: string) => ({ tag: value }), shapes: { rectangle: () => ({}), circle: () => ({}) } },
+      {
+        tag: (value: string) => ({ tag: value }),
+        onTapGesture: (onTap: () => void) => ({ onTap }),
+        shapes: { rectangle: () => ({}), circle: () => ({}) },
+      },
       { get: (known: any, name) => known[name] ?? (() => ({})) },
     ),
     'react-native': { Alert: { alert: () => {} } },
-    'expo-clipboard': { setStringAsync: async () => {} },
+    'expo-clipboard': { setStringAsync: async (url: string) => copied.push(url) },
     '@/components/native/EditableField': { EditableField: () => null },
     '@/components/native/Monogram': { Monogram: () => null },
     '@/hooks/useProjectMembers': {
@@ -72,6 +77,8 @@ async function render(
   return {
     picker,
     changes,
+    copied,
+    tree: tree!,
     options: picker.findAllByType('Text' as any).map(textOf),
     text: tree!.root.findAllByType('Text' as any).map(textOf).join('\n'),
   };
@@ -112,4 +119,13 @@ test('public copy says anyone with the link', async () => {
   const view = await render({ visibility: 'public', organizationId: 'org' }, [bob]);
   assert.equal(view.picker.props.selection, 'public');
   assert.match(view.text, /Anyone with the link can view this project\./);
+});
+
+test('the copied public link is on lucidity.build', async () => {
+  const view = await render({ visibility: 'public' }, []);
+  const row = view.tree.root
+    .findAllByType('HStack' as any)
+    .find((node) => textOf(node).includes('Copy public link'))!;
+  await act(async () => row.props.modifiers.find((m: any) => m.onTap).onTap());
+  assert.deepEqual(view.copied, ['https://lucidity.build/p/p']);
 });

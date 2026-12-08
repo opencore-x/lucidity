@@ -36,7 +36,7 @@ const DESTRUCTIVE_RED = '#FF3B30';
 const ICON_BLUE = '#0A84FF';
 
 // Public projects are readable by anyone at this URL (logged-out, read-only).
-const PUBLIC_LINK_BASE = 'https://lucidity.my/p';
+const PUBLIC_LINK_BASE = 'https://lucidity.build/p';
 
 /**
  * Who can see the project, in words, matching `decideProjectAccess` on the server:
