@@ -25,6 +25,8 @@ type ImageJSON = SerializedLexicalNode & { image: ImageWithPosition };
 const AttachmentLocked = createContext(false);
 const TagScope = createContext({ workspaceId: '', available: false });
 const SYNC_DRAFT = 'sync-composer-draft';
+const MAX_ATTACHMENT_NAME_LENGTH = 50;
+const attachmentNameSegmenter = new Intl.Segmenter(undefined, { granularity: 'grapheme' });
 
 class ImageNode extends DecoratorNode<ReactNode> {
   __image: ImageWithPosition;
@@ -47,9 +49,13 @@ function ImageChip({ image, nodeKey }: { image: ComposerAttachment; nodeKey: Nod
   const pasted = useMemo(() => isComposerDocument(image) ? readPastedText(image) : undefined, [image]);
   const [expanded, setExpanded] = useState(false);
   const Icon = document ? FileText : FileImage;
+  const characters = Array.from(attachmentNameSegmenter.segment(image.name), part => part.segment);
+  const name = characters.length > MAX_ATTACHMENT_NAME_LENGTH
+    ? `${characters.slice(0, MAX_ATTACHMENT_NAME_LENGTH - 1).join('')}…`
+    : image.name;
   const chip = <span className="composer-image" data-attachment-kind={document ? 'file' : 'image'}>
     <Icon size={15} className="composer-image-icon" aria-hidden="true" />
-    <span>{image.name}</span>
+    <span className="composer-image-name" title={image.name}>{name}</span>
     <button type="button" className="icon-button" disabled={locked} aria-label={`Remove ${image.name}`} onClick={() => {
       if (!editor.isEditable()) return;
       editor.update(() => { $getNodeByKey(nodeKey)?.remove(); }, { tag: HISTORY_PUSH_TAG });
