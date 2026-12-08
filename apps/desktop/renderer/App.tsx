@@ -3,7 +3,7 @@ import './decisions.css';
 import { DecisionDock } from './DecisionDock';
 import { DecisionSummary } from './DecisionSummary';
 import { useDecisions } from './useDecisions';
-import { aboutDecision, decisionPlaceholder } from '@lucidity/shared';
+import { aboutDecision } from '@lucidity/shared';
 import './agentHandoff.css';
 import { AgentMessageLabel, agentMessageLabel } from './AgentMessageLabel';
 import { RepositoryRequests } from './RepositoryRequests';
@@ -20,7 +20,7 @@ import { SettingsPage } from './SettingsPage';
 import { MessageMarkdown } from './MessageMarkdown';
 import { PastedMessage } from './PastedMessage';
 import { ExpandableMessage } from './ExpandableMessage';
-import { INLINE_TEXT_LIMIT, pastedTextFile, isPastedTextName } from './pastedText';
+import { INLINE_TEXT_LIMIT, LONG_MESSAGE, pastedTextFile, isPastedTextName } from './pastedText';
 import { AnnouncementDialog } from './AnnouncementDialog';
 import { InlineNotice } from './InlineNotice';
 import { GitStatusFooter } from './GitStatusFooter';
@@ -276,7 +276,7 @@ function FileTree({
   );
 }
 
-export function App({ accountId, active = true, modeSwitcher, personalContent, onActivateCode }: { accountId: string; active?: boolean; modeSwitcher?: (openSettings: () => void) => ReactNode; personalContent?: ReactNode; onActivateCode?: () => void }) {
+export function App({ accountId, active = true, modeSwitcher, personalContent, onActivateCode, onOpenTask }: { accountId: string; active?: boolean; modeSwitcher?: (openSettings: () => void) => ReactNode; personalContent?: ReactNode; onActivateCode?: () => void; onOpenTask?: (taskId: string) => void }) {
   useEffect(() => {
     let lastInput = -Infinity;
     const report = (state: 'input' | 'foreground' | 'background') => {
@@ -402,7 +402,7 @@ export function App({ accountId, active = true, modeSwitcher, personalContent, o
   }, [snapshot, ui.closedRepositories, ui.opened]);
   const ws = sidebarWorkspaces.find(w => w.id === snapshot?.activeId) || sidebarWorkspaces.find(w => w.opened !== false);
   const wsId = ws?.id;
-  const decisions = useDecisions(accountId, wsId, ws?.messages);
+  const decisions = useDecisions(accountId, wsId, ws?.messages, wsId ? ui.drafts[wsId] || '' : '');
   const activityKey = `${wsId ?? ''}:${ws?.conversationRevision ?? '0'}`;
   const { view, setView, activityReady, watchActivity, automaticActivity } = useExplorerView(activityKey, ui.right && active);
   const shellDraft = !!wsId && (ui.drafts[wsId] || '').trimStart().startsWith('!');
@@ -842,7 +842,7 @@ export function App({ accountId, active = true, modeSwitcher, personalContent, o
       ? `${draft}\n\nAttached selection from ${attached.path}:${attached.start}-${attached.end} (disk version ${attached.version}; selection may include unsaved edits):\n\n\`\`\`\n${attached.text}\n\`\`\``
       : draft;
     // A failed send restores `text`, so the card line is never added twice.
-    const outgoing = decisions.asking && shellCommand === undefined ? aboutDecision(decisions.asking.title, text) : text;
+    const outgoing = decisions.asking && shellCommand === undefined ? aboutDecision(decisions.asking.item.title, text) : text;
     let sentText = outgoing;
     const sentFiles = [...attachedFiles];
     if (shellCommand === undefined && outgoing.length > INLINE_TEXT_LIMIT) {
@@ -852,7 +852,7 @@ export function App({ accountId, active = true, modeSwitcher, personalContent, o
       }
       try { sentFiles.push(pastedTextFile(outgoing)); }
       catch (cause) { setError(errorText(cause)); return; }
-      sentText = 'Please read my full message in the attached text file.';
+      sentText = LONG_MESSAGE;
     }
     followChat.current = true;
     sending.current = true;
@@ -891,14 +891,28 @@ export function App({ accountId, active = true, modeSwitcher, personalContent, o
     sending.current = false;
     setBusy(false);
   }
-  function addDecisionReport(report: string) {
-    if (!wsId || editingQueue.current === wsId) return;
-    const id = wsId;
-    if (/^\s*[!/]/.test(latestUI.current.drafts[id] || '')) { setError('Send or clear the command in the composer before adding the report.'); return; }
-    setUI(current => ({ ...current, drafts: { ...current.drafts,
-      [id]: [current.drafts[id]?.trimEnd(), report].filter(Boolean).join('\n\n') } }));
-    decisions.tuck();
-    requestAnimationFrame(() => { if (activeWorkspace.current === id) textarea.current?.focus(); });
+  /** The card's Send: a normal message that leaves the draft and its attachments alone. */
+  async function deliverDecisions(workspaceId: string, report: string) {
+    if (sending.current) throw new Error('Another message is still being sent.');
+    const file = report.length > INLINE_TEXT_LIMIT ? pastedTextFile(report) : undefined;
+    followChat.current = true;
+    sending.current = true;
+    setBusy(true);
+    try {
+      setSnapshot(await api.request('send', { workspaceId, text: file ? LONG_MESSAGE : report,
+        files: file ? [{ name: file.name, mediaType: file.mediaType, dataBase64: file.dataBase64 }] : [] }));
+    } finally {
+      sending.current = false;
+      setBusy(false);
+    }
+  }
+  async function sendDecisions() {
+    const set = decisions.set, id = wsId;
+    if (!set || !id) return;
+    if (!await decisions.store.send(set, report => deliverDecisions(id, report))) return;
+    decisions.sent(id, set.id);
+    // The pressed button leaves with the card.
+    if (activeWorkspace.current === id && document.activeElement === document.body) textarea.current?.focus();
   }
   const approval = snapshot?.approvals.find((a) => a.workspaceId === wsId);
   const recovered = buffers.filter(
@@ -1409,7 +1423,7 @@ export function App({ accountId, active = true, modeSwitcher, personalContent, o
                         {message.agentHandoff?.kind !== 'team-request' && message.fileNames?.map((name, index) => isPastedTextName(name) ? <PastedMessage
                           key={`${ws.id}:${message.id}:${index}`} workspaceId={ws.id} requestId={message.id.split(':')[0]}
                           index={index} name={name} /> : null)}
-                        {message.fileNames?.some(isPastedTextName) && ['Please read the attached files.', 'Please read my full message in the attached text file.'].includes(message.text) ? null :
+                        {message.fileNames?.some(isPastedTextName) && ['Please read the attached files.', LONG_MESSAGE].includes(message.text) ? null :
                         message.text || (message.live && message.role === 'assistant') ? (
                           message.role === 'user' || message.agentHandoff ? <ExpandableMessage text={message.text || ''}>
                             <MessageMarkdown text={message.text || ''} workspacePath={ws.path} onOpenFile={openMessageFile} onError={setError} />
@@ -1420,7 +1434,7 @@ export function App({ accountId, active = true, modeSwitcher, personalContent, o
                           </span>
                         ) : null}
                         {message.decisions?.map(set => <DecisionSummary key={set.id} set={set} store={decisions.store}
-                          onOpen={groupId => decisions.open(set.id, groupId)} />)}
+                          onOpen={() => decisions.open(set.id)} />)}
                         {message.failure && <ProviderErrorDetails failure={message.failure} provider={message.provider} />}
                         {message.canReply && !message.delivery && <div className="message-tag-action">
                           <button type="button" aria-label="Tag this message" disabled={busy || editingQueueWorkspace === ws.id} onClick={() => {
@@ -1556,8 +1570,11 @@ export function App({ accountId, active = true, modeSwitcher, personalContent, o
                       }} />
                   </div>
                   {decisions.set && decisions.deck && <DecisionDock key={`${ws.id}:${decisions.set.id}`} set={decisions.set} deck={decisions.deck}
-                    store={decisions.store} active={active && content === 'conversation'} onDeck={decisions.change} onReport={addDecisionReport} />}
-                  <ComposerFrame className={`${dropTarget === ws.id ? 'composer-drop-target' : ''}${decisions.asking ? ' composer-asking' : ''}`}
+                    store={decisions.store} active={active && content === 'conversation'} asking={decisions.asking}
+                    blocked={!(ws.canSend || ws.canQueue)} onDeck={decisions.change} onClose={decisions.close}
+                    onDismiss={() => { decisions.change(undefined); textarea.current?.focus(); }}
+                    onSend={() => void sendDecisions()} onOpenTask={onOpenTask} />}
+                  <ComposerFrame className={dropTarget === ws.id ? 'composer-drop-target' : ''}
                     announceFootnote footnote={<span>{preparingImages[ws.id] ? 'Preparing attachments…' : ws.composerNotice ?? ''}</span>}
                     onDragOver={event => {
                       if (!event.dataTransfer.types.includes('Files')) return;
@@ -1601,7 +1618,7 @@ export function App({ accountId, active = true, modeSwitcher, personalContent, o
                         value={ui.drafts[ws.id] || ''} images={images[ws.id] ?? []}
                         readOnly={editingQueueWorkspace === ws.id} busy={busy}
                         onPasteFiles={files => void attachFiles(files)}
-                        placeholder={decisions.asking ? decisionPlaceholder(decisions.asking.title) : working ? 'Add a follow-up…' : 'Ask, build, or explore…'}
+                        placeholder={decisions.question ? 'Ask about this question' : working ? 'Add a follow-up…' : 'Ask, build, or explore…'}
                         onChange={(text, nextImages, tag) => {
                           const added = nextImages.filter((item): item is ComposerImage => !isComposerDocument(item) &&
                             !(images[ws.id] ?? []).some(previous => previous.id === item.id));
@@ -1610,6 +1627,7 @@ export function App({ accountId, active = true, modeSwitcher, personalContent, o
                             messageTags: { ...current.messageTags, [ws.id]: tag },
                           }));
                           setImages(current => ({ ...current, [ws.id]: nextImages }));
+                          if (text !== (ui.drafts[ws.id] || '')) decisions.typed(text);
                         }}
                         onSend={steer => void send(steer && !!ws.hasActiveTurn)} onError={setError}
                       />

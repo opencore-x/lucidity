@@ -56,6 +56,9 @@ interface NoteDocumentProps {
   onOpenLink(href: string): boolean;
 }
 
+/** Read and Edit share this column, so switching modes does not move the text on iPad. */
+const COLUMN = { width: '100%', maxWidth: 720, alignSelf: 'center' } as const;
+
 /** Shared by the real note route and the isolated visual fixture. Storage and
  * draft ownership stay in the route; switching to Read previews unsaved text. */
 export function NoteDocument(props: NoteDocumentProps) {
@@ -180,6 +183,7 @@ export function NoteDocument(props: NoteDocumentProps) {
         placeholderTextColor={colors.mutedForeground}
         style={{
           flex: 1,
+          ...COLUMN,
           color: colors.foreground,
           fontFamily: FONTS.regular,
           fontSize: 17,
@@ -201,9 +205,7 @@ export function NoteDocument(props: NoteDocumentProps) {
           padding: 24,
           paddingTop: 12,
           paddingBottom: footerHeight + controlsHeight + 36,
-          maxWidth: 720,
-          width: '100%',
-          alignSelf: 'center',
+          ...COLUMN,
         }}>
         <View ref={readingRoot} collapsable={false}>
           {!!searchQuery && (

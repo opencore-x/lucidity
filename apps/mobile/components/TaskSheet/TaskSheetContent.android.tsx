@@ -289,6 +289,8 @@ export type TaskSheetContentProps = {
   onBack: () => void;
   onClose: () => void;
   onUndo: () => void;
+  /** The shared toast's button is not always Undo. */
+  undoLabel: string;
   onEditingChange: (editing: boolean) => void;
   onCaptureUpdated?: (task: Task) => void;
 };
@@ -1304,7 +1306,7 @@ export function TaskSheetContent(props: TaskSheetContentProps) {
             {props.undoMessage}
           </Text>
           <TextButton onClick={props.onUndo}>
-            <Text color={colors.inversePrimary}>Undo</Text>
+            <Text color={colors.inversePrimary}>{props.undoLabel}</Text>
           </TextButton>
         </Row>
       ) : null}

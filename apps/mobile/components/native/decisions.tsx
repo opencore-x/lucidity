@@ -1,347 +1,154 @@
 import * as React from 'react';
-import { BottomSheet, Button, Group, HStack, Image, Menu, ProgressView, ScrollView, Spacer, Text as UIText, VStack, ZStack } from '@expo/ui/swift-ui';
+import { useWindowDimensions } from 'react-native';
+import { BottomSheet, Button, Divider, Group, HStack, Image, ProgressView, RoundedRectangle, ScrollView, Spacer, Text as UIText, VStack, ZStack } from '@expo/ui/swift-ui';
 import {
-  accessibilityIdentifier, accessibilityLabel, buttonStyle, contentShape, controlSize, disabled, font, foregroundStyle, frame,
-  glassEffect, lineLimit, padding, presentationDetents, presentationDragIndicator, shapes,
+  accessibilityIdentifier, accessibilityLabel, buttonBorderShape, buttonStyle, contentShape, disabled, fixedSize, font, foregroundStyle, frame,
+  glassEffect, lineLimit, minimumScaleFactor, multilineTextAlignment, onGeometryChange, padding, presentationDetents, presentationDragIndicator, shapes, tint,
 } from '@/lib/ui/modifiers';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import {
-  DECISION_SKIP, aboutDecision, applyDecisionChange, decisionKey, decisionPlaceholder, decisionReport, groupProgress, markDecision, nextUndecided, pendingChanges,
-  revertDecisionChange, undoDecision, type DecisionChoice, type DecisionGroup, type DecisionItem, type DecisionSet, type DecisionTaskApi,
+  DECISION_SKIP, aboutDecision, answeredCount, applyDecisionChange, decisionAnswer, decisionEntries, decisionReport, decisionSendLabel, markDecision,
+  nextOpenEntry, pendingChanges, revertDecisionChange, type DecisionEntry, type DecisionSet, type DecisionTaskApi,
 } from '@lucidity/shared';
 import { uuidv7 } from 'uuidv7';
 import { tasksApi } from '@/api/tasks';
 import { commentsApi } from '@/api/comments';
-import { savedFor, useDecisionStore, type DecisionView } from '@/stores/decisionStore';
+import { savedFor, useDecisionStore, type DecisionView, type SavedDecisions } from '@/stores/decisionStore';
 import { useSheetStore } from '@/stores/sheetStore';
+import { ACCENT } from './lucidChatShared';
 import type { LucidComposerHandle } from './LucidComposer';
 
-const MUTED = '#8E8E93';
-const warningColor = (scheme: 'dark' | 'light') => (scheme === 'dark' ? '#FFD60A' : '#8A5A00');
-const muted = (size = 13) => [foregroundStyle(MUTED), font({ size })];
+type Scheme = 'dark' | 'light';
+const warningColor = (scheme: Scheme) => (scheme === 'dark' ? '#FFD60A' : '#8A5A00');
+const secondary = () => foregroundStyle({ type: 'hierarchical', style: 'secondary' });
+/** Text the person has to judge is never cut off. */
+const whole = () => fixedSize({ horizontal: false, vertical: true });
+const leading = () => frame({ maxWidth: Infinity, alignment: 'leading' });
+/** A card above the composer, as wide as the composer. */
+const card = () => [
+  leading(), padding({ all: 14 }), glassEffect({ glass: { variant: 'regular' }, shape: 'roundedRectangle', cornerRadius: 28 }),
+  padding({ horizontal: 8, bottom: 8 }),
+];
+const tasks = (count: number) => `${count} ${count === 1 ? 'task' : 'tasks'}`;
 
-/** The conversation a card belongs to, and every set it has received. */
-const Conversation = React.createContext<{ key: string; sets: DecisionSet[] }>({ key: '', sets: [] });
+interface ChatValue {
+  conversation: string;
+  /** Every set this conversation has received. */
+  sets: DecisionSet[];
+  composerRef?: React.RefObject<LucidComposerHandle | null>;
+  /** Puts the composer back on screen, because the cards dock on it. */
+  onOpen?: () => void;
+  /** The chat's own send. */
+  onSubmit?: (text: string) => void;
+  /** Why a message cannot go now, or nothing when it can. */
+  ready?: () => Promise<string | undefined>;
+}
+const Chat = React.createContext<ChatValue>({ conversation: '', sets: [] });
 
-export function DecisionProvider({ conversation, sets, children }: { conversation: string; sets: DecisionSet[]; children: React.ReactNode }) {
-  const value = React.useMemo(() => ({ key: conversation, sets }), [conversation, sets]);
-  return <Conversation.Provider value={value}>{children}</Conversation.Provider>;
+export function DecisionProvider({ conversation, sets, composerRef, onOpen, onSubmit, ready, children }: ChatValue & { children: React.ReactNode }) {
+  const value = React.useMemo(() => ({ conversation, sets, composerRef, onOpen, onSubmit, ready }),
+    [conversation, sets, composerRef, onOpen, onSubmit, ready]);
+  return <Chat.Provider value={value}>{children}</Chat.Provider>;
 }
 
 function useCurrent() {
-  const { key, sets } = React.useContext(Conversation);
-  const view = useDecisionStore(state => state.views[key]);
-  const show = useDecisionStore(state => state.show);
+  const { conversation, sets } = React.useContext(Chat);
+  const view = useDecisionStore(state => state.views[conversation]);
   const set = view ? sets.find(candidate => candidate.id === view.setId) : undefined;
-  const group = set?.groups.find(candidate => candidate.id === view?.groupId);
   const saved = useDecisionStore(state => savedFor(state.saved, set?.id ?? ''));
-  const index = group ? Math.max(0, group.items.findIndex(item => item.id === view?.itemId)) : 0;
-  return { key, view, set, group, saved, index, item: group?.items[index], open: (next: DecisionView | undefined) => show(key, next) };
+  const entries = set ? decisionEntries(set) : [];
+  const index = Math.max(0, entries.findIndex(entry => entry.key === view?.key));
+  const entry: DecisionEntry | undefined = entries[index];
+  return {
+    view, set, saved, entries, index, entry,
+    show: (next: DecisionView | undefined) => useDecisionStore.getState().show(conversation, next),
+  };
 }
 
 /** What the composer shows and sends while a card is in front of the person. */
 export function useDecisionComposer(conversation: string, sets: DecisionSet[]) {
   const view = useDecisionStore(state => state.views[conversation]);
-  const group = sets.find(set => set.id === view?.setId)?.groups.find(candidate => candidate.id === view?.groupId);
-  const item = view?.mode === 'card' ? group?.items.find(candidate => candidate.id === view.itemId) : undefined;
+  const set = sets.find(candidate => candidate.id === view?.setId);
+  const entry = set && view?.mode === 'question' ? decisionEntries(set).find(candidate => candidate.key === view.key) : undefined;
   return {
-    cardOpen: !!item,
-    placeholder: item ? decisionPlaceholder(item.title) : undefined,
-    /** A question tucks the card away and carries what it is about. */
+    /** A card sits where the floating buttons are. */
+    cardOpen: !!set && view?.mode !== 'back',
+    placeholder: entry ? 'Ask about this question' : undefined,
     prepare(text: string) {
-      if (!item || !view) return text;
-      useDecisionStore.getState().show(conversation, { ...view, mode: 'bar', sheet: undefined });
-      return aboutDecision(item.title, text);
+      if (!set || view?.mode === 'back') return text;
+      // The card steps out of the way of the reply. A question keeps a way back to it.
+      useDecisionStore.getState().show(conversation, entry ? { setId: set.id, mode: 'back', key: entry.key } : undefined);
+      return entry ? aboutDecision(entry.item.title, text) : text;
     },
   };
 }
 
-/** The way in: one row per group, inside the reply that sent it. */
-export function DecisionSummary({ sets, scheme }: { sets: DecisionSet[]; scheme: 'dark' | 'light' }) {
-  return <>{sets.map(set => <SummaryCard key={set.id} set={set} scheme={scheme} />)}</>;
-}
-
-function SummaryCard({ set }: { set: DecisionSet; scheme: 'dark' | 'light' }) {
-  const { key } = React.useContext(Conversation);
-  const saved = useDecisionStore(state => savedFor(state.saved, set.id));
-  const show = useDecisionStore(state => state.show);
-  const open = (group: DecisionGroup) => {
-    const next = nextUndecided(group, saved.state);
-    const item = group.items[next ?? 0]!;
-    show(key, { setId: set.id, groupId: group.id, itemId: item.id, mode: 'card', sheet: next === undefined ? 'review' : undefined });
-  };
-  const applied = saved.state.applied.length;
+/** The one button treatment. `fill` is for buttons sharing a row, which all take the tallest one's height. */
+function Wide({ label, onPress, id, prominent = false, off = false, checked = false, busy = false, fill = false }: {
+  label: string; onPress: () => void; id: string; prominent?: boolean; off?: boolean; checked?: boolean; busy?: boolean; fill?: boolean;
+}) {
   return (
-    <VStack alignment="leading" spacing={10}
-      modifiers={[frame({ maxWidth: Infinity, alignment: 'leading' }), padding({ all: 14 }),
-        glassEffect({ glass: { variant: 'regular' }, shape: 'roundedRectangle', cornerRadius: 20 })]}>
-      <HStack>
-        <UIText modifiers={muted()}>{set.title}</UIText>
-        <Spacer />
-        <UIText modifiers={muted()}>{applied ? `${applied} applied` : 'Nothing changed yet'}</UIText>
-      </HStack>
-      {set.groups.map(group => {
-        const progress = groupProgress(group, saved.state);
-        const action = progress.left === 0 ? 'Review' : progress.marked + progress.skipped ? 'Resume' : 'Review';
-        return (
-          <HStack key={group.id} spacing={12}>
-            <UIText modifiers={[font({ size: 20, weight: 'bold' }), frame({ minWidth: 34, alignment: 'leading' })]}>{String(progress.total)}</UIText>
-            <VStack alignment="leading" spacing={2}>
-              <UIText modifiers={[font({ size: 15, weight: 'medium' })]}>{group.title}</UIText>
-              <UIText modifiers={muted(12)}>
-                {progress.marked + progress.skipped ? `${progress.marked} marked, ${progress.skipped} skipped` : group.summary ?? 'Not looked at'}
-              </UIText>
-            </VStack>
-            <Spacer />
-            <Button label={action} onPress={() => open(group)}
-              modifiers={[buttonStyle(action === 'Resume' ? 'glassProminent' : 'glass'), accessibilityLabel(`${action} ${group.title}`),
-                accessibilityIdentifier(`decisions-open-${group.id}`)]} />
-          </HStack>
-        );
-      })}
-    </VStack>
-  );
-}
-
-function Wide({ label, onPress, prominent = false, off = false, id }: { label: string; onPress: () => void; prominent?: boolean; off?: boolean; id: string }) {
-  return (
-    <Button onPress={onPress} modifiers={[buttonStyle(prominent ? 'glassProminent' : 'glass'), controlSize('large'), disabled(off),
-      accessibilityLabel(label), accessibilityIdentifier(id)]}>
-      <HStack modifiers={[frame({ maxWidth: Infinity, minHeight: 24 }), contentShape(shapes.rectangle())]}>
-        <UIText modifiers={[font({ size: 16, weight: 'semibold' }), lineLimit(1)]}>{label}</UIText>
+    <Button onPress={onPress} modifiers={[buttonStyle(prominent ? 'glassProminent' : 'glass'), ...(prominent ? [tint(ACCENT)] : []), disabled(off),
+      accessibilityLabel(checked ? `${label}, chosen` : label), accessibilityIdentifier(id)]}>
+      <HStack spacing={4} modifiers={[frame({ maxWidth: Infinity, minHeight: 28, ...(fill ? { maxHeight: Infinity } : {}) }), contentShape(shapes.rectangle())]}>
+        {busy ? <ProgressView /> : null}
+        {checked ? <Image systemName="checkmark" size={12} /> : null}
+        {/* The checkmark takes room, so a short label shrinks a little instead of breaking in two. */}
+        <UIText modifiers={[font({ size: 16, weight: 'semibold' }), multilineTextAlignment('center'),
+          ...(checked && label.length <= 11 ? [lineLimit(1), minimumScaleFactor(0.7)] : []), whole()]}>{label}</UIText>
       </HStack>
     </Button>
   );
 }
 
-function RoundIcon({ symbol, label, onPress }: { symbol: 'list.bullet' | 'xmark'; label: string; onPress: () => void }) {
+function IconButton({ symbol, label, onPress, id }: {
+  symbol: 'chevron.left' | 'info' | 'xmark'; label: string; onPress: () => void; id: string;
+}) {
   return (
-    <Button onPress={onPress} modifiers={[buttonStyle('plain'), accessibilityLabel(label)]}>
-      <HStack modifiers={[frame({ width: 44, height: 44 }), contentShape(shapes.circle()),
-        glassEffect({ glass: { variant: 'regular', interactive: true }, shape: 'circle' })]}>
-        <Image systemName={symbol} size={16} />
-      </HStack>
+    <Button onPress={onPress} modifiers={[buttonStyle('glass'), buttonBorderShape('circle'), accessibilityLabel(label), accessibilityIdentifier(id)]}>
+      <Image systemName={symbol} size={15} modifiers={[frame({ width: 22, height: 22 })]} />
     </Button>
   );
 }
 
-function Warning({ text, scheme, lines }: { text: string; scheme: 'dark' | 'light'; lines?: number }) {
+function Warning({ text, scheme }: { text: string; scheme: Scheme }) {
   return (
-    <HStack alignment="top" spacing={8} modifiers={[frame({ maxWidth: Infinity, alignment: 'leading' })]}>
+    <HStack alignment="top" spacing={8} modifiers={[leading()]}>
       <Image systemName="exclamationmark.triangle.fill" size={14} color={warningColor(scheme)} />
-      <UIText modifiers={[font({ size: 14 }), ...(lines ? [lineLimit(lines)] : [])]}>{text}</UIText>
+      <UIText modifiers={[font({ size: 14 }), whole()]}>{text}</UIText>
     </HStack>
   );
 }
 
-/** The group's named choices with Skip between them. The suggested one is the prominent one. */
-function Choices({ group, item, onChoose, prefix }: { group: DecisionGroup; item: DecisionItem; onChoose: (id: string) => void; prefix: string }) {
-  const button = (choice: DecisionChoice) => <Wide key={choice.id} id={`${prefix}-${choice.id}`} label={choice.label}
-    prominent={item.suggested === choice.id} onPress={() => onChoose(choice.id)} />;
-  const skip = <Wide key="skip" id={`${prefix}-skip`} label="Skip" onPress={() => onChoose(DECISION_SKIP)} />;
-  if (group.choices.length === 3) return <VStack spacing={8}><HStack spacing={8}>{group.choices.map(button)}</HStack>{skip}</VStack>;
-  const [first, second] = group.choices;
-  return <HStack spacing={8}>{button(first!)}{skip}{second ? button(second) : null}</HStack>;
-}
-
-/** Mark the current item and move to the next undecided one, or to the review. */
-function useChoose() {
-  const { view, set, group, index, item, open } = useCurrent();
-  return (choiceId: string) => {
-    if (!view || !set || !group || !item) return;
-    const store = useDecisionStore.getState();
-    const state = markDecision(savedFor(store.saved, set.id).state, decisionKey(group.id, item.id), choiceId);
-    store.update(set.id, saved => ({ ...saved, state }));
-    const next = nextUndecided(group, state, index + 1);
-    open(next === undefined ? { ...view, sheet: 'review' } : { ...view, itemId: group.items[next]!.id, sheet: view.sheet === 'detail' ? 'detail' : undefined });
-  };
-}
-
-/** One card over the chat, or the bar it tucks into. Sits above the composer. */
-export function DecisionDock({ scheme, keyboardUp }: { scheme: 'dark' | 'light'; keyboardUp: boolean }) {
-  const { view, set, group, saved, index, item, open } = useCurrent();
-  const choose = useChoose();
-  if (!view || !set || !group || !item) return null;
-  const progress = groupProgress(group, saved.state);
-  const mark = saved.state.marks[decisionKey(group.id, item.id)];
-  const marked = mark === DECISION_SKIP ? 'Skipped' : group.choices.find(choice => choice.id === mark)?.label;
-
-  // With the keyboard up there is no room for a card, so only the bar stays.
-  if (view.mode === 'bar' || keyboardUp) {
-    return (
-      <HStack spacing={8} modifiers={[padding({ leading: 16, trailing: 6, vertical: 6 }), padding({ bottom: 8 }),
-        glassEffect({ glass: { variant: 'regular' }, shape: 'capsule' })]}>
-        <UIText modifiers={[font({ size: 14 }), lineLimit(1)]}>{`${group.title} · ${progress.marked} marked`}</UIText>
-        <Spacer />
-        {view.mode === 'bar' ? <>
-          <Button label="Resume" onPress={() => open({ ...view, mode: 'card' })} modifiers={[buttonStyle('glassProminent'), accessibilityIdentifier('decisions-resume')]} />
-          <Button label="Review" onPress={() => open({ ...view, sheet: 'review' })} modifiers={[buttonStyle('glass'), accessibilityIdentifier('decisions-review')]} />
-        </> : null}
-        <RoundIcon symbol="xmark" label="Dismiss the cards" onPress={() => open(undefined)} />
-      </HStack>
-    );
-  }
-
-  const suggested = group.choices.find(choice => choice.id === item.suggested);
+/**
+ * Content takes the height it needs up to `limit`, and scrolls beyond that. New `content` starts at
+ * the top without forgetting the last height, so the card does not jump between questions.
+ */
+function Capped({ limit, spacing, content, children }: { limit: number; spacing: number; content: string; children: React.ReactNode }) {
+  const [height, setHeight] = React.useState(limit);
   return (
-    <VStack alignment="leading" spacing={10}
-      modifiers={[padding({ all: 14 }), glassEffect({ glass: { variant: 'regular' }, shape: 'roundedRectangle', cornerRadius: 28 }),
-        padding({ bottom: 8 })]}>
-      <HStack spacing={8}>
-        <UIText modifiers={muted()}>{`${group.title} · ${index + 1} of ${group.items.length}`}</UIText>
-        <Spacer />
-        <RoundIcon symbol="list.bullet" label="List all items" onPress={() => open({ ...view, sheet: 'list' })} />
-        <RoundIcon symbol="xmark" label="Hide the cards" onPress={() => open({ ...view, mode: 'bar' })} />
-      </HStack>
-      <UIText modifiers={[font({ size: 19, weight: 'bold' }), lineLimit(3)]}>{item.title}</UIText>
-      {suggested || item.reason ? (
-        <UIText modifiers={[font({ size: 15 }), lineLimit(4)]}>
-          {[suggested ? `Suggested: ${suggested.label.toLowerCase()}.` : '', item.reason ?? ''].filter(Boolean).join(' ')}
-        </UIText>
-      ) : null}
-      {item.warning ? <Warning text={item.warning} scheme={scheme} lines={3} /> : null}
-      {item.taskId || item.detail ? (
-        <Button label="Read more" onPress={() => open({ ...view, sheet: 'detail' })}
-          modifiers={[buttonStyle('borderless'), accessibilityIdentifier('decisions-read-more')]} />
-      ) : null}
-      <Choices group={group} item={item} onChoose={choose} prefix="decisions" />
-      <HStack>
-        <Button label="Undo last" onPress={() => {
-          const undone = undoDecision(saved.state, group.id);
-          if (!undone.key) return;
-          useDecisionStore.getState().update(set.id, current => ({ ...current, state: undone.state }));
-          open({ ...view, itemId: group.items.find(candidate => decisionKey(group.id, candidate.id) === undone.key)?.id });
-        }} modifiers={[buttonStyle('borderless'), controlSize('small'), disabled(!undoDecision(saved.state, group.id).key)]} />
-        <Spacer />
-        {marked ? <UIText modifiers={muted()}>{`Marked: ${marked}`}</UIText> : null}
-      </HStack>
-    </VStack>
-  );
-}
-
-function SheetHeader({ title, onClose }: { title: string; onClose: () => void }) {
-  return (
-    <HStack modifiers={[padding({ top: 18, horizontal: 18, bottom: 8 })]}>
-      <UIText modifiers={[font({ size: 17, weight: 'semibold' }), lineLimit(1)]}>{title}</UIText>
-      <Spacer />
-      <RoundIcon symbol="xmark" label="Close" onPress={onClose} />
-    </HStack>
-  );
-}
-
-/** The full task, with the same choices floating over the text. */
-function Detail({ scheme }: { scheme: 'dark' | 'light' }) {
-  const { view, group, index, item, open } = useCurrent();
-  const choose = useChoose();
-  const task = useQuery({ queryKey: ['decision-task', item?.taskId], queryFn: () => tasksApi.get(item!.taskId!), enabled: !!item?.taskId });
-  const comments = useQuery({ queryKey: ['decision-comments', item?.taskId], queryFn: () => commentsApi.list(item!.taskId!), enabled: !!item?.taskId });
-  if (!view || !group || !item) return null;
-  const close = () => open({ ...view, sheet: undefined });
-  const failed = task.isError || comments.isError;
-  return (
-    <ZStack alignment="bottom">
-      <VStack spacing={0}>
-        <SheetHeader title={`${group.title} · ${index + 1} of ${group.items.length}`} onClose={close} />
-        <ScrollView>
-          <VStack alignment="leading" spacing={12} modifiers={[padding({ horizontal: 18, bottom: 120 }), frame({ maxWidth: Infinity, alignment: 'leading' })]}>
-            <UIText modifiers={[font({ size: 22, weight: 'bold' })]}>{task.data?.title ?? item.title}</UIText>
-            {task.data ? <UIText modifiers={muted()}>{`Status: ${task.data.status.replace('_', ' ')}`}</UIText> : null}
-            {item.reason ? <UIText modifiers={[font({ size: 15 })]}>{item.reason}</UIText> : null}
-            {item.warning ? <Warning text={item.warning} scheme={scheme} /> : null}
-            {item.detail ? <UIText modifiers={[font({ size: 15 })]}>{item.detail}</UIText> : null}
-            {item.taskId && task.isPending ? <ProgressView /> : null}
-            {failed ? (
-              <HStack spacing={10}>
-                <UIText modifiers={muted(14)}>Couldn’t load the whole task.</UIText>
-                <Button label="Try again" onPress={() => { void task.refetch(); void comments.refetch(); }} modifiers={[buttonStyle('borderless')]} />
-              </HStack>
-            ) : null}
-            {task.data ? <>
-              <UIText modifiers={muted()}>Description</UIText>
-              <UIText modifiers={[font({ size: 15 })]}>{task.data.description?.trim() || 'No description.'}</UIText>
-            </> : null}
-            {comments.data ? <>
-              <UIText modifiers={muted()}>{comments.data.length ? 'Comments' : 'No comments.'}</UIText>
-              {comments.data.map(comment => <UIText key={comment.id} modifiers={[font({ size: 15 })]}>{comment.content}</UIText>)}
-            </> : null}
-            {task.data ? (
-              <Button label="Open full task" modifiers={[buttonStyle('borderless')]} onPress={() => {
-                const opened = task.data;
-                close();
-                // Wait for this sheet to leave before the task sheet is presented.
-                setTimeout(() => useSheetStore.getState().openSheet(opened), 450);
-              }} />
-            ) : null}
-          </VStack>
-        </ScrollView>
+    <ScrollView key={content} modifiers={[frame({ height: Math.min(height, limit) })]}>
+      <VStack alignment="leading" spacing={spacing} modifiers={[leading(), onGeometryChange(({ height: measured }) => {
+        if (measured > 0) setHeight(previous => Math.abs(previous - measured) > 1 ? measured : previous);
+      })]}>
+        {children}
       </VStack>
-      <HStack modifiers={[padding({ horizontal: 16, bottom: 24 })]}>
-        <Choices group={group} item={item} onChoose={choose} prefix="decisions-detail" />
-      </HStack>
-    </ZStack>
+    </ScrollView>
   );
 }
 
-/** Every item in the group. Nothing arrives marked and there is no way to mark them all at once. */
-function ItemList({ scheme }: { scheme: 'dark' | 'light' }) {
-  const { view, set, group, saved, open } = useCurrent();
-  if (!view || !set || !group) return null;
-  const progress = groupProgress(group, saved.state);
-  const effect = group.choices.filter(choice => choice.effect !== 'none');
-  const toggle = effect.length === 1 ? effect[0] : undefined;
-  const mark = (item: DecisionItem, choiceId: string | undefined) => useDecisionStore.getState().update(set.id, current => {
-    const key = decisionKey(group.id, item.id);
-    if (choiceId) return { ...current, state: markDecision(current.state, key, choiceId) };
-    const { [key]: _removed, ...marks } = current.state.marks;
-    return { ...current, state: { ...current.state, marks, history: current.state.history.filter(entry => entry !== key) } };
-  });
-  return (
-    <VStack spacing={0}>
-      <SheetHeader title={group.title} onClose={() => open({ ...view, sheet: undefined })} />
-      <UIText modifiers={[...muted(), padding({ horizontal: 18, bottom: 8 })]}>
-        {`${progress.marked} of ${progress.total} marked · ${progress.left} left`}
-      </UIText>
-      <ScrollView>
-        <VStack spacing={14} modifiers={[padding({ horizontal: 18, bottom: 40 })]}>
-          {group.items.map(item => {
-            const key = decisionKey(group.id, item.id);
-            const current = saved.state.marks[key];
-            const label = current === DECISION_SKIP ? 'Skipped' : group.choices.find(choice => choice.id === current)?.label;
-            const applied = saved.state.applied.includes(key);
-            return (
-              <HStack key={item.id} alignment="center" spacing={10}>
-                <Button onPress={() => open({ ...view, itemId: item.id, mode: 'card', sheet: undefined })} modifiers={[buttonStyle('plain')]}>
-                  <VStack alignment="leading" spacing={2} modifiers={[frame({ maxWidth: Infinity, minHeight: 44, alignment: 'leading' }), contentShape(shapes.rectangle())]}>
-                    <UIText modifiers={[font({ size: 15 }), lineLimit(2)]}>{item.title}</UIText>
-                    {item.warning ? <Warning text={item.warning} scheme={scheme} lines={1} />
-                      : item.reason ? <UIText modifiers={[...muted(12), lineLimit(1)]}>{item.reason}</UIText> : null}
-                    {label || applied ? <UIText modifiers={muted(12)}>{applied ? 'Applied' : `Marked: ${label}`}</UIText> : null}
-                  </VStack>
-                </Button>
-                {applied ? null : toggle ? (
-                  <Button onPress={() => mark(item, current === toggle.id ? undefined : toggle.id)}
-                    modifiers={[buttonStyle('plain'), accessibilityLabel(`${current === toggle.id ? 'Unmark' : toggle.label}: ${item.title}`)]}>
-                    <HStack modifiers={[frame({ width: 44, height: 44 }), contentShape(shapes.rectangle())]}>
-                      <Image systemName={current === toggle.id ? 'checkmark.circle.fill' : 'circle'} size={24} />
-                    </HStack>
-                  </Button>
-                ) : (
-                  <Menu label={<Image systemName="ellipsis.circle" size={24} />} modifiers={[frame({ width: 44, height: 44 }), accessibilityLabel(`Choose for ${item.title}`)]}>
-                    {group.choices.map(choice => <Button key={choice.id} label={choice.label} onPress={() => mark(item, choice.id)} />)}
-                    <Button label="Skip" onPress={() => mark(item, DECISION_SKIP)} />
-                  </Menu>
-                )}
-              </HStack>
-            );
-          })}
-        </VStack>
-      </ScrollView>
-      <HStack modifiers={[padding({ horizontal: 16, bottom: 20 })]}>
-        <Wide id="decisions-list-done" label="Done" prominent onPress={() => open({ ...view, sheet: undefined })} />
-      </HStack>
-    </VStack>
-  );
-}
+/** Tasks closed from these cards, which Reopen can put back. */
+const closedHere = (saved: SavedDecisions) => saved.state.applied.filter(key => key in saved.before);
+const without = <T,>(values: Record<string, T>, key: string): Record<string, T> =>
+  Object.fromEntries(Object.entries(values).filter(([entry]) => entry !== key));
+const fail = (setId: string, key: string, error: unknown) => useDecisionStore.getState().update(setId, current => ({
+  ...current, failed: { ...current.failed, [key]: error instanceof Error ? error.message : 'This change did not save.' },
+}));
+/** An account switch part way through must not carry on under the next account. */
+const accountGuard = () => {
+  const { account } = useDecisionStore.getState();
+  return () => useDecisionStore.getState().account !== account;
+};
 
 const taskApi: DecisionTaskApi = {
   get: id => tasksApi.get(id),
@@ -352,105 +159,318 @@ const taskApi: DecisionTaskApi = {
   addComment: (id, content) => commentsApi.create(id, content, uuidv7(), undefined, false),
 };
 
-const messageOf = (error: unknown) => (error instanceof Error ? error.message : 'This change did not save.');
-const without = <T,>(values: Record<string, T>, key: string): Record<string, T> =>
-  Object.fromEntries(Object.entries(values).filter(([entry]) => entry !== key));
+/** The way in, inside the reply that sent the set. */
+export function DecisionSummary({ sets, scheme }: { sets: DecisionSet[]; scheme: Scheme }) {
+  return <>{sets.map(set => <SummaryCard key={set.id} set={set} scheme={scheme} />)}</>;
+}
 
-/** Counts, what was skipped, and the one button that changes anything. */
-function Review({ composerRef }: { composerRef: React.RefObject<LucidComposerHandle | null> }) {
-  const { view, set, group, saved, open } = useCurrent();
+function SummaryCard({ set, scheme }: { set: DecisionSet; scheme: Scheme }) {
+  const { conversation, composerRef, onOpen } = React.useContext(Chat);
+  const saved = useDecisionStore(state => savedFor(state.saved, set.id));
+  const busy = useDecisionStore(state => !!state.running[set.id]);
   const queryClient = useQueryClient();
-  const busy = useDecisionStore(state => !!state.running[set?.id ?? '']);
-  if (!view || !set || !group) return null;
-  const progress = groupProgress(group, saved.state);
-  const changes = pendingChanges(set, saved.state, group.id);
-  const failed = group.items.filter(item => saved.failed[decisionKey(group.id, item.id)]);
-  const skipped = group.items.find(item => saved.state.marks[decisionKey(group.id, item.id)] === DECISION_SKIP);
-  const waiting = group.items.find(item => !(decisionKey(group.id, item.id) in saved.state.marks));
-  const undoable = group.items.flatMap(item => {
-    const key = decisionKey(group.id, item.id);
-    return item.taskId && saved.lastApplied.includes(key) ? [{ key, taskId: item.taskId }] : [];
+  const entries = decisionEntries(set);
+  const closed = closedHere(saved);
+  const line = saved.sent
+    ? closed.length ? `Answers sent. ${tasks(closed.length)} closed.` : 'Answers sent.'
+    : closed.length ? `${tasks(closed.length)} closed. Your answers are not sent yet.` : 'Nothing changes until you send your answers.';
+  const open = () => {
+    // The card docks on the composer. With the composer scrolled away or the keyboard up the card
+    // would not be on screen, and the tap would look dead.
+    composerRef?.current?.dismissKeyboard();
+    onOpen?.();
+    const next = nextOpenEntry(entries, saved.state);
+    useDecisionStore.getState().show(conversation, saved.sent || busy || next === undefined
+      ? { setId: set.id, mode: 'answers' }
+      : { setId: set.id, mode: 'question', key: entries[next]!.key });
+  };
+  const reopen = () => useDecisionStore.getState().run(set.id, async () => {
+    const stopped = accountGuard();
+    try {
+      for (const { key, item } of entries.filter(entry => closed.includes(entry.key))) {
+        try {
+          if (!await revertDecisionChange(item.taskId!, saved.before[key], taskApi, stopped)) return;
+          useDecisionStore.getState().update(set.id, current => ({ ...current,
+            state: { ...current.state, applied: current.state.applied.filter(entry => entry !== key) },
+            before: without(current.before, key), failed: without(current.failed, key) }));
+        } catch (error) { fail(set.id, key, error); }
+      }
+    } finally { void queryClient.invalidateQueries(); }
   });
-  const run = (work: () => Promise<void>) => useDecisionStore.getState().run(set.id, async () => {
-    try { await work(); } finally { void queryClient.invalidateQueries(); }
-  });
-  const update = useDecisionStore.getState().update;
-  const fail = (key: string, error: unknown) => update(set.id, current => ({ ...current, failed: { ...current.failed, [key]: messageOf(error) } }));
-  // Each result is saved as it happens, so leaving halfway forgets nothing.
-  const apply = () => run(async () => {
-    const completed: string[] = [];
-    for (const change of changes) {
-      try {
-        const before = (await applyDecisionChange(change, taskApi))?.before;
-        if (before) completed.push(change.key);
-        update(set.id, current => ({ ...current,
-          state: { ...current.state, applied: [...current.state.applied, change.key] },
-          failed: without(current.failed, change.key),
-          ...(before ? { lastApplied: [...completed], before: { ...current.before, [change.key]: before } } : {}) }));
-      } catch (error) { fail(change.key, error); }
-    }
-  });
-  const undo = () => run(async () => {
-    for (const { key, taskId } of undoable) {
-      try {
-        await revertDecisionChange(taskId, saved.before[key], taskApi);
-        update(set.id, current => ({ ...current,
-          state: { ...current.state, applied: current.state.applied.filter(entry => entry !== key) },
-          lastApplied: current.lastApplied.filter(entry => entry !== key),
-          before: without(current.before, key), failed: without(current.failed, key) }));
-      } catch (error) { fail(key, error); }
-    }
-  });
-  const goTo = (item: DecisionItem) => open({ ...view, itemId: item.id, mode: 'card', sheet: undefined });
-  const counts = [...group.choices.map(choice => `${progress.byChoice[choice.id] ?? 0} ${choice.label.toLowerCase()}`),
-    `${progress.skipped} skipped`, `${progress.left} left`].join(' · ');
   return (
-    <VStack spacing={0}>
-      <SheetHeader title={group.title} onClose={() => open({ ...view, mode: 'bar', sheet: undefined })} />
-      <ScrollView>
-        <VStack alignment="leading" spacing={14} modifiers={[padding({ horizontal: 18, bottom: 20 }), frame({ maxWidth: Infinity, alignment: 'leading' })]}>
-          <UIText modifiers={[font({ size: 17, weight: 'semibold' })]}>
-            {progress.applied ? `${progress.applied} applied` : 'No task has changed yet'}
-          </UIText>
-          <UIText modifiers={muted(14)}>{counts}</UIText>
-          {skipped ? <Button label="Go through the skipped ones" onPress={() => goTo(skipped)} modifiers={[buttonStyle('borderless')]} /> : null}
-          {waiting ? <Button label="Go through the ones left" onPress={() => goTo(waiting)} modifiers={[buttonStyle('borderless')]} /> : null}
-          {failed.map(item => (
-            <VStack key={item.id} alignment="leading" spacing={2}>
-              <UIText modifiers={[font({ size: 15 })]}>{item.title}</UIText>
-              <UIText modifiers={muted()}>{saved.failed[decisionKey(group.id, item.id)]!}</UIText>
-            </VStack>
-          ))}
-          {changes.map(change => (
-            <VStack key={change.key} alignment="leading" spacing={2}>
-              <UIText modifiers={[font({ size: 15 })]}>{`Complete: ${change.title}`}</UIText>
-              {change.comment ? <UIText modifiers={muted()}>{`Comment: ${change.comment}`}</UIText> : null}
-            </VStack>
-          ))}
-          {undoable.length ? <Button label={`Undo the last ${undoable.length}`} onPress={() => void undo()} modifiers={[buttonStyle('borderless'), disabled(busy)]} /> : null}
-          <Button label="Add report to message" modifiers={[buttonStyle('borderless')]} onPress={() => {
-            open({ ...view, mode: 'bar', sheet: undefined });
-            composerRef.current?.setText(decisionReport(set, saved.state), { focus: true });
-          }} />
-        </VStack>
-      </ScrollView>
-      <HStack spacing={10} modifiers={[padding({ horizontal: 16, bottom: 20 })]}>
-        {busy ? <ProgressView /> : null}
-        <Wide id="decisions-apply" prominent off={busy || !changes.length}
-          label={changes.length ? `Apply ${changes.length} ${changes.length === 1 ? 'change' : 'changes'}` : 'Nothing to apply'}
-          onPress={() => void apply()} />
-      </HStack>
+    <VStack alignment="leading" spacing={12} modifiers={[padding({ all: 16 }), leading(),
+      glassEffect({ glass: { variant: 'regular' }, shape: 'roundedRectangle', cornerRadius: 22 })]}>
+      <UIText modifiers={[font({ size: 17, weight: 'semibold' })]}>{`${entries.length} ${entries.length === 1 ? 'question' : 'questions'} for you`}</UIText>
+      <UIText modifiers={[font({ size: 14 }), secondary(), whole()]}>{line}</UIText>
+      {entries.filter(entry => closed.includes(entry.key) && saved.failed[entry.key]).map(entry => (
+        <Warning key={entry.key} scheme={scheme} text={`${entry.item.title}: ${saved.failed[entry.key]}`} />
+      ))}
+      <Wide prominent id={`decisions-open-${set.id}`} onPress={open}
+        label={saved.sent ? 'See answers' : answeredCount(set, saved.state) ? 'Continue' : 'Answer'} />
+      {closed.length ? (
+        <Wide id={`decisions-reopen-${set.id}`} label={`Reopen ${tasks(closed.length)}`} off={busy} busy={busy} onPress={() => void reopen()} />
+      ) : null}
     </VStack>
   );
 }
 
-export function DecisionSheets({ scheme, composerRef }: { scheme: 'dark' | 'light'; composerRef: React.RefObject<LucidComposerHandle | null> }) {
-  const { view, item, open } = useCurrent();
-  const sheet = item ? view?.sheet : undefined;
+/** Record an answer and move to the next unanswered question, or to the answers. */
+function useChoose() {
+  const { set, entries, index, entry, show } = useCurrent();
+  return (choiceId: string) => {
+    if (!set || !entry) return;
+    const store = useDecisionStore.getState();
+    if (store.running[set.id]) return;
+    const state = markDecision(savedFor(store.saved, set.id).state, entry.key, choiceId);
+    store.update(set.id, current => ({ ...current, state, failed: without(current.failed, entry.key), ...(current.sent ? { unsent: true } : {}) }));
+    const next = nextOpenEntry(entries, state, index + 1);
+    show(next === undefined ? { setId: set.id, mode: 'answers' } : { setId: set.id, mode: 'question', key: entries[next]!.key });
+  };
+}
+
+/** The group's choices with Skip between them. A closed task keeps its answer. */
+function Choices({ entry, saved, onChoose, prefix }: {
+  entry: DecisionEntry; saved: SavedDecisions; onChoose: (id: string) => void; prefix: string;
+}) {
+  const { key, group, item } = entry;
+  const chosen = saved.state.marks[key];
+  const closed = saved.state.applied.includes(key);
+  const button = (id: string, label: string) => (
+    <Wide key={id} fill id={`${prefix}-choice-${id}`} label={label} checked={chosen === id} off={closed}
+      prominent={(chosen ?? item.suggested) === id} onPress={() => onChoose(id)} />
+  );
+  const row = (children: React.ReactNode) => <HStack spacing={8} modifiers={[whole()]}>{children}</HStack>;
+  const skip = button(DECISION_SKIP, 'Skip');
+  const [first, second, third] = group.choices.map(choice => button(choice.id, choice.label));
   return (
-    <BottomSheet isPresented={!!sheet} onIsPresentedChange={(shown) => { if (!shown && view?.sheet) open({ ...view, sheet: undefined }); }}>
+    <VStack alignment="leading" spacing={8} modifiers={[leading()]}>
+      {third ? <>{row([first, second, third])}{row(skip)}</> : row([first, skip, second])}
+      {closed ? <UIText modifiers={[font({ size: 13 }), secondary(), whole()]}>This task is already closed.</UIText> : null}
+    </VStack>
+  );
+}
+
+function QuestionCard({ scheme }: { scheme: Scheme }) {
+  const { view, set, saved, entries, index, entry, show } = useCurrent();
+  const choose = useChoose();
+  const textLimit = Math.round(useWindowDimensions().height * 0.34);
+  if (!view || !set || !entry) return null;
+  const { item } = entry;
+  const go = (key: string) => show({ setId: set.id, mode: 'question', key });
+  return (
+    <VStack alignment="leading" spacing={12} modifiers={card()}>
+      <HStack spacing={8}>
+        {index > 0 ? <IconButton symbol="chevron.left" label="Previous question" id="decisions-previous" onPress={() => go(entries[index - 1]!.key)} /> : null}
+        <Button onPress={() => show({ setId: set.id, mode: 'answers' })} modifiers={[buttonStyle('glass'),
+          accessibilityLabel(`Question ${index + 1} of ${entries.length}. See your answers`), accessibilityIdentifier('decisions-position')]}>
+          <HStack spacing={5} modifiers={[frame({ height: 22 })]}>
+            <UIText modifiers={[font({ size: 14, weight: 'medium' })]}>{`${index + 1} of ${entries.length}`}</UIText>
+            <Image systemName="chevron.down" size={10} />
+          </HStack>
+        </Button>
+        <Spacer />
+        {item.taskId || item.detail ? <IconButton symbol="info" label="Details" id="decisions-info" onPress={() => show({ ...view, detail: true })} /> : null}
+        <IconButton symbol="xmark" label="Close" id="decisions-hide" onPress={() => show(undefined)} />
+      </HStack>
+      <Capped content={entry.key} limit={textLimit} spacing={12}>
+        <UIText modifiers={[font({ size: 20, weight: 'bold' }), whole()]}>{item.title}</UIText>
+        {item.reason ? <UIText modifiers={[font({ size: 15 }), secondary(), whole()]}>{item.reason}</UIText> : null}
+        {item.warning ? <Warning text={item.warning} scheme={scheme} /> : null}
+      </Capped>
+      <VStack spacing={0} modifiers={[padding({ top: 4 })]}>
+        <Choices entry={entry} saved={saved} onChoose={choose} prefix="decisions" />
+      </VStack>
+    </VStack>
+  );
+}
+
+/** Every question with its answer, and the one button that sends them. */
+function AnswersCard({ scheme }: { scheme: Scheme }) {
+  const { conversation, onSubmit, ready } = React.useContext(Chat);
+  const { set, saved, entries, show } = useCurrent();
+  const busy = useDecisionStore(state => !!state.running[set?.id ?? '']);
+  const queryClient = useQueryClient();
+  const [problem, setProblem] = React.useState<string>();
+  const listLimit = Math.round(useWindowDimensions().height * 0.32);
+  if (!set) return null;
+  const sendable = !saved.sent || !!saved.unsent;
+
+  // Close the tasks first, then report. Each result is saved as it happens, so leaving halfway
+  // forgets nothing, and nothing is sent unless every close succeeded.
+  const send = () => useDecisionStore.getState().run(set.id, async () => {
+    if (!onSubmit) return;
+    const stopped = accountGuard();
+    const current = () => savedFor(useDecisionStore.getState().saved, set.id);
+    setProblem(undefined);
+    const blocked = await ready?.();
+    if (blocked) { setProblem(blocked); return; }
+    const changes = pendingChanges(set, current().state);
+    let failed = false;
+    try {
+      for (const change of changes) {
+        try {
+          const result = await applyDecisionChange(change, taskApi, stopped);
+          if (!result) return;
+          useDecisionStore.getState().update(set.id, saving => ({ ...saving,
+            state: { ...saving.state, applied: [...saving.state.applied, change.key] },
+            failed: without(saving.failed, change.key),
+            before: result.before ? { ...saving.before, [change.key]: result.before } : saving.before }));
+        } catch (error) { failed = true; fail(set.id, change.key, error); }
+      }
+    } finally { if (changes.length) void queryClient.invalidateQueries(); }
+    if (failed || stopped()) return;
+    onSubmit(decisionReport(set, current().state));
+    useDecisionStore.getState().update(set.id, saving => ({ ...saving, sent: true, unsent: false }));
+    if (useDecisionStore.getState().views[conversation]?.setId === set.id) show(undefined);
+  });
+
+  return (
+    <VStack alignment="leading" spacing={8} modifiers={card()}>
+      <HStack>
+        <UIText modifiers={[font({ size: 20, weight: 'bold' })]}>Your answers</UIText>
+        <Spacer />
+        <IconButton symbol="xmark" label="Close" id="decisions-hide" onPress={() => show(undefined)} />
+      </HStack>
+      <Capped content={set.id} limit={listLimit} spacing={0}>
+        {entries.map((entry, index) => {
+          const answer = decisionAnswer(entry, saved.state);
+          const label = answer?.label ?? 'Not answered';
+          const failure = saved.failed[entry.key];
+          return (
+            <React.Fragment key={entry.key}>
+              {index ? <Divider /> : null}
+              <Button onPress={() => show({ setId: set.id, mode: 'question', key: entry.key })} modifiers={[buttonStyle('plain'), disabled(busy),
+                accessibilityLabel([entry.item.title, label, failure].filter(Boolean).join('. ')), accessibilityIdentifier(`decisions-row-${entry.key}`)]}>
+                <VStack alignment="leading" spacing={2} modifiers={[frame({ maxWidth: Infinity, minHeight: 40, alignment: 'leading' }), contentShape(shapes.rectangle())]}>
+                  <HStack alignment="firstTextBaseline" spacing={10}>
+                    <UIText modifiers={[font({ size: 15 }), lineLimit(1)]}>{entry.item.title}</UIText>
+                    <Spacer minLength={8} />
+                    <UIText modifiers={[font({ size: 15, weight: 'semibold' }), sendable && answer?.closes ? foregroundStyle(ACCENT) : secondary(),
+                      multilineTextAlignment('trailing'), whole()]}>{label}</UIText>
+                    <Image systemName="chevron.right" size={11} modifiers={[foregroundStyle({ type: 'hierarchical', style: 'tertiary' })]} />
+                  </HStack>
+                  {failure ? <UIText modifiers={[font({ size: 13 }), foregroundStyle(warningColor(scheme)), whole()]}>{failure}</UIText> : null}
+                </VStack>
+              </Button>
+            </React.Fragment>
+          );
+        })}
+      </Capped>
+      {problem ? <Warning text={problem} scheme={scheme} /> : null}
+      {sendable ? (
+        <Wide prominent id="decisions-send" label={decisionSendLabel(set, saved.state)} busy={busy}
+          off={busy || !answeredCount(set, saved.state)} onPress={() => void send()} />
+      ) : null}
+    </VStack>
+  );
+}
+
+/** The card above the composer, or what stands in for it while the person types or reads a reply. */
+export function DecisionDock({ scheme, keyboardUp }: { scheme: Scheme; keyboardUp: boolean }) {
+  const { composerRef, onOpen } = React.useContext(Chat);
+  const { view, set, entries, index, entry, show } = useCurrent();
+  if (!view || !set || !entry) return null;
+
+  if (view.mode === 'back') {
+    const label = `Back to question ${index + 1} of ${entries.length}`;
+    return (
+      <HStack spacing={8} modifiers={[frame({ maxWidth: Infinity }), padding({ horizontal: 8, bottom: 8 })]}>
+        <Button onPress={() => { composerRef?.current?.dismissKeyboard(); onOpen?.(); show({ ...view, mode: 'question' }); }}
+          modifiers={[buttonStyle('glass'), accessibilityLabel(label), accessibilityIdentifier('decisions-back')]}>
+          <HStack spacing={8} modifiers={[frame({ minHeight: 26 })]}>
+            <UIText modifiers={[font({ size: 15, weight: 'semibold' })]}>{label}</UIText>
+            <Image systemName="chevron.up" size={11} />
+          </HStack>
+        </Button>
+        <IconButton symbol="xmark" label="Close" id="decisions-hide" onPress={() => show(undefined)} />
+      </HStack>
+    );
+  }
+
+  // There is no room for a card above the keyboard. A question leaves a quote of itself, because
+  // what is typed goes with it.
+  if (keyboardUp) {
+    if (view.mode !== 'question') return null;
+    return (
+      <HStack spacing={10} modifiers={[padding({ horizontal: 14, vertical: 10 }),
+        glassEffect({ glass: { variant: 'regular' }, shape: 'roundedRectangle', cornerRadius: 22 }), padding({ horizontal: 8, bottom: 8 })]}>
+        <RoundedRectangle cornerRadius={2} modifiers={[foregroundStyle(ACCENT), frame({ width: 3, height: 34 })]} />
+        <VStack alignment="leading" spacing={1}>
+          <UIText modifiers={[font({ size: 12, weight: 'medium' }), foregroundStyle(ACCENT)]}>Asking about</UIText>
+          <UIText modifiers={[font({ size: 14 }), lineLimit(2), whole()]}>{entry.item.title}</UIText>
+        </VStack>
+        <Spacer minLength={4} />
+        <IconButton symbol="xmark" label="Ask without this question" id="decisions-unquote" onPress={() => show(undefined)} />
+      </HStack>
+    );
+  }
+
+  return view.mode === 'answers' ? <AnswersCard key={set.id} scheme={scheme} /> : <QuestionCard scheme={scheme} />;
+}
+
+/** The full task, with the same choices floating over the text. */
+function Detail({ scheme }: { scheme: Scheme }) {
+  const { view, saved, entries, index, entry, show } = useCurrent();
+  const choose = useChoose();
+  const taskId = entry?.item.taskId;
+  const task = useQuery({ queryKey: ['decision-task', taskId], queryFn: () => tasksApi.get(taskId!), enabled: !!taskId });
+  const comments = useQuery({ queryKey: ['decision-comments', taskId], queryFn: () => commentsApi.list(taskId!), enabled: !!taskId });
+  if (!view || !entry) return null;
+  const { item } = entry;
+  const close = () => show({ ...view, detail: false });
+  return (
+    <ZStack alignment="bottom">
+      <VStack spacing={0}>
+        <HStack modifiers={[padding({ top: 18, horizontal: 18, bottom: 8 })]}>
+          <UIText modifiers={[font({ size: 17, weight: 'semibold' })]}>{`${index + 1} of ${entries.length}`}</UIText>
+          <Spacer />
+          <IconButton symbol="xmark" label="Close details" id="decisions-detail-dismiss" onPress={close} />
+        </HStack>
+        <ScrollView>
+          <VStack alignment="leading" spacing={12} modifiers={[padding({ horizontal: 18, bottom: 150 }), leading()]}>
+            <UIText modifiers={[font({ size: 22, weight: 'bold' })]}>{task.data?.title ?? item.title}</UIText>
+            {task.data ? <UIText modifiers={[font({ size: 13 }), secondary()]}>{`Status: ${task.data.status.replace('_', ' ')}`}</UIText> : null}
+            {item.reason ? <UIText modifiers={[font({ size: 15 })]}>{item.reason}</UIText> : null}
+            {item.warning ? <Warning text={item.warning} scheme={scheme} /> : null}
+            {item.detail ? <UIText modifiers={[font({ size: 15 })]}>{item.detail}</UIText> : null}
+            {taskId && task.isPending ? <ProgressView /> : null}
+            {task.isError || comments.isError ? <>
+              <UIText modifiers={[font({ size: 14 }), secondary()]}>Couldn’t load the whole task.</UIText>
+              <Wide id="decisions-retry" label="Try again" onPress={() => { void task.refetch(); void comments.refetch(); }} />
+            </> : null}
+            {task.data ? <>
+              <UIText modifiers={[font({ size: 13 }), secondary()]}>Description</UIText>
+              <UIText modifiers={[font({ size: 15 })]}>{task.data.description?.trim() || 'No description.'}</UIText>
+            </> : null}
+            {comments.data ? <>
+              <UIText modifiers={[font({ size: 13 }), secondary()]}>{comments.data.length ? 'Comments' : 'No comments.'}</UIText>
+              {comments.data.map(comment => <UIText key={comment.id} modifiers={[font({ size: 15 })]}>{comment.content}</UIText>)}
+            </> : null}
+            {task.data ? (
+              <Wide id="decisions-open-task" label="Open full task" onPress={() => {
+                const opened = task.data;
+                close();
+                // Wait for this sheet to leave before the task sheet is presented.
+                setTimeout(() => useSheetStore.getState().openSheet(opened), 450);
+              }} />
+            ) : null}
+          </VStack>
+        </ScrollView>
+      </VStack>
+      <VStack spacing={0} modifiers={[padding({ horizontal: 16, bottom: 24 })]}>
+        <Choices entry={entry} saved={saved} onChoose={choose} prefix="decisions-detail" />
+      </VStack>
+    </ZStack>
+  );
+}
+
+export function DecisionDetails({ scheme }: { scheme: Scheme }) {
+  const { view, entry, show } = useCurrent();
+  const shown = !!entry && view?.mode === 'question' && !!view.detail;
+  return (
+    <BottomSheet isPresented={shown} onIsPresentedChange={(presented) => { if (!presented && view?.detail) show({ ...view, detail: false }); }}>
       <Group modifiers={[presentationDetents(['large']), presentationDragIndicator('visible')]}>
-        {sheet === 'detail' ? <Detail scheme={scheme} /> : sheet === 'list' ? <ItemList scheme={scheme} /> : sheet === 'review' ? <Review composerRef={composerRef} /> : <Spacer />}
+        {shown ? <Detail scheme={scheme} /> : <Spacer />}
       </Group>
     </BottomSheet>
   );

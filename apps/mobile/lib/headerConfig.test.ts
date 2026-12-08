@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { readdirSync, readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import test from 'node:test';
-import { URL } from 'node:url';
+import { fileURLToPath, URL } from 'node:url';
 import { runInNewContext } from 'node:vm';
 import ts from 'typescript';
 
@@ -32,4 +33,23 @@ test('Android headers use a font name that expo-font registered', () => {
 test('iOS headers keep the PostScript name', () => {
   assert.equal(header('ios').headerTitleStyle.fontFamily, 'DMSans-Bold');
   assert.equal(header('ios').headerLargeTitleStyle.fontFamily, 'DMSans-Bold');
+});
+
+const universal = (OS: 'ios' | 'android') =>
+  load('./ui/universalFont.ts', (name) => (name === '../fonts' ? fonts : { Platform: { OS } }))
+    .UNIVERSAL_FONT;
+
+test('the universal @expo/ui font is named the way each platform looks it up', () => {
+  assert.equal(universal('ios'), 'DMSans-Regular');
+  assert.ok(universal('android') in fonts.FONT_ASSETS, universal('android'));
+});
+
+test('no screen hardcodes a PostScript name, which Android cannot resolve', () => {
+  for (const root of ['../app', '../components']) {
+    const dir = fileURLToPath(new URL(root, import.meta.url));
+    for (const file of readdirSync(dir, { recursive: true, encoding: 'utf8' })) {
+      if (/\.tsx?$/.test(file))
+        assert.doesNotMatch(readFileSync(join(dir, file), 'utf8'), /['"]DMSans-/, file);
+    }
+  }
 });

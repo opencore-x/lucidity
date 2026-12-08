@@ -1,6 +1,6 @@
 import { useBarReserve } from '@/components/tabbar/chrome';
 import * as React from 'react';
-import { View, ActivityIndicator } from 'react-native';
+import { View, ActivityIndicator, useWindowDimensions } from 'react-native';
 import { Stack } from 'expo-router';
 import { Host, ZStack, HStack, List, Section, Text as UIText } from '@expo/ui/swift-ui';
 import { useCollapsingTitle } from '@/lib/collapsingTitle';
@@ -19,6 +19,7 @@ import {
 import { useColorScheme } from '@/hooks/useColorScheme';
 import { layout } from '@/lib/layout';
 import { COLORS } from '@/lib/theme';
+import { useIsLargeScreen, READABLE_CONTENT_WIDTH } from '@/lib/responsive';
 import { UserMenu } from '@/components/user-menu';
 import { HeaderGlassButton } from '@/components/native/HeaderGlassButton';
 import { SwipeableTaskRow } from '@/components/native/SwipeableTaskRow';
@@ -71,6 +72,10 @@ export default function DueTasksScreen() {
   const { isLoading: projectsLoading, refetch: refetchProjects } = useProjects();
   const createTask = useCreateTask();
   const [composing, setComposing] = React.useState(false);
+  const { width: windowWidth } = useWindowDimensions();
+  const largeScreen = useIsLargeScreen();
+  // Center the list + composer into a readable column on a wide iPad; no-op on a phone (#304).
+  const gutter = largeScreen ? Math.max(0, (windowWidth - READABLE_CONTENT_WIDTH) / 2) : 0;
 
   const isLoading = tasksLoading || projectsLoading;
 
@@ -173,7 +178,10 @@ export default function DueTasksScreen() {
               keyboard avoidance still floats the bottom-aligned composer above the keyboard. */}
           <ZStack
             alignment="bottom"
-            modifiers={[frame({ maxWidth: Infinity, maxHeight: Infinity })]}>
+            modifiers={[
+              frame({ maxWidth: Infinity, maxHeight: Infinity }),
+              padding({ horizontal: gutter }),
+            ]}>
             <List
               modifiers={[
                 ...(scrollModifier ? [scrollModifier] : []),

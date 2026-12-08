@@ -973,8 +973,8 @@ needs a mic tap to land inside the window, so it presents as "voice crashes some
 capture under the lock *before* the first `await`, and clear it under that same lock in teardown —
 an unlocked write races the very flag the claim depends on. Generalise: in any `async` Swift, state
 read for a mutual-exclusion decision must be claimed atomically before the first suspension point,
-not merely tested. Fixed in `b7b6da5`; the same fix still needs porting to the public
-`expo-parakeet-stt` (#381).
+not merely tested. Fixed in `c687483`, and ported to the public `expo-parakeet-stt` the same day,
+3 August 2026 (`2ea99a5` there, #381).
 
 **"The app crashes on the Code chat screen after a message" was NOT our code — it is
 `react-native-worklets` 0.10.0, and 0.10.1 fixes it.** Symptom: the app disappears intermittently,

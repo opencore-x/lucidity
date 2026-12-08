@@ -63,3 +63,28 @@ Not built yet: swiping the card, Android, a typed message that changes a card, a
 Desktop has the same flow, with keys 1 to 3, S, U and L while the card has focus. Its review covers every group in the set, while the phone reviews one group at a time. It is dark only, like the rest of the desktop app.
 
 Nothing has been seen running on a phone or simulator. Desktop was checked in a browser against fixtures (`apps/desktop/scripts/decision-check.mjs`), not in the installed app.
+
+## Round 4, 8 December 2026
+
+Testing the built cards on a phone, the owner called the design thinking "very amateurish": some actions looked like buttons and some like text, the names did not make sense, and the UI had grown complicated. They asked for less UI, better UX and thinking from the user's side.
+
+The worst part was behind the screen. Apply only completed tasks, so a Yes or No never reached the agent unless the person found "Add report to message" and sent it.
+
+`v4/` is a static SwiftUI study of a smaller flow, rendered on an iPhone 14 Pro simulator with `v4/render.sh`. It is a proposal. Nothing in it is approved or in the app.
+
+- `1-entry.png`: one button in the reply, Answer.
+- `2-question.png` and `5-task.png`: back, a position button that opens the list, details when there is more to read, close, and the three equal choices. Every action looks like a button.
+- `3-asking.png`: no Ask button. Typing keeps the question quoted above the composer.
+- `6-back.png`: one button back to the question after the reply.
+- `4-answers.png`: one Send that returns the answers to the agent and closes only the tasks it names.
+
+It drops Review, Resume, Read more, Ask about this, Undo last, Apply, Add report to message and the review sheet.
+
+## Built again, 8 December 2026
+
+The owner said the study "looks better", so `v4/SPEC.md` was built for iPhone and desktop. It replaces everything above about the review sheet, Apply, the resume bar, the separate list and the desktop U and L keys. Desktop keeps 1 to 3, S and Escape.
+
+The iPhone screens were walked in a simulator with `apps/mobile/scripts/decision-preview`: the reply block, questions with and without details, long choice labels, asking and the way back, the answers, Send, Reopen and the details sheet. Dark appearance only, on an iPhone 14 Pro size. That walk found a ticked "Close task" breaking onto two lines, now fixed. Desktop was walked in a browser (`apps/desktop/scripts/decision-check.mjs`). Neither has been used on the owner's phone or in the installed desktop app.
+
+Two limits remain. A report the computer later refuses still counts as sent, and the agent is not told when someone reopens a task.
+
