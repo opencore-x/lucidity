@@ -255,6 +255,31 @@ describe('a removed organization member', { skip: !hasDb && 'set TEST_DATABASE_U
     assert.deepEqual(seeded, [ALICE.id]);
   });
 
+  for (const [name, remove] of [
+    ['an admin deletes their membership', () => ok(alice('DELETE', `/api/organizations/${org}/members/${BOB.id}`))],
+    ['they leave', () => ok(bob('POST', `/api/organizations/${org}/leave`))],
+    ['an admin deletes it while they are suspended', async () => {
+      await suspend();
+      await ok(alice('DELETE', `/api/organizations/${org}/members/${BOB.id}`));
+    }],
+  ] as const) {
+    test(`loses the same access when ${name}`, async () => {
+      await remove();
+      for (const item of [mine, shared]) {
+        await refused('GET', `/api/projects/${item.project}`);
+        await refused('PATCH', `/api/tasks/${item.task}`, { title: 'Taken' });
+      }
+      assert.deepEqual(
+        (await ok(bob('GET', '/api/projects'))).map((row: { id: string }) => row.id),
+        [personal.project],
+      );
+      const left = (
+        await db.execute(`SELECT project_id FROM task_sync_project_access WHERE user_id = '${BOB.id}'`)
+      ).rows.map((row) => row.project_id);
+      assert.deepEqual(left, [personal.project]);
+    });
+  }
+
   // Personal means the creator's alone, so the move would hand it back to them.
   for (const [state, remove] of [
     ['suspended', () => suspend()],
