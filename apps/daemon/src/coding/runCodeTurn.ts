@@ -227,7 +227,7 @@ export async function runCodeTurn(
     } else if (ev.type === 'attachment') {
       await deps.onAttachment?.(ev.attachment);
       send({ ...ev, requestId: req.id });
-    } else if (ev.type === 'tool_call' || ev.type === 'decisions' || ev.type === 'compaction') {
+    } else if (ev.type === 'tool_call' || ev.type === 'decisions' || ev.type === 'compaction' || ev.type === 'retry') {
       send({
         ...ev,
         requestId: req.id,

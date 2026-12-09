@@ -911,6 +911,19 @@ test('a reply recovered by reconnecting is not credited to the watchdog', async 
   assert.equal(autoIncidents(socket()).length, 0);
 });
 
+test('a provider retry reaches the turn, counts as life, and an unreadable one is ignored', async () => {
+  const { client, socket } = await makeClient({ firstTokenTimeoutMs: 20, lostGraceMs: 10_000 });
+  socket().open();
+  const seen: unknown[] = [];
+  const id = client.ask('hi', { ...NOOP, onRetry: (retry, seq) => seen.push([retry, seq]) });
+  socket().message({ type: 'retry', requestId: id, attempt: 'eight', maxRetries: 10, retryInMs: 39_000, seq: 1 });
+  socket().message({ type: 'retry', requestId: id, attempt: 8, maxRetries: 10, retryInMs: 39_000, kind: 'connection', provider: 'claude', seq: 2 });
+  await tick(60); // longer than the first-token clock, which a retrying provider must not trip
+  assert.deepEqual(seen, [[{ attempt: 8, maxRetries: 10, retryInMs: 39_000, kind: 'connection', provider: 'claude' }, 2]]);
+  assert.notEqual(turn(client, id)!.state, 'lost');
+  client.close();
+});
+
 test('nothing is asked while the computer is out of the room', async () => {
   const { client, socket } = await makeClient();
   socket().open();

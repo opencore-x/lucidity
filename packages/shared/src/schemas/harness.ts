@@ -1028,6 +1028,17 @@ export const HarnessStreamEventSchema = z.discriminatedUnion('type', [
     requestId: z.uuidv7(),
     repoId: z.string(),
   }),
+  // The provider is retrying a failed request by itself. Advisory, and logged like any other
+  // frame so a desktop that is reopened mid-retry still shows it.
+  z.object({
+    type: z.literal('retry'),
+    requestId: z.uuidv7(),
+    attempt: z.number().int().positive(),
+    maxRetries: z.number().int().positive(),
+    retryInMs: z.number().int().nonnegative(),
+    kind: z.enum(PROVIDER_ERROR_KINDS).optional(),
+    provider: z.enum(['claude', 'codex']).optional(),
+  }),
   z.object({
     type: z.literal('error'),
     requestId: z.uuidv7(),

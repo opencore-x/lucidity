@@ -4,7 +4,7 @@ import { FileUploadReceiptSchema, type FileUploadCommand, type FileUploadReceipt
 import { WorkspaceSnapshotSchema, type WorkspaceSnapshot as WorkspaceUpdateSnapshot, CodingProgressSchema, type CodingProgress } from '@lucidity/shared';
 import { attachmentPayload } from './attachmentPayload';
 import { ArtifactSchema, type Artifact } from '@lucidity/shared';
-import { DecisionSetSchema, type DecisionSet } from '@lucidity/shared';
+import { DecisionSetSchema, providerRetryFromFrame, type DecisionSet, type ProviderRetry } from '@lucidity/shared';
 import type { DiffChanges } from './diffChanges';
 import { perf } from './perfMeter';
 import {
@@ -221,6 +221,8 @@ export interface AskCallbacks {
   onAutomations?: (snapshot: AutomationSnapshot) => void;
   onTiming?: (frame: import('@lucidity/shared').TurnTimingFrame) => void;
   onCompaction?: (phase: 'start' | 'end', seq?: number) => void;
+  /** The provider is retrying a failed request by itself. Never sent by an older computer. */
+  onRetry?: (retry: ProviderRetry, seq?: number) => void;
   onQueueState?: (state: 'queued' | 'running', seq?: number, held?: { blockedBy?: string; message?: string }) => void;
   onControl?: (result: { accepted: boolean; message?: string }) => void;
   onModels?: (models: AgentModelOption[]) => void;
@@ -382,13 +384,14 @@ function asStreamEvent(m: Record<string, unknown>): HarnessStreamEvent | null {
   const t = m.type;
   if (t === 'coding_progress' && !CodingProgressSchema.safeParse(m.progress).success) return null;
   if (t === 'compaction' && m.phase !== 'start' && m.phase !== 'end') return null;
+  if (t === 'retry' && !providerRetryFromFrame(m)) return null;
   if (t === 'attachment' && !ChatAttachmentSchema.safeParse(m.attachment).success) return null;
   if (t === 'decisions' && !DecisionSetSchema.safeParse(m.set).success) return null;
   if (t === 'accepted' && !HarnessStreamEventSchema.safeParse(m).success) return null;
   if (t === 'artifact' && !ArtifactSchema.safeParse(m.artifact).success) return null;
   if (
     typeof m.requestId === 'string' &&
-    (t === 'compaction' || t === 'accepted' ||
+    (t === 'compaction' || t === 'retry' || t === 'accepted' ||
       t === 'queue_state' ||
       t === 'session' ||
       t === 'approval_request' ||
@@ -1879,6 +1882,11 @@ export class LucidRoomClient {
     if (ev.type === 'compaction') {
       this.clearTimeout(ev.requestId);
       cb.onCompaction?.(ev.phase, seq);
+    } else if (ev.type === 'retry') {
+      // The provider is alive and waiting to try again, so this is not a silent turn.
+      this.clearTimeout(ev.requestId);
+      const retry = providerRetryFromFrame(ev);
+      if (retry) cb.onRetry?.(retry, seq);
     } else if (ev.type === 'queue_state') {
       this.clearTimeout(ev.requestId);
       cb.onQueueState?.(ev.state, seq, { blockedBy: ev.blockedBy, message: ev.message });

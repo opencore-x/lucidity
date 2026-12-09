@@ -550,6 +550,12 @@ export class ClaudeAgentExecutor implements AgentExecutor {
             yield { type: 'compaction', phase: active ? 'start' : 'end' };
           }
         }
+        if (event.type === 'system' && event.subtype === 'api_retry') {
+          // No HTTP status means no response came back at all, which is a connection problem.
+          const kind = event.error_status === null ? 'connection' : claudeErrorKind(event.error);
+          yield { type: 'retry', attempt: event.attempt, maxRetries: event.max_retries, retryInMs: event.retry_delay_ms,
+            ...(kind ? { kind } : {}), provider: 'claude' };
+        }
         if (event.type === 'system' && event.subtype === 'compact_boundary') {
           compacted = true;
           if (compacting) {

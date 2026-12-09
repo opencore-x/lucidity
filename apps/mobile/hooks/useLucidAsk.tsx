@@ -1,4 +1,5 @@
 import { withAttachment, withDecisions, type ChatAttachment, type DecisionSet, type ProviderFailure } from '@lucidity/shared';
+import type { RetryNotice } from '@/lib/retryStatus';
 import { hasTurnBody, needsReplyRecovery, restoreCachedTurn } from '@/lib/turnRecovery';
 import { applyTurnTiming } from '@lucidity/shared';
 import { attachmentEcho } from '@/lib/attachmentPayload';
@@ -85,6 +86,8 @@ export interface AskMessage {
   role: 'user' | 'lucid' | 'notice';
   text: string;
   compacting?: boolean;
+  /** The provider is retrying a failed request. Shown under the orb only while it is the latest frame. */
+  retrying?: RetryNotice;
   startedAt?: number;
   finishedAt?: number;
   /** App context carried with a Fast AI request, retained for retries and provider switches. */
@@ -645,6 +648,10 @@ function useLucidAskState() {
         onCompaction: (phase, seq) => {
           flush();
           patch(m => ({ ...m, compacting: phase === 'start', state: 'streaming', lastSeq: seq ?? m.lastSeq }));
+        },
+        onRetry: (retry, seq) => {
+          flush();
+          patch(m => ({ ...m, state: 'streaming', lastSeq: seq ?? m.lastSeq, retrying: { ...retry, at: Date.now(), seq: seq ?? m.lastSeq } }));
         },
         onQueueState: (state, seq, held) => {
           if (state === 'running') runningRef.current[session] = lucidId;
