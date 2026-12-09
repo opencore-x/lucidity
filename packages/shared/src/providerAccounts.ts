@@ -41,6 +41,8 @@ export const ProviderAccountsViewSchema = z.object({
   revision: z.number().int().nonnegative(),
   accounts: z.array(ProviderAccountSchema),
   routing: ProviderAccountsRoutingSchema,
+  /** Set by computers that can create and store a long-lived sign-in token. Older ones omit it. */
+  tokenSupported: z.boolean().optional(),
   logins: z.array(z.object({
     id: z.string().uuid(), provider, accountId: ProviderAccountIdSchema,
     state: z.enum(['waiting', 'complete', 'failed', 'cancelled', 'expired']),
