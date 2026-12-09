@@ -57,8 +57,6 @@ export function AccountDialog({ account, view, isDefault, computerName, disabled
         {claude && view.tokenSupported && <div className="account-dialog-option"><button className="run-command-button" disabled={disabled || signingIn} aria-expanded={pasting} onClick={() => setPasting(value => !value)}>
           {hasToken ? 'Replace with another token' : 'I already have a token'}
         </button></div>}
-        {!current && <div className="account-dialog-option"><button className="run-command-button" disabled={disabled || signingIn} onClick={() => void send({ action: 'check', provider, accountId })}>Check sign-in</button></div>}
-        {claude && hasToken && <div className="account-dialog-option"><button className="run-command-button" disabled={disabled || signingIn} onClick={() => void send({ action: 'clearToken', accountId })}>Remove token</button></div>}
       </div>
       {pasting && <form className="account-dialog-inline" onSubmit={async event => {
         event.preventDefault();
@@ -67,6 +65,10 @@ export function AccountDialog({ account, view, isDefault, computerName, disabled
         <label>Token<input type="password" autoComplete="off" spellCheck={false} autoFocus value={token} onChange={event => setToken(event.target.value)} placeholder="sk-ant-…" required disabled={disabled} /></label>
         <button className="primary-button" type="submit" disabled={disabled || token.trim().length < 20}>Check and save</button>
       </form>}
+      {(!current || (claude && hasToken)) && <div className="account-dialog-actions">
+        {!current && <button className="run-command-button" disabled={disabled || signingIn} onClick={() => void send({ action: 'check', provider, accountId })}>Check sign-in</button>}
+        {claude && hasToken && <button className="run-command-button" disabled={disabled || signingIn} onClick={() => void send({ action: 'clearToken', accountId })}>Remove token</button>}
+      </div>}
       {current && !claude && <p>This is the Codex login already on {computerName}. Add another account to sign in to a different one.</p>}
     </section>
 
