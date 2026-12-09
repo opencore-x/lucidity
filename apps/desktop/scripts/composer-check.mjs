@@ -5,9 +5,10 @@ import { spawn } from 'node:child_process';
 import { readFile, writeFile, mkdtemp, mkdir, rm } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import path from 'node:path';
-import { RemoteWorkbench } from '../src/workbench.ts';
+import * as workbenchModule from '../src/workbench.ts';
 import { AttachmentStore } from '../../daemon/src/attachments/store.ts';
 
+const { RemoteWorkbench } = workbenchModule.default ?? workbenchModule;
 const chrome = process.argv[2] ?? '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome';
 const dist = path.resolve(process.argv[3] ?? fileURLToPath(new URL('../dist', import.meta.url)));
 const output = fileURLToPath(new URL('../../../.context/composer-check', import.meta.url));
@@ -402,6 +403,37 @@ try {
   };
   const geometry = async () => { const { top, height, sendTop } = await measure(); return { top, height, sendTop }; };
   const inlineDraft = () => evaluate(`[...document.querySelector('.composer-editor p').childNodes].map(n => n.querySelector?.('.composer-image') ? '[image]' : n.textContent).join('')`);
+  const longNamePrefix = `${'W'.repeat(48)}👩‍💻`;
+  for (const [name, label] of [
+    [`${'W'.repeat(46)}.png`, `${'W'.repeat(46)}.png`],
+    [`${longNamePrefix} long screenshot.png`, `${longNamePrefix}…`],
+  ]) {
+    const file = path.join(output, name);
+    await writeFile(file, Buffer.from(fixturePng, 'base64'));
+    await drop([file]);
+    await until(() => evaluate(`!!document.querySelector('.composer-image-name')`));
+    const chip = await evaluate(`(() => {
+      const editor = document.querySelector('.composer-editor');
+      const label = editor.querySelector('.composer-image-name');
+      const remove = label.parentElement.querySelector('button');
+      const wideHeight = label.parentElement.getBoundingClientRect().height;
+      editor.style.maxWidth = '260px';
+      const narrowHeight = label.parentElement.getBoundingClientRect().height;
+      const clipped = label.scrollWidth > label.clientWidth;
+      const removeVisible = remove.getBoundingClientRect().right <= editor.getBoundingClientRect().right;
+      editor.style.removeProperty('max-width');
+      return { label: label.textContent, title: label.title, remove: remove.getAttribute('aria-label'), wideHeight, narrowHeight, clipped, removeVisible };
+    })()`);
+    assert.equal(chip.label, label);
+    assert.equal(chip.title, name);
+    assert.equal(chip.remove, `Remove ${name}`);
+    assert.equal(chip.narrowHeight, chip.wideHeight, 'filename never adds a second line');
+    assert.equal(chip.clipped, true, 'filename ellipsizes in a narrow composer');
+    assert.equal(chip.removeVisible, true, 'the remove button stays inside the composer');
+    await evaluate(`document.querySelector('.composer-image button').click()`);
+    await until(() => evaluate(`!document.querySelector('.composer-image')`));
+  }
+  console.log('PASS: dropped filenames stay on one line, truncate after 50 characters, and retain their full name.');
   const pasteImages = async (count = 1) => evaluate(`(() => {
     const clipboard = new DataTransfer();
     const bytes = Uint8Array.from(atob(${JSON.stringify(fixturePng)}), char => char.charCodeAt(0));

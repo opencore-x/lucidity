@@ -17,7 +17,8 @@ export function installerConfig({ desktop, application, output, electronVersion,
   return {
     appId: windowsTester ? 'com.opencore.lucidity.code.tester' : 'com.opencore.lucidity.code',
     productName: 'Lucidity', electronVersion,
-    executableName: windowsTester ? 'Lucidity Code Tester' : 'Lucidity Code',
+    // NSIS can fall back to matching running Windows apps by executable name.
+    executableName: windowsTester ? 'Lucidity Build' : 'Lucidity Code',
     directories: { app: application, output },
     files: ['dist/**/*', 'dist-main/**/*', 'assets/**/*', 'build.json', 'package.json', 'LICENSE', '!**/*.map', '!**/node_modules/**'],
     // All dependencies are bundled by Vite/esbuild. This hook tells the pinned
@@ -35,7 +36,9 @@ export function installerConfig({ desktop, application, output, electronVersion,
     },
     publish: [{ provider: 'generic', url: url.href, channel }],
     generateUpdatesFilesForAllChannels: false,
-    artifactName: `Lucidity-Code-${windowsTester ? "Tester-" : ""}\${version}-${platform}-\${arch}.\${ext}`,
+    artifactName: platform === 'win32'
+      ? 'Lucidity-Build-${version}-windows-${arch}.${ext}'
+      : 'Lucidity-Code-${version}-darwin-${arch}.${ext}',
     win: {
       target: 'nsis', icon: path.join(desktop, 'assets/icon.ico'),
       verifyUpdateCodeSignature: !unsignedTest,

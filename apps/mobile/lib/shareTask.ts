@@ -8,7 +8,7 @@ export function canShareTask(target: TaskShareTarget): boolean {
 }
 
 export function taskShareUrl(target: TaskShareTarget): string {
-  return `https://lucidity.my${taskSharePath(target)}`;
+  return `https://lucidity.build${taskSharePath(target)}`;
 }
 
 export async function shareTask(target: TaskShareTarget, title = 'Comment in Lucidity') {

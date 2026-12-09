@@ -112,7 +112,7 @@ test('Windows testers have an isolated identity and fixed feed without changing 
   assert.equal(tester.productName, 'Lucidity');
   assert.equal(stable.productName, 'Lucidity');
   assert.equal(stable.executableName, 'Lucidity Code');
-  assert.equal(tester.executableName, 'Lucidity Code Tester');
+  assert.equal(tester.executableName, 'Lucidity Build');
   assert.equal(tester.nsis.shortcutName, 'Lucidity Build (Tester)');
   assert.equal(stable.nsis.shortcutName, 'Lucidity Build');
   assert.equal(tester.nsis.uninstallDisplayName, 'Lucidity Build (Tester)');
@@ -121,7 +121,8 @@ test('Windows testers have an isolated identity and fixed feed without changing 
   assert.equal(tester.publish[0].url, WINDOWS_TESTER_DOWNLOADS);
   assert.equal(tester.publish[0].channel, 'tester-win32-x64');
   assert.equal(tester.win.verifyUpdateCodeSignature, false);
-  assert.match(tester.artifactName, /Lucidity-Code-Tester/);
+  assert.equal(tester.artifactName, 'Lucidity-Build-${version}-windows-${arch}.${ext}');
+  assert.equal(tester.artifactName, stable.artifactName);
   assert.equal(updateMetadataName('win32', 'x64', true), 'tester-win32-x64.yml');
   for (const override of [{ unsignedTest: false }, { platform: 'darwin' }, { arch: 'arm64' }, { feed: RELEASE_DOWNLOADS }])
     assert.throws(() => installerConfig({ ...base, unsignedTest: true, windowsTester: true, ...override }), /Windows testers/);

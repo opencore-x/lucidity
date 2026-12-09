@@ -147,8 +147,8 @@ test('tester assembly isolates public assets and cannot enter the stable assembl
   const artifact = JSON.parse(await readFile(path.join(dir, 'artifact.json'), 'utf8'));
   for (const file of artifact.files) {
     let contents = await readFile(path.join(dir, file.path));
-    const next = file.path.replace('Lucidity-Code-', 'Lucidity-Code-Tester-').replace('stable-', 'tester-');
-    if (file.path.endsWith('.yml')) contents = Buffer.from(contents.toString().replaceAll('Lucidity-Code-', 'Lucidity-Code-Tester-'));
+    const next = file.path.replace('Lucidity-Code-1.2.3-win32-', 'Lucidity-Build-1.2.3-windows-').replace('stable-', 'tester-');
+    if (file.path.endsWith('.yml')) contents = Buffer.from(contents.toString().replaceAll('Lucidity-Code-1.2.3-win32-', 'Lucidity-Build-1.2.3-windows-'));
     await writeFile(path.join(dir, next), contents);
     file.path = next; file.sha512 = hash(contents);
   }
@@ -158,6 +158,7 @@ test('tester assembly isolates public assets and cannot enter the stable assembl
   const manifest = await assembleWindowsTester(dir, f.output);
   assert.equal(manifest.tag, 'windows-tester');
   assert.equal(manifest.prerelease, true);
+  assert.equal(manifest.url, 'https://github.com/opencore-x/lucidity-releases/releases/download/windows-tester/Lucidity-Build-1.2.3-windows-x64.exe');
   assert.equal(manifest.assets.length, 3);
   assert.equal((await readdir(f.output)).length, 5);
   assert.ok(manifest.assets.every(f => !f.name.startsWith('stable-')));

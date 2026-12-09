@@ -7,6 +7,7 @@ import {
   and,
   or,
   isNull,
+  isNotNull,
   inArray,
   sql,
 } from '@lucidity/db';
@@ -99,6 +100,30 @@ export async function removedFromOrg(
   organizationId: string | null,
 ): Promise<boolean> {
   return (await orgStanding(userId, organizationId)).removed;
+}
+
+/**
+ * Whether anyone removed from `organizationId` is still named on the project. The
+ * row grants nothing while the organization holds the project, and would again
+ * once it doesn't.
+ */
+export async function namesRemovedMember(
+  projectId: string,
+  organizationId: string,
+): Promise<boolean> {
+  const [row] = await db
+    .select({ id: projectMembers.id })
+    .from(projectMembers)
+    .innerJoin(organizationMembers, eq(organizationMembers.userId, projectMembers.userId))
+    .where(
+      and(
+        eq(projectMembers.projectId, projectId),
+        eq(organizationMembers.organizationId, organizationId),
+        isNotNull(organizationMembers.suspendedAt),
+      ),
+    )
+    .limit(1);
+  return Boolean(row);
 }
 
 /** A project and how `userId` stands to it, before any per-project membership. */

@@ -245,6 +245,8 @@ Keep the composer's quiet rim unchanged when the input is active. The 11 Novembe
 
 Show attached screenshots as boxy chips inline at the cursor in the message text, following the 11 November Conductor screenshot. Use a file-image icon and the full filename, without thumbnails or filename truncation. Text can appear before and after each chip. Keep the model controls below; let chips wrap with the text inside the bounded input instead of adding a separate attachment row. Keep removal and keyboard editing accessible.
 
+The 4 December composer screenshot and feedback supersede the full-filename display. Keep attachment names on one line and cap the visible label at 50 characters, including an ellipsis. Keep the full name available on hover.
+
 Messages sent while the conversation is idle go straight into chat, without briefly appearing in Up next during delivery or startup. Keep the queue for follow-ups behind unfinished work and messages explicitly held by the computer.
 
 ## Desktop interruption recovery, 11 November 2026

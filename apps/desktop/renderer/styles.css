@@ -1141,10 +1141,11 @@ kbd {
   border-right: 1px solid var(--line);
   color: var(--accent);
 }
-.composer-image span {
+.composer-image-name {
   min-width: 0;
-  overflow-wrap: anywhere;
-  white-space: normal;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .composer-image .icon-button {
   flex-shrink: 0;
