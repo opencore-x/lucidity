@@ -35,14 +35,16 @@ test('composer resolves Claude aliases, preserves effort, and isolates late mode
     await act(async () => requests[1]!.resolve([{ id: 'default', resolvedId: 'claude-other', label: 'Default', efforts: [] }]));
     assert.deepEqual(labels(), ['gpt-fixture', 'high'], 'late replies cannot relabel a different provider');
     await update(workspace('one', 'opus', 'high'));
-    assert.equal(requests.length, 2, 'returning to a conversation reuses its catalog');
-    assert.deepEqual(labels(), ['claude-opus-fixture', 'high']);
+    // The workbench caches catalogs and expires them on reload or disconnect, so the composer asks again.
+    assert.deepEqual(requests.slice(2).map(request => request.workspaceId), ['one']);
+    assert.deepEqual(labels(), ['claude-opus-fixture', 'high'], 'the known model stays labelled while the host answers');
     await update(workspace('four', 'default'));
-    await act(async () => requests[2]!.reject(new Error('offline')));
+    await act(async () => requests[3]!.reject(new Error('offline')));
     assert.deepEqual(labels(), ['Claude default', 'auto'], 'unavailable discovery must not invent a concrete model or effort');
     await update(workspace('one', 'opus', 'high'));
     await update(workspace('four', 'default'));
-    await act(async () => requests[3]!.resolve([{ id: 'default', label: 'Default', resolvedId: 'claude-default-fixture', efforts: ['high'], defaultEffort: 'high' }]));
+    assert.deepEqual(requests.slice(4).map(request => request.workspaceId), ['one', 'four']);
+    await act(async () => requests[5]!.resolve([{ id: 'default', label: 'Default', resolvedId: 'claude-default-fixture', efforts: ['high'], defaultEffort: 'high' }]));
     assert.deepEqual(labels(), ['claude-default-fixture', 'auto'], 'catalog recommendations must not replace automatic effort');
   } finally {
     await act(async () => renderer?.unmount());

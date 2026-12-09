@@ -64,7 +64,7 @@ test('repository additions reject remote identities and unavailable or mismatche
   await writeFile(join(directory, 'chat-token'), 'a'.repeat(48));
   let status = 200, host = 'local', calls = 0;
   const client = new LocalWorkspaceReader({ directory, fetch: async (url, options) => {
-    calls++; assert.equal(url, 'http://127.0.0.1:4321/editor/repositories');
+    calls++; assert.equal(url, `http://127.0.0.1:4321/editor/${calls === 4 ? 'repository-scan' : 'repositories'}`);
     assert.equal(options?.redirect, 'error');
     assert.deepEqual(JSON.parse(options?.body as string), { paths: ['/chosen'] });
     return new Response(JSON.stringify({ computerId: host, result: [{ id: 'repo', path: '/chosen' }] }), { status });
@@ -73,6 +73,7 @@ test('repository additions reject remote identities and unavailable or mismatche
   assert.deepEqual(await client.addRepositories('local', ['/chosen']), [{ id: 'repo', path: '/chosen' }]);
   status = 404; await assert.rejects(client.addRepositories('local', ['/chosen']), /Update the daemon/);
   status = 200; host = 'other'; await assert.rejects(client.addRepositories('local', ['/chosen']));
+  status = 404; await assert.rejects(client.addRepositories('local', ['/chosen'], true), /background agent.*scan folders/);
 });
 
 test('setup can refresh a newly installed local identity before the ordinary cache expires', async t => {

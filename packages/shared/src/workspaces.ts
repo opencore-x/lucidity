@@ -145,6 +145,8 @@ export type UnmergedWork = z.infer<typeof UnmergedWorkSchema>;
 
 export const WorkspaceRunSchema = z.object({
   requestId: z.string(), prompt: z.string(),
+  /** A saved linked reply displayed in the sender's transcript without running a turn. */
+  linkedCompletion: z.object({ handoffId: z.uuidv7() }).optional(),
   replyTo: ConversationSourceSchema.optional(),
   agentHandoff: AgentHandoffSchema.optional(),
   fileNames: z.array(z.string().min(1).max(180)).max(6).optional(),

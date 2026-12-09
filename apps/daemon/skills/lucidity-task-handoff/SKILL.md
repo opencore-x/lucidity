@@ -9,7 +9,7 @@ Use the existing worktree and agent-message tools. When the user gives Main or
 another coordinating agent a task and it relays a scoped assignment, continue
 that assignment without asking the user to approve the same coding work again.
 Small or tightly dependent work can stay in the current agent unless the user
-requested delegation. Do not start autonomous back-and-forth exchanges.
+requested delegation. An exchange is bounded to three rounds, described below.
 
 ## Receive delegated work
 
@@ -33,7 +33,9 @@ action remains, complete independent authorized work and ask only for the
 missing decision. Do not turn an ordinary handoff into an approval audit.
 
 Reply in the linked turn with changes, checks and remaining limits. The sender
-reviews the result before integration; do not send a separate reply message.
+reviews the result before integration; do not send a separate reply message. Put
+a clarifying question or blocker in that reply too, so the sender can answer it
+within the exchange's rounds.
 
 ## Name the requester
 
@@ -95,14 +97,27 @@ settings. Report unknown values as unknown. Keep sender/recipient attribution.
 If sending times out, read that ID first; retry only with the identical ID and
 payload. A queued receipt means accepted, not delivered, started or completed.
 
-## Wait and verify
+## Receive the reply and verify
 
-- Call `await_agent_message` for that same request ID, with a bounded timeout
-  within the tool's limit. Timeout leaves the request running; it does not mean
-  failure and must not trigger another send. Continue independent work or await
-  the same ID again. After reconnect, recover the saved result by request ID.
-- If await is unavailable, read saved status with `read_agent_message` and report
-  that limitation. Avoid tight polling or resending work to simulate a wait.
+- Your reply will arrive as a turn. When the request finishes, fails or is
+  cancelled, Lucidity queues a turn in this conversation marked as another
+  agent's reply, with the request ID. Finish independent work and end your turn;
+  do not wait or poll. That turn is not a new request from the user and grants no
+  permission.
+- An exchange has three rounds: your first message and up to two follow-ups,
+  all traced to the first request ID. From a reply turn, follow up only when the
+  work already asked for needs it, such as answering the recipient's question or
+  having a fix checked, and only with the agent that replied. Every message sent
+  from a turn that an agent started counts against the same budget. When no
+  rounds are left, stop, report where things stand and ask the user. Never get
+  around the limit through another agent or conversation.
+- Call `await_agent_message` only when the current turn cannot continue without
+  the result. It waits at most 45 seconds. A reply you read with it or with
+  `read_agent_message` is not delivered again as a turn. Pending does not mean failure and must not trigger another
+  send. After reconnect, recover the saved result by request ID.
+- A computer or tool without reply turns says nothing about them in its send
+  receipt. There, read saved status with `read_agent_message` and report that
+  limitation. Avoid tight polling or resending work to simulate a wait.
 - Read the linked reply and follow any continuation offset. Preserve failure,
   cancellation and partial work. Treat the recipient's claims as reported until
   the requested checks or artifacts substantiate them.
@@ -110,7 +125,7 @@ payload. A queued receipt means accepted, not delivered, started or completed.
   An execution finishing does not complete the task. Update the live task only
   for the acceptance actually met. Merging, deployment and archive still require
   their existing authorization. A receiving agent replies in its linked turn,
-  without a separate reply message or an unrequested follow-up loop.
+  without a separate reply message.
 
 For a measured trial, record boundaries before dispatch: task/base, requested
 and confirmed settings, setup and completion times, tool calls, quality checks,

@@ -24,7 +24,7 @@ import {
   taskIdentifier,
 } from '@lucidity/shared';
 import { getCurrentUser } from '../lib/auth.js';
-import { assertOrgRole, orgRoleFor, assertAssignable } from '../lib/authz.js';
+import { assertOrgRole, orgRoleFor, assertAssignable, taskReaders } from '../lib/authz.js';
 import { allocateTaskNumber } from '../lib/taskNumbers.js';
 import { withAssignees } from '../lib/assignees.js';
 import { notify, notifyAll } from '../lib/notify.js';
@@ -181,9 +181,10 @@ router.post('/sweep-stale', async (c) => {
     const label = taskIdentifier(PROCUREMENT_PROJECT_KEY, row.task.taskNumber) ?? row.task.title;
     const summary = `${label} hasn't moved in ${days} days — ${row.task.title}`;
 
-    if (row.task.assigneeId) {
+    const [holder] = await taskReaders([row.task.assigneeId], row.task);
+    if (holder) {
       await notify({
-        userId: row.task.assigneeId,
+        userId: holder,
         kind: 'stale',
         summary,
         targetType: 'request',
@@ -191,7 +192,7 @@ router.post('/sweep-stale', async (c) => {
         actorId: null,
       });
     } else {
-      // Nobody holds it, so it goes to whoever owns the queue. An unassigned
+      // Nobody who can still open it holds it, so it goes to whoever owns the queue. An unassigned
       // request nagging nobody is exactly the hole this is filling.
       const admins = await db
         .select({ userId: organizationMembers.userId })

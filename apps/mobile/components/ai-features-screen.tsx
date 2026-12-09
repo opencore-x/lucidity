@@ -3,9 +3,10 @@ import { Stack } from 'expo-router';
 import { AI_CONSENT_DISCLOSURE } from '@lucidity/shared';
 import { useAiConsent } from '@/hooks/useAiConsent';
 import { useColorScheme } from '@/hooks/useColorScheme';
+import { UNIVERSAL_FONT } from '@/lib/ui/universalFont';
 import { openPrivacyPolicy } from '@/lib/legalLinks';
 
-const textStyle = { fontFamily: 'DMSans-Regular', fontSize: 16 };
+const textStyle = { fontFamily: UNIVERSAL_FONT, fontSize: 16 };
 
 export default function AiFeaturesScreen() {
   const { colorScheme } = useColorScheme();

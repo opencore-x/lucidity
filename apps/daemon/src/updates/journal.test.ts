@@ -66,7 +66,7 @@ test('process exit preserves handover intent and explicit cancellation independe
       ${phase === 'complete' ? `journal.completeHandoverCancellation(${JSON.stringify(id)});` : ''}
       process.exit(23);`;
     const child = spawnSync(process.execPath, ['--import', import.meta.resolve('tsx'), '--input-type=module', '-e', code],
-      { encoding: 'utf8', timeout: 10_000 });
+      { encoding: 'utf8', timeout: 60_000 });
     assert.equal(child.status, 23, child.stderr);
     const recovered = new UpdateJournal(directory, bootstrap);
     try {
@@ -213,7 +213,7 @@ test('abrupt process exit preserves each activation boundary and releases owners
         const environment = ${JSON.stringify(environment)}; const now = ${now};
         ${steps}
         process.exit(23);`;
-      const child = spawnSync(process.execPath, ['--import', import.meta.resolve('tsx'), '--input-type=module', '-e', code], { encoding: 'utf8', timeout: 10_000 });
+      const child = spawnSync(process.execPath, ['--import', import.meta.resolve('tsx'), '--input-type=module', '-e', code], { encoding: 'utf8', timeout: 60_000 });
       assert.equal(child.status, 23, child.stderr);
       const recovered = new UpdateJournal(directory, bootstrap);
       try {

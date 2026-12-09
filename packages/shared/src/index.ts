@@ -8,6 +8,7 @@ export * from './githubContributions.js';
 export * from './projectCapture.js';
 export * from './taskActivity.js';
 export * from './recurrence.js';
+export * from './reminderActions.js';
 export * from './taskSync.js';
 export * from './vault-search.js';
 export * from './journal-vault.js';
@@ -244,6 +245,7 @@ export {
   NotificationActorSchema,
   UnreadCountSchema,
 } from './schemas/notification.js';
+export { CreateWebhookAutomationSchema, UpdateWebhookAutomationSchema, type WebhookAutomation } from './schemas/webhookAutomation.js';
 
 export {
   AgentProviderSchema,
@@ -481,6 +483,8 @@ export * from './taskSharing.js';
 export * from './workspaceIO.js';
 export * from './fileUploads.js';
 export * from './chatAttachments.js';
+export * from './decisions.js';
+export * from './decisionApply.js';
 export * from './turnTiming.js';
 export * from './agentMessages.js';
 export * from './doctor.js';

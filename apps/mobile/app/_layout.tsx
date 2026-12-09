@@ -138,7 +138,8 @@ function Routes() {
 
   const screens = (
     <>
-      <Stack>
+      {/* Back is a bare chevron everywhere, including on routes nobody declares below. */}
+      <Stack screenOptions={{ headerBackButtonDisplayMode: 'minimal' }}>
         {/* Screens only shown when the user is NOT signed in */}
         <Stack.Protected guard={!isSignedIn}>
           {/* One route for the whole signed-out flow. Sign-up, verify-email, forgot- and
@@ -259,16 +260,30 @@ function Routes() {
               headerTransparent: false,
             }}
           />
+          {/* A citation is a quick look from an answer, so it opens over it and swipes away. */}
+          <Stack.Screen
+            name="recall/source"
+            options={{
+              title: 'Source',
+              presentation: 'formSheet',
+              sheetAllowedDetents: [0.75, 1],
+              sheetGrabberVisible: true,
+              headerLargeTitle: false,
+              headerTransparent: false,
+              headerShadowVisible: false,
+            }}
+          />
           <Stack.Screen name="github-connect" options={{ title: 'Connecting GitHub' }} />
         </Stack.Protected>
 
         {/* Screens outside the guards are accessible to everyone (e.g. not found).
-            The invitation screen HAS to be one of them: its whole reason to exist is
-            that the person opening it may not have an account yet, and putting it
-            behind the signed-in guard would make the link say "sign in to find out
+            The invitation and join-link screens HAVE to be among them: their whole reason
+            to exist is that the person opening one may not have an account yet, and putting
+            them behind the signed-in guard would make the link say "sign in to find out
             what you were invited to". */}
         <Stack.Screen name="coding-activity" options={{ title: 'Coding session' }} />
         <Stack.Screen name="invite/[token]" options={{ title: 'Invitation' }} />
+        <Stack.Screen name="join/[token]" options={{ title: 'Join' }} />
         <Stack.Screen name="task/[id]" options={{ title: 'Shared task', headerBackButtonDisplayMode: 'minimal' }} />
       </Stack>
 

@@ -245,6 +245,8 @@ Keep the composer's quiet rim unchanged when the input is active. The 11 Novembe
 
 Show attached screenshots as boxy chips inline at the cursor in the message text, following the 11 November Conductor screenshot. Use a file-image icon and the full filename, without thumbnails or filename truncation. Text can appear before and after each chip. Keep the model controls below; let chips wrap with the text inside the bounded input instead of adding a separate attachment row. Keep removal and keyboard editing accessible.
 
+The 4 December composer screenshot and feedback supersede the full-filename display. Keep attachment names on one line and cap the visible label at 50 characters, including an ellipsis. Keep the full name available on hover.
+
 Messages sent while the conversation is idle go straight into chat, without briefly appearing in Up next during delivery or startup. Keep the queue for follow-ups behind unfinished work and messages explicitly held by the computer.
 
 ## Desktop interruption recovery, 11 November 2026
@@ -336,3 +338,18 @@ public website. Brief mentions of durable memory, continuing tasks across
 devices, automations and webhooks belong in the existing copy for now; dedicated
 feature sections remain future work. Availability claims must match the released
 feature, with coming-soon wording where implementation is not established.
+
+## Decision cards in chat, 7 December 2026
+
+These are the owner's choices for deciding a batch of suggestions from mobile chat, made while reviewing the [wireframes](../.claude/design/decision-cards/README.md). The cards were then built; no visual treatment has been approved.
+
+- A summary in the conversation comes first. Its button opens one card at a time over the chat.
+- Offer a read more action that opens the full task, a way to skip, and a close button for the cards.
+- The input box takes any other decision. A typed question tucks the card away so the answer reads in chat.
+- Changes apply at the end.
+- Keep a list view for large groups. The owner's reason for reviewing each item: “deleting or completing each task is need an oversight in most teams as the tasks are super important sometimes”.
+
+The owner expects more interactive chat UI like this, so design these pieces for reuse by other surfaces.
+
+**8 December correction, after testing on the phone:** the owner rejected the built cards' design as “very amateurish”. “Some buttons are like buttons some are like text, the new button names doesn’t make a lot of sense. We are complicating the ui a lot, we should reduce the ui and just keep the focus on better UX. Be More thoughtful by stepping in the shoes of a user.” Give actions one consistent button treatment, use names a person understands without learning the feature, and remove controls before adding them. The owner then saw the [round 4 study](../.claude/design/decision-cards/README.md) and said it “looks better”. The built screens still await their review on the phone.
+

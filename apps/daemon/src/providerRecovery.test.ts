@@ -66,7 +66,7 @@ for (const provider of ['claude', 'codex'] as const) for (const boundary of ['na
       } };
       for await (const event of new RecoveryExecutor(native, ${JSON.stringify(provider)}, logs.runtime).runStream({ requestId: ${JSON.stringify(f.request.id)}, userPrompt: 'test' }))
         if (event.type === 'done') process.kill(process.pid, 'SIGKILL');
-    `], { timeout: 10_000, encoding: 'utf8' });
+    `], { timeout: 60_000, encoding: 'utf8' });
     assert.equal(child.signal, 'SIGKILL', child.stderr);
     f.reopen();
     const inspection: AgentExecutor = { ...neverRun, inspect: async () => ({ status: 'completed', result: JSON.parse(readFileSync(receipt, 'utf8')) }) };

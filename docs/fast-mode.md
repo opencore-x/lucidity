@@ -19,14 +19,20 @@ Read on the phone, in 1 to 3 ms.
 
 | Said | Does |
 | --- | --- |
-| "open projects", "take me to my milestones please", "go home" | Goes to that screen |
-| "open voice settings", "settings voice", "open organization settings" | A screen inside another, by its name or with its parent's |
+| "open projects", "take me to my milestones please", "go home", "get to the inbox" | Goes to that screen |
+| "open voice settings", "settings voice", "open organization settings", "open API" (the API key screen) | A screen inside another, by its name or with its parent's |
 | "open Lucidity", "open the Q3 launch milestone", "open nucleus soft" | A project or milestone by name, misheard names repaired first |
 | "open Neucleosoft procurement", "standups for OpenCore" | A place that belongs to an organization |
 | "open the first task", "the second one", "open the last project" | Counted on the screen, top to bottom |
 | "go back", "back to the previous screen" | Out of the task sheet a level first, then back a screen |
 
 Going somewhere closes an open task sheet first. The sheet covers every screen, so on 2026-09-26 "Dashboard" changed the screen behind it and looked like nothing had happened.
+
+## Searching tasks by a word
+
+"show me the task that has SST in it", "show the tasks that have Vande Bharat in them". Read on the phone (`taskSearchWords`): it opens Tasks with the words in the search bar, and nothing is picked, opened or changed. "open the second one" then counts the results, as on any list. The words are searched as heard, without name repair, so "SST" and "SSD" stay different.
+
+Only "show (me) the task(s) that has/have ... in it/them". Words that describe a task ("comments", "a due date", "the most subtasks", "high priority") and more than six words go to Jev, as does "show me the SST task", which may mean one particular task. With more after the search ("... and mark it done") the whole sentence goes to Jev, since the phone has picked no task for "it". The results are the Tasks screen's own: top-level tasks only, matched on title, description, number and comments.
 
 ## Adding
 
@@ -40,17 +46,17 @@ With a task open in its sheet, "it", "this" and "the task" mean that task. All o
 | --- | --- |
 | "make it due Friday", "push it to next monday", "remove the due date" | Due date |
 | "move it to Lucidity", "put this in the inbox" | Project |
-| "mark it done", "reopen it", "start working on it" | Done, reopened, in progress |
+| "mark it done", "reopen it", "open it again", "start working on it" | Done, reopened, in progress |
 | "mark it blocked", "put it on hold", "unblock it" | Blocked, deferred, pending |
 | "delete this task" | Moves to Trash; Undo restores it |
-| "close the task" | Closes the sheet |
+| "close the task", "close it down" | Closes the sheet |
 | "add a comment saying the plumber comes at 5", "comment: looks good" | Comment, in the words said |
 | "add a subtask call the hotel", "add subtasks pack, book flights and call the hotel" | One subtask, or one per item when "subtasks" is plural |
 | "rename it to Book the Vande Bharat", "change the title to ...", "call it ..." | Title |
 | "add a description take the 6 AM train" | Writes one, or adds to the end of the one there |
 | "change the description to ...", "add ... to the description", "clear the description" | Replaces, appends, clears |
 | "make it high priority", "mark it urgent", "priority 3", "it's low priority" | Priority |
-| "make it repeat weekly", "make it a monthly task", "stop repeating it" | Repeat |
+| "make it repeat weekly", "this should repeat yearly", "make it a monthly task", "stop repeating it" | Repeat |
 | "remind me tomorrow at 9", "remind me in 30 minutes" | One-time reminder |
 | "remind me the day before at 10pm", "remind me two days before at 22:00" | Reminder rule for every occurrence of a repeating task |
 | "remove the reminder" | Clears both one-time and repeating reminders; Undo restores both |
@@ -67,7 +73,7 @@ Leaving the words out asks for them, and the next words answer: "add a comment" 
 
 ## With no task open
 
-The edits above said without naming a task ("add a comment saying ...", "mark it blocked") need a task to land on, and with none open they don't go to Jev. Due date, project, done, reopen, start and delete are the exception: those still go to Jev, which reads "it" as the task the last instruction touched. Before this rule, "Add a comment that" and "Add a description Segovia one day Bharat train" each made a junk task on 2026-09-25. Fast AI instead offers the tasks it just acted on as a "Which task?" choice; tap one or say "the first one". With none, it asks for the task to be opened first. "Read the description of the first task" counts the task on screen, and "close the task" answers "No task is open."
+The edits above said without naming a task ("add a comment saying ...", "mark it blocked") need a task to land on, and with none open they don't go to Jev. Due date, project, done, reopen, start and delete are the exception: those still go to Jev, which reads "it" as the task the last instruction touched. That includes "open again" said after the task's sheet has been closed. Before this rule, "Add a comment that" and "Add a description Segovia one day Bharat train" each made a junk task on 2026-09-25. Fast AI instead offers the tasks it just acted on as a "Which task?" choice; tap one or say "the first one". With none, it asks for the task to be opened first. "Read the description of the first task" counts the task on screen, and "close the task" answers "No task is open."
 
 ## Projects
 
@@ -81,9 +87,25 @@ Read on the phone, by name or as "this project" on a project's own screen ("arch
 
 Deleting a project deletes every task in it on the server, with no undo, so Fast AI asks the same question the project sheet does ("Delete "Vacation in goa" and all 2 of its tasks? That can't be undone.") and offers archiving beside it. "yes" or "delete" picks the delete, "archive it" the archive, and a position works as for any choice. "delete a project" asks which one; a name that matches none says so. An archived project is hidden from the phone's list, so it can't be named until it is unarchived. "Delete the project vacation in Goa" came back unclear from Jev on 2026-09-25, before any of this existed.
 
+## Asking what is due
+
+The phone reads these shapes itself (`listQuestion`) and asks the API for the rows with `list` set on `POST /api/commands`, which skips Jev: no model call, nothing counted against the daily cap. The reply and the count are written by the same code (`answerList` in `apps/api/src/routes/commands.ts`) whoever read the question. The account still needs Fast AI turned on, as for anything else sent to the API.
+
+| Said | Asks for |
+| --- | --- |
+| "which tasks are due today", "how many tasks are due today" | Due today or overdue |
+| "what's due tomorrow", "show the tasks due tomorrow" | Due tomorrow |
+| "what's due this week", "how many are due this week" | Due in the next seven days |
+| "which tasks are overdue", "show my overdue tasks", "how many overdue tasks do I have" | Overdue |
+| "what's in my inbox", "how many task do I have in inbox" | Open in the Inbox |
+
+They start with "what", "which" (which needs its noun: "which tasks"), "how many", "show", "list" or "tell me", and end on the set. Anything more ("due this week in Lucidity"), another time ("next week") or another set (done today, recently added, one project) goes to Jev as before. A bare "due this week" sets the open task's date. "What's due today?" and "what is due today" still open the Today screen, since places are read first.
+
+An API without this ignores `list` and asks Jev; its trace comes back and the row is recorded as Jev's.
+
 ## Asking Jev
 
-Anything naming a task by its words rather than "it" goes to Jev, which picks from candidates the API gathers (on screen, recently touched, sharing its words, on the days it names): "complete car wash", "delete the task book flight tickets", "open socks", "move the railway task to Friday". Lists too: "what's due this week", "which tasks are overdue", "what's in my inbox". Asked "how many", the answer leads with a count of the whole set and names the first three: "30 tasks open in your Inbox: ..." (live, 2026-09-26). The same question on 2026-09-25 got five names and "15 more", because the list stops at 20.
+Anything naming a task by its words rather than "it" goes to Jev, which picks from candidates the API gathers (on screen, recently touched, sharing its words, on the days it names): "complete car wash", "delete the task book flight tickets", "open socks", "move the railway task to Friday". Lists too, when the phone doesn't read the shape above: "what's due this week in Lucidity", "what did I add recently". Asked "how many", the answer leads with a count of the whole set and names the first three: "30 tasks open in your Inbox: ..." (live, 2026-09-26). The same question on 2026-09-25 got five names and "15 more", because the list stops at 20.
 
 Every open-task edit above also works on a task named this way, through one `edit` action with a second question for which edit. These came back right from live Jev on 2026-09-26, each in about a second:
 

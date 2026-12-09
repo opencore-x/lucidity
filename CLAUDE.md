@@ -973,8 +973,8 @@ needs a mic tap to land inside the window, so it presents as "voice crashes some
 capture under the lock *before* the first `await`, and clear it under that same lock in teardown —
 an unlocked write races the very flag the claim depends on. Generalise: in any `async` Swift, state
 read for a mutual-exclusion decision must be claimed atomically before the first suspension point,
-not merely tested. Fixed in `b7b6da5`; the same fix still needs porting to the public
-`expo-parakeet-stt` (#381).
+not merely tested. Fixed in `c687483`, and ported to the public `expo-parakeet-stt` the same day,
+3 August 2026 (`2ea99a5` there, #381).
 
 **"The app crashes on the Code chat screen after a message" was NOT our code — it is
 `react-native-worklets` 0.10.0, and 0.10.1 fixes it.** Symptom: the app disappears intermittently,
@@ -1373,6 +1373,17 @@ when running EAS locally. Clerk imports get new IDs, so preserve Lucidity UUIDs 
 explicit `legacy_clerk_id` mapping, never automatic email linking. See
 `docs/clerk-production-cutover.md` for the temporary verifier and deployment order.
 
+**"Could not sign in with Google" on a dev build can be an old Clerk key left in the local env.**
+The app boots with `clerk isLoaded = true` and every Google sign-in fails with the generic error.
+On 5 December 2026 the production Clerk instance had moved to `lucidity.build`, while `.env` and
+`.env.local` still carried the `pk_live_` key for `clerk.lucidity.my`, which now answers every
+request with Cloudflare error 1000, "DNS points to prohibited IP". Decode the key
+(`echo ${KEY#pk_live_} | base64 -d`) and curl `https://<that host>/v1/environment` before reading
+any app code. Sign-in worked again with the `.build` key and
+`EXPO_PUBLIC_API_URL=https://api.lucidity.build` in `.env.local`, after restarting Metro with
+`--clear`. The same night the Mac's default DNS returned nothing for `*.neon.tech` while 1.1.1.1
+answered, so a local API could not reach the database either.
+
 **"Could not sign in with Google" on iOS, while Clerk's dashboard shows the sign-in succeeded.**
 The Google sheet completes and closes, then the app shows the generic error. Underneath it is a
 Clerk `401 signed_out` ("You are signed out") on `GET /v1/client/sign_ins/<id>?rotating_token_nonce=...`,
@@ -1410,3 +1421,11 @@ Bearer tokens and cookies. Keep that check when removing cutover support.
 **EAS Submit does not inherit the build profile's environment.** A verified production build ID still caused credential lookup for `com.lucidity.app.dev` when Submit evaluated `app.config.ts` without `APP_ENV=production`. Set the production environment explicitly for submission and confirm the credential lookup names `com.lucidity.app`; use the exact verified build ID. On 6 October 2026, EAS also rejected the optional `--what-to-test` / changelog field because that submission feature required an Enterprise plan. Omitting that optional field allowed the normal submission; no plan upgrade or new build was needed.
 
 **Claude shows "Sign in needed" while `claude auth status` says logged in, and refresh changes nothing.** The daemon isn't reading the login wrongly. `requireClaudeSubscription` rejected the plan: on 2 November 2026 this Mac's account reported `subscriptionType: "Claude Ultra"`, the check only allowed Pro, Max, Team and Enterprise, and `providerFailure` reads its "subscription authentication" error as a missing login. Chat, briefings and every other Claude job failed the same way. The CLI builds that label as `Claude ${planDisplayName}` from the account, so plans can appear without an SDK release; only its `Claude API` fallback means no subscription. Print `accountInfo()` from the daemon's pinned SDK before suspecting the Keychain or launchd, because `claude auth status` reports the plan differently (`max`) and is a separate CLI from the one the SDK runs.
+
+**A new provider-account command does nothing on the desktop until the hosted relay knows it.** Pasting a token in AI accounts closed its dialog at once, left no keychain entry and wrote nothing to `daemon.err.log`. The relay checks every command against its own copy of `@lucidity/shared`, answers "This action is not supported by the connected relay" and the request never reaches the Mac, so restarting the daemon changes nothing. Widening `ProviderAccountCommandSchema` therefore needs an API release before the feature works end to end. A field added to an existing command (such as `method` on `login`) is probably stripped silently rather than rejected, so it can start the old behaviour with no error.
+
+**Claude cannot tell a real `setup-token` from a made-up one without a request.** The SDK's `accountInfo()` and `claude auth status --json` both report a token of `sk-ant-oat01-xxxx...` as logged in, and a real token reports only `tokenSource` and `apiProvider`, with no email or plan. The first token check therefore asked for an email and told the owner that a valid token was signed out. `claudeTokenAccepted` in `providerAccounts/service.ts` makes one `claude -p --model haiku` call and reads `is_error` and `api_error_status` (401 means rejected). Tokens carry no expiry, so `claude auth status` shows `loginExpiresAt: null` for them.
+
+**`pnpm daemon:reload --prepare-only` can exit 0 after failing.** Editing any source file while it packages fails the run with "Source changed during packaging", and a later `--activate` then says "No prepared development refresh". Check the log for the first error, leave the tree alone while it builds, and run `--activate` in the foreground. An activate that is cut off by its own restart leaves the daemon paused with `pending.phase: "recovery_required"` and the app showing "Computer update in progress"; running `--activate` again finishes it.
+
+**An agent tool says "Timed out waiting for the local Lucidity tool endpoint" although the message arrived: the daemon is blocking its own thread.** Local tools, the room socket and SQLite share one thread, so a slow synchronous scan stalls every tool call. In December 2026 one agent listing took 1.4s on a Mac with 102 worktree records, because a session lookup read all 817,000 saved events once per worktree, and a send built that list eight times against a 15s client limit. `daemon.err.log` shows nothing, since request times aren't logged. Poll `GET /health` on the chat port while making the call: a healthy daemon answers in a few milliseconds, so any gap is the blocking work. Fixed in #750. Keep per-worktree work out of anything a tool calls.

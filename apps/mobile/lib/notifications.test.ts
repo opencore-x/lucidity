@@ -4,23 +4,27 @@ import { readFileSync } from 'node:fs';
 import { URL } from 'node:url';
 import { runInNewContext } from 'node:vm';
 import ts from 'typescript';
+import { TASK_REMINDER_CATEGORY } from '@lucidity/shared';
+import { REMINDER_BUTTONS, reminderTarget } from './reminderActions';
 
 function deferred<T>() { let resolve!: (value: T) => void; const promise = new Promise<T>((r) => { resolve = r; }); return { promise, resolve }; }
 function setup(saved?: { storage: Map<string, string>; scheduled: Map<string, any> }, platform = 'ios') {
   const storage = saved?.storage ?? new Map<string, string>();
   const scheduled = saved?.scheduled ?? new Map<string, any>();
   const channels: string[] = [];
-  const requests: any[] = []; const alerts: unknown[] = [];
+  const requests: any[] = []; const alerts: unknown[] = []; const categories = new Map<string, any>();
   let permissions: () => Promise<{ granted: boolean }> = async () => ({ granted: true });
   let token: () => Promise<{ data: string }> = async () => ({ data: 'ExpoPushToken[synthetic]' });
   let request: () => Promise<Response> = async () => Response.json({ id: 'device-id', delivery: 'server' });
   let prompts = 0;
   let eligible = true;
+  let savedTask: Record<string, unknown> = { id: 'task' };
   const reminderAt = new Date(Date.now() + 60000);
   const mocks: Record<string, unknown> = {
     'expo-notifications': { setNotificationHandler() {}, AndroidImportance: { HIGH: 4, DEFAULT: 3 }, SchedulableTriggerInputTypes: { DATE: 'date' },
       getPermissionsAsync: () => permissions(), requestPermissionsAsync: () => { prompts++; return permissions(); },
       getExpoPushTokenAsync: () => token(), setNotificationChannelAsync: async (id: string) => { channels.push(id); },
+      setNotificationCategoryAsync: async (id: string, buttons: unknown) => { categories.set(id, buttons); },
       getAllScheduledNotificationsAsync: async () => [...scheduled.values()],
       cancelScheduledNotificationAsync: async (id: string) => { scheduled.delete(id); },
       scheduleNotificationAsync: async (value: any) => { scheduled.set(value.identifier, value); },
@@ -29,9 +33,11 @@ function setup(saved?: { storage: Map<string, string>; scheduled: Map<string, an
       setItemAsync: async (key: string, value: string) => { storage.set(key, value); }, deleteItemAsync: async (key: string) => { storage.delete(key); } },
     'expo-constants': { default: { easConfig: { projectId: 'test-project' }, expoConfig: { ios: { bundleIdentifier: 'com.lucidity.app.dev' }, android: { package: 'com.lucidity.app.dev' } } } },
     './codingProgressNotification': { viewingCodingNotification: () => false },
+    './reminderActions': { REMINDER_BUTTONS },
+    '@lucidity/shared': { TASK_REMINDER_CATEGORY },
     'react-native': { AppState: { currentState: 'active' }, Platform: { OS: platform }, Alert: { alert: (...args: unknown[]) => alerts.push(args) } },
     uuidv7: { uuidv7: () => 'device-id' },
-    '@/api/client': { getApiUrl: () => 'https://example.test', apiClient: async () => ({ tasks: eligible ? [{ id: 'task', reminderAt }] : [] }),
+    '@/api/client': { getApiUrl: () => 'https://example.test', apiClient: async () => ({ tasks: eligible ? [{ ...savedTask, reminderAt }] : [] }),
       apiFetch: async (url: string, options: RequestInit) => { requests.push({ url, ...options }); return request(); } },
   };
   const output = ts.transpileModule(readFileSync(new URL('./notifications.ts', import.meta.url), 'utf8'), {
@@ -41,8 +47,9 @@ function setup(saved?: { storage: Map<string, string>; scheduled: Map<string, an
   runInNewContext(output, { exports, require: (name: string) => {
     if (!(name in mocks)) throw new Error(`Unmocked dependency: ${name}`); return mocks[name];
   }, AbortController, setTimeout, clearTimeout, console });
-  return { api: exports as typeof import('./notifications'), scheduled, requests, storage, alerts, reminderAt, channels,
+  return { api: exports as typeof import('./notifications'), scheduled, requests, storage, alerts, reminderAt, channels, categories,
     setEligible: (value: boolean) => { eligible = value; },
+    setTask: (value: Record<string, unknown>) => { savedTask = value; },
     setPermissions: (fn: typeof permissions) => { permissions = fn; }, setToken: (fn: typeof token) => { token = fn; },
     setRequest: (fn: typeof request) => { request = fn; }, prompts: () => prompts };
 }
@@ -143,8 +150,24 @@ test('Android registers its package for permitted repeating reminders without a 
   const f = setup(undefined, 'android');
   f.api.setReminderAccount('alice');
   await f.api.reconcileSavedTaskReminder({ id: 'task', title: 'Birthday', recurringReminder: { daysBefore: 1, time: '22:00' } } as any);
-  assert.deepEqual(f.channels, ['task-reminders', 'coding-progress', 'task-mentions']);
+  assert.deepEqual(f.channels, ['task-reminders', 'coding-progress', 'task-mentions', 'automation-alerts']);
   assert.equal(JSON.parse(f.requests[0].body).appId, 'com.lucidity.app.dev');
   assert.equal(f.scheduled.size, 0);
   assert.equal(f.alerts.length, 0);
+});
+
+test('a local fallback reminder offers the buttons and names what it was scheduled for', async () => {
+  const f = setup(); f.api.setReminderAccount('alice');
+  f.setRequest(async () => Response.json({ code: 'REMINDERS_NOT_ENABLED' }, { status: 503 }));
+  const taskId = '01900000-0000-7000-8000-000000000001';
+  const occurrenceId = '01900000-0000-7000-8000-000000000002';
+  f.setTask({ id: taskId, recurringFrequency: 'daily', currentOccurrenceId: occurrenceId });
+  await f.api.scheduleTaskReminder(taskId, 'Title', f.reminderAt);
+  assert.deepEqual(f.categories.get(TASK_REMINDER_CATEGORY), REMINDER_BUTTONS);
+  const { content } = f.scheduled.get(taskId);
+  assert.equal(content.categoryIdentifier, TASK_REMINDER_CATEGORY);
+  const target = reminderTarget('complete', content.data);
+  assert.equal(target?.occurrenceId, occurrenceId);
+  assert.equal(target?.reminderAt, f.reminderAt.toISOString());
+  assert.equal(target?.owner, 'alice');
 });

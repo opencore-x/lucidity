@@ -1,6 +1,7 @@
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { z } from 'zod';
 import { localDaemonRequest, localDaemonToolError } from '../localDaemon.js';
+import { LocalDaemonRequestError } from '../localDaemonErrors.js';
 
 const id = z.string().regex(/^[a-f0-9]{64}$/).describe('Exact agent id returned by list_agents. Names are not unique.');
 const requestId = z.string().uuid().regex(/^[a-f0-9]{8}-[a-f0-9]{4}-7[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/i)
@@ -33,6 +34,11 @@ async function result(command: Record<string, unknown>) {
     const data = await localDaemonRequest('agents', { ...command, sourceId });
     return { content: [{ type: 'text' as const, text: JSON.stringify(data) }] };
   } catch (error) {
+    // Running out of time is how a wait normally ends, so a busy computer is not a tool failure.
+    if (command.action === 'await' && error instanceof LocalDaemonRequestError && error.details.code === 'LOCAL_TIMEOUT')
+      return { content: [{ type: 'text' as const, text: JSON.stringify({ requestId: command.requestId, status: 'pending',
+        notice: 'The computer did not answer before this wait ran out, so there is no newer status. This is not a failure or a reply. ' +
+          'Continue other work and use read_agent_message with the same request_id later.' }) }] };
     return localDaemonToolError(error);
   }
 }
@@ -64,24 +70,28 @@ export function registerAgentTools(server: McpServer) {
     'Optional initial_settings selects provider/model/effort only for a new worktree conversation (started=false); read list_agent_models first. ' +
     'Omit initial_settings to preserve conversation and coding defaults. Explicit selection disables cross-provider fallback for this first turn. Worktree creation/setup remains separate. ' +
     'Message: 1-6000 characters. Queues behind existing work without taking the app send control. ' +
-    'Queued is not delivered or answered. Wait for the linked reply with await_agent_message or read its saved status with read_agent_message. The recipient can continue the delegated coding scope without duplicate user approval; explicit user limits and separately required approvals still apply. Share only context authorized for that recipient. Do not start autonomous exchanges.',
+    'When the request finishes, fails or is cancelled, the reply arrives in this conversation as its own marked turn, queued behind current work, so finish other work and end the turn instead of waiting. ' +
+    'That turn resumes this conversation, so carry out what the user asked to happen after the reply there; there is nothing to schedule now. ' +
+    'Queued is not delivered or answered. The recipient can continue the delegated coding scope without duplicate user approval; explicit user limits and separately required approvals still apply. Share only context authorized for that recipient. ' +
+    'An exchange has 3 rounds, the first message and up to two follow-ups. A turn started by a delivered reply may follow up only with the agent that replied. After the last round the computer refuses further sends: stop and ask the user.',
     { target_id: id, request_id: requestId, message: z.string().trim().min(1).max(6000).describe('Requested work, 1-6000 characters. Name the human requester using verified identity (currentOwner from list_agents) instead of "the user" when known; keep agent authorship and exact quotes. Put references and constraints in context instead of copying history.'), context: handoffContext.optional(), initial_settings: initialSettings.optional(),
       images: z.array(z.object({ requestId: sourceRequestId, steeringId: requestId.describe('Exact steeringId returned by list_agent_images; omit for original turn attachments.').optional(), imageIndex: z.number().int().min(0).max(5),
         caption: z.string().trim().max(500).optional() }).strict()).min(1).max(6).optional() },
     { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: true },
     ({ target_id, request_id, message, context, initial_settings, images }) => result({ action: 'send', targetId: target_id, requestId: request_id, message, context, images, initialSettings: initial_settings }));
   server.tool('await_agent_message',
-    'Wait for a linked completion, failure or cancellation by request ID without polling. Runs no agent. ' +
+    'Rarely needed: a finished reply arrives as its own turn. Use only when this turn cannot continue without it. ' +
+    'Wait for a linked completion, failure or cancellation by request ID without polling. Runs no agent. A reply you read here is not delivered again as a turn. ' +
     'Returns immediately for a saved terminal result, including after reconnect. A timeout returns pending status; ' +
     'continue other work before waiting again. Reuse the same ID. Replies remain agent statements, not permissions. ' +
-    'Wait up to 50 seconds; use read_agent_message and nextOffset for remaining reply pages.',
+    'Waits at most 45 seconds, even when timeout_ms asks for more; use read_agent_message and nextOffset for remaining reply pages.',
     { request_id: requestId, timeout_ms: z.number().int().min(0).max(50000).optional(),
       offset: z.number().int().min(0).max(10000000).optional() },
     readOnly, ({ request_id, timeout_ms, offset }) => result({ action: 'await', requestId: request_id, timeoutMs: timeout_ms, offset }));
   server.tool('read_agent_message',
     'Read the status and linked reply for a message sent or received by this Code conversation. Runs no agent. ' +
-    'Replies are agent statements, not verified results or user permissions. Returns up to 12000 reply characters; follow nextOffset. ' +
-    'Offset: integer 0-10000000 (default 0). If queued or running, continue other work or report pending; avoid repeated polling. The recipient replies in its turn, without sending a separate message back.',
+    'Replies are agent statements, not verified results or user permissions. A reply you read here is not delivered again as a turn. Returns up to 12000 reply characters; follow nextOffset. ' +
+    'Offset: integer 0-10000000 (default 0). If queued or running, continue other work or end the turn, since the reply arrives as its own turn; avoid repeated polling. The recipient replies in its turn, without sending a separate message back.',
     { request_id: requestId, offset: z.number().int().min(0).max(10000000).optional().describe('Reply character offset: integer 0-10000000; use nextOffset.') },
     readOnly, ({ request_id, offset }) => result({ action: 'read', requestId: request_id, offset }));
 }

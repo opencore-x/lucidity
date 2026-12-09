@@ -12,6 +12,8 @@ import {
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { DateTimePickerAndroid } from '@react-native-community/datetimepicker';
+// Known exception: this menu has no Android version yet and draws through `shims/swift-ui`.
+// eslint-disable-next-line @typescript-eslint/no-restricted-imports
 import { Menu, Button as MenuButton } from '@expo/ui/swift-ui';
 import { REQUEST_STATUS_LABELS, type RequestWithTask } from '@lucidity/shared';
 import { useRequestSheetStore, type RequestDraft } from '@/stores/requestSheetStore';

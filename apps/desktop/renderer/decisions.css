@@ -1,0 +1,106 @@
+/* Decision cards. Colours come from the shared tokens. */
+.decision-summary, .decision-dock, .decision-quote, .decision-return {
+  --decision-fill: color-mix(in srgb, var(--text) 5%, transparent);
+  --decision-hover: color-mix(in srgb, var(--text) 11%, transparent);
+  --decision-warn: #e6b94a;
+}
+
+/* Every action on these surfaces is this button. */
+.decision-button {
+  display: inline-flex; align-items: center; justify-content: center; gap: 6px;
+  min-width: 0; min-height: 32px; padding: 5px 12px; border: 1px solid var(--overlay-border); border-radius: 7px;
+  background: var(--decision-fill); font-size: 13px; line-height: 1.4; overflow-wrap: anywhere;
+}
+.decision-button:hover:not(:disabled) { background: var(--decision-hover); }
+.decision-button.is-prominent { border-color: transparent; background: var(--accent-primary); color: var(--accent-foreground); font-weight: 600; }
+.decision-button.is-prominent:hover:not(:disabled) { background: var(--accent-hover); }
+.decision-button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 7px; }
+.decision-button.is-icon { flex-shrink: 0; width: 32px; padding: 0; }
+.decision-button.is-wide { display: flex; width: 100%; }
+.decision-button > svg { flex-shrink: 0; }
+
+/* The side margins cancel the message's inset, so this lines up with the card and composer below. */
+.decision-summary { margin: 12px -2px 0; padding: 14px; border: 1px solid var(--overlay-border); border-radius: 12px; background: var(--surface); }
+.message > .decision-summary:last-child { margin-bottom: 0; }
+.decision-summary-title { display: block; font-size: 14px; font-weight: 600; }
+.message .decision-summary p { margin: 4px 0 10px; }
+.decision-summary .decision-button + .decision-button { margin-top: 8px; }
+.message .decision-summary .decision-error { margin: 8px 0 0; }
+
+.decision-dock, .decision-quote, .decision-return {
+  pointer-events: auto;
+  align-self: center;
+  width: calc(100% - 56px);
+  max-width: 780px;
+  font-size: 13px;
+  line-height: 1.5;
+}
+.decision-dock, .decision-quote {
+  border: 1px solid var(--overlay-border);
+  border-radius: 12px;
+  background: var(--overlay-surface);
+  box-shadow: var(--overlay-shadow);
+}
+.decision-dock { display: flex; flex-direction: column; flex: 0 1 auto; min-height: 0; overflow: hidden; }
+.decision-dock.is-detail { height: min(520px, 62cqh); }
+.decision-dock.is-answers { max-height: min(520px, 62cqh); }
+.decision-dock:focus-visible { outline: 1px solid var(--accent-border); outline-offset: -1px; }
+.decision-dock > header { display: flex; align-items: center; gap: 8px; padding: 10px 12px 0; flex-shrink: 0; }
+.decision-position { font-variant-numeric: tabular-nums; }
+.decision-scroll { min-height: 0; flex: 0 1 auto; overflow-y: auto; overscroll-behavior: contain; padding: 10px 14px; overflow-wrap: anywhere; }
+.decision-scroll:focus-visible { outline: 1px solid var(--accent-border); outline-offset: -1px; }
+.decision-dock h3 { margin: 0 0 6px; font-size: 15px; font-weight: 600; line-height: 1.4; }
+.decision-dock > header h3 { margin: 0; padding-left: 2px; }
+.decision-dock h4 { margin: 14px 0 4px; color: var(--muted); font-size: 12px; font-weight: 600; }
+.decision-dock p { margin: 6px 0 0; }
+.decision-reason { color: var(--muted); }
+.decision-warning { display: flex; align-items: flex-start; gap: 8px; padding: 7px 10px; border: 1px solid color-mix(in srgb, var(--decision-warn) 55%, transparent); border-radius: 8px; background: color-mix(in srgb, var(--decision-warn) 8%, transparent); }
+.decision-warning > svg { margin-top: 2px; color: var(--decision-warn); }
+.decision-warning > span { min-width: 0; overflow-wrap: anywhere; }
+.decision-error { margin: 8px 0 0; color: #f29b92; font-size: 12px; overflow-wrap: anywhere; }
+.decision-dock > .decision-error { padding: 0 14px 8px; flex-shrink: 0; }
+.decision-muted { color: var(--muted); font-size: 12px; }
+.decision-text { white-space: pre-wrap; user-select: text; }
+.decision-comment { margin-top: 8px; padding-top: 8px; border-top: 1px solid var(--line); }
+.decision-comment small { color: var(--muted); }
+
+.decision-choices { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); gap: 8px; padding: 6px 14px 14px; flex-shrink: 0; }
+.decision-choices.is-three { grid-auto-flow: row; grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.decision-choices.is-three > :last-child { grid-column: 1 / -1; }
+
+/* Details: the choices float over the text, without a footer behind them. */
+.decision-reading { position: relative; display: flex; flex-direction: column; flex: 1; min-height: 0; }
+.decision-reading > .decision-detail { flex: 1; padding-bottom: 68px; scroll-padding-bottom: 68px; }
+.decision-reading:has(.is-three) > .decision-detail { padding-bottom: 108px; scroll-padding-bottom: 108px; }
+.decision-open-task { margin-top: 12px; }
+.decision-choices.is-floating { position: absolute; inset: auto 0 0; pointer-events: none; }
+.decision-choices.is-floating .decision-button { pointer-events: auto; background: color-mix(in srgb, var(--surface-raised) 82%, transparent); backdrop-filter: blur(14px); box-shadow: 0 6px 18px #0007; }
+.decision-choices.is-floating .decision-button:hover:not(:disabled) { background: var(--surface-raised); }
+.decision-choices.is-floating .decision-button.is-prominent { background: var(--accent-primary); }
+
+.decision-rows { flex: 0 1 auto; margin: 6px 0 0; padding-top: 0; padding-bottom: 0; list-style: none; }
+.decision-rows > li + li { border-top: 1px solid var(--line); }
+.decision-row { display: flex; align-items: center; gap: 10px; width: 100%; min-height: 36px; padding: 6px 4px; border-radius: 5px; text-align: left; font-size: 13px; }
+.decision-row:hover { background: var(--decision-fill); }
+.decision-row-title { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.decision-row-answer { flex-shrink: 0; max-width: 45%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); font-weight: 600; }
+.decision-row-answer.is-closing { color: var(--accent); }
+.decision-row > svg { flex-shrink: 0; color: var(--muted); }
+.decision-rows .decision-error { margin: 0 4px 8px; }
+.decision-send { flex-shrink: 0; padding: 10px 14px 14px; }
+.decision-send > p { margin: 0 0 8px; }
+
+.decision-quote { display: flex; align-items: center; gap: 10px; flex-shrink: 0; padding: 8px 10px 8px 14px; }
+.decision-quote > div { flex: 1; min-width: 0; padding-left: 10px; border-left: 3px solid var(--accent); }
+.decision-quote small { display: block; color: var(--accent); font-size: 12px; }
+.decision-quote p { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; margin: 0; overflow-wrap: anywhere; }
+.decision-return { display: flex; justify-content: center; gap: 8px; flex-shrink: 0; }
+.decision-return .decision-button { background: var(--overlay-surface); box-shadow: var(--overlay-shadow); }
+.decision-return .decision-button:hover:not(:disabled) { background: var(--surface-raised); }
+
+@media (max-width: 1050px) {
+  .decision-dock, .decision-quote, .decision-return { width: calc(100% - 36px); }
+}
+@media (prefers-reduced-transparency: reduce), (prefers-contrast: more) {
+  .decision-choices.is-floating .decision-button { background: var(--surface-raised); backdrop-filter: none; }
+}

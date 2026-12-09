@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { addedTaskWords, answerTo, choiceBySaying, describeLocalStep, frequencyIn, isDismissal, isTaskEditPhrase, priorityIn, ordinalReference, namedTarget, organizationFor, phoneOnlyEdit, pickByOrdinal, planLocally, priorityLabel, projectEdit, resolveLocalCommand, spokenProject, taskEdit, type LocalCommandContext } from './commandLocal.js';
+import { addedTaskWords, answerTo, choiceBySaying, describeLocalStep, frequencyIn, isDismissal, isTaskEditPhrase, priorityIn, ordinalReference, namedTarget, organizationFor, phoneOnlyEdit, pickByOrdinal, planLocally, priorityLabel, listQuestion, planListQuestion, projectEdit, resolveLocalCommand, spokenProject, taskEdit, taskSearchWords, type LocalCommandContext } from './commandLocal.js';
 
 const context: LocalCommandContext = {
   projects: [
@@ -42,6 +42,25 @@ test('places, however they are asked for', () => {
     ['open message', 'chat'],
     ['open habit', 'habits'],
   ] as const) assert.deepEqual(resolveLocalCommand(said, context), go(destination), said);
+});
+
+test('"get to" asks for a place, only at the start', () => {
+  assert.deepEqual(resolveLocalCommand('Get to API key', context), go('api_key'), 'said to Fast AI on 2026-09-27');
+  assert.deepEqual(resolveLocalCommand('get to the inbox please', context), go('inbox'));
+  assert.deepEqual(resolveLocalCommand('get to Lucidity', context), open('project', 'p-lucidity', 'Lucidity'));
+  const withWork = { ...context, projects: [...context.projects, { id: 'p-work', name: 'Work' }] };
+  for (const said of ['I need to get to work', 'I want to get to the inbox', 'get to work on the report', 'get to inbox zero', 'get to it', 'get today'])
+    assert.equal(resolveLocalCommand(said, withWork), null, said);
+});
+
+test('"API" on its own is the API key screen', () => {
+  for (const said of ['Navigate to API', 'open the API', 'API', 'open API settings']) // the first said to Fast AI on 2026-09-27
+    assert.deepEqual(resolveLocalCommand(said, context), go('api_key'), said);
+  const withApi = { ...context, projects: [...context.projects, { id: 'p-api', name: 'API' }] };
+  assert.equal(resolveLocalCommand('open API', withApi), null, 'the screen, or the project');
+  assert.deepEqual(resolveLocalCommand('open the API project', withApi), open('project', 'p-api', 'API'));
+  for (const said of ['Navigate to ABI', 'open the API docs', 'fix the API'])
+    assert.equal(resolveLocalCommand(said, context), null, said);
 });
 
 test('places inside other places, by name or together with where they sit', () => {
@@ -189,6 +208,22 @@ test('changes to the task that is open, said without naming it', () => {
     assert.equal(taskEdit(said, projects), null, said);
 });
 
+test('"open again" reopens the open task', () => {
+  for (const said of ['Open again', 'open it again', 'open this task again', 'open that again please'])
+    assert.deepEqual(taskEdit(said, []), { kind: 'status', status: 'reopen' }, said);
+  assert.equal(resolveLocalCommand('open again', context), null, 'no place is called that');
+  for (const said of ['show it again', 'show again', 'open projects again', 'open the car wash again', 'open it', 'try again', 'open again tomorrow'])
+    assert.equal(taskEdit(said, []), null, said);
+});
+
+test('"close it down" closes the sheet', () => {
+  for (const said of ['Close it down', 'shut it down', 'close the task down please']) // the first said to Fast AI on 2026-09-26
+    assert.deepEqual(taskEdit(said, []), { kind: 'close' }, said);
+  assert.equal(isDismissal('close it down'), false, 'it closes the sheet, not Fast AI');
+  for (const said of ['move it down', 'write it down', 'mark it down', 'hide it down', 'close down the shop', 'close the shop down', 'close down'])
+    assert.notEqual(taskEdit(said, [])?.kind, 'close', said);
+});
+
 test('going back, and only when that is all it says', () => {
   for (const said of ['Go back', 'back', 'take me back', 'go back to the previous screen', 'previous page', 'Go back please'])
     assert.deepEqual(resolveLocalCommand(said, context), { kind: 'back' }, said);
@@ -327,6 +362,21 @@ test('repeat, reminder and milestone of the open task', () => {
   assert.deepEqual(namedTarget(milestones, 'the Q3 launches'), milestones[0]);
 });
 
+test('"should" or "will" before the repeat', () => {
+  for (const [said, frequency] of [
+    ['This task should repeat yearly?', 'yearly'], // said to Fast AI on 2026-09-26
+    ['it should recur every month', 'monthly'],
+    ['this will repeat weekly', 'weekly'],
+  ] as const) assert.deepEqual(taskEdit(said, []), { kind: 'repeat', frequency }, said);
+  for (const said of [
+    'should it repeat weekly',
+    'it should not repeat weekly',
+    'the standup should repeat weekly',
+    'it should be done weekly',
+    'This task should repeat clearly', // "yearly" misheard, which is not ours to guess
+  ]) assert.equal(taskEdit(said, []), null, said);
+});
+
 test('reading the open task out', () => {
   for (const [said, edit] of [
     ['Read the description', { kind: 'read', what: 'description' }],
@@ -405,3 +455,126 @@ test('"second mile" is the second milestone, as speech recognition cuts it', () 
   assert.deepEqual(resolveLocalCommand('Open second Mile', { ...context, onScreen }), open('milestone', 'm2', 'M10: Journal'), 'said to Fast AI on 2026-09-26');
   assert.deepEqual(ordinalReference('the first mile'), { position: 1, kind: 'milestone' });
 });
+
+test('list questions the phone reads without a model', () => {
+  for (const [said, list] of [
+    ['which tasks are due this week', 'week'], // said to Fast AI on 2026-09-26
+    ['which tasks are overdue', 'overdue'], // said to Fast AI on 2026-09-26
+    ['how many tasks are overdue', 'overdue'], // said to Fast AI on 2026-09-26
+    ['How many task do I have in inbox?', 'inbox'], // said to Fast AI on 2026-09-26
+    ["What's overdue?", 'overdue'],
+    ['Can you tell me what is due tomorrow please', 'tomorrow'],
+    ["what's due this week", 'week'],
+    ['what is due in the next seven days', 'week'],
+    ["what's in my inbox", 'inbox'],
+    ['what do I have in the inbox', 'inbox'],
+    ['what tasks do I have due this week', 'week'],
+    ['which of my tasks are due today', 'today'],
+    ['how many tasks are due today', 'today'],
+    ['how many are due tomorrow', 'tomorrow'],
+    ['how many things are there in my inbox', 'inbox'],
+    ['how many overdue tasks do I have', 'overdue'],
+    ['show me my overdue tasks', 'overdue'],
+    ['what are my overdue tasks', 'overdue'],
+    ['show the tasks due tomorrow', 'tomorrow'],
+    ["show me what's due this week", 'week'],
+    ['list the tasks that are past due', 'overdue'],
+    ['show me the tasks in my inbox', 'inbox'],
+    ['what is overdue right now', 'overdue'],
+  ] as const) {
+    assert.equal(listQuestion(said), list, said);
+    assert.equal(resolveLocalCommand(said, context), null, `not a place: ${said}`);
+    assert.equal(addedTaskWords(said), null, `not a new task: ${said}`);
+    assert.equal(taskEdit(said, context.projects), null, `not an edit: ${said}`);
+  }
+});
+
+test('anything narrower or other than a list question is left alone', () => {
+  for (const said of [
+    "what's due",
+    'due this week', // sets the open task's date
+    'make it due today',
+    "what's due next week",
+    "what's due on Friday",
+    "what's due this week in Lucidity",
+    'how many tasks are overdue in the Finance project',
+    "what's due today or tomorrow",
+    'which are overdue',
+    'which of these are overdue',
+    'how many emails are in my inbox',
+    'how many tasks did I finish today',
+    'how many comments are on it',
+    "what's in it",
+    "what's in the project",
+    'why are my tasks overdue',
+    'complete the overdue tasks',
+    'move what is overdue to tomorrow',
+    'delete everything in my inbox',
+    'open the overdue task',
+    'add chase what is overdue',
+    'show me my inbox', // a place
+    "what's overdue about the rent",
+  ]) assert.equal(listQuestion(said), null, said);
+});
+
+test('places come before list questions, so Today still opens', () => {
+  for (const said of ["What's due today?", 'what is due today', "show me what's due today"])
+    assert.deepEqual(resolveLocalCommand(said, context), go('today'), said);
+});
+
+test('a list question followed by more is answered first, and the rest waits its turn', () => {
+  assert.deepEqual(planListQuestion("what's overdue and open projects"), { list: 'overdue', text: "what's overdue", rest: ['open projects'] });
+  assert.equal(planListQuestion('open projects and show my overdue tasks'), null);
+  assert.equal(planListQuestion("what's overdue and open projects", true), null);
+});
+
+test('a keyword search is read on the phone, in the words said', () => {
+  const search = (query: string) => ({ kind: 'search_tasks', query });
+  for (const [said, query] of [
+    ['Show the task that has SST in it', 'SST'], // said to Fast AI on 2026-10-25
+    ['Show the task that has SSD in it', 'SSD'], // said to Fast AI on 2026-10-25
+    ['show me the tasks that have SSD in them.', 'SSD'],
+    ['Can you show me the task that has Vande Bharat in it, please?', 'Vande Bharat'],
+    ['show me the tasks that have node.js in them', 'node.js'],
+    ['show the task that has log in in it', 'log in'],
+    ['show me the task that has “invoice” in it', 'invoice'],
+    ['show me the task that has Lucidity in it', 'Lucidity'], // a project's name is still just a word
+  ] as const) {
+    assert.deepEqual(resolveLocalCommand(said, context), search(query), said);
+    assert.equal(taskEdit(said, context.projects), null, `not an edit: ${said}`);
+    assert.equal(listQuestion(said), null, `not a list: ${said}`);
+  }
+  assert.deepEqual(planLocally('Show the task that has SST in it', context), { step: search('SST'), rest: [] });
+  assert.equal(describeLocalStep({ kind: 'search_tasks', query: 'SST' }), 'Searching tasks for “SST”.');
+});
+
+test('a description of a task, or any other instruction, is not a keyword search', () => {
+  for (const said of [
+    'Show me the SST task', // one particular task, perhaps
+    'show me the task that has SST',
+    'find the task that has SST in it',
+    'open the task that has SST in it',
+    'delete the task that has SST in it',
+    'complete the tasks that have SST in them',
+    'show me the task that has comments in it',
+    'show the tasks that have subtasks in them',
+    'show me the task that has a due date in it',
+    'show the tasks that have no date in them',
+    'show the task that has the most subtasks in it',
+    'show the tasks that have high priority in them',
+    'show the task that has something about the rent in it',
+    'show the tasks that have to be done before the end of the month in them',
+    'show me the task that has it in it',
+  ]) {
+    assert.equal(taskSearchWords(said), null, said);
+    assert.equal(resolveLocalCommand(said, context), null, said);
+  }
+});
+
+test('a search never leads on to a change, and can follow another step', () => {
+  assert.equal(planLocally('show the task that has SST in it and mark it done', context), null);
+  assert.deepEqual(planLocally('open projects and show the task that has SST in it', context), {
+    step: go('projects'), rest: ['show the task that has SST in it'],
+  });
+});
+

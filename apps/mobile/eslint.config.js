@@ -15,6 +15,27 @@ module.exports = defineConfig([
     languageOptions: { globals: { __dirname: 'readonly' } },
   },
   {
+    // An `.android` file is the Android implementation, so it has no SwiftUI to import. Metro
+    // points `@expo/ui/swift-ui` at the generic fallback in `shims/swift-ui`, and its subpaths
+    // are not redirected at all. `/modifiers` is plain JavaScript and works on both.
+    files: ['**/*.android.ts', '**/*.android.tsx'],
+    rules: {
+      '@typescript-eslint/no-restricted-imports': [
+        'error',
+        {
+          patterns: [
+            {
+              regex: '^@expo/ui/swift-ui(?!/modifiers$)(/|$)',
+              allowTypeImports: true,
+              message:
+                'SwiftUI is iOS only. Draw the Android control with React Native or Compose.',
+            },
+          ],
+        },
+      ],
+    },
+  },
+  {
     // eslint-config-expo@56 ships the new eslint-plugin-react-hooks rules at ERROR. Four of them
     // flag deliberate, load-bearing patterns used throughout this app — the `ref.current = state`
     // latest-value mirror, and resetting local state in an effect on a prop change — not bugs. On

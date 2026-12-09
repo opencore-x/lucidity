@@ -1,5 +1,4 @@
 import { RECALL_OUTPUT_GUIDANCE } from '@lucidity/runtime';
-import { createHash } from 'node:crypto';
 import { recallRequest } from './recall.js';
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { z } from 'zod';
@@ -11,6 +10,11 @@ import {
   writeNote,
   editNote,
   searchNotes,
+  notePart,
+  listNoteChanges,
+  readNoteChange,
+  undoNoteChange,
+  type NoteWrite,
 } from '@lucidity/notes';
 
 function expandHome(p: string): string {
@@ -23,8 +27,36 @@ function getVaultPath(): string | null {
   return p && p.trim() ? expandHome(p.trim()) : null;
 }
 
+/** Previous versions stay on this computer, outside the synced vault. */
+function historyDir(): string {
+  const p = process.env['LUCIDITY_NOTE_HISTORY_DIR']?.trim();
+  return p ? expandHome(p) : join(homedir(), '.lucidity', 'note-history');
+}
+
+const expectedRevision = z
+  .string()
+  .regex(/^[a-f0-9]{64}$/)
+  .optional()
+  .describe(
+    'revision from read_note or the last write. If the note differs now, nothing is written. Pass it whenever the change depends on what you read.',
+  );
+
 function text(body: string, isError = false) {
   return { content: [{ type: 'text' as const, text: body }], isError };
+}
+
+function written(summary: string, note: NoteWrite) {
+  const saved = note.changeId
+    ? ` Previous version saved as change ${note.changeId} (undo_note reverses it).`
+    : '';
+  return {
+    ...text(`${summary} Revision: ${note.revision}.${saved}`),
+    structuredContent: {
+      path: note.path,
+      revision: note.revision,
+      ...(note.changeId ? { change: note.changeId } : {}),
+    },
+  };
 }
 
 /**
@@ -59,7 +91,7 @@ async function noteSource(root: string, note: ReturnType<typeof readNote>) {
   if (!process.env.LUCIDITY_RECALL_CONFIG_PATH?.trim())
     return unavailable('Canonical citations require private recall on the paired computer.');
   try {
-    const revision = createHash('sha256').update(note.content).digest('hex');
+    const { revision } = note;
     const response = NoteSourceResponse.parse(await recallRequest({ action: 'note-source', path: note.path, revision, vaultPath: root }));
     if (response.status !== 'available') return response;
     const { document } = response;
@@ -99,13 +131,22 @@ export function registerNoteTools(server: McpServer) {
 
   server.tool(
     'read_note',
-    'Read a note by its vault-relative path. Returns the full note and canonical source id, revision and href when private recall is available. Citation status reports changed or unavailable sources; never invent a missing link. ' + RECALL_OUTPUT_GUIDANCE,
+    'Read a note by its vault-relative path. Returns the note, its whole-file revision, and canonical source id, revision and href when private recall is available. Pass heading or startLine/endLine to read part of a long note; revision and citation still describe the whole file, and a partial read is never the content for a write_note overwrite. Citation status reports changed or unavailable sources; never invent a missing link. ' + RECALL_OUTPUT_GUIDANCE,
     {
       path: z
         .string()
         .describe(
           'Note path relative to the vault root (e.g. "Projects/ideas.md")',
         ),
+      heading: z
+        .string()
+        .min(1)
+        .optional()
+        .describe(
+          'Read one section: heading text, with or without its # marks. Includes subsections.',
+        ),
+      startLine: z.number().int().min(1).optional().describe('First line, 1-based'),
+      endLine: z.number().int().min(1).optional().describe('Last line, inclusive'),
     },
     {
       readOnlyHint: true,
@@ -113,15 +154,30 @@ export function registerNoteTools(server: McpServer) {
       idempotentHint: true,
       openWorldHint: false,
     },
-    async ({ path }) =>
+    async ({ path, heading, startLine, endLine }) =>
       withVault(async (root) => {
         const note = readNote(root, path);
+        const part =
+          heading !== undefined || startLine !== undefined || endLine !== undefined
+            ? notePart(note.content, { heading, startLine, endLine })
+            : undefined;
+        const content = part?.content ?? note.content;
+        const range = part && {
+          startLine: part.startLine,
+          endLine: part.endLine,
+          totalLines: part.totalLines,
+          ...(part.heading !== undefined ? { heading: part.heading } : {}),
+        };
+        const partial = part
+          ? `Part of the note only: lines ${part.startLine}-${part.endLine} of ${part.totalLines}.\n\n`
+          : '';
         const source = await noteSource(root, note);
         const citation = source.status === 'available'
           ? `[Source](${source.href}) (id: ${source.id}, revision: ${source.revision}, original note)`
           : `Citation ${source.status}: ${source.message}`;
-        return { ...text(`# ${note.title}\n(${note.path}, modified ${note.mtime})\n\n${note.content}\n\n${citation}`),
-          structuredContent: { path: note.path, title: note.title, mtime: note.mtime, content: note.content, source } };
+        return { ...text(`# ${note.title}\n(${note.path}, modified ${note.mtime}, revision ${note.revision})\n\n${partial}${content}\n\n${citation}`),
+          structuredContent: { path: note.path, title: note.title, mtime: note.mtime, revision: note.revision, content,
+            ...(range ? { range } : {}), source } };
       }),
   );
 
@@ -150,7 +206,7 @@ export function registerNoteTools(server: McpServer) {
 
   server.tool(
     'write_note',
-    'Create or update a note. mode "create" (default) refuses to overwrite an existing note; "append" adds to the end (creating it if absent); "overwrite" replaces it. Prefer "append" for adding to an existing note — writes are atomic but NOT undoable.',
+    'Create or update a note. mode "create" (default) refuses to overwrite an existing note; "append" adds to the end (creating it if absent); "overwrite" replaces it. Prefer "append" or edit_note for changing an existing note, and pass expectedRevision before an overwrite. Changes to an existing note save its previous version for undo_note.',
     {
       path: z
         .string()
@@ -160,6 +216,7 @@ export function registerNoteTools(server: McpServer) {
         .enum(['create', 'append', 'overwrite'])
         .optional()
         .describe('Write mode (default: create)'),
+      expectedRevision,
     },
     {
       readOnlyHint: false,
@@ -167,16 +224,19 @@ export function registerNoteTools(server: McpServer) {
       idempotentHint: false,
       openWorldHint: false,
     },
-    async ({ path, content, mode }) =>
+    async ({ path, content, mode, expectedRevision }) =>
       withVault((root) => {
-        const note = writeNote(root, path, content, mode ?? 'create');
-        return `Wrote ${note.path} (${mode ?? 'create'}).`;
+        const note = writeNote(root, path, content, mode ?? 'create', {
+          expectedRevision,
+          historyDir: historyDir(),
+        });
+        return written(`Wrote ${note.path} (${mode ?? 'create'}).`, note);
       }),
   );
 
   server.tool(
     'edit_note',
-    'Surgically edit an existing note: replace an exact string with another, leaving the rest of the file untouched. Prefer this over write_note "overwrite" for changing part of a note — overwrite rewrites the whole file. oldString must occur exactly once (include surrounding context to make it unique) unless replaceAll is true. Atomic but NOT undoable.',
+    'Surgically edit an existing note: replace an exact string with another, leaving the rest of the file untouched. Prefer this over write_note "overwrite" for changing part of a note, since overwrite rewrites the whole file. oldString must occur exactly once (include surrounding context to make it unique) unless replaceAll is true. Saves the previous version for undo_note.',
     {
       path: z
         .string()
@@ -191,6 +251,7 @@ export function registerNoteTools(server: McpServer) {
         .boolean()
         .optional()
         .describe('Replace every occurrence of oldString (default: false)'),
+      expectedRevision,
     },
     {
       readOnlyHint: false,
@@ -198,7 +259,7 @@ export function registerNoteTools(server: McpServer) {
       idempotentHint: false,
       openWorldHint: false,
     },
-    async ({ path, oldString, newString, replaceAll }) =>
+    async ({ path, oldString, newString, replaceAll, expectedRevision }) =>
       withVault((root) => {
         const note = editNote(
           root,
@@ -206,8 +267,68 @@ export function registerNoteTools(server: McpServer) {
           oldString,
           newString,
           replaceAll ?? false,
+          { expectedRevision, historyDir: historyDir() },
         );
-        return `Edited ${note.path}.`;
+        return written(`Edited ${note.path}.`, note);
+      }),
+  );
+
+  server.tool(
+    'note_history',
+    'Previous versions saved when note tools on this computer changed a note, newest first (the last 20 per note). Pass change to read the note as it was before that change. Edits made in other apps or on other devices are not listed. History is not a citation source.',
+    {
+      path: z.string().describe('Note path relative to the vault root'),
+      change: z.string().optional().describe('Change id to read the previous version of'),
+    },
+    {
+      readOnlyHint: true,
+      destructiveHint: false,
+      idempotentHint: true,
+      openWorldHint: false,
+    },
+    async ({ path, change }) =>
+      withVault((root) => {
+        if (change) {
+          const saved = readNoteChange(root, path, historyDir(), change);
+          return {
+            ...text(`Before change ${saved.id} (${saved.operation}, ${saved.at}), revision ${saved.previousRevision}:\n\n${saved.previousContent}`),
+            structuredContent: { path, ...saved },
+          };
+        }
+        const changes = listNoteChanges(root, path, historyDir());
+        if (changes.length === 0) return `No saved changes for ${path}.`;
+        return changes
+          .map((c) => `- ${c.id} ${c.operation} at ${c.at}, revision ${c.previousRevision} -> ${c.revision}`)
+          .join('\n');
+      }),
+  );
+
+  server.tool(
+    'undo_note',
+    'Reverse one saved change to a note while keeping edits made after it. If a later edit touches the same lines nothing is written; read the previous version with note_history and apply what is needed with edit_note. The undo is saved as a change too. It never deletes a note.',
+    {
+      path: z.string().describe('Note path relative to the vault root'),
+      change: z.string().describe('Change id from write_note, edit_note or note_history'),
+      expectedRevision,
+    },
+    {
+      readOnlyHint: false,
+      destructiveHint: true,
+      idempotentHint: false,
+      openWorldHint: false,
+    },
+    async ({ path, change, expectedRevision }) =>
+      withVault((root) => {
+        const note = undoNoteChange(root, path, change, {
+          expectedRevision,
+          historyDir: historyDir(),
+        });
+        return written(
+          note.changeId
+            ? `Undid change ${change} in ${note.path}.`
+            : `Change ${change} is already undone in ${note.path}. Nothing was written.`,
+          note,
+        );
       }),
   );
 }

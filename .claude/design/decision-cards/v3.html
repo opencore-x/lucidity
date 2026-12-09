@@ -1,0 +1,188 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Decision cards, round 3</title>
+<style>
+  @font-face { font-family:'DM'; font-weight:400; src:url('../../../apps/mobile/node_modules/@expo-google-fonts/dm-sans/400Regular/DMSans_400Regular.ttf'); }
+  @font-face { font-family:'DM'; font-weight:500; src:url('../../../apps/mobile/node_modules/@expo-google-fonts/dm-sans/500Medium/DMSans_500Medium.ttf'); }
+  @font-face { font-family:'DM'; font-weight:700; src:url('../../../apps/mobile/node_modules/@expo-google-fonts/dm-sans/700Bold/DMSans_700Bold.ttf'); }
+  * { box-sizing:border-box; margin:0; padding:0; }
+  body { background:#141416; color:#f2f2f7; font:16px/1.4 'DM', -apple-system, system-ui, sans-serif; }
+  main { display:flex; flex-wrap:wrap; gap:28px; padding:28px; }
+  body.single main { padding:0; gap:0; }
+  section { width:430px; padding:16px 20px 20px; }
+  body.single section { display:none; }
+  body.single section.on { display:block; }
+  h2 { font-size:17px; }
+  .sub { color:#98989f; font-size:13px; margin:2px 0 12px; min-height:37px; }
+  .phone { --bg:#0a0a0a; --glass:rgba(44,44,46,.78); --edge:rgba(255,255,255,.11); --text:#f2f2f7; --muted:#98989f; --blue:#0a84ff; --warn:#ffd60a;
+    width:390px; height:800px; border-radius:46px; border:1px solid #3a3a3c; overflow:hidden; position:relative; display:flex; flex-direction:column; background:var(--bg); color:var(--text); }
+  .phone.light { --bg:#f2f2f7; --glass:rgba(255,255,255,.94); --edge:rgba(0,0,0,.09); --text:#111113; --muted:#636368; --blue:#007aff; --warn:#8a5a00; }
+  .glass { background:var(--glass); border:1px solid var(--edge); }
+  .nav { display:flex; align-items:center; justify-content:space-between; padding:22px 16px 8px; }
+  .round { width:46px; height:46px; border-radius:23px; display:flex; align-items:center; justify-content:center; font-size:19px; }
+  .round.small { width:44px; height:44px; font-size:17px; }
+  .title { text-align:center; font-weight:700; font-size:17px; line-height:1.2; }
+  .title small { display:block; color:var(--muted); font-weight:400; font-size:12px; }
+  .chat { flex:1; padding:8px 18px; overflow:hidden; }
+  .you { margin-left:auto; width:fit-content; max-width:82%; border-radius:20px; padding:10px 15px; margin-bottom:14px; }
+  .reply { margin-bottom:14px; }
+  .dim { opacity:.3; }
+  .composer { margin:8px 10px 22px; border-radius:26px; padding:15px 16px 12px; }
+  .composer .hint { color:var(--muted); margin-bottom:16px; }
+  .composer .tools { display:flex; align-items:center; gap:10px; }
+  .dot { width:34px; height:34px; border-radius:17px; background:var(--blue); color:#fff; display:flex; align-items:center; justify-content:center; font-size:20px; }
+  .model { color:var(--muted); background:var(--edge); border-radius:999px; padding:6px 13px; font-size:14px; }
+  .push { margin-left:auto; }
+  .peek { height:11px; margin:0 26px; border-radius:18px 18px 0 0; border-bottom:0 !important; opacity:.6; }
+  .card { margin:0 10px; border-radius:28px; padding:12px 16px 14px; }
+  .top { display:flex; align-items:center; justify-content:space-between; gap:8px; }
+  .top .where { color:var(--muted); font-size:13px; flex:1; }
+  .bar { height:3px; border-radius:2px; background:var(--edge); margin:8px 0 14px; }
+  .bar i { display:block; height:3px; width:13%; border-radius:2px; background:var(--text); }
+  .name { font-weight:700; font-size:20px; line-height:1.25; margin-bottom:8px; }
+  .why { font-size:15px; margin-bottom:10px; }
+  .why b { font-weight:700; }
+  .warn { display:flex; gap:9px; border:1px solid var(--edge); border-radius:14px; padding:10px 12px; font-size:14px; margin-bottom:6px; }
+  .warn span:first-child { color:var(--warn); }
+  .link { display:block; color:var(--blue); font-weight:500; padding:11px 0; }
+  .three { display:grid; grid-template-columns:1fr .66fr 1.15fr; gap:8px; }
+  .btn { height:50px; border-radius:25px; display:flex; align-items:center; justify-content:center; font-weight:700; }
+  .btn.go { background:var(--blue); color:#fff; border:0; }
+  .undo { text-align:center; color:var(--muted); font-size:13px; padding-top:11px; }
+  .scrim { position:absolute; inset:0; background:rgba(0,0,0,.45); }
+  .sheet { position:absolute; left:6px; right:6px; bottom:6px; top:88px; border-radius:40px; overflow:hidden; padding:9px 18px 0; }
+  .grab { width:38px; height:5px; border-radius:3px; background:var(--edge); margin:0 auto 6px; }
+  .sheet h3 { font-size:23px; line-height:1.22; margin:6px 0 4px; }
+  .meta { color:var(--muted); font-size:13px; margin-bottom:12px; }
+  .label { color:var(--muted); font-size:13px; font-weight:500; margin:14px 0 6px; }
+  .float { position:absolute; left:14px; right:14px; bottom:18px; }
+  .float .btn { box-shadow:0 8px 24px rgba(0,0,0,.45); backdrop-filter:blur(14px); }
+  .under { position:absolute; left:18px; right:18px; bottom:34px; opacity:.35; font-size:15px; }
+  .row { display:flex; align-items:center; gap:10px; padding:11px 0; border-top:1px solid var(--edge); }
+  .row .grow { flex:1; min-width:0; font-size:15px; }
+  .row small { display:block; color:var(--muted); font-size:13px; }
+  .row small.w { color:var(--warn); }
+  .mark { width:44px; height:44px; flex:none; display:flex; align-items:center; justify-content:center; }
+  .mark i { width:26px; height:26px; border-radius:13px; border:2px solid var(--muted); font-style:normal; display:flex; align-items:center; justify-content:center; }
+  .mark.on i { background:var(--blue); border-color:var(--blue); color:#fff; font-weight:700; }
+  .resume { margin:0 10px; border-radius:26px; padding:4px 4px 4px 18px; display:flex; align-items:center; gap:8px; font-size:15px; }
+  .resume .grow { flex:1; }
+  .resume .btn { height:44px; padding:0 18px; }
+  code { font:13px ui-monospace, Menlo, monospace; }
+</style>
+</head>
+<body>
+<main>
+
+<section id="t1">
+  <h2>1 · The card says what is missing</h2>
+  <p class="sub">A task that is only partly built says so on the card, before Read more.</p>
+  <div class="phone">
+    <div class="nav"><div class="round glass">‹</div><div class="title">lucidity<small>Task Cleanup</small></div><div class="round glass">i</div></div>
+    <div class="chat"><div class="reply dim">I checked all 280. Start with the closures.</div></div>
+    <div class="peek glass"></div>
+    <div class="card glass">
+      <div class="top"><span class="where">Already built · 7 of 52</span><span class="round small glass">☰</span><span class="round small glass">✕</span></div>
+      <div class="bar"><i></i></div>
+      <div class="name">#272 Push alerts from the computer to the phone</div>
+      <p class="why"><b>Suggested: close.</b> Push reaches the phone for coding and disk warnings.</p>
+      <div class="warn"><span>⚠</span><span>Built in part. The “briefing ready” alert it also asks for is not wired.</span></div>
+      <span class="link">Read more ›</span>
+      <div class="three"><div class="btn glass">Keep</div><div class="btn glass">Skip</div><div class="btn go">Close task</div></div>
+      <div class="undo">↶ Undo last</div>
+    </div>
+    <div class="composer glass"><div class="hint">Ask about #272…</div><div class="tools"><span class="dot">+</span><span class="model">Model</span><span class="dot push">↑</span></div></div>
+  </div>
+</section>
+
+<section id="t2">
+  <h2>2 · The same card, light</h2>
+  <p class="sub">Both themes from the start.</p>
+  <div class="phone light">
+    <div class="nav"><div class="round glass">‹</div><div class="title">lucidity<small>Task Cleanup</small></div><div class="round glass">i</div></div>
+    <div class="chat"><div class="reply dim">I checked all 280. Start with the closures.</div></div>
+    <div class="peek glass"></div>
+    <div class="card glass">
+      <div class="top"><span class="where">Already built · 7 of 52</span><span class="round small glass">☰</span><span class="round small glass">✕</span></div>
+      <div class="bar"><i></i></div>
+      <div class="name">#272 Push alerts from the computer to the phone</div>
+      <p class="why"><b>Suggested: close.</b> Push reaches the phone for coding and disk warnings.</p>
+      <div class="warn"><span>⚠</span><span>Built in part. The “briefing ready” alert it also asks for is not wired.</span></div>
+      <span class="link">Read more ›</span>
+      <div class="three"><div class="btn glass">Keep</div><div class="btn glass">Skip</div><div class="btn go">Close task</div></div>
+      <div class="undo">↶ Undo last</div>
+    </div>
+    <div class="composer glass"><div class="hint">Ask about #272…</div><div class="tools"><span class="dot">+</span><span class="model">Model</span><span class="dot push">↑</span></div></div>
+  </div>
+</section>
+
+<section id="t3">
+  <h2>3 · The ☰ list</h2>
+  <p class="sub">Nothing arrives ticked and there is no “close all”. Tap a title to read, the circle to mark.</p>
+  <div class="phone">
+    <div class="nav"><div class="round glass">‹</div><div class="title">lucidity<small>Task Cleanup</small></div><div class="round glass">i</div></div>
+    <div class="scrim"></div>
+    <div class="sheet glass" style="background:#1c1c1e">
+      <div class="grab"></div>
+      <div class="top"><h3>Already built</h3><span class="round small glass">✕</span></div>
+      <p class="meta">2 of 52 marked to close · 50 left</p>
+      <div class="row"><span class="grow">#376 Scroll-edge fade<small>Old blur component is gone</small></span><span class="mark on"><i>✓</i></span></div>
+      <div class="row"><span class="grow">#416 Updates without a new build<small>Over-the-air updates work</small></span><span class="mark on"><i>✓</i></span></div>
+      <div class="row"><span class="grow">#272 Push from the computer<small class="w">⚠ Built in part</small></span><span class="mark"><i></i></span></div>
+      <div class="row"><span class="grow">#402 Old task numbers still open<small class="w">⚠ Built in part: no web redirect</small></span><span class="mark"><i></i></span></div>
+      <div class="row"><span class="grow">#200 Milestone filter pill clipped<small>It scrolls into view now</small></span><span class="mark"><i></i></span></div>
+      <div class="row"><span class="grow">#327 Priority control in task sheet<small>Slider replaced by a menu</small></span><span class="mark"><i></i></span></div>
+      <div class="row"><span class="grow">#471 Move hosting<small>API is on DigitalOcean</small></span><span class="mark"><i></i></span></div>
+      <div class="float"><div class="btn go">Done</div></div>
+    </div>
+  </div>
+</section>
+
+<section id="t4">
+  <h2>4 · Read more, buttons floating</h2>
+  <p class="sub">No solid footer: the text scrolls behind the three glass buttons.</p>
+  <div class="phone">
+    <div class="nav"><div class="round glass">‹</div><div class="title">lucidity<small>Task Cleanup</small></div><div class="round glass">i</div></div>
+    <div class="scrim"></div>
+    <div class="sheet glass" style="background:#1c1c1e">
+      <div class="grab"></div>
+      <div class="top"><span class="where">Already built · 7 of 52</span><span class="round small glass">✕</span></div>
+      <h3>#272 Daemon→phone notifications via user-facing push (not a live socket)</h3>
+      <p class="meta">Pending · M6: AI, Lucid on Mobile · added 8 June</p>
+      <div class="warn"><span>⚠</span><span>Built in part. Push works for coding and disk warnings. Delivery only offers <code>macos</code> and <code>stdout</code> for briefings.</span></div>
+      <div class="label">Description</div>
+      <p>iOS suspends the app and drops the WebSocket; silent/background push is throttled and not guaranteed. Since the daemon is the always-on side, daemon→phone alerts (briefing ready, comms) should use a normal user-facing push with a device-token registry…</p>
+      <div class="label">Comments</div>
+      <p style="color:var(--muted)">None.</p>
+      <p style="color:var(--blue); font-weight:500; margin-top:14px">Open full task ›</p>
+      <p class="under">NOTE: phone push is currently parked on the paid Apple Developer Program. Complements #256.</p>
+      <div class="float"><div class="three"><div class="btn glass">Keep</div><div class="btn glass">Skip</div><div class="btn go">Close task</div></div></div>
+    </div>
+  </div>
+</section>
+
+<section id="t5">
+  <h2>5 · You ask, the card tucks away</h2>
+  <p class="sub">The answer reads as a normal reply. The bar brings the same card back.</p>
+  <div class="phone">
+    <div class="nav"><div class="round glass">‹</div><div class="title">lucidity<small>Task Cleanup</small></div><div class="round glass">i</div></div>
+    <div class="chat">
+      <div class="reply dim">I checked all 280. Start with the closures.</div>
+      <div class="you glass">What is missing if I close this?</div>
+      <div class="reply">The “briefing ready” alert on your phone. Briefings can only notify the Mac today. I can add that as its own task and you close this one, or you keep this one open for it.</div>
+    </div>
+    <div class="resume glass"><span class="grow">#272 · 7 of 52</span><span class="btn go">Back to card</span></div>
+    <div class="composer glass"><div class="hint">Reply…</div><div class="tools"><span class="dot">+</span><span class="model">Model</span><span class="dot push">↑</span></div></div>
+  </div>
+</section>
+
+</main>
+<script>
+  const only = new URLSearchParams(location.search).get('s');
+  if (only) { document.body.classList.add('single'); document.getElementById(only)?.classList.add('on'); }
+</script>
+</body>
+</html>

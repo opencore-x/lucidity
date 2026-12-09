@@ -6,6 +6,7 @@ import { useAutomationStore } from '@/stores/automationStore';
 import { useComputerAvailability } from '@/stores/computerStore';
 import { AutomationChatAccess } from './AutomationChatAccess';
 import { Action, Copy, Page, Panel, row, scheduleLabel, runRoute, jobRoute } from './controls';
+import { useWebhookAutomations, webhookStatus } from '@/api/webhookAutomations';
 
 export default function AutomationsScreen() {
   const router = useRouter();
@@ -15,6 +16,7 @@ export default function AutomationsScreen() {
   const [tab, setTab] = React.useState<'automations' | 'history'>(
     params.view === 'history' ? 'history' : 'automations'
   );
+  const webhooks = useWebhookAutomations(tab === 'automations');
   const [systemOpen, setSystemOpen] = React.useState(false);
   const snapshot = state.snapshot;
   const attention = snapshot?.pendingRuns.filter((run) => run.status !== 'running') ?? [];
@@ -48,13 +50,12 @@ export default function AutomationsScreen() {
     );
   };
   return (
-    <Page title="Automations">
+    <Page title="Automations" refreshExtra={tab === 'automations' ? webhooks.refetch : undefined}>
       <Panel>
         <Copy title>Work to come back to</Copy>
         <Copy muted>Let Lucid prepare something useful, then review it here.</Copy>
         <Copy muted>
-          Runs on {snapshot?.computerName ?? 'your paired computer'}. It needs to be awake and
-          connected. Each automation controls what happens after a missed run.
+          Scheduled jobs run on {snapshot?.computerName ?? 'your paired computer'} while it’s awake and connected.
         </Copy>
         <Action
           label="Create automation"
@@ -118,6 +119,12 @@ export default function AutomationsScreen() {
             </Copy>
           )}
           {jobs.map(jobCard)}
+          {!!webhooks.data?.length && <Copy title>Webhook automations</Copy>}
+          {webhooks.data?.map(rule => (
+            <Action key={rule.id} label={`${rule.name} · ${webhookStatus(rule)}`} secondary
+              onPress={() => router.push({ pathname: '/automation-webhook/[id]', params: { id: rule.id } } as Href)} />
+          ))}
+          {webhooks.showError && <Action label="Retry loading webhook automations" secondary onPress={() => void webhooks.refetch()} />}
           {!!system.length && (
             <Action
               label={`${systemOpen ? 'Hide' : 'Show'} system maintenance · ${system.length}`}

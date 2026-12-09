@@ -252,6 +252,30 @@ test('removing a queued message preserves continuity for the next message', asyn
   }
 });
 
+test('only a turn that has not started can be cancelled without a client', async () => {
+  const f = fixture();
+  try {
+    const q = f.create(),
+      a = request(),
+      b = request(a.id);
+    const gate = deferred();
+    f.gates.set(a.id, gate);
+    q.enqueue(a);
+    q.enqueue(b);
+    await until(() => f.calls.length === 1);
+    assert.equal(await q.cancelUnstarted(a.id), false, 'a running turn is left alone');
+    assert.equal(await q.cancelUnstarted(b.id), true);
+    assert.equal(await q.cancelUnstarted(b.id), false);
+    assert.equal(await q.cancelUnstarted(uuidv7()), false);
+    gate.resolve();
+    await until(() => f.logs.read(a.id).terminated);
+    assert.deepEqual(f.calls.map((r) => r.id), [a.id]);
+    assert.equal(f.logs.read(b.id).frames.at(-1)?.queueAction, 'cancel');
+  } finally {
+    f.close();
+  }
+});
+
 test('steering owns the queued message even when the active turn finishes before acknowledgement', async () => {
   const f = fixture();
   try {

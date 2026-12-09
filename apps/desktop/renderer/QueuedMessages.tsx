@@ -2,10 +2,11 @@ import { useId, useRef, useState, type ComponentProps } from 'react';
 import { createPortal } from 'react-dom';
 import { ArrowUp, ChevronDown, ChevronUp, File, FileImage, FileText, Hammer, Maximize2, LoaderCircle, Pause, Pencil, Play, Trash2 } from 'lucide-react';
 import type { QueuedPrompt, Workspace } from '../src/protocol';
+import { HeldNotice } from './HeldNotice';
 import { BATCH_OFF } from './batchMode';
 import { AgentMessageLabel } from './AgentMessageLabel';
 import { PastedMessage } from './PastedMessage';
-import { isPastedTextName } from './pastedText';
+import { LONG_MESSAGE, isPastedTextName } from './pastedText';
 import { InlineNotice } from './InlineNotice';
 import { Modal } from './ui';
 
@@ -87,12 +88,14 @@ export function QueuedMessages({ workspace, workspaces, onOpenWorkspace, onActio
     : batchMode ? 'Batch on. Turn off to finish edits, run checks and commit.' : 'Batch off. Group edits, then check and commit after the last message.';
 
   if (!workspace.queue.length && !viewed) return null;
+  const failedDelivery = workspace.queue.some(prompt => prompt.delivery?.retryable);
   const delivery = workspace.queue.find(prompt => prompt.delivery && !prompt.delivery.retryable)?.delivery;
   const received = workspace.queue.filter(prompt => !prompt.pending && !prompt.delivery).length;
+  const idle = workspace.queueChecking ? 'Updating queue…' : workspace.queuePaused ? 'Paused queue' : 'Up next';
 
   return <>{workspace.queue.length > 0 && <div className="queue" data-collapsed={!expanded || undefined} aria-busy={workspace.queueChecking || !!pending || changingBatch || changingPause}>
     <div className="queue-heading"><span className="queue-heading-status" role="status">
-      {delivery ? delivery.label : workspace.queueChecking ? 'Updating queue…' : workspace.queuePaused ? 'Paused queue' : 'Up next'}
+      {failedDelivery ? 'Saved message needs attention' : delivery?.transient ? <HeldNotice fallback={idle}>{delivery.label}</HeldNotice> : delivery ? delivery.label : idle}
       {received > 0 && ` · ${received}`}
     </span>
       <div className="queue-header-controls">
@@ -124,16 +127,16 @@ export function QueuedMessages({ workspace, workspaces, onOpenWorkspace, onActio
       </div>
     </div>
     <div className="queue-messages" id={queueContentId} hidden={!expanded}>
-    {workspace.queue.map(prompt => <div className={`queue-message${prompt.agentHandoff ? ' agent-handoff' : ''}`} aria-busy={prompt.pending || pending?.id === prompt.id}
+    {workspace.queue.map(prompt => <div className={`queue-message${prompt.agentHandoff ? ' agent-handoff' : ''}`} aria-busy={(prompt.pending && !prompt.delivery?.retryable) || pending?.id === prompt.id}
       data-pending={pending?.id === prompt.id || undefined} key={prompt.id}>
       <div className="queue-message-content">{prompt.agentHandoff && <AgentMessageLabel at={prompt.at} handoff={prompt.agentHandoff} workspaces={workspaces} onOpenWorkspace={onOpenWorkspace} />}
-        {prompt.delivery?.retryable && <InlineNotice className="message-delivery" text={prompt.delivery.label}
+        {(prompt.delivery?.retryable || prompt.delivery?.removable) && <InlineNotice className="message-delivery" text={prompt.delivery.label}
           actions={<>
-            <button disabled={!!pending || !workspace.writable} title="Retry sending this message." onClick={() => void run('retryDelivery', prompt.id)}>Try again</button>
-            <button disabled={!!pending || !workspace.writable} title="Remove this unsent message." onClick={() => void run('discardDelivery', prompt.id)}>Remove</button>
+            {prompt.delivery.retryable && <button disabled={!!pending || !workspace.writable} title="Retry sending this message." onClick={() => void run('retryDelivery', prompt.id)}>Try again</button>}
+            <button disabled={!!pending} title="Remove this saved message from this device." onClick={() => void run('discardDelivery', prompt.id)}>Remove</button>
           </>} />}
         <div className="queue-message-preview"><QueueAttachments prompt={prompt} />
-        {prompt.fileNames?.some(isPastedTextName) && ['Please read the attached files.', 'Please read my full message in the attached text file.'].includes(prompt.text) ? null : prompt.text}
+        {prompt.fileNames?.some(isPastedTextName) && ['Please read the attached files.', LONG_MESSAGE].includes(prompt.text) ? null : prompt.text}
         {prompt.agentHandoff?.kind !== 'team-request' && prompt.fileNames?.map((name, index) => isPastedTextName(name) ? <PastedMessage key={`${prompt.id}:${index}`}
           workspaceId={workspace.id} requestId={prompt.id} index={index} name={name} compact /> : null)}
       </div></div>
@@ -157,8 +160,8 @@ export function QueuedMessages({ workspace, workspaces, onOpenWorkspace, onActio
           </QueueButton>
         </span>
         <span className="queue-send">
-          <QueueButton label="Send to current turn" title={prompt.agentHandoff?.kind === 'team-request' ? 'Approved requests run as a separate turn.' : prompt.replyTo ? 'This message will run as a separate turn with its tagged message.' : prompt.pending ? 'Waiting for the computer to receive this message.' : steerHint}
-            disabled={workspace.queueChecking || prompt.agentHandoff?.kind === 'team-request' || !!prompt.replyTo || prompt.pending || !!pending || changingBatch || changingPause || prompt.text === BATCH_OFF || !workspace.writable || !workspace.canSteerQueued || !!workspace.reviewRequestId}
+          <QueueButton label="Send to current turn" title={prompt.agentHandoff?.continuationOf ? 'Linked continuations run as a separate turn.' : prompt.agentHandoff?.kind === 'team-request' ? 'Approved requests run as a separate turn.' : prompt.replyTo ? 'This message will run as a separate turn with its tagged message.' : prompt.pending ? 'Waiting for the computer to receive this message.' : steerHint}
+            disabled={workspace.queueChecking || !!prompt.agentHandoff?.continuationOf || prompt.agentHandoff?.kind === 'team-request' || !!prompt.replyTo || prompt.pending || !!pending || changingBatch || changingPause || prompt.text === BATCH_OFF || !workspace.writable || !workspace.canSteerQueued || !!workspace.reviewRequestId}
             onClick={() => void run('steerQueued', prompt.id)}>
             {pending?.id === prompt.id && pending.action === 'steerQueued'
               ? <LoaderCircle size={14} className="queue-action-spinner" /> : <ArrowUp size={14} />}

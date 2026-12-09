@@ -26,7 +26,7 @@ import type { McpWiring } from '../mcp/config.js';
 import type { AutomationService } from '../automations/service.js';
 import { recallCommand, type RecallBackend } from '../recall/command.js';
 import type { AgentMessages } from '../coding/agentMessages.js';
-import { uuidv7 } from 'uuidv7';
+import { worktreeListAnswer, worktreeQuerySchema, worktreeReceiptAnswer } from '../coding/worktreeToolAnswer.js';
 
 export interface ChatServerDeps {
   developmentMaintenance?: { command(input: unknown): unknown };
@@ -38,7 +38,7 @@ export interface ChatServerDeps {
   signal?: AbortSignal;
   automations?: AutomationService;
   workspaces?: WorkspaceRegistry;
-  editor?: { computerId: string; read(command: WorkspaceIOCommand): Promise<unknown>; addRepositories?(input: unknown): unknown };
+  editor?: { computerId: string; read(command: WorkspaceIOCommand): Promise<unknown>; addRepositories?(input: unknown): unknown; scanRepositoryFolders?(input: unknown): unknown };
   /** Same-computer attachment transfer: uploads, bound reads and agent imports without the relay. */
   attachments?: { store: AttachmentStore; computerId: string; roots: string[]; retained: (requestId: string) => boolean;
     /** sha256(apiUrl + newline + apiKey): what a process holding the pairing key can prove. */
@@ -106,7 +106,7 @@ export function createChatServer(deps: ChatServerDeps): Server {
     }
     if (
       req.method !== 'POST' ||
-      !['/chat', '/automations', '/recall', '/worktrees', '/editor/read', '/editor/repositories', '/agents', '/maintenance',
+      !['/chat', '/automations', '/recall', '/worktrees', '/editor/read', '/editor/repositories', '/editor/repository-scan', '/agents', '/maintenance',
         '/attachments/upload', '/attachments/read', '/attachments/import'].includes(req.url ?? '')
     ) {
       res.writeHead(404);
@@ -176,7 +176,7 @@ export function createChatServer(deps: ChatServerDeps): Server {
       }
       return;
     }
-    if (req.url === '/editor/read' || req.url === '/editor/repositories') {
+    if (req.url === '/editor/read' || req.url === '/editor/repositories' || req.url === '/editor/repository-scan') {
       res.setHeader('Content-Type', 'application/json');
       res.setHeader('Cache-Control', 'no-store');
       if (!deps.editor) { res.writeHead(404); res.end('{}'); return; }
@@ -184,10 +184,11 @@ export function createChatServer(deps: ChatServerDeps): Server {
         res.writeHead(403); res.end('{}'); return;
       }
       try {
-        if (req.url === '/editor/repositories') {
-          if (!deps.editor.addRepositories) { res.writeHead(404); res.end('{}'); return; }
+        if (req.url !== '/editor/read') {
+          const add = req.url === '/editor/repositories' ? deps.editor.addRepositories : deps.editor.scanRepositoryFolders;
+          if (!add) { res.writeHead(404); res.end('{}'); return; }
           const input = JSON.parse(await readBody(req));
-          const execute = async () => deps.editor!.addRepositories!(input);
+          const execute = async () => add(input);
           const result = deps.admission ? await deps.admission.run(execute) : await execute();
           res.writeHead(200); res.end(JSON.stringify({ computerId: deps.editor.computerId, result })); return;
         }
@@ -243,15 +244,16 @@ export function createChatServer(deps: ChatServerDeps): Server {
         const request = WorktreeLifecycleRequestSchema.parse(body);
         const workspaces = deps.workspaces;
         const execute = async () => {
-          const creation = request.action === 'create' ? workspaces.requestCreation(request,
-            work => deps.admission ? deps.admission.run(work) : work()) : undefined;
-          const operation = request.action === 'archive' || request.action === 'delete' ? workspaces.requestLifecycle(request) : undefined;
-          return { ...workspaces.snapshot(), locations: workspaces.locations(), operation, creation,
-            creations: workspaces.creations(), nextWorkerId: uuidv7() };
+          if (request.action === 'list')
+            return worktreeListAnswer(workspaces.toolRecords(), worktreeQuerySchema.parse(body));
+          const made = request.action === 'create'
+            ? { creation: workspaces.requestCreation(request, work => deps.admission ? deps.admission.run(work) : work()) }
+            : { operation: workspaces.requestLifecycle(request) };
+          return worktreeReceiptAnswer(workspaces.toolRecords(), made);
         };
-        const snapshot = deps.admission ? await deps.admission.run(execute) : await execute();
+        const answer = deps.admission ? await deps.admission.run(execute) : await execute();
         res.writeHead(200);
-        res.end(JSON.stringify(snapshot));
+        res.end(JSON.stringify(answer));
       } catch (error) {
         res.writeHead(400);
         res.end(JSON.stringify({ error: error instanceof Error ? error.message : 'Invalid worktree request' }));
@@ -348,7 +350,7 @@ export function createChatServer(deps: ChatServerDeps): Server {
             if (ev.type === 'session')
               send({ type: 'session', sessionId: ev.sessionId });
             else if (ev.type === 'delta') send({ type: 'delta', text: ev.text });
-            else if (ev.type === 'attachment' || ev.type === 'compaction') send(ev);
+            else if (ev.type === 'attachment' || ev.type === 'decisions' || ev.type === 'compaction') send(ev);
             else if (ev.type === 'tool_call')
               send({ type: 'tool_call', name: ev.name, phase: ev.phase });
             else

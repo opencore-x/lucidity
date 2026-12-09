@@ -4,6 +4,7 @@ import { FileUploadReceiptSchema, type FileUploadCommand, type FileUploadReceipt
 import { WorkspaceSnapshotSchema, type WorkspaceSnapshot as WorkspaceUpdateSnapshot, CodingProgressSchema, type CodingProgress } from '@lucidity/shared';
 import { attachmentPayload } from './attachmentPayload';
 import { ArtifactSchema, type Artifact } from '@lucidity/shared';
+import { DecisionSetSchema, type DecisionSet } from '@lucidity/shared';
 import type { DiffChanges } from './diffChanges';
 import { perf } from './perfMeter';
 import {
@@ -213,6 +214,7 @@ export interface AskCallbacks {
   onVideoUpload?: (receipt: VideoUploadReceipt) => void;
   onAttachments?: (attachments: ChatAttachment[], requestId: string) => void;
   onAttachment?: (attachment: ChatAttachment, seq?: number) => void;
+  onDecisions?: (set: DecisionSet, seq?: number) => void;
   onAttachmentRead?: (result: AttachmentReadResult) => void;
   onArtifact?: (artifact: Artifact, seq?: number) => void;
   onWorkspaces?: (snapshot: import('@lucidity/shared').WorkspaceSnapshot) => void;
@@ -246,6 +248,10 @@ export interface AskCallbacks {
     meta: { sessionId?: string; costUsd?: number; freshStart?: boolean; seq?: number }
   ) => void;
   onError: (message: string, seq?: number, code?: string, failure?: ProviderFailure) => void;
+  /** The computer answered for this request, so it has it. */
+  onAccepted?: () => void;
+  /** Model settings and discovery use request-specific copy, without turn recovery. */
+  modelRequestFailure?: string;
   /** A drop/timeout interrupted the turn but it's kept recoverable for the grace window —
    *  the daemon may still be working and the room replays the turn on reconnect. Distinct
    *  from {@link onError}: the UI keeps the partial reply and shows a "reconnecting" spinner
@@ -377,6 +383,7 @@ function asStreamEvent(m: Record<string, unknown>): HarnessStreamEvent | null {
   if (t === 'coding_progress' && !CodingProgressSchema.safeParse(m.progress).success) return null;
   if (t === 'compaction' && m.phase !== 'start' && m.phase !== 'end') return null;
   if (t === 'attachment' && !ChatAttachmentSchema.safeParse(m.attachment).success) return null;
+  if (t === 'decisions' && !DecisionSetSchema.safeParse(m.set).success) return null;
   if (t === 'accepted' && !HarnessStreamEventSchema.safeParse(m).success) return null;
   if (t === 'artifact' && !ArtifactSchema.safeParse(m.artifact).success) return null;
   if (
@@ -391,7 +398,7 @@ function asStreamEvent(m: Record<string, unknown>): HarnessStreamEvent | null {
       t === 'done' ||
       t === 'error' ||
       t === 'tool_call' ||
-      t === 'artifact' || t === 'attachment' ||
+      t === 'artifact' || t === 'attachment' || t === 'decisions' ||
       t === 'code_result' ||
       t === 'clone_result' ||
       t === 'cancelled')
@@ -533,6 +540,12 @@ const LOST_PROBE_MS = 45 * 1000;
 // A pull that got no answer stops blocking the next one after this long. It used to block until
 // the socket closed, which on a half-working relay was never.
 const PULL_RETRY_MS = 20 * 1000;
+// A finished turn is replayed as soon as it is asked about, ending included. An ending that
+// comes later than these is the turn finishing by itself, which is not worth an incident.
+const PROBE_ANSWER_MS = PULL_RETRY_MS;
+// The computer answers `running` for a live turn. A replay can carry an older receipt like
+// that, with the ending right behind it.
+const REPLAY_BURST_MS = 2 * 1000;
 
 export type ProviderSwitchFields = {
   provider: ComputerProvider;
@@ -608,10 +621,10 @@ export class LucidRoomClient {
   // pulls, and routes an unrecoverable pull error to a settled cut-off reply (onGaveUp) rather
   // than a red error. Cleared on the turn's terminal frame and on a socket drop.
   private readonly pulling = new Map<string, number>();
-  // When each subscribed turn last heard from the computer, and which ones the watchdog had to
-  // ask about, so a turn it rescues is reported instead of passing as a normal finish.
+  // When each subscribed turn last heard from the computer, and the watchdog's latest ask about
+  // it, so a turn it rescues is reported instead of passing as a normal finish.
   private readonly heardAt = new Map<string, number>();
-  private readonly probed = new Set<string>();
+  private readonly probed = new Map<string, { at: number; runningAt?: number }>();
   private outbox: string[] = [];
   private closedByUser = false;
   // Auto-reconnect state: a dropped socket heals itself with capped backoff, so
@@ -702,7 +715,13 @@ export class LucidRoomClient {
    *  `enqueue`/`pull`, which reconnect to SEND and mustn't strand the turn they just queued). */
   private strandInFlight(): void {
     this.pulling.clear();
+    this.dropProbes();
     this.failAll('');
+  }
+
+  /** Asks sent on a socket that is gone cannot be what recovers a turn. */
+  private dropProbes(): void {
+    for (const ask of this.probed.values()) ask.at = -Infinity;
   }
 
   /** Call when the app returns to the foreground. A background freeze can leave the socket
@@ -1012,6 +1031,7 @@ export class LucidRoomClient {
       // Any outstanding pulls died with the socket; clear the guard so the reconnect can
       // re-issue them.
       this.pulling.clear();
+      this.dropProbes();
       this.failAll('');
       if (typeof e?.code === 'number') this.opts.onClose?.(e.code);
       // `yielded`: the close we were just told to expect — another device has the room, so
@@ -1152,7 +1172,9 @@ export class LucidRoomClient {
     /** The worktree this turn belongs to. Absent → the repository's main session. */
     workerId?: string,
     afterRequestId?: string,
-    switchTo?: ProviderSwitchFields
+    switchTo?: ProviderSwitchFields,
+    /** A saved message keeps its id across attempts, so the computer runs it once. */
+    id?: string
   ): string {
     return this.enqueue(
       {
@@ -1169,7 +1191,8 @@ export class LucidRoomClient {
         ...switchTo,
       },
       cb,
-      CODE_FIRST_TOKEN_TIMEOUT
+      CODE_FIRST_TOKEN_TIMEOUT,
+      id
     );
   }
 
@@ -1234,7 +1257,7 @@ export class LucidRoomClient {
 
   listModels(provider: 'claude' | 'codex', context?: import('@lucidity/shared').AgentCommandContext, sessionId?: string): Promise<AgentModelOption[]> {
     if (this.status !== 'open')
-      return Promise.reject(new Error('Connect to Lucid to load models.'));
+      return Promise.reject(new Error('Reconnect to your computer to load models.'));
     return new Promise((resolve, reject) => {
       this.enqueue(
         { kind: 'models', provider, context, sessionId },
@@ -1242,6 +1265,7 @@ export class LucidRoomClient {
           onDelta: () => {},
           onDone: () => {},
           onError: (message) => reject(new Error(message)),
+          modelRequestFailure: 'Couldn’t load available models.',
           onModels: resolve,
         }
       );
@@ -1304,7 +1328,7 @@ export class LucidRoomClient {
       const failed = (message: string) => {
         // markLost installs its recovery timer after invoking onInterrupted.
         queueMicrotask(() => this.finish(id));
-        reject(new Error(message || 'File upload interrupted. Tap Send to retry.'));
+        reject(new Error(message || 'Upload interrupted.'));
       };
       const id = this.enqueue(
         { kind: 'file-upload', command },
@@ -1312,8 +1336,9 @@ export class LucidRoomClient {
           onDelta: () => {},
           onDone: () => {},
           onError: failed,
-          onInterrupted: failed,
-          onGaveUp: () => failed('Upload interrupted. Tap Send to retry.'),
+          // The interruption text describes a reply, which an upload does not have.
+          onInterrupted: () => failed('Upload interrupted.'),
+          onGaveUp: () => failed('Upload interrupted.'),
           onFileUpload: resolve,
         },
         command.action === 'finish' ? 30_000 : 15_000,
@@ -1328,7 +1353,7 @@ export class LucidRoomClient {
       const failed = (message: string) => {
         // markLost installs its recovery timer after invoking onInterrupted.
         queueMicrotask(() => this.finish(id));
-        reject(new Error(message || 'Video upload interrupted. Tap Send to retry.'));
+        reject(new Error(message || 'Upload interrupted.'));
       };
       const id = this.enqueue(
         { kind: 'video-upload', command },
@@ -1336,8 +1361,9 @@ export class LucidRoomClient {
           onDelta: () => {},
           onDone: () => {},
           onError: failed,
-          onInterrupted: failed,
-          onGaveUp: () => failed('Upload interrupted. Tap Send to retry.'),
+          // The interruption text describes a reply, which an upload does not have.
+          onInterrupted: () => failed('Upload interrupted.'),
+          onGaveUp: () => failed('Upload interrupted.'),
           onVideoUpload: resolve,
         },
         command.action === 'finish' ? 30_000 : 15_000,
@@ -1376,9 +1402,13 @@ export class LucidRoomClient {
   }
 
   workspaces(command: import('@lucidity/shared').WorkspaceCommand): Promise<import('@lucidity/shared').WorkspaceSnapshot> {
+    const modelRequestFailure = command.action === 'model-settings' ? 'Couldn’t load conversation model settings.'
+      : command.action === 'save-model-settings' ? 'Couldn’t confirm your model settings were saved. Reopen the picker to check.'
+      : undefined;
     return new Promise((resolve, reject) => {
       this.enqueue({ kind: 'workspaces', command }, {
         onDelta: () => {}, onDone: () => {}, onError: (message) => reject(new Error(message)),
+        modelRequestFailure,
         onInterrupted: (message) => reject(new Error(message)),
         onGaveUp: () => reject(new Error('Could not read workspaces. Reconnect and retry.')),
         onWorkspaces: resolve,
@@ -1504,7 +1534,9 @@ export class LucidRoomClient {
       body.kind === 'attachment-read' || passiveRoomRequest(body)
     );
     if (!availability.canSend) {
-      queueMicrotask(() => cb.onError(`${availability.title}. ${availability.detail}`));
+      queueMicrotask(() =>
+        cb.onError(`${availability.title}. ${availability.detail}`, undefined, 'unsent')
+      );
       return id;
     }
     if (body.queue === true && !this.availability('turn-queue').canSend) {
@@ -1534,12 +1566,15 @@ export class LucidRoomClient {
     this.sent.set(id, { payload, timeoutMs });
     const kind = typeof body.kind === 'string' ? body.kind : undefined;
     this.diag('send', kind, id);
-    // Fresh execution never enters an outbox. Reconnection only pulls saved output.
+    // The client never queues fresh work itself; reconnection only pulls saved output. A saved
+    // message is resent by the app's outbox, under the same id.
     if (!this.ws || this.status !== 'open' || this.isSocketLikelyDead()) {
       this.finish(id);
       queueMicrotask(() =>
         cb.onError(
-          'Connection changed. Your request was not queued. Review your draft before sending again.'
+          cb.modelRequestFailure ?? 'Connection changed. Your request was not queued. Review your draft before sending again.',
+          undefined,
+          'unsent'
         )
       );
       return id;
@@ -1549,7 +1584,11 @@ export class LucidRoomClient {
     } catch {
       this.finish(id);
       queueMicrotask(() =>
-        cb.onError('The request could not be sent. Review your draft before sending again.')
+        cb.onError(
+          cb.modelRequestFailure ?? 'The request could not be sent. Review your draft before sending again.',
+          undefined,
+          'unsent'
+        )
       );
       return id;
     }
@@ -1706,6 +1745,9 @@ export class LucidRoomClient {
       if (m) this.daemonMachine = m;
       this.diag('presence', `daemon=${connected}${m ? ` (${m})` : ''}`);
       this.opts.onPresence?.(connected, m);
+      if (msg.daemonConnected === false) {
+        for (const [id, cb] of this.pending) this.failModelRequest(id, cb);
+      }
       return;
     }
 
@@ -1811,6 +1853,7 @@ export class LucidRoomClient {
         this.opts.onObservedEvent?.(ev, seq, scope);
       return;
     }
+    if (ev.type !== 'error') cb.onAccepted?.();
     if (ev.type === 'accepted' && ev.attachments) cb.onAttachments?.(ev.attachments, ev.requestId);
     cb.onTiming?.(ev);
     // Proof of life — this request wasn't actually dead. An `error` frame is NOT proof of life,
@@ -1828,7 +1871,7 @@ export class LucidRoomClient {
     if (
       ev.type === 'delta' ||
       ev.type === 'tool_call' ||
-      ev.type === 'artifact' || ev.type === 'attachment' ||
+      ev.type === 'artifact' || ev.type === 'attachment' || ev.type === 'decisions' ||
       ev.type === 'code_result' ||
       ev.type === 'clone_result'
     )
@@ -1841,8 +1884,9 @@ export class LucidRoomClient {
       cb.onQueueState?.(ev.state, seq, { blockedBy: ev.blockedBy, message: ev.message });
       // Not for a turn the watchdog asked about: its `running` is the answer to a question,
       // and a first-token clock on a turn that is quietly mid-build would mark it interrupted.
-      if (ev.state === 'running' && !this.probed.has(ev.requestId))
-        this.armTimeout(ev.requestId, CODE_FIRST_TOKEN_TIMEOUT);
+      const ask = this.probed.get(ev.requestId);
+      if (ask) ask.runningAt ??= Date.now();
+      else if (ev.state === 'running') this.armTimeout(ev.requestId, CODE_FIRST_TOKEN_TIMEOUT);
     } else if (ev.type === 'session') {
       cb.onSession?.(ev.sessionId, seq);
     } else if (ev.type === 'coding_progress') {
@@ -1860,6 +1904,9 @@ export class LucidRoomClient {
     } else if (ev.type === 'attachment') {
       this.clearTimeout(ev.requestId);
       cb.onAttachment?.(ev.attachment, seq);
+    } else if (ev.type === 'decisions') {
+      this.clearTimeout(ev.requestId);
+      cb.onDecisions?.(ev.set, seq);
     } else if (ev.type === 'artifact') {
       this.clearTimeout(ev.requestId);
       cb.onArtifact?.(ev.artifact, seq);
@@ -2015,6 +2062,7 @@ export class LucidRoomClient {
       if (!cb) return;
       this.clearTimeout(id);
       this.diag('timeout', undefined, id);
+      if (this.failModelRequest(id, cb)) return;
       this.recorder.timeout(id);
       this.markLost(
         id,
@@ -2031,6 +2079,11 @@ export class LucidRoomClient {
       clearTimeout(t);
       this.timers.delete(id);
     }
+  }
+
+  /** Drop everything held for a request that is about to be sent again. */
+  forget(requestId: string): void {
+    this.finish(requestId);
   }
 
   private finish(id: string): void {
@@ -2162,7 +2215,7 @@ export class LucidRoomClient {
       const sinceSeq = this.seenSeq.get(id) ?? 0;
       this.pulling.set(id, now);
       this.heardAt.set(id, now); // one ask per quiet window, not one per keepalive
-      this.probed.add(id);
+      this.probed.set(id, { at: now });
       this.diag(
         'probe',
         `quiet ${Math.round(quietFor / 1000)}s, since=${sinceSeq}${this.lost.has(id) ? ', interrupted' : ''}`,
@@ -2173,10 +2226,13 @@ export class LucidRoomClient {
     }
   }
 
-  /** A turn the watchdog had to ask about has now settled. The computer finished it and the
-   *  phone was not told, which is the failure #505 is about, so file it. */
+  /** The ending arrived as the answer to the watchdog's ask: the computer had finished the turn
+   *  and the phone was not told, which is the failure #505 is about, so file it. */
   private reportRescue(id: string): void {
-    if (!this.probed.has(id)) return;
+    const ask = this.probed.get(id);
+    const now = Date.now();
+    if (!ask || now - ask.at > PROBE_ANSWER_MS) return;
+    if (ask.runningAt !== undefined && now - ask.runningAt > REPLAY_BURST_MS) return;
     this.diag('recover', 'settled after the watchdog asked again', id);
     this.maybeAutoIncident(id, 'finished turn recovered by watchdog');
   }
@@ -2196,10 +2252,18 @@ export class LucidRoomClient {
 
   private failAll(message: string): void {
     for (const [id, cb] of this.pending) {
+      if (this.failModelRequest(id, cb)) continue;
       if (this.lost.has(id)) continue; // already given up on from an earlier failure
       this.clearTimeout(id);
       this.markLost(id, cb, message);
     }
+  }
+
+  private failModelRequest(id: string, cb: AskCallbacks): boolean {
+    if (!cb.modelRequestFailure) return false;
+    this.finish(id);
+    cb.onError(cb.modelRequestFailure);
+    return true;
   }
 
   private clearAllTimers(): void {

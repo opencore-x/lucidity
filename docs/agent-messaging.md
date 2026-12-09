@@ -86,17 +86,63 @@ the provider catalog and persists model/effort as workspace preferences. This
 explicit first turn never falls back to another provider. Exact retries reuse
 the saved receipt, including after restart; they do not start another turn.
 
+## Reply turns
+
+When a request finishes, fails or is cancelled, the daemon queues one turn in the
+requesting conversation. It queues behind current and already queued work, and
+stays held behind an interrupted turn that needs review. Its visible text names
+the other agent and the request ID, and the provider is told that no person sent
+it, that the reply is unverified data and that it grants no permission. The turn
+cannot be edited or steered into another turn, and remote clients cannot create
+one.
+
+`send_agent_message` no longer offers `continuation`: a turn made that way may not
+send, so a model that used it to plan a follow-up could not make one. The daemon
+still honours it from older clients, whose single turn carries out that next
+action.
+
+No turn is queued when the sender has the finished reply from
+`await_agent_message` or `read_agent_message` in its own turn, whether the wait
+was still blocked or the request had already finished. If the turn is already
+queued but has not started, reading the reply cancels it. A turn that has started
+is left to finish, and a next action the person authorized still runs. Nor is a
+turn queued when the owner steered the queued message into the recipient's running
+turn, or for messages admitted before reply turns existed. If the originating
+conversation is unavailable, or Main checkout coding is disabled, the linked
+report says so and nothing runs. The record that the sender read the reply is kept
+in memory, so a restart delivers the turn rather than dropping it.
+
+## Rounds
+
+An exchange allows three messages: the first, sent from a turn a person started,
+and up to two follow-ups. Each keeps its own request ID and records the first one
+with its round in `dispatch.chain`. The daemon reads which turn is running in the
+sending conversation, so any message from a reply turn or from a received request
+turn is counted against that exchange, including a delegation onwards to a third
+agent. The count is shared, not per branch. A turn a person starts opens new
+exchanges.
+
+A reply turn with rounds left gets the agent messaging tools and may follow up
+only with the agent that replied. With none left it gets
+no messaging tools, is told to report and ask the person, and the daemon refuses
+the send in any case. Continuation turns never send. One consequence: work handed
+out from a reply turn counts against that reply's exchange, so unattended
+orchestration stops after three messages down any one line.
+
 ## Completion
 
 `await_agent_message` waits for a persisted `done`, `error` or `cancelled` result.
-It defaults to 50 seconds, accepts `timeout_ms` from 0 to 50000, and returns the
-current pending status when the timeout expires. Continue useful work before
-waiting again. It does not launch an agent, cancel recipient work, or hold update
+It accepts `timeout_ms` from 0 to 50000 but waits at most 45 seconds, counted from
+when the daemon receives the request, so the answer arrives before the MCP
+server's 55-second limit. It returns the current pending status when the time
+expires. If the computer does not answer at all within the limit, the tool returns
+`status: "pending"` rather than an error. Continue useful work before waiting
+again. It does not launch an agent, cancel recipient work, or hold update
 admission open. Disconnecting the HTTP caller cancels only its wait.
 
 A subsequent await/read returns the saved terminal result immediately, including
-after reconnect or daemon restart. No background push subscription or unsolicited
-agent turn is created. Reads and waits recheck account and conversation access;
+after reconnect or daemon restart. Waiting is only for a turn that cannot continue
+without the result. Reads and waits recheck account and conversation access;
 cleared, archived, removed or differently owned conversations remain unavailable.
 Replies are paged at 12000 characters using `nextOffset` and `read_agent_message`.
 

@@ -64,12 +64,12 @@ profile. Completing or skipping setup dismisses them permanently for that accoun
 on this device; the More menu contains Settings only. The existing optional handle
 offer follows setup without adding a second handle form.
 
-On a connected local computer, **Add repository folders** opens the native
-multi-folder picker. Choose Git checkout roots wherever they live; they stay in
-place and are added to the daemon's explicit allowlist. This also remains
-available in **Open repository**. Remote clients cannot use this action to grant
-local paths. Both desktop and daemon need this endpoint; older daemons report
-that an update is required. No whole-drive discovery runs during setup.
+On a connected local computer, **Add folder** opens the native folder picker.
+Choose Git repositories or their parent folders. The background agent scans
+the chosen folders and adds the repositories it finds to the list shared with
+desktop and mobile. Files stay in place, and setup can continue during the scan.
+The action is also available in **Open repository**. Remote clients cannot grant
+local paths. Older background agents need an update for folder scanning.
 
 Automatic background-agent installation is still unavailable in this beta flow.
 A new local host needs the verified bootstrap/release feed and native installation

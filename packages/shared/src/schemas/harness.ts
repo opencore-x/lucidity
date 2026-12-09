@@ -11,6 +11,7 @@ import {
 } from '../videos.js';
 import { ArtifactSchema } from '../artifacts.js';
 import { AttachmentDeleteCommandSchema, AttachmentReadCommandSchema, AttachmentReadResultSchema, ChatAttachmentSchema } from '../chatAttachments.js';
+import { DecisionSetSchema } from '../decisions.js';
 import { z } from 'zod';
 import { AiUsageSchema } from '../aiUsage.js';
 import { PROVIDER_ERROR_DETAIL_MAX, PROVIDER_ERROR_KINDS } from '../providerErrors.js';
@@ -137,6 +138,8 @@ export const JournalRequestSchema = HarnessRequestBase.extend({
 // never sends a filesystem path.
 export const CodeRequestSchema = HarnessRequestBase.extend({
   agentMessage: AgentMessageSchema.optional(),
+  /** Daemon-owned link from a queued continuation to the original handoff. */
+  agentContinuationOf: z.uuidv7().optional(),
   /** Revalidated against server approval immediately before execution. */
   teamRequest: RepositoryRequestSchema.optional(),
   /** Original message resolved by the daemon within this conversation. */
@@ -939,6 +942,8 @@ export const HarnessStreamEventSchema = z.discriminatedUnion('type', [
   z.object({ type: z.literal('artifact'), requestId: z.uuidv7(), artifact: ArtifactSchema }),
   /** An agent delivered a file through attach_file; the bytes live in the computer's attachment store. */
   z.object({ type: z.literal('attachment'), requestId: z.uuidv7(), attachment: ChatAttachmentSchema }),
+  /** An agent asked for decisions through present_decisions; the person's marks stay on their device. */
+  z.object({ type: z.literal('decisions'), requestId: z.uuidv7(), set: DecisionSetSchema }),
   z.object({
     type: z.literal('queue_state'),
     requestId: z.uuidv7(),

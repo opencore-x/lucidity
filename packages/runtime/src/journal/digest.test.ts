@@ -174,3 +174,22 @@ test('no clock time is asserted, because the stored one cannot be trusted', () =
   assert.ok(!d.text.includes('18:37'), 'the clock time is not');
   assert.ok(!/\d\d:\d\d/.test(d.text));
 });
+
+test('everyDay cuts long days short instead of dropping any, within the budget', () => {
+  const days = [
+    day('2026-07-24', 'Sunday ' + 'talked a lot. '.repeat(200)),
+    day('2026-07-23', 'Short and whole.'),
+    day('2026-07-20', 'Monday ' + 'also long. '.repeat(200)),
+  ];
+  const d = buildJournalDigest({ days, maxChars: 400, everyDay: true });
+
+  assert.ok(d.text.length <= 400);
+  assert.deepEqual(d.includedDays, ['2026-07-24', '2026-07-23', '2026-07-20']);
+  assert.deepEqual(d.droppedDays, []);
+  assert.deepEqual(d.truncatedDays?.sort(), ['2026-07-20', '2026-07-24']);
+  assert.ok(d.text.includes('Sunday'));
+  assert.ok(d.text.includes('Short and whole.'));
+  assert.ok(d.text.includes('Monday'));
+  // What the short day did not use went to the long ones.
+  assert.ok(d.text.length > 390);
+});

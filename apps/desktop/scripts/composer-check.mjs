@@ -5,9 +5,10 @@ import { spawn } from 'node:child_process';
 import { readFile, writeFile, mkdtemp, mkdir, rm } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import path from 'node:path';
-import { RemoteWorkbench } from '../src/workbench.ts';
+import * as workbenchModule from '../src/workbench.ts';
 import { AttachmentStore } from '../../daemon/src/attachments/store.ts';
 
+const { RemoteWorkbench } = workbenchModule.default ?? workbenchModule;
 const chrome = process.argv[2] ?? '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome';
 const dist = path.resolve(process.argv[3] ?? fileURLToPath(new URL('../dist', import.meta.url)));
 const output = fileURLToPath(new URL('../../../.context/composer-check', import.meta.url));
@@ -180,7 +181,7 @@ connection.client = { watchTurn() {}, unwatchTurn() {}, send(request) {
 } };
 const workbench = new RemoteWorkbench(connection, event => {
   for (const response of clients) response.write(`data: ${JSON.stringify(event)}\n\n`);
-});
+}, undefined, { retryMs: 1250 });
 // These fixtures exercise an existing account; onboarding has its own acceptance check.
 const bridge = `localStorage.setItem('desktop-onboarding:fixture', 'done'); const listeners = new Set(); new EventSource('/events').onmessage = event => { for (const listener of listeners) listener(JSON.parse(event.data)); };
 window.lucidityCode = { subscribe(listener) { listeners.add(listener); return () => listeners.delete(listener); },
@@ -213,7 +214,7 @@ await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
 const origin = `http://127.0.0.1:${server.address().port}`;
 let child, socket, captureFailure;
 const pending = new Map(); let next = 0;
-const until = async (check) => { for (let n = 0; n < 200; n++) { const value = await check(); if (value) return value; await new Promise(r => setTimeout(r, 25)); } throw Error('Fixture timed out'); };
+const until = async (check, tries = 200) => { for (let n = 0; n < tries; n++) { const value = await check(); if (value) return value; await new Promise(r => setTimeout(r, 25)); } throw Error('Fixture timed out'); };
 try {
   workbench.reconcile(); await workbench.refresh();
   child = spawn(chrome, ['--headless=new', '--no-first-run', '--no-default-browser-check', '--remote-debugging-port=0', `--user-data-dir=${profile}`, 'about:blank'], { stdio: 'ignore' });
@@ -402,6 +403,37 @@ try {
   };
   const geometry = async () => { const { top, height, sendTop } = await measure(); return { top, height, sendTop }; };
   const inlineDraft = () => evaluate(`[...document.querySelector('.composer-editor p').childNodes].map(n => n.querySelector?.('.composer-image') ? '[image]' : n.textContent).join('')`);
+  const longNamePrefix = `${'W'.repeat(48)}👩‍💻`;
+  for (const [name, label] of [
+    [`${'W'.repeat(46)}.png`, `${'W'.repeat(46)}.png`],
+    [`${longNamePrefix} long screenshot.png`, `${longNamePrefix}…`],
+  ]) {
+    const file = path.join(output, name);
+    await writeFile(file, Buffer.from(fixturePng, 'base64'));
+    await drop([file]);
+    await until(() => evaluate(`!!document.querySelector('.composer-image-name')`));
+    const chip = await evaluate(`(() => {
+      const editor = document.querySelector('.composer-editor');
+      const label = editor.querySelector('.composer-image-name');
+      const remove = label.parentElement.querySelector('button');
+      const wideHeight = label.parentElement.getBoundingClientRect().height;
+      editor.style.maxWidth = '260px';
+      const narrowHeight = label.parentElement.getBoundingClientRect().height;
+      const clipped = label.scrollWidth > label.clientWidth;
+      const removeVisible = remove.getBoundingClientRect().right <= editor.getBoundingClientRect().right;
+      editor.style.removeProperty('max-width');
+      return { label: label.textContent, title: label.title, remove: remove.getAttribute('aria-label'), wideHeight, narrowHeight, clipped, removeVisible };
+    })()`);
+    assert.equal(chip.label, label);
+    assert.equal(chip.title, name);
+    assert.equal(chip.remove, `Remove ${name}`);
+    assert.equal(chip.narrowHeight, chip.wideHeight, 'filename never adds a second line');
+    assert.equal(chip.clipped, true, 'filename ellipsizes in a narrow composer');
+    assert.equal(chip.removeVisible, true, 'the remove button stays inside the composer');
+    await evaluate(`document.querySelector('.composer-image button').click()`);
+    await until(() => evaluate(`!document.querySelector('.composer-image')`));
+  }
+  console.log('PASS: dropped filenames stay on one line, truncate after 50 characters, and retain their full name.');
   const pasteImages = async (count = 1) => evaluate(`(() => {
     const clipboard = new DataTransfer();
     const bytes = Uint8Array.from(atob(${JSON.stringify(fixturePng)}), char => char.charCodeAt(0));
@@ -827,11 +859,11 @@ try {
   await until(() => confirmSteer);
   assert.equal((await measure()).draft, '');
   assert.equal(await evaluate(`document.querySelectorAll('.composer-image').length`), 0, 'steering clears images before confirmation');
-  await until(() => evaluate(`[...document.querySelectorAll('.message')].some(m => m.querySelector('.message-image-open') && m.textContent.includes('Sending to Mac mini'))`));
+  await until(() => evaluate(`[...document.querySelectorAll('.message-delivery')].some(note => note.textContent.includes('Sending to Mac mini') && note.previousElementSibling?.querySelector('.message-image-open'))`));
   await call('Input.insertText', { text: 'A normal follow-up' });
   holdSteer = false; confirmSteer();
   await until(() => evaluate(`!document.querySelector('.composer-image') && !document.querySelector('.send-button').disabled`));
-  assert.equal(await evaluate(`[...document.querySelectorAll('.message')].some(m => m.textContent.includes('Sending to Mac mini'))`), false);
+  assert.equal(await evaluate(`[...document.querySelectorAll('.message-delivery')].some(note => note.textContent.includes('Sending to Mac mini'))`), false);
   assert.equal((await measure()).draft, 'A normal follow-up', 'typing during delivery retains the new draft but removes sent image IDs');
   assert.equal(await evaluate(`document.querySelector('.composer-image')`), null, 'confirmation cannot restore sent images');
   assert.equal(steers[2].prompt, 'Please look at the attached images.');
@@ -870,7 +902,7 @@ try {
   const receivedBefore = workbench.snapshot.workspaces.find(w => w.id === workbench.snapshot.activeId).queue.length;
   await enter(); await until(() => confirmSend);
   await until(() => evaluate(`[...document.querySelectorAll('.queue-message')].some(node => node.textContent.includes('Queued screenshot message'))`));
-  assert.equal(await evaluate(`document.querySelector('.queue-heading-status').textContent`), `Sending to Mac mini…${receivedBefore ? ` · ${receivedBefore}` : ''}`);
+  await until(() => evaluate(`document.querySelector('.queue-heading-status').textContent === ${JSON.stringify(`Sending to Mac mini…${receivedBefore ? ` · ${receivedBefore}` : ''}`)}`));
   assert.equal(await evaluate(`document.querySelectorAll('.queue-message .message-delivery').length`), 0, 'sending status appears once in the queue header');
   await writeFile(path.join(output, 'queue-sending.png'), Buffer.from((await call('Page.captureScreenshot', { format: 'png' })).data, 'base64'));
   assert.equal(await evaluate(`(() => {
@@ -916,49 +948,62 @@ try {
     codex: [{ id: 'gpt-a', label: 'Codex A', efforts: ['high'], isDefault: true, defaultEffort: 'high' }, { id: 'gpt-b', label: 'Codex B', efforts: ['low'] }],
   };
   const select = async (index, value) => evaluate(`(() => { const field = document.querySelectorAll('dialog[open] select')[${index}]; field.value = ${JSON.stringify(value)}; field.dispatchEvent(new Event('change', { bubbles: true })); })()`);
-  const options = () => evaluate(`Array.from(document.querySelectorAll('dialog[open] select')[2].options, option => option.value)`);
+  const modelField = 'dialog[open] .model-field select';
+  const slider = 'dialog[open] .effort-range';
+  const reloadModels = 'dialog[open] [aria-label="Reload models"]';
+  const options = () => evaluate(`Array.from(document.querySelector('${modelField}').options, option => option.value)`);
+  const catalogReady = () => evaluate(`!document.querySelector('${modelField}').disabled`);
+  const resolvedClaude = catalogs.claude.map(model => ({ ...model, resolvedId: `claude-${model.id}-fixture` }));
   await evaluate(`document.querySelector('[aria-label="Main settings"]').click()`);
   await until(() => modelRequests.length === 1);
   assert.equal(modelRequests[0].provider, 'claude', 'opening settings discovers models without a manual check');
   await select(0, 'codex'); await until(() => modelRequests.length === 2);
   modelRequests[1].resolve(catalogs.codex);
-  await until(() => evaluate(`document.querySelectorAll('dialog[open] select')[2].value === 'default' && !document.querySelectorAll('dialog[open] select')[2].disabled`));
+  await until(catalogReady);
   modelRequests[0].resolve(catalogs.claude);
   await evaluate(`new Promise(resolve => setTimeout(resolve, 100))`);
   assert.deepEqual(await options(), ['default', 'gpt-a', 'gpt-b'], 'late Claude discovery cannot replace Codex options');
-  await select(2, 'gpt-b');
-  assert.equal(await evaluate(`document.querySelectorAll('dialog[open] select')[1].value`), 'auto');
+  await select(1, 'gpt-b');
+  assert.equal(await evaluate(`document.querySelector('${slider}').getAttribute('aria-valuetext')`), 'Automatic');
+  assert.match(await evaluate(`getComputedStyle(document.querySelector('${slider}')).getPropertyValue('--effort-gradient')`), /#4d7dff/i);
+  await evaluate(`document.querySelector('${slider}').focus()`);
+  await call('Input.dispatchKeyEvent', { type: 'keyDown', key: 'End', code: 'End', windowsVirtualKeyCode: 35 });
+  await call('Input.dispatchKeyEvent', { type: 'keyUp', key: 'End', code: 'End', windowsVirtualKeyCode: 35 });
+  assert.equal(await evaluate(`document.querySelector('${slider}').getAttribute('aria-valuetext')`), 'Low', 'keyboard selects only a supported stop');
   assert.deepEqual(await options(), ['default', 'gpt-a', 'gpt-b'], 'choosing a model leaves the full menu available');
   await evaluate(`document.querySelector('dialog[open] .primary-button').click()`);
   await until(() => evaluate(`!document.querySelector('dialog[open]')`));
   assert.equal(modelPreferences.get('codex').model, 'gpt-b');
+  assert.equal(modelPreferences.get('codex').effort, 'low');
   await evaluate(`document.querySelector('[aria-label="Main settings"]').click()`);
+  await until(catalogReady);
+  assert.equal(modelRequests.length, 2, 'reopening uses the fresh worktree catalog');
+  assert.equal(await evaluate(`document.querySelector('${modelField}').value`), 'gpt-b', 'saved choice survives reopening');
+  await select(0, 'claude'); await until(catalogReady);
+  assert.match(await evaluate(`getComputedStyle(document.querySelector('${slider}')).getPropertyValue('--effort-gradient')`), /#ffd166/i);
+  await evaluate(`document.querySelector('${reloadModels}').click()`);
   await until(() => modelRequests.length === 3);
-  modelRequests[2].resolve(catalogs.codex);
-  await until(() => evaluate(`!document.querySelectorAll('dialog[open] select')[2].disabled`));
-  assert.equal(await evaluate(`document.querySelectorAll('dialog[open] select')[2].value`), 'gpt-b', 'saved choice survives reopening');
-  await select(0, 'claude'); await until(() => modelRequests.length === 4);
-  modelRequests[3].reject(Error('Fixture model discovery failed'));
+  modelRequests[2].reject(Error('Fixture model discovery failed'));
   await until(() => evaluate(`!!document.querySelector('dialog[open] [role="alert"]')`));
   assert.equal(await evaluate(`document.querySelector('dialog[open] .primary-button').disabled`), true);
-  await evaluate(`document.querySelector('dialog[open] .connection-check').click()`);
-  await until(() => modelRequests.length === 5); modelRequests[4].resolve(catalogs.claude);
-  await until(() => evaluate(`!document.querySelectorAll('dialog[open] select')[2].disabled`));
+  await evaluate(`document.querySelector('${reloadModels}').click()`);
+  await until(() => modelRequests.length === 4); modelRequests[3].resolve(resolvedClaude);
+  await until(catalogReady);
   assert.deepEqual(await options(), ['default', 'opus', 'sonnet']);
-  await select(2, 'sonnet');
+  await select(1, 'sonnet');
   await evaluate(`document.querySelector('dialog[open] .primary-button').click()`);
   await until(() => evaluate(`!document.querySelector('dialog[open]')`));
   assert.equal(modelPreferences.get('claude').model, 'sonnet');
-  await until(() => modelRequests.length === 6);
-  modelRequests[5].resolve(catalogs.claude.map(model => ({ ...model, resolvedId: `claude-${model.id}-fixture` })));
   await until(() => evaluate(`document.querySelector('[aria-label="Model and effort"] span').textContent === 'claude-sonnet-fixture'`));
   assert.equal(await evaluate(`document.querySelector('[aria-label="Model and effort"] .model-effort').textContent`), 'auto');
   const modelCapture = await call('Page.captureScreenshot', { format: 'png' });
   await writeFile(path.join(output, 'composer-model.png'), Buffer.from(modelCapture.data, 'base64'));
   console.log('PASS: model menus load automatically, discard old agent replies, retain full options, save/reopen exact choices and recover from discovery failure.');
   await evaluate(`document.querySelector('[aria-label="Main settings"]').click()`);
-  await until(() => modelRequests.length === 7);
-  modelRequests[6].resolve([catalogs.claude[0]]);
+  await until(catalogReady);
+  await evaluate(`document.querySelector('${reloadModels}').click()`);
+  await until(() => modelRequests.length === 5);
+  modelRequests[4].resolve([resolvedClaude[0]]);
   await until(() => evaluate(`document.querySelector('dialog[open] [role="alert"]')?.textContent.includes('saved model')`));
   assert.equal(await evaluate(`document.querySelector('dialog[open] .primary-button').disabled`), true);
   const missingModelCapture = await call('Page.captureScreenshot', { format: 'png' });
@@ -1087,6 +1132,9 @@ try {
   await workbench.call('send', { workspaceId: workbench.snapshot.activeId, text: 'Recover my delivery' });
   await until(() => !!confirmSend);
   await until(() => evaluate(`document.querySelector('.message-delivery')?.textContent.includes('Sending to Fixture computer')`));
+  assert.equal(await evaluate(`document.querySelector('.message-delivery').previousElementSibling.matches('.message.user')`), true, 'the sending note sits under the message');
+  await evaluate(`document.querySelector('.message-delivery').scrollIntoView({ block: 'center' })`);
+  await writeFile(path.join(output, 'message-sending.png'), Buffer.from((await call('Page.captureScreenshot', { format: 'png' })).data, 'base64'));
   assert.equal(await evaluate(`Boolean(document.querySelector('.message-delivery button'))`), false, 'ordinary delivery needs no manual retry');
   connection.view.presence.daemonConnected = false; workbench.reconcile();
   await until(() => evaluate(`document.querySelector('.message-delivery')?.textContent.includes('Waiting for Fixture computer to reconnect')`));
@@ -1094,8 +1142,23 @@ try {
   holdAcceptance = false; confirmSend();
   await until(() => evaluate(`!document.querySelector('.message-delivery')`));
   console.log('PASS: pending messages show computer-specific sending/reconnect states and settle automatically after acceptance.');
+  holdAcceptance = true;
+  await workbench.call('send', { workspaceId: workbench.snapshot.activeId, text: 'Saved during a delivery failure' });
+  await evaluate(`document.querySelector('.composer-editor').focus()`);
+  await call('Input.insertText', { text: 'My next draft' });
+  await until(() => evaluate(`[...document.querySelectorAll('.message-delivery button')].some(button => button.textContent === 'Try again')`), 400);
+  assert.equal(await evaluate(`document.querySelector('.send-button').disabled`), true);
+  assert.ok(await evaluate(`document.querySelector('.chat-panel').textContent.includes('Retry or remove the saved message above.')`));
+  await evaluate(`[...document.querySelectorAll('.message-delivery button')].find(button => button.textContent === 'Remove').click()`);
+  await until(() => evaluate(`!document.querySelector('.send-button').disabled && document.querySelector('.composer-editor').textContent === 'My next draft'`));
+  assert.equal(await evaluate(`Boolean(document.querySelector('.message-delivery'))`), false);
+  await evaluate(`document.querySelector('.composer-editor').focus(); window.getSelection().selectAllChildren(document.querySelector('.composer-editor'))`);
+  await key('Backspace', 'Backspace', 8);
+  holdAcceptance = false;
+  console.log('PASS: a stalled send offers recovery and removing it unlocks Send with the next draft intact.');
   const queuedHandoffText = 'Please review the handoff styling.\n\n' + Array.from({length:24},(_,i)=>`Review detail ${i+1}: preserve the original request and verify the result.`).join('\n');
-  const handoffAt = Math.floor(Date.now()/60000)*60000 - 55*60000;
+  // Half a minute of margin, so the "55 min ago" label cannot tick over to 56 while the check runs.
+  const handoffAt = Date.now() - 55.5*60000;
   const handoffPrefix = handoffAt.toString(16).padStart(12,'0');
   const handoffRun = { requestId: `${handoffPrefix.slice(0,8)}-${handoffPrefix.slice(8)}-7000-8000-000000000001`, prompt: 'Canonical execution instructions',
     agentHandoff: { sender: 'Desktop Distribution Implementation', message: queuedHandoffText }, terminated: false,
@@ -1103,6 +1166,17 @@ try {
   queuedRuns.push(handoffRun);
   await workbench.refresh();
   await until(() => evaluate(`document.querySelector('.queue-message.agent-handoff')?.textContent.includes('Agent message · Desktop Distribution Implementation')`));
+  await evaluate(`document.querySelector('.queue-toggle').click()`);
+  holdAcceptance = true;
+  await workbench.call('send', { workspaceId: workbench.snapshot.activeId, text: 'Saved behind the current queue' });
+  await until(() => evaluate(`document.querySelector('.queue-heading-status')?.textContent.includes('Saved message needs attention')`), 400);
+  assert.equal(await evaluate(`document.querySelector('.queue-toggle').getAttribute('aria-expanded')`), 'false');
+  await evaluate(`document.querySelector('.queue-toggle').click()`);
+  await until(() => evaluate(`!!document.querySelector('.queue-message[aria-busy="false"] .message-delivery button')`));
+  await evaluate(`[...document.querySelectorAll('.queue-message .message-delivery button')].find(button => button.textContent === 'Remove').click()`);
+  await until(() => evaluate(`!document.querySelector('.queue-message .message-delivery')`));
+  holdAcceptance = false;
+  console.log('PASS: a collapsed queue signals a failed send and offers recovery after expansion.');
   assert.equal(await evaluate(`document.querySelectorAll('.queue-message.agent-handoff .queue-actions button').length`), 3);
   assert.equal(await evaluate(`document.querySelector('.queue-message.agent-handoff time').textContent`),'55 min ago');
   assert.equal(await evaluate(`document.querySelector('.queue-message.agent-handoff .agent-handoff-origin').textContent`), 'Agent message · Desktop Distribution Implementation · 55 min ago');

@@ -4,7 +4,7 @@ import { Hono } from 'hono';
 import { uuidv7 } from 'uuidv7';
 import { z } from 'zod';
 import { db } from '../lib/db.js';
-import { tasks, users, projects, projectMembers, organizationMembers, eq, and, asc, desc, isNull, sql } from '@lucidity/db';
+import { tasks, users, projects, projectMembers, organizationMembers, eq, and, asc, desc, isNull, sql, type SQL } from '@lucidity/db';
 import { CreateTaskSchema, UpdateTaskSchema, HandleSchema, TASK_SYNC_OPERATION_HEADER } from '@lucidity/shared';
 import { getCurrentUser } from '../lib/auth.js';
 import { allocateTaskNumber } from '../lib/taskNumbers.js';
@@ -256,10 +256,16 @@ router.get('/:id/assignees', async (c) => {
   if (task.projectId) {
     await assertProjectMembership(user.id, task.projectId);
     const [project] = await db.select().from(projects).where(eq(projects.id, task.projectId));
-    eligible = sql`${users.id} = ${project!.userId}::uuid
+    // Matches no one for a personal project, whose organization_id is NULL.
+    const inOrg = (condition: SQL) => sql`EXISTS (SELECT 1 FROM ${organizationMembers}
+      WHERE ${organizationMembers.organizationId} = ${project!.organizationId}::uuid
+        AND ${organizationMembers.userId} = ${users.id} AND ${condition})`;
+    const active = sql`${organizationMembers.suspendedAt} IS NULL`;
+    const creator = sql`${users.id} = ${project!.userId}::uuid`;
+    eligible = sql`(${project!.organizationId ? sql`(${creator} AND ${inOrg(active)})` : creator}
       OR EXISTS (SELECT 1 FROM ${projectMembers} WHERE ${projectMembers.projectId} = ${task.projectId}::uuid AND ${projectMembers.userId} = ${users.id})
-      OR EXISTS (SELECT 1 FROM ${organizationMembers} WHERE ${organizationMembers.organizationId} = ${project!.organizationId}::uuid
-        AND ${organizationMembers.userId} = ${users.id} AND ${organizationMembers.role} <> 'guest' AND ${organizationMembers.suspendedAt} IS NULL)`;
+      OR ${inOrg(sql`${organizationMembers.role} <> 'guest' AND ${active}`)})
+      AND NOT ${inOrg(sql`${organizationMembers.suspendedAt} IS NOT NULL`)}`;
   }
   return c.json(await db.select({ id: users.id, name: users.name, handle: users.handle, avatarUrl: users.avatarUrl })
     .from(users).where(eligible).orderBy(asc(users.name), asc(users.id)));

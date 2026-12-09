@@ -47,6 +47,11 @@ export interface BuildJournalDigestInput {
    * commonest question there is.
    */
   minRecentDays?: number;
+  /**
+   * Give every day a share of the budget and cut long ones short, instead of dropping
+   * whole days. For reviewing a fixed period, where each day should be heard.
+   */
+  everyDay?: boolean;
 }
 
 export interface JournalDigest {
@@ -56,6 +61,8 @@ export interface JournalDigest {
   includedDays: string[];
   /** Local dates left out for budget. Log this — a silently truncated digest is invisible. */
   droppedDays: string[];
+  /** With `everyDay`: local dates whose words were cut short. Log these too. */
+  truncatedDays?: string[];
   chars: number;
 }
 
@@ -115,6 +122,32 @@ function renderDay(day: DigestDay): string {
   return lines.join('\n');
 }
 
+function shareAcrossDays(days: DigestDay[], maxChars: number): JournalDigest {
+  const rendered = days.map(renderDay);
+  const truncatedDays: string[] = [];
+  let left = maxChars - (rendered.length - 1);
+  // Shortest first, so what a quiet day leaves unused goes to the long ones.
+  rendered
+    .map((_, index) => index)
+    .sort((a, b) => rendered[a]!.length - rendered[b]!.length)
+    .forEach((index, done) => {
+      const share = Math.floor(left / (rendered.length - done));
+      if (rendered[index]!.length > share) {
+        rendered[index] = `${rendered[index]!.slice(0, Math.max(share - 1, 0))}…`;
+        truncatedDays.push(days[index]!.localDate);
+      }
+      left -= rendered[index]!.length;
+    });
+  const text = rendered.join('\n');
+  return {
+    text,
+    includedDays: days.map((d) => d.localDate),
+    droppedDays: [],
+    truncatedDays,
+    chars: text.length,
+  };
+}
+
 /**
  * Recency first, then relevance, then whatever fits.
  *
@@ -132,6 +165,7 @@ export function buildJournalDigest(input: BuildJournalDigestInput): JournalDiges
   if (byRecency.length === 0) {
     return { text: '', includedDays: [], droppedDays: [], chars: 0 };
   }
+  if (input.everyDay) return shareAcrossDays(byRecency, maxChars);
 
   const queryTerms = new Set(input.query ? terms(input.query) : []);
   const score = (day: DigestDay): number => {

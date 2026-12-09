@@ -3,7 +3,10 @@ import assert from 'node:assert/strict';
 import { mkdtempSync, writeFileSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
-import { automationRequest } from './automations.js';
+
+// The tool module reads LUCIDITY_API_KEY when it loads, so set it first.
+process.env.LUCIDITY_API_KEY ??= 'luc_test_key_not_a_real_credential';
+const { automationRequest } = await import('./automations.js');
 
 test('automation MCP calls only the local authenticated daemon and forwards structured errors', async (t) => {
   const dir = mkdtempSync(join(tmpdir(), 'lucid-mcp-auto-'));

@@ -1,4 +1,5 @@
-import { reminderDeliveries, reminderDevices, tasks, taskOccurrences, notifications, commentMentions, eq, and, sql } from '@lucidity/db';
+import { reminderDeliveries, reminderDevices, tasks, taskOccurrences, notifications, commentMentions, webhookAutomations, eq, and, isNull, sql } from '@lucidity/db';
+import { TASK_REMINDER_CATEGORY } from '@lucidity/shared';
 import { db } from './db.js';
 import { assertTaskAccess } from './authz.js';
 import { isAppError } from './errors.js';
@@ -68,6 +69,23 @@ export async function runReminderSweep(transport: ReminderTransport = expoTransp
       continue;
     }
     const [device] = await db.select().from(reminderDevices).where(eq(reminderDevices.id, job.deviceId));
+    if (job.notificationId && !job.taskId) {
+      const [alert] = device && !device.disabled && job.scheduledAt.getTime() > Date.now() - 3600_000
+        ? await db.select({ id: notifications.id }).from(notifications)
+          .innerJoin(webhookAutomations, eq(notifications.targetId, webhookAutomations.id))
+          .where(and(eq(notifications.id, job.notificationId), eq(notifications.userId, device.userId),
+            eq(notifications.kind, 'webhook'), eq(notifications.targetType, 'automation'), isNull(notifications.readAt),
+            eq(webhookAutomations.userId, device.userId), eq(webhookAutomations.enabled, true), eq(webhookAutomations.push, true)))
+        : [];
+      if (alert && device) await deliverReminder(job, device, {
+        title: 'Lucidity automation',
+        body: 'You have a new alert in Activity.',
+        channelId: 'automation-alerts',
+        data: { kind: 'webhook-automation', accountId: device.userId },
+      }, transport);
+      else await db.update(reminderDeliveries).set({ state: 'cancelled', leaseUntil: null }).where(eq(reminderDeliveries.id, id));
+      continue;
+    }
     const [task] = job.taskId ? await db.select().from(tasks).where(eq(tasks.id, job.taskId)) : [];
     const [occurrence] = job.occurrenceId
       ? await db.select().from(taskOccurrences).where(eq(taskOccurrences.id, job.occurrenceId)) : [];
@@ -95,8 +113,11 @@ export async function runReminderSweep(transport: ReminderTransport = expoTransp
       // Keep source content out of a queued push after an offline account switch.
       body: mention ? 'Someone mentioned you in a task comment.' : 'You have a task reminder.',
       channelId: mention ? 'task-mentions' : 'task-reminders',
+      // Complete and Snooze act on this reminder time, for this account only.
+      ...(mention ? {} : { categoryId: TASK_REMINDER_CATEGORY }),
       data: { taskId: task.id, occurrenceId: job.occurrenceId, deliveryId: id,
-        ...(mention ? { commentId: mention.commentId, notificationId: mention.id } : {}) },
+        ...(mention ? { commentId: mention.commentId, notificationId: mention.id }
+          : { reminderAt: job.scheduledAt.toISOString(), accountId: device.userId }) },
     }, transport);
   }
   if (!signal?.aborted) await checkReminderReceipts(transport);

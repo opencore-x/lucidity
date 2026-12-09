@@ -29,7 +29,7 @@ if(method==='repositoryPendingCount'){
  if(window.holdCounts){window.holdCounts=false;return new Promise(resolve=>window.releaseCounts=()=>resolve(value));} return value;
 }
 if(method==='repositoryRequestImages'){if(window.failImages)throw Error('Images offline');return [window.requestImage];}
-if(method==='repositoryInbox'){window.inboxReads++;if(window.failInbox)throw Error(window.failInbox);return {requests:structuredClone(window.requests),destinations:[{id:'destination',enabled:true,owner:sender,repoId:'opencore/lucidity',projectName:'Lucidity'}],projects:[]};}
+if(method==='repositoryInbox'){window.inboxReads++;if(window.failInbox)throw Error(window.failInbox);return {requests:structuredClone(window.requests),destinations:[{id:'destination',enabled:true,owner:sender,repoId:'opencore/lucidity',projectName:'Lucidity'},...(window.alreadySharing?[{id:'owned',enabled:true,owner,repoId:request.repoId,projectName:'Lucidity'}]:[])],projects:[]};}
 if(method==='repositoryRequestAction'){window.attempts.push(input);if(window.failAction)throw Error(input.action==='send'?'Could not send request. Try again.':'Could not save approval. Try again.');window.sent.push(input);if(input.action==='approve')window.requests.find(r=>r.id===input.id).status='approved';if(input.action==='close')window.requests.find(r=>r.id===input.id).status='declined';return;}
 return {...sender,bio:'Designer working on Lucidity.'};}};
 const {RepositoryInboxDialog,RepositoryRequests}=await import('./renderer/RepositoryRequests');
@@ -42,6 +42,7 @@ function SidebarFixture(){
 }
 window.showImageReview=(ready,key='images')=>{window.requests=[{...request,status:'pending',images:[{name:'screen.png',caption:'Original screen',mediaType:'image/png',sha256:'b'.repeat(64)}]}];root.render(<RepositoryInboxDialog key={key} repository={request.repoId} accountId={owner.id} computerId="mac" deliveryReady imageDeliveryReady={ready} onClose={()=>{}} workspaces={workspaces}/>);};
 window.showSidebar=()=>{request.status='pending';window.failAction=false;window.requests=[request];root.render(<SidebarFixture/>);};
+window.showEmptyInbox=(sharing=false)=>{window.requests=[];window.alreadySharing=sharing;root.render(<RepositoryInboxDialog key={'empty-'+sharing} accountId={owner.id} computerId="mac" onClose={()=>{}} workspaces={workspaces}/>);};
 root.render(<RepositoryInboxDialog accountId={owner.id} computerId="mac" deliveryReady onClose={()=>{}} workspaces={[{id:'worktree-49',repoId:'opencore/lucidity',workerId:'019c3705-bee7-7d39-aed8-18bfd0344ae5',shortName:'Worktree 49',name:'Sign-in refinements',branch:'feature/sign-in',mode:'worktree',writable:true,conversationRevision:'0',status:'running',queuePaused:true}]} />);
 `;
 await build({ stdin: { contents: fixture, resolveDir: root, loader: 'tsx' }, bundle: true, jsx: 'automatic', outfile: path.join(output, 'fixture.js'), platform: 'browser', format: 'esm', loader: { '.woff2': 'file', '.woff': 'file', '.ttf': 'file', '.svg': 'file' } });
@@ -75,6 +76,7 @@ try {
   await call('Emulation.setDeviceMetricsOverride', {width: 1180, height: 820, deviceScaleFactor: 1, mobile: false});
   await call('Page.navigate', {url: `http://127.0.0.1:${server.address().port}`});
   await until(()=>evaluate(`document.querySelectorAll('.request-row').length === 1`));
+  assert.equal(await evaluate(`document.querySelector('.request-team-intro')`), null);
   await writeFile(path.join(output,'inbox-desktop.png'),Buffer.from((await call('Page.captureScreenshot')).data,'base64'));
   assert.ok(await evaluate(`document.querySelector('dialog').getBoundingClientRect().width >= 1050`));
   await click('.request-row');
@@ -175,9 +177,14 @@ try {
   assert.equal(await evaluate(`getComputedStyle(document.querySelector('.repository-inbox-button.has-pending')).opacity`),'1');
   assert.equal(await evaluate(`getComputedStyle(document.querySelector('.repository-inbox-button.has-pending')).color`),'rgb(230, 185, 74)');
   assert.equal(await evaluate(`document.querySelector('.repository-toggle').getAttribute('aria-expanded')`),'false');
-  const badgeBounds = () => evaluate(`(()=>{const b=document.querySelector('.repository-inbox-button.has-pending'),r=b.closest('.repository-row');return {right:b.getBoundingClientRect().right,rowRight:r.getBoundingClientRect().right}})()`);
+  const badgeBounds = () => evaluate(`(()=>{
+    const b=document.querySelector('.repository-inbox-button.has-pending'),r=b.closest('.repository-row');
+    const {left,right}=b.getBoundingClientRect();
+    return {left,right,rowRight:r.getBoundingClientRect().right,toggleRight:r.querySelector('.repository-toggle').getBoundingClientRect().right};
+  })()`);
   const restingBadge = await badgeBounds();
   assert.ok(restingBadge.rowRight - restingBadge.right <= 5, 'pending inbox sits at the trailing edge without a gap for hidden actions');
+  assert.equal(restingBadge.toggleRight, restingBadge.left, 'the name uses all the width up to the visible pending badge');
   await call('Input.dispatchMouseEvent',{type:'mouseMoved',x:restingBadge.right-10,y:await evaluate(`document.querySelector('.repository-inbox-button.has-pending').getBoundingClientRect().top+10`)});
   assert.deepEqual(await badgeBounds(),restingBadge,'hover actions do not move the inbox badge');
   await call('Input.dispatchMouseEvent',{type:'mouseMoved',x:600,y:400});
@@ -226,21 +233,47 @@ try {
   await evaluate(`window.failInbox='Repository requests are not available on this server yet. Update the Lucidity API, then try again.'`);
   await click('.repository-inbox-button.has-pending');
   await until(()=>evaluate(`!!document.querySelector('[role="alert"] button')`));
-  assert.equal(await evaluate(`document.querySelectorAll('.request-empty').length`),0);
+  assert.equal(await evaluate(`document.querySelector('.request-empty, .request-team-intro')`),null);
   await writeFile(path.join(output,'requests-unavailable.png'),Buffer.from((await call('Page.captureScreenshot')).data,'base64'));
   await evaluate(`window.failInbox=''`); await click('[role="alert"] button');
   await until(()=>evaluate(`!!document.querySelector('.request-approval')`));
   await evaluate('window.signOut()');
   await until(()=>evaluate(`!document.querySelector('dialog') && document.querySelector('.request-count')?.textContent === '0' && !document.querySelector('.repository-inbox-button.has-pending')`));
+  await evaluate('window.showEmptyInbox()');
+  await until(()=>evaluate(`!!document.querySelector('.request-team-intro')`));
+  assert.match(await evaluate(`document.querySelector('.request-team-copy').textContent`), /teammates.*worktree.*approve each request before it runs/);
+  assert.deepEqual(await evaluate(`[...document.querySelectorAll('.request-team-example[aria-hidden="true"] strong')].map(el=>el.textContent)`), ['@teammate', '@you']);
+  assert.equal(await evaluate(`getComputedStyle(document.querySelector('.request-team-route svg')).animationName`), 'request-team-handoff');
+  assert.equal(await evaluate(`getComputedStyle(document.querySelector('.request-team-route svg')).animationIterationCount`), '1');
+  await writeFile(path.join(output,'requests-team-intro.png'),Buffer.from((await call('Page.captureScreenshot')).data,'base64'));
+  await call('Emulation.setDeviceMetricsOverride',{width:540,height:560,deviceScaleFactor:1.3,mobile:false});
+  await call('Emulation.setEmulatedMedia',{features:[{name:'prefers-reduced-motion',value:'reduce'}]});
+  assert.equal(await evaluate(`getComputedStyle(document.querySelector('.request-team-route svg')).animationName`), 'none');
+  assert.ok(await evaluate(`(()=>{const body=document.querySelector('.repository-inbox .modal-body');return body.scrollWidth === body.clientWidth})()`));
+  assert.ok(await evaluate(`document.querySelector('.request-team-person:last-child').getBoundingClientRect().bottom <= document.querySelector('dialog').getBoundingClientRect().bottom`));
+  await writeFile(path.join(output,'requests-team-intro-compact.png'),Buffer.from((await call('Page.captureScreenshot')).data,'base64'));
+  const attemptsBeforeSharing = await evaluate('window.attempts.length');
+  await evaluate(`document.querySelector('.request-team-copy button').focus()`);
+  await call('Input.dispatchKeyEvent',{type:'keyDown',key:'Enter',code:'Enter',windowsVirtualKeyCode:13,text:'\r'});
+  await call('Input.dispatchKeyEvent',{type:'keyUp',key:'Enter',code:'Enter',windowsVirtualKeyCode:13});
+  await until(()=>evaluate(`!!document.querySelector('.request-sharing select')`));
+  assert.equal(await evaluate(`document.activeElement.textContent`), 'Sharing');
+  assert.equal(await evaluate('window.attempts.length'), attemptsBeforeSharing);
+  await evaluate('window.showEmptyInbox(true)');
+  await until(()=>evaluate(`document.querySelector('.request-team-copy button')?.textContent === 'Manage sharing'`));
+  await call('Emulation.setDeviceMetricsOverride',{width:1180,height:820,deviceScaleFactor:1,mobile:false});
+  await call('Emulation.setEmulatedMedia',{features:[]});
   await evaluate('window.showQueuedRequest()');
   await until(()=>evaluate(`!!document.querySelector('.queue-message-content')`));
   assert.match(await evaluate(`document.querySelector('.agent-handoff-label').textContent`),/Vikas Sharma.*Approved by Ankit/);
   assert.match(await evaluate(`document.querySelector('.queue-message-preview').textContent`),/Please review the sign-in flow/);
-  assert.equal(await evaluate(`document.querySelector('[aria-label="Edit queued message"]').disabled`),true);
+  assert.equal(await evaluate(`document.querySelector('[aria-label="Edit queued message"]')`),null);
+  assert.ok(await evaluate(`!!document.querySelector('[aria-label="View full agent message"]')`));
   assert.equal(await evaluate(`document.querySelectorAll('.pasted-message').length`),0);
   const heights=await evaluate(`(()=>{const p=document.querySelector('.queue-message-preview'),l=document.querySelector('.agent-handoff-label');return {preview:p.getBoundingClientRect().height,label:l.getBoundingClientRect().bottom,top:p.getBoundingClientRect().top,line:parseFloat(getComputedStyle(p).lineHeight)}})()`);
   assert.ok(heights.top>=heights.label && heights.preview<=2*heights.line+1);
   await writeFile(path.join(output,'queued-request-desktop.png'),Buffer.from((await call('Page.captureScreenshot')).data,'base64'));
   console.log('Wide review, yellow badges, single/multiple requests, collapsed repos, profiles, counts after decisions, stale count protection, sign-out, server-unavailable recovery; repository inbox, approval/send failures surviving polling, exact prompt retry, error reset on navigation, worktree selection, paused queue copy and narrow layout passed.');
+  console.log('Team example, one-shot and reduced motion, compact layout, keyboard navigation to Sharing, and existing-sharing state passed.');
 
 } finally { socket?.close(); const exited = new Promise(resolve => chrome.once('exit', resolve)); chrome.kill(); await exited; server.close(); await rm(profile, {recursive: true, force: true, maxRetries: 4, retryDelay: 200}); }

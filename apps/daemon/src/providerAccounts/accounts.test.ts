@@ -178,3 +178,29 @@ test('cancellation during identity verification cannot report login success', as
   assert.equal(service.view().logins[0]!.state, 'cancelled');
   assert.equal(store.get('codex', account.id).status, 'unknown');
 });
+
+test('terminal input reaches only a waiting sign-in and its output is cleared afterwards', async t => {
+  const store = fixture(t), typed: string[] = [];
+  let finish!: () => void;
+  const driver: AccountDriver = {
+    check: async () => ({ key: 'work', label: 'Work identity' }),
+    login: async (_provider, _directory, update, _signal, _current, io) => {
+      io?.onInput(data => typed.push(data));
+      update({ output: 'Paste code here if prompted >', url: 'https://claude.ai/oauth/authorize?x=1' });
+      await new Promise<void>(resolve => { finish = resolve; });
+    },
+  };
+  const service = new ProviderAccountService(store, driver); t.after(() => service.dispose());
+  const account = store.add('claude', 'Work');
+  const view = await service.command({ action: 'login', provider: 'claude', accountId: account.id });
+  const loginId = view.logins[0]!.id;
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(service.view().logins[0]!.output, 'Paste code here if prompted >');
+  await service.command({ action: 'input', loginId, data: 'abc123\r' });
+  assert.deepEqual(typed, ['abc123\r']);
+  finish();
+  await new Promise(resolve => setTimeout(resolve, 20));
+  assert.equal(service.view().logins[0]!.state, 'complete');
+  assert.equal(service.view().logins[0]!.output, undefined);
+  await assert.rejects(service.command({ action: 'input', loginId, data: 'late' }), /No sign-in is waiting/);
+});

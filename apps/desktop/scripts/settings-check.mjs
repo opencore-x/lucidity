@@ -18,7 +18,13 @@ export async function checkSettings({ fixture, evaluate, click, text, button, wa
   await until(() => evaluate(`document.querySelector('.settings-error')?.textContent.includes('Fixture save rejected')`));
   assert.equal(await evaluate(`document.querySelector('#allow-in-place').checked`), true);
   fixture.failWrite(false); await click('[aria-label="Reload computer settings"]'); await enabled('#computer-name');
-  await text('#computer-name', 'Desktop draft'); await category('Appearance'); await category('Computer');
+  await text('#computer-name', 'Desktop draft'); await category('Appearance');
+  assert.deepEqual(await evaluate(`(() => {
+    const group = document.querySelector('[aria-labelledby="code-activity-heading"]');
+    return [...group.querySelectorAll(':scope > .setting-row .setting-control > *')].map(control => control.id);
+  })()`), ['worktree-activity', 'aurora-work', 'aurora-create', 'aurora-archive']);
+  assert.equal(await evaluate(`document.querySelector('.worktree-activity-preview').previousElementSibling.querySelector('input')?.id`), 'aurora-archive');
+  await category('Computer');
   assert.equal(await field('#computer-name'), 'Desktop draft');
   await key('Escape'); await waitFor('.settings-confirm[open]'); await key('Escape');
   assert.equal(await evaluate(`Boolean(document.querySelector('.settings-page[open]'))`), true, 'Escape only dismisses the nested confirmation');

@@ -76,13 +76,12 @@ export function OrgChip({
 }
 
 /**
- * Private projects get nothing — that's the default and the quiet state. Only
- * the two that mean "someone else can see this" are worth a glyph.
+ * Only public gets a glyph, because it's the only visibility that widens who can
+ * see a project. The stored `shared` value grants nothing.
  */
 const VISIBILITY_GLYPH: Partial<
   Record<ProjectVisibility, { systemName: string; label: string }>
 > = {
-  shared: { systemName: 'person.2.fill', label: 'Shared' },
   public: { systemName: 'globe', label: 'Public' },
 };
 

@@ -97,7 +97,7 @@ export class DraftUploads<T> {
         entry.state = 'failed';
         entry.status = entry.cancelled
           ? 'Upload paused. Tap Send to resume.'
-          : 'Upload interrupted. Tap Send to retry.';
+          : 'Not uploaded yet. Send will retry.';
         throw error;
       })
       .finally(() => this.publish());

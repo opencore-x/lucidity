@@ -35,6 +35,7 @@ export const notificationKindEnum = pgEnum('notification_kind', [
   'stale',
   'digest',
   'mentioned',
+  'webhook',
 ]);
 
 /** What tapping the row should open. */
@@ -43,6 +44,7 @@ export const notificationTargetEnum = pgEnum('notification_target', [
   'request',
   'organization',
   'proposal',
+  'automation',
 ]);
 
 export const notifications = pgTable(

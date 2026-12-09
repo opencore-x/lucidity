@@ -133,6 +133,12 @@ export function agentEffortChoices(model: AgentModelOption | undefined, current?
   );
 }
 
+/** Map a touch to the nearest supported stop, accounting for the thumb at either end. */
+export function effortStopAt(x: number, width: number, thumb: number, last: number) {
+  if (width <= thumb) return 0;
+  return Math.max(0, Math.min(last, Math.round((x - thumb / 2) * last / (width - thumb))));
+}
+
 export function agentModelDescription(model: AgentModelOption, models: AgentModelOption[]) {
   const parts = [model.isDefault ? 'Recommended' : '', model.description];
   if (model.upgrade)

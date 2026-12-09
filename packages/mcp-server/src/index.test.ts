@@ -16,6 +16,11 @@ import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { createServer } from 'node:http';
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
 
+// Every test here starts real server processes through tsx. One start took 2s on an idle
+// Mac mini and 7s with eight suites running at once, when the four-start tests took up to
+// 29s and overran their old 15s limit. These limits are only there to catch a hang.
+const hangGuard = { timeout: 90_000 };
+
 /** Exercise the real entry point from outside the repo, as a desktop client does.
  * Fake credentials and isolated vaults keep tests away from the user's data. */
 async function connect(
@@ -68,6 +73,8 @@ async function connect(
       LUCIDITY_SUMMARY_REQUEST_ID: options.summaryRequestId ?? '',
       LUCIDITY_MEMORY_REQUEST_ID: options.memoryRequestId ?? '',
       LUCIDITY_AGENT_SOURCE_ID: options.agentSourceId ?? '',
+      // Never let a test save note versions under the real ~/.lucidity.
+      LUCIDITY_NOTE_HISTORY_DIR: join(root, '.note-history'),
     },
     stderr: 'pipe',
   });
@@ -93,7 +100,41 @@ function emitAsAdvertised(description: string, result: unknown) {
   return JSON.parse(output[0]!);
 }
 
-test('agent tools expose bounded inputs and one payload through real MCP stdio', { timeout: 30000 }, async t => {
+test('agent webhook setup uses the hosted API and keeps signing secrets out of tools', hangGuard, async t => {
+  const id = '0190bd5e-6c3f-7abc-8def-000000000001';
+  const input = { name: 'Signups', eventType: 'user.created', message: 'New signup' };
+  const rule = { ...input, id, endpointPath: `/webhooks/automations/${id}`, enabled: false,
+    hasSecret: false, verifiedAt: null, lastDeliveryAt: null, push: false };
+  const requests: { method: string | undefined; path: string | undefined; body: unknown }[] = [];
+  const api = createServer(async (req, res) => {
+    assert.equal(req.headers.authorization, 'Bearer luc_test_key_not_a_real_credential');
+    const chunks: Buffer[] = [];
+    for await (const chunk of req) chunks.push(chunk);
+    requests.push({ method: req.method, path: req.url, body: chunks.length ? JSON.parse(Buffer.concat(chunks).toString()) : null });
+    res.setHeader('Content-Type', 'application/json');
+    res.end(JSON.stringify(req.method === 'GET' ? [rule] : rule));
+  });
+  await new Promise<void>(resolve => api.listen(0, '127.0.0.1', resolve));
+  t.after(() => { api.closeAllConnections(); api.close(); });
+  const address = api.address();
+  assert.ok(address && typeof address !== 'string');
+  const apiUrl = `http://127.0.0.1:${address.port}`;
+  const { client } = await connect(t, { apiUrl, daemonConfig: '/offline/computer.json' });
+  const list = await client.callTool({ name: 'list_webhook_automations', arguments: {} });
+  assert.match(JSON.stringify(list.content), new RegExp(`${apiUrl}${rule.endpointPath}`));
+  const invalid = await client.callTool({ name: 'manage_webhook_automation', arguments: {
+    command: { action: 'create', input: { ...input, secret: 'fixture' } },
+  } });
+  assert.equal(invalid.isError, true);
+  const created = await client.callTool({ name: 'manage_webhook_automation', arguments: { command: { action: 'create', input } } });
+  assert.notEqual(created.isError, true);
+  assert.deepEqual(requests, [
+    { method: 'GET', path: '/api/webhook-automations', body: null },
+    { method: 'POST', path: '/api/webhook-automations', body: input },
+  ]);
+});
+
+test('agent tools expose bounded inputs and one payload through real MCP stdio', hangGuard, async t => {
   const root = mkdtempSync(join(tmpdir(), 'agent-stdio-'));
   const sourceId = 'a'.repeat(64), targetId = 'b'.repeat(64);
   const requestId = '0190bd5e-6c3f-7abc-8def-000000000001';
@@ -153,6 +194,10 @@ test('agent tools expose bounded inputs and one payload through real MCP stdio',
   assert.deepEqual(bodies[1].images, input.images);
   assert.ok(tools.some(tool => tool.name === 'list_agent_images'));
   assert.equal(Object.hasOwn(bodies[1], 'initialSettings'), false, 'old callers preserve defaults');
+  // A turn made by `continuation` cannot follow up, and every reply gets a turn without it.
+  assert.equal(send.inputSchema.properties!.continuation, undefined);
+  assert.equal((await client.callTool({ name: 'send_agent_message', arguments: { ...input, continuation: { nextAction: 'Answer it.' } } })).isError, undefined);
+  assert.equal(Object.hasOwn(bodies.at(-1), 'continuation'), false);
   const models = tools.find(tool => tool.name === 'list_agent_models')!;
   assert.equal(models.annotations?.readOnlyHint, true);
   assert.equal((await disabled.client.listTools()).tools.some(tool => tool.name === 'list_agent_models'), false);
@@ -195,7 +240,7 @@ test('agent tools expose bounded inputs and one payload through real MCP stdio',
   assert.equal(bodies.length, count, 'stale-account clients cannot send another request');
 });
 
-test('private recall is opt-in and searches then reads sources through stdio', { timeout: 30000 }, async t => {
+test('private recall is opt-in and searches then reads sources through stdio', hangGuard, async t => {
   const root = mkdtempSync(join(tmpdir(), 'recall-stdio-'));
   const bodies: any[] = [];
   const server = createServer(async (req, res) => {
@@ -314,7 +359,7 @@ test('private recall is opt-in and searches then reads sources through stdio', {
 
 test(
   'paired stdio clients discover automation tools and authenticate to their local daemon',
-  { timeout: 15000 },
+  hangGuard,
   async (t) => {
     const root = mkdtempSync(join(tmpdir(), 'lucidity-mcp-daemon-'));
     const bodies: any[] = [];
@@ -384,7 +429,7 @@ test(
 
 test(
   'stdio initialization exposes instructions and annotated tools without Claude configuration',
-  { timeout: 15_000 },
+  hangGuard,
   async (t) => {
     const { client } = await connect(t);
     assert.equal(client.getServerVersion()?.name, 'lucidity');
@@ -399,7 +444,7 @@ test(
     assert.match(instructions, /search_conversations for chats, search_journal for Journal/);
 
     const { tools } = await client.listTools();
-    assert.equal(tools.length, 46);
+    assert.equal(tools.length, 48);
     assert.ok(!tools.some((tool) => tool.name === 'read_memory'));
     const reads = new Set([
       'get_local_connection_status',
@@ -425,6 +470,7 @@ test(
       'list_notes',
       'read_note',
       'search_notes',
+      'note_history',
       'search_journal',
       'read_journal_day',
       'get_command_events',
@@ -446,6 +492,7 @@ test(
       'merge_milestones',
       'write_note',
       'edit_note',
+      'undo_note',
     ]) {
       const tool = tools.find((tool) => tool.name === name)!;
       assert.equal(tool.annotations?.destructiveHint, true, name);
@@ -456,7 +503,7 @@ test(
 
 test(
   'missing configuration and invalid task arguments are MCP tool errors',
-  { timeout: 15_000 },
+  hangGuard,
   async (t) => {
     const { client } = await connect(t);
     for (const name of ['list_notes', 'get_task']) {
@@ -470,7 +517,7 @@ test(
 
 test(
   'note failures are distinguishable from successful local writes',
-  { timeout: 15_000 },
+  hangGuard,
   async (t) => {
     const { client, root } = await connect(t, { notes: true });
     const created = await client.callTool({
@@ -506,12 +553,109 @@ test(
 );
 
 test(
+  'note tools reject a write based on a revision the file no longer has',
+  hangGuard,
+  async (t) => {
+    const { client, root } = await connect(t, { notes: true });
+    const path = 'plan.md';
+    const file = join(root, path);
+    writeFileSync(file, 'walk\n');
+    const read = await client.callTool({ name: 'read_note', arguments: { path } });
+    const seen = (read.structuredContent as any).revision;
+    assert.equal(seen, createHash('sha256').update('walk\n').digest('hex'));
+
+    writeFileSync(file, 'walk\ntyped elsewhere\n');
+    const stale = { path, expectedRevision: seen };
+    for (const [name, args] of [
+      ['write_note', { ...stale, content: 'replaced', mode: 'overwrite' }],
+      ['edit_note', { ...stale, oldString: 'walk', newString: 'run' }],
+    ] as const) {
+      const rejected = await client.callTool({ name, arguments: args });
+      assert.equal(rejected.isError, true, name);
+      assert.match((rejected.content as any)[0].text, /changed since that revision/);
+    }
+    assert.equal(readFileSync(file, 'utf8'), 'walk\ntyped elsewhere\n');
+
+    const current = createHash('sha256').update(readFileSync(file)).digest('hex');
+    const edited = await client.callTool({
+      name: 'edit_note',
+      arguments: { path, oldString: 'walk', newString: 'run', expectedRevision: current },
+    });
+    assert.equal(edited.isError, false);
+    assert.equal(
+      (edited.structuredContent as any).revision,
+      createHash('sha256').update(readFileSync(file)).digest('hex'),
+    );
+  },
+);
+
+test(
+  'note tools undo a change without losing later edits',
+  hangGuard,
+  async (t) => {
+    const { client, root } = await connect(t, { notes: true });
+    const call = async (name: string, args: Record<string, unknown>) => {
+      const result = await client.callTool({ name, arguments: args });
+      return {
+        isError: result.isError,
+        text: (result.content as { text: string }[])[0]!.text,
+        data: result.structuredContent as any,
+      };
+    };
+    const path = 'plan.md';
+    const file = join(root, path);
+    writeFileSync(file, 'walk\nsail\n');
+
+    const edited = await call('edit_note', { path, oldString: 'walk', newString: 'run' });
+    assert.equal(edited.isError, false);
+    assert.match(edited.text, /^Edited plan\.md\./);
+    writeFileSync(file, readFileSync(file, 'utf8') + 'typed later\n');
+
+    const history = await call('note_history', { path });
+    assert.ok(history.text.includes(edited.data.change));
+    const previous = await call('note_history', { path, change: edited.data.change });
+    assert.equal(previous.data.previousContent, 'walk\nsail\n');
+
+    const undone = await call('undo_note', { path, change: edited.data.change });
+    assert.equal(undone.isError, false);
+    assert.equal(readFileSync(file, 'utf8'), 'walk\nsail\ntyped later\n');
+  },
+);
+
+test(
+  'read_note returns one section or line range with the whole-file revision',
+  hangGuard,
+  async (t) => {
+    const { client, root } = await connect(t, { notes: true });
+    const path = 'plan.md';
+    const note = '# Plan\n## Today\nwalk\n## Later\nsail\n';
+    writeFileSync(join(root, path), note);
+    const revision = createHash('sha256').update(note).digest('hex');
+    const read = (args: Record<string, unknown>) =>
+      client.callTool({ name: 'read_note', arguments: { path, ...args } });
+
+    const section = (await read({ heading: 'Today' })).structuredContent as any;
+    assert.equal(section.content, '## Today\nwalk\n');
+    assert.deepEqual(section.range, { startLine: 2, endLine: 3, totalLines: 5, heading: 'Today' });
+    assert.equal(section.revision, revision);
+
+    const lines = await read({ startLine: 5 });
+    assert.equal((lines.structuredContent as any).content, 'sail\n');
+    assert.match((lines.content as any)[0].text, /Part of the note only: lines 5-5 of 5/);
+
+    const missing = await read({ heading: 'Tomorrow' });
+    assert.equal(missing.isError, true);
+    assert.match((missing.content as any)[0].text, /## Later/);
+  },
+);
+
+test(
   'opt-in memory advertises its scope and surfaces read failures',
-  { timeout: 15_000 },
+  hangGuard,
   async (t) => {
     const { client, root } = await connect(t, { memory: true });
     const { tools } = await client.listTools();
-    assert.equal(tools.length, 50);
+    assert.equal(tools.length, 52);
     for (const name of ['read_memory', 'remember', 'correct_memory', 'forget']) {
       const tool = tools.find((tool) => tool.name === name)!;
       assert.equal(tool.annotations?.openWorldHint, false, name);
@@ -535,7 +679,7 @@ test(
   },
 );
 
-test('journal tools retrieve dated evidence and distinguish API failures from no matches', async (t) => {
+test('journal tools retrieve dated evidence and distinguish API failures from no matches', hangGuard, async (t) => {
   const requests: URL[] = [];
   const server = createServer((req, res) => {
     const url = new URL(req.url!, 'http://localhost');
@@ -627,6 +771,7 @@ test('journal tools retrieve dated evidence and distinguish API failures from no
 
 test(
   'comment provider survives MCP transport without mislabelling unknown hosts or human comments',
+  hangGuard,
   async (t) => {
     const bodies: Record<string, unknown>[] = [];
     const server = createServer(async (req, res) => {
@@ -650,7 +795,7 @@ test(
       ['multi-provider-host', undefined],
       ['Conductor', undefined],
     ] as const) {
-      await t.test(clientName, { timeout: 20000 }, async (t) => {
+      await t.test(clientName, hangGuard, async (t) => {
         const { client } = await connect(t, { apiUrl, clientName });
         const post = async (args: Record<string, unknown>) => {
           const result = await client.callTool({
@@ -693,7 +838,7 @@ test(
   },
 );
 
-test('task activity exposes pagination and sends agent attribution to the API', { timeout: 15000 }, async (t) => {
+test('task activity exposes pagination and sends agent attribution to the API', hangGuard, async (t) => {
   const requests: { url: URL; actor: unknown; provider: unknown }[] = [];
   const server = createServer((req, res) => {
     requests.push({ url: new URL(req.url!, 'http://test'),
@@ -725,7 +870,7 @@ test('task activity exposes pagination and sends agent attribution to the API', 
   assert.equal(requests[0]!.provider, 'codex');
 });
 
-test('task detail distinguishes a repeating reminder from a one-time override', { timeout: 15000 }, async (t) => {
+test('task detail distinguishes a repeating reminder from a one-time override', hangGuard, async (t) => {
   const server = createServer((req, res) => {
     res.setHeader('Content-Type', 'application/json');
     res.end(JSON.stringify(req.url?.endsWith('/comments') ? [] : {
@@ -745,7 +890,7 @@ test('task detail distinguishes a repeating reminder from a one-time override', 
   assert.match(JSON.stringify(result.content), /occurrence_id: year-2027/);
 });
 
-test('task tools preserve bottom-sheet fields, explicit clears, assignee filters and complete metadata', { timeout: 15000 }, async (t) => {
+test('task tools preserve bottom-sheet fields, explicit clears, assignee filters and complete metadata', hangGuard, async (t) => {
   const id = '01900000-0000-7000-8000-0000000000a1';
   const requests: { url: URL; method: string; body: any }[] = [];
   const task = { id, title: 'Release', priority: 500, status: 'pending', assigneeId: id,
@@ -800,7 +945,7 @@ test('task tools preserve bottom-sheet fields, explicit clears, assignee filters
   assert.equal(requests.length, before);
 });
 
-test('task hierarchy can be discovered, paginated and edited through the stdio tools', { timeout: 15000 }, async (t) => {
+test('task hierarchy can be discovered, paginated and edited through the stdio tools', hangGuard, async (t) => {
   const parentId = '01900000-0000-7000-8000-0000000000a1';
   const childId = '01900000-0000-7000-8000-0000000000a2';
   const grandchildId = '01900000-0000-7000-8000-0000000000a3';
@@ -899,7 +1044,7 @@ test('task hierarchy can be discovered, paginated and edited through the stdio t
   assert.equal(requests.slice(beforeMissing).some((r) => r.url.searchParams.has('parent_task_id')), false);
 });
 
-test('task-sheet action tools preserve reply links, goal revisions, suggestion decisions and partial failures', { timeout: 15000 }, async (t) => {
+test('task-sheet action tools preserve reply links, goal revisions, suggestion decisions and partial failures', hangGuard, async (t) => {
   const taskId = '01900000-0000-7000-8000-0000000000a1';
   const otherId = '01900000-0000-7000-8000-0000000000a2';
   const requests: { path: string; method: string; body: any }[] = [];
@@ -957,7 +1102,7 @@ test('task-sheet action tools preserve reply links, goal revisions, suggestion d
 });
 
 
-test('coding stdio exposes worktree tools only when enabled and forwards lifecycle IDs without forcing deletion', { timeout: 15000 }, async t => {
+test('coding stdio exposes worktree tools only when enabled and forwards lifecycle IDs without forcing deletion', hangGuard, async t => {
   const root = mkdtempSync(join(tmpdir(), 'lucidity-mcp-worktrees-'));
   const bodies: any[] = [];
   const server = createServer(async (req, res) => {
@@ -988,6 +1133,9 @@ test('coding stdio exposes worktree tools only when enabled and forwards lifecyc
   assert.deepEqual(bodies, [{ action: 'list' }, { action: 'delete', repoId: args.repo_id, workerId: args.worker_id, id: args.request_id },
     ...[0, 1].map(() => ({ action: 'create', repoId: create.repo_id, workerId: create.worker_id, title: create.title }))]);
   assert.ok((await client.callTool({ name: 'create_worktree', arguments: { ...create, worker_id: 'not-an-id' } })).isError);
+  assert.ok(!(await client.callTool({ name: 'get_worktrees', arguments: {
+    path: '/tmp/checkout', worker_id: create.worker_id, repo_id: 'repo', archived: true, offset: 40 } })).isError);
+  assert.deepEqual(bodies.at(-1), { action: 'list', path: '/tmp/checkout', workerId: create.worker_id, repoId: 'repo', archived: true, offset: 40 });
   assert.ok(!(await client.listTools()).tools.some(tool => tool.name === 'suggest_worktree_title'));
   const scoped = await connect(t, { daemonConfig: config, worktrees: true, titleRequestId: args.request_id });
   assert.ok(!(await scoped.client.callTool({ name: 'suggest_worktree_title', arguments: { title: 'Repair billing checks' } })).isError);
@@ -1013,7 +1161,7 @@ test('coding stdio exposes worktree tools only when enabled and forwards lifecyc
 
 });
 
-test('read_note exposes a citation for the returned revision over stdio and keeps legacy text', { timeout: 30000 }, async t => {
+test('read_note exposes a citation for the returned revision over stdio and keeps legacy text', hangGuard, async t => {
   const root = mkdtempSync(join(tmpdir(), 'note-citation-stdio-'));
   const path = 'Choice.md', content = '# Choice\nKeep the original.\n' + 'Long note. '.repeat(1500);
   const revision = createHash('sha256').update(content).digest('hex');
@@ -1065,6 +1213,14 @@ test('read_note exposes a citation for the returned revision over stdio and keep
     assert.deepEqual(emitAsAdvertised(description, response), { isError: false, data });
     assert.ok(!(response.content as any)[0].text.includes(href));
   }
+  mode = 'available';
+  const part = await connected.client.callTool({ name: 'read_note', arguments: { path, startLine: 2, endLine: 2 } });
+  const partData = part.structuredContent as any;
+  assert.equal(partData.content, 'Keep the original.\n');
+  assert.equal(partData.revision, revision);
+  assert.deepEqual(partData.source, payload.source, 'a partial read cites the whole file');
+  assert.ok((part.content as any)[0].text.includes(`[Source](${href})`));
+
   const before = calls;
   const rejected = await connected.client.callTool({ name: 'read_note', arguments: { path: '../outside.md' } });
   assert.equal(rejected.isError, true);

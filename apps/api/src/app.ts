@@ -12,6 +12,7 @@ import { taskSyncUpload } from './lib/taskSync.js';
 import { isAppError } from './lib/errors.js';
 import { createRoomHandler } from './room/index.js';
 import { createUpdateHandler } from './room/updates.js';
+import { limitRelayFrames } from './room/limits.js';
 
 // Router
 import taskRouter from './routes/tasks.js';
@@ -37,6 +38,7 @@ import timeSessionRouter from './routes/timeSessions.js';
 import { taskQueryRouter, searchRouter } from './routes/taskQueries.js';
 import publicRouter from './routes/public.js';
 import inviteLandingRouter from './routes/inviteLanding.js';
+import joinLandingRouter from './routes/joinLanding.js';
 import taskShareLandingRouter from './routes/taskShareLanding.js';
 import messagingSafetyRouter from './routes/messagingSafety.js';
 import connectionRouter from './routes/connections.js';
@@ -49,6 +51,7 @@ import proposalRouter from './routes/proposals.js';
 import organizationRouter from './routes/organizations.js';
 import requestRouter from './routes/requests.js';
 import notificationRouter from './routes/notifications.js';
+import { receiverPath, webhookAutomationRouter, webhookReceiverRouter } from './routes/webhookAutomations.js';
 import standupRouter from './routes/standup.js';
 import dayPlanRouter from './routes/dayPlans.js';
 import { createDayPlanDraftRouter } from './routes/dayPlanDrafts.js';
@@ -72,7 +75,8 @@ import type { DecisionClient } from '@lucidity/decisions';
  */
 export function createApp(options: { commandClient?: DecisionClient; planningClient?: DecisionClient; repositoryClient?: DecisionClient } = {}) {
   const app = new Hono();
-  const { injectWebSocket, upgradeWebSocket } = createNodeWebSocket({ app });
+  const { injectWebSocket, upgradeWebSocket, wss } = createNodeWebSocket({ app });
+  limitRelayFrames(wss);
 
   // Request logging is noise in tests, where hundreds of requests run per file.
   if (process.env.NODE_ENV !== 'test') app.use('*', logger());
@@ -88,6 +92,7 @@ export function createApp(options: { commandClient?: DecisionClient; planningCli
   // the sign-in UI has a chance to recover during the production cutover.
   app.use('/api/*', clerkMigrationMiddleware());
   app.use('/api/*', wakeTaskWorkersAfterWrite);
+  app.use(`${receiverPath}/*`, wakeTaskWorkersAfterWrite);
   app.use('/api/*', taskSyncUpload);
 
   app.onError((err, c) => {
@@ -116,6 +121,7 @@ export function createApp(options: { commandClient?: DecisionClient; planningCli
   // HTML, not JSON — the destination of an invitation email, which is opened by a
   // browser. Sits outside /api because it's a page, and it's the URL we print in mail.
   app.route('/invite', inviteLandingRouter);
+  app.route('/join', joinLandingRouter);
   app.route('/task', taskShareLandingRouter);
 
   app.route('/api/auth/api-key', apiKeyRouter);
@@ -147,6 +153,8 @@ export function createApp(options: { commandClient?: DecisionClient; planningCli
   app.route('/api/devices', accountDevicesRouter);
   app.route('/api/agent-requests', repositoryRequestsRouter);
   app.route('/api/notifications', notificationRouter);
+  app.route('/api/webhook-automations', webhookAutomationRouter);
+  app.route(receiverPath, webhookReceiverRouter);
   app.route('/api/standup', standupRouter);
   app.route('/api/day-plans', dayPlanningRouter);
   app.route('/api/day-plans', createDayPlanDraftRouter({ client: options.planningClient }));

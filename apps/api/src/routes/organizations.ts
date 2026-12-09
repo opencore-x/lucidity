@@ -9,6 +9,7 @@ import {
   organizationDomains,
   membershipRequests,
   invitations,
+  projectMembers,
   projects,
   tasks,
   users,
@@ -40,7 +41,8 @@ import {
   type OrgRole,
 } from '@lucidity/shared';
 import { getCurrentUser } from '../lib/auth.js';
-import { assertOrgRole, orgRoleFor } from '../lib/authz.js';
+import { assertOrgRole, orgRoleFor, removedFromOrg } from '../lib/authz.js';
+import { findOrgByJoinToken } from '../lib/orgJoinLink.js';
 import { forbiddenError, notFoundError } from '../lib/errors.js';
 import { emailConfigured, sendEmail, APP_URL } from '../lib/email.js';
 import { consumeRateLimit } from '../lib/rateLimit.js';
@@ -211,6 +213,8 @@ async function memberCount(organizationId: string): Promise<number> {
   return count;
 }
 
+const ACCESS_REMOVED = 'Your access to this organization was removed. Ask an admin there.';
+
 /**
  * Put someone into an org, or into the queue, depending on how that route is
  * configured. Returns what actually happened so the client can say either
@@ -222,7 +226,18 @@ async function joinOrRequest(
   mode: 'auto_join' | 'request',
   source: 'link' | 'domain',
 ): Promise<{ status: 'joined' | 'requested' | 'already_member' }> {
-  const existing = await orgRoleFor(userId, organizationId);
+  const [existing] = await db
+    .select({ suspendedAt: organizationMembers.suspendedAt })
+    .from(organizationMembers)
+    .where(
+      and(
+        eq(organizationMembers.organizationId, organizationId),
+        eq(organizationMembers.userId, userId),
+      ),
+    );
+  // A link or a matching domain doesn't undo an admin's removal. The row survives
+  // suspension, so without this the insert below does nothing and we report success.
+  if (existing?.suspendedAt) throw forbiddenError(ACCESS_REMOVED);
   if (existing) return { status: 'already_member' };
 
   if (mode === 'auto_join') {
@@ -582,6 +597,10 @@ router.post('/invitations/:token/accept', async (c) => {
     return c.json({ error: 'That invitation has expired' }, 410);
   }
 
+  // An emailed invitation doesn't undo an admin's removal either. Left pending, so
+  // it still works once an admin restores them.
+  if (await removedFromOrg(user.id, invitation.organizationId)) throw forbiddenError(ACCESS_REMOVED);
+
   const existing = await orgRoleFor(user.id, invitation.organizationId);
   if (!existing) {
     await db.insert(organizationMembers).values({
@@ -611,16 +630,10 @@ router.post('/invitations/:token/accept', async (c) => {
 // GET /api/organizations/join/:token — what a join link leads to, before you commit.
 router.get('/join/:token', async (c) => {
   const user = await getCurrentUser(c);
-  const token = c.req.param('token');
+  const link = await findOrgByJoinToken(c.req.param('token'));
+  if (!link) throw notFoundError('That invite link is no longer valid');
+  const { org, mode } = link;
 
-  const [org] = await db
-    .select()
-    .from(organizations)
-    .where(eq(organizations.inviteToken, token));
-  if (!org) throw notFoundError('That invite link is no longer valid');
-
-  const settings = (org.settings ?? {}) as Record<string, unknown>;
-  const mode = settings.linkJoinMode === 'auto_join' ? 'auto_join' : 'request';
   const [pending] = await db
     .select({ id: membershipRequests.id })
     .from(membershipRequests)
@@ -649,16 +662,9 @@ router.get('/join/:token', async (c) => {
 // personal address, so the link is what actually gets a team onboarded.
 router.post('/join/:token', async (c) => {
   const user = await getCurrentUser(c);
-  const token = c.req.param('token');
-
-  const [org] = await db
-    .select()
-    .from(organizations)
-    .where(eq(organizations.inviteToken, token));
-  if (!org) throw notFoundError('That invite link is no longer valid');
-
-  const settings = (org.settings ?? {}) as Record<string, unknown>;
-  const mode = settings.linkJoinMode === 'auto_join' ? 'auto_join' : 'request';
+  const link = await findOrgByJoinToken(c.req.param('token'));
+  if (!link) throw notFoundError('That invite link is no longer valid');
+  const { org, mode } = link;
   const result = await joinOrRequest(org.id, user.id, mode, 'link');
 
   return c.json({ ...result, organizationId: org.id, name: org.name });
@@ -893,6 +899,39 @@ async function assertNotLastOwner(organizationId: string, userId: string): Promi
   }
 }
 
+/**
+ * Drop a membership for good, along with the per-project grants held in this org.
+ * Otherwise someone who left keeps whatever they had been added to by name.
+ * Suspension keeps both, so that it can be undone.
+ */
+async function endMembership(organizationId: string, userId: string): Promise<void> {
+  const membership = and(
+    eq(organizationMembers.organizationId, organizationId),
+    eq(organizationMembers.userId, userId),
+  );
+  // Someone never in the org was added to its projects deliberately, as an outsider.
+  const [member] = await db
+    .select({ id: organizationMembers.id })
+    .from(organizationMembers)
+    .where(membership);
+  if (!member) return;
+
+  // Grants first: a failure in between leaves a member with less, not an outsider with more.
+  await db.delete(projectMembers).where(
+    and(
+      eq(projectMembers.userId, userId),
+      inArray(
+        projectMembers.projectId,
+        db
+          .select({ id: projects.id })
+          .from(projects)
+          .where(eq(projects.organizationId, organizationId)),
+      ),
+    ),
+  );
+  await db.delete(organizationMembers).where(membership);
+}
+
 // PATCH /api/organizations/:id/members/:userId { role }
 router.patch('/:id/members/:userId', async (c) => {
   const user = await getCurrentUser(c);
@@ -931,15 +970,7 @@ router.delete('/:id/members/:userId', async (c) => {
   const targetId = c.req.param('userId');
   await assertOrgRole(user.id, id, 'admin');
   await assertNotLastOwner(id, targetId);
-
-  await db
-    .delete(organizationMembers)
-    .where(
-      and(
-        eq(organizationMembers.organizationId, id),
-        eq(organizationMembers.userId, targetId),
-      ),
-    );
+  await endMembership(id, targetId);
 
   return c.body(null, 204);
 });
@@ -1257,15 +1288,7 @@ router.post('/:id/leave', async (c) => {
   const id = c.req.param('id');
   await assertOrgRole(user.id, id, 'guest');
   await assertNotLastOwner(id, user.id);
-
-  await db
-    .delete(organizationMembers)
-    .where(
-      and(
-        eq(organizationMembers.organizationId, id),
-        eq(organizationMembers.userId, user.id),
-      ),
-    );
+  await endMembership(id, user.id);
 
   return c.body(null, 204);
 });

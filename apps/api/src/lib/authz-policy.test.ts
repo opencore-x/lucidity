@@ -1,6 +1,16 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { decideProjectAccess, decideProjectOwnerAccess } from './authz-policy.js';
+import {
+  MEMBER_ACCESS_VALUES,
+  ORG_ROLE_VALUES,
+  PROJECT_VISIBILITY_VALUES,
+} from '@lucidity/shared';
+import {
+  decideProjectAccess,
+  decideProjectOwnerAccess,
+  holdsAsCreator,
+  type ProjectVisibility,
+} from './authz-policy.js';
 
 // A personal project — no organization involved. `orgRole: null` is what every
 // project looked like before orgs existed, so these cases also pin the promise
@@ -60,6 +70,36 @@ test('outsider on shared (no membership): read + write denied', () => {
 test('member view on public: write still denied', () => {
   const ctx = { isOwner: false, memberAccess: 'view' as const, visibility: 'public' as const, ...personal };
   assert.equal(decideProjectAccess('write', ctx), false);
+});
+
+// `shared` is stored but inert, and the app no longer offers it. If it ever gets a
+// meaning, this fails and the picker has to change with it.
+test('shared grants exactly what private does, in every context', () => {
+  for (const mode of ['read', 'write'] as const)
+    for (const isOwner of [true, false])
+      for (const memberAccess of [null, ...MEMBER_ACCESS_VALUES])
+        for (const orgRole of [null, ...ORG_ROLE_VALUES]) {
+          const ctx = { isOwner, memberAccess, orgRole };
+          assert.equal(
+            decideProjectAccess(mode, { ...ctx, visibility: 'shared' }),
+            decideProjectAccess(mode, { ...ctx, visibility: 'private' }),
+            JSON.stringify({ mode, ...ctx }),
+          );
+        }
+});
+
+test('every visibility value states what a stranger gets', () => {
+  // Typed by the enum, so a new value can't be added without deciding this.
+  const strangerCanRead: Record<ProjectVisibility, boolean> = {
+    private: false,
+    shared: false,
+    public: true,
+  };
+  for (const visibility of PROJECT_VISIBILITY_VALUES) {
+    const ctx = { isOwner: false, memberAccess: null, visibility, ...personal };
+    assert.equal(decideProjectAccess('read', ctx), strangerCanRead[visibility], visibility);
+    assert.equal(decideProjectAccess('write', ctx), false, visibility);
+  }
 });
 
 // --- organizations -------------------------------------------------------
@@ -135,4 +175,24 @@ test('owner-only ops: plain org members and guests do not qualify', () => {
   assert.equal(decideProjectOwnerAccess({ isOwner: false, orgRole: 'member' }), false);
   assert.equal(decideProjectOwnerAccess({ isOwner: false, orgRole: 'guest' }), false);
   assert.equal(decideProjectOwnerAccess({ isOwner: false, orgRole: null }), false);
+});
+
+test('removed from the organization: no grant counts, only what the public can read', () => {
+  for (const isOwner of [true, false])
+    for (const memberAccess of [null, ...MEMBER_ACCESS_VALUES])
+      for (const visibility of PROJECT_VISIBILITY_VALUES) {
+        const ctx = { isOwner, memberAccess, visibility, orgRole: null, removed: true };
+        assert.equal(decideProjectAccess('read', ctx), visibility === 'public');
+        assert.equal(decideProjectAccess('write', ctx), false);
+      }
+});
+
+test('creator rights: always on a personal project, only while a member inside an org', () => {
+  const personalProject = { userId: 'me', organizationId: null };
+  const orgProject = { userId: 'me', organizationId: 'org' };
+  assert.equal(holdsAsCreator('me', personalProject, null), true);
+  assert.equal(holdsAsCreator('someone', personalProject, null), false);
+  for (const role of ORG_ROLE_VALUES) assert.equal(holdsAsCreator('me', orgProject, role), true);
+  assert.equal(holdsAsCreator('me', orgProject, null), false);
+  assert.equal(holdsAsCreator('someone', orgProject, 'member'), false);
 });

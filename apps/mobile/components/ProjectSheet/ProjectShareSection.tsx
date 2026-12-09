@@ -36,27 +36,27 @@ const DESTRUCTIVE_RED = '#FF3B30';
 const ICON_BLUE = '#0A84FF';
 
 // Public projects are readable by anyone at this URL (logged-out, read-only).
-const PUBLIC_LINK_BASE = 'https://lucidity.my/p';
-
-const VISIBILITY_FOOTER: Record<ProjectVisibility, string> = {
-  private: 'Only you can see this project.',
-  shared: 'Only people you invite can see this project.',
-  public: 'Anyone with the link can view this project.',
-};
+const PUBLIC_LINK_BASE = 'https://lucidity.build/p';
 
 /**
- * The same three states, said correctly for a project an organization owns.
- *
- * "Private" stops meaning "only you" the moment a project has an org: everyone
- * in that org can already see it, and the invite list is for people outside it.
- * Two footers on one sheet contradicting each other is worse than either being
- * slightly vague, so this pair has to move together.
+ * Who can see the project, in words, matching `decideProjectAccess` on the server:
+ * invited people can read it whatever the visibility says, and an organization's
+ * members (guests aside) already can. `memberCount` is undefined until the list has
+ * loaded, so "only you" is never claimed on a guess.
  */
-const ORG_VISIBILITY_FOOTER: Record<ProjectVisibility, string> = {
-  private: 'Everyone in the organization can see this project.',
-  shared: 'Everyone in the organization, plus anyone you invite.',
-  public: 'Anyone with the link can view this project.',
-};
+function visibilityFooter(
+  choice: 'private' | 'public',
+  inOrganization: boolean,
+  memberCount: number | undefined,
+): string {
+  if (choice === 'public') return 'Anyone with the link can view this project.';
+  if (inOrganization) {
+    return 'Organization members (not guests) and anyone listed under People can see this project.';
+  }
+  return memberCount === 0
+    ? 'Only you can see this project.'
+    : 'Only you and the people listed under People can see this project.';
+}
 
 /**
  * Owner-only sharing controls folded into the project editor (task #230): a
@@ -66,9 +66,12 @@ const ORG_VISIBILITY_FOOTER: Record<ProjectVisibility, string> = {
  */
 export function ProjectShareSection({ project }: { project: Project }) {
   const projectId = project.id;
-  const visibility = (project.visibility ?? 'private') as ProjectVisibility;
+  // `shared` is still stored on some projects. It grants nothing beyond `private`, so
+  // it isn't offered as a choice and reads as private.
+  const visibility = project.visibility === 'public' ? 'public' : 'private';
 
-  const { data: members = [] } = useProjectMembers(projectId);
+  const { data: memberList } = useProjectMembers(projectId);
+  const members = memberList ?? [];
   const setVisibility = useSetProjectVisibility(projectId);
   const invite = useInviteMember(projectId);
   const updateAccess = useUpdateMemberAccess(projectId);
@@ -126,7 +129,7 @@ export function ProjectShareSection({ project }: { project: Project }) {
         title="Sharing"
         footer={
           <Text>
-            {(project.organizationId ? ORG_VISIBILITY_FOOTER : VISIBILITY_FOOTER)[visibility]}
+            {visibilityFooter(visibility, Boolean(project.organizationId), memberList?.length)}
           </Text>
         }>
         <Picker
@@ -134,7 +137,6 @@ export function ProjectShareSection({ project }: { project: Project }) {
           onSelectionChange={(v) => setVisibility.mutate(v as ProjectVisibility)}
           modifiers={[pickerStyle('segmented')]}>
           <Text modifiers={[tag('private')]}>Private</Text>
-          <Text modifiers={[tag('shared')]}>Shared</Text>
           <Text modifiers={[tag('public')]}>Public</Text>
         </Picker>
 
@@ -154,7 +156,7 @@ export function ProjectShareSection({ project }: { project: Project }) {
         footer={
           <Text>
             {project.organizationId
-              ? 'For people outside the organization — everyone inside it already has access.'
+              ? 'For guests and people outside the organization. Other members already have access.'
               : 'Invite an existing Lucidity user by their @handle or email.'}
           </Text>
         }>

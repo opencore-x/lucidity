@@ -54,17 +54,21 @@ test('local repository grants require the token, host identity and native origin
   const admission = new WorkAdmission(); admission.resume();
   const server = createChatServer({ token: 'private', config: { vaultPath: directory } as DaemonConfig, admission,
     executor: { name: 'unused', run: async () => { throw Error('No inference'); } },
-    editor: { computerId: 'local', read: async () => ({}), addRepositories: input => { grants++; return input; } } });
+    editor: { computerId: 'local', read: async () => ({}), addRepositories: input => { grants++; return input; },
+      scanRepositoryFolders: input => { grants++; return input; } } });
   server.listen(0, '127.0.0.1'); await once(server, 'listening');
   t.after(async () => { server.closeAllConnections(); await new Promise<void>(r => server.close(() => r())); rmSync(directory, { recursive: true, force: true }); });
-  const send = (headers = {}) => fetch(`http://127.0.0.1:${(server.address() as AddressInfo).port}/editor/repositories`, {
+  const send = (headers = {}, route = 'repositories') => fetch(`http://127.0.0.1:${(server.address() as AddressInfo).port}/editor/${route}`, {
     method: 'POST', headers: { Authorization: 'Bearer private', 'X-Lucidity-Computer': 'local', ...headers }, body: JSON.stringify({ paths: ['/selected/repo'] }) });
   assert.equal((await send({ Authorization: 'Bearer bad' })).status, 401);
   assert.equal((await send({ 'X-Lucidity-Computer': 'remote' })).status, 403);
   assert.equal((await send({ Origin: 'https://untrusted.invalid' })).status, 403);
   assert.equal(grants, 0);
   assert.equal((await send()).status, 200); assert.equal(grants, 1);
-  await admission.pause(); assert.equal((await send()).status, 400); assert.equal(grants, 1);
+  assert.equal((await send({ 'X-Lucidity-Computer': 'remote' }, 'repository-scan')).status, 403);
+  assert.equal((await send({ Origin: 'https://untrusted.invalid' }, 'repository-scan')).status, 403);
+  assert.equal((await send({}, 'repository-scan')).status, 200); assert.equal(grants, 2);
+  await admission.pause(); assert.equal((await send({}, 'repository-scan')).status, 400); assert.equal(grants, 2);
 });
 
 function deferred() {
@@ -250,6 +254,11 @@ test('worktree gateway authenticates, validates, and durably acknowledges withou
   assert.equal((await response.json()).operation.state, 'waiting');
   assert.equal(workspaces.list()[0]?.state, 'ready');
   assert.equal((await (await send({ action: 'list' })).json()).operations[0].id, request.id);
+  const found = await (await send({ action: 'list', workerId })).json() as { nextWorkerId: string; workers: object[] };
+  assert.deepEqual(found.workers.map(worker => Object.keys(worker).includes('brief')), [false]);
+  assert.ok(found.nextWorkerId);
+  assert.deepEqual((await (await send({ action: 'list', archived: true })).json()).workers, []);
+  assert.equal((await send({ action: 'list', offset: -1 })).status, 400);
   await admission.pause();
   assert.equal((await send({ ...request, id: uuidv7() })).status, 400);
 });

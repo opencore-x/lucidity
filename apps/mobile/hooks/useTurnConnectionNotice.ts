@@ -2,6 +2,9 @@ import * as React from 'react';
 import type { AskMessage } from './useLucidAsk';
 import { isPendingTurn } from '../lib/chat-transcript';
 
+/** How long a send may take before the chat says anything about the connection. */
+export const CONNECTION_NOTICE_DELAY_MS = 3_000;
+
 /** Delay connection copy, without delaying delivery, recovery or terminal errors. */
 export function useTurnConnectionNotice(message: AskMessage) {
   const phase = isPendingTurn(message) ? 'pending'
@@ -12,7 +15,7 @@ export function useTurnConnectionNotice(message: AskMessage) {
 
   React.useEffect(() => {
     if (!phase) return;
-    const timer = setTimeout(() => setGate({ id: message.id, phase, expired: true }), 2_000);
+    const timer = setTimeout(() => setGate({ id: message.id, phase, expired: true }), CONNECTION_NOTICE_DELAY_MS);
     return () => clearTimeout(timer);
   }, [message.id, phase]);
 

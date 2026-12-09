@@ -62,6 +62,8 @@ test('automation tools require their own companion capability even when Tasks is
     'mcp__lucidity__get_automations',
     'mcp__lucidity__get_automation_run',
     'mcp__lucidity__manage_automation',
+    'mcp__lucidity__list_webhook_automations',
+    'mcp__lucidity__manage_webhook_automation',
   ]);
   assert.ok(
     JSON.parse(readFileSync(automationsOnly.configPath, 'utf8')).mcpServers

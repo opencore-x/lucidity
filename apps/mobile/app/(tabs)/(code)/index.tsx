@@ -334,19 +334,16 @@ export default function CodeScreen() {
       mainError ?? 'This computer allows work in isolated worktrees. Create one from the workspace menu.',
   } : undefined;
   const submit = React.useCallback(
-    (prompt: string, images?: ComposerImage[]) => {
+    (prompt: string, images?: ComposerImage[], later?: string) => {
       if (!activeRepo) return;
-      if (workerId) { worktrees.sendToWorker(activeRepo, workerId, prompt, undefined, images); return; }
-      if (!mainReady || inPlace === 'denied') {
+      if (workerId) { worktrees.sendToWorker(activeRepo, workerId, prompt, undefined, images, later); return; }
+      if (inPlace === 'denied') {
         restoreRejectedDraft(`code:${activeRepo}`, { text: prompt, images });
-        Alert.alert(
-          'Main checkout',
-          mainError ??
-            'The main checkout is not ready. Use New worktree or reconnect and retry.',
-        );
+        Alert.alert('Main checkout', 'This computer allows work in isolated worktrees. Create one from the workspace menu.');
         return;
       }
-      code(activeRepo, prompt, activeRow?.branch, images);
+      // A checkout that is not ready yet is prepared again when the queued message sends.
+      code(activeRepo, prompt, activeRow?.branch, images, later ?? (mainReady ? undefined : mainError ?? 'Preparing Main checkout…'));
     },
     [activeRepo, workerId, worktrees.sendToWorker, mainReady, inPlace, mainError, code, activeRow],
   );

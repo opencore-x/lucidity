@@ -78,7 +78,7 @@ export async function transferVideo(
       next.offset !== receipt.offset + length ||
       next.ready
     )
-      throw new Error('The upload position changed. Tap Send to retry.');
+      throw new Error('The upload position changed.');
     receipt = next;
     io.progress(receipt.offset / video.size);
   }
@@ -91,7 +91,7 @@ export async function transferVideo(
     receipt.offset !== video.size
   )
     throw new Error(
-      'The computer did not confirm the video. Tap Send to retry.',
+      'The computer did not confirm the video.',
     );
   io.assertActive();
 }

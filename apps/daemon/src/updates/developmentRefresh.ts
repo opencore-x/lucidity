@@ -1,9 +1,10 @@
 import { join } from 'node:path';
 import { randomUUID } from 'node:crypto';
+import { setTimeout as delay } from 'node:timers/promises';
 import { z } from 'zod';
 import { InstallationStore, readMetadata, writeMetadata } from './installationStore.js';
 import { prepareDevelopmentRuntime } from './installer.js';
-import { retainInstallations, type RetentionReport } from './retention.js';
+import { retainInstallations, runnable, type RetentionReport } from './retention.js';
 import type { Reference } from './installationReferences.js';
 const Slot = z.string().regex(/^\d+\.\d+\.\d+(?:[-+][A-Za-z0-9.-]+)?$/);
 const State = z.object({ schema: z.literal(1), active: Slot.optional(), rollback: Slot.optional(),
@@ -28,7 +29,7 @@ export type DevelopmentService = {
  * It holds the same store lease from preparation through activation and cleanup. */
 export class DevelopmentRefresh {
   readonly statePath: string;
-  constructor(readonly store: InstallationStore, private service: DevelopmentService) {
+  constructor(readonly store: InstallationStore, private service: DevelopmentService, private retryMs = 1000) {
     this.statePath = join(store.metadata, 'development.json');
   }
   async state(): Promise<DevelopmentState> {
@@ -51,9 +52,38 @@ export class DevelopmentRefresh {
       ...state.verified.filter(v => v.slot !== name)].slice(0, 100);
     await this.save(state);
   }
+  /** One slow health answer must not decide that a running daemon is unverified. */
+  private async inspectSettled() {
+    let live = await this.service.inspect();
+    for (let attempt = 1; !live.healthy && live.loaded && attempt < 3; attempt++) {
+      await delay(this.retryMs);
+      live = await this.service.inspect();
+    }
+    return live;
+  }
+  /** If the recorded rollback is gone, the newest other verified installation takes its place,
+   * so cleanup cannot go on to delete that one too. With none left the record stays, and
+   * retention reports it on every run until an activation provides a new one. */
+  private async replaceLostRollback(dryRun: boolean) {
+    const state = await this.state(), lost = state.rollback;
+    if (!lost || await runnable(this.store, this.store.slot(lost))) return;
+    const live = await this.inspectSettled();
+    if (!live.healthy) throw new Error('Cleanup requires a verified healthy active installation in this store');
+    for (const { slot } of state.verified) {
+      if (slot === live.slot || !await runnable(this.store, this.store.slot(slot))) continue;
+      if (!dryRun) { state.rollback = slot; await this.save(state); }
+      const message = `Recorded rollback ${lost} is missing from disk; ${slot} ${dryRun ? 'would take' : 'took'} its place`;
+      console.error(`[refresh] ${message}`);
+      return { slot, message };
+    }
+  }
   async cleanup(dryRun = false, extra: Reference[] = []): Promise<RetentionReport> {
+    // A failure here reaches retention as a refused reference read, so nothing is deleted.
+    const replaced = await this.replaceLostRollback(dryRun).catch((error: Error) => error);
     return retainInstallations(this.store, async () => {
-      const state = await this.state(), live = await this.service.inspect();
+      if (replaced instanceof Error) throw replaced;
+      const state = await this.state(), live = await this.inspectSettled();
+      if (replaced) state.rollback = replaced.slot;
       const pending = state.pending;
       return { healthy: live.healthy, active: this.store.slot(live.slot),
         rollback: state.rollback && state.verified.some(v => v.slot === state.rollback) ? this.store.slot(state.rollback) : undefined,
@@ -63,15 +93,17 @@ export class DevelopmentRefresh {
             ({ path: this.store.slot(n), reason: 'development refresh in progress' })) : []),
           ...extra, ...await this.service.references(),
         ] };
-    }, { dryRun });
+    }, { dryRun, errors: replaced && !(replaced instanceof Error) ? [replaced.message] : [] });
   }
   async prepare(archive: string, version: string, npmCli: string) {
-    const state = await this.state(), live = await this.service.inspect();
-    if (state.resume || state.pending && state.pending.phase !== 'prepared') throw new Error('Recover the interrupted activation before preparing another candidate');
-    if (live.healthy) { state.active = live.slot; this.verified(state, live.slot, 'live service readiness'); }
+    const interrupted = await this.state(), live = await this.inspectSettled();
+    if (interrupted.resume || interrupted.pending && interrupted.pending.phase !== 'prepared') throw new Error('Recover the interrupted activation before preparing another candidate');
     // Existing accumulation and a superseded prepared candidate can be reclaimed before a large install.
     const before = await this.cleanup(false);
     const runtime = await prepareDevelopmentRuntime(archive, version, this.store.root, { npmCli, lease: this.store });
+    // Read again: cleanup may have replaced a lost rollback.
+    const state = await this.state();
+    if (live.healthy) { state.active = live.slot; this.verified(state, live.slot, 'live service readiness'); }
     state.pending = { candidate: runtime.name, previous: live.slot, nonce: randomUUID(), phase: 'prepared' };
     await this.save(state);
     return { runtime, cleanup: before };

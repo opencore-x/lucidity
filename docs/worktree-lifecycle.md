@@ -50,6 +50,13 @@ in-app toasts, not OS push notifications.
 
 ## Delivery and recovery
 
+The tool answers are separate from the app's snapshot. An agent reads them as
+text, and by December 2026 the full snapshot was about 870,000 characters. They
+now carry each worktree's ID, title, state, branch, path and port, plus recent
+receipts, 40 worktrees to a page. `get_worktrees` takes `path` or `worker_id` to
+look up one worktree and its receipts, and `archived` and `offset` to page.
+Create, archive and delete answer with their receipt and that one worktree.
+
 The authenticated loopback `/worktrees` endpoint uses the same daemon registry
 as phone actions. No extra phone/relay connection is opened by the agent. A
 registry change emits an unsolicited `workspace-update` with the computer ID,

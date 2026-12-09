@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 
-export function Popover({ label, trigger, children, className = '' }: {
-  label: string; trigger: ReactNode; children: ReactNode | ((close: () => void) => ReactNode); className?: string;
+export function Popover({ label, trigger, children, className = '', showTooltip = false }: {
+  label: string; trigger: ReactNode; children: ReactNode | ((close: () => void) => ReactNode); className?: string; showTooltip?: boolean;
 }) {
   const [open, setOpen] = useState(false);
   const root = useRef<HTMLDivElement>(null);
@@ -19,8 +19,9 @@ export function Popover({ label, trigger, children, className = '' }: {
     onKeyDown={event => {
       if (event.key === 'Escape' && open) { event.stopPropagation(); setOpen(false); button.current?.focus(); }
     }}>
-    <button ref={button} className="popover-trigger" aria-label={label} title={label}
+    <button ref={button} className="popover-trigger" aria-label={label} title={showTooltip ? undefined : label}
       aria-expanded={open} aria-haspopup="dialog" onClick={() => setOpen(value => !value)}>{trigger}</button>
+    {showTooltip && !open && <span className="popover-tooltip" aria-hidden="true">{label}</span>}
     {open && <div className="popover-content" role="dialog" aria-label={label}>{typeof children === 'function' ? children(() => { setOpen(false); button.current?.focus(); }) : children}</div>}
   </div>;
 }

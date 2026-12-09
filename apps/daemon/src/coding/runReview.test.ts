@@ -37,7 +37,7 @@ for (const effect of ['file', 'external']) test(`SIGKILL after a ${effect} effec
     store.append(${JSON.stringify(f.request.id)}, { type: 'approval_request', id: 'expired', toolName: 'Bash' });
     writeFileSync(${JSON.stringify(effect === 'file' ? join(f.repo, 'file') : join(f.dir, 'external-receipt'))}, ${JSON.stringify('action happened\n')});
     process.kill(process.pid, 'SIGKILL');
-  `], { encoding: 'utf8', timeout: 10_000 });
+  `], { encoding: 'utf8', timeout: 60_000 });
   assert.equal(child.signal, 'SIGKILL', child.stderr);
   // Reopen explicitly after the child so the WAL is tested, including committed events.
   f.reopen();

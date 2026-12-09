@@ -21,8 +21,23 @@ await mkdir(output, { recursive: true });
 const profile = await mkdtemp(path.join(output, 'browser-'));
 const clients = new Set();
 let receive;
-let rejectSend = false, folderCalls = 0;
+let rejectSend = false, folderCalls = 0, finishFolderScan, folderScan = null;
 const daemonSetup = { state: { available: false, running: false, message: 'This build does not include computer setup yet.' }, starts: 0 };
+const publishFolderScan = scan => {
+  folderScan = scan;
+  for (const response of clients) response.write(`data: ${JSON.stringify({ type: 'repositoryFolderScan', scan })}\n\n`);
+};
+function scanFixtureFolders() {
+  folderCalls++;
+  const selection = { accountId: 'fixture', computerId: 'fixture-computer', folders: [{ name: 'Projects', path: '/fixture/Projects' }] };
+  publishFolderScan({ ...selection, status: 'scanning' });
+  return new Promise(resolve => {
+    finishFolderScan = () => {
+      publishFolderScan({ ...selection, status: 'complete', count: 2 });
+      resolve([{ id: 'one/app', path: '/one/app' }, { id: 'two/app', path: '/two/app' }]);
+    };
+  });
+}
 const sent = [];
 const connection = { view: { auth: 'signed-in', account: { id: 'fixture', name: 'Fixture', email: 'fixture@example.test' },
   connected: true, presence: { daemonConnected: true, readOnly: false, computer: { id: 'fixture-computer' } } },
@@ -115,7 +130,8 @@ const server = createServer(async (request, response) => {
       const result = method === 'daemonSetupState' ? daemonSetup.state : method === 'startDaemonSetup'
         ? (daemonSetup.starts++, daemonSetup.state = { available: true, running: daemonSetup.starts > 1,
           message: daemonSetup.starts === 1 ? 'Setup could not finish. Your saved pairing is kept. Try again.' : 'Finish setup in your browser.' })
-        : method === 'addRepositoryFolders' ? (++folderCalls, [{ id: 'one/app', path: '/one/app' }, { id: 'two/app', path: '/two/app' }]) : method === 'connection' ? connection.view : method === 'takeControl' ? settings.takeControl()
+        : method === 'addRepositoryFolders' ? await scanFixtureFolders()
+        : method === 'repositoryFolderScan' ? folderScan : method === 'connection' ? connection.view : method === 'takeControl' ? settings.takeControl()
         : settings.methods.has(method) ? await settings.service.call(method, input)
         : method.startsWith('chat') ? await chat.service.call(method, input)
         : method.startsWith('task') ? await taskService.call(method, input) : method.startsWith('note') ? await noteService.call(method, input) : await workbench.call(method, input);
@@ -163,7 +179,7 @@ try {
   const screenshot = async name => { const result = await call('Page.captureScreenshot'); await writeFile(path.join(output, `${name}.png`), Buffer.from(result.data, 'base64')); };
   await call('Emulation.setDeviceMetricsOverride', { width: 1480, height: 960, deviceScaleFactor: 1, mobile: false });
   await call('Page.navigate', { url: origin });
-  await checkOnboarding({ call, evaluate, click, button, waitFor, until, screenshot, connection, settings, daemonSetup, folderCalls: () => folderCalls });
+  await checkOnboarding({ call, evaluate, click, button, waitFor, until, screenshot, connection, settings, daemonSetup, folderCalls: () => folderCalls, finishFolderScan: () => finishFolderScan() });
   await waitFor('.welcome');
   const leftToggle = '.editor-toolbar-actions [aria-label^="Toggle worktrees"]';
   const rightToggle = '.editor-toolbar-actions [aria-label^="Toggle files"]';

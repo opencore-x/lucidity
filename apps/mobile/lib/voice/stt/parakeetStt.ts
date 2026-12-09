@@ -25,12 +25,11 @@ import type { SttEngine, SttStartOptions } from '../types';
  *    manager. Our vocabulary therefore rides on the model's raw accuracy for now — see the task
  *    for the two-stage design that would fix it.
  *
- * The native module is imported LAZILY. `requireNativeModule` throws when the binary hasn't been
- * rebuilt with the module linked in, and an app that crashes on import is much worse than one
- * that reports "voice unavailable" and falls back to Apple's recognizer.
+ * The native module is imported LAZILY and is null when the binary hasn't been rebuilt with the
+ * module linked in, so this engine reports itself unavailable instead of crashing the app.
  */
 
-type NativeParakeet = typeof import('@/modules/parakeet-stt').default;
+type NativeParakeet = NonNullable<typeof import('@/modules/parakeet-stt').default>;
 /** Derived rather than imported from `expo-modules-core`, which isn't a direct dependency here. */
 type EventSubscription = ReturnType<NativeParakeet['addListener']>;
 

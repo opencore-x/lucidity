@@ -256,8 +256,13 @@ Notes, conversations and runtime databases are outside the deletion boundary.
 
 Reports live in the store's `.maintenance/cleanup-report.json`; development state
 is in `.maintenance/development.json`. Cleanup errors are visible and do not undo
-a healthy activation. `reclaimedBytes` counts allocated blocks removed, not an
-APFS free-space guarantee. Managed updates retain their pinned supervisor as well
+a healthy activation. A recorded rollback that is missing from disk, or has lost
+its entry point, is a cleanup error. The development store then moves the record
+to the newest other verified installation still on disk; with none left it keeps
+reporting until an activation provides one. Don't delete installation folders by
+hand to free space. A development daemon that answers its health check late is
+asked up to three times before it counts as unhealthy. `reclaimedBytes` counts
+allocated blocks removed, not an APFS free-space guarantee. Managed updates retain their pinned supervisor as well
 as journal current/previous/pending runtimes. Production release signing, feeds
 and deployment approval remain unchanged. Automatic Windows deletion currently fails closed pending a native owner ACL
 verifier; preparation and activation remain available. Linux process discovery

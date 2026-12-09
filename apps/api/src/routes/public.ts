@@ -2,6 +2,7 @@ import { Hono } from 'hono';
 import { db } from '../lib/db.js';
 import { eq, and, projects, tasks, invitations, organizations, users } from '@lucidity/db';
 import { taskPrivacyCondition } from '../lib/authz.js';
+import { findOrgByJoinToken } from '../lib/orgJoinLink.js';
 
 /**
  * Unauthenticated read-only access to PUBLIC projects (visibility = 'public').
@@ -78,6 +79,23 @@ router.get('/invitations/:token', async (c) => {
     },
     invitedBy: row.inviterName,
     invitedByUserId: row.invitation.invitedBy,
+  });
+});
+
+/**
+ * GET /api/public/join/:token — what an organization's join link leads to, before
+ * signing in. The link is forwarded freely, so this says which organization it is
+ * and what following it does, and nothing about who is in it.
+ */
+router.get('/join/:token', async (c) => {
+  const link = await findOrgByJoinToken(c.req.param('token'));
+  if (!link) return c.json({ error: 'Not found' }, 404);
+
+  return c.json({
+    name: link.org.name,
+    handle: link.org.handle,
+    avatarUrl: link.org.avatarUrl,
+    joinMode: link.mode,
   });
 });
 

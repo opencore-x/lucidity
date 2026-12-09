@@ -48,7 +48,11 @@ export async function verifyInstaller(directory, { allowUnsignedTest = false } =
   if (artifact.signing !== 'distribution' && !allowUnsignedTest) throw Error('Unsigned test installers cannot enter a distribution release');
   if (artifact.releaseId !== `${platform}-${arch}-${version}-${tree.slice(0, 20)}${artifact.daemonSetupSha256 ? `-setup-${artifact.daemonSetupSha256.slice(0, 20)}` : ''}`) throw Error('Installer release identity does not match its source');
   const os = platform === 'macos' ? 'darwin' : 'win32';
-  const base = `Lucidity-Code-${tester ? "Tester-" : ""}${version}-${os}-${arch}`;
+  const legacyBase = `Lucidity-Code-${tester ? "Tester-" : ""}${version}-${os}-${arch}`;
+  const windowsBase = `Lucidity-Build-${version}-windows-${arch}`;
+  const base = platform === 'windows' && artifact.files.some(file => file.path === `${windowsBase}.exe`)
+    ? windowsBase
+    : legacyBase;
   const binaries = (platform === 'macos' ? ['zip', 'dmg'] : ['exe']).map(ext => `${base}.${ext}`);
   const metadataName = updateMetadataName(os, arch, tester);
   const expected = new Set([...binaries, ...binaries.map(name => `${name}.blockmap`), metadataName]);

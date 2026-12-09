@@ -506,6 +506,18 @@ provider after changing shared defaults too. A stale read or late save must reta
 its original account, computer and conversation key. Older computers must require
 an update instead of silently falling back to the global settings write.
 
+The 5 December model-picker review found the composer discovering models with
+the worktree and retained session while the sheet still queried the default
+provider account. That could show the wrong models or block choices for a routed
+account. Share the same catalog key and request context between the two surfaces,
+including the retained session. When changing effort with a slider, preview
+locally and send one scoped settings write on release.
+
+When both model reads fail during a disconnect, show one short connection
+notice in the picker. Model reads have no saved assistant reply to recover.
+Report a model-specific load error if a read fails while online, and keep
+uncertain settings writes separate from interrupted turns.
+
 ## Leave room for the empty-state mark on phones
 
 The 29 October Code preview showed the centered head on iPad but hid it on a normal-sized iPhone. The rule for hiding it in short spaces reserved the mark's entire height below its center, although only half extends below it. Account for half the mark and the desired gap when comparing its center to the tip. Check the phone with its stacked floating controls as well as the tablet's side controls; both reduce the available space differently. The [empty-chat fixture](../apps/mobile/scripts/code-empty-preview/README.md) exercises the production surface with both arrangements.
@@ -613,6 +625,8 @@ The 8 November desktop review found that adding and removing the loading/follow-
 
 The 11 November screenshot review found the same jump from an extra thumbnail row. Fit image chips into the existing toolbar height and scroll them horizontally. Measure one and six attachments against the empty composer at normal and 130% zoom; verify that Send stays reachable, keyboard focus scrolls the last removal control into view, and removing a chip returns focus to the draft. Simulate desktop zoom with a smaller CSS viewport and increased device scale; applying body zoom stretches viewport-height containers below the window and does not reproduce Electron zoom.
 
+The 4 December desktop screenshot showed a dropped filename wrapping inside its inline chip. A character cap alone leaves wide letters able to overflow a narrow composer. Allow the filename flex item to shrink and ellipsize while its icon and remove button retain their size. Exercise the real drop path with a long name, then narrow the composer and check that the row stays one line and the full name remains available.
+
 ## Verify transparent desktop windows with native captures
 
 The 9 November review found old sidebar selections and dismissed banner text persisting in the frosted Mac sidebar. Chromium screenshots showed the correct DOM while native window captures revealed the stale pixels. Create the Mac window with transparency enabled before applying vibrancy; changing its background alpha after creation is insufficient. Check repeated repository switches, error dismissal, window resizing and Reduce Transparency with native captures. Keep file errors in their tabs and global notices outside the layout flow so neither moves the navigation. Background history refresh must also preserve loaded content and composer availability.
@@ -682,6 +696,8 @@ The subsequent queue-flash report showed the other side of that distinction: an 
 The 11 November settings check found that a full-page dialog sized with `100vw` and `100vh` exceeded the window at 130% zoom. Fixed positioning with all four insets and automatic dimensions kept its scroll area inside the window. The desktop `test:personal` check measures those bounds, verifies DM Sans and code-font separation, and checks returning focus and preserving drafts after Settings closes. Keep underlying work mounted, and prevent its Save shortcut from running while Settings has focus.
 
 The shared-settings check also produced native dialog `cancel` events with `cancelable: false`. Opening a discard confirmation from that event closed the settings page underneath it despite `preventDefault()`, and a subsequent Escape cancelled both nested dialogs. Intercept Escape in each dialog before the native close action, stopping propagation and closing only that dialog. Verify both cancelling the discard and retaining the typed draft.
+
+The 28 November Memory check found its idle sentence wrapping at 130% native zoom even though the popover itself fit. The standard popover width fits the sentence and holds the panel steady while checking. Measure the rendered text as well as the panel bounds when copy is meant to stay on one line. After resizing the test window, confirm the renderer has focus before testing Tab dismissal. An unfocused renderer can change `activeElement` without delivering a blur event.
 
 ## Preserve worktree lifecycle state in desktop views
 
@@ -828,6 +844,13 @@ reconnect retry path while the save is held to prove nothing dispatches early.
 Pre-uploaded image references must retain vision bytes with the accepted turn,
 so temporary upload expiry cannot remove history previews or queued drafts.
 
+Test a lost send separately from a lost acknowledgement. A disk-backed outbox
+fixture should reopen with the original request ID and text. Repeated failures
+need a recovery action beside the saved message and a hint at Send, including
+when the queue is collapsed. An accepted receipt must clear the outbox even
+while history is loading. Test that removing a failed item unlocks Send with
+the next draft still in the composer.
+
 ## Give compound fields one input focus frame
 
 The Windows Profile review found overlapping yellow frames: the handle wrapper's
@@ -853,11 +876,19 @@ The 22 November Windows device-menu screenshot showed Mac mini twice: once as th
 
 ## Distinguish unpaired from offline during onboarding
 
-Recommend local setup only after authenticated presence confirms no paired
-computer. An offline paired host still belongs in the remote choice; unknown
-presence must not look like an empty account. Keep the explicit setup step and
-allow exploration. Installer exit is not connection readiness: wait for the
+Offer local setup only after authenticated presence confirms no paired
+computer. Keep the two square computer options. Name the paired computer on
+its card, show whether the agent is connected, and explain unavailable options.
+Test an offline paired computer and a local identity arriving after the user
+opens the connection step. Show connectivity and build compatibility
+separately. Show the compatibility message when a live host requires a
+compatible build. Keep exploration available. Wait for the
 matching local identity and authenticated ready host before choosing folders.
+Describe folder selection as optional and explain that choosing a parent folder
+scans for Git repositories in the background. Tell users their configured
+repositories are already available.
+Show the selected folders as soon as the picker closes. Keep the folder names
+visible with the scan result when the user opens the repository picker later.
 
 
 ## Keep settings diagnostics behind a readable overview
@@ -883,6 +914,16 @@ account list independent of computer configuration and verify the layout
 with both the connection response and the provider check delayed. Mask
 provider email addresses by default and reveal them on hover or keyboard focus.
 
+## Make an empty request inbox explain teamwork
+
+The 28 November desktop review found that a generic empty inbox gave newcomers
+little sense of how teammates use requests. Show a clearly labeled example of a
+teammate sending a prompt and the recipient choosing a worktree. Pair it with
+short copy about approval and a direct action to open Sharing. Keep the example
+understandable when still, keep any motion brief, and respect Reduced Motion.
+Test that the setup action only navigates, and that unavailable requests get
+their recovery message.
+
 ## Keep mobile request navigation compact
 
 The 22 November Repository requests screenshot exposed a route-group back label,
@@ -903,3 +944,28 @@ on the visible labels and icons, leaving blank space available for dismissal.
 Check repeated open/close, selection, cancelled drags, rotation, long overflow
 lists and large text in the native renderer. Accessibility modal grouping must
 include the bar's close control, not isolate only the fan's destinations.
+
+## Show a decision's words whole, and check where a docked card lands
+
+The 8 December phone review of decision cards found four problems that the card
+tests, which stub the native views, could not see. Tapping Review looked dead
+because the card docks on the composer, which may be scrolled away or covered by
+the keyboard. A question was cut off by line limits meant to keep the card small.
+Choice labels were cut off because three large glass buttons share one row. A
+disabled Undo read as stray grey text. Anything that opens on the composer now
+brings it on screen first, text the person has to judge has no line limit,
+buttons sharing a row use the regular size and may wrap, and Undo is absent until
+it works. Check cards with the longest titles and choice labels an agent can
+send, not short sample text.
+
+The tucked-away bar then showed its group name as `Draft pull requ...`, because
+the name, Resume, Review and Close shared one row. Words and buttons now take a
+row each. Count what shares a row at phone width with the keyboard open.
+
+A fifth round replaced those controls with one flow. Walking the real screens in a
+simulator then showed what the stubbed tests and the design study had not: a
+checkmark added to the chosen answer took enough width to break "Close task" in
+two. Short ticked labels now shrink instead. Render the built component in
+`apps/mobile/scripts/decision-preview` before asking the owner to look, including
+states the study did not draw.
+

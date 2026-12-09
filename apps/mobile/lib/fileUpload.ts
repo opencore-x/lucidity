@@ -18,7 +18,7 @@ export async function transferFiles(files: ComposerFile[], io: {
     const check = (value: FileUploadReceipt) => {
       const receipt = FileUploadReceiptSchema.parse(value);
       if (receipt.fileId !== file.fileId || receipt.offset > file.size || (receipt.ready && receipt.offset !== file.size))
-        throw new Error('Invalid file upload receipt. Tap Send to retry.');
+        throw new Error('Invalid file upload receipt.');
       return receipt;
     };
     let receipt = check(await io.request({ action: 'start', ...meta }));
@@ -37,7 +37,7 @@ export async function transferFiles(files: ComposerFile[], io: {
           io.assertActive();
           const response = io.request({ action: 'chunk', fileId: file.fileId, offset: start, base64 }).then(value => {
             const next = check(value);
-            if (next.offset !== start + length || next.ready) throw new Error('The upload position changed. Tap Send to retry.');
+            if (next.offset !== start + length || next.ready) throw new Error('The upload position changed.');
             return next;
           });
           void response.catch(() => {});
@@ -57,7 +57,7 @@ export async function transferFiles(files: ComposerFile[], io: {
     io.assertActive();
     if (!receipt.ready) receipt = check(await io.request({ action: 'finish', fileId: file.fileId }));
     if (!receipt.ready || receipt.offset !== file.size)
-      throw new Error('The computer did not confirm the file. Tap Send to retry.');
+      throw new Error('The computer did not confirm the file.');
     io.assertActive();
   }
 }

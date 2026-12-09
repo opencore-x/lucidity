@@ -1,5 +1,6 @@
 import { deviceEpoch, trackDevice } from './deviceSockets.js';
 import { codingActivityRelay } from '../liveActivities/service.js';
+import { ComputerAlerts } from './computerAlerts.js';
 import { CodingProgressAlerts } from './codingProgressAlerts.js';
 import type { Context } from 'hono';
 import type { WSContext, UpgradeWebSocket } from 'hono/ws';
@@ -19,6 +20,7 @@ import {
 import { computerStore, type ComputerStore } from './computers.js';
 import { trackCredential, credentialEpoch } from './credentialSockets.js';
 import { CaptureBridge } from './captureBridge.js';
+import { refuseSocket, relayLimits, type RelayLimits } from './limits.js';
 import { closeUpdateAccountConnections, closeUpdateConnections, sweepUpdateConnections, updateWorkState } from './updates.js';
 
 /**
@@ -71,6 +73,10 @@ export const accountControlState = (userId: string) => {
 const codingAlerts = new CodingProgressAlerts(async (alert) => {
   const { sendCodingProgressPush } = await import('../lib/codingProgressPush.js');
   await sendCodingProgressPush(alert);
+});
+const computerWarnings = new ComputerAlerts(async (warning) => {
+  const { sendComputerWarningPush } = await import('../lib/codingProgressPush.js');
+  await sendComputerWarningPush(warning);
 });
 let accountEpoch = 0;
 export function closeAccountConnections(userId: string): void {
@@ -175,6 +181,8 @@ export function createRoomHandler(
   authenticate: RoomAuthenticator = defaultAuthenticate,
   computers: ComputerStore = computerStore,
   progressAlerts: Pick<CodingProgressAlerts, 'receive'> = codingAlerts,
+  computerAlerts: Pick<ComputerAlerts, 'receive'> = computerWarnings,
+  limits: RelayLimits = relayLimits,
 ) {
   // Runtime health is live only. Durable computer identity belongs to the authenticated account.
   const runtimes = new Map<string, ComputerRuntime>();
@@ -237,9 +245,11 @@ export function createRoomHandler(
     const deviceGeneration = deviceEpoch();
     const epoch = credentialEpoch();
     const deletionEpoch = accountEpoch;
+    limits.admitNetwork(c);
     const user = await authenticate(c);
     const userId = user?.id ?? null; // null → closed in onOpen with a policy code
     const role = roleFromQuery(c.req.query('role'));
+    if (userId) limits.admitAccount(userId, `room:${role}`);
     // The daemon advertises its machine name (e.g. "Mac Mini") so the phone's
     // presence UI can name it. Read at the handshake, like `role`.
     const machine = c.req.query('machine');
@@ -292,15 +302,15 @@ export function createRoomHandler(
     return {
       onOpen(_evt, ws) {
         if (deviceGeneration !== deviceEpoch() || deletionEpoch !== accountEpoch) {
-          ws.close(4401, 'Please reconnect');
+          refuseSocket(ws, 4401, 'Please reconnect');
           return;
         }
         if (!userId) {
-          ws.close(4401, 'unauthorized');
+          refuseSocket(ws, 4401, 'unauthorized');
           return;
         }
         if (!role) {
-          ws.close(4400, 'role query must be "phone" or "daemon"');
+          refuseSocket(ws, 4400, 'role query must be "phone" or "daemon"');
           return;
         }
         const credential = c.req.header('Authorization')?.slice(7);
@@ -309,7 +319,7 @@ export function createRoomHandler(
           // A revocation during authentication requires a fresh handshake. Keep
           // onOpen synchronous so the daemon's immediate hello is never dropped.
           if (epoch !== credentialEpoch()) {
-            ws.close(4401, 'Computer disconnected');
+            refuseSocket(ws, 4401, 'Computer disconnected');
             return;
           }
         }
@@ -422,6 +432,10 @@ export function createRoomHandler(
                 lastActivityRevision = parsed.data.revision;
                 codingActivityRelay.accept(userId, ws, parsed.data);
               }
+              return;
+            }
+            if (frame?.type === 'computer_alert') {
+              if (role === 'daemon' && identity) void computerAlerts.receive(userId, identity, frame);
               return;
             }
             if (frame?.type === 'daemon_update_probe' || frame?.type === 'daemon_update_ready') {

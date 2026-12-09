@@ -21,9 +21,9 @@ const dateInput = (value: Date | null | undefined) => {
 function canEdit(task: Task, projects: Project[]) {
   return !task.projectId || ['owner', 'edit'].includes(projects.find(p => p.id === task.projectId)?.userAccess ?? '');
 }
-export function Tasks({ accountId, active, projectRequest }: { projectRequest?: { id: string; sequence: number }; accountId: string; active: boolean }) {
+export function Tasks({ accountId, active, projectRequest, taskRequest }: { projectRequest?: { id: string; sequence: number }; taskRequest?: { id: string; sequence: number }; accountId: string; active: boolean }) {
   const [projectsLoading, setProjectsLoading] = useState(true), [projectsError, setProjectsError] = useState('');
-  const handledProject = useRef<number | undefined>(undefined);
+  const handledProject = useRef<number | undefined>(undefined), handledTask = useRef<number | undefined>(undefined);
   const heading = useRef<HTMLHeadingElement>(null);
   const [projects, setProjects] = useState<Project[]>([]), [milestones, setMilestones] = useState<Milestone[]>([]);
   const [view, setView] = useState('inbox'), [milestone, setMilestone] = useState('');
@@ -99,6 +99,11 @@ export function Tasks({ accountId, active, projectRequest }: { projectRequest?: 
     handledProject.current = projectRequest.sequence;
     navigate(projectRequest.id); setShowCompleted(false); setNewGroup(undefined); requestFocus('heading');
   }, [active, projectRequest]);
+  useEffect(() => {
+    if (!active || !taskRequest || handledTask.current === taskRequest.sequence) return;
+    handledTask.current = taskRequest.sequence;
+    opener.current = null; setNewGroup(undefined); setSelected(taskRequest.id);
+  }, [active, taskRequest]);
   return <div className="personal-layout tasks-mode">
     <aside className="personal-sidebar">
       <div className="personal-section-label">Tasks</div>

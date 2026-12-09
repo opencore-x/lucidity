@@ -2,7 +2,7 @@ import { Linking } from 'react-native';
 import * as WebBrowser from 'expo-web-browser';
 
 export const SUPPORT_EMAIL = 'dev@opencore.in';
-const SITE = 'https://lucidity.my';
+const SITE = 'https://lucidity.build';
 
 // The in-app browser can fail to present (no browser on an emulator, or a sheet
 // already up), so fall back to handing the URL to the system.

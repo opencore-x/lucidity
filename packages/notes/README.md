@@ -9,7 +9,8 @@ tasks." Node-only (uses `node:fs`), kept out of the mobile-facing `@lucidity/sha
 
 ```ts
 import {
-  resolveInVault, listNotes, readNote, writeNote, searchNotes, readNotesContext,
+  resolveInVault, listNotes, readNote, writeNote, editNote, searchNotes,
+  readNotesContext, notePart, listNoteChanges, readNoteChange, undoNoteChange,
 } from '@lucidity/notes';
 ```
 
@@ -20,6 +21,10 @@ import {
 - `readNote(root, rel)` / `writeNote(root, rel, content, mode)` — `mode` is
   `'create'` (default, no clobber) | `'append'` | `'overwrite'`; all writes are
   **atomic** (temp file + rename).
+- `readNote` returns `revision`, the SHA-256 of the whole file (the same one note
+  citations carry). `writeNote` / `editNote` take `{ expectedRevision, historyDir }`.
+- `notePart(content, { heading?, startLine?, endLine? })`: one ATX heading section or
+  a line range, bytes unchanged.
 - `searchNotes(root, query, { limit? })` — naive case-insensitive substring (no index).
 - `readNotesContext(root, { limit?, maxBytes? })` — bounded recent-notes digest for
   prompts.
@@ -28,7 +33,7 @@ import {
 
 ### In an MCP client (Claude Desktop / Claude Code)
 
-The MCP server exposes `list_notes`, `read_note`, `search_notes`, `write_note` when
+The MCP server exposes the note tools when
 `LUCIDITY_NOTES_PATH` points at your vault. Example Claude Desktop entry:
 
 ```json
@@ -63,12 +68,24 @@ chat. Verify with `lucidity --run-now briefing`.
 
 ## Safety & undo
 
-Writes go through the disciplined path — **atomic** (temp + rename) and
-**append/`edit`-favoring**, never a blind whole-file rewrite — so most accidental
-damage is prevented up front. There is no built-in undo, so the real backstop is the
-OS's own versioning, which needs no setup: **iCloud keeps file versions** and **Time
-Machine** snapshots the vault. Git is **not** a product requirement — most users
-won't have it.
+A write or edit that passes `expectedRevision` is rejected when the file no longer
+matches it. Without one, calls behave as before.
+
+The MCP note tools also save the previous version of every existing note they
+change, in `~/.lucidity/note-history` on that computer (outside the vault, last 20
+per note, no age limit, so versions of a deleted note remain there). `undo_note`
+reverses one change and keeps later edits; when a later edit touches the same lines
+it writes nothing, and `note_history` returns the old text to apply by hand. History
+is keyed by path, so after a rename look it up under the old one.
+
+Writes that keep history take a lock through `node:sqlite`, so the note tools need
+Node 22.13 or newer to change a note, the version the published package requires.
+When the lock or history cannot be set up, a new note is still written but an
+existing one is left unchanged.
+
+Edits made in other apps or on the phone are not in that history. For those the
+backstop is still **iCloud file versions** and **Time Machine**. Git is **not** a
+product requirement.
 
 For power users / dogfooding, an optional git snapshot adds explicit restore points.
 Keep the git dir **outside** iCloud so `.git` never syncs:

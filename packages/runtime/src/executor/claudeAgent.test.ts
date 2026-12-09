@@ -29,6 +29,22 @@ test('Claude publishes attachment receipts only from successful matching tool re
   assert.deepEqual(events.filter((event) => event.type === 'attachment'), [{ type: 'attachment', attachment }]);
 });
 
+test('Claude publishes a decision set only from a successful present_decisions result', async () => {
+  const set = { id: '0192f3a0-0000-7000-8000-000000000003', title: 'Cleanup', groups: [{ id: 'g', title: 'Built',
+    choices: [{ id: 'keep', label: 'Keep', effect: 'none' as const }], items: [{ id: 'a', title: 'A task' }] }] };
+  const fake = (() => Object.assign((async function* () {
+    for (const [name, failed] of [['Read', false], ['mcp__lucidity__present_decisions', true], ['mcp__lucidity__present_decisions', false]] as const) {
+      yield { type: 'stream_event', event: { type: 'content_block_start', content_block: { type: 'tool_use', name, id: 'tool' } } } as SDKMessage;
+      yield { type: 'user', message: { content: [{ type: 'tool_result', tool_use_id: 'tool', is_error: failed,
+        content: [{ type: 'text', text: JSON.stringify({ type: 'lucidity.decisions', set }) }] }] } } as SDKMessage;
+    }
+    yield { type: 'result', subtype: 'success', result: 'Sent.', session_id: 's', total_cost_usd: 0 } as SDKMessage;
+  })(), { close() {}, accountInfo: async () => ({ apiProvider: 'firstParty', tokenSource: 'claude.ai', apiKeySource: 'none' }) })) as unknown as typeof query;
+  const events = [];
+  for await (const event of new ClaudeAgentExecutor({ query: fake }).runStream({ userPrompt: 'Review these' })) events.push(event);
+  assert.deepEqual(events.filter((event) => event.type === 'decisions'), [{ type: 'decisions', set }]);
+});
+
 test('usage reads Claude control data without an inference prompt or transcript scan', async () => {
   for (const available of [false, true]) {
     let closed = false;

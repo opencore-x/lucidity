@@ -28,12 +28,12 @@ export default function ArchivedWorktreesScreen() {
         keyboardShouldPersistTaps="handled"
         keyboardDismissMode="on-drag"
         refreshing={state.loading}
-        onRefresh={state.connected && !state.restoringId ? state.refresh : undefined}
+        onRefresh={state.connected && !state.busy ? state.refresh : undefined}
         ListHeaderComponent={
           <View style={{ gap: 8, paddingBottom: 16 }}>
             <Text style={{ color: colors.muted }}>{state.summary}</Text>
-            {state.error || state.restoreError ? (
-              <Text style={{ color: colors.error }}>{state.error || state.restoreError}</Text>
+            {state.error || state.actionError ? (
+              <Text style={{ color: colors.error }}>{state.error || state.actionError}</Text>
             ) : null}
           </View>
         }
@@ -64,11 +64,29 @@ export default function ArchivedWorktreesScreen() {
                 </Text>
               ) : null}
             </View>
+            {state.canDelete ? (
+              <Pressable
+                onPress={() => void state.remove(worker.workerId)}
+                accessibilityRole="button"
+                accessibilityLabel={`${state.deletingId === worker.workerId ? 'Deleting' : 'Delete'} ${worker.title}, ${worker.branch ?? 'worktree'}`}
+                disabled={!state.connected || state.busy}
+                style={{ width: 48, height: 48, alignItems: 'center', justifyContent: 'center' }}>
+                {state.deletingId === worker.workerId ? (
+                  <ActivityIndicator color={colors.error} />
+                ) : (
+                  <SfIcon
+                    name="trash"
+                    size={20}
+                    color={state.connected && !state.busy ? colors.error : colors.muted}
+                  />
+                )}
+              </Pressable>
+            ) : null}
             <Pressable
               onPress={() => void state.restore(worker.workerId)}
               accessibilityRole="button"
               accessibilityLabel={`${state.restoringId === worker.workerId ? 'Restoring' : 'Restore'} ${worker.title}, ${worker.branch ?? 'worktree'}`}
-              disabled={!state.connected || !!state.restoringId}
+              disabled={!state.connected || state.busy}
               style={{ width: 48, height: 48, alignItems: 'center', justifyContent: 'center' }}>
               {state.restoringId === worker.workerId ? (
                 <ActivityIndicator color={colors.accent} />
@@ -76,7 +94,7 @@ export default function ArchivedWorktreesScreen() {
                 <SfIcon
                   name="arrow.uturn.backward"
                   size={20}
-                  color={state.connected && !state.restoringId ? colors.accent : colors.muted}
+                  color={state.connected && !state.busy ? colors.accent : colors.muted}
                 />
               )}
             </Pressable>

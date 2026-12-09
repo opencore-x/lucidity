@@ -10,7 +10,10 @@ export type ProjectVisibility = (typeof PROJECT_VISIBILITY_VALUES)[number];
 export type OrgRole = (typeof ORG_ROLE_VALUES)[number];
 
 export interface ProjectAccessContext {
-  /** Is the requesting user the project's owner (projects.userId)? */
+  /**
+   * Does the requesting user hold the project as its creator? See
+   * {@link holdsAsCreator}: matching `projects.userId` is not enough inside an org.
+   */
   isOwner: boolean;
   /** The user's membership access, or null if they are not a member. */
   memberAccess: MemberAccess | null;
@@ -23,6 +26,24 @@ export interface ProjectAccessContext {
    * and resolving it here would mean this function had to know about dates.
    */
   orgRole: OrgRole | null;
+  /**
+   * Was the user removed (suspended) from the project's organization? That beats
+   * every grant they hold on it and leaves only what anyone with the link has.
+   */
+  removed?: boolean;
+}
+
+/**
+ * `projects.userId` is ownership for a personal project. Inside an organization it
+ * records who made it, which carries rights only while they are still a member.
+ * `orgRole` is null for someone suspended, as well as for someone who left.
+ */
+export function holdsAsCreator(
+  userId: string,
+  project: { userId: string; organizationId: string | null },
+  orgRole: OrgRole | null,
+): boolean {
+  return project.userId === userId && (!project.organizationId || orgRole !== null);
 }
 
 /**
@@ -45,11 +66,17 @@ function orgGrantsAccess(orgRole: OrgRole | null): boolean {
  *
  *   read  = owner OR member (any access) OR public OR in the org (not guest)
  *   write = owner OR (member AND access = 'edit') OR in the org (not guest)
+ *   removed from the org = public read only
+ *
+ * Visibility only matters when it is `public`. `shared` grants nothing beyond
+ * `private`: membership is how a project is shared.
  *
  * `access` is a consumer-style view/edit picker (Google-Docs model), not RBAC,
  * and the org roles are four rungs rather than a role system for the same reason.
  */
 export function decideProjectAccess(mode: AccessMode, ctx: ProjectAccessContext): boolean {
+  if (ctx.removed) return mode === 'read' && ctx.visibility === 'public';
+
   if (ctx.isOwner) return true;
 
   if (orgGrantsAccess(ctx.orgRole)) return true;

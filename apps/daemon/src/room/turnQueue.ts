@@ -345,6 +345,8 @@ export class DurableTurnQueue {
     const entry = this.entries.get(id);
     if (entry?.request.kind === 'code' && entry.request.teamRequest)
       throw new Error('Approved teammate requests cannot be edited. Cancel it and ask for a new request.');
+    if (entry?.request.kind === 'code' && entry.request.agentContinuationOf)
+      throw new Error('Linked continuations cannot be edited. Cancel it and send a new message.');
     if (!entry || (entry.state !== 'queued' && entry.state !== 'held'))
       throw new Error('This message has already started or left the queue.');
     if (entry.request.kind === 'code' && entry.request.replyTo)
@@ -354,6 +356,13 @@ export class DurableTurnQueue {
     return { text: entry.request.kind === 'code' && entry.request.imageOnly ? '' : entry.request.prompt, images: this.deps.logs.runtime.images(entry.request),
       ...(entry.request.uploadedFiles?.length ? { uploadedFiles: entry.request.uploadedFiles } : {}),
       ...(entry.request.kind === 'code' && entry.request.files?.length ? { files: entry.request.files } : {}) };
+  }
+  /** Cancel a turn that has not started. One already running is left alone. */
+  async cancelUnstarted(id: string): Promise<boolean> {
+    const entry = this.entries.get(id);
+    if (!entry || (entry.state !== 'queued' && entry.state !== 'held')) return false;
+    await this.control(id, 'cancel');
+    return true;
   }
   async control(
     id: string,
@@ -382,6 +391,8 @@ export class DurableTurnQueue {
     if (action === 'steer') {
       if (entry.request.kind === 'code' && entry.request.teamRequest)
         throw new Error('Approved teammate requests must run as a separate turn.');
+      if (entry.request.kind === 'code' && entry.request.agentContinuationOf)
+        throw new Error('Linked continuations must run as a separate turn.');
       if (entry.request.kind === 'code' && entry.request.replyTo)
         throw new Error('Replies to earlier messages must run as a separate turn.');
       if (entry.state === 'held') throw new Error('Review the interrupted turn before using this follow-up.');

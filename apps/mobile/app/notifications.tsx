@@ -50,6 +50,7 @@ const KIND_ICON = {
   stale: 'clock.badge.exclamationmark',
   digest: 'sparkles',
   mentioned: 'at',
+  webhook: 'bell.badge',
 } as const satisfies Record<NotificationKind, string>;
 
 function ago(date: Date): string {
@@ -183,6 +184,10 @@ export default function NotificationsScreen() {
       if (item.targetType === 'proposal') {
         router.push('/review');
         markRead.mutate([item.id]);
+      }
+      if (item.targetType === 'automation') {
+        markRead.mutate([item.id]);
+        router.push({ pathname: '/automation-webhook/[id]', params: { id: item.targetId } });
       }
     },
     [openTask, router, markRead],

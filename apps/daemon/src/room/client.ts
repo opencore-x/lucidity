@@ -1,4 +1,5 @@
 import type { ProviderAccountCommand, ProviderAccountsView } from '@lucidity/shared';
+import { diskFailure } from '../diskSpace.js';
 import type { AttachmentStore } from '../attachments/store.js';
 import type { AttachmentSessions } from '../attachments/sessions.js';
 import type { CodingProgressChecks } from '../coding/progress.js';
@@ -86,6 +87,7 @@ const STREAM_EVENT_TYPES = new Set([
   'tool_call',
   'artifact',
   'attachment',
+  'decisions',
   'compaction',
   'done',
   'code_result',
@@ -110,6 +112,7 @@ export type CodeHandler = (
   req: {
     senderKind?: 'human' | 'agent';
     agentMessage?: import('@lucidity/shared').AgentMessage;
+    agentContinuationOf?: string;
     teamRequest?: import('@lucidity/shared').RepositoryRequest;
     replyTo?: import('@lucidity/shared').ConversationSource;
     recoveryOf?: string;
@@ -244,7 +247,7 @@ function sendStreamEvent(
     send({ type: 'session', requestId, sessionId: ev.sessionId });
   else if (ev.type === 'delta')
     send({ type: 'delta', requestId, text: ev.text });
-  else if (ev.type === 'tool_call' || ev.type === 'attachment' || ev.type === 'compaction')
+  else if (ev.type === 'tool_call' || ev.type === 'attachment' || ev.type === 'decisions' || ev.type === 'compaction')
     send({ ...ev, requestId });
   else
     send({
@@ -342,6 +345,10 @@ export async function dispatchRequest(
     return;
   }
   const req = parsed.data;
+  if (deps.recordAcceptance && req.kind === 'code' && (req.agentContinuationOf || req.agentMessage?.continuation || req.agentMessage?.dispatch?.source.revision !== undefined)) {
+    deps.sendRaw({ type: 'error', requestId: req.id, message: 'Linked agent completions must be admitted by the local handoff service.' });
+    return;
+  }
   const execute = () => dispatchParsedRequest(req, deps);
   if (!deps.admission) return execute();
   try {
@@ -607,7 +614,7 @@ async function dispatchParsedRequest(req: HarnessRequest, deps: DispatchDeps): P
       if (!deps.attachments) throw new Error('Update Lucidity on your computer to upload files.');
       send({ kind: 'file-upload', requestId: req.id, receipt: await deps.attachments.command(req.command) });
     } catch (error) {
-      send({ type: 'error', requestId: req.id, message: error instanceof Error ? error.message : 'File upload failed.' });
+      send({ type: 'error', requestId: req.id, message: error instanceof Error ? error.message : 'File upload failed.', ...diskFailure(error) });
     }
     return;
   }
@@ -616,7 +623,7 @@ async function dispatchParsedRequest(req: HarnessRequest, deps: DispatchDeps): P
       if (!deps.videos) throw new Error('Update Lucidity on your computer to attach videos.');
       send({ kind: 'video-upload', requestId: req.id, receipt: await deps.videos.command(req.command) });
     } catch (error) {
-      send({ type: 'error', requestId: req.id, message: error instanceof Error ? error.message : 'Video upload failed.' });
+      send({ type: 'error', requestId: req.id, message: error instanceof Error ? error.message : 'Video upload failed.', ...diskFailure(error) });
     }
     return;
   }
@@ -759,6 +766,7 @@ async function dispatchParsedRequest(req: HarnessRequest, deps: DispatchDeps): P
         type: 'error',
         requestId: req.id,
         message: (error as Error).message,
+        ...diskFailure(error),
       });
     }
     return;
@@ -785,7 +793,8 @@ async function dispatchParsedRequest(req: HarnessRequest, deps: DispatchDeps): P
       if (receipt.duplicate || inFlight?.has(req.id)) return;
     } catch (error) {
       deps.sendRaw({ type: 'error', requestId: req.id,
-        message: `Cannot accept this request safely: ${error instanceof Error ? error.message : String(error)}` });
+        message: `Cannot accept this request safely: ${error instanceof Error ? error.message : String(error)}`,
+        ...diskFailure(error) });
       return;
     }
   }
@@ -1062,6 +1071,7 @@ async function dispatchParsedRequest(req: HarnessRequest, deps: DispatchDeps): P
           {
             id: req.id,
             ...(req.agentMessage ? { agentMessage: req.agentMessage, senderKind: req.senderKind } : {}),
+            ...(req.agentContinuationOf ? { agentContinuationOf: req.agentContinuationOf, senderKind: req.senderKind } : {}),
             ...(req.teamRequest ? { teamRequest: req.teamRequest, senderKind: req.senderKind } : {}),
             repoId: req.repoId,
             prompt: req.prompt,
@@ -1177,6 +1187,8 @@ export interface RoomClientOptions {
 
 export interface RoomClientHandle {
   enqueueCode(request: import('@lucidity/shared').CodeRequest): void;
+  /** Cancel a queued agent turn unless it has already started. Resolves whether it was cancelled. */
+  cancelQueued(id: string): Promise<boolean>;
   stop(): void;
   drain(): Promise<void>;
   /**
@@ -1190,7 +1202,7 @@ export interface RoomClientHandle {
    * relay won't buffer a requestId-less frame either, and every producer recomposes on its next
    * trigger, so a missed push heals instead of needing to be replayed.
    */
-  push(frame: unknown): void;
+  push(frame: unknown): boolean;
   /**
    * Recompute the repo list and push it unsolicited (#121 follow-up). The branch watcher calls
    * this when the Mac's checkout moves, so the phone's header refreshes near-instantly instead of
@@ -1332,9 +1344,10 @@ export function startRoomClient(opts: RoomClientOptions): RoomClientHandle {
   // on a socket that later dropped must deliver its remaining frames to the reconnected
   // socket, not the dead closure it began with (the frames are also in the turn log, so a
   // gap the phone missed is still pullable).
-  const sendRaw = (obj: unknown): void => {
-    if (socket && socket.readyState === WebSocket.OPEN)
-      socket.send(JSON.stringify(obj));
+  const sendRaw = (obj: unknown): boolean => {
+    if (!socket || socket.readyState !== WebSocket.OPEN) return false;
+    socket.send(JSON.stringify(obj));
+    return true;
   };
   const codingActivity = new CodingActivityTracker(identity, sendRaw);
   const activityTimer = setInterval(() => codingActivity.publish(), 60_000);
@@ -1741,10 +1754,10 @@ export function startRoomClient(opts: RoomClientOptions): RoomClientHandle {
   return { stop, push: sendRaw, pushRepos, enqueueCode(request) {
     if (stopped) throw new Error('Lucidity is stopping. Reconnect before sending.');
     const parsed = HarnessRequestSchema.parse(request);
-    if (parsed.kind !== 'code' || !(parsed.agentMessage || parsed.teamRequest) || parsed.senderKind !== 'agent')
+    if (parsed.kind !== 'code' || !(parsed.agentMessage || parsed.teamRequest || parsed.agentContinuationOf) || parsed.senderKind !== 'agent')
       throw new Error('Expected an attributed Code agent message.');
     durableQueue!.enqueue(parsed);
-  }, async drain() {
+  }, cancelQueued: id => durableQueue!.cancelUnstarted(id), async drain() {
     while (pendingRequests.size) await Promise.allSettled(pendingRequests);
     await executionLanes.drain();
   } };

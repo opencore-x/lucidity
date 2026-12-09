@@ -94,6 +94,16 @@ Optional environment variables:
 
 This MCP connection does not require a running daemon or a Claude Code subscription. Keep credentials in your personal client configuration, outside your repository.
 
+---
+
+<a href="https://lucidity.build/?utm_source=npm&amp;utm_medium=readme&amp;utm_campaign=desktop">
+  <img src="https://unpkg.com/@opencorelabs/lucidity@latest/assets/lucidity-wordmark.png" alt="Lucidity" width="243" height="114">
+</a>
+
+**[Bring your projects to Lucidity Build →](https://lucidity.build/?utm_source=npm&utm_medium=readme&utm_campaign=desktop#desktop-downloads)**
+
+Tasks, projects, notes and AI coding, together on your desktop.
+
 ## Source and license
 
 The daemon and bundled Lucidity libraries use the Lucidity Commercial License in `LICENSE`. Current packages omit original Lucidity TypeScript/Swift source, declarations and source maps. Third-party dependencies retain their own licenses and notices. Previously published versions, including 0.9.6, retain their original AGPL licensing and included source. Compiled JavaScript remains inspectable.

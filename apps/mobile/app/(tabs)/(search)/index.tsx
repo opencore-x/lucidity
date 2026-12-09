@@ -8,7 +8,8 @@ import {
   type NativeSyntheticEvent,
   type TextInputChangeEventData,
 } from 'react-native';
-import { Stack, useRouter } from 'expo-router';
+import { Stack, useFocusEffect, useRouter } from 'expo-router';
+import type { SearchBarCommands } from 'react-native-screens';
 import {
   Host,
   ZStack,
@@ -42,6 +43,7 @@ import {
 import { useColorScheme } from '@/hooks/useColorScheme';
 import { layout } from '@/lib/layout';
 import { COLORS } from '@/lib/theme';
+import { useIsLargeScreen, READABLE_CONTENT_WIDTH } from '@/lib/responsive';
 import { UserMenu } from '@/components/user-menu';
 import { HeaderGlassButton } from '@/components/native/HeaderGlassButton';
 import { SwipeableTaskRow } from '@/components/native/SwipeableTaskRow';
@@ -74,6 +76,7 @@ import { OrgRoleChip } from '@/components/native/OrgChips';
 import { INBOX_PROJECT_ID } from '@/utils/helpers';
 import type { Task, Project } from '@lucidity/shared';
 import { useCommandScreen } from '@/hooks/useCommandScreen';
+import { takeTaskSearch, useTaskSearchRequest } from '@/lib/taskSearchRequest';
 
 const MUTED_GRAY = '#8E8E93';
 const ICON_BLUE = '#0A84FF';
@@ -147,6 +150,9 @@ export default function TasksScreen() {
   const { scrollModifier, headerTitle } = useCollapsingTitle('Tasks');
   const router = useRouter();
   const { width: windowWidth } = useWindowDimensions();
+  const largeScreen = useIsLargeScreen();
+  // Center the list + composer into a readable column on a wide iPad; no-op on a phone (#304).
+  const gutter = largeScreen ? Math.max(0, (windowWidth - READABLE_CONTENT_WIDTH) / 2) : 0;
 
   // `query` holds the *committed* (debounced) search text used for filtering.
   // The native search bar is uncontrolled — it draws its own text — so we never
@@ -202,6 +208,28 @@ export default function TasksScreen() {
       if (debounceRef.current) clearTimeout(debounceRef.current);
     };
   }, []);
+
+  // A search asked of Fast AI. Taken only while this screen is showing, so the bar is there to
+  // draw the words.
+  const searchBarRef = React.useRef<SearchBarCommands>(null);
+  const requestedSearch = useTaskSearchRequest((s) => s.query);
+  useFocusEffect(
+    React.useCallback(() => {
+      if (requestedSearch === null) return;
+      const words = takeTaskSearch();
+      if (words === null) return;
+      // Anything typed and still waiting would replace the search just asked for.
+      if (debounceRef.current) clearTimeout(debounceRef.current);
+      setQuery(words);
+      // On a first visit to this tab the header hasn't mounted its search bar yet. The wait shares
+      // the typing timer, so typing in the meantime wins.
+      const show = (tries: number) => {
+        if (searchBarRef.current) searchBarRef.current.setText(words);
+        else if (tries > 0) debounceRef.current = setTimeout(() => show(tries - 1), 100);
+      };
+      show(10);
+    }, [requestedSearch])
+  );
 
   const onRefresh = React.useCallback(async () => {
     await Promise.all([refetchRecent(), refetchCounts(), refetchProjects()]);
@@ -325,9 +353,9 @@ export default function TasksScreen() {
    * 82pt with a 16pt sliver of Milestones showing.
    */
   const tileSize = React.useMemo(() => {
-    const rowWidth = windowWidth - LIST_CARD_INSET * 2;
+    const rowWidth = windowWidth - gutter * 2 - LIST_CARD_INSET * 2;
     const fullPitch = squircleFootprint(SQUIRCLE_SIZE) + SQUIRCLE_GAP;
-    // Wide enough for the lot (iPad) — no peek to buy, and the row matches the Dashboard exactly.
+    // Wide enough for the lot: no peek to buy, and the row matches the Dashboard exactly.
     if (destinations.length * fullPitch - SQUIRCLE_GAP <= rowWidth) return SQUIRCLE_SIZE;
 
     // `ceil`, not `floor`: we want the smallest tile count whose share is *at most* full size.
@@ -338,7 +366,7 @@ export default function TasksScreen() {
       Math.max(1, Math.ceil((rowWidth - PEEK) / fullPitch))
     );
     return Math.floor((rowWidth - PEEK) / visible - SQUIRCLE_GAP - SQUIRCLE_PADDING * 2);
-  }, [windowWidth, destinations.length]);
+  }, [windowWidth, gutter, destinations.length]);
 
   // Native iOS search bar (UISearchController) rendered in the nav area via the Stack header.
   //
@@ -353,6 +381,7 @@ export default function TasksScreen() {
   // two things the screen exists to show you before you've decided to search.
   const searchBarOptions = React.useMemo(
     () => ({
+      ref: searchBarRef,
       placeholder: 'Search tasks, projects, orgs',
       textColor: COLORS[scheme].foreground,
       hintTextColor: COLORS[scheme].mutedForeground,
@@ -442,7 +471,10 @@ export default function TasksScreen() {
       <Host style={{ flex: 1 }} colorScheme={scheme}>
           <ZStack
             alignment="bottom"
-            modifiers={[frame({ maxWidth: Infinity, maxHeight: Infinity })]}>
+            modifiers={[
+              frame({ maxWidth: Infinity, maxHeight: Infinity }),
+              padding({ horizontal: gutter }),
+            ]}>
             <List
               modifiers={[
                 ...(scrollModifier ? [scrollModifier] : []),

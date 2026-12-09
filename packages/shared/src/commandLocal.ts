@@ -1,4 +1,4 @@
-import { COMMAND_DESTINATIONS, DESTINATION_PARENTS, ORGANIZATION_DESTINATIONS, type CommandDestination, type CommandExecutableStep } from './commands.js';
+import { COMMAND_DESTINATIONS, DESTINATION_PARENTS, ORGANIZATION_DESTINATIONS, type CommandDestination, type CommandExecutableStep, type CommandListQuestion } from './commands.js';
 import { normalizeInstruction, proposeClauses } from './commandText.js';
 
 /**
@@ -29,7 +29,7 @@ export interface OnScreenItem {
   id: string;
   title: string;
 }
-export type LocalCommandStep = Extract<CommandExecutableStep, { kind: 'navigate' | 'open' | 'back' }>;
+export type LocalCommandStep = Extract<CommandExecutableStep, { kind: 'navigate' | 'open' | 'back' | 'search_tasks' }>;
 
 /**
  * What people call each screen besides its label. Matched after `key()`, so no "my", "the" or
@@ -40,7 +40,7 @@ const ALIASES: Record<CommandDestination, readonly string[]> = {
   plan: ['daily plan', 'day plan', 'plan my day'],
   deck: ['my deck'],
   search: ['task list', 'search'],
-  today: ['todays tasks', 'tasks for today', 'whats due today'],
+  today: ['todays tasks', 'tasks for today', 'whats due today', 'what is due today'],
   inbox: [],
   projects: ['project list', 'list of projects'],
   milestones: ['milestone list', 'list of milestones'],
@@ -62,7 +62,7 @@ const ALIASES: Record<CommandDestination, readonly string[]> = {
   apple_watch: ['watch'],
   tab_bar: ['tab bar settings', 'bottom bar'],
   organizations: ['manage organizations'],
-  api_key: ['api keys'],
+  api_key: ['api keys', 'api'],
   profile: ['my profile'],
   edit_profile: ['profile settings'],
   connections: ['people', 'contacts'],
@@ -107,8 +107,9 @@ function otherNumber(words: string): string {
   return head + last + 's';
 }
 
+// "get to" only starts an instruction: "I need to get to work" is not asking for a screen.
 const LEAD = new RegExp(
-  '^(?:(?:i (?:want|wanna|need|would like|d like) to |lets |let me )?' +
+  '^(?:get to|(?:i (?:want|wanna|need|would like|d like) to |lets |let me )?' +
     '(?:(?:go|take me|bring me|get me|navigate|jump|switch|head|move)(?: back)?(?: over)? (?:to|into)|back to|' +
     'open(?: up)?|show(?: me)?|bring up|pull up|view|display|see))(?: |$)'
 );
@@ -204,10 +205,27 @@ export function pickByOrdinal<T>(items: readonly T[], ref: OrdinalReference): T 
   return index >= 0 && index < pool.length ? pool[index]! : null;
 }
 
-/** One clause, carried out on the phone if it is certainly a place or a name. Null means ask Jev. */
+// Only this shape. "Show me the SST task" could mean one particular task, which is Jev's to find.
+const TASK_SEARCH = /^show (?:me )?the tasks? that (?:has|have) (.+?) in (?:it|them)(?:[\s,]+(?:please|now|right now|for me|thanks|thank you))*$/i;
+/** Words that describe a task rather than appear in it: "that has a due date in it". */
+const DESCRIBES_A_TASK = /^(?:(?:a|an|the|no|any|some|more|most|less|fewer|something|anything|nothing)\b|(?:it|this|that|them|these|those)$|(?:comments?|sub[\s-]?tasks?|descriptions?|details|attachments?|reminders?|due dates?|deadlines?|dates?|(?:(?:high|low|top|urgent|normal) )?priority)$)/i;
+
+/**
+ * The words to search tasks for in "show me the task that has SST in it", as said, so "SST" and
+ * "SSD" stay different searches. Null when the words are anything else.
+ */
+export function taskSearchWords(text: string): string | null {
+  const words = TASK_SEARCH.exec(normalizeInstruction(text))?.[1]!.replace(/^["“‘']+|["”’']+$/g, '').trim();
+  if (!words || words.length > 100 || words.split(/\s+/).length > 6) return null;
+  return DESCRIBES_A_TASK.test(words) ? null : words;
+}
+
+/** One clause, carried out on the phone if it is certainly a place, a name or a search. Null means ask Jev. */
 export function resolveLocalCommand(text: string, context: LocalCommandContext): LocalCommandStep | null {
   let said = fold(normalizeInstruction(text));
   if (BACK.test(said.replace(TRAILING, '').trim())) return { kind: 'back' };
+  const query = taskSearchWords(text);
+  if (query) return { kind: 'search_tasks', query };
   const lead = LEAD.exec(said);
   if (lead) said = said.slice(lead[0].length);
   said = said.replace(TRAILING, '').trim();
@@ -259,7 +277,56 @@ export function planLocally(
 ): { step: LocalCommandStep; rest: string[] } | null {
   const clauses = single ? [] : proposeClauses(text);
   const step = resolveLocalCommand(clauses[0] ?? text, context);
-  return step ? { step, rest: clauses.slice(1) } : null;
+  // A search picks nothing, so "... and mark it done" would have no task to land on here.
+  if (!step || (step.kind === 'search_tasks' && clauses.length > 1)) return null;
+  return { step, rest: clauses.slice(1) };
+}
+
+/** Which set of tasks the words end on, in the words each list is asked for with. */
+const LIST_SETS: readonly [CommandListQuestion, string][] = [
+  ['today', 'due today'],
+  ['tomorrow', 'due tomorrow'],
+  ['week', 'due (?:this week|in the next (?:seven|7) days)'],
+  ['overdue', '(?:overdue|over due|past due)'],
+  ['inbox', 'in (?:(?:my|the) )?inbox'],
+];
+const LIST_NOUN = '(?:tasks?|things|items|to ?dos?)';
+const SOME_TASKS = `(?:all )?(?:of )?(?:(?:my|the) )?${LIST_NOUN}`;
+const I_HAVE = '(?:do i have|have i got)';
+const LIST_FORMS: readonly [CommandListQuestion, readonly RegExp[]][] = LIST_SETS.map(([list, set]) => [list, [
+  // "what's overdue", "what is in my inbox", "what tasks do I have due this week".
+  new RegExp(`^(?:what|whats|what is|what are)(?: ${SOME_TASKS})?(?: (?:is|are))?(?: there)?(?: ${I_HAVE})? ${set}$`),
+  // "which" needs its noun: "which are overdue" could be about something just shown.
+  new RegExp(`^which ${SOME_TASKS}(?: (?:is|are))?(?: ${I_HAVE})? ${set}$`),
+  new RegExp(`^how many(?: (?:of )?(?:(?:my|the) )?${LIST_NOUN})?(?: (?:is|are))?(?: there)?(?: ${I_HAVE})? ${set}$`),
+  new RegExp(`^(?:show(?: me)?|list|tell me)(?: ${SOME_TASKS}(?: (?:that|which) (?:is|are))?| (?:what|whats|what is|what are)) ${set}$`),
+]]);
+/** "overdue" is the one set said in front of its noun: "show my overdue tasks". */
+const OVERDUE_TASKS = new RegExp(
+  `^(?:(?:show(?: me)?|list|tell me|what are)(?: all)?(?: of)?(?: (?:my|the))? overdue ${LIST_NOUN}|how many overdue ${LIST_NOUN}(?: (?:${I_HAVE}|are there))?)$`,
+);
+
+/**
+ * A question about which tasks are due or waiting, which needs the database but no model. Only the
+ * whole of a known shape: anything narrower ("due this week in Lucidity"), another time ("next
+ * week") and a bare "due Friday", which sets a date, are not these. Places are read first, so
+ * "what's due today" still opens Today.
+ */
+export function listQuestion(text: string): CommandListQuestion | null {
+  const said = fold(normalizeInstruction(text)).replace(TRAILING, '').trim();
+  if (OVERDUE_TASKS.test(said)) return 'overdue';
+  return LIST_FORMS.find(([, forms]) => forms.some((form) => form.test(said)))?.[0] ?? null;
+}
+
+/** As `planLocally`: the first clause when it is a list question, and the clauses after it. */
+export function planListQuestion(
+  text: string,
+  single = false,
+): { list: CommandListQuestion; text: string; rest: string[] } | null {
+  const clauses = single ? [] : proposeClauses(text);
+  const first = clauses[0] ?? text;
+  const list = listQuestion(first);
+  return list ? { list, text: first, rest: clauses.slice(1) } : null;
 }
 
 const placeOf = (words: string) => {
@@ -302,6 +369,7 @@ export function organizationFor(
 /** The reply for a step done on the phone, worded as the API words it. */
 export function describeLocalStep(step: LocalCommandStep): string {
   if (step.kind === 'back') return 'Going back.';
+  if (step.kind === 'search_tasks') return `Searching tasks for “${step.query}”.`;
   if (step.kind === 'open') return `Opening “${step.item.title}”.`;
   return `Opening ${COMMAND_DESTINATIONS.find((d) => d.key === step.destination)?.label ?? step.destination}.`;
 }
@@ -430,9 +498,11 @@ const THIS = '(?:this task|this one|the task|it|this|that)';
 const CLEAR_DUE = new RegExp(`^(?:remove|clear|delete|drop|take off|get rid of)(?: ${THIS}s?)? (?:the |its )?(?:due date|deadline|date)$`);
 const DELETE_THIS = new RegExp(`^(?:delete|remove|trash|bin|get rid of) ${THIS}$`);
 // "Close the task" said over an open sheet means the sheet: it completed a task on 2026-09-26.
-const CLOSE_THIS = new RegExp(`^(?:close|dismiss|hide|shut) (?:${THIS}|the sheet|this sheet|the details)$`);
+const SHEET = `(?:${THIS}|the sheet|this sheet|the details)`;
+const CLOSE_THIS = new RegExp(`^(?:(?:close|dismiss|hide|shut) ${SHEET}|(?:close|shut) ${SHEET} down)$`);
 const COMPLETE_THIS = new RegExp(`^(?:(?:complete|finish|tick off) ${THIS}|tick ${THIS} off|(?:mark|set) ${THIS} (?:as )?(?:done|complete|completed|finished)|(?:its|this is|thats) done)$`);
-const REOPEN_THIS = new RegExp(`^(?:reopen(?: ${THIS})?|(?:mark|set) ${THIS} (?:as )?(?:not done|incomplete|open|undone))$`);
+// Not "show it again": that asks to see the task, and this changes its status.
+const REOPEN_THIS = new RegExp(`^(?:reopen(?: ${THIS})?|open(?: ${THIS})? again|(?:mark|set) ${THIS} (?:as )?(?:not done|incomplete|open|undone))$`);
 const START_THIS = new RegExp(`^(?:(?:start|begin)(?: working on)? ${THIS}|(?:mark|set) ${THIS} (?:as )?(?:in progress|started))$`);
 const BLOCKED_THIS = new RegExp(`^(?:(?:mark|set|flag) ${THIS} (?:as )?blocked|block ${THIS}|(?:${THIS} is|its) blocked)$`);
 const DEFERRED_THIS = new RegExp(`^(?:defer ${THIS}|(?:mark|set) ${THIS} (?:as )?deferred|put ${THIS} on hold|(?:${THIS} is|its) (?:deferred|on hold))$`);
@@ -440,7 +510,7 @@ const PENDING_THIS = new RegExp(`^(?:unblock ${THIS}|(?:mark|set) ${THIS} (?:as 
 
 const FREQUENCY = '(daily|weekly|monthly|yearly|annually|(?:every|each) (?:day|week|month|year))';
 const REPEAT_THIS = [
-  new RegExp(`^(?:(?:make|set|have) ${THIS} (?:to )?|${THIS} )?(?:repeat|recur|repeats|recurs|repeating|recurring)(?: ${THIS})? ${FREQUENCY}$`),
+  new RegExp(`^(?:(?:make|set|have) ${THIS} (?:to )?|${THIS} (?:(?:should|will) )?)?(?:repeat|recur|repeats|recurs|repeating|recurring)(?: ${THIS})? ${FREQUENCY}$`),
   new RegExp(`^(?:make|set) ${THIS} (?:to )?(?:a )?(?:recurring |repeating )?${FREQUENCY}(?: task| thing)?$`),
   new RegExp(`^set (?:the )?(?:repeat|recurrence) to ${FREQUENCY}$`),
 ];

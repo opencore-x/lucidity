@@ -10,7 +10,7 @@ import {
   agentDetailsForAuthorKind,
 } from '../lib/attribution.js';
 import { assertSocialContact } from '../lib/messagingSafety.js';
-import { assertTaskAccess } from '../lib/authz.js';
+import { assertTaskAccess, taskReaders } from '../lib/authz.js';
 import { notifyAll } from '../lib/notify.js';
 import { commentMutation, mentionCandidates, notifyCommentMentions, withCommentMentions } from '../lib/commentMentions.js';
 import { enqueueLucid, lucidIdentityAvailable, withLucidInvocations } from '../lib/lucidInvocations.js';
@@ -166,7 +166,9 @@ router.post('/:taskId/comments', commentMutation, async (c) => {
         .where(eq(projects.id, task.projectId))
     : [];
   const label = taskIdentifier(commentProject?.key, task.taskNumber);
-  await notifyAll([task.userId, task.assigneeId].filter((v): v is string => !!v && !mentions.some((mention) => mention.userId === v)), {
+  const concerned = (await taskReaders([task.userId, task.assigneeId], task))
+    .filter((userId) => !mentions.some((mention) => mention.userId === userId));
+  await notifyAll(concerned, {
     kind: 'commented',
     summary: `${user.name} on ${label ?? task.title}: ${parsed.data.content.slice(0, 80)}`,
     targetType: 'task',

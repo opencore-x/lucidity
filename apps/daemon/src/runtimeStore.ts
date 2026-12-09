@@ -31,6 +31,10 @@ export class RuntimeStore {
     this.changes.on(id, listener);
     return () => { this.changes.off(id, listener); };
   }
+  subscribeTerminal(listener: (id: string) => void): () => void {
+    this.changes.on('terminal', listener);
+    return () => { this.changes.off('terminal', listener); };
+  }
   private db: any;
   private storageError?: Error;
   get writable(): boolean { return !this.storageError; }
@@ -58,6 +62,8 @@ export class RuntimeStore {
         terminal TEXT, updated INTEGER NOT NULL
       );
       CREATE INDEX IF NOT EXISTS runs_conversation ON runs(conversation, updated);
+      -- Rows sharing a conversation sit in admission order here, so newest-first reads need no sort.
+      CREATE INDEX IF NOT EXISTS runs_conversation_order ON runs(conversation);
       CREATE TABLE IF NOT EXISTS events (
         run_id TEXT NOT NULL, seq INTEGER NOT NULL, frame TEXT NOT NULL,
         PRIMARY KEY(run_id, seq)
@@ -209,6 +215,8 @@ export class RuntimeStore {
       if (references) this.set('request-attachments', request.id, references);
       this.db.prepare('INSERT INTO runs (id,command,conversation,updated) VALUES (?,?,?,?)')
         .run(request.id, payload, conversationKey(request), Date.now());
+      if (request.kind === 'code' && request.agentMessage?.dispatch?.source.revision !== undefined)
+        this.set('pending-agent-completion', request.id, request.id);
       const scope = {
         kind: request.kind,
         ...('repoId' in request ? { repoId: request.repoId } : {}),
@@ -244,12 +252,17 @@ export class RuntimeStore {
   append(id: string, event: Record<string, unknown>): TurnFrame {
     const frame = this.transaction(() => this.appendInside(id, event));
     this.changes.emit(id); // Notify only after the durable transaction commits.
+    if (terminalTypes.has(String(event.type))) this.changes.emit('terminal', id);
     return frame;
   }
 
   status(id: string): Omit<TurnState, 'frames'> {
     const run = this.db.prepare('SELECT cursor, terminal FROM runs WHERE id=?').get(id);
     return { exists: !!run, maxSeq: run?.cursor ?? 0, terminated: !!run?.terminal };
+  }
+  terminal(id: string): TurnFrame | undefined {
+    const row = this.db.prepare('SELECT terminal FROM runs WHERE id=?').get(id);
+    return row?.terminal ? JSON.parse(row.terminal) : undefined;
   }
   read(id: string): TurnState {
     const status = this.status(id);
@@ -279,9 +292,12 @@ export class RuntimeStore {
       : this.db.prepare('SELECT id,command FROM runs WHERE conversation=? AND command IS NOT NULL ORDER BY rowid').all(conversation);
     return rows.map((row) => ({ request: JSON.parse(row.command), state: this.read(row.id) }));
   }
+  /** Must stop at the first match: a long conversation holds hundreds of thousands of events,
+   * and this runs once per worktree whenever agents or devices list them. CROSS JOIN keeps
+   * runs as the outer loop so both indexes are walked backwards instead of sorted. */
   latestSession(conversation: string, after?: string): string | undefined {
     return this.db.prepare(`SELECT json_extract(events.frame, '$.sessionId') AS session
-      FROM runs JOIN events ON events.run_id=runs.id WHERE runs.conversation=?
+      FROM runs CROSS JOIN events ON events.run_id=runs.id WHERE runs.conversation=?
       AND json_type(events.frame, '$.sessionId')='text'
       AND runs.rowid > COALESCE((SELECT rowid FROM runs WHERE id=?), 0)
       ORDER BY runs.rowid DESC, events.seq DESC LIMIT 1`).get(conversation, after ?? '')?.session;

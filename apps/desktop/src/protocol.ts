@@ -48,10 +48,12 @@ export interface Message {
   images?: MessageImage[];
   attachments?: import('@lucidity/shared').ChatAttachment[];
   attachmentRequestId?: string;
+  decisions?: import('@lucidity/shared').DecisionSet[];
   shell?: ShellCommand;
   fileNames?: string[];
   agentHandoff?: import('@lucidity/shared').AgentHandoff;
-  delivery?: { id: string; label: string; retryable: boolean };
+  /** `transient` marks a plain send in flight, which the app shows only once it has taken a few seconds. */
+  delivery?: { id: string; label: string; retryable: boolean; removable?: boolean; transient?: boolean };
   /** A failed provider turn's meaning and original text, for its hint and Details. */
   failure?: { kind?: import('@lucidity/shared').ProviderErrorKind; detail?: string };
 }
@@ -93,6 +95,7 @@ export interface Workspace {
   queueChecking?: boolean;
   canPauseQueue?: boolean;
   status: TurnStatus;
+  providerTurnFailed?: boolean;
   activity?: string;
   error?: string;
   repoId?: string;
@@ -104,6 +107,8 @@ export interface Workspace {
   nextBefore?: string;
   historyLoading?: boolean;
   canSend?: boolean;
+  /** The computer is away, and this saved conversation can hold a message for it. */
+  canQueue?: boolean;
   canArchive?: boolean;
   hasActiveTurn?: boolean;
   stopping?: boolean;
@@ -169,11 +174,23 @@ export interface FileDiff {
 export type SaveResult =
   | { ok: true; file: FileContent }
   | { ok: false; disk: FileContent | null };
+export type RepositoryFolderScan = {
+  accountId: string;
+  computerId: string;
+  folders: { name: string; path: string }[];
+} & ({ status: 'scanning' } | { status: 'complete'; count: number } | { status: 'failed'; message: string });
 export interface Requests extends ChatRequests, TaskRequests, NotesRequests, ComputerSettingsRequests, PeopleRequests, RepositoryRequestMethods {
+  automationJobs: { input: void; output: import('./automations.js').AutomationJobRow[] };
+  webhookAutomations: { input: void; output: import('./automations.js').WebhookRow[] };
+  automationChatSend: { input: { scope: string; id: string; text: string; resume?: string }; output: void };
+  automationChatWatch: { input: { scope: string; id: string; seq: number }; output: void };
+  automationChatApprove: { input: { scope: string; id: string; approvalId: string; allow: boolean }; output: void };
+  automationChatStop: { input: { scope: string; id: string }; output: void };
   prepareChatAttachment: { input: { workspaceId: string; requestId: string; attachment: import('@lucidity/shared').ChatAttachment }; output: string };
   saveChatAttachment: { input: { workspaceId: string; requestId: string; attachment: import('@lucidity/shared').ChatAttachment }; output: void };
   readChatAttachment: { input: { workspaceId: string; command: import('@lucidity/shared').AttachmentReadCommand }; output: import('@lucidity/shared').AttachmentReadResult };
-  addRepositoryFolders: { input: void; output: { id: string; path: string }[] };
+  addRepositoryFolders: { input: void; output: { id: string; path: string }[] | null };
+  repositoryFolderScan: { input: void; output: RepositoryFolderScan | null };
   stageDocument: { input: { workspaceId: string; command: import('./documentTypes.js').DocumentStageCommand }; output: { fileId: string; document?: import('./documentTypes.js').UploadedDocument } };
   prepareImages: { input: { workspaceId: string; images: HarnessImage[] }; output: void };
   providerMcpStatus: { input: { workspaceId: string; refresh?: boolean }; output: import('@lucidity/shared').AgentMcpServer[] };
@@ -210,7 +227,7 @@ export interface Requests extends ChatRequests, TaskRequests, NotesRequests, Com
     output: { url: string; state: string };
   };
   providerModels: {
-    input: { workspaceId: string; provider: Provider };
+    input: { workspaceId: string; provider: Provider; refresh?: boolean };
     output: AgentModelOption[];
   };
   /** Preview where a repository will be cloned, or clone it and return its Main workspace. */
@@ -336,9 +353,12 @@ export interface Requests extends ChatRequests, TaskRequests, NotesRequests, Com
 export type RequestMethod = keyof Requests;
 export type HostEvent =
   | { type: 'chat'; accountId: string; event: ChatEvent }
+  | { type: 'automationChat'; scope: string; frame: import('./automationChat.js').AutomationFrame }
+  | { type: 'memoryActivity'; checking: boolean }
   | { type: 'windowState'; fullscreen: boolean }
   | { type: 'command'; command: DesktopCommand }
   | { type: 'connection'; connection: ConnectionView }
+  | { type: 'repositoryFolderScan'; scan: RepositoryFolderScan }
   | { type: 'prepareClose' }
   | { type: 'snapshot'; snapshot: Snapshot }
   | {

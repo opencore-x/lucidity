@@ -19,6 +19,8 @@ import { overviewEntry, sourceKey, recallMessageId } from './overviewSources.js'
 import { existingWorkspace } from '../editor/existingWorkspace.js';
 import type { RecallDocument } from '@lucidity/shared';
 import { isGreetingTitle, worktreeTitleSchema } from './workspaceTitle.js';
+import type { AgentMessages } from './agentMessages.js';
+import type { WorktreeRecords } from './worktreeToolAnswer.js';
 
 function imageMetadata(input?: { images?: (HarnessImage | null)[]; imageOnly?: boolean }) {
   return input?.images?.length ? { imageCount: input.images.length,
@@ -27,6 +29,9 @@ function imageMetadata(input?: { images?: (HarnessImage | null)[]; imageOnly?: b
 }
 
 function agentMetadata(request: ReturnType<RuntimeStore['command']>) {
+  if (request?.kind === 'code' && request.agentContinuationOf) return {
+    agentHandoff: { sender: 'Lucidity', message: request.prompt, continuationOf: request.agentContinuationOf },
+  };
   return {
     ...(request?.kind === 'code' && request.senderKind === 'agent' && request.agentMessage
       ? { agentHandoff: { sender: request.agentMessage.dispatch?.source.title || 'Another agent', message: request.agentMessage.message,
@@ -66,6 +71,7 @@ type SavedCheckout = { revision: string; clearedThrough?: string; legacyMessages
 
 /** Workspace lifetime is independent of runs, provider sessions, PRs, and phone storage. */
 export class WorkspaceRegistry {
+  private agentCompletions?: AgentMessages['completions'];
   private plans: WorktreePlans;
   private lanes = new LaneQueue();
   private setups = new Map<string, Promise<void>>();
@@ -110,6 +116,17 @@ export class WorkspaceRegistry {
     this.listeners.add(listener);
     return () => { this.listeners.delete(listener); };
   }
+  linkAgentCompletions(read: AgentMessages['completions']): void { this.agentCompletions = read; }
+
+  private withAgentCompletions(runs: NonNullable<WorkspaceSnapshot['runs']>, scope: Parameters<AgentMessages['completions']>[0],
+    revision: string, before?: string) {
+    const anchors = new Set(runs.map(run => run.requestId));
+    for (const report of this.agentCompletions?.(scope, revision, anchors, !!before) ?? []) {
+      const index = runs.findIndex(run => run.requestId > report.requestId);
+      runs.splice(index < 0 ? runs.length : index, 0, report);
+    }
+    return runs;
+  }
   private changed(): void {
     this.store.set('workspace-revision', 'current', this.revision() + 1);
     for (const listener of this.listeners) { try { listener(); } catch { /* Reconnect repairs a missed push. */ } }
@@ -132,28 +149,46 @@ export class WorkspaceRegistry {
       operations: this.store.list<SavedOperation>('worktree-operations')
         .filter(op => repoIds.includes(op.repoId)).filter((op, index, all) => op.state === 'waiting' || op.state === 'running' || index >= all.length - 100).map(({ force: _, ...op }) => op) };
   }
-  /** Local tools can match the exact checkout without guessing IDs from branch names. */
-  locations() {
-    return this.store.list<SavedWorker>('workers').filter(w => this.repos().some(r => r.id === w.repoId))
-      .map(w => ({ workerId: w.workerId, repoId: w.repoId, path: w.path }));
+  /**
+   * What local agent tools read. They match the exact checkout without guessing IDs from
+   * branch names, and none of the chat state that makes the app's snapshot large.
+   */
+  toolRecords(): WorktreeRecords {
+    const repoIds = this.repos().map(r => r.id);
+    const known = <T extends { repoId: string }>(items: T[]) => items.filter(item => repoIds.includes(item.repoId));
+    return {
+      repoIds,
+      worktrees: known(this.store.list<SavedWorker>('workers')).map(w => ({
+        workerId: w.workerId, repoId: w.repoId, title: w.title, shortName: w.shortName, state: w.state,
+        setup: this.setups.has(w.workerId) ? 'running' as const : w.setup,
+        branch: w.branch, port: w.port, updatedAt: w.updatedAt, error: w.error, path: w.path,
+      })),
+      operations: known(this.store.list<SavedOperation>('worktree-operations')).map(({ force: _, ...op }) => op),
+      creations: this.creations(),
+    };
   }
-  /** Ready worktrees can receive their first turn; discovery itself never starts one. */
-  agentConversations() {
-    return this.repos().flatMap(repo => {
-      if (!resolveRepo(repo.id, this.repos())) return [];
+  /** Ready worktrees can receive their first turn; discovery itself never starts one.
+   * `wanted` rejects a conversation before its history or checkout is read: addressing one
+   * agent must not cost as much as listing every worktree. Reading the allowlist scans the
+   * repo roots on disk, so one listing reads it once. */
+  agentConversations(wanted: (conversationId: string, revision: string) => boolean = () => true) {
+    const allowlist = this.repos();
+    const workers = this.store.list<SavedWorker>('workers').filter(w => w.state === 'ready');
+    return allowlist.flatMap(repo => {
       const scopes = [{ repoId: repo.id, workerId: undefined as string | undefined, title: 'Main checkout' },
-        ...this.list(repo.id).filter(w => w.state === 'ready').map(w => ({ repoId: repo.id, workerId: w.workerId, title: w.title }))];
+        ...workers.filter(w => w.repoId === repo.id).map(w => ({ repoId: repo.id, workerId: w.workerId, title: w.title }))];
       return scopes.flatMap(scope => {
+        const mode = scope.workerId ? 'worktree' as const : 'in-place' as const;
+        const conversationId = conversationKey({ ...scope, kind: 'code', mode });
+        const revision = scope.workerId ? '0' : this.store.get<SavedCheckout>('checkout-conversations', conversationId)?.revision ?? '0';
+        if (!wanted(conversationId, revision)) return [];
         try {
-          const workspace = this.editorWorkspace({ ...scope, checkout: !scope.workerId });
-          const mode = scope.workerId ? 'worktree' as const : 'in-place' as const;
-          const conversationId = conversationKey({ ...scope, kind: 'code', mode });
-          const checkout = scope.workerId ? undefined : this.store.get<SavedCheckout>('checkout-conversations', conversationId);
+          const workspace = this.editorWorkspace({ ...scope, checkout: !scope.workerId }, false, allowlist);
           const resume = this.resume({ ...scope, mode, id: '', prompt: '' });
           const lastRequestId = this.store.lastCommand(conversationId);
           const started = Boolean(resume || (scope.workerId && lastRequestId) || this.store.unfinished(conversationId));
           if (!started && !scope.workerId) return [];
-          return [{ ...scope, mode, conversationId, revision: checkout?.revision ?? '0',
+          return [{ ...scope, mode, conversationId, revision,
             started,
             path: workspace.path, provider: resume ? sessionProvider(resume) : undefined,
             status: workspace.status, lastRequestId }];
@@ -162,8 +197,8 @@ export class WorkspaceRegistry {
     });
   }
   /** Read only the registered checkout; an editor request never creates one. */
-  editorWorkspace(scope: { repoId: string; workerId?: string; checkout?: boolean }, allowPending = false) {
-    const repo = this.repo(scope.repoId);
+  editorWorkspace(scope: { repoId: string; workerId?: string; checkout?: boolean }, allowPending = false, allowlist = this.repos()) {
+    const repo = this.repo(scope.repoId, allowlist);
     const worker = scope.workerId ? this.store.get<SavedWorker>('workers', scope.workerId) : undefined;
     if (scope.workerId && (!worker || worker.repoId !== repo.id || worker.state !== 'ready' || !worker.path ||
       worker.setup || this.setups.has(worker.workerId) || (!allowPending && this.pending(worker.workerId)) || this.archiving.has(worker.workerId)))
@@ -272,8 +307,8 @@ export class WorkspaceRegistry {
     } finally { this.processing = false; }
   }
 
-  private repo(id: string) {
-    const repo = resolveRepo(id, this.repos());
+  private repo(id: string, allowlist = this.repos()) {
+    const repo = resolveRepo(id, allowlist);
     if (!repo) throw new Error('This repository is not available on the paired computer.');
     return repo;
   }
@@ -285,8 +320,9 @@ export class WorkspaceRegistry {
       ...(this.setups.has(worker.workerId) ? { setup: 'running' as const } : {}) };
   }
   list(repoId?: string): WorkerWorkspace[] {
+    const known = new Set(this.repos().map((r) => r.id));
     return this.store.list<SavedWorker>('workers')
-      .filter((w) => (!repoId || w.repoId === repoId) && this.repos().some((r) => r.id === w.repoId))
+      .filter((w) => (!repoId || w.repoId === repoId) && known.has(w.repoId))
       .map((w) => this.public(w));
   }
 
@@ -958,7 +994,8 @@ export class WorkspaceRegistry {
         resume: this.store.latestSession(conversationId, checkout.clearedThrough) ?? checkout.resume },
       continuationProvider: checkout.importContext?.provider,
       legacyMessages: command.before ? [] : checkout.legacyMessages,
-      runs: this.historyRuns(this.includeActive(page, conversationId, command.before)),
+      runs: this.withAgentCompletions(this.historyRuns(this.includeActive(page, conversationId, command.before)),
+        { repoId: command.repoId, mode: 'in-place' }, checkout.revision, command.before),
       ...(page.length === 10 ? { nextBefore: page[0]!.request.id } : {}),
     };
   }
@@ -968,7 +1005,7 @@ export class WorkspaceRegistry {
     return this.store.withActiveCommands(conversation, page);
   }
 
-  private historyRuns(page: ReturnType<RuntimeStore['commands']>): WorkspaceSnapshot['runs'] {
+  private historyRuns(page: ReturnType<RuntimeStore['commands']>): NonNullable<WorkspaceSnapshot['runs']> {
     return page.map(({ request, state }) => ({ requestId: request.id, prompt: 'prompt' in request ? request.prompt : '',
       ...agentMetadata(request),
       ...(request.kind === 'code' && request.replyTo ? { replyTo: request.replyTo } : {}),
@@ -1136,7 +1173,8 @@ export class WorkspaceRegistry {
         return { workers: [{ ...this.public(worker), ...(typeof resume === 'string' ? { resume } : {}) }],
           continuationProvider: worker.importContext?.provider,
           legacyMessages: command.before ? [] : worker.legacyMessages,
-          runs: this.historyRuns(this.includeActive(page, worker.conversationId, command.before)),
+          runs: this.withAgentCompletions(this.historyRuns(this.includeActive(page, worker.conversationId, command.before)),
+            { repoId, workerId, mode: 'worktree' }, '0', command.before),
           ...(page.length === 10 ? { nextBefore: page[0]!.request.id } : {}) };
       }
       if (action === 'archive') {

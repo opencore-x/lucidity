@@ -12,6 +12,8 @@ const CodeDeliverySchema = z.object({
   submittedWhileIdle: z.boolean().optional(),
   previewImages: CodeRequestSchema.shape.images,
   uploadedDocuments: UploadedDocumentSchema.array().max(6).optional(),
+  /** Saved while the computer was away and never sent. Its images upload at delivery. */
+  unsent: z.boolean().optional(),
 });
 export type Delivery = z.infer<typeof CodeDeliverySchema>;
 const ShellDeliverySchema = z.object({

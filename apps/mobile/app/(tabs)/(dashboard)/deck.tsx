@@ -28,7 +28,7 @@ import { useAttentionFetch } from '@/hooks/useAttention';
 import { useColorScheme } from '@/hooks/useColorScheme';
 import { layout } from '@/lib/layout';
 import { COLORS } from '@/lib/theme';
-import { NATIVE_FONTS } from '@/lib/fonts';
+import { FONTS } from '@/lib/fonts';
 import { useIsLargeScreen, READABLE_CONTENT_WIDTH } from '@/lib/responsive';
 
 /** Side margin for the Deck and the squircle row. */
@@ -299,7 +299,7 @@ const styles = StyleSheet.create({
     gap: CONTENT_GAP,
   },
   heading: {
-    fontFamily: NATIVE_FONTS.bold,
+    fontFamily: FONTS.bold,
     // Deliberately smaller than a section title. It labels the squircle row rather than
     // announcing it — the Deck above is the headline, and a 24pt line here competed with it.
     fontSize: 13,

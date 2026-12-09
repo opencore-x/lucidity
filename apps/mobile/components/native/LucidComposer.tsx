@@ -1,5 +1,6 @@
 import { FileAttachment } from './FileAttachment';
 import { useVideoAttachment } from '@/hooks/useVideoAttachment';
+import { queuesFor } from '@/hooks/useOutbox';
 import { preuploadImages, withPreparedImages } from '@/lib/imagePreupload';
 import { playVideo } from '@/lib/playVideo';
 import { noteKeystroke, perf } from '@/lib/perfMeter';
@@ -21,7 +22,7 @@ import { useComputerAvailability, useComputerStore } from '@/stores/computerStor
 import { useComputerDraftStore } from '@/stores/computerDraftStore';
 import { getSharedRoomClient } from '@/lib/roomClient';
 import * as React from 'react';
-import { Alert, AppState, useWindowDimensions } from 'react-native';
+import { AppState, useWindowDimensions } from 'react-native';
 import {
   HStack,
   VStack,
@@ -241,7 +242,7 @@ export const LucidComposer = React.forwardRef<
     commandSessionId?: string;
     commandContext?: import('@lucidity/shared').AgentCommandContext;
     placeholder: string;
-    onSubmit: (text: string, images?: ComposerImage[]) => void;
+    onSubmit: (text: string, images?: ComposerImage[], later?: string) => void;
     /** A live turn can accept text immediately instead of queueing a follow-up. */
     onSteer?: (text: string) => Promise<void>;
     /** Present while a turn can be stopped; independent of whether sending is disabled. */
@@ -281,7 +282,6 @@ export const LucidComposer = React.forwardRef<
   const router = useRouter();
   const availability = useComputerAvailability(feature, provider);
   const computer = useComputerStore((s) => s.presence?.computer);
-  const queuedFor = useComputerDraftStore((s) => s.drafts[draftKey]?.queuedFor);
   const draftsHydrated = useComputerDraftStore((s) => s.hydrated);
   const draftAccount = useComputerDraftStore((s) => s.account);
   const draftRestored = useComputerDraftStore((s) => s.drafts[draftKey]?.restoredAt);
@@ -369,7 +369,10 @@ export const LucidComposer = React.forwardRef<
     onChangeText?.(text);
   };
   useNativeTextChange(textState, (text) => {
-    if (text !== valueRef.current) getSharedRoomClient()?.activity('input');
+    if (text !== valueRef.current) {
+      getSharedRoomClient()?.activity('input');
+      setNotice(null);
+    }
     valueRef.current = text;
     setValue(text);
     setHasText(text.trim().length > 0);
@@ -385,17 +388,12 @@ export const LucidComposer = React.forwardRef<
     setHasText(text.trim().length > 0);
     setImages(draft?.images ?? []);
   }, [draftKey, draftsHydrated, draftAccount, draftRestored, textState]);
-  const queueDraft = () => {
-    if (computer)
-      useComputerDraftStore
-        .getState()
-        .put(draftKey, { text: valueRef.current, images, queuedFor: computer.id });
-  };
-  const cancelQueuedDraft = () =>
-    useComputerDraftStore.getState().put(draftKey, { text: valueRef.current, images });
+  /** Why Send did nothing, shown by the composer instead of a popup. */
+  const [notice, setNotice] = React.useState<{ text: string; connection?: boolean } | null>(null);
 
   const addImages = (picked: ComposerImage[]) => {
     if (!picked.length) return;
+    setNotice(null);
     getSharedRoomClient()?.activity('input');
     const next = [...images, ...picked].slice(0, MAX_IMAGES);
     setImages(next);
@@ -403,6 +401,7 @@ export const LucidComposer = React.forwardRef<
     store.put(draftKey, { ...store.drafts[draftKey], text: valueRef.current, images: next });
   };
   const removeImage = (uri: string) => {
+    setNotice(null);
     const next = images.filter((i) => i.uri !== uri);
     setImages(next);
     const store = useComputerDraftStore.getState();
@@ -507,6 +506,7 @@ export const LucidComposer = React.forwardRef<
   const submit = async (intent: 'send' | 'steer' = 'send') => {
     if (steering.current) return;
     if (takeover.current) return;
+    setNotice(null);
     const v = valueRef.current.trim();
     const problem = commandDraftProblem(v, {
       enabled: true,
@@ -516,16 +516,13 @@ export const LucidComposer = React.forwardRef<
       ...commandCatalog,
     });
     if (problem) {
-      Alert.alert('Cannot run command', problem);
+      setNotice({ text: problem });
       return;
     }
     // Send on text OR attachments — an image with no caption is a valid "look at this".
     if ((!v && images.length === 0) || disabled) return;
     if (images.some(image => !image.file) && !supportsImages) {
-      Alert.alert(
-        'Images are not supported here yet',
-        'Remove the attachments or keep this draft for a compatible chat.'
-      );
+      setNotice({ text: 'Images are not supported here yet. Remove them, or keep this draft for a compatible chat.' });
       return;
     }
     const client = getSharedRoomClient();
@@ -539,52 +536,51 @@ export const LucidComposer = React.forwardRef<
         current = client.availability(feature, provider);
       } catch (error) {
         if (!controller.signal.aborted)
-          Alert.alert('Message not sent', error instanceof Error ? error.message : 'Your draft is kept. Try Send again.');
+          setNotice({ text: error instanceof Error ? error.message : 'Your draft is kept. Try Send again.' });
         return;
       } finally {
         if (takeover.current === controller) takeover.current = null;
       }
     }
-    if (!current.canSend) {
-      Alert.alert(current.title, current.detail, [
-        { text: 'Close', style: 'cancel' },
-        ...(current.state === 'offline' && computer
-          ? [{ text: 'Queue for this computer', onPress: queueDraft }]
-          : []),
-        { text: 'Connection details', onPress: () => router.push('/connect-computer') },
-      ]);
-      return;
-    }
-    if (queuedFor && queuedFor !== computer?.id) {
-      Alert.alert(
-        'Computer changed',
-        'Cancel this queued draft and review it before sending to another computer.'
-      );
+    // Connection trouble queues the message instead of holding it in the composer.
+    const offline = !current.canSend && !!computer && queuesFor(current);
+    if (!current.canSend && !offline) {
+      setNotice({ text: `${current.title}. ${current.detail}`, connection: true });
       return;
     }
     if (videoWork.busy) return;
-    if (images.some(image => image.file && !image.upload) && !client?.availability('file-attachments').canSend) {
-      Alert.alert('Files unavailable', 'Connect to an updated computer to send documents. Your draft is kept.');
+    if (!offline && images.some(image => image.file && !image.upload) && !client?.availability('file-attachments').canSend) {
+      setNotice({ text: 'Connect to an updated computer to send documents. Your draft is kept.' });
       return;
     }
-    if (intent === 'steer' && onSteer) {
+    // An offline computer has no turn to steer, so the message queues like any other.
+    if (intent === 'steer' && onSteer && !offline) {
       if (images.length) {
-        Alert.alert('Steering supports text', 'Use Send to queue attachments with your message.');
+        setNotice({ text: 'Steering supports text. Use Send to queue attachments with your message.' });
         return;
       }
       steering.current = true;
       try {
         await onSteer(v);
       } catch (error) {
-        Alert.alert('Message not sent', error instanceof Error ? error.message : 'Your draft is kept. Try again.');
+        setNotice({ text: error instanceof Error ? error.message : 'Your draft is kept. Try again.' });
         return;
       } finally {
         steering.current = false;
       }
     } else {
-      if (images.length && !(await videoWork.upload(images))) return;
+      let later: string | undefined;
+      if (images.length && !offline) {
+        const upload = await videoWork.upload(images);
+        if (upload.state === 'stopped') return;
+        if (upload.state === 'blocked') {
+          setNotice({ text: `${upload.note} Your draft is kept.` });
+          return;
+        }
+        if (upload.state === 'later') later = upload.note;
+      }
       if (valueRef.current.trim() !== v) return;
-      onSubmit(v, images.length ? withPreparedImages(images) : undefined);
+      onSubmit(v, images.length ? withPreparedImages(images) : undefined, later);
     }
     if (valueRef.current.trim() !== v) return;
     valueRef.current = '';
@@ -632,12 +628,12 @@ export const LucidComposer = React.forwardRef<
           />
         </ComposerPanel>
       ) : null}
-      {queuedFor ? (
-        <ComposerPanel testID="composer-queue-notice">
-          <Text modifiers={[font({ size: 14 })]}>
-            Queued draft · review and tap Send when ready. It will not send automatically.
-          </Text>
-          <Button label="Cancel queue · keep draft" onPress={cancelQueuedDraft} />
+      {notice ? (
+        <ComposerPanel testID="composer-notice">
+          <Text modifiers={[font({ size: 14 })]}>{notice.text}</Text>
+          {notice.connection ? (
+            <Button label="Connection details" onPress={() => router.push('/connect-computer')} />
+          ) : null}
         </ComposerPanel>
       ) : null}
       <ComposerCard

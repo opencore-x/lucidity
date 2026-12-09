@@ -43,6 +43,7 @@ export function QueueStrip({
   onDrop,
   onEdit,
   onSteer,
+  onRetry,
   maxHeight = 180,
 }: {
   messages: AskMessage[];
@@ -50,12 +51,14 @@ export function QueueStrip({
   onDrop?: (lucidId: string) => Promise<void>;
   onEdit?: (lucidId: string) => Promise<void>;
   onSteer?: (lucidId: string) => Promise<void>;
+  /** Try a message saved on this phone again. */
+  onRetry?: (lucidId: string) => Promise<void>;
   /** Keep the queue scrollable within the space left above the composer/keyboard. */
   maxHeight?: number;
 }) {
   const [open, setOpen] = React.useState(true);
   const [contentHeight, setContentHeight] = React.useState(maxHeight);
-  const { pending, run } = useQueuedActions({ edit: onEdit, remove: onDrop, send: onSteer });
+  const { pending, run } = useQueuedActions({ edit: onEdit, remove: onDrop, send: onSteer, retry: onRetry });
   const queued = useVisibleQueue(messages);
   const title = `${queued.length} ${queued.some((m) => m.state === 'sending') ? 'pending' : 'queued'}`;
   const running = streamingTurnOf(messages);
@@ -138,6 +141,12 @@ export function QueueStrip({
                     {message.state === 'sending' ? (
                       <Text modifiers={[font({ size: 12 }), foregroundStyle(muted)]}>Sending…</Text>
                     ) : null}
+                    {message.outbox ? (
+                      <Text modifiers={[font({ size: 12 }), lineLimit(3), foregroundStyle(message.outbox.failed ? '#FF453A' : muted),
+                        accessibilityIdentifier(`queue-status-${message.id}`)]}>
+                        {message.outbox.unconfirmed ? `${message.note} · It may already have arrived` : message.note}
+                      </Text>
+                    ) : null}
                   </VStack>
                   {onEdit || onDrop || onSteer ? (
                     <Menu
@@ -164,7 +173,7 @@ export function QueueStrip({
                           )}
                         </HStack>
                       }>
-                      {onEdit && message.agentHandoff?.kind !== 'team-request' ? (
+                      {onEdit && !message.agentHandoff?.continuationOf && message.agentHandoff?.kind !== 'team-request' ? (
                         <Button
                           label="Edit"
                           systemImage="pencil"
@@ -175,7 +184,15 @@ export function QueueStrip({
                           ]}
                         />
                       ) : null}
-                      {onSteer && message.agentHandoff?.kind !== 'team-request' ? (
+                      {onRetry && message.outbox?.failed ? (
+                        <Button
+                          label="Try again"
+                          systemImage="arrow.clockwise"
+                          onPress={() => void run('retry', message.id)}
+                          modifiers={[disabled(pending !== null), accessibilityIdentifier(`queue-retry-${message.id}`)]}
+                        />
+                      ) : null}
+                      {onSteer && !message.outbox && !message.agentHandoff?.continuationOf && message.agentHandoff?.kind !== 'team-request' ? (
                         <Button
                           label="Send to current turn"
                           systemImage="arrow.up"

@@ -15,12 +15,14 @@ export function DesktopShell({ accountId }: { accountId: string }) {
   });
   const [unread, setUnread] = useState(0);
   const [projectRequest, setProjectRequest] = useState<{ id: string; sequence: number }>();
+  const [taskRequest, setTaskRequest] = useState<{ id: string; sequence: number }>();
   const [visited, setVisited] = useState<Set<Mode>>(() => new Set([mode]));
   const select = (next: Mode) => {
     setMode(next); setVisited(current => new Set([...current, next]));
     try { localStorage.setItem(`desktop-mode:${accountId}`, next); } catch { /* current mode still works */ }
   };
-  return <AccountProfileProvider accountId={accountId}><App active={mode === 'code'} onActivateCode={() => select('code')}
+  const openTask = (id: string) => { setTaskRequest(current => ({ id, sequence: (current?.sequence ?? 0) + 1 })); select('tasks'); };
+  return <AccountProfileProvider accountId={accountId}><App accountId={accountId} active={mode === 'code'} onActivateCode={() => select('code')} onOpenTask={openTask}
     modeSwitcher={(openSettings) => <div className="mode-navigation">
       <nav className="mode-switcher" aria-label="Workspace mode">{modes.map(([key, label, Icon]) =>
         <button key={key} aria-pressed={mode === key} onClick={() => select(key)}><Icon size={key === 'chat' ? 14 : 15} /><span>{label}</span>{key === 'chat' && unread > 0 && <span className="chat-mode-unread" aria-label={`${unread} unread messages`}>{unread > 99 ? '99+' : unread}</span>}</button>)}</nav>
@@ -30,7 +32,7 @@ export function DesktopShell({ accountId }: { accountId: string }) {
     </div>}
     personalContent={<>
       <section className="personal-mode" hidden={mode !== 'chat'} aria-label="Chat workspace"><ChatIdentityGate active={mode === 'chat'}><Chat key={accountId} accountId={accountId} active={mode === 'chat'} onCode={() => select('code')} onUnread={setUnread} onOpenProject={id => { setProjectRequest(current => ({ id, sequence: (current?.sequence ?? 0) + 1 })); select('tasks'); }} /></ChatIdentityGate></section>
-      {visited.has('tasks') && <section className="personal-mode" hidden={mode !== 'tasks'} aria-label="Tasks workspace"><Tasks projectRequest={projectRequest} accountId={accountId} active={mode === 'tasks'} /></section>}
+      {visited.has('tasks') && <section className="personal-mode" hidden={mode !== 'tasks'} aria-label="Tasks workspace"><Tasks projectRequest={projectRequest} taskRequest={taskRequest} accountId={accountId} active={mode === 'tasks'} /></section>}
     </>}
   /></AccountProfileProvider>;
 }

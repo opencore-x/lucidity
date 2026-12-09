@@ -1,7 +1,14 @@
 import { ChatAttachments } from './ChatAttachments';
+import './decisions.css';
+import { DecisionDock } from './DecisionDock';
+import { DecisionSummary } from './DecisionSummary';
+import { useDecisions } from './useDecisions';
+import { aboutDecision } from '@lucidity/shared';
 import './agentHandoff.css';
 import { AgentMessageLabel, agentMessageLabel } from './AgentMessageLabel';
 import { RepositoryRequests } from './RepositoryRequests';
+import { MemoryIndicator } from './MemoryIndicator';
+import { AutomationsIndicator } from './AutomationsIndicator';
 import type { RepositoryPendingCount } from '@lucidity/shared';
 import { turnElapsedSeconds } from '@lucidity/shared';
 import { useDesktopCommands } from './useDesktopCommands';
@@ -13,7 +20,7 @@ import { SettingsPage } from './SettingsPage';
 import { MessageMarkdown } from './MessageMarkdown';
 import { PastedMessage } from './PastedMessage';
 import { ExpandableMessage } from './ExpandableMessage';
-import { INLINE_TEXT_LIMIT, pastedTextFile, isPastedTextName } from './pastedText';
+import { INLINE_TEXT_LIMIT, LONG_MESSAGE, pastedTextFile, isPastedTextName } from './pastedText';
 import { AnnouncementDialog } from './AnnouncementDialog';
 import { InlineNotice } from './InlineNotice';
 import { GitStatusFooter } from './GitStatusFooter';
@@ -25,6 +32,7 @@ import { clearFileResources, imageKey, imagePreviews } from './fileResources';
 import { activityOverviews } from './activityResources';
 import { useWorkspaceFiles } from './useWorkspaceFiles';
 import { ConversationActivity } from './ConversationActivity';
+import { MessageDelivery } from './MessageDelivery';
 import { useWorkbenchError } from './useWorkbenchError';
 import { MAX_COMPOSER_IMAGES, prepareComposerImage, type ComposerImage } from './composerImages';
 import { isComposerImage, isComposerDocument, isUploadedDocument, isInlineDocument, prepareComposerFile, uploadComposerFile, type ComposerAttachment } from './composerFiles';
@@ -268,7 +276,7 @@ function FileTree({
   );
 }
 
-export function App({ active = true, modeSwitcher, personalContent, onActivateCode }: { active?: boolean; modeSwitcher?: (openSettings: () => void) => ReactNode; personalContent?: ReactNode; onActivateCode?: () => void } = {}) {
+export function App({ accountId, active = true, modeSwitcher, personalContent, onActivateCode, onOpenTask }: { accountId: string; active?: boolean; modeSwitcher?: (openSettings: () => void) => ReactNode; personalContent?: ReactNode; onActivateCode?: () => void; onOpenTask?: (taskId: string) => void }) {
   useEffect(() => {
     let lastInput = -Infinity;
     const report = (state: 'input' | 'foreground' | 'background') => {
@@ -394,6 +402,7 @@ export function App({ active = true, modeSwitcher, personalContent, onActivateCo
   }, [snapshot, ui.closedRepositories, ui.opened]);
   const ws = sidebarWorkspaces.find(w => w.id === snapshot?.activeId) || sidebarWorkspaces.find(w => w.opened !== false);
   const wsId = ws?.id;
+  const decisions = useDecisions(accountId, wsId, ws?.messages, wsId ? ui.drafts[wsId] || '' : '');
   const activityKey = `${wsId ?? ''}:${ws?.conversationRevision ?? '0'}`;
   const { view, setView, activityReady, watchActivity, automaticActivity } = useExplorerView(activityKey, ui.right && active);
   const shellDraft = !!wsId && (ui.drafts[wsId] || '').trimStart().startsWith('!');
@@ -807,7 +816,7 @@ export function App({ active = true, modeSwitcher, personalContent, onActivateCo
     }
   }
   async function send(steer = false) {
-    if (!wsId || busy || sending.current || editingQueue.current === wsId || preparing.current.has(wsId) || !ws?.canSend) return;
+    if (!wsId || busy || sending.current || editingQueue.current === wsId || preparing.current.has(wsId) || !(ws?.canSend || ws?.canQueue)) return;
     const id = wsId;
     const draft = ui.drafts[id] || '';
     const tag = ui.messageTags[id];
@@ -824,6 +833,7 @@ export function App({ active = true, modeSwitcher, personalContent, onActivateCo
     if (!draft.trim() && !attachedImages.length && !attachedFiles.length) return;
     const shellCommand = draft.trimStart().startsWith('!') ? draft.trimStart().slice(1).trim() : undefined;
     if (shellCommand !== undefined) {
+      if (!ws.canSend) { setError('Commands need your computer. Your draft is kept.'); return; }
       if (!shellCommand) { setError('Type a shell command after !.'); return; }
       if (attached || attachedImages.length || attachedFiles.length) { setError('Remove attachments before running a shell command.'); return; }
       if (!ws.shellCommandsAvailable) { setError('Update Lucidity on your paired computer to run !commands.'); return; }
@@ -831,20 +841,23 @@ export function App({ active = true, modeSwitcher, personalContent, onActivateCo
     const text = attached
       ? `${draft}\n\nAttached selection from ${attached.path}:${attached.start}-${attached.end} (disk version ${attached.version}; selection may include unsaved edits):\n\n\`\`\`\n${attached.text}\n\`\`\``
       : draft;
-    let sentText = text;
+    // A failed send restores `text`, so the card line is never added twice.
+    const outgoing = decisions.asking && shellCommand === undefined ? aboutDecision(decisions.asking.item.title, text) : text;
+    let sentText = outgoing;
     const sentFiles = [...attachedFiles];
-    if (shellCommand === undefined && text.length > INLINE_TEXT_LIMIT) {
-      if (text.trimStart().startsWith('/')) { setError('Slash commands must fit in 8,000 characters. Send long text as a normal message.'); return; }
+    if (shellCommand === undefined && outgoing.length > INLINE_TEXT_LIMIT) {
+      if (outgoing.trimStart().startsWith('/')) { setError('Slash commands must fit in 8,000 characters. Send long text as a normal message.'); return; }
       if (sentFiles.length + attachedImages.length >= MAX_COMPOSER_IMAGES) {
         setError('Long text needs an attachment slot. Remove one attachment and send again.'); return;
       }
-      try { sentFiles.push(pastedTextFile(text)); }
+      try { sentFiles.push(pastedTextFile(outgoing)); }
       catch (cause) { setError(errorText(cause)); return; }
-      sentText = 'Please read my full message in the attached text file.';
+      sentText = LONG_MESSAGE;
     }
     followChat.current = true;
     sending.current = true;
     setBusy(true);
+    const restoreCard = decisions.tuck();
     const input = { workspaceId: id, text: sentText, replyTo: tag?.source,
       files: sentFiles.filter(isInlineDocument).map(({ name, mediaType, dataBase64 }) => ({ name, mediaType, dataBase64 })),
       uploadedFiles: sentFiles.filter(isUploadedDocument),
@@ -857,10 +870,12 @@ export function App({ active = true, modeSwitcher, personalContent, onActivateCo
     setImages(current => ({ ...current, [id]: [] }));
     const state = await act(() => shellCommand !== undefined
       ? api.request('shellStart', { workspaceId: id, command: shellCommand })
-      : steer && !tag ? api.request('steer', { ...input, queueIfUnavailable: true }) : api.request('send', input));
+      // A computer that is away has no turn to steer.
+      : steer && !tag && ws.canSend ? api.request('steer', { ...input, queueIfUnavailable: true }) : api.request('send', input));
     if (state) {
       setSnapshot(state);
     } else {
+      restoreCard();
       setUI(current => {
         const newerDraft = current.drafts[id] || '';
         return { ...current, messageTags: { ...current.messageTags, [id]: tag ?? current.messageTags[id] }, drafts: { ...current.drafts,
@@ -875,6 +890,29 @@ export function App({ active = true, modeSwitcher, personalContent, onActivateCo
     }
     sending.current = false;
     setBusy(false);
+  }
+  /** The card's Send: a normal message that leaves the draft and its attachments alone. */
+  async function deliverDecisions(workspaceId: string, report: string) {
+    if (sending.current) throw new Error('Another message is still being sent.');
+    const file = report.length > INLINE_TEXT_LIMIT ? pastedTextFile(report) : undefined;
+    followChat.current = true;
+    sending.current = true;
+    setBusy(true);
+    try {
+      setSnapshot(await api.request('send', { workspaceId, text: file ? LONG_MESSAGE : report,
+        files: file ? [{ name: file.name, mediaType: file.mediaType, dataBase64: file.dataBase64 }] : [] }));
+    } finally {
+      sending.current = false;
+      setBusy(false);
+    }
+  }
+  async function sendDecisions() {
+    const set = decisions.set, id = wsId;
+    if (!set || !id) return;
+    if (!await decisions.store.send(set, report => deliverDecisions(id, report))) return;
+    decisions.sent(id, set.id);
+    // The pressed button leaves with the card.
+    if (activeWorkspace.current === id && document.activeElement === document.body) textarea.current?.focus();
   }
   const approval = snapshot?.approvals.find((a) => a.workspaceId === wsId);
   const recovered = buffers.filter(
@@ -915,10 +953,10 @@ export function App({ active = true, modeSwitcher, personalContent, onActivateCo
           {modeSwitcher?.(() => setModal('appearance')) ?? <div className="brand" role="img" aria-label="Lucidity Build" title="Lucidity Build"><BrandMark size={14} /></div>}
         </div>
         <div className="window-actions">
-          {active && ws && <>
-            {needsAttention && <span className={`status-label ${ws.status}`} title={statusLabel[ws.status]}><span className={`workspace-dot ${ws.status}`} /><span>{statusLabel[ws.status]}</span></span>}
-            <IconButton label={ws.isolated ? 'Worktree settings' : 'Main settings'} onClick={() => setModal('settings')}><Settings2 size={16} /></IconButton>
-          </>}
+          {active && ws && needsAttention && <span className={`status-label ${ws.status}`} title={statusLabel[ws.status]}><span className={`workspace-dot ${ws.status}`} /><span>{statusLabel[ws.status]}</span></span>}
+          <MemoryIndicator />
+          <AutomationsIndicator />
+          {active && ws && <IconButton label={ws.isolated ? 'Worktree settings' : 'Main settings'} onClick={() => setModal('settings')}><Settings2 size={16} /></IconButton>}
           <RepositoryRequests workspaces={snapshot?.workspaces ?? []} repository={requestRepository} clearRepository={() => setRequestRepository(undefined)} onPendingChange={setRequestCounts} />
           <ConnectionBar compact onSettings={() => setModal('devices')} />
           {!active && <IconButton label="Appearance settings" onClick={() => setModal('appearance')}><Settings2 size={16} /></IconButton>}
@@ -1367,10 +1405,10 @@ export function App({ active = true, modeSwitcher, personalContent, onActivateCo
                         <p role="status">{worktreeActivity || ws.preparationError || (ws.historyLoading ? 'Loading your conversation…' : 'Ask a question or describe a change.')}</p>
                       </div>
                     )}
-                    {ws.messages.map((message) => message.shell ? (
+                    {ws.messages.flatMap((message) => message.shell ? (
                       <ShellCommandCard key={`${ws.id}:${message.id}`} command={message.shell} writable={!!ws.canStopShell}
                         onStop={async () => { const state = await act(() => api.request('shellStop', { workspaceId: ws.id, id: message.shell!.id })); if (state) setSnapshot(state); }} />
-                    ) : (
+                    ) : [
                       <article
                         key={`${ws.id}:${message.id}`}
                         data-message-id={message.id}
@@ -1380,30 +1418,23 @@ export function App({ active = true, modeSwitcher, personalContent, onActivateCo
                         {message.replyTo && <MessageReference workspaceId={ws.id} source={message.replyTo} />}
                         {message.agentHandoff && <AgentMessageLabel at={message.at} handoff={message.agentHandoff} workspaces={snapshot?.workspaces}
                           onOpenWorkspace={item => void openAgentWorkspace(item)} />}
-                        {message.delivery && <InlineNotice className="message-delivery" text={message.delivery.label}
-                          pending={!message.delivery.retryable} actions={message.delivery.retryable ? <>
-                          <button onClick={() => void act(async () => {
-                            setSnapshot(await api.request('retryDelivery', { workspaceId: ws.id, id: message.delivery!.id }));
-                          })}>Try again</button>
-                          <button onClick={() => void act(async () => {
-                            setSnapshot(await api.request('discardDelivery', { workspaceId: ws.id, id: message.delivery!.id }));
-                          })}>Remove</button>
-                          </> : undefined} />}
                         {!!message.attachments?.length && message.attachmentRequestId && <ChatAttachments workspaceId={ws.id} requestId={message.attachmentRequestId} attachments={message.attachments} />}
                         {(!!message.images?.length || message.fileNames?.some(name => !isPastedTextName(name))) && <MessageImages workspaceId={ws.id} images={message.images ?? []} fileNames={message.fileNames?.filter(name => !isPastedTextName(name))} />}
                         {message.agentHandoff?.kind !== 'team-request' && message.fileNames?.map((name, index) => isPastedTextName(name) ? <PastedMessage
                           key={`${ws.id}:${message.id}:${index}`} workspaceId={ws.id} requestId={message.id.split(':')[0]}
                           index={index} name={name} /> : null)}
-                        {message.fileNames?.some(isPastedTextName) && ['Please read the attached files.', 'Please read my full message in the attached text file.'].includes(message.text) ? null :
+                        {message.fileNames?.some(isPastedTextName) && ['Please read the attached files.', LONG_MESSAGE].includes(message.text) ? null :
                         message.text || (message.live && message.role === 'assistant') ? (
                           message.role === 'user' || message.agentHandoff ? <ExpandableMessage text={message.text || ''}>
                             <MessageMarkdown text={message.text || ''} workspacePath={ws.path} onOpenFile={openMessageFile} onError={setError} />
                           </ExpandableMessage> : <MessageMarkdown text={message.text || ''} live={message.live && message.role === 'assistant' && active && content === 'conversation'} workspacePath={ws.path} onOpenFile={openMessageFile} onError={setError} />
-                        ) : !message.images?.length && !message.attachments?.length && !message.live && !message.tools?.length ? (
+                        ) : !message.images?.length && !message.attachments?.length && !message.decisions?.length && !message.live && !message.tools?.length ? (
                           <span className="thinking">
                             {message.stopped ? 'Stopped.' : 'No response received.'}
                           </span>
                         ) : null}
+                        {message.decisions?.map(set => <DecisionSummary key={set.id} set={set} store={decisions.store}
+                          onOpen={() => decisions.open(set.id)} />)}
                         {message.failure && <ProviderErrorDetails failure={message.failure} provider={message.provider} />}
                         {message.canReply && !message.delivery && <div className="message-tag-action">
                           <button type="button" aria-label="Tag this message" disabled={busy || editingQueueWorkspace === ws.id} onClick={() => {
@@ -1422,8 +1453,15 @@ export function App({ active = true, modeSwitcher, personalContent, onActivateCo
                           <span className="message-lines-added" aria-label={`${message.changes.added} lines added`}>+{message.changes.added}</span>
                           <span className="message-lines-removed" aria-label={`${message.changes.removed} lines removed`}>−{message.changes.removed}</span>
                         </div>}
-                      </article>
-                    ))}
+                      </article>,
+                      message.delivery && <MessageDelivery key={`${ws.id}:${message.id}:delivery`} delivery={message.delivery}
+                        onRetry={() => void act(async () => {
+                          setSnapshot(await api.request('retryDelivery', { workspaceId: ws.id, id: message.delivery!.id }));
+                        })}
+                        onRemove={() => void act(async () => {
+                          setSnapshot(await api.request('discardDelivery', { workspaceId: ws.id, id: message.delivery!.id }));
+                        })} />,
+                    ])}
                     {!!ws.messages.length && worktreeActivity && <p className="activity" role="status">{worktreeActivity}</p>}
                     {!!ws.messages.length && ws.preparationError && <InlineNotice className="turn-error" text={ws.preparationError} />}
                     {ws.activity && !ws.messages.some(message => message.live) && (
@@ -1531,6 +1569,11 @@ export function App({ active = true, modeSwitcher, personalContent, onActivateCo
                         });
                       }} />
                   </div>
+                  {decisions.set && decisions.deck && <DecisionDock key={`${ws.id}:${decisions.set.id}`} set={decisions.set} deck={decisions.deck}
+                    store={decisions.store} active={active && content === 'conversation'} asking={decisions.asking}
+                    blocked={!(ws.canSend || ws.canQueue)} onDeck={decisions.change} onClose={decisions.close}
+                    onDismiss={() => { decisions.change(undefined); textarea.current?.focus(); }}
+                    onSend={() => void sendDecisions()} onOpenTask={onOpenTask} />}
                   <ComposerFrame className={dropTarget === ws.id ? 'composer-drop-target' : ''}
                     announceFootnote footnote={<span>{preparingImages[ws.id] ? 'Preparing attachments…' : ws.composerNotice ?? ''}</span>}
                     onDragOver={event => {
@@ -1575,7 +1618,7 @@ export function App({ active = true, modeSwitcher, personalContent, onActivateCo
                         value={ui.drafts[ws.id] || ''} images={images[ws.id] ?? []}
                         readOnly={editingQueueWorkspace === ws.id} busy={busy}
                         onPasteFiles={files => void attachFiles(files)}
-                        placeholder={working ? 'Add a follow-up…' : 'Ask, build, or explore…'}
+                        placeholder={decisions.question ? 'Ask about this question' : working ? 'Add a follow-up…' : 'Ask, build, or explore…'}
                         onChange={(text, nextImages, tag) => {
                           const added = nextImages.filter((item): item is ComposerImage => !isComposerDocument(item) &&
                             !(images[ws.id] ?? []).some(previous => previous.id === item.id));
@@ -1584,6 +1627,7 @@ export function App({ active = true, modeSwitcher, personalContent, onActivateCo
                             messageTags: { ...current.messageTags, [ws.id]: tag },
                           }));
                           setImages(current => ({ ...current, [ws.id]: nextImages }));
+                          if (text !== (ui.drafts[ws.id] || '')) decisions.typed(text);
                         }}
                         onSend={steer => void send(steer && !!ws.hasActiveTurn)} onError={setError}
                       />
@@ -1614,7 +1658,7 @@ export function App({ active = true, modeSwitcher, personalContent, onActivateCo
                           aria-label={
                             shellDraft ? 'Run command' : working ? 'Queue follow-up' : 'Send message'
                           }
-                          disabled={busy || editingQueueWorkspace === ws.id || preparingImages[ws.id] || !ws.canSend || (!!ui.messageTags[ws.id] && (!ui.messageTags[ws.id]?.source || !ws.messageRepliesAvailable)) || (!(ui.drafts[ws.id] || '').trim() && !images[ws.id]?.length)}
+                          disabled={busy || editingQueueWorkspace === ws.id || preparingImages[ws.id] || !(ws.canSend || ws.canQueue) || (!!ui.messageTags[ws.id] && (!ui.messageTags[ws.id]?.source || !ws.messageRepliesAvailable)) || (!(ui.drafts[ws.id] || '').trim() && !images[ws.id]?.length)}
                           onClick={() => void send()}
                         >
                           <ArrowUp size={17} />

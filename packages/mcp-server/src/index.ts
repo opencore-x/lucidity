@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 import { registerArtifactTools } from './tools/artifacts.js';
+import { registerDecisionTools } from './tools/decisions.js';
 import { registerAgentTools } from './tools/agents.js';
 import { registerLocalConnectionTool } from './tools/localConnection.js';
 
@@ -55,7 +56,11 @@ registerQueryTools(server);
 registerMilestoneTools(server);
 registerCommentTools(server);
 registerNoteTools(server);
-if (process.env.LUCIDITY_ARTIFACT_SOURCE_ROOTS && process.env.LUCIDITY_DAEMON_CONFIG_PATH) registerArtifactTools(server);
+// Files and decision cards only make sense inside a coding chat, which can show them.
+if (process.env.LUCIDITY_ARTIFACT_SOURCE_ROOTS && process.env.LUCIDITY_DAEMON_CONFIG_PATH) {
+  registerArtifactTools(server);
+  registerDecisionTools(server);
+}
 registerJournalTools(server);
 registerCommandEventTools(server);
 if (process.env.LUCIDITY_DAEMON_CONFIG_PATH) registerAutomationTools(server);
