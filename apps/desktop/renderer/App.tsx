@@ -37,6 +37,7 @@ import { useWorkbenchError } from './useWorkbenchError';
 import { MAX_COMPOSER_IMAGES, prepareComposerImage, type ComposerImage } from './composerImages';
 import { isComposerImage, isComposerDocument, isUploadedDocument, isInlineDocument, prepareComposerFile, uploadComposerFile, type ComposerAttachment } from './composerFiles';
 import { ChatActivity } from './ChatActivity';
+import { liveTranscriptActivity } from '../src/conversation';
 import { ChatAurora } from './ChatAurora';
 import { workspaceAurora } from './workspaceStatus';
 import { toolLineLabel, formatElapsed } from '@lucidity/shared/chat-activity';
@@ -413,6 +414,12 @@ export function App({ accountId, active = true, modeSwitcher, personalContent, o
   const problems = useProblems(wsId);
   const selected = wsId ? ui.selected[wsId] : undefined;
   const content = wsId && (selected || diff) ? ui.content[wsId] || 'conversation' : 'conversation';
+  const liveActivity = ws && content === 'conversation' ? liveTranscriptActivity(ws.messages) : undefined;
+  const inlineLiveActivity = liveActivity?.inline && !worktreeActivity && !ws?.preparationError;
+  const liveStatus = liveActivity && <ChatActivity key={`${wsId}:${liveActivity.message.id}`}
+    startedAt={liveActivity.message.startedAt} compacting={liveActivity.message.compacting}
+    retrying={liveActivity.message.retrying} tools={liveActivity.message.tools || []}
+    hasText={!!liveActivity.message.text} paused={ws?.status === 'needs-approval'} />;
   const chatScroll = useChatScroll(wsId, active && content === 'conversation', followChat);
   const buffer =
     wsId && selected ? getBuffer(bufferKey(wsId, selected)) : undefined;
@@ -1446,7 +1453,7 @@ export function App({ accountId, active = true, modeSwitcher, personalContent, o
                             requestAnimationFrame(() => { if (activeWorkspace.current === ws.id) textarea.current?.focus(); });
                           }}><Tag size={13} aria-hidden="true" />Tag</button>
                         </div>}
-                        {message.live && content === 'conversation' && <ChatActivity startedAt={message.startedAt} compacting={message.compacting} retrying={message.retrying} tools={message.tools || []} hasText={!!message.text} paused={ws.status === 'needs-approval'} />}
+                        {inlineLiveActivity && liveActivity?.message === message && liveStatus}
                         {!message.live && !!message.tools?.length && <div className="tool-summary">{toolLineLabel(message.tools, false)}</div>}
                         {!message.live && message.startedAt !== undefined && message.finishedAt !== undefined && <div className="tool-summary">{formatElapsed(turnElapsedSeconds(message)!)}</div>}
                         {message.changes && <div className="message-change-stat" role="group" aria-label="Code changes">
@@ -1464,7 +1471,8 @@ export function App({ accountId, active = true, modeSwitcher, personalContent, o
                     ])}
                     {!!ws.messages.length && worktreeActivity && <p className="activity" role="status">{worktreeActivity}</p>}
                     {!!ws.messages.length && ws.preparationError && <InlineNotice className="turn-error" text={ws.preparationError} />}
-                    {ws.activity && !ws.messages.some(message => message.live) && (
+                    {!inlineLiveActivity && liveStatus}
+                    {ws.activity && !liveActivity && content === 'conversation' && (
                       <ConversationActivity key={ws.id} text={ws.activity} />
                     )}
                   </div>

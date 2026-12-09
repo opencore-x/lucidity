@@ -27,6 +27,14 @@ export function insertConversationOverlays(messages: Message[], overlays: Messag
   return result.concat(ordered.slice(next));
 }
 
+/** The status belongs to the running reply, but must sit after any newer transcript entries. */
+export function liveTranscriptActivity(messages: readonly Message[]) {
+  for (let index = messages.length - 1; index >= 0; index--) {
+    const message = messages[index];
+    if (message.live) return { message, inline: index === messages.length - 1 };
+  }
+}
+
 /** Runs are replaced by mergeRun when history or live frames change. Reuse the
  * projection of unchanged histories instead of replaying every background turn
  * on every snapshot. The caller may append local delivery/shell messages. */
@@ -97,6 +105,7 @@ export function conversationView(workspaceId: string, runs: ConversationRun[], l
     provider: message.provider === 'claude' || message.provider === 'codex' ? message.provider : undefined,
     at: typeof message.at === 'number' ? message.at : undefined }));
   const queue: QueuedPrompt[] = [], approvals: Approval[] = [];
+  const linkedCompletions: Message[] = [];
   let status: TurnStatus = 'idle', error: string | undefined, activity: string | undefined;
   let providerTurnFailed = false;
   let resume: string | undefined, activeId: string | undefined, reviewRequestId: string | undefined, queuePaused = false, queueManuallyPaused = false, queueBlocked = false;
@@ -105,7 +114,7 @@ export function conversationView(workspaceId: string, runs: ConversationRun[], l
   for (const run of [...runs].sort((a, b) => a.requestId.localeCompare(b.requestId))) {
     if (run.linkedCompletion) {
       const text = run.frames.at(-1)?.text;
-      if (typeof text === 'string') messages.push({ id: `${run.requestId}:handoff-completion`, role: 'assistant', text, at: timestamp(run.requestId) });
+      if (typeof text === 'string') linkedCompletions.push({ id: `${run.requestId}:handoff-completion`, role: 'assistant', text, at: timestamp(run.requestId) });
       continue;
     }
     let text = '', state: 'queued' | 'running' | 'done' | 'failed' | 'cancelled' = 'queued';
@@ -233,6 +242,7 @@ export function conversationView(workspaceId: string, runs: ConversationRun[], l
     }
   }
   if (queue.length && !activeId && !queuePaused) status = 'running';
-  return { messages, queue, approvals, status, error, activity, resume, activeId, reviewRequestId, queuePaused, queueManuallyPaused, queueBlocked,
+  return { messages: linkedCompletions.length ? insertConversationOverlays(messages, linkedCompletions) : messages,
+    queue, approvals, status, error, activity, resume, activeId, reviewRequestId, queuePaused, queueManuallyPaused, queueBlocked,
     providerTurnFailed: status === 'failed' && providerTurnFailed };
 }
