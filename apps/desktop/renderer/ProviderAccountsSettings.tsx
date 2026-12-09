@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { ArrowRight, ChevronRight, FolderOpen, LogIn, MoreHorizontal, Pencil, Plus, RefreshCw, Terminal } from 'lucide-react';
+import { ArrowRight, ChevronRight, FolderOpen, LogIn, MoreHorizontal, Pencil, Play, Plus, RefreshCw, Terminal } from 'lucide-react';
 import { assignProviderAccount, type ProviderAccount, type ProviderAccountsView, type ProviderAccountCommand, type ProviderHealth } from '@lucidity/shared';
 import { api, errorText } from './api';
 import { Popover } from './Popover';
@@ -206,7 +206,16 @@ export function ProviderAccountsSettings({ computerId, computerName, connected, 
   const load = useCallback(async () => { if (await send({ action: 'list' })) void refreshSignIns(); }, [send, refreshSignIns]);
   useEffect(() => { void load(); }, [load]);
   const waiting = connected && view?.logins.some(login => login.state === 'waiting');
-  useEffect(() => { if (!waiting) return; const timer = setInterval(() => void send({ action: 'list' }), 1000); return () => clearInterval(timer); }, [waiting, send]);
+  // Follow a running sign-in without going through send(): that flips `busy`, which disables and re-enables every button once a second.
+  const follow = useCallback(async () => {
+    if (working.current || !connected || !computerId) return;
+    const version = requestVersion.current;
+    try {
+      const result = await api.request('providerAccounts', { computerId, command: { action: 'list' } });
+      if (alive.current && !working.current && version === requestVersion.current) setView(result);
+    } catch { /* the next tick retries */ }
+  }, [computerId, connected]);
+  useEffect(() => { if (!waiting) return; const timer = setInterval(() => void follow(), 1000); return () => clearInterval(timer); }, [waiting, follow]);
   const disabled = !view || !connected || !writable || busy || relayBlocked;
   const providerHealth = connected ? health?.[provider] : undefined;
   const accounts = (view?.accounts.filter(account => account.provider === provider) ?? []).map(account => {
@@ -267,12 +276,19 @@ export function ProviderAccountsSettings({ computerId, computerName, connected, 
     {connected && !view && !error && !relayBlocked && <p role="status" className="settings-message">Loading accounts…</p>}
     {!view && connected && (error || relayBlocked) && <button className="quiet-button" disabled={busy} onClick={() => void load()}>Retry</button>}
     {view && active && <>
-      {provider === 'claude' && view.tokenSupported && claudeCurrent && !signingIn('current') && <div className="provider-account-fallback provider-account-token">
+      {provider === 'claude' && view.tokenSupported && claudeCurrent && !signingIn('current') && <div className="provider-account-token">
+        <strong>Stay signed in for a year</strong>
         {claudeCurrent.tokenExpiresAt
-          ? <><span>A one-year sign-in token is saved on {computerName}. It works until {new Date(claudeCurrent.tokenExpiresAt).toLocaleDateString(undefined, { day: 'numeric', month: 'long', year: 'numeric' })}.</span>
-            <button className="quiet-button" disabled={disabled} onClick={() => void send({ action: 'clearToken' })}>Remove token</button></>
-          : <><span>Claude sign-ins expire every few weeks. Create a one-year token on {computerName} to stay signed in.</span>
-            <button className="quiet-button" disabled={disabled} onClick={() => void send({ action: 'login', provider: 'claude', accountId: 'current', method: 'token' })}>Stay signed in for a year</button></>}
+          ? <>
+            <p>A one-year sign-in token is saved on {computerName}. It works until {new Date(claudeCurrent.tokenExpiresAt).toLocaleDateString(undefined, { day: 'numeric', month: 'long', year: 'numeric' })}.</p>
+            <button className="quiet-button" disabled={disabled} onClick={() => void send({ action: 'clearToken' })}>Remove token</button>
+          </>
+          : <>
+            <p>Claude sign-ins expire every few weeks. This creates a one-year token on {computerName}, saves it in the keychain and uses it from now on.</p>
+            <button className="run-command-button" disabled={disabled} onClick={() => void send({ action: 'login', provider: 'claude', accountId: 'current', method: 'token' })}>
+              <Play size={13} aria-hidden="true" />Run <code>claude setup-token</code>
+            </button>
+          </>}
       </div>}
       {recoverClaude && active.source === 'current' && !signingIn(active.id) && <div className="provider-account-fallback">
         <span>To sign in from Terminal on {computerName}, run <code>{claudeLoginCommand}</code>, then check sign-in here.</span>
