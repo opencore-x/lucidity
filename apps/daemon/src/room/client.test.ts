@@ -461,6 +461,16 @@ test('ask (stream) → delta events then a done event', async () => {
   ]);
 });
 
+test('ask (stream) forwards the provider retrying as a status frame, ahead of the answer', async () => {
+  const { deps, sent } = harness({ askStream: () => streamOf([
+    { type: 'retry', attempt: 8, maxRetries: 10, retryInMs: 39_000, kind: 'connection', provider: 'claude' },
+    { type: 'done', text: 'ok' },
+  ]) });
+  await dispatchRequest(JSON.stringify({ id: rid(3), kind: 'ask', prompt: 'hi', stream: true }), deps);
+  assert.deepEqual(sent.map((frame) => (frame as { type: string }).type), ['retry', 'done']);
+  assert.deepEqual(sent[0], { type: 'retry', requestId: rid(3), attempt: 8, maxRetries: 10, retryInMs: 39_000, kind: 'connection', provider: 'claude' });
+});
+
 test('phone questions reach journal retrieval and carry its evidence into chat', async () => {
   const prompt = 'When did I visit Jaquar?';
   const journal = '2026-07-31:\n  Today I went to Jaquar.';
