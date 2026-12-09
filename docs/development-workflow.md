@@ -9,12 +9,17 @@ merges, never squash. An authorized feature merge goes into `dev`, not `main`.
 
 ## Local feature checks and release batches
 
-- PRs into `dev` and pushes to `dev` run no automatic CI. Run relevant lint,
-  types, tests and UI checks locally before merging, and record the results in
-  the PR. The CI and native workflows remain manually runnable for diagnostics.
-  This defers clean-runner and cross-platform feedback until promotion, so `dev`
-  can contain regressions that block a release batch. CI cannot guarantee that
-  every issue is caught; review and native UI checks still matter.
+- PRs into `dev` run one advisory Linux job, **Dev type checks**, which runs
+  `turbo run check-types lint` for the shared, daemon and desktop packages (none
+  of the three defines `lint` yet, so today that is type checks). It skips PRs
+  that only touch mobile, the API, the database, docs or infra, restores turbo's
+  cache between runs and never uses a Mac runner. Pushes to `dev` run nothing.
+  Run the relevant lint, types, tests and UI checks locally before merging, and
+  record the results in the PR. The CI and native workflows remain manually
+  runnable for diagnostics. This defers clean-runner native and cross-platform
+  feedback until promotion, so `dev` can contain regressions that block a release
+  batch. CI cannot guarantee that every issue is caught; review and native UI
+  checks still matter.
 - The `Prerelease` workflow runs on PRs targeting `main`. It has no path filter
   that could leave a required aggregate waiting forever. Draft candidates cannot
   receive approval. Mark a small, frozen batch ready to run the expensive checks.
@@ -119,8 +124,9 @@ enough. Manual prerelease dispatches on other branches fail.
 ## Release enforcement and current infrastructure limits
 
 Configure GitHub branch protection for `main` to require **Prerelease approval**
-and an up-to-date base. Do not require the removed automatic **Feature checks**
-on `dev`; feature validation is local. On 30 October 2026,
+and an up-to-date base. Do not require **Dev type checks** or the removed
+**Feature checks** on `dev`; the first is advisory and feature validation is
+local. On 30 October 2026,
 the private organization repository's branch-protection/ruleset APIs returned
 403 because the current plan does not support them. GitHub Team/Enterprise or
 equivalent server-side enforcement is still needed. No plan purchase is implied.
