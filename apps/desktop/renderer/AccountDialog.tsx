@@ -47,7 +47,7 @@ export function AccountDialog({ account, view, isDefault, computerName, disabled
         : account.tokenSavedAt ? `Saved ${formatDate(account.tokenSavedAt)}. Claude does not report when a token expires, so add the date you created it to see one.`
         : 'This account uses a token. Claude does not report when it expires.'}{storage && ` ${storage}`}</p>}
       {claude && view.tokenSupported && !hasToken && <p>Claude sign-ins expire every few weeks. A one-year token keeps this account signed in.</p>}
-      <div className="account-dialog-options">
+      <div className="account-dialog-options" data-numbered={!hasToken}>
         {claude && view.tokenSupported && !hasToken && <div className="account-dialog-option">
           <button className="run-command-button" data-recommended="true" disabled={disabled || signingIn} onClick={() => startLogin('token')}>
             <Play size={13} aria-hidden="true" />Run <code>claude setup-token</code>
@@ -76,7 +76,7 @@ export function AccountDialog({ account, view, isDefault, computerName, disabled
       </form>}
       {(!current || (claude && hasToken)) && <div className="account-dialog-actions">
         {!current && <button className="run-command-button" disabled={disabled || signingIn} onClick={() => void send({ action: 'check', provider, accountId })}>Check sign-in</button>}
-        {claude && hasToken && <button className="run-command-button" disabled={disabled || signingIn} onClick={() => void send({ action: 'clearToken', accountId })}>Remove token</button>}
+        {claude && hasToken && <button className="run-command-button" data-danger="true" disabled={disabled || signingIn} onClick={() => void send({ action: 'clearToken', accountId })}>Remove token</button>}
       </div>}
       {current && !claude && <p>This is the Codex login already on {computerName}. Add another account to sign in to a different one.</p>}
     </section>
