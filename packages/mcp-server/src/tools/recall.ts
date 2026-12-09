@@ -4,6 +4,7 @@ import { readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { z } from 'zod';
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
+import { turnRequestId } from '../turnIds.js';
 
 export async function recallRequest(body: unknown, request = fetch) {
   const path = process.env.LUCIDITY_RECALL_CONFIG_PATH;
@@ -18,12 +19,13 @@ export async function recallRequest(body: unknown, request = fetch) {
     return config;
   };
   const config = readAccount();
+  const memoryTurn = turnRequestId('summary');
   const response = await request(`http://127.0.0.1:${config.chatPort}/recall`, {
     method: 'POST', redirect: 'error', signal: AbortSignal.timeout(15_000),
     headers: { 'Content-Type': 'application/json',
       Authorization: `Bearer ${readFileSync(join(dirname(path), 'chat-token'), 'utf8').trim()}`,
       'X-Lucidity-Account': createHash('sha256').update(`${config.apiUrl}\n${config.apiKey}`).digest('hex'),
-      ...(process.env.LUCIDITY_MEMORY_REQUEST_ID ? { 'X-Lucidity-Memory-Turn': process.env.LUCIDITY_MEMORY_REQUEST_ID } : {}) },
+      ...(memoryTurn ? { 'X-Lucidity-Memory-Turn': memoryTurn } : {}) },
     body: JSON.stringify(body),
   }).catch(() => { throw new Error('Recall is unavailable. Connect the computer running Lucidity; unavailable history does not mean no matching history exists.'); });
   const result = await response.json() as { error?: string };

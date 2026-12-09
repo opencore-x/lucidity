@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { chmodSync, readFileSync, writeFileSync } from 'node:fs';
+import { chmodSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { dirname, join } from 'node:path';
 import { homedir } from 'node:os';
@@ -135,22 +135,64 @@ export function buildInvocationMcpConfig(config: DaemonConfig, directory: string
   return buildCodingMcpConfig({ ...config, capabilities: { ...config.capabilities, memory: true } }, directory, false);
 }
 
-/** Keep concurrent repository sessions separate, including retained provider sessions. */
-export function scopeCodingMcpConfig<T extends { configPath: string }>(wiring: T, repoId: string, agentSourceId?: string, titleRequestId?: string, summaryRequestId?: string): T {
+/** Which per-turn tool families a conversation's MCP server registers. */
+export interface CodingToolScope {
+  /** Identifies the conversation, so concurrent conversations never share a turn-ids file. */
+  conversation: string;
+  title?: boolean;
+  summary?: boolean;
+}
+
+function turnIdsPath(wiring: { configPath: string }, conversation: string) {
+  const key = createHash('sha256').update(conversation).digest('hex').slice(0, 32);
+  return join(dirname(wiring.configPath), 'turn-ids', `${key}.json`);
+}
+
+/**
+ * Keep concurrent repository sessions separate, including retained provider sessions.
+ *
+ * Everything written here must stay the same from one turn of a conversation to the next. A
+ * retained provider session is reused only while its configuration fingerprint matches, so a
+ * request id in this file would close the warm session and its MCP server on every turn. The
+ * current turn's ids go in a separate file instead (`publishTurnIds`) that the server rereads.
+ */
+export function scopeCodingMcpConfig<T extends { configPath: string }>(wiring: T, repoId: string, agentSourceId?: string, tools?: CodingToolScope): T {
   const config = JSON.parse(readFileSync(wiring.configPath, 'utf8'));
   const lucidity = config.mcpServers?.lucidity;
-  if (!lucidity?.env || (!lucidity.env.LUCIDITY_RECALL_CONFIG_PATH && !titleRequestId && !lucidity.env.LUCIDITY_TITLE_REQUEST_ID && !summaryRequestId && !lucidity.env.LUCIDITY_SUMMARY_REQUEST_ID)) return wiring;
+  if (!lucidity?.env || (!lucidity.env.LUCIDITY_RECALL_CONFIG_PATH && !tools?.title && !tools?.summary)) return wiring;
   if (lucidity.env.LUCIDITY_RECALL_CONFIG_PATH) {
     lucidity.env.LUCIDITY_RECALL_REPO_ID = repoId;
     lucidity.env.LUCIDITY_AGENT_SOURCE_ID = agentSourceId ?? '';
   }
-  lucidity.env.LUCIDITY_TITLE_REQUEST_ID = titleRequestId ?? '';
-  lucidity.env.LUCIDITY_SUMMARY_REQUEST_ID = summaryRequestId ?? '';
-  lucidity.env.LUCIDITY_MEMORY_REQUEST_ID = summaryRequestId ?? '';
+  lucidity.env.LUCIDITY_TITLE_TOOLS = tools?.title ? '1' : '';
+  lucidity.env.LUCIDITY_SUMMARY_TOOLS = tools?.summary ? '1' : '';
+  if (tools) lucidity.env.LUCIDITY_TURN_IDS_FILE = turnIdsPath(wiring, tools.conversation);
+  else delete lucidity.env.LUCIDITY_TURN_IDS_FILE;
   const content = JSON.stringify(config);
   const key = createHash('sha256').update(content).digest('hex');
   const configPath = join(dirname(wiring.configPath), `coding-recall-${key}.json`);
   try { writeFileSync(configPath, content, { mode: 0o600, flag: 'wx' }); }
   catch (error) { if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error; }
   return { ...wiring, configPath };
+}
+
+/**
+ * Tell a conversation's MCP server which turn is running. Returns a function that clears the ids
+ * when the turn ends, unless a later turn has already replaced them.
+ */
+export function publishTurnIds(wiring: { configPath: string }, conversation: string, ids: { title?: string; summary?: string }) {
+  const path = turnIdsPath(wiring, conversation);
+  const write = (content: string) => {
+    mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
+    const temporary = `${path}.${process.pid}.tmp`;
+    writeFileSync(temporary, content, { mode: 0o600 });
+    renameSync(temporary, path);
+  };
+  const content = JSON.stringify({ title: ids.title ?? '', summary: ids.summary ?? '' });
+  write(content);
+  return () => {
+    try {
+      if (readFileSync(path, 'utf8') === content) write(JSON.stringify({ title: '', summary: '' }));
+    } catch { /* The file is only a hint for the next tool call. */ }
+  };
 }

@@ -4,18 +4,20 @@ import { randomUUID } from 'node:crypto';
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { z } from 'zod';
 import { localDaemonRequest, localDaemonToolError } from '../localDaemon.js';
+import { NO_ACTIVE_TURN, turnRequestId, turnToolsEnabled } from '../turnIds.js';
 
 export function registerWorktreeTools(server: McpServer) {
   registerSummaryTools(server);
   registerPlanTools(server);
-  const titleRequestId = process.env.LUCIDITY_TITLE_REQUEST_ID;
-  if (titleRequestId) server.tool('suggest_worktree_title',
+  if (turnToolsEnabled('title')) server.tool('suggest_worktree_title',
     'Quietly save a short worktree title suggestion using the context of this coding turn. Use only when the task is clear. This is internal metadata: do not announce it or include it in your chat reply. It never renames files or branches; the app decides when to display it. No extra model request is needed.',
     { title: z.string().trim().min(1).max(60).regex(/^[^\r\n\t]+$/) },
     { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
     async ({ title }) => {
       try {
-        const result = await localDaemonRequest('worktrees', { action: 'suggest-title', requestId: titleRequestId, title });
+        const requestId = turnRequestId('title');
+        if (!requestId) return localDaemonToolError(new Error(NO_ACTIVE_TURN));
+        const result = await localDaemonRequest('worktrees', { action: 'suggest-title', requestId, title });
         return { content: [{ type: 'text' as const, text: JSON.stringify(result) }] };
       } catch (error) {
         return localDaemonToolError(error);
