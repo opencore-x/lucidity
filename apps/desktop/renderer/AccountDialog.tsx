@@ -7,8 +7,8 @@ import { AccountIdentity, ActivityLine, InfoTip, accountLabel, accountSource, br
 
 type Send = (command: ProviderAccountCommand) => Promise<ProviderAccountsView | null>;
 
-export function AccountDialog({ account, view, isDefault, computerName, disabled, busy, activity, tokenPasteBlocked, now, signingIn, error, send, makeDefault, startLogin, onError, onClose }: {
-  account: ProviderAccount; view: ProviderAccountsView; isDefault: boolean; computerName: string; disabled: boolean; busy: boolean; activity: string; tokenPasteBlocked: boolean; now: number; signingIn: boolean; error: string;
+export function AccountDialog({ account, view, isDefault, computerName, disabled, busy, activity, tokenBlocked, now, signingIn, error, send, makeDefault, startLogin, onError, onClose }: {
+  account: ProviderAccount; view: ProviderAccountsView; isDefault: boolean; computerName: string; disabled: boolean; busy: boolean; activity: string; tokenBlocked: boolean; now: number; signingIn: boolean; error: string;
   send: Send; makeDefault: () => Promise<unknown>; startLogin: (method: 'signin' | 'token') => void; onError: (message: string) => void; onClose: () => void;
 }) {
   const { provider, id: accountId } = account;
@@ -49,7 +49,7 @@ export function AccountDialog({ account, view, isDefault, computerName, disabled
       {claude && view.tokenSupported && !hasToken && <p>Claude sign-ins expire every few weeks. A one-year token keeps this account signed in.</p>}
       <div className="account-dialog-options" data-numbered={!hasToken}>
         {claude && view.tokenSupported && !hasToken && <div className="account-dialog-option">
-          <button className="run-command-button" data-recommended="true" disabled={disabled || signingIn} onClick={() => startLogin('token')}>
+          <button className="run-command-button" data-recommended="true" disabled={disabled || signingIn || tokenBlocked} onClick={() => startLogin('token')}>
             <Play size={13} aria-hidden="true" />Run <code>claude setup-token</code>
           </button>
           <InfoTip label="About one-year tokens (recommended)">Recommended. {oneYearTip}</InfoTip>
@@ -60,12 +60,12 @@ export function AccountDialog({ account, view, isDefault, computerName, disabled
           </button>
           {claude && <InfoTip label="About browser sign-ins">{browserTip}</InfoTip>}
         </div>}
-        {claude && view.tokenSupported && <div className="account-dialog-option"><button className="run-command-button" disabled={disabled || signingIn || tokenPasteBlocked} aria-expanded={pasting} onClick={() => setPasting(value => !value)}>
+        {claude && view.tokenSupported && <div className="account-dialog-option"><button className="run-command-button" disabled={disabled || signingIn || tokenBlocked} aria-expanded={pasting} onClick={() => setPasting(value => !value)}>
           {hasToken ? 'Replace with another token' : 'I already have a token'}
         </button></div>}
       </div>
-      {tokenPasteBlocked && claude && <p className="provider-account-notice" data-tone="warn">{relayTokenMessage}</p>}
-      {pasting && !tokenPasteBlocked && <form className="account-dialog-inline" onSubmit={async event => {
+      {tokenBlocked && claude && <p className="provider-account-notice" data-tone="warn">{relayTokenMessage}</p>}
+      {pasting && !tokenBlocked && <form className="account-dialog-inline" onSubmit={async event => {
         event.preventDefault();
         const date = created ? new Date(`${created}T12:00:00`).getTime() : undefined;
         if (await send({ action: 'saveToken', accountId, token, ...(date ? { createdAt: date } : {}) })) { setToken(''); setCreated(''); setPasting(false); onClose(); }

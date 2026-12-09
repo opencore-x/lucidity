@@ -31,7 +31,7 @@ export function ComputerSettings({ page, onPendingChange }: { page: ComputerPage
     {(needsControl || !connection) && error && <p className="settings-error" role="alert">{error}</p>}
     <ProviderAccountsSettings key={`${connection?.account?.id}:${computerId}`} computerId={computerId} computerName={label}
       connected={connected} writable={writable} connectionPending={!connection && !error} connectionMessage={connection?.message}
-      health={connection?.presence?.runtime?.providers} />
+      health={connection?.presence?.runtime?.providers} relay={connection?.presence?.relay} />
   </>;
   return <>
     <div className="settings-computer-status">
