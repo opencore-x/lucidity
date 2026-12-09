@@ -125,7 +125,7 @@ export function ProviderAccountsSettings({ computerId, computerName, connected, 
   const profiles = view?.profiles?.filter(profile => profile.provider === provider) ?? [];
   const dialogAccount = dialog?.kind === 'account' ? accounts.find(account => account.id === dialog.id) : undefined;
   const loginName = (id: string) => { const account = accounts.find(item => item.id === id); return account ? accountLabel(account) : providerNames[provider]; };
-  const runToken = (accountId: string) => <button className="run-command-button" disabled={disabled} onClick={() => void startLogin(accountId, 'token')}>
+  const runToken = (accountId: string) => <button className="run-command-button" data-recommended="true" disabled={disabled} onClick={() => void startLogin(accountId, 'token')}>
     <Play size={13} aria-hidden="true" />Run <code>claude setup-token</code></button>;
   return <section className="settings-section provider-account-settings" aria-label="Provider accounts">
     <div className="provider-accounts-header">
