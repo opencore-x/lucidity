@@ -219,6 +219,7 @@ export function ProviderAccountsSettings({ computerId, computerName, connected, 
   const active = accounts.find(account => account.id === view?.routing.defaults[provider]);
   const logins = [...new Map(view?.logins.filter(login => login.provider === provider).map(login => [login.accountId, login])).values()];
   const signingIn = (id: string) => logins.some(login => login.accountId === id && login.state === 'waiting');
+  const claudeCurrent = view?.accounts.find(account => account.provider === 'claude' && account.id === 'current');
   const recoverClaude = provider === 'claude' && !!active && active.status !== 'signed-in';
   const primaryLabel = provider === 'codex' ? 'Sign in with ChatGPT' : recoverClaude ? 'Open Claude Code sign-in' : 'Sign in to a new account';
   const primaryDescription = recoverClaude ? `Opens on ${computerName}.` : active ? `Add ${next}.` : 'Create a separate sign-in.';
@@ -266,6 +267,13 @@ export function ProviderAccountsSettings({ computerId, computerName, connected, 
     {connected && !view && !error && !relayBlocked && <p role="status" className="settings-message">Loading accounts…</p>}
     {!view && connected && (error || relayBlocked) && <button className="quiet-button" disabled={busy} onClick={() => void load()}>Retry</button>}
     {view && active && <>
+      {provider === 'claude' && claudeCurrent && !signingIn('current') && <div className="provider-account-fallback provider-account-token">
+        {claudeCurrent.tokenExpiresAt
+          ? <><span>A one-year sign-in token is saved on {computerName}. It works until {new Date(claudeCurrent.tokenExpiresAt).toLocaleDateString(undefined, { day: 'numeric', month: 'long', year: 'numeric' })}.</span>
+            <button className="quiet-button" disabled={disabled} onClick={() => void send({ action: 'clearToken' })}>Remove token</button></>
+          : <><span>Claude sign-ins expire every few weeks. Create a one-year token on {computerName} to stay signed in.</span>
+            <button className="quiet-button" disabled={disabled} onClick={() => void send({ action: 'login', provider: 'claude', accountId: 'current', method: 'token' })}>Stay signed in for a year</button></>}
+      </div>}
       {recoverClaude && active.source === 'current' && !signingIn(active.id) && <div className="provider-account-fallback">
         <span>To sign in from Terminal on {computerName}, run <code>{claudeLoginCommand}</code>, then check sign-in here.</span>
         <button className="quiet-button" disabled={!connected} onClick={() => void navigator.clipboard.writeText(claudeLoginCommand).then(
