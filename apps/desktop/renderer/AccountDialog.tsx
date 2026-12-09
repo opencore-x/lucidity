@@ -43,10 +43,10 @@ export function AccountDialog({ account, view, isDefault, computerName, disabled
       {claude && view.tokenSupported && !hasToken && <p>Claude sign-ins expire every few weeks. A one-year token keeps this account signed in.</p>}
       <div className="account-dialog-options">
         {claude && view.tokenSupported && !hasToken && <div className="account-dialog-option">
-          <button className="run-command-button" disabled={disabled || signingIn} onClick={() => startLogin('token')}>
+          <button className="run-command-button" data-recommended="true" disabled={disabled || signingIn} onClick={() => startLogin('token')}>
             <Play size={13} aria-hidden="true" />Run <code>claude setup-token</code>
           </button>
-          <span className="recommended">Recommended</span><InfoTip label="About one-year tokens">{oneYearTip}</InfoTip>
+          <InfoTip label="About one-year tokens (recommended)">Recommended. {oneYearTip}</InfoTip>
         </div>}
         {(!current || claude) && <div className="account-dialog-option">
           <button className="run-command-button" disabled={disabled || signingIn} onClick={() => startLogin('signin')}>
