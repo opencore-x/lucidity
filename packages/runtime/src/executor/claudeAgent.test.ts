@@ -45,6 +45,29 @@ test('Claude publishes a decision set only from a successful present_decisions r
   assert.deepEqual(events.filter((event) => event.type === 'decisions'), [{ type: 'decisions', set }]);
 });
 
+test('Claude forwards the SDK retries of a failing request as retry events', async () => {
+  // Shapes captured from the pinned SDK against a server that breaks the TLS handshake. Retries
+  // without an HTTP status never got a response, and the ones with a status keep what it meant.
+  const retry = (attempt: number, delay: number, status: number | null, error: string) => ({
+    type: 'system', subtype: 'api_retry', attempt, max_retries: 3, retry_delay_ms: delay, error_status: status, error,
+    session_id: 's', uuid: `retry-${attempt}`,
+  }) as unknown as SDKMessage;
+  const fake = (() => Object.assign((async function* () {
+    yield retry(1, 542, null, 'unknown');
+    yield retry(2, 1217, null, 'unknown');
+    yield retry(3, 2366, 529, 'overloaded');
+    yield { type: 'result', subtype: 'success', is_error: false, result: 'It worked.', session_id: 's', total_cost_usd: 0 } as SDKMessage;
+  })(), { close() {}, accountInfo: async () => ({ apiProvider: 'firstParty', tokenSource: 'claude.ai' }) })) as unknown as typeof query;
+  const events = [];
+  for await (const event of new ClaudeAgentExecutor({ query: fake }).runStream({ userPrompt: 'hi' })) events.push(event);
+  assert.deepEqual(events.filter((event) => event.type === 'retry'), [
+    { type: 'retry', attempt: 1, maxRetries: 3, retryInMs: 542, kind: 'connection', provider: 'claude' },
+    { type: 'retry', attempt: 2, maxRetries: 3, retryInMs: 1217, kind: 'connection', provider: 'claude' },
+    { type: 'retry', attempt: 3, maxRetries: 3, retryInMs: 2366, kind: 'busy', provider: 'claude' },
+  ]);
+  assert.equal(events.at(-1)?.type, 'done');
+});
+
 test('usage reads Claude control data without an inference prompt or transcript scan', async () => {
   for (const available of [false, true]) {
     let closed = false;
