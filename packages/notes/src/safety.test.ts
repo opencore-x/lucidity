@@ -343,7 +343,12 @@ test('notePart reads a heading section or a line range', () => {
   );
 });
 
-test('two spellings of one note are one writer at a time', () => {
+const probe = mkdtempSync(join(tmpdir(), 'lucidity-spelling-'));
+writeFileSync(join(probe, 'a'), '');
+const manySpellings = existsSync(join(probe, 'A'));
+rmSync(probe, { recursive: true, force: true });
+
+test('two spellings of one note are one writer at a time', { skip: !manySpellings }, () => {
   withVault((root, historyDir) => {
     writeNote(root, 'Inbox/Log.md', 'start\n');
     let second: unknown;
@@ -390,11 +395,6 @@ test('a save from outside while history is being kept is not overwritten', () =>
     assert.deepEqual(listNoteChanges(root, 'a.md', historyDir), []);
   });
 });
-
-const probe = mkdtempSync(join(tmpdir(), 'lucidity-spelling-'));
-writeFileSync(join(probe, 'a'), '');
-const manySpellings = existsSync(join(probe, 'A'));
-rmSync(probe, { recursive: true, force: true });
 
 test(
   'history and undo follow a note however its path is spelled',
