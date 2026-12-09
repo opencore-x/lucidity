@@ -3,6 +3,7 @@ import { ArrowRight, ChevronRight, FolderOpen, LogIn, MoreHorizontal, Pencil, Pl
 import { assignProviderAccount, type ProviderAccount, type ProviderAccountsView, type ProviderAccountCommand, type ProviderHealth } from '@lucidity/shared';
 import { api, errorText } from './api';
 import { Popover } from './Popover';
+import { LoginTerminal } from './LoginTerminal';
 
 type Provider = ProviderAccount['provider'];
 const providerNames = { claude: 'Claude', codex: 'Codex' } as const;
@@ -205,7 +206,7 @@ export function ProviderAccountsSettings({ computerId, computerName, connected, 
   const load = useCallback(async () => { if (await send({ action: 'list' })) void refreshSignIns(); }, [send, refreshSignIns]);
   useEffect(() => { void load(); }, [load]);
   const waiting = connected && view?.logins.some(login => login.state === 'waiting');
-  useEffect(() => { if (!waiting) return; const timer = setInterval(() => void send({ action: 'list' }), 2000); return () => clearInterval(timer); }, [waiting, send]);
+  useEffect(() => { if (!waiting) return; const timer = setInterval(() => void send({ action: 'list' }), 1000); return () => clearInterval(timer); }, [waiting, send]);
   const disabled = !view || !connected || !writable || busy || relayBlocked;
   const providerHealth = connected ? health?.[provider] : undefined;
   const accounts = (view?.accounts.filter(account => account.provider === provider) ?? []).map(account => {
@@ -265,7 +266,7 @@ export function ProviderAccountsSettings({ computerId, computerName, connected, 
     {connected && !view && !error && !relayBlocked && <p role="status" className="settings-message">Loading accounts…</p>}
     {!view && connected && (error || relayBlocked) && <button className="quiet-button" disabled={busy} onClick={() => void load()}>Retry</button>}
     {view && active && <>
-      {recoverClaude && active.source === 'current' && <div className="provider-account-fallback">
+      {recoverClaude && active.source === 'current' && !signingIn(active.id) && <div className="provider-account-fallback">
         <span>To sign in from Terminal on {computerName}, run <code>{claudeLoginCommand}</code>, then check sign-in here.</span>
         <button className="quiet-button" disabled={!connected} onClick={() => void navigator.clipboard.writeText(claudeLoginCommand).then(
           () => setCopyStatus('Command copied.'), () => setCopyStatus('Select the command to copy it.')
@@ -295,9 +296,11 @@ export function ProviderAccountsSettings({ computerId, computerName, connected, 
       </form>}
       {logins.map(login => <div key={login.id} role="status" className="provider-account-login" data-state={login.state}>
         <strong>{providerNames[login.provider]} sign-in</strong><p>{login.message}</p>
+        {login.state === 'waiting' && login.output !== undefined && <LoginTerminal output={login.output} disabled={!connected || !writable || relayBlocked}
+          onSubmit={async text => (await send({ action: 'input', loginId: login.id, data: text })) ?? (await new Promise(resolve => setTimeout(resolve, 400)), send({ action: 'input', loginId: login.id, data: text }))} />}
         {login.state === 'waiting' && <div className="provider-account-actions">
           {login.code && <span>Code <code>{login.code}</code></span>}
-          {login.url && <a className="settings-link" href={login.url} target="_blank" rel="noreferrer">Open ChatGPT sign-in</a>}
+          {login.url && <a className="settings-link" href={login.url} target="_blank" rel="noreferrer">Open {providerNames[login.provider] === 'Claude' ? 'Claude' : 'ChatGPT'} sign-in</a>}
           <button className="quiet-button" disabled={disabled} onClick={() => void send({ action: 'cancel', loginId: login.id })}>Cancel sign-in</button>
         </div>}
         {['failed', 'expired'].includes(login.state) && <button className="quiet-button" disabled={disabled} onClick={() => void send({ action: 'login', provider, accountId: login.accountId })}>Try sign-in again</button>}
