@@ -3,7 +3,7 @@ import { Play } from 'lucide-react';
 import { assignProviderAccount, type ProviderAccount, type ProviderAccountCommand, type ProviderAccountsView } from '@lucidity/shared';
 import { errorText } from './api';
 import { Modal } from './ui';
-import { AccountIdentity, InfoTip, accountLabel, accountSource, browserTip, formatDate, oneYearTip, providerNames, signInState } from './providerAccountParts';
+import { AccountIdentity, InfoTip, accountLabel, accountSource, formatDate, providerNames, signInState } from './providerAccountParts';
 
 type Send = (command: ProviderAccountCommand) => Promise<ProviderAccountsView | null>;
 
@@ -36,31 +36,23 @@ export function AccountDialog({ account, view, isDefault, computerName, disabled
     {error && <p role="alert" className="settings-error">{error}</p>}
 
     <section className="account-dialog-section">
-      <h3>Sign-in</h3>
+      <h3>Sign-in{claude && <InfoTip label="About one-year tokens and browser sign-ins">A browser sign-in expires every few weeks and you sign in again when it does. A one-year token from claude setup-token can only be used to run Claude (it cannot change your account) and is kept in this computer’s keychain.</InfoTip>}</h3>
       {claude && hasToken && <p>{account.tokenExpiresAt !== undefined
         ? `A one-year token is saved on ${computerName}. It works until ${formatDate(account.tokenExpiresAt)}.`
         : `A token is saved on ${computerName} (${account.tokenSavedAt ? formatDate(account.tokenSavedAt) : 'date unknown'}). Claude does not report when a token expires.`}</p>}
-      {claude && view.tokenSupported && !hasToken && <>
-        <p>Claude sign-ins expire every few weeks. A one-year token keeps this account signed in.</p>
-        <div className="account-dialog-actions">
-          <button className="run-command-button" disabled={disabled || signingIn} onClick={() => startLogin('token')}>
-            <Play size={13} aria-hidden="true" />Run <code>claude setup-token</code>
-          </button>
-          <span className="recommended">Recommended</span><InfoTip label="About one-year tokens">{oneYearTip}</InfoTip>
-        </div>
-      </>}
+      {claude && view.tokenSupported && !hasToken && <p>Claude sign-ins expire every few weeks. A one-year token keeps this account signed in.</p>}
       <div className="account-dialog-actions">
-        {(!current || claude) && <>
-          <button className="quiet-button" disabled={disabled || signingIn} onClick={() => startLogin('signin')}>
-            {account.status === 'signed-in' ? 'Sign in again with your browser' : claude ? 'Sign in with your browser' : 'Sign in with ChatGPT'}
-          </button>
-          {claude && <InfoTip label="About browser sign-ins">{browserTip}</InfoTip>}
-        </>}
-        {claude && view.tokenSupported && <button className="quiet-button" disabled={disabled || signingIn} aria-expanded={pasting} onClick={() => setPasting(value => !value)}>
+        {claude && view.tokenSupported && !hasToken && <button className="run-command-button" disabled={disabled || signingIn} onClick={() => startLogin('token')}>
+          <Play size={13} aria-hidden="true" />Run <code>claude setup-token</code><span className="recommended">Recommended</span>
+        </button>}
+        {(!current || claude) && <button className="run-command-button" disabled={disabled || signingIn} onClick={() => startLogin('signin')}>
+          {account.status === 'signed-in' ? 'Sign in again with your browser' : claude ? 'Sign in with your browser' : 'Sign in with ChatGPT'}
+        </button>}
+        {claude && view.tokenSupported && <button className="run-command-button" disabled={disabled || signingIn} aria-expanded={pasting} onClick={() => setPasting(value => !value)}>
           {hasToken ? 'Replace with another token' : 'I already have a token'}
         </button>}
-        {!current && <button className="quiet-button" disabled={disabled || signingIn} onClick={() => void send({ action: 'check', provider, accountId })}>Check sign-in</button>}
-        {claude && hasToken && <button className="quiet-button" disabled={disabled || signingIn} onClick={() => void send({ action: 'clearToken', accountId })}>Remove token</button>}
+        {!current && <button className="run-command-button" disabled={disabled || signingIn} onClick={() => void send({ action: 'check', provider, accountId })}>Check sign-in</button>}
+        {claude && hasToken && <button className="run-command-button" disabled={disabled || signingIn} onClick={() => void send({ action: 'clearToken', accountId })}>Remove token</button>}
       </div>
       {pasting && <form className="account-dialog-inline" onSubmit={async event => {
         event.preventDefault();

@@ -246,3 +246,10 @@
 .add-account-method small, .add-account-hint { font-size: 12px; line-height: 1.5; color: var(--muted); font-weight: 400; }
 .add-account-fields { display: grid; gap: 12px; }
 .add-account-fields label { margin: 0; }
+
+.account-dialog { overflow-x: hidden; }
+.account-dialog-section { position: relative; }
+.account-dialog-section h3 { display: flex; align-items: center; gap: 6px; }
+.account-dialog .info-tip { position: static; text-transform: none; letter-spacing: 0; }
+.account-dialog .info-tip .popover-content { top: auto; left: 0; right: 0; width: auto; margin-top: 28px; }
+.run-command-button .recommended { font-size: 11px; color: var(--accent); background: #ffffff0a; border-radius: 4px; padding: 2px 6px; }
