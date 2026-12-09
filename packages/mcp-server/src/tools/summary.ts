@@ -1,12 +1,14 @@
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { z } from 'zod';
 import { localDaemonRequest, localDaemonToolError } from '../localDaemon.js';
+import { NO_ACTIVE_TURN, turnRequestId, turnToolsEnabled } from '../turnIds.js';
 
 export function registerSummaryTools(server: McpServer) {
-  const requestId = process.env.LUCIDITY_SUMMARY_REQUEST_ID;
-  if (!requestId) return;
+  if (!turnToolsEnabled('summary')) return;
   const call = async (body: object) => {
     try {
+      const requestId = turnRequestId('summary');
+      if (!requestId) return localDaemonToolError(new Error(NO_ACTIVE_TURN));
       return { content: [{ type: 'text' as const, text: JSON.stringify(await localDaemonRequest('worktrees', { ...body, requestId })) }] };
     } catch (error) {
       return localDaemonToolError(error);

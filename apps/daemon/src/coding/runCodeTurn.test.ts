@@ -1097,6 +1097,13 @@ test('title suggestions use the current coding turn without appearing in chat or
       { type: 'delta', text: 'Fixed.' }, { type: 'done', text: 'Fixed.', sessionId: 'session' },
     ];
     const executor = fakeExecutor([events, events]);
+    const published: Array<{ title: string; summary: string }> = [];
+    const stream = executor.runStream!.bind(executor);
+    executor.runStream = (input) => {
+      const file = JSON.parse(readFileSync(input.mcp!.configPath, 'utf8')).mcpServers.lucidity.env.LUCIDITY_TURN_IDS_FILE;
+      published.push(JSON.parse(readFileSync(file, 'utf8')));
+      return stream(input);
+    };
     const configPath = join(baseDir, 'mcp.json');
     writeFileSync(configPath, JSON.stringify({ mcpServers: { lucidity: { env: { LUCIDITY_WORKTREE_TOOLS: '1', LUCIDITY_RECALL_CONFIG_PATH: '' } } } }));
     const frames: any[] = [];
@@ -1107,7 +1114,10 @@ test('title suggestions use the current coding turn without appearing in chat or
     assert.equal(executor.calls.length, 1);
     assert.match(executor.calls[0]!.userPrompt, /quietly call suggest_worktree_title/);
     const env = JSON.parse(readFileSync(executor.calls[0]!.mcp!.configPath, 'utf8')).mcpServers.lucidity.env;
-    assert.equal(env.LUCIDITY_TITLE_REQUEST_ID, UUID);
+    assert.equal(env.LUCIDITY_TITLE_TOOLS, '1');
+    assert.equal(env.LUCIDITY_SUMMARY_TOOLS, '1');
+    assert.deepEqual(published[0], { title: UUID, summary: UUID });
+    assert.deepEqual(JSON.parse(readFileSync(env.LUCIDITY_TURN_IDS_FILE, 'utf8')), { title: '', summary: '' }, 'finished turns clear their ids');
     assert.equal(frames.some(frame => frame.name?.includes('suggest_worktree_title')), false);
     assert.equal(frames.filter(frame => frame.type === 'tool_call').length, 2);
     assert.equal(frames.find(frame => frame.type === 'done')?.text, 'Fixed.');
@@ -1117,10 +1127,38 @@ test('title suggestions use the current coding turn without appearing in chat or
     assert.match(executor.calls[1]!.userPrompt, /quietly call get_summary_context/);
     assert.match(executor.calls[1]!.userPrompt, /Current plan data: none/);
     const mainEnv = JSON.parse(readFileSync(executor.calls[1]!.mcp!.configPath, 'utf8')).mcpServers.lucidity.env;
-    assert.equal(mainEnv.LUCIDITY_SUMMARY_REQUEST_ID, UUID);
-    assert.equal(mainEnv.LUCIDITY_TITLE_REQUEST_ID, '');
+    assert.equal(mainEnv.LUCIDITY_SUMMARY_TOOLS, '1');
+    assert.equal(mainEnv.LUCIDITY_TITLE_TOOLS, '');
+    assert.deepEqual(published[1], { title: '', summary: UUID });
     assert.equal(frames.some(frame => /get_summary_context|update_summary/.test(frame.name ?? '')), false);
-    assert.equal(JSON.parse(readFileSync(configPath, 'utf8')).mcpServers.lucidity.env.LUCIDITY_TITLE_REQUEST_ID, undefined, 'the worker scope never mutates the base config');
+    assert.equal(JSON.parse(readFileSync(configPath, 'utf8')).mcpServers.lucidity.env.LUCIDITY_TITLE_TOOLS, undefined, 'the worker scope never mutates the base config');
+  } finally { rmSync(repo, { recursive: true, force: true }); rmSync(baseDir, { recursive: true, force: true }); }
+});
+
+test('a worktree conversation keeps one MCP configuration while each turn publishes its own ids', async () => {
+  const repo = initRepo(), baseDir = mkdtempSync(join(tmpdir(), 'lucid-stable-mcp-'));
+  try {
+    const done = [{ type: 'done' as const, text: 'Done.', sessionId: 'session' }];
+    const executor = fakeExecutor([done, done, done]);
+    const published: Array<{ title: string; summary: string }> = [];
+    const stream = executor.runStream!.bind(executor);
+    executor.runStream = (input) => {
+      const env = JSON.parse(readFileSync(input.mcp!.configPath, 'utf8')).mcpServers.lucidity.env;
+      published.push(JSON.parse(readFileSync(env.LUCIDITY_TURN_IDS_FILE, 'utf8')));
+      return stream(input);
+    };
+    const mcp = buildCodingMcpConfig({ apiKey: 'test', apiUrl: 'https://fixture.invalid', repos: [], repoRoots: [],
+      capabilities: { memory: true } } as unknown as DaemonConfig, baseDir);
+    const deps = { mcp, repos: [{ id: 'repo', path: repo }], executor, send: () => {}, baseDir,
+      prepareWorkspace: async () => ({ path: repo, branch: 'main', mode: 'worktree' as const }) };
+    const ids = ['0190bd5e-6c3f-7abc-8def-000000002001', '0190bd5e-6c3f-7abc-8def-000000002002'];
+    for (const id of ids) await runCodeTurn({ id, workerId: UUID, repoId: 'repo', prompt: 'Keep going' }, deps);
+    await runCodeTurn({ id: '0190bd5e-6c3f-7abc-8def-000000002003', workerId: UUID, repoId: 'repo', prompt: '/compact', resume: 'session' }, deps);
+    const [first, second, command] = executor.calls.map(call => call.mcp!.configPath);
+    assert.equal(first, second, 'a changed configuration would close the warm provider session');
+    assert.equal(first, command, 'a command turn must not change it either');
+    assert.deepEqual(published, [{ title: ids[0], summary: ids[0] }, { title: ids[1], summary: ids[1] }, { title: '', summary: '' }],
+      'a command turn has no title or summary id, so those tools refuse it');
   } finally { rmSync(repo, { recursive: true, force: true }); rmSync(baseDir, { recursive: true, force: true }); }
 });
 

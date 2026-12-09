@@ -33,14 +33,19 @@ async function connect(
     recallConfig?: string;
     recallRepoId?: string;
     worktrees?: boolean;
-    titleRequestId?: string;
-    summaryRequestId?: string;
-    memoryRequestId?: string;
+    /** Register the title or summary tools, as the daemon does for a whole conversation. */
+    titleTools?: boolean;
+    summaryTools?: boolean;
+    /** The ids of the turn running now, as the daemon publishes them in the turn-ids file. */
+    turn?: { title?: string; summary?: string };
     agentSourceId?: string;
     clientName?: string;
   } = {},
 ) {
   const root = mkdtempSync(join(tmpdir(), 'lucidity-mcp-'));
+  const turnIdsFile = join(root, 'turn-ids.json');
+  const publishTurn = (turn: { title?: string; summary?: string }) => writeFileSync(turnIdsFile, JSON.stringify(turn));
+  publishTurn(options.turn ?? {});
   const client = new Client({
     name: options.clientName ?? 'lucidity-mcp-test',
     version: '1.0.0',
@@ -69,9 +74,9 @@ async function connect(
       LUCIDITY_RECALL_CONFIG_PATH: options.recallConfig ?? '',
       LUCIDITY_RECALL_REPO_ID: options.recallRepoId ?? '',
       LUCIDITY_WORKTREE_TOOLS: options.worktrees ? '1' : '',
-      LUCIDITY_TITLE_REQUEST_ID: options.titleRequestId ?? '',
-      LUCIDITY_SUMMARY_REQUEST_ID: options.summaryRequestId ?? '',
-      LUCIDITY_MEMORY_REQUEST_ID: options.memoryRequestId ?? '',
+      LUCIDITY_TURN_IDS_FILE: turnIdsFile,
+      LUCIDITY_TITLE_TOOLS: options.titleTools ? '1' : '',
+      LUCIDITY_SUMMARY_TOOLS: options.summaryTools ? '1' : '',
       LUCIDITY_AGENT_SOURCE_ID: options.agentSourceId ?? '',
       // Never let a test save note versions under the real ~/.lucidity.
       LUCIDITY_NOTE_HISTORY_DIR: join(root, '.note-history'),
@@ -87,7 +92,7 @@ async function connect(
   } catch (error) {
     throw new Error(`MCP startup failed: ${stderr}`, { cause: error });
   }
-  return { client, root };
+  return { client, root, publishTurn };
 }
 
 /** Exercise the exact recipe advertised to orchestration callers, using real MCP envelopes. */
@@ -261,7 +266,7 @@ test('private recall is opt-in and searches then reads sources through stdio', h
   writeFileSync(join(root, 'chat-token'), 'local-token');
   const disabled = await connect(t);
   assert.equal((await disabled.client.listTools()).tools.some(tool => tool.name === 'search_conversations'), false);
-  const enabled = await connect(t, { recallConfig: config, memoryRequestId: 'trusted-turn' });
+  const enabled = await connect(t, { recallConfig: config, turn: { summary: 'trusted-turn' } });
   assert.equal((await enabled.client.listTools()).tools.some(tool => tool.name === 'search_conversations'), true);
   const declarations = (await enabled.client.listTools()).tools;
   for (const name of ['search_conversations', 'search_personal_context', 'recall_project', 'read_memory']) {
@@ -1137,12 +1142,12 @@ test('coding stdio exposes worktree tools only when enabled and forwards lifecyc
     path: '/tmp/checkout', worker_id: create.worker_id, repo_id: 'repo', archived: true, offset: 40 } })).isError);
   assert.deepEqual(bodies.at(-1), { action: 'list', path: '/tmp/checkout', workerId: create.worker_id, repoId: 'repo', archived: true, offset: 40 });
   assert.ok(!(await client.listTools()).tools.some(tool => tool.name === 'suggest_worktree_title'));
-  const scoped = await connect(t, { daemonConfig: config, worktrees: true, titleRequestId: args.request_id });
+  const scoped = await connect(t, { daemonConfig: config, worktrees: true, titleTools: true, turn: { title: args.request_id } });
   assert.ok(!(await scoped.client.callTool({ name: 'suggest_worktree_title', arguments: { title: 'Repair billing checks' } })).isError);
   assert.deepEqual(bodies.at(-1), { action: 'suggest-title', requestId: args.request_id, title: 'Repair billing checks' });
   assert.ok((await scoped.client.callTool({ name: 'suggest_worktree_title', arguments: { title: 'Two\nlines' } })).isError);
   assert.ok(!(await client.listTools()).tools.some(tool => tool.name === 'update_summary'));
-  const summary = await connect(t, { daemonConfig: config, worktrees: true, summaryRequestId: args.request_id });
+  const summary = await connect(t, { daemonConfig: config, worktrees: true, summaryTools: true, turn: { summary: args.request_id } });
   assert.ok(!(await summary.client.callTool({ name: 'get_summary_context', arguments: { offset: 20 } })).isError);
   assert.deepEqual(bodies.at(-1), { action: 'summary-context', offset: 20, requestId: args.request_id });
   const update = { title: 'Delivery', summary: 'You are fixing delivery.', topics: [{ id: null, mergedFrom: [],
@@ -1156,6 +1161,27 @@ test('coding stdio exposes worktree tools only when enabled and forwards lifecyc
   const planUpdate = { mutationId: args.request_id, revision: 0, title: 'Check delivery', request: 'Keep a checklist', upsert: [{ id: 'one', text: 'Verify delivery' }] };
   assert.ok(!(await summary.client.callTool({ name: 'update_worktree_plan', arguments: { update: planUpdate } })).isError);
   assert.deepEqual(bodies.at(-1), { action: 'update-plan', update: planUpdate, requestId: args.request_id });
+
+  // The same server process serves the next turn: it rereads the published id on every call.
+  const next = '0190bd5e-6c3f-7abc-8def-000000001903';
+  scoped.publishTurn({ title: next });
+  assert.ok(!(await scoped.client.callTool({ name: 'suggest_worktree_title', arguments: { title: 'Repair billing checks' } })).isError);
+  assert.deepEqual(bodies.at(-1), { action: 'suggest-title', requestId: next, title: 'Repair billing checks' });
+  summary.publishTurn({ summary: next });
+  assert.ok(!(await summary.client.callTool({ name: 'get_worktree_plan', arguments: {} })).isError);
+  assert.deepEqual(bodies.at(-1), { action: 'plan-context', requestId: next });
+
+  // Between turns, or on a turn that owns no ids, nothing reaches the daemon.
+  const sent = bodies.length;
+  scoped.publishTurn({});
+  summary.publishTurn({ title: next });
+  const refused = [
+    await scoped.client.callTool({ name: 'suggest_worktree_title', arguments: { title: 'Late title' } }),
+    await summary.client.callTool({ name: 'get_summary_context', arguments: {} }),
+    await summary.client.callTool({ name: 'get_worktree_plan', arguments: {} }),
+  ];
+  assert.deepEqual(refused.map(result => result.isError), [true, true, true]);
+  assert.equal(bodies.length, sent);
 
 
 
