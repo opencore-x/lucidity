@@ -255,3 +255,8 @@
 .run-command-button .recommended { font-size: 11px; color: var(--accent); background: #ffffff0a; border-radius: 4px; padding: 2px 6px; }
 .account-dialog-inline :is(input, select), .account-dialog-inline button { box-sizing: border-box; height: 36px; padding-top: 0; padding-bottom: 0; }
 .account-dialog-inline button { flex: none; }
+.account-dialog-options { display: grid; gap: 8px; }
+.account-dialog-option { display: flex; align-items: center; gap: 8px; }
+.account-dialog-option .run-command-button { width: 280px; justify-content: flex-start; }
+.modal .account-dialog-inline label { margin: 0; }
+.modal .account-dialog-inline :is(input, select), .modal .account-dialog-inline button { box-sizing: border-box; height: 36px; }
