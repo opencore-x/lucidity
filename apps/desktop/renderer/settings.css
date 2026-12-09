@@ -195,3 +195,55 @@
 .run-command-button code { font-family: var(--mono, ui-monospace, monospace); }
 .run-command-button:hover:not(:disabled) { background: var(--surface); }
 .run-command-button:disabled { opacity: 0.5; cursor: default; }
+
+.visually-hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+.link-button { background: none; border: 0; padding: 0; color: var(--accent); font: inherit; font-size: 12.5px; cursor: pointer; }
+.link-button:hover:not(:disabled) { text-decoration: underline; }
+.info-tip .popover-trigger { display: inline-flex; padding: 2px; border: 0; background: none; color: var(--muted); cursor: pointer; border-radius: 50%; }
+.info-tip .popover-trigger:hover { color: var(--text); }
+.info-tip .popover-content { right: auto; left: -8px; width: 260px; padding: 9px 11px; font-size: 12px; line-height: 1.55; font-weight: 400; color: var(--muted); }
+.provider-account-group-heading { align-items: flex-end; gap: 12px; padding-bottom: 10px; }
+.provider-account-group-heading p { margin: 3px 0 0; font-size: 12px; color: var(--muted); }
+.add-account-button { display: inline-flex; align-items: center; gap: 6px; padding: 6px 11px; font-size: 12.5px; }
+.provider-accounts-table { width: 100%; border-collapse: collapse; }
+.provider-accounts-table th { text-align: left; font-size: 11px; font-weight: 500; color: var(--muted); padding: 8px 10px 6px 0; text-transform: uppercase; letter-spacing: 0.04em; }
+.provider-accounts-table td { padding: 12px 10px 12px 0; border-top: 1px solid var(--line); vertical-align: top; min-width: 0; }
+.provider-accounts-table tbody tr { cursor: pointer; }
+.provider-accounts-table tbody tr:hover { background: #ffffff06; }
+.provider-accounts-table .provider-account-copy { display: grid; gap: 3px; flex: none; }
+.provider-account-open { justify-self: start; background: none; border: 0; padding: 0; color: var(--text); font: inherit; font-size: 14px; font-weight: 550; cursor: pointer; text-align: left; }
+.provider-account-open:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; border-radius: 3px; }
+.provider-account-sub { display: block; margin-top: 3px; font-size: 12px; color: var(--muted); }
+.provider-account-chevron { width: 28px; text-align: right; color: var(--muted); padding-right: 4px; }
+.provider-account-status[data-status="unknown"] { color: var(--muted); }
+.provider-account-add-row { display: flex; align-items: center; justify-content: center; gap: 8px; width: 100%; padding: 12px; margin-top: 10px; border: 1px dashed var(--line); border-radius: 8px; background: transparent; color: var(--muted); font: inherit; font-size: 13px; cursor: pointer; }
+.provider-account-add-row:hover:not(:disabled) { color: var(--text); border-color: var(--muted); }
+.provider-account-callout { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 12px 20px; padding: 14px 16px; border: 1px solid var(--line); border-radius: 9px; background: var(--surface); font-size: 13px; }
+.provider-account-callout[data-needed="true"] { border-color: color-mix(in srgb, #e6ba87 45%, var(--line)); }
+.provider-account-callout > div:first-child { flex: 1 1 280px; min-width: 0; }
+.provider-account-callout p { margin: 4px 0 0; color: var(--muted); line-height: 1.5; }
+.account-dialog { width: 540px; }
+.account-dialog .modal-body { display: grid; gap: 4px; }
+.account-dialog footer { display: flex; justify-content: flex-end; align-items: center; gap: 8px; }
+.account-dialog footer .danger-text { margin-right: auto; color: #e08a8a; }
+.account-dialog-summary { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; font-size: 12px; color: var(--muted); margin-bottom: 8px; }
+.account-dialog-section { display: grid; gap: 8px; padding: 14px 0; border-top: 1px solid var(--line); }
+.account-dialog-section h3 { font-size: 12px; font-weight: 600; color: var(--muted); text-transform: uppercase; letter-spacing: 0.04em; margin: 0; padding: 0; }
+.account-dialog-section p { margin: 0; }
+.account-dialog-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
+.account-dialog-actions .recommended, .add-account-method em { font-style: normal; font-size: 11px; color: var(--accent); background: #ffffff0a; border-radius: 4px; padding: 2px 6px; }
+.account-dialog-inline { display: flex; align-items: flex-end; gap: 8px; flex-wrap: wrap; }
+.account-dialog-inline label { flex: 1 1 160px; margin: 0; }
+.account-dialog-rule { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 6px 0; }
+.account-dialog-rule span { display: grid; gap: 2px; min-width: 0; }
+.account-dialog-rule small { color: var(--muted); font-size: 12px; }
+.add-account-methods { display: grid; gap: 8px; margin-bottom: 16px; }
+.add-account-method { display: flex; align-items: flex-start; gap: 6px; border: 1px solid var(--line); border-radius: 9px; padding: 11px 12px; }
+.add-account-method[data-selected="true"] { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 7%, transparent); }
+.add-account-method label { flex: 1; flex-direction: row; align-items: flex-start; gap: 10px; margin: 0; cursor: pointer; }
+.add-account-method input[type="radio"] { width: auto; margin-top: 3px; flex: none; }
+.add-account-method label > span { display: grid; gap: 4px; min-width: 0; }
+.add-account-method strong { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; font-size: 13px; font-weight: 550; }
+.add-account-method small, .add-account-hint { font-size: 12px; line-height: 1.5; color: var(--muted); font-weight: 400; }
+.add-account-fields { display: grid; gap: 12px; }
+.add-account-fields label { margin: 0; }
