@@ -1,7 +1,7 @@
 /** The renderer never receives filesystem or process handles. */
 import type { DesktopCommand } from './commands.js';
 import type { ConversationOverviewState, ConversationSource, ConversationSourceResult } from '@lucidity/shared';
-import type { AgentModelOption, ComputerPresence, TerminalOutput, ImagePreview, HarnessImage, HarnessFile, WorktreeOperation, ShellCommand } from '@lucidity/shared';
+import type { AgentModelOption, ComputerPresence, TerminalOutput, ImagePreview, HarnessImage, HarnessFile, WorktreeOperation, ShellCommand, ProviderRetry } from '@lucidity/shared';
 import type { ToolMark } from '@lucidity/shared/chat-activity';
 import type { TaskRequests } from './taskService.js';
 import type { NotesRequests } from './notesService.js';
@@ -40,6 +40,8 @@ export interface Message {
   at?: number;
   live?: boolean;
   compacting?: boolean;
+  /** The provider is retrying a failed request; shown under the orb until the turn moves on. */
+  retrying?: ProviderRetry;
   startedAt?: number;
   finishedAt?: number;
   stopped?: boolean;

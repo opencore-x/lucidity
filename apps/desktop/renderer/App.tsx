@@ -1446,7 +1446,7 @@ export function App({ accountId, active = true, modeSwitcher, personalContent, o
                             requestAnimationFrame(() => { if (activeWorkspace.current === ws.id) textarea.current?.focus(); });
                           }}><Tag size={13} aria-hidden="true" />Tag</button>
                         </div>}
-                        {message.live && content === 'conversation' && <ChatActivity startedAt={message.startedAt} compacting={message.compacting} tools={message.tools || []} hasText={!!message.text} paused={ws.status === 'needs-approval'} />}
+                        {message.live && content === 'conversation' && <ChatActivity startedAt={message.startedAt} compacting={message.compacting} retrying={message.retrying} tools={message.tools || []} hasText={!!message.text} paused={ws.status === 'needs-approval'} />}
                         {!message.live && !!message.tools?.length && <div className="tool-summary">{toolLineLabel(message.tools, false)}</div>}
                         {!message.live && message.startedAt !== undefined && message.finishedAt !== undefined && <div className="tool-summary">{formatElapsed(turnElapsedSeconds(message)!)}</div>}
                         {message.changes && <div className="message-change-stat" role="group" aria-label="Code changes">

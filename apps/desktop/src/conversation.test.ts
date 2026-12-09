@@ -253,6 +253,22 @@ test('image-only messages show attachments without generated text before and aft
   assert.deepEqual(correction.images, [{ requestId: first, steeringId: second, index: 0 }]);
 });
 
+test('a provider retry shows while it is the latest thing to happen and not after', () => {
+  const running = [{ seq: 1, type: 'queue_state', state: 'running' }];
+  const retry = (seq: number, attempt: number) => ({ seq, type: 'retry', attempt, maxRetries: 10, retryInMs: 39_000, kind: 'connection', provider: 'claude' });
+  const latest = (frames: Record<string, unknown>[], terminated = false) => conversationView('workspace', [run(frames, terminated)]).messages.at(-1);
+  assert.deepEqual(latest([...running, retry(2, 7), retry(3, 8)])?.retrying,
+    { attempt: 8, maxRetries: 10, retryInMs: 39_000, kind: 'connection', provider: 'claude' });
+  // A progress check or queue update in the middle does not mean the retry ended.
+  assert.equal(latest([...running, retry(2, 8), { seq: 3, type: 'queue_state', state: 'running' }])?.retrying?.attempt, 8);
+  // Output, a result or the turn ending does.
+  assert.equal(latest([...running, retry(2, 8), { seq: 3, type: 'delta', text: 'Back.' }])?.retrying, undefined);
+  assert.equal(latest([...running, retry(2, 8), { seq: 3, type: 'tool_call', name: 'Read', phase: 'start' }])?.retrying, undefined);
+  assert.equal(latest([...running, retry(2, 8), { seq: 3, type: 'error', message: 'Gave up.' }], true)?.retrying, undefined);
+  // A frame this build cannot read is ignored.
+  assert.equal(latest([...running, { seq: 2, type: 'retry', attempt: 'eight' }])?.retrying, undefined);
+});
+
 test('compaction is projected for a running turn and never left on a finished reply', () => {
   const frames = [{ seq: 1, type: 'queue_state', state: 'running' }, { seq: 2, type: 'compaction', phase: 'start' }];
   assert.equal(conversationView('workspace', [run(frames)]).messages.at(-1)?.compacting, true);

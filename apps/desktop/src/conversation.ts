@@ -1,4 +1,4 @@
-import { ChatAttachmentSchema, withAttachment, applyTurnTiming, PROVIDER_ERROR_KINDS, DecisionSetSchema, withDecisions, type DecisionSet } from '@lucidity/shared';
+import { ChatAttachmentSchema, withAttachment, applyTurnTiming, PROVIDER_ERROR_KINDS, DecisionSetSchema, withDecisions, providerRetryFromFrame, type DecisionSet, type ProviderRetry } from '@lucidity/shared';
 import { sessionProvider, type HarnessImage, type WorkspaceRun, type WorkspaceSnapshot } from '@lucidity/shared';
 import type { ToolMark } from '@lucidity/shared/chat-activity';
 import type { Approval, Message, Provider, QueuedPrompt, TurnStatus } from './protocol.js';
@@ -114,6 +114,7 @@ export function conversationView(workspaceId: string, runs: ConversationRun[], l
     let providerError = false;
     let timing: import('@lucidity/shared').TurnTiming = {};
     let compacting = false;
+    let retry: ProviderRetry | undefined;
     let changes: Message['changes'];
     let queueAction: unknown, freshStart = false, interrupted = false;
     const pending = new Map<string, Approval>();
@@ -145,6 +146,9 @@ export function conversationView(workspaceId: string, runs: ConversationRun[], l
         provider = sessionProvider(resume) ?? provider;
       }
       timing = applyTurnTiming(timing, frame);
+      // The provider is retrying until something else happens. Bookkeeping frames don't end it.
+      if (frame.type === 'retry') retry = providerRetryFromFrame(frame);
+      else if (!['queue_state', 'coding_progress', 'accepted', 'session'].includes(String(frame.type))) retry = undefined;
       if (frame.type === 'accepted') {
         const refs = ChatAttachmentSchema.array().safeParse(frame.attachments);
         if (refs.success) userAttachments = refs.data.reduce((all, attachment) => withAttachment(all, attachment), userAttachments ?? []);
@@ -213,6 +217,7 @@ export function conversationView(workspaceId: string, runs: ConversationRun[], l
       messages.push(...segments);
       if (!waiting && queueAction !== 'steer') messages.push({ id: `${run.requestId}:reply`, role: 'assistant', text, ...(attachments.length ? { attachments, attachmentRequestId: run.requestId } : {}), ...(decisions.length ? { decisions } : {}), provider, at, ...timing, canReply: run.terminated && !!text.trim(),
         compacting: !run.terminated && state === 'running' && compacting,
+        ...(retry && !run.terminated && state === 'running' ? { retrying: retry } : {}),
         live: !run.terminated && state === 'running', stopped: state === 'cancelled', tools, changes });
       if (failure) messages.push({ id: `${run.requestId}:error`, role: 'notice', text: failure, at, ...(failureInfo ? { failure: failureInfo, provider } : {}) });
       if (freshStart) messages.push({ id: `${run.requestId}:fresh`, role: 'notice', text: 'The provider started a new conversation without its previous session memory.', at });
