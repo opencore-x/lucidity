@@ -6,6 +6,8 @@ export interface SecretStore {
   get(name: string): Promise<string | undefined>;
   set(name: string, value: string): Promise<void>;
   delete(name: string): Promise<void>;
+  /** Where values end up, for telling the user. */
+  readonly kind?: 'keychain' | 'file';
 }
 
 const NAME = /^[a-z0-9-]{1,64}$/;
@@ -30,6 +32,7 @@ export function keychainSecretStore(service: string): SecretStore {
     child.stdin.end(`${command}\n`);
   });
   return {
+    kind: 'keychain',
     get: name => { checkName(name); return find(name); },
     async set(name, value) {
       checkName(name); checkValue(value);
@@ -46,6 +49,7 @@ export function keychainSecretStore(service: string): SecretStore {
 export function fileSecretStore(directory: string): SecretStore {
   const file = (name: string) => join(directory, name);
   return {
+    kind: 'file',
     async get(name) {
       checkName(name);
       try { return (await readFile(file(name), 'utf8')).trim() || undefined; }

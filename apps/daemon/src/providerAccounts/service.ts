@@ -2,7 +2,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { execFile } from 'node:child_process';
 import { homedir } from 'node:os';
 import { ClaudeAgentExecutor, CodexRpc, initializeCodex, claudeLoginBinary, isolatedClaudeEnv } from '@lucidity/runtime';
-import { ProviderAccountCommandSchema, type ProviderAccountCommand, type ProviderAccountsView, type ProviderAccount } from '@lucidity/shared';
+import { ProviderAccountCommandSchema, TOKEN_IDENTITY_LABEL, type ProviderAccountCommand, type ProviderAccountsView, type ProviderAccount } from '@lucidity/shared';
 import { ProviderAccountStore, AccountPolicyError } from './store.js';
 import { spawnLoginPty, firstUrl, tail, stripTerminalCodes, type LoginSpawn } from './loginPty.js';
 import { findToken, redactTokens, isPastedToken } from './claudeToken.js';
@@ -21,7 +21,8 @@ export interface LoginIO {
 }
 /** Where the long-lived token lives. The service never sees it outside the sign-in that produced it. */
 export interface TokenVault {
-  save(id: string, token: string, pasted?: boolean): Promise<void>; clear(id: string): Promise<void>;
+  save(id: string, token: string, pasted?: boolean, createdAt?: number): Promise<void>; clear(id: string): Promise<void>;
+  readonly storage?: 'keychain' | 'file';
   info(id: string): { savedAt: number; expiresAt?: number } | undefined; get(id: string): string | undefined;
 }
 export interface AccountDriver {
@@ -42,13 +43,16 @@ export class ProviderAccountService {
     const accounts = view.accounts.map((account): ProviderAccount => {
       const { provider, id } = account;
       const held = provider === 'claude' ? this.tokens?.info(id) : undefined;
-      if (held) account = { ...account, ...(held.expiresAt !== undefined ? { tokenExpiresAt: held.expiresAt } : {}), ...(held.savedAt ? { tokenSavedAt: held.savedAt } : {}) };
+      if (held) account = { ...account, ...(held.expiresAt !== undefined ? { tokenExpiresAt: held.expiresAt } : {}), ...(held.savedAt ? { tokenSavedAt: held.savedAt } : {}), tokenStorage: this.tokens?.storage ?? 'file' };
       if (id !== 'current' || !this.inspected.has(provider) || this.signingIn(provider, id)) return account;
       const identity = this.inspected.get(provider);
       const bound = this.store.get(provider, id).identityKey;
       if (identity === undefined) return { ...account, status: 'unknown' as const };
-      if (!identity || (bound && bound !== identity.key)) return { ...account, status: 'sign-in-needed' as const };
-      return { ...account, status: 'signed-in' as const, identity: identity.label, plan: identity.plan };
+      const byToken = isTokenIdentity(identity);
+      // A token cannot say whose it is, so it is not held to the account the computer was first signed in to.
+      if (!identity || (!byToken && bound && bound !== identity.key)) return { ...account, status: 'sign-in-needed' as const };
+      // A token the computer is using but never stored lives in its config file.
+      return { ...account, ...(byToken && !held ? { tokenStorage: 'config' as const } : {}), status: 'signed-in' as const, identity: identity.label, plan: identity.plan };
     });
     const profiles = (['claude', 'codex'] as const).flatMap(provider => discoverProfiles(provider,
       view.accounts.filter(a => a.provider === provider).map(a => this.store.directory(provider, a.id))).map(profile => ({ provider, ...profile })));
@@ -103,9 +107,12 @@ export class ProviderAccountService {
       if (command.action === 'saveToken') {
         if (!isPastedToken(command.token)) throw new Error('That does not look like a Claude token. It starts with sk-ant-.');
         // Check it before keeping it, so a wrong paste never replaces a working sign-in.
-        const identity = await this.driver.check('claude', this.store.directory('claude', id), id === 'current', command.token).catch(error => { console.error('[provider-accounts] token check failed:', error instanceof Error ? redactTokens(error.message) : 'unknown'); return null; });
-        if (!identity) throw new Error('Claude did not accept that token.');
-        await this.tokens.save(id, command.token, true);
+        const identity = await this.driver.check('claude', this.store.directory('claude', id), id === 'current', command.token).catch(error => {
+          console.error('[provider-accounts] token check failed:', error instanceof Error ? redactTokens(error.message) : 'unknown');
+          throw new Error('Could not reach Claude to check that token. Try again in a moment.');
+        });
+        if (!identity) throw new Error('Claude rejected that token. Check that you copied all of it, or create a new one.');
+        await this.tokens.save(id, command.token, true, command.createdAt);
       } else await this.tokens.clear(id);
       await this.reset('claude', id).catch(() => {});
       if (id === 'current') { this.inspected.delete('claude'); this.inspecting.delete('claude'); await this.inspectCurrent('claude'); }
@@ -192,6 +199,8 @@ export async function claudeTokenAccepted(binary: string, token: string, signal?
   throw new Error('Claude could not be reached to check the token.');
 }
 
+function isTokenIdentity(identity: AccountIdentity | null | undefined) { return !!identity && identity.key.startsWith('["token"'); }
+
 function providerPlan(value: unknown) {
   if (typeof value !== 'string') return undefined;
   const plan = value.trim();
@@ -211,7 +220,7 @@ export function nativeAccountDriver(oauthToken?: string | (() => string | undefi
             // A long-lived token can run Claude without being allowed to read the profile, and Claude reports a made-up token the same way.
             // One small request is the only thing that tells them apart.
             if (!(await claudeTokenAccepted(claudeLoginBinary(), effective))) return null;
-            return { key: JSON.stringify(['token', createHash('sha256').update(effective).digest('hex').slice(0, 16)]), label: 'One-year token', plan: providerPlan(account.subscriptionType) };
+            return { key: JSON.stringify(['token', createHash('sha256').update(effective).digest('hex').slice(0, 16)]), label: TOKEN_IDENTITY_LABEL, plan: providerPlan(account.subscriptionType) };
           }
           if (!account.email) throw new Error('Provider did not identify this account.');
           return { key: JSON.stringify([account.email.toLowerCase(), account.organization ?? '']), label: [account.email, account.organization].filter(Boolean).join(' · '), plan: providerPlan(account.subscriptionType) };

@@ -103,7 +103,7 @@ test('a pasted token is checked first, kept with no invented expiry and never ec
   const driver: AccountDriver = { check: async (_p, _d, _c, held) => accept && held === token ? { key: 'me', label: 'me@example.com' } : null, login: async () => {} };
   const service = new ProviderAccountService(store, driver, async () => {}, vault); t.after(() => service.dispose());
   await assert.rejects(service.command({ action: 'saveToken', accountId: 'current', token: 'not-a-token-at-all-really' }), /sk-ant-/);
-  await assert.rejects(service.command({ action: 'saveToken', accountId: 'current', token }), error => error instanceof Error && /did not accept/.test(error.message) && !error.message.includes(token));
+  await assert.rejects(service.command({ action: 'saveToken', accountId: 'current', token }), error => error instanceof Error && /rejected that token/.test(error.message) && !error.message.includes(token));
   assert.equal(vault.get('current'), undefined);
   accept = true;
   await service.command({ action: 'saveToken', accountId: 'current', token });
@@ -116,4 +116,13 @@ test('a token sign-in is refused for Codex', async t => {
   const store = fixture(t);
   const service = new ProviderAccountService(store, { check: async () => null, login: async () => {} }, async () => {}, memoryVault()); t.after(() => service.dispose());
   await assert.rejects(service.command({ action: 'login', provider: 'codex', accountId: 'current', method: 'token' }), /only available for Claude/);
+});
+
+test('a token that cannot be checked is reported as unreachable, not rejected', async t => {
+  const store = fixture(t);
+  const vault = memoryVault();
+  const driver: AccountDriver = { check: async () => { throw new Error('offline'); }, login: async () => {} };
+  const service = new ProviderAccountService(store, driver, async () => {}, vault); t.after(() => service.dispose());
+  await assert.rejects(service.command({ action: 'saveToken', accountId: 'current', token }), /Could not reach Claude/);
+  assert.equal(vault.get('current'), undefined);
 });

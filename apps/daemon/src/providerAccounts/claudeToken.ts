@@ -30,11 +30,15 @@ export class ClaudeTokenVault {
       this.apply(id, token);
     }));
   }
-  async save(id: string, token: string, pasted = false): Promise<void> {
-    const [tokenName, savedName] = this.names(id), savedAt = this.now();
+  /** Where tokens are kept, for telling the user. */
+  get storage(): 'keychain' | 'file' { return this.secrets.kind ?? 'file'; }
+  /** A pasted token whose creation date the user gave counts as created then, so its expiry is known. */
+  async save(id: string, token: string, pasted = false, createdAt?: number): Promise<void> {
+    const [tokenName, savedName] = this.names(id), savedAt = pasted && createdAt !== undefined ? Math.min(createdAt, this.now()) : this.now();
+    const expiryKnown = !pasted || createdAt !== undefined;
     await this.secrets.set(tokenName, token);
-    await this.secrets.set(savedName, pasted ? `${savedAt}:pasted` : String(savedAt));
-    this.held.set(id, { token, savedAt, pasted });
+    await this.secrets.set(savedName, expiryKnown ? String(savedAt) : `${savedAt}:pasted`);
+    this.held.set(id, { token, savedAt, pasted: !expiryKnown });
     this.apply(id, token);
   }
   async clear(id: string): Promise<void> {

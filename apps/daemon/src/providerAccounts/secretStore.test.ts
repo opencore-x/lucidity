@@ -71,3 +71,17 @@ test('a token is found whole and hidden even while it is half printed', () => {
   assert.equal(redactTokens(`token ${token} done`), 'token [token hidden] done');
   assert.equal(redactTokens('half sk-ant-oat01-bbbb'), 'half [token hidden]');
 });
+
+test('a pasted token with a creation date expires a year after it, and never in the future', async () => {
+  const data = new Map<string, string>();
+  const secrets: SecretStore = { kind: 'file', get: async n => data.get(n), set: async (n, v) => { data.set(n, v); }, delete: async n => { data.delete(n); } };
+  const vault = new ClaudeTokenVault(secrets, () => {}, () => 10_000_000);
+  assert.equal(vault.storage, 'file');
+  await vault.save('current', `sk-ant-oat01-${'a'.repeat(80)}`, true, 4_000_000);
+  assert.deepEqual(vault.info('current'), { savedAt: 4_000_000, expiresAt: 4_000_000 + TOKEN_LIFETIME_MS });
+  await vault.save('current', `sk-ant-oat01-${'a'.repeat(80)}`, true, 99_000_000);
+  assert.equal(vault.info('current')?.savedAt, 10_000_000);
+  const restarted = new ClaudeTokenVault(secrets);
+  await restarted.load(['current']);
+  assert.equal(restarted.info('current')?.expiresAt, 10_000_000 + TOKEN_LIFETIME_MS);
+});
