@@ -265,3 +265,4 @@
 .account-dialog-option::before { content: counter(option) "."; width: 16px; flex: none; color: var(--muted); font-size: 13px; font-variant-numeric: tabular-nums; }
 .account-dialog-option .run-command-button { width: 250px; }
 .account-dialog-option .recommended { flex: none; white-space: nowrap; font-size: 10px; padding: 1px 5px; }
+.run-command-button[data-recommended="true"] { border-color: #e6ba87; }
