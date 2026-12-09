@@ -260,3 +260,8 @@
 .account-dialog-option .run-command-button { width: 280px; justify-content: flex-start; }
 .modal .account-dialog-inline label { margin: 0; }
 .modal .account-dialog-inline :is(input, select), .modal .account-dialog-inline button { box-sizing: border-box; height: 36px; }
+.account-dialog-options { counter-reset: option; }
+.account-dialog-option { counter-increment: option; }
+.account-dialog-option::before { content: counter(option) "."; width: 16px; flex: none; color: var(--muted); font-size: 13px; font-variant-numeric: tabular-nums; }
+.account-dialog-option .run-command-button { width: 250px; }
+.account-dialog-option .recommended { flex: none; white-space: nowrap; font-size: 10px; padding: 1px 5px; }
