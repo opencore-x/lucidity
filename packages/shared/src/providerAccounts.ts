@@ -13,8 +13,12 @@ export const ProviderAccountSchema = z.object({
   tokenExpiresAt: z.number().optional(),
   /** When a token was saved, for tokens whose expiry is not known, such as ones pasted in. */
   tokenSavedAt: z.number().optional(),
+  /** Where the computer keeps the token this account uses. `config` means a plain config file rather than secure storage. */
+  tokenStorage: z.enum(['keychain', 'file', 'config']).optional(),
 });
 export type ProviderAccount = z.infer<typeof ProviderAccountSchema>;
+/** What a computer reports as the identity of an account that signs in with a token, because Claude shares no email for those. */
+export const TOKEN_IDENTITY_LABEL = 'Signed in with a token';
 export const ProviderAccountRuleSchema = z.object({
   scope: z.enum(['organization', 'repository']),
   target: z.string().trim().min(1).max(300),
@@ -34,7 +38,7 @@ export const ProviderAccountCommandSchema = z.discriminatedUnion('action', [
   z.object({ action: z.literal('check'), provider, accountId: ProviderAccountIdSchema }),
   z.object({ action: z.literal('login'), provider, accountId: ProviderAccountIdSchema, method: z.enum(['signin', 'token']).optional() }),
   z.object({ action: z.literal('clearToken'), accountId: ProviderAccountIdSchema.optional() }),
-  z.object({ action: z.literal('saveToken'), accountId: ProviderAccountIdSchema, token: z.string().trim().min(20).max(500) }),
+  z.object({ action: z.literal('saveToken'), accountId: ProviderAccountIdSchema, token: z.string().trim().min(20).max(500), /** When the pasted token was created, if the user knows, so its expiry can be shown. */ createdAt: z.number().int().positive().optional() }),
   z.object({ action: z.literal('cancel'), loginId: z.string().uuid() }),
   z.object({ action: z.literal('input'), loginId: z.string().uuid(), data: z.string().min(1).max(4000) }),
   z.object({ action: z.literal('route'), revision: z.number().int().nonnegative(), routing: ProviderAccountsRoutingSchema }),
