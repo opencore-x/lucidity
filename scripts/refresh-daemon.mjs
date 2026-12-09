@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 import { spawn } from 'node:child_process';
-import { existsSync } from 'node:fs';
+import { existsSync, realpathSync, renameSync, writeFileSync } from 'node:fs';
+import { homedir } from 'node:os';
 import { fileURLToPath } from 'node:url';
 import { dirname, join } from 'node:path';
 import { firstErrorLine, workspaceBuild } from './refresh-build.mjs';
@@ -14,8 +15,12 @@ Optional: --protect SLOT (repeatable), --reference-file FILE (repeatable),
           --adopt-rollback-receipt FILE (completed legacy activation receipt).
 Refresh builds every package the daemon bundles, packs this checkout, prepares an
 isolated content-addressed installation, drains work, verifies activation, retains
-rollback, then cleans. A failure ends with the first real error and a non-zero exit.
-Leave the checkout alone while it packs: a change is reported by file name.
+rollback, then cleans. It ends with "daemon <installation> active, pid <pid>", or
+with the first real error and a non-zero exit. Leave the checkout alone while it packs:
+a change is reported by file name.
+If activation is cut off by its own restart (a shell started by the daemon is ended with
+it), run pnpm daemon:reload again from a new session: it finishes the earlier activation
+first. --prepare-only never restarts anything.
 Legacy daemons without the drain API are prepared only; stop the service after
 finishing work once, then run --activate. No kickstart of stale code is used.`);
   process.exit(0);
@@ -43,12 +48,25 @@ function build() {
   return run(command, argv, 'build');
 }
 
+/** Where a later run can learn why this one stopped. Written without the store lease, which is
+ * only held once the daemon's own code is running; a failure here is advisory text. */
+function rememberFailure(step, message) {
+  try {
+    const metadata = join(realpathSync(join(homedir(), '.lucidity')), 'installations', '.maintenance');
+    if (!existsSync(metadata)) return;
+    const file = join(metadata, 'development-last-failure.json');
+    const temporary = `${file}.${process.pid}.tmp`;
+    writeFileSync(temporary, `${JSON.stringify({ at: new Date().toISOString(), step, message: message.slice(0, 2000) }, null, 2)}\n`, { mode: 0o600 });
+    renameSync(temporary, file);
+  } catch { /* The error below is the record that matters. */ }
+}
+
 try {
   const packs = !args.some(arg => ['--activate', '--inventory', '--cleanup', '--archive'].includes(arg));
   // The refresh code runs from this checkout's build. Pack modes always rebuild; the rest reuse it unless it is missing.
   const built = existsSync(join(root, 'apps/daemon/dist/updates/developmentCli.js'));
   if (packs || !built) {
-    await build();
+    try { await build(); } catch (error) { rememberFailure(error.step ?? 'build', error.message); throw error; }
   }
   const { runDevelopmentRefresh } = await import('../apps/daemon/dist/updates/developmentCli.js');
   await runDevelopmentRefresh(args, root, async () => run('npm', ['run', 'pack:npm'], 'pack'));

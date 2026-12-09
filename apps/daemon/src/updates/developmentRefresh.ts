@@ -1,4 +1,5 @@
 import { join } from 'node:path';
+import { rm } from 'node:fs/promises';
 import { randomUUID } from 'node:crypto';
 import { setTimeout as delay } from 'node:timers/promises';
 import { z } from 'zod';
@@ -14,6 +15,12 @@ const State = z.object({ schema: z.literal(1), active: Slot.optional(), rollback
   verified: z.array(z.object({ slot: Slot, at: z.string().datetime(), source: z.string().max(4096) })).max(100),
 }).strict();
 export type DevelopmentState = z.infer<typeof State>;
+/** Why the last refresh stopped. Kept beside the state, not in it, so another checkout's older
+ * strict reader never sees a field it does not know. */
+const Failure = z.object({ at: z.string().datetime(), step: z.string().max(40), message: z.string().max(2000) });
+export type RefreshFailureRecord = z.infer<typeof Failure>;
+/** Asked to activate with nothing prepared. Not a new failure, so it never replaces the recorded one. */
+export class NothingPrepared extends Error {}
 export type DevelopmentService = {
   /** Returns the selected slot, loaded service PID and exact process/readiness evidence. */
   inspect(): Promise<{ slot: string; loaded: boolean; healthy: boolean; pid?: number }>;
@@ -29,8 +36,25 @@ export type DevelopmentService = {
  * It holds the same store lease from preparation through activation and cleanup. */
 export class DevelopmentRefresh {
   readonly statePath: string;
+  readonly failurePath: string;
   constructor(readonly store: InstallationStore, private service: DevelopmentService, private retryMs = 1000) {
     this.statePath = join(store.metadata, 'development.json');
+    this.failurePath = join(store.metadata, 'development-last-failure.json');
+  }
+  async recordFailure(step: string, error: unknown) {
+    const message = error instanceof Error ? error.message : String(error);
+    await writeMetadata(this.failurePath, { at: new Date().toISOString(), step, message: message.slice(0, 2000) });
+  }
+  async lastFailure(): Promise<RefreshFailureRecord | undefined> {
+    try { return Failure.parse(await readMetadata(this.failurePath)); } catch { return undefined; }
+  }
+  private clearFailure() { return rm(this.failurePath, { force: true }); }
+  /** An activation that started and never reached the end, or a resume that was never confirmed. */
+  async interrupted(): Promise<{ slot: string; phase: string } | undefined> {
+    const { resume, pending } = await this.state();
+    if (resume) return { slot: resume.slot, phase: 'resume' };
+    if (pending && pending.phase !== 'prepared') return { slot: pending.candidate, phase: pending.phase };
+    return undefined;
   }
   async state(): Promise<DevelopmentState> {
     await this.store.assertLocked();
@@ -106,12 +130,21 @@ export class DevelopmentRefresh {
     if (live.healthy) { state.active = live.slot; this.verified(state, live.slot, 'live service readiness'); }
     state.pending = { candidate: runtime.name, previous: live.slot, nonce: randomUUID(), phase: 'prepared' };
     await this.save(state);
+    await this.clearFailure();
     return { runtime, cleanup: before };
   }
   async activate(): Promise<{ state: DevelopmentState; cleanup?: RetentionReport }> {
+    const result = await this.activateNow();
+    await this.clearFailure();
+    return result;
+  }
+  private async activateNow(): Promise<{ state: DevelopmentState; cleanup?: RetentionReport }> {
     const state = await this.state(), pending = state.pending;
     if (!pending) {
-      if (!state.resume) throw new Error('No prepared development refresh');
+      if (!state.resume) {
+        const failed = await this.lastFailure();
+        throw new NothingPrepared(`No prepared development refresh${failed ? `. The last refresh stopped during ${failed.step} at ${failed.at}: ${failed.message}` : ''}`);
+      }
       await this.service.verify(state.resume.slot, state.resume.nonce);
       await this.service.resume(state.resume.nonce);
       delete state.resume; await this.save(state);
