@@ -266,3 +266,14 @@
 .account-dialog-option .run-command-button { width: 250px; }
 .account-dialog-option .recommended { flex: none; white-space: nowrap; font-size: 10px; padding: 1px 5px; }
 .run-command-button[data-recommended="true"] { border-color: #e6ba87; }
+.provider-account-status[data-status="expiring"] { color: #e6ba87; }
+.provider-account-checked { margin: 0; }
+.spin { animation: account-spin 1s linear infinite; }
+@keyframes account-spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .spin { animation: none; } }
+.provider-account-activity { display: flex; align-items: center; gap: 8px; margin: 0; font-size: 12.5px; color: var(--accent); }
+.provider-account-notice { margin: 0; padding: 8px 10px; border-radius: 7px; border: 1px solid color-mix(in srgb, #93c8a8 40%, var(--line)); font-size: 12.5px; color: #93c8a8; background: #93c8a80f; }
+.provider-account-notice[data-tone="warn"] { border-color: color-mix(in srgb, #e6ba87 45%, var(--line)); color: #e6ba87; background: #e6ba870f; }
+.provider-account-steps { margin: 6px 0 4px; padding-left: 20px; font-size: 12.5px; line-height: 1.6; color: var(--muted); }
+.account-dialog-inline label small { color: var(--muted); font-weight: 400; }
+.account-dialog-inline input[type="date"] { color-scheme: dark; }
