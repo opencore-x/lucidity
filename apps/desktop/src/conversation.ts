@@ -211,7 +211,8 @@ export function conversationView(workspaceId: string, runs: ConversationRun[], l
     } else {
       if (run.prompt) messages.push({ id: `${run.requestId}:user`, role: 'user', canReply: run.terminated, replyTo: run.replyTo, ...userContent({ ...run, attachments: userAttachments }, run.requestId), ...(run.agentHandoff ? { text: run.agentHandoff.message, agentHandoff: run.agentHandoff } : {}), at });
       messages.push(...segments);
-      if (!waiting && queueAction !== 'steer') messages.push({ id: `${run.requestId}:reply`, role: 'assistant', text, ...(attachments.length ? { attachments, attachmentRequestId: run.requestId } : {}), ...(decisions.length ? { decisions } : {}), provider, at, ...timing, canReply: run.terminated && !!text.trim(),
+      const nothingProduced = !text && !attachments.length && !decisions.length && !tools.length && !changes;
+      if (!waiting && queueAction !== 'steer' && !(state === 'failed' && failure && nothingProduced)) messages.push({ id: `${run.requestId}:reply`, role: 'assistant', text, ...(attachments.length ? { attachments, attachmentRequestId: run.requestId } : {}), ...(decisions.length ? { decisions } : {}), provider, at, ...timing, canReply: run.terminated && !!text.trim(),
         compacting: !run.terminated && state === 'running' && compacting,
         live: !run.terminated && state === 'running', stopped: state === 'cancelled', tools, changes });
       if (failure) messages.push({ id: `${run.requestId}:error`, role: 'notice', text: failure, at, ...(failureInfo ? { failure: failureInfo, provider } : {}) });

@@ -402,6 +402,16 @@ test('stale snapshots cannot resurrect incoming, generated or steering attachmen
   assert.ok(refs.every(item => item.deleted));
 });
 
+test('a turn that failed before producing anything shows the reason without an empty reply bubble', () => {
+  const reason = 'The previous message failed: Claude is rate limited. This message was not sent. Send it again to retry.';
+  const failed = run([{ seq: 1, type: 'error', code: 'previous_failed', message: reason }], true);
+  const messages = conversationView('workspace', [failed]).messages;
+  assert.equal(messages.some(m => m.role === 'assistant'), false);
+  assert.equal(messages.find(m => m.id.endsWith(':error'))?.text, reason);
+  const partial = run([{ seq: 1, type: 'delta', text: 'Half an answer' }, { seq: 2, type: 'error', message: 'Dropped' }], true);
+  assert.equal(conversationView('workspace', [partial]).messages.find(m => m.role === 'assistant')?.text, 'Half an answer');
+});
+
 test('a classified provider failure keeps its kind and original text for the notice', () => {
   const detail = '{"error":{"message":"Model unavailable.","code":"model_not_found"}}';
   const failed = run([{ seq: 1, type: 'error', message: 'Model unavailable.', kind: 'model_unavailable', detail }], true);
