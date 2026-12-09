@@ -142,20 +142,6 @@ export function ProviderAccountsSettings({ computerId, computerName, connected, 
     {connected && !view && !error && !relayBlocked && <p role="status" className="settings-message">Loading accounts…</p>}
     {!view && connected && (error || relayBlocked) && <button className="quiet-button" disabled={busy} onClick={() => void load()}>Retry</button>}
     {view && active && <>
-      {showCallout && <div className="provider-account-callout" data-needed={needsSignIn}>
-        <div>
-          <strong>{needsSignIn ? `${providerNames[provider]} is not signed in on ${computerName}` : 'Stay signed in for a year'}</strong>
-          <p>{claude
-            ? (tokenSupported ? 'Claude sign-ins expire every few weeks. This creates a one-year token on ' + computerName + ', saves it in the keychain and uses it from now on.' : 'Sign in from here, in a terminal on ' + computerName + '.')
-            : 'Sign in to start using Codex.'}</p>
-        </div>
-        <div className="account-dialog-actions">
-          {claude && tokenSupported && runToken(active.id)}
-          {(needsSignIn || !tokenSupported) && (claude || active.id !== 'current') && <button className="quiet-button" disabled={disabled} onClick={() => void startLogin(active.id)}>
-            {claude ? 'Sign in with your browser' : 'Sign in with ChatGPT'}</button>}
-          {claude && tokenSupported && needsSignIn && <button className="link-button" disabled={disabled} onClick={() => openError({ kind: 'account', id: active.id })}>I already have a token</button>}
-        </div>
-      </div>}
       {logins.map(login => <div key={login.id} role="status" className="provider-account-login" data-state={login.state}>
         <strong>{loginName(login.accountId)} sign-in</strong><p>{login.message}</p>
         {login.state === 'waiting' && login.output !== undefined && <LoginTerminal output={login.output} disabled={!connected || !writable || relayBlocked}
@@ -207,6 +193,20 @@ export function ProviderAccountsSettings({ computerId, computerName, connected, 
         {shown.length === 1 && <button className="provider-account-add-row" disabled={disabled} onClick={() => openError({ kind: 'add' })}>
           <Plus size={14} aria-hidden="true" />Add another {providerNames[provider]} account, for example a work account</button>}
       </section>
+      {showCallout && <div className="provider-account-callout" data-needed={needsSignIn}>
+        <div>
+          <strong>{needsSignIn ? `${providerNames[provider]} is not signed in on ${computerName}` : 'Stay signed in for a year'}</strong>
+          <p>{claude
+            ? (tokenSupported ? 'Claude sign-ins expire every few weeks. This creates a one-year token on ' + computerName + ', saves it in the keychain and uses it from now on.' : 'Sign in from here, in a terminal on ' + computerName + '.')
+            : 'Sign in to start using Codex.'}</p>
+        </div>
+        <div className="account-dialog-actions">
+          {claude && tokenSupported && runToken(active.id)}
+          {(needsSignIn || !tokenSupported) && (claude || active.id !== 'current') && <button className="run-command-button" disabled={disabled} onClick={() => void startLogin(active.id)}>
+            {claude ? 'Sign in with your browser' : 'Sign in with ChatGPT'}</button>}
+          {claude && tokenSupported && needsSignIn && <button className="run-command-button" disabled={disabled} onClick={() => openError({ kind: 'account', id: active.id })}>I already have a token</button>}
+        </div>
+      </div>}
       {dialog?.kind === 'add' && <AddAccountDialog provider={provider} computerName={computerName} suggestedName={nextName} profiles={profiles}
         tokenSupported={tokenSupported} busy={busy} error={error} onSubmit={addAccount} onClose={() => setDialog(null)} />}
       {dialogAccount && <AccountDialog account={dialogAccount} view={view} isDefault={dialogAccount.id === active.id} computerName={computerName}

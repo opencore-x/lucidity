@@ -218,9 +218,8 @@
 .provider-account-status[data-status="unknown"] { color: var(--muted); }
 .provider-account-add-row { display: flex; align-items: center; justify-content: center; gap: 8px; width: 100%; padding: 12px; margin-top: 10px; border: 1px dashed var(--line); border-radius: 8px; background: transparent; color: var(--muted); font: inherit; font-size: 13px; cursor: pointer; }
 .provider-account-add-row:hover:not(:disabled) { color: var(--text); border-color: var(--muted); }
-.provider-account-callout { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 12px 20px; padding: 14px 16px; border: 1px solid var(--line); border-radius: 9px; background: var(--surface); font-size: 13px; }
+.provider-account-callout { display: grid; gap: 12px; margin-top: 16px; padding: 14px 16px; border: 1px solid var(--line); border-radius: 9px; background: var(--surface); font-size: 13px; }
 .provider-account-callout[data-needed="true"] { border-color: color-mix(in srgb, #e6ba87 45%, var(--line)); }
-.provider-account-callout > div:first-child { flex: 1 1 280px; min-width: 0; }
 .provider-account-callout p { margin: 4px 0 0; color: var(--muted); line-height: 1.5; }
 .account-dialog { width: 540px; }
 .account-dialog .modal-body { display: grid; gap: 4px; }
