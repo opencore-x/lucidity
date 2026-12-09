@@ -39,6 +39,14 @@ jobs:
         with:
           node-version: 22
           cache: pnpm
+      # The key covers only the packages desktop is built on, so a desktop-only push
+      # hits it exactly and saves nothing. Any other change restores the newest entry
+      # and turbo rebuilds just the packages that moved.
+      - uses: actions/cache@v4
+        with:
+          path: .turbo/cache
+          key: turbo-types-${{ runner.os }}-${{ hashFiles('pnpm-lock.yaml', 'turbo.json', 'packages/shared/**', 'packages/notes/**', 'packages/decisions/**', 'packages/runtime/**', 'packages/mcp-server/**', 'apps/daemon/**') }}
+          restore-keys: turbo-types-${{ runner.os }}-
       - name: Install the selected workspaces
         run: node .github/install-ci.mjs
       - name: Check types and lint
