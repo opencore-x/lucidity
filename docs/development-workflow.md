@@ -138,6 +138,23 @@ promotion and release wait for the new candidate's actual passing receipt.
 
 ## API, native mobile and OTA releases
 
+The hosted relay checks every room message against its own copy of
+`@lucidity/shared`. A command it does not know is rejected with "This action is not
+supported by the connected relay", and a field added to a command it does know can be
+dropped without any error. The API only deploys from `main`, so ship the API release
+that accepts a new command before, or in the same promotion as, the desktop or mobile
+feature that sends it. A feature merged into `dev` does not work against the hosted
+relay until the next promotion.
+
+To make that visible, a PR that changes a schema the relay validates (the shared files
+that `apps/api/src/room` imports, and the files those import) needs a line in its
+description: `API release: needed` or `API release: not needed`. On PRs into `dev`
+the advisory **API release note** job warns when the line is missing. **Prerelease**
+reads the promotion PR's description the same way and fails its plan job without the
+line, and the job summary lists the files and schema names that changed since `main`,
+so the description can say what the API deploy must carry. After editing the
+description, re-run the failed job; it reads the live text.
+
 Relevant `main` pushes deploy the API only after a passing receipt for that exact
 tree. Deployment downloads the Linux archive from that prerelease run instead of
 building it again. Its directory and `SOURCE_REVISION` retain the tested candidate
