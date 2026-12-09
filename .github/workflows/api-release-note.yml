@@ -1,0 +1,36 @@
+name: API release note
+
+# Advisory: warns on PRs into dev that change a schema the hosted relay validates
+# without saying whether an API release is needed. Prerelease enforces it on main.
+on:
+  pull_request:
+    branches: [dev]
+    types: [opened, synchronize, reopened, edited, ready_for_review]
+    paths:
+      - 'packages/shared/src/**'
+      - 'apps/api/src/room/**'
+      - 'scripts/prerelease/api-release.mjs'
+      - '.github/workflows/api-release-note.yml'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: api-release-note-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  note:
+    name: API release note
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Check for an API release line
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          PR_BODY: ${{ github.event.pull_request.body }}
+        run: node scripts/prerelease/api-release.mjs --advisory
