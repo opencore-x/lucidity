@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import type { WorkspaceRun } from '@lucidity/shared';
-import { conversationView, createConversationProjector, insertConversationOverlays, mergeRun, type ConversationRun } from './conversation.js';
+import { conversationView, createConversationProjector, insertConversationOverlays, liveTranscriptActivity, mergeRun, type ConversationRun } from './conversation.js';
 import { orbStateForTurn, toolLineLabel } from '@lucidity/shared/chat-activity';
 
 test('a linked completion adds a single transcript reply without changing queue state', () => {
@@ -16,6 +16,45 @@ test('a linked completion adds a single transcript reply without changing queue 
 
 const first = '01900000-0000-7000-8000-000000000001', second = '01900000-0000-7000-8000-000000000002';
 const run = (frames: WorkspaceRun['frames'], terminated = false): WorkspaceRun => ({ requestId: first, prompt: 'Started on mobile', frames, terminated });
+
+test('a handoff completion during a live turn stays above newer incoming instructions', () => {
+  const reportId = '01900000-0010-7000-8000-000000000001';
+  const instructionId = '01900000-0020-7000-8000-000000000001';
+  const report: WorkspaceRun = {
+    requestId: reportId, prompt: '', terminated: true,
+    frames: [{ seq: 1, type: 'done', text: 'Worker finished' }],
+    linkedCompletion: { handoffId: second },
+  };
+  const active = run([{ seq: 1, type: 'delta', text: 'Still working' }]);
+  const steered = { ...active, steering: [{ id: instructionId, prompt: 'Use the report', afterSeq: 1 }] };
+  assert.deepEqual(conversationView('workspace', [report, steered]).messages.map(message => message.text),
+    ['Started on mobile', 'Still working', 'Worker finished', 'Use the report', '']);
+});
+
+test('activity follows newer entries without moving live text or duplicating queued follow-ups', () => {
+  const reportId = '01900000-0010-7000-8000-000000000001';
+  const firstFollowUp = '01900000-0020-7000-8000-000000000001';
+  const secondFollowUp = '01900000-0030-7000-8000-000000000001';
+  const active = run([{ seq: 1, type: 'delta', text: 'Still working' }]);
+  const report: WorkspaceRun = {
+    requestId: reportId, prompt: '', terminated: true,
+    frames: [{ seq: 1, type: 'done', text: 'Worker finished' }],
+    linkedCompletion: { handoffId: second },
+  };
+  const followUp = (requestId: string) => ({
+    ...run([{ seq: 1, type: 'queue_state', state: 'queued' }]), requestId, prompt: 'Next message',
+  });
+  const view = conversationView('workspace', [followUp(secondFollowUp), report, active, followUp(firstFollowUp)]);
+  assert.deepEqual(view.queue.map(item => item.id), [firstFollowUp, secondFollowUp]);
+  assert.deepEqual(view.messages.map(message => message.text), ['Started on mobile', 'Still working', 'Worker finished']);
+  assert.deepEqual(liveTranscriptActivity(view.messages), { message: view.messages[1], inline: false });
+  assert.equal(liveTranscriptActivity(conversationView('workspace', [active]).messages)?.inline, true);
+
+  const completed = mergeRun(active, run([{ seq: 2, type: 'done', text: 'Finished' }], true));
+  const settled = conversationView('workspace', [report, completed, followUp(firstFollowUp)]);
+  assert.deepEqual(settled.messages.map(message => message.text), ['Started on mobile', 'Finished', 'Worker finished']);
+  assert.equal(liveTranscriptActivity(settled.messages), undefined);
+});
 
 test('code-result counts arrive after done and survive history replay without keeping the diff', () => {
   const completed = run([{ seq: 1, type: 'done', text: 'Updated the layout.' }], true);
