@@ -215,7 +215,9 @@ work. Measured results belong on task #549; local checks are not hosted savings.
 ## Daemon development refresh and installation retention
 
 Use `pnpm daemon:reload` (maintained `scripts/refresh-daemon.mjs`) for an installed
-macOS development daemon. It builds and packs the checkout, validates the archive
+macOS development daemon. It builds the daemon and every workspace package it
+bundles in dependency order (`pnpm --filter @lucidity/daemon... build`, so a changed
+`shared` type is compiled before the daemon is), packs the checkout, validates the archive
 and published dependency lock through the existing runtime installer, selects a
 content-addressed installation, drains work through the authenticated local
 admission gate, verifies process/local/relay readiness, and then cleans obsolete
@@ -229,6 +231,19 @@ finishes. A legacy loaded daemon without the admission contract is never stopped
 by this command: preparation is retained, and the first activation requires
 finishing work and stopping its standalone service before `--activate`. Subsequent
 refreshes use the drain contract. No user database or configuration is migrated.
+
+A run ends with `daemon <installation> active, pid <pid>` or with the first real error
+and a non-zero exit, named by the step it stopped in. Leave the checkout alone while
+it packs: a change is reported by file ("Source changed during packaging (apps/daemon/src/x.ts
+was edited)"), including in a tree that was already dirty. The reason a prepare or
+activation stopped is kept in `development-last-failure.json` beside the state, so a
+later `--activate` with nothing prepared says why instead of only "No prepared
+development refresh". A refresh cut off by its own restart (a shell started by the
+daemon is ended with it) is finished by the next plain `pnpm daemon:reload`, which
+verifies and resumes the earlier activation first and then asks you to run it again for
+the current checkout; `--prepare-only` refuses and names `--activate` instead. The real
+daemon is only restarted by activation, so the unit tests in `apps/daemon/src/updates`
+run the same sequence against a fake service in a throwaway directory.
 
 Other supported operations:
 
