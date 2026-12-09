@@ -17,11 +17,21 @@ export type ProviderErrorKind = (typeof PROVIDER_ERROR_KINDS)[number];
 /** Longest raw provider error kept for the Details disclosure. */
 export const PROVIDER_ERROR_DETAIL_MAX = 8_000;
 
-export function providerErrorHint(kind: ProviderErrorKind, provider?: ComputerProvider): string {
+export interface ProviderErrorHintOptions {
+  /** This app can create a one-year Claude token in AI accounts. The phone cannot. */
+  tokenSignIn?: boolean;
+}
+
+export function providerErrorHint(kind: ProviderErrorKind, provider?: ComputerProvider, options: ProviderErrorHintOptions = {}): string {
   const name = provider === 'claude' ? 'Claude' : provider === 'codex' ? 'Codex' : 'The agent';
   switch (kind) {
     case 'sign_in':
-      return `Sign in to ${name} on your computer, then send again.`;
+      // The computer runs unattended, so a browser sign-in that lapses every few weeks stops its work.
+      return provider === 'claude'
+        ? `Claude’s sign-in on your computer has expired. Open Settings, then AI accounts, ${options.tokenSignIn
+          ? 'and create a one-year token so it stays signed in, or sign in again.'
+          : 'and sign in again.'} Then send again.`
+        : `Sign in to ${name} on your computer, then send again.`;
     case 'usage_limit':
       return `${name} has reached its usage limit. Try again after it resets, or switch provider.`;
     case 'busy':

@@ -21,7 +21,12 @@ import type { ProviderErrorKind } from '@lucidity/shared';
 import { ProviderError } from './providerError.js';
 import { stripUnsafeEnv } from './claudeCode.js';
 
-export function claudeErrorKind(error: SDKAssistantMessageError | undefined): ProviderErrorKind | undefined {
+// A turn that never got an HTTP response still arrives as `server_error`, with the failure only in
+// its text: "API Error: Unable to connect to API (EPROTO)". Read the code from there.
+const NETWORK_FAILURE = /\((?:EPROTO|ENOTFOUND|ECONNRESET|ECONNREFUSED|ECONNABORTED|ETIMEDOUT|EAI_AGAIN|EHOSTUNREACH|ENETUNREACH|EPIPE)\)|Unable to connect to API|Can.t reach the API server/;
+
+export function claudeErrorKind(error: SDKAssistantMessageError | undefined, text?: string): ProviderErrorKind | undefined {
+  if ((error === 'server_error' || error === 'unknown' || !error) && text && NETWORK_FAILURE.test(text)) return 'connection';
   switch (error) {
     case 'authentication_failed':
     case 'oauth_org_not_allowed':
@@ -599,11 +604,9 @@ export class ClaudeAgentExecutor implements AgentExecutor {
               event.errors.length === 1 &&
               event.errors[0] === '[ede_diagnostic] result_type=user last_content_type=n/a stop_reason=null') continue;
           if (event.subtype !== 'success' || event.is_error) {
-            throw new ProviderError(
-              (event.subtype === 'success' ? event.result : event.errors.join('\n')) ||
-              `Claude turn ended with ${event.subtype}.`,
-              { kind: claudeErrorKind(assistantError), provider: 'claude' },
-            );
+            const failure = (event.subtype === 'success' ? event.result : event.errors.join('\n')) ||
+              `Claude turn ended with ${event.subtype}.`;
+            throw new ProviderError(failure, { kind: claudeErrorKind(assistantError, failure), provider: 'claude' });
           }
           // A late priority message may become a subsequent loop in this same SDK
           // query. Keep consuming until its echoed user message and result arrive.

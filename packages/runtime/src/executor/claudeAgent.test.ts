@@ -5,14 +5,17 @@ import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import type {
   query,
+  SDKAssistantMessageError,
   SDKMessage,
   SDKUserMessage,
 } from '@anthropic-ai/claude-agent-sdk';
 import {
   ClaudeAgentExecutor,
   claudeAgentOptions,
+  claudeErrorKind,
   requireClaudeSubscription,
 } from './claudeAgent.js';
+import { ProviderError } from './providerError.js';
 
 test('Claude publishes attachment receipts only from successful matching tool results', async () => {
   const attachment = { id: '0192f3a0-0000-7000-8000-000000000001', name: 'report.pdf', mediaType: 'application/pdf', size: 9, sha256: 'b'.repeat(64), origin: 'generated' as const };
@@ -913,4 +916,43 @@ test('Claude execution confirmation uses SDK init model and leaves unreported ef
   assert.equal(reports.at(-1).settings.model, 'reported-model');
   assert.equal(reports.at(-1).settings.effort, null);
   assert.equal(reports.at(-1).evidence, 'system-init');
+});
+
+/** A turn that ends in an API error, shaped as the pinned SDK (0.3.337) sent it. */
+function apiFailure(error: SDKAssistantMessageError, text: string, status: number | null = null) {
+  return (() => Object.assign((async function* () {
+    yield { type: 'assistant', error, message: { content: [{ type: 'text', text }] } } as SDKMessage;
+    yield { type: 'result', subtype: 'success', is_error: true, api_error_status: status, result: text,
+      terminal_reason: 'api_error', session_id: 's', total_cost_usd: 0 } as SDKMessage;
+  })(), { close() {}, accountInfo: async () => ({ apiProvider: 'firstParty', tokenSource: 'claude.ai' }) })) as unknown as typeof query;
+}
+
+test('a turn that never reached Claude is a connection error, not a busy one', async () => {
+  // Captured against a local server that breaks the TLS handshake and against an unresolvable host.
+  for (const text of ['API Error: Unable to connect to API (EPROTO)',
+    'API Error: Can\'t reach the API server \u2014 check your internet or DNS (ENOTFOUND)']) {
+    await assert.rejects(new ClaudeAgentExecutor({ query: apiFailure('server_error', text) }).run({ userPrompt: 'hi' }),
+      (error) => error instanceof ProviderError && error.kind === 'connection' && error.provider === 'claude' && error.message === text);
+  }
+});
+
+test('Claude errors that came back from the API keep their kinds', async () => {
+  for (const [error, text, status, kind] of [
+    ['server_error', 'API Error: 500 {"type":"error","error":{"type":"api_error"}}', 500, 'busy'],
+    ['overloaded', 'API Error: Overloaded', 529, 'busy'],
+    ['rate_limit', 'API Error: 429 rate limited', 429, 'usage_limit'],
+    ['authentication_failed', 'Failed to authenticate: this login reached its time limit', 401, 'sign_in'],
+  ] as const)
+    await assert.rejects(new ClaudeAgentExecutor({ query: apiFailure(error, text, status) }).run({ userPrompt: 'hi' }),
+      (failure) => failure instanceof ProviderError && failure.kind === kind);
+});
+
+test('network codes only count when no response came back', () => {
+  for (const code of ['EPROTO', 'ENOTFOUND', 'ECONNRESET', 'ECONNREFUSED', 'ETIMEDOUT', 'EAI_AGAIN'])
+    assert.equal(claudeErrorKind('server_error', `API Error: Unable to connect to API (${code})`), 'connection');
+  assert.equal(claudeErrorKind(undefined, 'API Error: Unable to connect to API (EPROTO)'), 'connection');
+  assert.equal(claudeErrorKind('overloaded', 'mentions (ECONNRESET) in passing'), 'busy');
+  assert.equal(claudeErrorKind('server_error', 'API Error: 500 internal error'), 'busy');
+  assert.equal(claudeErrorKind('server_error'), 'busy');
+  assert.equal(claudeErrorKind('unknown', 'something else'), undefined);
 });
