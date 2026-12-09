@@ -147,6 +147,16 @@ SSH verification and health checks remain mandatory. `api-deploy.yml` with
 API archives last 7 days; receipts/native evidence last 30 days. Reverify if a
 needed archive expires. See [API deployment](api-deployment.md).
 
+The hosted relay validates every room command against its own copy of
+`@lucidity/shared`. It rejects a command it does not know and silently drops a
+field it does not know. So the API release that accepts a new command or field
+ships before, or in the same promotion as, the desktop or mobile feature that
+sends it. The relay lists what it accepts in its presence frames (`relay`, built
+from the same schemas), and an app gates a feature on that with
+`relayKeepsProviderAction` or `relayHandlesTokens`. A relay too old to send the
+list leaves the answer unknown; the app then tries the action and treats a
+rejection as the answer.
+
 Supported mobile commands (`release:beta`, `android:release:internal`, local
 `ios:testflight`/`android:release`, and `update:beta`/`update:production`) require a
 clean checkout of current `main` and a receipt that includes native keyboard
