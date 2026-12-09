@@ -221,7 +221,7 @@
 .provider-account-callout { display: grid; gap: 12px; margin-top: 16px; padding: 14px 16px; border: 1px solid var(--line); border-radius: 9px; background: var(--surface); font-size: 13px; }
 .provider-account-callout[data-needed="true"] { border-color: color-mix(in srgb, #e6ba87 45%, var(--line)); }
 .provider-account-callout p { margin: 4px 0 0; color: var(--muted); line-height: 1.5; }
-.account-dialog { width: 540px; }
+.account-dialog { width: 600px; }
 .account-dialog .modal-body { display: grid; gap: 4px; }
 .account-dialog footer { display: flex; justify-content: flex-end; align-items: center; gap: 8px; }
 .account-dialog footer .danger-text { margin-right: auto; color: #e08a8a; }
@@ -253,3 +253,5 @@
 .account-dialog .info-tip { position: static; text-transform: none; letter-spacing: 0; }
 .account-dialog .info-tip .popover-content { top: auto; left: 0; right: 0; width: auto; margin-top: 28px; }
 .run-command-button .recommended { font-size: 11px; color: var(--accent); background: #ffffff0a; border-radius: 4px; padding: 2px 6px; }
+.account-dialog-inline :is(input, select), .account-dialog-inline button { box-sizing: border-box; height: 36px; padding-top: 0; padding-bottom: 0; }
+.account-dialog-inline button { flex: none; }
