@@ -11,6 +11,8 @@ export const ProviderAccountSchema = z.object({
   plan: z.string().max(80).optional(),
   /** When the long-lived sign-in token saved on the computer stops working, in epoch milliseconds. */
   tokenExpiresAt: z.number().optional(),
+  /** When a token was saved, for tokens whose expiry is not known, such as ones pasted in. */
+  tokenSavedAt: z.number().optional(),
 });
 export type ProviderAccount = z.infer<typeof ProviderAccountSchema>;
 export const ProviderAccountRuleSchema = z.object({
@@ -31,7 +33,8 @@ export const ProviderAccountCommandSchema = z.discriminatedUnion('action', [
   z.object({ action: z.literal('remove'), provider, accountId: ProviderAccountIdSchema }),
   z.object({ action: z.literal('check'), provider, accountId: ProviderAccountIdSchema }),
   z.object({ action: z.literal('login'), provider, accountId: ProviderAccountIdSchema, method: z.enum(['signin', 'token']).optional() }),
-  z.object({ action: z.literal('clearToken') }),
+  z.object({ action: z.literal('clearToken'), accountId: ProviderAccountIdSchema.optional() }),
+  z.object({ action: z.literal('saveToken'), accountId: ProviderAccountIdSchema, token: z.string().trim().min(20).max(500) }),
   z.object({ action: z.literal('cancel'), loginId: z.string().uuid() }),
   z.object({ action: z.literal('input'), loginId: z.string().uuid(), data: z.string().min(1).max(4000) }),
   z.object({ action: z.literal('route'), revision: z.number().int().nonnegative(), routing: ProviderAccountsRoutingSchema }),
@@ -43,6 +46,8 @@ export const ProviderAccountsViewSchema = z.object({
   routing: ProviderAccountsRoutingSchema,
   /** Set by computers that can create and store a long-lived sign-in token. Older ones omit it. */
   tokenSupported: z.boolean().optional(),
+  /** Profile folders on the computer that look signed in and are not linked yet. */
+  profiles: z.array(z.object({ provider, directory: z.string().max(2000), name: z.string().max(200) })).optional(),
   logins: z.array(z.object({
     id: z.string().uuid(), provider, accountId: ProviderAccountIdSchema,
     state: z.enum(['waiting', 'complete', 'failed', 'cancelled', 'expired']),

@@ -223,12 +223,12 @@ async function main(): Promise<void> {
       console.info('[provider-session]', JSON.stringify({ provider, ...event })),
   });
   const accountStore = new ProviderAccountStore(join(CONFIG_DIR, 'provider-accounts'), { claude: process.env.CLAUDE_CONFIG_DIR, codex: process.env.CODEX_HOME });
-  const claudeToken = new ClaudeTokenVault(createSecretStore(CONFIG_DIR), token => { config.oauthToken = token; });
-  await claudeToken.load().catch(error => console.warn('[daemon] could not read the stored Claude token:', error instanceof Error ? error.message : error));
+  const claudeToken = new ClaudeTokenVault(createSecretStore(CONFIG_DIR), (id, token) => { if (id === 'current') config.oauthToken = token; });
+  await claudeToken.load(accountStore.view().accounts.filter(a => a.provider === 'claude').map(a => a.id)).catch(error => console.warn('[daemon] could not read the stored Claude token:', error instanceof Error ? error.message : error));
   const accountService = new ProviderAccountService(accountStore, nativeAccountDriver(() => config.oauthToken), (provider, id) => providers[provider].reset(id), claudeToken);
   const accountExecutor = (provider: 'claude' | 'codex'): AccountExecutor => new AccountExecutor(provider, accountStore,
     id => new HealthAwareExecutor(new OwnedExecutor(new RecoveryExecutor(
-      provider === 'claude' ? new ClaudeAgentExecutor({ ...sessionOptions(provider), ...(id === 'current' ? { oauthToken: config.oauthToken } : { configDirectory: accountStore.directory(provider, id) }) })
+      provider === 'claude' ? new ClaudeAgentExecutor({ ...sessionOptions(provider), ...(id === 'current' ? { oauthToken: config.oauthToken } : { configDirectory: accountStore.directory(provider, id), oauthToken: claudeToken.get(id) }) })
         : new CodexExecutor({ ...sessionOptions(provider), ...(id === 'current' ? {} : { home: accountStore.directory(provider, id) }) }),
       provider, turnLogs?.runtime), provider, ownership)),
     id => accountService.verify(provider, id), id => accountService.signingIn(provider, id));

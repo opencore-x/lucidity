@@ -38,23 +38,29 @@ test('other platforms fall back to the file store', () => {
   assert.ok(createSecretStore('/nonexistent', 'linux'));
 });
 
-test('the vault applies, expires and clears a token', async () => {
+test('the vault keeps one token per account, applies the first account\'s, and expires created tokens only', async () => {
   const data = new Map<string, string>();
-  const applied: Array<string | undefined> = [];
+  const applied: Array<[string, string | undefined]> = [];
   const secrets: SecretStore = { get: async n => data.get(n), set: async (n, v) => { data.set(n, v); }, delete: async n => { data.delete(n); } };
-  const token = `sk-ant-oat01-${'a'.repeat(80)}`;
-  const vault = new ClaudeTokenVault(secrets, t => { applied.push(t); }, () => 1_000);
-  await vault.load();
+  const token = `sk-ant-oat01-${'a'.repeat(80)}`, other = `sk-ant-oat01-${'c'.repeat(80)}`;
+  const work = '0198a1b2-0000-7000-8000-000000000001';
+  const vault = new ClaudeTokenVault(secrets, (id, t) => { applied.push([id, t]); }, () => 1_000);
+  await vault.load(['current', work]);
   assert.equal(applied.length, 0);
-  await vault.save(token);
-  assert.equal(vault.expiresAt(), 1_000 + TOKEN_LIFETIME_MS);
-  const restarted = new ClaudeTokenVault(secrets, t => { applied.push(t); });
-  await restarted.load();
-  assert.equal(restarted.expiresAt(), 1_000 + TOKEN_LIFETIME_MS);
-  assert.deepEqual(applied, [token, token]);
-  await vault.clear();
-  assert.equal(vault.expiresAt(), undefined);
-  assert.equal(applied.at(-1), undefined);
+  await vault.save('current', token);
+  await vault.save(work, other, true);
+  assert.deepEqual(vault.info('current'), { savedAt: 1_000, expiresAt: 1_000 + TOKEN_LIFETIME_MS });
+  assert.deepEqual(vault.info(work), { savedAt: 1_000 }, 'a pasted token has no known expiry');
+  const restarted = new ClaudeTokenVault(secrets, (id, t) => { applied.push([id, t]); });
+  await restarted.load(['current', work]);
+  assert.equal(restarted.get('current'), token);
+  assert.equal(restarted.get(work), other);
+  assert.deepEqual(restarted.info(work), { savedAt: 1_000 });
+  assert.equal(restarted.info('current')?.expiresAt, 1_000 + TOKEN_LIFETIME_MS);
+  await vault.clear('current');
+  assert.equal(vault.info('current'), undefined);
+  assert.deepEqual(applied.at(-1), ['current', undefined]);
+  await vault.clear(work);
   assert.equal(data.size, 0);
 });
 
