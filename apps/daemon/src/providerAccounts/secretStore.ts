@@ -19,7 +19,7 @@ export function keychainSecretStore(service: string): SecretStore {
     execFile('security', ['find-generic-password', '-s', service, '-a', name, '-w'], { timeout: 10_000 }, (error, stdout) => {
       if (!error) return resolve(stdout.replace(/\n$/, ''));
       // 44 is errSecItemNotFound.
-      (error as NodeJS.ErrnoException & { code?: number | string }).code === 44 ? resolve(undefined) : reject(error);
+      String((error as { code?: unknown }).code) === '44' ? resolve(undefined) : reject(error);
     });
   });
   const interactive = (command: string) => new Promise<void>((resolve, reject) => {

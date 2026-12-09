@@ -4,6 +4,8 @@ import { DiskWatch, diskFailure, formatSpace, freeDiskBytes, onDiskFailure } fro
 import { decodeSession } from '@lucidity/runtime';
 import { ProviderAccountStore } from './providerAccounts/store.js';
 import { ProviderAccountService, nativeAccountDriver } from './providerAccounts/service.js';
+import { ClaudeTokenVault } from './providerAccounts/claudeToken.js';
+import { createSecretStore } from './providerAccounts/secretStore.js';
 import { AccountExecutor } from './providerAccounts/executor.js';
 import { AttachmentStore } from './attachments/store.js';
 import { attachmentInUse, startAttachmentCleanup } from './attachments/cleanup.js';
@@ -221,7 +223,9 @@ async function main(): Promise<void> {
       console.info('[provider-session]', JSON.stringify({ provider, ...event })),
   });
   const accountStore = new ProviderAccountStore(join(CONFIG_DIR, 'provider-accounts'), { claude: process.env.CLAUDE_CONFIG_DIR, codex: process.env.CODEX_HOME });
-  const accountService = new ProviderAccountService(accountStore, nativeAccountDriver(config.oauthToken), (provider, id) => providers[provider].reset(id));
+  const claudeToken = new ClaudeTokenVault(createSecretStore(CONFIG_DIR), token => { config.oauthToken = token; });
+  await claudeToken.load().catch(error => console.warn('[daemon] could not read the stored Claude token:', error instanceof Error ? error.message : error));
+  const accountService = new ProviderAccountService(accountStore, nativeAccountDriver(() => config.oauthToken), (provider, id) => providers[provider].reset(id), claudeToken);
   const accountExecutor = (provider: 'claude' | 'codex'): AccountExecutor => new AccountExecutor(provider, accountStore,
     id => new HealthAwareExecutor(new OwnedExecutor(new RecoveryExecutor(
       provider === 'claude' ? new ClaudeAgentExecutor({ ...sessionOptions(provider), ...(id === 'current' ? { oauthToken: config.oauthToken } : { configDirectory: accountStore.directory(provider, id) }) })
