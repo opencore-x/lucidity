@@ -59,7 +59,16 @@ test('local agent messages use the room queue and canonical provider session wit
   wss.on('connection', (_socket, request) => { roles.push(new URL(request.url!, 'http://fixture').searchParams.get('role')); });
   const owner = createHash('sha256').update(`${config.apiUrl}\n${config.apiKey}`).digest('hex');
   const agents = new AgentMessages({ store: logs.runtime, workspaces, account: () => owner,
-    allowInPlace: () => true, enqueue: request => daemon.enqueueCode(request) });
+    allowInPlace: () => true, enqueue: request => daemon.enqueueCode(request), cancel: id => daemon.cancelQueued(id) });
+  // The request may only finish once the sender's wait is registered, so no timer decides the order.
+  let waiting!: () => void;
+  const waitStarted = new Promise<void>(resolve => { waiting = resolve; });
+  const command_ = agents.command.bind(agents);
+  agents.command = (input, signal) => {
+    const result = command_(input, signal);
+    if ((input as { action?: string }).action === 'await') waiting();
+    return result;
+  };
   let calls = 0;
   let release!: () => void;
   const gate = new Promise<void>(resolve => { release = resolve; });
@@ -97,12 +106,17 @@ test('local agent messages use the room queue and canonical provider session wit
     const request = { action: 'send', targetId, requestId: directory.nextRequestId, message: 'Please review.' };
     await command(request);
     const pending = command({ action: 'await', requestId: request.requestId, timeoutMs: 1000 });
-    setTimeout(release, 25);
+    await waitStarted;
+    release();
     const reply = await pending;
     assert.equal(commands, 3, 'one discovery, one send and one wait; no status polling');
     assert.deepEqual(await command({ action: 'await', requestId: request.requestId }), reply, 'a later connection catches up from the durable receipt');
     assert.equal(reply.status, 'done', JSON.stringify(reply)); assert.equal(reply.reply, 'Review completed.');
-    assert.equal((await command(request)).requestId, request.requestId); assert.equal(calls, 1);
+    assert.equal((await command(request)).requestId, request.requestId);
+    // The wait that returned the reply is the sender's copy: no reply turn follows it.
+    for (let i = 0; i < 400 && logs.runtime.get('pending-agent-completion', request.requestId); i++) await new Promise(r => setTimeout(r, 5));
+    assert.equal(logs.runtime.get('pending-agent-completion', request.requestId), undefined);
+    assert.equal(calls, 1);
     const history = await workspaces.command({ action: 'history', repoId: 'source', checkout: true });
     const completed = history.runs?.find(run => run.linkedCompletion?.handoffId === request.requestId);
     assert.match(String(completed?.frames[0]?.text), /Review completed\./);
