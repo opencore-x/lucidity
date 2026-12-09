@@ -39,15 +39,16 @@ test('other platforms fall back to the file store', () => {
 });
 
 test('the vault applies, expires and clears a token', async () => {
-  const data = new Map<string, string>(), applied: (string | undefined)[] = [];
+  const data = new Map<string, string>();
+  const applied: Array<string | undefined> = [];
   const secrets: SecretStore = { get: async n => data.get(n), set: async (n, v) => { data.set(n, v); }, delete: async n => { data.delete(n); } };
   const token = `sk-ant-oat01-${'a'.repeat(80)}`;
-  const vault = new ClaudeTokenVault(secrets, t => applied.push(t), () => 1_000);
+  const vault = new ClaudeTokenVault(secrets, t => { applied.push(t); }, () => 1_000);
   await vault.load();
-  assert.deepEqual(applied, []);
+  assert.equal(applied.length, 0);
   await vault.save(token);
   assert.equal(vault.expiresAt(), 1_000 + TOKEN_LIFETIME_MS);
-  const restarted = new ClaudeTokenVault(secrets, t => applied.push(t));
+  const restarted = new ClaudeTokenVault(secrets, t => { applied.push(t); });
   await restarted.load();
   assert.equal(restarted.expiresAt(), 1_000 + TOKEN_LIFETIME_MS);
   assert.deepEqual(applied, [token, token]);

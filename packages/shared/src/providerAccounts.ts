@@ -9,6 +9,8 @@ export const ProviderAccountSchema = z.object({
   status: z.enum(['unknown', 'signed-in', 'sign-in-needed']),
   identity: z.string().max(300).optional(),
   plan: z.string().max(80).optional(),
+  /** When the long-lived sign-in token saved on the computer stops working, in epoch milliseconds. */
+  tokenExpiresAt: z.number().optional(),
 });
 export type ProviderAccount = z.infer<typeof ProviderAccountSchema>;
 export const ProviderAccountRuleSchema = z.object({
@@ -28,7 +30,8 @@ export const ProviderAccountCommandSchema = z.discriminatedUnion('action', [
   z.object({ action: z.literal('rename'), provider, accountId: ProviderAccountIdSchema, label }),
   z.object({ action: z.literal('remove'), provider, accountId: ProviderAccountIdSchema }),
   z.object({ action: z.literal('check'), provider, accountId: ProviderAccountIdSchema }),
-  z.object({ action: z.literal('login'), provider, accountId: ProviderAccountIdSchema }),
+  z.object({ action: z.literal('login'), provider, accountId: ProviderAccountIdSchema, method: z.enum(['signin', 'token']).optional() }),
+  z.object({ action: z.literal('clearToken') }),
   z.object({ action: z.literal('cancel'), loginId: z.string().uuid() }),
   z.object({ action: z.literal('input'), loginId: z.string().uuid(), data: z.string().min(1).max(4000) }),
   z.object({ action: z.literal('route'), revision: z.number().int().nonnegative(), routing: ProviderAccountsRoutingSchema }),
