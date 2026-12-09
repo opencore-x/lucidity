@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { RoomClient, RoomRequestTimeoutError, type ClientSocket } from './roomClient.js';
 import type { HarnessRequestInput } from './types.js';
+import { describeRelayCapabilities } from './relayCapabilities.js';
 
 const id = '01900000-0000-7000-8000-000000000001';
 class Socket implements ClientSocket {
@@ -130,4 +131,20 @@ test('correlated daemon failures retain structured identity without changing the
   const request = client.request({ id, kind: 'repos' });
   socket.onmessage?.({ data: JSON.stringify({ type: 'error', requestId: id, code: 'daemon_updating', message: 'Update underway' }) });
   await assert.rejects(request, error => error instanceof Error && error.message === 'Update underway' && 'code' in error && error.code === 'daemon_updating');
+});
+
+test('the client keeps what the relay says it accepts, and a relay that says nothing leaves it unknown', t => {
+  const socket = new Socket();
+  const client = new RoomClient({ url: 'ws://fixture', deviceId: 'mac', socket: () => socket, requestId: () => id });
+  t.after(() => client.close());
+  client.start(); socket.onopen?.({});
+  const relay = describeRelayCapabilities();
+  socket.onmessage?.({ data: JSON.stringify({ type: 'presence', daemonConnected: true, relay }) });
+  assert.deepEqual(client.presence?.relay, relay);
+  // An older relay sends no description, and a newer one may send a shape this build cannot read.
+  socket.onmessage?.({ data: JSON.stringify({ type: 'presence', daemonConnected: true }) });
+  assert.equal(client.presence?.relay, undefined);
+  socket.onmessage?.({ data: JSON.stringify({ type: 'presence', daemonConnected: true, relay: { from: 'the future' } }) });
+  assert.equal(client.presence?.daemonConnected, true);
+  assert.equal(client.presence?.relay, undefined);
 });

@@ -442,6 +442,7 @@ export { AgentMcpServerSchema } from './schemas/harness.js';
 export type { AgentMcpServer } from './schemas/harness.js';
 
 export * from './computer.js';
+export * from './relayCapabilities.js';
 export * from './providerErrors.js';
 export * from './providerRetry.js';
 export * from './daemonUpdates.js';

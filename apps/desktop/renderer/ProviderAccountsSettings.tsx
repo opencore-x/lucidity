@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { ChevronRight, Play, Plus, RefreshCw } from 'lucide-react';
-import { type ProviderAccount, type ProviderAccountsView, type ProviderAccountCommand, type ProviderHealth } from '@lucidity/shared';
+import { relayHandlesTokens, type ProviderAccount, type ProviderAccountsView, type ProviderAccountCommand, type ProviderHealth, type RelayCapabilities } from '@lucidity/shared';
 import { api, errorText } from './api';
 import { LoginTerminal } from './LoginTerminal';
 import { AddAccountDialog, type AddRequest } from './AddAccountDialog';
@@ -9,9 +9,9 @@ import { AccountIdentity, ActivityLine, accountLabel, accountSource, activityTex
 
 type SendAccountCommand = (command: ProviderAccountCommand) => Promise<ProviderAccountsView | null>;
 
-export function ProviderAccountsSettings({ computerId, computerName, connected, writable, connectionPending, connectionMessage, health }: {
+export function ProviderAccountsSettings({ computerId, computerName, connected, writable, connectionPending, connectionMessage, health, relay }: {
   computerId?: string; computerName: string; connected: boolean; writable: boolean; connectionPending: boolean;
-  connectionMessage?: string; health?: Record<Provider, ProviderHealth>;
+  connectionMessage?: string; health?: Record<Provider, ProviderHealth>; relay?: RelayCapabilities;
 }) {
   const [view, setView] = useState<ProviderAccountsView | null>(null);
   const [error, setError] = useState(''), [busy, setBusy] = useState(false);
@@ -98,6 +98,8 @@ export function ProviderAccountsSettings({ computerId, computerName, connected, 
   const logins = [...new Map(view?.logins.filter(login => login.provider === provider).map(login => [login.accountId, login])).values()];
   const signingIn = (id: string) => logins.some(login => login.accountId === id && login.state === 'waiting');
   const tokenSupported = !!view?.tokenSupported;
+  // The relay says up front whether it keeps token commands. One too old to say is found out by a rejection.
+  const tokenBlocked = relayHandlesTokens(relay) === false || tokenRelayStale;
   const claude = provider === 'claude';
   const openError = (next: typeof dialog) => { setError(''); setDialog(next); };
   const startLogin = async (accountId: string, method: 'signin' | 'token' = 'signin') => {
@@ -128,7 +130,7 @@ export function ProviderAccountsSettings({ computerId, computerName, connected, 
   const needsSignIn = !!active && active.status !== 'signed-in';
   const activeState = active ? signInState(active, false, now) : undefined;
   const tokenProblem = !!active && claude && hasToken(active) && (needsSignIn || activeState?.tone === 'warn' || activeState?.tone === 'needed');
-  const showCallout = !!active && !logins.some(login => login.state === 'waiting') && (needsSignIn || tokenProblem || (claude && tokenSupported && tokenHolders === 0));
+  const showCallout = !!active && !logins.some(login => login.state === 'waiting') && (needsSignIn || tokenProblem || (claude && tokenSupported && !tokenBlocked && tokenHolders === 0));
   const rulesFor = (id: string) => view?.routing.rules.filter(rule => rule.provider === provider && rule.accountId === id).length ?? 0;
   const shown = [active, ...accounts.filter(account => account.id !== active?.id)].filter((account): account is ProviderAccount => !!account);
   const nextName = `${providerNames[provider]} account ${accounts.length + 1}`;
@@ -212,21 +214,21 @@ export function ProviderAccountsSettings({ computerId, computerName, connected, 
       {showCallout && <div className="provider-account-callout" data-needed={needsSignIn}>
         <div>
           <strong>{tokenProblem && activeState ? (activeState.tone === 'warn' ? `Your token ${activeState.detail?.replace('Token ', '')}` : activeState.title === 'Token expired' ? 'Your token has expired' : `Claude rejected the saved token on ${computerName}`) : needsSignIn ? `${providerNames[provider]} is not signed in on ${computerName}` : 'Stay signed in for a year'}</strong>
-          <p>{tokenProblem ? 'Create a new one-year token, or paste one you already have. Browser sign-in also works.' : claude
+          <p>{claude && tokenSupported && tokenBlocked ? relayTokenMessage : tokenProblem ? 'Create a new one-year token, or paste one you already have. Browser sign-in also works.' : claude
             ? (tokenSupported ? 'Claude sign-ins expire every few weeks. This creates a one-year token on ' + computerName + ', saves it in the keychain and uses it from now on.' : 'Sign in from here, in a terminal on ' + computerName + '.')
             : 'Sign in to start using Codex.'}</p>
         </div>
         <div className="account-dialog-actions">
-          {claude && tokenSupported && runToken(active.id)}
+          {claude && tokenSupported && !tokenBlocked && runToken(active.id)}
           {(needsSignIn || tokenProblem || !tokenSupported) && (claude || active.id !== 'current') && <button className="run-command-button" disabled={disabled} onClick={() => void startLogin(active.id)}>
             {claude ? 'Sign in with your browser' : 'Sign in with ChatGPT'}</button>}
-          {claude && tokenSupported && (needsSignIn || tokenProblem) && <button className="run-command-button" disabled={disabled} onClick={() => openError({ kind: 'account', id: active.id })}>I already have a token</button>}
+          {claude && tokenSupported && !tokenBlocked && (needsSignIn || tokenProblem) && <button className="run-command-button" disabled={disabled} onClick={() => openError({ kind: 'account', id: active.id })}>I already have a token</button>}
         </div>
       </div>}
       {dialog?.kind === 'add' && <AddAccountDialog provider={provider} computerName={computerName} suggestedName={nextName} profiles={profiles}
-        tokenSupported={tokenSupported} tokenPasteBlocked={tokenRelayStale} busy={busy} activity={activity} error={error} onSubmit={addAccount} onClose={() => setDialog(null)} />}
+        tokenSupported={tokenSupported} tokenBlocked={tokenBlocked} busy={busy} activity={activity} error={error} onSubmit={addAccount} onClose={() => setDialog(null)} />}
       {dialogAccount && <AccountDialog account={dialogAccount} view={view} isDefault={dialogAccount.id === active.id} computerName={computerName}
-        disabled={disabled} busy={busy} activity={activity} tokenPasteBlocked={tokenRelayStale} now={now} signingIn={signingIn(dialogAccount.id)} error={error} send={send} makeDefault={() => makeDefault(dialogAccount.id)}
+        disabled={disabled} busy={busy} activity={activity} tokenBlocked={tokenBlocked} now={now} signingIn={signingIn(dialogAccount.id)} error={error} send={send} makeDefault={() => makeDefault(dialogAccount.id)}
         startLogin={method => void startLogin(dialogAccount.id, method)} onError={setError} onClose={() => setDialog(null)} />}
     </>}
   </section>;

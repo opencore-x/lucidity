@@ -9,6 +9,7 @@ import { disconnectCredential } from './credentialSockets.js';
 import { createHash, randomUUID } from 'node:crypto';
 import type { Computer } from '@lucidity/shared';
 import { RoomClient, type RoomFrame } from '@lucidity/shared/room-client';
+import { describeRelayCapabilities, relayHandlesTokens } from '@lucidity/shared';
 import { uuidv7 } from 'uuidv7';
 const savedComputers = new Map<string, Computer>();
 const computers = {
@@ -94,6 +95,19 @@ function connect(
   );
   return { ws, inbox, open, closed };
 }
+
+test('presence tells apps what this relay accepts, on join and on later pushes', async t => {
+  const phone = connect('phone', 'relay-capabilities');
+  const daemon = connect('daemon', 'relay-capabilities');
+  t.after(() => { phone.ws.close(); daemon.ws.close(); });
+  await Promise.all([phone.open, daemon.open]);
+  const presences = () => phone.inbox.map(frame => JSON.parse(frame)).filter(frame => frame.type === 'presence');
+  await waitFor(() => presences().length >= 2);
+  const relay = describeRelayCapabilities();
+  for (const presence of presences()) assert.deepEqual(presence.relay, relay);
+  // The apps decide what to offer from it: this relay keeps the token commands and `method`.
+  assert.equal(relayHandlesTokens(presences()[0].relay), true);
+});
 
 test('presence identifies the controller and broadcasts an observer rename without taking control', async t => {
   const mac = connect('phone', 'named-devices', { id: 'mac', name: 'Mac mini', kind: 'desktop', localComputerId: 'mac-service' });
