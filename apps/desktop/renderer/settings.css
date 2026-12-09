@@ -262,7 +262,7 @@
 .modal .account-dialog-inline :is(input, select), .modal .account-dialog-inline button { box-sizing: border-box; height: 36px; }
 .account-dialog-options { counter-reset: option; }
 .account-dialog-option { counter-increment: option; }
-.account-dialog-option::before { content: counter(option) "."; width: 16px; flex: none; color: var(--muted); font-size: 13px; font-variant-numeric: tabular-nums; }
+.account-dialog-options[data-numbered="true"] .account-dialog-option::before { content: counter(option) "."; width: 16px; flex: none; color: var(--muted); font-size: 13px; font-variant-numeric: tabular-nums; }
 .account-dialog-option .run-command-button { width: 250px; }
 .account-dialog-option .recommended { flex: none; white-space: nowrap; font-size: 10px; padding: 1px 5px; }
 .run-command-button[data-recommended="true"] { border-color: #e6ba87; }
@@ -277,3 +277,5 @@
 .provider-account-steps { margin: 6px 0 4px; padding-left: 20px; font-size: 12.5px; line-height: 1.6; color: var(--muted); }
 .account-dialog-inline label small { color: var(--muted); font-weight: 400; }
 .account-dialog-inline input[type="date"] { color-scheme: dark; }
+.run-command-button[data-danger="true"] { border-color: #e08a8a; color: #e08a8a; }
+.run-command-button[data-danger="true"]:hover:not(:disabled) { background: #e08a8a14; }
