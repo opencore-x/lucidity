@@ -544,9 +544,29 @@ try {
     "INSERT INTO project_members(id,project_id,user_id,access,invited_by) VALUES(gen_random_uuid(),$1,$2,'view',$3)",
     [project, CAROL.id, ALICE.id],
   );
+  // A suspended member is a removed member: an explicit grant added now must not
+  // bring the project back (migration 0092 and resolveProjectAccessLevels agree).
+  const granted = await pg.query(
+    'SELECT 1 FROM task_sync_project_access WHERE project_id=$1 AND user_id=$2',
+    [project, CAROL.id],
+  );
+  if (granted.rowCount !== 0)
+    throw new Error('explicit project access granted a suspended member');
+  await pg.query(
+    'UPDATE organization_members SET suspended_at=NULL WHERE organization_id=$1 AND user_id=$2',
+    [org, CAROL.id],
+  );
+  await until(
+    async () => (await count(outsider, 'tasks')) === 3,
+    'reinstated organization member',
+  );
+  await pg.query(
+    'DELETE FROM organization_members WHERE organization_id=$1 AND user_id=$2',
+    [org, CAROL.id],
+  );
   await until(
     async () => (await count(outsider, 'tasks')) === 2,
-    'explicit project access still grants after organization suspension',
+    'explicit project access still grants someone who is not an organization member',
   );
   const result = {
     service: '1.27.0',
@@ -564,7 +584,7 @@ try {
       'offline privacy and ancestry catch-up',
       'Trash write access',
       'membership revocation removes every table',
-      'org suspension and explicit membership semantics',
+      'suspended members lose explicit access; explicit access still grants non-members',
       'assignee display without email',
     ],
   };
