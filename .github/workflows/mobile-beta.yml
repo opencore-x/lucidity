@@ -43,6 +43,9 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           EXPO_TOKEN: ${{ secrets.EXPO_TOKEN }}
           RELEASE_PLATFORM: ${{ inputs.platform }}
+          # EAS evaluates app.config.ts here to find the project, and the config rejects a
+          # missing API URL. The builds take their own values from the EAS production environment.
+          EXPO_PUBLIC_API_URL: https://api.lucidity.build
         run: |
           if [ -z "$EXPO_TOKEN" ]; then
             echo 'EXPO_TOKEN must be configured for the mobile release CI identity.' >&2
