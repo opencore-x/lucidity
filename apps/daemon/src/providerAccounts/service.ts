@@ -5,7 +5,8 @@ import { ClaudeAgentExecutor, CodexRpc, initializeCodex, claudeLoginBinary, isol
 import { ProviderAccountCommandSchema, type ProviderAccountCommand, type ProviderAccountsView, type ProviderAccount } from '@lucidity/shared';
 import { ProviderAccountStore, AccountPolicyError } from './store.js';
 import { spawnLoginPty, firstUrl, tail, stripTerminalCodes, type LoginSpawn } from './loginPty.js';
-import { findToken, redactTokens } from './claudeToken.js';
+import { findToken, redactTokens, isPastedToken } from './claudeToken.js';
+import { discoverProfiles } from './discover.js';
 
 type Provider = ProviderAccount['provider'];
 type Login = ProviderAccountsView['logins'][number];
@@ -19,9 +20,12 @@ export interface LoginIO {
   saveToken?(token: string): Promise<void>;
 }
 /** Where the long-lived token lives. The service never sees it outside the sign-in that produced it. */
-export interface TokenVault { save(token: string): Promise<void>; clear(): Promise<void>; expiresAt(): number | undefined }
+export interface TokenVault {
+  save(id: string, token: string, pasted?: boolean): Promise<void>; clear(id: string): Promise<void>;
+  info(id: string): { savedAt: number; expiresAt?: number } | undefined; get(id: string): string | undefined;
+}
 export interface AccountDriver {
-  check(provider: Provider, directory: string, current: boolean): Promise<AccountIdentity | null>;
+  check(provider: Provider, directory: string, current: boolean, token?: string): Promise<AccountIdentity | null>;
   login(provider: Provider, directory: string, update: (patch: Partial<Login>) => void, signal: AbortSignal, current: boolean, io?: LoginIO): Promise<void>;
 }
 
@@ -37,8 +41,8 @@ export class ProviderAccountService {
     const view = this.store.view();
     const accounts = view.accounts.map((account): ProviderAccount => {
       const { provider, id } = account;
-      const tokenExpiresAt = provider === 'claude' && id === 'current' ? this.tokens?.expiresAt() : undefined;
-      if (tokenExpiresAt !== undefined) account = { ...account, tokenExpiresAt };
+      const held = provider === 'claude' ? this.tokens?.info(id) : undefined;
+      if (held) account = { ...account, ...(held.expiresAt !== undefined ? { tokenExpiresAt: held.expiresAt } : {}), ...(held.savedAt ? { tokenSavedAt: held.savedAt } : {}) };
       if (id !== 'current' || !this.inspected.has(provider) || this.signingIn(provider, id)) return account;
       const identity = this.inspected.get(provider);
       const bound = this.store.get(provider, id).identityKey;
@@ -46,7 +50,9 @@ export class ProviderAccountService {
       if (!identity || (bound && bound !== identity.key)) return { ...account, status: 'sign-in-needed' as const };
       return { ...account, status: 'signed-in' as const, identity: identity.label, plan: identity.plan };
     });
-    return { ...view, accounts, ...(this.tokens ? { tokenSupported: true } : {}), logins: [...this.logins.values()].map(l => ({ ...l.view })) };
+    const profiles = (['claude', 'codex'] as const).flatMap(provider => discoverProfiles(provider,
+      view.accounts.filter(a => a.provider === provider).map(a => this.store.directory(provider, a.id))).map(profile => ({ provider, ...profile })));
+    return { ...view, accounts, profiles, ...(this.tokens ? { tokenSupported: true } : {}), logins: [...this.logins.values()].map(l => ({ ...l.view })) };
   }
   private inspectCurrent(provider: Provider): Promise<void> {
     if (this.signingIn(provider, 'current')) return Promise.resolve();
@@ -63,7 +69,7 @@ export class ProviderAccountService {
   async verify(provider: Provider, id: string, signal?: AbortSignal) {
     try {
       signal?.throwIfAborted();
-      const identity = await this.driver.check(provider, this.store.directory(provider, id), id === 'current');
+      const identity = await this.driver.check(provider, this.store.directory(provider, id), id === 'current', provider === 'claude' ? this.tokens?.get(id) : undefined);
       signal?.throwIfAborted();
       if (!identity) throw new AccountSignInRequired('Sign in to this account in AI providers before continuing.');
       this.store.verified(provider, id, identity.key, identity.label, identity.plan);
@@ -89,13 +95,21 @@ export class ProviderAccountService {
     else if (command.action === 'cancel') {
       const login = this.logins.get(command.loginId);
       if (login?.view.state === 'waiting') { login.view.state = 'cancelled'; login.view.message = 'Sign-in cancelled.'; login.abort.abort(); }
-    } else if (command.action === 'clearToken') {
+    } else if (command.action === 'clearToken' || command.action === 'saveToken') {
       if (!this.tokens) throw new Error('Update Lucidity on your computer to manage sign-in tokens.');
-      if (this.signingIn('claude', 'current')) throw new Error('This account already has a sign-in in progress.');
-      await this.tokens.clear();
-      await this.reset('claude', 'current').catch(() => {});
-      this.inspected.delete('claude'); this.inspecting.delete('claude');
-      await this.inspectCurrent('claude');
+      const id = command.accountId ?? 'current';
+      this.store.get('claude', id);
+      if (this.signingIn('claude', id)) throw new Error('This account already has a sign-in in progress.');
+      if (command.action === 'saveToken') {
+        if (!isPastedToken(command.token)) throw new Error('That does not look like a Claude token. It starts with sk-ant-.');
+        // Check it before keeping it, so a wrong paste never replaces a working sign-in.
+        const identity = await this.driver.check('claude', this.store.directory('claude', id), id === 'current', command.token).catch(() => null);
+        if (!identity) throw new Error('Claude did not accept that token.');
+        await this.tokens.save(id, command.token, true);
+      } else await this.tokens.clear(id);
+      await this.reset('claude', id).catch(() => {});
+      if (id === 'current') { this.inspected.delete('claude'); this.inspecting.delete('claude'); await this.inspectCurrent('claude'); }
+      else await this.verify('claude', id).catch(() => {});
     } else if (command.action === 'input') {
       const login = this.logins.get(command.loginId);
       if (login?.view.state !== 'waiting' || !login.write) throw new Error('No sign-in is waiting for input.');
@@ -111,7 +125,7 @@ export class ProviderAccountService {
       }
       else {
         if (this.signingIn(provider, accountId)) throw new Error('This account already has a sign-in in progress.');
-        if (command.action === 'remove') { await this.reset(provider, accountId); this.store.remove(provider, accountId); }
+        if (command.action === 'remove') { await this.reset(provider, accountId); this.store.remove(provider, accountId); if (provider === 'claude') await this.tokens?.clear(accountId).catch(() => {}); }
         else await this.start(provider, accountId, command.method === 'token');
       }
     }
@@ -119,7 +133,7 @@ export class ProviderAccountService {
   }
   private async start(provider: Provider, accountId: string, token = false) {
     const current = accountId === 'current';
-    if (token && (provider !== 'claude' || !current || !this.tokens)) throw new Error('A long-lived sign-in is only available for the Claude account on this computer.');
+    if (token && (provider !== 'claude' || !this.tokens)) throw new Error('A one-year sign-in is only available for Claude accounts.');
     if (current && provider !== 'claude') throw new Error('Use Add account for a separate sign-in. The current terminal account stays unchanged.');
     const id = randomUUID(), abort = new AbortController();
     const view: Login = { id, provider, accountId, state: 'waiting', message: 'Starting provider sign-in…', expiresAt: Date.now() + 600_000 };
@@ -131,7 +145,7 @@ export class ProviderAccountService {
     timer.unref();
     void (async () => {
       try {
-        await this.driver.login(provider, this.store.directory(provider, accountId), patch => { if (view.state === 'waiting') Object.assign(view, patch); }, abort.signal, current, { onInput: write => { entry.write = write; }, mode: token ? 'token' : 'signin', saveToken: token ? value => this.tokens!.save(value) : undefined });
+        await this.driver.login(provider, this.store.directory(provider, accountId), patch => { if (view.state === 'waiting') Object.assign(view, patch); }, abort.signal, current, { onInput: write => { entry.write = write; }, mode: token ? 'token' : 'signin', saveToken: token ? value => this.tokens!.save(accountId, value) : undefined });
         if (abort.signal.aborted) return;
         if (token) await this.reset(provider, accountId).catch(() => {});
         await this.verify(provider, accountId, abort.signal);
@@ -170,9 +184,9 @@ function providerPlan(value: unknown) {
 export function nativeAccountDriver(oauthToken?: string | (() => string | undefined), spawnPty?: LoginSpawn): AccountDriver {
   const currentToken = () => typeof oauthToken === 'function' ? oauthToken() : oauthToken;
   return {
-    async check(provider, directory, current) {
+    async check(provider, directory, current, token) {
       if (provider === 'claude') {
-        const adapter = new ClaudeAgentExecutor(current ? { oauthToken: currentToken() } : { configDirectory: directory });
+        const adapter = new ClaudeAgentExecutor(current ? { oauthToken: token ?? currentToken() } : { configDirectory: directory, ...(token ? { oauthToken: token } : {}) });
         try {
           const account = await adapter.account();
           if (!account.email) throw new Error('Provider did not identify this account.');

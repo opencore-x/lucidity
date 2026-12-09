@@ -50,10 +50,18 @@ function fixture(t: TestContext) {
   return new ProviderAccountStore(join(root, 'accounts'), {});
 }
 
+function memoryVault(): TokenVault & { held: Map<string, { token: string; pasted: boolean }> } {
+  const held = new Map<string, { token: string; pasted: boolean }>();
+  return { held, save: async (id, value, pasted = false) => { held.set(id, { token: value, pasted }); }, clear: async id => { held.delete(id); },
+    get: id => held.get(id)?.token,
+    info: id => { const entry = held.get(id); return entry ? { savedAt: 1_000, ...(entry.pasted ? {} : { expiresAt: 5_000 }) } : undefined; } };
+}
+const view = (service: ProviderAccountService, id: string) => service.view().accounts.find(a => a.provider === 'claude' && a.id === id)!;
+
 test('a token sign-in saves through the vault, shows the expiry and can be cleared', async t => {
   const store = fixture(t);
-  let expires: number | undefined, resets = 0;
-  const vault: TokenVault = { save: async () => { expires = 5_000; }, clear: async () => { expires = undefined; }, expiresAt: () => expires };
+  let resets = 0;
+  const vault = memoryVault();
   const driver: AccountDriver = {
     check: async () => ({ key: 'me', label: 'me@example.com' }),
     login: async (_p, _d, _u, _s, _c, io) => { assert.equal(io?.mode, 'token'); await io?.saveToken?.(token); },
@@ -63,17 +71,49 @@ test('a token sign-in saves through the vault, shows the expiry and can be clear
   await new Promise(resolve => setTimeout(resolve, 30));
   assert.equal(service.view().logins[0]!.state, 'complete');
   assert.equal(service.view().tokenSupported, true);
-  assert.equal(service.view().accounts.find(a => a.provider === 'claude' && a.id === 'current')!.tokenExpiresAt, 5_000);
+  assert.equal(view(service, 'current').tokenExpiresAt, 5_000);
   assert.ok(resets >= 2, 'executors are rebuilt before and after so the new token is used');
   await service.command({ action: 'clearToken' });
-  assert.equal(service.view().accounts.find(a => a.provider === 'claude' && a.id === 'current')!.tokenExpiresAt, undefined);
+  assert.equal(view(service, 'current').tokenExpiresAt, undefined);
 });
 
-test('a token sign-in is refused for other accounts and providers', async t => {
+test('another Claude account can have its own one-year token, and removing the account removes it', async t => {
   const store = fixture(t);
-  const vault: TokenVault = { save: async () => {}, clear: async () => {}, expiresAt: () => undefined };
-  const service = new ProviderAccountService(store, { check: async () => null, login: async () => {} }, async () => {}, vault); t.after(() => service.dispose());
-  await assert.rejects(service.command({ action: 'login', provider: 'codex', accountId: 'current', method: 'token' }), /only available for the Claude account/);
-  const other = store.add('claude', 'Work');
-  await assert.rejects(service.command({ action: 'login', provider: 'claude', accountId: other.id, method: 'token' }), /only available for the Claude account/);
+  const vault = memoryVault();
+  const seen: (string | undefined)[] = [];
+  const driver: AccountDriver = {
+    check: async (_p, _d, _c, held) => { seen.push(held); return { key: 'work', label: 'work@example.com' }; },
+    login: async (_p, _d, _u, _s, _c, io) => { await io?.saveToken?.(token); },
+  };
+  const service = new ProviderAccountService(store, driver, async () => {}, vault); t.after(() => service.dispose());
+  const work = store.add('claude', 'Work');
+  await service.command({ action: 'login', provider: 'claude', accountId: work.id, method: 'token' });
+  await new Promise(resolve => setTimeout(resolve, 30));
+  assert.equal(view(service, work.id).tokenExpiresAt, 5_000);
+  assert.equal(view(service, 'current').tokenExpiresAt, undefined);
+  assert.equal(seen.at(-1), token, 'the account is checked with its own token');
+  await service.command({ action: 'remove', provider: 'claude', accountId: work.id });
+  assert.equal(vault.get(work.id), undefined);
+});
+
+test('a pasted token is checked first, kept with no invented expiry and never echoed on failure', async t => {
+  const store = fixture(t);
+  const vault = memoryVault();
+  let accept = false;
+  const driver: AccountDriver = { check: async (_p, _d, _c, held) => accept && held === token ? { key: 'me', label: 'me@example.com' } : null, login: async () => {} };
+  const service = new ProviderAccountService(store, driver, async () => {}, vault); t.after(() => service.dispose());
+  await assert.rejects(service.command({ action: 'saveToken', accountId: 'current', token: 'not-a-token-at-all-really' }), /sk-ant-/);
+  await assert.rejects(service.command({ action: 'saveToken', accountId: 'current', token }), error => error instanceof Error && /did not accept/.test(error.message) && !error.message.includes(token));
+  assert.equal(vault.get('current'), undefined);
+  accept = true;
+  await service.command({ action: 'saveToken', accountId: 'current', token });
+  assert.equal(vault.get('current'), token);
+  assert.equal(view(service, 'current').tokenExpiresAt, undefined);
+  assert.equal(view(service, 'current').tokenSavedAt, 1_000);
+});
+
+test('a token sign-in is refused for Codex', async t => {
+  const store = fixture(t);
+  const service = new ProviderAccountService(store, { check: async () => null, login: async () => {} }, async () => {}, memoryVault()); t.after(() => service.dispose());
+  await assert.rejects(service.command({ action: 'login', provider: 'codex', accountId: 'current', method: 'token' }), /only available for Claude/);
 });
