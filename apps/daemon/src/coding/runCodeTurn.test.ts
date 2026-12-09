@@ -104,6 +104,29 @@ test('linked continuations keep worker output in context and disable further age
     assert.equal(input.resume, 'coordinator');
     const env = JSON.parse(readFileSync(input.mcp!.configPath, 'utf8')).mcpServers.lucidity.env;
     assert.equal(env.LUCIDITY_AGENT_SOURCE_ID, '');
+
+    const reply = fakeExecutor([[{ type: 'done', text: 'Noted', sessionId: 'coordinator' }]]);
+    await runCodeTurn({ id: UUID, repoId: 'repo', mode: 'in-place', senderKind: 'agent', agentContinuationOf: UUID,
+      linkedReply: true, prompt: `Another agent replied: "Reviewer", request ${UUID}.`, linkedResult, resume: 'coordinator' }, {
+      repos: [{ id: 'repo', path: repo }], executor: reply, send: () => {}, allowInPlace: true, mcp,
+      agentSourceId: () => assert.fail('A delivered reply cannot start another handoff'),
+    });
+    const delivered = reply.calls[0]!.userPrompt;
+    assert.match(delivered, /\n\nReply from another agent:\n/);
+    assert.match(delivered, /not a message or a new request from a person/);
+    assert.ok(delivered.includes(`request ${UUID}.`) && delivered.endsWith(linkedResult));
+    assert.doesNotMatch(delivered, /User request:|Authorized next action/);
+    assert.match(delivered, /no rounds left\. Send nothing/);
+
+    const followUp = fakeExecutor([[{ type: 'done', text: 'Asked again', sessionId: 'coordinator' }]]);
+    await runCodeTurn({ id: UUID, repoId: 'repo', mode: 'in-place', senderKind: 'agent', agentContinuationOf: UUID,
+      linkedReply: true, followUpsLeft: 2, prompt: `Another agent replied: "Reviewer", request ${UUID}.`, linkedResult, resume: 'coordinator' }, {
+      repos: [{ id: 'repo', path: repo }], executor: followUp, send: () => {}, allowInPlace: true, mcp,
+      agentSourceId: () => 'a'.repeat(64),
+    });
+    assert.match(followUp.calls[0]!.userPrompt, /2 follow-up\(s\) left[\s\S]*to from\.agentId/);
+    const scoped = JSON.parse(readFileSync(followUp.calls[0]!.mcp!.configPath, 'utf8')).mcpServers.lucidity.env;
+    assert.equal(scoped.LUCIDITY_AGENT_SOURCE_ID, 'a'.repeat(64));
   } finally { rmSync(repo, { recursive: true, force: true }); }
 });
 

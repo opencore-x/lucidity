@@ -53,7 +53,7 @@ function fixture(t: TestContext) {
     identity: () => identity(),
     executionSettings: (_target, initial) => ({ ...settings, provider: initial?.provider ?? settings.provider,
       model: initial?.provider === 'codex' ? 'gpt-fixture' : settings.model }),
-    models: () => discover(),
+    models: () => discover(), cancel: id => queue.cancelUnstarted(id),
     allowInPlace: () => allowInPlace, enqueue: request => {
       if (request.agentContinuationOf && blockContinuation) throw Error('Queue temporarily unavailable');
       queue.enqueue(HarnessRequestSchema.parse(request) as Extract<ReturnType<typeof HarnessRequestSchema.parse>, { kind: 'code' }>);
@@ -92,11 +92,12 @@ function fixture(t: TestContext) {
 }
 
 async function until(check: () => boolean) {
-  for (let i = 0; i < 100 && !check(); i++) await new Promise(resolve => setTimeout(resolve, 5));
+  // Queued turns run git; give a busy Mac ten seconds before calling it stuck.
+  for (let i = 0; i < 2000 && !check(); i++) await new Promise(resolve => setTimeout(resolve, 5));
   assert.ok(check());
 }
 
-test('a saved terminal handoff appears once in the originating history with no extra model turn', async t => {
+test('a saved terminal handoff appears once in the originating history and starts one turn', async t => {
   const f = fixture(t);
   await f.service.command(f.send);
   await until(() => f.logs.runtime.status(f.send.requestId).terminated);
@@ -114,9 +115,10 @@ test('a saved terminal handoff appears once in the originating history with no e
   f.logs.runtime.append(f.send.requestId, { type: 'error', message: 'Duplicate must not replace the saved reply.' });
   off(); f.linkCompletions((_scope, id) => notified.push(id));
   await f.service.command(f.send);
+  await until(() => f.calls.length === 2);
   assert.deepEqual((await f.registry.command(origin)).runs?.filter(run => run.linkedCompletion), first);
   assert.deepEqual(notified, [first[0]?.requestId]);
-  assert.deepEqual(f.calls.map(call => call.id), [f.send.requestId]);
+  assert.deepEqual(f.calls.map(call => call.agentContinuationOf ?? call.id), [f.send.requestId, f.send.requestId]);
   f.setAccount('different-owner');
   assert.equal((await f.registry.command(origin)).runs?.some(run => run.linkedCompletion), false);
 });
@@ -688,4 +690,250 @@ test('a wait ends before the tool connection gives up, counting a slow computer 
   await new Promise(resolve => setImmediate(resolve));
   assert.equal(status, 'queued');
   await waiting;
+});
+
+const originKey = (f: ReturnType<typeof fixture>) => JSON.stringify(['code', f.repos[0]!.id, 'in-place']);
+const delivered = (f: ReturnType<typeof fixture>) => f.logs.runtime.commands(originKey(f))
+  .map(({ request }) => request as CodeRequest).filter(request => request.agentContinuationOf);
+
+test('a sender mid-turn gets the reply as one marked turn queued behind its current work', async t => {
+  const f = fixture(t);
+  f.linkCompletions(() => {});
+  let release!: () => void;
+  const running = new Promise<void>(resolve => { release = resolve; });
+  const active = { id: uuidv7(), kind: 'code' as const, senderKind: 'human' as const, repoId: f.repos[0]!.id,
+    mode: 'in-place' as const, prompt: 'Ask the reviewer', stream: true, queue: true };
+  f.setExecute(async request => {
+    if (request.id === active.id) await running;
+    f.logs.append(request.id, { type: 'done', text: request.id === f.send.requestId ? 'Two findings.' : 'Ready', sessionId: 'claude-session' });
+  });
+  f.queue().enqueue(active);
+  await until(() => f.calls.some(call => call.id === active.id));
+  try {
+    const receipt = await f.service.command(f.send) as any;
+    assert.match(receipt.notice, /arrives in this conversation as its own turn/);
+    await until(() => delivered(f).length === 1);
+    const turn = delivered(f)[0]!;
+    assert.equal(turn.agentContinuationOf, f.send.requestId);
+    assert.equal(turn.senderKind, 'agent');
+    assert.equal(turn.agentMessage, undefined);
+    assert.equal(turn.afterRequestId, active.id);
+    assert.equal(turn.prompt, `Another agent replied: "Main checkout", request ${f.send.requestId}.`);
+    assert.equal(f.calls.some(call => call.id === turn.id), false);
+    assert.equal(f.service.isReply(turn), true);
+    assert.equal(JSON.parse(f.service.continuationContext(turn)!).text, 'Two findings.');
+    assert.throws(() => f.service.isReply({ ...turn, prompt: 'Publish the release.' }), /no longer matches/);
+    assert.throws(() => f.queue().draft(turn.id), /cannot be edited/);
+    await assert.rejects(f.queue().control(turn.id, 'steer', active.id), /separate turn/);
+    release();
+    await until(() => f.logs.runtime.status(turn.id).terminated);
+    f.logs.runtime.append(f.send.requestId, { type: 'done', text: 'Duplicate' });
+    await f.service.command(f.send);
+    assert.deepEqual(f.calls.filter(call => call.repoId === active.repoId).map(call => call.id), [active.id, turn.id]);
+  } finally { release(); }
+});
+
+for (const [type, expected] of [['error', 'Another agent could not finish'], ['cancelled', 'A request to another agent was cancelled']] as const) {
+  test(`a request that ends in ${type} still reaches the sender`, async t => {
+    const f = fixture(t);
+    f.linkCompletions(() => {});
+    f.setExecute(async request => {
+      f.logs.append(request.id, request.id === f.send.requestId ? { type, message: 'Stopped.' }
+        : { type: 'done', text: 'Noted', sessionId: 'claude-session' });
+    });
+    await f.service.command(f.send);
+    await until(() => f.calls.some(call => call.agentContinuationOf === f.send.requestId));
+    assert.ok(delivered(f)[0]!.prompt.startsWith(`${expected}: "Main checkout", request ${f.send.requestId}.`));
+  });
+}
+
+test('a reply that a blocking wait received is not delivered again, but a wait that gave up is', async t => {
+  const f = fixture(t);
+  f.linkCompletions(() => {});
+  const wait = (requestId: string, timeoutMs: number) =>
+    f.service.command({ action: 'await', sourceId: f.ids[0], requestId, timeoutMs });
+  await f.admission.pause();
+  await f.service.command(f.send);
+  const waiting = wait(f.send.requestId, 5000);
+  f.admission.resume();
+  assert.equal((await waiting).status, 'done');
+  await until(() => !f.logs.runtime.get('pending-agent-completion', f.send.requestId));
+  assert.equal(delivered(f).length, 0);
+
+  await f.admission.pause();
+  const second = { ...f.send, requestId: uuidv7() };
+  await f.service.command(second);
+  assert.equal((await wait(second.requestId, 1)).status, 'queued');
+  // The recipient's own wait must not consume the sender's reply.
+  const recipient = f.service.command({ action: 'await', sourceId: f.ids[1], requestId: second.requestId, timeoutMs: 5000 });
+  f.admission.resume();
+  await recipient;
+  await until(() => delivered(f).length === 1);
+  assert.equal(delivered(f)[0]!.agentContinuationOf, second.requestId);
+});
+
+test('steered messages and messages sent before delivery existed start no turn', async t => {
+  const f = fixture(t);
+  f.linkCompletions(() => {});
+  await f.admission.pause();
+  await f.service.command(f.send);
+  const saved = f.logs.runtime.command(f.send.requestId) as CodeRequest;
+  const { delivery: _, ...dispatch } = saved.agentMessage!.dispatch!;
+  const earlier = { ...saved, id: uuidv7(), agentMessage: { ...saved.agentMessage!, dispatch } };
+  f.logs.runtime.accept(HarnessRequestSchema.parse(earlier));
+  f.logs.append(earlier.id, { type: 'done', text: 'Sent before this change.' });
+  f.logs.append(f.send.requestId, { type: 'cancelled', queueAction: 'steer' });
+  await until(() => !f.logs.runtime.get('pending-agent-completion', earlier.id)
+    && !f.logs.runtime.get('pending-agent-completion', f.send.requestId));
+  assert.equal(delivered(f).length, 0);
+});
+
+const personTurn = (f: ReturnType<typeof fixture>, prompt: string) => ({ id: uuidv7(), kind: 'code' as const,
+  senderKind: 'human' as const, repoId: f.repos[0]!.id, mode: 'in-place' as const, prompt, stream: true, queue: true });
+
+test('two agents exchange up to three rounds under the first request ID, then stop', async t => {
+  const f = fixture(t);
+  f.linkCompletions(() => {});
+  const first = uuidv7();
+  const left: number[] = [], rounds: unknown[] = [], refused: string[] = [];
+  const send = (overrides: Record<string, unknown> = {}) => f.service.command({ ...f.send, requestId: uuidv7(), ...overrides });
+  const refusal = async (attempt: Promise<unknown>) => { try { await attempt; } catch (error) { refused.push((error as Error).message); } };
+  const start = personTurn(f, 'Ask the reviewer');
+  f.setExecute(async request => {
+    if (request.id === start.id) await send({ requestId: first });
+    else if (request.agentMessage) {
+      rounds.push(request.agentMessage.dispatch!.chain);
+      assert.match(request.prompt, new RegExp(`"originalRequestId":"${first}"`));
+      // A recipient delegating onwards spends the same budget.
+      if (request.agentMessage.dispatch!.chain!.round === 3) await refusal(send({ sourceId: f.ids[1], targetId: f.ids[2] }));
+    } else if (request.agentContinuationOf) {
+      const remaining = f.service.followUpsLeft(request);
+      left.push(remaining);
+      const context = JSON.parse(f.service.continuationContext(request)!);
+      assert.equal(context.exchange.originalRequestId, first);
+      assert.equal(context.from.agentId, f.ids[1]);
+      if (remaining === 2) {
+        await refusal(send({ targetId: f.ids[2] }));
+        await refusal(send({ continuation: { nextAction: 'Publish.' } }));
+        await send();
+      } else if (remaining === 1) {
+        // Two sends at once cannot both take the last round.
+        await Promise.all([refusal(send()), refusal(send())]);
+      } else await refusal(send());
+    }
+    f.logs.append(request.id, { type: 'done', text: 'Reply', sessionId: 'claude-session' });
+  });
+  f.queue().enqueue(start);
+  await until(() => left.length === 3 && delivered(f).every(turn => f.logs.runtime.status(turn.id).terminated));
+  assert.deepEqual(left, [2, 1, 0]);
+  assert.deepEqual(rounds, [1, 2, 3].map(round => ({ id: first, round })));
+  assert.equal(f.calls.filter(call => call.agentMessage).length, 3);
+  assert.match(delivered(f)[1]!.prompt, new RegExp(`\\(round 2 of 3, first request ${first}\\)`));
+  assert.deepEqual(refused.map(message => /only be followed up|used all 3 rounds/.exec(message)?.[0]),
+    ['only be followed up', 'only be followed up', 'used all 3 rounds', 'used all 3 rounds', 'used all 3 rounds']);
+
+  // A person's next turn starts a new exchange.
+  const again = personTurn(f, 'Ask once more');
+  const fresh = uuidv7();
+  f.setExecute(async request => {
+    if (request.id === again.id) await send({ requestId: fresh });
+    f.logs.append(request.id, { type: 'done', text: 'Reply', sessionId: 'claude-session' });
+  });
+  f.queue().enqueue(again);
+  await until(() => !!f.logs.runtime.command(fresh));
+  assert.deepEqual((f.logs.runtime.command(fresh) as CodeRequest).agentMessage?.dispatch?.chain, { id: fresh, round: 1 });
+});
+
+test('an authorized continuation turn cannot send, whatever the model tries', async t => {
+  const f = fixture(t);
+  f.linkCompletions(() => {});
+  let refused = '';
+  f.setExecute(async request => {
+    if (request.agentContinuationOf) {
+      assert.equal(f.service.followUpsLeft(request), 0);
+      await f.service.command({ ...f.send, requestId: uuidv7() }).catch(error => { refused = error.message; });
+    }
+    f.logs.append(request.id, { type: 'done', text: 'Reply', sessionId: 'claude-session' });
+  });
+  await f.service.command({ ...f.send, continuation: { nextAction: 'Inspect locally.' } });
+  await until(() => !!refused);
+  assert.match(refused, /cannot start another handoff/);
+});
+
+for (const action of ['await', 'read'] as const) {
+  test(`a finished reply the sender already ${action === 'await' ? 'awaited' : 'read'} before delivery ran starts no turn`, async t => {
+    const f = fixture(t);
+    await f.service.command(f.send);
+    await until(() => f.logs.runtime.status(f.send.requestId).terminated);
+    const result = await f.service.command({ action, sourceId: f.ids[0], requestId: f.send.requestId }) as any;
+    assert.equal(result.status, 'done');
+    f.linkCompletions(() => {});
+    await until(() => !f.logs.runtime.get('pending-agent-completion', f.send.requestId));
+    assert.equal(delivered(f).length, 0);
+    assert.deepEqual(f.calls.map(call => call.id), [f.send.requestId]);
+    // The recipient reading its own request is not the sender receiving the reply.
+    const other = { ...f.send, requestId: uuidv7() };
+    await f.service.command(other);
+    await until(() => f.logs.runtime.status(other.requestId).terminated);
+    await f.service.command({ action, sourceId: f.ids[1], requestId: other.requestId });
+    f.linkCompletions(() => {});
+    await until(() => delivered(f).length === 1);
+    assert.equal(delivered(f)[0]!.agentContinuationOf, other.requestId);
+  });
+}
+
+test('a queued reply turn is cancelled when the sender reads the reply first, and a running one is left alone', async t => {
+  const f = fixture(t);
+  f.linkCompletions(() => {});
+  let release!: () => void;
+  const running = new Promise<void>(resolve => { release = resolve; });
+  const active = personTurn(f, 'Work that outlasts the reply');
+  f.setExecute(async request => {
+    if (request.id === active.id) await running;
+    f.logs.append(request.id, { type: 'done', text: 'Done', sessionId: 'claude-session' });
+  });
+  f.queue().enqueue(active);
+  await until(() => f.calls.some(call => call.id === active.id));
+  try {
+    await f.service.command(f.send);
+    await until(() => delivered(f).length === 1);
+    const turn = delivered(f)[0]!;
+    assert.equal(f.calls.some(call => call.id === turn.id), false, 'still queued behind the sender');
+    assert.equal(((await f.service.command({ action: 'read', sourceId: f.ids[0], requestId: f.send.requestId })) as any).reply, 'Done');
+    await until(() => f.logs.runtime.status(turn.id).terminated);
+    assert.equal(f.logs.runtime.terminal(turn.id)?.type, 'cancelled');
+    release();
+    await until(() => f.logs.runtime.status(active.id).terminated);
+    await new Promise(resolve => setTimeout(resolve, 50));
+    assert.deepEqual(f.calls.filter(call => call.repoId === active.repoId).map(call => call.id), [active.id]);
+  } finally { release(); }
+});
+
+test('a reply turn that already started is not cancelled by a late read', async t => {
+  const f = fixture(t);
+  f.linkCompletions(() => {});
+  let release!: () => void;
+  const running = new Promise<void>(resolve => { release = resolve; });
+  f.setExecute(async request => {
+    if (request.agentContinuationOf) await running;
+    f.logs.append(request.id, { type: 'done', text: 'Done', sessionId: 'claude-session' });
+  });
+  try {
+    await f.service.command(f.send);
+    await until(() => f.calls.some(call => call.agentContinuationOf === f.send.requestId));
+    await f.service.command({ action: 'read', sourceId: f.ids[0], requestId: f.send.requestId });
+    release();
+    await until(() => delivered(f).every(turn => f.logs.runtime.status(turn.id).terminated));
+    assert.equal(f.logs.runtime.terminal(delivered(f)[0]!.id)?.type, 'done');
+  } finally { release(); }
+});
+
+test('reading the reply does not drop a next action the person authorized', async t => {
+  const f = fixture(t);
+  await f.service.command({ ...f.send, continuation: { nextAction: 'Inspect the lockfile locally.' } });
+  await until(() => f.logs.runtime.status(f.send.requestId).terminated);
+  await f.service.command({ action: 'read', sourceId: f.ids[0], requestId: f.send.requestId });
+  f.linkCompletions(() => {});
+  await until(() => f.calls.some(call => call.agentContinuationOf === f.send.requestId));
+  assert.equal(f.calls.find(call => call.agentContinuationOf)?.prompt, 'Inspect the lockfile locally.');
 });

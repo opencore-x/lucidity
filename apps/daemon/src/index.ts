@@ -518,6 +518,7 @@ async function main(): Promise<void> {
       .request<import('@lucidity/shared').ParticipantIdentity>('/api/users/me', { signal: AbortSignal.timeout(5000), redirect: 'error' }),
     allowInPlace: () => config.allowInPlace,
     enqueue: request => roomClient.enqueueCode(request),
+    cancel: id => roomClient.cancelQueued(id),
     models: async provider => {
       const models = await providers[provider].models();
       const health = providers[provider].health();
@@ -676,7 +677,9 @@ async function main(): Promise<void> {
       const initial = await agents.prepareExecution({ ...request, kind: 'code' });
       if (initial) workspaces.initializeAgentSettings(request, initial);
       const linkedResult = agents.continuationContext({ ...request, kind: 'code' });
-      return runCodeTurn({ ...request, linkedResult }, {
+      const linkedReply = agents.isReply({ ...request, kind: 'code' });
+      const followUpsLeft = agents.followUpsLeft({ ...request, kind: 'code' });
+      return runCodeTurn({ ...request, linkedResult, linkedReply, followUpsLeft }, {
         agentSourceId: () => agents.sourceFor(request),
         onExecutionSettings: request.agentMessage ? report => agents.recordExecution({ ...request, kind: 'code' }, report) : undefined,
         recall: (query, repoId) => recallContext(recall, query, repoId ? codeRecallRepository(query, repoId) : undefined),
