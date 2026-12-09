@@ -1,4 +1,4 @@
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { execFile } from 'node:child_process';
 import { homedir } from 'node:os';
 import { ClaudeAgentExecutor, CodexRpc, initializeCodex, claudeLoginBinary, isolatedClaudeEnv } from '@lucidity/runtime';
@@ -103,7 +103,7 @@ export class ProviderAccountService {
       if (command.action === 'saveToken') {
         if (!isPastedToken(command.token)) throw new Error('That does not look like a Claude token. It starts with sk-ant-.');
         // Check it before keeping it, so a wrong paste never replaces a working sign-in.
-        const identity = await this.driver.check('claude', this.store.directory('claude', id), id === 'current', command.token).catch(() => null);
+        const identity = await this.driver.check('claude', this.store.directory('claude', id), id === 'current', command.token).catch(error => { console.error('[provider-accounts] token check failed:', error instanceof Error ? redactTokens(error.message) : 'unknown'); return null; });
         if (!identity) throw new Error('Claude did not accept that token.');
         await this.tokens.save(id, command.token, true);
       } else await this.tokens.clear(id);
@@ -189,6 +189,11 @@ export function nativeAccountDriver(oauthToken?: string | (() => string | undefi
         const adapter = new ClaudeAgentExecutor(current ? { oauthToken: token ?? currentToken() } : { configDirectory: directory, ...(token ? { oauthToken: token } : {}) });
         try {
           const account = await adapter.account();
+          if (!account.email && token) {
+            // A long-lived token can run Claude without being allowed to read the profile, so it reports a plan but no email.
+            if (!account.subscriptionType) throw new Error('Provider did not identify this account.');
+            return { key: JSON.stringify(['token', createHash('sha256').update(token).digest('hex').slice(0, 16)]), label: 'One-year token', plan: providerPlan(account.subscriptionType) };
+          }
           if (!account.email) throw new Error('Provider did not identify this account.');
           return { key: JSON.stringify([account.email.toLowerCase(), account.organization ?? '']), label: [account.email, account.organization].filter(Boolean).join(' · '), plan: providerPlan(account.subscriptionType) };
         } catch (error) {
