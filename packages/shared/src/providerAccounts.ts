@@ -30,6 +30,7 @@ export const ProviderAccountCommandSchema = z.discriminatedUnion('action', [
   z.object({ action: z.literal('check'), provider, accountId: ProviderAccountIdSchema }),
   z.object({ action: z.literal('login'), provider, accountId: ProviderAccountIdSchema }),
   z.object({ action: z.literal('cancel'), loginId: z.string().uuid() }),
+  z.object({ action: z.literal('input'), loginId: z.string().uuid(), data: z.string().min(1).max(4000) }),
   z.object({ action: z.literal('route'), revision: z.number().int().nonnegative(), routing: ProviderAccountsRoutingSchema }),
 ]);
 export type ProviderAccountCommand = z.infer<typeof ProviderAccountCommandSchema>;
@@ -42,6 +43,8 @@ export const ProviderAccountsViewSchema = z.object({
     state: z.enum(['waiting', 'complete', 'failed', 'cancelled', 'expired']),
     url: z.string().url().optional(), code: z.string().max(100).optional(),
     message: z.string().max(500), expiresAt: z.number(),
+    /** Raw terminal output of an interactive sign-in, for an xterm view. Transient like url and code. */
+    output: z.string().max(100_000).optional(),
   })),
 });
 export type ProviderAccountsView = z.infer<typeof ProviderAccountsViewSchema>;

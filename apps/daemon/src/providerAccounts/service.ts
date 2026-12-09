@@ -1,22 +1,25 @@
 import { randomUUID } from 'node:crypto';
-import { execFile, spawn } from 'node:child_process';
+import { execFile } from 'node:child_process';
 import { homedir } from 'node:os';
 import { ClaudeAgentExecutor, CodexRpc, initializeCodex, claudeLoginBinary, isolatedClaudeEnv } from '@lucidity/runtime';
 import { ProviderAccountCommandSchema, type ProviderAccountCommand, type ProviderAccountsView, type ProviderAccount } from '@lucidity/shared';
 import { ProviderAccountStore, AccountPolicyError } from './store.js';
+import { spawnLoginPty, firstUrl, tail, type LoginSpawn } from './loginPty.js';
 
 type Provider = ProviderAccount['provider'];
 type Login = ProviderAccountsView['logins'][number];
 type AccountIdentity = { key: string; label: string; plan?: string };
 class AccountSignInRequired extends AccountPolicyError {}
+/** Lets a driver receive keystrokes for an interactive sign-in, such as a pasted browser code. */
+export interface LoginIO { onInput(write: (data: string) => void): void }
 export interface AccountDriver {
   check(provider: Provider, directory: string, current: boolean): Promise<AccountIdentity | null>;
-  login(provider: Provider, directory: string, update: (patch: Partial<Login>) => void, signal: AbortSignal, current: boolean): Promise<void>;
+  login(provider: Provider, directory: string, update: (patch: Partial<Login>) => void, signal: AbortSignal, current: boolean, io?: LoginIO): Promise<void>;
 }
 
 /** Login challenges are transient and returned only through the authenticated computer room. */
 export class ProviderAccountService {
-  private logins = new Map<string, { view: Login; abort: AbortController }>();
+  private logins = new Map<string, { view: Login; abort: AbortController; write?: (data: string) => void }>();
   private inspected = new Map<Provider, AccountIdentity | null | undefined>();
   private inspecting = new Map<Provider, Promise<void>>();
   constructor(readonly store: ProviderAccountStore, private driver: AccountDriver,
@@ -76,6 +79,10 @@ export class ProviderAccountService {
     else if (command.action === 'cancel') {
       const login = this.logins.get(command.loginId);
       if (login?.view.state === 'waiting') { login.view.state = 'cancelled'; login.view.message = 'Sign-in cancelled.'; login.abort.abort(); }
+    } else if (command.action === 'input') {
+      const login = this.logins.get(command.loginId);
+      if (login?.view.state !== 'waiting' || !login.write) throw new Error('No sign-in is waiting for input.');
+      login.write(command.data);
     } else if (command.action === 'add') this.store.add(command.provider, command.label, command.directory);
     else {
       const { provider, accountId } = command;
@@ -98,14 +105,15 @@ export class ProviderAccountService {
     if (current && provider !== 'claude') throw new Error('Use Add account for a separate sign-in. The current terminal account stays unchanged.');
     const id = randomUUID(), abort = new AbortController();
     const view: Login = { id, provider, accountId, state: 'waiting', message: 'Starting provider sign-in…', expiresAt: Date.now() + 600_000 };
-    this.logins.set(id, { view, abort });
+    const entry: { view: Login; abort: AbortController; write?: (data: string) => void } = { view, abort };
+    this.logins.set(id, entry);
     try { await this.reset(provider, accountId); }
     catch (error) { this.logins.delete(id); throw error; }
     const timer = setTimeout(() => { view.state = 'expired'; view.message = 'Sign-in expired. Try again.'; abort.abort(); }, 600_000);
     timer.unref();
     void (async () => {
       try {
-        await this.driver.login(provider, this.store.directory(provider, accountId), patch => { if (view.state === 'waiting') Object.assign(view, patch); }, abort.signal, current);
+        await this.driver.login(provider, this.store.directory(provider, accountId), patch => { if (view.state === 'waiting') Object.assign(view, patch); }, abort.signal, current, { onInput: write => { entry.write = write; } });
         if (abort.signal.aborted) return;
         await this.verify(provider, accountId, abort.signal);
         if (abort.signal.aborted) return;
@@ -113,7 +121,7 @@ export class ProviderAccountService {
       } catch {
         if (view.state === 'waiting') { view.state = 'failed'; view.message = 'Sign-in could not be completed. Check the provider on your computer, then try again.'; }
       } finally {
-        clearTimeout(timer); delete view.url; delete view.code;
+        clearTimeout(timer); delete view.url; delete view.code; delete view.output; delete entry.write;
         const cleanup = setTimeout(() => this.logins.delete(id), 60_000); cleanup.unref();
       }
     })();
@@ -140,7 +148,7 @@ function providerPlan(value: unknown) {
   return plan && plan.length <= 80 && plan.toLowerCase() !== 'unknown' ? plan : undefined;
 }
 
-export function nativeAccountDriver(oauthToken?: string): AccountDriver {
+export function nativeAccountDriver(oauthToken?: string, spawnPty?: LoginSpawn): AccountDriver {
   return {
     async check(provider, directory, current) {
       if (provider === 'claude') {
@@ -164,7 +172,7 @@ export function nativeAccountDriver(oauthToken?: string): AccountDriver {
         return { key: JSON.stringify([result.account.email.toLowerCase(), result.workspaceRouting?.chatgptAccountId ?? result.account.workspaceName ?? '']), label: [result.account.email, result.account.workspaceName].filter(Boolean).join(' · '), plan: providerPlan(result.account.planType) };
       } finally { await rpc.close(); }
     },
-    async login(provider, directory, update, signal, current) {
+    async login(provider, directory, update, signal, current, io) {
       if (provider === 'claude') {
         signal.throwIfAborted();
         const binary = claudeLoginBinary();
@@ -174,11 +182,18 @@ export function nativeAccountDriver(oauthToken?: string): AccountDriver {
         signal.throwIfAborted();
         // Claude owns its browser callback and SSO. A phone never receives a localhost callback.
         update({ message: 'Finish Claude sign-in in the browser on your paired computer.' });
-        await new Promise<void>((resolve, reject) => {
-          const child = spawn(binary, ['auth', 'login', '--claudeai'], { env, cwd: homedir(), stdio: 'ignore', signal, windowsHide: true });
-          child.once('error', () => reject(new Error('Claude sign-in failed.')));
-          child.once('close', code => code === 0 ? resolve() : reject(new Error('Claude sign-in failed.')));
+        let output = '';
+        const pty = await spawnLoginPty(binary, ['auth', 'login', '--claudeai'], { env, cwd: homedir(), spawn: spawnPty }, chunk => {
+          output = tail(output + chunk);
+          const url = firstUrl(output);
+          update({ output, ...(url ? { url } : {}) });
         });
+        io?.onInput(data => pty.write(data));
+        const stop = () => pty.kill();
+        signal.addEventListener('abort', stop, { once: true });
+        try {
+          if (await pty.exited !== 0) throw new Error('Claude sign-in failed.');
+        } finally { signal.removeEventListener('abort', stop); pty.kill(); }
         return;
       }
       const rpc = new CodexRpc(undefined, undefined, { CODEX_HOME: directory });
