@@ -9,6 +9,7 @@ import { CodeEmptyState } from '@/components/code/CodeEmptyState';
 import { useIsLargeScreen } from '@/lib/responsive';
 import { useChatStopStore } from '@/stores/chatStopStore';
 import { playVideo } from '@/lib/playVideo';
+import { retryLine } from '@/lib/retryStatus';
 import { ArtifactCards } from '@/components/code/artifact-cards';
 import type { DiffChanges } from '@/lib/diffChanges';
 import { noteChatRender, perf } from '@/lib/perfMeter';
@@ -762,7 +763,9 @@ const LucidBubble = React.memo(function LucidBubble({
   // with it. A no-change turn has diff === '', which is falsy → copyText stays empty and the menu
   // bails, same as a truly empty reply.
   const copyText = msg.text;
-  const thinkingWord = useThinkingWord(working && !hasBody && !msg.compacting);
+  // The provider retrying a failed request; the elapsed counter below re-renders this each second.
+  const retrying = working ? retryLine(msg) : undefined;
+  const thinkingWord = useThinkingWord(working && !hasBody && !msg.compacting && !retrying);
   // Seconds this turn has been processing — shown beside the thinking word and the live tool line.
   const elapsed = useElapsedSeconds(isActiveTurn(msg), msg);
   // Reveal the reply smoothly while it streams; settled bubbles show their full text at once.
@@ -804,7 +807,7 @@ const LucidBubble = React.memo(function LucidBubble({
       <HStack spacing={7} modifiers={[fullWidthLeading]}>
         <WorkingGlyph size={20} state={orbStateForTurn(msg.tools, false)} />
         <UIText
-          modifiers={[foregroundStyle(MUTED), font({ size: 15 })]}>{msg.compacting ? 'Compacting context…' : `${thinkingWord}…`}</UIText>
+          modifiers={[foregroundStyle(MUTED), font({ size: 15 })]}>{msg.compacting ? 'Compacting context…' : retrying ?? `${thinkingWord}…`}</UIText>
         <Spacer />
         <ElapsedLabel secs={elapsed} />
       </HStack>
@@ -859,7 +862,7 @@ const LucidBubble = React.memo(function LucidBubble({
             <WorkingGlyph size={20} state="shaping" />
           </HStack>
         ) : null}
-        {working ? msg.compacting ? <HStack spacing={7} modifiers={[fullWidthLeading]}><UIText modifiers={[foregroundStyle(MUTED), font({ size: 13 })]}>Compacting context…</UIText><Spacer /><ElapsedLabel secs={elapsed} /></HStack> : <ToolLine tools={msg.tools ?? []} working elapsed={elapsed} /> : null}
+        {working ? msg.compacting || retrying ? <HStack spacing={7} modifiers={[fullWidthLeading]}><UIText modifiers={[foregroundStyle(MUTED), font({ size: 13 })]}>{msg.compacting ? 'Compacting context…' : retrying}</UIText><Spacer /><ElapsedLabel secs={elapsed} /></HStack> : <ToolLine tools={msg.tools ?? []} working elapsed={elapsed} /> : null}
         {abnormal ? showConnectionNotice
           ? <TurnStatus state={msg.state} note={msg.note} hasBody elapsed={elapsed} failure={msg.failure} dark={dark} />
           : <WorkingGlyph /> : null}
