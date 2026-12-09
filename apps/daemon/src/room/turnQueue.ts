@@ -20,6 +20,8 @@ type Entry = {
   resume?: string;
   failure?: { message: string; code?: string };
 };
+/** Marks a turn that never ran because the one before it failed. */
+const PREVIOUS_FAILED = 'previous_failed';
 export function turnLane(req: Request): string {
   return req.kind === 'ask'
     ? 'room:ask'
@@ -235,10 +237,7 @@ export class DurableTurnQueue {
       if (previous.state === 'skipped') return this.predecessor(previous);
       if (previous.state === 'held') return { ready: false, blockedBy: previous.blockedBy ?? id };
       if (previous.state === 'failed' && this.terminal(id)?.code === 'interrupted_unknown') return { ready: false, blockedBy: id };
-      if (previous.state === 'failed')
-        throw new Error(
-          'The previous turn did not finish. Review it before resending this message.',
-        );
+      if (previous.state === 'failed') throw this.previousFailure(id);
       if (previous.state !== 'done') return { ready: false };
       if (!previous.resume)
         throw new Error(
@@ -249,16 +248,30 @@ export class DurableTurnQueue {
     const terminal = this.terminal(id);
     if (!terminal) return { ready: false };
     if (terminal.code === 'interrupted_unknown') return { ready: false, blockedBy: id };
-    if (terminal.type !== 'done')
-      throw new Error(
-        'The previous turn did not finish. Review it before resending this message.',
-      );
+    if (terminal.type !== 'done') throw this.previousFailure(id);
     const resume = this.session(id);
     if (!resume)
       throw new Error(
         'The previous turn has no session to continue. Start a new conversation.',
       );
     return { ready: true, resume };
+  }
+  /** A message queued behind a failed turn says why that turn failed, in the turn's own words. */
+  private previousFailure(id: string): Error {
+    const terminal = this.terminal(id);
+    const saved = this.entries.get(id)?.failure;
+    const reason = (typeof terminal?.message === 'string' ? terminal.message : saved?.message)?.trim();
+    // A turn that never ran because of this one gets the same explanation, not a nested copy of it.
+    if ((terminal?.code ?? saved?.code) === PREVIOUS_FAILED && reason)
+      return Object.assign(new Error(reason), { code: PREVIOUS_FAILED });
+    const why =
+      terminal?.type === 'cancelled' ? 'was stopped.'
+      : reason ? `failed: ${reason.replace(/[.!?]*$/, '')}.`
+      : 'did not finish.';
+    return Object.assign(
+      new Error(`The previous message ${why} This message was not sent. Send it again to retry.`),
+      { code: PREVIOUS_FAILED },
+    );
   }
   wake(): void {
     if (this.stopped || this.pumping || this.deps.admission?.accepting === false || !this.deps.logs.runtime.writable) return;
@@ -287,7 +300,7 @@ export class DurableTurnQueue {
             continue;
           }
         } catch (error) {
-          this.fail(entry, String((error as Error).message));
+          this.fail(entry, String((error as Error).message), (error as { code?: string }).code);
           continue;
         }
         occupied.add(lane);
@@ -322,7 +335,7 @@ export class DurableTurnQueue {
                     'The turn ended before completion. Review it before resending.',
                   );
               } catch (error) {
-                if (this.deps.logs.runtime.writable) this.fail(this.entries.get(id)!, String((error as Error).message));
+                if (this.deps.logs.runtime.writable) this.fail(this.entries.get(id)!, String((error as Error).message), (error as { code?: string }).code);
               }
             };
             if (this.deps.admission) await this.deps.admission.run(execute);

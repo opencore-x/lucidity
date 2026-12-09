@@ -45,6 +45,7 @@ function fixture(admission?: WorkAdmission, lanes?: LaneQueue) {
   const received: any[] = [];
   let phoneConnected = true;
   const gates = new Map<string, ReturnType<typeof deferred>>();
+  const failures = new Map<string, string>();
   const queues: DurableTurnQueue[] = [];
   const create = (steer?: (id: string, prompt: string, images?: CodeRequest['images']) => Promise<void>) => {
     const queue = new DurableTurnQueue({
@@ -59,6 +60,8 @@ function fixture(admission?: WorkAdmission, lanes?: LaneQueue) {
       execute: async (req) => {
         calls.push(req as CodeRequest);
         await gates.get(req.id)?.promise;
+        const failure = failures.get(req.id);
+        if (failure) throw new Error(failure);
         logs.append(req.id, {
           type: 'done',
           requestId: req.id,
@@ -76,6 +79,7 @@ function fixture(admission?: WorkAdmission, lanes?: LaneQueue) {
     calls,
     received,
     gates,
+    failures,
     create,
     disconnect: () => {
       phoneConnected = false;
@@ -653,4 +657,52 @@ test('resuming a manual pause does not release an interruption review hold', asy
     assert.equal(receipt?.blockedBy, a.id);
     assert.equal(receipt?.paused, false);
   } finally { f.close(); }
+});
+
+test('a message queued behind a failed turn says why that turn failed', async () => {
+  const f = fixture();
+  try {
+    const q = f.create(), a = request(), b = request(a.id);
+    f.failures.set(a.id, 'Claude is rate limited until 6pm.');
+    q.enqueue(a); q.enqueue(b);
+    await until(() => f.logs.read(b.id).terminated);
+    assert.deepEqual(f.calls.map((r) => r.id), [a.id]);
+    const error = f.logs.read(b.id).frames.at(-1)!;
+    assert.equal(error.type, 'error');
+    assert.equal(error.code, 'previous_failed');
+    assert.equal(
+      error.message,
+      'The previous message failed: Claude is rate limited until 6pm. This message was not sent. Send it again to retry.',
+    );
+  } finally { f.close(); }
+});
+
+test('a chain of queued messages repeats the original reason instead of nesting it', async () => {
+  const f = fixture();
+  try {
+    const q = f.create(), a = request(), b = request(a.id), c = request(b.id);
+    f.failures.set(a.id, 'The repository folder is missing.');
+    q.enqueue(a); q.enqueue(b); q.enqueue(c);
+    await until(() => f.logs.read(c.id).terminated);
+    const first = f.logs.read(b.id).frames.at(-1)!, last = f.logs.read(c.id).frames.at(-1)!;
+    assert.match(String(first.message), /failed: The repository folder is missing\. This message was not sent/);
+    assert.equal(last.message, first.message);
+    assert.equal(last.code, 'previous_failed');
+  } finally { f.close(); }
+});
+
+test('a message queued behind a stopped turn says it was stopped', async () => {
+  const f = fixture(), gate = deferred();
+  try {
+    const q = f.create(), a = request(), b = request(a.id);
+    f.gates.set(a.id, gate);
+    q.enqueue(a); q.enqueue(b);
+    await until(() => f.calls.length === 1);
+    f.logs.append(a.id, { requestId: a.id, type: 'cancelled' });
+    gate.resolve();
+    await until(() => f.logs.read(b.id).terminated);
+    const error = f.logs.read(b.id).frames.at(-1)!;
+    assert.equal(error.type, 'error');
+    assert.equal(error.message, 'The previous message was stopped. This message was not sent. Send it again to retry.');
+  } finally { gate.resolve(); f.close(); }
 });
