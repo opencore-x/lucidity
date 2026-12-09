@@ -175,6 +175,23 @@ function claudeCliSignedIn(binary: string, env: NodeJS.ProcessEnv, signal?: Abor
   });
 }
 
+const acceptedTokens = new Map<string, number>();
+/** Makes one tiny request with the token. True when Claude takes it, false on a 401, and throws when we cannot tell. */
+export async function claudeTokenAccepted(binary: string, token: string, signal?: AbortSignal): Promise<boolean> {
+  const id = createHash('sha256').update(token).digest('hex');
+  if ((acceptedTokens.get(id) ?? 0) > Date.now()) return true;
+  const stdout = await new Promise<string>((resolve, reject) => {
+    execFile(binary, ['-p', 'Reply with the single word ok', '--model', 'haiku', '--output-format', 'json', '--max-turns', '1'],
+      { env: { ...isolatedClaudeEnv(), CLAUDE_CODE_OAUTH_TOKEN: token }, cwd: homedir(), signal, timeout: 60_000, maxBuffer: 1024 * 1024, windowsHide: true },
+      (error, out) => { if (out) resolve(out); else reject(error ?? new Error('Claude returned nothing.')); });
+  });
+  let result: { is_error?: boolean; api_error_status?: number };
+  try { result = JSON.parse(stdout); } catch { throw new Error('Could not read Claude’s answer.'); }
+  if (result.is_error !== true) { acceptedTokens.set(id, Date.now() + 10 * 60_000); return true; }
+  if (result.api_error_status === 401 || result.api_error_status === 403) return false;
+  throw new Error('Claude could not be reached to check the token.');
+}
+
 function providerPlan(value: unknown) {
   if (typeof value !== 'string') return undefined;
   const plan = value.trim();
@@ -189,10 +206,12 @@ export function nativeAccountDriver(oauthToken?: string | (() => string | undefi
         const adapter = new ClaudeAgentExecutor(current ? { oauthToken: token ?? currentToken() } : { configDirectory: directory, ...(token ? { oauthToken: token } : {}) });
         try {
           const account = await adapter.account();
-          if (!account.email && token) {
-            // A long-lived token can run Claude without being allowed to read the profile, so it reports a plan but no email.
-            if (!account.subscriptionType) throw new Error('Provider did not identify this account.');
-            return { key: JSON.stringify(['token', createHash('sha256').update(token).digest('hex').slice(0, 16)]), label: 'One-year token', plan: providerPlan(account.subscriptionType) };
+          const effective = token ?? (current ? currentToken() : undefined);
+          if (!account.email && effective) {
+            // A long-lived token can run Claude without being allowed to read the profile, and Claude reports a made-up token the same way.
+            // One small request is the only thing that tells them apart.
+            if (!(await claudeTokenAccepted(claudeLoginBinary(), effective))) return null;
+            return { key: JSON.stringify(['token', createHash('sha256').update(effective).digest('hex').slice(0, 16)]), label: 'One-year token', plan: providerPlan(account.subscriptionType) };
           }
           if (!account.email) throw new Error('Provider did not identify this account.');
           return { key: JSON.stringify([account.email.toLowerCase(), account.organization ?? '']), label: [account.email, account.organization].filter(Boolean).join(' · '), plan: providerPlan(account.subscriptionType) };
