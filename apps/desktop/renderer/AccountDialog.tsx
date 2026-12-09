@@ -1,21 +1,23 @@
 import { useState } from 'react';
-import { Play } from 'lucide-react';
+import { Loader2, Play } from 'lucide-react';
 import { assignProviderAccount, type ProviderAccount, type ProviderAccountCommand, type ProviderAccountsView } from '@lucidity/shared';
 import { errorText } from './api';
 import { Modal } from './ui';
-import { AccountIdentity, InfoTip, accountLabel, accountSource, browserTip, formatDate, oneYearTip, providerNames, signInState } from './providerAccountParts';
+import { AccountIdentity, ActivityLine, InfoTip, accountLabel, accountSource, browserTip, formatDate, hasToken as holdsToken, isTokenIdentity, oneYearTip, providerNames, relayTokenMessage, signInState, statusAttr, tokenStorageNote } from './providerAccountParts';
 
 type Send = (command: ProviderAccountCommand) => Promise<ProviderAccountsView | null>;
 
-export function AccountDialog({ account, view, isDefault, computerName, disabled, signingIn, error, send, makeDefault, startLogin, onError, onClose }: {
-  account: ProviderAccount; view: ProviderAccountsView; isDefault: boolean; computerName: string; disabled: boolean; signingIn: boolean; error: string;
+export function AccountDialog({ account, view, isDefault, computerName, disabled, busy, activity, tokenPasteBlocked, now, signingIn, error, send, makeDefault, startLogin, onError, onClose }: {
+  account: ProviderAccount; view: ProviderAccountsView; isDefault: boolean; computerName: string; disabled: boolean; busy: boolean; activity: string; tokenPasteBlocked: boolean; now: number; signingIn: boolean; error: string;
   send: Send; makeDefault: () => Promise<unknown>; startLogin: (method: 'signin' | 'token') => void; onError: (message: string) => void; onClose: () => void;
 }) {
   const { provider, id: accountId } = account;
   const claude = provider === 'claude', current = account.source === 'current';
-  const state = signInState(account, signingIn);
-  const hasToken = account.tokenExpiresAt !== undefined || account.tokenSavedAt !== undefined;
-  const [pasting, setPasting] = useState(false), [token, setToken] = useState('');
+  const state = signInState(account, signingIn, now);
+  const hasToken = holdsToken(account);
+  const storage = tokenStorageNote(account, computerName);
+  const [pasting, setPasting] = useState(false), [token, setToken] = useState(''), [created, setCreated] = useState('');
+  const today = new Date().toISOString().slice(0, 10);
   const label = accountLabel(account);
   const [name, setName] = useState(label);
   const [scope, setScope] = useState<'organization' | 'repository'>('organization'), [target, setTarget] = useState('');
@@ -28,18 +30,22 @@ export function AccountDialog({ account, view, isDefault, computerName, disabled
       <button className="primary-button" onClick={onClose}>Done</button>
     </>}>
     <div className="account-dialog-summary">
-      <span className="provider-account-status" data-status={state.tone === 'ok' ? 'signed-in' : state.tone === 'needed' ? 'sign-in-needed' : state.tone === 'waiting' ? 'waiting' : 'unknown'} role="status">{state.title}</span>
+      <span className="provider-account-status" data-status={statusAttr(state)} role="status">{state.title}</span>
       <span>{accountSource(account, computerName)}</span>
-      {account.identity && <AccountIdentity key={account.identity} identity={account.identity} />}
+      {account.identity && !isTokenIdentity(account) && <AccountIdentity key={account.identity} identity={account.identity} />}
+      {isTokenIdentity(account) && <span>Claude does not share the account email for tokens</span>}
       {account.status === 'signed-in' && account.plan && <span>{account.plan}</span>}
     </div>
     {error && <p role="alert" className="settings-error">{error}</p>}
+    {busy && activity && <ActivityLine text={activity} />}
+    {state.tone === 'warn' && <p className="provider-account-notice" data-tone="warn">{state.detail}. Create a new token before then so Claude does not stop.</p>}
 
     <section className="account-dialog-section">
       <h3>Sign-in</h3>
       {claude && hasToken && <p>{account.tokenExpiresAt !== undefined
-        ? `A one-year token is saved on ${computerName}. It works until ${formatDate(account.tokenExpiresAt)}.`
-        : `A token is saved on ${computerName} (${account.tokenSavedAt ? formatDate(account.tokenSavedAt) : 'date unknown'}). Claude does not report when a token expires.`}</p>}
+        ? `A one-year token works until ${formatDate(account.tokenExpiresAt)}.`
+        : account.tokenSavedAt ? `Saved ${formatDate(account.tokenSavedAt)}. Claude does not report when a token expires, so add the date you created it to see one.`
+        : 'This account uses a token. Claude does not report when it expires.'}{storage && ` ${storage}`}</p>}
       {claude && view.tokenSupported && !hasToken && <p>Claude sign-ins expire every few weeks. A one-year token keeps this account signed in.</p>}
       <div className="account-dialog-options">
         {claude && view.tokenSupported && !hasToken && <div className="account-dialog-option">
@@ -54,16 +60,19 @@ export function AccountDialog({ account, view, isDefault, computerName, disabled
           </button>
           {claude && <InfoTip label="About browser sign-ins">{browserTip}</InfoTip>}
         </div>}
-        {claude && view.tokenSupported && <div className="account-dialog-option"><button className="run-command-button" disabled={disabled || signingIn} aria-expanded={pasting} onClick={() => setPasting(value => !value)}>
+        {claude && view.tokenSupported && <div className="account-dialog-option"><button className="run-command-button" disabled={disabled || signingIn || tokenPasteBlocked} aria-expanded={pasting} onClick={() => setPasting(value => !value)}>
           {hasToken ? 'Replace with another token' : 'I already have a token'}
         </button></div>}
       </div>
-      {pasting && <form className="account-dialog-inline" onSubmit={async event => {
+      {tokenPasteBlocked && claude && <p className="provider-account-notice" data-tone="warn">{relayTokenMessage}</p>}
+      {pasting && !tokenPasteBlocked && <form className="account-dialog-inline" onSubmit={async event => {
         event.preventDefault();
-        if (await send({ action: 'saveToken', accountId, token })) { setToken(''); setPasting(false); }
+        const date = created ? new Date(`${created}T12:00:00`).getTime() : undefined;
+        if (await send({ action: 'saveToken', accountId, token, ...(date ? { createdAt: date } : {}) })) { setToken(''); setCreated(''); setPasting(false); onClose(); }
       }}>
-        <label>Token<input type="password" autoComplete="off" spellCheck={false} autoFocus value={token} onChange={event => setToken(event.target.value)} placeholder="sk-ant-…" required disabled={disabled} /></label>
-        <button className="primary-button" type="submit" disabled={disabled || token.trim().length < 20}>Check and save</button>
+        <label>Token<input type="password" autoComplete="off" spellCheck={false} autoFocus value={token} onChange={event => setToken(event.target.value)} placeholder="sk-ant-…" required disabled={busy} /></label>
+        <label>Created on <small>(optional)</small><input type="date" value={created} max={today} min={new Date(Date.now() - 365 * 86_400_000).toISOString().slice(0, 10)} onChange={event => setCreated(event.target.value)} disabled={busy} /></label>
+        <button className="primary-button" type="submit" disabled={disabled || token.trim().length < 20}>{busy ? <><Loader2 size={14} className="spin" aria-hidden="true" />Checking…</> : 'Check and save'}</button>
       </form>}
       {(!current || (claude && hasToken)) && <div className="account-dialog-actions">
         {!current && <button className="run-command-button" disabled={disabled || signingIn} onClick={() => void send({ action: 'check', provider, accountId })}>Check sign-in</button>}

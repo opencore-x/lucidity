@@ -5,7 +5,7 @@ import { api, errorText } from './api';
 import { LoginTerminal } from './LoginTerminal';
 import { AddAccountDialog, type AddRequest } from './AddAccountDialog';
 import { AccountDialog } from './AccountDialog';
-import { AccountIdentity, accountLabel, accountSource, providerNames, providerTitles, signInState, type Provider } from './providerAccountParts';
+import { AccountIdentity, ActivityLine, accountLabel, accountSource, activityText, hasToken, providerNames, providerTitles, relayTokenMessage, signInState, statusAttr, timeAgo, type Provider } from './providerAccountParts';
 
 type SendAccountCommand = (command: ProviderAccountCommand) => Promise<ProviderAccountsView | null>;
 
@@ -19,18 +19,25 @@ export function ProviderAccountsSettings({ computerId, computerName, connected, 
   const [provider, setProvider] = useState<Provider>('claude');
   const [dialog, setDialog] = useState<{ kind: 'add' } | { kind: 'account'; id: string } | null>(null);
   const [refreshing, setRefreshing] = useState(false);
+  const [activity, setActivity] = useState(''), [notice, setNotice] = useState('');
+  const [tokenRelayStale, setTokenRelayStale] = useState(false);
+  const [checkedAt, setCheckedAt] = useState<number | null>(null), [now, setNow] = useState(Date.now());
   const alive = useRef(true), working = useRef(false);
   const inspecting = useRef(false), requestVersion = useRef(0);
   const lastFailure = useRef(''), lastMethod = useRef<Record<string, 'signin' | 'token'>>({});
   useEffect(() => { alive.current = true; return () => { alive.current = false; }; }, []);
+  useEffect(() => { const timer = setInterval(() => setNow(Date.now()), 15_000); return () => clearInterval(timer); }, []);
+  useEffect(() => { if (!notice) return; const timer = setTimeout(() => setNotice(''), 7000); return () => clearTimeout(timer); }, [notice]);
   const send = useCallback<SendAccountCommand>(async command => {
     if (working.current || !connected || !computerId) return null;
     requestVersion.current++;
-    working.current = true; setBusy(true);
+    working.current = true; setBusy(true); setActivity(activityText(command) ?? '');
     try {
       const result = await api.request('providerAccounts', { computerId, command });
       if (!alive.current) return null;
       setView(result); setError('');
+      if (command.action === 'saveToken') setNotice('Token saved. This account now signs in with it.');
+      else if (command.action === 'clearToken') setNotice('Token removed.');
       return result;
     } catch (cause) {
       if (command.action === 'check' && alive.current) {
@@ -41,12 +48,13 @@ export function ProviderAccountsSettings({ computerId, computerName, connected, 
         const message = errorText(cause);
         lastFailure.current = message;
         if (message === 'This action is not supported by the connected relay.') {
-          setRelayBlocked(true);
-          setDialog(null);
+          // The relay is older than this app. A token command it does not know leaves everything else working.
+          if (command.action === 'saveToken') { setTokenRelayStale(true); lastFailure.current = relayTokenMessage; setError(relayTokenMessage); }
+          else { setRelayBlocked(true); setDialog(null); }
         } else setError(message);
       }
       return null;
-    } finally { working.current = false; if (alive.current) setBusy(false); }
+    } finally { working.current = false; if (alive.current) { setBusy(false); setActivity(''); } }
   }, [computerId, connected]);
   const refreshSignIns = useCallback(async (reportError = false) => {
     if (inspecting.current || !connected || !computerId) return;
@@ -56,7 +64,7 @@ export function ProviderAccountsSettings({ computerId, computerName, connected, 
     try {
       const result = await api.request('providerAccounts', { computerId, command: { action: 'list', inspectCurrent: true } });
       if (alive.current && version === requestVersion.current) {
-        setView(result);
+        setView(result); setCheckedAt(Date.now());
         if (reportError) setError('');
       }
     } catch (cause) {
@@ -116,9 +124,11 @@ export function ProviderAccountsSettings({ computerId, computerName, connected, 
     await startLogin(account.id, request.method === 'token' ? 'token' : 'signin');
     return true;
   };
-  const tokenHolders = accounts.filter(account => account.tokenExpiresAt !== undefined || account.tokenSavedAt !== undefined).length;
+  const tokenHolders = accounts.filter(hasToken).length;
   const needsSignIn = !!active && active.status !== 'signed-in';
-  const showCallout = !!active && !logins.some(login => login.state === 'waiting') && (needsSignIn || (claude && tokenSupported && tokenHolders === 0));
+  const activeState = active ? signInState(active, false, now) : undefined;
+  const tokenProblem = !!active && claude && hasToken(active) && (needsSignIn || activeState?.tone === 'warn' || activeState?.tone === 'needed');
+  const showCallout = !!active && !logins.some(login => login.state === 'waiting') && (needsSignIn || tokenProblem || (claude && tokenSupported && tokenHolders === 0));
   const rulesFor = (id: string) => view?.routing.rules.filter(rule => rule.provider === provider && rule.accountId === id).length ?? 0;
   const shown = [active, ...accounts.filter(account => account.id !== active?.id)].filter((account): account is ProviderAccount => !!account);
   const nextName = `${providerNames[provider]} account ${accounts.length + 1}`;
@@ -138,12 +148,17 @@ export function ProviderAccountsSettings({ computerId, computerName, connected, 
     </div>
     {relayBlocked && <p role="status" className="settings-message">Account changes require a relay update.</p>}
     {!dialog && error && <p role="alert" className="settings-error">{error}</p>}
+    {!dialog && busy && activity && <ActivityLine text={activity} />}
+    {notice && <p role="status" className="provider-account-notice">{notice}</p>}
     {!connected && <p role="status" className="settings-message">{connectionPending ? 'Checking connection…' : connectionMessage || 'Connect to your computer to see your accounts.'}</p>}
     {connected && !view && !error && !relayBlocked && <p role="status" className="settings-message">Loading accounts…</p>}
     {!view && connected && (error || relayBlocked) && <button className="quiet-button" disabled={busy} onClick={() => void load()}>Retry</button>}
     {view && active && <>
       {logins.map(login => <div key={login.id} role="status" className="provider-account-login" data-state={login.state}>
         <strong>{loginName(login.accountId)} sign-in</strong><p>{login.message}</p>
+        {login.state === 'waiting' && lastMethod.current[login.accountId] === 'token' && <ol className="provider-account-steps">
+          <li>Open the sign-in link below and approve it in your browser.</li>
+          <li>Claude prints the token here and it is saved for you. You do not need to copy it.</li></ol>}
         {login.state === 'waiting' && login.output !== undefined && <LoginTerminal output={login.output} disabled={!connected || !writable || relayBlocked}
           onSubmit={async text => (await send({ action: 'input', loginId: login.id, data: text })) ?? (await new Promise(resolve => setTimeout(resolve, 400)), send({ action: 'input', loginId: login.id, data: text }))} />}
         {login.state === 'waiting' && <div className="provider-account-actions">
@@ -160,16 +175,17 @@ export function ProviderAccountsSettings({ computerId, computerName, connected, 
             <p>Sign in to more than one, for example work and personal, and choose which repositories use each.</p>
           </div>
           <div className="provider-account-actions">
-            {refreshing && <span className="provider-account-status" data-status="waiting" role="status">Checking sign-ins…</span>}
+            {refreshing ? <span className="provider-account-status" data-status="waiting" role="status">Checking sign-ins…</span>
+              : checkedAt !== null && <span className="provider-account-sub provider-account-checked">Checked {timeAgo(checkedAt, now)}</span>}
             <button className="icon-button" aria-label="Refresh accounts" title="Refresh account sign-in" disabled={!connected || busy || refreshing}
               onClick={() => void refreshSignIns(true)}><RefreshCw size={15} aria-hidden="true" /></button>
             <button className="primary-button add-account-button" disabled={disabled} onClick={() => openError({ kind: 'add' })}><Plus size={14} aria-hidden="true" />Add account</button>
           </div>
         </div>
-        <table className="provider-accounts-table">
+        <table className="provider-accounts-table" aria-busy={refreshing}>
           <thead><tr><th scope="col">Account</th><th scope="col">Sign-in</th><th scope="col">Used for</th><th scope="col"><span className="visually-hidden">Open</span></th></tr></thead>
           <tbody>{shown.map(account => {
-            const state = signInState(account, signingIn(account.id));
+            const state = signInState(account, signingIn(account.id), now);
             const rules = rulesFor(account.id), isDefault = account.id === active.id;
             return <tr key={account.id} onClick={() => openError({ kind: 'account', id: account.id })}>
               <td className="provider-account-copy">
@@ -181,7 +197,7 @@ export function ProviderAccountsSettings({ computerId, computerName, connected, 
                   {account.status === 'signed-in' && account.plan && <span>{account.plan}</span>}
                 </span>
               </td>
-              <td><span className="provider-account-status" data-status={state.tone === 'ok' ? 'signed-in' : state.tone === 'needed' ? 'sign-in-needed' : state.tone === 'waiting' ? 'waiting' : 'unknown'} role="status">{state.title}</span>
+              <td><span className="provider-account-status" data-status={statusAttr(state)} role="status">{state.title}</span>
                 {state.detail && <span className="provider-account-sub">{state.detail}</span>}</td>
               <td>{isDefault && <span className="provider-account-default">Default</span>}
                 {rules > 0 && <span className="provider-account-sub">{rules} {rules === 1 ? 'assignment' : 'assignments'}</span>}
@@ -195,22 +211,22 @@ export function ProviderAccountsSettings({ computerId, computerName, connected, 
       </section>
       {showCallout && <div className="provider-account-callout" data-needed={needsSignIn}>
         <div>
-          <strong>{needsSignIn ? `${providerNames[provider]} is not signed in on ${computerName}` : 'Stay signed in for a year'}</strong>
-          <p>{claude
+          <strong>{tokenProblem && activeState ? (activeState.tone === 'warn' ? `Your token ${activeState.detail?.replace('Token ', '')}` : activeState.title === 'Token expired' ? 'Your token has expired' : `Claude rejected the saved token on ${computerName}`) : needsSignIn ? `${providerNames[provider]} is not signed in on ${computerName}` : 'Stay signed in for a year'}</strong>
+          <p>{tokenProblem ? 'Create a new one-year token, or paste one you already have. Browser sign-in also works.' : claude
             ? (tokenSupported ? 'Claude sign-ins expire every few weeks. This creates a one-year token on ' + computerName + ', saves it in the keychain and uses it from now on.' : 'Sign in from here, in a terminal on ' + computerName + '.')
             : 'Sign in to start using Codex.'}</p>
         </div>
         <div className="account-dialog-actions">
           {claude && tokenSupported && runToken(active.id)}
-          {(needsSignIn || !tokenSupported) && (claude || active.id !== 'current') && <button className="run-command-button" disabled={disabled} onClick={() => void startLogin(active.id)}>
+          {(needsSignIn || tokenProblem || !tokenSupported) && (claude || active.id !== 'current') && <button className="run-command-button" disabled={disabled} onClick={() => void startLogin(active.id)}>
             {claude ? 'Sign in with your browser' : 'Sign in with ChatGPT'}</button>}
-          {claude && tokenSupported && needsSignIn && <button className="run-command-button" disabled={disabled} onClick={() => openError({ kind: 'account', id: active.id })}>I already have a token</button>}
+          {claude && tokenSupported && (needsSignIn || tokenProblem) && <button className="run-command-button" disabled={disabled} onClick={() => openError({ kind: 'account', id: active.id })}>I already have a token</button>}
         </div>
       </div>}
       {dialog?.kind === 'add' && <AddAccountDialog provider={provider} computerName={computerName} suggestedName={nextName} profiles={profiles}
-        tokenSupported={tokenSupported} busy={busy} error={error} onSubmit={addAccount} onClose={() => setDialog(null)} />}
+        tokenSupported={tokenSupported} tokenPasteBlocked={tokenRelayStale} busy={busy} activity={activity} error={error} onSubmit={addAccount} onClose={() => setDialog(null)} />}
       {dialogAccount && <AccountDialog account={dialogAccount} view={view} isDefault={dialogAccount.id === active.id} computerName={computerName}
-        disabled={disabled} signingIn={signingIn(dialogAccount.id)} error={error} send={send} makeDefault={() => makeDefault(dialogAccount.id)}
+        disabled={disabled} busy={busy} activity={activity} tokenPasteBlocked={tokenRelayStale} now={now} signingIn={signingIn(dialogAccount.id)} error={error} send={send} makeDefault={() => makeDefault(dialogAccount.id)}
         startLogin={method => void startLogin(dialogAccount.id, method)} onError={setError} onClose={() => setDialog(null)} />}
     </>}
   </section>;
