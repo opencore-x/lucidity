@@ -9,8 +9,16 @@ export const ProviderAccountSchema = z.object({
   status: z.enum(['unknown', 'signed-in', 'sign-in-needed']),
   identity: z.string().max(300).optional(),
   plan: z.string().max(80).optional(),
+  /** When the long-lived sign-in token saved on the computer stops working, in epoch milliseconds. */
+  tokenExpiresAt: z.number().optional(),
+  /** When a token was saved, for tokens whose expiry is not known, such as ones pasted in. */
+  tokenSavedAt: z.number().optional(),
+  /** Where the computer keeps the token this account uses. `config` means a plain config file rather than secure storage. */
+  tokenStorage: z.enum(['keychain', 'file', 'config']).optional(),
 });
 export type ProviderAccount = z.infer<typeof ProviderAccountSchema>;
+/** What a computer reports as the identity of an account that signs in with a token, because Claude shares no email for those. */
+export const TOKEN_IDENTITY_LABEL = 'Signed in with a token';
 export const ProviderAccountRuleSchema = z.object({
   scope: z.enum(['organization', 'repository']),
   target: z.string().trim().min(1).max(300),
@@ -28,8 +36,11 @@ export const ProviderAccountCommandSchema = z.discriminatedUnion('action', [
   z.object({ action: z.literal('rename'), provider, accountId: ProviderAccountIdSchema, label }),
   z.object({ action: z.literal('remove'), provider, accountId: ProviderAccountIdSchema }),
   z.object({ action: z.literal('check'), provider, accountId: ProviderAccountIdSchema }),
-  z.object({ action: z.literal('login'), provider, accountId: ProviderAccountIdSchema }),
+  z.object({ action: z.literal('login'), provider, accountId: ProviderAccountIdSchema, method: z.enum(['signin', 'token']).optional() }),
+  z.object({ action: z.literal('clearToken'), accountId: ProviderAccountIdSchema.optional() }),
+  z.object({ action: z.literal('saveToken'), accountId: ProviderAccountIdSchema, token: z.string().trim().min(20).max(500), /** When the pasted token was created, if the user knows, so its expiry can be shown. */ createdAt: z.number().int().positive().optional() }),
   z.object({ action: z.literal('cancel'), loginId: z.string().uuid() }),
+  z.object({ action: z.literal('input'), loginId: z.string().uuid(), data: z.string().min(1).max(4000) }),
   z.object({ action: z.literal('route'), revision: z.number().int().nonnegative(), routing: ProviderAccountsRoutingSchema }),
 ]);
 export type ProviderAccountCommand = z.infer<typeof ProviderAccountCommandSchema>;
@@ -37,11 +48,17 @@ export const ProviderAccountsViewSchema = z.object({
   revision: z.number().int().nonnegative(),
   accounts: z.array(ProviderAccountSchema),
   routing: ProviderAccountsRoutingSchema,
+  /** Set by computers that can create and store a long-lived sign-in token. Older ones omit it. */
+  tokenSupported: z.boolean().optional(),
+  /** Profile folders on the computer that look signed in and are not linked yet. */
+  profiles: z.array(z.object({ provider, directory: z.string().max(2000), name: z.string().max(200) })).optional(),
   logins: z.array(z.object({
     id: z.string().uuid(), provider, accountId: ProviderAccountIdSchema,
     state: z.enum(['waiting', 'complete', 'failed', 'cancelled', 'expired']),
     url: z.string().url().optional(), code: z.string().max(100).optional(),
     message: z.string().max(500), expiresAt: z.number(),
+    /** Raw terminal output of an interactive sign-in, for an xterm view. Transient like url and code. */
+    output: z.string().max(100_000).optional(),
   })),
 });
 export type ProviderAccountsView = z.infer<typeof ProviderAccountsViewSchema>;

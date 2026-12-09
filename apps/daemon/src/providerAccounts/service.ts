@@ -1,39 +1,62 @@
-import { randomUUID } from 'node:crypto';
-import { execFile, spawn } from 'node:child_process';
+import { createHash, randomUUID } from 'node:crypto';
+import { execFile } from 'node:child_process';
 import { homedir } from 'node:os';
 import { ClaudeAgentExecutor, CodexRpc, initializeCodex, claudeLoginBinary, isolatedClaudeEnv } from '@lucidity/runtime';
-import { ProviderAccountCommandSchema, type ProviderAccountCommand, type ProviderAccountsView, type ProviderAccount } from '@lucidity/shared';
+import { ProviderAccountCommandSchema, TOKEN_IDENTITY_LABEL, type ProviderAccountCommand, type ProviderAccountsView, type ProviderAccount } from '@lucidity/shared';
 import { ProviderAccountStore, AccountPolicyError } from './store.js';
+import { spawnLoginPty, firstUrl, tail, stripTerminalCodes, type LoginSpawn } from './loginPty.js';
+import { findToken, redactTokens, isPastedToken } from './claudeToken.js';
+import { discoverProfiles } from './discover.js';
 
 type Provider = ProviderAccount['provider'];
 type Login = ProviderAccountsView['logins'][number];
 type AccountIdentity = { key: string; label: string; plan?: string };
 class AccountSignInRequired extends AccountPolicyError {}
+/** Lets a driver receive keystrokes for an interactive sign-in, such as a pasted browser code. */
+export interface LoginIO {
+  onInput(write: (data: string) => void): void;
+  /** `token` runs `claude setup-token` and hands the result to `saveToken` instead of signing the terminal in. */
+  mode?: 'signin' | 'token';
+  saveToken?(token: string): Promise<void>;
+}
+/** Where the long-lived token lives. The service never sees it outside the sign-in that produced it. */
+export interface TokenVault {
+  save(id: string, token: string, pasted?: boolean, createdAt?: number): Promise<void>; clear(id: string): Promise<void>;
+  readonly storage?: 'keychain' | 'file';
+  info(id: string): { savedAt: number; expiresAt?: number } | undefined; get(id: string): string | undefined;
+}
 export interface AccountDriver {
-  check(provider: Provider, directory: string, current: boolean): Promise<AccountIdentity | null>;
-  login(provider: Provider, directory: string, update: (patch: Partial<Login>) => void, signal: AbortSignal, current: boolean): Promise<void>;
+  check(provider: Provider, directory: string, current: boolean, token?: string): Promise<AccountIdentity | null>;
+  login(provider: Provider, directory: string, update: (patch: Partial<Login>) => void, signal: AbortSignal, current: boolean, io?: LoginIO): Promise<void>;
 }
 
 /** Login challenges are transient and returned only through the authenticated computer room. */
 export class ProviderAccountService {
-  private logins = new Map<string, { view: Login; abort: AbortController }>();
+  private logins = new Map<string, { view: Login; abort: AbortController; write?: (data: string) => void }>();
   private inspected = new Map<Provider, AccountIdentity | null | undefined>();
   private inspecting = new Map<Provider, Promise<void>>();
   constructor(readonly store: ProviderAccountStore, private driver: AccountDriver,
-    private reset: (provider: Provider, id: string) => Promise<void> = async () => {}) {}
+    private reset: (provider: Provider, id: string) => Promise<void> = async () => {}, private tokens?: TokenVault) {}
   signingIn(provider: Provider, id: string) { return [...this.logins.values()].some(l => l.view.provider === provider && l.view.accountId === id && l.view.state === 'waiting'); }
   view(): ProviderAccountsView {
     const view = this.store.view();
-    const accounts = view.accounts.map(account => {
+    const accounts = view.accounts.map((account): ProviderAccount => {
       const { provider, id } = account;
+      const held = provider === 'claude' ? this.tokens?.info(id) : undefined;
+      if (held) account = { ...account, ...(held.expiresAt !== undefined ? { tokenExpiresAt: held.expiresAt } : {}), ...(held.savedAt ? { tokenSavedAt: held.savedAt } : {}), tokenStorage: this.tokens?.storage ?? 'file' };
       if (id !== 'current' || !this.inspected.has(provider) || this.signingIn(provider, id)) return account;
       const identity = this.inspected.get(provider);
       const bound = this.store.get(provider, id).identityKey;
       if (identity === undefined) return { ...account, status: 'unknown' as const };
-      if (!identity || (bound && bound !== identity.key)) return { ...account, status: 'sign-in-needed' as const };
-      return { ...account, status: 'signed-in' as const, identity: identity.label, plan: identity.plan };
+      const byToken = isTokenIdentity(identity);
+      // A token cannot say whose it is, so it is not held to the account the computer was first signed in to.
+      if (!identity || (!byToken && bound && bound !== identity.key)) return { ...account, status: 'sign-in-needed' as const };
+      // A token the computer is using but never stored lives in its config file.
+      return { ...account, ...(byToken && !held ? { tokenStorage: 'config' as const } : {}), status: 'signed-in' as const, identity: identity.label, plan: identity.plan };
     });
-    return { ...view, accounts, logins: [...this.logins.values()].map(l => ({ ...l.view })) };
+    const profiles = (['claude', 'codex'] as const).flatMap(provider => discoverProfiles(provider,
+      view.accounts.filter(a => a.provider === provider).map(a => this.store.directory(provider, a.id))).map(profile => ({ provider, ...profile })));
+    return { ...view, accounts, profiles, ...(this.tokens ? { tokenSupported: true } : {}), logins: [...this.logins.values()].map(l => ({ ...l.view })) };
   }
   private inspectCurrent(provider: Provider): Promise<void> {
     if (this.signingIn(provider, 'current')) return Promise.resolve();
@@ -50,7 +73,7 @@ export class ProviderAccountService {
   async verify(provider: Provider, id: string, signal?: AbortSignal) {
     try {
       signal?.throwIfAborted();
-      const identity = await this.driver.check(provider, this.store.directory(provider, id), id === 'current');
+      const identity = await this.driver.check(provider, this.store.directory(provider, id), id === 'current', provider === 'claude' ? this.tokens?.get(id) : undefined);
       signal?.throwIfAborted();
       if (!identity) throw new AccountSignInRequired('Sign in to this account in AI providers before continuing.');
       this.store.verified(provider, id, identity.key, identity.label, identity.plan);
@@ -76,6 +99,28 @@ export class ProviderAccountService {
     else if (command.action === 'cancel') {
       const login = this.logins.get(command.loginId);
       if (login?.view.state === 'waiting') { login.view.state = 'cancelled'; login.view.message = 'Sign-in cancelled.'; login.abort.abort(); }
+    } else if (command.action === 'clearToken' || command.action === 'saveToken') {
+      if (!this.tokens) throw new Error('Update Lucidity on your computer to manage sign-in tokens.');
+      const id = command.accountId ?? 'current';
+      this.store.get('claude', id);
+      if (this.signingIn('claude', id)) throw new Error('This account already has a sign-in in progress.');
+      if (command.action === 'saveToken') {
+        if (!isPastedToken(command.token)) throw new Error('That does not look like a Claude token. It starts with sk-ant-.');
+        // Check it before keeping it, so a wrong paste never replaces a working sign-in.
+        const identity = await this.driver.check('claude', this.store.directory('claude', id), id === 'current', command.token).catch(error => {
+          console.error('[provider-accounts] token check failed:', error instanceof Error ? redactTokens(error.message) : 'unknown');
+          throw new Error('Could not reach Claude to check that token. Try again in a moment.');
+        });
+        if (!identity) throw new Error('Claude rejected that token. Check that you copied all of it, or create a new one.');
+        await this.tokens.save(id, command.token, true, command.createdAt);
+      } else await this.tokens.clear(id);
+      await this.reset('claude', id).catch(() => {});
+      if (id === 'current') { this.inspected.delete('claude'); this.inspecting.delete('claude'); await this.inspectCurrent('claude'); }
+      else await this.verify('claude', id).catch(() => {});
+    } else if (command.action === 'input') {
+      const login = this.logins.get(command.loginId);
+      if (login?.view.state !== 'waiting' || !login.write) throw new Error('No sign-in is waiting for input.');
+      login.write(command.data);
     } else if (command.action === 'add') this.store.add(command.provider, command.label, command.directory);
     else {
       const { provider, accountId } = command;
@@ -87,33 +132,36 @@ export class ProviderAccountService {
       }
       else {
         if (this.signingIn(provider, accountId)) throw new Error('This account already has a sign-in in progress.');
-        if (command.action === 'remove') { await this.reset(provider, accountId); this.store.remove(provider, accountId); }
-        else await this.start(provider, accountId);
+        if (command.action === 'remove') { await this.reset(provider, accountId); this.store.remove(provider, accountId); if (provider === 'claude') await this.tokens?.clear(accountId).catch(() => {}); }
+        else await this.start(provider, accountId, command.method === 'token');
       }
     }
     return this.view();
   }
-  private async start(provider: Provider, accountId: string) {
+  private async start(provider: Provider, accountId: string, token = false) {
     const current = accountId === 'current';
+    if (token && (provider !== 'claude' || !this.tokens)) throw new Error('A one-year sign-in is only available for Claude accounts.');
     if (current && provider !== 'claude') throw new Error('Use Add account for a separate sign-in. The current terminal account stays unchanged.');
     const id = randomUUID(), abort = new AbortController();
     const view: Login = { id, provider, accountId, state: 'waiting', message: 'Starting provider sign-in…', expiresAt: Date.now() + 600_000 };
-    this.logins.set(id, { view, abort });
+    const entry: { view: Login; abort: AbortController; write?: (data: string) => void } = { view, abort };
+    this.logins.set(id, entry);
     try { await this.reset(provider, accountId); }
     catch (error) { this.logins.delete(id); throw error; }
     const timer = setTimeout(() => { view.state = 'expired'; view.message = 'Sign-in expired. Try again.'; abort.abort(); }, 600_000);
     timer.unref();
     void (async () => {
       try {
-        await this.driver.login(provider, this.store.directory(provider, accountId), patch => { if (view.state === 'waiting') Object.assign(view, patch); }, abort.signal, current);
+        await this.driver.login(provider, this.store.directory(provider, accountId), patch => { if (view.state === 'waiting') Object.assign(view, patch); }, abort.signal, current, { onInput: write => { entry.write = write; }, mode: token ? 'token' : 'signin', saveToken: token ? value => this.tokens!.save(accountId, value) : undefined });
         if (abort.signal.aborted) return;
+        if (token) await this.reset(provider, accountId).catch(() => {});
         await this.verify(provider, accountId, abort.signal);
         if (abort.signal.aborted) return;
         view.state = 'complete'; view.message = 'Account connected.';
       } catch {
         if (view.state === 'waiting') { view.state = 'failed'; view.message = 'Sign-in could not be completed. Check the provider on your computer, then try again.'; }
       } finally {
-        clearTimeout(timer); delete view.url; delete view.code;
+        clearTimeout(timer); delete view.url; delete view.code; delete view.output; delete entry.write;
         const cleanup = setTimeout(() => this.logins.delete(id), 60_000); cleanup.unref();
       }
     })();
@@ -134,19 +182,46 @@ function claudeCliSignedIn(binary: string, env: NodeJS.ProcessEnv, signal?: Abor
   });
 }
 
+const acceptedTokens = new Map<string, number>();
+/** Makes one tiny request with the token. True when Claude takes it, false on a 401, and throws when we cannot tell. */
+export async function claudeTokenAccepted(binary: string, token: string, signal?: AbortSignal): Promise<boolean> {
+  const id = createHash('sha256').update(token).digest('hex');
+  if ((acceptedTokens.get(id) ?? 0) > Date.now()) return true;
+  const stdout = await new Promise<string>((resolve, reject) => {
+    execFile(binary, ['-p', 'Reply with the single word ok', '--model', 'haiku', '--output-format', 'json', '--max-turns', '1'],
+      { env: { ...isolatedClaudeEnv(), CLAUDE_CODE_OAUTH_TOKEN: token }, cwd: homedir(), signal, timeout: 60_000, maxBuffer: 1024 * 1024, windowsHide: true },
+      (error, out) => { if (out) resolve(out); else reject(error ?? new Error('Claude returned nothing.')); });
+  });
+  let result: { is_error?: boolean; api_error_status?: number };
+  try { result = JSON.parse(stdout); } catch { throw new Error('Could not read Claude’s answer.'); }
+  if (result.is_error !== true) { acceptedTokens.set(id, Date.now() + 10 * 60_000); return true; }
+  if (result.api_error_status === 401 || result.api_error_status === 403) return false;
+  throw new Error('Claude could not be reached to check the token.');
+}
+
+function isTokenIdentity(identity: AccountIdentity | null | undefined) { return !!identity && identity.key.startsWith('["token"'); }
+
 function providerPlan(value: unknown) {
   if (typeof value !== 'string') return undefined;
   const plan = value.trim();
   return plan && plan.length <= 80 && plan.toLowerCase() !== 'unknown' ? plan : undefined;
 }
 
-export function nativeAccountDriver(oauthToken?: string): AccountDriver {
+export function nativeAccountDriver(oauthToken?: string | (() => string | undefined), spawnPty?: LoginSpawn): AccountDriver {
+  const currentToken = () => typeof oauthToken === 'function' ? oauthToken() : oauthToken;
   return {
-    async check(provider, directory, current) {
+    async check(provider, directory, current, token) {
       if (provider === 'claude') {
-        const adapter = new ClaudeAgentExecutor(current ? { oauthToken } : { configDirectory: directory });
+        const adapter = new ClaudeAgentExecutor(current ? { oauthToken: token ?? currentToken() } : { configDirectory: directory, ...(token ? { oauthToken: token } : {}) });
         try {
           const account = await adapter.account();
+          const effective = token ?? (current ? currentToken() : undefined);
+          if (!account.email && effective) {
+            // A long-lived token can run Claude without being allowed to read the profile, and Claude reports a made-up token the same way.
+            // One small request is the only thing that tells them apart.
+            if (!(await claudeTokenAccepted(claudeLoginBinary(), effective))) return null;
+            return { key: JSON.stringify(['token', createHash('sha256').update(effective).digest('hex').slice(0, 16)]), label: TOKEN_IDENTITY_LABEL, plan: providerPlan(account.subscriptionType) };
+          }
           if (!account.email) throw new Error('Provider did not identify this account.');
           return { key: JSON.stringify([account.email.toLowerCase(), account.organization ?? '']), label: [account.email, account.organization].filter(Boolean).join(' · '), plan: providerPlan(account.subscriptionType) };
         } catch (error) {
@@ -164,21 +239,49 @@ export function nativeAccountDriver(oauthToken?: string): AccountDriver {
         return { key: JSON.stringify([result.account.email.toLowerCase(), result.workspaceRouting?.chatgptAccountId ?? result.account.workspaceName ?? '']), label: [result.account.email, result.account.workspaceName].filter(Boolean).join(' · '), plan: providerPlan(result.account.planType) };
       } finally { await rpc.close(); }
     },
-    async login(provider, directory, update, signal, current) {
+    async login(provider, directory, update, signal, current, io) {
       if (provider === 'claude') {
         signal.throwIfAborted();
         const binary = claudeLoginBinary();
         // An explicit config directory changes the native credential store on some platforms.
         const env = isolatedClaudeEnv(current ? undefined : directory);
-        if (current && await claudeCliSignedIn(binary, env, signal)) return;
+        if (io?.mode !== 'token' && current && await claudeCliSignedIn(binary, env, signal)) return;
         signal.throwIfAborted();
+        if (io?.mode === 'token') {
+          update({ message: 'Finish Claude sign-in in the browser. The token is saved on your computer and never shown here.' });
+          let output = '', idle: ReturnType<typeof setTimeout> | undefined;
+          const pty = await spawnLoginPty(binary, ['setup-token'], { env, cwd: homedir(), spawn: spawnPty }, chunk => {
+            output = tail(output + chunk);
+            const url = firstUrl(output);
+            update({ output: redactTokens(output), ...(url ? { url } : {}) });
+            // The screen can stay open after printing the token. Once it has been still for a moment, we have it all.
+            clearTimeout(idle);
+            if (findToken(stripTerminalCodes(output))) idle = setTimeout(() => pty.kill(), 2000);
+          });
+          io.onInput(data => pty.write(data));
+          const stop = () => pty.kill();
+          signal.addEventListener('abort', stop, { once: true });
+          try { await pty.exited; } finally { clearTimeout(idle); signal.removeEventListener('abort', stop); pty.kill(); }
+          signal.throwIfAborted();
+          const token = findToken(stripTerminalCodes(output));
+          if (!token || !io.saveToken) throw new Error('Claude did not return a token.');
+          await io.saveToken(token);
+          return;
+        }
         // Claude owns its browser callback and SSO. A phone never receives a localhost callback.
         update({ message: 'Finish Claude sign-in in the browser on your paired computer.' });
-        await new Promise<void>((resolve, reject) => {
-          const child = spawn(binary, ['auth', 'login', '--claudeai'], { env, cwd: homedir(), stdio: 'ignore', signal, windowsHide: true });
-          child.once('error', () => reject(new Error('Claude sign-in failed.')));
-          child.once('close', code => code === 0 ? resolve() : reject(new Error('Claude sign-in failed.')));
+        let output = '';
+        const pty = await spawnLoginPty(binary, ['auth', 'login', '--claudeai'], { env, cwd: homedir(), spawn: spawnPty }, chunk => {
+          output = tail(output + chunk);
+          const url = firstUrl(output);
+          update({ output, ...(url ? { url } : {}) });
         });
+        io?.onInput(data => pty.write(data));
+        const stop = () => pty.kill();
+        signal.addEventListener('abort', stop, { once: true });
+        try {
+          if (await pty.exited !== 0) throw new Error('Claude sign-in failed.');
+        } finally { signal.removeEventListener('abort', stop); pty.kill(); }
         return;
       }
       const rpc = new CodexRpc(undefined, undefined, { CODEX_HOME: directory });
