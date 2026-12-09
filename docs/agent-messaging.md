@@ -101,12 +101,16 @@ send, so a model that used it to plan a follow-up could not make one. The daemon
 still honours it from older clients, whose single turn carries out that next
 action.
 
-No turn is queued when the sender was blocked in `await_agent_message` as the
-request finished, when the owner steered the queued message into the recipient's
-running turn, or for messages admitted before reply turns existed. If the
-originating conversation is unavailable, or Main checkout coding is disabled, the
-linked report says so and nothing runs. A reply read after the request finished
-still gets its queued turn.
+No turn is queued when the sender has the finished reply from
+`await_agent_message` or `read_agent_message` in its own turn, whether the wait
+was still blocked or the request had already finished. If the turn is already
+queued but has not started, reading the reply cancels it. A turn that has started
+is left to finish, and a next action the person authorized still runs. Nor is a
+turn queued when the owner steered the queued message into the recipient's running
+turn, or for messages admitted before reply turns existed. If the originating
+conversation is unavailable, or Main checkout coding is disabled, the linked
+report says so and nothing runs. The record that the sender read the reply is kept
+in memory, so a restart delivers the turn rather than dropping it.
 
 ## Rounds
 

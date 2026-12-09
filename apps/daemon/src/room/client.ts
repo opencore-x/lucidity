@@ -1187,6 +1187,8 @@ export interface RoomClientOptions {
 
 export interface RoomClientHandle {
   enqueueCode(request: import('@lucidity/shared').CodeRequest): void;
+  /** Cancel a queued agent turn unless it has already started. Resolves whether it was cancelled. */
+  cancelQueued(id: string): Promise<boolean>;
   stop(): void;
   drain(): Promise<void>;
   /**
@@ -1755,7 +1757,7 @@ export function startRoomClient(opts: RoomClientOptions): RoomClientHandle {
     if (parsed.kind !== 'code' || !(parsed.agentMessage || parsed.teamRequest || parsed.agentContinuationOf) || parsed.senderKind !== 'agent')
       throw new Error('Expected an attributed Code agent message.');
     durableQueue!.enqueue(parsed);
-  }, async drain() {
+  }, cancelQueued: id => durableQueue!.cancelUnstarted(id), async drain() {
     while (pendingRequests.size) await Promise.allSettled(pendingRequests);
     await executionLanes.drain();
   } };

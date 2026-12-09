@@ -112,8 +112,8 @@ payload. A queued receipt means accepted, not delivered, started or completed.
   rounds are left, stop, report where things stand and ask the user. Never get
   around the limit through another agent or conversation.
 - Call `await_agent_message` only when the current turn cannot continue without
-  the result. It waits at most 45 seconds, and a reply it receives is not
-  delivered again. Pending does not mean failure and must not trigger another
+  the result. It waits at most 45 seconds. A reply you read with it or with
+  `read_agent_message` is not delivered again as a turn. Pending does not mean failure and must not trigger another
   send. After reconnect, recover the saved result by request ID.
 - A computer or tool without reply turns says nothing about them in its send
   receipt. There, read saved status with `read_agent_message` and report that

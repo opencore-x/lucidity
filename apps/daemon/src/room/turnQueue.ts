@@ -357,6 +357,13 @@ export class DurableTurnQueue {
       ...(entry.request.uploadedFiles?.length ? { uploadedFiles: entry.request.uploadedFiles } : {}),
       ...(entry.request.kind === 'code' && entry.request.files?.length ? { files: entry.request.files } : {}) };
   }
+  /** Cancel a turn that has not started. One already running is left alone. */
+  async cancelUnstarted(id: string): Promise<boolean> {
+    const entry = this.entries.get(id);
+    if (!entry || (entry.state !== 'queued' && entry.state !== 'held')) return false;
+    await this.control(id, 'cancel');
+    return true;
+  }
   async control(
     id: string,
     action: 'cancel' | 'steer' | 'pause' | 'resume',

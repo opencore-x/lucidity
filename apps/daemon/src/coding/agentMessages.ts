@@ -20,8 +20,9 @@ type Completion = { id: string; handoffId: string; anchor?: string; continuation
 type Scope = Pick<CodeRequest, 'repoId' | 'workerId' | 'mode'>;
 
 export class AgentMessages {
-  /** Requests whose sender was blocked in a wait when they finished, so the wait carried the reply. */
-  private readonly awaited = new Set<string>();
+  /** Requests whose sender has read the finished reply in its own turn and so needs no turn to be
+   * handed it again. Kept in memory: after a restart the turn is delivered, never dropped. */
+  private readonly seen = new Set<string>();
   constructor(private readonly deps: {
     store: RuntimeStore;
     workspaces: Pick<WorkspaceRegistry, 'agentConversations' | 'messageImages'>;
@@ -30,6 +31,8 @@ export class AgentMessages {
     identity?: () => Promise<ParticipantIdentity | undefined>;
     allowInPlace: () => boolean;
     enqueue: (request: CodeRequest) => void;
+    /** Cancel a queued turn that has not started yet. */
+    cancel?: (requestId: string) => Promise<unknown>;
     executionSettings?: (target: ReturnType<WorkspaceRegistry['agentConversations']>[number], initial?: AgentInitialSettings) => AgentExecutionSettings;
     models?: (provider: 'claude' | 'codex') => Promise<AgentModelOption[]>;
   }) {}
@@ -185,10 +188,10 @@ export class AgentMessages {
       const { sourceId } = this.read(source.id, command.requestId, command.offset); // Authorize before subscribing.
       const remaining = Math.min(command.timeoutMs, AWAIT_LIMIT_MS) - (Date.now() - received);
       await this.wait(command.requestId, Math.max(0, remaining), signal,
-        sourceId === source.id ? () => this.awaited.add(command.requestId) : undefined);
-      return this.read(source.id, command.requestId, command.offset); // Recheck ownership after waiting.
+        sourceId === source.id ? () => this.replySeen(command.requestId) : undefined);
+      return this.handedBack(source.id, this.read(source.id, command.requestId, command.offset)); // Recheck ownership after waiting.
     }
-    if (command.action === 'read') return this.read(command.sourceId, command.requestId, command.offset);
+    if (command.action === 'read') return this.handedBack(source.id, this.read(command.sourceId, command.requestId, command.offset));
     const target = this.resolve(command.targetId);
     if (source.id === target.id) throw new Error('Select another agent; messages to this conversation would wait for this turn to finish.');
     const previous = this.deps.store.command(command.requestId);
@@ -308,12 +311,12 @@ export class AgentMessages {
     if (!report) {
       // A message the owner steered into the recipient's running turn was not cancelled.
       const deliver = handoff.continuation || (handoff.dispatch?.delivery === 'turn' &&
-        !this.awaited.delete(id) && store.terminal(id)!.queueAction !== 'steer');
+        !this.seen.has(id) && store.terminal(id)!.queueAction !== 'steer');
       report = { id: uuidv7(), handoffId: id, anchor: store.lastCommand(origin.conversationId), ...(deliver ? { continuationId: uuidv7() } : {}) };
       store.set(bucket, id, report);
       notify(scope, report.id);
     }
-    if (report.continuationId && !store.command(report.continuationId)) {
+    if (report.continuationId && !store.command(report.continuationId) && (handoff.continuation || !this.seen.has(id))) {
       const source = this.find(handoff.sourceId);
       if (!source || (source.mode === 'in-place' && !this.deps.allowInPlace())) {
         const blocker = source ? 'Main checkout coding is disabled. You can review the linked reply and choose where to continue.'
@@ -346,6 +349,23 @@ export class AgentMessages {
       notify(scope, report.id);
     }
     store.delete(pendingCompletions, id);
+    this.seen.delete(id);
+  }
+
+  /** The sender has the finished reply. Skip its turn, or cancel it if queued and not yet running.
+   * A next action the person authorized still runs. */
+  private replySeen(requestId: string) {
+    const { store } = this.deps;
+    const request = store.command(requestId);
+    if (request?.kind !== 'code' || !request.agentMessage || request.agentMessage.continuation) return;
+    if (store.get(pendingCompletions, requestId)) this.seen.add(requestId);
+    const turn = store.get<Completion>(reports(request.agentMessage.sourceId), requestId)?.continuationId;
+    if (turn) void this.deps.cancel?.(turn).catch(() => { /* A turn that cannot be cancelled simply runs. */ });
+  }
+  private handedBack<T extends { sourceId?: unknown; requestId?: unknown }>(readerId: string, receipt: T): T {
+    if (receipt.sourceId === readerId && this.deps.store.status(String(receipt.requestId)).terminated)
+      this.replySeen(String(receipt.requestId));
+    return receipt;
   }
 
   completions(scope: Scope, revision: string, anchors: ReadonlySet<string>, older: boolean): WorkspaceRun[] {

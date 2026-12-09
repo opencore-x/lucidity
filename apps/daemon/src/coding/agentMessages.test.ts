@@ -53,7 +53,7 @@ function fixture(t: TestContext) {
     identity: () => identity(),
     executionSettings: (_target, initial) => ({ ...settings, provider: initial?.provider ?? settings.provider,
       model: initial?.provider === 'codex' ? 'gpt-fixture' : settings.model }),
-    models: () => discover(),
+    models: () => discover(), cancel: id => queue.cancelUnstarted(id),
     allowInPlace: () => allowInPlace, enqueue: request => {
       if (request.agentContinuationOf && blockContinuation) throw Error('Queue temporarily unavailable');
       queue.enqueue(HarnessRequestSchema.parse(request) as Extract<ReturnType<typeof HarnessRequestSchema.parse>, { kind: 'code' }>);
@@ -858,4 +858,82 @@ test('an authorized continuation turn cannot send, whatever the model tries', as
   await f.service.command({ ...f.send, continuation: { nextAction: 'Inspect locally.' } });
   await until(() => !!refused);
   assert.match(refused, /cannot start another handoff/);
+});
+
+for (const action of ['await', 'read'] as const) {
+  test(`a finished reply the sender already ${action === 'await' ? 'awaited' : 'read'} before delivery ran starts no turn`, async t => {
+    const f = fixture(t);
+    await f.service.command(f.send);
+    await until(() => f.logs.runtime.status(f.send.requestId).terminated);
+    const result = await f.service.command({ action, sourceId: f.ids[0], requestId: f.send.requestId }) as any;
+    assert.equal(result.status, 'done');
+    f.linkCompletions(() => {});
+    await until(() => !f.logs.runtime.get('pending-agent-completion', f.send.requestId));
+    assert.equal(delivered(f).length, 0);
+    assert.deepEqual(f.calls.map(call => call.id), [f.send.requestId]);
+    // The recipient reading its own request is not the sender receiving the reply.
+    const other = { ...f.send, requestId: uuidv7() };
+    await f.service.command(other);
+    await until(() => f.logs.runtime.status(other.requestId).terminated);
+    await f.service.command({ action, sourceId: f.ids[1], requestId: other.requestId });
+    f.linkCompletions(() => {});
+    await until(() => delivered(f).length === 1);
+    assert.equal(delivered(f)[0]!.agentContinuationOf, other.requestId);
+  });
+}
+
+test('a queued reply turn is cancelled when the sender reads the reply first, and a running one is left alone', async t => {
+  const f = fixture(t);
+  f.linkCompletions(() => {});
+  let release!: () => void;
+  const running = new Promise<void>(resolve => { release = resolve; });
+  const active = personTurn(f, 'Work that outlasts the reply');
+  f.setExecute(async request => {
+    if (request.id === active.id) await running;
+    f.logs.append(request.id, { type: 'done', text: 'Done', sessionId: 'claude-session' });
+  });
+  f.queue().enqueue(active);
+  await until(() => f.calls.some(call => call.id === active.id));
+  try {
+    await f.service.command(f.send);
+    await until(() => delivered(f).length === 1);
+    const turn = delivered(f)[0]!;
+    assert.equal(f.calls.some(call => call.id === turn.id), false, 'still queued behind the sender');
+    assert.equal(((await f.service.command({ action: 'read', sourceId: f.ids[0], requestId: f.send.requestId })) as any).reply, 'Done');
+    await until(() => f.logs.runtime.status(turn.id).terminated);
+    assert.equal(f.logs.runtime.terminal(turn.id)?.type, 'cancelled');
+    release();
+    await until(() => f.logs.runtime.status(active.id).terminated);
+    await new Promise(resolve => setTimeout(resolve, 50));
+    assert.deepEqual(f.calls.filter(call => call.repoId === active.repoId).map(call => call.id), [active.id]);
+  } finally { release(); }
+});
+
+test('a reply turn that already started is not cancelled by a late read', async t => {
+  const f = fixture(t);
+  f.linkCompletions(() => {});
+  let release!: () => void;
+  const running = new Promise<void>(resolve => { release = resolve; });
+  f.setExecute(async request => {
+    if (request.agentContinuationOf) await running;
+    f.logs.append(request.id, { type: 'done', text: 'Done', sessionId: 'claude-session' });
+  });
+  try {
+    await f.service.command(f.send);
+    await until(() => f.calls.some(call => call.agentContinuationOf === f.send.requestId));
+    await f.service.command({ action: 'read', sourceId: f.ids[0], requestId: f.send.requestId });
+    release();
+    await until(() => delivered(f).every(turn => f.logs.runtime.status(turn.id).terminated));
+    assert.equal(f.logs.runtime.terminal(delivered(f)[0]!.id)?.type, 'done');
+  } finally { release(); }
+});
+
+test('reading the reply does not drop a next action the person authorized', async t => {
+  const f = fixture(t);
+  await f.service.command({ ...f.send, continuation: { nextAction: 'Inspect the lockfile locally.' } });
+  await until(() => f.logs.runtime.status(f.send.requestId).terminated);
+  await f.service.command({ action: 'read', sourceId: f.ids[0], requestId: f.send.requestId });
+  f.linkCompletions(() => {});
+  await until(() => f.calls.some(call => call.agentContinuationOf === f.send.requestId));
+  assert.equal(f.calls.find(call => call.agentContinuationOf)?.prompt, 'Inspect the lockfile locally.');
 });
