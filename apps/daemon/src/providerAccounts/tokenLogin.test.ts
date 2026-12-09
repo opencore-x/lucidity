@@ -62,6 +62,7 @@ test('a token sign-in saves through the vault, shows the expiry and can be clear
   await service.command({ action: 'login', provider: 'claude', accountId: 'current', method: 'token' });
   await new Promise(resolve => setTimeout(resolve, 30));
   assert.equal(service.view().logins[0]!.state, 'complete');
+  assert.equal(service.view().tokenSupported, true);
   assert.equal(service.view().accounts.find(a => a.provider === 'claude' && a.id === 'current')!.tokenExpiresAt, 5_000);
   assert.ok(resets >= 2, 'executors are rebuilt before and after so the new token is used');
   await service.command({ action: 'clearToken' });

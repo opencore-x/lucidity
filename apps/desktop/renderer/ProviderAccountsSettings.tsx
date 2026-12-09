@@ -267,7 +267,7 @@ export function ProviderAccountsSettings({ computerId, computerName, connected, 
     {connected && !view && !error && !relayBlocked && <p role="status" className="settings-message">Loading accounts…</p>}
     {!view && connected && (error || relayBlocked) && <button className="quiet-button" disabled={busy} onClick={() => void load()}>Retry</button>}
     {view && active && <>
-      {provider === 'claude' && claudeCurrent && !signingIn('current') && <div className="provider-account-fallback provider-account-token">
+      {provider === 'claude' && view.tokenSupported && claudeCurrent && !signingIn('current') && <div className="provider-account-fallback provider-account-token">
         {claudeCurrent.tokenExpiresAt
           ? <><span>A one-year sign-in token is saved on {computerName}. It works until {new Date(claudeCurrent.tokenExpiresAt).toLocaleDateString(undefined, { day: 'numeric', month: 'long', year: 'numeric' })}.</span>
             <button className="quiet-button" disabled={disabled} onClick={() => void send({ action: 'clearToken' })}>Remove token</button></>

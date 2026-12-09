@@ -46,7 +46,7 @@ export class ProviderAccountService {
       if (!identity || (bound && bound !== identity.key)) return { ...account, status: 'sign-in-needed' as const };
       return { ...account, status: 'signed-in' as const, identity: identity.label, plan: identity.plan };
     });
-    return { ...view, accounts, logins: [...this.logins.values()].map(l => ({ ...l.view })) };
+    return { ...view, accounts, ...(this.tokens ? { tokenSupported: true } : {}), logins: [...this.logins.values()].map(l => ({ ...l.view })) };
   }
   private inspectCurrent(provider: Provider): Promise<void> {
     if (this.signingIn(provider, 'current')) return Promise.resolve();
