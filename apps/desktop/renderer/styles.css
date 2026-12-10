@@ -808,8 +808,8 @@ kbd {
   margin-top: 14px;
 }
 .chat-panel {
-  /* 780px up to a 1180px panel as before, then grows with the panel to a 980px cap. */
-  --chat-column: clamp(780px, calc(100% - 400px), 980px);
+  /* 780px up to a 1180px panel as before, then grows with the panel to a 1100px cap. A saved width replaces it. */
+  --chat-column: clamp(780px, calc(100% - 400px), 1100px);
   position: relative;
   container-type: size;
   flex: 1;
@@ -1242,6 +1242,29 @@ kbd {
   overflow: hidden;
   text-overflow: ellipsis;
 }
+.chat-panel .composer-footnote { padding-inline: 78px; }
+.chat-column-input {
+  position: absolute;
+  z-index: 3;
+  right: 10px;
+  bottom: 4px;
+  width: 60px;
+  height: 18px;
+  padding: 0 4px;
+  border: 1px solid transparent;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--muted);
+  font: inherit;
+  font-size: 11px;
+  text-align: right;
+  opacity: .55;
+  appearance: textfield;
+}
+.chat-column-input::-webkit-inner-spin-button, .chat-column-input::-webkit-outer-spin-button { appearance: none; margin: 0; }
+.chat-column-input::placeholder { color: var(--muted); }
+.chat-column-input:hover, .chat-column-input:focus { opacity: 1; border-color: var(--overlay-border); }
+.chat-column-input:focus { outline: 0; border-color: var(--accent); color: var(--text); background: var(--canvas); }
 .composer-footnote span:not(:empty) {
   padding: 1px 6px;
   border-radius: 4px;

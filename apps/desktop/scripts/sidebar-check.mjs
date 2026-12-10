@@ -463,6 +463,28 @@ try {
   assert.ok(await evaluate(`document.querySelector('.repository-group:first-child .workspace-select').getAttribute('aria-label').startsWith('Main,')`));
   console.log('PASS: repository and worktree drag order persists across reloads, keyboard reordering works, selection is preserved, and cross-repository drops are rejected.');
   await hover('.composer-editor');
+  const columnInput = '.chat-column-input';
+  const composerWidth = () => evaluate(`Math.round(document.querySelector('.chat-panel .composer').getBoundingClientRect().width)`);
+  const panelWidth = () => evaluate(`Math.round(document.querySelector('.chat-panel').getBoundingClientRect().width)`);
+  const enterColumn = async text => {
+    await evaluate(`(() => { const input = document.querySelector('${columnInput}'); input.focus(); Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(input, ${JSON.stringify(text)}); input.dispatchEvent(new Event('input', { bubbles: true })); })()`);
+    await call('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13 });
+  };
+  assert.equal(await composerWidth(), 836, 'the default column is unchanged at this window size');
+  assert.equal(await evaluate(`(() => { const input = document.querySelector('${columnInput}').getBoundingClientRect(), panel = document.querySelector('.chat-panel').getBoundingClientRect(), box = document.querySelector('.chat-panel .composer-input').getBoundingClientRect(); return input.right <= panel.right && input.bottom <= panel.bottom && input.top >= box.bottom; })()`), true, 'the width field sits in the bottom right corner below the composer');
+  await enterColumn('700');
+  assert.equal(await composerWidth(), 756, 'a saved width sets the column');
+  assert.equal(await evaluate(`localStorage.getItem('lucidity.chat-column.v1')`), '700');
+  await enterColumn('12.5');
+  assert.equal(await composerWidth(), 756, 'invalid input is ignored');
+  await enterColumn('9000');
+  assert.equal(await evaluate(`localStorage.getItem('lucidity.chat-column.v1')`), '1800', 'out of range values are clamped');
+  assert.ok(await composerWidth() <= await panelWidth(), 'the column never exceeds the pane');
+  await writeFile(path.join(output, 'chat-column-wide.png'), Buffer.from((await call('Page.captureScreenshot')).data, 'base64'));
+  await enterColumn('');
+  assert.equal(await evaluate(`localStorage.getItem('lucidity.chat-column.v1')`), null, 'an empty field returns to the automatic width');
+  assert.equal(await composerWidth(), 836);
+  await hover('.composer-editor');
   const longRow = '.repository-group:nth-child(2) .repository-row';
   const repoGeometry = () => evaluate(`(() => {
     const row = document.querySelector('${longRow}');

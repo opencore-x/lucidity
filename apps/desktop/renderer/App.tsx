@@ -41,7 +41,7 @@ import { liveTranscriptActivity } from '../src/conversation';
 import { ChatAurora } from './ChatAurora';
 import { workspaceAurora } from './workspaceStatus';
 import { toolLineLabel, formatElapsed } from '@lucidity/shared/chat-activity';
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react';
 import {
   ArrowUp,
   Tag,
@@ -77,7 +77,10 @@ import { SettingsModal } from './SettingsModal';
 import type { FileDiff, Snapshot, Workspace } from '../src/protocol';
 import { ResizeHandle } from './ResizeHandle';
 import { ComposerEditor, type ComposerEditorHandle } from './ComposerEditor';
+import { ChatColumnInput } from './ChatColumnInput';
+import { chatColumnWidth } from '../src/chatColumn';
 import { ComposerFrame } from './ComposerFrame';
+import { useChatColumn } from './useChatColumn';
 import { ComposerModel } from './ComposerModel';
 import { ComposerMcp } from './ComposerMcp';
 import { Problems, useProblems } from './Problems';
@@ -314,6 +317,7 @@ export function App({ accountId, active = true, modeSwitcher, personalContent, o
   const [ready, setReady] = useState(false);
   const [fullscreen, setFullscreen] = useState(false);
   const [ui, setUI] = useState<UIState>(readUI);
+  const [chatColumn, setChatColumn] = useChatColumn();
   const [errors, setError, updateErrorConnection, updateErrorSnapshot, dismissError, notices] = useWorkbenchError(checkNotificationHealth);
   const [notificationTarget, setNotificationTarget] = useState<HTMLElement | null>(null);
   useLayoutEffect(() => {
@@ -1396,6 +1400,7 @@ export function App({ accountId, active = true, modeSwitcher, personalContent, o
                 className="chat-panel"
                 aria-label="Conversation"
                 hidden={content !== 'conversation'}
+                style={chatColumn === undefined ? undefined : { '--chat-column': chatColumnWidth(chatColumn) } as CSSProperties}
               >
                 <ChatAurora key={ws.id} variant={archiving.has(ws.id) ? 'archive' : workspaceAurora(ws)} active={active && ready && snapshot?.workReady !== false && content === 'conversation'} />
                 <div
@@ -1674,6 +1679,7 @@ export function App({ accountId, active = true, modeSwitcher, personalContent, o
                       </div>
                   </ComposerFrame>
                 </div>
+                <ChatColumnInput value={chatColumn} onChange={setChatColumn} />
               </section>
               {ui.terminal && (
                 <ResizeHandle
