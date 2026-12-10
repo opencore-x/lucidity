@@ -36,6 +36,8 @@ export class AgentMessages {
     /** Inject a queued message into the turn running in its conversation. `joining` names that turn
      * before the message leaves the queue. Resolves its ID, or undefined when nothing is running. */
     steer?: (requestId: string, joining: (activeId: string) => void) => Promise<string | undefined>;
+    /** Batch this queued message with whatever follows it in its conversation. */
+    batch?: (requestId: string) => void;
     /** Cancel a queued turn that has not started yet. */
     cancel?: (requestId: string) => Promise<unknown>;
     executionSettings?: (target: ReturnType<WorkspaceRegistry['agentConversations']>[number], initial?: AgentInitialSettings) => AgentExecutionSettings;
@@ -282,6 +284,7 @@ export class AgentMessages {
     this.validate(request);
     this.deps.enqueue(request);
     this.deps.store.set(exchanges, chain.id, chain.round); // Nothing yields since the round was checked.
+    if (command.batch) this.deps.batch?.(request.id);
     if (!command.steer) return this.read(source.id, request.id, 0);
     let steerError: string | undefined;
     try {

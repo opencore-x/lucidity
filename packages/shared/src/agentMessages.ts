@@ -92,7 +92,9 @@ export const AgentMessageCommandSchema = z.discriminatedUnion('action', [
     offset: z.number().int().min(0).max(10000).default(0) }),
   AgentMessageSchema.omit({ dispatch: true }).extend({ action: z.literal('send'), requestId: z.uuidv7(),
     /** Inject into the target's running turn instead of queueing behind it. Without one it queues as usual. */
-    steer: z.boolean().optional() }).strict(),
+    steer: z.boolean().optional(),
+    /** Start batch mode in the target conversation until its queue empties. */
+    batch: z.boolean().optional() }).strict(),
   z.object({ action: z.literal('await'), sourceId: agentId, requestId: z.uuidv7(),
     timeoutMs: z.number().int().min(0).max(50000).default(50000),
     offset: z.number().int().min(0).max(10000000).default(0) }),

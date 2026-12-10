@@ -74,6 +74,14 @@ export function mergeRun(previous: ConversationRun | undefined, incoming: Conver
     terminated: ordered.some((frame) => ['done', 'error', 'cancelled'].includes(String(frame.type))) || incoming.terminated };
 }
 
+type BatchView = NonNullable<import('./protocol.js').Workspace['batch']>;
+/** The computer's batch state for a conversation, read from its queue receipts. */
+function batchView(value: unknown): BatchView | undefined {
+  if (!value || typeof value !== 'object') return undefined;
+  const { on, mode } = value as { on?: unknown; mode?: unknown };
+  return typeof on === 'boolean' && (mode === 'auto' || mode === 'on' || mode === 'off') ? { on, mode } : undefined;
+}
+
 function userContent(run: { attachments?: import('@lucidity/shared').ChatAttachment[]; prompt: string; fileNames?: string[]; imageOnly?: boolean; imageCount?: number; imageNames?: (string | null)[]; images?: HarnessImage[] }, requestId: string, steeringId?: string) {
   if (run.attachments?.length) return { text: run.imageOnly ? '' : run.prompt, attachments: run.attachments, attachmentRequestId: requestId };
   const count = run.imageCount ?? run.images?.length ?? 0;
@@ -109,6 +117,7 @@ export function conversationView(workspaceId: string, runs: ConversationRun[], l
   let status: TurnStatus = 'idle', error: string | undefined, activity: string | undefined;
   let providerTurnFailed = false;
   let resume: string | undefined, activeId: string | undefined, reviewRequestId: string | undefined, queuePaused = false, queueManuallyPaused = false, queueBlocked = false;
+  let batch: BatchView | undefined;
   const anchored = new Set(runs.flatMap(run => (run.steering ?? []).map(item => item.id)));
   const runsById = new Map(runs.map(run => [run.requestId, run]));
   for (const run of [...runs].sort((a, b) => a.requestId.localeCompare(b.requestId))) {
@@ -118,7 +127,7 @@ export function conversationView(workspaceId: string, runs: ConversationRun[], l
       continue;
     }
     let text = '', state: 'queued' | 'running' | 'done' | 'failed' | 'cancelled' = 'queued';
-    let failure: string | undefined, progress: string | undefined, blocked = false, paused = false;
+    let failure: string | undefined, progress: string | undefined, blocked = false, paused = false, runBatch: BatchView | undefined;
     let failureInfo: Message['failure'];
     let providerError = false;
     let timing: import('@lucidity/shared').TurnTiming = {};
@@ -176,6 +185,7 @@ export function conversationView(workspaceId: string, runs: ConversationRun[], l
         state = frame.state === 'running' ? 'running' : 'queued';
         blocked = typeof frame.blockedBy === 'string';
         paused = frame.paused === true;
+        runBatch = batchView(frame.batch) ?? runBatch;
         if (typeof frame.message === 'string') progress = frame.message;
       }
       if (frame.type === 'delta' && typeof frame.text === 'string') { text += frame.text; state = 'running'; }
@@ -233,6 +243,7 @@ export function conversationView(workspaceId: string, runs: ConversationRun[], l
       if (freshStart) messages.push({ id: `${run.requestId}:fresh`, role: 'notice', text: 'The provider started a new conversation without its previous session memory.', at });
     }
     if (!run.terminated && state !== 'failed' && state !== 'cancelled' && state !== 'done') {
+      if (runBatch) batch = runBatch;
       if (state === 'running') { activeId = run.requestId; activity = progress; status = pending.size ? 'needs-approval' : 'running'; }
       approvals.push(...pending.values());
     } else if (!activeId) {
@@ -244,5 +255,6 @@ export function conversationView(workspaceId: string, runs: ConversationRun[], l
   if (queue.length && !activeId && !queuePaused) status = 'running';
   return { messages: linkedCompletions.length ? insertConversationOverlays(messages, linkedCompletions) : messages,
     queue, approvals, status, error, activity, resume, activeId, reviewRequestId, queuePaused, queueManuallyPaused, queueBlocked,
+    ...(batch ? { batch } : {}),
     providerTurnFailed: status === 'failed' && providerTurnFailed };
 }

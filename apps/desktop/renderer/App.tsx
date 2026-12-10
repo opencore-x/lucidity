@@ -110,7 +110,7 @@ import { ConnectionBar } from './ConnectionBar';
 import { RepositorySidebar, RepositoryPicker, repositoryId, repositoryName, worktreeName } from './RepositorySidebar';
 import { workspaceStatusLabel as statusLabel } from './workspaceStatus';
 import { QueuedMessages } from './QueuedMessages';
-import { BATCH_OFF, requestBatchMode } from './batchMode';
+import { requestBatchMode } from './batchMode';
 import { ShellCommandCard } from './ShellCommandCard';
 import { ActivityPanel } from './ActivityPanel';
 import { useExplorerView } from './useExplorerView';
@@ -120,7 +120,6 @@ interface UIState {
   selected: Record<string, string>;
   drafts: Record<string, string>;
   messageTags: Record<string, MessageTag | undefined>;
-  batchModes: Record<string, boolean>;
   terminal: boolean;
   left: boolean;
   right: boolean;
@@ -143,7 +142,6 @@ const defaultUI: UIState = {
   selected: {},
   drafts: {},
   messageTags: {},
-  batchModes: {},
   terminal: false,
   left: true,
   right: true,
@@ -1532,21 +1530,11 @@ export function App({ accountId, active = true, modeSwitcher, personalContent, o
                         const state = await act(() => api.request('setQueuePaused', { workspaceId: ws.id, paused }));
                         if (state) setSnapshot(state);
                       }}
-                      batchMode={!!ui.batchModes[ws.id]}
+                      batchMode={!!ws.batch?.on}
                       onBatchMode={async enabled => {
-                        if (sending.current || busy) return;
-                        const id = ws.id;
-                        sending.current = true; setBusy(true);
-                        try {
-                          const state = await act(() => requestBatchMode(ws, enabled, {
-                            send: text => api.request('send', { workspaceId: id, text }),
-                            steer: text => api.request('steer', { workspaceId: id, text }),
-                          }));
-                          if (state) {
-                            setSnapshot(state);
-                            setUI(current => ({ ...current, batchModes: { ...current.batchModes, [id]: enabled } }));
-                          }
-                        } finally { sending.current = false; setBusy(false); }
+                        const state = await act(() => requestBatchMode(ws, enabled ? 'on' : 'off',
+                          mode => api.request('setBatchMode', { workspaceId: ws.id, mode })));
+                        if (state) setSnapshot(state);
                       }}
                       editBlocked={busy || !!editingQueueWorkspace || !!ui.drafts[ws.id] || !!images[ws.id]?.length || !!attachments[ws.id] || !!ui.messageTags[ws.id] || preparingImages[ws.id]}
                       onAction={async (action, promptId) => {
@@ -1576,8 +1564,6 @@ export function App({ accountId, active = true, modeSwitcher, personalContent, o
                             ? await api.request(action, { workspaceId: ws.id, id: promptId })
                             : await api.request(action, { workspaceId: ws.id, promptId });
                           setSnapshot(state);
-                          if (action === 'dropQueued' && ws.queue.find(prompt => prompt.id === promptId)?.text === BATCH_OFF)
-                            setUI(current => ({ ...current, batchModes: { ...current.batchModes, [ws.id]: true } }));
                         });
                       }} />
                   </div>

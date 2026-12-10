@@ -54,7 +54,7 @@ function fixture(t: TestContext) {
     identity: () => identity(),
     executionSettings: (_target, initial) => ({ ...settings, provider: initial?.provider ?? settings.provider,
       model: initial?.provider === 'codex' ? 'gpt-fixture' : settings.model }),
-    models: () => discover(), cancel: id => queue.cancelUnstarted(id),
+    models: () => discover(), cancel: id => queue.cancelUnstarted(id), batch: id => queue.requestBatch(id),
     steer: async (id, joining) => {
       const active = queue.runningBeside(id);
       if (!active) return undefined;
@@ -986,4 +986,11 @@ test('a steer with nothing running queues as an ordinary turn', async t => {
   assert.equal(receipt.steeredInto, undefined);
   assert.equal(receipt.status, 'queued');
   assert.equal(f.steered.length, 0);
+});
+
+test('batch: true starts batch mode in the target conversation', async t => {
+  const f = fixture(t);
+  await f.admission.pause();
+  await f.service.command({ ...f.send, batch: true });
+  assert.deepEqual(f.queue().batchFor(f.send.requestId), { on: true, mode: 'auto' });
 });

@@ -128,6 +128,9 @@ export interface Workspace {
   shellCommandsAvailable?: boolean;
   canStopShell?: boolean;
   queueStatusAvailable?: boolean;
+  /** The computer's batch mode for this conversation while messages are queued or running. */
+  batch?: { on: boolean; mode: 'auto' | 'on' | 'off' };
+  canBatch?: boolean;
   /** Catalog entries stay available to Open, without filling the sidebar. */
   opened?: boolean;
   reviewRequestId?: string;
@@ -307,6 +310,7 @@ export interface Requests extends ChatRequests, TaskRequests, NotesRequests, Com
     output: Snapshot;
   };
   setQueuePaused: { input: { workspaceId: string; paused: boolean }; output: Snapshot };
+  setBatchMode: { input: { workspaceId: string; mode: 'auto' | 'on' | 'off' }; output: Snapshot };
   dropQueued: {
     input: { workspaceId: string; promptId: string };
     output: Snapshot;

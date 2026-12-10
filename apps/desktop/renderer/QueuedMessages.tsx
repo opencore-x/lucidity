@@ -3,7 +3,6 @@ import { createPortal } from 'react-dom';
 import { ArrowUp, ChevronDown, ChevronUp, File, FileImage, FileText, Hammer, Maximize2, LoaderCircle, Pause, Pencil, Play, Trash2 } from 'lucide-react';
 import type { QueuedPrompt, Workspace } from '../src/protocol';
 import { HeldNotice } from './HeldNotice';
-import { BATCH_OFF } from './batchMode';
 import { AgentMessageLabel } from './AgentMessageLabel';
 import { PastedMessage } from './PastedMessage';
 import { LONG_MESSAGE, isPastedTextName } from './pastedText';
@@ -77,15 +76,12 @@ export function QueuedMessages({ workspace, workspaces, onOpenWorkspace, onActio
     : workspace.queueManuallyPaused ? 'Send this message to the current turn. The queue stays paused.'
     : `Send to current turn · ${steerShortcut} in the composer`;
 
-  const finishingBatch = workspace.queue.some(prompt => prompt.text === BATCH_OFF);
-  const batchDisabled = workspace.queueChecking || !!pending || changingBatch || changingPause || finishingBatch || !workspace.canSend || !workspace.writable
-    || workspace.queuePaused || !!workspace.reviewRequestId
-    || (!batchMode && (workspace.hasActiveTurn ? !workspace.canSteerQueued : workspace.queue.length > 0));
-  const batchHint = finishingBatch ? 'Validation and focused commits are queued after your edits.'
-    : !workspace.writable ? 'Wait for this workspace to reconnect before changing batch mode.'
-    : !workspace.queueStatusAvailable ? 'Update Lucidity on your computer to use queue-based batching.'
-    : !batchMode && workspace.hasActiveTurn && !workspace.canSteerQueued ? 'Wait for this turn to finish before changing batch mode on this computer.'
-    : batchMode ? 'Batch on. Turn off to finish edits, run checks and commit.' : 'Batch off. Group edits, then check and commit after the last message.';
+  const batchDisabled = workspace.queueChecking || !!pending || changingBatch || changingPause || !workspace.canBatch
+    || !workspace.writable || !!workspace.reviewRequestId;
+  const batchHint = !workspace.writable ? 'Wait for this workspace to reconnect before changing batch mode.'
+    : !workspace.canBatch ? 'Update Lucidity on your computer to change batch mode.'
+    : batchMode ? `Batch on${workspace.batch?.mode === 'on' ? '' : ' by itself'}. Turn off to check and commit after each message.`
+    : `Batch off${workspace.batch?.mode === 'off' ? '' : ' until two messages are queued'}. Turn on to check and push once the queue empties.`;
 
   if (!workspace.queue.length && !viewed) return null;
   const failedDelivery = workspace.queue.some(prompt => prompt.delivery?.retryable);
@@ -146,7 +142,7 @@ export function QueuedMessages({ workspace, workspaces, onOpenWorkspace, onActio
             onClick={() => setViewed(prompt)}><Maximize2 size={14} /></QueueButton> : <QueueButton label="Edit queued message"
             title={prompt.replyTo ? 'Cancel this message and tag the original again to keep its reference.' : editBlocked ? 'Send or clear your draft before editing a queued message.'
               : !workspace.canEditQueued ? 'Connect to an updated paired computer to edit queued messages.' : 'Move this message into the composer to edit.'}
-            disabled={workspace.queueChecking || prompt.pending || !!prompt.replyTo || !!pending || changingBatch || changingPause || prompt.text === BATCH_OFF || !workspace.writable || !workspace.canEditQueued || editBlocked}
+            disabled={workspace.queueChecking || prompt.pending || !!prompt.replyTo || !!pending || changingBatch || changingPause || !workspace.writable || !workspace.canEditQueued || editBlocked}
             onClick={() => void run('editQueued', prompt.id)}>
             {pending?.id === prompt.id && pending.action === 'editQueued'
               ? <LoaderCircle size={14} className="queue-action-spinner" /> : <Pencil size={14} />}
@@ -161,7 +157,7 @@ export function QueuedMessages({ workspace, workspaces, onOpenWorkspace, onActio
         </span>
         <span className="queue-send">
           <QueueButton label="Send to current turn" title={prompt.agentHandoff?.continuationOf ? 'Linked continuations run as a separate turn.' : prompt.agentHandoff?.kind === 'team-request' ? 'Approved requests run as a separate turn.' : prompt.replyTo ? 'This message will run as a separate turn with its tagged message.' : prompt.pending ? 'Waiting for the computer to receive this message.' : steerHint}
-            disabled={workspace.queueChecking || !!prompt.agentHandoff?.continuationOf || prompt.agentHandoff?.kind === 'team-request' || !!prompt.replyTo || prompt.pending || !!pending || changingBatch || changingPause || prompt.text === BATCH_OFF || !workspace.writable || !workspace.canSteerQueued || !!workspace.reviewRequestId}
+            disabled={workspace.queueChecking || !!prompt.agentHandoff?.continuationOf || prompt.agentHandoff?.kind === 'team-request' || !!prompt.replyTo || prompt.pending || !!pending || changingBatch || changingPause || !workspace.writable || !workspace.canSteerQueued || !!workspace.reviewRequestId}
             onClick={() => void run('steerQueued', prompt.id)}>
             {pending?.id === prompt.id && pending.action === 'steerQueued'
               ? <LoaderCircle size={14} className="queue-action-spinner" /> : <ArrowUp size={14} />}

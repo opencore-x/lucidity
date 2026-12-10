@@ -104,7 +104,7 @@ test('acknowledged messages run in order with the latest session after the phone
     q.enqueue(b);
     q.enqueue(c);
     assert.equal(
-      f.received.filter((e) => e.state === 'queued').length,
+      new Set(f.received.filter((e) => e.state === 'queued').map((e) => e.requestId)).size,
       3,
       'receipt precedes execution',
     );
@@ -705,4 +705,68 @@ test('a message queued behind a stopped turn says it was stopped', async () => {
     assert.equal(error.type, 'error');
     assert.equal(error.message, 'The previous message was stopped. This message was not sent. Send it again to retry.');
   } finally { gate.resolve(); f.close(); }
+});
+
+test('two queued messages start a batch that lasts until the queue empties', async () => {
+  const f = fixture();
+  try {
+    const q = f.create();
+    const a = request(), b = request(a.id), c = request(b.id);
+    const gate = deferred();
+    f.gates.set(a.id, gate);
+    q.enqueue(a);
+    await until(() => f.calls.length === 1);
+    q.enqueue(b);
+    assert.deepEqual(q.batchFor(a.id), { on: false, mode: 'auto' }, 'one queued message is not a batch');
+    q.enqueue(c);
+    assert.deepEqual(q.batchFor(a.id), { on: true, mode: 'auto' });
+    assert.deepEqual(f.logs.read(b.id).frames.at(-1)?.batch, { on: true, mode: 'auto' }, 'queued receipts show the batch');
+    const last = deferred();
+    f.gates.set(c.id, last);
+    gate.resolve();
+    await until(() => f.calls.length === 3);
+    assert.deepEqual(q.batchFor(c.id), { on: true, mode: 'auto' }, 'the last message still runs inside the batch');
+    last.resolve();
+    await until(() => f.logs.read(c.id).terminated);
+    await until(() => !f.logs.runtime.get('queue-batch', 'room:code:repo'));
+    const d = request(c.id);
+    q.enqueue(d);
+    await until(() => f.logs.read(d.id).terminated);
+    assert.deepEqual(f.logs.read(d.id).frames.find(frame => frame.state === 'running')?.batch, { on: false, mode: 'auto' }, 'a lone message after the batch runs unbatched');
+  } finally { f.close(); }
+});
+
+test('the owner can switch a batch on or off until the queue empties, and an agent can ask for one', async () => {
+  const f = fixture();
+  try {
+    const q = f.create();
+    const a = request(), b = request(a.id), c = request(b.id);
+    const gate = deferred();
+    f.gates.set(a.id, gate);
+    q.enqueue(a); q.enqueue(b); q.enqueue(c);
+    await until(() => f.calls.length === 1);
+    await q.control(b.id, 'batch-off');
+    assert.deepEqual(q.batchFor(a.id), { on: false, mode: 'off' });
+    assert.deepEqual(f.logs.read(c.id).frames.at(-1)?.batch, { on: false, mode: 'off' });
+    await q.control(b.id, 'batch-on');
+    assert.deepEqual(q.batchFor(a.id), { on: true, mode: 'on' });
+    await q.control(b.id, 'batch-auto');
+    assert.deepEqual(q.batchFor(a.id), { on: true, mode: 'auto' }, 'two queued messages keep it on by itself');
+    gate.resolve();
+    await until(() => f.logs.read(c.id).terminated);
+    await until(() => !f.logs.runtime.get('queue-batch', 'room:code:repo'));
+
+    const hold = deferred();
+    const e = request(c.id), g = request(e.id);
+    f.gates.set(e.id, hold);
+    q.enqueue(e);
+    await until(() => f.calls.at(-1)?.id === e.id);
+    q.enqueue(g);
+    assert.equal(q.batchFor(e.id)?.on, false);
+    q.requestBatch(g.id);
+    assert.deepEqual(q.batchFor(e.id), { on: true, mode: 'auto' }, 'an agent can start a batch for one queued message');
+    hold.resolve();
+    await until(() => f.logs.read(g.id).terminated);
+    await until(() => !f.logs.runtime.get('queue-batch', 'room:code:repo'));
+  } finally { f.close(); }
 });

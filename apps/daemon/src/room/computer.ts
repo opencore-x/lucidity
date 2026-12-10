@@ -56,6 +56,7 @@ export function computerRuntime(opts: RoomClientOptions): ComputerRuntime {
       'queue-draft',
       'queue-status',
       'queue-pause',
+      'queue-batch',
       'repository-requests',
       'repository-request-images',
       'durable-delivery',

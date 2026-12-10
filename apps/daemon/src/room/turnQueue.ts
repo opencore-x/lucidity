@@ -20,6 +20,13 @@ type Entry = {
   resume?: string;
   failure?: { message: string; code?: string };
 };
+/** A conversation's batch: on by itself at two queued messages, or when an agent asks for it, until
+ * the queue empties. `override` is the owner's choice for the current batch. `active` means work was
+ * deferred and the conversation still owes a full check when the queue empties. */
+export type BatchState = { active?: boolean; override?: 'on' | 'off' };
+export type BatchMode = 'auto' | 'on' | 'off';
+/** Queued messages that start a batch without being asked. */
+export const AUTO_BATCH_QUEUED = 2;
 /** Marks a turn that never ran because the one before it failed. */
 const PREVIOUS_FAILED = 'previous_failed';
 export function turnLane(req: Request): string {
@@ -159,6 +166,7 @@ export class DurableTurnQueue {
     this.save({ ...entry, state: 'failed', failure });
     if (!this.deps.logs.read(entry.request.id).terminated)
       this.publish(entry.request.id, { type: 'error', ...failure });
+    this.settleBatch(turnLane(entry.request));
     this.wake();
   }
   owns(id: string): boolean {
@@ -172,8 +180,61 @@ export class DurableTurnQueue {
         type: 'queue_state',
         state: entry.state === 'running' ? 'running' : 'queued',
         paused: this.paused(entry.request),
+        ...(entry.request.kind === 'code' ? { batch: this.batchView(turnLane(entry.request)) } : {}),
         ...(entry.blockedBy ? { blockedBy: entry.blockedBy, message: 'Held for review of the interrupted turn.' } : {}),
       });
+  }
+  private batch(lane: string): BatchState {
+    return this.deps.logs.runtime.get<BatchState>('queue-batch', lane) ?? {};
+  }
+  private waiting(lane: string): number {
+    return [...this.entries.values()].filter(entry => turnLane(entry.request) === lane &&
+      (entry.state === 'queued' || entry.state === 'held')).length;
+  }
+  private batchOn(lane: string, state = this.batch(lane)): boolean {
+    return state.override ? state.override === 'on' : !!state.active;
+  }
+  private batchView(lane: string): { on: boolean; mode: BatchMode } {
+    const state = this.batch(lane);
+    return { on: this.batchOn(lane, state), mode: state.override ?? 'auto' };
+  }
+  /** Save a lane's batch and show every message in it the new state. */
+  private saveBatch(lane: string, next: BatchState): void {
+    const previous = this.batch(lane);
+    const clean: BatchState = { ...(next.active ? { active: true } : {}), ...(next.override ? { override: next.override } : {}) };
+    if (JSON.stringify(previous) === JSON.stringify(clean)) return;
+    if (clean.active || clean.override) this.deps.logs.runtime.set('queue-batch', lane, clean);
+    else this.deps.logs.runtime.delete('queue-batch', lane);
+    for (const item of this.entries.values())
+      if (turnLane(item.request) === lane && this.owns(item.request.id)) this.confirm(item.request.id);
+  }
+  /** Start the batch once enough messages wait, unless the owner switched it off. */
+  private noteBatch(lane: string, requested = false): void {
+    if (!lane.startsWith('room:code:')) return;
+    const state = this.batch(lane);
+    if (state.active || state.override === 'off') return;
+    if (requested || state.override === 'on' || this.waiting(lane) >= AUTO_BATCH_QUEUED) this.saveBatch(lane, { ...state, active: true });
+  }
+  /** The queue emptied: the batch and the owner's choice for it end together. */
+  private endBatch(lane: string): BatchState | undefined {
+    const state = this.batch(lane);
+    if (!state.active && !state.override) return undefined;
+    if ([...this.entries.values()].some(entry => turnLane(entry.request) === lane && this.owns(entry.request.id))) return undefined;
+    this.deps.logs.runtime.delete('queue-batch', lane);
+    return state;
+  }
+  /** An agent asked for this message to be batched with whatever follows it. */
+  requestBatch(id: string): void {
+    const entry = this.entries.get(id);
+    if (entry && this.owns(id)) this.noteBatch(turnLane(entry.request), true);
+  }
+  /** Whether batch mode applies to the turn now starting, and how many messages wait behind it. */
+  batchFor(id: string): { on: boolean; mode: BatchMode } | undefined {
+    const entry = this.entries.get(id);
+    if (!entry || entry.request.kind !== 'code') return undefined;
+    const lane = turnLane(entry.request);
+    this.noteBatch(lane);
+    return this.batchView(lane);
   }
   enqueue(request: Request, uploadedImages?: Request['images'], uploadedFiles?: FileUploadMetadata[], attachments?: ChatAttachment[]): void {
     if (!request.stream)
@@ -224,6 +285,7 @@ export class DurableTurnQueue {
     this.entries.set(request.id, entry);
     for (const frame of accepted.frames) this.deps.sendRaw(frame);
     if (this.paused(request)) this.confirm(request.id);
+    this.noteBatch(turnLane(request));
     this.wake();
   }
 
@@ -316,7 +378,8 @@ export class DurableTurnQueue {
                 if (!previous.ready) return;
                 if (this.deps.ready?.({ ...current.request, resume: previous.resume }) === false) return;
                 this.save({ ...current, state: 'running' });
-                this.publish(id, { type: 'queue_state', state: 'running' });
+                this.publish(id, { type: 'queue_state', state: 'running',
+                  ...(current.request.kind === 'code' ? { batch: this.batchView(turnLane(current.request)) } : {}) });
                 await this.deps.execute({
                   ...current.request,
                   resume: previous.resume,
@@ -343,6 +406,7 @@ export class DurableTurnQueue {
           })
           .finally(() => {
             this.scheduled.delete(id);
+            this.settleBatch(turnLane(entry.request));
             this.wake();
           });
       }
@@ -387,11 +451,19 @@ export class DurableTurnQueue {
   }
   async control(
     id: string,
-    action: 'cancel' | 'steer' | 'pause' | 'resume',
+    action: 'cancel' | 'steer' | 'pause' | 'resume' | 'batch-on' | 'batch-off' | 'batch-auto',
     activeId?: string,
   ): Promise<void> {
     const entry = this.entries.get(id);
     if (!entry) throw new Error('This message is not in the computer queue.');
+    if (action === 'batch-on' || action === 'batch-off' || action === 'batch-auto') {
+      if (entry.request.kind !== 'code' || !this.owns(id)) throw new Error('Batch mode applies to queued coding messages.');
+      const lane = turnLane(entry.request);
+      const { override: _, ...state } = this.batch(lane);
+      this.saveBatch(lane, action === 'batch-auto' ? state : { ...state, override: action === 'batch-on' ? 'on' : 'off' });
+      this.noteBatch(lane);
+      return;
+    }
     if (action === 'pause' || action === 'resume') {
       // The target identifies the lane even if it started while the click was in flight.
       const lane = turnLane(entry.request);
@@ -442,7 +514,13 @@ export class DurableTurnQueue {
     }
     this.save({ ...entry, state: 'skipped', action });
     this.publish(id, { type: 'cancelled', queueAction: action });
+    this.settleBatch(turnLane(entry.request));
     this.wake();
+  }
+  /** Called whenever a message leaves the lane. */
+  private settleBatch(lane: string): void {
+    if (this.stopped || !this.deps.logs.runtime.writable) return;
+    this.endBatch(lane);
   }
   stop(): void {
     this.stopped = true;

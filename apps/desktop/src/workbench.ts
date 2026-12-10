@@ -198,6 +198,8 @@ export class RemoteWorkbench {
         stopping: !!view.activeId && this.stops.has(view.activeId),
         canPauseQueue: !!(this.ready && control && entry.workspace.writable && !this.archiving.has(entry) &&
           connection.presence?.runtime?.features.includes('queue-pause')),
+        canBatch: !!(this.ready && control && entry.workspace.writable && !this.archiving.has(entry) &&
+          connection.presence?.runtime?.features.includes('queue-batch')),
         canEditQueued: !!(this.ready && control && entry.workspace.writable &&
           connection.presence?.runtime?.features.includes('queue-draft')),
         canSteerQueued: !!(this.ready && control && entry.workspace.writable && this.steeringAvailable &&
@@ -900,8 +902,10 @@ export class RemoteWorkbench {
           const run = entry.runs.get(input.targetId);
           const terminal = run?.frames.find(frame => ['done', 'error', 'cancelled'].includes(String(frame.type)));
           const state = run?.frames.slice().reverse().find(frame => frame.type === 'queue_state');
+          const batch = state?.batch as { mode?: unknown } | undefined;
           const matches = input.action === 'pause' || input.action === 'resume'
             ? state?.paused === (input.action === 'pause')
+            : input.action.startsWith('batch-') ? batch?.mode === input.action.slice('batch-'.length)
             : terminal?.type === 'cancelled' && terminal.queueAction === input.action;
           if (matches) { finish(); return true; }
           if (terminal) {
@@ -1684,6 +1688,22 @@ export class RemoteWorkbench {
       this.queueControls.add(entry);
       try {
         const response = await this.queueControl(entry, { id: uuidv7(), kind: 'queue-control', targetId: target.id, action: args.paused ? 'pause' : 'resume' });
+        if (response.kind !== 'control' || !response.accepted) throw new Error(response.kind === 'control' ? response.message ?? 'The computer did not accept this action.' : 'Unexpected control response.');
+        await this.refreshHistory(entry);
+      } finally { this.queueControls.delete(entry); }
+    } else if (method === 'setBatchMode') {
+      this.requireControl(entry);
+      if (!this.ready || !this.connection.view.presence?.runtime?.features.includes('queue-batch'))
+        throw new Error('Update Lucidity on your computer to change batch mode.');
+      const mode = args.mode;
+      if (mode !== 'auto' && mode !== 'on' && mode !== 'off') throw new Error('Choose a batch mode.');
+      if (this.queueControls.has(entry)) throw new Error('Wait for the queued message action to finish.');
+      const view = this.project(entry);
+      const targetId = view.queue.find(prompt => !this.receipts.has(prompt.id) && !this.deliveries.has(prompt.id))?.id ?? view.activeId;
+      if (!targetId) throw new Error('Batch mode applies while messages are queued or running.');
+      this.queueControls.add(entry);
+      try {
+        const response = await this.queueControl(entry, { id: uuidv7(), kind: 'queue-control', targetId, action: `batch-${mode}` });
         if (response.kind !== 'control' || !response.accepted) throw new Error(response.kind === 'control' ? response.message ?? 'The computer did not accept this action.' : 'Unexpected control response.');
         await this.refreshHistory(entry);
       } finally { this.queueControls.delete(entry); }

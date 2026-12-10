@@ -9,7 +9,7 @@ import { createHash, generateKeyPairSync, sign } from 'node:crypto';
 import { RoomClient, RoomRequestError, RoomRequestTimeoutError, type RoomFrame } from '@lucidity/shared/room-client';
 import { CodeRequestSchema, computerAvailability, type ProviderHealth, type WorkspaceRun, type WorkspaceModelPreferences, type WorkerWorkspace, type WorkspaceSnapshot, type WorktreeOperation, type ShellCommand, WORKTREE_UNAVAILABLE_CODE } from '@lucidity/shared';
 import { workspaceAurora } from '../renderer/workspaceStatus';
-import { BATCH_ON, BATCH_OFF, requestBatchMode } from '../renderer/batchMode';
+import { requestBatchMode } from '../renderer/batchMode';
 import { FileDeliveryStore, MemoryDeliveryStore, type DeliveryStore } from './deliveryStore.js';
 import { RemoteWorkbench, type WorkbenchConnection } from './workbench.js';
 import type { Snapshot, HostEvent } from './protocol.js';
@@ -69,7 +69,7 @@ async function fixture(navigation = false, imagePreviews = false, resume = 'cano
   let holdSteer: ((finish: (accepted: boolean) => void) => void) | undefined;
   let muteQueuePush = false;
   const presence = (readOnly = true) => ({ type: 'presence' as const, readOnly, daemonConnected: true,
-    runtime: { protocol: 1, features: ['code', ...(repliesAvailable ? ['message-replies'] : []), 'file-attachments', ...(imageUploadsAvailable ? ['file-upload', 'image-uploads'] : []), 'models', 'workspace-io', 'clone-repository', 'queue-control', 'queue-status', ...(queuePauseAvailable ? ['queue-pause'] : []), ...(deliverySupport ? ['durable-delivery'] : []), ...(shellSupport ? ['shell-commands', 'shell-receipts'] : []), ...(draftsAvailable ? ['queue-draft'] : []), ...(steeringAvailable ? ['steer', 'steer-unavailable-receipt'] : []), ...(imageSteeringAvailable ? ['steer-images'] : []), ...(imagePreviews ? ['image-preview'] : [])], permissions: ['coding'], defaults: { chat: 'claude' as const, code: 'claude' as const }, providers },
+    runtime: { protocol: 1, features: ['code', ...(repliesAvailable ? ['message-replies'] : []), 'file-attachments', ...(imageUploadsAvailable ? ['file-upload', 'image-uploads'] : []), 'models', 'workspace-io', 'clone-repository', 'queue-control', 'queue-status', 'queue-batch', ...(queuePauseAvailable ? ['queue-pause'] : []), ...(deliverySupport ? ['durable-delivery'] : []), ...(shellSupport ? ['shell-commands', 'shell-receipts'] : []), ...(draftsAvailable ? ['queue-draft'] : []), ...(steeringAvailable ? ['steer', 'steer-unavailable-receipt'] : []), ...(imageSteeringAvailable ? ['steer-images'] : []), ...(imagePreviews ? ['image-preview'] : [])], permissions: ['coding'], defaults: { chat: 'claude' as const, code: 'claude' as const }, providers },
     computer: { id: computer, name: 'Fixture host', pairedAt: new Date().toISOString(), lastSeenAt: new Date().toISOString() } });
   const broadcast = (frame: RoomFrame) => { for (const socket of wss.clients) if (socket.readyState === 1) socket.send(JSON.stringify(frame)); };
   const append = (id: string, event: RoomFrame) => {
@@ -254,6 +254,12 @@ async function fixture(navigation = false, imagePreviews = false, resume = 'cano
             for (const run of runs.values()) if (!run.terminated) {
               const running = run.frames.some(frame => frame.type === 'queue_state' && frame.state === 'running');
               append(run.requestId, { type: 'queue_state', state: running ? 'running' : 'queued', paused: request.action === 'pause' });
+            }
+          } else if (accepted && request.action.startsWith('batch-')) {
+            const mode = request.action.slice('batch-'.length);
+            for (const run of runs.values()) if (!run.terminated) {
+              const running = run.frames.some(frame => frame.type === 'queue_state' && frame.state === 'running');
+              append(run.requestId, { type: 'queue_state', state: running ? 'running' : 'queued', batch: { on: mode === 'on', mode } });
             }
           } else if (accepted) append(request.targetId, { type: 'cancelled', queueAction: request.action });
           reply({ kind: 'control', accepted, message });
@@ -2165,29 +2171,28 @@ for (const archived of [false, true]) test(`history errors ${archived ? 'are dis
 });
 
 
-test('batch mode steers the live agent and queues final validation behind all accepted edits', async () => {
+test('batch mode is a queue control on the computer, never a chat message', async () => {
   const f = await fixture();
   try {
     const d = f.desktop(); await until(() => !!d.current() && !d.current().historyLoading);
     d.client.takeControl(); await until(() => !!d.current().canSend);
     const workspaceId = d.current().id;
-    const actions = {
-      send: (text: string) => d.workbench.call('send', { workspaceId, text }) as Promise<Snapshot>,
-      steer: (text: string) => d.workbench.call('steer', { workspaceId, text }) as Promise<Snapshot>,
-    };
-    await actions.send('First edit');
-    await actions.send('Second edit');
+    await d.workbench.call('send', { workspaceId, text: 'First edit' });
+    await d.workbench.call('send', { workspaceId, text: 'Second edit' });
     const original = f.requests.filter(r => r.kind === 'code');
-    await requestBatchMode(d.current(), true, actions);
-    const instruction = f.requests.find(r => r.kind === 'steer')!;
-    assert.equal(instruction.targetId, original[0].id);
-    assert.equal(instruction.prompt, BATCH_ON);
-    assert.equal(f.requests.filter(r => r.kind === 'code').length, 2);
-    await requestBatchMode(d.current(), false, actions);
-    const final = f.requests.filter(r => r.kind === 'code').at(-1)!;
-    assert.equal(final.prompt, BATCH_OFF);
-    assert.equal(final.afterRequestId, original[1].id);
-    assert.deepEqual(d.current().queue.map(p => p.text), ['Second edit', BATCH_OFF]);
+    await until(() => !!d.current().canBatch && d.current().queue.length === 1);
+    const set = (mode: 'auto' | 'on' | 'off') => d.workbench.call('setBatchMode', { workspaceId, mode }) as Promise<Snapshot>;
+    await requestBatchMode(d.current(), 'on', set);
+    const control = f.requests.find(r => r.kind === 'queue-control')!;
+    assert.equal(control.action, 'batch-on');
+    assert.equal(control.targetId, original[1].id);
+    await until(() => d.current().batch?.on === true);
+    assert.equal(d.current().batch?.mode, 'on');
+    await requestBatchMode(d.current(), 'off', set);
+    await until(() => d.current().batch?.on === false);
+    assert.equal(f.requests.filter(r => r.kind === 'code').length, 2, 'no instruction message was sent');
+    assert.equal(f.requests.some(r => r.kind === 'steer'), false);
+    assert.deepEqual(d.current().queue.map(p => p.text), ['Second edit']);
   } finally { await f.close(); }
 });
 
