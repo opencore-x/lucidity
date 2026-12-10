@@ -70,6 +70,7 @@ export function registerAgentTools(server: McpServer) {
     'Optional initial_settings selects provider/model/effort only for a new worktree conversation (started=false); read list_agent_models first. ' +
     'Omit initial_settings to preserve conversation and coding defaults. Explicit selection disables cross-provider fallback for this first turn. Worktree creation/setup remains separate. ' +
     'Message: 1-6000 characters. Queues behind existing work without taking the app send control. ' +
+    'Put everything the recipient needs in the first message; send a follow-up only for something that does not depend on earlier messages, and send a change that must land before the recipient finishes with steer=true. ' +
     'batch=true turns on the recipient\'s batch mode (deferred full checks and push) until its queue empties; two or more queued messages turn it on anyway. ' +
     'steer=true injects the message into the recipient\'s running turn instead, for corrections or details that turn needs now; it appears as "Steered by" this conversation and its reply is that turn\'s reply. With no running turn it queues as usual. ' +
     'When the request finishes, fails or is cancelled, the reply arrives in this conversation as its own marked turn, queued behind current work, so finish other work and end the turn instead of waiting. ' +
