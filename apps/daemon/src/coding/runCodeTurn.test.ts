@@ -1215,4 +1215,7 @@ test('queue status tells the agent whether batch mode is on and who set it', () 
   assert.match(queueStatus(3, { on: false, mode: 'off' }), /Batch mode is off, set by the owner: validate and commit as usual\./);
   assert.match(queueStatus(0, { on: false, mode: 'auto' }), /Batch mode is off: validate/);
   assert.match(queueStatus(1), /If queue-based batch mode is on/, 'older queues without batch state keep the previous wording');
+  assert.match(queueStatus(2, undefined, undefined, true), /Read them with list_queued_messages/);
+  assert.doesNotMatch(queueStatus(0, undefined, undefined, true), /list_queued_messages/, 'nothing to read');
+  assert.doesNotMatch(queueStatus(2), /list_queued_messages/, 'no tools, no pointer');
 });

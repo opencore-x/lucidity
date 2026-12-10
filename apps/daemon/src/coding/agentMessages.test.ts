@@ -55,6 +55,7 @@ function fixture(t: TestContext) {
     executionSettings: (_target, initial) => ({ ...settings, provider: initial?.provider ?? settings.provider,
       model: initial?.provider === 'codex' ? 'gpt-fixture' : settings.model }),
     models: () => discover(), cancel: id => queue.cancelUnstarted(id), batch: id => queue.requestBatch(id),
+    waiting: scope => queue.waitingIn(scope),
     steer: async (id, joining) => {
       const active = queue.runningBeside(id);
       if (!active) return undefined;
@@ -1010,4 +1011,24 @@ test('the queue-empty marker after a batch shows in history as from Lucidity, no
   const marker = (await history()).find(run => run.prompt === QUEUE_EMPTY_MARKER);
   assert.deepEqual(marker?.agentHandoff, { sender: 'Lucidity', message: QUEUE_EMPTY_MARKER });
   assert.equal((await history()).find(run => run.requestId === second.id)?.agentHandoff, undefined);
+});
+
+test('a worker can read what waits in its own queue without starting or removing anything', async t => {
+  const f = fixture(t);
+  await f.admission.pause();
+  const person = { id: uuidv7(), kind: 'code' as const, senderKind: 'human' as const, repoId: f.repos[1]!.id,
+    mode: 'in-place' as const, prompt: 'Also rename the button to Save.', stream: true, queue: true };
+  await f.service.command({ ...f.send, message: 'Fix the sidebar spacing, 12px between rows.' });
+  f.queue().enqueue({ ...person, afterRequestId: f.send.requestId });
+  const view = await f.service.command({ action: 'queue', sourceId: f.ids[1] }) as any;
+  assert.equal(view.count, 2);
+  assert.deepEqual(view.messages.map((m: any) => [m.requestId, m.state, m.from.kind, m.text]), [
+    [f.send.requestId, 'queued', 'agent', 'Fix the sidebar spacing, 12px between rows.'],
+    [person.id, 'queued', 'person', 'Also rename the button to Save.'],
+  ]);
+  assert.equal(view.messages[0].from.title, 'Main checkout');
+  assert.deepEqual(view.batch, { on: true, mode: 'auto' });
+  assert.equal((await f.service.command({ action: 'queue', sourceId: f.ids[2] }) as any).count, 0, 'another conversation sees only its own queue');
+  assert.equal(f.calls.length, 0, 'reading started nothing');
+  assert.equal(f.queue().waitingIn({ repoId: f.repos[1]!.id }).requests.length, 2, 'reading removed nothing');
 });

@@ -98,6 +98,8 @@ export const AgentMessageCommandSchema = z.discriminatedUnion('action', [
   z.object({ action: z.literal('await'), sourceId: agentId, requestId: z.uuidv7(),
     timeoutMs: z.number().int().min(0).max(50000).default(50000),
     offset: z.number().int().min(0).max(10000000).default(0) }),
+  /** Read-only: the messages waiting behind this conversation's running turn. */
+  z.object({ action: z.literal('queue'), sourceId: agentId }).strict(),
   z.object({ action: z.literal('read'), sourceId: agentId, requestId: z.uuidv7(),
     offset: z.number().int().min(0).max(10000000).default(0) }),
 ]);

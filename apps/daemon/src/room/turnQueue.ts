@@ -415,6 +415,15 @@ export class DurableTurnQueue {
       }
     });
   }
+  /** Messages still waiting in a Code conversation, oldest first, with its batch state. */
+  waitingIn(scope: { repoId: string; workerId?: string }): { requests: { request: Request; state: 'queued' | 'held' }[]; batch: { on: boolean; mode: BatchMode } } {
+    const lane = turnLane({ kind: 'code', ...scope } as Request);
+    const requests = [...this.entries.values()].filter(entry => turnLane(entry.request) === lane &&
+      (entry.state === 'queued' || entry.state === 'held'))
+      .sort((a, b) => a.request.id.localeCompare(b.request.id))
+      .map(entry => ({ request: entry.request, state: entry.state as 'queued' | 'held' }));
+    return { requests, batch: this.batchView(lane) };
+  }
   /** The turn running in this message's conversation, if any. */
   runningBeside(id: string): string | undefined {
     const current = this.entries.get(id);

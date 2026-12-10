@@ -1197,6 +1197,8 @@ export interface RoomClientHandle {
   steerQueued(id: string, joining?: (activeId: string) => void): Promise<string | undefined>;
   /** Start batch mode in a queued agent message's conversation. */
   batchQueued(id: string): void;
+  /** Read-only view of what waits in a Code conversation's queue. */
+  waitingIn(scope: { repoId: string; workerId?: string }): ReturnType<DurableTurnQueue['waitingIn']>;
   stop(): void;
   drain(): Promise<void>;
   /**
@@ -1772,7 +1774,7 @@ export function startRoomClient(opts: RoomClientOptions): RoomClientHandle {
     await durableQueue!.control(id, 'steer', activeId);
     opts.workspaces?.recordQueuedSteering(activeId, id);
     return activeId;
-  }, batchQueued: id => durableQueue!.requestBatch(id), async drain() {
+  }, batchQueued: id => durableQueue!.requestBatch(id), waitingIn: scope => durableQueue!.waitingIn(scope), async drain() {
     while (pendingRequests.size) await Promise.allSettled(pendingRequests);
     await executionLanes.drain();
   } };
