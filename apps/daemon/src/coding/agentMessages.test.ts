@@ -36,6 +36,7 @@ function fixture(t: TestContext) {
   const admission = new WorkAdmission();
   admission.resume();
   const calls: CodeRequest[] = [];
+  const steered: { targetId: string; prompt: string }[] = [];
   const queues: DurableTurnQueue[] = [];
   let account = 'owner', allowInPlace = true, blockContinuation = false;
   let settings = { provider: 'claude' as const, model: 'opus', effort: 'high',
@@ -54,13 +55,21 @@ function fixture(t: TestContext) {
     executionSettings: (_target, initial) => ({ ...settings, provider: initial?.provider ?? settings.provider,
       model: initial?.provider === 'codex' ? 'gpt-fixture' : settings.model }),
     models: () => discover(), cancel: id => queue.cancelUnstarted(id),
+    steer: async (id, joining) => {
+      const active = queue.runningBeside(id);
+      if (!active) return undefined;
+      joining(active);
+      await queue.control(id, 'steer', active);
+      registry.recordQueuedSteering(active, id);
+      return active;
+    },
     allowInPlace: () => allowInPlace, enqueue: request => {
       if (request.agentContinuationOf && blockContinuation) throw Error('Queue temporarily unavailable');
       queue.enqueue(HarnessRequestSchema.parse(request) as Extract<ReturnType<typeof HarnessRequestSchema.parse>, { kind: 'code' }>);
     } });
   const start = () => {
     queue = new DurableTurnQueue({ dir: logs.queueDirectory(), logs, lanes: new LaneQueue(), admission,
-      sendRaw: () => {}, execute: async request => {
+      sendRaw: () => {}, steer: async (targetId, prompt) => { steered.push({ targetId, prompt }); }, execute: async request => {
         assert.equal(request.kind, 'code');
         const initial = await service.prepareExecution(request as CodeRequest);
         if (initial) registry.initializeAgentSettings(request as CodeRequest, initial);
@@ -73,7 +82,7 @@ function fixture(t: TestContext) {
   t.after(() => { queues.forEach(q => q.stop()); logs.runtime.close(); rmSync(root, { recursive: true, force: true }); });
   const ids = repos.map(repo => service.sourceFor({ repoId: repo.id, mode: 'in-place' })!);
   const send = { action: 'send', sourceId: ids[0]!, targetId: ids[1]!, requestId: uuidv7(), message: 'Review the committed change.' };
-  return { service, registry, logs, ids, send, calls, requests, repos, admission, start, root,
+  return { service, registry, logs, ids, send, calls, steered, requests, repos, admission, start, root,
     queue: () => queue, allowlistReads: () => allowlistReads,
     blockContinuation: (value: boolean) => { blockContinuation = value; },
     setExecute: (handler: typeof execute) => { execute = handler; },
@@ -936,4 +945,45 @@ test('reading the reply does not drop a next action the person authorized', asyn
   f.linkCompletions(() => {});
   await until(() => f.calls.some(call => call.agentContinuationOf === f.send.requestId));
   assert.equal(f.calls.find(call => call.agentContinuationOf)?.prompt, 'Inspect the lockfile locally.');
+});
+
+test('a steered message joins the running turn, is labelled, and is answered by that turn', async t => {
+  const f = fixture(t);
+  f.linkCompletions(() => {});
+  let release!: () => void;
+  const running = new Promise<void>(resolve => { release = resolve; });
+  const active = { id: uuidv7(), kind: 'code' as const, senderKind: 'human' as const, repoId: f.repos[1]!.id,
+    mode: 'in-place' as const, prompt: 'Polish the sidebar', stream: true, queue: true };
+  f.setExecute(async request => {
+    if (request.id === active.id) await running;
+    f.logs.append(request.id, { type: 'done', text: request.id === active.id ? 'Sidebar fixed, spacing too.' : 'Noted', sessionId: 'claude-session' });
+  });
+  f.queue().enqueue(active);
+  await until(() => f.calls.some(call => call.id === active.id));
+  try {
+    const receipt = await f.service.command({ ...f.send, message: 'Also fix the spacing.', steer: true }) as any;
+    assert.equal(receipt.status, 'steered');
+    assert.equal(receipt.steeredInto, active.id);
+    assert.equal(f.steered.length, 1);
+    assert.equal(f.steered[0]!.targetId, active.id);
+    assert.match(f.steered[0]!.prompt, /Also fix the spacing\./);
+    const run = (await f.registry.command({ action: 'history', repoId: f.repos[1]!.id, checkout: true })).runs!.find(item => item.requestId === active.id)!;
+    assert.equal(run.steering?.find(item => item.id === f.send.requestId)?.agentHandoff?.sender, 'Main checkout');
+    assert.equal(delivered(f).length, 0, 'nothing is delivered before the joined turn answers');
+    release();
+    await until(() => delivered(f).length === 1);
+    const turn = delivered(f)[0]!;
+    assert.equal(turn.prompt, `Another agent replied: "Main checkout", request ${f.send.requestId}.`);
+    assert.equal(JSON.parse(f.service.continuationContext(turn)!).text, 'Sidebar fixed, spacing too.');
+    assert.equal(f.calls.filter(call => call.id === f.send.requestId).length, 0, 'the steered message never ran on its own');
+  } finally { release(); }
+});
+
+test('a steer with nothing running queues as an ordinary turn', async t => {
+  const f = fixture(t);
+  await f.admission.pause();
+  const receipt = await f.service.command({ ...f.send, steer: true }) as any;
+  assert.equal(receipt.steeredInto, undefined);
+  assert.equal(receipt.status, 'queued');
+  assert.equal(f.steered.length, 0);
 });

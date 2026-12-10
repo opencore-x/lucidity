@@ -348,6 +348,14 @@ export class DurableTurnQueue {
       }
     });
   }
+  /** The turn running in this message's conversation, if any. */
+  runningBeside(id: string): string | undefined {
+    const current = this.entries.get(id);
+    if (!current) return undefined;
+    const lane = turnLane(current.request);
+    return [...this.entries.values()].find(entry => entry.request.id !== id &&
+      entry.state === 'running' && turnLane(entry.request) === lane)?.request.id;
+  }
   pendingAfter(id: string): number | undefined {
     const current = this.entries.get(id);
     if (!current) return undefined;

@@ -1190,6 +1190,9 @@ export interface RoomClientHandle {
   enqueueCode(request: import('@lucidity/shared').CodeRequest): void;
   /** Cancel a queued agent turn unless it has already started. Resolves whether it was cancelled. */
   cancelQueued(id: string): Promise<boolean>;
+  /** Steer a queued agent message into the turn running in its conversation. Resolves the joined
+   * turn's ID, or undefined when nothing is running and the message stays queued. */
+  steerQueued(id: string, joining?: (activeId: string) => void): Promise<string | undefined>;
   stop(): void;
   drain(): Promise<void>;
   /**
@@ -1758,7 +1761,14 @@ export function startRoomClient(opts: RoomClientOptions): RoomClientHandle {
     if (parsed.kind !== 'code' || !(parsed.agentMessage || parsed.teamRequest || parsed.agentContinuationOf) || parsed.senderKind !== 'agent')
       throw new Error('Expected an attributed Code agent message.');
     durableQueue!.enqueue(parsed);
-  }, cancelQueued: id => durableQueue!.cancelUnstarted(id), async drain() {
+  }, cancelQueued: id => durableQueue!.cancelUnstarted(id), async steerQueued(id, joining) {
+    const activeId = durableQueue!.runningBeside(id);
+    if (!activeId) return undefined;
+    joining?.(activeId);
+    await durableQueue!.control(id, 'steer', activeId);
+    opts.workspaces?.recordQueuedSteering(activeId, id);
+    return activeId;
+  }, async drain() {
     while (pendingRequests.size) await Promise.allSettled(pendingRequests);
     await executionLanes.drain();
   } };

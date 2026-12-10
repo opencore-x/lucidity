@@ -144,7 +144,7 @@ export function conversationView(workspaceId: string, runs: ConversationRun[], l
           text, tools, ...(attachments.length ? { attachments, attachmentRequestId: run.requestId } : {}), ...(decisions.length ? { decisions } : {}), provider, at: timestamp(run.requestId), live: false, canReply: run.terminated && !!text.trim() });
         segments.push({ id: `${instruction.id}:user`, role: 'user', canReply: run.terminated,
           ...userContent(instruction, run.requestId, instruction.id),
-          ...(agentHandoff ? { text: agentHandoff.message, agentHandoff } : {}), at: timestamp(instruction.id) });
+          ...(agentHandoff ? { text: agentHandoff.message, agentHandoff, steered: true } : {}), at: timestamp(instruction.id) });
         text = ''; tools = []; attachments = []; decisions = [];
       }
     };

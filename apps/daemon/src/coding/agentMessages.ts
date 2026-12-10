@@ -15,6 +15,8 @@ const AWAIT_LIMIT_MS = 45_000;
 export const AGENT_ROUND_LIMIT = 3;
 const exchanges = 'agent-exchanges';
 const runningTurns = 'agent-current-turn';
+/** A sent message that joined the target's running turn, keyed by message, valued by that turn. */
+const steeredInto = 'agent-steered';
 const reports = (sourceId: string) => `agent-completions:${sourceId}`;
 type Completion = { id: string; handoffId: string; anchor?: string; continuationId?: string; blocker?: string };
 type Scope = Pick<CodeRequest, 'repoId' | 'workerId' | 'mode'>;
@@ -31,6 +33,9 @@ export class AgentMessages {
     identity?: () => Promise<ParticipantIdentity | undefined>;
     allowInPlace: () => boolean;
     enqueue: (request: CodeRequest) => void;
+    /** Inject a queued message into the turn running in its conversation. `joining` names that turn
+     * before the message leaves the queue. Resolves its ID, or undefined when nothing is running. */
+    steer?: (requestId: string, joining: (activeId: string) => void) => Promise<string | undefined>;
     /** Cancel a queued turn that has not started yet. */
     cancel?: (requestId: string) => Promise<unknown>;
     executionSettings?: (target: ReturnType<WorkspaceRegistry['agentConversations']>[number], initial?: AgentInitialSettings) => AgentExecutionSettings;
@@ -277,7 +282,23 @@ export class AgentMessages {
     this.validate(request);
     this.deps.enqueue(request);
     this.deps.store.set(exchanges, chain.id, chain.round); // Nothing yields since the round was checked.
-    return this.read(source.id, request.id, 0);
+    if (!command.steer) return this.read(source.id, request.id, 0);
+    let steerError: string | undefined;
+    try {
+      if (!this.deps.steer) throw new Error('Steering is unavailable on this computer.');
+      // Recorded first: leaving the queue settles the message, which must already know its turn.
+      await this.deps.steer(request.id, activeId => this.deps.store.set(steeredInto, request.id, activeId));
+    } catch (error) {
+      this.deps.store.delete(steeredInto, request.id);
+      steerError = (error as Error).message;
+    }
+    const receipt = this.read(source.id, request.id, 0);
+    return steerError ? { ...receipt, steerError, notice: `${receipt.notice} Steering failed, so the message stays queued as its own turn.` } : receipt;
+  }
+
+  /** A steered message is answered by the turn it joined, so its result is that turn's. */
+  private answeredBy(id: string) {
+    return this.deps.store.get<string>(steeredInto, id) ?? id;
   }
 
   /** Recover the side effect from the saved terminal receipt, including after a restart. */
@@ -299,6 +320,8 @@ export class AgentMessages {
   private settle(id: string, notify: (scope: Scope, id: string) => void) {
     const { store } = this.deps;
     if (!store.get(pendingCompletions, id) || !store.terminal(id)) return;
+    const joined = store.get<string>(steeredInto, id);
+    if (joined && !store.terminal(joined)) return; // The reply is the joined turn's, so wait for it.
     const request = store.command(id);
     if (request?.kind !== 'code' || !request.agentMessage) return;
     const handoff = request.agentMessage;
@@ -309,9 +332,13 @@ export class AgentMessages {
     const bucket = reports(handoff.sourceId);
     let report = store.get<Completion>(bucket, id);
     if (!report) {
-      // A message the owner steered into the recipient's running turn was not cancelled.
+      // A message the owner steered into the recipient's running turn was not cancelled. One the
+      // sender steered is answered by the joined turn, unless that turn already reports to it.
+      const joinedHandoff = joined ? store.command(joined) : undefined;
+      const reportsAlready = joinedHandoff?.kind === 'code' && joinedHandoff.agentMessage?.sourceId === handoff.sourceId &&
+        joinedHandoff.agentMessage.dispatch?.delivery === 'turn';
       const deliver = handoff.continuation || (handoff.dispatch?.delivery === 'turn' &&
-        !this.seen.has(id) && store.terminal(id)!.queueAction !== 'steer');
+        !this.seen.has(id) && (joined ? !reportsAlready : store.terminal(id)!.queueAction !== 'steer'));
       report = { id: uuidv7(), handoffId: id, anchor: store.lastCommand(origin.conversationId), ...(deliver ? { continuationId: uuidv7() } : {}) };
       store.set(bucket, id, report);
       notify(scope, report.id);
@@ -363,7 +390,7 @@ export class AgentMessages {
     if (turn) void this.deps.cancel?.(turn).catch(() => { /* A turn that cannot be cancelled simply runs. */ });
   }
   private handedBack<T extends { sourceId?: unknown; requestId?: unknown }>(readerId: string, receipt: T): T {
-    if (receipt.sourceId === readerId && this.deps.store.status(String(receipt.requestId)).terminated)
+    if (receipt.sourceId === readerId && this.deps.store.status(this.answeredBy(String(receipt.requestId))).terminated)
       this.replySeen(String(receipt.requestId));
     return receipt;
   }
@@ -388,7 +415,7 @@ export class AgentMessages {
    * request and the agent that answered it. Execution rebuilds it to confirm nothing rewrote it. */
   private linkedPrompt(id: string, handoff: AgentMessage) {
     if (handoff.continuation) return handoff.continuation.nextAction;
-    const outcome = this.deps.store.terminal(id)?.type;
+    const outcome = this.deps.store.terminal(this.answeredBy(id))?.type;
     const chain = handoff.dispatch?.chain;
     const round = chain && chain.round > 1 ? ` (round ${chain.round} of ${AGENT_ROUND_LIMIT}, first request ${chain.id})` : '';
     return `${outcome === 'done' ? 'Another agent replied' : outcome === 'cancelled' ? 'A request to another agent was cancelled'
@@ -430,8 +457,8 @@ export class AgentMessages {
   }
 
   private result(id: string) {
-    const terminal = this.deps.store.terminal(id);
-    if (!terminal) return undefined;
+    const terminal = this.deps.store.terminal(this.answeredBy(id));
+    if (!terminal || !this.deps.store.terminal(id)) return undefined;
     const reply = typeof terminal.text === 'string' ? terminal.text.trim() : '';
     if (terminal.type === 'done') return { outcome: 'Reply received',
       text: reply ? reply.slice(0, 12000) + (reply.length > 12000 ? '\n\n[Excerpt. The full reply is in the worker conversation.]' : '')
@@ -444,16 +471,17 @@ export class AgentMessages {
 
   private async wait(requestId: string, timeoutMs: number, signal?: AbortSignal, finished?: () => void): Promise<void> {
     signal?.throwIfAborted();
-    const settled = () => this.deps.store.status(requestId).terminated || this.deps.store.get<{ state: string }>('queue', requestId)?.state === 'held';
+    const answered = this.answeredBy(requestId);
+    const settled = () => this.deps.store.status(answered).terminated || this.deps.store.get<{ state: string }>('queue', requestId)?.state === 'held';
     if (settled() || !timeoutMs) return;
     await new Promise<void>((resolve) => {
       const finish = () => { clearTimeout(timer); off(); signal?.removeEventListener('abort', abort); resolve(); };
       const abort = () => { finish(); };
       const timer = setTimeout(finish, timeoutMs);
-      const off = this.deps.store.subscribe(requestId, () => {
+      const off = this.deps.store.subscribe(answered, () => {
         if (!settled()) return;
         // Runs before the completion sweep sees the terminal frame.
-        if (!signal?.aborted && this.deps.store.status(requestId).terminated) finished?.();
+        if (!signal?.aborted && this.deps.store.status(answered).terminated) finished?.();
         finish();
       });
       signal?.addEventListener('abort', abort, { once: true });
@@ -481,7 +509,8 @@ export class AgentMessages {
       throw new Error('This message is unavailable in this conversation.');
     this.resolve(request.agentMessage.sourceId);
     this.resolve(request.agentMessage.targetId);
-    const state = this.deps.store.read(requestId);
+    const joined = this.deps.store.get<string>(steeredInto, requestId);
+    const state = this.deps.store.read(joined ?? requestId);
     const terminal = state.frames.at(-1);
     const queue = this.deps.store.get<{ state: string; blockedBy?: string }>('queue', requestId);
     const { continuation, ...handoff } = request.agentMessage;
@@ -495,7 +524,8 @@ export class AgentMessages {
         notice: 'Dispatch resolution is a snapshot. Runtime-confirmed fields come only from provider responses; null means unreported. ' +
           (request.agentMessage.initialSettings ? 'Explicit initial settings are revalidated before execution; cross-provider fallback is disabled for this turn.'
             : 'Resolved settings may differ after queueing or fallback.') },
-      status: state.terminated ? terminal?.type : queue?.state ?? 'accepted',
+      status: state.terminated ? terminal?.type : joined ? 'steered' : queue?.state ?? 'accepted',
+      ...(joined ? { steeredInto: joined } : {}),
       ...(completion?.blocker ? { continuationBlocker: completion.blocker } : {}),
       ...(queue?.blockedBy ? { blockedBy: queue.blockedBy, blocker: { remaining: 'Review the interrupted preceding turn before this handoff can run.', who: 'Originating conversation owner' } } : {}),
       ...(terminal?.type === 'error' ? { error: terminal.message, code: terminal.code } : {}),
