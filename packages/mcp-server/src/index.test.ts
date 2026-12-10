@@ -179,6 +179,11 @@ test('agent tools expose bounded inputs and one payload through real MCP stdio',
   assert.match(send.description!, /Only when the user asks/);
   assert.match(send.description!, /nextRequestId/);
   assert.equal(send.annotations?.readOnlyHint, false);
+  assert.equal((send.inputSchema.properties!.steer as any).type, 'boolean');
+  assert.equal((send.inputSchema.properties!.batch as any).type, 'boolean');
+  const queued = tools.find(tool => tool.name === 'list_queued_messages')!;
+  assert.equal(queued.annotations?.readOnlyHint, true);
+  assert.match(queued.description!, /before saying you do not know what to change/);
   assert.equal((await client.callTool({ name: 'list_agents', arguments: { limit: 21 } })).isError, true);
   assert.equal(bodies.length, 0);
   const listed = await client.callTool({ name: 'list_agents', arguments: {} });

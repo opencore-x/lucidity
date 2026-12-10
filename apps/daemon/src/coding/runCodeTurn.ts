@@ -41,8 +41,9 @@ When delivering screenshots, PDFs, images or other generated files, use the Luci
 When the user explicitly asks to archive or delete a worktree, use Lucidity get_worktrees to match this checkout, then manage_worktree. Never remove its folder or Git worktree manually. The daemon waits for active and queued work to finish and updates the app. A waiting receipt is not completion: finish your reply so the operation can proceed. Only force deletion after the user approves losing the reported unmerged work.`;
 
 /** Standing queue instructions, rebuilt for every turn from the daemon's own queue. */
-export function queueStatus(pending: number, batch?: CodeTurnRequest['batch'], instructions = DEFAULT_BATCH_INSTRUCTIONS): string {
-  const status = `Queue status at this turn's start: ${pending} pending follow-up message(s) in this conversation. This snapshot does not include messages arriving later.`;
+export function queueStatus(pending: number, batch?: CodeTurnRequest['batch'], instructions = DEFAULT_BATCH_INSTRUCTIONS, canList = false): string {
+  const status = `Queue status at this turn's start: ${pending} pending follow-up message(s) in this conversation. This snapshot does not include messages arriving later.` +
+    (pending && canList ? ' Read them with list_queued_messages before deciding a request lacks details; they still run as their own turns.' : '');
   if (!batch) return `${status} If queue-based batch mode is on, defer broad validation and commits while follow-ups remain. When this is the last queued message, finish the combined work, run relevant checks and make focused commits.`;
   if (!batch.on) return `${status} Batch mode is off${batch.mode === 'off' ? ', set by the owner' : ''}: validate and commit as usual.`;
   return `${status} Batch mode is on (${batch.mode === 'on' ? 'set by the owner' : 'started automatically'}). When the last queued message has finished, Lucidity sends "Queue empty, run full checks and push." as its own turn; treat that as the signal that the queue is empty rather than guessing. The owner's batch instructions follow and apply until then:\n${instructions}`;
@@ -320,7 +321,7 @@ export async function runCodeTurn(
     runStream({
       userPrompt:
         !command
-          ? `${CODING_WORKFLOW}${req.workerId && deps.mcp ? `\n\n${WORKTREE_TITLE_GUIDANCE}` : ''}\n\n${deps.mcp && (req.workerId || mode === 'in-place') ? `${SUMMARY_GUIDANCE}\n\n${deps.planContext?.(req) ?? ''}\n\n` : ''}${RECALL_GUIDANCE}${req.queuedFollowUps !== undefined ? `\n\n${queueStatus(req.queuedFollowUps, req.batch, deps.batchInstructions?.())}` : ''}\n\n${req.agentContinuationOf ? req.linkedReply ? 'Reply from another agent' : 'Linked coordinator continuation' : req.agentMessage ? 'Request from another agent' : 'User request'}:\n${withCurrentContext(prompt, { recall: recalled, memory })}${attachmentContext ? `\n\n${attachmentContext}` : ''}`
+          ? `${CODING_WORKFLOW}${req.workerId && deps.mcp ? `\n\n${WORKTREE_TITLE_GUIDANCE}` : ''}\n\n${deps.mcp && (req.workerId || mode === 'in-place') ? `${SUMMARY_GUIDANCE}\n\n${deps.planContext?.(req) ?? ''}\n\n` : ''}${RECALL_GUIDANCE}${req.queuedFollowUps !== undefined ? `\n\n${queueStatus(req.queuedFollowUps, req.batch, deps.batchInstructions?.(), !!deps.mcp)}` : ''}\n\n${req.agentContinuationOf ? req.linkedReply ? 'Reply from another agent' : 'Linked coordinator continuation' : req.agentMessage ? 'Request from another agent' : 'User request'}:\n${withCurrentContext(prompt, { recall: recalled, memory })}${attachmentContext ? `\n\n${attachmentContext}` : ''}`
           : prompt,
       ...(command && !review ? { systemPrompt: CODING_WORKFLOW } : {}),
       requestId: req.id,

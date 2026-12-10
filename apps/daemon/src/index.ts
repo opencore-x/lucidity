@@ -520,6 +520,7 @@ async function main(): Promise<void> {
     enqueue: request => roomClient.enqueueCode(request),
     steer: (id, joining) => roomClient.steerQueued(id, joining),
     batch: id => roomClient.batchQueued(id),
+    waiting: scope => roomClient.waitingIn(scope),
     cancel: id => roomClient.cancelQueued(id),
     models: async provider => {
       const models = await providers[provider].models();

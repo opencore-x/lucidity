@@ -36,6 +36,11 @@ export class AgentMessages {
     /** Inject a queued message into the turn running in its conversation. `joining` names that turn
      * before the message leaves the queue. Resolves its ID, or undefined when nothing is running. */
     steer?: (requestId: string, joining: (activeId: string) => void) => Promise<string | undefined>;
+    /** Messages waiting in a conversation's queue, with its batch state. */
+    waiting?: (scope: { repoId: string; workerId?: string }) => {
+      requests: { request: CodeRequest | { id: string; kind: string; prompt: string }; state: 'queued' | 'held' }[];
+      batch: { on: boolean; mode: 'auto' | 'on' | 'off' };
+    };
     /** Batch this queued message with whatever follows it in its conversation. */
     batch?: (requestId: string) => void;
     /** Cancel a queued turn that has not started yet. */
@@ -199,6 +204,7 @@ export class AgentMessages {
       return this.handedBack(source.id, this.read(source.id, command.requestId, command.offset)); // Recheck ownership after waiting.
     }
     if (command.action === 'read') return this.handedBack(source.id, this.read(command.sourceId, command.requestId, command.offset));
+    if (command.action === 'queue') return this.queued(source);
     const target = this.resolve(command.targetId);
     if (source.id === target.id) throw new Error('Select another agent; messages to this conversation would wait for this turn to finish.');
     const previous = this.deps.store.command(command.requestId);
@@ -302,6 +308,30 @@ export class AgentMessages {
   /** A steered message is answered by the turn it joined, so its result is that turn's. */
   private answeredBy(id: string) {
     return this.deps.store.get<string>(steeredInto, id) ?? id;
+  }
+
+  /** What waits behind this conversation's running turn, so a worker can read details it was
+   * sent before saying it does not know what to change. Reading starts and changes nothing. */
+  private queued(source: ReturnType<AgentMessages['resolve']>) {
+    if (!this.deps.waiting) throw new Error('Queue status is unavailable on this computer.');
+    const { requests, batch } = this.deps.waiting({ repoId: source.repoId, workerId: source.workerId });
+    const limit = 4000;
+    const messages = requests.slice(0, 20).map(({ request, state }) => {
+      const code = request.kind === 'code' ? request as CodeRequest : undefined;
+      const from = code?.agentMessage ? { kind: 'agent', title: code.agentMessage.dispatch?.source.title ?? 'Another agent' }
+        : code && this.deps.store.get('queue-markers', code.id) ? { kind: 'lucidity' }
+        : code?.agentContinuationOf ? { kind: 'linked-reply' }
+        : code?.teamRequest ? { kind: 'teammate', name: code.teamRequest.sender.name }
+        : { kind: 'person' };
+      const text = code?.agentMessage?.message ?? (code?.imageOnly ? '' : request.prompt);
+      return { requestId: request.id, state, from, text: text.slice(0, limit),
+        ...(text.length > limit ? { truncated: true } : {}),
+        ...(code?.images?.length ? { imageCount: code.images.length } : {}),
+        ...(code?.files?.length || code?.uploadedFiles?.length ? { hasFiles: true } : {}) };
+    });
+    return { conversationId: source.conversationId, count: requests.length, batch, messages,
+      coverage: 'Messages waiting behind your running turn in this conversation only, oldest first, up to 20, each up to 4000 characters. ' +
+        'Messages that already ran or were steered into a turn are not listed. Queued messages run as their own turns; reading them does not start, steer or remove anything.' };
   }
 
   /** Recover the side effect from the saved terminal receipt, including after a restart. */
