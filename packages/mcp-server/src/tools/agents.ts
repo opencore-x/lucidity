@@ -70,6 +70,7 @@ export function registerAgentTools(server: McpServer) {
     'Optional initial_settings selects provider/model/effort only for a new worktree conversation (started=false); read list_agent_models first. ' +
     'Omit initial_settings to preserve conversation and coding defaults. Explicit selection disables cross-provider fallback for this first turn. Worktree creation/setup remains separate. ' +
     'Message: 1-6000 characters. Queues behind existing work without taking the app send control. ' +
+    'batch=true turns on the recipient\'s batch mode (deferred full checks and push) until its queue empties; two or more queued messages turn it on anyway. ' +
     'steer=true injects the message into the recipient\'s running turn instead, for corrections or details that turn needs now; it appears as "Steered by" this conversation and its reply is that turn\'s reply. With no running turn it queues as usual. ' +
     'When the request finishes, fails or is cancelled, the reply arrives in this conversation as its own marked turn, queued behind current work, so finish other work and end the turn instead of waiting. ' +
     'That turn resumes this conversation, so carry out what the user asked to happen after the reply there; there is nothing to schedule now. ' +
@@ -78,9 +79,10 @@ export function registerAgentTools(server: McpServer) {
     { target_id: id, request_id: requestId, message: z.string().trim().min(1).max(6000).describe('Requested work, 1-6000 characters. Name the human requester using verified identity (currentOwner from list_agents) instead of "the user" when known; keep agent authorship and exact quotes. Put references and constraints in context instead of copying history.'), context: handoffContext.optional(), initial_settings: initialSettings.optional(),
       images: z.array(z.object({ requestId: sourceRequestId, steeringId: requestId.describe('Exact steeringId returned by list_agent_images; omit for original turn attachments.').optional(), imageIndex: z.number().int().min(0).max(5),
         caption: z.string().trim().max(500).optional() }).strict()).min(1).max(6).optional(),
-      steer: z.boolean().optional().describe('Inject into the recipient\'s running turn instead of queueing behind it. Queues as usual when nothing is running.') },
+      steer: z.boolean().optional().describe('Inject into the recipient\'s running turn instead of queueing behind it. Queues as usual when nothing is running.'),
+      batch: z.boolean().optional().describe('Turn on batch mode in the recipient conversation for the messages you are about to queue. It ends by itself when its queue empties.') },
     { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: true },
-    ({ target_id, request_id, message, context, initial_settings, images, steer }) => result({ action: 'send', targetId: target_id, requestId: request_id, message, context, images, initialSettings: initial_settings, steer }));
+    ({ target_id, request_id, message, context, initial_settings, images, steer, batch }) => result({ action: 'send', targetId: target_id, requestId: request_id, message, context, images, initialSettings: initial_settings, steer, batch }));
   server.tool('await_agent_message',
     'Rarely needed: a finished reply arrives as its own turn. Use only when this turn cannot continue without it. ' +
     'Wait for a linked completion, failure or cancellation by request ID without polling. Runs no agent. A reply you read here is not delivered again as a turn. ' +

@@ -480,7 +480,8 @@ export const SteerRequestSchema = HarnessRequestBase.extend({
 export const QueueControlRequestSchema = HarnessRequestBase.extend({
   kind: z.literal('queue-control'),
   targetId: z.uuidv7(),
-  action: z.enum(['cancel', 'steer', 'draft', 'pause', 'resume']),
+  /** `batch-*` sets the owner's batch mode for this message's conversation until its queue empties. */
+  action: z.enum(['cancel', 'steer', 'draft', 'pause', 'resume', 'batch-on', 'batch-off', 'batch-auto']),
   /** Only return document bytes to clients that explicitly support restoring them. */
   includeFiles: z.boolean().optional(),
   /** Restore uploaded documents by verified metadata, without downloading their bytes. */

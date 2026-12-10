@@ -121,6 +121,7 @@ export type CodeHandler = (
     repoId: string;
     prompt: string;
     queuedFollowUps?: number;
+    batch?: { on: boolean; mode: 'auto' | 'on' | 'off' };
     images?: HarnessImage[];
     files?: HarnessFile[];
     videos?: string[];
@@ -1078,6 +1079,7 @@ async function dispatchParsedRequest(req: HarnessRequest, deps: DispatchDeps): P
             prompt: req.prompt,
             ...(req.replyTo ? { replyTo: req.replyTo } : {}),
             ...(deps.turnQueue?.pendingAfter(req.id) !== undefined ? { queuedFollowUps: deps.turnQueue.pendingAfter(req.id) } : {}),
+            ...(deps.turnQueue?.batchFor(req.id) ? { batch: deps.turnQueue.batchFor(req.id) } : {}),
             images: deps.turnLogs.runtime.images(req),
             ...(req.files?.length ? { files: req.files } : {}),
             ...(req.uploadedFiles?.length ? { uploadedFiles: req.uploadedFiles } : {}),
@@ -1193,6 +1195,8 @@ export interface RoomClientHandle {
   /** Steer a queued agent message into the turn running in its conversation. Resolves the joined
    * turn's ID, or undefined when nothing is running and the message stays queued. */
   steerQueued(id: string, joining?: (activeId: string) => void): Promise<string | undefined>;
+  /** Start batch mode in a queued agent message's conversation. */
+  batchQueued(id: string): void;
   stop(): void;
   drain(): Promise<void>;
   /**
@@ -1768,7 +1772,7 @@ export function startRoomClient(opts: RoomClientOptions): RoomClientHandle {
     await durableQueue!.control(id, 'steer', activeId);
     opts.workspaces?.recordQueuedSteering(activeId, id);
     return activeId;
-  }, async drain() {
+  }, batchQueued: id => durableQueue!.requestBatch(id), async drain() {
     while (pendingRequests.size) await Promise.allSettled(pendingRequests);
     await executionLanes.drain();
   } };
