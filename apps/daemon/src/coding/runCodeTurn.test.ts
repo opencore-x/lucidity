@@ -1219,3 +1219,71 @@ test('queue status tells the agent whether batch mode is on and who set it', () 
   assert.doesNotMatch(queueStatus(0, undefined, undefined, true), /list_queued_messages/, 'nothing to read');
   assert.doesNotMatch(queueStatus(2), /list_queued_messages/, 'no tools, no pointer');
 });
+
+test('the static workflow block reaches each provider session once per version', async () => {
+  const repo = initRepo();
+  const baseDir = mkdtempSync(join(tmpdir(), 'lucid-wtbase-'));
+  try {
+    const seen = new Map<string, string>();
+    const workflowSessions = { seen: (s: string) => seen.get(s), record: (s: string, h: string) => void seen.set(s, h), forget: (s: string) => void seen.delete(s) };
+    const sid = encodeSession({ provider: 'claude', id: 'sid', model: 'opus' });
+    const turn = async (resume: string | undefined, events: ExecutorStreamEvent[]) => {
+      const executor = fakeExecutor([events]);
+      await runCodeTurn({ id: UUID, repoId: 'osm', prompt: 'hi', resume, queuedFollowUps: 0 },
+        { repos: [{ id: 'osm', path: repo } as any], executor, send: () => {}, baseDir, workflowSessions });
+      return executor.calls[0]!.userPrompt;
+    };
+    const done = (sessionId: string): ExecutorStreamEvent[] => [{ type: 'session', sessionId }, { type: 'done', text: 'ok', sessionId }];
+    const hasBlock = (prompt: string) => /Lucidity coding workflow for this checkout/.test(prompt) && /Preserve pre-existing work/.test(prompt);
+
+    const first = await turn(undefined, done(sid));
+    assert.ok(hasBlock(first), 'a fresh start sends the block');
+    assert.match(first, /Queue status at this turn's start: 0/);
+
+    const second = await turn(sid, done(sid));
+    assert.equal(hasBlock(second), false, 'a resumed session that has this version gets no block');
+    assert.match(second, /workflow instructions given earlier in this session still apply/);
+    assert.match(second, /Queue status at this turn's start: 0[\s\S]*User request:\nhi/, 'per-turn context stays');
+
+    const otherModel = encodeSession({ provider: 'claude', id: 'sid', model: 'sonnet' });
+    assert.equal(hasBlock(await turn(otherModel, done(otherModel))), false, 'a model change keeps the same session');
+
+    seen.set('claude:sid', 'an-older-version');
+    assert.ok(hasBlock(await turn(sid, done(sid))), 'a changed block is sent again');
+    assert.equal(hasBlock(await turn(sid, done(sid))), false);
+
+    assert.ok(hasBlock(await turn(undefined, done(sid))), 'freshStart without a resume handle sends it again');
+
+    // The provider answered on a different session than the one resumed (a dead handle or a
+    // provider fallback): that session never saw the block, so the next turn sends it.
+    const healed = encodeSession({ provider: 'codex', id: 'new-thread' });
+    assert.equal(hasBlock(await turn(sid, done(healed))), false);
+    assert.equal(seen.has('codex:new-thread'), false);
+    assert.ok(hasBlock(await turn(healed, done(healed))), 'the retried session receives it on its next turn');
+
+    const failed = encodeSession({ provider: 'claude', id: 'failed' });
+    assert.ok(hasBlock(await turn(failed, [{ type: 'session', sessionId: failed }])));
+    assert.ok(hasBlock(await turn(failed, done(failed))), 'an unfinished turn does not count as delivered');
+  } finally {
+    rmSync(repo, { recursive: true, force: true });
+    rmSync(baseDir, { recursive: true, force: true });
+  }
+});
+
+test('command turns keep the workflow as their system prompt and record nothing', async () => {
+  const repo = initRepo();
+  const baseDir = mkdtempSync(join(tmpdir(), 'lucid-wtbase-'));
+  try {
+    const recorded: string[] = [];
+    const executor = fakeExecutor([[{ type: 'done', text: 'Compacted', sessionId: 'sid' }]]);
+    await runCodeTurn({ id: UUID, repoId: 'osm', prompt: '/compact', resume: 'sid' },
+      { repos: [{ id: 'osm', path: repo } as any], executor, send: () => {}, baseDir,
+        workflowSessions: { seen: () => undefined, record: s => void recorded.push(s), forget: () => {} } });
+    assert.equal(executor.calls[0]!.userPrompt, '/compact');
+    assert.match(executor.calls[0]!.systemPrompt ?? '', /Lucidity coding workflow for this checkout/);
+    assert.deepEqual(recorded, []);
+  } finally {
+    rmSync(repo, { recursive: true, force: true });
+    rmSync(baseDir, { recursive: true, force: true });
+  }
+});

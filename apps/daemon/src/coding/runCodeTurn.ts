@@ -25,12 +25,13 @@ import {
 } from './worktree.js';
 import { isAbortError } from '../streamDeadline.js';
 import { handoffPrompt } from '../handoff.js';
-import { providerErrorFields, RECALL_GUIDANCE, withCurrentContext } from '@lucidity/runtime';
+import { decodeSession, providerErrorFields, RECALL_GUIDANCE, withCurrentContext } from '@lucidity/runtime';
+import { createHash } from 'node:crypto';
 
-/** Sent with EVERY in-place turn, including resumes and fresh retries. Some executors
- * bind their system prompt when a session starts, so a system-only instruction would
- * leave existing chats on the old behavior. Keep req.prompt itself unchanged for the
- * phone, recovery snapshots, and commit-message bodies. */
+/** Part of the static workflow block, delivered as user text once per provider session
+ * (see staticWorkflow). Some executors bind their system prompt when a session starts, so
+ * a system-only instruction would leave existing chats on the old behavior. Keep
+ * req.prompt itself unchanged for the phone, recovery snapshots, and commit-message bodies. */
 const CODING_WORKFLOW = `Lucidity coding workflow for this checkout:
 Local git commits are authorized by default for requests that change code. As each coherent change is completed and relevant checks pass, proactively make a focused commit with a descriptive message. Commit regularly during multi-change conversations; do not wait for the conversation to end or ask whether to commit.
 The user's explicit instructions, including instructions from earlier turns to skip or delay commits, override this default. Questions, reviews, and planning alone do not call for a commit.
@@ -39,6 +40,23 @@ Review the staged diff before committing. Keep unfinished or failing changes unc
 Changes can be reviewed on request. Preserve unfinished work in the workspace and describe any edits you leave uncommitted.
 When delivering screenshots, PDFs, images or other generated files, use the Lucidity attach_file tool when available. It keeps the file on this computer and shows an attachment in the chat on every connected device. Copy temporary outputs into this checkout before attaching. Local filesystem links alone do not deliver files to the phone. If attachment fails, report the failure and keep the output.
 When the user explicitly asks to archive or delete a worktree, use Lucidity get_worktrees to match this checkout, then manage_worktree. Never remove its folder or Git worktree manually. The daemon waits for active and queued work to finish and updates the app. A waiting receipt is not completion: finish your reply so the operation can proceed. Only force deletion after the user approves losing the reported unmerged work.`;
+
+/** Instructions that only change when Lucidity itself changes. A per-repository workflow
+ * file would be added here, so its text joins the same hash. */
+export function staticWorkflow(options: { title: boolean; summary: boolean }): { text: string; hash: string } {
+  const text = [CODING_WORKFLOW, options.title ? WORKTREE_TITLE_GUIDANCE : '', options.summary ? SUMMARY_GUIDANCE : '', RECALL_GUIDANCE]
+    .filter(Boolean).join('\n\n');
+  return { text, hash: createHash('sha256').update(text).digest('hex') };
+}
+
+/** Sent instead of the static block on a session that already has the current version. */
+export const STANDING_WORKFLOW_NOTE = 'Lucidity\'s workflow instructions given earlier in this session still apply.';
+
+/** One provider session, whatever model or effort its handle was last encoded with. */
+function workflowSessionKey(session: string): string {
+  const ref = decodeSession(session);
+  return `${ref.provider}:${ref.id}`;
+}
 
 /** Standing queue instructions, rebuilt for every turn from the daemon's own queue. */
 export function queueStatus(pending: number, batch?: CodeTurnRequest['batch'], instructions = DEFAULT_BATCH_INSTRUCTIONS, canList = false): string {
@@ -92,6 +110,8 @@ export interface RunCodeTurnDeps {
   onExecutionSettings?: import('@lucidity/runtime').ExecutorRunInput['onExecutionSettings'];
   agentSourceId?: () => string | undefined;
   planContext?: (request: CodeTurnRequest) => string;
+  /** The static workflow hash each provider session has received. Absent: send it every turn. */
+  workflowSessions?: { seen(session: string): string | undefined; record(session: string, hash: string): void; forget(session: string): void };
   /** The owner's batch mode wording, read when each turn starts. */
   batchInstructions?: () => string;
   replyContext?: (request: CodeTurnRequest) => { text: string; images: HarnessImage[] };
@@ -231,9 +251,16 @@ export async function runCodeTurn(
     return turnChangeCounts(dirtyAtStart, await numstatSince(ws.path, startHead));
   };
 
+  const workflow = staticWorkflow({ title: Boolean(req.workerId && deps.mcp), summary: Boolean(deps.mcp && (req.workerId || mode === 'in-place')) });
+  const resumed = req.resume ? workflowSessionKey(req.resume) : undefined;
+  let knownWorkflow: string | undefined;
+  try { knownWorkflow = resumed ? deps.workflowSessions?.seen(resumed) : undefined; } catch { /* unreadable: send it again */ }
+  const sendWorkflow = !command && (!deps.workflowSessions || knownWorkflow !== workflow.hash);
+  const turnSessions = new Set<string>();
   const execute = async () => {
   const runStream = executor.runStream!.bind(executor);
   const handle = async (ev: ExecutorStreamEvent): Promise<void> => {
+    if ((ev.type === 'session' || ev.type === 'done') && ev.sessionId) turnSessions.add(workflowSessionKey(ev.sessionId));
     if (ev.type === 'session') {
       deps.send({ type: 'session', requestId: req.id, sessionId: ev.sessionId });
     } else if (ev.type === 'delta') {
@@ -321,7 +348,11 @@ export async function runCodeTurn(
     runStream({
       userPrompt:
         !command
-          ? `${CODING_WORKFLOW}${req.workerId && deps.mcp ? `\n\n${WORKTREE_TITLE_GUIDANCE}` : ''}\n\n${deps.mcp && (req.workerId || mode === 'in-place') ? `${SUMMARY_GUIDANCE}\n\n${deps.planContext?.(req) ?? ''}\n\n` : ''}${RECALL_GUIDANCE}${req.queuedFollowUps !== undefined ? `\n\n${queueStatus(req.queuedFollowUps, req.batch, deps.batchInstructions?.(), !!deps.mcp)}` : ''}\n\n${req.agentContinuationOf ? req.linkedReply ? 'Reply from another agent' : 'Linked coordinator continuation' : req.agentMessage ? 'Request from another agent' : 'User request'}:\n${withCurrentContext(prompt, { recall: recalled, memory })}${attachmentContext ? `\n\n${attachmentContext}` : ''}`
+          ? [sendWorkflow ? workflow.text : STANDING_WORKFLOW_NOTE,
+            deps.mcp && (req.workerId || mode === 'in-place') ? deps.planContext?.(req) : undefined,
+            req.queuedFollowUps !== undefined ? queueStatus(req.queuedFollowUps, req.batch, deps.batchInstructions?.(), !!deps.mcp) : undefined,
+            `${req.agentContinuationOf ? req.linkedReply ? 'Reply from another agent' : 'Linked coordinator continuation' : req.agentMessage ? 'Request from another agent' : 'User request'}:\n${withCurrentContext(prompt, { recall: recalled, memory })}${attachmentContext ? `\n\n${attachmentContext}` : ''}`,
+          ].filter(Boolean).join('\n\n')
           : prompt,
       ...(command && !review ? { systemPrompt: CODING_WORKFLOW } : {}),
       requestId: req.id,
@@ -361,6 +392,11 @@ export async function runCodeTurn(
         completed = true;
         break;
       }
+    }
+    // Only a finished turn proves the session holds the block. A different session than the
+    // one resumed, after a turn that omitted it, stays unrecorded and gets it next time.
+    if (completed && sendWorkflow) for (const session of turnSessions) {
+      try { deps.workflowSessions?.record(session, workflow.hash); } catch { /* sent again next turn */ }
     }
     if (!completed && !signal?.aborted)
       throw new Error('The agent connection ended without a final result. Review its work before continuing; the conversation and workspace were preserved.');

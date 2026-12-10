@@ -694,6 +694,11 @@ async function main(): Promise<void> {
         prepareWorkspace: (request) => workspaces.prepare(request),
         planContext: request => workspaces.planContext(request),
         batchInstructions: () => configView(config).batchInstructions!,
+        workflowSessions: {
+          seen: session => turnLogs.runtime.get<string>('workflow-sessions', session),
+          record: (session, hash) => turnLogs.runtime.set('workflow-sessions', session, hash),
+          forget: session => turnLogs.runtime.delete('workflow-sessions', session),
+        },
         replyContext: request => workspaces.replyContext(request),
         recoveryContext: (requestId) => workspaces.recoveryContext(requestId),
         repos: listAllowlist(config),
