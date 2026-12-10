@@ -100,8 +100,10 @@ export function RepositorySidebar({ workspaces, selected, collapsed, repositoryO
               title={`${id}${statusSummary ? `\n${statusSummary}` : ''}`}
               aria-label={statusSummary ? `${name}, ${statusSummary}` : undefined}
               aria-expanded={expanded} onClick={() => onToggle(id)}>
-              {expanded ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
-              <RepositoryAvatar repoUrl={main.repoHtmlUrl} />
+              <span className="repository-lead">
+                {expanded ? <ChevronDown size={14} className="repository-chevron" /> : <ChevronRight size={14} className="repository-chevron" />}
+                <RepositoryAvatar repoUrl={main.repoHtmlUrl} />
+              </span>
               <span className="repository-name">{name}{duplicate && <small>{id.slice(0, -(name.length + 1))}</small>}</span>
             </button>
             <div className="sidebar-row-actions">

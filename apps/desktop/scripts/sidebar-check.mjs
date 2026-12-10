@@ -473,9 +473,12 @@ try {
   assert.equal(restingRepo.textWidth, restingRepo.fullWidth, 'the full repository name fits at the default sidebar width');
   assert.equal(restingRepo.title, `fixture/${longRepoName}`);
   assert.equal(await evaluate(`getComputedStyle(document.querySelector('${longRow} .repository-inbox-button')).pointerEvents`), 'none');
+  const lead = state => evaluate(`(() => { const row = document.querySelector('${longRow}'); return { chevron: getComputedStyle(row.querySelector('.repository-chevron')).opacity, avatar: getComputedStyle(row.querySelector('.repository-lead > .repository-avatar')).opacity, expanded: row.querySelector('.repository-toggle').getAttribute('aria-expanded') }; })()`);
+  assert.deepEqual(await lead(), { chevron: '0', avatar: '1', expanded: 'true' }, 'the logo shows and the chevron is hidden until hover');
   await writeFile(path.join(output, 'repository-name-idle.png'), Buffer.from((await call('Page.captureScreenshot')).data, 'base64'));
   await hover(longRow);
   assert.deepEqual(await repoGeometry(), restingRepo, 'hover overlays the label without reflow');
+  assert.deepEqual(await lead(), { chevron: '1', avatar: '0', expanded: 'true' }, 'the chevron replaces the logo on hover without changing aria-expanded');
   assert.equal(await evaluate(`getComputedStyle(document.querySelector('${longRow} .repository-inbox-button')).opacity`), '1');
   await writeFile(path.join(output, 'repository-name-hover.png'), Buffer.from((await call('Page.captureScreenshot')).data, 'base64'));
   await hover('.composer-editor');

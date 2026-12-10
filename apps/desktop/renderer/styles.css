@@ -2131,7 +2131,15 @@ kbd {
 .workspace-row.selected:hover, .workspace-row.selected:focus-within { background: #ffffff12; }
 .repository-toggle:hover:not(:disabled), .workspace-select:hover:not(:disabled) { background: transparent; }
 .repository-toggle { grid-area: 1 / 1 / 2 / var(--repository-overlay-end); display: flex; min-width: 0; align-items: center; gap: 8px; padding: 7px 5px; text-align: left; font-size: 14px; font-weight: 600; }
-.repository-toggle > svg { flex-shrink: 0; }
+.repository-lead { display: grid; flex: 0 0 18px; width: 18px; height: 18px; place-items: center; }
+.repository-lead > * { grid-area: 1 / 1; }
+.repository-chevron { flex-shrink: 0; opacity: 0; }
+.repository-row:is(:hover, :has(:focus-visible)) .repository-chevron { opacity: 1; }
+.repository-row:is(:hover, :has(:focus-visible)) .repository-lead > .repository-avatar { opacity: 0; }
+@media (hover: none) {
+  .repository-lead { flex-basis: auto; width: auto; display: flex; gap: 8px; }
+  .repository-chevron { opacity: 1; }
+}
 .repository-toggle > .repository-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .repository-avatar { display: inline-flex; width: 18px; height: 18px; flex: 0 0 18px; align-items: center; justify-content: center; color: var(--muted); }
 .repository-avatar img { display: block; width: 100%; height: 100%; border-radius: 4px; object-fit: cover; }
