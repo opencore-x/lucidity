@@ -14,6 +14,8 @@ Every brief says: one commit per item, push once at the end, open a PR into `dev
 
 The exchange between two agents is limited to three rounds. A new brief starts a new exchange.
 
+A follow-up normally queues behind the worker's running turn. Pass `steer: true` to `send_agent_message` only for a change that must land before the worker finishes. When two or more messages are queued the computer turns batch mode on by itself, so workers defer full checks until the queue is empty and a "Queue empty" turn tells them to run checks and push. A worker can read its own queue with `list_queued_messages` before saying it lacks details.
+
 ## Reviewing
 
 Read the diff and the PR body before merging. Treat a worker's "checks pass" as its own report. Where it says something was not run or has no coverage, that is the part to look at. Confirm claims against the code when a decision depends on them.
