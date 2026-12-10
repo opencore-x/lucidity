@@ -10,6 +10,8 @@ import {
 } from 'node:fs';
 import {
   AGENT_MODES,
+  BATCH_INSTRUCTIONS_MAX,
+  DEFAULT_BATCH_INSTRUCTIONS,
   DEFAULT_SPEECH_MODEL,
   SpeechModelIdSchema,
   EFFORT_LEVELS,
@@ -141,6 +143,8 @@ export interface DaemonConfig {
    *  `shellCwd`. `danger` = bypass-permissions ("God mode") — config-only, opt-in.
    *  Only the interactive chat honours this; the cron jobs stay tool-less. Restart-wired. */
   agentMode: AgentMode;
+  /** The owner's batch mode wording. Unset uses `DEFAULT_BATCH_INSTRUCTIONS`. */
+  batchInstructions?: string;
   /** Working directory Puny God's shell/edits run in. `~` expands. Default `~/Projects`.
    *  Config-only for now (not phone-editable) so it can be re-pointed without a UI change. */
   shellCwd: string;
@@ -408,6 +412,8 @@ export function loadConfig(configPath: string = CONFIG_PATH): DaemonConfig {
     capabilities,
     agentMode,
     shellCwd,
+    ...(typeof obj['batchInstructions'] === 'string' && obj['batchInstructions'].trim()
+      ? { batchInstructions: obj['batchInstructions'].trim().slice(0, BATCH_INSTRUCTIONS_MAX) } : {}),
   };
 }
 
@@ -433,6 +439,7 @@ const EDITABLE_KEYS = [
   'machineName',
   'timezone',
   'agentMode',
+  'batchInstructions',
 ] as const;
 
 /**
@@ -461,6 +468,7 @@ export function configView(config: DaemonConfig): DaemonConfigView {
     timezone: config.timezone ?? null,
     capabilities: config.capabilities,
     agentMode: config.agentMode,
+    batchInstructions: config.batchInstructions ?? DEFAULT_BATCH_INSTRUCTIONS,
     apiUrl: config.apiUrl,
     chatPort: config.chatPort,
     shellCwd: config.shellCwd,
@@ -503,6 +511,8 @@ export function writeConfigPatch(
   for (const key of EDITABLE_KEYS) {
     if (p[key] !== undefined) raw[key] = p[key];
   }
+  // The default stays unsaved, so a later default reaches people who never reworded it.
+  if (patch.batchInstructions === DEFAULT_BATCH_INSTRUCTIONS) delete raw['batchInstructions'];
   raw['backgroundFallback'] = true;
   if (patch.capabilities) {
     const cur =
@@ -672,6 +682,8 @@ export function applyPatchInMemory(
       config.capabilities.memory = patch.capabilities.memory;
   }
   if (patch.agentMode !== undefined) config.agentMode = patch.agentMode;
+  if (patch.batchInstructions !== undefined)
+    config.batchInstructions = patch.batchInstructions === DEFAULT_BATCH_INSTRUCTIONS ? undefined : patch.batchInstructions;
 }
 
 /** Parse an optional effort field to a validated {@link EffortLevel}, or `undefined` when

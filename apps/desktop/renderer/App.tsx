@@ -111,6 +111,7 @@ import { RepositorySidebar, RepositoryPicker, repositoryId, repositoryName, work
 import { workspaceStatusLabel as statusLabel } from './workspaceStatus';
 import { QueuedMessages } from './QueuedMessages';
 import { requestBatchMode } from './batchMode';
+import { BatchChip } from './BatchChip';
 import { ShellCommandCard } from './ShellCommandCard';
 import { ActivityPanel } from './ActivityPanel';
 import { useExplorerView } from './useExplorerView';
@@ -1574,7 +1575,8 @@ export function App({ accountId, active = true, modeSwitcher, personalContent, o
                     onSend={() => void sendDecisions()} onOpenTask={onOpenTask} />}
                   {chatScroll.readingHistory && ws.messages.length > 0 && <div className="chat-jump-anchor"><button className="chat-jump" onClick={chatScroll.jumpToLatest}><ArrowDown size={14} /> Latest messages</button></div>}
                   <ComposerFrame className={dropTarget === ws.id ? 'composer-drop-target' : ''}
-                    announceFootnote footnote={<span>{preparingImages[ws.id] ? 'Preparing attachments…' : ws.composerNotice ?? ''}</span>}
+                    announceFootnote footnote={<><BatchChip workspace={ws} instructions={snapshot?.batchInstructions} />
+                      <span>{preparingImages[ws.id] ? 'Preparing attachments…' : ws.composerNotice ?? ''}</span></>}
                     onDragOver={event => {
                       if (!event.dataTransfer.types.includes('Files')) return;
                       event.preventDefault();

@@ -148,6 +148,8 @@ export interface Snapshot {
   workspaces: Workspace[];
   activeId?: string;
   approvals: Approval[];
+  /** The computer's batch mode wording, for the composer's batch chip. */
+  batchInstructions?: string;
 }
 export interface FileContent {
   path: string;

@@ -224,7 +224,8 @@ export class RemoteWorkbench {
           : failedMessage ? 'Retry or remove the saved message above.' : undefined,
         historyLoading: (!!entry.loading || this.historyRecovery.has(entry)) && !entry.loaded };
     });
-    return { version: 1, revision: this.revision, workReady: this.ready, activeId: this.activeId, workspaces, approvals };
+    return { version: 1, revision: this.revision, workReady: this.ready, activeId: this.activeId, workspaces, approvals,
+      ...(this.config?.batchInstructions ? { batchInstructions: this.config.batchInstructions } : {}) };
   }
   /** Auth publishes separately from room presence, including successful sign-out. */
   reconcile(): void {
