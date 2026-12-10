@@ -1,16 +1,15 @@
 import { useEffect, useMemo, useState } from 'react';
 import { ArrowUp, Clock, Square, Webhook, Zap } from 'lucide-react';
 import { computerAvailability } from '@lucidity/shared';
-import type { AutomationJobRow, WebhookRow } from '../src/automations';
 import type { ConnectionView } from '../src/protocol';
 import { automationScope } from '../src/automationChat';
-import { api, errorText } from './api';
+import { api } from './api';
 import { MessageMarkdown } from './MessageMarkdown';
 import { Popover } from './Popover';
+import { useAutomationRows } from './useAutomationRows';
 import { useAutomationThread } from './useAutomationThread';
 import './automations.css';
 
-type Rows<T> = { items: T[] } | { error: string } | undefined;
 const ignoreFileLink = () => {};
 
 export function AutomationsIndicator() {
@@ -34,36 +33,27 @@ function AutomationPanel({ connection }: { connection?: { view: ConnectionView; 
   const online = !!view?.connected && !!view.presence?.daemonConnected;
   const available = computerAvailability(view?.presence ?? null, view ? (view.connected ? 'online' : 'offline') : 'checking', 'ask');
   const chat = useAutomationThread(connection?.scope, online);
+  const rows = useAutomationRows(connection?.scope);
   return <Popover label="Automations" className="automations-indicator" showTooltip persistent
     trigger={<Zap size={16} aria-hidden="true" />}>
-    {close => <AutomationOverlay chat={chat} online={online} canSend={!!connection?.scope && available.canSend}
+    {close => <AutomationOverlay chat={chat} rows={rows} online={online} canSend={!!connection?.scope && available.canSend}
       unavailable={available.title} close={close} />}
   </Popover>;
 }
 
-function AutomationOverlay({ chat, online, canSend, unavailable, close }: {
+function AutomationOverlay({ chat, rows, online, canSend, unavailable, close }: {
   chat: ReturnType<typeof useAutomationThread>;
+  rows: ReturnType<typeof useAutomationRows>;
   online: boolean;
   canSend: boolean;
   unavailable: string;
   close: () => void;
 }) {
-  const [jobs, setJobs] = useState<Rows<AutomationJobRow>>();
-  const [webhooks, setWebhooks] = useState<Rows<WebhookRow>>();
-  const [refresh, setRefresh] = useState(0);
   const [history, setHistory] = useState(false);
   const { thread, approval, error, controlling, send, control, newChat, changeDraft, setLocalError } = chat;
+  const { jobs, webhooks, problems, loading, refresh } = rows;
 
-  useEffect(() => {
-    let current = true;
-    void api.request('automationJobs', undefined).then(items => {
-      if (current) setJobs({ items });
-    }, cause => { if (current) setJobs({ error: errorText(cause) }); });
-    void api.request('webhookAutomations', undefined).then(items => {
-      if (current) setWebhooks({ items });
-    }, cause => { if (current) setWebhooks({ error: errorText(cause) }); });
-    return () => { current = false; };
-  }, [refresh]);
+  useEffect(refresh, [refresh]);
 
   const draft = thread.draft ?? '';
   const sending = !!thread.pending;
@@ -71,9 +61,8 @@ function AutomationOverlay({ chat, online, canSend, unavailable, close }: {
   const latest = useMemo(() => thread.messages.filter(item => item.role === 'assistant').at(-1), [thread.messages]);
   const hasHistory = !!thread.messages.length || !!thread.archive?.length;
   const renderMessage = (text: string, live = false) => <MessageMarkdown text={text} live={live} workspacePath="" onOpenFile={ignoreFileLink} onError={setLocalError} />;
-  const computerRows = jobs && 'items' in jobs ? jobs.items : [];
-  const webhookRows = webhooks && 'items' in webhooks ? webhooks.items : [];
-  const problems = [jobs, webhooks].flatMap(source => source && 'error' in source ? [source.error] : []);
+  const computerRows = jobs ?? [];
+  const webhookRows = webhooks ?? [];
   const date = (value?: string | null) => value ? new Date(value).toLocaleString() : undefined;
   return <>
     <div className="automation-overlay-heading">
@@ -90,11 +79,11 @@ function AutomationOverlay({ chat, online, canSend, unavailable, close }: {
         <Webhook size={14} aria-hidden="true" /><span title={rule.name}>{rule.name}</span>
         <small>{!rule.hasSecret ? 'Needs secret' : !rule.verifiedAt ? 'Awaiting test' : rule.enabled ? 'Enabled' : 'Paused'}</small>
       </div>)}
-      {(!jobs || !webhooks) && <p role="status">Loading automations…</p>}
       {jobs && webhooks && !problems.length && !computerRows.length && !webhookRows.length && <p>No automations yet.</p>}
+      {loading && (!jobs || !webhooks) && <p role="status">Loading automations…</p>}
       {!!problems.length && <div className="automation-overlay-problems" role="status">
         {[...new Set(problems)].map(message => <p key={message}>{message}</p>)}
-        <button type="button" onClick={() => { setJobs(undefined); setWebhooks(undefined); setRefresh(value => value + 1); }}>Refresh</button>
+        <button type="button" onClick={refresh}>Refresh</button>
       </div>}
     </div>
     {(history || latest || thread.pending?.text || approval) && <section className="automation-overlay-transcript" aria-label="Automations conversation">
