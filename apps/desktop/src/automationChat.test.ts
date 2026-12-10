@@ -44,7 +44,7 @@ test('Automations uses a queued Ask with no repository and validates the paired 
   const connection = { client, view, subscribe(listener: typeof receive) { receive = listener; return () => {}; } } as unknown as WorkbenchConnection;
   const scope = automationScope(connection.view)!;
   const chat = new AutomationChatTransport(connection, frame => views.push(frame));
-  await assert.rejects(chat.send({ scope, id, text: 'Create a signup alert' }), /Enable Automations/);
+  await assert.rejects(chat.send({ scope, id, text: 'Create a signup alert' }), /Update Lucidity/);
   assert.equal(requests.length, 0);
   enabled = true;
   await chat.send({ scope, id, text: 'Create a signup alert', resume: 'followup-session' });

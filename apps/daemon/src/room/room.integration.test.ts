@@ -632,7 +632,7 @@ const baseConfig = (port: number): DaemonConfig => ({
   repos: [],
   repoRoots: [],
   allowInPlace: true,
-  capabilities: { tasks: false, memory: false, connected: false },
+  capabilities: { tasks: false, memory: false, connected: false, automations: true },
   agentMode: 'off',
   shellCwd: '/tmp/lucid-nonexistent-projects',
 });
