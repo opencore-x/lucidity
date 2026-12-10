@@ -79,6 +79,10 @@
 .automation-overlay-composer button:disabled { opacity: .4; }
 .automation-overlay-form p[role='alert'] { white-space: normal; overflow-wrap: anywhere; }
 
+.automation-overlay-heading .automation-spinner { display: grid; place-items: center; color: var(--muted); }
+.automation-spinner svg { animation: automation-spin 1s linear infinite; }
+@keyframes automation-spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .automation-spinner svg { animation: none; } }
 .automation-overlay-form .automation-overlay-close {
   width: 100%;
   margin-top: 6px;
