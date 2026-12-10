@@ -9,7 +9,7 @@ type CodeRequest = Extract<HarnessRequest, { kind: 'code' }>;
 import { LaneQueue } from '../queue.js';
 import { WorkAdmission } from '../updates/admission.js';
 import { TurnLogStore } from '../turnLog.js';
-import { DurableTurnQueue } from './turnQueue.js';
+import { DurableTurnQueue, QUEUE_EMPTY_MARKER } from './turnQueue.js';
 
 function deferred() {
   let resolve!: () => void;
@@ -42,6 +42,8 @@ function fixture(admission?: WorkAdmission, lanes?: LaneQueue) {
   const dir = mkdtempSync(join(tmpdir(), 'lucid-durable-queue-'));
   const logs = new TurnLogStore({ dir });
   const calls: CodeRequest[] = [];
+  // Queue-empty markers are kept apart so ordering assertions read only the messages a test sent.
+  const markers: CodeRequest[] = [];
   const received: any[] = [];
   let phoneConnected = true;
   const gates = new Map<string, ReturnType<typeof deferred>>();
@@ -58,7 +60,7 @@ function fixture(admission?: WorkAdmission, lanes?: LaneQueue) {
         if (phoneConnected) received.push(frame);
       },
       execute: async (req) => {
-        calls.push(req as CodeRequest);
+        (req.prompt === QUEUE_EMPTY_MARKER ? markers : calls).push(req as CodeRequest);
         await gates.get(req.id)?.promise;
         const failure = failures.get(req.id);
         if (failure) throw new Error(failure);
@@ -77,6 +79,7 @@ function fixture(admission?: WorkAdmission, lanes?: LaneQueue) {
     dir,
     logs,
     calls,
+    markers,
     received,
     gates,
     failures,
@@ -729,7 +732,14 @@ test('two queued messages start a batch that lasts until the queue empties', asy
     last.resolve();
     await until(() => f.logs.read(c.id).terminated);
     await until(() => !f.logs.runtime.get('queue-batch', 'room:code:repo'));
-    const d = request(c.id);
+    await until(() => f.markers.length === 1);
+    const marker = f.markers[0]!;
+    assert.equal(marker.resume, `session-${c.id}`, 'the marker continues the same conversation');
+    assert.equal(f.logs.runtime.get('queue-markers', marker.id), true);
+    await until(() => f.logs.read(marker.id).terminated);
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(f.markers.length, 1, 'the marker does not signal itself');
+    const d = request(marker.id);
     q.enqueue(d);
     await until(() => f.logs.read(d.id).terminated);
     assert.deepEqual(f.logs.read(d.id).frames.find(frame => frame.state === 'running')?.batch, { on: false, mode: 'auto' }, 'a lone message after the batch runs unbatched');
@@ -768,5 +778,56 @@ test('the owner can switch a batch on or off until the queue empties, and an age
     hold.resolve();
     await until(() => f.logs.read(g.id).terminated);
     await until(() => !f.logs.runtime.get('queue-batch', 'room:code:repo'));
+  } finally { f.close(); }
+});
+
+test('no queue-empty marker without a batch, or after a batch whose last turn failed', async () => {
+  const f = fixture();
+  try {
+    const q = f.create();
+    const a = request(), b = request(a.id);
+    const gate = deferred();
+    f.gates.set(a.id, gate);
+    q.enqueue(a);
+    await until(() => f.calls.length === 1);
+    q.enqueue(b);
+    gate.resolve();
+    await until(() => f.logs.read(b.id).terminated);
+    await new Promise(resolve => setTimeout(resolve, 20));
+    assert.equal(f.markers.length, 0, 'one queued message is not a batch');
+
+    const c = request(b.id), d = request(c.id), e = request(d.id);
+    const hold = deferred();
+    f.gates.set(c.id, hold);
+    f.failures.set(e.id, 'Provider unavailable');
+    q.enqueue(c); q.enqueue(d); q.enqueue(e);
+    hold.resolve();
+    await until(() => f.logs.read(e.id).terminated);
+    await new Promise(resolve => setTimeout(resolve, 20));
+    assert.equal(f.markers.length, 0, 'a failed last turn needs review, not a push');
+    assert.equal(f.logs.runtime.get('queue-batch', 'room:code:repo'), undefined);
+  } finally { f.close(); }
+});
+
+test('removing the last queued message still sends the marker after the last finished turn', async () => {
+  const f = fixture();
+  try {
+    const q = f.create();
+    const a = request(), b = request(a.id), c = request(b.id);
+    const gate = deferred(), second = deferred();
+    f.gates.set(a.id, gate); f.gates.set(b.id, second);
+    q.enqueue(a); q.enqueue(b); q.enqueue(c);
+    gate.resolve();
+    await until(() => f.calls.at(-1)?.id === b.id);
+    await q.control(c.id, 'pause');
+    second.resolve();
+    await until(() => f.logs.read(b.id).terminated);
+    await q.control(c.id, 'cancel');
+    await q.control(c.id, 'resume').catch(() => {});
+    const waiting = [...f.logs.runtime.list<{ request: CodeRequest; state: string }>('queue')].find(entry => entry.request.prompt === QUEUE_EMPTY_MARKER);
+    assert.ok(waiting, 'the marker is queued once the last message is removed');
+    await q.control(waiting.request.id, 'resume');
+    await until(() => f.markers.length === 1);
+    assert.equal(f.markers[0]!.resume, `session-${b.id}`);
   } finally { f.close(); }
 });

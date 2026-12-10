@@ -6,6 +6,7 @@ import {
   unlinkSync,
 } from 'node:fs';
 import { join } from 'node:path';
+import { uuidv7 } from 'uuidv7';
 import { HarnessRequestSchema, type ChatAttachment, type FileUploadMetadata, type HarnessRequest } from '@lucidity/shared';
 import type { TurnLogStore } from '../turnLog.js';
 import { LaneQueue } from '../queue.js';
@@ -27,6 +28,8 @@ export type BatchState = { active?: boolean; override?: 'on' | 'off' };
 export type BatchMode = 'auto' | 'on' | 'off';
 /** Queued messages that start a batch without being asked. */
 export const AUTO_BATCH_QUEUED = 2;
+/** The turn Lucidity queues when a batch's queue empties, so the agent acts on a signal. */
+export const QUEUE_EMPTY_MARKER = 'Queue empty, run full checks and push.';
 /** Marks a turn that never ran because the one before it failed. */
 const PREVIOUS_FAILED = 'previous_failed';
 export function turnLane(req: Request): string {
@@ -406,7 +409,7 @@ export class DurableTurnQueue {
           })
           .finally(() => {
             this.scheduled.delete(id);
-            this.settleBatch(turnLane(entry.request));
+            this.settleBatch(turnLane(entry.request), id);
             this.wake();
           });
       }
@@ -514,13 +517,26 @@ export class DurableTurnQueue {
     }
     this.save({ ...entry, state: 'skipped', action });
     this.publish(id, { type: 'cancelled', queueAction: action });
-    this.settleBatch(turnLane(entry.request));
+    this.settleBatch(turnLane(entry.request), entry.request.afterRequestId);
     this.wake();
   }
-  /** Called whenever a message leaves the lane. */
-  private settleBatch(lane: string): void {
+  /** Called whenever a message leaves the lane. When a batch that deferred work ends after a
+   * completed turn, queue the marker that tells the agent to run its full checks and push. */
+  private settleBatch(lane: string, after?: string): void {
     if (this.stopped || !this.deps.logs.runtime.writable) return;
-    this.endBatch(lane);
+    const ended = this.endBatch(lane);
+    while (after && this.entries.get(after)?.state === 'skipped') after = this.entries.get(after)!.request.afterRequestId;
+    const last = after ? this.entries.get(after)?.request : undefined;
+    if (!ended?.active || last?.kind !== 'code' || this.terminal(after!)?.type !== 'done') return;
+    const marker: Request = { id: uuidv7(), kind: 'code', senderKind: 'agent', repoId: last.repoId,
+      ...(last.workerId ? { workerId: last.workerId } : {}), mode: last.mode, prompt: QUEUE_EMPTY_MARKER,
+      stream: true, queue: true, afterRequestId: last.id };
+    try {
+      this.deps.logs.runtime.set('queue-markers', marker.id, true);
+      this.enqueue(marker);
+    } catch (error) {
+      console.error(`[queue] could not queue the batch's queue-empty marker: ${(error as Error).message}`);
+    }
   }
   stop(): void {
     this.stopped = true;

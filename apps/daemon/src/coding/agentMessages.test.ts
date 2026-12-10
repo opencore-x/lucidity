@@ -11,7 +11,7 @@ import { AgentMessages } from './agentMessages.js';
 import { WorkspaceRegistry } from './workspaceRegistry.js';
 import { RuntimeStore } from '../runtimeStore.js';
 import { TurnLogStore } from '../turnLog.js';
-import { DurableTurnQueue } from '../room/turnQueue.js';
+import { DurableTurnQueue, QUEUE_EMPTY_MARKER } from '../room/turnQueue.js';
 import { LaneQueue } from '../queue.js';
 import { WorkAdmission } from '../updates/admission.js';
 import { ConversationRecall } from '../recall/conversations.js';
@@ -73,7 +73,8 @@ function fixture(t: TestContext) {
         assert.equal(request.kind, 'code');
         const initial = await service.prepareExecution(request as CodeRequest);
         if (initial) registry.initializeAgentSettings(request as CodeRequest, initial);
-        calls.push(request as CodeRequest);
+        // Queue-empty markers after a batch are the queue's own turns, covered in turnQueue.test.ts.
+        if (request.prompt !== QUEUE_EMPTY_MARKER) calls.push(request as CodeRequest);
         await execute(request as CodeRequest);
       } });
     queues.push(queue); return queue;
@@ -993,4 +994,20 @@ test('batch: true starts batch mode in the target conversation', async t => {
   await f.admission.pause();
   await f.service.command({ ...f.send, batch: true });
   assert.deepEqual(f.queue().batchFor(f.send.requestId), { on: true, mode: 'auto' });
+});
+
+test('the queue-empty marker after a batch shows in history as from Lucidity, not the owner', async t => {
+  const f = fixture(t);
+  const turn = (prompt: string) => ({ id: uuidv7(), kind: 'code' as const, senderKind: 'human' as const,
+    repoId: f.repos[1]!.id, mode: 'in-place' as const, prompt, stream: true, queue: true });
+  await f.admission.pause();
+  const first = turn('First edit'), second = turn('Second edit');
+  f.queue().enqueue(first);
+  f.queue().enqueue({ ...second, afterRequestId: first.id });
+  f.admission.resume();
+  const history = async () => (await f.registry.command({ action: 'history', repoId: f.repos[1]!.id, checkout: true })).runs ?? [];
+  await until(() => f.logs.runtime.list('queue-markers').length === 1);
+  const marker = (await history()).find(run => run.prompt === QUEUE_EMPTY_MARKER);
+  assert.deepEqual(marker?.agentHandoff, { sender: 'Lucidity', message: QUEUE_EMPTY_MARKER });
+  assert.equal((await history()).find(run => run.requestId === second.id)?.agentHandoff, undefined);
 });

@@ -28,7 +28,11 @@ function imageMetadata(input?: { images?: (HarnessImage | null)[]; imageOnly?: b
     ...(input.imageOnly !== undefined ? { imageOnly: input.imageOnly } : {}) } : {};
 }
 
-function agentMetadata(request: ReturnType<RuntimeStore['command']>) {
+function agentMetadata(request: ReturnType<RuntimeStore['command']>, store?: RuntimeStore) {
+  // The queue's own end-of-batch signal, not something the owner typed.
+  if (request?.kind === 'code' && store?.get('queue-markers', request.id)) return {
+    agentHandoff: { sender: 'Lucidity', message: request.prompt },
+  };
   if (request?.kind === 'code' && request.agentContinuationOf) return {
     agentHandoff: { sender: 'Lucidity', message: request.prompt, continuationOf: request.agentContinuationOf },
   };
@@ -1007,7 +1011,7 @@ export class WorkspaceRegistry {
 
   private historyRuns(page: ReturnType<RuntimeStore['commands']>): NonNullable<WorkspaceSnapshot['runs']> {
     return page.map(({ request, state }) => ({ requestId: request.id, prompt: 'prompt' in request ? request.prompt : '',
-      ...agentMetadata(request),
+      ...agentMetadata(request, this.store),
       ...(request.kind === 'code' && request.replyTo ? { replyTo: request.replyTo } : {}),
       ...imageMetadata(request.kind === 'code' ? { images: this.store.imageSlots(request), imageOnly: request.imageOnly } : undefined),
       ...(this.store.fileNames(request).length ? { fileNames: this.store.fileNames(request) } : {}),
@@ -1020,7 +1024,7 @@ export class WorkspaceRegistry {
         ...Object.entries(this.store.get<Record<string, { prompt: string; afterSeq: number }>>('queued-steering', request.id) ?? {})
           .map(([id, instruction]) => {
             const queued = this.store.command(id);
-            return { id, ...instruction, ...agentMetadata(queued), ...imageMetadata(queued?.kind === 'code' ? { images: this.store.imageSlots(queued), imageOnly: queued.imageOnly } : undefined),
+            return { id, ...instruction, ...agentMetadata(queued, this.store), ...imageMetadata(queued?.kind === 'code' ? { images: this.store.imageSlots(queued), imageOnly: queued.imageOnly } : undefined),
               ...(this.store.attachments(id).length ? { attachments: this.store.attachments(id) } : {}) };
           })],
       ...(this.store.get<RunReview>('run-reviews', request.id)?.continuedAt
