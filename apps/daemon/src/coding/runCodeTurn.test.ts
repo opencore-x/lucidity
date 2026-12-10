@@ -1261,6 +1261,10 @@ test('the static workflow block reaches each provider session once per version',
     assert.equal(seen.has('codex:new-thread'), false);
     assert.ok(hasBlock(await turn(healed, done(healed))), 'the retried session receives it on its next turn');
 
+    assert.equal(hasBlock(await turn(sid, [{ type: 'session', sessionId: sid }, { type: 'compaction', phase: 'start' },
+      { type: 'compaction', phase: 'end' }, { type: 'done', text: 'ok', sessionId: sid }])), false);
+    assert.ok(hasBlock(await turn(sid, done(sid))), 'a compacted session receives it again');
+
     const failed = encodeSession({ provider: 'claude', id: 'failed' });
     assert.ok(hasBlock(await turn(failed, [{ type: 'session', sessionId: failed }])));
     assert.ok(hasBlock(await turn(failed, done(failed))), 'an unfinished turn does not count as delivered');

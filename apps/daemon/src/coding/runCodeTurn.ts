@@ -257,10 +257,12 @@ export async function runCodeTurn(
   try { knownWorkflow = resumed ? deps.workflowSessions?.seen(resumed) : undefined; } catch { /* unreadable: send it again */ }
   const sendWorkflow = !command && (!deps.workflowSessions || knownWorkflow !== workflow.hash);
   const turnSessions = new Set<string>();
+  let compacted = false;
   const execute = async () => {
   const runStream = executor.runStream!.bind(executor);
   const handle = async (ev: ExecutorStreamEvent): Promise<void> => {
     if ((ev.type === 'session' || ev.type === 'done') && ev.sessionId) turnSessions.add(workflowSessionKey(ev.sessionId));
+    if (ev.type === 'compaction') compacted = true;
     if (ev.type === 'session') {
       deps.send({ type: 'session', requestId: req.id, sessionId: ev.sessionId });
     } else if (ev.type === 'delta') {
@@ -413,7 +415,13 @@ export async function runCodeTurn(
       ? { message: 'The agent was interrupted without a final result. Review its work before continuing.' }
       : { message: msg(err), ...providerErrorFields(err) }) });
   }
-  finally { observation?.close(); clearTurnIds?.(); }
+  finally {
+    observation?.close(); clearTurnIds?.();
+    // Compaction may summarize the block away, so the next turn sends it again.
+    if (compacted) for (const session of [...turnSessions, ...(resumed ? [resumed] : [])]) {
+      try { deps.workflowSessions?.forget(session); } catch { /* the stale hash only delays a re-send */ }
+    }
+  }
   // The workspace persists independently of this provider conversation.
   };
   const ownershipInput = { userPrompt: req.prompt, cwd: ws.path, permissionMode: 'auto' as const,
