@@ -1270,6 +1270,24 @@ kbd {
   border-radius: 4px;
   background: #151515e6;
 }
+.batch-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  margin-right: 6px;
+  padding: 0 6px;
+  height: 16px;
+  border: 0;
+  border-radius: 4px;
+  background: #ffffff14;
+  color: var(--text);
+  font: inherit;
+  cursor: pointer;
+}
+.batch-chip:hover { background: #ffffff22; }
+.batch-chip:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.batch-instructions-source { color: var(--muted); margin: 0 0 12px; }
+.batch-instructions-text { white-space: pre-wrap; margin: 0; line-height: 1.5; }
 .attachment {
   display: flex;
   gap: 6px;

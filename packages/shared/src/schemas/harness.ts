@@ -426,6 +426,8 @@ export const DaemonConfigViewSchema = z.object({
   }),
   // How much of the machine chat may touch (Puny God). Editable; restart-wired.
   agentMode: z.enum(AGENT_MODES),
+  // What coding agents are told while batch mode is on. Editable, applied live. Absent on older daemons.
+  batchInstructions: z.string().optional(),
   // Read-only display
   apiUrl: z.string(),
   chatPort: z.number().int(),
@@ -442,6 +444,10 @@ export const DaemonConfigViewSchema = z.object({
 
 // The editable subset the phone may write. Every field optional (a sparse patch); secrets
 // and read-only fields are intentionally excluded, so the daemon rejects anything else.
+/** What a coding agent is told while batch mode is on. The owner can reword it in Settings. */
+export const DEFAULT_BATCH_INSTRUCTIONS = 'Batch mode is on: more messages are queued for this conversation. Keep implementing. Commit each finished item on its own as soon as its targeted checks pass, staging only that item\'s files and reviewing the staged diff. Defer full builds and broad regression checks until the queue is empty. Do not merge. You may open a draft PR early, but push once per batch, when the queue is empty, not after every commit. When the queue is empty, run the full relevant checks, fix failures, push, and mark the PR ready. Use the queue status supplied with each turn; if it is unavailable, do not assume the queue is empty.';
+export const BATCH_INSTRUCTIONS_MAX = 4000;
+
 export const DaemonConfigPatchSchema = z
   .object({
     sttModel: SpeechModelIdSchema,
@@ -463,6 +469,7 @@ export const DaemonConfigPatchSchema = z
     timezone: z.string().min(1),
     capabilities: DaemonCapabilitiesPatchSchema,
     agentMode: z.enum(AGENT_MODES),
+    batchInstructions: z.string().trim().min(1).max(BATCH_INSTRUCTIONS_MAX),
   })
   .partial();
 

@@ -287,6 +287,23 @@ test('writeConfigPatch: agentMode is an editable key that persists', () => {
   });
 });
 
+test('batchInstructions: live, editable, and the default stays unsaved', async () => {
+  const { DEFAULT_BATCH_INSTRUCTIONS } = await import('@lucidity/shared');
+  withConfig({ apiKey: 'luc_test' }, (path) => {
+    const cfg = loadConfig(path);
+    assert.equal(configView(cfg).batchInstructions, DEFAULT_BATCH_INSTRUCTIONS);
+    assert.equal(patchNeedsRestart(cfg, { batchInstructions: 'Push once a day.' }), false);
+    writeConfigPatch(path, { batchInstructions: 'Push once a day.' });
+    applyPatchInMemory(cfg, { batchInstructions: 'Push once a day.' });
+    assert.equal(loadConfig(path).batchInstructions, 'Push once a day.');
+    assert.equal(configView(cfg).batchInstructions, 'Push once a day.');
+    writeConfigPatch(path, { batchInstructions: DEFAULT_BATCH_INSTRUCTIONS });
+    applyPatchInMemory(cfg, { batchInstructions: DEFAULT_BATCH_INSTRUCTIONS });
+    assert.equal('batchInstructions' in JSON.parse(readFileSync(path, 'utf8')), false);
+    assert.equal(cfg.batchInstructions, undefined);
+  });
+});
+
 // ---- Daemon Settings: config view + write (phone-driven config) -----------
 
 test('configView: redacts secrets — apiKey/oauthToken never leave, only hasOauthToken', () => {

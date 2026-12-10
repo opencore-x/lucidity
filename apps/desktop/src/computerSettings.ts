@@ -107,6 +107,9 @@ export class ComputerSettingsService {
           return matches;
         }, 'The computer settings weren’t saved. Try again.');
       }
+      // An older relay drops fields it does not know, so the write succeeds and changes nothing.
+      if (args.patch.batchInstructions !== undefined && result.config.batchInstructions !== args.patch.batchInstructions)
+        throw Error('The batch instructions were not saved. The relay or your computer needs a Lucidity update first.');
     }
     return { computerId: session.computerId, config: result.config, needsRestart: result.needsRestart, restarting: result.restarting } satisfies ComputerSettingsState;
   }

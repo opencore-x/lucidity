@@ -692,6 +692,7 @@ async function main(): Promise<void> {
         videoContext: (ids, signal) => videoContext(videos, ids, speech, signal),
         prepareWorkspace: (request) => workspaces.prepare(request),
         planContext: request => workspaces.planContext(request),
+        batchInstructions: () => configView(config).batchInstructions!,
         replyContext: request => workspaces.replyContext(request),
         recoveryContext: (requestId) => workspaces.recoveryContext(requestId),
         repos: listAllowlist(config),

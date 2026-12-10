@@ -275,6 +275,8 @@ export {
   IncidentAckResponseSchema,
   DaemonConfigViewSchema,
   DaemonConfigPatchSchema,
+  DEFAULT_BATCH_INSTRUCTIONS,
+  BATCH_INSTRUCTIONS_MAX,
   DaemonCapabilitiesPatchSchema,
   ConfigResponseSchema,
   HarnessRequestSchema,
