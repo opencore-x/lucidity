@@ -675,6 +675,18 @@ try {
   await until(() => evaluate(`Boolean(document.querySelector('.worktree-context-menu'))`));
   await click('.repository-heading');
   await until(() => evaluate(`!document.querySelector('.worktree-context-menu')`));
+  const moreActions = '[aria-label="More actions for Worktree 2"]';
+  assert.deepEqual(await evaluate(`[...document.querySelector('${moreActions}').parentElement.querySelectorAll('.icon-button')].map(button => button.getAttribute('aria-label'))`),
+    ['Refresh name for Worktree 2', 'More actions for Worktree 2', 'Archive Worktree 2'], 'the menu icon sits before Archive, which stays last');
+  await click(moreActions);
+  await until(() => evaluate(`document.activeElement?.getAttribute('role') === 'menuitem'`));
+  await call('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Escape' });
+  await until(() => evaluate(`!document.querySelector('.worktree-context-menu')`));
+  assert.equal(await evaluate(`document.activeElement?.getAttribute('aria-label')`), 'More actions for Worktree 2', 'closing the menu returns focus to its icon');
+  await click(moreActions);
+  await until(() => evaluate(`Boolean(document.querySelector('.worktree-context-menu'))`));
+  await click('.repository-heading');
+  await until(() => evaluate(`!document.querySelector('.worktree-context-menu')`));
   await click(worktreeSelect, 'right');
   await click('.worktree-context-menu [role="menuitem"]');
   await evaluate(`(()=>{const input=document.querySelector('.rename-worktree input'); Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(input,'Custom worktree name');input.dispatchEvent(new Event('input',{bubbles:true}));})()`);

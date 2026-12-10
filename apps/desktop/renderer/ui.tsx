@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, type ReactNode, type RefObject } from 'react';
+import { useEffect, useId, useRef, type MouseEvent, type ReactNode, type RefObject } from 'react';
 import { X } from 'lucide-react';
 export function IconButton({
   label,
@@ -8,20 +8,23 @@ export function IconButton({
   active = false,
   disabled = false,
   variant = 'plain',
+  popup,
 }: {
   label: string;
   title?: string;
   children: ReactNode;
-  onClick: () => void;
+  onClick: (event: MouseEvent<HTMLButtonElement>) => void;
   active?: boolean;
   disabled?: boolean;
   variant?: 'plain' | 'toolbar';
+  popup?: 'menu';
 }) {
   return (
     <button
       className={`icon-button ${variant === 'toolbar' ? 'toolbar-icon-button' : ''} ${active ? 'active' : ''}`}
       title={title}
       aria-label={label}
+      aria-haspopup={popup}
       onClick={onClick}
       disabled={disabled}
     >
