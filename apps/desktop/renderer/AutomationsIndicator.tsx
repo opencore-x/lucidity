@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
-import { ArrowUp, Clock, Square, Webhook, Zap } from 'lucide-react';
+import { ArrowUp, Clock, LoaderCircle, Square, Webhook, Zap } from 'lucide-react';
 import { computerAvailability } from '@lucidity/shared';
 import type { ConnectionView } from '../src/protocol';
 import { automationScope } from '../src/automationChat';
@@ -63,12 +63,14 @@ function AutomationOverlay({ chat, rows, online, canSend, unavailable, close }: 
   const renderMessage = (text: string, live = false) => <MessageMarkdown text={text} live={live} workspacePath="" onOpenFile={ignoreFileLink} onError={setLocalError} />;
   const computerRows = jobs ?? [];
   const webhookRows = webhooks ?? [];
+  const busy = loading || sending;
   const date = (value?: string | null) => value ? new Date(value).toLocaleString() : undefined;
   return <>
     <div className="automation-overlay-heading">
       <strong>Automations</strong>
       {hasHistory && <button type="button" aria-expanded={history} onClick={() => setHistory(value => !value)}>{history ? 'Hide conversation' : 'Open conversation'}</button>}
       {!!thread.messages.length && <button type="button" disabled={sending} onClick={() => { newChat(); setHistory(false); }}>New chat</button>}
+      {busy && <span className="automation-spinner" role="status"><LoaderCircle size={14} aria-hidden="true" /><span className="sr-only">{loading ? 'Loading automations' : 'Lucid is working'}</span></span>}
     </div>
     <div className="automation-overlay-content">
     <div className="automation-overlay-rows" aria-label="Saved automations">
@@ -80,7 +82,6 @@ function AutomationOverlay({ chat, rows, online, canSend, unavailable, close }: 
         <small>{!rule.hasSecret ? 'Needs secret' : !rule.verifiedAt ? 'Awaiting test' : rule.enabled ? 'Enabled' : 'Paused'}</small>
       </div>)}
       {jobs && webhooks && !problems.length && !computerRows.length && !webhookRows.length && <p>No automations yet.</p>}
-      {loading && (!jobs || !webhooks) && <p role="status">Loading automations…</p>}
       {!!problems.length && <div className="automation-overlay-problems" role="status">
         {[...new Set(problems)].map(message => <p key={message}>{message}</p>)}
         <button type="button" onClick={refresh}>Refresh</button>
@@ -116,7 +117,7 @@ function AutomationOverlay({ chat, rows, online, canSend, unavailable, close }: 
         {sending ? <button type="button" aria-label="Stop automation request" title="Stop" disabled={controlling || !online} onClick={() => void control()}><Square size={13} aria-hidden="true" /></button>
           : <button type="submit" aria-label="Send automation request" title="Send to Lucid" disabled={!sendable}><ArrowUp size={15} aria-hidden="true" /></button>}
       </div>
-      {error ? <p role="alert">{error}</p> : sending || !canSend ? <p role="status">{sending ? (online ? 'Lucid is working…' : 'Waiting to reconnect…') : unavailable}</p> : null}
+      {error ? <p role="alert">{error}</p> : sending && !online ? <p role="status">Waiting to reconnect…</p> : !sending && !canSend ? <p role="status">{unavailable}</p> : null}
       <button type="button" className="automation-overlay-close" onClick={close}>Close</button>
     </form>
   </>;
