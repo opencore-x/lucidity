@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef, useState, type RefObject } from 'react';
+import { useCallback, useLayoutEffect, useRef, useState, type RefObject } from 'react';
 
 /** Follow rendered growth, including buffered text and late-loading images. */
 export function useChatScroll(key: string | undefined, visible: boolean, follow: RefObject<boolean>) {
@@ -61,5 +61,11 @@ export function useChatScroll(key: string | undefined, visible: boolean, follow:
       motion.removeEventListener('change', grow);
     };
   }, [key, visible, follow]);
-  return { viewport, body, readingHistory };
+  const jumpToLatest = useCallback(() => {
+    const element = viewport.current;
+    follow.current = true;
+    setReadingHistory(false);
+    if (element) element.scrollTop = element.scrollHeight - element.clientHeight;
+  }, [follow]);
+  return { viewport, body, readingHistory, jumpToLatest };
 }

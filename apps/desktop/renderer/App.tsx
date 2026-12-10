@@ -65,6 +65,7 @@ import {
   Plus,
   Pencil,
   Trash2,
+  ArrowDown,
   Search,
   ScanSearch,
   Settings2,
@@ -861,7 +862,6 @@ export function App({ accountId, active = true, modeSwitcher, personalContent, o
       catch (cause) { setError(errorText(cause)); return; }
       sentText = LONG_MESSAGE;
     }
-    followChat.current = true;
     sending.current = true;
     setBusy(true);
     const restoreCard = decisions.tuck();
@@ -902,7 +902,6 @@ export function App({ accountId, active = true, modeSwitcher, personalContent, o
   async function deliverDecisions(workspaceId: string, report: string) {
     if (sending.current) throw new Error('Another message is still being sent.');
     const file = report.length > INLINE_TEXT_LIMIT ? pastedTextFile(report) : undefined;
-    followChat.current = true;
     sending.current = true;
     setBusy(true);
     try {
@@ -1582,6 +1581,7 @@ export function App({ accountId, active = true, modeSwitcher, personalContent, o
                     blocked={!(ws.canSend || ws.canQueue)} onDeck={decisions.change} onClose={decisions.close}
                     onDismiss={() => { decisions.change(undefined); textarea.current?.focus(); }}
                     onSend={() => void sendDecisions()} onOpenTask={onOpenTask} />}
+                  {chatScroll.readingHistory && ws.messages.length > 0 && <div className="chat-jump-anchor"><button className="chat-jump" onClick={chatScroll.jumpToLatest}><ArrowDown size={14} /> Latest messages</button></div>}
                   <ComposerFrame className={dropTarget === ws.id ? 'composer-drop-target' : ''}
                     announceFootnote footnote={<span>{preparingImages[ws.id] ? 'Preparing attachments…' : ws.composerNotice ?? ''}</span>}
                     onDragOver={event => {
