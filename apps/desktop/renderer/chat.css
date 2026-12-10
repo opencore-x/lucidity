@@ -65,6 +65,7 @@
 .chat-reply-draft { display:flex; align-items:center; gap:9px; padding:10px 12px; background:#ffffff06; font-size:12px; }
 .chat-reply-draft > span { flex:1; min-width:0; }
 .chat-reply-draft small { display:block; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; margin-top:3px; color:var(--muted); }
+.chat-jump-anchor { position:relative; height:0; align-self:center; pointer-events:auto; }
 .chat-jump { position:absolute; bottom:calc(100% + 4px); left:50%; transform:translateX(-50%); display:flex; align-items:center; gap:6px; background:var(--surface-raised); border:1px solid var(--line); border-radius:20px; padding:7px 12px; box-shadow:0 4px 12px #0004; white-space:nowrap; font-size:12px!important; }
 .chat-error, .chat-send-status { padding:10px 12px; font-size:12px; line-height:1.5; color:#e1c875; overflow-wrap:anywhere; }
 .chat-error button, .chat-send-status button { display:inline-block; margin-left:8px; text-decoration:underline; color:inherit; }
