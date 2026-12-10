@@ -110,7 +110,7 @@ export class AutomationChatTransport {
     const response = await client.request({ id: uuidv7(), kind: 'getConfig' });
     if (client !== this.client(scope)) throw Error('The connection changed. Try again.');
     if (response.kind !== 'config' || !response.config.capabilities.automations)
-      throw Error('Enable Automations under Chat capabilities in Computer settings.');
+      throw Error('Update Lucidity on your computer to use Automations chat.');
     if (this.turn?.scope === scope && this.turn.client === client) throw Error('Wait for Lucid to finish the current request.');
     this.clear();
     this.turn = { scope, id, client };

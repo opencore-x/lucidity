@@ -73,7 +73,7 @@ test('automation tools require their own companion capability even when Tasks is
     buildLucidityMcpConfig(
       {
         ...config,
-        capabilities: { tasks: false, memory: false, connected: false },
+        capabilities: { tasks: false, memory: false, connected: false, automations: false },
       },
       dir,
     ),

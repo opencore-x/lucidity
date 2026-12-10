@@ -1,15 +1,15 @@
 import { DaemonConfigPatchSchema, type DaemonConfigPatch, type DaemonConfigView } from '@lucidity/shared';
 
 export const restartFields = ['briefingTime', 'weeklyReview', 'weeklyReviewDay', 'weeklyReviewTime', 'delivery', 'machineName', 'timezone', 'agentMode'] as const;
-export type RestartDraft = Pick<DaemonConfigView, typeof restartFields[number]> & { tasks: boolean; memory: boolean; automations: boolean };
+export type RestartDraft = Pick<DaemonConfigView, typeof restartFields[number]> & { tasks: boolean; memory: boolean };
 export function draftFrom(config: DaemonConfigView): RestartDraft {
   return { ...Object.fromEntries(restartFields.map(key => [key, config[key]])),
-    tasks: config.capabilities.tasks, memory: config.capabilities.memory, automations: config.capabilities.automations ?? false } as RestartDraft;
+    tasks: config.capabilities.tasks, memory: config.capabilities.memory } as RestartDraft;
 }
 export function restartPatch(base: DaemonConfigView, draft: RestartDraft): DaemonConfigPatch {
   const patch = Object.fromEntries(restartFields.filter(key => draft[key] !== base[key]).map(key => [key, draft[key]])) as DaemonConfigPatch;
   const capabilities: NonNullable<DaemonConfigPatch['capabilities']> = {};
-  for (const key of ['tasks', 'memory', 'automations'] as const) if (draft[key] !== (base.capabilities[key] ?? false)) capabilities[key] = draft[key];
+  for (const key of ['tasks', 'memory'] as const) if (draft[key] !== (base.capabilities[key] ?? false)) capabilities[key] = draft[key];
   if (Object.keys(capabilities).length) patch.capabilities = capabilities;
   return patch;
 }

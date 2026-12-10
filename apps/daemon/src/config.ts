@@ -68,8 +68,8 @@ export interface Capabilities {
   memory: boolean;
   /** Reserved for the Connected tier (Gmail/Drive/Calendar). Not honored yet. */
   connected: boolean;
-  /** Manage this computer’s saved jobs from Lucid chat. */
-  automations?: boolean;
+  /** Manage this computer’s saved jobs from Lucid chat. Always on: a stored value is ignored. */
+  automations: boolean;
 }
 
 export interface DaemonConfig {
@@ -163,11 +163,10 @@ const EXAMPLE = `{
   "weeklyReviewDay": "sun",       // optional; sun..sat or 0-6
   "weeklyReviewTime": "18:00",    // optional; HH:MM
   "allowInPlace": true,           // optional; may the phone code in a live checkout, not a worktree?
-  "capabilities": {               // optional; Lucid's chat tools — all OFF by default
+  "capabilities": {               // optional; Lucid's chat tools, OFF by default
     "tasks": false,               //   read/edit/delete your Lucidity tasks, projects & notes
-    "memory": false,              //   let Lucid update its own long-term memory
-    "automations": false          //   create, run, and manage automations from chat
-  },
+    "memory": false               //   let Lucid update its own long-term memory
+  },                              //   automations from chat are always on
   "agentMode": "off",             // optional; "auto" = Puny God (real shell + file edits in chat), "danger" = God mode
   "shellCwd": "~/Projects"        // optional; where Puny God's shell/edits run
 }`;
@@ -510,7 +509,8 @@ export function writeConfigPatch(
       typeof raw['capabilities'] === 'object' && raw['capabilities'] !== null
         ? (raw['capabilities'] as Record<string, unknown>)
         : {};
-    raw['capabilities'] = { ...cur, ...patch.capabilities };
+    const { automations: _ignored, ...editable } = patch.capabilities;
+    raw['capabilities'] = { ...cur, ...editable };
   }
 
   writeFileSync(configPath, `${JSON.stringify(raw, null, 2)}\n`, {
@@ -621,12 +621,7 @@ export function patchNeedsRestart(
   )
     return true;
   if (patch.capabilities) {
-    const { tasks, memory, automations } = patch.capabilities;
-    if (
-      automations !== undefined &&
-      automations !== !!config.capabilities.automations
-    )
-      return true;
+    const { tasks, memory } = patch.capabilities;
     if (tasks !== undefined && tasks !== config.capabilities.tasks) return true;
     if (memory !== undefined && memory !== config.capabilities.memory)
       return true;
@@ -671,8 +666,6 @@ export function applyPatchInMemory(
   if (patch.machineName !== undefined) config.machineName = patch.machineName;
   if (patch.timezone !== undefined) config.timezone = patch.timezone;
   if (patch.capabilities) {
-    if (patch.capabilities.automations !== undefined)
-      config.capabilities.automations = patch.capabilities.automations;
     if (patch.capabilities.tasks !== undefined)
       config.capabilities.tasks = patch.capabilities.tasks;
     if (patch.capabilities.memory !== undefined)
@@ -734,14 +727,15 @@ function validateProviderEfforts(
   }
 }
 
-/** Parse the optional `capabilities` dial (GitHub #98). Every group defaults OFF —
- *  the user opts in. A present-but-non-object value is an error; unknown keys are
- *  ignored; each known key is honored only when explicitly `true`. */
+/** Parse the optional `capabilities` dial (GitHub #98). Tasks and memory default OFF,
+ *  the user opts in. Automations are always on, so a stored `automations` value is
+ *  ignored. A present-but-non-object value is an error; unknown keys are ignored; each
+ *  opt-in key is honored only when explicitly `true`. */
 export function parseCapabilities(
   value: unknown,
   configPath: string = CONFIG_PATH,
 ): Capabilities {
-  const off: Capabilities = { tasks: false, memory: false, connected: false };
+  const off: Capabilities = { tasks: false, memory: false, connected: false, automations: true };
   if (value === undefined) return off;
   if (typeof value !== 'object' || value === null || Array.isArray(value)) {
     fail(`${configPath}: "capabilities" must be an object of booleans.`);
@@ -751,9 +745,7 @@ export function parseCapabilities(
     tasks: obj['tasks'] === true,
     memory: obj['memory'] === true,
     connected: obj['connected'] === true,
-    ...('automations' in obj
-      ? { automations: obj['automations'] === true }
-      : {}),
+    automations: true,
   };
 }
 

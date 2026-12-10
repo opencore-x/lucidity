@@ -396,6 +396,7 @@ export async function createSetupServer(options: SetupOptions = {}) {
               tasks: preferences.tasks,
               memory: false,
               connected: false,
+              automations: true,
             },
             repos: [],
           });

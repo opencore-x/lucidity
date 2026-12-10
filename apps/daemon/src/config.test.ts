@@ -121,14 +121,29 @@ test('loadConfig: effort pairs defer to the provider by default, are honored and
   });
 });
 
-test('loadConfig: capabilities default to all-off (opt-in dial)', () => {
+test('loadConfig: tasks and memory default off, automations always on', () => {
   withConfig({ apiKey: 'luc_test' }, (path) => {
     assert.deepEqual(loadConfig(path).capabilities, {
       tasks: false,
       memory: false,
       connected: false,
+      automations: true,
     });
   });
+});
+
+test('patchNeedsRestart: an automations capability patch never asks for a restart', () => {
+  withConfig({ apiKey: 'luc_test' }, (path) => {
+    assert.equal(patchNeedsRestart(loadConfig(path), { capabilities: { automations: false } }), false);
+  });
+});
+
+test('loadConfig: a stored automations value is ignored', () => {
+  for (const automations of [false, true, 'no']) {
+    withConfig({ apiKey: 'luc_test', capabilities: { automations } }, (path) => {
+      assert.equal(loadConfig(path).capabilities.automations, true);
+    });
+  }
 });
 
 test('loadConfig: scheduled work preserves legacy behavior and honors setup opt-out', () => {
@@ -153,6 +168,7 @@ test('loadConfig: capabilities honor explicit true and ignore unknown keys', () 
         tasks: true,
         memory: true,
         connected: false,
+        automations: true,
       });
     },
   );
@@ -349,6 +365,13 @@ test('configView: defaults + absent timezone/notesPath surface as expected (JSON
   });
 });
 
+test('writeConfigPatch: never stores an automations capability', () => {
+  withConfig({ apiKey: 'luc_test', capabilities: { tasks: true } }, (path) => {
+    writeConfigPatch(path, { capabilities: { automations: false, memory: true } });
+    assert.deepEqual(JSON.parse(readFileSync(path, 'utf8')).capabilities, { tasks: true, memory: true });
+  });
+});
+
 test('writeConfigPatch: merges editable keys, preserves untouched keys incl. secrets/repos, keeps chmod 600', () => {
   withConfig(
     {
@@ -437,7 +460,7 @@ test('applyPatchInMemory: mutates live + boot-wired fields; capabilities shallow
         codeModel: 'sonnet',
         reflect: false,
         briefingTime: '07:30',
-        capabilities: { tasks: true },
+        capabilities: { tasks: true, automations: false },
       });
       assert.equal(cfg.chatEffort, 'low');
       assert.equal(cfg.codeModel, 'sonnet');
@@ -445,8 +468,8 @@ test('applyPatchInMemory: mutates live + boot-wired fields; capabilities shallow
       assert.equal(cfg.briefingTime, '07:30');
       assert.deepEqual(
         cfg.capabilities,
-        { tasks: true, memory: false, connected: false },
-        'memory/connected preserved',
+        { tasks: true, memory: false, connected: false, automations: true },
+        'memory/connected preserved and automations stay on',
       );
     },
   );
