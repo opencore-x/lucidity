@@ -21,6 +21,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { AgentMessages } from '../coding/agentMessages.js';
 import { createChatServer } from '../chat/server.js';
 import type { VoiceCaptureReceipt, ProviderHealth } from '@lucidity/shared';
+import { QUEUE_EMPTY_MARKER } from './turnQueue.js';
 
 /** A turn-log store on a throwaway dir, cleaned up after the test file. */
 function tmpTurnStore(): TurnLogStore {
@@ -560,7 +561,7 @@ test(
       turnLogs: store,
       logger: () => {},
       codeHandler: async (req, { send }) => {
-        calls.push({ id: req.id, resume: req.resume });
+        if (req.prompt !== QUEUE_EMPTY_MARKER) calls.push({ id: req.id, resume: req.resume });
         if (req.id === rid(901)) await gate;
         send({
           type: 'done',
@@ -1097,7 +1098,7 @@ test('room update drain preserves queued turns and refuses new execution over th
     admission, computerId: 'update-fixture', config: baseConfig(port), harness: fakeHarness,
     vault: fakeVault, turnLogs: store, logger: () => {},
     async codeHandler(req, ctx) {
-      calls.push(req.id);
+      if (req.prompt !== QUEUE_EMPTY_MARKER) calls.push(req.id);
       if (req.id === rid(1400)) { started.resolve(); await finish.promise; }
       assert.equal(ctx.signal?.aborted, false);
       ctx.send({ type: 'done', requestId: req.id, text: 'completed', sessionId: 'saved-session' });

@@ -1209,7 +1209,7 @@ test('an attach_file result is bound to the turn before any device hears about i
 });
 
 test('queue status tells the agent whether batch mode is on and who set it', () => {
-  assert.match(queueStatus(2, { on: true, mode: 'auto' }), /^Queue status at this turn's start: 2 pending.*Batch mode is on \(started automatically\)\. The owner's batch instructions follow.*\nBatch mode is on: more messages are queued/s);
+  assert.match(queueStatus(2, { on: true, mode: 'auto' }), /^Queue status at this turn's start: 2 pending.*Batch mode is on \(started automatically\)\. When the last queued message has finished, Lucidity sends "Queue empty, run full checks and push\." as its own turn.*\nBatch mode is on: more messages are queued/s);
   assert.match(queueStatus(1, { on: true, mode: 'auto' }, 'Push only on Fridays.'), /\nPush only on Fridays\.$/);
   assert.match(queueStatus(0, { on: true, mode: 'on' }), /Batch mode is on \(set by the owner\)/);
   assert.match(queueStatus(3, { on: false, mode: 'off' }), /Batch mode is off, set by the owner: validate and commit as usual\./);

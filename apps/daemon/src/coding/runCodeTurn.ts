@@ -45,7 +45,7 @@ export function queueStatus(pending: number, batch?: CodeTurnRequest['batch'], i
   const status = `Queue status at this turn's start: ${pending} pending follow-up message(s) in this conversation. This snapshot does not include messages arriving later.`;
   if (!batch) return `${status} If queue-based batch mode is on, defer broad validation and commits while follow-ups remain. When this is the last queued message, finish the combined work, run relevant checks and make focused commits.`;
   if (!batch.on) return `${status} Batch mode is off${batch.mode === 'off' ? ', set by the owner' : ''}: validate and commit as usual.`;
-  return `${status} Batch mode is on (${batch.mode === 'on' ? 'set by the owner' : 'started automatically'}). The owner's batch instructions follow and apply until the queue is empty:\n${instructions}`;
+  return `${status} Batch mode is on (${batch.mode === 'on' ? 'set by the owner' : 'started automatically'}). When the last queued message has finished, Lucidity sends "Queue empty, run full checks and push." as its own turn; treat that as the signal that the queue is empty rather than guessing. The owner's batch instructions follow and apply until then:\n${instructions}`;
 }
 
 export interface CodeTurnRequest {
