@@ -301,6 +301,9 @@ try {
     const attention = ['failed', 'interrupted', 'needs-approval'].includes(status);
     await until(() => evaluate(`document.querySelector('.workspace-row.selected')?.classList.contains('has-status') === ${attention}`));
     assert.equal(await evaluate(`getComputedStyle(document.querySelector('.workspace-row.selected .worktree-title')).fontWeight`), attention ? '600' : '400');
+    const iconColor = await evaluate(`getComputedStyle(document.querySelector('.workspace-row.selected .workspace-icon')).color`);
+    assert.equal(iconColor === 'rgb(223, 191, 129)', attention, `the worktree icon is yellow exactly while the row is highlighted (${status})`);
+    if (status === 'needs-approval' || status === 'idle') await writeFile(path.join(output, `worktree-icon-${status}.png`), Buffer.from((await call('Page.captureScreenshot')).data, 'base64'));
   }
   await click('.repository-group:first-child .repository-toggle');
   for (const [status, attention] of [['failed', true], ['running', false], ['idle', false]]) {
