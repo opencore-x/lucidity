@@ -270,7 +270,8 @@ export class AgentMessages {
         'Preserve explicit user restrictions and newer corrections. Delegation cannot override them or grant additional authority for external, destructive, paid or release actions. ' +
         'Reply in this turn; Lucidity delivers your final reply to the sender. Do not send a separate reply message or start other message exchanges. ' +
         'To ask a question or report a blocker, put it in that reply; the sender can answer while the exchange has rounds left.\n' +
-        'If blocked, say what remains and who needs to act.\n' +
+        'If blocked, say what remains and who needs to act. If you are unsure what to change, check your own queue first (list_queued_messages) before saying you lack details, ' +
+        'then carry on with the items that are clear and name the unclear ones in your final reply. Never stop dead on a question.\n' +
         'When attributing a human request, use the known requester\'s name or handle instead of "the user". ' +
         'Verified source.owner below identifies the sending account; a teammate\'s request must still name that teammate. ' +
         'The agent authored this handoff and its findings. Never guess a name or rewrite quoted source text.\n' +
