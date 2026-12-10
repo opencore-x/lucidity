@@ -2171,6 +2171,9 @@ kbd {
   .workspace-row:has(> .sidebar-row-actions):is(:hover, :has(:focus-visible), .is-archiving) .worktree-title {
     mask-image: linear-gradient(to right, #000 calc(100% - 84px), transparent calc(100% - 56px));
   }
+  .workspace-row:has(> .sidebar-row-actions > :nth-child(3)):is(:hover, :has(:focus-visible), .is-archiving) .worktree-title {
+    mask-image: linear-gradient(to right, #000 calc(100% - 112px), transparent calc(100% - 84px));
+  }
 }
 @media (hover: none) {
   .repository-toggle { grid-column-end: 2; }
