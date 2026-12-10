@@ -32,6 +32,11 @@ Request npm account authentication only for initial trust setup or a confirmed
 package-settings repair, following the runbook; do not recreate validated trust
 or add a stored npm token to work around an expired local session.
 
+When acting as an orchestrator for worktree agents, or when briefing one, read
+[.lucidity/orchestration.md](.lucidity/orchestration.md) first. Product-level
+files that are safe to share live in `.lucidity/`; per-tool config stays in
+`.claude/` and `.agents/`.
+
 Play tester administration also has an existing CLI: `pnpm play:testers`. The same automation handoff records its login setup and successful live test.
 
 For UI or Deck design work, read `docs/taste.md` and `docs/design.md`. Treat
