@@ -90,7 +90,9 @@ export const AgentMessageCommandSchema = z.discriminatedUnion('action', [
     repoId: z.string().min(1).max(300).optional(),
     limit: z.number().int().min(1).max(20).default(10),
     offset: z.number().int().min(0).max(10000).default(0) }),
-  AgentMessageSchema.omit({ dispatch: true }).extend({ action: z.literal('send'), requestId: z.uuidv7() }).strict(),
+  AgentMessageSchema.omit({ dispatch: true }).extend({ action: z.literal('send'), requestId: z.uuidv7(),
+    /** Inject into the target's running turn instead of queueing behind it. Without one it queues as usual. */
+    steer: z.boolean().optional() }).strict(),
   z.object({ action: z.literal('await'), sourceId: agentId, requestId: z.uuidv7(),
     timeoutMs: z.number().int().min(0).max(50000).default(50000),
     offset: z.number().int().min(0).max(10000000).default(0) }),

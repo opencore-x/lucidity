@@ -518,6 +518,7 @@ async function main(): Promise<void> {
       .request<import('@lucidity/shared').ParticipantIdentity>('/api/users/me', { signal: AbortSignal.timeout(5000), redirect: 'error' }),
     allowInPlace: () => config.allowInPlace,
     enqueue: request => roomClient.enqueueCode(request),
+    steer: (id, joining) => roomClient.steerQueued(id, joining),
     cancel: id => roomClient.cancelQueued(id),
     models: async provider => {
       const models = await providers[provider].models();
