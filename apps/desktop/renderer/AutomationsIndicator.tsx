@@ -34,18 +34,19 @@ function AutomationPanel({ connection }: { connection?: { view: ConnectionView; 
   const online = !!view?.connected && !!view.presence?.daemonConnected;
   const available = computerAvailability(view?.presence ?? null, view ? (view.connected ? 'online' : 'offline') : 'checking', 'ask');
   const chat = useAutomationThread(connection?.scope, online);
-  return <Popover label="Automations" className="automations-indicator" showTooltip
+  return <Popover label="Automations" className="automations-indicator" showTooltip persistent
     trigger={<Zap size={16} aria-hidden="true" />}>
-    <AutomationOverlay chat={chat} online={online} canSend={!!connection?.scope && available.canSend}
-      unavailable={available.title} />
+    {close => <AutomationOverlay chat={chat} online={online} canSend={!!connection?.scope && available.canSend}
+      unavailable={available.title} close={close} />}
   </Popover>;
 }
 
-function AutomationOverlay({ chat, online, canSend, unavailable }: {
+function AutomationOverlay({ chat, online, canSend, unavailable, close }: {
   chat: ReturnType<typeof useAutomationThread>;
   online: boolean;
   canSend: boolean;
   unavailable: string;
+  close: () => void;
 }) {
   const [jobs, setJobs] = useState<Rows<AutomationJobRow>>();
   const [webhooks, setWebhooks] = useState<Rows<WebhookRow>>();
@@ -127,6 +128,7 @@ function AutomationOverlay({ chat, online, canSend, unavailable }: {
           : <button type="submit" aria-label="Send automation request" title="Send to Lucid" disabled={!sendable}><ArrowUp size={15} aria-hidden="true" /></button>}
       </div>
       {error ? <p role="alert">{error}</p> : sending || !canSend ? <p role="status">{sending ? (online ? 'Lucid is working…' : 'Waiting to reconnect…') : unavailable}</p> : null}
+      <button type="button" className="automation-overlay-close" onClick={close}>Close</button>
     </form>
   </>;
 }
