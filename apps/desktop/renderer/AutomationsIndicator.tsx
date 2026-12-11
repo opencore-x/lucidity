@@ -5,6 +5,7 @@ import type { ConnectionView } from '../src/protocol';
 import { appendToDraft, automationRowPrompt, automationScope } from '../src/automationChat';
 import { acceleratorLabel, desktopCommands } from '../src/commands';
 import { api } from './api';
+import { AutomationModelPicker } from './AutomationModelPicker';
 import { MessageMarkdown } from './MessageMarkdown';
 import { Popover } from './Popover';
 import { ThinkingOrb } from './ThinkingOrb';
@@ -35,7 +36,8 @@ function AutomationPanel({ connection }: { connection?: { view: ConnectionView; 
   const view = connection?.view;
   const online = !!view?.connected && !!view.presence?.daemonConnected;
   const available = computerAvailability(view?.presence ?? null, view ? (view.connected ? 'online' : 'offline') : 'checking', 'ask');
-  const chat = useAutomationThread(connection?.scope, online);
+  const choosesModel = !!view?.presence?.runtime?.features.includes('ask-models');
+  const chat = useAutomationThread(connection?.scope, online, choosesModel);
   const rows = useAutomationRows(connection?.scope);
   const [open, setOpen] = useState(false);
   const icon = useRef<HTMLSpanElement>(null);
@@ -55,7 +57,7 @@ function AutomationPanel({ connection }: { connection?: { view: ConnectionView; 
         {count !== undefined && <span className="automations-trigger-count">{count}</span>}
       </span>
     </>}>
-    {close => <AutomationOverlay chat={chat} rows={rows} online={online} canSend={!!connection?.scope && available.canSend}
+    {close => <AutomationOverlay chat={chat} rows={rows} online={online} choosesModel={choosesModel} canSend={!!connection?.scope && available.canSend}
       unavailable={available.title} close={close} />}
   </Popover>;
 }
@@ -73,10 +75,12 @@ function useStartupIntro() {
   return on;
 }
 
-function AutomationOverlay({ chat, rows, online, canSend, unavailable, close }: {
+function AutomationOverlay({ chat, rows, online, choosesModel, canSend, unavailable, close }: {
   chat: ReturnType<typeof useAutomationThread>;
   rows: ReturnType<typeof useAutomationRows>;
   online: boolean;
+  /** Older computers ignore a model choice, so the picker only shows where it is honoured. */
+  choosesModel: boolean;
   canSend: boolean;
   unavailable: string;
   close: () => void;
@@ -178,6 +182,7 @@ function AutomationOverlay({ chat, rows, online, canSend, unavailable, close }: 
         <div className="automation-overlay-toolbar">
           <button type="button" className="automation-overlay-tool" aria-label="Clear chat" title="Clear chat"
             disabled={sending || !thread.messages.length} onClick={clear}><Eraser size={14} aria-hidden="true" /></button>
+          {choosesModel && <AutomationModelPicker value={chat.model} onChange={chat.setModel} disabled={sending} />}
           {canUndoClear && <span className="automation-overlay-undo" role="status">Chat cleared<button type="button" onClick={undoClear}>Undo</button></span>}
           <span className="automation-overlay-spacer" />
           {sending ? <button type="button" className="automation-overlay-send" aria-label="Stop automation request" title="Stop" disabled={controlling || !online} onClick={() => void control()}><Square size={13} aria-hidden="true" /></button>

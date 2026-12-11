@@ -157,3 +157,24 @@
 .automations-trigger-icon { display: grid; flex: none; place-items: center; width: 26px; }
 .automation-overlay-shortcut { flex: none; margin: auto 0 0; padding: 6px 12px 8px; color: var(--muted); font-size: 11px; }
 .automation-overlay-shortcut kbd { margin-right: 4px; font: inherit; color: var(--text); }
+.automation-model { position: relative; min-width: 0; }
+.automation-overlay-composer .automation-model-button { gap: 6px; max-width: 190px; padding: 3px 6px; color: var(--muted); font-size: 11px; }
+.automation-overlay-composer .automation-model-button:hover:not(:disabled) { color: var(--text); }
+.automation-model-menu {
+  position: absolute;
+  bottom: calc(100% + 6px);
+  left: 0;
+  z-index: 2;
+  display: flex;
+  flex-direction: column;
+  width: 170px;
+  padding: 4px;
+  border: 1px solid var(--overlay-border);
+  border-radius: 7px;
+  background: var(--overlay-surface);
+  box-shadow: var(--overlay-shadow);
+}
+.automation-model-menu small { padding: 5px 8px 3px; color: var(--muted); font-size: 10px; }
+.automation-model-menu button { display: flex; align-items: center; justify-content: space-between; padding: 5px 8px; border-radius: 5px; color: var(--text); font-size: 12px; text-align: left; }
+.automation-model-menu button svg { color: var(--accent); }
+.automation-model-effort { text-transform: capitalize; }

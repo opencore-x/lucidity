@@ -191,7 +191,7 @@ export type RepositoryFolderScan = {
 export interface Requests extends ChatRequests, TaskRequests, NotesRequests, ComputerSettingsRequests, PeopleRequests, RepositoryRequestMethods {
   automationJobs: { input: void; output: import('./automations.js').AutomationJobRow[] };
   webhookAutomations: { input: void; output: import('./automations.js').WebhookRow[] };
-  automationChatSend: { input: { scope: string; id: string; text: string; resume?: string }; output: void };
+  automationChatSend: { input: { scope: string; id: string; text: string; resume?: string; model?: import('@lucidity/shared').WorkspaceModelPreferences }; output: void };
   automationChatWatch: { input: { scope: string; id: string; seq: number }; output: void };
   automationChatApprove: { input: { scope: string; id: string; approvalId: string; allow: boolean }; output: void };
   automationChatStop: { input: { scope: string; id: string }; output: void };

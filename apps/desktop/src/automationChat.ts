@@ -1,4 +1,4 @@
-import { computerAvailability } from '@lucidity/shared';
+import { computerAvailability, WorkspaceModelPreferencesSchema, type WorkspaceModelPreferences } from '@lucidity/shared';
 import type { RoomClientEvent } from '@lucidity/shared/room-client';
 import { uuidv7 } from 'uuidv7';
 import { z } from 'zod';
@@ -9,9 +9,27 @@ export const automationScope = (view: ConnectionView) =>
   view.auth === 'signed-in' && view.account && view.presence?.computer
     ? JSON.stringify([view.account.id, view.presence.computer.id]) : undefined;
 
+/** The models the Automations panel offers. Each belongs to one provider. */
+export const AUTOMATION_MODELS = [
+  { provider: 'claude', model: 'sonnet', label: 'Sonnet 5.5' },
+  { provider: 'codex', model: 'gpt-6.2-sol', label: 'GPT-6.2 Sol' },
+] as const;
+export const AUTOMATION_EFFORTS = ['low', 'medium', 'high'] as const;
+export const DEFAULT_AUTOMATION_MODEL: WorkspaceModelPreferences = { provider: 'claude', model: 'sonnet', effort: 'medium' };
+
+/** A saved choice, or the default when it is missing or no longer offered. */
+export function automationModel(saved: unknown): WorkspaceModelPreferences {
+  const parsed = WorkspaceModelPreferencesSchema.safeParse(saved);
+  return parsed.success && AUTOMATION_MODELS.some(option => option.provider === parsed.data.provider && option.model === parsed.data.model)
+    && (AUTOMATION_EFFORTS as readonly string[]).includes(parsed.data.effort) ? parsed.data : DEFAULT_AUTOMATION_MODEL;
+}
+
 const idleLimit = 3 * 24 * 60 * 60 * 1000;
-const context = z.object({ sessionId: z.string().min(1), updatedAt: z.number() });
-export function automationResume(saved: z.infer<typeof context> | undefined, now = Date.now()) {
+const provider = z.enum(['claude', 'codex']);
+const context = z.object({ sessionId: z.string().min(1), updatedAt: z.number(), provider: provider.optional() });
+/** A session on another provider cannot carry on under the newly chosen one, so that turn starts fresh. */
+export function automationResume(saved: z.infer<typeof context> | undefined, now = Date.now(), chosen?: z.infer<typeof provider>) {
+  if (chosen && saved?.provider !== chosen) return undefined;
   return saved && now - saved.updatedAt < idleLimit ? saved.sessionId : undefined;
 }
 
@@ -25,7 +43,7 @@ export function automationAfterClosed(thread: AutomationThread, closedAt: number
   return { ...thread, messages: [], archive: undefined, error: undefined, cleared: undefined };
 }
 
-const pending = z.object({ id: z.uuidv7(), seq: z.number().int().nonnegative(), text: z.string(), sessionId: z.string().optional() });
+const pending = z.object({ id: z.uuidv7(), seq: z.number().int().nonnegative(), text: z.string(), sessionId: z.string().optional(), provider: provider.optional() });
 const message = z.object({ id: z.uuidv7(), role: z.enum(['user', 'assistant']), text: z.string() });
 export const AutomationThreadSchema = z.object({
   messages: z.array(message), archive: z.array(z.array(message)).optional(),
@@ -63,7 +81,7 @@ export function applyAutomationFrame(thread: AutomationThread, frame: Automation
   if (frame.type === 'done') {
     const sessionId = frame.sessionId ?? next.sessionId;
     const messages = [...thread.messages, { id: current.id, role: 'assistant' as const, text: frame.text ?? current.text }];
-    return { ...thread, messages, pending: undefined, context: sessionId ? { sessionId, updatedAt: now } : undefined };
+    return { ...thread, messages, pending: undefined, context: sessionId ? { sessionId, updatedAt: now, ...(current.provider ? { provider: current.provider } : {}) } : undefined };
   }
   if (frame.type === 'error' || frame.type === 'cancelled') return { ...thread, pending: undefined,
     error: frame.type === 'cancelled' ? 'Request stopped.' : frame.message ?? 'Automation request could not finish.' };
@@ -92,7 +110,8 @@ export const automationPrompt = (text: string) => [
 ].join(' ') + `\n\n${text}`;
 
 const target = z.object({ scope: z.string().max(512), id: z.uuidv7() });
-const sendInput = target.extend({ text: z.string().trim().min(1).max(7600), resume: z.string().min(1).max(300).optional() }).strict();
+const sendInput = target.extend({ text: z.string().trim().min(1).max(7600), resume: z.string().min(1).max(300).optional(),
+  model: WorkspaceModelPreferencesSchema.optional() }).strict();
 const watchInput = target.extend({ seq: z.number().int().nonnegative() }).strict();
 const approvalInput = target.extend({ approvalId: z.uuidv7(), allow: z.boolean() }).strict();
 
@@ -134,7 +153,7 @@ export class AutomationChatTransport {
   }
 
   async send(input: unknown) {
-    const { id, scope, text, resume } = sendInput.parse(input);
+    const { id, scope, text, resume, model } = sendInput.parse(input);
     const { presence, connected } = this.connection.view;
     const availability = computerAvailability(presence, connected ? 'online' : 'offline', 'ask', undefined);
     if (!availability.canSend) throw Error(availability.title);
@@ -149,7 +168,9 @@ export class AutomationChatTransport {
     this.turn = { scope, id, client };
     try {
       client.watchTurn(id, 0, false);
-      client.send({ id, kind: 'ask', stream: true, queue: true, resume,
+      // A computer without ask-models would ignore the choice, so it is only sent where it is honoured.
+      const choice = model && presence.runtime.features.includes('ask-models') ? { provider: model.provider, modelPreferences: model } : {};
+      client.send({ id, kind: 'ask', stream: true, queue: true, resume, ...choice,
         prompt: automationPrompt(text) });
     } catch (cause) { this.clear(); throw cause; }
   }

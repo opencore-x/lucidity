@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { uuidv7 } from 'uuidv7';
-import { applyAutomationFrame, automationAfterClosed, automationResume, AutomationThreadSchema, type AutomationFrame, type AutomationThread } from '../src/automationChat';
+import type { WorkspaceModelPreferences } from '@lucidity/shared';
+import { applyAutomationFrame, automationAfterClosed, automationModel, automationResume, AutomationThreadSchema, type AutomationFrame, type AutomationThread } from '../src/automationChat';
 import { api, errorText } from './api';
 
 const UNDO_CLEAR_MS = 6000;
@@ -18,8 +19,18 @@ function readThread(key: string): AutomationThread {
   return { messages: [] };
 }
 
-export function useAutomationThread(scope: string | undefined, online: boolean) {
+function readModel(key: string) {
+  try { return automationModel(JSON.parse(localStorage.getItem(`${key}:model`) ?? 'null')); } catch { return automationModel(undefined); }
+}
+
+/** `choosesModel`: the computer honours a per-request model, so the panel's choice is sent. */
+export function useAutomationThread(scope: string | undefined, online: boolean, choosesModel = false) {
   const key = `desktop-automation-chat:${scope}`;
+  const [model, setModelState] = useState(() => readModel(key));
+  function setModel(next: WorkspaceModelPreferences) {
+    setModelState(next);
+    try { localStorage.setItem(`${key}:model`, JSON.stringify(next)); } catch { /* Continue in memory. */ }
+  }
   const [thread, setThread] = useState(() => scope ? readThread(key) : { messages: [] } as AutomationThread);
   const [approval, setApproval] = useState<AutomationFrame>();
   const [localError, setLocalError] = useState<string>();
@@ -67,9 +78,10 @@ export function useAutomationThread(scope: string | undefined, online: boolean) 
     if (!scope || !online || !text || previous.pending) return;
     const id = uuidv7();
     setLocalError(undefined);
+    const chosen = choosesModel ? model : undefined;
     update({ ...previous, draft: '', messages: [...previous.messages, { id, role: 'user', text }],
-      error: undefined, cleared: undefined, pending: { id, seq: 0, text: '' } });
-    try { await api.request('automationChatSend', { scope, id, text, resume: automationResume(previous.context) }); }
+      error: undefined, cleared: undefined, pending: { id, seq: 0, text: '', ...(chosen ? { provider: chosen.provider } : {}) } });
+    try { await api.request('automationChatSend', { scope, id, text, resume: automationResume(previous.context, Date.now(), chosen?.provider), model: chosen }); }
     catch (cause) {
       if (active.current && current.current.pending?.id === id)
         update({ ...previous, error: errorText(cause) });
@@ -125,7 +137,7 @@ export function useAutomationThread(scope: string | undefined, online: boolean) 
     try { localStorage.setItem(`${key}:closedAt`, String(Date.now())); } catch { /* Continue in memory. */ }
   }
 
-  return { thread, approval, opened, closed, controlling, error: localError ?? thread.error, send, clear, undoClear, canUndoClear: !!cleared, control, setLocalError,
+  return { thread, approval, opened, closed, model, setModel, controlling, error: localError ?? thread.error, send, clear, undoClear, canUndoClear: !!cleared, control, setLocalError,
     changeDraft: (draft: string) => {
       const hadError = !!current.current.error || !!localError;
       setLocalError(undefined);
