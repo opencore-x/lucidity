@@ -16,10 +16,13 @@ export function automationResume(saved: z.infer<typeof context> | undefined, now
 }
 
 const closedLimit = 60 * 60 * 1000;
-/** A chat left closed for an hour opens empty. Its provider session stays resumable under automationResume. */
+/**
+ * A chat left closed for an hour opens empty, and a chat cleared by hand goes back to the narrow panel.
+ * Its provider session stays resumable under automationResume.
+ */
 export function automationAfterClosed(thread: AutomationThread, closedAt: number | undefined, now = Date.now()): AutomationThread {
-  if (closedAt === undefined || now - closedAt < closedLimit || thread.pending || !thread.messages.length) return thread;
-  return { ...thread, messages: [], archive: undefined, error: undefined };
+  if (closedAt === undefined || now - closedAt < closedLimit || thread.pending || (!thread.messages.length && !thread.cleared)) return thread;
+  return { ...thread, messages: [], archive: undefined, error: undefined, cleared: undefined };
 }
 
 const pending = z.object({ id: z.uuidv7(), seq: z.number().int().nonnegative(), text: z.string(), sessionId: z.string().optional() });
@@ -27,6 +30,8 @@ const message = z.object({ id: z.uuidv7(), role: z.enum(['user', 'assistant']), 
 export const AutomationThreadSchema = z.object({
   messages: z.array(message), archive: z.array(z.array(message)).optional(),
   context: context.optional(), pending: pending.optional(), error: z.string().optional(), draft: z.string().optional(),
+  /** Cleared by hand: the panel keeps its chat column until the next auto-clear. */
+  cleared: z.boolean().optional(),
 });
 export type AutomationThread = z.infer<typeof AutomationThreadSchema>;
 

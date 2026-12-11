@@ -73,6 +73,11 @@ test('a chat left closed for over an hour opens empty but keeps its session and 
   assert.equal(automationResume(cleared.context, now), 'session', 'the 3-day session resume is unchanged');
   const running = { ...thread, pending: { id, seq: 0, text: '' } };
   assert.equal(automationAfterClosed(running, now - 2 * 60 * 60 * 1000, now), running, 'a running request is never cleared');
+  const clearedByHand: AutomationThread = { messages: [], cleared: true, draft: 'next' };
+  assert.equal(automationAfterClosed(clearedByHand, now - 59 * 60 * 1000, now), clearedByHand, 'a hand-cleared chat keeps its column for an hour');
+  assert.deepEqual(automationAfterClosed(clearedByHand, now - 61 * 60 * 1000, now), { messages: [], draft: 'next', archive: undefined, error: undefined, cleared: undefined });
+  const fresh: AutomationThread = { messages: [] };
+  assert.equal(automationAfterClosed(fresh, now - 61 * 60 * 1000, now), fresh, 'nothing to clear');
 });
 
 test('every Automations prompt keeps Lucid on automations without refusing', () => {

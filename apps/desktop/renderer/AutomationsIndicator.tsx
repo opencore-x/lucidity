@@ -77,7 +77,8 @@ function AutomationOverlay({ chat, rows, online, canSend, unavailable, close }: 
   const renderMessage = (text: string, live = false) => <MessageMarkdown text={text} live={live} workspacePath="" onOpenFile={ignoreFileLink} onError={setLocalError} />;
   const computerRows = jobs ?? [];
   const webhookRows = webhooks ?? [];
-  const showTranscript = !!thread.messages.length || !!thread.pending?.text || !!approval || sending;
+  const showTranscript = !!thread.messages.length || !!thread.pending?.text || !!approval || sending || !!thread.cleared;
+  const empty = !thread.messages.length && !sending && !approval;
   const transcript = useRef<HTMLElement>(null);
   const pinned = useRef(true);
   // Follow new content while the reader is at the bottom; leave them where they are if they scrolled up.
@@ -128,6 +129,7 @@ function AutomationOverlay({ chat, rows, online, canSend, unavailable, close }: 
     <div className="automation-overlay-chat">
     {showTranscript && <section ref={transcript} className="automation-overlay-transcript" aria-label="Automations conversation"
       onScroll={event => { const element = event.currentTarget; pinned.current = element.scrollHeight - element.scrollTop - element.clientHeight < 24; }}>
+      {empty && <div className="automation-overlay-empty" aria-hidden="true"><Zap size={96} strokeWidth={1.25} /></div>}
       {thread.messages.map(message => <div key={`${message.id}:${message.role}`} className="automation-overlay-message">
         <small>{message.role === 'user' ? 'You' : 'Lucid'}</small>
         {message.role === 'user' ? <div>{message.text}</div> : renderMessage(message.text)}
