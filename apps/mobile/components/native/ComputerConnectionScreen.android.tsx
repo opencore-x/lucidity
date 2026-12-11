@@ -8,7 +8,6 @@ import {
   ChevronDown,
   ChevronRight,
   Code2,
-  History,
   Laptop,
   List,
   MessageCircle,
@@ -19,6 +18,7 @@ import {
   Sparkles,
   Terminal,
   X,
+  Zap,
 } from 'lucide-react-native';
 import { useColorScheme } from '@/hooks/useColorScheme';
 import { useModelSheetStore } from '@/stores/modelSheetStore';
@@ -455,7 +455,7 @@ export function ComputerConnectionScreen({ settings = false }: { settings?: bool
       ) : null}
 
       <View style={card}>
-        {row('Automations', <History size={20} color={s.muted} />, () =>
+        {row('Automations', <Zap size={20} color={s.muted} />, () =>
           router.push('/automations' as Href)
         )}
         {!settings && configAvailability.canSend ? (

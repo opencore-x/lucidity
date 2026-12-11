@@ -127,7 +127,7 @@ export default function DashboardScreen() {
   const automationsButton = React.useCallback(
     () => (
       <HeaderGlassButton
-        systemImage="clock.arrow.circlepath"
+        systemImage="bolt.fill"
         accessibilityLabel={needsAttention ? 'Automations, results need attention' : 'Automations'}
         onPress={openAutomations}
         attention={needsAttention}
