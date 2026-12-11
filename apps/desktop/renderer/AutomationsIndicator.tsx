@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { ArrowUp, Clock, LoaderCircle, Square, Webhook, Zap } from 'lucide-react';
 import { computerAvailability } from '@lucidity/shared';
 import type { ConnectionView } from '../src/protocol';
@@ -58,14 +58,19 @@ function AutomationOverlay({ chat, rows, online, canSend, unavailable, close }: 
   const draft = thread.draft ?? '';
   const sending = !!thread.pending;
   const sendable = canSend && !!draft.trim() && !sending;
-  const latest = useMemo(() => thread.messages.filter(item => item.role === 'assistant').at(-1), [thread.messages]);
   const hasHistory = !!thread.messages.length || !!thread.archive?.length;
   const renderMessage = (text: string, live = false) => <MessageMarkdown text={text} live={live} workspacePath="" onOpenFile={ignoreFileLink} onError={setLocalError} />;
   const computerRows = jobs ?? [];
   const webhookRows = webhooks ?? [];
   const busy = loading || sending;
-  const showTranscript = history || !!latest || !!thread.pending?.text || !!approval || sending;
-  const lastPrompt = useMemo(() => thread.messages.filter(item => item.role === 'user').at(-1), [thread.messages]);
+  const showTranscript = history || !!thread.messages.length || !!thread.pending?.text || !!approval || sending;
+  const transcript = useRef<HTMLElement>(null);
+  const pinned = useRef(true);
+  // Follow new content while the reader is at the bottom; leave them where they are if they scrolled up.
+  useLayoutEffect(() => {
+    const element = transcript.current;
+    if (element && pinned.current) element.scrollTop = element.scrollHeight;
+  }, [thread.messages, thread.pending?.text, approval, showTranscript]);
   const date = (value?: string | null) => value ? new Date(value).toLocaleString() : undefined;
   return <div className="automation-overlay-layout" data-wide={showTranscript || undefined}>
     <div className="automation-overlay-list">
@@ -91,7 +96,8 @@ function AutomationOverlay({ chat, rows, online, canSend, unavailable, close }: 
     </div>
     </div>
     <div className="automation-overlay-chat">
-    {showTranscript && <section className="automation-overlay-transcript" aria-label="Automations conversation">
+    {showTranscript && <section ref={transcript} className="automation-overlay-transcript" aria-label="Automations conversation"
+      onScroll={event => { const element = event.currentTarget; pinned.current = element.scrollHeight - element.scrollTop - element.clientHeight < 24; }}>
       {history ? [...(thread.archive ?? []), thread.messages].map((messages, index) => messages.length ?
         <div className="automation-overlay-thread" key={messages[0]!.id}>
           {index < (thread.archive?.length ?? 0) && <small>Previous conversation</small>}
@@ -99,10 +105,10 @@ function AutomationOverlay({ chat, rows, online, canSend, unavailable, close }: 
             <small>{message.role === 'user' ? 'You' : 'Lucid'}</small>
             {message.role === 'user' ? <div>{message.text}</div> : renderMessage(message.text)}
           </div>)}
-        </div> : null) : <>
-          {lastPrompt && (sending || latest) && <div className="automation-overlay-message"><small>You</small><div>{lastPrompt.text}</div></div>}
-          {!thread.pending?.text && !sending && latest && <div className="automation-overlay-message"><small>Lucid</small>{renderMessage(latest.text)}</div>}
-        </>}
+        </div> : null) : thread.messages.map(message => <div key={`${message.id}:${message.role}`} className="automation-overlay-message">
+          <small>{message.role === 'user' ? 'You' : 'Lucid'}</small>
+          {message.role === 'user' ? <div>{message.text}</div> : renderMessage(message.text)}
+        </div>)}
       {thread.pending?.text && <div className="automation-overlay-message"><small>Lucid</small>{renderMessage(thread.pending.text, true)}</div>}
       {approval && <div className="automation-overlay-approval">
         <strong>Allow {approval.toolName ?? 'this action'}?</strong>
@@ -111,7 +117,7 @@ function AutomationOverlay({ chat, rows, online, canSend, unavailable, close }: 
         <button type="button" disabled={controlling || !online} onClick={() => void control(false)}>Deny</button>
       </div>}
     </section>}
-    <form className="automation-overlay-form" onSubmit={event => { event.preventDefault(); if (sendable) void send(); }}>
+    <form className="automation-overlay-form" onSubmit={event => { event.preventDefault(); if (sendable) { pinned.current = true; void send(); } }}>
       <div className="automation-overlay-composer">
         <textarea aria-label="Automation request" placeholder="Ask about automations…" rows={4} maxLength={7600} autoFocus
           value={draft} readOnly={sending} onChange={event => changeDraft(event.currentTarget.value)}
