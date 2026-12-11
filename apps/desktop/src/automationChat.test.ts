@@ -2,11 +2,12 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { COMPUTER_PROTOCOL } from '@lucidity/shared';
 import type { RoomClientEvent } from '@lucidity/shared/room-client';
-import { appendToDraft, applyAutomationFrame, automationAfterClosed, automationPrompt, automationRowPrompt, automationResume, automationScope, AutomationChatTransport, type AutomationThread } from './automationChat.js';
+import { appendToDraft, applyAutomationFrame, automationAfterClosed, automationModel, automationPrompt, automationRowPrompt, automationResume, automationScope, AutomationChatTransport, DEFAULT_AUTOMATION_MODEL, type AutomationThread } from './automationChat.js';
 import type { HostEvent } from './protocol.js';
 import type { WorkbenchConnection } from './workbench.js';
 
 const id = '01900000-0000-7000-8000-000000000001';
+const id2 = '01900000-0000-7000-8000-000000000002';
 const now = Date.parse('2026-12-03T12:00:00Z');
 
 test('Automations drops idle provider context and keeps the visible transcript', () => {
@@ -54,8 +55,15 @@ test('Automations uses a queued Ask with no repository and validates the paired 
   assert.equal(requests[0]?.resume, 'followup-session');
   assert.equal('repoId' in requests[0]!, false);
   assert.equal(requests[0]?.prompt, automationPrompt('Create a signup alert'));
+  assert.equal('modelPreferences' in requests[0]!, false, 'no model choice was sent');
   receive({ type: 'frame', frame: { type: 'done', requestId: id, seq: 1, text: 'Done.' } });
   assert.equal(views[0]?.type, 'automationChat');
+  view.presence.runtime.features.push('ask-models');
+  const model = { provider: 'codex', model: 'gpt-6.2-sol', effort: 'medium' } as const;
+  await chat.send({ scope, id: id2, text: 'Create a signup alert', model });
+  assert.deepEqual(requests[1]?.modelPreferences, model);
+  assert.equal(requests[1]?.provider, 'codex');
+  receive({ type: 'frame', frame: { type: 'cancelled', requestId: id2, seq: 1 } });
   view.account.id = 'bob';
   await assert.rejects(chat.send({ scope, id, text: 'Wrong account' }), /paired computer changed/);
   chat.close();
@@ -102,4 +110,19 @@ test('a saved automation row asks about what its status shows, appending to a dr
   assert.equal(appendToDraft(undefined, 'Q'), 'Q');
   assert.equal(appendToDraft('  ', 'Q'), 'Q');
   assert.equal(appendToDraft('Also this\n', 'Q'), 'Also this\nQ');
+});
+
+test('the panel defaults to Sonnet at medium and only resumes a session on the chosen provider', () => {
+  assert.deepEqual(DEFAULT_AUTOMATION_MODEL, { provider: 'claude', model: 'sonnet', effort: 'medium' });
+  assert.deepEqual(automationModel({ provider: 'codex', model: 'gpt-6.2-sol', effort: 'high' }), { provider: 'codex', model: 'gpt-6.2-sol', effort: 'high' });
+  assert.deepEqual(automationModel({ provider: 'codex', model: 'sonnet', effort: 'high' }), DEFAULT_AUTOMATION_MODEL, 'a model on the wrong provider');
+  assert.deepEqual(automationModel({ provider: 'claude', model: 'sonnet', effort: 'max' }), DEFAULT_AUTOMATION_MODEL, 'an effort the panel does not offer');
+  assert.deepEqual(automationModel(null), DEFAULT_AUTOMATION_MODEL);
+  const saved = { sessionId: 'session', updatedAt: now, provider: 'claude' as const };
+  assert.equal(automationResume(saved, now, 'claude'), 'session');
+  assert.equal(automationResume(saved, now, 'codex'), undefined, 'switching provider starts fresh');
+  assert.equal(automationResume({ sessionId: 'old', updatedAt: now }, now, 'claude'), undefined, 'a session saved before the choice existed');
+  assert.equal(automationResume({ sessionId: 'old', updatedAt: now }, now), 'old', 'an older computer keeps resuming as before');
+  const thread: AutomationThread = { messages: [], pending: { id, seq: 0, text: '', provider: 'codex' } };
+  assert.deepEqual(applyAutomationFrame(thread, { type: 'done', requestId: id, seq: 1, text: 'Hi', sessionId: 's' }, now).context, { sessionId: 's', updatedAt: now, provider: 'codex' });
 });
