@@ -130,7 +130,7 @@ function AutomationOverlay({ chat, rows, online, canSend, unavailable, close }: 
     </section>}
     <form className="automation-overlay-form" onSubmit={event => { event.preventDefault(); if (sendable) { pinned.current = true; void send(); } }}>
       <div className="automation-overlay-composer">
-        <textarea aria-label="Automation request" placeholder="Ask about automations…" rows={4} maxLength={7600} autoFocus
+        <textarea aria-label="Automation request" placeholder="Create a new automation, or ask about one…" rows={4} maxLength={7600} autoFocus
           value={draft} readOnly={sending} onChange={event => changeDraft(event.currentTarget.value)}
           onKeyDown={event => {
             if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) {
