@@ -7,6 +7,7 @@ import { z } from 'zod';
 import { promisify } from 'node:util';
 import type { DaemonConfig } from '../config.js';
 import { listAllowlist } from './discover.js';
+import { prepareLucidityFolder } from './lucidityFolder.js';
 
 const git = promisify(execFile);
 
@@ -34,7 +35,7 @@ export async function addRepositories(config: DaemonConfig, configPath: string, 
     if (key(canonical(root)) !== key(resolved)) throw Error(`Choose the repository root for ${basename(resolved)}.`);
     return resolved;
   })))];
-  return saveRepositories(config, configPath, selected);
+  return saved(config, saveRepositories(config, configPath, selected));
 }
 
 /** Discover once under explicitly chosen folders. Symlinked descendants stay outside the scan. */
@@ -70,7 +71,13 @@ export async function scanRepositoryFolders(config: DaemonConfig, configPath: st
     }
   }
   if (config.apiKey !== apiKey || config.apiUrl !== apiUrl) throw Error('The paired account changed while scanning. Choose the folder again.');
-  return found.length ? saveRepositories(config, configPath, found) : [];
+  return found.length ? saved(config, saveRepositories(config, configPath, found)) : [];
+}
+
+/** Repositories this call newly registered get their `.lucidity` folder. A failure never fails the add. */
+async function saved(config: DaemonConfig, { added, fresh }: ReturnType<typeof saveRepositories>) {
+  for (const repo of fresh) await prepareLucidityFolder(repo.path, config);
+  return added;
 }
 
 /** Keep the read/merge/replace synchronous so simultaneous grants cannot lose entries. */
@@ -83,13 +90,14 @@ function saveRepositories(config: DaemonConfig, configPath: string, selected: st
   const byPath = new Map(existing.map(repo => {
     try { return [key(canonical(repo.path)), repo] as const; } catch { return [key(repo.path), repo] as const; }
   }));
+  const fresh: typeof repos = [];
   const added = selected.map(path => {
     const known = byPath.get(key(path));
     if (known) return known;
     const slug = basename(path).replace(/[^a-zA-Z0-9._-]/g, '-').slice(0, 60) || 'repository';
     const id = `local/${createHash('sha256').update(key(path)).digest('hex').slice(0, 12)}/${slug}`;
     if (existing.some(repo => repo.id === id)) throw Error('Repository identity conflict. Your configuration was not changed.');
-    const repo = { id, path }; repos.push(repo); byPath.set(key(path), repo); return repo;
+    const repo = { id, path }; repos.push(repo); fresh.push(repo); byPath.set(key(path), repo); return repo;
   });
   const temporary = `${configPath}.${randomUUID()}.tmp`;
   try {
@@ -97,5 +105,5 @@ function saveRepositories(config: DaemonConfig, configPath: string, selected: st
     renameSync(temporary, configPath);
   } finally { try { unlinkSync(temporary); } catch { /* already moved */ } }
   config.repos = repos;
-  return added;
+  return { added, fresh };
 }

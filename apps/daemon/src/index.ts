@@ -96,6 +96,7 @@ import { RecoveryExecutor, recoverProviderRuns } from './providerRecovery.js';
 import { commandContext } from './coding/commandContext.js';
 import { runCodeTurn } from './coding/runCodeTurn.js';
 import { cloneRepo, cloneRepository } from './coding/cloneRepo.js';
+import { runRepoFoldersCli } from './coding/lucidityFolder.js';
 import { listAllowlist } from './coding/discover.js';
 import { resolveRepo } from './coding/repos.js';
 import { watchBranches } from './coding/branchWatch.js';
@@ -193,6 +194,10 @@ async function main(): Promise<void> {
     await runAutomationsCli(config, process.argv.slice(3));
     return;
   }
+  if (args.command === 'repo-folders') {
+    process.exitCode = await runRepoFoldersCli(config);
+    return;
+  }
 
   // Interactive chat: a thin CLI client of the running daemon's chat server.
   if (args.command === 'chat') {
@@ -201,7 +206,7 @@ async function main(): Promise<void> {
   }
   if (args.command !== undefined) {
     console.error(
-      `Unknown command "${args.command}". Known: install, uninstall, status, chat, automations, decisions, skills. ` +
+      `Unknown command "${args.command}". Known: install, uninstall, status, chat, automations, repo-folders, decisions, skills. ` +
         `(Use --run-now <job> to run a job once.)`,
     );
     process.exit(1);
@@ -714,7 +719,7 @@ async function main(): Promise<void> {
       });
     },
     // Phone-initiated clone (#78) is enabled when a workspace root is configured.
-    cloneRepository: (input, signal) => cloneRepository(input, { roots: config.repoRoots, signal }),
+    cloneRepository: (input, signal) => cloneRepository(input, { roots: config.repoRoots, signal, lucidityFolder: config.lucidityFolder }),
     cloneHandler: config.workspaceRoot
       ? (req, ctx) =>
           cloneRepo(req, {
@@ -722,6 +727,7 @@ async function main(): Promise<void> {
             roots: config.repoRoots,
             send: ctx.send,
             signal: ctx.signal,
+            lucidityFolder: config.lucidityFolder,
           })
       : undefined,
     // Daemon Settings (phone-driven config). getConfig returns the redacted view;

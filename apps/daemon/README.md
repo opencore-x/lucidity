@@ -63,6 +63,12 @@ These are process-count limits, not byte limits; larger conversations and MCP se
 
 Live checks on 29 October 2026 sent two tool-free messages through one PID for each provider and verified that the second remembered the first. Claude SDK 0.3.287 (Haiku) setup measured 3825ms initially and 1ms on reuse; Codex 0.160.0 measured 6838ms and 24ms. These are single smoke checks, not throughput or memory benchmarks.
 
+## The `.lucidity` folder
+
+When Lucidity adds or clones a repository it creates `.lucidity/` at the repository root with a short `README.md`, and lists `/.lucidity/` in the repository's `.git/info/exclude`. The exclude file sits in the common git directory, so every worktree of the repository shares it, and nothing tracked is touched. A repository that already has a `.lucidity` folder, tracked or not, is left alone, and a failure is skipped without an error. Sharing the folder with a team is a choice made by committing it; Lucidity does not do that. Set `"lucidityFolder": false` in `~/.lucidity/config.json` to turn the whole thing off.
+
+Repositories added before this existed are not changed automatically. Run `lucidity repo-folders` once to give every repository this computer knows about the same folder; it reports each one it created or skipped.
+
 API-key credentials are removed from child environments. Codex requires a ChatGPT login, and Claude
 uses its subscription login or the configured OAuth token. Summaries, background jobs and safe new
 requests automatically try the other provider after authentication or quota failures. Fresh requests

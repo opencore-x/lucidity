@@ -135,6 +135,10 @@ export interface DaemonConfig {
    *  on a machine where Lucid must never touch a working checkout — the option then
    *  disappears from the phone's picker rather than merely defaulting off. */
   allowInPlace: boolean;
+  /** Whether adding or cloning a repository creates its `.lucidity` folder (a README, excluded
+   *  from git on this computer). Default: true. A file-only setting: set false to leave
+   *  repositories exactly as they were. */
+  lucidityFolder?: boolean;
   /** Chat/ask tool dial (GitHub #98). All groups off by default; user opts in. */
   capabilities: Capabilities;
   /** How much of the machine Lucid's interactive chat may touch (task #330 "Puny God").
@@ -167,6 +171,7 @@ const EXAMPLE = `{
   "weeklyReviewDay": "sun",       // optional; sun..sat or 0-6
   "weeklyReviewTime": "18:00",    // optional; HH:MM
   "allowInPlace": true,           // optional; may the phone code in a live checkout, not a worktree?
+  "lucidityFolder": true,         // optional; false = never create .lucidity/ when a repository is added or cloned
   "capabilities": {               // optional; Lucid's chat tools, OFF by default
     "tasks": false,               //   read/edit/delete your Lucidity tasks, projects & notes
     "memory": false               //   let Lucid update its own long-term memory
@@ -409,6 +414,7 @@ export function loadConfig(configPath: string = CONFIG_PATH): DaemonConfig {
     repoRoots,
     workspaceRoot,
     allowInPlace,
+    lucidityFolder: obj['lucidityFolder'] !== false,
     capabilities,
     agentMode,
     shellCwd,
