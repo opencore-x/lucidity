@@ -116,6 +116,8 @@ export type ComputerFeature =
   | 'queue-draft'
   | 'day-plan'
   | 'ask'
+  /** Ask honours a per-request model and effort (`modelPreferences`). */
+  | 'ask-models'
   | 'code'
   | 'briefing'
   | 'attention'

@@ -15,7 +15,7 @@ import { DecisionSetSchema } from '../decisions.js';
 import { z } from 'zod';
 import { AiUsageSchema } from '../aiUsage.js';
 import { PROVIDER_ERROR_DETAIL_MAX, PROVIDER_ERROR_KINDS } from '../providerErrors.js';
-import { ConversationSourceSchema, WorkspaceCommandSchema, WorkspaceSnapshotSchema } from '../workspaces.js';
+import { ConversationSourceSchema, WorkspaceCommandSchema, WorkspaceModelPreferencesSchema, WorkspaceSnapshotSchema } from '../workspaces.js';
 import { WorkspaceIOCommandSchema } from '../workspaceIO.js';
 import { RecallCommandSchema, RecallResponseSchema } from '../recall.js';
 import {
@@ -113,6 +113,11 @@ export const AskRequestSchema = HarnessRequestBase.extend({
   /** Claude Code session id to continue (conversation continuity via --resume). */
   resume: z.string().optional(),
   provider: providerField,
+  /**
+   * Model and effort for this conversation, honoured only on its own provider. Feature-gated by
+   * ask-models; a computer without it ignores the field and answers with its chat default.
+   */
+  modelPreferences: WorkspaceModelPreferencesSchema.optional(),
   handoff: ProviderHandoffSchema.optional(),
   /** Daemon-owned durable queue; feature-gated by turn-queue. */
   queue: z.boolean().optional(),

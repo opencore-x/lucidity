@@ -242,3 +242,13 @@ test('steering carries bounded image inputs without dropping them during parsing
   assert.equal(HarnessRequestSchema.safeParse({ ...request, images: [{ ...image, dataBase64: '' }] }).success, false);
   assert.equal(HarnessRequestSchema.safeParse({ ...request, images: [{ ...image, dataBase64: 'a'.repeat(5_000_001) }] }).success, false);
 });
+
+test('ask carries an optional model and effort scoped to one provider', () => {
+  const base = { id: ID, kind: 'ask', prompt: 'List my automations' };
+  const parsed = HarnessRequestSchema.parse({ ...base, provider: 'claude', modelPreferences: { provider: 'claude', model: 'sonnet', effort: 'medium' } });
+  assert.deepEqual(parsed.kind === 'ask' && parsed.modelPreferences, { provider: 'claude', model: 'sonnet', effort: 'medium' });
+  assert.equal(HarnessRequestSchema.safeParse({ ...base, modelPreferences: { provider: 'claude', model: 'sonnet', effort: 'loud' } }).success, false);
+  assert.equal(HarnessRequestSchema.safeParse({ ...base, modelPreferences: { provider: 'gemini', model: 'x', effort: 'low' } }).success, false);
+  const plain = HarnessRequestSchema.parse(base);
+  assert.equal(plain.kind === 'ask' && plain.modelPreferences, undefined);
+});
