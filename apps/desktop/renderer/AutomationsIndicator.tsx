@@ -6,6 +6,7 @@ import { automationScope } from '../src/automationChat';
 import { api } from './api';
 import { MessageMarkdown } from './MessageMarkdown';
 import { Popover } from './Popover';
+import { ThinkingOrb } from './ThinkingOrb';
 import { useAutomationRows } from './useAutomationRows';
 import { useAutomationThread } from './useAutomationThread';
 import './automations.css';
@@ -66,7 +67,6 @@ function AutomationOverlay({ chat, rows, online, canSend, unavailable, close }: 
   const renderMessage = (text: string, live = false) => <MessageMarkdown text={text} live={live} workspacePath="" onOpenFile={ignoreFileLink} onError={setLocalError} />;
   const computerRows = jobs ?? [];
   const webhookRows = webhooks ?? [];
-  const busy = loading || sending;
   const showTranscript = !!thread.messages.length || !!thread.pending?.text || !!approval || sending;
   const transcript = useRef<HTMLElement>(null);
   const pinned = useRef(true);
@@ -80,7 +80,7 @@ function AutomationOverlay({ chat, rows, online, canSend, unavailable, close }: 
     <div className="automation-overlay-list">
     <div className="automation-overlay-heading">
       <strong>Automations</strong>
-      {busy && <span className="automation-spinner" role="status"><LoaderCircle size={14} aria-hidden="true" /><span className="sr-only">{loading ? 'Loading automations' : 'Lucid is working'}</span></span>}
+      {loading && <span className="automation-spinner" role="status"><LoaderCircle size={14} aria-hidden="true" /><span className="sr-only">Loading automations</span></span>}
     </div>
     <div className="automation-overlay-rows" aria-label="Saved automations">
       {computerRows.map(job => <div className="automation-overlay-row" key={job.id} title={date(job.latestRun)}>
@@ -104,6 +104,9 @@ function AutomationOverlay({ chat, rows, online, canSend, unavailable, close }: 
         <small>{message.role === 'user' ? 'You' : 'Lucid'}</small>
         {message.role === 'user' ? <div>{message.text}</div> : renderMessage(message.text)}
       </div>)}
+      {sending && !thread.pending?.text && !approval && <div className="automation-overlay-message automation-overlay-thinking" role="status">
+        <small>Lucid</small><ThinkingOrb size={20} /><span className="sr-only">Lucid is working</span>
+      </div>}
       {thread.pending?.text && <div className="automation-overlay-message"><small>Lucid</small>{renderMessage(thread.pending.text, true)}</div>}
       {approval && <div className="automation-overlay-approval">
         <strong>Allow {approval.toolName ?? 'this action'}?</strong>
