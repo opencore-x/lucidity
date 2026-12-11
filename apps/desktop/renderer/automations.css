@@ -61,15 +61,14 @@
 .automation-overlay-form { flex: none; border-top: 1px solid var(--overlay-border); padding: 9px 10px 5px; }
 .automation-overlay-composer {
   display: flex;
-  align-items: flex-end;
-  gap: 6px;
+  flex-direction: column;
+  gap: 4px;
   padding: 6px;
   border: 1px solid var(--overlay-border);
   border-radius: 7px;
 }
 .automation-overlay-composer:focus-within { border-color: var(--accent); }
 .automation-overlay-composer textarea {
-  flex: 1;
   min-width: 0;
   padding: 1px 2px;
   resize: none;
@@ -81,7 +80,21 @@
   font-size: 12px;
   line-height: 1.4;
 }
-.automation-overlay-composer button {
+.automation-overlay-toolbar { display: flex; align-items: center; gap: 4px; min-height: 25px; }
+.automation-overlay-spacer { flex: 1; }
+.automation-overlay-tool {
+  display: grid;
+  place-items: center;
+  width: 25px;
+  height: 25px;
+  border-radius: 6px;
+  color: var(--muted);
+}
+.automation-overlay-tool:hover:not(:disabled) { background: #ffffff0a; color: var(--text); }
+.automation-overlay-tool:disabled { opacity: .4; }
+.automation-overlay-undo { display: flex; align-items: center; gap: 6px; color: var(--muted); font-size: 11px; }
+.automation-overlay-undo button { color: var(--accent); font-size: 11px; }
+.automation-overlay-composer .automation-overlay-send {
   display: grid;
   place-items: center;
   width: 25px;
@@ -90,8 +103,8 @@
   background: var(--accent);
   color: var(--overlay-surface);
 }
-.automation-overlay-composer button:hover:not(:disabled) { background: var(--accent); filter: brightness(1.12); }
-.automation-overlay-composer button:disabled { opacity: .4; }
+.automation-overlay-composer .automation-overlay-send:hover:not(:disabled) { background: var(--accent); filter: brightness(1.12); }
+.automation-overlay-composer .automation-overlay-send:disabled { opacity: .4; }
 .automation-overlay-form p[role='alert'] { white-space: normal; overflow-wrap: anywhere; }
 
 .automation-overlay-heading .automation-spinner { display: grid; place-items: center; color: var(--muted); }

@@ -3,6 +3,8 @@ import { uuidv7 } from 'uuidv7';
 import { applyAutomationFrame, automationResume, AutomationThreadSchema, type AutomationFrame, type AutomationThread } from '../src/automationChat';
 import { api, errorText } from './api';
 
+const UNDO_CLEAR_MS = 6000;
+
 function readThread(key: string): AutomationThread {
   try {
     const stored = AutomationThreadSchema.safeParse(JSON.parse(localStorage.getItem(key) ?? 'null'));
@@ -82,14 +84,31 @@ export function useAutomationThread(scope: string | undefined, online: boolean) 
     finally { if (active.current) setControlling(false); }
   }
 
-  function newChat() {
+  const [cleared, setCleared] = useState<AutomationThread>();
+  useEffect(() => {
+    if (!cleared) return;
+    const timer = setTimeout(() => setCleared(undefined), UNDO_CLEAR_MS);
+    return () => clearTimeout(timer);
+  }, [cleared]);
+
+  /** Empty the current chat and start a new provider session. The draft stays. */
+  function clear() {
     const previous = current.current;
-    if (previous.pending) return;
+    if (previous.pending || !previous.messages.length) return;
     setLocalError(undefined);
-    update({ messages: [], archive: [...(previous.archive ?? []), ...(previous.messages.length ? [previous.messages] : [])] });
+    setApproval(undefined);
+    update({ messages: [], draft: previous.draft });
+    setCleared(previous);
   }
 
-  return { thread, approval, controlling, error: localError ?? thread.error, send, newChat, control, setLocalError,
+  function undoClear() {
+    const saved = cleared;
+    setCleared(undefined);
+    if (!saved || current.current.messages.length || current.current.pending) return;
+    update({ ...saved, draft: current.current.draft, error: undefined });
+  }
+
+  return { thread, approval, controlling, error: localError ?? thread.error, send, clear, undoClear, canUndoClear: !!cleared, control, setLocalError,
     changeDraft: (draft: string) => {
       const hadError = !!current.current.error || !!localError;
       setLocalError(undefined);
