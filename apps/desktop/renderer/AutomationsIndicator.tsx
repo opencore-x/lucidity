@@ -39,6 +39,8 @@ function AutomationPanel({ connection }: { connection?: { view: ConnectionView; 
   const rows = useAutomationRows(connection?.scope);
   const [open, setOpen] = useState(false);
   const icon = useRef<HTMLSpanElement>(null);
+  const intro = useStartupIntro();
+  const count = rows.jobs && rows.webhooks ? rows.jobs.length + rows.webhooks.length : undefined;
   useDesktopCommands(command => {
     // Only the indicator in the visible titlebar answers; hidden accounts keep theirs mounted.
     if (command !== 'toggleAutomations' || !icon.current?.checkVisibility()) return false;
@@ -46,10 +48,29 @@ function AutomationPanel({ connection }: { connection?: { view: ConnectionView; 
     return true;
   });
   return <Popover label="Automations" className="automations-indicator" showTooltip persistent open={open} onOpenChange={setOpen}
-    trigger={<span ref={icon} className="automations-trigger-icon"><Zap size={16} aria-hidden="true" /></span>}>
+    trigger={<>
+      <span ref={icon} className="automations-trigger-icon"><Zap size={15} aria-hidden="true" /></span>
+      <span className="titlebar-pill-extra" data-collapsed={!intro || open || undefined} aria-hidden="true">
+        <span className="automations-trigger-label">Automations</span>
+        {count !== undefined && <span className="automations-trigger-count">{count}</span>}
+      </span>
+    </>}>
     {close => <AutomationOverlay chat={chat} rows={rows} online={online} canSend={!!connection?.scope && available.canSend}
       unavailable={available.title} close={close} />}
   </Popover>;
+}
+
+const INTRO_MS = 10_000;
+
+/** For the first ten seconds after the app starts, the trigger shows its name and count before settling to the icon. */
+function useStartupIntro() {
+  const [on, setOn] = useState(() => performance.now() < INTRO_MS);
+  useEffect(() => {
+    if (!on) return;
+    const timer = setTimeout(() => setOn(false), INTRO_MS - performance.now());
+    return () => clearTimeout(timer);
+  }, [on]);
+  return on;
 }
 
 function AutomationOverlay({ chat, rows, online, canSend, unavailable, close }: {
