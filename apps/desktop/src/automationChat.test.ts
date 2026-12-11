@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { COMPUTER_PROTOCOL } from '@lucidity/shared';
 import type { RoomClientEvent } from '@lucidity/shared/room-client';
-import { applyAutomationFrame, automationResume, automationScope, AutomationChatTransport, type AutomationThread } from './automationChat.js';
+import { applyAutomationFrame, automationAfterClosed, automationResume, automationScope, AutomationChatTransport, type AutomationThread } from './automationChat.js';
 import type { HostEvent } from './protocol.js';
 import type { WorkbenchConnection } from './workbench.js';
 
@@ -58,4 +58,18 @@ test('Automations uses a queued Ask with no repository and validates the paired 
   view.account.id = 'bob';
   await assert.rejects(chat.send({ scope, id, text: 'Wrong account' }), /paired computer changed/);
   chat.close();
+});
+
+test('a chat left closed for over an hour opens empty but keeps its session and draft', () => {
+  const thread: AutomationThread = { messages: [{ id, role: 'user', text: 'List my jobs' }, { id, role: 'assistant', text: 'Two jobs.' }],
+    context: { sessionId: 'session', updatedAt: now }, draft: 'next', error: 'Request stopped.' };
+  assert.equal(automationAfterClosed(thread, undefined, now), thread, 'never closed');
+  assert.equal(automationAfterClosed(thread, now - 59 * 60 * 1000, now), thread, 'closed under an hour');
+  const cleared = automationAfterClosed(thread, now - 61 * 60 * 1000, now);
+  assert.deepEqual(cleared.messages, []);
+  assert.equal(cleared.error, undefined);
+  assert.equal(cleared.draft, 'next');
+  assert.equal(automationResume(cleared.context, now), 'session', 'the 3-day session resume is unchanged');
+  const running = { ...thread, pending: { id, seq: 0, text: '' } };
+  assert.equal(automationAfterClosed(running, now - 2 * 60 * 60 * 1000, now), running, 'a running request is never cleared');
 });

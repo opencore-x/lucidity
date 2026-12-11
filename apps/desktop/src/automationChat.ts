@@ -15,6 +15,13 @@ export function automationResume(saved: z.infer<typeof context> | undefined, now
   return saved && now - saved.updatedAt < idleLimit ? saved.sessionId : undefined;
 }
 
+const closedLimit = 60 * 60 * 1000;
+/** A chat left closed for an hour opens empty. Its provider session stays resumable under automationResume. */
+export function automationAfterClosed(thread: AutomationThread, closedAt: number | undefined, now = Date.now()): AutomationThread {
+  if (closedAt === undefined || now - closedAt < closedLimit || thread.pending || !thread.messages.length) return thread;
+  return { ...thread, messages: [], archive: undefined, error: undefined };
+}
+
 const pending = z.object({ id: z.uuidv7(), seq: z.number().int().nonnegative(), text: z.string(), sessionId: z.string().optional() });
 const message = z.object({ id: z.uuidv7(), role: z.enum(['user', 'assistant']), text: z.string() });
 export const AutomationThreadSchema = z.object({
