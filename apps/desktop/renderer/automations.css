@@ -40,6 +40,7 @@
 .automation-overlay-thread + .automation-overlay-thread, .automation-overlay-message + .automation-overlay-message { margin-top: 8px; }
 .automation-overlay-message p { margin: 3px 0; }
 .automation-overlay-message > div { white-space: pre-wrap; }
+.automation-overlay-thinking { display: flex; flex-direction: column; align-items: flex-start; gap: 4px; }
 .automation-overlay-transcript pre { max-height: 80px; overflow: auto; }
 .automation-overlay-approval button { padding-right: 8px; }
 .automation-overlay-row {
