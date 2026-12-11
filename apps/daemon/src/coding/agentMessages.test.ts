@@ -7,7 +7,7 @@ import { join } from 'node:path';
 import { uuidv7 } from 'uuidv7';
 import { HarnessRequestSchema, type CodeRequest } from '@lucidity/shared';
 import { encodeSession } from '@lucidity/runtime';
-import { AgentMessages } from './agentMessages.js';
+import { AgentMessages, REPORT_FOOTER, asksForReportShape } from './agentMessages.js';
 import { WorkspaceRegistry } from './workspaceRegistry.js';
 import { RuntimeStore } from '../runtimeStore.js';
 import { TurnLogStore } from '../turnLog.js';
@@ -607,6 +607,61 @@ test('canonical scoped handoffs preserve source metadata and bind retries to the
   assert.equal((await f.service.command(send)).status, 'queued');
   await assert.rejects(f.service.command({ ...send, context: { ...context, outcome: 'Deploy' } }), /already belongs/);
   await assert.rejects(f.service.command({ ...send, context: { ...context, unrecognized: 'must not silently discard' } }));
+});
+
+test('a delegated request asks for a short report without changing its message, id or retries', async t => {
+  const f = fixture(t); await f.admission.pause();
+  await f.service.command(f.send);
+  const saved = f.logs.runtime.command(f.send.requestId) as CodeRequest;
+  assert.equal(saved.id, f.send.requestId);
+  assert.equal(saved.agentMessage?.message, f.send.message, 'the recorded original stays as sent');
+  assert.ok(saved.prompt.includes(REPORT_FOOTER), 'the footer reaches the worker');
+  assert.match(REPORT_FOOTER, /about 150 words[\s\S]*owner also told me[\s\S]*PR numbers[\s\S]*did and did not check/);
+  assert.equal(REPORT_FOOTER.trim().split('\n').length, 2, 'two short lines');
+  assert.ok(saved.prompt.indexOf(REPORT_FOOTER) < saved.prompt.lastIndexOf('{"version":1'), 'the handoff packet is still the last line');
+  assert.equal(JSON.parse(saved.prompt.split('\n').at(-1)!).message, f.send.message, 'and carries the original message');
+  assert.equal(saved.prompt.split(REPORT_FOOTER).length - 1, 1, 'once');
+
+  // The same id and the same message is still accepted, and it does not queue a second turn.
+  assert.equal((await f.service.command(f.send)).status, 'queued');
+  assert.deepEqual(f.logs.runtime.command(f.send.requestId), saved, 'the stored request is untouched by the retry');
+  await assert.rejects(f.service.command({ ...f.send, message: f.send.message + ' Also deploy.' }), /already belongs/);
+  await assert.rejects(f.service.command({ ...f.send, message: `${f.send.message}\n${REPORT_FOOTER}` }), /already belongs/,
+    'the footer is not part of what a retry is compared with');
+});
+
+test('a brief that already asks for a report shape, or leaves no room for the footer, is sent as written', async t => {
+  const f = fixture(t); await f.admission.pause();
+  const shaped = { ...f.send, requestId: uuidv7(), message: 'Review the change. Final reply: about 80 words, PR number first.' };
+  await f.service.command(shaped);
+  assert.equal((f.logs.runtime.command(shaped.requestId) as CodeRequest).prompt.includes(REPORT_FOOTER), false);
+
+  const plain = (message: string) => ({ ...f.send, requestId: uuidv7(), message });
+  const baseline = plain('x');
+  await f.service.command(baseline);
+  const bare = (f.logs.runtime.command(baseline.requestId) as CodeRequest).prompt.length - REPORT_FOOTER.length;
+  assert.ok(bare + REPORT_FOOTER.length < 7000, 'the fixture packet leaves room for padding');
+  // Fits without the footer, would not with it.
+  const tight = plain('x'.repeat(8000 - bare - 20));
+  await f.service.command(tight);
+  const stored = f.logs.runtime.command(tight.requestId) as CodeRequest;
+  assert.equal(stored.prompt.includes(REPORT_FOOTER), false, 'dropped rather than refusing the brief');
+  assert.ok(stored.prompt.length <= 8000 && stored.prompt.length > 7900);
+  // Still refused when the brief itself is too long, footer or not.
+  await assert.rejects(f.service.command(plain('x'.repeat(6000))), /nothing was queued/);
+
+  const roomy = plain('x'.repeat(8000 - bare - REPORT_FOOTER.length - 20));
+  await f.service.command(roomy);
+  assert.ok((f.logs.runtime.command(roomy.requestId) as CodeRequest).prompt.includes(REPORT_FOOTER));
+});
+
+test('only a sentence that is about the reply and its shape counts as asking for one', () => {
+  for (const text of ['Final reply: about 150 words.', 'Report back, starting with the PR number.', 'The reply begins with one line on risks',
+    'Answer in 3 sentences', 'Please keep the summary format short.'])
+    assert.equal(asksForReportShape(text), true, text);
+  for (const text of ['Change these 3 lines in the parser.', 'Report the PR number when done.', 'Make the format of dates consistent.', '', undefined,
+    'Use a one-line fix.'])
+    assert.equal(asksForReportShape(text), false, String(text));
 });
 
 test('dispatch and runtime receipts retain attribution, provenance and independent durable settings', async t => {
