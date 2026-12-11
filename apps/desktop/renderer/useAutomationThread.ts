@@ -1,15 +1,19 @@
 import { useEffect, useRef, useState } from 'react';
 import { uuidv7 } from 'uuidv7';
-import { applyAutomationFrame, automationResume, AutomationThreadSchema, type AutomationFrame, type AutomationThread } from '../src/automationChat';
+import { applyAutomationFrame, automationAfterClosed, automationResume, AutomationThreadSchema, type AutomationFrame, type AutomationThread } from '../src/automationChat';
 import { api, errorText } from './api';
 
 const UNDO_CLEAR_MS = 6000;
+
+function readClosedAt(key: string): number | undefined {
+  try { return Number(localStorage.getItem(`${key}:closedAt`)) || undefined; } catch { return undefined; }
+}
 
 function readThread(key: string): AutomationThread {
   try {
     const stored = AutomationThreadSchema.safeParse(JSON.parse(localStorage.getItem(key) ?? 'null'));
     const draft = localStorage.getItem(`${key}:draft`) ?? '';
-    return { ...(stored.success ? stored.data : { messages: [] }), draft, error: undefined };
+    return automationAfterClosed({ ...(stored.success ? stored.data : { messages: [] }), draft, error: undefined }, readClosedAt(key));
   } catch { /* Local storage can be unavailable. */ }
   return { messages: [] };
 }
@@ -108,7 +112,20 @@ export function useAutomationThread(scope: string | undefined, online: boolean) 
     update({ ...saved, draft: current.current.draft, error: undefined });
   }
 
-  return { thread, approval, controlling, error: localError ?? thread.error, send, clear, undoClear, canUndoClear: !!cleared, control, setLocalError,
+  /** The panel opened: clear a chat it left closed for over an hour. */
+  function opened() {
+    if (!scope) return;
+    const next = automationAfterClosed(current.current, readClosedAt(key));
+    try { localStorage.removeItem(`${key}:closedAt`); } catch { /* Continue in memory. */ }
+    if (next !== current.current) { setApproval(undefined); update(next); }
+  }
+
+  function closed() {
+    if (!scope) return;
+    try { localStorage.setItem(`${key}:closedAt`, String(Date.now())); } catch { /* Continue in memory. */ }
+  }
+
+  return { thread, approval, opened, closed, controlling, error: localError ?? thread.error, send, clear, undoClear, canUndoClear: !!cleared, control, setLocalError,
     changeDraft: (draft: string) => {
       const hadError = !!current.current.error || !!localError;
       setLocalError(undefined);

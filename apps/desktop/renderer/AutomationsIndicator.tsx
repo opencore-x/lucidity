@@ -53,6 +53,12 @@ function AutomationOverlay({ chat, rows, online, canSend, unavailable, close }: 
   const { jobs, webhooks, problems, loading, refresh } = rows;
 
   useEffect(refresh, [refresh]);
+  useEffect(() => {
+    chat.opened();
+    // Quitting with the panel open still counts as closing it.
+    window.addEventListener('pagehide', chat.closed);
+    return () => { window.removeEventListener('pagehide', chat.closed); chat.closed(); };
+  }, []);
 
   const draft = thread.draft ?? '';
   const sending = !!thread.pending;
