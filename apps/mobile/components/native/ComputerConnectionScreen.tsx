@@ -453,7 +453,7 @@ export function ComputerConnectionScreen({ settings = false }: { settings?: bool
 
           <Section>
             <NavRow
-              systemImage="clock.arrow.circlepath"
+              systemImage="bolt.fill"
               label="Automations"
               accent={accent}
               chevron={chevron}

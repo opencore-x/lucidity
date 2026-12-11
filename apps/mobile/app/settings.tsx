@@ -217,7 +217,7 @@ export default function SettingsScreen() {
           />
           <NavRow systemImage="desktopcomputer" label="Devices" accent={accent} chevron={chevron} onPress={() => router.push('/devices')} />
           <NavRow systemImage="tray" label="Repository requests" accent={accent} chevron={chevron} onPress={() => router.push('/repository-requests')} />
-          <NavRow systemImage="clock.arrow.circlepath" label="Automations" accent={accent} chevron={chevron} onPress={() => router.push('/automations' as Href)} />
+          <NavRow systemImage="bolt.fill" label="Automations" accent={accent} chevron={chevron} onPress={() => router.push('/automations' as Href)} />
           {Platform.OS === 'ios' && (
             <NavRow
               systemImage="applewatch"
