@@ -1821,3 +1821,17 @@ test('a rejected steer releases only the bindings it created and keeps the turnâ
   assert.equal(Buffer.from((await read(owned.fileId)).base64, 'base64').toString(), 'owned', 'the accepted reference survives the refused steer');
   await assert.rejects(read(extra.fileId), /not part/, 'only the new binding is released');
 });
+
+test('an ask passes its model and effort to the chat harness', async () => {
+  const seen: unknown[] = [];
+  const { deps } = harness({
+    askStream: (input) => {
+      seen.push(input.modelPreferences);
+      return (async function* () { yield { type: 'done', text: 'ok' } as ExecutorStreamEvent; })();
+    },
+  });
+  const modelPreferences = { provider: 'codex', model: 'gpt-6.2-sol', effort: 'medium' };
+  await dispatchRequest(JSON.stringify({ id: rid(901), kind: 'ask', prompt: 'hi', stream: true, provider: 'codex', modelPreferences }), deps);
+  await dispatchRequest(JSON.stringify({ id: rid(902), kind: 'ask', prompt: 'hi', stream: true }), deps);
+  assert.deepEqual(seen, [modelPreferences, undefined]);
+});
