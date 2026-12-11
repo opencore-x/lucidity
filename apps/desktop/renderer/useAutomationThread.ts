@@ -68,7 +68,7 @@ export function useAutomationThread(scope: string | undefined, online: boolean) 
     const id = uuidv7();
     setLocalError(undefined);
     update({ ...previous, draft: '', messages: [...previous.messages, { id, role: 'user', text }],
-      error: undefined, pending: { id, seq: 0, text: '' } });
+      error: undefined, cleared: undefined, pending: { id, seq: 0, text: '' } });
     try { await api.request('automationChatSend', { scope, id, text, resume: automationResume(previous.context) }); }
     catch (cause) {
       if (active.current && current.current.pending?.id === id)
@@ -95,13 +95,13 @@ export function useAutomationThread(scope: string | undefined, online: boolean) 
     return () => clearTimeout(timer);
   }, [cleared]);
 
-  /** Empty the current chat and start a new provider session. The draft stays. */
+  /** Empty the current chat and start a new provider session. The draft and the chat column stay. */
   function clear() {
     const previous = current.current;
     if (previous.pending || !previous.messages.length) return;
     setLocalError(undefined);
     setApproval(undefined);
-    update({ messages: [], draft: previous.draft });
+    update({ messages: [], draft: previous.draft, cleared: true });
     setCleared(previous);
   }
 
@@ -109,7 +109,7 @@ export function useAutomationThread(scope: string | undefined, online: boolean) 
     const saved = cleared;
     setCleared(undefined);
     if (!saved || current.current.messages.length || current.current.pending) return;
-    update({ ...saved, draft: current.current.draft, error: undefined });
+    update({ ...saved, draft: current.current.draft, error: undefined, cleared: undefined });
   }
 
   /** The panel opened: clear a chat it left closed for over an hour. */
