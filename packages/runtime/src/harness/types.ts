@@ -36,6 +36,8 @@ export interface AskInput {
   model?: string;
   /** Reasoning-effort (`--effort`) for this turn. Falls back to the executor default. */
   effort?: string;
+  /** Model and effort the conversation chose for its provider. Ignored by any other provider. */
+  modelPreferences?: import('@lucidity/shared').WorkspaceModelPreferences;
   timeoutMs?: number;
   signal?: AbortSignal;
   /** Claude Code session id to --resume, for conversation continuity across turns. */

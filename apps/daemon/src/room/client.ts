@@ -838,6 +838,7 @@ async function dispatchParsedRequest(req: HarnessRequest, deps: DispatchDeps): P
             ? handoffPrompt(req.prompt, req.handoff, { coding: false })
             : req.prompt}${attachmentContext ? `\n\n${attachmentContext}` : ''}`,
           provider: req.resume ? undefined : req.provider,
+          modelPreferences: structured ? undefined : req.modelPreferences,
           projectPlan: req.projectPlan,
           dayPlan: req.dayPlan,
           images: deps.turnLogs.runtime.images(req),
