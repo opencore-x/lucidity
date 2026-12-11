@@ -11,6 +11,7 @@ export const desktopCommands = {
   toggleSidebar: { label: 'Toggle Sidebar', accelerator: 'CmdOrCtrl+B' },
   toggleInspector: { label: 'Toggle Files Panel', accelerator: 'CmdOrCtrl+Alt+B' },
   toggleTerminal: { label: 'Toggle Terminal', accelerator: 'CmdOrCtrl+`' },
+  toggleAutomations: { label: 'Toggle Automations', accelerator: 'CmdOrCtrl+Shift+A' },
   settings: { label: 'Settings…', accelerator: 'CmdOrCtrl+,' },
 } as const;
 export type DesktopCommand = keyof typeof desktopCommands;
@@ -28,4 +29,12 @@ export function commandForKey(event: Pick<KeyboardEvent, 'key' | 'code' | 'metaK
     const pressed = event.altKey && event.code.startsWith('Key') ? event.code.slice(3).toLowerCase() : event.key.toLowerCase();
     if (pressed === key) return command as DesktopCommand;
   }
+}
+
+/** How a shortcut is written on this platform: symbols on macOS, words joined by + elsewhere. */
+export function acceleratorLabel(accelerator: string, platform: string): string {
+  const mac = platform === 'darwin';
+  const names: Record<string, [string, string]> = { CmdOrCtrl: ['⌘', 'Ctrl'], Control: ['⌃', 'Ctrl'], Shift: ['⇧', 'Shift'], Alt: ['⌥', 'Alt'] };
+  const parts = accelerator.split('+').map(part => names[part]?.[mac ? 0 : 1] ?? part.toUpperCase());
+  return parts.join(mac ? '' : '+');
 }
