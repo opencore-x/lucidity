@@ -75,6 +75,7 @@ import {
 } from 'lucide-react';
 import { SettingsModal } from './SettingsModal';
 import type { FileDiff, Snapshot, Workspace } from '../src/protocol';
+import { sameSnapshotContent } from './snapshotContent';
 import { ResizeHandle } from './ResizeHandle';
 import { ComposerEditor, type ComposerEditorHandle } from './ComposerEditor';
 import { ChatColumnInput } from './ChatColumnInput';
@@ -307,12 +308,13 @@ export function App({ accountId, active = true, modeSwitcher, personalContent, o
   const [snapshot, commitSnapshot] = useState<Snapshot>();
   const [requestRepository, setRequestRepository] = useState<string>();
   const [requestCounts, setRequestCounts] = useState<RepositoryPendingCount>();
-  const setSnapshot = (next: Snapshot) =>
-    commitSnapshot((current) =>
-      !current || (next.revision || 0) >= (current.revision || 0)
-        ? next
-        : current,
-    );
+  // An unchanged snapshot keeps the older object on screen, so order by the newest revision seen.
+  const newestSnapshot = useRef(0);
+  const setSnapshot = (next: Snapshot) => {
+    if ((next.revision || 0) < newestSnapshot.current) return;
+    newestSnapshot.current = next.revision || 0;
+    commitSnapshot(current => current && sameSnapshotContent(current, next) ? current : next);
+  };
   const [ready, setReady] = useState(false);
   const [fullscreen, setFullscreen] = useState(false);
   const [ui, setUI] = useState<UIState>(readUI);
