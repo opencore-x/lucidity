@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
-import { ArrowUp, Clock, LoaderCircle, Square, Webhook, Zap } from 'lucide-react';
+import { ArrowUp, Clock, Eraser, LoaderCircle, Square, Webhook, Zap } from 'lucide-react';
 import { computerAvailability } from '@lucidity/shared';
 import type { ConnectionView } from '../src/protocol';
 import { automationScope } from '../src/automationChat';
@@ -49,8 +49,7 @@ function AutomationOverlay({ chat, rows, online, canSend, unavailable, close }: 
   unavailable: string;
   close: () => void;
 }) {
-  const [history, setHistory] = useState(false);
-  const { thread, approval, error, controlling, send, control, newChat, changeDraft, setLocalError } = chat;
+  const { thread, approval, error, controlling, send, control, clear, undoClear, canUndoClear, changeDraft, setLocalError } = chat;
   const { jobs, webhooks, problems, loading, refresh } = rows;
 
   useEffect(refresh, [refresh]);
@@ -58,12 +57,11 @@ function AutomationOverlay({ chat, rows, online, canSend, unavailable, close }: 
   const draft = thread.draft ?? '';
   const sending = !!thread.pending;
   const sendable = canSend && !!draft.trim() && !sending;
-  const hasHistory = !!thread.messages.length || !!thread.archive?.length;
   const renderMessage = (text: string, live = false) => <MessageMarkdown text={text} live={live} workspacePath="" onOpenFile={ignoreFileLink} onError={setLocalError} />;
   const computerRows = jobs ?? [];
   const webhookRows = webhooks ?? [];
   const busy = loading || sending;
-  const showTranscript = history || !!thread.messages.length || !!thread.pending?.text || !!approval || sending;
+  const showTranscript = !!thread.messages.length || !!thread.pending?.text || !!approval || sending;
   const transcript = useRef<HTMLElement>(null);
   const pinned = useRef(true);
   // Follow new content while the reader is at the bottom; leave them where they are if they scrolled up.
@@ -76,8 +74,6 @@ function AutomationOverlay({ chat, rows, online, canSend, unavailable, close }: 
     <div className="automation-overlay-list">
     <div className="automation-overlay-heading">
       <strong>Automations</strong>
-      {hasHistory && <button type="button" aria-expanded={history} onClick={() => setHistory(value => !value)}>{history ? 'Hide history' : 'History'}</button>}
-      {!!thread.messages.length && <button type="button" disabled={sending} onClick={() => { newChat(); setHistory(false); }}>New chat</button>}
       {busy && <span className="automation-spinner" role="status"><LoaderCircle size={14} aria-hidden="true" /><span className="sr-only">{loading ? 'Loading automations' : 'Lucid is working'}</span></span>}
     </div>
     <div className="automation-overlay-rows" aria-label="Saved automations">
@@ -98,17 +94,10 @@ function AutomationOverlay({ chat, rows, online, canSend, unavailable, close }: 
     <div className="automation-overlay-chat">
     {showTranscript && <section ref={transcript} className="automation-overlay-transcript" aria-label="Automations conversation"
       onScroll={event => { const element = event.currentTarget; pinned.current = element.scrollHeight - element.scrollTop - element.clientHeight < 24; }}>
-      {history ? [...(thread.archive ?? []), thread.messages].map((messages, index) => messages.length ?
-        <div className="automation-overlay-thread" key={messages[0]!.id}>
-          {index < (thread.archive?.length ?? 0) && <small>Previous conversation</small>}
-          {messages.map(message => <div key={`${message.id}:${message.role}`} className="automation-overlay-message">
-            <small>{message.role === 'user' ? 'You' : 'Lucid'}</small>
-            {message.role === 'user' ? <div>{message.text}</div> : renderMessage(message.text)}
-          </div>)}
-        </div> : null) : thread.messages.map(message => <div key={`${message.id}:${message.role}`} className="automation-overlay-message">
-          <small>{message.role === 'user' ? 'You' : 'Lucid'}</small>
-          {message.role === 'user' ? <div>{message.text}</div> : renderMessage(message.text)}
-        </div>)}
+      {thread.messages.map(message => <div key={`${message.id}:${message.role}`} className="automation-overlay-message">
+        <small>{message.role === 'user' ? 'You' : 'Lucid'}</small>
+        {message.role === 'user' ? <div>{message.text}</div> : renderMessage(message.text)}
+      </div>)}
       {thread.pending?.text && <div className="automation-overlay-message"><small>Lucid</small>{renderMessage(thread.pending.text, true)}</div>}
       {approval && <div className="automation-overlay-approval">
         <strong>Allow {approval.toolName ?? 'this action'}?</strong>
@@ -126,8 +115,14 @@ function AutomationOverlay({ chat, rows, online, canSend, unavailable, close }: 
               event.preventDefault(); event.currentTarget.form?.requestSubmit();
             }
           }} />
-        {sending ? <button type="button" aria-label="Stop automation request" title="Stop" disabled={controlling || !online} onClick={() => void control()}><Square size={13} aria-hidden="true" /></button>
-          : <button type="submit" aria-label="Send automation request" title="Send to Lucid" disabled={!sendable}><ArrowUp size={15} aria-hidden="true" /></button>}
+        <div className="automation-overlay-toolbar">
+          <button type="button" className="automation-overlay-tool" aria-label="Clear chat" title="Clear chat"
+            disabled={sending || !thread.messages.length} onClick={clear}><Eraser size={14} aria-hidden="true" /></button>
+          {canUndoClear && <span className="automation-overlay-undo" role="status">Chat cleared<button type="button" onClick={undoClear}>Undo</button></span>}
+          <span className="automation-overlay-spacer" />
+          {sending ? <button type="button" className="automation-overlay-send" aria-label="Stop automation request" title="Stop" disabled={controlling || !online} onClick={() => void control()}><Square size={13} aria-hidden="true" /></button>
+            : <button type="submit" className="automation-overlay-send" aria-label="Send automation request" title="Send to Lucid" disabled={!sendable}><ArrowUp size={15} aria-hidden="true" /></button>}
+        </div>
       </div>
       {error ? <p role="alert">{error}</p> : sending && !online ? <p role="status">Waiting to reconnect…</p> : !sending && !canSend ? <p role="status">{unavailable}</p> : null}
       <button type="button" className="automation-overlay-close" onClick={close}>Close</button>
