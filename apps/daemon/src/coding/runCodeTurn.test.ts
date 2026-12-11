@@ -1274,6 +1274,84 @@ test('the static workflow block reaches each provider session once per version',
   }
 });
 
+test('delegation advice goes only to conversations with agent tools, once per session', async () => {
+  const repo = initRepo(), baseDir = mkdtempSync(join(tmpdir(), 'lucid-delegation-'));
+  try {
+    const seen = new Map<string, string>();
+    const workflowSessions = { seen: (s: string) => seen.get(s), record: (s: string, h: string) => void seen.set(s, h), forget: (s: string) => void seen.delete(s) };
+    const sid = encodeSession({ provider: 'claude', id: 'sid' });
+    const mcp = buildCodingMcpConfig({ apiKey: 'test', apiUrl: 'https://fixture.invalid', repos: [], repoRoots: [],
+      capabilities: { memory: true } } as unknown as DaemonConfig, baseDir);
+    let lookups = 0, agentTools: string | undefined = 'agent-1';
+    const turn = async (resume: string | undefined, extra: Record<string, unknown> = {}, events: ExecutorStreamEvent[] = [{ type: 'session', sessionId: sid }, { type: 'done', text: 'ok', sessionId: sid }], withMcp = true) => {
+      const executor = fakeExecutor([events]);
+      await runCodeTurn({ id: UUID, repoId: 'repo', prompt: 'hi', resume, queuedFollowUps: 0, ...extra } as any,
+        { ...(withMcp ? { mcp } : {}), repos: [{ id: 'repo', path: repo } as any], executor, send: () => {}, baseDir, workflowSessions,
+          agentSourceId: () => { lookups++; return agentTools; },
+          prepareWorkspace: async () => ({ path: repo, branch: 'main', mode: 'worktree' as const }) });
+      return executor.calls[0]!.userPrompt;
+    };
+    const hasAdvice = (prompt: string) => /Working with other Lucidity agents/.test(prompt);
+    const hasBlock = (prompt: string) => /Lucidity coding workflow for this checkout/.test(prompt);
+
+    const first = await turn(undefined);
+    assert.ok(hasBlock(first) && hasAdvice(first), 'a conversation with agent tools gets the advice with the block');
+    assert.equal(lookups, 1, 'the conversation scan runs once per turn');
+    const second = await turn(sid);
+    assert.equal(hasAdvice(second) || hasBlock(second), false, 'a later turn gets only the standing note');
+    assert.match(second, /workflow instructions given earlier in this session still apply/);
+
+    // A linked continuation has no agent tools. It neither carries the advice nor makes the next
+    // ordinary turn send everything again.
+    const linked = await turn(sid, { agentContinuationOf: '0190bd5e-6c3f-7abc-8def-000000002001', linkedResult: '{}' });
+    assert.equal(hasAdvice(linked) || hasBlock(linked), false);
+    assert.equal(hasAdvice(await turn(sid)) || hasBlock(await turn(sid)), false);
+
+    agentTools = undefined;
+    seen.clear();
+    const noTools = await turn(undefined);
+    assert.ok(hasBlock(noTools), 'the rest of the block still goes out');
+    assert.equal(hasAdvice(noTools), false, 'without agent tools there is nothing to delegate with');
+    assert.equal(hasAdvice(await turn(undefined, {}, undefined, false)), false, 'and none without the MCP server');
+
+    // A session that was sent the block without the advice receives it once tools appear.
+    agentTools = 'agent-1';
+    assert.ok(hasAdvice(await turn(sid)), 'the changed block is sent again');
+    assert.equal(hasAdvice(await turn(sid)), false);
+
+    assert.equal(hasAdvice(await turn(sid, {}, [{ type: 'session', sessionId: sid }, { type: 'compaction', phase: 'start' },
+      { type: 'compaction', phase: 'end' }, { type: 'done', text: 'ok', sessionId: sid }])), false);
+    assert.ok(hasAdvice(await turn(sid)), 'sent again after compaction');
+  } finally { rmSync(repo, { recursive: true, force: true }); rmSync(baseDir, { recursive: true, force: true }); }
+});
+
+test('a repository with its own orchestration file gets a pointer instead of the default advice', async () => {
+  const repo = initRepo(), baseDir = mkdtempSync(join(tmpdir(), 'lucid-delegation-'));
+  try {
+    const seen = new Map<string, string>();
+    const workflowSessions = { seen: (s: string) => seen.get(s), record: (s: string, h: string) => void seen.set(s, h), forget: (s: string) => void seen.delete(s) };
+    const mcp = buildCodingMcpConfig({ apiKey: 'test', apiUrl: 'https://fixture.invalid', repos: [], repoRoots: [],
+      capabilities: { memory: true } } as unknown as DaemonConfig, baseDir);
+    const turn = async (resume?: string) => {
+      const executor = fakeExecutor([[{ type: 'session', sessionId: 'sid' }, { type: 'done', text: 'ok', sessionId: 'sid' }]]);
+      await runCodeTurn({ id: UUID, repoId: 'repo', prompt: 'hi', resume, queuedFollowUps: 0 },
+        { mcp, repos: [{ id: 'repo', path: repo } as any], executor, send: () => {}, baseDir, workflowSessions, agentSourceId: () => 'agent-1',
+          prepareWorkspace: async () => ({ path: repo, branch: 'main', mode: 'worktree' as const }) });
+      return executor.calls[0]!.userPrompt;
+    };
+    const sid = encodeSession({ provider: 'claude', id: 'sid' });
+    assert.match(await turn(), /Working with other Lucidity agents/, 'the default applies until the repository adds a file');
+
+    mkdirSync(join(repo, '.lucidity'));
+    writeFileSync(join(repo, '.lucidity', 'orchestration.md'), '# Ours\n');
+    const pointed = await turn(sid);
+    assert.match(pointed, /\.lucidity\/orchestration\.md/);
+    assert.doesNotMatch(pointed, /Working with other Lucidity agents/, 'the pointer replaces the default');
+    assert.match(pointed, /Lucidity coding workflow for this checkout/, 'the changed block is sent again');
+    assert.doesNotMatch(await turn(sid), /\.lucidity\/orchestration\.md|Lucidity coding workflow for this checkout/, 'then only the standing note');
+  } finally { rmSync(repo, { recursive: true, force: true }); rmSync(baseDir, { recursive: true, force: true }); }
+});
+
 test('command turns keep the workflow as their system prompt and record nothing', async () => {
   const repo = initRepo();
   const baseDir = mkdtempSync(join(tmpdir(), 'lucid-wtbase-'));

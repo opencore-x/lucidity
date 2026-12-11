@@ -27,6 +27,7 @@ import { isAbortError } from '../streamDeadline.js';
 import { handoffPrompt } from '../handoff.js';
 import { decodeSession, providerErrorFields, RECALL_GUIDANCE, withCurrentContext } from '@lucidity/runtime';
 import { createHash } from 'node:crypto';
+import { delegationGuidance } from './delegationGuidance.js';
 
 /** Part of the static workflow block, delivered as user text once per provider session
  * (see staticWorkflow). Some executors bind their system prompt when a session starts, so
@@ -43,8 +44,8 @@ When the user explicitly asks to archive or delete a worktree, use Lucidity get_
 
 /** Instructions that only change when Lucidity itself changes. A per-repository workflow
  * file would be added here, so its text joins the same hash. */
-export function staticWorkflow(options: { title: boolean; summary: boolean }): { text: string; hash: string } {
-  const text = [CODING_WORKFLOW, options.title ? WORKTREE_TITLE_GUIDANCE : '', options.summary ? SUMMARY_GUIDANCE : '', RECALL_GUIDANCE]
+export function staticWorkflow(options: { title: boolean; summary: boolean; delegation?: string }): { text: string; hash: string } {
+  const text = [CODING_WORKFLOW, options.title ? WORKTREE_TITLE_GUIDANCE : '', options.summary ? SUMMARY_GUIDANCE : '', options.delegation ?? '', RECALL_GUIDANCE]
     .filter(Boolean).join('\n\n');
   return { text, hash: createHash('sha256').update(text).digest('hex') };
 }
@@ -251,11 +252,18 @@ export async function runCodeTurn(
     return turnChangeCounts(dirtyAtStart, await numstatSince(ws.path, startHead));
   };
 
-  const workflow = staticWorkflow({ title: Boolean(req.workerId && deps.mcp), summary: Boolean(deps.mcp && (req.workerId || mode === 'in-place')) });
+  // The agent tools exist only when the MCP server is given a source id, so the same answer
+  // decides whether this turn carries delegation advice. Looked up once: it scans every conversation.
+  const agentSource = deps.mcp && !review && !(req.agentContinuationOf && !(req.linkedReply && req.followUpsLeft)) ? deps.agentSourceId?.() : undefined;
+  const base = { title: Boolean(req.workerId && deps.mcp), summary: Boolean(deps.mcp && (req.workerId || mode === 'in-place')) };
+  const withDelegation = staticWorkflow({ ...base, delegation: delegationGuidance(ws.path, Boolean(deps.mcp)) });
+  const workflow = agentSource ? withDelegation : staticWorkflow(base);
   const resumed = req.resume ? workflowSessionKey(req.resume) : undefined;
   let knownWorkflow: string | undefined;
   try { knownWorkflow = resumed ? deps.workflowSessions?.seen(resumed) : undefined; } catch { /* unreadable: send it again */ }
-  const sendWorkflow = !command && (!deps.workflowSessions || knownWorkflow !== workflow.hash);
+  // A turn without agent tools gets by on a session that already holds the delegation advice, so a
+  // linked reply in between does not make the next ordinary turn send the whole block again.
+  const sendWorkflow = !command && (!deps.workflowSessions || (knownWorkflow !== workflow.hash && knownWorkflow !== withDelegation.hash));
   const turnSessions = new Set<string>();
   let compacted = false;
   const execute = async () => {
@@ -368,7 +376,7 @@ export async function runCodeTurn(
       cwd: ws.path,
       env: ws.env,
       permissionMode: review ? 'plan' : 'auto',
-      ...(review ? { readTools: ['Read', 'Glob', 'Grep'] as Array<'Read' | 'Glob' | 'Grep'> } : { mcp: deps.mcp ? scopeCodingMcpConfig(deps.mcp, req.repoId, req.agentContinuationOf && !(req.linkedReply && req.followUpsLeft) ? undefined : deps.agentSourceId?.(), turnTools) : undefined }),
+      ...(review ? { readTools: ['Read', 'Glob', 'Grep'] as Array<'Read' | 'Glob' | 'Grep'> } : { mcp: deps.mcp ? scopeCodingMcpConfig(deps.mcp, req.repoId, agentSource, turnTools) : undefined }),
       model,
       effort,
       modelPreferences: deps.modelPreferences,
