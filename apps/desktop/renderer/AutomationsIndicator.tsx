@@ -2,7 +2,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { ArrowUp, Clock, Eraser, LoaderCircle, Square, Webhook, Zap } from 'lucide-react';
 import { computerAvailability } from '@lucidity/shared';
 import type { ConnectionView } from '../src/protocol';
-import { automationScope } from '../src/automationChat';
+import { appendToDraft, automationRowPrompt, automationScope } from '../src/automationChat';
 import { acceleratorLabel, desktopCommands } from '../src/commands';
 import { api } from './api';
 import { MessageMarkdown } from './MessageMarkdown';
@@ -85,6 +85,17 @@ function AutomationOverlay({ chat, rows, online, canSend, unavailable, close }: 
     const element = transcript.current;
     if (element && pinned.current) element.scrollTop = element.scrollHeight;
   }, [thread.messages, thread.pending?.text, approval, showTranscript]);
+  const composer = useRef<HTMLTextAreaElement>(null);
+  const [focusRequest, setFocusRequest] = useState(0);
+  useEffect(() => {
+    const element = composer.current;
+    if (!focusRequest || !element) return;
+    element.focus();
+    element.setSelectionRange(element.value.length, element.value.length);
+    element.scrollTop = element.scrollHeight;
+  }, [focusRequest]);
+  /** Put a row's question in the composer for the reader to edit and send. */
+  const ask = (prompt: string) => { changeDraft(appendToDraft(thread.draft, prompt)); setFocusRequest(value => value + 1); };
   const shortcut = acceleratorLabel(desktopCommands.toggleAutomations.accelerator,
     api?.platform ?? (navigator.platform.includes('Mac') ? 'darwin' : 'linux'));
   const date = (value?: string | null) => value ? new Date(value).toLocaleString() : undefined;
@@ -95,13 +106,17 @@ function AutomationOverlay({ chat, rows, online, canSend, unavailable, close }: 
       {loading && <span className="automation-spinner" role="status"><LoaderCircle size={14} aria-hidden="true" /><span className="sr-only">Loading automations</span></span>}
     </div>
     <div className="automation-overlay-rows" aria-label="Saved automations">
-      {computerRows.map(job => <div className="automation-overlay-row" key={job.id} title={date(job.latestRun)}>
+      {computerRows.map(job => <button type="button" className="automation-overlay-row" key={job.id} title={date(job.latestRun)}
+        onClick={() => ask(automationRowPrompt(job.name, job.status))}>
         <Clock size={14} aria-hidden="true" /><span title={job.name}>{job.name}</span><small>{job.status}</small>
-      </div>)}
-      {webhookRows.map(rule => <div className="automation-overlay-row" key={rule.id} title={date(rule.lastDeliveryAt)}>
-        <Webhook size={14} aria-hidden="true" /><span title={rule.name}>{rule.name}</span>
-        <small>{!rule.hasSecret ? 'Needs secret' : !rule.verifiedAt ? 'Awaiting test' : rule.enabled ? 'Enabled' : 'Paused'}</small>
-      </div>)}
+      </button>)}
+      {webhookRows.map(rule => {
+        const status = !rule.hasSecret ? 'Needs secret' : !rule.verifiedAt ? 'Awaiting test' : rule.enabled ? 'Enabled' : 'Paused';
+        return <button type="button" className="automation-overlay-row" key={rule.id} title={date(rule.lastDeliveryAt)}
+          onClick={() => ask(automationRowPrompt(rule.name, status, 'webhook'))}>
+          <Webhook size={14} aria-hidden="true" /><span title={rule.name}>{rule.name}</span><small>{status}</small>
+        </button>;
+      })}
       {jobs && webhooks && !problems.length && !computerRows.length && !webhookRows.length && <p>No automations yet.</p>}
       {!!problems.length && <div className="automation-overlay-problems" role="status">
         {[...new Set(problems)].map(message => <p key={message}>{message}</p>)}
@@ -130,7 +145,7 @@ function AutomationOverlay({ chat, rows, online, canSend, unavailable, close }: 
     </section>}
     <form className="automation-overlay-form" onSubmit={event => { event.preventDefault(); if (sendable) { pinned.current = true; void send(); } }}>
       <div className="automation-overlay-composer">
-        <textarea aria-label="Automation request" placeholder="Create a new automation, or ask about one…" rows={4} maxLength={7600} autoFocus
+        <textarea ref={composer} aria-label="Automation request" placeholder="Create a new automation, or ask about one…" rows={4} maxLength={7600} autoFocus
           value={draft} readOnly={sending} onChange={event => changeDraft(event.currentTarget.value)}
           onKeyDown={event => {
             if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) {

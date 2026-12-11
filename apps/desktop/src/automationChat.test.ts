@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { COMPUTER_PROTOCOL } from '@lucidity/shared';
 import type { RoomClientEvent } from '@lucidity/shared/room-client';
-import { applyAutomationFrame, automationAfterClosed, automationPrompt, automationResume, automationScope, AutomationChatTransport, type AutomationThread } from './automationChat.js';
+import { appendToDraft, applyAutomationFrame, automationAfterClosed, automationPrompt, automationRowPrompt, automationResume, automationScope, AutomationChatTransport, type AutomationThread } from './automationChat.js';
 import type { HostEvent } from './protocol.js';
 import type { WorkbenchConnection } from './workbench.js';
 
@@ -84,4 +84,17 @@ test('every Automations prompt keeps Lucid on automations without refusing', () 
   assert.match(prompt, /Never refuse/);
   assert.match(prompt, /Keep signing secrets out of chat/);
   assert.ok(prompt.endsWith('\n\nhi'), 'the request itself comes last, unchanged');
+});
+
+test('a saved automation row asks about what its status shows, appending to a draft', () => {
+  assert.equal(automationRowPrompt('Backup', 'Failed'), 'Why did Backup fail, and how do I fix it?');
+  assert.equal(automationRowPrompt('Notes', 'Needs review'), 'What needs review in Notes?');
+  assert.equal(automationRowPrompt('Briefing', 'Scheduled'), 'What does Briefing do, and when does it run next?');
+  assert.equal(automationRowPrompt('Briefing', 'Paused'), 'What does Briefing do, and when does it run next?');
+  assert.equal(automationRowPrompt('Stripe', 'Needs secret', 'webhook'), 'How do I add the signing secret for Stripe?');
+  assert.equal(automationRowPrompt('Deploys', 'Awaiting test', 'webhook'), 'How do I test Deploys?');
+  assert.equal(automationRowPrompt('Deploys', 'Enabled', 'webhook'), 'What does Deploys do, and what sends it events?');
+  assert.equal(appendToDraft(undefined, 'Q'), 'Q');
+  assert.equal(appendToDraft('  ', 'Q'), 'Q');
+  assert.equal(appendToDraft('Also this\n', 'Q'), 'Also this\nQ');
 });
