@@ -18,6 +18,12 @@ The exchange between two agents is limited to three rounds. A new brief starts a
 
 A follow-up normally queues behind the worker's running turn. Pass `steer: true` to `send_agent_message` only for a change that must land before the worker finishes. When two or more messages are queued the computer turns batch mode on by itself, so workers defer full checks until the queue is empty and a "Queue empty" turn tells them to run checks and push. A worker can read its own queue with `list_queued_messages` before saying it lacks details.
 
+## Heavy jobs
+
+Builds fill the Mac mini's disk: on 11 December its data volume was at 100% with 1 GB free. Anything that compiles or installs a lot (xcodebuild, expo run, pod install, Gradle, local EAS builds, desktop packaging, full test runs across packages) goes to the owner's MacBook Pro when it answers on the same network, and the Mac mini keeps only what needs Apple Silicon or the simulator, such as running the app, the speech helper and release packaging. Check first with a short `ssh -o ConnectTimeout=5 ... true`. The MacBook is an Intel Mac, so it cannot run the app in a simulator, and node was not on its login path on 11 December (pnpm and git were). Its address and key are in the orchestrator's handoff, not in this file.
+
+The Wi-Fi drops for a minute or two and then comes back, so do not hold one SSH session across a build. Start the job detached (`nohup` or tmux) with a log file, poll with short SSH calls that retry for about five minutes before calling the machine unreachable, and copy results back with rsync, which resumes. On the Mac mini, check free space before a heavy job, stop below 10 GB, and run one at a time.
+
 ## Reviewing
 
 Read the diff and the PR body before merging. Treat a worker's "checks pass" as its own report. Where it says something was not run or has no coverage, that is the part to look at. Confirm claims against the code when a decision depends on them.
