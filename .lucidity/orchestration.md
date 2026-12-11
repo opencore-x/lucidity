@@ -4,7 +4,7 @@ How one agent (the orchestrator) runs a set of worktree agents for the owner. Th
 
 ## Roles
 
-The orchestrator briefs workers, reviews their PRs, merges verified ones, keeps the list of decisions waiting on the owner, and owns the release checklist. Workers implement one scoped job in their own worktree and open a PR. The orchestrator does small one-file edits itself instead of delegating them.
+The orchestrator briefs workers, reviews their PRs, merges verified ones, keeps the list of decisions waiting on the owner, and owns the release checklist. Workers implement one scoped job in their own worktree and open a PR. The orchestrator edits itself only when a change is one-shot and needs no visual judgement, such as a typo, a config value or a one-line fix. UI work the owner will react to goes to a worker from the first message, because it rarely stays one round: on 11 December a "small" Automations panel fix became eight rounds of feedback, all inside the orchestrator's context, while the owner waited on it. The worker owns that loop and the orchestrator relays the owner's notes, reviews and merges. If the owner gives a second round of feedback on a screen the orchestrator started editing, it hands the screen to a worker at that point.
 
 ## Briefing a worker
 
