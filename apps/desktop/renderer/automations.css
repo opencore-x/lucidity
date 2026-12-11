@@ -18,7 +18,7 @@
 }
 .automations-indicator .popover-content:has(.automation-overlay-layout[data-wide]) { width: min(720px, calc(100vw - 24px)); }
 .automation-overlay-layout { display: flex; flex: 1; flex-direction: column; min-height: 0; }
-.automation-overlay-list { display: flex; flex: 0 1 auto; flex-direction: column; min-height: 0; overflow: auto; }
+.automation-overlay-list { display: flex; flex: 0 1 auto; flex-direction: column; min-height: 0; overflow: hidden; }
 .automation-overlay-chat { display: flex; flex: none; flex-direction: column; min-height: 0; }
 .automation-overlay-layout[data-wide] {
   display: grid;
@@ -36,7 +36,7 @@
 .automation-overlay-title svg { color: var(--accent); }
 .automation-overlay-heading button, .automation-overlay-approval button { color: var(--accent); font-size: 11px; }
 .automation-overlay-heading button:disabled, .automation-overlay-approval button:disabled { opacity: .45; }
-.automation-overlay-rows { padding: 0 10px 6px; }
+.automation-overlay-rows { flex: 0 1 auto; min-height: 0; padding: 0 10px 6px; overflow: auto; }
 .automation-overlay-transcript { animation: automation-reveal .28s ease-out both; padding: 8px 12px; border-top: 1px solid var(--overlay-border); font-size: 12px; overflow-wrap: anywhere; }
 .automation-overlay-transcript small { color: var(--muted); }
 .automation-overlay-thread + .automation-overlay-thread, .automation-overlay-message + .automation-overlay-message { margin-top: 8px; }
@@ -130,3 +130,6 @@
   font-weight: 600;
 }
 .automation-overlay-form .automation-overlay-close:hover:not(:disabled) { background: var(--accent-hover); }
+.automations-trigger-icon { display: grid; place-items: center; }
+.automation-overlay-shortcut { flex: none; margin: auto 0 0; padding: 6px 12px 8px; color: var(--muted); font-size: 11px; }
+.automation-overlay-shortcut kbd { margin-right: 4px; font: inherit; color: var(--text); }

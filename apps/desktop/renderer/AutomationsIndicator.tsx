@@ -3,12 +3,14 @@ import { ArrowUp, Clock, Eraser, LoaderCircle, Square, Webhook, Zap } from 'luci
 import { computerAvailability } from '@lucidity/shared';
 import type { ConnectionView } from '../src/protocol';
 import { automationScope } from '../src/automationChat';
+import { acceleratorLabel, desktopCommands } from '../src/commands';
 import { api } from './api';
 import { MessageMarkdown } from './MessageMarkdown';
 import { Popover } from './Popover';
 import { ThinkingOrb } from './ThinkingOrb';
 import { useAutomationRows } from './useAutomationRows';
 import { useAutomationThread } from './useAutomationThread';
+import { useDesktopCommands } from './useDesktopCommands';
 import './automations.css';
 
 const ignoreFileLink = () => {};
@@ -35,8 +37,16 @@ function AutomationPanel({ connection }: { connection?: { view: ConnectionView; 
   const available = computerAvailability(view?.presence ?? null, view ? (view.connected ? 'online' : 'offline') : 'checking', 'ask');
   const chat = useAutomationThread(connection?.scope, online);
   const rows = useAutomationRows(connection?.scope);
-  return <Popover label="Automations" className="automations-indicator" showTooltip persistent
-    trigger={<Zap size={16} aria-hidden="true" />}>
+  const [open, setOpen] = useState(false);
+  const icon = useRef<HTMLSpanElement>(null);
+  useDesktopCommands(command => {
+    // Only the indicator in the visible titlebar answers; hidden accounts keep theirs mounted.
+    if (command !== 'toggleAutomations' || !icon.current?.checkVisibility()) return false;
+    setOpen(value => !value);
+    return true;
+  });
+  return <Popover label="Automations" className="automations-indicator" showTooltip persistent open={open} onOpenChange={setOpen}
+    trigger={<span ref={icon} className="automations-trigger-icon"><Zap size={16} aria-hidden="true" /></span>}>
     {close => <AutomationOverlay chat={chat} rows={rows} online={online} canSend={!!connection?.scope && available.canSend}
       unavailable={available.title} close={close} />}
   </Popover>;
@@ -75,6 +85,8 @@ function AutomationOverlay({ chat, rows, online, canSend, unavailable, close }: 
     const element = transcript.current;
     if (element && pinned.current) element.scrollTop = element.scrollHeight;
   }, [thread.messages, thread.pending?.text, approval, showTranscript]);
+  const shortcut = acceleratorLabel(desktopCommands.toggleAutomations.accelerator,
+    api?.platform ?? (navigator.platform.includes('Mac') ? 'darwin' : 'linux'));
   const date = (value?: string | null) => value ? new Date(value).toLocaleString() : undefined;
   return <div className="automation-overlay-layout" data-wide={showTranscript || undefined}>
     <div className="automation-overlay-list">
@@ -96,6 +108,7 @@ function AutomationOverlay({ chat, rows, online, canSend, unavailable, close }: 
         <button type="button" onClick={refresh}>Refresh</button>
       </div>}
     </div>
+    <p className="automation-overlay-shortcut" aria-label={`Shortcut: ${shortcut}`}><kbd>{shortcut}</kbd> to open or close</p>
     </div>
     <div className="automation-overlay-chat">
     {showTranscript && <section ref={transcript} className="automation-overlay-transcript" aria-label="Automations conversation"
