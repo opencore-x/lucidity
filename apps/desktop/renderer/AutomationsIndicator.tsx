@@ -64,15 +64,17 @@ function AutomationOverlay({ chat, rows, online, canSend, unavailable, close }: 
   const computerRows = jobs ?? [];
   const webhookRows = webhooks ?? [];
   const busy = loading || sending;
+  const showTranscript = history || !!latest || !!thread.pending?.text || !!approval || sending;
+  const lastPrompt = useMemo(() => thread.messages.filter(item => item.role === 'user').at(-1), [thread.messages]);
   const date = (value?: string | null) => value ? new Date(value).toLocaleString() : undefined;
-  return <>
+  return <div className="automation-overlay-layout" data-wide={showTranscript || undefined}>
+    <div className="automation-overlay-list">
     <div className="automation-overlay-heading">
       <strong>Automations</strong>
       {hasHistory && <button type="button" aria-expanded={history} onClick={() => setHistory(value => !value)}>{history ? 'Hide conversation' : 'Open conversation'}</button>}
       {!!thread.messages.length && <button type="button" disabled={sending} onClick={() => { newChat(); setHistory(false); }}>New chat</button>}
       {busy && <span className="automation-spinner" role="status"><LoaderCircle size={14} aria-hidden="true" /><span className="sr-only">{loading ? 'Loading automations' : 'Lucid is working'}</span></span>}
     </div>
-    <div className="automation-overlay-content">
     <div className="automation-overlay-rows" aria-label="Saved automations">
       {computerRows.map(job => <div className="automation-overlay-row" key={job.id} title={date(job.latestRun)}>
         <Clock size={14} aria-hidden="true" /><span title={job.name}>{job.name}</span><small>{job.status}</small>
@@ -87,7 +89,9 @@ function AutomationOverlay({ chat, rows, online, canSend, unavailable, close }: 
         <button type="button" onClick={refresh}>Refresh</button>
       </div>}
     </div>
-    {(history || latest || thread.pending?.text || approval) && <section className="automation-overlay-transcript" aria-label="Automations conversation">
+    </div>
+    <div className="automation-overlay-chat">
+    {showTranscript && <section className="automation-overlay-transcript" aria-label="Automations conversation">
       {history ? [...(thread.archive ?? []), thread.messages].map((messages, index) => messages.length ?
         <div className="automation-overlay-thread" key={messages[0]!.id}>
           {index < (thread.archive?.length ?? 0) && <small>Previous conversation</small>}
@@ -95,7 +99,10 @@ function AutomationOverlay({ chat, rows, online, canSend, unavailable, close }: 
             <small>{message.role === 'user' ? 'You' : 'Lucid'}</small>
             {message.role === 'user' ? <div>{message.text}</div> : renderMessage(message.text)}
           </div>)}
-        </div> : null) : !thread.pending?.text && latest && <div className="automation-overlay-message"><small>Lucid</small>{renderMessage(latest.text)}</div>}
+        </div> : null) : <>
+          {sending && lastPrompt && <div className="automation-overlay-message"><small>You</small><div>{lastPrompt.text}</div></div>}
+          {!thread.pending?.text && !sending && latest && <div className="automation-overlay-message"><small>Lucid</small>{renderMessage(latest.text)}</div>}
+        </>}
       {thread.pending?.text && <div className="automation-overlay-message"><small>Lucid</small>{renderMessage(thread.pending.text, true)}</div>}
       {approval && <div className="automation-overlay-approval">
         <strong>Allow {approval.toolName ?? 'this action'}?</strong>
@@ -104,7 +111,6 @@ function AutomationOverlay({ chat, rows, online, canSend, unavailable, close }: 
         <button type="button" disabled={controlling || !online} onClick={() => void control(false)}>Deny</button>
       </div>}
     </section>}
-    </div>
     <form className="automation-overlay-form" onSubmit={event => { event.preventDefault(); if (sendable) void send(); }}>
       <div className="automation-overlay-composer">
         <textarea aria-label="Automation request" placeholder="Ask about automations…" rows={4} maxLength={7600} autoFocus
@@ -120,5 +126,6 @@ function AutomationOverlay({ chat, rows, online, canSend, unavailable, close }: 
       {error ? <p role="alert">{error}</p> : sending && !online ? <p role="status">Waiting to reconnect…</p> : !sending && !canSend ? <p role="status">{unavailable}</p> : null}
       <button type="button" className="automation-overlay-close" onClick={close}>Close</button>
     </form>
-  </>;
+    </div>
+  </div>;
 }
