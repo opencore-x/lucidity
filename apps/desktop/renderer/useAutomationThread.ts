@@ -7,7 +7,7 @@ function readThread(key: string): AutomationThread {
   try {
     const stored = AutomationThreadSchema.safeParse(JSON.parse(localStorage.getItem(key) ?? 'null'));
     const draft = localStorage.getItem(`${key}:draft`) ?? '';
-    return { ...(stored.success ? stored.data : { messages: [] }), draft };
+    return { ...(stored.success ? stored.data : { messages: [] }), draft, error: undefined };
   } catch { /* Local storage can be unavailable. */ }
   return { messages: [] };
 }
@@ -90,5 +90,9 @@ export function useAutomationThread(scope: string | undefined, online: boolean) 
   }
 
   return { thread, approval, controlling, error: localError ?? thread.error, send, newChat, control, setLocalError,
-    changeDraft: (draft: string) => update({ ...current.current, draft }, false) };
+    changeDraft: (draft: string) => {
+      const hadError = !!current.current.error || !!localError;
+      setLocalError(undefined);
+      update({ ...current.current, draft, error: undefined }, hadError);
+    } };
 }
