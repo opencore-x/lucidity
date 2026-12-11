@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 
-/** `persistent` keeps the panel open through outside clicks, focus changes and Escape. Only the `close` callback given to a function child closes it. */
+/** `persistent` keeps the panel open through outside clicks, focus changes and Escape. Only the `close` callback given to a function child or the trigger closes it. */
 export function Popover({ label, trigger, children, className = '', showTooltip = false, persistent = false }: {
   label: string; trigger: ReactNode; children: ReactNode | ((close: () => void) => ReactNode); className?: string; showTooltip?: boolean; persistent?: boolean;
 }) {
@@ -21,7 +21,7 @@ export function Popover({ label, trigger, children, className = '', showTooltip 
       if (event.key === 'Escape' && open && !persistent) { event.stopPropagation(); setOpen(false); button.current?.focus(); }
     }}>
     <button ref={button} className="popover-trigger" aria-label={label} title={showTooltip ? undefined : label}
-      aria-expanded={open} aria-haspopup="dialog" onClick={() => setOpen(value => persistent || !value)}>{trigger}</button>
+      aria-expanded={open} aria-haspopup="dialog" onClick={() => setOpen(value => !value)}>{trigger}</button>
     {showTooltip && !open && <span className="popover-tooltip" aria-hidden="true">{label}</span>}
     {open && <div className="popover-content" role="dialog" aria-label={label}>{typeof children === 'function' ? children(() => { setOpen(false); button.current?.focus(); }) : children}</div>}
   </div>;
