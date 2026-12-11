@@ -79,7 +79,7 @@ function AutomationOverlay({ chat, rows, online, canSend, unavailable, close }: 
   return <div className="automation-overlay-layout" data-wide={showTranscript || undefined}>
     <div className="automation-overlay-list">
     <div className="automation-overlay-heading">
-      <strong>Automations</strong>
+      <strong className="automation-overlay-title"><Zap size={14} aria-hidden="true" />Automations</strong>
       {loading && <span className="automation-spinner" role="status"><LoaderCircle size={14} aria-hidden="true" /><span className="sr-only">Loading automations</span></span>}
     </div>
     <div className="automation-overlay-rows" aria-label="Saved automations">
