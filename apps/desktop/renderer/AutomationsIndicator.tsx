@@ -71,7 +71,7 @@ function AutomationOverlay({ chat, rows, online, canSend, unavailable, close }: 
     <div className="automation-overlay-list">
     <div className="automation-overlay-heading">
       <strong>Automations</strong>
-      {hasHistory && <button type="button" aria-expanded={history} onClick={() => setHistory(value => !value)}>{history ? 'Hide conversation' : 'Open conversation'}</button>}
+      {hasHistory && <button type="button" aria-expanded={history} onClick={() => setHistory(value => !value)}>{history ? 'Hide history' : 'History'}</button>}
       {!!thread.messages.length && <button type="button" disabled={sending} onClick={() => { newChat(); setHistory(false); }}>New chat</button>}
       {busy && <span className="automation-spinner" role="status"><LoaderCircle size={14} aria-hidden="true" /><span className="sr-only">{loading ? 'Loading automations' : 'Lucid is working'}</span></span>}
     </div>
@@ -100,7 +100,7 @@ function AutomationOverlay({ chat, rows, online, canSend, unavailable, close }: 
             {message.role === 'user' ? <div>{message.text}</div> : renderMessage(message.text)}
           </div>)}
         </div> : null) : <>
-          {sending && lastPrompt && <div className="automation-overlay-message"><small>You</small><div>{lastPrompt.text}</div></div>}
+          {lastPrompt && (sending || latest) && <div className="automation-overlay-message"><small>You</small><div>{lastPrompt.text}</div></div>}
           {!thread.pending?.text && !sending && latest && <div className="automation-overlay-message"><small>Lucid</small>{renderMessage(latest.text)}</div>}
         </>}
       {thread.pending?.text && <div className="automation-overlay-message"><small>Lucid</small>{renderMessage(thread.pending.text, true)}</div>}
