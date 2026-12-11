@@ -40,7 +40,13 @@ export function RepositoryRequests({ workspaces, repository, clearRepository, on
     return () => { active = false; refreshCounts.current = () => {}; clearInterval(timer); };
   }, [connection?.account?.id, connection?.auth]);
   return <>
-    <button className="repository-requests-entry" title="Repository requests" aria-label={`Repository requests, ${pending} awaiting approval`} onClick={() => { clearRepository?.(); setOpen(true); }}><span className="requests-button-icon"><Inbox size={15} aria-hidden="true" /></span><span className="requests-button-label">Requests</span><span className={`request-count${pending > 0 ? ' has-pending' : ''}`} aria-label={`${pending} awaiting approval`}>{pending}</span></button>
+    {/* Only the inbox icon until a teammate's request waits for approval; then the button opens out to say so. */}
+    <button className="repository-requests-entry" title="Team requests" aria-label={`Team requests, ${pending} awaiting approval`} onClick={() => { clearRepository?.(); setOpen(true); }}>
+      <span className="requests-button-icon"><Inbox size={15} aria-hidden="true" /></span>
+      <span className="titlebar-pill-extra" data-collapsed={pending > 0 ? undefined : true} aria-hidden="true">
+        <span className="requests-button-label">Team requests</span><span className="request-count has-pending">{pending}</span>
+      </span>
+    </button>
     {(open || repository) && connection?.account && createPortal(<RepositoryInboxDialog key={`${connection.account.id}:${repository ?? ''}`} accountId={connection.account.id} repository={repository}
       computerId={connection.presence?.computer?.id} imageDeliveryReady={connection.presence?.runtime?.features.includes('repository-request-images')} deliveryReady={connection.connected && connection.presence?.daemonConnected && connection.workReady !== false && connection.presence.runtime?.features.includes('repository-requests')} workspaces={workspaces}
       onChanged={() => refreshCounts.current()} onClose={() => { setOpen(false); clearRepository?.(); }} />, document.body)}
