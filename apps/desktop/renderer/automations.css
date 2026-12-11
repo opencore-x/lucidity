@@ -36,7 +36,7 @@
 .automation-overlay-title svg { color: var(--accent); }
 .automation-overlay-heading button, .automation-overlay-approval button { color: var(--accent); font-size: 11px; }
 .automation-overlay-heading button:disabled, .automation-overlay-approval button:disabled { opacity: .45; }
-.automation-overlay-rows { flex: 0 1 auto; min-height: 0; padding: 0 10px 6px; overflow: auto; }
+.automation-overlay-rows { flex: 0 1 auto; min-height: 0; padding: 0 8px 6px; overflow: auto; }
 .automation-overlay-transcript { animation: automation-reveal .28s ease-out both; padding: 8px 12px; border-top: 1px solid var(--overlay-border); font-size: 12px; overflow-wrap: anywhere; }
 .automation-overlay-transcript small { color: var(--muted); }
 .automation-overlay-thread + .automation-overlay-thread, .automation-overlay-message + .automation-overlay-message { margin-top: 8px; }
@@ -49,12 +49,16 @@
   display: grid;
   grid-template-columns: 14px minmax(0, 1fr) auto;
   gap: 8px;
+  width: 100%;
   min-height: 32px;
-  padding: 5px 2px;
+  padding: 5px 4px;
   align-items: center;
   border-bottom: 1px solid var(--overlay-border);
   font-size: 12px;
+  text-align: left;
 }
+.automation-overlay-row:hover:not(:disabled) { background: #ffffff0a; }
+.automation-overlay-row:focus-visible { outline-offset: -2px; }
 .automation-overlay-row:last-child { border-bottom: 0; }
 .automation-overlay-row svg { color: var(--accent); }
 .automation-overlay-row span, .automation-overlay-form p { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }

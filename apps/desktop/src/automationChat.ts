@@ -65,6 +65,19 @@ export function applyAutomationFrame(thread: AutomationThread, frame: Automation
   return { ...thread, pending: next };
 }
 
+/** The question a saved automation row puts in the composer, shaped by what the row shows. */
+export function automationRowPrompt(name: string, status: string, kind: 'job' | 'webhook' = 'job') {
+  if (kind === 'webhook') return status === 'Needs secret' ? `How do I add the signing secret for ${name}?`
+    : status === 'Awaiting test' ? `How do I test ${name}?`
+    : `What does ${name} do, and what sends it events?`;
+  return status === 'Failed' ? `Why did ${name} fail, and how do I fix it?`
+    : status === 'Needs review' ? `What needs review in ${name}?`
+    : `What does ${name} do, and when does it run next?`;
+}
+
+/** A row click adds its question to whatever is already in the composer. */
+export const appendToDraft = (draft: string | undefined, text: string) => draft?.trim() ? `${draft.replace(/\s+$/, '')}\n${text}` : text;
+
 /** Keeps the panel about automations without refusing anything else. */
 export const automationPrompt = (text: string) => [
   'You are answering in the Automations panel of Lucidity.',
