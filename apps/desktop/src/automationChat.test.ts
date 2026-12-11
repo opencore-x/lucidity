@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { COMPUTER_PROTOCOL } from '@lucidity/shared';
 import type { RoomClientEvent } from '@lucidity/shared/room-client';
-import { applyAutomationFrame, automationAfterClosed, automationResume, automationScope, AutomationChatTransport, type AutomationThread } from './automationChat.js';
+import { applyAutomationFrame, automationAfterClosed, automationPrompt, automationResume, automationScope, AutomationChatTransport, type AutomationThread } from './automationChat.js';
 import type { HostEvent } from './protocol.js';
 import type { WorkbenchConnection } from './workbench.js';
 
@@ -53,6 +53,7 @@ test('Automations uses a queued Ask with no repository and validates the paired 
   assert.equal(requests[0]?.queue, true);
   assert.equal(requests[0]?.resume, 'followup-session');
   assert.equal('repoId' in requests[0]!, false);
+  assert.equal(requests[0]?.prompt, automationPrompt('Create a signup alert'));
   receive({ type: 'frame', frame: { type: 'done', requestId: id, seq: 1, text: 'Done.' } });
   assert.equal(views[0]?.type, 'automationChat');
   view.account.id = 'bob';
@@ -72,4 +73,15 @@ test('a chat left closed for over an hour opens empty but keeps its session and 
   assert.equal(automationResume(cleared.context, now), 'session', 'the 3-day session resume is unchanged');
   const running = { ...thread, pending: { id, seq: 0, text: '' } };
   assert.equal(automationAfterClosed(running, now - 2 * 60 * 60 * 1000, now), running, 'a running request is never cleared');
+});
+
+test('every Automations prompt keeps Lucid on automations without refusing', () => {
+  const prompt = automationPrompt('hi');
+  assert.match(prompt, /Automations panel/);
+  assert.match(prompt, /Open every reply with a sentence about automations/);
+  assert.match(prompt, /existing one, creating a new one, or troubleshooting/);
+  assert.match(prompt, /greeting or an unrelated message, answer it briefly and then steer back/);
+  assert.match(prompt, /Never refuse/);
+  assert.match(prompt, /Keep signing secrets out of chat/);
+  assert.ok(prompt.endsWith('\n\nhi'), 'the request itself comes last, unchanged');
 });

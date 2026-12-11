@@ -65,6 +65,14 @@ export function applyAutomationFrame(thread: AutomationThread, frame: Automation
   return { ...thread, pending: next };
 }
 
+/** Keeps the panel about automations without refusing anything else. */
+export const automationPrompt = (text: string) => [
+  'You are answering in the Automations panel of Lucidity.',
+  'Open every reply with a sentence about automations: understanding an existing one, creating a new one, or troubleshooting one.',
+  'For a greeting or an unrelated message, answer it briefly and then steer back to what you can do with automations. Never refuse a request because it is not about automations.',
+  'Use the Lucidity automation tools for this request. Ask which repository to use if one is needed. Keep signing secrets out of chat.',
+].join(' ') + `\n\n${text}`;
+
 const target = z.object({ scope: z.string().max(512), id: z.uuidv7() });
 const sendInput = target.extend({ text: z.string().trim().min(1).max(7600), resume: z.string().min(1).max(300).optional() }).strict();
 const watchInput = target.extend({ seq: z.number().int().nonnegative() }).strict();
@@ -124,7 +132,7 @@ export class AutomationChatTransport {
     try {
       client.watchTurn(id, 0, false);
       client.send({ id, kind: 'ask', stream: true, queue: true, resume,
-        prompt: `Use the Lucidity automation tools for this request. Ask which repository to use if one is needed. Keep signing secrets out of chat.\n\n${text}` });
+        prompt: automationPrompt(text) });
     } catch (cause) { this.clear(); throw cause; }
   }
 
