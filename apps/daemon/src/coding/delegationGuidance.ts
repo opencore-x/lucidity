@@ -11,6 +11,7 @@ export const DELEGATION_GUIDANCE = `Working with other Lucidity agents (list_age
 Put everything the worker needs in the first message: the problem, the wanted behaviour, constraints and what to report back. It cannot see this chat.
 Say how to deliver: one commit per item, push once at the end, open a pull request, do not merge it. Say that if the worker is unsure what to change it carries on with the clear items and names the unclear ones in its report instead of stopping on a question.
 Reuse an idle worktree (get_worktrees) for related work instead of creating a new one.
+Make one-shot changes that need no visual judgement yourself. Send work the owner will react to on screen, such as UI, to a worker from the first message: it rarely stays one round, and the worker should own that loop while you relay the owner's notes, review and merge.
 A follow-up waits behind the worker's running turn, so send one only for something that does not depend on earlier messages. Pass steer: true only for a change that must land before the worker finishes. A worker can read what is queued for it with list_queued_messages.
 An exchange between two agents is limited to three rounds. A new brief starts a new exchange.
 Reviewing: read the diff and the pull request body yourself. Treat "checks pass" as the worker's own report and look hardest at what it says it did not run. For visual changes ask for screenshots of the changed states.
