@@ -45,3 +45,11 @@ test('Automations toggles with CmdOrCtrl+Shift+A without clashing', () => {
   assert.equal(acceleratorLabel('CmdOrCtrl+Shift+A', 'win32'), 'Ctrl+Shift+A');
   assert.equal(acceleratorLabel('CmdOrCtrl+Shift+A', 'linux'), 'Ctrl+Shift+A');
 });
+
+test('Team requests toggles with CmdOrCtrl+Shift+R', () => {
+  assert.equal(commandForKey(key('R', { metaKey: true, shiftKey: true }), 'darwin'), 'toggleRequests');
+  assert.equal(commandForKey(key('R', { ctrlKey: true, shiftKey: true }), 'linux'), 'toggleRequests');
+  assert.equal(commandForKey(key('r', { metaKey: true }), 'darwin'), undefined);
+  const view = applicationMenu('win32', () => {}).find(menu => menu.id === 'application-view');
+  assert.ok(Array.isArray(view?.submenu) && view.submenu.some(item => item.id === 'toggleRequests'));
+});
