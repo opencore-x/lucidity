@@ -30,6 +30,8 @@
   padding: 0;
   overflow: hidden;
   user-select: text;
+  /* The panel's top edge overlaps the titlebar, which would otherwise drag the window. */
+  -webkit-app-region: no-drag;
   transition: width .26s cubic-bezier(.2, .8, .2, 1);
 }
 .automations-indicator .popover-content:has(.automation-overlay-layout[data-wide]) { width: min(720px, calc(100vw - 24px)); }
