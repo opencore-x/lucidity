@@ -6,6 +6,8 @@ import type { ConnectionView, Workspace } from '../src/protocol';
 import type { RepositoryRequestAction } from '../src/repositoryRequestService';
 import { api, errorText } from './api';
 import { Popover } from './Popover';
+import { useDesktopCommands } from './useDesktopCommands';
+import { acceleratorLabel, desktopCommands } from '../src/commands';
 import { PersonButton, PersonAvatar } from './PersonButton';
 import { prepareComposerImage } from './composerImages';
 import { RequestImages } from './RequestImages';
@@ -55,6 +57,12 @@ export function RepositoryRequests({ workspaces, repository, clearRepository, on
     opener.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
     setOpen(true);
   }, [repository]);
+  useDesktopCommands(command => {
+    // Only the visible titlebar's button answers; hidden accounts keep theirs mounted.
+    if (command !== 'toggleRequests' || !accountId || !icon.current?.checkVisibility()) return false;
+    if (open) closePanel(); else changeOpen(true);
+    return true;
+  });
   const changeOpen = (next: boolean) => { if (!next || repository) clearRepository?.(); if (next) opener.current = null; setOpen(next); };
   const closePanel = () => {
     const back = opener.current?.isConnected ? opener.current : icon.current?.closest('button');
@@ -170,10 +178,11 @@ export function RepositoryInboxPanel({ accountId, computerId, deliveryReady = fa
     <button disabled={busy} onClick={() => void act({ action: 'close', id: detail.id })}>Decline</button>
     <button className="primary-button" disabled={busy || !target || !imagesReady} onClick={() => { if (target && imagesReady) void act({ action: 'approve', id: detail.id, input: { digest: detail.digest, ...(detail.images?.length ? { imageProtocol: 1 } : {}), target: { workerId: target.workerId, mode: target.mode ?? (target.workerId ? 'worktree' : 'in-place'), conversationRevision: target.conversationRevision!, expectedBranch: target.branch } } }); }}>{busy ? 'Saving…' : 'Approve & queue'}</button>
   </>;
+  const shortcut = acceleratorLabel(desktopCommands.toggleRequests.accelerator, api?.platform ?? (navigator.platform.includes('Mac') ? 'darwin' : 'linux'));
   const title = reviewing ? 'Review request' : repository ? `Requests · ${repository}` : 'Team requests';
   return <div ref={panel} className="repository-inbox requests-panel" tabIndex={-1} aria-label={title}
     onKeyDown={event => { if (event.key === 'Escape' && !event.defaultPrevented) { event.preventDefault(); event.stopPropagation(); onClose(); } }}>
-    <header><h2>{title}</h2><button type="button" className="requests-panel-close" aria-label="Close team requests" title="Close" onClick={onClose}><X size={15} aria-hidden="true" /></button></header>
+    <header><h2>{title}</h2><span className="requests-panel-shortcut" title="Open or close Team requests"><kbd>{shortcut}</kbd></span><button type="button" className="requests-panel-close" aria-label="Close team requests" title="Close" onClick={onClose}><X size={15} aria-hidden="true" /></button></header>
     <div className="requests-panel-body">
     {!reviewing && <>
     <div className="request-toolbar"><nav aria-label="Request folders">{(['inbox', 'sent', 'sharing'] as const).map(key => <button key={key} ref={key === 'sharing' ? sharingTab : undefined} aria-pressed={tab === key} disabled={busy || !data}

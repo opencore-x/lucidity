@@ -12,6 +12,7 @@ export const desktopCommands = {
   toggleInspector: { label: 'Toggle Files Panel', accelerator: 'CmdOrCtrl+Alt+B' },
   toggleTerminal: { label: 'Toggle Terminal', accelerator: 'CmdOrCtrl+`' },
   toggleAutomations: { label: 'Toggle Automations', accelerator: 'CmdOrCtrl+Shift+A' },
+  toggleRequests: { label: 'Toggle Team Requests', accelerator: 'CmdOrCtrl+Shift+R' },
   settings: { label: 'Settings…', accelerator: 'CmdOrCtrl+,' },
 } as const;
 export type DesktopCommand = keyof typeof desktopCommands;
