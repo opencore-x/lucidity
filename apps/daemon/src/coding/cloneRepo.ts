@@ -1,6 +1,7 @@
 import { spawn } from 'node:child_process';
 import type { ClonePlan } from '@lucidity/shared';
 import { assertCloneDestinationFree, isAllowedGitUrl, planClone } from './cloneDestination.js';
+import { prepareLucidityFolder } from './lucidityFolder.js';
 
 export { isAllowedGitUrl } from './cloneDestination.js';
 
@@ -17,6 +18,8 @@ export interface CloneRepoDeps {
   /** Serialize + send one wire message to the phone. */
   send: (obj: unknown) => void;
   signal?: AbortSignal;
+  /** Whether a finished clone gets its `.lucidity` folder. Absent: yes. */
+  lucidityFolder?: boolean;
 }
 
 /** Derive a filesystem-safe repo dir name from a git URL. */
@@ -63,6 +66,7 @@ export async function cloneRepo(req: CloneRequest, deps: CloneRepoDeps): Promise
   send({ type: 'delta', requestId: req.id, text: `Cloning ${plan.name}…\n` });
   const code = await gitClone(url, plan.destination, signal, text => send({ type: 'delta', requestId: req.id, text }));
   if (code !== 0) return fail(`Clone failed (git exited ${code}). Check the URL and your access.`);
+  await prepareLucidityFolder(plan.destination, { lucidityFolder: deps.lucidityFolder });
 
   send({ type: 'clone_result', requestId: req.id, repoId: plan.repoId });
   send({ type: 'done', requestId: req.id, text: `Cloned ${plan.repoId}.` });
@@ -71,12 +75,13 @@ export async function cloneRepo(req: CloneRequest, deps: CloneRepoDeps): Promise
 /** Desktop clone: preview the destination, or clone and report it once git finishes. */
 export async function cloneRepository(
   input: { source: string; root?: string; plan?: boolean },
-  deps: { roots: string[]; signal?: AbortSignal },
+  deps: { roots: string[]; signal?: AbortSignal; lucidityFolder?: boolean },
 ): Promise<{ plan: ClonePlan; cloned?: boolean }> {
   const plan = planClone(input.source, deps.roots, input.root);
   if (input.plan) return { plan };
   assertCloneDestinationFree(plan);
   const code = await gitClone(plan.url, plan.destination, deps.signal);
   if (code !== 0) throw new Error(`Clone failed (git exited ${code}). Check the address and that this computer can access the repository.`);
+  await prepareLucidityFolder(plan.destination, { lucidityFolder: deps.lucidityFolder });
   return { plan, cloned: true };
 }

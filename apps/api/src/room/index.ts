@@ -14,6 +14,7 @@ import {
   ControlDeviceProfileSchema,
   CodingActivitySnapshotSchema,
   DaemonUpdateProbeSchema,
+  describeRelayCapabilities,
   type Computer,
   type ComputerRuntime,
 } from '@lucidity/shared';
@@ -64,6 +65,8 @@ const defaultAuthenticate: RoomAuthenticator = async (c) => {
  */
 
 const registry = new RoomRegistry();
+// What this relay accepts, sent with presence so an app newer than the relay can tell what will work.
+const relayCapabilities = describeRelayCapabilities();
 let refreshPresence: ((userId: string) => Promise<void>) | undefined;
 export const refreshDevicePresence = async (userId: string) => { await refreshPresence?.(userId); };
 export const accountControlState = (userId: string) => {
@@ -233,6 +236,7 @@ export function createRoomHandler(
             ...(savedDevices ? { devices: [...new Map([...registry.controlPresence(userId, phone).devices, ...savedDevices].map(device => [device.id, device])).values()].slice(0, 32) } : {}),
             computer,
             runtime: daemonConnected ? (runtimes.get(userId) ?? null) : null,
+            relay: relayCapabilities,
           }),
         );
       } catch {
@@ -357,6 +361,7 @@ export function createRoomHandler(
               ...registry.presence(userId),
               readOnly: registry.readOnly(userId, ws),
               ...registry.controlPresence(userId, ws),
+              relay: relayCapabilities,
             }),
           );
           registry.replayTo(userId, ws);

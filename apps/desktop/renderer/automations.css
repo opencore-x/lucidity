@@ -1,43 +1,83 @@
 .automations-indicator .popover-trigger {
-  justify-content: center;
-  width: 28px;
+  align-items: stretch;
+  gap: 0;
+  min-width: 28px;
   min-height: 28px;
   padding: 0;
   border: 1px solid var(--overlay-border);
+  font-size: 12px;
 }
+.automations-indicator .popover-trigger:hover { background: var(--surface-raised); color: var(--text); }
+.automations-trigger-label { padding: 4px 7px; }
+.automations-trigger-count {
+  display: grid;
+  place-items: center;
+  min-width: 18px;
+  height: 20px;
+  margin-right: 5px;
+  padding: 0 3px;
+  border-radius: 3px;
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+}
+@media (max-width: 650px) { .titlebar:has(.mode-switcher) .automations-indicator .titlebar-pill-extra { display: none; } }
 .automations-indicator .popover-trigger[aria-expanded='true'] { color: var(--accent); }
 .automations-indicator .popover-content {
   display: flex;
   flex-direction: column;
   width: 336px;
-  max-height: min(420px, calc(100dvh - 58px));
+  max-height: calc(100dvh - 58px);
   padding: 0;
   overflow: hidden;
   user-select: text;
+  /* The panel's top edge overlaps the titlebar, which would otherwise drag the window. */
+  -webkit-app-region: no-drag;
+  transition: width .26s cubic-bezier(.2, .8, .2, 1);
 }
-.automation-overlay-heading { display: flex; align-items: center; gap: 8px; padding: 11px 12px 8px; font-size: 13px; }
+.automations-indicator .popover-content:has(.automation-overlay-layout[data-wide]) { width: min(720px, calc(100vw - 24px)); }
+.automation-overlay-layout { display: flex; flex: 1; flex-direction: column; min-height: 0; }
+.automation-overlay-list { display: flex; flex: 0 1 auto; flex-direction: column; min-height: 0; overflow: hidden; }
+.automation-overlay-chat { display: flex; flex: none; flex-direction: column; min-height: 0; }
+.automation-overlay-layout[data-wide] {
+  display: grid;
+  flex: none;
+  grid-template-columns: 280px minmax(0, 1fr);
+  height: min(560px, calc(100dvh - 60px));
+}
+.automation-overlay-layout[data-wide] .automation-overlay-list { border-right: 1px solid var(--overlay-border); }
+.automation-overlay-layout[data-wide] .automation-overlay-chat { flex: 1; }
+.automation-overlay-layout[data-wide] .automation-overlay-transcript { flex: 1; min-height: 0; border-top: 0; overflow: auto; }
+.automation-overlay-layout[data-wide] .automation-overlay-form { margin-top: auto; }
+.automation-overlay-heading { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; padding: 11px 12px 8px; font-size: 13px; }
 .automation-overlay-heading strong { margin-right: auto; }
+.automation-overlay-title { display: inline-flex; align-items: center; gap: 6px; }
+.automation-overlay-title svg { color: var(--accent); }
 .automation-overlay-heading button, .automation-overlay-approval button { color: var(--accent); font-size: 11px; }
 .automation-overlay-heading button:disabled, .automation-overlay-approval button:disabled { opacity: .45; }
-.automation-overlay-content { min-height: 0; overflow: auto; }
-.automation-overlay-rows { padding: 0 10px 6px; }
-.automation-overlay-transcript { padding: 8px 12px; border-top: 1px solid var(--overlay-border); font-size: 12px; overflow-wrap: anywhere; }
+.automation-overlay-rows { flex: 0 1 auto; min-height: 0; padding: 0 8px 6px; overflow: auto; }
+.automation-overlay-transcript { animation: automation-reveal .28s ease-out both; padding: 8px 12px; border-top: 1px solid var(--overlay-border); font-size: 12px; overflow-wrap: anywhere; }
 .automation-overlay-transcript small { color: var(--muted); }
 .automation-overlay-thread + .automation-overlay-thread, .automation-overlay-message + .automation-overlay-message { margin-top: 8px; }
 .automation-overlay-message p { margin: 3px 0; }
 .automation-overlay-message > div { white-space: pre-wrap; }
+.automation-overlay-empty { display: grid; flex: 1; place-items: center; height: 100%; min-height: 120px; color: var(--text); opacity: .1; pointer-events: none; }
+.automation-overlay-thinking { display: flex; flex-direction: column; align-items: flex-start; gap: 4px; }
 .automation-overlay-transcript pre { max-height: 80px; overflow: auto; }
 .automation-overlay-approval button { padding-right: 8px; }
 .automation-overlay-row {
   display: grid;
   grid-template-columns: 14px minmax(0, 1fr) auto;
   gap: 8px;
+  width: 100%;
   min-height: 32px;
-  padding: 5px 2px;
+  padding: 5px 4px;
   align-items: center;
   border-bottom: 1px solid var(--overlay-border);
   font-size: 12px;
+  text-align: left;
 }
+.automation-overlay-row:hover:not(:disabled) { background: #ffffff0a; }
+.automation-overlay-row:focus-visible { outline-offset: -2px; }
 .automation-overlay-row:last-child { border-bottom: 0; }
 .automation-overlay-row svg { color: var(--accent); }
 .automation-overlay-row span, .automation-overlay-form p { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -47,16 +87,18 @@
 .automation-overlay-form { flex: none; border-top: 1px solid var(--overlay-border); padding: 9px 10px 5px; }
 .automation-overlay-composer {
   display: flex;
-  align-items: flex-end;
-  gap: 6px;
+  flex-direction: column;
+  gap: 4px;
   padding: 6px;
   border: 1px solid var(--overlay-border);
   border-radius: 7px;
 }
 .automation-overlay-composer:focus-within { border-color: var(--accent); }
 .automation-overlay-composer textarea {
-  flex: 1;
+  /* A textarea scrolls, so as a flex item its minimum height is 0. Pin both composer rows. */
+  flex: none;
   min-width: 0;
+  min-height: calc(4 * 1.4em + 2px);
   padding: 1px 2px;
   resize: none;
   border: 0;
@@ -67,7 +109,21 @@
   font-size: 12px;
   line-height: 1.4;
 }
-.automation-overlay-composer button {
+.automation-overlay-toolbar { display: flex; flex: none; align-items: center; gap: 4px; min-height: 25px; }
+.automation-overlay-spacer { flex: 1; }
+.automation-overlay-tool {
+  display: grid;
+  place-items: center;
+  width: 25px;
+  height: 25px;
+  border-radius: 6px;
+  color: var(--muted);
+}
+.automation-overlay-tool:hover:not(:disabled) { background: #ffffff0a; color: var(--text); }
+.automation-overlay-tool:disabled { opacity: .4; }
+.automation-overlay-undo { display: flex; align-items: center; gap: 6px; color: var(--muted); font-size: 11px; }
+.automation-overlay-undo button { color: var(--accent); font-size: 11px; }
+.automation-overlay-composer .automation-overlay-send {
   display: grid;
   place-items: center;
   width: 25px;
@@ -76,5 +132,51 @@
   background: var(--accent);
   color: var(--overlay-surface);
 }
-.automation-overlay-composer button:disabled { opacity: .4; }
+.automation-overlay-composer .automation-overlay-send:hover:not(:disabled) { background: var(--accent); filter: brightness(1.12); }
+.automation-overlay-composer .automation-overlay-send:disabled { opacity: .4; }
 .automation-overlay-form p[role='alert'] { white-space: normal; overflow-wrap: anywhere; }
+
+.automation-overlay-heading .automation-spinner { display: grid; place-items: center; color: var(--muted); }
+.automation-spinner svg { animation: automation-spin 1s linear infinite; }
+@keyframes automation-spin { to { transform: rotate(360deg); } }
+@keyframes automation-reveal { from { opacity: 0; transform: translateX(14px); } }
+@media (prefers-reduced-motion: reduce) {
+  .automation-spinner svg, .automation-overlay-transcript { animation: none; }
+  .automations-indicator .popover-content { transition: none; }
+}
+.automation-overlay-form .automation-overlay-close {
+  width: 100%;
+  margin-top: 6px;
+  padding: 6px 0;
+  border: 1px solid transparent;
+  border-radius: 7px;
+  background: var(--accent-primary);
+  color: var(--accent-foreground);
+  font-size: 12px;
+  font-weight: 600;
+}
+.automation-overlay-form .automation-overlay-close:hover:not(:disabled) { background: var(--accent-hover); }
+.automations-trigger-icon { display: grid; flex: none; place-items: center; width: 26px; }
+.automation-overlay-shortcut { flex: none; margin: auto 0 0; padding: 6px 12px 8px; color: var(--muted); font-size: 11px; }
+.automation-overlay-shortcut kbd { margin-right: 4px; font: inherit; color: var(--text); }
+.automation-model { position: relative; min-width: 0; }
+.automation-overlay-composer .automation-model-button { gap: 6px; max-width: 190px; padding: 3px 6px; color: var(--muted); font-size: 11px; }
+.automation-overlay-composer .automation-model-button:hover:not(:disabled) { color: var(--text); }
+.automation-model-menu {
+  position: absolute;
+  bottom: calc(100% + 6px);
+  left: 0;
+  z-index: 2;
+  display: flex;
+  flex-direction: column;
+  width: 170px;
+  padding: 4px;
+  border: 1px solid var(--overlay-border);
+  border-radius: 7px;
+  background: var(--overlay-surface);
+  box-shadow: var(--overlay-shadow);
+}
+.automation-model-menu small { padding: 5px 8px 3px; color: var(--muted); font-size: 10px; }
+.automation-model-menu button { display: flex; align-items: center; justify-content: space-between; padding: 5px 8px; border-radius: 5px; color: var(--text); font-size: 12px; text-align: left; }
+.automation-model-menu button svg { color: var(--accent); }
+.automation-model-effort { text-transform: capitalize; }

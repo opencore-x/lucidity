@@ -89,6 +89,7 @@ const STREAM_EVENT_TYPES = new Set([
   'attachment',
   'decisions',
   'compaction',
+  'retry',
   'done',
   'code_result',
   'clone_result',
@@ -120,6 +121,7 @@ export type CodeHandler = (
     repoId: string;
     prompt: string;
     queuedFollowUps?: number;
+    batch?: { on: boolean; mode: 'auto' | 'on' | 'off' };
     images?: HarnessImage[];
     files?: HarnessFile[];
     videos?: string[];
@@ -247,7 +249,7 @@ function sendStreamEvent(
     send({ type: 'session', requestId, sessionId: ev.sessionId });
   else if (ev.type === 'delta')
     send({ type: 'delta', requestId, text: ev.text });
-  else if (ev.type === 'tool_call' || ev.type === 'attachment' || ev.type === 'decisions' || ev.type === 'compaction')
+  else if (ev.type === 'tool_call' || ev.type === 'attachment' || ev.type === 'decisions' || ev.type === 'compaction' || ev.type === 'retry')
     send({ ...ev, requestId });
   else
     send({
@@ -836,6 +838,7 @@ async function dispatchParsedRequest(req: HarnessRequest, deps: DispatchDeps): P
             ? handoffPrompt(req.prompt, req.handoff, { coding: false })
             : req.prompt}${attachmentContext ? `\n\n${attachmentContext}` : ''}`,
           provider: req.resume ? undefined : req.provider,
+          modelPreferences: structured ? undefined : req.modelPreferences,
           projectPlan: req.projectPlan,
           dayPlan: req.dayPlan,
           images: deps.turnLogs.runtime.images(req),
@@ -1077,6 +1080,7 @@ async function dispatchParsedRequest(req: HarnessRequest, deps: DispatchDeps): P
             prompt: req.prompt,
             ...(req.replyTo ? { replyTo: req.replyTo } : {}),
             ...(deps.turnQueue?.pendingAfter(req.id) !== undefined ? { queuedFollowUps: deps.turnQueue.pendingAfter(req.id) } : {}),
+            ...(deps.turnQueue?.batchFor(req.id) ? { batch: deps.turnQueue.batchFor(req.id) } : {}),
             images: deps.turnLogs.runtime.images(req),
             ...(req.files?.length ? { files: req.files } : {}),
             ...(req.uploadedFiles?.length ? { uploadedFiles: req.uploadedFiles } : {}),
@@ -1189,6 +1193,13 @@ export interface RoomClientHandle {
   enqueueCode(request: import('@lucidity/shared').CodeRequest): void;
   /** Cancel a queued agent turn unless it has already started. Resolves whether it was cancelled. */
   cancelQueued(id: string): Promise<boolean>;
+  /** Steer a queued agent message into the turn running in its conversation. Resolves the joined
+   * turn's ID, or undefined when nothing is running and the message stays queued. */
+  steerQueued(id: string, joining?: (activeId: string) => void): Promise<string | undefined>;
+  /** Start batch mode in a queued agent message's conversation. */
+  batchQueued(id: string): void;
+  /** Read-only view of what waits in a Code conversation's queue. */
+  waitingIn(scope: { repoId: string; workerId?: string }): ReturnType<DurableTurnQueue['waitingIn']>;
   stop(): void;
   drain(): Promise<void>;
   /**
@@ -1757,7 +1768,14 @@ export function startRoomClient(opts: RoomClientOptions): RoomClientHandle {
     if (parsed.kind !== 'code' || !(parsed.agentMessage || parsed.teamRequest || parsed.agentContinuationOf) || parsed.senderKind !== 'agent')
       throw new Error('Expected an attributed Code agent message.');
     durableQueue!.enqueue(parsed);
-  }, cancelQueued: id => durableQueue!.cancelUnstarted(id), async drain() {
+  }, cancelQueued: id => durableQueue!.cancelUnstarted(id), async steerQueued(id, joining) {
+    const activeId = durableQueue!.runningBeside(id);
+    if (!activeId) return undefined;
+    joining?.(activeId);
+    await durableQueue!.control(id, 'steer', activeId);
+    opts.workspaces?.recordQueuedSteering(activeId, id);
+    return activeId;
+  }, batchQueued: id => durableQueue!.requestBatch(id), waitingIn: scope => durableQueue!.waitingIn(scope), async drain() {
     while (pendingRequests.size) await Promise.allSettled(pendingRequests);
     await executionLanes.drain();
   } };

@@ -1,4 +1,4 @@
-import { ChatAttachmentSchema, withAttachment, applyTurnTiming, PROVIDER_ERROR_KINDS, DecisionSetSchema, withDecisions, type DecisionSet } from '@lucidity/shared';
+import { ChatAttachmentSchema, withAttachment, applyTurnTiming, PROVIDER_ERROR_KINDS, DecisionSetSchema, withDecisions, providerRetryFromFrame, type DecisionSet, type ProviderRetry } from '@lucidity/shared';
 import { sessionProvider, type HarnessImage, type WorkspaceRun, type WorkspaceSnapshot } from '@lucidity/shared';
 import type { ToolMark } from '@lucidity/shared/chat-activity';
 import type { Approval, Message, Provider, QueuedPrompt, TurnStatus } from './protocol.js';
@@ -25,6 +25,14 @@ export function insertConversationOverlays(messages: Message[], overlays: Messag
     result.push(message);
   }
   return result.concat(ordered.slice(next));
+}
+
+/** The status belongs to the running reply, but must sit after any newer transcript entries. */
+export function liveTranscriptActivity(messages: readonly Message[]) {
+  for (let index = messages.length - 1; index >= 0; index--) {
+    const message = messages[index];
+    if (message.live) return { message, inline: index === messages.length - 1 };
+  }
 }
 
 /** Runs are replaced by mergeRun when history or live frames change. Reuse the
@@ -66,6 +74,14 @@ export function mergeRun(previous: ConversationRun | undefined, incoming: Conver
     terminated: ordered.some((frame) => ['done', 'error', 'cancelled'].includes(String(frame.type))) || incoming.terminated };
 }
 
+type BatchView = NonNullable<import('./protocol.js').Workspace['batch']>;
+/** The computer's batch state for a conversation, read from its queue receipts. */
+function batchView(value: unknown): BatchView | undefined {
+  if (!value || typeof value !== 'object') return undefined;
+  const { on, mode } = value as { on?: unknown; mode?: unknown };
+  return typeof on === 'boolean' && (mode === 'auto' || mode === 'on' || mode === 'off') ? { on, mode } : undefined;
+}
+
 function userContent(run: { attachments?: import('@lucidity/shared').ChatAttachment[]; prompt: string; fileNames?: string[]; imageOnly?: boolean; imageCount?: number; imageNames?: (string | null)[]; images?: HarnessImage[] }, requestId: string, steeringId?: string) {
   if (run.attachments?.length) return { text: run.imageOnly ? '' : run.prompt, attachments: run.attachments, attachmentRequestId: requestId };
   const count = run.imageCount ?? run.images?.length ?? 0;
@@ -97,23 +113,26 @@ export function conversationView(workspaceId: string, runs: ConversationRun[], l
     provider: message.provider === 'claude' || message.provider === 'codex' ? message.provider : undefined,
     at: typeof message.at === 'number' ? message.at : undefined }));
   const queue: QueuedPrompt[] = [], approvals: Approval[] = [];
+  const linkedCompletions: Message[] = [];
   let status: TurnStatus = 'idle', error: string | undefined, activity: string | undefined;
   let providerTurnFailed = false;
   let resume: string | undefined, activeId: string | undefined, reviewRequestId: string | undefined, queuePaused = false, queueManuallyPaused = false, queueBlocked = false;
+  let batch: BatchView | undefined;
   const anchored = new Set(runs.flatMap(run => (run.steering ?? []).map(item => item.id)));
   const runsById = new Map(runs.map(run => [run.requestId, run]));
   for (const run of [...runs].sort((a, b) => a.requestId.localeCompare(b.requestId))) {
     if (run.linkedCompletion) {
       const text = run.frames.at(-1)?.text;
-      if (typeof text === 'string') messages.push({ id: `${run.requestId}:handoff-completion`, role: 'assistant', text, at: timestamp(run.requestId) });
+      if (typeof text === 'string') linkedCompletions.push({ id: `${run.requestId}:handoff-completion`, role: 'assistant', text, at: timestamp(run.requestId) });
       continue;
     }
     let text = '', state: 'queued' | 'running' | 'done' | 'failed' | 'cancelled' = 'queued';
-    let failure: string | undefined, progress: string | undefined, blocked = false, paused = false;
+    let failure: string | undefined, progress: string | undefined, blocked = false, paused = false, runBatch: BatchView | undefined;
     let failureInfo: Message['failure'];
     let providerError = false;
     let timing: import('@lucidity/shared').TurnTiming = {};
     let compacting = false;
+    let retry: ProviderRetry | undefined;
     let changes: Message['changes'];
     let queueAction: unknown, freshStart = false, interrupted = false;
     const pending = new Map<string, Approval>();
@@ -134,7 +153,7 @@ export function conversationView(workspaceId: string, runs: ConversationRun[], l
           text, tools, ...(attachments.length ? { attachments, attachmentRequestId: run.requestId } : {}), ...(decisions.length ? { decisions } : {}), provider, at: timestamp(run.requestId), live: false, canReply: run.terminated && !!text.trim() });
         segments.push({ id: `${instruction.id}:user`, role: 'user', canReply: run.terminated,
           ...userContent(instruction, run.requestId, instruction.id),
-          ...(agentHandoff ? { text: agentHandoff.message, agentHandoff } : {}), at: timestamp(instruction.id) });
+          ...(agentHandoff ? { text: agentHandoff.message, agentHandoff, steered: true } : {}), at: timestamp(instruction.id) });
         text = ''; tools = []; attachments = []; decisions = [];
       }
     };
@@ -145,6 +164,9 @@ export function conversationView(workspaceId: string, runs: ConversationRun[], l
         provider = sessionProvider(resume) ?? provider;
       }
       timing = applyTurnTiming(timing, frame);
+      // The provider is retrying until something else happens. Bookkeeping frames don't end it.
+      if (frame.type === 'retry') retry = providerRetryFromFrame(frame);
+      else if (!['queue_state', 'coding_progress', 'accepted', 'session'].includes(String(frame.type))) retry = undefined;
       if (frame.type === 'accepted') {
         const refs = ChatAttachmentSchema.array().safeParse(frame.attachments);
         if (refs.success) userAttachments = refs.data.reduce((all, attachment) => withAttachment(all, attachment), userAttachments ?? []);
@@ -163,6 +185,7 @@ export function conversationView(workspaceId: string, runs: ConversationRun[], l
         state = frame.state === 'running' ? 'running' : 'queued';
         blocked = typeof frame.blockedBy === 'string';
         paused = frame.paused === true;
+        runBatch = batchView(frame.batch) ?? runBatch;
         if (typeof frame.message === 'string') progress = frame.message;
       }
       if (frame.type === 'delta' && typeof frame.text === 'string') { text += frame.text; state = 'running'; }
@@ -211,13 +234,16 @@ export function conversationView(workspaceId: string, runs: ConversationRun[], l
     } else {
       if (run.prompt) messages.push({ id: `${run.requestId}:user`, role: 'user', canReply: run.terminated, replyTo: run.replyTo, ...userContent({ ...run, attachments: userAttachments }, run.requestId), ...(run.agentHandoff ? { text: run.agentHandoff.message, agentHandoff: run.agentHandoff } : {}), at });
       messages.push(...segments);
-      if (!waiting && queueAction !== 'steer') messages.push({ id: `${run.requestId}:reply`, role: 'assistant', text, ...(attachments.length ? { attachments, attachmentRequestId: run.requestId } : {}), ...(decisions.length ? { decisions } : {}), provider, at, ...timing, canReply: run.terminated && !!text.trim(),
+      const nothingProduced = !text && !attachments.length && !decisions.length && !tools.length && !changes;
+      if (!waiting && queueAction !== 'steer' && !(state === 'failed' && failure && nothingProduced)) messages.push({ id: `${run.requestId}:reply`, role: 'assistant', text, ...(attachments.length ? { attachments, attachmentRequestId: run.requestId } : {}), ...(decisions.length ? { decisions } : {}), provider, at, ...timing, canReply: run.terminated && !!text.trim(),
         compacting: !run.terminated && state === 'running' && compacting,
+        ...(retry && !run.terminated && state === 'running' ? { retrying: retry } : {}),
         live: !run.terminated && state === 'running', stopped: state === 'cancelled', tools, changes });
       if (failure) messages.push({ id: `${run.requestId}:error`, role: 'notice', text: failure, at, ...(failureInfo ? { failure: failureInfo, provider } : {}) });
       if (freshStart) messages.push({ id: `${run.requestId}:fresh`, role: 'notice', text: 'The provider started a new conversation without its previous session memory.', at });
     }
     if (!run.terminated && state !== 'failed' && state !== 'cancelled' && state !== 'done') {
+      if (runBatch) batch = runBatch;
       if (state === 'running') { activeId = run.requestId; activity = progress; status = pending.size ? 'needs-approval' : 'running'; }
       approvals.push(...pending.values());
     } else if (!activeId) {
@@ -227,6 +253,8 @@ export function conversationView(workspaceId: string, runs: ConversationRun[], l
     }
   }
   if (queue.length && !activeId && !queuePaused) status = 'running';
-  return { messages, queue, approvals, status, error, activity, resume, activeId, reviewRequestId, queuePaused, queueManuallyPaused, queueBlocked,
+  return { messages: linkedCompletions.length ? insertConversationOverlays(messages, linkedCompletions) : messages,
+    queue, approvals, status, error, activity, resume, activeId, reviewRequestId, queuePaused, queueManuallyPaused, queueBlocked,
+    ...(batch ? { batch } : {}),
     providerTurnFailed: status === 'failed' && providerTurnFailed };
 }

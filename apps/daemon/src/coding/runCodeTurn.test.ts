@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { AgentExecutor, ExecutorRunInput, ExecutorStreamEvent } from '@lucidity/runtime';
 import { encodeSession, ProviderError, ProviderRouter } from '@lucidity/runtime';
-import { runCodeTurn } from './runCodeTurn.js';
+import { queueStatus, runCodeTurn } from './runCodeTurn.js';
 import { buildCodingMcpConfig } from '../mcp/config.js';
 import type { DaemonConfig } from '../config.js';
 import { RuntimeStore } from '../runtimeStore.js';
@@ -1097,6 +1097,13 @@ test('title suggestions use the current coding turn without appearing in chat or
       { type: 'delta', text: 'Fixed.' }, { type: 'done', text: 'Fixed.', sessionId: 'session' },
     ];
     const executor = fakeExecutor([events, events]);
+    const published: Array<{ title: string; summary: string }> = [];
+    const stream = executor.runStream!.bind(executor);
+    executor.runStream = (input) => {
+      const file = JSON.parse(readFileSync(input.mcp!.configPath, 'utf8')).mcpServers.lucidity.env.LUCIDITY_TURN_IDS_FILE;
+      published.push(JSON.parse(readFileSync(file, 'utf8')));
+      return stream(input);
+    };
     const configPath = join(baseDir, 'mcp.json');
     writeFileSync(configPath, JSON.stringify({ mcpServers: { lucidity: { env: { LUCIDITY_WORKTREE_TOOLS: '1', LUCIDITY_RECALL_CONFIG_PATH: '' } } } }));
     const frames: any[] = [];
@@ -1107,7 +1114,10 @@ test('title suggestions use the current coding turn without appearing in chat or
     assert.equal(executor.calls.length, 1);
     assert.match(executor.calls[0]!.userPrompt, /quietly call suggest_worktree_title/);
     const env = JSON.parse(readFileSync(executor.calls[0]!.mcp!.configPath, 'utf8')).mcpServers.lucidity.env;
-    assert.equal(env.LUCIDITY_TITLE_REQUEST_ID, UUID);
+    assert.equal(env.LUCIDITY_TITLE_TOOLS, '1');
+    assert.equal(env.LUCIDITY_SUMMARY_TOOLS, '1');
+    assert.deepEqual(published[0], { title: UUID, summary: UUID });
+    assert.deepEqual(JSON.parse(readFileSync(env.LUCIDITY_TURN_IDS_FILE, 'utf8')), { title: '', summary: '' }, 'finished turns clear their ids');
     assert.equal(frames.some(frame => frame.name?.includes('suggest_worktree_title')), false);
     assert.equal(frames.filter(frame => frame.type === 'tool_call').length, 2);
     assert.equal(frames.find(frame => frame.type === 'done')?.text, 'Fixed.');
@@ -1117,10 +1127,38 @@ test('title suggestions use the current coding turn without appearing in chat or
     assert.match(executor.calls[1]!.userPrompt, /quietly call get_summary_context/);
     assert.match(executor.calls[1]!.userPrompt, /Current plan data: none/);
     const mainEnv = JSON.parse(readFileSync(executor.calls[1]!.mcp!.configPath, 'utf8')).mcpServers.lucidity.env;
-    assert.equal(mainEnv.LUCIDITY_SUMMARY_REQUEST_ID, UUID);
-    assert.equal(mainEnv.LUCIDITY_TITLE_REQUEST_ID, '');
+    assert.equal(mainEnv.LUCIDITY_SUMMARY_TOOLS, '1');
+    assert.equal(mainEnv.LUCIDITY_TITLE_TOOLS, '');
+    assert.deepEqual(published[1], { title: '', summary: UUID });
     assert.equal(frames.some(frame => /get_summary_context|update_summary/.test(frame.name ?? '')), false);
-    assert.equal(JSON.parse(readFileSync(configPath, 'utf8')).mcpServers.lucidity.env.LUCIDITY_TITLE_REQUEST_ID, undefined, 'the worker scope never mutates the base config');
+    assert.equal(JSON.parse(readFileSync(configPath, 'utf8')).mcpServers.lucidity.env.LUCIDITY_TITLE_TOOLS, undefined, 'the worker scope never mutates the base config');
+  } finally { rmSync(repo, { recursive: true, force: true }); rmSync(baseDir, { recursive: true, force: true }); }
+});
+
+test('a worktree conversation keeps one MCP configuration while each turn publishes its own ids', async () => {
+  const repo = initRepo(), baseDir = mkdtempSync(join(tmpdir(), 'lucid-stable-mcp-'));
+  try {
+    const done = [{ type: 'done' as const, text: 'Done.', sessionId: 'session' }];
+    const executor = fakeExecutor([done, done, done]);
+    const published: Array<{ title: string; summary: string }> = [];
+    const stream = executor.runStream!.bind(executor);
+    executor.runStream = (input) => {
+      const env = JSON.parse(readFileSync(input.mcp!.configPath, 'utf8')).mcpServers.lucidity.env;
+      published.push(JSON.parse(readFileSync(env.LUCIDITY_TURN_IDS_FILE, 'utf8')));
+      return stream(input);
+    };
+    const mcp = buildCodingMcpConfig({ apiKey: 'test', apiUrl: 'https://fixture.invalid', repos: [], repoRoots: [],
+      capabilities: { memory: true } } as unknown as DaemonConfig, baseDir);
+    const deps = { mcp, repos: [{ id: 'repo', path: repo }], executor, send: () => {}, baseDir,
+      prepareWorkspace: async () => ({ path: repo, branch: 'main', mode: 'worktree' as const }) };
+    const ids = ['0190bd5e-6c3f-7abc-8def-000000002001', '0190bd5e-6c3f-7abc-8def-000000002002'];
+    for (const id of ids) await runCodeTurn({ id, workerId: UUID, repoId: 'repo', prompt: 'Keep going' }, deps);
+    await runCodeTurn({ id: '0190bd5e-6c3f-7abc-8def-000000002003', workerId: UUID, repoId: 'repo', prompt: '/compact', resume: 'session' }, deps);
+    const [first, second, command] = executor.calls.map(call => call.mcp!.configPath);
+    assert.equal(first, second, 'a changed configuration would close the warm provider session');
+    assert.equal(first, command, 'a command turn must not change it either');
+    assert.deepEqual(published, [{ title: ids[0], summary: ids[0] }, { title: ids[1], summary: ids[1] }, { title: '', summary: '' }],
+      'a command turn has no title or summary id, so those tools refuse it');
   } finally { rmSync(repo, { recursive: true, force: true }); rmSync(baseDir, { recursive: true, force: true }); }
 });
 
@@ -1168,4 +1206,166 @@ test('an attach_file result is bound to the turn before any device hears about i
     assert.deepEqual(sent.find((m) => m.type === 'attachment'), { type: 'attachment', requestId: UUID, attachment });
     assert.equal(sent.some((m) => m.type === 'error'), false);
   } finally { rmSync(repo, { recursive: true, force: true }); }
+});
+
+test('queue status tells the agent whether batch mode is on and who set it', () => {
+  assert.match(queueStatus(2, { on: true, mode: 'auto' }), /^Queue status at this turn's start: 2 pending.*Batch mode is on \(started automatically\)\. When the last queued message has finished, Lucidity sends "Queue empty, run full checks and push\." as its own turn.*\nBatch mode is on: more messages are queued/s);
+  assert.match(queueStatus(1, { on: true, mode: 'auto' }, 'Push only on Fridays.'), /\nPush only on Fridays\.$/);
+  assert.match(queueStatus(0, { on: true, mode: 'on' }), /Batch mode is on \(set by the owner\)/);
+  assert.match(queueStatus(3, { on: false, mode: 'off' }), /Batch mode is off, set by the owner: validate and commit as usual\./);
+  assert.match(queueStatus(0, { on: false, mode: 'auto' }), /Batch mode is off: validate/);
+  assert.match(queueStatus(1), /If queue-based batch mode is on/, 'older queues without batch state keep the previous wording');
+  assert.match(queueStatus(2, undefined, undefined, true), /Read them with list_queued_messages/);
+  assert.doesNotMatch(queueStatus(0, undefined, undefined, true), /list_queued_messages/, 'nothing to read');
+  assert.doesNotMatch(queueStatus(2), /list_queued_messages/, 'no tools, no pointer');
+});
+
+test('the static workflow block reaches each provider session once per version', async () => {
+  const repo = initRepo();
+  const baseDir = mkdtempSync(join(tmpdir(), 'lucid-wtbase-'));
+  try {
+    const seen = new Map<string, string>();
+    const workflowSessions = { seen: (s: string) => seen.get(s), record: (s: string, h: string) => void seen.set(s, h), forget: (s: string) => void seen.delete(s) };
+    const sid = encodeSession({ provider: 'claude', id: 'sid', model: 'opus' });
+    const turn = async (resume: string | undefined, events: ExecutorStreamEvent[]) => {
+      const executor = fakeExecutor([events]);
+      await runCodeTurn({ id: UUID, repoId: 'osm', prompt: 'hi', resume, queuedFollowUps: 0 },
+        { repos: [{ id: 'osm', path: repo } as any], executor, send: () => {}, baseDir, workflowSessions });
+      return executor.calls[0]!.userPrompt;
+    };
+    const done = (sessionId: string): ExecutorStreamEvent[] => [{ type: 'session', sessionId }, { type: 'done', text: 'ok', sessionId }];
+    const hasBlock = (prompt: string) => /Lucidity coding workflow for this checkout/.test(prompt) && /Preserve pre-existing work/.test(prompt);
+
+    const first = await turn(undefined, done(sid));
+    assert.ok(hasBlock(first), 'a fresh start sends the block');
+    assert.match(first, /Queue status at this turn's start: 0/);
+
+    const second = await turn(sid, done(sid));
+    assert.equal(hasBlock(second), false, 'a resumed session that has this version gets no block');
+    assert.match(second, /workflow instructions given earlier in this session still apply/);
+    assert.match(second, /Queue status at this turn's start: 0[\s\S]*User request:\nhi/, 'per-turn context stays');
+
+    const otherModel = encodeSession({ provider: 'claude', id: 'sid', model: 'sonnet' });
+    assert.equal(hasBlock(await turn(otherModel, done(otherModel))), false, 'a model change keeps the same session');
+
+    seen.set('claude:sid', 'an-older-version');
+    assert.ok(hasBlock(await turn(sid, done(sid))), 'a changed block is sent again');
+    assert.equal(hasBlock(await turn(sid, done(sid))), false);
+
+    assert.ok(hasBlock(await turn(undefined, done(sid))), 'freshStart without a resume handle sends it again');
+
+    // The provider answered on a different session than the one resumed (a dead handle or a
+    // provider fallback): that session never saw the block, so the next turn sends it.
+    const healed = encodeSession({ provider: 'codex', id: 'new-thread' });
+    assert.equal(hasBlock(await turn(sid, done(healed))), false);
+    assert.equal(seen.has('codex:new-thread'), false);
+    assert.ok(hasBlock(await turn(healed, done(healed))), 'the retried session receives it on its next turn');
+
+    assert.equal(hasBlock(await turn(sid, [{ type: 'session', sessionId: sid }, { type: 'compaction', phase: 'start' },
+      { type: 'compaction', phase: 'end' }, { type: 'done', text: 'ok', sessionId: sid }])), false);
+    assert.ok(hasBlock(await turn(sid, done(sid))), 'a compacted session receives it again');
+
+    const failed = encodeSession({ provider: 'claude', id: 'failed' });
+    assert.ok(hasBlock(await turn(failed, [{ type: 'session', sessionId: failed }])));
+    assert.ok(hasBlock(await turn(failed, done(failed))), 'an unfinished turn does not count as delivered');
+  } finally {
+    rmSync(repo, { recursive: true, force: true });
+    rmSync(baseDir, { recursive: true, force: true });
+  }
+});
+
+test('delegation advice goes only to conversations with agent tools, once per session', async () => {
+  const repo = initRepo(), baseDir = mkdtempSync(join(tmpdir(), 'lucid-delegation-'));
+  try {
+    const seen = new Map<string, string>();
+    const workflowSessions = { seen: (s: string) => seen.get(s), record: (s: string, h: string) => void seen.set(s, h), forget: (s: string) => void seen.delete(s) };
+    const sid = encodeSession({ provider: 'claude', id: 'sid' });
+    const mcp = buildCodingMcpConfig({ apiKey: 'test', apiUrl: 'https://fixture.invalid', repos: [], repoRoots: [],
+      capabilities: { memory: true } } as unknown as DaemonConfig, baseDir);
+    let lookups = 0, agentTools: string | undefined = 'agent-1';
+    const turn = async (resume: string | undefined, extra: Record<string, unknown> = {}, events: ExecutorStreamEvent[] = [{ type: 'session', sessionId: sid }, { type: 'done', text: 'ok', sessionId: sid }], withMcp = true) => {
+      const executor = fakeExecutor([events]);
+      await runCodeTurn({ id: UUID, repoId: 'repo', prompt: 'hi', resume, queuedFollowUps: 0, ...extra } as any,
+        { ...(withMcp ? { mcp } : {}), repos: [{ id: 'repo', path: repo } as any], executor, send: () => {}, baseDir, workflowSessions,
+          agentSourceId: () => { lookups++; return agentTools; },
+          prepareWorkspace: async () => ({ path: repo, branch: 'main', mode: 'worktree' as const }) });
+      return executor.calls[0]!.userPrompt;
+    };
+    const hasAdvice = (prompt: string) => /Working with other Lucidity agents/.test(prompt);
+    const hasBlock = (prompt: string) => /Lucidity coding workflow for this checkout/.test(prompt);
+
+    const first = await turn(undefined);
+    assert.ok(hasBlock(first) && hasAdvice(first), 'a conversation with agent tools gets the advice with the block');
+    assert.equal(lookups, 1, 'the conversation scan runs once per turn');
+    const second = await turn(sid);
+    assert.equal(hasAdvice(second) || hasBlock(second), false, 'a later turn gets only the standing note');
+    assert.match(second, /workflow instructions given earlier in this session still apply/);
+
+    // A linked continuation has no agent tools. It neither carries the advice nor makes the next
+    // ordinary turn send everything again.
+    const linked = await turn(sid, { agentContinuationOf: '0190bd5e-6c3f-7abc-8def-000000002001', linkedResult: '{}' });
+    assert.equal(hasAdvice(linked) || hasBlock(linked), false);
+    assert.equal(hasAdvice(await turn(sid)) || hasBlock(await turn(sid)), false);
+
+    agentTools = undefined;
+    seen.clear();
+    const noTools = await turn(undefined);
+    assert.ok(hasBlock(noTools), 'the rest of the block still goes out');
+    assert.equal(hasAdvice(noTools), false, 'without agent tools there is nothing to delegate with');
+    assert.equal(hasAdvice(await turn(undefined, {}, undefined, false)), false, 'and none without the MCP server');
+
+    // A session that was sent the block without the advice receives it once tools appear.
+    agentTools = 'agent-1';
+    assert.ok(hasAdvice(await turn(sid)), 'the changed block is sent again');
+    assert.equal(hasAdvice(await turn(sid)), false);
+
+    assert.equal(hasAdvice(await turn(sid, {}, [{ type: 'session', sessionId: sid }, { type: 'compaction', phase: 'start' },
+      { type: 'compaction', phase: 'end' }, { type: 'done', text: 'ok', sessionId: sid }])), false);
+    assert.ok(hasAdvice(await turn(sid)), 'sent again after compaction');
+  } finally { rmSync(repo, { recursive: true, force: true }); rmSync(baseDir, { recursive: true, force: true }); }
+});
+
+test('a repository with its own orchestration file gets a pointer instead of the default advice', async () => {
+  const repo = initRepo(), baseDir = mkdtempSync(join(tmpdir(), 'lucid-delegation-'));
+  try {
+    const seen = new Map<string, string>();
+    const workflowSessions = { seen: (s: string) => seen.get(s), record: (s: string, h: string) => void seen.set(s, h), forget: (s: string) => void seen.delete(s) };
+    const mcp = buildCodingMcpConfig({ apiKey: 'test', apiUrl: 'https://fixture.invalid', repos: [], repoRoots: [],
+      capabilities: { memory: true } } as unknown as DaemonConfig, baseDir);
+    const turn = async (resume?: string) => {
+      const executor = fakeExecutor([[{ type: 'session', sessionId: 'sid' }, { type: 'done', text: 'ok', sessionId: 'sid' }]]);
+      await runCodeTurn({ id: UUID, repoId: 'repo', prompt: 'hi', resume, queuedFollowUps: 0 },
+        { mcp, repos: [{ id: 'repo', path: repo } as any], executor, send: () => {}, baseDir, workflowSessions, agentSourceId: () => 'agent-1',
+          prepareWorkspace: async () => ({ path: repo, branch: 'main', mode: 'worktree' as const }) });
+      return executor.calls[0]!.userPrompt;
+    };
+    const sid = encodeSession({ provider: 'claude', id: 'sid' });
+    assert.match(await turn(), /Working with other Lucidity agents/, 'the default applies until the repository adds a file');
+
+    mkdirSync(join(repo, '.lucidity'));
+    writeFileSync(join(repo, '.lucidity', 'orchestration.md'), '# Ours\n');
+    const pointed = await turn(sid);
+    assert.match(pointed, /\.lucidity\/orchestration\.md/);
+    assert.doesNotMatch(pointed, /Working with other Lucidity agents/, 'the pointer replaces the default');
+    assert.match(pointed, /Lucidity coding workflow for this checkout/, 'the changed block is sent again');
+    assert.doesNotMatch(await turn(sid), /\.lucidity\/orchestration\.md|Lucidity coding workflow for this checkout/, 'then only the standing note');
+  } finally { rmSync(repo, { recursive: true, force: true }); rmSync(baseDir, { recursive: true, force: true }); }
+});
+
+test('command turns keep the workflow as their system prompt and record nothing', async () => {
+  const repo = initRepo();
+  const baseDir = mkdtempSync(join(tmpdir(), 'lucid-wtbase-'));
+  try {
+    const recorded: string[] = [];
+    const executor = fakeExecutor([[{ type: 'done', text: 'Compacted', sessionId: 'sid' }]]);
+    await runCodeTurn({ id: UUID, repoId: 'osm', prompt: '/compact', resume: 'sid' },
+      { repos: [{ id: 'osm', path: repo } as any], executor, send: () => {}, baseDir,
+        workflowSessions: { seen: () => undefined, record: s => void recorded.push(s), forget: () => {} } });
+    assert.equal(executor.calls[0]!.userPrompt, '/compact');
+    assert.match(executor.calls[0]!.systemPrompt ?? '', /Lucidity coding workflow for this checkout/);
+    assert.deepEqual(recorded, []);
+  } finally {
+    rmSync(repo, { recursive: true, force: true });
+    rmSync(baseDir, { recursive: true, force: true });
+  }
 });

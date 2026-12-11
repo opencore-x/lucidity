@@ -7,11 +7,11 @@ import { join } from 'node:path';
 import { uuidv7 } from 'uuidv7';
 import { HarnessRequestSchema, type CodeRequest } from '@lucidity/shared';
 import { encodeSession } from '@lucidity/runtime';
-import { AgentMessages } from './agentMessages.js';
+import { AgentMessages, REPORT_FOOTER, asksForReportShape } from './agentMessages.js';
 import { WorkspaceRegistry } from './workspaceRegistry.js';
 import { RuntimeStore } from '../runtimeStore.js';
 import { TurnLogStore } from '../turnLog.js';
-import { DurableTurnQueue } from '../room/turnQueue.js';
+import { DurableTurnQueue, QUEUE_EMPTY_MARKER } from '../room/turnQueue.js';
 import { LaneQueue } from '../queue.js';
 import { WorkAdmission } from '../updates/admission.js';
 import { ConversationRecall } from '../recall/conversations.js';
@@ -36,6 +36,7 @@ function fixture(t: TestContext) {
   const admission = new WorkAdmission();
   admission.resume();
   const calls: CodeRequest[] = [];
+  const steered: { targetId: string; prompt: string }[] = [];
   const queues: DurableTurnQueue[] = [];
   let account = 'owner', allowInPlace = true, blockContinuation = false;
   let settings = { provider: 'claude' as const, model: 'opus', effort: 'high',
@@ -53,18 +54,28 @@ function fixture(t: TestContext) {
     identity: () => identity(),
     executionSettings: (_target, initial) => ({ ...settings, provider: initial?.provider ?? settings.provider,
       model: initial?.provider === 'codex' ? 'gpt-fixture' : settings.model }),
-    models: () => discover(), cancel: id => queue.cancelUnstarted(id),
+    models: () => discover(), cancel: id => queue.cancelUnstarted(id), batch: id => queue.requestBatch(id),
+    waiting: scope => queue.waitingIn(scope),
+    steer: async (id, joining) => {
+      const active = queue.runningBeside(id);
+      if (!active) return undefined;
+      joining(active);
+      await queue.control(id, 'steer', active);
+      registry.recordQueuedSteering(active, id);
+      return active;
+    },
     allowInPlace: () => allowInPlace, enqueue: request => {
       if (request.agentContinuationOf && blockContinuation) throw Error('Queue temporarily unavailable');
       queue.enqueue(HarnessRequestSchema.parse(request) as Extract<ReturnType<typeof HarnessRequestSchema.parse>, { kind: 'code' }>);
     } });
   const start = () => {
     queue = new DurableTurnQueue({ dir: logs.queueDirectory(), logs, lanes: new LaneQueue(), admission,
-      sendRaw: () => {}, execute: async request => {
+      sendRaw: () => {}, steer: async (targetId, prompt) => { steered.push({ targetId, prompt }); }, execute: async request => {
         assert.equal(request.kind, 'code');
         const initial = await service.prepareExecution(request as CodeRequest);
         if (initial) registry.initializeAgentSettings(request as CodeRequest, initial);
-        calls.push(request as CodeRequest);
+        // Queue-empty markers after a batch are the queue's own turns, covered in turnQueue.test.ts.
+        if (request.prompt !== QUEUE_EMPTY_MARKER) calls.push(request as CodeRequest);
         await execute(request as CodeRequest);
       } });
     queues.push(queue); return queue;
@@ -73,7 +84,7 @@ function fixture(t: TestContext) {
   t.after(() => { queues.forEach(q => q.stop()); logs.runtime.close(); rmSync(root, { recursive: true, force: true }); });
   const ids = repos.map(repo => service.sourceFor({ repoId: repo.id, mode: 'in-place' })!);
   const send = { action: 'send', sourceId: ids[0]!, targetId: ids[1]!, requestId: uuidv7(), message: 'Review the committed change.' };
-  return { service, registry, logs, ids, send, calls, requests, repos, admission, start, root,
+  return { service, registry, logs, ids, send, calls, steered, requests, repos, admission, start, root,
     queue: () => queue, allowlistReads: () => allowlistReads,
     blockContinuation: (value: boolean) => { blockContinuation = value; },
     setExecute: (handler: typeof execute) => { execute = handler; },
@@ -598,6 +609,61 @@ test('canonical scoped handoffs preserve source metadata and bind retries to the
   await assert.rejects(f.service.command({ ...send, context: { ...context, unrecognized: 'must not silently discard' } }));
 });
 
+test('a delegated request asks for a short report without changing its message, id or retries', async t => {
+  const f = fixture(t); await f.admission.pause();
+  await f.service.command(f.send);
+  const saved = f.logs.runtime.command(f.send.requestId) as CodeRequest;
+  assert.equal(saved.id, f.send.requestId);
+  assert.equal(saved.agentMessage?.message, f.send.message, 'the recorded original stays as sent');
+  assert.ok(saved.prompt.includes(REPORT_FOOTER), 'the footer reaches the worker');
+  assert.match(REPORT_FOOTER, /about 150 words[\s\S]*owner also told me[\s\S]*PR numbers[\s\S]*did and did not check/);
+  assert.equal(REPORT_FOOTER.trim().split('\n').length, 2, 'two short lines');
+  assert.ok(saved.prompt.indexOf(REPORT_FOOTER) < saved.prompt.lastIndexOf('{"version":1'), 'the handoff packet is still the last line');
+  assert.equal(JSON.parse(saved.prompt.split('\n').at(-1)!).message, f.send.message, 'and carries the original message');
+  assert.equal(saved.prompt.split(REPORT_FOOTER).length - 1, 1, 'once');
+
+  // The same id and the same message is still accepted, and it does not queue a second turn.
+  assert.equal((await f.service.command(f.send)).status, 'queued');
+  assert.deepEqual(f.logs.runtime.command(f.send.requestId), saved, 'the stored request is untouched by the retry');
+  await assert.rejects(f.service.command({ ...f.send, message: f.send.message + ' Also deploy.' }), /already belongs/);
+  await assert.rejects(f.service.command({ ...f.send, message: `${f.send.message}\n${REPORT_FOOTER}` }), /already belongs/,
+    'the footer is not part of what a retry is compared with');
+});
+
+test('a brief that already asks for a report shape, or leaves no room for the footer, is sent as written', async t => {
+  const f = fixture(t); await f.admission.pause();
+  const shaped = { ...f.send, requestId: uuidv7(), message: 'Review the change. Final reply: about 80 words, PR number first.' };
+  await f.service.command(shaped);
+  assert.equal((f.logs.runtime.command(shaped.requestId) as CodeRequest).prompt.includes(REPORT_FOOTER), false);
+
+  const plain = (message: string) => ({ ...f.send, requestId: uuidv7(), message });
+  const baseline = plain('x');
+  await f.service.command(baseline);
+  const bare = (f.logs.runtime.command(baseline.requestId) as CodeRequest).prompt.length - REPORT_FOOTER.length;
+  assert.ok(bare + REPORT_FOOTER.length < 7000, 'the fixture packet leaves room for padding');
+  // Fits without the footer, would not with it.
+  const tight = plain('x'.repeat(8000 - bare - 20));
+  await f.service.command(tight);
+  const stored = f.logs.runtime.command(tight.requestId) as CodeRequest;
+  assert.equal(stored.prompt.includes(REPORT_FOOTER), false, 'dropped rather than refusing the brief');
+  assert.ok(stored.prompt.length <= 8000 && stored.prompt.length > 7900);
+  // Still refused when the brief itself is too long, footer or not.
+  await assert.rejects(f.service.command(plain('x'.repeat(6000))), /nothing was queued/);
+
+  const roomy = plain('x'.repeat(8000 - bare - REPORT_FOOTER.length - 20));
+  await f.service.command(roomy);
+  assert.ok((f.logs.runtime.command(roomy.requestId) as CodeRequest).prompt.includes(REPORT_FOOTER));
+});
+
+test('only a sentence that is about the reply and its shape counts as asking for one', () => {
+  for (const text of ['Final reply: about 150 words.', 'Report back, starting with the PR number.', 'The reply begins with one line on risks',
+    'Answer in 3 sentences', 'Please keep the summary format short.'])
+    assert.equal(asksForReportShape(text), true, text);
+  for (const text of ['Change these 3 lines in the parser.', 'Report the PR number when done.', 'Make the format of dates consistent.', '', undefined,
+    'Use a one-line fix.'])
+    assert.equal(asksForReportShape(text), false, String(text));
+});
+
 test('dispatch and runtime receipts retain attribution, provenance and independent durable settings', async t => {
   const f = fixture(t); await f.admission.pause();
   await assert.rejects(f.service.command({ ...f.send, dispatch: { resolved: 'forged' } }));
@@ -936,4 +1002,88 @@ test('reading the reply does not drop a next action the person authorized', asyn
   f.linkCompletions(() => {});
   await until(() => f.calls.some(call => call.agentContinuationOf === f.send.requestId));
   assert.equal(f.calls.find(call => call.agentContinuationOf)?.prompt, 'Inspect the lockfile locally.');
+});
+
+test('a steered message joins the running turn, is labelled, and is answered by that turn', async t => {
+  const f = fixture(t);
+  f.linkCompletions(() => {});
+  let release!: () => void;
+  const running = new Promise<void>(resolve => { release = resolve; });
+  const active = { id: uuidv7(), kind: 'code' as const, senderKind: 'human' as const, repoId: f.repos[1]!.id,
+    mode: 'in-place' as const, prompt: 'Polish the sidebar', stream: true, queue: true };
+  f.setExecute(async request => {
+    if (request.id === active.id) await running;
+    f.logs.append(request.id, { type: 'done', text: request.id === active.id ? 'Sidebar fixed, spacing too.' : 'Noted', sessionId: 'claude-session' });
+  });
+  f.queue().enqueue(active);
+  await until(() => f.calls.some(call => call.id === active.id));
+  try {
+    const receipt = await f.service.command({ ...f.send, message: 'Also fix the spacing.', steer: true }) as any;
+    assert.equal(receipt.status, 'steered');
+    assert.equal(receipt.steeredInto, active.id);
+    assert.equal(f.steered.length, 1);
+    assert.equal(f.steered[0]!.targetId, active.id);
+    assert.match(f.steered[0]!.prompt, /Also fix the spacing\./);
+    const run = (await f.registry.command({ action: 'history', repoId: f.repos[1]!.id, checkout: true })).runs!.find(item => item.requestId === active.id)!;
+    assert.equal(run.steering?.find(item => item.id === f.send.requestId)?.agentHandoff?.sender, 'Main checkout');
+    assert.equal(delivered(f).length, 0, 'nothing is delivered before the joined turn answers');
+    release();
+    await until(() => delivered(f).length === 1);
+    const turn = delivered(f)[0]!;
+    assert.equal(turn.prompt, `Another agent replied: "Main checkout", request ${f.send.requestId}.`);
+    assert.equal(JSON.parse(f.service.continuationContext(turn)!).text, 'Sidebar fixed, spacing too.');
+    assert.equal(f.calls.filter(call => call.id === f.send.requestId).length, 0, 'the steered message never ran on its own');
+  } finally { release(); }
+});
+
+test('a steer with nothing running queues as an ordinary turn', async t => {
+  const f = fixture(t);
+  await f.admission.pause();
+  const receipt = await f.service.command({ ...f.send, steer: true }) as any;
+  assert.equal(receipt.steeredInto, undefined);
+  assert.equal(receipt.status, 'queued');
+  assert.equal(f.steered.length, 0);
+});
+
+test('batch: true starts batch mode in the target conversation', async t => {
+  const f = fixture(t);
+  await f.admission.pause();
+  await f.service.command({ ...f.send, batch: true });
+  assert.deepEqual(f.queue().batchFor(f.send.requestId), { on: true, mode: 'auto' });
+});
+
+test('the queue-empty marker after a batch shows in history as from Lucidity, not the owner', async t => {
+  const f = fixture(t);
+  const turn = (prompt: string) => ({ id: uuidv7(), kind: 'code' as const, senderKind: 'human' as const,
+    repoId: f.repos[1]!.id, mode: 'in-place' as const, prompt, stream: true, queue: true });
+  await f.admission.pause();
+  const first = turn('First edit'), second = turn('Second edit');
+  f.queue().enqueue(first);
+  f.queue().enqueue({ ...second, afterRequestId: first.id });
+  f.admission.resume();
+  const history = async () => (await f.registry.command({ action: 'history', repoId: f.repos[1]!.id, checkout: true })).runs ?? [];
+  await until(() => f.logs.runtime.list('queue-markers').length === 1);
+  const marker = (await history()).find(run => run.prompt === QUEUE_EMPTY_MARKER);
+  assert.deepEqual(marker?.agentHandoff, { sender: 'Lucidity', message: QUEUE_EMPTY_MARKER });
+  assert.equal((await history()).find(run => run.requestId === second.id)?.agentHandoff, undefined);
+});
+
+test('a worker can read what waits in its own queue without starting or removing anything', async t => {
+  const f = fixture(t);
+  await f.admission.pause();
+  const person = { id: uuidv7(), kind: 'code' as const, senderKind: 'human' as const, repoId: f.repos[1]!.id,
+    mode: 'in-place' as const, prompt: 'Also rename the button to Save.', stream: true, queue: true };
+  await f.service.command({ ...f.send, message: 'Fix the sidebar spacing, 12px between rows.' });
+  f.queue().enqueue({ ...person, afterRequestId: f.send.requestId });
+  const view = await f.service.command({ action: 'queue', sourceId: f.ids[1] }) as any;
+  assert.equal(view.count, 2);
+  assert.deepEqual(view.messages.map((m: any) => [m.requestId, m.state, m.from.kind, m.text]), [
+    [f.send.requestId, 'queued', 'agent', 'Fix the sidebar spacing, 12px between rows.'],
+    [person.id, 'queued', 'person', 'Also rename the button to Save.'],
+  ]);
+  assert.equal(view.messages[0].from.title, 'Main checkout');
+  assert.deepEqual(view.batch, { on: true, mode: 'auto' });
+  assert.equal((await f.service.command({ action: 'queue', sourceId: f.ids[2] }) as any).count, 0, 'another conversation sees only its own queue');
+  assert.equal(f.calls.length, 0, 'reading started nothing');
+  assert.equal(f.queue().waitingIn({ repoId: f.repos[1]!.id }).requests.length, 2, 'reading removed nothing');
 });

@@ -1,7 +1,7 @@
 /** The renderer never receives filesystem or process handles. */
 import type { DesktopCommand } from './commands.js';
 import type { ConversationOverviewState, ConversationSource, ConversationSourceResult } from '@lucidity/shared';
-import type { AgentModelOption, ComputerPresence, TerminalOutput, ImagePreview, HarnessImage, HarnessFile, WorktreeOperation, ShellCommand } from '@lucidity/shared';
+import type { AgentModelOption, ComputerPresence, TerminalOutput, ImagePreview, HarnessImage, HarnessFile, WorktreeOperation, ShellCommand, ProviderRetry } from '@lucidity/shared';
 import type { ToolMark } from '@lucidity/shared/chat-activity';
 import type { TaskRequests } from './taskService.js';
 import type { NotesRequests } from './notesService.js';
@@ -40,6 +40,8 @@ export interface Message {
   at?: number;
   live?: boolean;
   compacting?: boolean;
+  /** The provider is retrying a failed request; shown under the orb until the turn moves on. */
+  retrying?: ProviderRetry;
   startedAt?: number;
   finishedAt?: number;
   stopped?: boolean;
@@ -52,6 +54,8 @@ export interface Message {
   shell?: ShellCommand;
   fileNames?: string[];
   agentHandoff?: import('@lucidity/shared').AgentHandoff;
+  /** An agent message injected into a running turn rather than run as its own. */
+  steered?: boolean;
   /** `transient` marks a plain send in flight, which the app shows only once it has taken a few seconds. */
   delivery?: { id: string; label: string; retryable: boolean; removable?: boolean; transient?: boolean };
   /** A failed provider turn's meaning and original text, for its hint and Details. */
@@ -124,6 +128,9 @@ export interface Workspace {
   shellCommandsAvailable?: boolean;
   canStopShell?: boolean;
   queueStatusAvailable?: boolean;
+  /** The computer's batch mode for this conversation while messages are queued or running. */
+  batch?: { on: boolean; mode: 'auto' | 'on' | 'off' };
+  canBatch?: boolean;
   /** Catalog entries stay available to Open, without filling the sidebar. */
   opened?: boolean;
   reviewRequestId?: string;
@@ -141,6 +148,8 @@ export interface Snapshot {
   workspaces: Workspace[];
   activeId?: string;
   approvals: Approval[];
+  /** The computer's batch mode wording, for the composer's batch chip. */
+  batchInstructions?: string;
 }
 export interface FileContent {
   path: string;
@@ -182,7 +191,7 @@ export type RepositoryFolderScan = {
 export interface Requests extends ChatRequests, TaskRequests, NotesRequests, ComputerSettingsRequests, PeopleRequests, RepositoryRequestMethods {
   automationJobs: { input: void; output: import('./automations.js').AutomationJobRow[] };
   webhookAutomations: { input: void; output: import('./automations.js').WebhookRow[] };
-  automationChatSend: { input: { scope: string; id: string; text: string; resume?: string }; output: void };
+  automationChatSend: { input: { scope: string; id: string; text: string; resume?: string; model?: import('@lucidity/shared').WorkspaceModelPreferences }; output: void };
   automationChatWatch: { input: { scope: string; id: string; seq: number }; output: void };
   automationChatApprove: { input: { scope: string; id: string; approvalId: string; allow: boolean }; output: void };
   automationChatStop: { input: { scope: string; id: string }; output: void };
@@ -303,6 +312,7 @@ export interface Requests extends ChatRequests, TaskRequests, NotesRequests, Com
     output: Snapshot;
   };
   setQueuePaused: { input: { workspaceId: string; paused: boolean }; output: Snapshot };
+  setBatchMode: { input: { workspaceId: string; mode: 'auto' | 'on' | 'off' }; output: Snapshot };
   dropQueued: {
     input: { workspaceId: string; promptId: string };
     output: Snapshot;

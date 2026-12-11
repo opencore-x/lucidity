@@ -36,6 +36,10 @@
 .settings-section { margin-top:30px; }
 .settings-section h3 { font-size:16px; font-weight:600; margin:0 0 8px; }
 .settings-section-description { color:var(--muted); font-size:13px; line-height:1.65; margin:0 0 6px; }
+.settings-textarea-label { display:block; font-size:13px; margin:10px 0 6px; }
+.settings-textarea { width:100%; box-sizing:border-box; resize:vertical; min-height:120px; padding:8px 10px; font:inherit; font-size:13px; line-height:1.5; color:var(--text); background:var(--canvas); border:1px solid #ffffff1f; border-radius:6px; }
+.settings-textarea:focus-visible { outline:2px solid var(--accent); outline-offset:1px; }
+.settings-textarea-actions { display:flex; justify-content:flex-end; gap:8px; margin-top:8px; }
 .settings-page fieldset { border:0; padding:0; margin:0; min-width:0; }
 .settings-page fieldset:disabled .setting-control { opacity:.55; }
 .settings-computer-status { display:flex; align-items:center; gap:12px; padding:14px 0; border-bottom:1px solid var(--line); }

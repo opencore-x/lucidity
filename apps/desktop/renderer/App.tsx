@@ -37,10 +37,11 @@ import { useWorkbenchError } from './useWorkbenchError';
 import { MAX_COMPOSER_IMAGES, prepareComposerImage, type ComposerImage } from './composerImages';
 import { isComposerImage, isComposerDocument, isUploadedDocument, isInlineDocument, prepareComposerFile, uploadComposerFile, type ComposerAttachment } from './composerFiles';
 import { ChatActivity } from './ChatActivity';
+import { liveTranscriptActivity } from '../src/conversation';
 import { ChatAurora } from './ChatAurora';
 import { workspaceAurora } from './workspaceStatus';
 import { toolLineLabel, formatElapsed } from '@lucidity/shared/chat-activity';
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react';
 import {
   ArrowUp,
   Tag,
@@ -64,6 +65,7 @@ import {
   Plus,
   Pencil,
   Trash2,
+  ArrowDown,
   Search,
   ScanSearch,
   Settings2,
@@ -73,9 +75,13 @@ import {
 } from 'lucide-react';
 import { SettingsModal } from './SettingsModal';
 import type { FileDiff, Snapshot, Workspace } from '../src/protocol';
+import { sameSnapshotContent } from './snapshotContent';
 import { ResizeHandle } from './ResizeHandle';
 import { ComposerEditor, type ComposerEditorHandle } from './ComposerEditor';
+import { ChatColumnInput } from './ChatColumnInput';
+import { chatColumnWidth } from '../src/chatColumn';
 import { ComposerFrame } from './ComposerFrame';
+import { useChatColumn } from './useChatColumn';
 import { ComposerModel } from './ComposerModel';
 import { ComposerMcp } from './ComposerMcp';
 import { Problems, useProblems } from './Problems';
@@ -105,7 +111,8 @@ import { ConnectionBar } from './ConnectionBar';
 import { RepositorySidebar, RepositoryPicker, repositoryId, repositoryName, worktreeName } from './RepositorySidebar';
 import { workspaceStatusLabel as statusLabel } from './workspaceStatus';
 import { QueuedMessages } from './QueuedMessages';
-import { BATCH_OFF, requestBatchMode } from './batchMode';
+import { requestBatchMode } from './batchMode';
+import { BatchChip } from './BatchChip';
 import { ShellCommandCard } from './ShellCommandCard';
 import { ActivityPanel } from './ActivityPanel';
 import { useExplorerView } from './useExplorerView';
@@ -115,7 +122,6 @@ interface UIState {
   selected: Record<string, string>;
   drafts: Record<string, string>;
   messageTags: Record<string, MessageTag | undefined>;
-  batchModes: Record<string, boolean>;
   terminal: boolean;
   left: boolean;
   right: boolean;
@@ -138,7 +144,6 @@ const defaultUI: UIState = {
   selected: {},
   drafts: {},
   messageTags: {},
-  batchModes: {},
   terminal: false,
   left: true,
   right: true,
@@ -303,15 +308,17 @@ export function App({ accountId, active = true, modeSwitcher, personalContent, o
   const [snapshot, commitSnapshot] = useState<Snapshot>();
   const [requestRepository, setRequestRepository] = useState<string>();
   const [requestCounts, setRequestCounts] = useState<RepositoryPendingCount>();
-  const setSnapshot = (next: Snapshot) =>
-    commitSnapshot((current) =>
-      !current || (next.revision || 0) >= (current.revision || 0)
-        ? next
-        : current,
-    );
+  // An unchanged snapshot keeps the older object on screen, so order by the newest revision seen.
+  const newestSnapshot = useRef(0);
+  const setSnapshot = (next: Snapshot) => {
+    if ((next.revision || 0) < newestSnapshot.current) return;
+    newestSnapshot.current = next.revision || 0;
+    commitSnapshot(current => current && sameSnapshotContent(current, next) ? current : next);
+  };
   const [ready, setReady] = useState(false);
   const [fullscreen, setFullscreen] = useState(false);
   const [ui, setUI] = useState<UIState>(readUI);
+  const [chatColumn, setChatColumn] = useChatColumn();
   const [errors, setError, updateErrorConnection, updateErrorSnapshot, dismissError, notices] = useWorkbenchError(checkNotificationHealth);
   const [notificationTarget, setNotificationTarget] = useState<HTMLElement | null>(null);
   useLayoutEffect(() => {
@@ -413,6 +420,12 @@ export function App({ accountId, active = true, modeSwitcher, personalContent, o
   const problems = useProblems(wsId);
   const selected = wsId ? ui.selected[wsId] : undefined;
   const content = wsId && (selected || diff) ? ui.content[wsId] || 'conversation' : 'conversation';
+  const liveActivity = ws && content === 'conversation' ? liveTranscriptActivity(ws.messages) : undefined;
+  const inlineLiveActivity = liveActivity?.inline && !worktreeActivity && !ws?.preparationError;
+  const liveStatus = liveActivity && <ChatActivity key={`${wsId}:${liveActivity.message.id}`}
+    startedAt={liveActivity.message.startedAt} compacting={liveActivity.message.compacting}
+    retrying={liveActivity.message.retrying} tools={liveActivity.message.tools || []}
+    hasText={!!liveActivity.message.text} paused={ws?.status === 'needs-approval'} />;
   const chatScroll = useChatScroll(wsId, active && content === 'conversation', followChat);
   const buffer =
     wsId && selected ? getBuffer(bufferKey(wsId, selected)) : undefined;
@@ -854,7 +867,6 @@ export function App({ accountId, active = true, modeSwitcher, personalContent, o
       catch (cause) { setError(errorText(cause)); return; }
       sentText = LONG_MESSAGE;
     }
-    followChat.current = true;
     sending.current = true;
     setBusy(true);
     const restoreCard = decisions.tuck();
@@ -895,7 +907,6 @@ export function App({ accountId, active = true, modeSwitcher, personalContent, o
   async function deliverDecisions(workspaceId: string, report: string) {
     if (sending.current) throw new Error('Another message is still being sent.');
     const file = report.length > INLINE_TEXT_LIMIT ? pastedTextFile(report) : undefined;
-    followChat.current = true;
     sending.current = true;
     setBusy(true);
     try {
@@ -1390,6 +1401,7 @@ export function App({ accountId, active = true, modeSwitcher, personalContent, o
                 className="chat-panel"
                 aria-label="Conversation"
                 hidden={content !== 'conversation'}
+                style={chatColumn === undefined ? undefined : { '--chat-column': chatColumnWidth(chatColumn) } as CSSProperties}
               >
                 <ChatAurora key={ws.id} variant={archiving.has(ws.id) ? 'archive' : workspaceAurora(ws)} active={active && ready && snapshot?.workReady !== false && content === 'conversation'} />
                 <div
@@ -1413,10 +1425,10 @@ export function App({ accountId, active = true, modeSwitcher, personalContent, o
                         key={`${ws.id}:${message.id}`}
                         data-message-id={message.id}
                         className={`message ${message.role}${message.agentHandoff ? ' agent-handoff' : ''}${message.live && message.role === 'assistant' ? ' message-streaming' : ''}${enteringMessages.has(message.id) ? ' message-entering' : ''}`}
-                        aria-label={message.agentHandoff ? agentMessageLabel(message.agentHandoff) : message.role === 'user' ? 'Your prompt' : message.role === 'notice' ? 'Conversation notice' : `${message.provider === 'claude' ? 'Claude' : message.provider === 'codex' ? 'Codex' : 'Agent'} response`}
+                        aria-label={message.agentHandoff ? agentMessageLabel(message.agentHandoff, message.steered) : message.role === 'user' ? 'Your prompt' : message.role === 'notice' ? 'Conversation notice' : `${message.provider === 'claude' ? 'Claude' : message.provider === 'codex' ? 'Codex' : 'Agent'} response`}
                       >
                         {message.replyTo && <MessageReference workspaceId={ws.id} source={message.replyTo} />}
-                        {message.agentHandoff && <AgentMessageLabel at={message.at} handoff={message.agentHandoff} workspaces={snapshot?.workspaces}
+                        {message.agentHandoff && <AgentMessageLabel at={message.at} handoff={message.agentHandoff} steered={message.steered} workspaces={snapshot?.workspaces}
                           onOpenWorkspace={item => void openAgentWorkspace(item)} />}
                         {!!message.attachments?.length && message.attachmentRequestId && <ChatAttachments workspaceId={ws.id} requestId={message.attachmentRequestId} attachments={message.attachments} />}
                         {(!!message.images?.length || message.fileNames?.some(name => !isPastedTextName(name))) && <MessageImages workspaceId={ws.id} images={message.images ?? []} fileNames={message.fileNames?.filter(name => !isPastedTextName(name))} />}
@@ -1446,7 +1458,7 @@ export function App({ accountId, active = true, modeSwitcher, personalContent, o
                             requestAnimationFrame(() => { if (activeWorkspace.current === ws.id) textarea.current?.focus(); });
                           }}><Tag size={13} aria-hidden="true" />Tag</button>
                         </div>}
-                        {message.live && content === 'conversation' && <ChatActivity startedAt={message.startedAt} compacting={message.compacting} tools={message.tools || []} hasText={!!message.text} paused={ws.status === 'needs-approval'} />}
+                        {inlineLiveActivity && liveActivity?.message === message && liveStatus}
                         {!message.live && !!message.tools?.length && <div className="tool-summary">{toolLineLabel(message.tools, false)}</div>}
                         {!message.live && message.startedAt !== undefined && message.finishedAt !== undefined && <div className="tool-summary">{formatElapsed(turnElapsedSeconds(message)!)}</div>}
                         {message.changes && <div className="message-change-stat" role="group" aria-label="Code changes">
@@ -1464,7 +1476,8 @@ export function App({ accountId, active = true, modeSwitcher, personalContent, o
                     ])}
                     {!!ws.messages.length && worktreeActivity && <p className="activity" role="status">{worktreeActivity}</p>}
                     {!!ws.messages.length && ws.preparationError && <InlineNotice className="turn-error" text={ws.preparationError} />}
-                    {ws.activity && !ws.messages.some(message => message.live) && (
+                    {!inlineLiveActivity && liveStatus}
+                    {ws.activity && !liveActivity && content === 'conversation' && (
                       <ConversationActivity key={ws.id} text={ws.activity} />
                     )}
                   </div>
@@ -1520,21 +1533,11 @@ export function App({ accountId, active = true, modeSwitcher, personalContent, o
                         const state = await act(() => api.request('setQueuePaused', { workspaceId: ws.id, paused }));
                         if (state) setSnapshot(state);
                       }}
-                      batchMode={!!ui.batchModes[ws.id]}
+                      batchMode={!!ws.batch?.on}
                       onBatchMode={async enabled => {
-                        if (sending.current || busy) return;
-                        const id = ws.id;
-                        sending.current = true; setBusy(true);
-                        try {
-                          const state = await act(() => requestBatchMode(ws, enabled, {
-                            send: text => api.request('send', { workspaceId: id, text }),
-                            steer: text => api.request('steer', { workspaceId: id, text }),
-                          }));
-                          if (state) {
-                            setSnapshot(state);
-                            setUI(current => ({ ...current, batchModes: { ...current.batchModes, [id]: enabled } }));
-                          }
-                        } finally { sending.current = false; setBusy(false); }
+                        const state = await act(() => requestBatchMode(ws, enabled ? 'on' : 'off',
+                          mode => api.request('setBatchMode', { workspaceId: ws.id, mode })));
+                        if (state) setSnapshot(state);
                       }}
                       editBlocked={busy || !!editingQueueWorkspace || !!ui.drafts[ws.id] || !!images[ws.id]?.length || !!attachments[ws.id] || !!ui.messageTags[ws.id] || preparingImages[ws.id]}
                       onAction={async (action, promptId) => {
@@ -1564,8 +1567,6 @@ export function App({ accountId, active = true, modeSwitcher, personalContent, o
                             ? await api.request(action, { workspaceId: ws.id, id: promptId })
                             : await api.request(action, { workspaceId: ws.id, promptId });
                           setSnapshot(state);
-                          if (action === 'dropQueued' && ws.queue.find(prompt => prompt.id === promptId)?.text === BATCH_OFF)
-                            setUI(current => ({ ...current, batchModes: { ...current.batchModes, [ws.id]: true } }));
                         });
                       }} />
                   </div>
@@ -1574,8 +1575,10 @@ export function App({ accountId, active = true, modeSwitcher, personalContent, o
                     blocked={!(ws.canSend || ws.canQueue)} onDeck={decisions.change} onClose={decisions.close}
                     onDismiss={() => { decisions.change(undefined); textarea.current?.focus(); }}
                     onSend={() => void sendDecisions()} onOpenTask={onOpenTask} />}
+                  {chatScroll.readingHistory && ws.messages.length > 0 && <div className="chat-jump-anchor"><button className="chat-jump" onClick={chatScroll.jumpToLatest}><ArrowDown size={14} /> Latest messages</button></div>}
                   <ComposerFrame className={dropTarget === ws.id ? 'composer-drop-target' : ''}
-                    announceFootnote footnote={<span>{preparingImages[ws.id] ? 'Preparing attachments…' : ws.composerNotice ?? ''}</span>}
+                    announceFootnote footnote={<><BatchChip workspace={ws} instructions={snapshot?.batchInstructions} />
+                      <span>{preparingImages[ws.id] ? 'Preparing attachments…' : ws.composerNotice ?? ''}</span></>}
                     onDragOver={event => {
                       if (!event.dataTransfer.types.includes('Files')) return;
                       event.preventDefault();
@@ -1666,6 +1669,7 @@ export function App({ accountId, active = true, modeSwitcher, personalContent, o
                       </div>
                   </ComposerFrame>
                 </div>
+                <ChatColumnInput value={chatColumn} onChange={setChatColumn} />
               </section>
               {ui.terminal && (
                 <ResizeHandle

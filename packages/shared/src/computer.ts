@@ -64,6 +64,18 @@ export const ComputerHelloSchema = z.object({
   name: z.string().trim().min(1).max(120),
   runtime: ComputerRuntimeSchema,
 });
+/**
+ * What the hosted relay lets through, taken from the schemas it validates with. A command or a
+ * field the relay does not know is rejected or silently dropped, so an app that is newer than the
+ * relay needs this to tell which of its features will work.
+ */
+export const RelayCapabilitiesSchema = z.object({
+  /** Request kinds the relay accepts. */
+  kinds: z.array(z.string().max(60)).max(128),
+  /** Provider-account actions the relay accepts, each with the fields it keeps. */
+  providerAccounts: z.record(z.string().max(60), z.array(z.string().max(60)).max(32)),
+});
+export type RelayCapabilities = z.infer<typeof RelayCapabilitiesSchema>;
 export const ComputerPresenceSchema = z.object({
   type: z.literal('presence'),
   readOnly: z.boolean().optional(),
@@ -77,6 +89,8 @@ export const ComputerPresenceSchema = z.object({
   deviceId: z.string().max(128).optional(),
   controllerId: z.string().max(128).nullable().optional(),
   devices: z.array(ControlDeviceSchema).max(32).optional(),
+  // Absent from a relay that predates it. One this build cannot read counts as absent, not as a broken presence.
+  relay: RelayCapabilitiesSchema.optional().catch(undefined),
 });
 export type ComputerPresence = z.infer<typeof ComputerPresenceSchema>;
 export type ComputerFeature =
@@ -102,6 +116,8 @@ export type ComputerFeature =
   | 'queue-draft'
   | 'day-plan'
   | 'ask'
+  /** Ask honours a per-request model and effort (`modelPreferences`). */
+  | 'ask-models'
   | 'code'
   | 'briefing'
   | 'attention'

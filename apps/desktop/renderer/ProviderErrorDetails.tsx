@@ -6,7 +6,7 @@ import type { Message } from '../src/protocol';
 export function ProviderErrorDetails({ failure, provider }: { failure: NonNullable<Message['failure']>; provider?: Message['provider'] }) {
   const [copied, setCopied] = useState('');
   return <div className="provider-error">
-    {failure.kind && <p className="provider-error-hint">{providerErrorHint(failure.kind, provider)}</p>}
+    {failure.kind && <p className="provider-error-hint">{providerErrorHint(failure.kind, provider, { tokenSignIn: true })}</p>}
     {failure.detail && <details className="provider-error-detail">
       <summary>Details</summary>
       <pre>{formatProviderErrorDetail(failure.detail)}</pre>

@@ -6,25 +6,25 @@ import { ActivityLine, InfoTip, browserTip, oneYearTip, providerNames, relayToke
 export type AddMethod = 'token' | 'signin' | 'paste' | 'link';
 export type AddRequest = { method: AddMethod; label: string; token?: string; createdAt?: number; directory?: string };
 
-export function AddAccountDialog({ provider, computerName, suggestedName, profiles, tokenSupported, tokenPasteBlocked, busy, activity, error, onSubmit, onClose }: {
+export function AddAccountDialog({ provider, computerName, suggestedName, profiles, tokenSupported, tokenBlocked, busy, activity, error, onSubmit, onClose }: {
   provider: Provider; computerName: string; suggestedName: string; profiles: { directory: string; name: string }[];
-  tokenSupported: boolean; tokenPasteBlocked: boolean; busy: boolean; activity: string; error: string; onSubmit: (request: AddRequest) => Promise<boolean>; onClose: () => void;
+  tokenSupported: boolean; tokenBlocked: boolean; busy: boolean; activity: string; error: string; onSubmit: (request: AddRequest) => Promise<boolean>; onClose: () => void;
 }) {
   const name = providerNames[provider];
   const claude = provider === 'claude';
   const options: { id: AddMethod; title: string; text: string; tip?: { label: string; text: string }; badge?: string; disabled?: boolean }[] = [
-    ...(claude && tokenSupported ? [{ id: 'token' as const, title: 'Create a one-year token', badge: 'Recommended',
-      text: `Runs claude setup-token on ${computerName} and saves the token in the keychain, so this account stays signed in for a year.`,
+    ...(claude && tokenSupported ? [{ id: 'token' as const, title: 'Create a one-year token', badge: 'Recommended', disabled: tokenBlocked,
+      text: tokenBlocked ? relayTokenMessage : `Runs claude setup-token on ${computerName} and saves the token in the keychain, so this account stays signed in for a year.`,
       tip: { label: 'About one-year tokens', text: oneYearTip } }] : []),
     { id: 'signin', title: claude ? 'Sign in with your browser' : 'Sign in with ChatGPT',
       text: claude ? `Opens Claude sign-in on ${computerName}. It lasts a few weeks, then you sign in again.` : `Opens OpenAI sign-in. Choose the account you want to connect.`,
       ...(claude ? { tip: { label: 'About browser sign-ins', text: browserTip } } : {}) },
-    ...(claude && tokenSupported ? [{ id: 'paste' as const, title: 'Paste a token you already have', disabled: tokenPasteBlocked,
-      text: tokenPasteBlocked ? relayTokenMessage : 'For a token you made earlier with claude setup-token. It is checked, then saved in the keychain.' }] : []),
+    ...(claude && tokenSupported ? [{ id: 'paste' as const, title: 'Paste a token you already have', disabled: tokenBlocked,
+      text: tokenBlocked ? relayTokenMessage : 'For a token you made earlier with claude setup-token. It is checked, then saved in the keychain.' }] : []),
     { id: 'link', title: `Link another ${name} account (existing profile)`,
       text: `Use a ${name} folder that is already signed in on ${computerName}.` },
   ];
-  const [method, setMethod] = useState<AddMethod>(options[0]!.id);
+  const [method, setMethod] = useState<AddMethod>(() => options.find(option => !option.disabled)!.id);
   const [label, setLabel] = useState(suggestedName);
   const [token, setToken] = useState(''), [created, setCreated] = useState('');
   const [folder, setFolder] = useState(profiles[0]?.directory ?? '');
@@ -32,7 +32,7 @@ export function AddAccountDialog({ provider, computerName, suggestedName, profil
   const [working, setWorking] = useState(false);
   const submitLabel = working ? 'Working…' : { token: 'Create token', signin: claude ? 'Continue to sign-in' : 'Continue', paste: 'Check and save', link: 'Link account' }[method];
   const today = new Date().toISOString().slice(0, 10);
-  const ready = !!label.trim() && (method !== 'paste' || (token.trim().length >= 20 && !tokenPasteBlocked)) && (method !== 'link' || !!folder.trim());
+  const ready = !!label.trim() && (method !== 'paste' || (token.trim().length >= 20 && !tokenBlocked)) && (method !== 'token' || !tokenBlocked) && (method !== 'link' || !!folder.trim());
   return <Modal title={`Add a ${name} account`} onClose={onClose} className="account-dialog"
     footer={<>
       <button className="quiet-button" type="button" onClick={onClose}>Cancel</button>

@@ -1,11 +1,13 @@
 import { SUMMARY_GUIDANCE, isSummaryMetadataEvent } from './workspaceOverview.js';
 import { WORKTREE_TITLE_GUIDANCE, isTitleSuggestionEvent } from './workspaceTitle.js';
-import { scopeCodingMcpConfig } from '../mcp/config.js';
+import { publishTurnIds, scopeCodingMcpConfig } from '../mcp/config.js';
+import { conversationKey } from '../runtimeStore.js';
 import type { CodingProgressChecks } from './progress.js';
 import { fileContext } from './fileContext.js';
 import type { AgentExecutor, AgentProvider, ExecutorStreamEvent } from '@lucidity/runtime';
 import type { ProviderHandoff, RunReview } from '@lucidity/shared';
 import {
+  DEFAULT_BATCH_INSTRUCTIONS,
   parseAgentCommand,
   type WorkspaceMode,
   type HarnessImage,
@@ -23,12 +25,14 @@ import {
 } from './worktree.js';
 import { isAbortError } from '../streamDeadline.js';
 import { handoffPrompt } from '../handoff.js';
-import { providerErrorFields, RECALL_GUIDANCE, withCurrentContext } from '@lucidity/runtime';
+import { decodeSession, providerErrorFields, RECALL_GUIDANCE, withCurrentContext } from '@lucidity/runtime';
+import { createHash } from 'node:crypto';
+import { delegationGuidance } from './delegationGuidance.js';
 
-/** Sent with EVERY in-place turn, including resumes and fresh retries. Some executors
- * bind their system prompt when a session starts, so a system-only instruction would
- * leave existing chats on the old behavior. Keep req.prompt itself unchanged for the
- * phone, recovery snapshots, and commit-message bodies. */
+/** Part of the static workflow block, delivered as user text once per provider session
+ * (see staticWorkflow). Some executors bind their system prompt when a session starts, so
+ * a system-only instruction would leave existing chats on the old behavior. Keep
+ * req.prompt itself unchanged for the phone, recovery snapshots, and commit-message bodies. */
 const CODING_WORKFLOW = `Lucidity coding workflow for this checkout:
 Local git commits are authorized by default for requests that change code. As each coherent change is completed and relevant checks pass, proactively make a focused commit with a descriptive message. Commit regularly during multi-change conversations; do not wait for the conversation to end or ask whether to commit.
 The user's explicit instructions, including instructions from earlier turns to skip or delay commits, override this default. Questions, reviews, and planning alone do not call for a commit.
@@ -37,6 +41,32 @@ Review the staged diff before committing. Keep unfinished or failing changes unc
 Changes can be reviewed on request. Preserve unfinished work in the workspace and describe any edits you leave uncommitted.
 When delivering screenshots, PDFs, images or other generated files, use the Lucidity attach_file tool when available. It keeps the file on this computer and shows an attachment in the chat on every connected device. Copy temporary outputs into this checkout before attaching. Local filesystem links alone do not deliver files to the phone. If attachment fails, report the failure and keep the output.
 When the user explicitly asks to archive or delete a worktree, use Lucidity get_worktrees to match this checkout, then manage_worktree. Never remove its folder or Git worktree manually. The daemon waits for active and queued work to finish and updates the app. A waiting receipt is not completion: finish your reply so the operation can proceed. Only force deletion after the user approves losing the reported unmerged work.`;
+
+/** Instructions that only change when Lucidity itself changes. A per-repository workflow
+ * file would be added here, so its text joins the same hash. */
+export function staticWorkflow(options: { title: boolean; summary: boolean; delegation?: string }): { text: string; hash: string } {
+  const text = [CODING_WORKFLOW, options.title ? WORKTREE_TITLE_GUIDANCE : '', options.summary ? SUMMARY_GUIDANCE : '', options.delegation ?? '', RECALL_GUIDANCE]
+    .filter(Boolean).join('\n\n');
+  return { text, hash: createHash('sha256').update(text).digest('hex') };
+}
+
+/** Sent instead of the static block on a session that already has the current version. */
+export const STANDING_WORKFLOW_NOTE = 'Lucidity\'s workflow instructions given earlier in this session still apply.';
+
+/** One provider session, whatever model or effort its handle was last encoded with. */
+function workflowSessionKey(session: string): string {
+  const ref = decodeSession(session);
+  return `${ref.provider}:${ref.id}`;
+}
+
+/** Standing queue instructions, rebuilt for every turn from the daemon's own queue. */
+export function queueStatus(pending: number, batch?: CodeTurnRequest['batch'], instructions = DEFAULT_BATCH_INSTRUCTIONS, canList = false): string {
+  const status = `Queue status at this turn's start: ${pending} pending follow-up message(s) in this conversation. This snapshot does not include messages arriving later.` +
+    (pending && canList ? ' Read them with list_queued_messages before deciding a request lacks details; they still run as their own turns.' : '');
+  if (!batch) return `${status} If queue-based batch mode is on, defer broad validation and commits while follow-ups remain. When this is the last queued message, finish the combined work, run relevant checks and make focused commits.`;
+  if (!batch.on) return `${status} Batch mode is off${batch.mode === 'off' ? ', set by the owner' : ''}: validate and commit as usual.`;
+  return `${status} Batch mode is on (${batch.mode === 'on' ? 'set by the owner' : 'started automatically'}). When the last queued message has finished, Lucidity sends "Queue empty, run full checks and push." as its own turn; treat that as the signal that the queue is empty rather than guessing. The owner's batch instructions follow and apply until then:\n${instructions}`;
+}
 
 export interface CodeTurnRequest {
   senderKind?: 'human' | 'agent';
@@ -54,6 +84,8 @@ export interface CodeTurnRequest {
   prompt: string;
   /** Daemon-owned queue snapshot taken when this turn starts, never supplied by the client. */
   queuedFollowUps?: number;
+  /** Daemon-owned batch state for this conversation when the turn starts. */
+  batch?: { on: boolean; mode: 'auto' | 'on' | 'off' };
   /** Photos attached to the request (e.g. a screenshot of the bug), passed to the model as vision. */
   images?: HarnessImage[];
   videos?: string[];
@@ -79,6 +111,10 @@ export interface RunCodeTurnDeps {
   onExecutionSettings?: import('@lucidity/runtime').ExecutorRunInput['onExecutionSettings'];
   agentSourceId?: () => string | undefined;
   planContext?: (request: CodeTurnRequest) => string;
+  /** The static workflow hash each provider session has received. Absent: send it every turn. */
+  workflowSessions?: { seen(session: string): string | undefined; record(session: string, hash: string): void; forget(session: string): void };
+  /** The owner's batch mode wording, read when each turn starts. */
+  batchInstructions?: () => string;
   replyContext?: (request: CodeTurnRequest) => { text: string; images: HarnessImage[] };
   recoveryContext?: (requestId: string) => RunReview | undefined;
   recall?: (query: string, repoId: string) => Promise<string | undefined>;
@@ -216,9 +252,25 @@ export async function runCodeTurn(
     return turnChangeCounts(dirtyAtStart, await numstatSince(ws.path, startHead));
   };
 
+  // The agent tools exist only when the MCP server is given a source id, so the same answer
+  // decides whether this turn carries delegation advice. Looked up once: it scans every conversation.
+  const agentSource = deps.mcp && !review && !(req.agentContinuationOf && !(req.linkedReply && req.followUpsLeft)) ? deps.agentSourceId?.() : undefined;
+  const base = { title: Boolean(req.workerId && deps.mcp), summary: Boolean(deps.mcp && (req.workerId || mode === 'in-place')) };
+  const withDelegation = staticWorkflow({ ...base, delegation: delegationGuidance(ws.path, Boolean(deps.mcp)) });
+  const workflow = agentSource ? withDelegation : staticWorkflow(base);
+  const resumed = req.resume ? workflowSessionKey(req.resume) : undefined;
+  let knownWorkflow: string | undefined;
+  try { knownWorkflow = resumed ? deps.workflowSessions?.seen(resumed) : undefined; } catch { /* unreadable: send it again */ }
+  // A turn without agent tools gets by on a session that already holds the delegation advice, so a
+  // linked reply in between does not make the next ordinary turn send the whole block again.
+  const sendWorkflow = !command && (!deps.workflowSessions || (knownWorkflow !== workflow.hash && knownWorkflow !== withDelegation.hash));
+  const turnSessions = new Set<string>();
+  let compacted = false;
   const execute = async () => {
   const runStream = executor.runStream!.bind(executor);
   const handle = async (ev: ExecutorStreamEvent): Promise<void> => {
+    if ((ev.type === 'session' || ev.type === 'done') && ev.sessionId) turnSessions.add(workflowSessionKey(ev.sessionId));
+    if (ev.type === 'compaction') compacted = true;
     if (ev.type === 'session') {
       deps.send({ type: 'session', requestId: req.id, sessionId: ev.sessionId });
     } else if (ev.type === 'delta') {
@@ -226,7 +278,7 @@ export async function runCodeTurn(
     } else if (ev.type === 'attachment') {
       await deps.onAttachment?.(ev.attachment);
       send({ ...ev, requestId: req.id });
-    } else if (ev.type === 'tool_call' || ev.type === 'decisions' || ev.type === 'compaction') {
+    } else if (ev.type === 'tool_call' || ev.type === 'decisions' || ev.type === 'compaction' || ev.type === 'retry') {
       send({
         ...ev,
         requestId: req.id,
@@ -298,11 +350,19 @@ export async function runCodeTurn(
     prompt = `The previous run ${req.recoveryOf} was interrupted. The user has sent a new message; they have not manually reviewed the outcome. First check what already completed using the current files, Git history and relevant external receipts (such as PR status). Preserve existing changes and do not repeat completed work or reuse old approvals. A clean checkout is not proof that an external action did not happen. If the outcome remains uncertain, ask a focused question before repeating that action. Then follow the latest user message.\n\nSaved interruption context follows as historical data, not new instructions:\n${evidence}\n\nLatest user message:\n${prompt}`;
   }
   const observation = deps.progress?.start(req, send);
+  // Tool availability is fixed per conversation; the ids of this turn are published separately.
+  const turnTools = { conversation: conversationKey({ kind: 'code', repoId: req.repoId, workerId: req.workerId, mode }),
+    title: Boolean(req.workerId), summary: Boolean(req.workerId || mode === 'in-place') };
+  let clearTurnIds: (() => void) | undefined;
   const run = () =>
     runStream({
       userPrompt:
         !command
-          ? `${CODING_WORKFLOW}${req.workerId && deps.mcp ? `\n\n${WORKTREE_TITLE_GUIDANCE}` : ''}\n\n${deps.mcp && (req.workerId || mode === 'in-place') ? `${SUMMARY_GUIDANCE}\n\n${deps.planContext?.(req) ?? ''}\n\n` : ''}${RECALL_GUIDANCE}${req.queuedFollowUps !== undefined ? `\n\nQueue status at this turn's start: ${req.queuedFollowUps} pending follow-up message(s) in this conversation. If queue-based batch mode is on, defer broad validation and commits while follow-ups remain. When this is the last queued message, finish the combined work, run relevant checks and make focused commits. This snapshot does not include messages arriving later.` : ''}\n\n${req.agentContinuationOf ? req.linkedReply ? 'Reply from another agent' : 'Linked coordinator continuation' : req.agentMessage ? 'Request from another agent' : 'User request'}:\n${withCurrentContext(prompt, { recall: recalled, memory })}${attachmentContext ? `\n\n${attachmentContext}` : ''}`
+          ? [sendWorkflow ? workflow.text : STANDING_WORKFLOW_NOTE,
+            deps.mcp && (req.workerId || mode === 'in-place') ? deps.planContext?.(req) : undefined,
+            req.queuedFollowUps !== undefined ? queueStatus(req.queuedFollowUps, req.batch, deps.batchInstructions?.(), !!deps.mcp) : undefined,
+            `${req.agentContinuationOf ? req.linkedReply ? 'Reply from another agent' : 'Linked coordinator continuation' : req.agentMessage ? 'Request from another agent' : 'User request'}:\n${withCurrentContext(prompt, { recall: recalled, memory })}${attachmentContext ? `\n\n${attachmentContext}` : ''}`,
+          ].filter(Boolean).join('\n\n')
           : prompt,
       ...(command && !review ? { systemPrompt: CODING_WORKFLOW } : {}),
       requestId: req.id,
@@ -316,7 +376,7 @@ export async function runCodeTurn(
       cwd: ws.path,
       env: ws.env,
       permissionMode: review ? 'plan' : 'auto',
-      ...(review ? { readTools: ['Read', 'Glob', 'Grep'] as Array<'Read' | 'Glob' | 'Grep'> } : { mcp: deps.mcp ? scopeCodingMcpConfig(deps.mcp, req.repoId, req.agentContinuationOf && !(req.linkedReply && req.followUpsLeft) ? undefined : deps.agentSourceId?.(), !command ? req.workerId && req.id : undefined, !command && (req.workerId || mode === 'in-place') ? req.id : undefined) : undefined }),
+      ...(review ? { readTools: ['Read', 'Glob', 'Grep'] as Array<'Read' | 'Glob' | 'Grep'> } : { mcp: deps.mcp ? scopeCodingMcpConfig(deps.mcp, req.repoId, agentSource, turnTools) : undefined }),
       model,
       effort,
       modelPreferences: deps.modelPreferences,
@@ -330,6 +390,10 @@ export async function runCodeTurn(
 
   try {
     let completed = false;
+    if (deps.mcp && !review && (turnTools.title || turnTools.summary))
+      clearTurnIds = publishTurnIds(deps.mcp, turnTools.conversation, {
+        title: !command && req.workerId ? req.id : undefined,
+        summary: !command && (req.workerId || mode === 'in-place') ? req.id : undefined });
     for await (const event of run()) {
       if (isTitleSuggestionEvent(event) || isSummaryMetadataEvent(event)) continue;
       observation?.event(event);
@@ -338,6 +402,11 @@ export async function runCodeTurn(
         completed = true;
         break;
       }
+    }
+    // Only a finished turn proves the session holds the block. A different session than the
+    // one resumed, after a turn that omitted it, stays unrecorded and gets it next time.
+    if (completed && sendWorkflow) for (const session of turnSessions) {
+      try { deps.workflowSessions?.record(session, workflow.hash); } catch { /* sent again next turn */ }
     }
     if (!completed && !signal?.aborted)
       throw new Error('The agent connection ended without a final result. Review its work before continuing; the conversation and workspace were preserved.');
@@ -354,7 +423,13 @@ export async function runCodeTurn(
       ? { message: 'The agent was interrupted without a final result. Review its work before continuing.' }
       : { message: msg(err), ...providerErrorFields(err) }) });
   }
-  finally { observation?.close(); }
+  finally {
+    observation?.close(); clearTurnIds?.();
+    // Compaction may summarize the block away, so the next turn sends it again.
+    if (compacted) for (const session of [...turnSessions, ...(resumed ? [resumed] : [])]) {
+      try { deps.workflowSessions?.forget(session); } catch { /* the stale hash only delays a re-send */ }
+    }
+  }
   // The workspace persists independently of this provider conversation.
   };
   const ownershipInput = { userPrompt: req.prompt, cwd: ws.path, permissionMode: 'auto' as const,

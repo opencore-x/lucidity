@@ -96,6 +96,7 @@ import { RecoveryExecutor, recoverProviderRuns } from './providerRecovery.js';
 import { commandContext } from './coding/commandContext.js';
 import { runCodeTurn } from './coding/runCodeTurn.js';
 import { cloneRepo, cloneRepository } from './coding/cloneRepo.js';
+import { runRepoFoldersCli } from './coding/lucidityFolder.js';
 import { listAllowlist } from './coding/discover.js';
 import { resolveRepo } from './coding/repos.js';
 import { watchBranches } from './coding/branchWatch.js';
@@ -193,6 +194,10 @@ async function main(): Promise<void> {
     await runAutomationsCli(config, process.argv.slice(3));
     return;
   }
+  if (args.command === 'repo-folders') {
+    process.exitCode = await runRepoFoldersCli(config);
+    return;
+  }
 
   // Interactive chat: a thin CLI client of the running daemon's chat server.
   if (args.command === 'chat') {
@@ -201,7 +206,7 @@ async function main(): Promise<void> {
   }
   if (args.command !== undefined) {
     console.error(
-      `Unknown command "${args.command}". Known: install, uninstall, status, chat, automations, decisions, skills. ` +
+      `Unknown command "${args.command}". Known: install, uninstall, status, chat, automations, repo-folders, decisions, skills. ` +
         `(Use --run-now <job> to run a job once.)`,
     );
     process.exit(1);
@@ -518,6 +523,9 @@ async function main(): Promise<void> {
       .request<import('@lucidity/shared').ParticipantIdentity>('/api/users/me', { signal: AbortSignal.timeout(5000), redirect: 'error' }),
     allowInPlace: () => config.allowInPlace,
     enqueue: request => roomClient.enqueueCode(request),
+    steer: (id, joining) => roomClient.steerQueued(id, joining),
+    batch: id => roomClient.batchQueued(id),
+    waiting: scope => roomClient.waitingIn(scope),
     cancel: id => roomClient.cancelQueued(id),
     models: async provider => {
       const models = await providers[provider].models();
@@ -690,6 +698,12 @@ async function main(): Promise<void> {
         videoContext: (ids, signal) => videoContext(videos, ids, speech, signal),
         prepareWorkspace: (request) => workspaces.prepare(request),
         planContext: request => workspaces.planContext(request),
+        batchInstructions: () => configView(config).batchInstructions!,
+        workflowSessions: {
+          seen: session => turnLogs.runtime.get<string>('workflow-sessions', session),
+          record: (session, hash) => turnLogs.runtime.set('workflow-sessions', session, hash),
+          forget: session => turnLogs.runtime.delete('workflow-sessions', session),
+        },
         replyContext: request => workspaces.replyContext(request),
         recoveryContext: (requestId) => workspaces.recoveryContext(requestId),
         repos: listAllowlist(config),
@@ -705,7 +719,7 @@ async function main(): Promise<void> {
       });
     },
     // Phone-initiated clone (#78) is enabled when a workspace root is configured.
-    cloneRepository: (input, signal) => cloneRepository(input, { roots: config.repoRoots, signal }),
+    cloneRepository: (input, signal) => cloneRepository(input, { roots: config.repoRoots, signal, lucidityFolder: config.lucidityFolder }),
     cloneHandler: config.workspaceRoot
       ? (req, ctx) =>
           cloneRepo(req, {
@@ -713,6 +727,7 @@ async function main(): Promise<void> {
             roots: config.repoRoots,
             send: ctx.send,
             signal: ctx.signal,
+            lucidityFolder: config.lucidityFolder,
           })
       : undefined,
     // Daemon Settings (phone-driven config). getConfig returns the redacted view;

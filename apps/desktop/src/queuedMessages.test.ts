@@ -67,7 +67,7 @@ test('collapsing the queue keeps its live header and controls without changing q
 
 test('queued actions serialize before rerender, retain messages until confirmed and allow retry', async () => {
   (globalThis as any).IS_REACT_ACT_ENVIRONMENT = true;
-  const workspace = { id: 'one', writable: true, canSend: true, hasActiveTurn: true, canSteerQueued: true, canEditQueued: true, canPauseQueue: true, queuePaused: false,
+  const workspace = { id: 'one', writable: true, canSend: true, hasActiveTurn: true, canSteerQueued: true, canEditQueued: true, canPauseQueue: true, canBatch: true, queuePaused: false,
     queue: [{ id: 'first', text: 'First follow-up' }, { id: 'second', text: 'Second follow-up' }] } as Workspace;
   const requests: string[] = [];
   let finish!: () => void;
@@ -129,7 +129,7 @@ test('pending queue deliveries show their status and keep recovery actions reach
 
 test('batch toggle is off by default, serializes changes and waits for acknowledgement', async () => {
   (globalThis as any).IS_REACT_ACT_ENVIRONMENT = true;
-  const workspace = { id: 'one', writable: true, canSend: true, hasActiveTurn: true, canSteerQueued: true,
+  const workspace = { id: 'one', writable: true, canSend: true, hasActiveTurn: true, canSteerQueued: true, canBatch: true,
     queue: [{ id: 'edit', text: 'Next edit' }] } as Workspace;
   let finish!: () => void;
   const calls: boolean[] = [];

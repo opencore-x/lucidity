@@ -169,7 +169,8 @@ export class ProviderAccountService {
   dispose() { for (const login of this.logins.values()) login.abort.abort(); }
 }
 
-function claudeCliSignedIn(binary: string, env: NodeJS.ProcessEnv, signal?: AbortSignal): Promise<boolean> {
+/** `claude auth status --json`: true when signed in, false when Claude says it is signed out, and a rejection when we cannot tell. */
+export function claudeCliSignedIn(binary: string, env: NodeJS.ProcessEnv, signal?: AbortSignal): Promise<boolean> {
   return new Promise((resolve, reject) => {
     execFile(binary, ['auth', 'status', '--json'], { env, cwd: homedir(), signal, timeout: 10_000, maxBuffer: 64 * 1024, windowsHide: true }, (error, stdout) => {
       try {
@@ -207,25 +208,33 @@ function providerPlan(value: unknown) {
   return plan && plan.length <= 80 && plan.toLowerCase() !== 'unknown' ? plan : undefined;
 }
 
-export function nativeAccountDriver(oauthToken?: string | (() => string | undefined), spawnPty?: LoginSpawn): AccountDriver {
+/** Replaceable for tests: the Claude binary the checks run, and the executor that reads the account. */
+export interface DriverSeams {
+  binary?: () => string;
+  executor?: (options: ConstructorParameters<typeof ClaudeAgentExecutor>[0]) => ClaudeAgentExecutor;
+}
+
+export function nativeAccountDriver(oauthToken?: string | (() => string | undefined), spawnPty?: LoginSpawn, seams: DriverSeams = {}): AccountDriver {
   const currentToken = () => typeof oauthToken === 'function' ? oauthToken() : oauthToken;
+  const binaryPath = seams.binary ?? claudeLoginBinary;
   return {
     async check(provider, directory, current, token) {
       if (provider === 'claude') {
-        const adapter = new ClaudeAgentExecutor(current ? { oauthToken: token ?? currentToken() } : { configDirectory: directory, ...(token ? { oauthToken: token } : {}) });
+        const options = current ? { oauthToken: token ?? currentToken() } : { configDirectory: directory, ...(token ? { oauthToken: token } : {}) };
+        const adapter = seams.executor?.(options) ?? new ClaudeAgentExecutor(options);
         try {
           const account = await adapter.account();
           const effective = token ?? (current ? currentToken() : undefined);
           if (!account.email && effective) {
             // A long-lived token can run Claude without being allowed to read the profile, and Claude reports a made-up token the same way.
             // One small request is the only thing that tells them apart.
-            if (!(await claudeTokenAccepted(claudeLoginBinary(), effective))) return null;
+            if (!(await claudeTokenAccepted(binaryPath(), effective))) return null;
             return { key: JSON.stringify(['token', createHash('sha256').update(effective).digest('hex').slice(0, 16)]), label: TOKEN_IDENTITY_LABEL, plan: providerPlan(account.subscriptionType) };
           }
           if (!account.email) throw new Error('Provider did not identify this account.');
           return { key: JSON.stringify([account.email.toLowerCase(), account.organization ?? '']), label: [account.email, account.organization].filter(Boolean).join(' · '), plan: providerPlan(account.subscriptionType) };
         } catch (error) {
-          const signedIn = await claudeCliSignedIn(claudeLoginBinary(), isolatedClaudeEnv(current ? undefined : directory)).catch(() => undefined);
+          const signedIn = await claudeCliSignedIn(binaryPath(), isolatedClaudeEnv(current ? undefined : directory)).catch(() => undefined);
           if (signedIn === false) return null;
           throw error;
         } finally { await adapter.dispose(); }
@@ -242,7 +251,7 @@ export function nativeAccountDriver(oauthToken?: string | (() => string | undefi
     async login(provider, directory, update, signal, current, io) {
       if (provider === 'claude') {
         signal.throwIfAborted();
-        const binary = claudeLoginBinary();
+        const binary = binaryPath();
         // An explicit config directory changes the native credential store on some platforms.
         const env = isolatedClaudeEnv(current ? undefined : directory);
         if (io?.mode !== 'token' && current && await claudeCliSignedIn(binary, env, signal)) return;

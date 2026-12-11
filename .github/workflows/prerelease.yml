@@ -16,6 +16,9 @@ concurrency:
 jobs:
   plan:
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: read
     outputs:
       scope: ${{ steps.plan.outputs.scope }}
       tree: ${{ steps.plan.outputs.tree }}
@@ -32,6 +35,17 @@ jobs:
           fetch-depth: 0
       - name: Enforce local-only Mac runners before scheduling native checks
         run: node --test .github/runner-policy.test.mjs
+      # Read the live description, so editing it and re-running the job takes effect.
+      - name: Require an API release line when the relay's schemas change
+        if: github.event_name == 'pull_request'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+        run: |
+          gh api "repos/$GITHUB_REPOSITORY/pulls/$PR_NUMBER" --jq '.body // ""' > "$RUNNER_TEMP/pr-body.md"
+          node scripts/prerelease/api-release.mjs --require --body-file "$RUNNER_TEMP/pr-body.md"
       - id: plan
         run: node .github/prerelease-policy.mjs
 

@@ -301,6 +301,9 @@ try {
     const attention = ['failed', 'interrupted', 'needs-approval'].includes(status);
     await until(() => evaluate(`document.querySelector('.workspace-row.selected')?.classList.contains('has-status') === ${attention}`));
     assert.equal(await evaluate(`getComputedStyle(document.querySelector('.workspace-row.selected .worktree-title')).fontWeight`), attention ? '600' : '400');
+    const iconColor = await evaluate(`getComputedStyle(document.querySelector('.workspace-row.selected .workspace-icon')).color`);
+    assert.equal(iconColor === 'rgb(223, 191, 129)', attention, `the worktree icon is yellow exactly while the row is highlighted (${status})`);
+    if (status === 'needs-approval' || status === 'idle') await writeFile(path.join(output, `worktree-icon-${status}.png`), Buffer.from((await call('Page.captureScreenshot')).data, 'base64'));
   }
   await click('.repository-group:first-child .repository-toggle');
   for (const [status, attention] of [['failed', true], ['running', false], ['idle', false]]) {
@@ -460,6 +463,28 @@ try {
   assert.ok(await evaluate(`document.querySelector('.repository-group:first-child .workspace-select').getAttribute('aria-label').startsWith('Main,')`));
   console.log('PASS: repository and worktree drag order persists across reloads, keyboard reordering works, selection is preserved, and cross-repository drops are rejected.');
   await hover('.composer-editor');
+  const columnInput = '.chat-column-input';
+  const composerWidth = () => evaluate(`Math.round(document.querySelector('.chat-panel .composer').getBoundingClientRect().width)`);
+  const panelWidth = () => evaluate(`Math.round(document.querySelector('.chat-panel').getBoundingClientRect().width)`);
+  const enterColumn = async text => {
+    await evaluate(`(() => { const input = document.querySelector('${columnInput}'); input.focus(); Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(input, ${JSON.stringify(text)}); input.dispatchEvent(new Event('input', { bubbles: true })); })()`);
+    await call('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13 });
+  };
+  assert.equal(await composerWidth(), 836, 'the default column is unchanged at this window size');
+  assert.equal(await evaluate(`(() => { const input = document.querySelector('${columnInput}').getBoundingClientRect(), panel = document.querySelector('.chat-panel').getBoundingClientRect(), box = document.querySelector('.chat-panel .composer-input').getBoundingClientRect(); return input.right <= panel.right && input.bottom <= panel.bottom && input.top >= box.bottom; })()`), true, 'the width field sits in the bottom right corner below the composer');
+  await enterColumn('700');
+  assert.equal(await composerWidth(), 756, 'a saved width sets the column');
+  assert.equal(await evaluate(`localStorage.getItem('lucidity.chat-column.v1')`), '700');
+  await enterColumn('12.5');
+  assert.equal(await composerWidth(), 756, 'invalid input is ignored');
+  await enterColumn('9000');
+  assert.equal(await evaluate(`localStorage.getItem('lucidity.chat-column.v1')`), '1800', 'out of range values are clamped');
+  assert.ok(await composerWidth() <= await panelWidth(), 'the column never exceeds the pane');
+  await writeFile(path.join(output, 'chat-column-wide.png'), Buffer.from((await call('Page.captureScreenshot')).data, 'base64'));
+  await enterColumn('');
+  assert.equal(await evaluate(`localStorage.getItem('lucidity.chat-column.v1')`), null, 'an empty field returns to the automatic width');
+  assert.equal(await composerWidth(), 836);
+  await hover('.composer-editor');
   const longRow = '.repository-group:nth-child(2) .repository-row';
   const repoGeometry = () => evaluate(`(() => {
     const row = document.querySelector('${longRow}');
@@ -473,9 +498,12 @@ try {
   assert.equal(restingRepo.textWidth, restingRepo.fullWidth, 'the full repository name fits at the default sidebar width');
   assert.equal(restingRepo.title, `fixture/${longRepoName}`);
   assert.equal(await evaluate(`getComputedStyle(document.querySelector('${longRow} .repository-inbox-button')).pointerEvents`), 'none');
+  const lead = state => evaluate(`(() => { const row = document.querySelector('${longRow}'); return { chevron: getComputedStyle(row.querySelector('.repository-chevron')).opacity, avatar: getComputedStyle(row.querySelector('.repository-lead > .repository-avatar')).opacity, expanded: row.querySelector('.repository-toggle').getAttribute('aria-expanded') }; })()`);
+  assert.deepEqual(await lead(), { chevron: '0', avatar: '1', expanded: 'true' }, 'the logo shows and the chevron is hidden until hover');
   await writeFile(path.join(output, 'repository-name-idle.png'), Buffer.from((await call('Page.captureScreenshot')).data, 'base64'));
   await hover(longRow);
   assert.deepEqual(await repoGeometry(), restingRepo, 'hover overlays the label without reflow');
+  assert.deepEqual(await lead(), { chevron: '1', avatar: '0', expanded: 'true' }, 'the chevron replaces the logo on hover without changing aria-expanded');
   assert.equal(await evaluate(`getComputedStyle(document.querySelector('${longRow} .repository-inbox-button')).opacity`), '1');
   await writeFile(path.join(output, 'repository-name-hover.png'), Buffer.from((await call('Page.captureScreenshot')).data, 'base64'));
   await hover('.composer-editor');
@@ -666,6 +694,18 @@ try {
   await until(() => evaluate(`!document.querySelector('.worktree-context-menu')`));
   assert.equal(await evaluate(`document.activeElement?.getAttribute('aria-label')`), 'Worktree 2, Idle');
   await call('Input.dispatchKeyEvent', { type: 'keyDown', key: 'F10', modifiers: 8 });
+  await until(() => evaluate(`Boolean(document.querySelector('.worktree-context-menu'))`));
+  await click('.repository-heading');
+  await until(() => evaluate(`!document.querySelector('.worktree-context-menu')`));
+  const moreActions = '[aria-label="More actions for Worktree 2"]';
+  assert.deepEqual(await evaluate(`[...document.querySelector('${moreActions}').parentElement.querySelectorAll('.icon-button')].map(button => button.getAttribute('aria-label'))`),
+    ['Refresh name for Worktree 2', 'More actions for Worktree 2', 'Archive Worktree 2'], 'the menu icon sits before Archive, which stays last');
+  await click(moreActions);
+  await until(() => evaluate(`document.activeElement?.getAttribute('role') === 'menuitem'`));
+  await call('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Escape' });
+  await until(() => evaluate(`!document.querySelector('.worktree-context-menu')`));
+  assert.equal(await evaluate(`document.activeElement?.getAttribute('aria-label')`), 'More actions for Worktree 2', 'closing the menu returns focus to its icon');
+  await click(moreActions);
   await until(() => evaluate(`Boolean(document.querySelector('.worktree-context-menu'))`));
   await click('.repository-heading');
   await until(() => evaluate(`!document.querySelector('.worktree-context-menu')`));

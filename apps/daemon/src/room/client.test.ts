@@ -461,6 +461,16 @@ test('ask (stream) â†’ delta events then a done event', async () => {
   ]);
 });
 
+test('ask (stream) forwards the provider retrying as a status frame, ahead of the answer', async () => {
+  const { deps, sent } = harness({ askStream: () => streamOf([
+    { type: 'retry', attempt: 8, maxRetries: 10, retryInMs: 39_000, kind: 'connection', provider: 'claude' },
+    { type: 'done', text: 'ok' },
+  ]) });
+  await dispatchRequest(JSON.stringify({ id: rid(3), kind: 'ask', prompt: 'hi', stream: true }), deps);
+  assert.deepEqual(sent.map((frame) => (frame as { type: string }).type), ['retry', 'done']);
+  assert.deepEqual(sent[0], { type: 'retry', requestId: rid(3), attempt: 8, maxRetries: 10, retryInMs: 39_000, kind: 'connection', provider: 'claude' });
+});
+
 test('phone questions reach journal retrieval and carry its evidence into chat', async () => {
   const prompt = 'When did I visit Jaquar?';
   const journal = '2026-07-31:\n  Today I went to Jaquar.';
@@ -1810,4 +1820,18 @@ test('a rejected steer releases only the bindings it created and keeps the turnâ
   const read = (attachmentId: string) => store.read({ attachmentId, requestId: target.id, offset: 0, length: 5 }, () => true);
   assert.equal(Buffer.from((await read(owned.fileId)).base64, 'base64').toString(), 'owned', 'the accepted reference survives the refused steer');
   await assert.rejects(read(extra.fileId), /not part/, 'only the new binding is released');
+});
+
+test('an ask passes its model and effort to the chat harness', async () => {
+  const seen: unknown[] = [];
+  const { deps } = harness({
+    askStream: (input) => {
+      seen.push(input.modelPreferences);
+      return (async function* () { yield { type: 'done', text: 'ok' } as ExecutorStreamEvent; })();
+    },
+  });
+  const modelPreferences = { provider: 'codex', model: 'gpt-6.2-sol', effort: 'medium' };
+  await dispatchRequest(JSON.stringify({ id: rid(901), kind: 'ask', prompt: 'hi', stream: true, provider: 'codex', modelPreferences }), deps);
+  await dispatchRequest(JSON.stringify({ id: rid(902), kind: 'ask', prompt: 'hi', stream: true }), deps);
+  assert.deepEqual(seen, [modelPreferences, undefined]);
 });

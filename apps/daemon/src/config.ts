@@ -10,6 +10,8 @@ import {
 } from 'node:fs';
 import {
   AGENT_MODES,
+  BATCH_INSTRUCTIONS_MAX,
+  DEFAULT_BATCH_INSTRUCTIONS,
   DEFAULT_SPEECH_MODEL,
   SpeechModelIdSchema,
   EFFORT_LEVELS,
@@ -68,8 +70,8 @@ export interface Capabilities {
   memory: boolean;
   /** Reserved for the Connected tier (Gmail/Drive/Calendar). Not honored yet. */
   connected: boolean;
-  /** Manage this computer’s saved jobs from Lucid chat. */
-  automations?: boolean;
+  /** Manage this computer’s saved jobs from Lucid chat. Always on: a stored value is ignored. */
+  automations: boolean;
 }
 
 export interface DaemonConfig {
@@ -133,6 +135,10 @@ export interface DaemonConfig {
    *  on a machine where Lucid must never touch a working checkout — the option then
    *  disappears from the phone's picker rather than merely defaulting off. */
   allowInPlace: boolean;
+  /** Whether adding or cloning a repository creates its `.lucidity` folder (a README, excluded
+   *  from git on this computer). Default: true. A file-only setting: set false to leave
+   *  repositories exactly as they were. */
+  lucidityFolder?: boolean;
   /** Chat/ask tool dial (GitHub #98). All groups off by default; user opts in. */
   capabilities: Capabilities;
   /** How much of the machine Lucid's interactive chat may touch (task #330 "Puny God").
@@ -141,6 +147,8 @@ export interface DaemonConfig {
    *  `shellCwd`. `danger` = bypass-permissions ("God mode") — config-only, opt-in.
    *  Only the interactive chat honours this; the cron jobs stay tool-less. Restart-wired. */
   agentMode: AgentMode;
+  /** The owner's batch mode wording. Unset uses `DEFAULT_BATCH_INSTRUCTIONS`. */
+  batchInstructions?: string;
   /** Working directory Puny God's shell/edits run in. `~` expands. Default `~/Projects`.
    *  Config-only for now (not phone-editable) so it can be re-pointed without a UI change. */
   shellCwd: string;
@@ -163,11 +171,11 @@ const EXAMPLE = `{
   "weeklyReviewDay": "sun",       // optional; sun..sat or 0-6
   "weeklyReviewTime": "18:00",    // optional; HH:MM
   "allowInPlace": true,           // optional; may the phone code in a live checkout, not a worktree?
-  "capabilities": {               // optional; Lucid's chat tools — all OFF by default
+  "lucidityFolder": true,         // optional; false = never create .lucidity/ when a repository is added or cloned
+  "capabilities": {               // optional; Lucid's chat tools, OFF by default
     "tasks": false,               //   read/edit/delete your Lucidity tasks, projects & notes
-    "memory": false,              //   let Lucid update its own long-term memory
-    "automations": false          //   create, run, and manage automations from chat
-  },
+    "memory": false               //   let Lucid update its own long-term memory
+  },                              //   automations from chat are always on
   "agentMode": "off",             // optional; "auto" = Puny God (real shell + file edits in chat), "danger" = God mode
   "shellCwd": "~/Projects"        // optional; where Puny God's shell/edits run
 }`;
@@ -406,9 +414,12 @@ export function loadConfig(configPath: string = CONFIG_PATH): DaemonConfig {
     repoRoots,
     workspaceRoot,
     allowInPlace,
+    lucidityFolder: obj['lucidityFolder'] !== false,
     capabilities,
     agentMode,
     shellCwd,
+    ...(typeof obj['batchInstructions'] === 'string' && obj['batchInstructions'].trim()
+      ? { batchInstructions: obj['batchInstructions'].trim().slice(0, BATCH_INSTRUCTIONS_MAX) } : {}),
   };
 }
 
@@ -434,6 +445,7 @@ const EDITABLE_KEYS = [
   'machineName',
   'timezone',
   'agentMode',
+  'batchInstructions',
 ] as const;
 
 /**
@@ -462,6 +474,7 @@ export function configView(config: DaemonConfig): DaemonConfigView {
     timezone: config.timezone ?? null,
     capabilities: config.capabilities,
     agentMode: config.agentMode,
+    batchInstructions: config.batchInstructions ?? DEFAULT_BATCH_INSTRUCTIONS,
     apiUrl: config.apiUrl,
     chatPort: config.chatPort,
     shellCwd: config.shellCwd,
@@ -504,13 +517,16 @@ export function writeConfigPatch(
   for (const key of EDITABLE_KEYS) {
     if (p[key] !== undefined) raw[key] = p[key];
   }
+  // The default stays unsaved, so a later default reaches people who never reworded it.
+  if (patch.batchInstructions === DEFAULT_BATCH_INSTRUCTIONS) delete raw['batchInstructions'];
   raw['backgroundFallback'] = true;
   if (patch.capabilities) {
     const cur =
       typeof raw['capabilities'] === 'object' && raw['capabilities'] !== null
         ? (raw['capabilities'] as Record<string, unknown>)
         : {};
-    raw['capabilities'] = { ...cur, ...patch.capabilities };
+    const { automations: _ignored, ...editable } = patch.capabilities;
+    raw['capabilities'] = { ...cur, ...editable };
   }
 
   writeFileSync(configPath, `${JSON.stringify(raw, null, 2)}\n`, {
@@ -621,12 +637,7 @@ export function patchNeedsRestart(
   )
     return true;
   if (patch.capabilities) {
-    const { tasks, memory, automations } = patch.capabilities;
-    if (
-      automations !== undefined &&
-      automations !== !!config.capabilities.automations
-    )
-      return true;
+    const { tasks, memory } = patch.capabilities;
     if (tasks !== undefined && tasks !== config.capabilities.tasks) return true;
     if (memory !== undefined && memory !== config.capabilities.memory)
       return true;
@@ -671,14 +682,14 @@ export function applyPatchInMemory(
   if (patch.machineName !== undefined) config.machineName = patch.machineName;
   if (patch.timezone !== undefined) config.timezone = patch.timezone;
   if (patch.capabilities) {
-    if (patch.capabilities.automations !== undefined)
-      config.capabilities.automations = patch.capabilities.automations;
     if (patch.capabilities.tasks !== undefined)
       config.capabilities.tasks = patch.capabilities.tasks;
     if (patch.capabilities.memory !== undefined)
       config.capabilities.memory = patch.capabilities.memory;
   }
   if (patch.agentMode !== undefined) config.agentMode = patch.agentMode;
+  if (patch.batchInstructions !== undefined)
+    config.batchInstructions = patch.batchInstructions === DEFAULT_BATCH_INSTRUCTIONS ? undefined : patch.batchInstructions;
 }
 
 /** Parse an optional effort field to a validated {@link EffortLevel}, or `undefined` when
@@ -734,14 +745,15 @@ function validateProviderEfforts(
   }
 }
 
-/** Parse the optional `capabilities` dial (GitHub #98). Every group defaults OFF —
- *  the user opts in. A present-but-non-object value is an error; unknown keys are
- *  ignored; each known key is honored only when explicitly `true`. */
+/** Parse the optional `capabilities` dial (GitHub #98). Tasks and memory default OFF,
+ *  the user opts in. Automations are always on, so a stored `automations` value is
+ *  ignored. A present-but-non-object value is an error; unknown keys are ignored; each
+ *  opt-in key is honored only when explicitly `true`. */
 export function parseCapabilities(
   value: unknown,
   configPath: string = CONFIG_PATH,
 ): Capabilities {
-  const off: Capabilities = { tasks: false, memory: false, connected: false };
+  const off: Capabilities = { tasks: false, memory: false, connected: false, automations: true };
   if (value === undefined) return off;
   if (typeof value !== 'object' || value === null || Array.isArray(value)) {
     fail(`${configPath}: "capabilities" must be an object of booleans.`);
@@ -751,9 +763,7 @@ export function parseCapabilities(
     tasks: obj['tasks'] === true,
     memory: obj['memory'] === true,
     connected: obj['connected'] === true,
-    ...('automations' in obj
-      ? { automations: obj['automations'] === true }
-      : {}),
+    automations: true,
   };
 }
 

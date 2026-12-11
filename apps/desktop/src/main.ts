@@ -145,6 +145,7 @@ const rendererMethods = new Set([
   'stop',
   'approve',
   'setQueuePaused',
+  'setBatchMode',
   'dropQueued',
   'editQueued',
   'steerQueued',

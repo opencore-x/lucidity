@@ -1,0 +1,55 @@
+name: Dev type checks
+
+# Advisory: PRs into dev, Linux only. Not a required check; main promotion is
+# still gated by Prerelease approval.
+on:
+  pull_request:
+    branches: [dev]
+    types: [opened, synchronize, reopened, ready_for_review]
+    paths-ignore:
+      - 'apps/mobile/**'
+      - 'apps/api/**'
+      - 'packages/db/**'
+      - 'infra/**'
+      - 'spikes/**'
+      - 'docs/**'
+      - '**/*.md'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: dev-checks-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  types:
+    name: Types and lint
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      # Type-checking needs neither the Electron binary nor any native build.
+      ELECTRON_SKIP_BINARY_DOWNLOAD: '1'
+      npm_config_ignore_scripts: 'true'
+      CI_PACKAGES: '["@lucidity/shared","@lucidity/daemon","@lucidity/desktop"]'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      # The key covers only the packages desktop is built on, so a desktop-only push
+      # hits it exactly and saves nothing. Any other change restores the newest entry
+      # and turbo rebuilds just the packages that moved.
+      - uses: actions/cache@v4
+        with:
+          path: .turbo/cache
+          key: turbo-types-${{ runner.os }}-${{ hashFiles('pnpm-lock.yaml', 'turbo.json', 'packages/shared/**', 'packages/notes/**', 'packages/decisions/**', 'packages/runtime/**', 'packages/mcp-server/**', 'apps/daemon/**') }}
+          restore-keys: turbo-types-${{ runner.os }}-
+      - name: Install the selected workspaces
+        run: node .github/install-ci.mjs
+      - name: Check types and lint
+        run: >-
+          pnpm exec turbo run check-types lint --log-order=grouped
+          --filter=@lucidity/shared --filter=@lucidity/daemon --filter=@lucidity/desktop

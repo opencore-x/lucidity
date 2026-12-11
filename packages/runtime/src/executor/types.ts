@@ -109,6 +109,8 @@ export interface ExecutorRunInput {
 /** Streaming event from {@link AgentExecutor.runStream}. */
 export type ExecutorStreamEvent =
   | { type: 'compaction'; phase: 'start' | 'end' }
+  /** The provider is retrying a failed request itself. The turn still ends with `done` or an error. */
+  | { type: 'retry'; attempt: number; maxRetries: number; retryInMs: number; kind?: import('@lucidity/shared').ProviderErrorKind; provider?: AgentProvider }
   | { type: 'attachment'; attachment: import('@lucidity/shared').ChatAttachment }
   | { type: 'decisions'; set: import('@lucidity/shared').DecisionSet }
   | { type: 'session'; sessionId: string }

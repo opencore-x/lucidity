@@ -120,7 +120,7 @@ function ChatThread({ conversation, state, store, active, detailOpen, tip, onCod
     setReferenceError('');
     try { setReference(await store.reference(id, messageId)); } catch (cause) { setReferenceError(errorText(cause)); }
   };
-  const send = () => { pinned.current = true; void store.send(id); input.current?.focus(); };
+  const send = () => { void store.send(id); input.current?.focus(); };
   const reply = (message: MessageWithAuthor) => { store.draft(id, { ...draft, reply: message }); input.current?.focus(); };
   return <main className="chat-thread" aria-label={`Chat with ${conversation.otherUser.name}`}>
     <header className="chat-thread-header"><IconButton label="Back to conversations" onClick={onBack}><ArrowLeft size={18} /></IconButton>

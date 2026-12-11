@@ -1,19 +1,36 @@
 import { useEffect, useRef, useState } from 'react';
 import { uuidv7 } from 'uuidv7';
-import { applyAutomationFrame, automationResume, AutomationThreadSchema, type AutomationFrame, type AutomationThread } from '../src/automationChat';
+import type { WorkspaceModelPreferences } from '@lucidity/shared';
+import { applyAutomationFrame, automationAfterClosed, automationModel, automationResume, AutomationThreadSchema, type AutomationFrame, type AutomationThread } from '../src/automationChat';
 import { api, errorText } from './api';
+
+const UNDO_CLEAR_MS = 6000;
+
+function readClosedAt(key: string): number | undefined {
+  try { return Number(localStorage.getItem(`${key}:closedAt`)) || undefined; } catch { return undefined; }
+}
 
 function readThread(key: string): AutomationThread {
   try {
     const stored = AutomationThreadSchema.safeParse(JSON.parse(localStorage.getItem(key) ?? 'null'));
     const draft = localStorage.getItem(`${key}:draft`) ?? '';
-    return { ...(stored.success ? stored.data : { messages: [] }), draft };
+    return automationAfterClosed({ ...(stored.success ? stored.data : { messages: [] }), draft, error: undefined }, readClosedAt(key));
   } catch { /* Local storage can be unavailable. */ }
   return { messages: [] };
 }
 
-export function useAutomationThread(scope: string | undefined, online: boolean) {
+function readModel(key: string) {
+  try { return automationModel(JSON.parse(localStorage.getItem(`${key}:model`) ?? 'null')); } catch { return automationModel(undefined); }
+}
+
+/** `choosesModel`: the computer honours a per-request model, so the panel's choice is sent. */
+export function useAutomationThread(scope: string | undefined, online: boolean, choosesModel = false) {
   const key = `desktop-automation-chat:${scope}`;
+  const [model, setModelState] = useState(() => readModel(key));
+  function setModel(next: WorkspaceModelPreferences) {
+    setModelState(next);
+    try { localStorage.setItem(`${key}:model`, JSON.stringify(next)); } catch { /* Continue in memory. */ }
+  }
   const [thread, setThread] = useState(() => scope ? readThread(key) : { messages: [] } as AutomationThread);
   const [approval, setApproval] = useState<AutomationFrame>();
   const [localError, setLocalError] = useState<string>();
@@ -61,9 +78,10 @@ export function useAutomationThread(scope: string | undefined, online: boolean) 
     if (!scope || !online || !text || previous.pending) return;
     const id = uuidv7();
     setLocalError(undefined);
+    const chosen = choosesModel ? model : undefined;
     update({ ...previous, draft: '', messages: [...previous.messages, { id, role: 'user', text }],
-      error: undefined, pending: { id, seq: 0, text: '' } });
-    try { await api.request('automationChatSend', { scope, id, text, resume: automationResume(previous.context) }); }
+      error: undefined, cleared: undefined, pending: { id, seq: 0, text: '', ...(chosen ? { provider: chosen.provider } : {}) } });
+    try { await api.request('automationChatSend', { scope, id, text, resume: automationResume(previous.context, Date.now(), chosen?.provider), model: chosen }); }
     catch (cause) {
       if (active.current && current.current.pending?.id === id)
         update({ ...previous, error: errorText(cause) });
@@ -82,13 +100,47 @@ export function useAutomationThread(scope: string | undefined, online: boolean) 
     finally { if (active.current) setControlling(false); }
   }
 
-  function newChat() {
+  const [cleared, setCleared] = useState<AutomationThread>();
+  useEffect(() => {
+    if (!cleared) return;
+    const timer = setTimeout(() => setCleared(undefined), UNDO_CLEAR_MS);
+    return () => clearTimeout(timer);
+  }, [cleared]);
+
+  /** Empty the current chat and start a new provider session. The draft and the chat column stay. */
+  function clear() {
     const previous = current.current;
-    if (previous.pending) return;
+    if (previous.pending || !previous.messages.length) return;
     setLocalError(undefined);
-    update({ messages: [], archive: [...(previous.archive ?? []), ...(previous.messages.length ? [previous.messages] : [])] });
+    setApproval(undefined);
+    update({ messages: [], draft: previous.draft, cleared: true });
+    setCleared(previous);
   }
 
-  return { thread, approval, controlling, error: localError ?? thread.error, send, newChat, control, setLocalError,
-    changeDraft: (draft: string) => update({ ...current.current, draft }, false) };
+  function undoClear() {
+    const saved = cleared;
+    setCleared(undefined);
+    if (!saved || current.current.messages.length || current.current.pending) return;
+    update({ ...saved, draft: current.current.draft, error: undefined, cleared: undefined });
+  }
+
+  /** The panel opened: clear a chat it left closed for over an hour. */
+  function opened() {
+    if (!scope) return;
+    const next = automationAfterClosed(current.current, readClosedAt(key));
+    try { localStorage.removeItem(`${key}:closedAt`); } catch { /* Continue in memory. */ }
+    if (next !== current.current) { setApproval(undefined); update(next); }
+  }
+
+  function closed() {
+    if (!scope) return;
+    try { localStorage.setItem(`${key}:closedAt`, String(Date.now())); } catch { /* Continue in memory. */ }
+  }
+
+  return { thread, approval, opened, closed, model, setModel, controlling, error: localError ?? thread.error, send, clear, undoClear, canUndoClear: !!cleared, control, setLocalError,
+    changeDraft: (draft: string) => {
+      const hadError = !!current.current.error || !!localError;
+      setLocalError(undefined);
+      update({ ...current.current, draft, error: undefined }, hadError);
+    } };
 }

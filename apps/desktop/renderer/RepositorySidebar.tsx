@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { Archive, ChevronDown, ChevronRight, FolderOpen, Folders, Inbox, LoaderCircle, Megaphone, Pencil, Plus, RefreshCw, Search, X } from 'lucide-react';
+import { Archive, ChevronDown, ChevronRight, FolderOpen, Folders, Inbox, LoaderCircle, Megaphone, MoreHorizontal, Pencil, Plus, RefreshCw, Search, X } from 'lucide-react';
 import type { Workspace } from '../src/protocol';
 import type { RepositoryPendingCount } from '@lucidity/shared';
 import { IconButton, Modal } from './ui';
@@ -100,8 +100,10 @@ export function RepositorySidebar({ workspaces, selected, collapsed, repositoryO
               title={`${id}${statusSummary ? `\n${statusSummary}` : ''}`}
               aria-label={statusSummary ? `${name}, ${statusSummary}` : undefined}
               aria-expanded={expanded} onClick={() => onToggle(id)}>
-              {expanded ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
-              <RepositoryAvatar repoUrl={main.repoHtmlUrl} />
+              <span className="repository-lead">
+                {expanded ? <ChevronDown size={14} className="repository-chevron" /> : <ChevronRight size={14} className="repository-chevron" />}
+                <RepositoryAvatar repoUrl={main.repoHtmlUrl} />
+              </span>
               <span className="repository-name">{name}{duplicate && <small>{id.slice(0, -(name.length + 1))}</small>}</span>
             </button>
             <div className="sidebar-row-actions">
@@ -151,6 +153,11 @@ export function RepositorySidebar({ workspaces, selected, collapsed, repositoryO
                     disabled={!item.canArchive || pending || refreshing.has(item.id)} onClick={() => { void refreshName(item); }}>
                     {refreshing.has(item.id) ? <LoaderCircle size={14} className="worktree-spinner" role="status" aria-label="Refreshing name…" /> : <RefreshCw size={14} />}
                   </IconButton>}
+                  {item.isolated && <IconButton label={`More actions for ${worktreeName(item)}`} title="More actions" popup="menu"
+                    disabled={!item.canArchive || pending} onClick={event => {
+                      const bounds = event.currentTarget.getBoundingClientRect();
+                      setMenu({ workspace: item, x: bounds.left, y: bounds.bottom + 2, opener: event.currentTarget });
+                    }}><MoreHorizontal size={15} /></IconButton>}
                   {item.isolated
                     ? <IconButton label={`Archive ${worktreeName(item)}`} disabled={!item.canArchive || pending}
                         title={archiving.has(item.id) ? 'Archiving worktree…' : !item.canArchive ? item.composerNotice || 'Connect and use on this device to archive.' : `Archive ${worktreeName(item)}`}

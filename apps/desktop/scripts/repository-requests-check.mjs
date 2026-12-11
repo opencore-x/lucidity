@@ -32,7 +32,9 @@ if(method==='repositoryRequestImages'){if(window.failImages)throw Error('Images 
 if(method==='repositoryInbox'){window.inboxReads++;if(window.failInbox)throw Error(window.failInbox);return {requests:structuredClone(window.requests),destinations:[{id:'destination',enabled:true,owner:sender,repoId:'opencore/lucidity',projectName:'Lucidity'},...(window.alreadySharing?[{id:'owned',enabled:true,owner,repoId:request.repoId,projectName:'Lucidity'}]:[])],projects:[]};}
 if(method==='repositoryRequestAction'){window.attempts.push(input);if(window.failAction)throw Error(input.action==='send'?'Could not send request. Try again.':'Could not save approval. Try again.');window.sent.push(input);if(input.action==='approve')window.requests.find(r=>r.id===input.id).status='approved';if(input.action==='close')window.requests.find(r=>r.id===input.id).status='declined';return;}
 return {...sender,bio:'Designer working on Lucidity.'};}};
-const {RepositoryInboxDialog,RepositoryRequests}=await import('./renderer/RepositoryRequests');
+const {RepositoryInboxPanel,RepositoryRequests}=await import('./renderer/RepositoryRequests');
+// The titlebar shows the panel in a popover; mount it in the same shell, anchored at the right edge.
+const RepositoryInboxDialog=props=><div style={{display:'flex',justifyContent:'flex-end',padding:'4px 12px'}}><div className="popover repository-requests-entry"><div className="popover-content" role="dialog"><RepositoryInboxPanel {...props}/></div></div></div>;
 const {RepositorySidebar}=await import('./renderer/RepositorySidebar');
 const root=createRoot(document.getElementById('root'));
 window.showQueuedRequest=async()=>{const {QueuedMessages}=await import('./renderer/QueuedMessages');root.render(<div style={{maxWidth:700,margin:30}}><QueuedMessages workspace={{id:'w49',queue:[{id:request.id,text:request.prompt,agentHandoff:{kind:'team-request',owner:sender,approvedBy:owner,sender:sender.name,message:request.prompt},fileNames:['Pasted text (12097 characters).txt']}],writable:true,canEditQueued:true,canSteerQueued:true}} onAction={async()=>{}} onBatchMode={async()=>{}} onQueuePaused={async()=>{}} /></div>);};
@@ -78,7 +80,7 @@ try {
   await until(()=>evaluate(`document.querySelectorAll('.request-row').length === 1`));
   assert.equal(await evaluate(`document.querySelector('.request-team-intro')`), null);
   await writeFile(path.join(output,'inbox-desktop.png'),Buffer.from((await call('Page.captureScreenshot')).data,'base64'));
-  assert.ok(await evaluate(`document.querySelector('dialog').getBoundingClientRect().width >= 1050`));
+  assert.ok(await evaluate(`document.querySelector('[role=dialog]').getBoundingClientRect().width >= 700`));
   await click('.request-row');
   assert.equal(await evaluate(`document.querySelector('.request-prompt').textContent`), await evaluate(`window.requests[0].prompt`));
   await until(()=>evaluate(`!!document.querySelector('.request-approval')`));
@@ -86,25 +88,25 @@ try {
   await evaluate(`(()=>{const s=document.querySelector('.request-approval select');s.value='worktree-49';s.dispatchEvent(new Event('change',{bubbles:true}));})()`);
   await until(()=>evaluate(`!document.querySelector('.repository-inbox > footer .primary-button').disabled`));
   assert.match(await evaluate(`document.querySelector('.request-approval').textContent`),/queue is paused/);
-  const footerVisible = () => evaluate(`(()=>{const f=document.querySelector('.repository-inbox > footer').getBoundingClientRect(),d=document.querySelector('dialog').getBoundingClientRect();return f.top >= d.top && f.bottom <= d.bottom && f.bottom <= innerHeight})()`);
+  const footerVisible = () => evaluate(`(()=>{const f=document.querySelector('.repository-inbox > footer').getBoundingClientRect(),d=document.querySelector('[role=dialog]').getBoundingClientRect();return f.top >= d.top && f.bottom <= d.bottom && f.bottom <= innerHeight})()`);
   assert.ok(await footerVisible(), 'approval actions stay inside the modal');
   await writeFile(path.join(output,'approval-desktop.png'),Buffer.from((await call('Page.captureScreenshot')).data,'base64'));
   await call('Emulation.setDeviceMetricsOverride',{width:760,height:780,deviceScaleFactor:1,mobile:false});
   assert.equal(await evaluate(`document.documentElement.scrollWidth > innerWidth`),false);
-  assert.equal(await evaluate(`document.querySelector('dialog').scrollWidth > document.querySelector('dialog').clientWidth`),false);
+  assert.equal(await evaluate(`document.querySelector('[role=dialog]').scrollWidth > document.querySelector('[role=dialog]').clientWidth`),false);
   assert.ok(await evaluate(`document.querySelector('.request-approval').getBoundingClientRect().top > document.querySelector('.request-prompt').getBoundingClientRect().bottom`));
   await evaluate(`document.querySelector('.request-approval').scrollIntoView({block:'end'})`);
-  assert.ok(await evaluate(`document.querySelector('dialog > header').getBoundingClientRect().top >= document.querySelector('dialog').getBoundingClientRect().top`));
+  assert.ok(await evaluate(`document.querySelector('[role=dialog] .requests-panel > header').getBoundingClientRect().top >= document.querySelector('[role=dialog]').getBoundingClientRect().top`));
   assert.ok(await footerVisible(), 'narrow review keeps approval actions visible');
   await writeFile(path.join(output,'approval-narrow.png'),Buffer.from((await call('Page.captureScreenshot')).data,'base64'));
   await call('Emulation.setDeviceMetricsOverride',{width:1180,height:820,deviceScaleFactor:1,mobile:false});
-  await evaluate(`document.querySelector('.modal-body').scrollTop=0`);
+  await evaluate(`document.querySelector('.requests-panel-body').scrollTop=0`);
   await call('Emulation.setDeviceMetricsOverride',{width:1180,height:560,deviceScaleFactor:1,mobile:false});
-  await evaluate(`document.querySelector('.modal-body').scrollTop=10000;document.querySelector('.request-prompt').scrollTop=10000`);
+  await evaluate(`document.querySelector('.requests-panel-body').scrollTop=10000;document.querySelector('.request-prompt').scrollTop=10000`);
   assert.ok(await footerVisible(), 'short windows keep approval actions visible while scrolling');
   await writeFile(path.join(output,'approval-short.png'),Buffer.from((await call('Page.captureScreenshot')).data,'base64'));
   await call('Emulation.setDeviceMetricsOverride',{width:1180,height:820,deviceScaleFactor:1,mobile:false});
-  await evaluate(`document.querySelector('.modal-body').scrollTop=0;document.querySelector('.request-prompt').scrollTop=0`);
+  await evaluate(`document.querySelector('.requests-panel-body').scrollTop=0;document.querySelector('.request-prompt').scrollTop=0`);
   await evaluate(`window.failAction=true`); await click('.repository-inbox > footer .primary-button');
   await until(()=>evaluate(`document.querySelector('[role="alert"]')?.textContent.includes('Could not save')`));
   assert.equal(await evaluate(`document.querySelector('.request-approval select').value`),'worktree-49');
@@ -163,7 +165,7 @@ try {
   await click('.request-images figure button');
   await until(()=>evaluate(`document.querySelector('.message-image-modal img')?.complete`));
   await click('.message-image-modal > header button');
-  assert.ok(await evaluate(`!!document.querySelector('.repository-inbox[open]')`));
+  assert.ok(await evaluate(`!!document.querySelector('.requests-panel')`));
   await evaluate('window.showImageReview(false)');
   await until(()=>evaluate(`document.querySelector('.repository-inbox > footer .primary-button').disabled`));
   assert.match(await evaluate(`document.querySelector('.request-approval').textContent`),/receive screenshots/);
@@ -190,14 +192,14 @@ try {
   await call('Input.dispatchMouseEvent',{type:'mouseMoved',x:600,y:400});
   await writeFile(path.join(output,'repository-pending-badge.png'),Buffer.from((await call('Page.captureScreenshot')).data,'base64'));
   await click('.repository-inbox-button.has-pending');
-  await until(()=>evaluate(`!!document.querySelector('.repository-inbox[open]')`));
-  assert.equal(await evaluate(`document.querySelector('.repository-inbox').closest('.titlebar')`), null, 'request review stays outside the draggable, nonselectable titlebar');
+  await until(()=>evaluate(`!!document.querySelector('.requests-panel')`));
+  assert.ok(await evaluate(`(()=>{const panel=getComputedStyle(document.querySelector('.repository-inbox').closest('.popover-content'));return panel.getPropertyValue('-webkit-app-region') === 'no-drag' && panel.userSelect === 'text';})()`), 'request review never drags the window from the titlebar and its text stays selectable');
   assert.notEqual(await evaluate(`getComputedStyle(document.querySelector('.repository-inbox')).userSelect`), 'none');
   await until(()=>evaluate(`!!document.querySelector('.request-approval')`)); // Single request opens directly.
   assert.equal(await evaluate(`document.querySelector('.repository-toggle').getAttribute('aria-expanded')`),'false');
   await click('.request-back'); await evaluate('window.pollInbox()');
   await until(()=>evaluate(`document.querySelectorAll('.request-row').length === 1`)); // Polling does not reopen it.
-  await click('dialog > header button');
+  await click('[role=dialog] .requests-panel > header button');
   assert.equal(await evaluate(`document.querySelector('.repository-inbox-button.has-pending')?.textContent`),'1');
   assert.equal(await evaluate(`document.activeElement.classList.contains('repository-inbox-button')`),true);
   await click('.repository-toggle');
@@ -219,7 +221,7 @@ try {
   await evaluate('window.releaseCounts()');
   await evaluate('new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)))');
   assert.equal(await evaluate(`!!document.querySelector('.repository-inbox-button.has-pending')`),false);
-  await click('dialog > header button');
+  await click('[role=dialog] .requests-panel > header button');
   await evaluate(`window.requests[0].status='pending';window.requests.push({...window.requests[0],id:'second'}, {...window.requests[0],id:'other',repoId:'opencore/tools'});window.pollCounts()`);
   await until(()=>evaluate(`document.querySelector('.repository-inbox-button.has-pending')?.textContent === '2'`));
   await click('.repository-inbox-button.has-pending');
@@ -229,7 +231,7 @@ try {
   await click('.repository-inbox > footer button:first-child');
   await until(()=>evaluate(`document.querySelector('.repository-inbox-button.has-pending')?.textContent === '1'`));
   assert.equal(await evaluate(`document.querySelectorAll('.repository-inbox-button.has-pending').length`),2);
-  await click('dialog > header button');
+  await click('[role=dialog] .requests-panel > header button');
   await evaluate(`window.failInbox='Repository requests are not available on this server yet. Update the Lucidity API, then try again.'`);
   await click('.repository-inbox-button.has-pending');
   await until(()=>evaluate(`!!document.querySelector('[role="alert"] button')`));
@@ -238,7 +240,7 @@ try {
   await evaluate(`window.failInbox=''`); await click('[role="alert"] button');
   await until(()=>evaluate(`!!document.querySelector('.request-approval')`));
   await evaluate('window.signOut()');
-  await until(()=>evaluate(`!document.querySelector('dialog') && document.querySelector('.request-count')?.textContent === '0' && !document.querySelector('.repository-inbox-button.has-pending')`));
+  await until(()=>evaluate(`!document.querySelector('[role=dialog]') && document.querySelector('.request-count')?.textContent === '0' && !document.querySelector('.repository-inbox-button.has-pending')`));
   await evaluate('window.showEmptyInbox()');
   await until(()=>evaluate(`!!document.querySelector('.request-team-intro')`));
   assert.match(await evaluate(`document.querySelector('.request-team-copy').textContent`), /teammates.*worktree.*approve each request before it runs/);
@@ -249,8 +251,8 @@ try {
   await call('Emulation.setDeviceMetricsOverride',{width:540,height:560,deviceScaleFactor:1.3,mobile:false});
   await call('Emulation.setEmulatedMedia',{features:[{name:'prefers-reduced-motion',value:'reduce'}]});
   assert.equal(await evaluate(`getComputedStyle(document.querySelector('.request-team-route svg')).animationName`), 'none');
-  assert.ok(await evaluate(`(()=>{const body=document.querySelector('.repository-inbox .modal-body');return body.scrollWidth === body.clientWidth})()`));
-  assert.ok(await evaluate(`document.querySelector('.request-team-person:last-child').getBoundingClientRect().bottom <= document.querySelector('dialog').getBoundingClientRect().bottom`));
+  assert.ok(await evaluate(`(()=>{const body=document.querySelector('.repository-inbox .requests-panel-body');return body.scrollWidth === body.clientWidth})()`));
+  assert.ok(await evaluate(`document.querySelector('.request-team-person:last-child').getBoundingClientRect().bottom <= document.querySelector('[role=dialog]').getBoundingClientRect().bottom`));
   await writeFile(path.join(output,'requests-team-intro-compact.png'),Buffer.from((await call('Page.captureScreenshot')).data,'base64'));
   const attemptsBeforeSharing = await evaluate('window.attempts.length');
   await evaluate(`document.querySelector('.request-team-copy button').focus()`);

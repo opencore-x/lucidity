@@ -2,9 +2,26 @@ import { appendFileSync, readFileSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';
 import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { ciChangedFiles, isCiSelectionFile } from './ci-scope.mjs';
+import { affectedPackages, ciChangedFiles, isCiSelectionFile, workspaces } from './ci-scope.mjs';
 
-export function releaseScope(files) {
+// Reusable workflows that prerelease.yml calls, and the job each one feeds.
+// A workflow outside this list is never run by the candidate checks.
+export const PRERELEASE_WORKFLOWS = {
+  'api-package.yml': 'api',
+  'powersync.yml': 'sync',
+  'mobile-sync-pilot.yml': 'pilot',
+  'watch-capture.yml': 'watch',
+  'code-keyboard.yml': 'keyboard',
+  'desktop-package.yml': 'desktop',
+};
+
+const CLOSURE_JOBS = {
+  '@lucidity/mobile': ['pilot', 'watch', 'keyboard'],
+  '@lucidity/api': ['api', 'sync'],
+  '@lucidity/desktop': ['desktop'],
+};
+
+export function releaseScope(files, packages) {
   const all = { verify: true, api: true, sync: true, pilot: true, watch: true, keyboard: true, desktop: true };
   if (files === null) return all;
   const scope = Object.fromEntries(Object.keys(all).map((key) => [key, key === 'verify']));
@@ -22,6 +39,23 @@ export function releaseScope(files) {
         /^apps\/api\/src\/routes\/(marketingPage|publicInformation)(\.test)?\.ts$/.test(file) ||
         file === 'apps/api/scripts/check-website.mjs') {
       scope.api = true;
+      continue;
+    }
+    const workflow = /^\.github\/workflows\/([^/]+\.ya?ml)$/.exec(file);
+    if (workflow) {
+      const job = PRERELEASE_WORKFLOWS[workflow[1]];
+      if (job) scope[job] = true;
+      continue;
+    }
+    // Library source reaches only the apps that depend on it. Manifests, configs
+    // and anything else under packages/ still fail safe to the full suite.
+    if (/^packages\/[^/]+\/src\//.test(file)) {
+      packages ??= workspaces();
+      if (!packages.some((pkg) => file.startsWith(`${pkg.path}/`))) return all;
+      const closure = affectedPackages([file], packages);
+      for (const [name, jobs] of Object.entries(CLOSURE_JOBS)) {
+        if (closure.includes(name)) for (const job of jobs) scope[job] = true;
+      }
       continue;
     }
     if (/^(packages\/|\.github\/|scripts\/prerelease\/)/.test(file) || !/^(apps\/|infra\/|spikes\/)/.test(file)) return all;

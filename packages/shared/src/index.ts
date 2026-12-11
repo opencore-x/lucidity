@@ -275,6 +275,8 @@ export {
   IncidentAckResponseSchema,
   DaemonConfigViewSchema,
   DaemonConfigPatchSchema,
+  DEFAULT_BATCH_INSTRUCTIONS,
+  BATCH_INSTRUCTIONS_MAX,
   DaemonCapabilitiesPatchSchema,
   ConfigResponseSchema,
   HarnessRequestSchema,
@@ -442,7 +444,9 @@ export { AgentMcpServerSchema } from './schemas/harness.js';
 export type { AgentMcpServer } from './schemas/harness.js';
 
 export * from './computer.js';
+export * from './relayCapabilities.js';
 export * from './providerErrors.js';
+export * from './providerRetry.js';
 export * from './daemonUpdates.js';
 export * from './releaseCompatibility.js';
 export * from './cardStudio.js';

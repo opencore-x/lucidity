@@ -4,7 +4,7 @@ import { mkdtempSync, readFileSync, rmSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import type { DaemonConfig } from '../config.js';
-import { buildCodingMcpConfig, buildLucidityMcpConfig, buildInvocationMcpConfig, scopeCodingMcpConfig } from './config.js';
+import { buildCodingMcpConfig, buildLucidityMcpConfig, buildInvocationMcpConfig, publishTurnIds, scopeCodingMcpConfig } from './config.js';
 
 test('coding exposes the Lucidity tool catalog even when companion tasks are off', (t) => {
   const dir = mkdtempSync(join(tmpdir(), 'lucid-coding-mcp-'));
@@ -73,7 +73,7 @@ test('automation tools require their own companion capability even when Tasks is
     buildLucidityMcpConfig(
       {
         ...config,
-        capabilities: { tasks: false, memory: false, connected: false },
+        capabilities: { tasks: false, memory: false, connected: false, automations: false },
       },
       dir,
     ),
@@ -124,14 +124,40 @@ test('repository MCP configs cannot overwrite another session or scope companion
   assert.equal(env(base.configPath).LUCIDITY_AGENT_SOURCE_ID, '');
   assert.equal(env(scopeCodingMcpConfig(first, 'one/app').configPath).LUCIDITY_AGENT_SOURCE_ID, '');
   assert.equal(env(buildLucidityMcpConfig(config, dir)!.configPath).LUCIDITY_RECALL_REPO_ID, undefined);
-  const summary = scopeCodingMcpConfig(base, 'one/app', undefined, undefined, 'current-turn');
-  assert.equal(env(summary.configPath).LUCIDITY_SUMMARY_REQUEST_ID, 'current-turn');
-  assert.equal(env(summary.configPath).LUCIDITY_MEMORY_REQUEST_ID, 'current-turn');
-  assert.equal(env(scopeCodingMcpConfig(summary, 'one/app').configPath).LUCIDITY_MEMORY_REQUEST_ID, '');
-  assert.equal(env(summary.configPath).LUCIDITY_TITLE_REQUEST_ID, '');
-  assert.equal(env(scopeCodingMcpConfig(summary, 'one/app').configPath).LUCIDITY_SUMMARY_REQUEST_ID, '');
-  assert.equal(env(base.configPath).LUCIDITY_SUMMARY_REQUEST_ID, undefined);
+  const summary = scopeCodingMcpConfig(base, 'one/app', undefined, { conversation: 'worker', summary: true });
+  assert.equal(env(summary.configPath).LUCIDITY_SUMMARY_TOOLS, '1');
+  assert.equal(env(summary.configPath).LUCIDITY_TITLE_TOOLS, '');
+  assert.match(env(summary.configPath).LUCIDITY_TURN_IDS_FILE, /turn-ids\/[a-f0-9]{32}\.json$/);
+  assert.equal(env(scopeCodingMcpConfig(summary, 'one/app').configPath).LUCIDITY_SUMMARY_TOOLS, '');
+  assert.equal(env(scopeCodingMcpConfig(summary, 'one/app').configPath).LUCIDITY_TURN_IDS_FILE, undefined);
+  assert.equal(env(base.configPath).LUCIDITY_SUMMARY_TOOLS, undefined);
+  assert.notEqual(env(scopeCodingMcpConfig(base, 'one/app', undefined, { conversation: 'other', summary: true }).configPath).LUCIDITY_TURN_IDS_FILE,
+    env(summary.configPath).LUCIDITY_TURN_IDS_FILE);
   const shared = buildInvocationMcpConfig(config, dir);
   assert.deepEqual(scopeCodingMcpConfig(shared, 'one/app'), shared);
   assert.deepEqual(scopeCodingMcpConfig(shared, 'one/app', 'a'.repeat(64)), shared);
+});
+
+test('a conversation keeps one MCP config across turns while its turn ids change', t => {
+  const dir = mkdtempSync(join(tmpdir(), 'lucid-turn-ids-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const config = { apiKey: 'fixture', apiUrl: 'https://fixture.invalid', repos: [], repoRoots: [],
+    capabilities: { tasks: true, memory: true } } as unknown as DaemonConfig;
+  const base = buildCodingMcpConfig(config, dir);
+  const scope = { conversation: 'worker', title: true, summary: true };
+  const first = scopeCodingMcpConfig(base, 'one/app', undefined, scope);
+  const file = JSON.parse(readFileSync(first.configPath, 'utf8')).mcpServers.lucidity.env.LUCIDITY_TURN_IDS_FILE as string;
+  const read = () => JSON.parse(readFileSync(file, 'utf8'));
+  const clearFirst = publishTurnIds(base, 'worker', { title: 'turn-1', summary: 'turn-1' });
+  assert.deepEqual(read(), { title: 'turn-1', summary: 'turn-1' });
+  assert.equal(statSync(file).mode & 0o777, 0o600);
+  clearFirst();
+  assert.deepEqual(read(), { title: '', summary: '' });
+  const clearSecond = publishTurnIds(base, 'worker', { summary: 'turn-2' });
+  clearFirst();
+  assert.deepEqual(read(), { title: '', summary: 'turn-2' }, 'a finished turn never clears the turn that replaced it');
+  assert.equal(scopeCodingMcpConfig(base, 'one/app', undefined, scope).configPath, first.configPath,
+    'the next turn starts the same MCP server configuration');
+  clearSecond();
+  assert.deepEqual(read(), { title: '', summary: '' });
 });

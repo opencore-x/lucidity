@@ -32,6 +32,12 @@ delete work or expand the task. If a concrete conflict or separately gated
 action remains, complete independent authorized work and ask only for the
 missing decision. Do not turn an ordinary handoff into an approval audit.
 
+If you are unsure what to change, check your own queue with
+`list_queued_messages` first, because details the sender added may still be
+waiting behind your turn. If it is still unclear, carry on with the items that
+are clear and name the unclear ones in your final reply. Never stop dead on a
+question.
+
 Reply in the linked turn with changes, checks and remaining limits. The sender
 reviews the result before integration; do not send a separate reply message. Put
 a clarifying question or blocker in that reply too, so the sender can answer it
@@ -81,6 +87,12 @@ Get `nextRequestId` and the recipient's exact ID from `list_agents`. Use
   "coverage": "<what this brief covers and where to read more>"
 }
 ```
+
+Put everything the recipient needs in this first message. Send a follow-up only
+for something that does not depend on earlier messages, since the recipient may
+already be working from the first one. Send a change that must land before the
+recipient finishes with `steer: true`, so it joins the running turn instead of
+queueing behind it.
 
 Omit unavailable fields; never fabricate IDs, URLs or authority. Include enough
 context to act, preserving required instructions and access to originals. Avoid

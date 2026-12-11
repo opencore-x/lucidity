@@ -100,6 +100,7 @@ const MAP: Record<string, LucideIcon> = {
   calendar: Lucide.Calendar,
   clock: Lucide.Clock,
   'clock.arrow.circlepath': Lucide.History,
+  'bolt.fill': Lucide.Zap,
   folder: Lucide.Folder,
   'folder.fill': Lucide.Folder,
   flag: Lucide.Flag,

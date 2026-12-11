@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import type { WorkspaceRun } from '@lucidity/shared';
-import { conversationView, createConversationProjector, insertConversationOverlays, mergeRun, type ConversationRun } from './conversation.js';
+import { conversationView, createConversationProjector, insertConversationOverlays, liveTranscriptActivity, mergeRun, type ConversationRun } from './conversation.js';
 import { orbStateForTurn, toolLineLabel } from '@lucidity/shared/chat-activity';
 
 test('a linked completion adds a single transcript reply without changing queue state', () => {
@@ -16,6 +16,45 @@ test('a linked completion adds a single transcript reply without changing queue 
 
 const first = '01900000-0000-7000-8000-000000000001', second = '01900000-0000-7000-8000-000000000002';
 const run = (frames: WorkspaceRun['frames'], terminated = false): WorkspaceRun => ({ requestId: first, prompt: 'Started on mobile', frames, terminated });
+
+test('a handoff completion during a live turn stays above newer incoming instructions', () => {
+  const reportId = '01900000-0010-7000-8000-000000000001';
+  const instructionId = '01900000-0020-7000-8000-000000000001';
+  const report: WorkspaceRun = {
+    requestId: reportId, prompt: '', terminated: true,
+    frames: [{ seq: 1, type: 'done', text: 'Worker finished' }],
+    linkedCompletion: { handoffId: second },
+  };
+  const active = run([{ seq: 1, type: 'delta', text: 'Still working' }]);
+  const steered = { ...active, steering: [{ id: instructionId, prompt: 'Use the report', afterSeq: 1 }] };
+  assert.deepEqual(conversationView('workspace', [report, steered]).messages.map(message => message.text),
+    ['Started on mobile', 'Still working', 'Worker finished', 'Use the report', '']);
+});
+
+test('activity follows newer entries without moving live text or duplicating queued follow-ups', () => {
+  const reportId = '01900000-0010-7000-8000-000000000001';
+  const firstFollowUp = '01900000-0020-7000-8000-000000000001';
+  const secondFollowUp = '01900000-0030-7000-8000-000000000001';
+  const active = run([{ seq: 1, type: 'delta', text: 'Still working' }]);
+  const report: WorkspaceRun = {
+    requestId: reportId, prompt: '', terminated: true,
+    frames: [{ seq: 1, type: 'done', text: 'Worker finished' }],
+    linkedCompletion: { handoffId: second },
+  };
+  const followUp = (requestId: string) => ({
+    ...run([{ seq: 1, type: 'queue_state', state: 'queued' }]), requestId, prompt: 'Next message',
+  });
+  const view = conversationView('workspace', [followUp(secondFollowUp), report, active, followUp(firstFollowUp)]);
+  assert.deepEqual(view.queue.map(item => item.id), [firstFollowUp, secondFollowUp]);
+  assert.deepEqual(view.messages.map(message => message.text), ['Started on mobile', 'Still working', 'Worker finished']);
+  assert.deepEqual(liveTranscriptActivity(view.messages), { message: view.messages[1], inline: false });
+  assert.equal(liveTranscriptActivity(conversationView('workspace', [active]).messages)?.inline, true);
+
+  const completed = mergeRun(active, run([{ seq: 2, type: 'done', text: 'Finished' }], true));
+  const settled = conversationView('workspace', [report, completed, followUp(firstFollowUp)]);
+  assert.deepEqual(settled.messages.map(message => message.text), ['Started on mobile', 'Finished', 'Worker finished']);
+  assert.equal(liveTranscriptActivity(settled.messages), undefined);
+});
 
 test('code-result counts arrive after done and survive history replay without keeping the diff', () => {
   const completed = run([{ seq: 1, type: 'done', text: 'Updated the layout.' }], true);
@@ -253,6 +292,22 @@ test('image-only messages show attachments without generated text before and aft
   assert.deepEqual(correction.images, [{ requestId: first, steeringId: second, index: 0 }]);
 });
 
+test('a provider retry shows while it is the latest thing to happen and not after', () => {
+  const running = [{ seq: 1, type: 'queue_state', state: 'running' }];
+  const retry = (seq: number, attempt: number) => ({ seq, type: 'retry', attempt, maxRetries: 10, retryInMs: 39_000, kind: 'connection', provider: 'claude' });
+  const latest = (frames: Record<string, unknown>[], terminated = false) => conversationView('workspace', [run(frames, terminated)]).messages.at(-1);
+  assert.deepEqual(latest([...running, retry(2, 7), retry(3, 8)])?.retrying,
+    { attempt: 8, maxRetries: 10, retryInMs: 39_000, kind: 'connection', provider: 'claude' });
+  // A progress check or queue update in the middle does not mean the retry ended.
+  assert.equal(latest([...running, retry(2, 8), { seq: 3, type: 'queue_state', state: 'running' }])?.retrying?.attempt, 8);
+  // Output, a result or the turn ending does.
+  assert.equal(latest([...running, retry(2, 8), { seq: 3, type: 'delta', text: 'Back.' }])?.retrying, undefined);
+  assert.equal(latest([...running, retry(2, 8), { seq: 3, type: 'tool_call', name: 'Read', phase: 'start' }])?.retrying, undefined);
+  assert.equal(latest([...running, retry(2, 8), { seq: 3, type: 'error', message: 'Gave up.' }], true)?.retrying, undefined);
+  // A frame this build cannot read is ignored.
+  assert.equal(latest([...running, { seq: 2, type: 'retry', attempt: 'eight' }])?.retrying, undefined);
+});
+
 test('compaction is projected for a running turn and never left on a finished reply', () => {
   const frames = [{ seq: 1, type: 'queue_state', state: 'running' }, { seq: 2, type: 'compaction', phase: 'start' }];
   assert.equal(conversationView('workspace', [run(frames)]).messages.at(-1)?.compacting, true);
@@ -400,6 +455,16 @@ test('stale snapshots cannot resurrect incoming, generated or steering attachmen
   const refs = view.messages.flatMap(message => message.attachments ?? []);
   assert.equal(refs.length, 3);
   assert.ok(refs.every(item => item.deleted));
+});
+
+test('a turn that failed before producing anything shows the reason without an empty reply bubble', () => {
+  const reason = 'The previous message failed: Claude is rate limited. This message was not sent. Send it again to retry.';
+  const failed = run([{ seq: 1, type: 'error', code: 'previous_failed', message: reason }], true);
+  const messages = conversationView('workspace', [failed]).messages;
+  assert.equal(messages.some(m => m.role === 'assistant'), false);
+  assert.equal(messages.find(m => m.id.endsWith(':error'))?.text, reason);
+  const partial = run([{ seq: 1, type: 'delta', text: 'Half an answer' }, { seq: 2, type: 'error', message: 'Dropped' }], true);
+  assert.equal(conversationView('workspace', [partial]).messages.find(m => m.role === 'assistant')?.text, 'Half an answer');
 });
 
 test('a classified provider failure keeps its kind and original text for the notice', () => {

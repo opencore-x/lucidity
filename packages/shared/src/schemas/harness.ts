@@ -15,7 +15,7 @@ import { DecisionSetSchema } from '../decisions.js';
 import { z } from 'zod';
 import { AiUsageSchema } from '../aiUsage.js';
 import { PROVIDER_ERROR_DETAIL_MAX, PROVIDER_ERROR_KINDS } from '../providerErrors.js';
-import { ConversationSourceSchema, WorkspaceCommandSchema, WorkspaceSnapshotSchema } from '../workspaces.js';
+import { ConversationSourceSchema, WorkspaceCommandSchema, WorkspaceModelPreferencesSchema, WorkspaceSnapshotSchema } from '../workspaces.js';
 import { WorkspaceIOCommandSchema } from '../workspaceIO.js';
 import { RecallCommandSchema, RecallResponseSchema } from '../recall.js';
 import {
@@ -113,6 +113,11 @@ export const AskRequestSchema = HarnessRequestBase.extend({
   /** Claude Code session id to continue (conversation continuity via --resume). */
   resume: z.string().optional(),
   provider: providerField,
+  /**
+   * Model and effort for this conversation, honoured only on its own provider. Feature-gated by
+   * ask-models; a computer without it ignores the field and answers with its chat default.
+   */
+  modelPreferences: WorkspaceModelPreferencesSchema.optional(),
   handoff: ProviderHandoffSchema.optional(),
   /** Daemon-owned durable queue; feature-gated by turn-queue. */
   queue: z.boolean().optional(),
@@ -426,6 +431,8 @@ export const DaemonConfigViewSchema = z.object({
   }),
   // How much of the machine chat may touch (Puny God). Editable; restart-wired.
   agentMode: z.enum(AGENT_MODES),
+  // What coding agents are told while batch mode is on. Editable, applied live. Absent on older daemons.
+  batchInstructions: z.string().optional(),
   // Read-only display
   apiUrl: z.string(),
   chatPort: z.number().int(),
@@ -442,6 +449,10 @@ export const DaemonConfigViewSchema = z.object({
 
 // The editable subset the phone may write. Every field optional (a sparse patch); secrets
 // and read-only fields are intentionally excluded, so the daemon rejects anything else.
+/** What a coding agent is told while batch mode is on. The owner can reword it in Settings. */
+export const DEFAULT_BATCH_INSTRUCTIONS = 'Batch mode is on: more messages are queued for this conversation. Keep implementing. Commit each finished item on its own as soon as its targeted checks pass, staging only that item\'s files and reviewing the staged diff. Defer full builds and broad regression checks until the queue is empty. Do not merge. You may open a draft PR early, but push once per batch, when the queue is empty, not after every commit. When the queue is empty, run the full relevant checks, fix failures, push, and mark the PR ready. Use the queue status supplied with each turn; if it is unavailable, do not assume the queue is empty.';
+export const BATCH_INSTRUCTIONS_MAX = 4000;
+
 export const DaemonConfigPatchSchema = z
   .object({
     sttModel: SpeechModelIdSchema,
@@ -463,6 +474,7 @@ export const DaemonConfigPatchSchema = z
     timezone: z.string().min(1),
     capabilities: DaemonCapabilitiesPatchSchema,
     agentMode: z.enum(AGENT_MODES),
+    batchInstructions: z.string().trim().min(1).max(BATCH_INSTRUCTIONS_MAX),
   })
   .partial();
 
@@ -480,7 +492,8 @@ export const SteerRequestSchema = HarnessRequestBase.extend({
 export const QueueControlRequestSchema = HarnessRequestBase.extend({
   kind: z.literal('queue-control'),
   targetId: z.uuidv7(),
-  action: z.enum(['cancel', 'steer', 'draft', 'pause', 'resume']),
+  /** `batch-*` sets the owner's batch mode for this message's conversation until its queue empties. */
+  action: z.enum(['cancel', 'steer', 'draft', 'pause', 'resume', 'batch-on', 'batch-off', 'batch-auto']),
   /** Only return document bytes to clients that explicitly support restoring them. */
   includeFiles: z.boolean().optional(),
   /** Restore uploaded documents by verified metadata, without downloading their bytes. */
@@ -1027,6 +1040,17 @@ export const HarnessStreamEventSchema = z.discriminatedUnion('type', [
     type: z.literal('clone_result'),
     requestId: z.uuidv7(),
     repoId: z.string(),
+  }),
+  // The provider is retrying a failed request by itself. Advisory, and logged like any other
+  // frame so a desktop that is reopened mid-retry still shows it.
+  z.object({
+    type: z.literal('retry'),
+    requestId: z.uuidv7(),
+    attempt: z.number().int().positive(),
+    maxRetries: z.number().int().positive(),
+    retryInMs: z.number().int().nonnegative(),
+    kind: z.enum(PROVIDER_ERROR_KINDS).optional(),
+    provider: z.enum(['claude', 'codex']).optional(),
   }),
   z.object({
     type: z.literal('error'),

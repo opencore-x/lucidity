@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { commandForKey } from './commands.js';
+import { acceleratorLabel, commandForKey, desktopCommands } from './commands.js';
 import { applicationMenu } from './menu.js';
 
 const key = (key: string, patch = {}) => ({ key, code: '', metaKey: false, ctrlKey: false, altKey: false, shiftKey: false, isComposing: false, ...patch });
@@ -31,4 +31,25 @@ test('native Close Tab dispatches a command rather than the window-close role', 
     close.click?.(undefined!, undefined!, undefined!);
   }
   assert.deepEqual(received, ['closeTab', 'closeTab', 'closeTab']);
+});
+
+test('Automations toggles with CmdOrCtrl+Shift+A without clashing', () => {
+  assert.equal(commandForKey(key('A', { metaKey: true, shiftKey: true }), 'darwin'), 'toggleAutomations');
+  assert.equal(commandForKey(key('A', { ctrlKey: true, shiftKey: true }), 'win32'), 'toggleAutomations');
+  assert.equal(commandForKey(key('a', { metaKey: true }), 'darwin'), undefined, 'Select All stays with the edit menu');
+  const accelerators = Object.values(desktopCommands).map(command => command.accelerator);
+  assert.equal(new Set(accelerators).size, accelerators.length);
+  const view = applicationMenu('darwin', () => {}).find(menu => menu.id === 'application-view');
+  assert.ok(Array.isArray(view?.submenu) && view.submenu.some(item => item.id === 'toggleAutomations'));
+  assert.equal(acceleratorLabel('CmdOrCtrl+Shift+A', 'darwin'), '⌘⇧A');
+  assert.equal(acceleratorLabel('CmdOrCtrl+Shift+A', 'win32'), 'Ctrl+Shift+A');
+  assert.equal(acceleratorLabel('CmdOrCtrl+Shift+A', 'linux'), 'Ctrl+Shift+A');
+});
+
+test('Team requests toggles with CmdOrCtrl+Shift+R', () => {
+  assert.equal(commandForKey(key('R', { metaKey: true, shiftKey: true }), 'darwin'), 'toggleRequests');
+  assert.equal(commandForKey(key('R', { ctrlKey: true, shiftKey: true }), 'linux'), 'toggleRequests');
+  assert.equal(commandForKey(key('r', { metaKey: true }), 'darwin'), undefined);
+  const view = applicationMenu('win32', () => {}).find(menu => menu.id === 'application-view');
+  assert.ok(Array.isArray(view?.submenu) && view.submenu.some(item => item.id === 'toggleRequests'));
 });

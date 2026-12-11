@@ -1,7 +1,7 @@
 import { ProviderAccountsSettings } from './ProviderAccountsSettings';
 import { useEffect, useState } from 'react';
 import { RefreshCw } from 'lucide-react';
-import { DELIVERY_CHANNELS } from '@lucidity/shared';
+import { BATCH_INSTRUCTIONS_MAX, DEFAULT_BATCH_INSTRUCTIONS, DELIVERY_CHANNELS } from '@lucidity/shared';
 import { useComputerSettings } from './useComputerSettings';
 import { DefaultModelSettings } from './DefaultModelSettings';
 import { SettingRow } from './settingsUi';
@@ -12,6 +12,27 @@ const days = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 
 
 function Toggle({ id, checked, onChange }: { id: string; checked: boolean; onChange: (value: boolean) => void }) {
   return <input id={id} className="settings-toggle" type="checkbox" role="switch" checked={checked} onChange={e => onChange(e.target.checked)} />;
+}
+
+/** Saved on its own and applied to the next turn, so it never joins the restart draft. */
+function BatchInstructions({ saved, disabled, onSave }: { saved?: string; disabled: boolean; onSave: (text: string) => Promise<unknown> }) {
+  const current = saved ?? DEFAULT_BATCH_INSTRUCTIONS;
+  const [text, setText] = useState(current);
+  const [saving, setSaving] = useState(false);
+  useEffect(() => { setText(current); }, [current]);
+  const trimmed = text.trim();
+  const save = (value: string) => { setSaving(true); void onSave(value).finally(() => setSaving(false)); };
+  return <section className="settings-section"><h3>Batch mode</h3>
+    <p className="settings-section-description">Batch mode turns on when two or more messages are queued for a coding conversation and ends when the queue empties. Agents receive these instructions with each turn while it is on. Changes apply to the next turn.</p>
+    {saved === undefined ? <p className="settings-message">Update Lucidity on the paired computer to edit these instructions.</p> : <fieldset disabled={disabled || saving}>
+      <label className="settings-textarea-label" htmlFor="batch-instructions">Instructions</label>
+      <textarea id="batch-instructions" className="settings-textarea" rows={7} maxLength={BATCH_INSTRUCTIONS_MAX} value={text} onChange={e => setText(e.target.value)} />
+      <div className="settings-textarea-actions">
+        <button className="quiet-button" disabled={current === DEFAULT_BATCH_INSTRUCTIONS && trimmed === DEFAULT_BATCH_INSTRUCTIONS} onClick={() => save(DEFAULT_BATCH_INSTRUCTIONS)}>Restore default</button>
+        <button className="primary-button" disabled={!trimmed || trimmed === current} onClick={() => save(trimmed)}>{saving ? 'Saving…' : 'Save'}</button>
+      </div>
+    </fieldset>}
+  </section>;
 }
 
 export function ComputerSettings({ page, onPendingChange }: { page: ComputerPage; onPendingChange: (dirty: boolean, busy: boolean) => void }) {
@@ -31,7 +52,7 @@ export function ComputerSettings({ page, onPendingChange }: { page: ComputerPage
     {(needsControl || !connection) && error && <p className="settings-error" role="alert">{error}</p>}
     <ProviderAccountsSettings key={`${connection?.account?.id}:${computerId}`} computerId={computerId} computerName={label}
       connected={connected} writable={writable} connectionPending={!connection && !error} connectionMessage={connection?.message}
-      health={connection?.presence?.runtime?.providers} />
+      health={connection?.presence?.runtime?.providers} relay={connection?.presence?.relay} />
   </>;
   return <>
     <div className="settings-computer-status">
@@ -86,10 +107,10 @@ export function ComputerSettings({ page, onPendingChange }: { page: ComputerPage
         <section className="settings-section"><h3>Coding access</h3><fieldset disabled={!writable}>
           <SettingRow label="Allow coding in a live checkout" htmlFor="allow-in-place" description="Let Main edit existing files. Additional workers use separate worktrees. Applies immediately."><Toggle id="allow-in-place" checked={config.allowInPlace} onChange={allowInPlace => void state.save({ allowInPlace }, false)} /></SettingRow>
         </fieldset></section>
+        <BatchInstructions saved={config.batchInstructions} disabled={!writable} onSave={batchInstructions => state.save({ batchInstructions }, false)} />
         <section className="settings-section"><h3>Capabilities</h3><p className="settings-section-description">What Lucid can use while you chat. Changes require a restart.</p><fieldset disabled={!writable}>
           <SettingRow label="Tasks & notes" htmlFor="capability-tasks" description="Read and edit your Lucidity tasks, projects and notes."><Toggle id="capability-tasks" checked={draft.tasks} onChange={tasks => state.edit({ tasks })} /></SettingRow>
           <SettingRow label="Memory" htmlFor="capability-memory" description="Update Lucid’s long-term memory."><Toggle id="capability-memory" checked={draft.memory} onChange={memory => state.edit({ memory })} /></SettingRow>
-          <SettingRow label="Automations" htmlFor="capability-automations" description="Create and manage jobs on this computer."><Toggle id="capability-automations" checked={draft.automations} onChange={automations => state.edit({ automations })} /></SettingRow>
           <SettingRow label="Puny God" htmlFor="agent-access" description={`Allow shell commands and file edits while chatting, in ${config.shellCwd}. This is unsandboxed machine access. Auto mode still blocks the most destructive commands.`}><Toggle id="agent-access" checked={draft.agentMode !== 'off'} onChange={enabled => enabled ? setConfirm('access') : state.edit({ agentMode: 'off' })} /></SettingRow>
         </fieldset></section>
         <section className="settings-section"><h3>On this computer</h3><p className="settings-section-description">Read from the computer’s configuration.</p>

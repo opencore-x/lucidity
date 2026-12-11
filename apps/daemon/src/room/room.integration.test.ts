@@ -21,6 +21,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { AgentMessages } from '../coding/agentMessages.js';
 import { createChatServer } from '../chat/server.js';
 import type { VoiceCaptureReceipt, ProviderHealth } from '@lucidity/shared';
+import { QUEUE_EMPTY_MARKER } from './turnQueue.js';
 
 /** A turn-log store on a throwaway dir, cleaned up after the test file. */
 function tmpTurnStore(): TurnLogStore {
@@ -291,6 +292,42 @@ test('compaction is sequenced before delivery and restored during an active turn
   }
 });
 
+test('a provider retry is logged and sequenced like any other frame', { timeout: 10000 }, async () => {
+  const { server, wss, port } = await startTestServer();
+  const store = tmpTurnStore();
+  const received: RoomFrame[] = [];
+  let finished!: () => void;
+  const done = new Promise<void>(resolve => { finished = resolve; });
+  wss.on('connection', ws => {
+    ws.on('message', raw => {
+      const frame = JSON.parse(raw.toString());
+      if (frame.requestId !== rid(906)) return;
+      if (frame.type === 'retry') received.push(frame);
+      if (frame.type === 'done') finished();
+    });
+    ws.send(JSON.stringify({ id: rid(906), kind: 'code', repoId: 'fixture', prompt: 'Continue', stream: true }));
+  });
+  const client = startRoomClient({
+    computerId: 'retry-fixture', config: baseConfig(port), harness: fakeHarness,
+    vault: fakeVault, turnLogs: store, logger: () => {},
+    async codeHandler(req, { send }) {
+      send({ type: 'retry', requestId: req.id, attempt: 8, maxRetries: 10, retryInMs: 39_000, kind: 'connection', provider: 'claude' });
+      send({ type: 'done', requestId: req.id, text: 'Finished.' });
+    },
+  });
+  try {
+    await done;
+    assert.equal(received.length, 1);
+    assert.ok(Number.isInteger(received[0]?.seq), 'desktop only keeps frames that carry a sequence number');
+    assert.deepEqual(store.read(rid(906)).frames.filter(frame => frame.type === 'retry'), received);
+  } finally {
+    client.stop(); await client.drain();
+    for (const socket of wss.clients) socket.terminate();
+    await new Promise<void>(resolve => wss.close(() => resolve()));
+    await new Promise<void>(resolve => server.close(() => resolve()));
+  }
+});
+
 test('coding attachments are saved before delivery and replay after reconnect', { timeout: 10000 }, async () => {
   const { server, wss, port } = await startTestServer();
   const store = tmpTurnStore();
@@ -524,7 +561,7 @@ test(
       turnLogs: store,
       logger: () => {},
       codeHandler: async (req, { send }) => {
-        calls.push({ id: req.id, resume: req.resume });
+        if (req.prompt !== QUEUE_EMPTY_MARKER) calls.push({ id: req.id, resume: req.resume });
         if (req.id === rid(901)) await gate;
         send({
           type: 'done',
@@ -596,7 +633,7 @@ const baseConfig = (port: number): DaemonConfig => ({
   repos: [],
   repoRoots: [],
   allowInPlace: true,
-  capabilities: { tasks: false, memory: false, connected: false },
+  capabilities: { tasks: false, memory: false, connected: false, automations: true },
   agentMode: 'off',
   shellCwd: '/tmp/lucid-nonexistent-projects',
 });
@@ -1061,7 +1098,7 @@ test('room update drain preserves queued turns and refuses new execution over th
     admission, computerId: 'update-fixture', config: baseConfig(port), harness: fakeHarness,
     vault: fakeVault, turnLogs: store, logger: () => {},
     async codeHandler(req, ctx) {
-      calls.push(req.id);
+      if (req.prompt !== QUEUE_EMPTY_MARKER) calls.push(req.id);
       if (req.id === rid(1400)) { started.resolve(); await finish.promise; }
       assert.equal(ctx.signal?.aborted, false);
       ctx.send({ type: 'done', requestId: req.id, text: 'completed', sessionId: 'saved-session' });

@@ -6,6 +6,7 @@ import {
   unlinkSync,
 } from 'node:fs';
 import { join } from 'node:path';
+import { uuidv7 } from 'uuidv7';
 import { HarnessRequestSchema, type ChatAttachment, type FileUploadMetadata, type HarnessRequest } from '@lucidity/shared';
 import type { TurnLogStore } from '../turnLog.js';
 import { LaneQueue } from '../queue.js';
@@ -20,6 +21,17 @@ type Entry = {
   resume?: string;
   failure?: { message: string; code?: string };
 };
+/** A conversation's batch: on by itself at two queued messages, or when an agent asks for it, until
+ * the queue empties. `override` is the owner's choice for the current batch. `active` means work was
+ * deferred and the conversation still owes a full check when the queue empties. */
+export type BatchState = { active?: boolean; override?: 'on' | 'off' };
+export type BatchMode = 'auto' | 'on' | 'off';
+/** Queued messages that start a batch without being asked. */
+export const AUTO_BATCH_QUEUED = 2;
+/** The turn Lucidity queues when a batch's queue empties, so the agent acts on a signal. */
+export const QUEUE_EMPTY_MARKER = 'Queue empty, run full checks and push.';
+/** Marks a turn that never ran because the one before it failed. */
+const PREVIOUS_FAILED = 'previous_failed';
 export function turnLane(req: Request): string {
   return req.kind === 'ask'
     ? 'room:ask'
@@ -157,6 +169,7 @@ export class DurableTurnQueue {
     this.save({ ...entry, state: 'failed', failure });
     if (!this.deps.logs.read(entry.request.id).terminated)
       this.publish(entry.request.id, { type: 'error', ...failure });
+    this.settleBatch(turnLane(entry.request));
     this.wake();
   }
   owns(id: string): boolean {
@@ -170,8 +183,61 @@ export class DurableTurnQueue {
         type: 'queue_state',
         state: entry.state === 'running' ? 'running' : 'queued',
         paused: this.paused(entry.request),
+        ...(entry.request.kind === 'code' ? { batch: this.batchView(turnLane(entry.request)) } : {}),
         ...(entry.blockedBy ? { blockedBy: entry.blockedBy, message: 'Held for review of the interrupted turn.' } : {}),
       });
+  }
+  private batch(lane: string): BatchState {
+    return this.deps.logs.runtime.get<BatchState>('queue-batch', lane) ?? {};
+  }
+  private waiting(lane: string): number {
+    return [...this.entries.values()].filter(entry => turnLane(entry.request) === lane &&
+      (entry.state === 'queued' || entry.state === 'held')).length;
+  }
+  private batchOn(lane: string, state = this.batch(lane)): boolean {
+    return state.override ? state.override === 'on' : !!state.active;
+  }
+  private batchView(lane: string): { on: boolean; mode: BatchMode } {
+    const state = this.batch(lane);
+    return { on: this.batchOn(lane, state), mode: state.override ?? 'auto' };
+  }
+  /** Save a lane's batch and show every message in it the new state. */
+  private saveBatch(lane: string, next: BatchState): void {
+    const previous = this.batch(lane);
+    const clean: BatchState = { ...(next.active ? { active: true } : {}), ...(next.override ? { override: next.override } : {}) };
+    if (JSON.stringify(previous) === JSON.stringify(clean)) return;
+    if (clean.active || clean.override) this.deps.logs.runtime.set('queue-batch', lane, clean);
+    else this.deps.logs.runtime.delete('queue-batch', lane);
+    for (const item of this.entries.values())
+      if (turnLane(item.request) === lane && this.owns(item.request.id)) this.confirm(item.request.id);
+  }
+  /** Start the batch once enough messages wait, unless the owner switched it off. */
+  private noteBatch(lane: string, requested = false): void {
+    if (!lane.startsWith('room:code:')) return;
+    const state = this.batch(lane);
+    if (state.active || state.override === 'off') return;
+    if (requested || state.override === 'on' || this.waiting(lane) >= AUTO_BATCH_QUEUED) this.saveBatch(lane, { ...state, active: true });
+  }
+  /** The queue emptied: the batch and the owner's choice for it end together. */
+  private endBatch(lane: string): BatchState | undefined {
+    const state = this.batch(lane);
+    if (!state.active && !state.override) return undefined;
+    if ([...this.entries.values()].some(entry => turnLane(entry.request) === lane && this.owns(entry.request.id))) return undefined;
+    this.deps.logs.runtime.delete('queue-batch', lane);
+    return state;
+  }
+  /** An agent asked for this message to be batched with whatever follows it. */
+  requestBatch(id: string): void {
+    const entry = this.entries.get(id);
+    if (entry && this.owns(id)) this.noteBatch(turnLane(entry.request), true);
+  }
+  /** Whether batch mode applies to the turn now starting, and how many messages wait behind it. */
+  batchFor(id: string): { on: boolean; mode: BatchMode } | undefined {
+    const entry = this.entries.get(id);
+    if (!entry || entry.request.kind !== 'code') return undefined;
+    const lane = turnLane(entry.request);
+    this.noteBatch(lane);
+    return this.batchView(lane);
   }
   enqueue(request: Request, uploadedImages?: Request['images'], uploadedFiles?: FileUploadMetadata[], attachments?: ChatAttachment[]): void {
     if (!request.stream)
@@ -222,6 +288,7 @@ export class DurableTurnQueue {
     this.entries.set(request.id, entry);
     for (const frame of accepted.frames) this.deps.sendRaw(frame);
     if (this.paused(request)) this.confirm(request.id);
+    this.noteBatch(turnLane(request));
     this.wake();
   }
 
@@ -235,10 +302,7 @@ export class DurableTurnQueue {
       if (previous.state === 'skipped') return this.predecessor(previous);
       if (previous.state === 'held') return { ready: false, blockedBy: previous.blockedBy ?? id };
       if (previous.state === 'failed' && this.terminal(id)?.code === 'interrupted_unknown') return { ready: false, blockedBy: id };
-      if (previous.state === 'failed')
-        throw new Error(
-          'The previous turn did not finish. Review it before resending this message.',
-        );
+      if (previous.state === 'failed') throw this.previousFailure(id);
       if (previous.state !== 'done') return { ready: false };
       if (!previous.resume)
         throw new Error(
@@ -249,16 +313,30 @@ export class DurableTurnQueue {
     const terminal = this.terminal(id);
     if (!terminal) return { ready: false };
     if (terminal.code === 'interrupted_unknown') return { ready: false, blockedBy: id };
-    if (terminal.type !== 'done')
-      throw new Error(
-        'The previous turn did not finish. Review it before resending this message.',
-      );
+    if (terminal.type !== 'done') throw this.previousFailure(id);
     const resume = this.session(id);
     if (!resume)
       throw new Error(
         'The previous turn has no session to continue. Start a new conversation.',
       );
     return { ready: true, resume };
+  }
+  /** A message queued behind a failed turn says why that turn failed, in the turn's own words. */
+  private previousFailure(id: string): Error {
+    const terminal = this.terminal(id);
+    const saved = this.entries.get(id)?.failure;
+    const reason = (typeof terminal?.message === 'string' ? terminal.message : saved?.message)?.trim();
+    // A turn that never ran because of this one gets the same explanation, not a nested copy of it.
+    if ((terminal?.code ?? saved?.code) === PREVIOUS_FAILED && reason)
+      return Object.assign(new Error(reason), { code: PREVIOUS_FAILED });
+    const why =
+      terminal?.type === 'cancelled' ? 'was stopped.'
+      : reason ? `failed: ${reason.replace(/[.!?]*$/, '')}.`
+      : 'did not finish.';
+    return Object.assign(
+      new Error(`The previous message ${why} This message was not sent. Send it again to retry.`),
+      { code: PREVIOUS_FAILED },
+    );
   }
   wake(): void {
     if (this.stopped || this.pumping || this.deps.admission?.accepting === false || !this.deps.logs.runtime.writable) return;
@@ -287,7 +365,7 @@ export class DurableTurnQueue {
             continue;
           }
         } catch (error) {
-          this.fail(entry, String((error as Error).message));
+          this.fail(entry, String((error as Error).message), (error as { code?: string }).code);
           continue;
         }
         occupied.add(lane);
@@ -303,7 +381,8 @@ export class DurableTurnQueue {
                 if (!previous.ready) return;
                 if (this.deps.ready?.({ ...current.request, resume: previous.resume }) === false) return;
                 this.save({ ...current, state: 'running' });
-                this.publish(id, { type: 'queue_state', state: 'running' });
+                this.publish(id, { type: 'queue_state', state: 'running',
+                  ...(current.request.kind === 'code' ? { batch: this.batchView(turnLane(current.request)) } : {}) });
                 await this.deps.execute({
                   ...current.request,
                   resume: previous.resume,
@@ -322,7 +401,7 @@ export class DurableTurnQueue {
                     'The turn ended before completion. Review it before resending.',
                   );
               } catch (error) {
-                if (this.deps.logs.runtime.writable) this.fail(this.entries.get(id)!, String((error as Error).message));
+                if (this.deps.logs.runtime.writable) this.fail(this.entries.get(id)!, String((error as Error).message), (error as { code?: string }).code);
               }
             };
             if (this.deps.admission) await this.deps.admission.run(execute);
@@ -330,10 +409,28 @@ export class DurableTurnQueue {
           })
           .finally(() => {
             this.scheduled.delete(id);
+            this.settleBatch(turnLane(entry.request), id);
             this.wake();
           });
       }
     });
+  }
+  /** Messages still waiting in a Code conversation, oldest first, with its batch state. */
+  waitingIn(scope: { repoId: string; workerId?: string }): { requests: { request: Request; state: 'queued' | 'held' }[]; batch: { on: boolean; mode: BatchMode } } {
+    const lane = turnLane({ kind: 'code', ...scope } as Request);
+    const requests = [...this.entries.values()].filter(entry => turnLane(entry.request) === lane &&
+      (entry.state === 'queued' || entry.state === 'held'))
+      .sort((a, b) => a.request.id.localeCompare(b.request.id))
+      .map(entry => ({ request: entry.request, state: entry.state as 'queued' | 'held' }));
+    return { requests, batch: this.batchView(lane) };
+  }
+  /** The turn running in this message's conversation, if any. */
+  runningBeside(id: string): string | undefined {
+    const current = this.entries.get(id);
+    if (!current) return undefined;
+    const lane = turnLane(current.request);
+    return [...this.entries.values()].find(entry => entry.request.id !== id &&
+      entry.state === 'running' && turnLane(entry.request) === lane)?.request.id;
   }
   pendingAfter(id: string): number | undefined {
     const current = this.entries.get(id);
@@ -366,11 +463,19 @@ export class DurableTurnQueue {
   }
   async control(
     id: string,
-    action: 'cancel' | 'steer' | 'pause' | 'resume',
+    action: 'cancel' | 'steer' | 'pause' | 'resume' | 'batch-on' | 'batch-off' | 'batch-auto',
     activeId?: string,
   ): Promise<void> {
     const entry = this.entries.get(id);
     if (!entry) throw new Error('This message is not in the computer queue.');
+    if (action === 'batch-on' || action === 'batch-off' || action === 'batch-auto') {
+      if (entry.request.kind !== 'code' || !this.owns(id)) throw new Error('Batch mode applies to queued coding messages.');
+      const lane = turnLane(entry.request);
+      const { override: _, ...state } = this.batch(lane);
+      this.saveBatch(lane, action === 'batch-auto' ? state : { ...state, override: action === 'batch-on' ? 'on' : 'off' });
+      this.noteBatch(lane);
+      return;
+    }
     if (action === 'pause' || action === 'resume') {
       // The target identifies the lane even if it started while the click was in flight.
       const lane = turnLane(entry.request);
@@ -421,7 +526,26 @@ export class DurableTurnQueue {
     }
     this.save({ ...entry, state: 'skipped', action });
     this.publish(id, { type: 'cancelled', queueAction: action });
+    this.settleBatch(turnLane(entry.request), entry.request.afterRequestId);
     this.wake();
+  }
+  /** Called whenever a message leaves the lane. When a batch that deferred work ends after a
+   * completed turn, queue the marker that tells the agent to run its full checks and push. */
+  private settleBatch(lane: string, after?: string): void {
+    if (this.stopped || !this.deps.logs.runtime.writable) return;
+    const ended = this.endBatch(lane);
+    while (after && this.entries.get(after)?.state === 'skipped') after = this.entries.get(after)!.request.afterRequestId;
+    const last = after ? this.entries.get(after)?.request : undefined;
+    if (!ended?.active || last?.kind !== 'code' || this.terminal(after!)?.type !== 'done') return;
+    const marker: Request = { id: uuidv7(), kind: 'code', senderKind: 'agent', repoId: last.repoId,
+      ...(last.workerId ? { workerId: last.workerId } : {}), mode: last.mode, prompt: QUEUE_EMPTY_MARKER,
+      stream: true, queue: true, afterRequestId: last.id };
+    try {
+      this.deps.logs.runtime.set('queue-markers', marker.id, true);
+      this.enqueue(marker);
+    } catch (error) {
+      console.error(`[queue] could not queue the batch's queue-empty marker: ${(error as Error).message}`);
+    }
   }
   stop(): void {
     this.stopped = true;

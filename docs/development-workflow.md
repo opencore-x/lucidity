@@ -9,12 +9,17 @@ merges, never squash. An authorized feature merge goes into `dev`, not `main`.
 
 ## Local feature checks and release batches
 
-- PRs into `dev` and pushes to `dev` run no automatic CI. Run relevant lint,
-  types, tests and UI checks locally before merging, and record the results in
-  the PR. The CI and native workflows remain manually runnable for diagnostics.
-  This defers clean-runner and cross-platform feedback until promotion, so `dev`
-  can contain regressions that block a release batch. CI cannot guarantee that
-  every issue is caught; review and native UI checks still matter.
+- PRs into `dev` run one advisory Linux job, **Dev type checks**, which runs
+  `turbo run check-types lint` for the shared, daemon and desktop packages (none
+  of the three defines `lint` yet, so today that is type checks). It skips PRs
+  that only touch mobile, the API, the database, docs or infra, restores turbo's
+  cache between runs and never uses a Mac runner. Pushes to `dev` run nothing.
+  Run the relevant lint, types, tests and UI checks locally before merging, and
+  record the results in the PR. The CI and native workflows remain manually
+  runnable for diagnostics. This defers clean-runner native and cross-platform
+  feedback until promotion, so `dev` can contain regressions that block a release
+  batch. CI cannot guarantee that every issue is caught; review and native UI
+  checks still matter.
 - The `Prerelease` workflow runs on PRs targeting `main`. It has no path filter
   that could leave a required aggregate waiting forever. Draft candidates cannot
   receive approval. Mark a small, frozen batch ready to run the expensive checks.
@@ -105,7 +110,7 @@ after promotion, integrate `main` back into `dev` through a reviewed sync PR
 (or fast-forward when possible) before the next batch. This also carries release
 version changes back to development. Do not delete `dev` after promotion.
 
-CI selector changes run the scope, runner and receipt guard tests unconditionally, including documentation-only PRs. The selectors and their tests, plus `ci.yml`, do not by themselves require product rebuilds. Database source and migrations require API/migration and replication checks; native checks are selected when native or shared runtime files also change. Public website assets, the marketing/public-information renderers and their browser harness require API checks without replication. Unknown tooling, database manifests, lockfiles and shared runtime changes retain the full conservative selection.
+CI selector changes run the scope, runner and receipt guard tests unconditionally, including documentation-only PRs. The selectors and their tests, plus `ci.yml`, do not by themselves require product rebuilds. Database source and migrations require API/migration and replication checks; native checks are selected when native or shared runtime files also change. Public website assets, the marketing/public-information renderers and their browser harness require API checks without replication. A workflow file selects only the Prerelease job that calls it (`PRERELEASE_WORKFLOWS` in `.github/prerelease-policy.mjs`, checked against `prerelease.yml` by a test), and a workflow that Prerelease never calls, such as `mobile-beta.yml` or `api-deploy.yml`, selects no native job. Source under `packages/*/src/` selects the jobs of the apps that depend on that package, so a runtime or MCP change builds the desktop package without the mobile emulator runs. Unknown tooling, package manifests and configs, database manifests, lockfiles and composite actions retain the full conservative selection.
 
 For a hotfix, branch from current `main`, target `main` and run the same prerelease
 gate. Promote with the command above, then merge the hotfix back into `dev`.
@@ -119,8 +124,9 @@ enough. Manual prerelease dispatches on other branches fail.
 ## Release enforcement and current infrastructure limits
 
 Configure GitHub branch protection for `main` to require **Prerelease approval**
-and an up-to-date base. Do not require the removed automatic **Feature checks**
-on `dev`; feature validation is local. On 30 October 2026,
+and an up-to-date base. Do not require **Dev type checks** or the removed
+**Feature checks** on `dev`; the first is advisory and feature validation is
+local. On 30 October 2026,
 the private organization repository's branch-protection/ruleset APIs returned
 403 because the current plan does not support them. GitHub Team/Enterprise or
 equivalent server-side enforcement is still needed. No plan purchase is implied.
@@ -138,6 +144,23 @@ promotion and release wait for the new candidate's actual passing receipt.
 
 ## API, native mobile and OTA releases
 
+The hosted relay checks every room message against its own copy of
+`@lucidity/shared`. A command it does not know is rejected with "This action is not
+supported by the connected relay", and a field added to a command it does know can be
+dropped without any error. The API only deploys from `main`, so ship the API release
+that accepts a new command before, or in the same promotion as, the desktop or mobile
+feature that sends it. A feature merged into `dev` does not work against the hosted
+relay until the next promotion.
+
+To make that visible, a PR that changes a schema the relay validates (the shared files
+that `apps/api/src/room` imports, and the files those import) needs a line in its
+description: `API release: needed` or `API release: not needed`. On PRs into `dev`
+the advisory **API release note** job warns when the line is missing. **Prerelease**
+reads the promotion PR's description the same way and fails its plan job without the
+line, and the job summary lists the files and schema names that changed since `main`,
+so the description can say what the API deploy must carry. After editing the
+description, re-run the failed job; it reads the live text.
+
 Relevant `main` pushes deploy the API only after a passing receipt for that exact
 tree. Deployment downloads the Linux archive from that prerelease run instead of
 building it again. Its directory and `SOURCE_REVISION` retain the tested candidate
@@ -146,6 +169,16 @@ SSH verification and health checks remain mandatory. `api-deploy.yml` with
 `deploy=false` checks approval only; use `api-package.yml` for diagnostic packaging.
 API archives last 7 days; receipts/native evidence last 30 days. Reverify if a
 needed archive expires. See [API deployment](api-deployment.md).
+
+The hosted relay validates every room command against its own copy of
+`@lucidity/shared`. It rejects a command it does not know and silently drops a
+field it does not know. So the API release that accepts a new command or field
+ships before, or in the same promotion as, the desktop or mobile feature that
+sends it. The relay lists what it accepts in its presence frames (`relay`, built
+from the same schemas), and an app gates a feature on that with
+`relayKeepsProviderAction` or `relayHandlesTokens`. A relay too old to send the
+list leaves the answer unknown; the app then tries the action and treats a
+rejection as the answer.
 
 Supported mobile commands (`release:beta`, `android:release:internal`, local
 `ios:testflight`/`android:release`, and `update:beta`/`update:production`) require a
@@ -215,7 +248,9 @@ work. Measured results belong on task #549; local checks are not hosted savings.
 ## Daemon development refresh and installation retention
 
 Use `pnpm daemon:reload` (maintained `scripts/refresh-daemon.mjs`) for an installed
-macOS development daemon. It builds and packs the checkout, validates the archive
+macOS development daemon. It builds the daemon and every workspace package it
+bundles in dependency order (`pnpm --filter @lucidity/daemon... build`, so a changed
+`shared` type is compiled before the daemon is), packs the checkout, validates the archive
 and published dependency lock through the existing runtime installer, selects a
 content-addressed installation, drains work through the authenticated local
 admission gate, verifies process/local/relay readiness, and then cleans obsolete
@@ -229,6 +264,19 @@ finishes. A legacy loaded daemon without the admission contract is never stopped
 by this command: preparation is retained, and the first activation requires
 finishing work and stopping its standalone service before `--activate`. Subsequent
 refreshes use the drain contract. No user database or configuration is migrated.
+
+A run ends with `daemon <installation> active, pid <pid>` or with the first real error
+and a non-zero exit, named by the step it stopped in. Leave the checkout alone while
+it packs: a change is reported by file ("Source changed during packaging (apps/daemon/src/x.ts
+was edited)"), including in a tree that was already dirty. The reason a prepare or
+activation stopped is kept in `development-last-failure.json` beside the state, so a
+later `--activate` with nothing prepared says why instead of only "No prepared
+development refresh". A refresh cut off by its own restart (a shell started by the
+daemon is ended with it) is finished by the next plain `pnpm daemon:reload`, which
+verifies and resumes the earlier activation first and then asks you to run it again for
+the current checkout; `--prepare-only` refuses and names `--activate` instead. The real
+daemon is only restarted by activation, so the unit tests in `apps/daemon/src/updates`
+run the same sequence against a fake service in a throwaway directory.
 
 Other supported operations:
 

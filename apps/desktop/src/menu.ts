@@ -26,7 +26,7 @@ export function applicationMenu(platform: string, dispatch: (command: DesktopCom
     ] },
     { id: 'application-edit', role: 'editMenu' },
     { id: 'application-view', label: 'View', submenu: [
-      command('search'), command('toggleSidebar'), command('toggleInspector'), command('toggleTerminal'),
+      command('search'), command('toggleSidebar'), command('toggleInspector'), command('toggleTerminal'), command('toggleAutomations'), command('toggleRequests'),
       { type: 'separator' }, { role: 'toggleDevTools' },
       { role: 'resetZoom' }, { role: 'zoomIn' }, { role: 'zoomOut' }, { role: 'togglefullscreen' },
     ] },
