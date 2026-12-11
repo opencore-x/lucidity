@@ -12,6 +12,8 @@ Put everything the worker needs in the first message: the problem, the wanted be
 
 Every brief says: one commit per item, push once at the end, open a PR into `dev`, do not merge, and no AI attribution. It also says that if the worker is unsure what to change it carries on with the clear items and names the unclear ones in its report, rather than stopping on a question.
 
+Every brief also says how to report back, because a full account of the work is too much for the orchestrator's context: the reply starts with one line on anything the owner told the worker directly ("ankit also told me: ..."), then the PR numbers, then what was and was not checked, in about 150 words. Detail belongs in the PR body. On 11 December a worker's reply ran to roughly 700 words, most of it already in its PRs.
+
 The exchange between two agents is limited to three rounds. A new brief starts a new exchange.
 
 A follow-up normally queues behind the worker's running turn. Pass `steer: true` to `send_agent_message` only for a change that must land before the worker finishes. When two or more messages are queued the computer turns batch mode on by itself, so workers defer full checks until the queue is empty and a "Queue empty" turn tells them to run checks and push. A worker can read its own queue with `list_queued_messages` before saying it lacks details.
