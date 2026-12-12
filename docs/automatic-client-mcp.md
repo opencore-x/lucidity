@@ -8,14 +8,15 @@ the daemon's existing internal MCP wiring.
 ## User flow
 
 1. Install `@opencorelabs/lucidity@0.3.0` or newer and run `lucidity setup`.
-2. Sign in at `lucidity.my` and approve the computer, then choose an authenticated
-   provider for Lucidity's own AI work.
-3. Under **Make it yours**, select **Use Lucidity in Claude Code**, **Use Lucidity
-   in Codex**, or both. These independent choices are optional and initially unchecked.
-   Having both a Claude subscription and a ChatGPT/Codex subscription is supported;
-   each client keeps its own login and account.
-4. Finish setup. The result for each selected app appears separately. Open a new
-   session in that app and accept any tool permissions it requests.
+2. Sign in at `lucidity.my` and approve the computer. The setup page moves on to
+   **Setting up** by itself.
+3. Setup adds Lucidity to every Claude Code and Codex install it finds, with no
+   question asked, and the **Lucidity in your AI apps** row
+   ticks once they are added. Having both a Claude subscription and a ChatGPT/Codex
+   subscription is supported; each client keeps its own login and account.
+4. Open a new session in that app and accept any tool permissions it requests. To
+   remove Lucidity from one, run `claude mcp remove --scope user lucidity` or
+   `codex mcp remove lucidity`.
 
 For a computer that is already configured, `lucidity setup` opens the app choices
 without pairing again, changing daemon preferences, or starting another daemon.

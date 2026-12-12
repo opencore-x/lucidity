@@ -2,15 +2,20 @@ import type { MenuItemConstructorOptions } from 'electron';
 import { desktopCommands, type DesktopCommand } from './commands.js';
 import { desktopDisplayName } from './applicationIdentity.js';
 
-export function applicationMenu(platform: string, dispatch: (command: DesktopCommand) => void): MenuItemConstructorOptions[] {
+export function applicationMenu(
+  platform: string, dispatch: (command: DesktopCommand) => void, checkForUpdates?: () => void,
+): MenuItemConstructorOptions[] {
   const command = (id: DesktopCommand): MenuItemConstructorOptions => ({
     id, ...desktopCommands[id], click: () => dispatch(id),
   });
   const about = { role: 'about' as const, label: 'About ' + desktopDisplayName };
+  const updates: MenuItemConstructorOptions = {
+    id: 'check-for-updates', label: 'Check for Updates…', enabled: !!checkForUpdates, click: checkForUpdates,
+  };
   const quit = { role: 'quit' as const, label: 'Quit ' + desktopDisplayName };
   return [
     ...(platform === 'darwin' ? [{ role: 'appMenu' as const, label: desktopDisplayName, submenu: [
-      about, { type: 'separator' as const }, command('settings'),
+      about, updates, { type: 'separator' as const }, command('settings'),
       { type: 'separator' as const }, { role: 'services' as const },
       { type: 'separator' as const }, { role: 'hide' as const, label: 'Hide ' + desktopDisplayName }, { role: 'hideOthers' as const }, { role: 'unhide' as const },
       { type: 'separator' as const }, quit,
@@ -20,7 +25,7 @@ export function applicationMenu(platform: string, dispatch: (command: DesktopCom
       { type: 'separator' }, command('closeTab'), command('reopenTab'),
       ...(platform === 'darwin' ? [] : [
         { type: 'separator' as const }, command('settings'),
-        about,
+        about, updates,
         { type: 'separator' as const }, quit,
       ]),
     ] },

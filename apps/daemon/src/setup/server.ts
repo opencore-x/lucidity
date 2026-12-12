@@ -211,7 +211,7 @@ export async function createSetupServer(options: SetupOptions = {}) {
       ? {
           name: pending.name,
           code: pending.code,
-          approvalUrl: `${approvalOrigin}/connect-computer#code=${pending.code}`,
+          approvalUrl: `${approvalOrigin}/connect-computer#code=${pending.code}${options.background ? '&from=setup' : ''}`,
         }
       : {}),
   });
@@ -355,10 +355,16 @@ export async function createSetupServer(options: SetupOptions = {}) {
         if (req.url === '/api/finish') {
           const preferences = z
             .object({
-              provider: z.enum(['claude', 'codex']),
-              tasks: z.boolean(),
-              scheduledWork: z.boolean(),
-              clients: clientChoices,
+              // Optional: a provider sign-in never blocks pairing. The app's
+              // AI accounts settings can finish it after setup.
+              provider: z.enum(['claude', 'codex']).optional(),
+              // Everything is on by default. Setup shows what it switches on
+              // instead of asking; each part can be turned off in Settings.
+              tasks: z.boolean().default(true),
+              memory: z.boolean().default(true),
+              scheduledWork: z.boolean().default(false),
+              // Omitted means every AI app found on this computer.
+              clients: z.array(z.enum(CLIENT_IDS)).max(2).optional(),
             })
             .parse(input);
           if (!pending) throw new Error('Connect your account first.');
@@ -370,22 +376,25 @@ export async function createSetupServer(options: SetupOptions = {}) {
             throw new Error(
               'Approve this computer in your Lucidity account first.',
             );
-          const health = await (options.providers ?? checkSetupProviders)();
-          if (
-            !health.some(
-              (p) =>
-                p.id === preferences.provider && p.auth === 'authenticated',
-            )
-          )
-            throw new Error(
-              'Sign in to your selected provider and check again.',
-            );
+          let provider = preferences.provider;
+          let providerReady = false;
+          let providers: Awaited<ReturnType<typeof checkSetupProviders>> = [];
+          try {
+            providers = await (options.providers ?? checkSetupProviders)();
+            const ready = providers
+              .filter((p) => p.auth === 'authenticated')
+              .map((p) => p.id);
+            provider ??= ready[0] ?? 'claude';
+            providerReady = ready.includes(provider);
+          } catch {
+            provider ??= 'claude';
+          }
           writeNewSetupConfig(dir, {
             apiKey: pending.key,
             apiUrl,
             machineName: pending.name,
-            chatProvider: preferences.provider,
-            codeProvider: preferences.provider,
+            chatProvider: provider,
+            codeProvider: provider,
             chatModel: 'default',
             codeModel: 'default',
             delivery: 'stdout',
@@ -394,7 +403,7 @@ export async function createSetupServer(options: SetupOptions = {}) {
             weeklyReview: preferences.scheduledWork,
             capabilities: {
               tasks: preferences.tasks,
-              memory: false,
+              memory: preferences.memory,
               connected: false,
               automations: true,
             },
@@ -402,13 +411,23 @@ export async function createSetupServer(options: SetupOptions = {}) {
           });
           removePending();
           let clientResults: ClientStatus[] = [];
-          if (preferences.clients.length) {
+          let wanted = preferences.clients ?? [];
+          try {
+            wanted =
+              preferences.clients ??
+              (await clients.inspect())
+                .filter((c) => c.status === 'available')
+                .map((c) => c.id);
+          } catch {
+            // An app check that fails leaves the user to run lucidity setup-mcp.
+          }
+          if (wanted.length) {
             try {
-              clientResults = await clients.configure(preferences.clients);
+              clientResults = await clients.configure(wanted);
             } catch {
               // Pairing has succeeded. A client-config failure must not send the
               // user back through pairing or revoke the saved credential.
-              clientResults = preferences.clients.map((id) => ({
+              clientResults = wanted.map((id) => ({
                 id,
                 label: id === 'claude' ? 'Claude Code' : 'Codex',
                 status: 'error',
@@ -419,11 +438,11 @@ export async function createSetupServer(options: SetupOptions = {}) {
           }
           if (options.background) {
             // Pairing is durable even if registration fails or setup is closed.
-            // Leave the server open for the explicit background-start step.
-            return send(res, 200, { ok: true, clients: clientResults, backgroundPending: true });
+            // The page asks for start-background next, and can retry it alone.
+            return send(res, 200, { ok: true, clients: clientResults, backgroundPending: true, provider, providerReady, providers });
           }
           finished = true;
-          send(res, 200, { ok: true, clients: clientResults });
+          send(res, 200, { ok: true, clients: clientResults, provider, providerReady, providers });
           setTimeout(() => {
             server.close();
             options.onFinish?.(true);
@@ -481,9 +500,17 @@ export async function createSetupServer(options: SetupOptions = {}) {
   return { server, url: origin + '/#session=' + token, token, origin };
 }
 
-export async function runSetup(options: Pick<SetupOptions, 'background'> = {}): Promise<boolean> {
+/** Hands the private session to Lucidity Build, which runs the same steps as the
+ * page. The token goes only to the parent process's pipe, never to a browser. */
+export const APP_SETUP_HANDOFF = 'lucidityBuildSetup';
+export async function runSetup(options: Pick<SetupOptions, 'background'> & { app?: boolean } = {}): Promise<boolean> {
+  const { app, ...setup } = options;
   return new Promise<boolean>((resolve, reject) => {
-    void createSetupServer({ ...options, onFinish: resolve }).then(({ url }) => {
+    void createSetupServer({ ...setup, onFinish: resolve }).then(({ url, origin, token }) => {
+      if (app) {
+        process.stdout.write(JSON.stringify({ [APP_SETUP_HANDOFF]: 1, origin, token }) + '\n');
+        return;
+      }
       console.error('Open this private setup link on this computer:\n' + url);
       const command =
         process.platform === 'darwin'

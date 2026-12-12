@@ -4,6 +4,7 @@ import {
   setupPage,
   setupIllustration,
   escapeSetupHtml,
+  DESKTOP_LINK_SCHEME,
   PAIRING_WEB_ORIGIN,
 } from '@lucidity/shared';
 import { desktopDownloads, desktopDownloadAssets } from './desktopDownloads.js';
@@ -36,20 +37,32 @@ const creatingAccount = location.pathname === signUpPath;
 const returnPath = pairingPath + '/return';
 const signOutPath = pairingPath + '/sign-out';
 const storageKey = 'lucidity:pairing-return';
+// Who opened this link: 'desktop' is Lucidity Build signing in, 'setup' is the
+// daemon setup bundled with it. Older clients and npm setup send nothing, and
+// get the download links. Display only; it grants nothing.
+const fromKey = 'lucidity:pairing-from';
+// Lucidity Build can start this computer's background agent pairing alongside
+// its own sign-in and send both codes here, so one approval covers both.
+const computerKey = 'lucidity:pairing-computer';
 const signingOutPage = location.pathname === signOutPath;
 const returning = location.pathname === returnPath;
 const authTransfer = new URLSearchParams(location.search).get('pairing') === '1';
 let code = new URLSearchParams(location.hash.slice(1)).get('code') || '';
+let from = new URLSearchParams(location.hash.slice(1)).get('from') || '';
+let computer = new URLSearchParams(location.hash.slice(1)).get('computer') || '';
 let lostCode = false;
 if (returning || (authTransfer && !code)) {
-  try { code = sessionStorage.getItem(storageKey) || ''; }
+  try { code = sessionStorage.getItem(storageKey) || ''; from = sessionStorage.getItem(fromKey) || ''; computer = sessionStorage.getItem(computerKey) || ''; }
   catch { code = ''; }
   lostCode = !code;
 }
+if (from !== 'desktop' && from !== 'setup') from = '';
+// Only the app's own sign-in carries a second code, and never a copy of the first.
+if (from !== 'desktop' || !/^[A-F0-9]{24}$/.test(computer) || computer === code) computer = '';
 downloads.hidden = guide.hidden = Boolean(code || returning || signingOutPage);
 
 function pairingLink(path) {
-  return path + (code ? '#' + new URLSearchParams({code}) : '');
+  return path + (code ? '#' + new URLSearchParams(Object.assign({code}, from ? {from} : {}, computer ? {computer} : {})) : '');
 }
 // Clerk normalizes link fragments, so only a non-secret marker crosses forms.
 function authLink(path) {
@@ -57,7 +70,11 @@ function authLink(path) {
 }
 function returnUrl() {
   // Clerk can carry its redirect URL through a provider's query string.
-  if (code) sessionStorage.setItem(storageKey, code);
+  if (code) {
+    sessionStorage.setItem(storageKey, code);
+    if (from) sessionStorage.setItem(fromKey, from); else sessionStorage.removeItem(fromKey);
+    if (computer) sessionStorage.setItem(computerKey, computer); else sessionStorage.removeItem(computerKey);
+  }
   return location.origin + (code ? returnPath : pairingPath);
 }
 const escape = s => String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -100,14 +117,18 @@ async function request(view, path, body, method = 'POST') {
   if (!r.ok) throw Object.assign(new Error('Could not complete the request.'), {status: r.status});
   if (r.status !== 204) return await r.json();
 }
-function restart(title) {
-  box.innerHTML = '<h1>' + title + '</h1><p class="lead">Return to the Lucidity setup window, cancel the old request and start a new connection.</p><a href="/connect-computer">Manage connected computers</a>';
+function restart(title, lead = 'Return to the Lucidity setup window, cancel the old request and start a new connection.') {
+  box.innerHTML = '<h1>' + title + '</h1><p class="lead">' + lead + '</p><a href="/connect-computer">Manage connected computers</a>';
   focusHeading();
+}
+// Opening the same link again after approving it lands here. Say it probably worked.
+function usedOrExpired() {
+  restart('This request was already approved, or it expired.', 'If you already chose Connect this computer, you’re done here. The Lucidity setup window moves on by itself within a few seconds. If it still says Waiting for your approval, choose Start a new request there.');
 }
 function loadError(view, e) {
   if (!current(view)) return;
   if (code && e.status === 410) {
-    restart('This connection expired or was already used.');
+    usedOrExpired();
     return;
   }
   box.innerHTML = '<h1>Couldn’t load this page.</h1><button class="primary" id="retry" type="button">Try again</button>';
@@ -144,7 +165,15 @@ async function manage(view) {
 async function inspect(view) {
   const candidate = await request(view, '/inspect', {code});
   if (!current(view)) return;
-  box.innerHTML = '<p class="eyebrow">One last check</p><h1>Is this your<br>computer?</h1><p class="lead">Only approve a request you started in Lucidity. Match this code with the one in the requesting window.</p><div class="card" style="overflow-wrap:anywhere"><strong>' + escape(candidate.name) + '</strong><p class="code">' + escape(candidate.code.match(/.{1,4}/g).join(' ')) + '</p></div><p class="fine">This gives your computer access to the account shown above. You can disconnect it here at any time.</p><div class="actions"><button class="primary" id="approve" type="button">Connect this computer <span aria-hidden="true">→</span></button><button class="secondary" id="deny" type="button">This isn’t mine</button></div>';
+  // An expired or used agent request must not block signing in to the app;
+  // the app falls back to its own setup page for the agent.
+  const agent = computer ? await request(view, '/inspect', {code: computer}).catch(() => null) : null;
+  if (!current(view)) return;
+  if (!agent) computer = '';
+  const card = item => '<div class="card" style="overflow-wrap:anywhere"><strong>' + escape(item.name) + '</strong><p class="code">' + escape(item.code.match(/.{1,4}/g).join(' ')) + '</p></div>';
+  const heading = agent ? '<h1>Sign in to<br>Lucidity Build?</h1><p class="lead">This signs in Lucidity Build and connects this computer’s background agent, so your work keeps running when the app is closed. Only continue if you just chose to sign in from Lucidity Build, and the first code matches the request it shows.</p>'
+    : from === 'desktop' ? '<h1>Sign in to<br>Lucidity Build?</h1><p class="lead">Only continue if you just chose to sign in from Lucidity Build, and this code matches the request it shows.</p>' : '<h1>Is this your<br>computer?</h1><p class="lead">Only approve a request you started in Lucidity. Match this code with the one in the requesting window.</p>';
+  box.innerHTML = '<p class="eyebrow">One last check</p>' + heading + card(candidate) + (agent ? card({name: 'Background agent on ' + agent.name, code: agent.code}) : '') + '<p class="fine">This gives your computer access to the account shown above. You can disconnect it here at any time.</p><div class="actions"><button class="primary" id="approve" type="button">Connect this computer <span aria-hidden="true">→</span></button><button class="secondary" id="deny" type="button">This isn’t mine</button></div>';
   for (const action of ['approve','deny']) box.querySelector('#' + action).onclick = async () => {
     if (!current(view) || view.busy) return;
     setBusy(view, true);
@@ -152,15 +181,23 @@ async function inspect(view) {
     try {
       await request(view, '/' + action, {code});
       if (!current(view)) return;
-      code = '';
-      try { sessionStorage.removeItem(storageKey); } catch { /* The request is already complete. */ }
+      // The app's sign-in is done. If the agent's approval fails, the app
+      // notices and offers its own setup page instead.
+      const agentConnected = computer ? await request(view, '/' + action, {code: computer}).then(() => action === 'approve', () => false) : false;
+      if (!current(view)) return;
+      code = computer = '';
+      try { sessionStorage.removeItem(storageKey); sessionStorage.removeItem(fromKey); sessionStorage.removeItem(computerKey); } catch { /* The request is already complete. */ }
       history.replaceState(null, '', pairingPath);
-      if (action === 'approve') downloads.hidden = false;
-      box.innerHTML = action === 'approve' ? '<div class="seal" aria-hidden="true">✓</div><p class="eyebrow">Account connected</p><h1>Back to your<br>computer.</h1><p class="lead">Your account is connected. Return to the Lucidity window to continue.</p><a href="/connect-computer">Manage connected computers</a>' : '<h1>Request declined.</h1><p class="lead">This computer has not been given access.</p>';
+      // Someone who started in Lucidity Build already has it; only npm setup needs the downloads.
+      if (action === 'approve' && !from) downloads.hidden = false;
+      box.innerHTML = action !== 'approve' ? '<h1>Request declined.</h1><p class="lead">This computer has not been given access.</p>'
+        : from === 'desktop' ? '<div class="seal" aria-hidden="true">✓</div><p class="eyebrow">Signed in</p><h1>Back to<br>Lucidity Build.</h1><p class="lead">' + (agentConnected ? 'You’re signed in and this computer is connected. Lucidity Build finishes setting it up by itself. If it doesn’t come forward, open it here.' : 'You’re signed in. Lucidity Build continues by itself. If it doesn’t come forward, open it here.') + '</p><div class="actions"><a class="primary" href="${DESKTOP_LINK_SCHEME}://open">Open Lucidity Build <span aria-hidden="true">→</span></a></div>'
+        : from === 'setup' ? '<div class="seal" aria-hidden="true">✓</div><p class="eyebrow">Account connected</p><h1>Back to<br>setup.</h1><p class="lead">Your account is connected. Go back to the Lucidity setup tab, which finishes by itself, and keep it open until it says Everything, switched on.</p>'
+        : '<div class="seal" aria-hidden="true">✓</div><p class="eyebrow">Account connected</p><h1>Back to your<br>computer.</h1><p class="lead">Your account is connected. Return to the Lucidity window to continue.</p><a href="/connect-computer">Manage connected computers</a>';
       focusHeading();
     } catch(e) {
       if (!current(view)) return;
-      if (e.status === 410) restart('This connection expired or was already used.');
+      if (e.status === 410) usedOrExpired();
       else showError(e.status === 401 ? 'Use another account to sign in again.' : 'Couldn’t update the connection. Try again.');
     } finally {
       if (current(view)) setBusy(view, false);
@@ -301,6 +338,8 @@ window.addEventListener('load', async () => {
     }}});
     if (returning && code) {
       sessionStorage.removeItem(storageKey);
+      sessionStorage.removeItem(fromKey);
+      sessionStorage.removeItem(computerKey);
       history.replaceState(null, '', pairingLink(pairingPath));
     }
     Clerk.addListener(updateAccount);
@@ -328,7 +367,7 @@ const setupGuide = `<section id="setup-guide" aria-labelledby="setup-title" hidd
 <pre style="white-space:pre-wrap;overflow-wrap:anywhere"><code>npm install -g @opencorelabs/lucidity@latest
 lucidity setup</code></pre></li>
 <li>In the setup window, choose <strong>Connect my account</strong>. Sign in with your Lucidity account, match the displayed code, and approve your computer. Setup includes the code in the link automatically.</li>
-<li>Return to the setup window, choose a signed-in AI provider, and finish. To add Lucidity tools to your own Claude Code or Codex sessions, select that app under <strong>Make it yours</strong>.</li>
+<li>Return to the setup window. It finishes by itself, switches everything on and adds Lucidity to Claude Code and Codex if they are installed.</li>
 </ol>
 <p class="fine">Keep the terminal open while using the command-line agent on Windows.</p>
 <details><summary>Updating an existing installation</summary><p>Stop the foreground agent with Ctrl+C, then run:</p><pre style="white-space:pre-wrap;overflow-wrap:anywhere"><code>npm install -g @opencorelabs/lucidity@latest

@@ -60,16 +60,17 @@ async function fixture() {
     return Response.json({ id: accountId, name: 'Fixture', email: 'fixture@example.com' });
   };
   const clients: DesktopAuth[] = [];
-  const make = (crypto = encryption) => {
+  let approvals = 0;
+  const make = (crypto = encryption, companion?: () => Promise<string | undefined>) => {
     const auth = new DesktopAuth({ directory, apiUrl: 'https://api.example.com', webUrl: 'https://example.com',
       name: 'Lucidity Build on fixture', encryption: crypto, openBrowser: async (url) => { browser.push(url); },
-      changed() {}, fetch: request, pollMs: 60_000 });
+      changed() {}, approved() { approvals++; }, companion, fetch: request, pollMs: 60_000 });
     clients.push(auth); return auth;
   };
   return { directory, browser, make, encryption, accountId,
     profile: (response: () => Promise<Response>) => { profileResponse = response; },
     approve: () => { approved = true; }, failCancel: (fail: boolean) => { failCancel = fail; },
-    begins: () => begins, cancelled: () => cancelled,
+    begins: () => begins, approvals: () => approvals, cancelled: () => cancelled,
     close: async () => { for (const auth of clients) auth.close(); await rm(directory, { recursive: true, force: true }); },
   };
 }
@@ -82,13 +83,16 @@ test('browser approval survives restart, encrypts credentials, and revokes on si
     assert.equal(f.begins(), 1);
     assert.equal(auth.view.status, 'waiting');
     assert.equal(auth.credential, undefined);
-    assert.equal(new URL(f.browser[0]!).hash, `#code=${'A'.repeat(24)}`);
+    assert.equal(new URL(f.browser[0]!).hash, `#code=${'A'.repeat(24)}&from=desktop`);
     assert.equal(new URL(f.browser[0]!).search, '');
     auth.close();
     const resumed = f.make(); await resumed.load();
     assert.equal(resumed.deviceId, auth.deviceId);
+    await resumed.checkApproval();
+    assert.equal(f.approvals(), 0);
     f.approve(); await resumed.checkApproval();
     assert.equal(resumed.view.account?.id, f.accountId);
+    assert.equal(f.approvals(), 1);
     assert.ok(resumed.credential?.startsWith('luc_pc_'));
     const disk = await readFile(path.join(f.directory, 'desktop-account.enc'));
     assert.equal(disk.includes(resumed.credential!), false);
@@ -202,5 +206,15 @@ test('confirmed remote revocation clears only the matching saved sign-in', async
     await auth.forgetRevoked(key);
     assert.equal(auth.credential, undefined);
     await assert.rejects(readFile(path.join(f.directory, 'desktop-account.enc')), { code: 'ENOENT' });
+  } finally { await f.close(); }
+});
+
+test('the sign-in link carries this computer\'s agent code when setup started one', async () => {
+  const f = await fixture();
+  try {
+    const auth = f.make(undefined, async () => 'C0FFEE00C0FFEE00C0FFEE00'); await auth.load(); await auth.begin();
+    assert.equal(new URL(f.browser[0]!).hash, `#code=${'A'.repeat(24)}&from=desktop&computer=C0FFEE00C0FFEE00C0FFEE00`);
+    const plain = f.make(undefined, async () => { throw Error('Setup unavailable'); }); await plain.load(); await plain.begin();
+    assert.equal(new URL(f.browser[1]!).hash, `#code=${'A'.repeat(24)}&from=desktop`);
   } finally { await f.close(); }
 });

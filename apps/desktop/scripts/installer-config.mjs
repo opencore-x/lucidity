@@ -17,6 +17,9 @@ export function installerConfig({ desktop, application, output, electronVersion,
   return {
     appId: windowsTester ? 'com.opencore.lucidity.code.tester' : 'com.opencore.lucidity.code',
     productName: 'Lucidity', electronVersion,
+    // Mac: written to CFBundleURLTypes. Windows NSIS ignores this; the app
+    // registers the scheme itself at startup. Must match DESKTOP_LINK_SCHEME.
+    protocols: [{ name: 'Lucidity Build', schemes: ['lucidity-build'] }],
     // NSIS can fall back to matching running Windows apps by executable name.
     executableName: windowsTester ? 'Lucidity Build' : 'Lucidity Code',
     directories: { app: application, output },

@@ -1,5 +1,14 @@
 export const PAIRING_WEB_ORIGIN = 'https://lucidity.build';
 
+/**
+ * Link that opens Lucidity Build from a browser, like `lucidity-build://open`.
+ * Distinct from the phone app's `lucidity://` (which an iPhone app installed on
+ * an Apple Silicon Mac also claims) and from the desktop's internal
+ * `lucidity-code://` pages. The desktop only brings itself to the front; it
+ * never acts on the rest of the URL.
+ */
+export const DESKTOP_LINK_SCHEME = 'lucidity-build';
+
 export const TASK_STATUS_VALUES = [
   'pending',
   'in_progress',

@@ -17,12 +17,41 @@ and respects reduced-motion preferences.
 2. **Connect:** open the account approval page at `lucidity.my`. A signed-in
    person confirms the computer name and matching code. Signing in never approves
    automatically. Keep the local page open and show waiting, expiration and retry.
-3. **Choose AI:** check the actual pinned providers without inference. Reuse an
-   existing subscription login; provide a specific next step when login is needed.
-   Authentication is not proof of available inference allowance.
-4. **Make it yours:** task access and scheduled work are explicit choices. Repository
-   access remains off. Explain foreground lifetime on Windows before finishing.
-5. **Ready:** distinguish saved configuration from a connected, running agent.
+3. **Setting up:** starts as soon as the computer is approved, with no questions.
+   Claude and Codex each get a row that ticks when the pinned provider is already
+   signed in, and gives a specific next step when it isn't; a missing sign-in never
+   blocks setup. Authentication is not proof of available inference allowance.
+   Task access, memory and automations turn on, Lucidity is added to every Claude
+   Code and Codex install found, and the installer path starts the background
+   service. Each row ticks as the work completes. Scheduled briefings and repository
+   access stay off. The npm path says the agent runs only while its terminal is open.
+4. **Ready:** distinguish saved configuration from a connected, running agent. From
+   the installer, Lucidity Build brings itself to the front when setup exits, and an
+   **Open Lucidity Build** button (`lucidity-build://open`) does the same if it
+   didn't. From npm, the main action is **Download Lucidity Build**, with the same
+   link for people who already have it.
+
+### From Lucidity Build: one browser trip
+
+An installer user signs in to the app and connects this computer's background
+agent with a single approval page. While the app is signed out it starts the
+bundled setup with `lucidity updates setup CONFIG --app`, which runs the same local
+server but hands its origin and session token to the app on stdout instead of
+opening the page. Clicking Sign in starts this computer's pairing through that
+server and adds its code to the app's approval link as `computer=`, next to the
+app's own `code=` and `from=desktop`. The approval page shows both, and one click
+approves both with the same signed-in session and the existing approve route, so
+the Clerk-only rule above still holds. Once the app's sign-in is approved, the app
+waits for its account connection, cancels the computer's request (revoking its
+credential) if the account already has another paired computer, waits for the
+approval, then calls finish and start-background itself, exactly as the page
+would. Onboarding opens on the setup progress.
+
+Every gap falls back to the two-step path. Without a payload, with an existing
+configuration, or when setup isn't ready within 30 seconds, the link carries no
+second code. An approval page that predates this ignores `computer=`. When the
+agent's approval never arrives, or a step fails, the setup button opens that same
+session's local page in the browser, which resumes the pending pairing.
 
 The first implementation is the browser-based connection and configuration slice,
 including credential management and diagnostics. Phone-native QR approval, signed

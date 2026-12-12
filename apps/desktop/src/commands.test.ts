@@ -53,3 +53,24 @@ test('Team requests toggles with CmdOrCtrl+Shift+R', () => {
   const view = applicationMenu('win32', () => {}).find(menu => menu.id === 'application-view');
   assert.ok(Array.isArray(view?.submenu) && view.submenu.some(item => item.id === 'toggleRequests'));
 });
+
+test('Check for Updates follows About in the platform menu and is disabled without enrollment', () => {
+  let checks = 0;
+  for (const platform of ['darwin', 'win32', 'linux']) {
+    const menuFor = (check?: () => void) => applicationMenu(platform, () => {}, check)
+      .find(menu => platform === 'darwin' ? menu.role === 'appMenu' : menu.id === 'application-file');
+    const submenu = menuFor(() => { checks++; })?.submenu;
+    assert.ok(Array.isArray(submenu));
+    const about = submenu.findIndex(item => item.role === 'about');
+    assert.ok(about >= 0);
+    const updates = submenu[about + 1];
+    assert.equal(updates?.label, 'Check for Updates…');
+    assert.equal(updates.enabled, true);
+    updates.click?.(undefined!, undefined!, undefined!);
+
+    const unenrolled = menuFor()?.submenu;
+    assert.ok(Array.isArray(unenrolled));
+    assert.equal(unenrolled.find(item => item.id === updates.id)?.enabled, false);
+  }
+  assert.equal(checks, 3);
+});

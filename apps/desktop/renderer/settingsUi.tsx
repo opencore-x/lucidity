@@ -1,7 +1,7 @@
 import type { ReactNode } from 'react';
 
 export function SettingRow({ label, description, htmlFor, children }: {
-  label: string; description?: string; htmlFor?: string; children: ReactNode;
+  label: string; description?: ReactNode; htmlFor?: string; children: ReactNode;
 }) {
   return <div className="setting-row">
     <div className="setting-copy">

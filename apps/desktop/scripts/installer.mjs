@@ -21,6 +21,10 @@ if (!['darwin', 'win32'].includes(target) || !['arm64', 'x64'].includes(arch) ||
   throw Error('Usage: pnpm package:installer [darwin|win32] [arm64|x64] [--unsigned-test|--windows-tester]');
 if (target !== process.platform) throw Error('Build installers on their native OS; use package for cross-platform unpacked artifacts.');
 if (target === 'darwin' && !unsignedTest) requireNotarizationCredentials(process.env);
+// Every installer a person can download carries the computer agent. Only a local
+// --unsigned-test acceptance build may omit it.
+if (!process.env.LUCIDITY_DAEMON_SETUP_PAYLOAD && (!unsignedTest || windowsTester))
+  throw Error('Set LUCIDITY_DAEMON_SETUP_PAYLOAD to a prepared daemon setup payload. Downloadable installers must include the computer agent (docs/desktop-distribution.md).');
 const git = (...args) => execFileSync('git', args, { cwd: root, encoding: 'utf8' }).trim();
 if (git('status', '--porcelain')) throw Error('Commit the reviewed source before packaging an identifiable build.');
 const manifest = JSON.parse(await fs.readFile(path.join(desktop, 'package.json'), 'utf8'));

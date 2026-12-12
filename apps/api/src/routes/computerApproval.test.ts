@@ -79,7 +79,7 @@ it('includes install, pairing, MCP and update instructions for direct visitors',
   assert.match(html, /Node\.js 22\.13 or newer/);
   assert.match(html, /Git for Windows/);
   assert.match(html, /includes the code in the link automatically/);
-  assert.match(html, /Claude Code or Codex/);
+  assert.match(html, /adds Lucidity to Claude Code and Codex/);
   assert.match(html, /lucidity --deliver stdout/);
   assert.match(html, /windows-tester\/Lucidity-Build-0\.5\.0-windows-x64\.exe/);
 });
@@ -311,7 +311,8 @@ it('offers restart for an expired code and retry for transient lookups or failed
   assert.match(page.element('body').innerHTML, /Try again/);
   page.element('body').querySelector('#retry')!.onclick!();
   await settle();
-  assert.match(page.element('body').innerHTML, /cancel the old request and start a new connection/);
+  assert.match(page.element('body').innerHTML, /already approved, or it expired/);
+  assert.match(page.element('body').innerHTML, /you’re done here/);
   const lost = browser({pathname: '/connect-computer/return'});
   await lost.load();
   assert.match(lost.element('body').innerHTML, /start a new connection/);
@@ -404,4 +405,108 @@ it('asks to restart pairing if switching forms loses the browser pairing state',
   await page.load();
   assert.match(page.element('body').innerHTML, /This connection can’t be used/);
   assert.equal(page.signUps.length, 0);
+});
+
+it('sends Lucidity Build sign-ins back to the app instead of offering downloads', async () => {
+  const page = browser({principal: 'alice', hash: '#code=' + pairingCode + '&from=desktop',
+    fetch: (path) => path.endsWith('/inspect') ? reply({name: 'Alice’s Mac', code: pairingCode}) : reply({ok: true})});
+  await page.load();
+  assert.match(page.element('body').innerHTML, /Sign in to<br>Lucidity Build\?/);
+  await page.element('body').querySelector('#approve')!.onclick!();
+  assert.match(page.element('body').innerHTML, /href="lucidity-build:\/\/open"/);
+  assert.equal(page.element('desktop-downloads').hidden, true);
+  assert.equal(page.storage.size, 0);
+});
+
+it('keeps the bundled setup marker through sign-in and points back to the setup tab', async () => {
+  const start = browser({hash: '#code=' + pairingCode + '&from=setup'});
+  await start.load();
+  assert.equal(start.mounts[0]!.forceRedirectUrl, 'https://lucidity.build/connect-computer/return');
+  assert.equal(start.storage.get('lucidity:pairing-from'), 'setup');
+  const back = browser({principal: 'alice', pathname: '/connect-computer/return', storage: start.storage,
+    fetch: (path) => path.endsWith('/inspect') ? reply({name: 'Alice’s PC', code: pairingCode}) : reply({ok: true})});
+  await back.load();
+  assert.equal(back.navigation[0], '/connect-computer#code=' + pairingCode + '&from=setup');
+  await back.element('body').querySelector('#approve')!.onclick!();
+  assert.match(back.element('body').innerHTML, /Back to<br>setup\./);
+  assert.equal(back.element('desktop-downloads').hidden, true);
+  assert.equal(back.storage.size, 0);
+});
+
+it('ignores an unknown marker and offers downloads as before', async () => {
+  const page = browser({principal: 'alice', hash: '#code=' + pairingCode + '&from=other',
+    fetch: (path) => path.endsWith('/inspect') ? reply({name: 'Alice’s Mac', code: pairingCode}) : reply({ok: true})});
+  await page.load();
+  await page.element('body').querySelector('#approve')!.onclick!();
+  assert.match(page.element('body').innerHTML, /Back to your<br>computer\./);
+  assert.equal(page.element('desktop-downloads').hidden, false);
+});
+
+const agentCode = 'FEDCBA987654FEDCBA987654';
+function pairingServer(fail: (path: string, code: string) => boolean = () => false) {
+  const calls: string[] = [];
+  return { calls, fetch: (path: string, init: RequestInit) => {
+    const code = JSON.parse(String(init.body)).code as string;
+    calls.push(path.split('/').pop() + ':' + code);
+    if (fail(path, code)) return reply({}, 410);
+    return path.endsWith('/inspect') ? reply({name: code === agentCode ? 'Alice’s PC' : 'Lucidity Build on Alice’s PC', code}) : reply({ok: true});
+  } };
+}
+
+it('approves the app sign-in and this computer’s background agent with one click', async () => {
+  const server = pairingServer();
+  const page = browser({principal: 'alice', hash: `#code=${pairingCode}&from=desktop&computer=${agentCode}`, fetch: server.fetch});
+  await page.load();
+  const shown = page.element('body').innerHTML;
+  assert.match(shown, /connects this computer’s background agent/);
+  assert.match(shown, /Background agent on Alice’s PC/);
+  assert.match(shown, /FEDC BA98 7654/);
+  await page.element('body').querySelector('#approve')!.onclick!();
+  assert.deepEqual(server.calls, [`inspect:${pairingCode}`, `inspect:${agentCode}`, `approve:${pairingCode}`, `approve:${agentCode}`]);
+  assert.match(page.element('body').innerHTML, /this computer is connected/);
+  assert.equal(page.element('desktop-downloads').hidden, true);
+  assert.equal(page.storage.size, 0);
+});
+
+it('signs in to the app alone when the agent request has expired', async () => {
+  const server = pairingServer((_, code) => code === agentCode);
+  const page = browser({principal: 'alice', hash: `#code=${pairingCode}&from=desktop&computer=${agentCode}`, fetch: server.fetch});
+  await page.load();
+  assert.doesNotMatch(page.element('body').innerHTML, /Background agent/);
+  await page.element('body').querySelector('#approve')!.onclick!();
+  assert.deepEqual(server.calls, [`inspect:${pairingCode}`, `inspect:${agentCode}`, `approve:${pairingCode}`]);
+  assert.match(page.element('body').innerHTML, /You’re signed in\. Lucidity Build continues by itself/);
+});
+
+it('declines both requests together', async () => {
+  const server = pairingServer();
+  const page = browser({principal: 'alice', hash: `#code=${pairingCode}&from=desktop&computer=${agentCode}`, fetch: server.fetch});
+  await page.load();
+  await page.element('body').querySelector('#deny')!.onclick!();
+  assert.deepEqual(server.calls.slice(2), [`deny:${pairingCode}`, `deny:${agentCode}`]);
+  assert.match(page.element('body').innerHTML, /Request declined/);
+});
+
+it('ignores a second code that did not come from the app’s own sign-in', async () => {
+  for (const hash of [`#code=${pairingCode}&computer=${agentCode}`, `#code=${pairingCode}&from=setup&computer=${agentCode}`,
+    `#code=${pairingCode}&from=desktop&computer=${pairingCode}`, `#code=${pairingCode}&from=desktop&computer=nothex`]) {
+    const server = pairingServer();
+    const page = browser({principal: 'alice', hash, fetch: server.fetch});
+    await page.load();
+    await page.element('body').querySelector('#approve')!.onclick!();
+    assert.deepEqual(server.calls, [`inspect:${pairingCode}`, `approve:${pairingCode}`], hash);
+  }
+});
+
+it('keeps both codes through sign-in', async () => {
+  const start = browser({hash: `#code=${pairingCode}&from=desktop&computer=${agentCode}`});
+  await start.load();
+  assert.equal(start.storage.get('lucidity:pairing-computer'), agentCode);
+  const server = pairingServer();
+  const back = browser({principal: 'alice', pathname: '/connect-computer/return', storage: start.storage, fetch: server.fetch});
+  await back.load();
+  assert.equal(back.navigation[0], `/connect-computer#code=${pairingCode}&from=desktop&computer=${agentCode}`);
+  await back.element('body').querySelector('#approve')!.onclick!();
+  assert.deepEqual(server.calls.slice(2), [`approve:${pairingCode}`, `approve:${agentCode}`]);
+  assert.equal(back.storage.size, 0);
 });
