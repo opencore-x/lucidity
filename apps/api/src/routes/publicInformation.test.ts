@@ -50,7 +50,7 @@ test('shows the Windows preview and keeps draft Mac downloads off the product pa
   const preview = await router.request('https://lucidity.build/about');
   const html = await preview.text();
   assert.match(html, /id="desktop-downloads"/);
-  assert.match(html, /windows-tester\/Lucidity-Build-0\.5\.0-windows-x64\.exe/);
+  assert.match(html, /windows-tester\/Lucidity-Build-0\.5\.1-windows-x64\.exe/);
   assert.match(html, /The Windows preview is unsigned/);
   assert.doesNotMatch(html, /\.dmg/);
   assert.doesNotMatch(html, /<dialog|data-mac-download aria-haspopup/);
@@ -59,7 +59,7 @@ test('shows the Windows preview and keeps draft Mac downloads off the product pa
   const published = await router.request('https://lucidity.build/about');
   const publishedHtml = await published.text();
   for (const arch of ['arm64', 'x64']) {
-    assert.ok(publishedHtml.includes(`/desktop-v0.5.0/Lucidity-Code-0.5.0-darwin-${arch}.dmg`));
+    assert.ok(publishedHtml.includes(`/desktop-v0.5.1/Lucidity-Code-0.5.1-darwin-${arch}.dmg`));
   }
   assert.equal(publishedHtml.match(/<dialog id="mac-download-dialog"/g)?.length, 1);
   const nonce = published.headers.get('Content-Security-Policy')!.match(/'nonce-([^']+)'/)![1];
