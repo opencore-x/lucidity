@@ -45,7 +45,7 @@ async function poll() {
   timer = setTimeout(poll, 3000);
 }
 async function providers() {
-  render(2, '<p class="eyebrow">Choose your AI</p><h1>A familiar<br>helping hand.</h1><p class="lead">Use the subscription you already have. Lucid will use this provider for chat and coding.</p><p class="fine">Connected as ' + escape(state.account.email) + '</p><div id="providers"><p class="status" role="status"><span class="dot"></span>Checking this computer…</p></div><div class="actions"><button class="primary" id="continue" disabled>Continue <span aria-hidden="true">→</span></button><button class="secondary" id="refresh">Check again</button></div><p class="fine" style="margin-top:18px">Checking sign-in does not use a model or confirm remaining allowance.</p>');
+  render(2, '<p class="eyebrow">Choose your AI</p><h1>A familiar<br>helping hand.</h1><p class="lead">Use the subscription you already have. Lucid will use this provider for chat and coding.</p><p class="fine">Connected as ' + escape(state.account.email) + '</p><div id="providers"><p class="status" role="status"><span class="dot"></span>Checking this computer…</p></div><div class="actions"><button class="primary" id="continue">Continue <span aria-hidden="true">→</span></button><button class="secondary" id="refresh">Check again</button></div><p class="fine" style="margin-top:18px">Not signed in yet? Continue anyway. Your computer stays connected, and you can sign in to Claude or Codex later from Lucidity Build under Settings, AI accounts.</p>');
   button('refresh', refreshProviders);
   button('continue', async () => preferences());
   try { await refreshProviders(); } catch(e) { showError(e); }
@@ -60,10 +60,10 @@ async function refreshProviders() {
     const card = document.createElement('button'); card.className = 'card choice'; card.type = 'button';
     card.setAttribute('aria-pressed', String(selected === p.id));
     card.innerHTML = '<span class="badge ' + (ready ? 'good' : '') + '">' + (ready ? 'Signed in' : 'Needs attention') + '</span><strong>' + escape(p.label) + '</strong><p>' + (ready ? 'Your existing login is ready to use.' : escape(p.message)) + '</p>';
-    card.onclick = () => { selected = p.id; sessionStorage.setItem('luciditySetupProvider', selected); box.querySelectorAll('button').forEach(b => b.setAttribute('aria-pressed','false')); card.setAttribute('aria-pressed','true'); document.getElementById('continue').disabled = !ready; };
+    card.onclick = () => { selected = p.id; sessionStorage.setItem('luciditySetupProvider', selected); box.querySelectorAll('button').forEach(b => b.setAttribute('aria-pressed','false')); card.setAttribute('aria-pressed','true'); };
     box.append(card);
-    if(selected === p.id) document.getElementById('continue').disabled = !ready;
   }
+  if(!selected) { const ready = result.providers.find(p => p.auth === 'authenticated'); if(ready) { selected = ready.id; box.querySelectorAll('button')[result.providers.indexOf(ready)].setAttribute('aria-pressed','true'); } }
 }
 function clientResults(rows) {
   return rows.map(c => '<div class="card"><span class="badge ' + (c.status === 'configured' ? 'good' : '') + '">' + (c.status === 'configured' ? 'Added' : 'Needs attention') + '</span><strong>' + escape(c.label) + '</strong><p>' + escape(c.message) + '</p></div>').join('');
@@ -87,8 +87,8 @@ async function clientChoices() {
 function selectedClients() { return Array.from(document.querySelectorAll('#clients input:checked:not(:disabled)')).map(input => input.value); }
 const clientSection = '<h2>Bring your tasks along.</h2><p>Access your Lucidity tasks, projects and comments in your own AI conversations. We’ll add the connection for you.</p><div id="clients"><p class="status" role="status">Checking your apps…</p></div><p class="fine">Your AI app may ask you to approve its tools. Local files and memories are not shared by this connection.</p>';
 const desktopDownload = '<p><a href="${PAIRING_WEB_ORIGIN}/about#desktop-downloads">Download Lucidity Build</a></p>';
-function backgroundSetup(rows = []) {
-  render(4, '<p class="eyebrow">Account connected</p><h1>Keep Lucidity<br>within reach.</h1><p class="lead">Start Lucidity when you sign in to this computer. It can keep working after you close the app or browser, without an open terminal.</p><div class="notice">For phone control, keep this computer awake, online and signed in. Background updates finish active work before restarting the agent.</div>' + clientResults(rows) + '<div class="actions"><button class="primary" id="start-background">Enable background startup</button></div><p class="fine">If startup fails, your account and preferences stay saved. You can retry here.</p>');
+function backgroundSetup(rows = [], signIn = '') {
+  render(4, '<p class="eyebrow">Account connected</p><h1>Keep Lucidity<br>within reach.</h1><p class="lead">Start Lucidity when you sign in to this computer. It can keep working after you close the app or browser, without an open terminal.</p><div class="notice">For phone control, keep this computer awake, online and signed in. Background updates finish active work before restarting the agent.</div>' + signIn + clientResults(rows) + '<div class="actions"><button class="primary" id="start-background">Enable background startup</button></div><p class="fine">If startup fails, your account and preferences stay saved. You can retry here.</p>');
   button('start-background', async () => {
     const control = document.getElementById('start-background');
     control.textContent = 'Setting up background startup…';
@@ -116,9 +116,10 @@ async function preferences() {
   for(const [id, field] of [['tasks','tasks'],['schedules','scheduledWork']]) { const input=document.getElementById(id); input.checked=choices[field] === true; input.onchange=()=>{choices[field]=input.checked;sessionStorage.setItem('luciditySetupChoices',JSON.stringify(choices));}; }
   button('back', providers);
   button('finish', async () => {
-    const result = await request('finish', {provider:selected,tasks:document.getElementById('tasks').checked,scheduledWork:document.getElementById('schedules').checked,clients:selectedClients()});
-    if(result.backgroundPending) return backgroundSetup(result.clients || []);
-    render(4, '<div class="seal" aria-hidden="true">✓</div><p class="eyebrow">Setup complete</p><h1>A clearer day<br>starts here.</h1><p class="lead">Your account and preferences are saved. Lucidity is starting on this computer.</p><div class="card"><strong>Open Lucidity on your phone</strong><p>Go to Connect a computer. Once it shows this computer as ready, send your first message.</p></div>' + clientResults(result.clients || []) + desktopDownload + '<p class="fine">You can close this browser window. Keep the terminal open for AI to remain available.</p>');
+    const result = await request('finish', {provider:selected || undefined,tasks:document.getElementById('tasks').checked,scheduledWork:document.getElementById('schedules').checked,clients:selectedClients()});
+    const signIn = result.providerReady === false ? '<div class="notice">AI is not signed in yet. Open Lucidity Build, go to Settings, AI accounts and sign in to ' + (result.provider === 'codex' ? 'Codex' : 'Claude') + '. Everything else works now.</div>' : '';
+    if(result.backgroundPending) return backgroundSetup(result.clients || [], signIn);
+    render(4, '<div class="seal" aria-hidden="true">✓</div><p class="eyebrow">Setup complete</p><h1>A clearer day<br>starts here.</h1><p class="lead">Your account and preferences are saved. Lucidity is starting on this computer.</p><div class="card"><strong>Open Lucidity on your phone</strong><p>Go to Connect a computer. Once it shows this computer as ready, send your first message.</p></div>' + signIn + clientResults(result.clients || []) + desktopDownload + '<p class="fine">You can close this browser window. Keep the terminal open for AI to remain available.</p>');
     document.getElementById('cancel').hidden = true;
   });
   try { await clientChoices(); } catch(e) { document.getElementById('clients').textContent = 'Could not check your apps. You can add them later with lucidity setup-mcp.'; }

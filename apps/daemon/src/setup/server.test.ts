@@ -339,3 +339,38 @@ it('ordinary setup cannot invoke background installation', async () => {
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+it('finishes pairing when no provider is signed in, so the app can sign in later', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'lucidity-setup-no-provider-'));
+  const setup = await createSetupServer({
+    directory: dir,
+    fetch: async input => new Response(JSON.stringify(String(input).endsWith('/begin') ? {
+      id: '01900000-0000-7000-8000-000000000099', code: 'ABCDEF012345ABCDEF012345',
+      expiresAt: new Date(Date.now() + 600000).toISOString(),
+    } : { status: 'approved' })),
+    providers: async () => [
+      { id: 'claude', label: 'Claude', auth: 'unauthenticated', message: 'Sign in' },
+      { id: 'codex', label: 'Codex', auth: 'unauthenticated', message: 'Sign in' },
+    ],
+    clients: { inspect: async () => [], configure: async () => [] },
+  });
+  const call = (route: string, body: unknown = {}) => fetch(setup.origin + '/api/' + route, {
+    method: 'POST', headers: { Origin: setup.origin, 'X-Setup-Token': setup.token, 'Content-Type': 'application/json' },
+    body: JSON.stringify(body),
+  });
+  try {
+    await call('begin');
+    const finished = await call('finish', { tasks: true, scheduledWork: false, clients: [] });
+    assert.equal(finished.status, 200);
+    const outcome = await finished.json();
+    assert.equal(outcome.providerReady, false);
+    assert.equal(outcome.provider, 'claude');
+    const config = JSON.parse(readFileSync(join(dir, 'config.json'), 'utf8'));
+    assert.equal(config.chatProvider, 'claude');
+    assert.match(config.apiKey, /^luc_pc_/);
+  } finally {
+    setup.server.closeAllConnections();
+    await new Promise<void>(resolve => setup.server.close(() => resolve()));
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
