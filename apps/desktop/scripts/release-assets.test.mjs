@@ -32,7 +32,7 @@ async function fixture(t) {
     const metadataName = updateMetadataName(os, arch);
     await writeFile(path.join(dir, metadataName), metadata);
     files.push({ path: metadataName, sha512: hash(metadata) });
-    const artifact = { releaseId: `${platform}-${arch}-1.2.3-${'a'.repeat(20)}`, platform, arch, version: '1.2.3',
+    const artifact = { daemonSetupSha256: 'c'.repeat(64), releaseId: `${platform}-${arch}-1.2.3-${'a'.repeat(20)}-setup-${'c'.repeat(20)}`, platform, arch, version: '1.2.3',
       electronVersion: '42.5.0', commit: 'b'.repeat(40), tree: 'a'.repeat(40), protocols: [1], signing: 'distribution', files };
     await writeFile(path.join(dir, 'artifact.json'), JSON.stringify(artifact));
     // Build directories/secrets must never be recursively copied to public assets.
@@ -172,8 +172,16 @@ test('installer identity binds the optional daemon setup payload digest', async 
   const f = await fixture(t);
   await changeReceipt(f.inputs[0], receipt => { receipt.daemonSetupSha256 = 'd'.repeat(64); });
   await assert.rejects(verifyInstaller(f.inputs[0]), /release identity/);
-  await changeReceipt(f.inputs[0], receipt => { receipt.releaseId += '-setup-' + 'd'.repeat(20); });
+  await changeReceipt(f.inputs[0], receipt => { receipt.releaseId = receipt.releaseId.replace(/-setup-.*$/, '-setup-' + 'd'.repeat(20)); });
   assert.equal((await verifyInstaller(f.inputs[0])).artifact.daemonSetupSha256, 'd'.repeat(64));
   await changeReceipt(f.inputs[0], receipt => { receipt.daemonSetupSha256 = 'e'.repeat(64); });
   await assert.rejects(verifyInstaller(f.inputs[0]), /release identity/);
+});
+
+test('stable and tester releases refuse installers without the computer agent', async t => {
+  const f = await fixture(t);
+  await changeReceipt(f.inputs[0], receipt => { delete receipt.daemonSetupSha256; receipt.releaseId = receipt.releaseId.replace(/-setup-.*$/, ''); });
+  await verifyInstaller(f.inputs[0]);
+  await assert.rejects(assembleDesktopRelease(f.inputs, f.output), /does not include the computer agent/);
+  await assert.rejects(assembleDesktopRelease(f.inputs.slice(0, 2), f.output, { macOnly: true }), /does not include the computer agent/);
 });
