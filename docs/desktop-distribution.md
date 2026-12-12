@@ -1,5 +1,11 @@
 # Desktop installers and updates
 
+## Every installer carries the computer agent
+
+Mac 0.3.0 shipped with the daemon payload (518 MB DMG, release IDs ending in `-setup-...`). Mac 0.4.0 and 0.5.0 and the Windows tester 0.5.0 did not (130 MB DMG, no `-setup-` suffix), because `LUCIDITY_DAEMON_SETUP_PAYLOAD` was optional and nothing failed without it. New users then saw "This build does not include computer setup yet" in onboarding.
+
+`package:installer` now refuses to build a distribution or `--windows-tester` installer without `LUCIDITY_DAEMON_SETUP_PAYLOAD`; only a plain `--unsigned-test` build may omit it. `release:assemble` refuses any receipt without `daemonSetupSha256`, for stable, Mac-only and tester assembly. Prepare the payload as described in [Assemble the desktop setup payload](daemon-updates.md#assemble-the-desktop-setup-payload), sign it on Mac first, and enroll the resulting release IDs in the daemon catalog before publishing. The payload's daemon version must be one the published catalog lists.
+
 ## Current bundled Mac checkpoint, 26 November 2026
 
 The Apple Silicon candidate from `68f89eaa` includes the complete daemon payload
