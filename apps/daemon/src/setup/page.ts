@@ -8,8 +8,9 @@ const content = document.getElementById('stage');
 const error = document.getElementById('error');
 let state = {}, selected = sessionStorage.getItem('luciditySetupProvider'), timer, busy = false, revision = 0;
 // clients stays null until the user changes a box, so every detected client starts ticked.
-let choices = {tasks:false, scheduledWork:false, clients:null};
+let choices = {clients:null};
 try { choices = {...choices, ...JSON.parse(sessionStorage.getItem('luciditySetupChoices') || '{}')}; } catch {}
+let finished = null;
 const escape = s => String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 function showError(e) { error.textContent = e.message || 'Something went wrong. Please try again.'; error.hidden = false; }
 async function request(path, body) {
@@ -20,9 +21,12 @@ async function request(path, body) {
 }
 function render(step, html) {
   revision++; clearTimeout(timer); error.hidden = true;
-  document.querySelectorAll('.steps li').forEach((li,i) => { li.className = i === step ? 'active' : i < step ? 'done' : ''; li.toggleAttribute('aria-current', i === step); li.querySelector('b').textContent = i < step ? '✓' : String(i+1); });
+  setStep(step);
   content.innerHTML = '<div class="section">' + html + '</div>';
   const title = content.querySelector('h1'); if(title) { title.tabIndex = -1; title.focus({preventScroll:true}); }
+}
+function setStep(step) {
+  document.querySelectorAll('.steps li').forEach((li,i) => { li.className = i === step ? 'active' : i < step ? 'done' : ''; li.toggleAttribute('aria-current', i === step); li.querySelector('b').textContent = i < step ? '✓' : String(i+1); });
 }
 function button(id, fn) { document.getElementById(id).onclick = async () => { if(busy) return; busy = true; const b = document.getElementById(id); b.disabled = true; error.hidden = true; try { await fn(); } catch(e) { showError(e); } finally { busy = false; if(b.isConnected) b.disabled = false; } }; }
 function welcome() {
@@ -48,7 +52,7 @@ async function poll() {
 async function providers() {
   render(2, '<p class="eyebrow">Choose your AI</p><h1>A familiar<br>helping hand.</h1><p class="lead">Use the subscription you already have. Lucid will use this provider for chat and coding.</p><p class="fine">Connected as ' + escape(state.account.email) + '</p><div id="providers"><p class="status" role="status"><span class="dot"></span>Checking this computer…</p></div><div class="actions"><button class="primary" id="continue">Continue <span aria-hidden="true">→</span></button><button class="secondary" id="refresh">Check again</button></div><p class="fine" style="margin-top:18px">Not signed in yet? Continue anyway. Your computer stays connected, and you can sign in to Claude or Codex later from Lucidity Build under Settings, AI accounts.</p>');
   button('refresh', refreshProviders);
-  button('continue', async () => preferences());
+  button('continue', async () => switchOn());
   try { await refreshProviders(); } catch(e) { showError(e); }
 }
 async function refreshProviders() {
@@ -88,18 +92,6 @@ async function clientChoices() {
 function selectedClients() { return Array.from(document.querySelectorAll('#clients input:checked:not(:disabled)')).map(input => input.value); }
 const clientSection = '<h2>Bring your tasks along.</h2><p>Access your Lucidity tasks, projects and comments in your own AI conversations. We add Lucidity to every app found on this computer; untick any you don’t want.</p><div id="clients"><p class="status" role="status">Checking your apps…</p></div><p class="fine">Your AI app may ask you to approve its tools. Local files and memories are not shared by this connection.</p>';
 const desktopDownload = '<p><a href="${PAIRING_WEB_ORIGIN}/about#desktop-downloads">Download Lucidity Build</a></p>';
-function backgroundSetup(rows = [], signIn = '') {
-  render(4, '<p class="eyebrow">Account connected</p><h1>Keep Lucidity<br>within reach.</h1><p class="lead">Start Lucidity when you sign in to this computer. It can keep working after you close the app or browser, without an open terminal.</p><div class="notice">For phone control, keep this computer awake, online and signed in. Background updates finish active work before restarting the agent.</div>' + signIn + clientResults(rows) + '<div class="actions"><button class="primary" id="start-background">Enable background startup</button></div><p class="fine">If startup fails, your account and preferences stay saved. You can retry here.</p>');
-  button('start-background', async () => {
-    const control = document.getElementById('start-background');
-    control.textContent = 'Setting up background startup…';
-    try {
-      await request('start-background');
-      render(4, '<div class="seal" aria-hidden="true">✓</div><p class="eyebrow">Background startup enabled</p><h1>Ready when<br>you sign in.</h1><p class="lead">Lucidity has been asked to start on this computer and will start again when you sign in.</p><div class="card"><strong>Open Lucidity on your phone</strong><p>Wait for this computer to show as ready before sending work.</p></div>' + desktopDownload + '<p class="fine">You can close this browser and the setup terminal. Keep the computer awake, online and signed in for phone control.</p>');
-      document.getElementById('cancel').hidden = true;
-    } finally { if(control.isConnected) control.textContent = 'Enable background startup'; }
-  });
-}
 async function existingClients() {
   render(3, '<p class="eyebrow">Already connected</p><h1>Lucidity, wherever<br>you think.</h1><p class="lead">Add Lucidity to the AI apps you use on this computer. Your account is already connected.</p>' + clientSection + '<div class="actions"><button class="primary" id="add-clients">Connect selected apps <span aria-hidden="true">→</span></button><button class="secondary" id="refresh-clients">Check again</button></div><div id="client-results" aria-live="polite"></div>');
   button('refresh-clients', clientChoices);
@@ -112,27 +104,77 @@ async function existingClients() {
   });
   await clientChoices();
 }
-async function preferences() {
-  render(3, '<p class="eyebrow">Make it yours</p><h1>A little help.<br>On your terms.</h1><p class="lead">Choose what Lucid can help with.</p><label class="card checkrow"><input type="checkbox" id="tasks"><span><strong>Help with my tasks</strong><p>Let Lucid read and change your tasks, projects and comments when you ask.</p></span></label><label class="card checkrow"><input type="checkbox" id="schedules"><span><strong>A daily rhythm</strong><p>Enable the 8am briefing, weekly review, journal processing and reminders. AI jobs use your provider allowance.</p></span></label><p class="fine">Local folders and repositories stay private until you grant access.</p>' + clientSection + '<div class="notice">' + (state.background ? 'Next, enable background startup so Lucidity can keep working without an open terminal.' : 'For this preview, keep the terminal open while using AI. Closing your browser is fine. Background startup comes next.') + '</div><div class="actions"><button class="primary" id="finish">Finish setup <span aria-hidden="true">→</span></button><button class="secondary" id="back">Back</button></div>');
-  for(const [id, field] of [['tasks','tasks'],['schedules','scheduledWork']]) { const input=document.getElementById(id); input.checked=choices[field] === true; input.onchange=()=>{choices[field]=input.checked;sessionStorage.setItem('luciditySetupChoices',JSON.stringify(choices));}; }
-  button('back', providers);
-  button('finish', async () => {
-    const result = await request('finish', {provider:selected || undefined,tasks:document.getElementById('tasks').checked,scheduledWork:document.getElementById('schedules').checked,clients:selectedClients()});
-    const signIn = result.providerReady === false ? '<div class="notice">AI is not signed in yet. Open Lucidity Build, go to Settings, AI accounts and sign in to ' + (result.provider === 'codex' ? 'Codex' : 'Claude') + '. Everything else works now.</div>' : '';
-    if(result.backgroundPending) return backgroundSetup(result.clients || [], signIn);
-    render(4, '<div class="seal" aria-hidden="true">✓</div><p class="eyebrow">Setup complete</p><h1>A clearer day<br>starts here.</h1><p class="lead">Your account and preferences are saved. Lucidity is starting on this computer.</p><div class="card"><strong>Open Lucidity on your phone</strong><p>Go to Connect a computer. Once it shows this computer as ready, send your first message.</p></div>' + signIn + clientResults(result.clients || []) + desktopDownload + '<p class="fine">You can close this browser window. Keep the terminal open for AI to remain available.</p>');
-    document.getElementById('cancel').hidden = true;
-  });
-  try { await clientChoices(); } catch(e) { document.getElementById('clients').textContent = 'Could not check your apps. You can add them later with lucidity setup-mcp.'; }
+const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
+const providerName = id => id === 'codex' ? 'Codex' : 'Claude';
+function mark(id, status, detail) {
+  const row = document.getElementById('on-' + id); if(!row) return;
+  row.className = status; row.querySelector('.tick').setAttribute('aria-label', status === 'done' ? 'On' : status === 'later' ? 'Needs a step from you' : status === 'failed' ? 'Failed' : 'Switching on');
+  if(detail) row.querySelector('p').textContent = detail;
+}
+async function switchOn() {
+  const always = state.background ? 'Runs in the background and starts with this computer. Leave it on and reach it from anywhere.' : 'Runs while this terminal stays open.';
+  const rows = [
+    ['ai', 'Your AI', selected ? providerName(selected) + ' for chat and coding.' : 'Claude or Codex for chat and coding.'],
+    ['tasks', 'Tasks and projects', 'Lucid reads and updates them when you ask.'],
+    ['memory', 'Memory', 'Lucid remembers what matters. It stays on this computer.'],
+    ['automations', 'Automations', 'Briefings, reviews and jobs that run when you choose.'],
+    ['team', 'Team collaboration and chat', 'Share projects and talk to your team in Lucidity.'],
+    ['apps', 'Lucidity in your AI apps', 'Your tasks inside Claude Code and Codex.'],
+    ['always', 'Always on', always],
+  ];
+  render(3, '<p class="eyebrow" id="on-eyebrow">Switching on</p><h1>Everything,<br>switched on.</h1><p class="lead">All of it comes with Lucidity. You can turn any part off later in Settings.</p><ul class="enable" aria-live="polite">' + rows.map(([id, label, detail]) => '<li id="on-' + id + '"><span class="tick" role="img" aria-label="Waiting"></span><span><strong>' + escape(label) + '</strong><p>' + escape(detail) + '</p></span></li>').join('') + '</ul><div id="after"></div>');
+  document.getElementById('cancel').hidden = true;
+  const expected = revision;
+  const finishing = finished ? Promise.resolve(finished) : request('finish', {provider:selected || undefined});
+  finishing.catch(() => {});
+  let failed = '';
+  for(const [id] of rows) {
+    if(expected !== revision) return;
+    mark(id, 'working');
+    try {
+      const [result] = await Promise.all([finishing, wait(id === 'always' ? 300 : 520)]);
+      finished = result;
+      if(id === 'always' && state.background) await request('start-background');
+    } catch(e) { failed = id; mark(id, 'failed'); showError(e); break; }
+    if(expected !== revision) return;
+    mark(id, ...outcome(id, finished));
+  }
+  if(failed) {
+    document.getElementById('after').innerHTML = '<div class="actions"><button class="primary" id="retry">Try again</button></div><p class="fine">' + (failed === 'always' ? 'Your account and settings are saved. Only the background start needs another try.' : 'Nothing was lost. Try again, or finish another time.') + '</p>';
+    button('retry', switchOn);
+    if(failed !== 'always') document.getElementById('cancel').hidden = false;
+    return;
+  }
+  setStep(4);
+  document.getElementById('on-eyebrow').textContent = 'All set';
+  document.getElementById('after').innerHTML = '<div class="card ready"><strong>Open Lucidity on your phone</strong><p>' + (state.background ? 'Wait for this computer to show as ready, then send your first message.' : 'Go to Connect a computer. Once it shows this computer as ready, send your first message.') + '</p></div>' + (state.background ? '<p class="fine">You can close this window. Keep the computer awake and online to reach it from anywhere.</p>' : desktopDownload + '<p class="fine">You can close this browser window. Keep the terminal open for AI to stay available.</p>');
+}
+function outcome(id, result) {
+  if(result.resumed && id !== 'always') return ['done'];
+  if(id === 'ai') {
+    const name = providerName(result.provider || selected);
+    return result.providerReady === false ? ['later', 'Sign in to ' + name + (state.background ? ' from Lucidity Build, Settings, AI accounts.' : ' on this computer, or later from Lucidity Build under Settings, AI accounts.') + ' Everything else works now.'] : ['done', name + ' for chat and coding.'];
+  }
+  if(id === 'apps') {
+    const rows = result.clients || [];
+    if(!rows.length) return ['later', 'No Claude Code or Codex found. Run lucidity setup-mcp after you install one.'];
+    const added = rows.filter(c => c.status === 'configured').map(c => c.label);
+    if(added.length === rows.length) return ['done', 'Added to ' + added.join(' and ') + '.'];
+    return ['later', rows.filter(c => c.status !== 'configured').map(c => c.label + ': ' + c.message).join(' ')];
+  }
+  if(id === 'always' && !state.background) return ['later', 'Runs while this terminal stays open. Close it and Lucidity stops until you run it again.'];
+  return ['done'];
 }
 button('cancel', async () => { revision++; clearTimeout(timer); await request('cancel'); render(0,'<h1>See you when<br>you’re ready.</h1><p class="lead">Setup has stopped. You can keep using Lucidity on your phone and connect this computer later.</p>'); document.getElementById('cancel').hidden = true; });
 (async () => {
-  try { state = await request('state'); if(state.existing) { if(state.background) backgroundSetup(); else await existingClients(); } else if(state.code) connect(); else welcome(); }
+  try { state = await request('state'); if(state.existing) { if(state.background) { finished = {resumed:true}; switchOn(); } else await existingClients(); } else if(state.code) connect(); else welcome(); }
   catch(e) { showError(e); }
 })();
 `;
 
+const switchOnStyles = `.enable{list-style:none;margin:26px 0 0;padding:0;display:grid;gap:4px}.enable li{display:flex;align-items:flex-start;gap:14px;padding:10px 0;opacity:.45;transition:opacity .3s}.enable li.working,.enable li.done,.enable li.later,.enable li.failed{opacity:1}.enable strong{font-size:15px;font-weight:600}.enable p{margin:2px 0 0;font-size:13px;color:var(--muted)}.tick{flex-shrink:0;width:24px;height:24px;margin-top:1px;border-radius:50%;border:1.5px solid var(--line);display:grid;place-items:center;font-size:13px;font-weight:700;line-height:1}.working .tick{border-color:var(--line);border-top-color:var(--accent);animation:spin .7s linear infinite}.done .tick{background:var(--good);border-color:var(--good);color:var(--bg);animation:pop .28s ease-out}.done .tick:after{content:'✓'}.later .tick{border-color:var(--muted);color:var(--muted)}.later .tick:after{content:'–'}.failed .tick{border-color:var(--danger);color:var(--danger)}.failed .tick:after{content:'!'}.ready{margin-top:24px;animation:enter .3s ease-out}@keyframes spin{to{transform:rotate(360deg)}}@keyframes pop{0%{transform:scale(.6)}70%{transform:scale(1.12)}100%{transform:scale(1)}}`;
+
 export function localSetupPage(nonce: string) {
-  const body = `<main class="frame"><aside class="rail"><span class="tiny">Your computer, connected</span><h2>More room<br>for your ideas.</h2><ol class="steps" aria-label="Setup progress"><li class="active"><b>1</b>Welcome</li><li><b>2</b>Connect account</li><li><b>3</b>Choose AI</li><li><b>4</b>Make it yours</li><li><b>5</b>Ready</li></ol><p class="rail-note">A private connection.<br>A familiar helping hand.<br>Everything in its place.</p></aside><section class="content"><div id="stage"><p class="status"><span class="dot"></span>Getting things ready…</p></div><div id="error" class="notice error" role="alert" hidden></div><div class="spacer"></div><button class="secondary" id="cancel" style="align-self:flex-start">Finish another time</button></section></main><template id="art">${setupIllustration}</template>`;
-  return setupPage(body, setupScript, nonce);
+  const body = `<main class="frame"><aside class="rail"><span class="tiny">Your computer, connected</span><h2>More room<br>for your ideas.</h2><ol class="steps" aria-label="Setup progress"><li class="active"><b>1</b>Welcome</li><li><b>2</b>Connect account</li><li><b>3</b>Choose AI</li><li><b>4</b>Switch on</li><li><b>5</b>Ready</li></ol><p class="rail-note">A private connection.<br>A familiar helping hand.<br>Everything in its place.</p></aside><section class="content"><div id="stage"><p class="status"><span class="dot"></span>Getting things ready…</p></div><div id="error" class="notice error" role="alert" hidden></div><div class="spacer"></div><button class="secondary" id="cancel" style="align-self:flex-start">Finish another time</button></section></main><template id="art">${setupIllustration}</template>`;
+  return setupPage(body, setupScript, nonce, `<style nonce="${nonce}">${switchOnStyles}</style>`);
 }
