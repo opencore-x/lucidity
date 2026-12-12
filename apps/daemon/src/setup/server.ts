@@ -211,7 +211,7 @@ export async function createSetupServer(options: SetupOptions = {}) {
       ? {
           name: pending.name,
           code: pending.code,
-          approvalUrl: `${approvalOrigin}/connect-computer#code=${pending.code}`,
+          approvalUrl: `${approvalOrigin}/connect-computer#code=${pending.code}${options.background ? '&from=setup' : ''}`,
         }
       : {}),
   });
