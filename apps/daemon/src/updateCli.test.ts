@@ -16,6 +16,9 @@ test('source checkouts cannot enroll, install or run managed services through th
       integrity: `sha512-${Buffer.alloc(64).toString('base64')}`, bytes: 100, platforms: ['darwin-arm64'],
       nodeMinimum: '22.13.0', updateProtocol: 1, stateEpoch: 1 } }));
   for (const action of ['prepare', 'setup', 'install', 'run']) await assert.rejects(runUpdateCli([action, config]), /source checkouts remain unmanaged/);
+  await assert.rejects(runUpdateCli(['setup', config, '--app']), /source checkouts remain unmanaged/);
   await assert.rejects(runUpdateCli(['unknown', config]), /Usage/);
+  for (const args of [['prepare', config, '--app'], ['setup', config, '--browser'], ['setup', config, '--app', '--app']])
+    await assert.rejects(runUpdateCli(args), /Usage/);
   await assert.rejects(access(directory));
 });

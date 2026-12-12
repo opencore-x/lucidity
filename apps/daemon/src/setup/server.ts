@@ -500,9 +500,17 @@ export async function createSetupServer(options: SetupOptions = {}) {
   return { server, url: origin + '/#session=' + token, token, origin };
 }
 
-export async function runSetup(options: Pick<SetupOptions, 'background'> = {}): Promise<boolean> {
+/** Hands the private session to Lucidity Build, which runs the same steps as the
+ * page. The token goes only to the parent process's pipe, never to a browser. */
+export const APP_SETUP_HANDOFF = 'lucidityBuildSetup';
+export async function runSetup(options: Pick<SetupOptions, 'background'> & { app?: boolean } = {}): Promise<boolean> {
+  const { app, ...setup } = options;
   return new Promise<boolean>((resolve, reject) => {
-    void createSetupServer({ ...options, onFinish: resolve }).then(({ url }) => {
+    void createSetupServer({ ...setup, onFinish: resolve }).then(({ url, origin, token }) => {
+      if (app) {
+        process.stdout.write(JSON.stringify({ [APP_SETUP_HANDOFF]: 1, origin, token }) + '\n');
+        return;
+      }
       console.error('Open this private setup link on this computer:\n' + url);
       const command =
         process.platform === 'darwin'
