@@ -4,6 +4,7 @@ import {
   setupPage,
   setupIllustration,
   escapeSetupHtml,
+  DESKTOP_LINK_SCHEME,
   PAIRING_WEB_ORIGIN,
 } from '@lucidity/shared';
 import { desktopDownloads, desktopDownloadAssets } from './desktopDownloads.js';
@@ -36,20 +37,26 @@ const creatingAccount = location.pathname === signUpPath;
 const returnPath = pairingPath + '/return';
 const signOutPath = pairingPath + '/sign-out';
 const storageKey = 'lucidity:pairing-return';
+// Who opened this link: 'desktop' is Lucidity Build signing in, 'setup' is the
+// daemon setup bundled with it. Older clients and npm setup send nothing, and
+// get the download links. Display only; it grants nothing.
+const fromKey = 'lucidity:pairing-from';
 const signingOutPage = location.pathname === signOutPath;
 const returning = location.pathname === returnPath;
 const authTransfer = new URLSearchParams(location.search).get('pairing') === '1';
 let code = new URLSearchParams(location.hash.slice(1)).get('code') || '';
+let from = new URLSearchParams(location.hash.slice(1)).get('from') || '';
 let lostCode = false;
 if (returning || (authTransfer && !code)) {
-  try { code = sessionStorage.getItem(storageKey) || ''; }
+  try { code = sessionStorage.getItem(storageKey) || ''; from = sessionStorage.getItem(fromKey) || ''; }
   catch { code = ''; }
   lostCode = !code;
 }
+if (from !== 'desktop' && from !== 'setup') from = '';
 downloads.hidden = guide.hidden = Boolean(code || returning || signingOutPage);
 
 function pairingLink(path) {
-  return path + (code ? '#' + new URLSearchParams({code}) : '');
+  return path + (code ? '#' + new URLSearchParams(from ? {code, from} : {code}) : '');
 }
 // Clerk normalizes link fragments, so only a non-secret marker crosses forms.
 function authLink(path) {
@@ -57,7 +64,10 @@ function authLink(path) {
 }
 function returnUrl() {
   // Clerk can carry its redirect URL through a provider's query string.
-  if (code) sessionStorage.setItem(storageKey, code);
+  if (code) {
+    sessionStorage.setItem(storageKey, code);
+    if (from) sessionStorage.setItem(fromKey, from); else sessionStorage.removeItem(fromKey);
+  }
   return location.origin + (code ? returnPath : pairingPath);
 }
 const escape = s => String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -148,7 +158,8 @@ async function manage(view) {
 async function inspect(view) {
   const candidate = await request(view, '/inspect', {code});
   if (!current(view)) return;
-  box.innerHTML = '<p class="eyebrow">One last check</p><h1>Is this your<br>computer?</h1><p class="lead">Only approve a request you started in Lucidity. Match this code with the one in the requesting window.</p><div class="card" style="overflow-wrap:anywhere"><strong>' + escape(candidate.name) + '</strong><p class="code">' + escape(candidate.code.match(/.{1,4}/g).join(' ')) + '</p></div><p class="fine">This gives your computer access to the account shown above. You can disconnect it here at any time.</p><div class="actions"><button class="primary" id="approve" type="button">Connect this computer <span aria-hidden="true">→</span></button><button class="secondary" id="deny" type="button">This isn’t mine</button></div>';
+  const heading = from === 'desktop' ? '<h1>Sign in to<br>Lucidity Build?</h1><p class="lead">Only continue if you just chose to sign in from Lucidity Build, and this code matches the request it shows.</p>' : '<h1>Is this your<br>computer?</h1><p class="lead">Only approve a request you started in Lucidity. Match this code with the one in the requesting window.</p>';
+  box.innerHTML = '<p class="eyebrow">One last check</p>' + heading + '<div class="card" style="overflow-wrap:anywhere"><strong>' + escape(candidate.name) + '</strong><p class="code">' + escape(candidate.code.match(/.{1,4}/g).join(' ')) + '</p></div><p class="fine">This gives your computer access to the account shown above. You can disconnect it here at any time.</p><div class="actions"><button class="primary" id="approve" type="button">Connect this computer <span aria-hidden="true">→</span></button><button class="secondary" id="deny" type="button">This isn’t mine</button></div>';
   for (const action of ['approve','deny']) box.querySelector('#' + action).onclick = async () => {
     if (!current(view) || view.busy) return;
     setBusy(view, true);
@@ -157,10 +168,14 @@ async function inspect(view) {
       await request(view, '/' + action, {code});
       if (!current(view)) return;
       code = '';
-      try { sessionStorage.removeItem(storageKey); } catch { /* The request is already complete. */ }
+      try { sessionStorage.removeItem(storageKey); sessionStorage.removeItem(fromKey); } catch { /* The request is already complete. */ }
       history.replaceState(null, '', pairingPath);
-      if (action === 'approve') downloads.hidden = false;
-      box.innerHTML = action === 'approve' ? '<div class="seal" aria-hidden="true">✓</div><p class="eyebrow">Account connected</p><h1>Back to your<br>computer.</h1><p class="lead">Your account is connected. Return to the Lucidity window to continue.</p><a href="/connect-computer">Manage connected computers</a>' : '<h1>Request declined.</h1><p class="lead">This computer has not been given access.</p>';
+      // Someone who started in Lucidity Build already has it; only npm setup needs the downloads.
+      if (action === 'approve' && !from) downloads.hidden = false;
+      box.innerHTML = action !== 'approve' ? '<h1>Request declined.</h1><p class="lead">This computer has not been given access.</p>'
+        : from === 'desktop' ? '<div class="seal" aria-hidden="true">✓</div><p class="eyebrow">Signed in</p><h1>Back to<br>Lucidity Build.</h1><p class="lead">You’re signed in. Lucidity Build continues by itself. If it doesn’t come forward, open it here.</p><div class="actions"><a class="primary" href="${DESKTOP_LINK_SCHEME}://open">Open Lucidity Build <span aria-hidden="true">→</span></a></div>'
+        : from === 'setup' ? '<div class="seal" aria-hidden="true">✓</div><p class="eyebrow">Account connected</p><h1>Back to<br>setup.</h1><p class="lead">Your account is connected. Go back to the Lucidity setup tab, which finishes by itself, and keep it open until it says Everything, switched on.</p>'
+        : '<div class="seal" aria-hidden="true">✓</div><p class="eyebrow">Account connected</p><h1>Back to your<br>computer.</h1><p class="lead">Your account is connected. Return to the Lucidity window to continue.</p><a href="/connect-computer">Manage connected computers</a>';
       focusHeading();
     } catch(e) {
       if (!current(view)) return;

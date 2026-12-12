@@ -406,3 +406,38 @@ it('asks to restart pairing if switching forms loses the browser pairing state',
   assert.match(page.element('body').innerHTML, /This connection can’t be used/);
   assert.equal(page.signUps.length, 0);
 });
+
+it('sends Lucidity Build sign-ins back to the app instead of offering downloads', async () => {
+  const page = browser({principal: 'alice', hash: '#code=' + pairingCode + '&from=desktop',
+    fetch: (path) => path.endsWith('/inspect') ? reply({name: 'Alice’s Mac', code: pairingCode}) : reply({ok: true})});
+  await page.load();
+  assert.match(page.element('body').innerHTML, /Sign in to<br>Lucidity Build\?/);
+  await page.element('body').querySelector('#approve')!.onclick!();
+  assert.match(page.element('body').innerHTML, /href="lucidity-build:\/\/open"/);
+  assert.equal(page.element('desktop-downloads').hidden, true);
+  assert.equal(page.storage.size, 0);
+});
+
+it('keeps the bundled setup marker through sign-in and points back to the setup tab', async () => {
+  const start = browser({hash: '#code=' + pairingCode + '&from=setup'});
+  await start.load();
+  assert.equal(start.mounts[0]!.forceRedirectUrl, 'https://lucidity.build/connect-computer/return');
+  assert.equal(start.storage.get('lucidity:pairing-from'), 'setup');
+  const back = browser({principal: 'alice', pathname: '/connect-computer/return', storage: start.storage,
+    fetch: (path) => path.endsWith('/inspect') ? reply({name: 'Alice’s PC', code: pairingCode}) : reply({ok: true})});
+  await back.load();
+  assert.equal(back.navigation[0], '/connect-computer#code=' + pairingCode + '&from=setup');
+  await back.element('body').querySelector('#approve')!.onclick!();
+  assert.match(back.element('body').innerHTML, /Back to<br>setup\./);
+  assert.equal(back.element('desktop-downloads').hidden, true);
+  assert.equal(back.storage.size, 0);
+});
+
+it('ignores an unknown marker and offers downloads as before', async () => {
+  const page = browser({principal: 'alice', hash: '#code=' + pairingCode + '&from=other',
+    fetch: (path) => path.endsWith('/inspect') ? reply({name: 'Alice’s Mac', code: pairingCode}) : reply({ok: true})});
+  await page.load();
+  await page.element('body').querySelector('#approve')!.onclick!();
+  assert.match(page.element('body').innerHTML, /Back to your<br>computer\./);
+  assert.equal(page.element('desktop-downloads').hidden, false);
+});
