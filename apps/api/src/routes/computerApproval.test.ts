@@ -79,7 +79,7 @@ it('includes install, pairing, MCP and update instructions for direct visitors',
   assert.match(html, /Node\.js 22\.13 or newer/);
   assert.match(html, /Git for Windows/);
   assert.match(html, /includes the code in the link automatically/);
-  assert.match(html, /Claude Code or Codex/);
+  assert.match(html, /adds Lucidity to Claude Code and Codex/);
   assert.match(html, /lucidity --deliver stdout/);
   assert.match(html, /windows-tester\/Lucidity-Build-0\.5\.0-windows-x64\.exe/);
 });

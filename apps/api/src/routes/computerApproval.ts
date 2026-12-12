@@ -332,7 +332,7 @@ const setupGuide = `<section id="setup-guide" aria-labelledby="setup-title" hidd
 <pre style="white-space:pre-wrap;overflow-wrap:anywhere"><code>npm install -g @opencorelabs/lucidity@latest
 lucidity setup</code></pre></li>
 <li>In the setup window, choose <strong>Connect my account</strong>. Sign in with your Lucidity account, match the displayed code, and approve your computer. Setup includes the code in the link automatically.</li>
-<li>Return to the setup window, choose a signed-in AI provider, and finish. To add Lucidity tools to your own Claude Code or Codex sessions, select that app under <strong>Make it yours</strong>.</li>
+<li>Return to the setup window, choose your AI and continue. Setup switches everything on and adds Lucidity to Claude Code and Codex if they are installed.</li>
 </ol>
 <p class="fine">Keep the terminal open while using the command-line agent on Windows.</p>
 <details><summary>Updating an existing installation</summary><p>Stop the foreground agent with Ctrl+C, then run:</p><pre style="white-space:pre-wrap;overflow-wrap:anywhere"><code>npm install -g @opencorelabs/lucidity@latest
