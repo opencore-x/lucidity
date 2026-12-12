@@ -213,6 +213,9 @@ export interface Requests extends ChatRequests, TaskRequests, NotesRequests, Com
   shellStart: { input: { workspaceId: string; command: string }; output: Snapshot };
   shellStop: { input: { workspaceId: string; id: string }; output: Snapshot };
   windowState: { input: void; output: { fullscreen: boolean } };
+  appUpdateState: { input: void; output: import('./appUpdates.js').AppUpdateState };
+  checkAppUpdate: { input: void; output: void };
+  restartForAppUpdate: { input: void; output: void };
   applicationMenu: { input: { id: 'file' | 'edit' | 'view' | 'window'; x: number; y: number }; output: void };
   connection: { input: void; output: ConnectionView };
   signIn: { input: void; output: ConnectionView };
@@ -366,6 +369,8 @@ export type HostEvent =
   | { type: 'automationChat'; scope: string; frame: import('./automationChat.js').AutomationFrame }
   | { type: 'memoryActivity'; checking: boolean }
   | { type: 'windowState'; fullscreen: boolean }
+  | { type: 'appUpdate'; state: import('./appUpdates.js').AppUpdateState }
+  | { type: 'showAppUpdates' }
   | { type: 'command'; command: DesktopCommand }
   | { type: 'connection'; connection: ConnectionView }
   | { type: 'repositoryFolderScan'; scan: RepositoryFolderScan }

@@ -20,6 +20,7 @@ import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { hostname, homedir } from 'node:os';
 import { startDesktopAppUpdates } from './desktopAppUpdates.js';
+import type { AppUpdateState, AppUpdateStatus } from './appUpdates.js';
 import { DesktopConnection } from './connection.js';
 import { readWebhookRows } from './automations.js';
 import { AutomationChatTransport } from './automationChat.js';
@@ -80,6 +81,8 @@ let repositoryRequests: RepositoryRequestService;
 let notes: NotesService;
 let computerSettings: ComputerSettingsService;
 let daemonSetup: DesktopDaemonSetup;
+let desktopUpdates: ReturnType<typeof startDesktopAppUpdates>;
+let restartForUpdate = false;
 let quitting = false;
 let closeRequested = false;
 let closeTimer: NodeJS.Timeout | undefined;
@@ -174,6 +177,13 @@ const rendererMethods = new Set([
 function broadcast(event: HostEvent) {
   if (window && !window.isDestroyed())
     window.webContents.send('code:event', event);
+}
+function appUpdateState(status: AppUpdateStatus = desktopUpdates?.status ?? { kind: 'unavailable' }): AppUpdateState {
+  return { version: app.getVersion(), status };
+}
+function checkAppUpdate() {
+  if (!desktopUpdates) return;
+  void desktopUpdates.check();
 }
 async function callHost(method: string, input?: unknown): Promise<unknown> {
   return workbench.call(method, input);
@@ -313,7 +323,13 @@ app.whenReady().then(async () => {
         if (!closeRequested) return;
         clearTimeout(closeTimer);
         if ((input as { saved?: boolean })?.saved === true) finishClose();
-        else closeRequested = false;
+        else cancelClose();
+        return;
+      }
+      if (method === 'appUpdateState') return appUpdateState();
+      if (method === 'checkAppUpdate') return checkAppUpdate();
+      if (method === 'restartForAppUpdate') {
+        if (desktopUpdates?.status.kind === 'ready') requestClose(true);
         return;
       }
       if (method === 'windowState') return { fullscreen: window?.isFullScreen() ?? false };
@@ -395,9 +411,6 @@ app.whenReady().then(async () => {
     },
   );
   app.setAboutPanelOptions({ applicationName: desktopDisplayName });
-  Menu.setApplicationMenu(Menu.buildFromTemplate(applicationMenu(process.platform,
-    command => broadcast({ type: 'command', command }),
-  )));
   if (process.platform === 'darwin')
     app.dock?.setIcon(nativeImage.createFromPath(icon));
   try {
@@ -478,24 +491,51 @@ app.whenReady().then(async () => {
       openAttachment: async file => { const error = await shell.openPath(file); if (error) throw Error(error); },
     });
     await createWindow();
-    startDesktopAppUpdates(diagnostic);
+    desktopUpdates = startDesktopAppUpdates(diagnostic, status => {
+      broadcast({ type: 'appUpdate', state: appUpdateState(status) });
+    }, () => {
+      quitting = false;
+      cancelClose();
+    });
+    Menu.setApplicationMenu(Menu.buildFromTemplate(applicationMenu(process.platform,
+      command => broadcast({ type: 'command', command }),
+      desktopUpdates && (() => {
+        broadcast({ type: 'showAppUpdates' });
+        checkAppUpdate();
+      }),
+    )));
   } catch (error) {
     dialog.showErrorBox('Lucidity Build could not start', String(error));
     app.quit();
   }
 });
 app.on('window-all-closed', () => app.quit());
-function finishClose() {
-  clearTimeout(closeTimer);
-  quitting = true;
+function cancelClose() {
+  closeRequested = false;
+  restartForUpdate = false;
+}
+function closeServices() {
   workbench?.close();
   automationChat?.close();
   connection?.close();
+}
+app.once('will-quit', () => { if (restartForUpdate) closeServices(); });
+function finishClose() {
+  clearTimeout(closeTimer);
+  if (restartForUpdate) {
+    if (desktopUpdates?.status.kind !== 'ready') { cancelClose(); return; }
+    quitting = true;
+    desktopUpdates.install();
+    return;
+  }
+  quitting = true;
+  closeServices();
   app.quit();
 }
-function requestClose() {
+function requestClose(installUpdate = false) {
   if (closeRequested) return;
   closeRequested = true;
+  restartForUpdate = installUpdate;
   if (!window || window.isDestroyed()) {
     finishClose();
     return;
@@ -517,7 +557,7 @@ function requestClose() {
       .then(({ response }) => {
         if (quitting) return;
         if (response === 1) finishClose();
-        else closeRequested = false;
+        else cancelClose();
       });
   }, 8000);
 }

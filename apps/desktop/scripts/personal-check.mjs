@@ -21,6 +21,17 @@ await mkdir(output, { recursive: true });
 const profile = await mkdtemp(path.join(output, 'browser-'));
 const clients = new Set();
 let receive;
+let appUpdateState = { version: '0.5.0', status: { kind: 'unavailable' } };
+let updateChecks = 0, updateRestarts = 0;
+const publishUpdate = status => {
+  appUpdateState = { ...appUpdateState, status };
+  for (const response of clients) response.write(`data: ${JSON.stringify({ type: 'appUpdate', state: appUpdateState })}\n\n`);
+};
+const openUpdateDialog = () => {
+  for (const response of clients) response.write(`data: ${JSON.stringify({ type: 'showAppUpdates' })}\n\n`);
+  updateChecks++;
+  publishUpdate({ kind: 'checking' });
+};
 let rejectSend = false, folderCalls = 0, finishFolderScan, folderScan = null;
 const daemonSetup = { state: { available: false, running: false, message: 'This build does not include computer setup yet.' }, starts: 0 };
 const publishFolderScan = scan => {
@@ -127,7 +138,14 @@ const server = createServer(async (request, response) => {
     if (request.url === '/bridge') {
       let body = ''; for await (const chunk of request) body += chunk;
       const { method, input } = JSON.parse(body);
-      const result = method === 'daemonSetupState' ? daemonSetup.state : method === 'startDaemonSetup'
+      if (method === 'checkAppUpdate') {
+        updateChecks++;
+        publishUpdate({ kind: 'checking' });
+      }
+      if (method === 'restartForAppUpdate') updateRestarts++;
+      const result = method === 'appUpdateState' ? appUpdateState
+        : ['checkAppUpdate', 'restartForAppUpdate'].includes(method) ? null
+        : method === 'daemonSetupState' ? daemonSetup.state : method === 'startDaemonSetup'
         ? (daemonSetup.starts++, daemonSetup.state = { available: true, running: daemonSetup.starts > 1,
           message: daemonSetup.starts === 1 ? 'Setup could not finish. Your saved pairing is kept. Try again.' : 'Finish setup in your browser.' })
         : method === 'addRepositoryFolders' ? await scanFixtureFolders()
@@ -216,6 +234,32 @@ try {
   await until(() => rows.some(t => t.title === 'Plan the desktop release' && t.status === 'completed'));
   await click('[aria-label="Close task"]');
   await checkSettings({ fixture: settings, evaluate, click, text, button, waitFor, until, screenshot, call });
+  await click('.mode-more .popover-trigger'); await button('Settings'); await button('Computer');
+  const updateRow = '.setting-row:has(button:is(.quiet-button,.primary-button))';
+  const rowStatus = `${updateRow} [role=status]`;
+  const textIs = (selector, value) => until(() => evaluate(`document.querySelector(${JSON.stringify(selector)})?.textContent === ${JSON.stringify(value)}`));
+  await textIs(rowStatus, 'Updates come with the installed app.');
+  assert.equal(await evaluate(`document.querySelector(${JSON.stringify(updateRow)}).querySelector('button').disabled`), true);
+  publishUpdate({ kind: 'idle' });
+  await button('Check for Updates…');
+  await textIs(rowStatus, 'Checking for updates…'); assert.equal(updateChecks, 1);
+  publishUpdate({ kind: 'failed' });
+  await textIs(rowStatus, "Couldn't check for updates. Try again later.");
+  await button('Check for Updates…'); await textIs(rowStatus, 'Checking for updates…');
+  publishUpdate({ kind: 'downloading', version: '0.6.0' }); await textIs(rowStatus, 'Downloading version 0.6.0…');
+  publishUpdate({ kind: 'ready', version: '0.6.0' }); await textIs(rowStatus, 'Version 0.6.0 is ready. Restart to install.');
+  await screenshot('software-update-settings');
+  await button('Restart to Update'); await until(() => updateRestarts === 1);
+  await click('.settings-back'); await until(() => evaluate("!document.querySelector('.settings-page')"));
+
+  openUpdateDialog();
+  const dialogStatus = '.software-update-dialog[open] [role=status]';
+  await textIs(dialogStatus, 'Checking for updates…');
+  publishUpdate({ kind: 'current' }); await textIs(dialogStatus, "You're up to date (0.5.0).");
+  await screenshot('software-update-dialog');
+  await click('.software-update-dialog footer button');
+  await until(() => evaluate("!document.querySelector('.software-update-dialog')"));
+
   for (const [width, height, zoom] of [[1480, 960, 1], [1000, 650, 1.3]]) {
     await call('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: false }); await evaluate(`document.body.style.zoom = ${zoom}`);
     for (const name of ['Code', 'Tasks']) {

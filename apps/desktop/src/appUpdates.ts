@@ -1,7 +1,7 @@
 export const UPDATE_CHECK_INTERVAL = 15 * 60_000;
 
 export type AppUpdateStatus =
-  | { kind: 'unavailable' | 'idle' | 'checking' | 'current' | 'failed' }
+  | { kind: 'unavailable' | 'idle' | 'checking' | 'current' | 'failed' | 'install-failed' }
   | { kind: 'downloading' | 'ready'; version: string };
 
 export interface AppUpdateState {
@@ -71,6 +71,10 @@ export class AppUpdateChecks {
       this.failed(error);
     }).finally(() => { this.pending = undefined; });
     return this.pending;
+  }
+
+  installationFailed() {
+    this.publish({ kind: 'install-failed' });
   }
 
   stop() {
