@@ -100,14 +100,18 @@ async function request(view, path, body, method = 'POST') {
   if (!r.ok) throw Object.assign(new Error('Could not complete the request.'), {status: r.status});
   if (r.status !== 204) return await r.json();
 }
-function restart(title) {
-  box.innerHTML = '<h1>' + title + '</h1><p class="lead">Return to the Lucidity setup window, cancel the old request and start a new connection.</p><a href="/connect-computer">Manage connected computers</a>';
+function restart(title, lead = 'Return to the Lucidity setup window, cancel the old request and start a new connection.') {
+  box.innerHTML = '<h1>' + title + '</h1><p class="lead">' + lead + '</p><a href="/connect-computer">Manage connected computers</a>';
   focusHeading();
+}
+// Opening the same link again after approving it lands here. Say it probably worked.
+function usedOrExpired() {
+  restart('This request was already approved, or it expired.', 'If you already chose Connect this computer, you’re done here. The Lucidity setup window moves on by itself within a few seconds. If it still says Waiting for your approval, choose Start a new request there.');
 }
 function loadError(view, e) {
   if (!current(view)) return;
   if (code && e.status === 410) {
-    restart('This connection expired or was already used.');
+    usedOrExpired();
     return;
   }
   box.innerHTML = '<h1>Couldn’t load this page.</h1><button class="primary" id="retry" type="button">Try again</button>';
@@ -160,7 +164,7 @@ async function inspect(view) {
       focusHeading();
     } catch(e) {
       if (!current(view)) return;
-      if (e.status === 410) restart('This connection expired or was already used.');
+      if (e.status === 410) usedOrExpired();
       else showError(e.status === 401 ? 'Use another account to sign in again.' : 'Couldn’t update the connection. Try again.');
     } finally {
       if (current(view)) setBusy(view, false);

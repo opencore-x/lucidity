@@ -311,7 +311,8 @@ it('offers restart for an expired code and retry for transient lookups or failed
   assert.match(page.element('body').innerHTML, /Try again/);
   page.element('body').querySelector('#retry')!.onclick!();
   await settle();
-  assert.match(page.element('body').innerHTML, /cancel the old request and start a new connection/);
+  assert.match(page.element('body').innerHTML, /already approved, or it expired/);
+  assert.match(page.element('body').innerHTML, /you’re done here/);
   const lost = browser({pathname: '/connect-computer/return'});
   await lost.load();
   assert.match(lost.element('body').innerHTML, /start a new connection/);
