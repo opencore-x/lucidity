@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { installerConfig, updateMetadataName, RELEASE_DOWNLOADS, WINDOWS_TESTER_DOWNLOADS, requireNotarizationCredentials } from './installer-config.mjs';
 import { verifyInstallerArchive, verifyInstallerContents } from './installer-archive.mjs';
+import { DESKTOP_LINK_SCHEME } from '@lucidity/shared';
 const base = { desktop: '/desktop', application: '/stage', output: '/output', electronVersion: '42.5.0', platform: 'win32', arch: 'x64' };
 test('unsigned acceptance is explicit; signed distribution uses the fixed public feed', () => {
   assert.throws(() => installerConfig(base), /PUBLISHER/);
@@ -10,6 +11,7 @@ test('unsigned acceptance is explicit; signed distribution uses the fixed public
   assert.equal(config.win.verifyUpdateCodeSignature, true);
   assert.equal(config.publish[0].url, RELEASE_DOWNLOADS);
   assert.equal(config.asar, true);
+  assert.deepEqual(config.protocols, [{ name: 'Lucidity Build', schemes: [DESKTOP_LINK_SCHEME] }]);
   assert.equal(config.nsis.perMachine, false);
   assert.equal(config.nsis.deleteAppDataOnUninstall, false);
   assert.equal(installerConfig({ ...base, unsignedTest: true }).forceCodeSigning, false);

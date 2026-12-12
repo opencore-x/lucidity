@@ -93,6 +93,7 @@ export {
   ORG_CAPABILITY_VALUES,
   orgCapabilityAllows,
   PAIRING_WEB_ORIGIN,
+  DESKTOP_LINK_SCHEME,
 } from './constants.js';
 export type {
   AgentMode,
