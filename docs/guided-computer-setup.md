@@ -17,15 +17,15 @@ and respects reduced-motion preferences.
 2. **Connect:** open the account approval page at `lucidity.my`. A signed-in
    person confirms the computer name and matching code. Signing in never approves
    automatically. Keep the local page open and show waiting, expiration and retry.
-3. **Choose AI:** check the actual pinned providers without inference. Reuse an
-   existing subscription login; provide a specific next step when login is needed.
-   Authentication is not proof of available inference allowance.
-4. **Switch on:** no questions. Task access, memory and automations turn on, Lucidity
-   is added to every Claude Code and Codex install found, and the installer path
-   starts the background service. Each row ticks as the work completes. Scheduled
-   briefings and repository access stay off. The npm path says the agent runs only
-   while its terminal is open.
-5. **Ready:** distinguish saved configuration from a connected, running agent.
+3. **Setting up:** starts as soon as the computer is approved, with no questions.
+   Claude and Codex each get a row that ticks when the pinned provider is already
+   signed in, and gives a specific next step when it isn't; a missing sign-in never
+   blocks setup. Authentication is not proof of available inference allowance.
+   Task access, memory and automations turn on, Lucidity is added to every Claude
+   Code and Codex install found, and the installer path starts the background
+   service. Each row ticks as the work completes. Scheduled briefings and repository
+   access stay off. The npm path says the agent runs only while its terminal is open.
+4. **Ready:** distinguish saved configuration from a connected, running agent.
 
 The first implementation is the browser-based connection and configuration slice,
 including credential management and diagnostics. Phone-native QR approval, signed

@@ -61,10 +61,11 @@ Windows, including Git Bash, for Claude and local coding tools.
 
 1. Sign in at `lucidity.my` using the same Lucidity account as the phone and approve
    your computer. Setup saves a separate computer credential without copying a key.
-2. Choose an authenticated provider. Use your own Claude Code subscription login or
-   `codex login` with ChatGPT authentication. You can keep both provider logins on
-   the computer and choose the provider for each conversation.
-3. Continue to **Switch on**. Setup turns on task access, memory and automations,
+2. Setup moves on to **Setting up** by itself. The Claude and Codex rows tick when
+   that provider is already signed in on the computer (your own Claude Code
+   subscription login, or `codex login` with ChatGPT authentication). Lucid uses a
+   signed-in one for chat and coding; you can keep both and choose per conversation.
+3. Setup also turns on task access, memory and automations,
    and adds Lucidity's tools to every Claude Code and Codex install it finds. The
    8am briefing and weekly review stay off. Each part can be changed in Settings.
 4. Open a new session in Claude Code or Codex and review its tool permissions.
