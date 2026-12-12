@@ -407,6 +407,7 @@ it('switches everything on by default and adds Lucidity to every app found', asy
     const outcome = await finished.json();
     assert.equal(outcome.provider, 'codex');
     assert.equal(outcome.providerReady, true);
+    assert.deepEqual(outcome.providers.map((p: { id: string; auth: string }) => [p.id, p.auth]), [['codex', 'authenticated']]);
     assert.deepEqual(configured, [['claude']]);
     const config = JSON.parse(readFileSync(join(dir, 'config.json'), 'utf8'));
     assert.equal(config.capabilities.tasks, true);

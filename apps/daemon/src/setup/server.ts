@@ -378,8 +378,10 @@ export async function createSetupServer(options: SetupOptions = {}) {
             );
           let provider = preferences.provider;
           let providerReady = false;
+          let providers: Awaited<ReturnType<typeof checkSetupProviders>> = [];
           try {
-            const ready = (await (options.providers ?? checkSetupProviders)())
+            providers = await (options.providers ?? checkSetupProviders)();
+            const ready = providers
               .filter((p) => p.auth === 'authenticated')
               .map((p) => p.id);
             provider ??= ready[0] ?? 'claude';
@@ -437,10 +439,10 @@ export async function createSetupServer(options: SetupOptions = {}) {
           if (options.background) {
             // Pairing is durable even if registration fails or setup is closed.
             // The page asks for start-background next, and can retry it alone.
-            return send(res, 200, { ok: true, clients: clientResults, backgroundPending: true, provider, providerReady });
+            return send(res, 200, { ok: true, clients: clientResults, backgroundPending: true, provider, providerReady, providers });
           }
           finished = true;
-          send(res, 200, { ok: true, clients: clientResults, provider, providerReady });
+          send(res, 200, { ok: true, clients: clientResults, provider, providerReady, providers });
           setTimeout(() => {
             server.close();
             options.onFinish?.(true);
