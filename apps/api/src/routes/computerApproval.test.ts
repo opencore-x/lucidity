@@ -441,3 +441,72 @@ it('ignores an unknown marker and offers downloads as before', async () => {
   assert.match(page.element('body').innerHTML, /Back to your<br>computer\./);
   assert.equal(page.element('desktop-downloads').hidden, false);
 });
+
+const agentCode = 'FEDCBA987654FEDCBA987654';
+function pairingServer(fail: (path: string, code: string) => boolean = () => false) {
+  const calls: string[] = [];
+  return { calls, fetch: (path: string, init: RequestInit) => {
+    const code = JSON.parse(String(init.body)).code as string;
+    calls.push(path.split('/').pop() + ':' + code);
+    if (fail(path, code)) return reply({}, 410);
+    return path.endsWith('/inspect') ? reply({name: code === agentCode ? 'Alice’s PC' : 'Lucidity Build on Alice’s PC', code}) : reply({ok: true});
+  } };
+}
+
+it('approves the app sign-in and this computer’s background agent with one click', async () => {
+  const server = pairingServer();
+  const page = browser({principal: 'alice', hash: `#code=${pairingCode}&from=desktop&computer=${agentCode}`, fetch: server.fetch});
+  await page.load();
+  const shown = page.element('body').innerHTML;
+  assert.match(shown, /connects this computer’s background agent/);
+  assert.match(shown, /Background agent on Alice’s PC/);
+  assert.match(shown, /FEDC BA98 7654/);
+  await page.element('body').querySelector('#approve')!.onclick!();
+  assert.deepEqual(server.calls, [`inspect:${pairingCode}`, `inspect:${agentCode}`, `approve:${pairingCode}`, `approve:${agentCode}`]);
+  assert.match(page.element('body').innerHTML, /this computer is connected/);
+  assert.equal(page.element('desktop-downloads').hidden, true);
+  assert.equal(page.storage.size, 0);
+});
+
+it('signs in to the app alone when the agent request has expired', async () => {
+  const server = pairingServer((_, code) => code === agentCode);
+  const page = browser({principal: 'alice', hash: `#code=${pairingCode}&from=desktop&computer=${agentCode}`, fetch: server.fetch});
+  await page.load();
+  assert.doesNotMatch(page.element('body').innerHTML, /Background agent/);
+  await page.element('body').querySelector('#approve')!.onclick!();
+  assert.deepEqual(server.calls, [`inspect:${pairingCode}`, `inspect:${agentCode}`, `approve:${pairingCode}`]);
+  assert.match(page.element('body').innerHTML, /You’re signed in\. Lucidity Build continues by itself/);
+});
+
+it('declines both requests together', async () => {
+  const server = pairingServer();
+  const page = browser({principal: 'alice', hash: `#code=${pairingCode}&from=desktop&computer=${agentCode}`, fetch: server.fetch});
+  await page.load();
+  await page.element('body').querySelector('#deny')!.onclick!();
+  assert.deepEqual(server.calls.slice(2), [`deny:${pairingCode}`, `deny:${agentCode}`]);
+  assert.match(page.element('body').innerHTML, /Request declined/);
+});
+
+it('ignores a second code that did not come from the app’s own sign-in', async () => {
+  for (const hash of [`#code=${pairingCode}&computer=${agentCode}`, `#code=${pairingCode}&from=setup&computer=${agentCode}`,
+    `#code=${pairingCode}&from=desktop&computer=${pairingCode}`, `#code=${pairingCode}&from=desktop&computer=nothex`]) {
+    const server = pairingServer();
+    const page = browser({principal: 'alice', hash, fetch: server.fetch});
+    await page.load();
+    await page.element('body').querySelector('#approve')!.onclick!();
+    assert.deepEqual(server.calls, [`inspect:${pairingCode}`, `approve:${pairingCode}`], hash);
+  }
+});
+
+it('keeps both codes through sign-in', async () => {
+  const start = browser({hash: `#code=${pairingCode}&from=desktop&computer=${agentCode}`});
+  await start.load();
+  assert.equal(start.storage.get('lucidity:pairing-computer'), agentCode);
+  const server = pairingServer();
+  const back = browser({principal: 'alice', pathname: '/connect-computer/return', storage: start.storage, fetch: server.fetch});
+  await back.load();
+  assert.equal(back.navigation[0], `/connect-computer#code=${pairingCode}&from=desktop&computer=${agentCode}`);
+  await back.element('body').querySelector('#approve')!.onclick!();
+  assert.deepEqual(server.calls.slice(2), [`approve:${pairingCode}`, `approve:${agentCode}`]);
+  assert.equal(back.storage.size, 0);
+});
