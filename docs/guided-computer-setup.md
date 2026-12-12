@@ -31,6 +31,28 @@ and respects reduced-motion preferences.
    didn't. From npm, the main action is **Download Lucidity Build**, with the same
    link for people who already have it.
 
+### From Lucidity Build: one browser trip
+
+An installer user signs in to the app and connects this computer's background
+agent with a single approval page. While the app is signed out it starts the
+bundled setup with `lucidity updates setup CONFIG --app`, which runs the same local
+server but hands its origin and session token to the app on stdout instead of
+opening the page. Clicking Sign in starts this computer's pairing through that
+server and adds its code to the app's approval link as `computer=`, next to the
+app's own `code=` and `from=desktop`. The approval page shows both, and one click
+approves both with the same signed-in session and the existing approve route, so
+the Clerk-only rule above still holds. Once the app's sign-in is approved, the app
+waits for its account connection, cancels the computer's request (revoking its
+credential) if the account already has another paired computer, waits for the
+approval, then calls finish and start-background itself, exactly as the page
+would. Onboarding opens on the setup progress.
+
+Every gap falls back to the two-step path. Without a payload, with an existing
+configuration, or when setup isn't ready within 30 seconds, the link carries no
+second code. An approval page that predates this ignores `computer=`. When the
+agent's approval never arrives, or a step fails, the setup button opens that same
+session's local page in the browser, which resumes the pending pairing.
+
 The first implementation is the browser-based connection and configuration slice,
 including credential management and diagnostics. Phone-native QR approval, signed
 installers, OS credential-vault migration, guided provider browser login, Windows
