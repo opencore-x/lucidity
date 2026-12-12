@@ -8,9 +8,12 @@ import { installUpdateService } from './updates/installService.js';
 import { migrateBootstrapService } from './updates/bootstrapUpgradeService.js';
 
 export async function runUpdateCli(args: string[]) {
-  const [command, input, ...extra] = args;
+  const [command, input, ...rest] = args;
+  // Lucidity Build drives setup itself and asks for the session on stdout.
+  const app = command === 'setup' && rest.length === 1 && rest[0] === '--app';
+  const extra = app ? [] : rest;
   if (!input || extra.length || !['prepare', 'setup', 'install', 'migrate', 'run', 'status', 'upgrade-bootstrap', 'rollback-bootstrap'].includes(command ?? ''))
-    throw new Error('Usage: lucidity updates prepare|setup|install|migrate|run|status CONFIG | upgrade-bootstrap REQUEST | rollback-bootstrap RECEIPT');
+    throw new Error('Usage: lucidity updates prepare|setup|install|migrate|run|status CONFIG | setup CONFIG --app | upgrade-bootstrap REQUEST | rollback-bootstrap RECEIPT');
   const path = resolve(input);
   if (command === 'status') {
     const config = readUpdateBootstrap(path);
@@ -30,7 +33,7 @@ export async function runUpdateCli(args: string[]) {
   if (command === 'setup') {
     const prepared = await prepareUpdateBootstrap(config);
     const { runSetup } = await import('./setup/server.js');
-    await runSetup({ background: { install: async () => { await installUpdateService(prepared.configPath); } } });
+    await runSetup({ app, background: { install: async () => { await installUpdateService(prepared.configPath); } } });
   } else if (command === 'prepare') {
     const prepared = await prepareUpdateBootstrap(config);
     console.log(`Prepared ${config.release.version}. No service was started.\nConfiguration: ${prepared.configPath}`);
