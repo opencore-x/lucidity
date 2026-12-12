@@ -70,7 +70,6 @@ async function clientChoices() {
 }
 function selectedClients() { return Array.from(document.querySelectorAll('#clients input:checked:not(:disabled)')).map(input => input.value); }
 const clientSection = '<h2>Bring your tasks along.</h2><p>Access your Lucidity tasks, projects and comments in your own AI conversations. We add Lucidity to every app found on this computer; untick any you don’t want.</p><div id="clients"><p class="status" role="status">Checking your apps…</p></div><p class="fine">Your AI app may ask you to approve its tools. Local files and memories are not shared by this connection.</p>';
-const desktopDownload = '<p><a href="${PAIRING_WEB_ORIGIN}/about#desktop-downloads">Download Lucidity Build</a></p>';
 async function existingClients() {
   render(2, '<p class="eyebrow">Already connected</p><h1>Lucidity, wherever<br>you think.</h1><p class="lead">Add Lucidity to the AI apps you use on this computer. Your account is already connected.</p>' + clientSection + '<div class="actions"><button class="primary" id="add-clients">Connect selected apps <span aria-hidden="true">→</span></button><button class="secondary" id="refresh-clients">Check again</button></div><div id="client-results" aria-live="polite"></div>');
   button('refresh-clients', clientChoices);
@@ -128,7 +127,9 @@ async function switchOn() {
   setStep(3);
   document.getElementById('on-eyebrow').textContent = 'All set';
   document.getElementById('on-title').innerHTML = 'Everything,<br>switched on.';
-  document.getElementById('after').innerHTML = '<div class="card ready"><strong>Open Lucidity on your phone</strong><p>' + (state.background ? 'Wait for this computer to show as ready, then send your first message.' : 'Go to Connect a computer. Once it shows this computer as ready, send your first message.') + '</p></div>' + (state.background ? '<p class="fine">You can close this window. Keep the computer awake and online to reach it from anywhere.</p>' : desktopDownload + '<p class="fine">You can close this browser window. Keep the terminal open for AI to stay available.</p>');
+  document.getElementById('after').innerHTML = state.background
+    ? '<div class="card ready"><strong>Back to Lucidity Build</strong><p>The app comes back to the front by itself. If it doesn’t, open it from your Dock or taskbar. You can close this tab.</p></div><p class="fine">You can also message this computer from Lucidity on your phone.</p>'
+    : '<div class="actions ready"><a class="primary" href="${PAIRING_WEB_ORIGIN}/about#desktop-downloads" target="_blank" rel="noopener noreferrer">Download Lucidity Build <span aria-hidden="true">↗</span></a></div><p class="fine" style="margin-top:16px">Already have it? Open it and sign in with the same account. You can also message this computer from Lucidity on your phone. Keep this terminal open for AI to stay available.</p>';
 }
 function outcome(id, result) {
   if(result.resumed && id !== 'always') return ['done', id === 'claude' || id === 'codex' ? 'Checked when this computer was set up.' : undefined];
