@@ -355,7 +355,9 @@ export async function createSetupServer(options: SetupOptions = {}) {
         if (req.url === '/api/finish') {
           const preferences = z
             .object({
-              provider: z.enum(['claude', 'codex']),
+              // Optional: a provider sign-in never blocks pairing. The app's
+              // AI accounts settings can finish it after setup.
+              provider: z.enum(['claude', 'codex']).optional(),
               tasks: z.boolean(),
               scheduledWork: z.boolean(),
               clients: clientChoices,
@@ -370,22 +372,23 @@ export async function createSetupServer(options: SetupOptions = {}) {
             throw new Error(
               'Approve this computer in your Lucidity account first.',
             );
-          const health = await (options.providers ?? checkSetupProviders)();
-          if (
-            !health.some(
-              (p) =>
-                p.id === preferences.provider && p.auth === 'authenticated',
-            )
-          )
-            throw new Error(
-              'Sign in to your selected provider and check again.',
-            );
+          let provider = preferences.provider;
+          let providerReady = false;
+          try {
+            const ready = (await (options.providers ?? checkSetupProviders)())
+              .filter((p) => p.auth === 'authenticated')
+              .map((p) => p.id);
+            provider ??= ready[0] ?? 'claude';
+            providerReady = ready.includes(provider);
+          } catch {
+            provider ??= 'claude';
+          }
           writeNewSetupConfig(dir, {
             apiKey: pending.key,
             apiUrl,
             machineName: pending.name,
-            chatProvider: preferences.provider,
-            codeProvider: preferences.provider,
+            chatProvider: provider,
+            codeProvider: provider,
             chatModel: 'default',
             codeModel: 'default',
             delivery: 'stdout',
@@ -420,10 +423,10 @@ export async function createSetupServer(options: SetupOptions = {}) {
           if (options.background) {
             // Pairing is durable even if registration fails or setup is closed.
             // Leave the server open for the explicit background-start step.
-            return send(res, 200, { ok: true, clients: clientResults, backgroundPending: true });
+            return send(res, 200, { ok: true, clients: clientResults, backgroundPending: true, provider, providerReady });
           }
           finished = true;
-          send(res, 200, { ok: true, clients: clientResults });
+          send(res, 200, { ok: true, clients: clientResults, provider, providerReady });
           setTimeout(() => {
             server.close();
             options.onFinish?.(true);
