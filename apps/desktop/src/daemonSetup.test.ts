@@ -31,13 +31,15 @@ async function fixture(t: TestContext) {
   let view: ConnectionView = { auth: 'signed-in', account: { id: 'account', name: 'Test', email: 'test@fixture.test' },
     connected: true, presence: { type: 'presence', daemonConnected: false, computer: null } };
   const launches: { executable: string; args: string[]; child: EventEmitter }[] = [];
+  const finished: number[] = [];
   const setup = new DesktopDaemonSetup({ payload, retained, managed, apiUrl: manifest.apiUrl, view: () => view,
+    finished: () => { finished.push(Date.now()); },
     launch: (executable, args) => { const child = new EventEmitter(); launches.push({ executable, args, child }); return child as ChildProcess; } });
   const wait = async (condition: () => boolean | Promise<boolean>) => {
     for (let i = 0; i < 200; i++) { if (await condition()) return; await new Promise(resolve => setTimeout(resolve, 10)); }
     throw Error('Setup did not settle');
   };
-  return { setup, payload, retained, managed, manifest, launches, wait, setView: (value: ConnectionView) => { view = value; }, get view() { return view; } };
+  return { setup, payload, retained, managed, manifest, launches, finished, wait, setView: (value: ConnectionView) => { view = value; }, get view() { return view; } };
 }
 
 test('setup retains verified runtime, coalesces clicks and retries without claiming readiness', async t => {
@@ -58,11 +60,13 @@ test('setup retains verified runtime, coalesces clicks and retries without claim
   launch.child.emit('exit', 1);
   await f.wait(async () => !(await f.setup.state()).running);
   assert.match((await f.setup.state()).message!, /saved pairing is kept/);
+  assert.equal(f.finished.length, 0);
   await f.setup.start(); await f.wait(() => f.launches.length === 2);
   assert.equal(f.launches[1]!.executable, launch.executable);
   f.launches[1]!.child.emit('exit', 0);
   await f.wait(async () => !(await f.setup.state()).running);
   assert.match((await f.setup.state()).message!, /Waiting.*connect/);
+  assert.equal(f.finished.length, 1);
 });
 
 test('setup rejects a corrupt payload, wrong target and missing payload without launching', async t => {
