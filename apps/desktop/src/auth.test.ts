@@ -61,10 +61,10 @@ async function fixture() {
   };
   const clients: DesktopAuth[] = [];
   let approvals = 0;
-  const make = (crypto = encryption) => {
+  const make = (crypto = encryption, companion?: () => Promise<string | undefined>) => {
     const auth = new DesktopAuth({ directory, apiUrl: 'https://api.example.com', webUrl: 'https://example.com',
       name: 'Lucidity Build on fixture', encryption: crypto, openBrowser: async (url) => { browser.push(url); },
-      changed() {}, approved() { approvals++; }, fetch: request, pollMs: 60_000 });
+      changed() {}, approved() { approvals++; }, companion, fetch: request, pollMs: 60_000 });
     clients.push(auth); return auth;
   };
   return { directory, browser, make, encryption, accountId,
@@ -206,5 +206,15 @@ test('confirmed remote revocation clears only the matching saved sign-in', async
     await auth.forgetRevoked(key);
     assert.equal(auth.credential, undefined);
     await assert.rejects(readFile(path.join(f.directory, 'desktop-account.enc')), { code: 'ENOENT' });
+  } finally { await f.close(); }
+});
+
+test('the sign-in link carries this computer\'s agent code when setup started one', async () => {
+  const f = await fixture();
+  try {
+    const auth = f.make(undefined, async () => 'C0FFEE00C0FFEE00C0FFEE00'); await auth.load(); await auth.begin();
+    assert.equal(new URL(f.browser[0]!).hash, `#code=${'A'.repeat(24)}&from=desktop&computer=C0FFEE00C0FFEE00C0FFEE00`);
+    const plain = f.make(undefined, async () => { throw Error('Setup unavailable'); }); await plain.load(); await plain.begin();
+    assert.equal(new URL(f.browser[1]!).hash, `#code=${'A'.repeat(24)}&from=desktop`);
   } finally { await f.close(); }
 });

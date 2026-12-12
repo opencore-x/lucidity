@@ -23,6 +23,7 @@ interface Options {
   encryption: CredentialEncryption;
   openBrowser(url: string): Promise<void>;
   approved?(): void;
+  companion?(): Promise<string | undefined>;
   emit(event: HostEvent): void;
 }
 

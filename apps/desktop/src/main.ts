@@ -417,7 +417,8 @@ app.whenReady().then(async () => {
       name: `Lucidity Build on ${hostname()}`.slice(0, 120),
       encryption,
       openBrowser: openExternal,
-      approved: () => bringToFront(true),
+      approved: () => { bringToFront(true); daemonSetup?.afterSignIn(); },
+      companion: () => daemonSetup?.companionCode() ?? Promise.resolve(undefined),
       emit: (event) => { broadcast(event); if (event.type === 'connection') workbench?.reconcile(); },
     });
     const localRepositories = new LocalWorkspaceReader();
@@ -428,7 +429,7 @@ app.whenReady().then(async () => {
     daemonSetup = new DesktopDaemonSetup({ payload: path.join(process.resourcesPath, 'daemon-setup'),
       retained: path.join(homedir(), '.lucidity', 'desktop-bootstrap'), managed: path.join(homedir(), '.lucidity', 'managed'),
       apiUrl: (!app.isPackaged && process.env.LUCIDITY_CODE_API) || 'https://api.lucidity.my', view: () => connection.view,
-      finished: () => bringToFront(true) });
+      finished: () => bringToFront(true), openBrowser: openExternal });
     workbench = new RemoteWorkbench(connection, broadcast,
       () => !!window && !window.isDestroyed() && window.isVisible() && !window.isMinimized(),
       { store: new FileDeliveryStore(app.getPath('userData'), encryption) });
@@ -452,6 +453,8 @@ app.whenReady().then(async () => {
       },
     });
     await connection.start();
+    // Get the bundled setup ready before the first sign-in, so one browser trip connects both.
+    if (connection.view.auth === 'signed-out') void daemonSetup.prepare();
     repositoryRequests = new RepositoryRequestService({
       apiUrl: (!app.isPackaged && process.env.LUCIDITY_CODE_API) || 'https://api.lucidity.my',
       session: () => {
@@ -527,7 +530,7 @@ if (DEV_ORIGIN) {
   });
 }
 app.on('before-quit', (event) => {
-  if (quitting) return;
+  if (quitting) { daemonSetup?.dispose(); return; }
   event.preventDefault();
   requestClose();
 });
