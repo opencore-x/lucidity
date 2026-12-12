@@ -12,6 +12,7 @@ import { tmpdir, homedir } from 'node:os';
 import { join } from 'node:path';
 import {
   loadConfig,
+  missingConfigMessage,
   configView,
   writeConfigPatch,
   persistNormalizedConfig,
@@ -510,4 +511,21 @@ test('Codex supports ultra and provider changes replace incompatible defaults at
       );
     },
   );
+});
+
+test('a missing config points a new user at setup instead of printing a sample file', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'luc-cfg-'));
+  try {
+    const path = join(dir, 'config.json');
+    assert.throws(() => loadConfig(path), (error: Error) => {
+      assert.match(error.message, /not connected to Lucidity yet/);
+      assert.match(error.message, /lucidity setup/);
+      assert.doesNotMatch(error.message, /luc_xxx|localhost:3001/);
+      return true;
+    });
+    writeFileSync(join(dir, 'setup-pending.json'), '{}');
+    assert.match(missingConfigMessage(path), /setup did not finish/);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 });
