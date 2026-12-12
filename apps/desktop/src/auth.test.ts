@@ -82,7 +82,7 @@ test('browser approval survives restart, encrypts credentials, and revokes on si
     assert.equal(f.begins(), 1);
     assert.equal(auth.view.status, 'waiting');
     assert.equal(auth.credential, undefined);
-    assert.equal(new URL(f.browser[0]!).hash, `#code=${'A'.repeat(24)}`);
+    assert.equal(new URL(f.browser[0]!).hash, `#code=${'A'.repeat(24)}&from=desktop`);
     assert.equal(new URL(f.browser[0]!).search, '');
     auth.close();
     const resumed = f.make(); await resumed.load();
