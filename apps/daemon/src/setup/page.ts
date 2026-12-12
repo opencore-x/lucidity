@@ -60,14 +60,14 @@ async function refreshProviders() {
     const ready = p.auth === 'authenticated';
     const card = document.createElement('button'); card.className = 'card choice'; card.type = 'button';
     card.setAttribute('aria-pressed', String(selected === p.id));
-    card.innerHTML = '<span class="badge ' + (ready ? 'good' : '') + '">' + (ready ? 'Signed in' : 'Needs attention') + '</span><strong>' + escape(p.label) + '</strong><p>' + (ready ? 'Your existing login is ready to use.' : escape(p.message)) + '</p>';
+    card.innerHTML = '<span class="card-head"><strong>' + escape(p.label) + '</strong><span class="badge ' + (ready ? 'good' : '') + '">' + (ready ? 'Signed in' : 'Not signed in') + '</span></span><p>' + (ready ? 'Your existing login is ready to use.' : escape(p.message)) + '</p>';
     card.onclick = () => { selected = p.id; sessionStorage.setItem('luciditySetupProvider', selected); box.querySelectorAll('button').forEach(b => b.setAttribute('aria-pressed','false')); card.setAttribute('aria-pressed','true'); };
     box.append(card);
   }
   if(!selected) { const ready = result.providers.find(p => p.auth === 'authenticated'); if(ready) { selected = ready.id; box.querySelectorAll('button')[result.providers.indexOf(ready)].setAttribute('aria-pressed','true'); } }
 }
 function clientResults(rows) {
-  return rows.map(c => '<div class="card"><span class="badge ' + (c.status === 'configured' ? 'good' : '') + '">' + (c.status === 'configured' ? 'Added' : 'Needs attention') + '</span><strong>' + escape(c.label) + '</strong><p>' + escape(c.message) + '</p></div>').join('');
+  return rows.map(c => '<div class="card"><span class="card-head"><strong>' + escape(c.label) + '</strong><span class="badge ' + (c.status === 'configured' ? 'good' : '') + '">' + (c.status === 'configured' ? 'Added' : 'Needs attention') + '</span></span><p>' + escape(c.message) + '</p></div>').join('');
 }
 async function clientChoices() {
   const expected = revision;
