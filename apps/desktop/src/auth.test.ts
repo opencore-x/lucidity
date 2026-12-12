@@ -60,16 +60,17 @@ async function fixture() {
     return Response.json({ id: accountId, name: 'Fixture', email: 'fixture@example.com' });
   };
   const clients: DesktopAuth[] = [];
+  let approvals = 0;
   const make = (crypto = encryption) => {
     const auth = new DesktopAuth({ directory, apiUrl: 'https://api.example.com', webUrl: 'https://example.com',
       name: 'Lucidity Build on fixture', encryption: crypto, openBrowser: async (url) => { browser.push(url); },
-      changed() {}, fetch: request, pollMs: 60_000 });
+      changed() {}, approved() { approvals++; }, fetch: request, pollMs: 60_000 });
     clients.push(auth); return auth;
   };
   return { directory, browser, make, encryption, accountId,
     profile: (response: () => Promise<Response>) => { profileResponse = response; },
     approve: () => { approved = true; }, failCancel: (fail: boolean) => { failCancel = fail; },
-    begins: () => begins, cancelled: () => cancelled,
+    begins: () => begins, approvals: () => approvals, cancelled: () => cancelled,
     close: async () => { for (const auth of clients) auth.close(); await rm(directory, { recursive: true, force: true }); },
   };
 }
@@ -87,8 +88,11 @@ test('browser approval survives restart, encrypts credentials, and revokes on si
     auth.close();
     const resumed = f.make(); await resumed.load();
     assert.equal(resumed.deviceId, auth.deviceId);
+    await resumed.checkApproval();
+    assert.equal(f.approvals(), 0);
     f.approve(); await resumed.checkApproval();
     assert.equal(resumed.view.account?.id, f.accountId);
+    assert.equal(f.approvals(), 1);
     assert.ok(resumed.credential?.startsWith('luc_pc_'));
     const disk = await readFile(path.join(f.directory, 'desktop-account.enc'));
     assert.equal(disk.includes(resumed.credential!), false);
