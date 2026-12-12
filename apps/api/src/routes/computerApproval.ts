@@ -41,22 +41,28 @@ const storageKey = 'lucidity:pairing-return';
 // daemon setup bundled with it. Older clients and npm setup send nothing, and
 // get the download links. Display only; it grants nothing.
 const fromKey = 'lucidity:pairing-from';
+// Lucidity Build can start this computer's background agent pairing alongside
+// its own sign-in and send both codes here, so one approval covers both.
+const computerKey = 'lucidity:pairing-computer';
 const signingOutPage = location.pathname === signOutPath;
 const returning = location.pathname === returnPath;
 const authTransfer = new URLSearchParams(location.search).get('pairing') === '1';
 let code = new URLSearchParams(location.hash.slice(1)).get('code') || '';
 let from = new URLSearchParams(location.hash.slice(1)).get('from') || '';
+let computer = new URLSearchParams(location.hash.slice(1)).get('computer') || '';
 let lostCode = false;
 if (returning || (authTransfer && !code)) {
-  try { code = sessionStorage.getItem(storageKey) || ''; from = sessionStorage.getItem(fromKey) || ''; }
+  try { code = sessionStorage.getItem(storageKey) || ''; from = sessionStorage.getItem(fromKey) || ''; computer = sessionStorage.getItem(computerKey) || ''; }
   catch { code = ''; }
   lostCode = !code;
 }
 if (from !== 'desktop' && from !== 'setup') from = '';
+// Only the app's own sign-in carries a second code, and never a copy of the first.
+if (from !== 'desktop' || !/^[A-F0-9]{24}$/.test(computer) || computer === code) computer = '';
 downloads.hidden = guide.hidden = Boolean(code || returning || signingOutPage);
 
 function pairingLink(path) {
-  return path + (code ? '#' + new URLSearchParams(from ? {code, from} : {code}) : '');
+  return path + (code ? '#' + new URLSearchParams(Object.assign({code}, from ? {from} : {}, computer ? {computer} : {})) : '');
 }
 // Clerk normalizes link fragments, so only a non-secret marker crosses forms.
 function authLink(path) {
@@ -67,6 +73,7 @@ function returnUrl() {
   if (code) {
     sessionStorage.setItem(storageKey, code);
     if (from) sessionStorage.setItem(fromKey, from); else sessionStorage.removeItem(fromKey);
+    if (computer) sessionStorage.setItem(computerKey, computer); else sessionStorage.removeItem(computerKey);
   }
   return location.origin + (code ? returnPath : pairingPath);
 }
@@ -158,8 +165,15 @@ async function manage(view) {
 async function inspect(view) {
   const candidate = await request(view, '/inspect', {code});
   if (!current(view)) return;
-  const heading = from === 'desktop' ? '<h1>Sign in to<br>Lucidity Build?</h1><p class="lead">Only continue if you just chose to sign in from Lucidity Build, and this code matches the request it shows.</p>' : '<h1>Is this your<br>computer?</h1><p class="lead">Only approve a request you started in Lucidity. Match this code with the one in the requesting window.</p>';
-  box.innerHTML = '<p class="eyebrow">One last check</p>' + heading + '<div class="card" style="overflow-wrap:anywhere"><strong>' + escape(candidate.name) + '</strong><p class="code">' + escape(candidate.code.match(/.{1,4}/g).join(' ')) + '</p></div><p class="fine">This gives your computer access to the account shown above. You can disconnect it here at any time.</p><div class="actions"><button class="primary" id="approve" type="button">Connect this computer <span aria-hidden="true">→</span></button><button class="secondary" id="deny" type="button">This isn’t mine</button></div>';
+  // An expired or used agent request must not block signing in to the app;
+  // the app falls back to its own setup page for the agent.
+  const agent = computer ? await request(view, '/inspect', {code: computer}).catch(() => null) : null;
+  if (!current(view)) return;
+  if (!agent) computer = '';
+  const card = item => '<div class="card" style="overflow-wrap:anywhere"><strong>' + escape(item.name) + '</strong><p class="code">' + escape(item.code.match(/.{1,4}/g).join(' ')) + '</p></div>';
+  const heading = agent ? '<h1>Sign in to<br>Lucidity Build?</h1><p class="lead">This signs in Lucidity Build and connects this computer’s background agent, so your work keeps running when the app is closed. Only continue if you just chose to sign in from Lucidity Build, and the first code matches the request it shows.</p>'
+    : from === 'desktop' ? '<h1>Sign in to<br>Lucidity Build?</h1><p class="lead">Only continue if you just chose to sign in from Lucidity Build, and this code matches the request it shows.</p>' : '<h1>Is this your<br>computer?</h1><p class="lead">Only approve a request you started in Lucidity. Match this code with the one in the requesting window.</p>';
+  box.innerHTML = '<p class="eyebrow">One last check</p>' + heading + card(candidate) + (agent ? card({name: 'Background agent on ' + agent.name, code: agent.code}) : '') + '<p class="fine">This gives your computer access to the account shown above. You can disconnect it here at any time.</p><div class="actions"><button class="primary" id="approve" type="button">Connect this computer <span aria-hidden="true">→</span></button><button class="secondary" id="deny" type="button">This isn’t mine</button></div>';
   for (const action of ['approve','deny']) box.querySelector('#' + action).onclick = async () => {
     if (!current(view) || view.busy) return;
     setBusy(view, true);
@@ -167,13 +181,17 @@ async function inspect(view) {
     try {
       await request(view, '/' + action, {code});
       if (!current(view)) return;
-      code = '';
-      try { sessionStorage.removeItem(storageKey); sessionStorage.removeItem(fromKey); } catch { /* The request is already complete. */ }
+      // The app's sign-in is done. If the agent's approval fails, the app
+      // notices and offers its own setup page instead.
+      const agentConnected = computer ? await request(view, '/' + action, {code: computer}).then(() => action === 'approve', () => false) : false;
+      if (!current(view)) return;
+      code = computer = '';
+      try { sessionStorage.removeItem(storageKey); sessionStorage.removeItem(fromKey); sessionStorage.removeItem(computerKey); } catch { /* The request is already complete. */ }
       history.replaceState(null, '', pairingPath);
       // Someone who started in Lucidity Build already has it; only npm setup needs the downloads.
       if (action === 'approve' && !from) downloads.hidden = false;
       box.innerHTML = action !== 'approve' ? '<h1>Request declined.</h1><p class="lead">This computer has not been given access.</p>'
-        : from === 'desktop' ? '<div class="seal" aria-hidden="true">✓</div><p class="eyebrow">Signed in</p><h1>Back to<br>Lucidity Build.</h1><p class="lead">You’re signed in. Lucidity Build continues by itself. If it doesn’t come forward, open it here.</p><div class="actions"><a class="primary" href="${DESKTOP_LINK_SCHEME}://open">Open Lucidity Build <span aria-hidden="true">→</span></a></div>'
+        : from === 'desktop' ? '<div class="seal" aria-hidden="true">✓</div><p class="eyebrow">Signed in</p><h1>Back to<br>Lucidity Build.</h1><p class="lead">' + (agentConnected ? 'You’re signed in and this computer is connected. Lucidity Build finishes setting it up by itself. If it doesn’t come forward, open it here.' : 'You’re signed in. Lucidity Build continues by itself. If it doesn’t come forward, open it here.') + '</p><div class="actions"><a class="primary" href="${DESKTOP_LINK_SCHEME}://open">Open Lucidity Build <span aria-hidden="true">→</span></a></div>'
         : from === 'setup' ? '<div class="seal" aria-hidden="true">✓</div><p class="eyebrow">Account connected</p><h1>Back to<br>setup.</h1><p class="lead">Your account is connected. Go back to the Lucidity setup tab, which finishes by itself, and keep it open until it says Everything, switched on.</p>'
         : '<div class="seal" aria-hidden="true">✓</div><p class="eyebrow">Account connected</p><h1>Back to your<br>computer.</h1><p class="lead">Your account is connected. Return to the Lucidity window to continue.</p><a href="/connect-computer">Manage connected computers</a>';
       focusHeading();
@@ -320,6 +338,8 @@ window.addEventListener('load', async () => {
     }}});
     if (returning && code) {
       sessionStorage.removeItem(storageKey);
+      sessionStorage.removeItem(fromKey);
+      sessionStorage.removeItem(computerKey);
       history.replaceState(null, '', pairingLink(pairingPath));
     }
     Clerk.addListener(updateAccount);
