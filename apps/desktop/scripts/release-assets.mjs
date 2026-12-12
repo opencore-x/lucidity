@@ -79,9 +79,15 @@ export async function verifyInstaller(directory, { allowUnsignedTest = false } =
   return { artifact, files: [...files.values()], installer: binaries[platform === 'macos' ? 1 : 0], metadataName };
 }
 
+// Mac 0.4.0 and 0.5.0 shipped without the computer agent because nothing required it.
+function requireDaemonSetup(artifact) {
+  if (!artifact.daemonSetupSha256) throw Error(`${artifact.releaseId} does not include the computer agent. Build it with LUCIDITY_DAEMON_SETUP_PAYLOAD set.`);
+}
+
 /** Assembles only public binaries, never source trees, credentials or build directories. Does not publish. */
 export async function assembleDesktopRelease(directories, destination, { macOnly = false } = {}) {
   const releases = await Promise.all(directories.map(directory => verifyInstaller(path.resolve(directory))));
+  for (const { artifact } of releases) requireDaemonSetup(artifact);
   const targets = releases.map(({ artifact }) => `${artifact.platform}-${artifact.arch}`).sort();
   if (JSON.stringify(targets) !== JSON.stringify(macOnly ? macTargets : requiredTargets)) {
     throw Error(macOnly
@@ -128,6 +134,7 @@ export async function assembleDesktopRelease(directories, destination, { macOnly
 export async function assembleWindowsTester(directory, destination) {
   const release = await verifyInstaller(path.resolve(directory), { allowUnsignedTest: true });
   if (release.artifact.channel !== 'windows-tester') throw Error('Expected an explicitly enrolled Windows tester installer');
+  requireDaemonSetup(release.artifact);
   const output = path.resolve(destination);
   await mkdir(output);
   try {
