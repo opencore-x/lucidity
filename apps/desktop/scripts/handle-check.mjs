@@ -34,6 +34,8 @@ export async function checkHandles({ window, chat, connection, root, evaluate, u
   await until(`document.activeElement === document.querySelector('.handle-input input')`);
   window.setSize(1440, 960); window.webContents.setZoomFactor(1);
   await capture('desktop-welcome');
+  assert.equal(await evaluate(`document.querySelector('.handle-dialog .handle-primary')?.textContent`), 'Use @alex', 'the offer leads with a large handle button');
+  assert.ok(await evaluate(`parseFloat(getComputedStyle(document.querySelector('.handle-skip')).fontSize) < parseFloat(getComputedStyle(document.querySelector('.handle-primary')).fontSize)`), 'Set up later stays secondary');
   await type('taken');
   await until(`document.querySelector('.handle-hint')?.textContent.includes('taken')`);
   assert.equal(await evaluate(`document.querySelector('.handle-save').disabled`), true);
