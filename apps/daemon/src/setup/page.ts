@@ -1,4 +1,4 @@
-import { PAIRING_WEB_ORIGIN, setupPage, setupIllustration } from '@lucidity/shared';
+import { DESKTOP_LINK_SCHEME, PAIRING_WEB_ORIGIN, setupPage, setupIllustration } from '@lucidity/shared';
 
 export const setupScript = `
 let token = new URLSearchParams(location.hash.slice(1)).get('session');
@@ -128,8 +128,8 @@ async function switchOn() {
   document.getElementById('on-eyebrow').textContent = 'All set';
   document.getElementById('on-title').innerHTML = 'Everything,<br>switched on.';
   document.getElementById('after').innerHTML = state.background
-    ? '<div class="card ready"><strong>Back to Lucidity Build</strong><p>The app comes back to the front by itself. If it doesn’t, open it from your Dock or taskbar. You can close this tab.</p></div><p class="fine">You can also message this computer from Lucidity on your phone.</p>'
-    : '<div class="actions ready"><a class="primary" href="${PAIRING_WEB_ORIGIN}/about#desktop-downloads" target="_blank" rel="noopener noreferrer">Download Lucidity Build <span aria-hidden="true">↗</span></a></div><p class="fine" style="margin-top:16px">Already have it? Open it and sign in with the same account. You can also message this computer from Lucidity on your phone. Keep this terminal open for AI to stay available.</p>';
+    ? '<div class="card ready"><strong>Back to Lucidity Build</strong><p>The app comes back to the front by itself. If it doesn’t, open it here. You can close this tab afterwards.</p></div><div class="actions"><a class="primary" href="${DESKTOP_LINK_SCHEME}://open">Open Lucidity Build <span aria-hidden="true">→</span></a></div><p class="fine" style="margin-top:16px">You can also message this computer from Lucidity on your phone.</p>'
+    : '<div class="actions ready"><a class="primary" href="${PAIRING_WEB_ORIGIN}/about#desktop-downloads" target="_blank" rel="noopener noreferrer">Download Lucidity Build <span aria-hidden="true">↗</span></a></div><p class="fine" style="margin-top:16px">Already have it? <a href="${DESKTOP_LINK_SCHEME}://open">Open Lucidity Build</a> and sign in with the same account. You can also message this computer from Lucidity on your phone. Keep this terminal open for AI to stay available.</p>';
 }
 function outcome(id, result) {
   if(result.resumed && id !== 'always') return ['done', id === 'claude' || id === 'codex' ? 'Checked when this computer was set up.' : undefined];
