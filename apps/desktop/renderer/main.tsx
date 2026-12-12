@@ -7,6 +7,7 @@ import { AuroraPreferencesProvider } from './AuroraPreferences';
 import { WorktreeActivityProvider } from './WorktreeActivityPreferences';
 import './styles.css';
 import { api } from './api';
+import { SoftwareUpdateDialog } from './SoftwareUpdates';
 import { WindowsTitlebar } from './WindowsTitlebar';
 if (api.platform === 'win32') document.documentElement.dataset.windowsChrome = '';
 class ErrorBoundary extends React.Component<
@@ -37,7 +38,7 @@ void Promise.allSettled([
 ]).then(() => {
   createRoot(document.getElementById('root')!).render(
     <ErrorBoundary>
-      <InterfaceFontProvider><CodeThemeProvider><AuroraPreferencesProvider><WorktreeActivityProvider><WindowsTitlebar /><SignInGate /></WorktreeActivityProvider></AuroraPreferencesProvider></CodeThemeProvider></InterfaceFontProvider>
+      <InterfaceFontProvider><CodeThemeProvider><AuroraPreferencesProvider><WorktreeActivityProvider><WindowsTitlebar /><SignInGate /><SoftwareUpdateDialog /></WorktreeActivityProvider></AuroraPreferencesProvider></CodeThemeProvider></InterfaceFontProvider>
     </ErrorBoundary>,
   );
 });
