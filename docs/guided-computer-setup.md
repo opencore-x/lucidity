@@ -25,7 +25,11 @@ and respects reduced-motion preferences.
    Code and Codex install found, and the installer path starts the background
    service. Each row ticks as the work completes. Scheduled briefings and repository
    access stay off. The npm path says the agent runs only while its terminal is open.
-4. **Ready:** distinguish saved configuration from a connected, running agent.
+4. **Ready:** distinguish saved configuration from a connected, running agent. From
+   the installer, Lucidity Build brings itself to the front when setup exits, and an
+   **Open Lucidity Build** button (`lucidity-build://open`) does the same if it
+   didn't. From npm, the main action is **Download Lucidity Build**, with the same
+   link for people who already have it.
 
 The first implementation is the browser-based connection and configuration slice,
 including credential management and diagnostics. Phone-native QR approval, signed
