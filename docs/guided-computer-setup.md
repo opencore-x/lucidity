@@ -20,8 +20,11 @@ and respects reduced-motion preferences.
 3. **Choose AI:** check the actual pinned providers without inference. Reuse an
    existing subscription login; provide a specific next step when login is needed.
    Authentication is not proof of available inference allowance.
-4. **Make it yours:** task access and scheduled work are explicit choices. Repository
-   access remains off. Explain foreground lifetime on Windows before finishing.
+4. **Switch on:** no questions. Task access, memory and automations turn on, Lucidity
+   is added to every Claude Code and Codex install found, and the installer path
+   starts the background service. Each row ticks as the work completes. Scheduled
+   briefings and repository access stay off. The npm path says the agent runs only
+   while its terminal is open.
 5. **Ready:** distinguish saved configuration from a connected, running agent.
 
 The first implementation is the browser-based connection and configuration slice,
