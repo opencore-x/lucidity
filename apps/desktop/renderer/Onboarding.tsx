@@ -38,6 +38,15 @@ export function Onboarding({ connection, onFinish }: { connection: ConnectionVie
   const repositoriesReady = computer.ready && connection.presence?.computer?.id === selectedComputer;
   useEffect(() => { heading.current?.focus(); }, [step]);
   useEffect(() => {
+    // Signing in already started this computer's setup, so open on its progress.
+    let active = true;
+    void api.request('daemonSetupState', undefined).then(state => {
+      if (!active || !state.running) return;
+      setSetup(state); setChosenComputer('local'); setStep(current => current === 0 ? 1 : current);
+    }).catch(() => {});
+    return () => { active = false; };
+  }, []);
+  useEffect(() => {
     if (step !== 1 || choice !== 'local' || computer.online) return;
     let active = true, timer: ReturnType<typeof setTimeout>;
     const refresh = async () => {
