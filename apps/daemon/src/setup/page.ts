@@ -7,7 +7,8 @@ token = token || sessionStorage.getItem('luciditySetupSession');
 const content = document.getElementById('stage');
 const error = document.getElementById('error');
 let state = {}, selected = sessionStorage.getItem('luciditySetupProvider'), timer, busy = false, revision = 0;
-let choices = {tasks:false, scheduledWork:false, clients:[]};
+// clients stays null until the user changes a box, so every detected client starts ticked.
+let choices = {tasks:false, scheduledWork:false, clients:null};
 try { choices = {...choices, ...JSON.parse(sessionStorage.getItem('luciditySetupChoices') || '{}')}; } catch {}
 const escape = s => String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 function showError(e) { error.textContent = e.message || 'Something went wrong. Please try again.'; error.hidden = false; }
@@ -79,13 +80,13 @@ async function clientChoices() {
     const card = document.createElement('label'); card.className = 'card checkrow';
     card.innerHTML = '<input type="checkbox" value="' + escape(c.id) + '" ' + (!available ? 'disabled ' : '') + '><span><strong>Use Lucidity in ' + escape(c.label) + '</strong><p>' + escape(c.message) + '</p></span>';
     const input = card.querySelector('input');
-    input.checked = c.status === 'configured' || (available && Array.isArray(choices.clients) && choices.clients.includes(c.id));
+    input.checked = c.status === 'configured' || (available && (!Array.isArray(choices.clients) || choices.clients.includes(c.id)));
     input.onchange = () => { choices.clients = selectedClients(); sessionStorage.setItem('luciditySetupChoices', JSON.stringify(choices)); };
     box.append(card);
   }
 }
 function selectedClients() { return Array.from(document.querySelectorAll('#clients input:checked:not(:disabled)')).map(input => input.value); }
-const clientSection = '<h2>Bring your tasks along.</h2><p>Access your Lucidity tasks, projects and comments in your own AI conversations. We’ll add the connection for you.</p><div id="clients"><p class="status" role="status">Checking your apps…</p></div><p class="fine">Your AI app may ask you to approve its tools. Local files and memories are not shared by this connection.</p>';
+const clientSection = '<h2>Bring your tasks along.</h2><p>Access your Lucidity tasks, projects and comments in your own AI conversations. We add Lucidity to every app found on this computer; untick any you don’t want.</p><div id="clients"><p class="status" role="status">Checking your apps…</p></div><p class="fine">Your AI app may ask you to approve its tools. Local files and memories are not shared by this connection.</p>';
 const desktopDownload = '<p><a href="${PAIRING_WEB_ORIGIN}/about#desktop-downloads">Download Lucidity Build</a></p>';
 function backgroundSetup(rows = [], signIn = '') {
   render(4, '<p class="eyebrow">Account connected</p><h1>Keep Lucidity<br>within reach.</h1><p class="lead">Start Lucidity when you sign in to this computer. It can keep working after you close the app or browser, without an open terminal.</p><div class="notice">For phone control, keep this computer awake, online and signed in. Background updates finish active work before restarting the agent.</div>' + signIn + clientResults(rows) + '<div class="actions"><button class="primary" id="start-background">Enable background startup</button></div><p class="fine">If startup fails, your account and preferences stay saved. You can retry here.</p>');
