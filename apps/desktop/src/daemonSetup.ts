@@ -34,6 +34,8 @@ export class DesktopDaemonSetup {
     target?: string;
     view: () => ConnectionView;
     launch?: (executable: string, args: string[], apiUrl: string) => ChildProcess;
+    /** Called when the browser setup closes cleanly, so the app can come back to the front. */
+    finished?: () => void;
   }) {}
 
   private async payload() {
@@ -134,5 +136,6 @@ export class DesktopDaemonSetup {
       child.once('exit', code => code === 0 ? resolve() : reject(Error('Setup exited.')));
     });
     this.message = 'Setup closed. Waiting for this computer to connect.';
+    this.options.finished?.();
   }
 }
