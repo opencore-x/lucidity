@@ -136,7 +136,7 @@ export class DesktopAuth {
       this.publish();
       this.schedule();
       const url = new URL('/connect-computer', this.options.webUrl);
-      url.hash = `code=${this.saved.code}`;
+      url.hash = new URLSearchParams({ code: this.saved.code, from: 'desktop' }).toString();
       await this.options.openBrowser(url.toString());
     });
   }
