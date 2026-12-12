@@ -283,7 +283,7 @@ it('managed setup preserves pairing across a failed background install and retri
     assert.equal((await (await call('state')).json()).background, true);
     assert.equal((await call('start-background')).status, 400);
     assert.equal(installs, 0);
-    await call('begin');
+    assert.match((await (await call('begin')).json()).approvalUrl, /#code=[A-F0-9]+&from=setup$/);
     const paired = await (await call('finish', { provider: 'codex', tasks: false, scheduledWork: false })).json();
     assert.equal(paired.backgroundPending, true);
     assert.equal(installs, 0); // Pairing alone does not consent to a login service.
