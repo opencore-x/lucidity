@@ -33,6 +33,8 @@ interface Options {
   encryption: CredentialEncryption;
   openBrowser(url: string): Promise<void>;
   changed(view: AuthView): void;
+  /** Runs once when a browser approval is saved, so the app can come back to the front. */
+  approved?(): void;
   fetch?: typeof fetch;
   pollMs?: number;
 }
@@ -162,6 +164,7 @@ export class DesktopAuth {
         if (generation !== this.generation || this.saved !== saved) return;
         this.saved = approved;
         this.error = undefined;
+        this.options.approved?.();
       }
     } catch (error) {
       if (generation === this.generation) this.error = this.message(error);
