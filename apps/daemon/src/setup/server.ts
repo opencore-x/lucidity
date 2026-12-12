@@ -436,7 +436,7 @@ export async function createSetupServer(options: SetupOptions = {}) {
           }
           if (options.background) {
             // Pairing is durable even if registration fails or setup is closed.
-            // Leave the server open for the explicit background-start step.
+            // The page asks for start-background next, and can retry it alone.
             return send(res, 200, { ok: true, clients: clientResults, backgroundPending: true, provider, providerReady });
           }
           finished = true;
