@@ -1,6 +1,7 @@
 import test, { type TestContext } from 'node:test';
 import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
+import { PassThrough } from 'node:stream';
 import { execFileSync, type ChildProcess } from 'node:child_process';
 import { createHash, generateKeyPairSync } from 'node:crypto';
 import { mkdtemp, mkdir, readFile, writeFile, rm, realpath, symlink } from 'node:fs/promises';
@@ -8,6 +9,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { DesktopDaemonSetup } from './daemonSetup.js';
 import type { ConnectionView } from './protocol.js';
+import type { ComputerPresence } from '@lucidity/shared';
 
 async function fixture(t: TestContext) {
   const root = await realpath(await mkdtemp(path.join(tmpdir(), 'desktop-setup-')));
@@ -124,4 +126,92 @@ test('payload rejects traversal, credentials and symbolic links', async t => {
   await writeFile(path.join(f.payload, 'outside.js'), 'fixture entry');
   await symlink(path.join(f.payload, 'outside.js'), entry);
   await assert.rejects(f.setup.verifyPayload(), /verification failed/);
+});
+
+async function appFixture(t: TestContext, options: { configured?: boolean; handoff?: string; poll?: string[] } = {}) {
+  const f = await fixture(t);
+  const origin = 'http://127.0.0.1:45678', token = 'a'.repeat(64);
+  const calls: string[] = [], children: { args: string[]; child: EventEmitter & { stdout: PassThrough; killed: number } }[] = [];
+  const opened: string[] = [], finished: number[] = [];
+  const polls = [...(options.poll ?? ['pending', 'approved'])];
+  let view: ConnectionView = { auth: 'signed-out', connected: false, presence: null };
+  const setup = new DesktopDaemonSetup({ payload: f.payload, retained: f.retained, managed: f.managed, apiUrl: f.manifest.apiUrl,
+    view: () => view, configured: async () => !!options.configured, finished: () => { finished.push(Date.now()); },
+    openBrowser: async url => { opened.push(url); }, timing: { handoffMs: 2_000, accountMs: 2_000, approvalMs: 2_000, pollMs: 5 },
+    launch: (_, args, __, app) => {
+      assert.equal(app, true);
+      const child = Object.assign(new EventEmitter(), { stdout: new PassThrough(), killed: 0, kill() { child.killed++; child.emit('exit', null); return true; } });
+      children.push({ args, child });
+      setImmediate(() => child.stdout.write(options.handoff ?? JSON.stringify({ lucidityBuildSetup: 1, origin, token }) + '\n'));
+      return child as unknown as ChildProcess;
+    },
+    fetch: async (url, init) => {
+      const headers = new Headers(init?.headers);
+      assert.equal(headers.get('Origin'), origin);
+      assert.equal(headers.get('X-Setup-Token'), token);
+      const route = String(url).slice(origin.length + 5);
+      calls.push(route);
+      if (route === 'state') return Response.json({ existing: false });
+      if (route === 'begin') return Response.json({ code: 'C0FFEE00C0FFEE00C0FFEE00' });
+      if (route === 'poll') return Response.json({ status: polls.shift() ?? 'approved' });
+      if (route === 'start-background') setTimeout(() => children.at(-1)!.child.emit('exit', 0), 5);
+      return Response.json({ ok: true });
+    } });
+  const signedIn = (computer: ComputerPresence['computer'] = null) => {
+    view = { auth: 'signed-in', account: { id: 'account', name: 'Test', email: 'test@fixture.test' }, connected: true,
+      presence: { type: 'presence', daemonConnected: false, computer } };
+  };
+  return { ...f, setup, calls, children, opened, finished, signedIn };
+}
+
+test('sign-in pairs this computer too, then the app finishes setup without a browser', async t => {
+  const f = await appFixture(t);
+  assert.equal(await f.setup.companionCode(), 'C0FFEE00C0FFEE00C0FFEE00');
+  assert.equal(f.children.length, 1);
+  assert.deepEqual(f.children[0]!.args.slice(-3, -1), ['setup', f.children[0]!.args.at(-2)]);
+  assert.equal(f.children[0]!.args.at(-1), '--app');
+  assert.deepEqual(f.calls, ['state', 'begin']);
+  assert.equal(await f.setup.companionCode(), 'C0FFEE00C0FFEE00C0FFEE00', 'a repeated sign-in reuses the same setup');
+  assert.equal(f.children.length, 1);
+  f.setup.afterSignIn();
+  assert.equal((await f.setup.state()).running, true);
+  await new Promise(resolve => setTimeout(resolve, 30));
+  f.signedIn();
+  await f.wait(() => f.finished.length === 1);
+  assert.deepEqual(f.calls.slice(4), ['poll', 'poll', 'finish', 'start-background']);
+  assert.deepEqual(f.opened, []);
+  await f.wait(async () => !(await f.setup.state()).running);
+  assert.match((await f.setup.state()).message ?? '', /Waiting for this computer to connect/);
+});
+
+test('sign-in setup revokes its request instead of replacing another paired computer', async t => {
+  const f = await appFixture(t);
+  await f.setup.companionCode();
+  f.signedIn({ id: 'other-host', name: 'Other', pairedAt: new Date().toISOString(), lastSeenAt: new Date().toISOString() });
+  f.setup.afterSignIn();
+  await f.wait(async () => !(await f.setup.state()).running);
+  assert.deepEqual(f.calls.slice(2), ['cancel']);
+  assert.match((await f.setup.state()).message ?? '', /another paired computer/);
+});
+
+test('sign-in setup falls back to the setup page when the agent is never approved', async t => {
+  const f = await appFixture(t, { poll: Array(1000).fill('pending') });
+  await f.setup.companionCode();
+  f.signedIn();
+  f.setup.afterSignIn();
+  await f.wait(async () => /Open setup/.test((await f.setup.state()).message ?? ''));
+  assert.equal(f.calls.includes('finish'), false);
+  await f.setup.start();
+  assert.deepEqual(f.opened, [`http://127.0.0.1:45678/#session=${'a'.repeat(64)}`]);
+  assert.equal(f.children.length, 1, 'the waiting setup is reused, not launched twice');
+});
+
+test('sign-in skips the computer when it is set up already or setup sends a bad session', async t => {
+  const configured = await appFixture(t, { configured: true });
+  assert.equal(await configured.setup.companionCode(), undefined);
+  assert.equal(configured.children.length, 0);
+  const forged = await appFixture(t, { handoff: JSON.stringify({ lucidityBuildSetup: 1, origin: 'https://evil.example', token: 'a'.repeat(64) }) + '\n' });
+  assert.equal(await forged.setup.companionCode(), undefined);
+  assert.equal(forged.children[0]!.child.killed, 1);
+  assert.deepEqual(forged.calls, []);
 });
