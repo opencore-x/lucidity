@@ -266,7 +266,7 @@ suggestions to delete retained files remain deferred in task #592.
 
 - **Runtime cannot start** — install workspace dependencies, including optional platform binaries, and rebuild.
 - **Subscription login required** — authenticate the selected provider on this Mac; API keys are not a fallback.
-- **`No config found` / `"apiKey" must start with "luc_"`** — create/fix `~/.lucidity/config.json`.
+- **"This computer is not connected to Lucidity yet"** means `~/.lucidity/config.json` is missing; run `lucidity setup`. **`"apiKey" must start with "luc_"`** means the file exists but is invalid.
 - **`Could not reach Lucid…`** (from `lucidity chat`) — the daemon isn't running; `lucidity install` (or run
   `lucidity` in a terminal to host it in the foreground).
 - **Notification shows a generic icon** — `brew install terminal-notifier`, then `lucidity install`.

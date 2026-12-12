@@ -1,6 +1,6 @@
 import { resolveSessionRetention, type SessionRetention } from '@lucidity/runtime';
 import { homedir, hostname } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import {
   existsSync,
   readFileSync,
@@ -154,31 +154,17 @@ export interface DaemonConfig {
   shellCwd: string;
 }
 
-const EXAMPLE = `{
-  "apiKey": "luc_xxx",            // from Lucidity → Settings → API Key
-  "apiUrl": "http://localhost:3001",
-  "briefingTime": "08:00",
-  "chatModel": "default",         // optional; provider default for Ask Lucid + voice
-  "chatEffort": "low",            // optional; low | medium | high | xhigh | max (default low)
-  "codeModel": "default",         // optional; provider default for coding + briefings; Activity follows the coding conversation
-  "codeEffort": "high",           // optional; low | medium | high | xhigh | max (default high)
-  "timezone": "Asia/Kolkata",     // optional; IANA name
-  "delivery": "macos",            // optional; "macos" | "stdout"
-  "vaultPath": "~/.lucidity/vault", // optional; Lucid's memory files
-  "notesPath": "~/Library/Mobile Documents/iCloud~md~obsidian/Documents/Notes", // optional; your markdown vault
-  "reflect": true,                // optional; update MEMORY.md after briefings
-  "weeklyReview": true,           // optional; run a weekly review
-  "weeklyReviewDay": "sun",       // optional; sun..sat or 0-6
-  "weeklyReviewTime": "18:00",    // optional; HH:MM
-  "allowInPlace": true,           // optional; may the phone code in a live checkout, not a worktree?
-  "lucidityFolder": true,         // optional; false = never create .lucidity/ when a repository is added or cloned
-  "capabilities": {               // optional; Lucid's chat tools, OFF by default
-    "tasks": false,               //   read/edit/delete your Lucidity tasks, projects & notes
-    "memory": false               //   let Lucid update its own long-term memory
-  },                              //   automations from chat are always on
-  "agentMode": "off",             // optional; "auto" = Puny God (real shell + file edits in chat), "danger" = God mode
-  "shellCwd": "~/Projects"        // optional; where Puny God's shell/edits run
-}`;
+/** A new user reaches this from `lucidity --deliver stdout` before setup finished. */
+export function missingConfigMessage(configPath: string = CONFIG_PATH): string {
+  const pending = existsSync(join(dirname(configPath), 'setup-pending.json'));
+  return [
+    pending
+      ? 'This computer started connecting to Lucidity but setup did not finish.'
+      : 'This computer is not connected to Lucidity yet.',
+    'Run `lucidity setup` to connect it. If you use Lucidity Build, open the app and choose Set up this computer instead.',
+    `(No settings file at ${configPath}.)`,
+  ].join('\n');
+}
 
 function fail(message: string): never {
   throw new Error(message);
@@ -199,10 +185,7 @@ function isValidTime(value: string): boolean {
  */
 export function loadConfig(configPath: string = CONFIG_PATH): DaemonConfig {
   if (!existsSync(configPath)) {
-    fail(
-      `No config found at ${CONFIG_PATH}.\n` +
-        `Create it (chmod 600) with:\n${EXAMPLE}`,
-    );
+    fail(missingConfigMessage(configPath));
   }
 
   // Warn on loose permissions (POSIX only).
