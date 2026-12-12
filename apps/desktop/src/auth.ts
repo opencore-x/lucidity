@@ -35,6 +35,8 @@ interface Options {
   changed(view: AuthView): void;
   /** Runs once when a browser approval is saved, so the app can come back to the front. */
   approved?(): void;
+  /** A pairing code for this computer's background agent, approved on the same page. */
+  companion?(): Promise<string | undefined>;
   fetch?: typeof fetch;
   pollMs?: number;
 }
@@ -138,7 +140,8 @@ export class DesktopAuth {
       this.publish();
       this.schedule();
       const url = new URL('/connect-computer', this.options.webUrl);
-      url.hash = new URLSearchParams({ code: this.saved.code, from: 'desktop' }).toString();
+      const computer = await this.options.companion?.().catch(() => undefined);
+      url.hash = new URLSearchParams({ code: this.saved.code, from: 'desktop', ...(computer ? { computer } : {}) }).toString();
       await this.options.openBrowser(url.toString());
     });
   }
