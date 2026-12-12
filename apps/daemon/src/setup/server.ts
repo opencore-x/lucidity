@@ -358,9 +358,13 @@ export async function createSetupServer(options: SetupOptions = {}) {
               // Optional: a provider sign-in never blocks pairing. The app's
               // AI accounts settings can finish it after setup.
               provider: z.enum(['claude', 'codex']).optional(),
-              tasks: z.boolean(),
-              scheduledWork: z.boolean(),
-              clients: clientChoices,
+              // Everything is on by default. Setup shows what it switches on
+              // instead of asking; each part can be turned off in Settings.
+              tasks: z.boolean().default(true),
+              memory: z.boolean().default(true),
+              scheduledWork: z.boolean().default(false),
+              // Omitted means every AI app found on this computer.
+              clients: z.array(z.enum(CLIENT_IDS)).max(2).optional(),
             })
             .parse(input);
           if (!pending) throw new Error('Connect your account first.');
@@ -397,7 +401,7 @@ export async function createSetupServer(options: SetupOptions = {}) {
             weeklyReview: preferences.scheduledWork,
             capabilities: {
               tasks: preferences.tasks,
-              memory: false,
+              memory: preferences.memory,
               connected: false,
               automations: true,
             },
@@ -405,13 +409,23 @@ export async function createSetupServer(options: SetupOptions = {}) {
           });
           removePending();
           let clientResults: ClientStatus[] = [];
-          if (preferences.clients.length) {
+          let wanted = preferences.clients ?? [];
+          try {
+            wanted =
+              preferences.clients ??
+              (await clients.inspect())
+                .filter((c) => c.status === 'available')
+                .map((c) => c.id);
+          } catch {
+            // An app check that fails leaves the user to run lucidity setup-mcp.
+          }
+          if (wanted.length) {
             try {
-              clientResults = await clients.configure(preferences.clients);
+              clientResults = await clients.configure(wanted);
             } catch {
               // Pairing has succeeded. A client-config failure must not send the
               // user back through pairing or revoke the saved credential.
-              clientResults = preferences.clients.map((id) => ({
+              clientResults = wanted.map((id) => ({
                 id,
                 label: id === 'claude' ? 'Claude Code' : 'Codex',
                 status: 'error',
