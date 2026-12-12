@@ -1,5 +1,5 @@
 import { ChatAttachmentCache } from './chatAttachments.js';
-import { ChatAttachmentSchema, PAIRING_WEB_ORIGIN } from '@lucidity/shared';
+import { ChatAttachmentSchema, DESKTOP_LINK_SCHEME, PAIRING_WEB_ORIGIN } from '@lucidity/shared';
 import { copyFile } from 'node:fs/promises';
 import {
   app,
@@ -96,11 +96,21 @@ function diagnostic(event: string, details: Record<string, unknown> = {}) {
     )
     .catch(() => {});
 }
-app.on('second-instance', () => {
-  if (window?.isMinimized()) window.restore();
-  window?.show();
-  window?.focus();
+function bringToFront(steal = false) {
+  if (!window || window.isDestroyed()) return;
+  if (window.isMinimized()) window.restore();
+  window.show();
+  if (steal) app.focus({ steal: true });
+  window.focus();
+}
+// A lucidity-build:// link (the setup page's Open Lucidity Build button) only
+// brings the app forward. On Windows it arrives as a second instance.
+if (app.isPackaged) app.setAsDefaultProtocolClient(DESKTOP_LINK_SCHEME);
+app.on('open-url', (event) => {
+  event.preventDefault();
+  bringToFront(true);
 });
+app.on('second-instance', () => bringToFront());
 const rendererMethods = new Set([
   'windowState',
   'commit',
@@ -417,13 +427,7 @@ app.whenReady().then(async () => {
     daemonSetup = new DesktopDaemonSetup({ payload: path.join(process.resourcesPath, 'daemon-setup'),
       retained: path.join(homedir(), '.lucidity', 'desktop-bootstrap'), managed: path.join(homedir(), '.lucidity', 'managed'),
       apiUrl: (!app.isPackaged && process.env.LUCIDITY_CODE_API) || 'https://api.lucidity.my', view: () => connection.view,
-      finished: () => {
-        if (!window || window.isDestroyed()) return;
-        if (window.isMinimized()) window.restore();
-        window.show();
-        app.focus({ steal: true });
-        window.focus();
-      } });
+      finished: () => bringToFront(true) });
     workbench = new RemoteWorkbench(connection, broadcast,
       () => !!window && !window.isDestroyed() && window.isVisible() && !window.isMinimized(),
       { store: new FileDeliveryStore(app.getPath('userData'), encryption) });
