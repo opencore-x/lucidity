@@ -2,6 +2,8 @@ import { AsyncLocalStorage } from 'node:async_hooks';
 import type { AgentExecutor, AgentProvider, ExecutorRunInput, ProviderRunRef } from '@lucidity/runtime';
 import { HealthAwareExecutor } from '@lucidity/runtime';
 import { ProviderAccountStore, AccountPolicyError } from './store.js';
+import { ModelCatalog } from '../models/modelCatalog.js';
+import type { AgentModelOption } from '@lucidity/shared';
 
 /** Each profile owns its transport, retained sessions, health and credentials. */
 export class AccountExecutor implements AgentExecutor {
@@ -14,9 +16,10 @@ export class AccountExecutor implements AgentExecutor {
   private unsubscribe: () => void;
   constructor(private provider: AgentProvider, private store: ProviderAccountStore,
     private factory: (id: string) => HealthAwareExecutor,
-    private verify: (id: string) => Promise<void>, private signingIn: (id: string) => boolean) {
+    private verify: (id: string) => Promise<void>, private signingIn: (id: string) => boolean,
+    private catalog?: { cache: ModelCatalog; /** Applied to every read, so a changed default shows at once. */ decorate?: (models: AgentModelOption[]) => AgentModelOption[] }) {
     this.name = `${provider}-accounts`;
-    this.unsubscribe = store.subscribe(() => this.listeners.forEach(listener => listener()));
+    this.unsubscribe = store.subscribe(() => { this.listeners.forEach(listener => listener()); this.warmModels(); });
   }
   bindInput(input: ExecutorRunInput) {
     const pinned = input.accountId ?? this.context.getStore();
@@ -40,6 +43,16 @@ export class AccountExecutor implements AgentExecutor {
   async reset(id: string) {
     if (this.isActive(id)) throw new AccountPolicyError('Wait for this account’s running work to finish.');
     await this.entries.get(id)?.dispose(); this.entries.delete(id);
+    // A new sign-in or token changes what the account may use, so its list is read again now.
+    if (this.catalog) void this.catalog.cache.refresh(ModelCatalog.key(this.provider, id), () => this.fetchModels({ userPrompt: '', accountId: id })).catch(() => {});
+  }
+  /** Read the default account's models into the catalog without waiting, at daemon start and when accounts change. */
+  warmModels() {
+    if (!this.catalog) return;
+    try {
+      const id = this.store.view().routing.defaults[this.provider];
+      if (!this.signingIn(id)) this.catalog.cache.warm(ModelCatalog.key(this.provider, id), () => this.fetchModels({ userPrompt: '', accountId: id }));
+    } catch { /* No usable default account yet. */ }
   }
   private async acquire(input: ExecutorRunInput) {
     const bound = this.bindInput(input), id = bound.accountId;
@@ -51,6 +64,12 @@ export class AccountExecutor implements AgentExecutor {
     return { bound, entry: this.entry(id), release };
   }
   async models(input: ExecutorRunInput = { userPrompt: '' }) {
+    if (!this.catalog) return this.fetchModels(input);
+    const accountId = this.bindInput(input).accountId;
+    const models = await this.catalog.cache.get(ModelCatalog.key(this.provider, accountId), () => this.fetchModels({ ...input, accountId }));
+    return this.catalog.decorate?.(models) ?? models;
+  }
+  private async fetchModels(input: ExecutorRunInput) {
     const selected = await this.acquire(input);
     try { return await selected.entry.models(); } finally { selected.release(); }
   }

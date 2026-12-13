@@ -7,6 +7,7 @@ import { HealthAwareExecutor, ProviderRouter, decodeSession, encodeSession, Prov
 import { ProviderAccountStore } from './store.js';
 import { ProviderAccountService, type AccountDriver } from './service.js';
 import { AccountExecutor } from './executor.js';
+import { ModelCatalog } from '../models/modelCatalog.js';
 
 function fixture(t: TestContext) {
   const root = mkdtempSync(join(tmpdir(), 'accounts-')); t.after(() => rmSync(root, { recursive: true, force: true }));
@@ -203,4 +204,25 @@ test('terminal input reaches only a waiting sign-in and its output is cleared af
   assert.equal(service.view().logins[0]!.state, 'complete');
   assert.equal(service.view().logins[0]!.output, undefined);
   await assert.rejects(service.command({ action: 'input', loginId, data: 'late' }), /No sign-in is waiting/);
+});
+
+test('cached models are served without a provider query, per account, and a failed refresh keeps the last list', async t => {
+  const store = fixture(t), work = store.add('codex', 'Work'), calls: string[] = [];
+  store.route(store.view().revision, { defaults: { claude: 'current', codex: work.id }, rules: [] });
+  let failing = false;
+  let clock = 0;
+  const cache = new ModelCatalog({ freshMs: 1000, now: () => clock });
+  const executor = new AccountExecutor('codex', store, id => new HealthAwareExecutor({ name: id,
+    models: async () => { calls.push(id); if (failing) throw new Error('timed out'); return [{ id: 'model-' + id, label: 'Model', efforts: [], isDefault: true }]; },
+    run: async () => ({ text: 'done' }),
+  }), async () => {}, () => false, { cache, decorate: models => models.map(model => ({ ...model, label: 'Decorated' })) });
+  assert.deepEqual((await executor.models()).map(model => [model.id, model.label]), [['model-' + work.id, 'Decorated']]);
+  failing = true; clock = 5000;
+  assert.deepEqual((await executor.models()).map(model => model.id), ['model-' + work.id], 'stale list returned while the refresh fails');
+  assert.equal(cache.snapshot(ModelCatalog.key('codex', work.id))!.models[0]!.label, 'Model', 'decoration is applied on read, not stored');
+  for (let i = 0; i < 100 && !cache.snapshot(ModelCatalog.key('codex', work.id))!.error; i++) await new Promise(resolve => setTimeout(resolve, 5));
+  assert.equal(cache.snapshot(ModelCatalog.key('codex', work.id))!.error, 'timed out');
+  assert.equal(calls.length, 2);
+  executor.warmModels();
+  assert.equal(calls.length, 2, 'a recent failure is left alone');
 });
