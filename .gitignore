@@ -59,6 +59,7 @@ docs.local/
 !.claude/skills/lucidity-automations
 !.claude/skills/lucidity
 !.claude/skills/lucidity-task-handoff
+!.claude/skills/lucidity-release
 # Design artefacts are shared, not scratch. A mockup that lives only in the worktree it
 # was generated in is invisible to every other worktree and to anyone implementing from
 # it — which happened: the social concept was written here, then an agent in a Conductor
@@ -75,6 +76,7 @@ quiz/
 !.agents/skills/lucidity-automations
 !.agents/skills/lucidity
 !.agents/skills/lucidity-task-handoff
+!.agents/skills/lucidity-release
 
 # Playwright MCP browser artifacts
 .playwright-mcp/
