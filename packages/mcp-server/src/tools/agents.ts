@@ -58,8 +58,11 @@ export function registerAgentTools(server: McpServer) {
   server.tool('list_agents',
     'Find Lucidity Build conversations and ready worktrees on this computer by repository, checkout path, title and provider. A worktree with started=false can receive its first message. ' +
     'Returns currentAgentId, nextRequestId and currentOwner (verified account name/handle when available) for sending. Select the exact id; ask if multiple agents match. ' +
-    'Omit repo_id to include all accessible repositories. Limit: integer 1-20 (default 10); offset: integer 0-10000 (default 0). Follow nextOffset. Does not start agents.',
+    'Omit repo_id to include all accessible repositories. Each worktree agent has title, shortName (as get_worktrees reports it, such as "Worktree 83") and workerId. ' +
+    'query finds an agent by name: case-insensitive, matched against title, shortName or workerId, exact matches first. Short names repeat across repositories, so check every returned repoId before choosing. ' +
+    'Limit: integer 1-20 (default 10); offset: integer 0-10000 (default 0). Follow nextOffset. Does not start agents.',
     { repo_id: z.string().min(1).max(300).optional(),
+      query: z.string().trim().min(1).max(200).optional().describe('Name filter: title, shortName or workerId, case-insensitive. Returns every match.'),
       limit: z.number().int().min(1).max(20).optional().describe('Results per page: integer 1-20 (default 10).'),
       offset: z.number().int().min(0).max(10000).optional().describe('Pagination offset: integer 0-10000; use nextOffset.') },
     readOnly, ({ repo_id, ...page }) => result({ action: 'list', repoId: repo_id, ...page }));
