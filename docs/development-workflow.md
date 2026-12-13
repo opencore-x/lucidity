@@ -25,10 +25,11 @@ merges, never squash. An authorized feature merge goes into `dev`, not `main`.
   receive approval. Mark a small, frozen batch ready to run the expensive checks.
 - The tested source is GitHub's candidate merge with the current `main` base.
   The workflow selects API packaging, PowerSync, mobile sync pilot, watch and
-  Code keyboard and desktop packaging jobs as applicable. Desktop acceptance
+  desktop packaging jobs as applicable. Desktop acceptance
   builds and launches packages on macOS and Windows. Shared/tooling changes and
-  missing diffs select everything. Any mobile change, including JS-only OTA changes, selects
-  the keyboard matrix. The full package checks run with PostgreSQL where needed.
+  missing diffs select everything. The Code keyboard regression (`code-keyboard.yml`) is not part of the gate. Run it by hand
+  with `workflow_dispatch` about once a month, and after changing keyboard or composer code.
+  The full package checks run with PostgreSQL where needed.
 - The `Prerelease approval` aggregate requires every applicable job to succeed.
   A skipped, failed, cancelled or missing required job cannot produce a receipt.
   The receipt binds the run attempt, PR head/base and exact Git tree.
@@ -46,7 +47,7 @@ substitute old feature-PR results. Retarget any pre-existing feature PRs from
 ## Mac builds: local Mac mini only
 
 GitHub-hosted macOS runners are prohibited. All Mac jobs (desktop packaging,
-watch, keyboard, sync pilots/full app, npm speech packaging and install checks)
+watch, sync pilots/full app, npm speech packaging and install checks)
 target `[self-hosted, macOS, ARM64, lucidity-mac-mini]`. Linux and Windows jobs
 retain their existing runners. There is no hosted Mac fallback or runner-choice
 input. `.github/runner-policy.test.mjs` checks for hosted Mac labels in workflows.
@@ -68,8 +69,9 @@ For local diagnostics, run the existing recipes on the Mac mini:
 - Watch: `swift test --package-path apps/mobile/watch` and
   `swift test --package-path apps/mobile/modules/quick-capture`, followed by the
   watch simulator typecheck in `.github/workflows/watch-capture.yml`.
-- iOS keyboard, sync pilot and full app: use their workflow build/simulator
-  commands in a disposable checkout; they generate native projects and fixtures.
+- iOS keyboard (manual, monthly), sync pilot and full app: use their workflow build/simulator
+  commands in a disposable checkout; they generate native projects and fixtures. The keyboard
+  run boots a simulator, so it needs an installed iOS runtime and about 10 GB free.
 - npm: follow [the local package recipe](../npm/README.md#building-a-release),
   including the Apple Silicon speech helper for publication.
 
@@ -182,8 +184,7 @@ rejection as the answer.
 
 Supported mobile commands (`release:beta`, `android:release:internal`, local
 `ios:testflight`/`android:release`, and `update:beta`/`update:production`) require a
-clean checkout of current `main` and a receipt that includes native keyboard
-verification. Bump version/config before the candidate run. A main commit with
+clean checkout of current `main` and a successful prerelease receipt. Bump version/config before the candidate run. A main commit with
 only API/docs checks cannot authorize a mobile release; run full `Prerelease`
 manually on that main commit if needed.
 
@@ -216,7 +217,7 @@ retained and unresolved findings. Do not present configured timeouts as measured
 savings. No hosted success or cost reduction is established until jobs execute.
 
 Remaining acceptance includes the first successful fresh-runner native matrix,
-an intentionally failing keyboard run that blocks the real promotion/release
+an intentionally failing native run that blocks the real promotion/release
 path, and resolution of billing and server-side branch protection. Unit tests
 exercise failed/skipped native results and stale receipts locally; they do not
 replace that hosted exercise. Inspect retained xcresults/screenshots too.

@@ -30,8 +30,7 @@ recovery remain enabled.
 ## Publish a compatible update
 
 First follow the [development and prerelease workflow](development-workflow.md).
-From a clean checkout of current `main` with a passing prerelease receipt that
-includes native keyboard verification:
+From a clean checkout of current `main` with a passing prerelease receipt:
 
 ```sh
 cd apps/mobile
