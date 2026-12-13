@@ -69,10 +69,10 @@ export class CodingProgressChecks {
     this.publish(run, 'checking', 'No recent activity has been reported. Checking progress while the session keeps running.');
     const task = this.assess(run, investigation).then((assessment) => {
       if (this.runs.get(id) !== run || run.revision !== revision || investigation.signal.aborted) return;
-      this.publish(run, 'uncertain', 'We could not confirm progress. The session is still running; no work was stopped or restarted.', assessment, true);
+      this.publish(run, 'uncertain', 'We could not confirm progress. The session is still running; no work was stopped or restarted.', assessment);
     }).catch(() => {
       if (this.runs.get(id) === run && run.revision === revision)
-        this.publish(run, 'uncertain', 'Progress could not be checked. The session is still running; you can check again.', undefined, true);
+        this.publish(run, 'uncertain', 'Progress could not be checked. The session is still running; you can check again.', undefined);
     }).finally(() => {
       if (run.pending === task) run.pending = undefined;
       if (run.investigation === investigation) run.investigation = undefined;
@@ -129,7 +129,7 @@ export class CodingProgressChecks {
 
   private publish(run: Run, state: CodingProgress['state'], detail: string, assessment?: string, notify = false) {
     if (this.runs.get(run.target.id) !== run) return;
-    // Only a newly actionable episode alerts. Rechecking the same silence stays quiet.
+    // Only real permission requests alert. Quiet builds remain advisory in chat.
     const alert = notify && !run.alerts.has(state);
     if (alert) run.alerts.add(state);
     run.progress = { state, detail, assessment, checkedAt: this.now(), lastActivityAt: run.lastActivityAt };
