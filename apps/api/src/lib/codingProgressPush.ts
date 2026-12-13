@@ -5,8 +5,8 @@ import type { ComputerWarning } from '../room/computerAlerts.js';
 
 /** Reuses notification permission and token registration. No source text goes to the lock screen. */
 export function sendCodingProgressPush(alert: CodingAlert): Promise<void> {
-  return pushToAccount(alert.accountId, { title: 'Coding session needs attention',
-    body: 'Open Lucidity to review its progress. The session has not been stopped.',
+  return pushToAccount(alert.accountId, { title: 'Agent needs your approval',
+    body: 'Open Lucidity to review the permission request.',
     ttl: 300, data: { kind: 'coding-progress', ...alert } });
 }
 
