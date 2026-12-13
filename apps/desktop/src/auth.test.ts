@@ -61,8 +61,8 @@ async function fixture() {
   };
   const clients: DesktopAuth[] = [];
   let approvals = 0;
-  const make = (crypto = encryption, companion?: () => Promise<string | undefined>) => {
-    const auth = new DesktopAuth({ directory, apiUrl: 'https://api.example.com', webUrl: 'https://example.com',
+  const make = (crypto = encryption, companion?: () => Promise<string | undefined>, apiUrl = 'https://api.example.com') => {
+    const auth = new DesktopAuth({ directory, apiUrl, webUrl: 'https://example.com',
       name: 'Lucidity Build on fixture', encryption: crypto, openBrowser: async (url) => { browser.push(url); },
       changed() {}, approved() { approvals++; }, companion, fetch: request, pollMs: 60_000 });
     clients.push(auth); return auth;
@@ -103,6 +103,24 @@ test('browser approval survives restart, encrypts credentials, and revokes on si
     assert.equal(f.cancelled(), true);
     assert.equal(reopened.view.status, 'signed-out');
     await assert.rejects(readFile(path.join(f.directory, 'desktop-account.enc')), { code: 'ENOENT' });
+  } finally { await f.close(); }
+});
+
+test('a sign-in saved under the old hosted API name moves to the new one', async () => {
+  const f = await fixture();
+  try {
+    const old = f.make(undefined, undefined, 'https://api.lucidity.my'); await old.load();
+    await old.begin(); f.approve(); await old.checkApproval();
+    const credential = old.credential;
+    assert.ok(credential);
+    old.close();
+    const upgraded = f.make(undefined, undefined, 'https://api.lucidity.build'); await upgraded.load();
+    assert.equal(upgraded.view.status, 'signed-in');
+    assert.equal(upgraded.credential, credential);
+    const saved = JSON.parse(await f.encryption.decrypt(await readFile(path.join(f.directory, 'desktop-account.enc'))));
+    assert.equal(saved.apiUrl, 'https://api.lucidity.build');
+    upgraded.close();
+    await assert.rejects(f.make(undefined, undefined, 'https://api.example.com').load(), /saved sign-in/);
   } finally { await f.close(); }
 });
 

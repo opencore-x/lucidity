@@ -2,6 +2,7 @@ import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import { mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { z } from 'zod';
+import { isHostedApiUrl } from '@lucidity/shared';
 
 const AccountSchema = z.object({ id: z.string().uuid(), name: z.string(), email: z.string(),
   avatarUrl: z.string().nullable().optional(),
@@ -86,8 +87,14 @@ export class DesktopAuth {
     try {
       const bytes = await readFile(this.file);
       if (!await this.options.encryption.available()) throw new Error('Unlock your system credential storage, then reopen Lucidity Build.');
-      const saved = StoredSchema.parse(JSON.parse(await this.options.encryption.decrypt(bytes)));
-      if (saved.apiUrl !== this.options.apiUrl) throw new Error('This profile belongs to a different Lucidity server. Use its original server to sign out.');
+      let saved = StoredSchema.parse(JSON.parse(await this.options.encryption.decrypt(bytes)));
+      if (saved.apiUrl !== this.options.apiUrl) {
+        // Desktop 0.5.1 and earlier saved the hosted API under its old name; it is the same server.
+        if (!isHostedApiUrl(saved.apiUrl) || !isHostedApiUrl(this.options.apiUrl))
+          throw new Error('This profile belongs to a different Lucidity server. Use its original server to sign out.');
+        saved = { ...saved, apiUrl: this.options.apiUrl };
+        await this.persist(saved);
+      }
       this.saved = saved;
       if (!saved.account) this.schedule();
     } catch (error) {

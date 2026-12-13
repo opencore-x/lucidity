@@ -99,7 +99,7 @@ test('setup never replaces another paired host or launches after an account swit
 
 test('payload staging copies only verified inventory and detects post-signing changes', async t => {
   const f = await fixture(t);
-  f.manifest.apiUrl = 'https://api.lucidity.my';
+  f.manifest.apiUrl = 'https://api.lucidity.build';
   await writeFile(path.join(f.payload, 'manifest.json'), JSON.stringify(f.manifest));
   await writeFile(path.join(f.payload, 'unlisted-secret.txt'), 'excluded');
   const destination = path.join(f.retained, 'staged');

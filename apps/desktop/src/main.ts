@@ -1,5 +1,5 @@
 import { ChatAttachmentCache } from './chatAttachments.js';
-import { ChatAttachmentSchema, DESKTOP_LINK_SCHEME, PAIRING_WEB_ORIGIN } from '@lucidity/shared';
+import { ChatAttachmentSchema, DESKTOP_LINK_SCHEME, HOSTED_API_URL, PAIRING_WEB_ORIGIN } from '@lucidity/shared';
 import { copyFile } from 'node:fs/promises';
 import {
   app,
@@ -66,6 +66,7 @@ protocol.registerSchemesAsPrivileged([
   },
 ]);
 const APP_URL = 'lucidity-code://app/index.html';
+const API_URL = (!app.isPackaged && process.env.LUCIDITY_CODE_API) || HOSTED_API_URL;
 const DEV_ORIGIN = developmentOrigin(app.isPackaged, process.env.LUCIDITY_CODE_DEV_ORIGIN);
 const DIST = path.resolve(__dirname, '../dist');
 const icon = path.join(__dirname, process.platform === 'win32' ? '../assets/icon.ico' : '../assets/icon.png');
@@ -381,7 +382,7 @@ app.whenReady().then(async () => {
         return openExternal((input as { url?: unknown })?.url);
       if (typeof method === 'string' && taskMethods.has(method)) return tasks.call(method, input);
       if (method === 'webhookAutomations') return readWebhookRows(
-        (!app.isPackaged && process.env.LUCIDITY_CODE_API) || 'https://api.lucidity.my', () => {
+        API_URL, () => {
           const { account, auth } = connection.view;
           const credential = connection.auth.credential;
           return auth === 'signed-in' && account && credential ? { accountId: account.id, credential } : undefined;
@@ -425,7 +426,7 @@ app.whenReady().then(async () => {
     connection = new DesktopConnection({
       directory: app.getPath('userData'),
       release: __LUCIDITY_CODE_RELEASE_ID__ ?? undefined,
-      apiUrl: (!app.isPackaged && process.env.LUCIDITY_CODE_API) || 'https://api.lucidity.my',
+      apiUrl: API_URL,
       webUrl: (!app.isPackaged && process.env.LUCIDITY_CODE_WEB) || PAIRING_WEB_ORIGIN,
       name: `Lucidity Build on ${hostname()}`.slice(0, 120),
       encryption,
@@ -441,25 +442,25 @@ app.whenReady().then(async () => {
       changed: scan => broadcast({ type: 'repositoryFolderScan', scan }) });
     daemonSetup = new DesktopDaemonSetup({ payload: path.join(process.resourcesPath, 'daemon-setup'),
       retained: path.join(homedir(), '.lucidity', 'desktop-bootstrap'), managed: path.join(homedir(), '.lucidity', 'managed'),
-      apiUrl: (!app.isPackaged && process.env.LUCIDITY_CODE_API) || 'https://api.lucidity.my', view: () => connection.view,
+      apiUrl: API_URL, view: () => connection.view,
       finished: () => bringToFront(true), openBrowser: openExternal });
     workbench = new RemoteWorkbench(connection, broadcast,
       () => !!window && !window.isDestroyed() && window.isVisible() && !window.isMinimized(),
       { store: new FileDeliveryStore(app.getPath('userData'), encryption) });
     automationChat = new AutomationChatTransport(connection, broadcast);
     chatAttachments = new ChatAttachmentCache(path.join(app.getPath('userData'), 'Cache', 'chat-attachments'),
-      () => workbench.attachmentIdentity ? JSON.stringify([(!app.isPackaged && process.env.LUCIDITY_CODE_API) || 'https://api.lucidity.my', workbench.attachmentIdentity]) : undefined,
+      () => workbench.attachmentIdentity ? JSON.stringify([API_URL, workbench.attachmentIdentity]) : undefined,
       (workspaceId, command) => workbench.call('readChatAttachment', { workspaceId, command }) as Promise<import('@lucidity/shared').AttachmentReadResult>);
     computerSettings = new ComputerSettingsService(connection);
     tasks = new TaskService({
-      apiUrl: (!app.isPackaged && process.env.LUCIDITY_CODE_API) || 'https://api.lucidity.my',
+      apiUrl: API_URL,
       session: () => {
         const accountId = connection.view.account?.id, credential = connection.auth.credential;
         return connection.view.auth === 'signed-in' && accountId && credential ? { accountId, credential } : undefined;
       },
     });
     chat = new ChatService({
-      apiUrl: (!app.isPackaged && process.env.LUCIDITY_CODE_API) || 'https://api.lucidity.my',
+      apiUrl: API_URL,
       session: () => {
         const accountId = connection.view.account?.id, credential = connection.auth.credential;
         return connection.view.auth === 'signed-in' && accountId && credential ? { accountId, credential } : undefined;
@@ -469,14 +470,14 @@ app.whenReady().then(async () => {
     // Get the bundled setup ready before the first sign-in, so one browser trip connects both.
     if (connection.view.auth === 'signed-out') void daemonSetup.prepare();
     repositoryRequests = new RepositoryRequestService({
-      apiUrl: (!app.isPackaged && process.env.LUCIDITY_CODE_API) || 'https://api.lucidity.my',
+      apiUrl: API_URL,
       session: () => {
         const accountId = connection.view.account?.id, credential = connection.auth.credential;
         return connection.view.auth === 'signed-in' && accountId && credential ? { accountId, credential } : undefined;
       },
     });
     people = new PeopleService({
-      apiUrl: (!app.isPackaged && process.env.LUCIDITY_CODE_API) || 'https://api.lucidity.my',
+      apiUrl: API_URL,
       session: () => {
         const accountId = connection.view.account?.id, credential = connection.auth.credential;
         return connection.view.auth === 'signed-in' && accountId && credential ? { accountId, credential } : undefined;
