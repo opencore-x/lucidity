@@ -13,6 +13,8 @@
  * working on this repo won't have one.
  */
 
+import { PAIRING_WEB_ORIGIN } from '@lucidity/shared';
+
 const API_KEY = process.env['RESEND_API_KEY'];
 const FROM = process.env['RESEND_FROM'] ?? 'Lucidity <invites@lucidity.my>';
 
@@ -23,13 +25,12 @@ const FROM = process.env['RESEND_FROM'] ?? 'Lucidity <invites@lucidity.my>';
  * recipient sees BEFORE they have the app, so a link built from a local API host
  * is a link to nowhere. Explicit, or it silently ships localhost.
  *
- * Defaults to the API's own host rather than the apex, because the API is what
- * serves `/invite/:token` (see `routes/inviteLanding.ts`) and the apex has nothing
- * behind it. Point this at `https://lucidity.my` once that host serves the page and
- * carries an `apple-app-site-association` — at which point the same URL becomes a
- * universal link and opens the app without the hop.
+ * Defaults to the public site, which proxies to this API and serves `/invite/:token`
+ * (see `routes/inviteLanding.ts`). Links already sent to `api.lucidity.my` keep working
+ * because that host reaches the same API. The sender stays on lucidity.my below, since
+ * that is the domain Resend has verified.
  */
-export const APP_URL = process.env['APP_URL'] ?? 'https://api.lucidity.my';
+export const APP_URL = process.env['APP_URL'] ?? PAIRING_WEB_ORIGIN;
 
 export type SendResult =
   | { ok: true; id: string }
