@@ -462,6 +462,31 @@ test('discovery uses existing conversations, exact IDs and bounded pages', async
   await assert.rejects(f.service.command({ action: 'list', sourceId: f.ids[0], limit: 21 }));
 });
 
+test('list_agents reports shortName and filters by name, returning every match', async t => {
+  const f = fixture(t);
+  const make = (repoId: string, shortName: string, title = shortName) => {
+    const workerId = uuidv7();
+    f.logs.runtime.set('workers', workerId, { workerId, workspaceId: workerId, repoId, conversationId: JSON.stringify(['code', repoId, workerId]),
+      title, shortName, state: 'ready', path: f.repos[repoId === 'one/app' ? 0 : 1]!.path, branch: 'dev',
+      createdAt: new Date().toISOString(), updatedAt: new Date().toISOString() });
+    return workerId;
+  };
+  const a = make('one/app', 'Worktree 6'), b = make('two/app', 'Worktree 6'), c = make('one/app', 'Worktree 61', 'Fix paging');
+  const list = (query?: string) => f.service.command({ action: 'list', sourceId: f.ids[0], query }) as Promise<any>;
+  const all = await list();
+  assert.equal(all.agents.find((agent: any) => agent.workerId === c).shortName, 'Worktree 61');
+  assert.equal(all.agents.find((agent: any) => !agent.workerId).shortName, undefined);
+  const six = (await list('worktree 6')).agents;
+  assert.deepEqual(six.map((agent: any) => agent.workerId).sort(), [a, b].sort(), 'exact name wins over a longer one');
+  assert.deepEqual(six.map((agent: any) => agent.repoId).sort(), ['one/app', 'two/app']);
+  assert.deepEqual((await list('PAGING')).agents.map((agent: any) => agent.workerId), [c]);
+  assert.deepEqual((await list(b.toUpperCase())).agents.map((agent: any) => agent.workerId), [b]);
+  assert.deepEqual((await list('Worktree')).agents.length, 3, 'a partial name returns every match');
+  assert.deepEqual((await list('nothing like this')).agents, []);
+  const paged = await f.service.command({ action: 'list', sourceId: f.ids[0], query: 'Worktree', limit: 2 }) as any;
+  assert.equal(paged.agents.length, 2); assert.equal(paged.nextOffset, 2);
+});
+
 test('busy target queues one attributed turn, survives restart, and returns the linked reply', async t => {
   const f = fixture(t);
   const busy = { ...f.requests[1]!, id: uuidv7(), prompt: 'Active work' };

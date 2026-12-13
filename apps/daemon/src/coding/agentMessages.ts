@@ -200,7 +200,14 @@ export class AgentMessages {
       const identity = ParticipantIdentitySchema.safeParse(await this.deps.identity?.().catch(() => undefined));
       this.resolve(source.id); // Identity lookup can outlive the account or conversation.
       const owner = identity.success ? identity.data : undefined;
-      const agents = this.agents().filter(agent => !command.repoId || agent.repoId === command.repoId);
+      let agents = this.agents().filter(agent => !command.repoId || agent.repoId === command.repoId);
+      if (command.query) {
+        // Short names repeat across repositories, so every match is returned and none is picked.
+        const wanted = command.query.toLowerCase();
+        const names = (agent: (typeof agents)[number]) => [agent.title, agent.shortName, agent.workerId].map(name => name?.toLowerCase());
+        const exact = agents.filter(agent => names(agent).includes(wanted));
+        agents = exact.length ? exact : agents.filter(agent => names(agent).some(name => name?.includes(wanted)));
+      }
       agents.sort((a, b) => a.id.localeCompare(b.id));
       return { currentAgentId: source.id, nextRequestId: uuidv7(),
         ...(owner ? { currentOwner: { id: owner.id, name: owner.name, handle: owner.handle } } : {}),

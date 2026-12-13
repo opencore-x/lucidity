@@ -88,6 +88,7 @@ export const AgentMessageCommandSchema = z.discriminatedUnion('action', [
   z.object({ action: z.literal('models'), sourceId: agentId, provider: z.enum(['claude', 'codex']) }).strict(),
   z.object({ action: z.literal('list'), sourceId: agentId,
     repoId: z.string().min(1).max(300).optional(),
+    query: z.string().trim().min(1).max(200).optional(),
     limit: z.number().int().min(1).max(20).default(10),
     offset: z.number().int().min(0).max(10000).default(0) }),
   AgentMessageSchema.omit({ dispatch: true }).extend({ action: z.literal('send'), requestId: z.uuidv7(),
