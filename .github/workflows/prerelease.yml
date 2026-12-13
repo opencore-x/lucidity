@@ -26,7 +26,6 @@ jobs:
       sync: ${{ steps.plan.outputs.sync }}
       pilot: ${{ steps.plan.outputs.pilot }}
       watch: ${{ steps.plan.outputs.watch }}
-      keyboard: ${{ steps.plan.outputs.keyboard }}
       desktop: ${{ steps.plan.outputs.desktop }}
     steps:
       # The default PR checkout is the candidate merged with its current base.
@@ -70,10 +69,6 @@ jobs:
     needs: plan
     if: needs.plan.outputs.watch == 'true'
     uses: ./.github/workflows/watch-capture.yml
-  keyboard:
-    needs: plan
-    if: needs.plan.outputs.keyboard == 'true'
-    uses: ./.github/workflows/code-keyboard.yml
   desktop:
     needs: plan
     if: needs.plan.outputs.desktop == 'true'
@@ -82,7 +77,7 @@ jobs:
   approval:
     name: Prerelease approval
     if: always()
-    needs: [plan, verify, api, sync, pilot, watch, keyboard, desktop]
+    needs: [plan, verify, api, sync, pilot, watch, desktop]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4

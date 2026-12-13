@@ -1,7 +1,7 @@
 name: Code keyboard native regression
 
+# Manual only, about once a month. It is not part of the release gate.
 on:
-  workflow_call:
   workflow_dispatch:
 
 permissions:

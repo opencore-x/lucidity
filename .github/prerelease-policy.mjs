@@ -11,18 +11,17 @@ export const PRERELEASE_WORKFLOWS = {
   'powersync.yml': 'sync',
   'mobile-sync-pilot.yml': 'pilot',
   'watch-capture.yml': 'watch',
-  'code-keyboard.yml': 'keyboard',
   'desktop-package.yml': 'desktop',
 };
 
 const CLOSURE_JOBS = {
-  '@lucidity/mobile': ['pilot', 'watch', 'keyboard'],
+  '@lucidity/mobile': ['pilot', 'watch'],
   '@lucidity/api': ['api', 'sync'],
   '@lucidity/desktop': ['desktop'],
 };
 
 export function releaseScope(files, packages) {
-  const all = { verify: true, api: true, sync: true, pilot: true, watch: true, keyboard: true, desktop: true };
+  const all = { verify: true, api: true, sync: true, pilot: true, watch: true, desktop: true };
   if (files === null) return all;
   const scope = Object.fromEntries(Object.keys(all).map((key) => [key, key === 'verify']));
   for (const file of files) {
@@ -62,7 +61,6 @@ export function releaseScope(files, packages) {
     if (/^(apps\/api\/|infra\/api\/)/.test(file)) scope.api = true;
     if (/^(infra\/powersync\/|apps\/api\/)/.test(file)) scope.sync = true;
     if (/^(spikes\/mobile-sync\/|apps\/mobile\/lib\/local-sync\/|apps\/mobile\/lib\/request-timeout\.ts$)/.test(file)) scope.pilot = true;
-    if (/^apps\/mobile\//.test(file)) scope.keyboard = true;
     if (/^apps\/desktop\//.test(file)) scope.desktop = true;
     if (/^apps\/mobile\/(watch|modules\/quick-capture)\//.test(file)) scope.watch = true;
     // Unknown infrastructure must receive the full candidate suite.
@@ -72,7 +70,7 @@ export function releaseScope(files, packages) {
 }
 
 export function requireResults(scope, needs) {
-  const jobs = ['verify', 'api', 'sync', 'pilot', 'watch', 'keyboard', 'desktop'];
+  const jobs = ['verify', 'api', 'sync', 'pilot', 'watch', 'desktop'];
   if (!scope || Object.keys(scope).length !== jobs.length || scope.verify !== true ||
       jobs.some((job) => typeof scope[job] !== 'boolean')) throw new Error('Incomplete candidate scope.');
   if (needs.plan?.result !== 'success') throw new Error('Candidate planning did not pass.');

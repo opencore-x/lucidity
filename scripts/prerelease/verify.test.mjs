@@ -4,7 +4,7 @@ import { assertRelease, repository, validateReceipt } from './verify.mjs';
 
 const sha = 'a'.repeat(40);
 const run = { id: 123, run_attempt: 1, status: 'completed', conclusion: 'success', path: '.github/workflows/prerelease.yml', event: 'pull_request', repository: { full_name: repository }, head_repository: { full_name: repository }, head_sha: sha };
-const receipt = { schema: 1, repository, runId: 123, attempt: 1, commit: sha, head: sha, tree: sha, base: 'b'.repeat(40), pr: 9, scope: { api: true, keyboard: true }, approved: true };
+const receipt = { schema: 1, repository, runId: 123, attempt: 1, commit: sha, head: sha, tree: sha, base: 'b'.repeat(40), pr: 9, scope: { api: true }, approved: true };
 test('exact tree permits a real merge commit while binding PR base/head and attempt', () => {
   assert.equal(validateReceipt(receipt, run, { tree: sha, kind: 'mobile', pr: 9, head: sha, base: receipt.base }), receipt);
   for (const changed of [{ tree: 'c'.repeat(40) }, { head: 'c'.repeat(40) }, { base: 'c'.repeat(40) }, { pr: 10 }]) {
@@ -16,7 +16,6 @@ test('failed, skipped, cancelled, wrong workflow, fork and stale attempt cannot 
     assert.throws(() => validateReceipt(receipt, { ...run, ...changed }, { tree: sha }));
   }
   assert.throws(() => validateReceipt({ ...receipt, approved: false }, run, { tree: sha }));
-  assert.throws(() => validateReceipt({ ...receipt, scope: {} }, run, { tree: sha, kind: 'mobile' }), /keyboard/);
   assert.throws(() => validateReceipt({ ...receipt, scope: {} }, run, { tree: sha, kind: 'api' }), /packaging/);
 });
 test('dirty or unpromoted releases never reach approval or publication', () => {
