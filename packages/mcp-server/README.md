@@ -39,7 +39,7 @@ Run the following commands from the repository root, replacing the API key.
 ```bash
 codex mcp add lucidity \
   --env LUCIDITY_API_KEY=luc_your_api_key_here \
-  --env LUCIDITY_API_URL=https://api.lucidity.my \
+  --env LUCIDITY_API_URL=https://api.lucidity.build \
   -- "$(node -p 'process.execPath')" "$PWD/packages/mcp-server/dist/index.js"
 ```
 
@@ -58,7 +58,7 @@ args = ["/absolute/path/to/lucidity/packages/mcp-server/dist/index.js"]
 
 [mcp_servers.lucidity.env]
 LUCIDITY_API_KEY = "luc_your_api_key_here"
-LUCIDITY_API_URL = "https://api.lucidity.my"
+LUCIDITY_API_URL = "https://api.lucidity.build"
 # Optional local notes:
 # LUCIDITY_NOTES_PATH = "/absolute/path/to/notes"
 ```
@@ -83,7 +83,7 @@ Codex-specific tool schemas are required for local use.
 claude mcp add lucidity \
   --scope user \
   -e LUCIDITY_API_KEY=luc_your_api_key_here \
-  -e LUCIDITY_API_URL=https://api.lucidity.my \
+  -e LUCIDITY_API_URL=https://api.lucidity.build \
   -- "$(node -p 'process.execPath')" "$PWD/packages/mcp-server/dist/index.js"
 ```
 
@@ -102,7 +102,7 @@ Add an entry to `~/Library/Application Support/Claude/claude_desktop_config.json
       "args": ["/absolute/path/to/lucidity/packages/mcp-server/dist/index.js"],
       "env": {
         "LUCIDITY_API_KEY": "luc_your_api_key_here",
-        "LUCIDITY_API_URL": "https://api.lucidity.my"
+        "LUCIDITY_API_URL": "https://api.lucidity.build"
       }
     }
   }
@@ -120,7 +120,7 @@ Merge this entry with any existing servers, then restart Claude Desktop.
   if configured to the same directory. Omit this to leave memory tools unavailable.
 
 Use absolute paths (a leading `~/` is also supported). `LUCIDITY_API_KEY` is
-required at startup. `LUCIDITY_API_URL` defaults to `https://api.lucidity.my`.
+required at startup. `LUCIDITY_API_URL` defaults to `https://api.lucidity.build`.
 
 ## Daemon integration
 

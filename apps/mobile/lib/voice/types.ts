@@ -96,8 +96,8 @@ export interface TtsSpeakOptions {
 }
 
 /**
- * A downloadable on-device STT model (v2, #295). The catalog is a manifest fetched at
- * runtime, so new/better models appear without an app release. `label` is outcome-based
+ * A downloadable on-device STT model (v2, #295). The catalog ships in the app
+ * (`lib/voice/catalog.ts`). `label` is outcome-based
  * ("Balanced — 466 MB"), never a raw SKU.
  */
 export interface VoiceModel {

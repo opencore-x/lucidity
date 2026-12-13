@@ -1,7 +1,7 @@
 import * as React from 'react';
 import { Alert } from 'react-native';
 import type { VoiceModel } from '@/lib/voice/types';
-import { DEFAULT_CATALOG, fetchCatalog } from '@/lib/voice/catalog';
+import { VOICE_CATALOG } from '@/lib/voice/catalog';
 import {
   installedIds,
   removeModel,
@@ -37,20 +37,12 @@ export interface VoiceModelsState {
  * a separate action. The native Parakeet installer does not expose cancellation.
  */
 export function useVoiceModels(): VoiceModelsState {
-  const [catalog, setCatalog] = React.useState<VoiceModel[]>(DEFAULT_CATALOG);
+  const catalog = VOICE_CATALOG;
   const [installed, setInstalled] = React.useState<Set<string>>(() => new Set());
   const [progress, setProgress] = React.useState<Record<string, number>>({});
   const selected = useEnvStore((s) => s.sttModelId);
   const setSelected = useEnvStore((s) => s.setSttModelId);
   const controllers = React.useRef<Record<string, DownloadController>>({});
-
-  React.useEffect(() => {
-    let alive = true;
-    void fetchCatalog().then((c) => alive && setCatalog(c));
-    return () => {
-      alive = false;
-    };
-  }, []);
 
   React.useEffect(() => {
     let alive = true;

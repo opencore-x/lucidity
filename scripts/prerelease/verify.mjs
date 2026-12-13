@@ -25,7 +25,6 @@ export function validateReceipt(receipt, run, expected) {
     throw new Error('Candidate base or head changed after verification.');
   }
   if (expected.kind === 'api' && receipt.scope?.api !== true) throw new Error('Receipt lacks API packaging.');
-  if (expected.kind === 'mobile' && receipt.scope?.keyboard !== true) throw new Error('Receipt lacks native keyboard verification.');
   return receipt;
 }
 

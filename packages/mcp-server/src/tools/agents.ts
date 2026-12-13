@@ -58,14 +58,17 @@ export function registerAgentTools(server: McpServer) {
   server.tool('list_agents',
     'Find Lucidity Build conversations and ready worktrees on this computer by repository, checkout path, title and provider. A worktree with started=false can receive its first message. ' +
     'Returns currentAgentId, nextRequestId and currentOwner (verified account name/handle when available) for sending. Select the exact id; ask if multiple agents match. ' +
-    'Omit repo_id to include all accessible repositories. Limit: integer 1-20 (default 10); offset: integer 0-10000 (default 0). Follow nextOffset. Does not start agents.',
+    'Omit repo_id to include all accessible repositories. Each worktree agent has title, shortName (as get_worktrees reports it, such as "Worktree 83") and workerId. ' +
+    'query finds an agent by name: case-insensitive, matched against title, shortName or workerId, exact matches first. Short names repeat across repositories, so check every returned repoId before choosing. ' +
+    'Limit: integer 1-20 (default 10); offset: integer 0-10000 (default 0). Follow nextOffset. Does not start agents.',
     { repo_id: z.string().min(1).max(300).optional(),
+      query: z.string().trim().min(1).max(200).optional().describe('Name filter: title, shortName or workerId, case-insensitive. Returns every match.'),
       limit: z.number().int().min(1).max(20).optional().describe('Results per page: integer 1-20 (default 10).'),
       offset: z.number().int().min(0).max(10000).optional().describe('Pagination offset: integer 0-10000; use nextOffset.') },
     readOnly, ({ repo_id, ...page }) => result({ action: 'list', repoId: repo_id, ...page }));
   server.tool('send_agent_message',
     'Only when the user asks to contact or delegate to another agent, queue an attributed request in the selected Code conversation or start the first conversation in a ready worktree. ' +
-    'Use target_id and nextRequestId from list_agents. Reuse request_id and identical message, context, images and initial_settings after timeout; never retry with a new ID. ' +
+    'Name the recipient with exactly one of target_id (from list_agents) or worker_id (the worktree UUID from get_worktrees); an unknown or ambiguous worker_id is an error. Use nextRequestId from list_agents. Reuse request_id and identical message, context, images and initial_settings after timeout; never retry with a new ID. ' +
     'For screenshot-dependent work, use list_agent_images and include selected images with captions. The daemon forwards original image bytes to the receiving agent; a text description or local path alone is not an image transfer. ' +
     'Optional initial_settings selects provider/model/effort only for a new worktree conversation (started=false); read list_agent_models first. ' +
     'Omit initial_settings to preserve conversation and coding defaults. Explicit selection disables cross-provider fallback for this first turn. Worktree creation/setup remains separate. ' +
@@ -77,13 +80,15 @@ export function registerAgentTools(server: McpServer) {
     'That turn resumes this conversation, so carry out what the user asked to happen after the reply there; there is nothing to schedule now. ' +
     'Queued is not delivered or answered. The recipient can continue the delegated coding scope without duplicate user approval; explicit user limits and separately required approvals still apply. Share only context authorized for that recipient. ' +
     'An exchange has 3 rounds, the first message and up to two follow-ups. A turn started by a delivered reply may follow up only with the agent that replied. After the last round the computer refuses further sends: stop and ask the user.',
-    { target_id: id, request_id: requestId, message: z.string().trim().min(1).max(6000).describe('Requested work, 1-6000 characters. Name the human requester using verified identity (currentOwner from list_agents) instead of "the user" when known; keep agent authorship and exact quotes. Put references and constraints in context instead of copying history.'), context: handoffContext.optional(), initial_settings: initialSettings.optional(),
+    { target_id: id.optional().describe('Exact agent id returned by list_agents. Pass this or worker_id, not both.'),
+      worker_id: z.string().uuid().optional().describe('The worktree workerId (36-character UUID from get_worktrees or list_agents), resolved to the agent id. Pass this or target_id, not both.'),
+      request_id: requestId, message: z.string().trim().min(1).max(6000).describe('Requested work, 1-6000 characters. Name the human requester using verified identity (currentOwner from list_agents) instead of "the user" when known; keep agent authorship and exact quotes. Put references and constraints in context instead of copying history.'), context: handoffContext.optional(), initial_settings: initialSettings.optional(),
       images: z.array(z.object({ requestId: sourceRequestId, steeringId: requestId.describe('Exact steeringId returned by list_agent_images; omit for original turn attachments.').optional(), imageIndex: z.number().int().min(0).max(5),
         caption: z.string().trim().max(500).optional() }).strict()).min(1).max(6).optional(),
       steer: z.boolean().optional().describe('Inject into the recipient\'s running turn instead of queueing behind it. Queues as usual when nothing is running.'),
       batch: z.boolean().optional().describe('Turn on batch mode in the recipient conversation for the messages you are about to queue. It ends by itself when its queue empties.') },
     { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: true },
-    ({ target_id, request_id, message, context, initial_settings, images, steer, batch }) => result({ action: 'send', targetId: target_id, requestId: request_id, message, context, images, initialSettings: initial_settings, steer, batch }));
+    ({ target_id, worker_id, request_id, message, context, initial_settings, images, steer, batch }) => result({ action: 'send', targetId: target_id, workerId: worker_id, requestId: request_id, message, context, images, initialSettings: initial_settings, steer, batch }));
   server.tool('await_agent_message',
     'Rarely needed: a finished reply arrives as its own turn. Use only when this turn cannot continue without it. ' +
     'Wait for a linked completion, failure or cancellation by request ID without polling. Runs no agent. A reply you read here is not delivered again as a turn. ' +

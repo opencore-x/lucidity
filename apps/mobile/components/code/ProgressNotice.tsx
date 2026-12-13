@@ -4,6 +4,7 @@ import { progressTitles, useProgressActions, type ProgressNoticeProps } from './
 
 export function ProgressNotice({ progress, requestId, active, readOnly, dark }: ProgressNoticeProps) {
   const actions = useProgressActions(requestId);
+  if (!active) return null;
   const muted = dark ? '#AEAEB2' : '#636366';
   return <VStack alignment="leading" spacing={8} modifiers={[
     padding({ all: 14 }), frame({ maxWidth: Infinity, alignment: 'leading' }),
@@ -11,15 +12,15 @@ export function ProgressNotice({ progress, requestId, active, readOnly, dark }: 
   ]}>
     <HStack spacing={8}>
       <Image systemName={progress.state === 'uncertain' ? 'questionmark.circle' : 'info.circle'} size={17} color={muted} />
-      <Text modifiers={[font({ textStyle: 'subheadline', weight: 'semibold' })]}>{active ? progressTitles[progress.state] : 'Last progress check'}</Text>
+      <Text modifiers={[font({ textStyle: 'subheadline', weight: 'semibold' })]}>{progressTitles[progress.state]}</Text>
     </HStack>
     <Text modifiers={[font({ textStyle: 'subheadline' }), foregroundStyle(muted)]}>
-      {active ? progress.detail : `This turn has ended. ${progressTitles[progress.state]} was the last recorded status.`}
+      {progress.detail}
     </Text>
     {progress.assessment ? <Text modifiers={[font({ textStyle: 'footnote' }), foregroundStyle(muted)]}>{`AI assessment: ${progress.assessment}`}</Text> : null}
     <Text modifiers={[font({ textStyle: 'caption' }), foregroundStyle(muted)]}>{new Date(progress.checkedAt).toLocaleString(undefined, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })}</Text>
     {actions.error ? <Text modifiers={[font({ textStyle: 'footnote' }), foregroundStyle(muted)]}>{actions.error}</Text> : null}
-    {active && !readOnly ? <HStack spacing={16}>
+    {!readOnly ? <HStack spacing={16}>
       <Button onPress={() => void actions.check()}
         modifiers={[buttonStyle('borderless'), disabled(actions.pending || progress.state === 'checking')]}>
         <Text modifiers={[frame({ minHeight: 44 })]}>{actions.pending || progress.state === 'checking' ? 'Checking…' : 'Check again'}</Text>

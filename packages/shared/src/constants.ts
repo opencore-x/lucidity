@@ -1,5 +1,19 @@
 export const PAIRING_WEB_ORIGIN = 'https://lucidity.build';
 
+/** The hosted API new clients use. */
+export const HOSTED_API_URL = 'https://api.lucidity.build';
+/**
+ * The hosted API's old name. Desktop 0.5.0 and 0.5.1, daemons up to 0.13 and the signed update
+ * catalogs still use it, and it reaches the same API process and relay, so it stays served.
+ */
+export const LEGACY_HOSTED_API_URL = 'https://api.lucidity.my';
+
+/** True for either name of the hosted API, with or without a trailing slash. */
+export function isHostedApiUrl(url: string): boolean {
+  const value = url.replace(/\/+$/, '');
+  return value === HOSTED_API_URL || value === LEGACY_HOSTED_API_URL;
+}
+
 /**
  * Link that opens Lucidity Build from a browser, like `lucidity-build://open`.
  * Distinct from the phone app's `lucidity://` (which an iPhone app installed on

@@ -1,0 +1,10 @@
+**/node_modules
+**/dist
+.git
+.turbo
+.env*
+.claude
+apps/mobile
+apps/desktop
+apps/web
+apps/daemon

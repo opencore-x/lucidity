@@ -7,6 +7,7 @@ import { startOccurrenceWorker } from './lib/taskOccurrences.js';
 import { startReminderWorker } from './lib/reminderDelivery.js';
 import { startAccountDeletionWorker } from './lib/accountDeletion.js';
 import { startMessageReportRetention } from './lib/messageReportRetention.js';
+import { keepInstallersLatest } from './routes/desktopDownloads.js';
 
 import { shutdownServer } from './shutdown.js';
 
@@ -36,9 +37,11 @@ const stopOccurrences = startOccurrenceWorker();
 const stopReminders = startReminderWorker();
 const stopAccountDeletions = startAccountDeletionWorker();
 const stopMessageReportRetention = startMessageReportRetention();
+const stopInstallerRefresh = keepInstallersLatest();
 process.once('SIGTERM', () => {
   stopHeartbeat();
   stopTaskRetention();
+  stopInstallerRefresh();
   void shutdownServer({ server, stopWorker: async () => {
     await Promise.all([stopSmartCapture(), stopOccurrences(), stopReminders(), stopAccountDeletions(), stopMessageReportRetention()]);
   }, closeSockets: closeRoomConnections })

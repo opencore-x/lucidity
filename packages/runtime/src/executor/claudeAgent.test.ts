@@ -941,7 +941,7 @@ test('Claude execution confirmation uses SDK init model and leaves unreported ef
   assert.equal(reports.at(-1).evidence, 'system-init');
 });
 
-/** A turn that ends in an API error, shaped as the pinned SDK (0.3.337) sent it. */
+/** A turn that ends in an API error, shaped as the pinned SDK (0.3.346) sent it. */
 function apiFailure(error: SDKAssistantMessageError, text: string, status: number | null = null) {
   return (() => Object.assign((async function* () {
     yield { type: 'assistant', error, message: { content: [{ type: 'text', text }] } } as SDKMessage;

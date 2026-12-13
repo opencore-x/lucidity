@@ -1,7 +1,8 @@
+import { HOSTED_API_URL } from '@lucidity/shared';
 import { commentProvider } from './commentProvider.js';
 
 const API_KEY = process.env['LUCIDITY_API_KEY'];
-export const API_URL = process.env['LUCIDITY_API_URL'] || 'https://api.lucidity.my';
+export const API_URL = process.env['LUCIDITY_API_URL'] || HOSTED_API_URL;
 
 let getClientName: () => string | undefined = () => undefined;
 export function setClientNameReader(reader: () => string | undefined) {
@@ -20,7 +21,7 @@ if (!API_KEY) {
  * Statuses worth trying again.
  *
  * Every deploy of the API is a window where any tool call dies — this client dials
- * api.lucidity.my, and Render restarts it on every push to main. A bare 500 is in
+ * the hosted API, and every API release restarts it. A bare 500 is in
  * here too: it's what a request caught mid-restart returns, and the cost of one
  * extra attempt on a genuine server bug is a second.
  *

@@ -35,7 +35,7 @@ import { ConversationActivity } from './ConversationActivity';
 import { MessageDelivery } from './MessageDelivery';
 import { useWorkbenchError } from './useWorkbenchError';
 import { MAX_COMPOSER_IMAGES, prepareComposerImage, type ComposerImage } from './composerImages';
-import { isComposerImage, isComposerDocument, isUploadedDocument, isInlineDocument, prepareComposerFile, uploadComposerFile, type ComposerAttachment } from './composerFiles';
+import { isComposerImage, isComposerDocument, isUploadedDocument, isInlineDocument, pendingComposerFile, uploadComposerFile, type ComposerPendingFile, type ComposerAttachment } from './composerFiles';
 import { ChatActivity } from './ChatActivity';
 import { liveTranscriptActivity } from '../src/conversation';
 import { ChatAurora } from './ChatAurora';
@@ -797,6 +797,10 @@ export function App({ accountId, active = true, modeSwitcher, personalContent, o
       }));
     }
   }
+  async function finishComposerFile(workspaceId: string, item: ComposerPendingFile) {
+    const document = await uploadComposerFile(item.file, command => api.request('stageDocument', { workspaceId, command }), item.staged);
+    return { ...document, id: item.id, kind: item.kind, offset: item.offset };
+  }
   async function attachFiles(files: File[]) {
     if (!wsId || !files.length) return;
     const id = wsId;
@@ -810,20 +814,28 @@ export function App({ accountId, active = true, modeSwitcher, personalContent, o
     }
     preparing.current.add(id);
     setPreparingImages(current => ({ ...current, [id]: true }));
+    const prepared: ComposerAttachment[] = [];
     try {
       // Decode sequentially to avoid holding several full-resolution screenshots at once.
-      const prepared: ComposerAttachment[] = [];
       for (const file of files) {
         if (isComposerImage(file)) prepared.push(await prepareComposerImage(file));
-        else prepared.push(await prepareComposerFile(file, largeFile => uploadComposerFile(largeFile, command => api.request('stageDocument', { workspaceId: id, command }))));
+        else {
+          const pending = pendingComposerFile(file);
+          try { prepared.push(await finishComposerFile(id, pending)); }
+          catch (cause) {
+            prepared.push(pending);
+            setError(errorText(cause), id);
+          }
+        }
       }
-      setImages(current => ({ ...current, [id]: [...(current[id] ?? []), ...prepared] }));
       const photos = prepared.filter((item): item is ComposerImage => !isComposerDocument(item));
       if (photos.length) void api.request('prepareImages', { workspaceId: id, images: photos }).catch(() => {
         // Keep original bytes in the composer; Send can use the ordinary delivery path.
       });
-    } catch (cause) { setError(errorText(cause)); }
+    } catch (cause) { setError(errorText(cause), id); }
     finally {
+      if (prepared.length)
+        setImages(current => ({ ...current, [id]: [...(current[id] ?? []), ...prepared] }));
       preparing.current.delete(id);
       setPreparingImages(current => ({ ...current, [id]: false }));
     }
@@ -840,7 +852,7 @@ export function App({ accountId, active = true, modeSwitcher, personalContent, o
       setError('Remove the tagged message before running a command.'); return;
     }
     const attached = attachments[id];
-    const attachedItems = images[id] ?? [];
+    let attachedItems = images[id] ?? [];
     const attachedImages = attachedItems.filter((item): item is ComposerImage => !isComposerDocument(item));
     const attachedFiles = attachedItems.filter(isComposerDocument);
     if (!draft.trim() && !attachedImages.length && !attachedFiles.length) return;
@@ -870,20 +882,29 @@ export function App({ accountId, active = true, modeSwitcher, personalContent, o
     sending.current = true;
     setBusy(true);
     const restoreCard = decisions.tuck();
-    const input = { workspaceId: id, text: sentText, replyTo: tag?.source,
-      files: sentFiles.filter(isInlineDocument).map(({ name, mediaType, dataBase64 }) => ({ name, mediaType, dataBase64 })),
-      uploadedFiles: sentFiles.filter(isUploadedDocument),
-      images: attachedImages.map(({ name, mediaType, dataBase64 }) => ({ name, mediaType, dataBase64 })) };
     // The workbench publishes the pending turn before the computer acknowledges it.
     // Move this draft out of the editor now; keep the captured payload for rollback.
     setUI(current => ({ ...current, drafts: { ...current.drafts, [id]: '' },
       messageTags: { ...current.messageTags, [id]: undefined } }));
     setAttachments(current => ({ ...current, [id]: undefined }));
     setImages(current => ({ ...current, [id]: [] }));
-    const state = await act(() => shellCommand !== undefined
-      ? api.request('shellStart', { workspaceId: id, command: shellCommand })
+    const state = await act(async () => {
+      if (shellCommand !== undefined) return api.request('shellStart', { workspaceId: id, command: shellCommand });
+      const uploadedFiles: import('./composerFiles').ComposerUploadedFile[] = [];
+      for (const file of sentFiles) {
+        if ('file' in file) {
+          const ready = await finishComposerFile(id, file);
+          uploadedFiles.push(ready);
+          attachedItems = attachedItems.map(item => item.id === ready.id ? ready : item);
+        } else if (isUploadedDocument(file)) uploadedFiles.push(file);
+      }
+      const input = { workspaceId: id, text: sentText, replyTo: tag?.source,
+        files: sentFiles.filter(isInlineDocument).map(({ name, mediaType, dataBase64 }) => ({ name, mediaType, dataBase64 })),
+        uploadedFiles,
+        images: attachedImages.map(({ name, mediaType, dataBase64 }) => ({ name, mediaType, dataBase64 })) };
       // A computer that is away has no turn to steer.
-      : steer && !tag && ws.canSend ? api.request('steer', { ...input, queueIfUnavailable: true }) : api.request('send', input));
+      return steer && !tag && ws.canSend ? api.request('steer', { ...input, queueIfUnavailable: true }) : api.request('send', input);
+    });
     if (state) {
       setSnapshot(state);
     } else {
@@ -1623,6 +1644,10 @@ export function App({ accountId, active = true, modeSwitcher, personalContent, o
                         onPasteFiles={files => void attachFiles(files)}
                         placeholder={decisions.question ? 'Ask about this question' : working ? 'Add a follow-up…' : 'Ask, build, or explore…'}
                         onChange={(text, nextImages, tag) => {
+                          for (const item of images[ws.id] ?? []) {
+                            if ('staged' in item && item.staged.fileId && !nextImages.some(next => next.id === item.id))
+                              void api.request('stageDocument', { workspaceId: ws.id, command: { action: 'cancel', fileId: item.staged.fileId } }).catch(() => {});
+                          }
                           const added = nextImages.filter((item): item is ComposerImage => !isComposerDocument(item) &&
                             !(images[ws.id] ?? []).some(previous => previous.id === item.id));
                           if (added.length) void api.request('prepareImages', { workspaceId: ws.id, images: added }).catch(() => {});

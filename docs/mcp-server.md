@@ -312,7 +312,7 @@ Register the same stdio server in Codex's own configuration:
 ```bash
 codex mcp add lucidity \
   --env LUCIDITY_API_KEY=luc_your_existing_key_here \
-  --env LUCIDITY_API_URL=https://api.lucidity.my \
+  --env LUCIDITY_API_URL=https://api.lucidity.build \
   -- "$(node -p 'process.execPath')" "$PWD/packages/mcp-server/dist/index.js"
 ```
 
@@ -362,7 +362,7 @@ Add to `~/Library/Application Support/Claude/claude_desktop_config.json`:
 | Variable              | Required | Default                   | Description                                                           |
 | --------------------- | -------- | ------------------------- | --------------------------------------------------------------------- |
 | `LUCIDITY_API_KEY`    | Yes      | —                         | API key generated from Settings screen                                |
-| `LUCIDITY_API_URL`    | No       | `https://api.lucidity.my` | Lucidity API base URL                                                 |
+| `LUCIDITY_API_URL`    | No       | `https://api.lucidity.build` | Lucidity API base URL                                                 |
 | `LUCIDITY_NOTES_PATH` | No       | —                         | Local markdown vault for note tools                                   |
 | `LUCIDITY_VAULT_PATH` | No       | —                         | Lucid memory directory (`MEMORY.md`); registers memory tools when set |
 

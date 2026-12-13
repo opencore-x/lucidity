@@ -13,6 +13,7 @@ import { registerTaskActivityTools } from './tools/taskActivity.js';
 import { registerTaskTrashTools } from './tools/taskTrash.js';
 import { registerTaskOccurrenceTools } from './tools/taskOccurrences.js';
 import { setClientNameReader } from './client.js';
+import { IGNORED_ARGUMENTS, rejectUnknownArguments } from './strictArguments.js';
 import { registerProjectTools } from './tools/projects.js';
 import { registerGoalTools } from './tools/goals.js';
 import { registerQueryTools } from './tools/queries.js';
@@ -43,6 +44,7 @@ const server = new McpServer(
   },
 );
 
+rejectUnknownArguments(server, IGNORED_ARGUMENTS);
 setClientNameReader(() => server.server.getClientVersion()?.name);
 registerTaskTools(server);
 registerLocalConnectionTool(server);

@@ -40,7 +40,7 @@ test('real Git comparison preserves mixed changes and fails closed on missing ev
     mkdirSync(join(cwd, 'apps/mobile'), {recursive: true}); writeFileSync(join(cwd, 'apps/mobile/test.ts'), 'test');
     const mixed = commit();
     assert.deepEqual(ciChangedFiles(base, mixed, run), ['apps/mobile/test.ts']);
-    assert.equal(releaseScope(ciChangedFiles(base, mixed, run)).keyboard, true);
+    assert.equal(releaseScope(ciChangedFiles(base, mixed, run)).pilot, false);
     // A base branch update must not make an unsafe change disappear from a PR.
     git('checkout', '-q', '-b', 'new-base', base); write({...manifest, bin: {lucidity: 'other.js'}}); const newerBase = commit();
     git('checkout', '-q', '--detach', mixed); write({...manifest, bin: {lucidity: 'other.js'}}); const runtime = commit();

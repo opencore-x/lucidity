@@ -55,3 +55,8 @@ lucidity.build {
 		}
 	}
 }
+
+# www has no content of its own; send it to the canonical host.
+www.lucidity.build {
+	redir https://lucidity.build{uri} 308
+}

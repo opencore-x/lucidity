@@ -17,7 +17,7 @@ import {
 import { join } from 'node:path';
 import { spawn } from 'node:child_process';
 import { z } from 'zod';
-import { PAIRING_WEB_ORIGIN } from '@lucidity/shared';
+import { HOSTED_API_URL, PAIRING_WEB_ORIGIN, isHostedApiUrl } from '@lucidity/shared';
 import {
   ClaudeAgentExecutor,
   CodexExecutor,
@@ -154,7 +154,7 @@ export interface SetupOptions {
 }
 export async function createSetupServer(options: SetupOptions = {}) {
   const apiUrl = setupApiUrl(
-    options.apiUrl ?? process.env.LUCIDITY_API_URL ?? 'https://api.lucidity.my',
+    options.apiUrl ?? process.env.LUCIDITY_API_URL ?? HOSTED_API_URL,
   );
   const dir = options.directory ?? CONFIG_DIR;
   const pendingPath = join(dir, 'setup-pending.json');
@@ -202,7 +202,7 @@ export async function createSetupServer(options: SetupOptions = {}) {
       );
     return value;
   };
-  const approvalOrigin = apiUrl === 'https://api.lucidity.my' || apiUrl === 'https://api.lucidity.build'
+  const approvalOrigin = isHostedApiUrl(apiUrl)
     ? PAIRING_WEB_ORIGIN
     : apiUrl;
   const publicState = () => ({

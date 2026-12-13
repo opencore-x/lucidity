@@ -9,7 +9,8 @@ export class CodingProgressAlerts {
     const parsed = CodingProgressEventSchema.safeParse(frame);
     if (!parsed.success) return;
     const event = parsed.data;
-    if (!event.notify || !['uncertain', 'needs_input'].includes(event.progress.state)) return;
+    // Older daemons may still request uncertainty pushes. Silence alone needs no phone alert.
+    if (!event.notify || event.progress.state !== 'needs_input') return;
     const age = this.now() - event.progress.checkedAt;
     if (age < -60_000 || age > 120_000) return;
     const key = `${accountId}:${computerId}:${event.requestId}:${event.progress.state}:${event.progress.lastActivityAt}`;

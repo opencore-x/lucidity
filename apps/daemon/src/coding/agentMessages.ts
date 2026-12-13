@@ -75,6 +75,15 @@ export class AgentMessages {
   private find(id: string) {
     return this.agents((_, candidate) => candidate === id).find(agent => agent.id === id);
   }
+  /** A sender names the recipient by agent id or by the worktree's workerId from get_worktrees. */
+  private targetIdFor(command: { targetId?: string; workerId?: string }) {
+    if (!command.targetId === !command.workerId) throw new Error('Pass exactly one of target_id or worker_id.');
+    if (command.targetId) return command.targetId;
+    const matches = this.agents().filter(agent => agent.workerId === command.workerId);
+    if (!matches.length) throw new Error(`No agent has worker_id ${command.workerId}. The worktree may be archived, not ready, or not on this computer. Check get_worktrees.`);
+    if (matches.length > 1) throw new Error(`worker_id ${command.workerId} matches ${matches.length} agents (${matches.map(agent => agent.repoId).join(', ')}). Send with target_id from list_agents.`);
+    return matches[0]!.id;
+  }
   private resolve(id: string) {
     const agent = this.find(id);
     if (!agent) throw new Error('This agent is unavailable or its conversation changed. Refresh list_agents.');
@@ -200,7 +209,14 @@ export class AgentMessages {
       const identity = ParticipantIdentitySchema.safeParse(await this.deps.identity?.().catch(() => undefined));
       this.resolve(source.id); // Identity lookup can outlive the account or conversation.
       const owner = identity.success ? identity.data : undefined;
-      const agents = this.agents().filter(agent => !command.repoId || agent.repoId === command.repoId);
+      let agents = this.agents().filter(agent => !command.repoId || agent.repoId === command.repoId);
+      if (command.query) {
+        // Short names repeat across repositories, so every match is returned and none is picked.
+        const wanted = command.query.toLowerCase();
+        const names = (agent: (typeof agents)[number]) => [agent.title, agent.shortName, agent.workerId].map(name => name?.toLowerCase());
+        const exact = agents.filter(agent => names(agent).includes(wanted));
+        agents = exact.length ? exact : agents.filter(agent => names(agent).some(name => name?.includes(wanted)));
+      }
       agents.sort((a, b) => a.id.localeCompare(b.id));
       return { currentAgentId: source.id, nextRequestId: uuidv7(),
         ...(owner ? { currentOwner: { id: owner.id, name: owner.name, handle: owner.handle } } : {}),
@@ -217,7 +233,7 @@ export class AgentMessages {
     }
     if (command.action === 'read') return this.handedBack(source.id, this.read(command.sourceId, command.requestId, command.offset));
     if (command.action === 'queue') return this.queued(source);
-    const target = this.resolve(command.targetId);
+    const target = this.resolve(this.targetIdFor(command));
     if (source.id === target.id) throw new Error('Select another agent; messages to this conversation would wait for this turn to finish.');
     const previous = this.deps.store.command(command.requestId);
     if (previous) {

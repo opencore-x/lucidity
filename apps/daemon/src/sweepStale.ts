@@ -1,4 +1,6 @@
-const API_URL = process.env['LUCIDITY_API_URL'] || 'https://api.lucidity.my';
+import { HOSTED_API_URL } from '@lucidity/shared';
+
+const API_URL = process.env['LUCIDITY_API_URL'] || HOSTED_API_URL;
 
 /**
  * Ask the API to nag about procurement requests that have stopped moving.

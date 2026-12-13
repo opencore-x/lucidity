@@ -3,10 +3,9 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { PRERELEASE_WORKFLOWS, releaseScope, requireResults } from './prerelease-policy.mjs';
 
-test('release scope retains keyboard coverage for any mobile change, including OTA JS', () => {
-  assert.equal(releaseScope(['apps/mobile/app/index.tsx']).keyboard, true);
-  assert.equal(releaseScope(['apps/mobile/package.json']).keyboard, true);
-  assert.equal(releaseScope(['apps/api/src/index.ts']).keyboard, false);
+test('a mobile JS change selects no native job on its own, and an API change selects the API', () => {
+  assert.equal(releaseScope(['apps/mobile/app/index.tsx']).pilot, false);
+  assert.equal(releaseScope(['apps/mobile/package.json']).watch, false);
   assert.equal(releaseScope(['apps/api/src/index.ts']).api, true);
   assert.equal(releaseScope(['apps/mobile/lib/request-timeout.ts']).pilot, true);
 });
@@ -18,7 +17,7 @@ test('shared tooling and missing diffs fail safe to the full candidate suite', (
 
 test('server database changes retain API and replication without native packaging', () => {
   const scope = releaseScope(['packages/db/src/schema/earlyPreview.ts', 'packages/db/drizzle/0090_early_preview_testers.sql', 'packages/db/drizzle/meta/_journal.json']);
-  assert.deepEqual(scope, { verify: true, api: true, sync: true, pilot: false, watch: false, keyboard: false, desktop: false });
+  assert.deepEqual(scope, { verify: true, api: true, sync: true, pilot: false, watch: false, desktop: false });
   const needs = { plan: { result: 'success' }, ...Object.fromEntries(Object.entries(scope).map(([key, required]) => [key, { result: required ? 'success' : 'skipped' }])) };
   assert.doesNotThrow(() => requireResults(scope, needs));
   for (const job of ['verify', 'api', 'sync']) {
@@ -30,14 +29,14 @@ test('server database changes retain API and replication without native packagin
 
 test('public presentation changes do not require replication', () => {
   for (const file of ['apps/api/assets/website/styles.css', 'apps/api/assets/website/preview.js', 'apps/api/src/routes/marketingPage.ts', 'apps/api/src/routes/publicInformation.test.ts', 'apps/api/scripts/check-website.mjs']) {
-    assert.deepEqual(releaseScope([file]), { verify: true, api: true, sync: false, pilot: false, watch: false, keyboard: false, desktop: false });
+    assert.deepEqual(releaseScope([file]), { verify: true, api: true, sync: false, pilot: false, watch: false, desktop: false });
   }
   assert.equal(releaseScope(['apps/api/assets/website/styles.css', 'apps/api/src/routes/tasks.ts']).sync, true);
 });
 
 test('selector edits still require guard verification and preserve mixed native scope', () => {
   const selectors = ['.github/ci-scope.mjs', '.github/ci-scope.test.mjs', '.github/prerelease-policy.mjs', '.github/prerelease-policy.test.mjs', '.github/workflows/ci.yml'];
-  assert.deepEqual(releaseScope(selectors), { verify: true, api: false, sync: false, pilot: false, watch: false, keyboard: false, desktop: false });
+  assert.deepEqual(releaseScope(selectors), { verify: true, api: false, sync: false, pilot: false, watch: false, desktop: false });
   for (const file of ['apps/mobile/app/index.tsx', 'apps/desktop/src/main.ts', 'apps/mobile/watch/Watch.swift', 'packages/shared/src/task.ts', 'infra/unknown.yml']) {
     assert.deepEqual(releaseScope([...selectors, file]), releaseScope([file]));
   }
@@ -63,14 +62,14 @@ test('failed, missing, cancelled or skipped required native checks block approva
   const scope = releaseScope(null);
   const needs = Object.fromEntries(['plan', ...Object.keys(scope)].map((key) => [key, { result: 'success' }]));
   for (const result of ['failure', 'cancelled', 'skipped', undefined]) {
-    assert.throws(() => requireResults(scope, { ...needs, keyboard: { result } }), /keyboard/);
+    assert.throws(() => requireResults(scope, { ...needs, watch: { result } }), /watch/);
   }
   assert.throws(() => requireResults(scope, { ...needs, plan: { result: 'failure' } }), /planning/);
   assert.throws(() => requireResults({}, needs), /scope/);
   assert.throws(() => requireResults({ ...scope, verify: false }, needs), /scope/);
 });
 
-const none = { verify: true, api: false, sync: false, pilot: false, watch: false, keyboard: false, desktop: false };
+const none = { verify: true, api: false, sync: false, pilot: false, watch: false, desktop: false };
 
 test('the workflow map matches the workflows prerelease.yml actually calls', () => {
   const called = [...readFileSync(new URL('./workflows/prerelease.yml', import.meta.url), 'utf8')
@@ -81,7 +80,7 @@ test('the workflow map matches the workflows prerelease.yml actually calls', () 
 
 test('a workflow edit selects only the job it feeds, and release-only workflows select none', () => {
   assert.deepEqual(releaseScope(['.github/workflows/desktop-package.yml']), { ...none, desktop: true });
-  assert.deepEqual(releaseScope(['.github/workflows/code-keyboard.yml']), { ...none, keyboard: true });
+  assert.deepEqual(releaseScope(['.github/workflows/code-keyboard.yml']), none);
   assert.deepEqual(releaseScope(['.github/workflows/api-package.yml']), { ...none, api: true });
   for (const file of ['mobile-beta', 'api-deploy', 'api-release-note', 'npm-package', 'provider-updates', 'mobile-sync-app', 'brand-new']) {
     assert.deepEqual(releaseScope([`.github/workflows/${file}.yml`]), none);

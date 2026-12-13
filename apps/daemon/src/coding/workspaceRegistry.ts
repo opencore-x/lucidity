@@ -179,8 +179,8 @@ export class WorkspaceRegistry {
     const allowlist = this.repos();
     const workers = this.store.list<SavedWorker>('workers').filter(w => w.state === 'ready');
     return allowlist.flatMap(repo => {
-      const scopes = [{ repoId: repo.id, workerId: undefined as string | undefined, title: 'Main checkout' },
-        ...workers.filter(w => w.repoId === repo.id).map(w => ({ repoId: repo.id, workerId: w.workerId, title: w.title }))];
+      const scopes: { repoId: string; workerId?: string; title: string; shortName?: string }[] = [{ repoId: repo.id, workerId: undefined as string | undefined, title: 'Main checkout', shortName: undefined as string | undefined },
+        ...workers.filter(w => w.repoId === repo.id).map(w => ({ repoId: repo.id, workerId: w.workerId, title: w.title, shortName: w.shortName }))];
       return scopes.flatMap(scope => {
         const mode = scope.workerId ? 'worktree' as const : 'in-place' as const;
         const conversationId = conversationKey({ ...scope, kind: 'code', mode });

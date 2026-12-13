@@ -93,6 +93,9 @@ export {
   ORG_CAPABILITY_VALUES,
   orgCapabilityAllows,
   PAIRING_WEB_ORIGIN,
+  HOSTED_API_URL,
+  LEGACY_HOSTED_API_URL,
+  isHostedApiUrl,
   DESKTOP_LINK_SCHEME,
 } from './constants.js';
 export type {
@@ -438,7 +441,8 @@ export type {
   VoiceDiagAckResponse,
 } from './types.js';
 
-export { AgentModelOptionSchema } from './schemas/harness.js';
+export { AgentModelOptionSchema, ModelDefaultsSchema, ProviderModelDefaultSchema } from './schemas/harness.js';
+export type { ModelDefaults } from './schemas/harness.js';
 export { findAgentModel, unavailableModelMessage } from './modelSelection.js';
 export type { AgentModelOption } from './schemas/harness.js';
 export { AgentMcpServerSchema } from './schemas/harness.js';

@@ -1,0 +1,27 @@
+import type { AgentHandoff } from '@lucidity/shared';
+
+export const AGENT_PREVIEW_LINES = 10;
+
+/** UUIDv7 records creation time, so reconnecting never makes an old handoff look new. */
+export function agentMessageTime(requestId?: string): number | undefined {
+  if (!requestId || !/^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(requestId)) return undefined;
+  return parseInt(requestId.slice(0, 8) + requestId.slice(9, 13), 16);
+}
+
+/** Keep wording aligned with desktop/src/messageTime.ts. */
+export function relativeMessageTime(at: number, now: number): string {
+  const minutes = Math.max(0, Math.floor((now - at) / 60_000));
+  if (minutes < 1) return 'Just now';
+  if (minutes < 60) return `${minutes} min ago`;
+  const hours = Math.floor(minutes / 60);
+  if (hours < 24) return `${hours} hr ago`;
+  const days = Math.floor(hours / 24);
+  return `${days} ${days === 1 ? 'day' : 'days'} ago`;
+}
+
+export function agentMessageMeta(handoff: AgentHandoff, at: number | undefined, now: number): string {
+  const origin = handoff.continuationOf ? `Linked continuation · ${handoff.sender}`
+    : handoff.kind === 'team-request' ? `Agent · ${handoff.sender} · Approved by ${handoff.approvedBy?.name ?? 'you'}`
+    : `Agent · ${handoff.sender}`;
+  return at !== undefined && Number.isFinite(at) ? `${origin} · ${relativeMessageTime(at, now)}` : origin;
+}

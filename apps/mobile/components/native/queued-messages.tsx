@@ -114,7 +114,7 @@ export function QueueStrip({
             return (
               <VStack key={message.id} spacing={4} modifiers={message.agentHandoff ? [padding({ all: 6 }), strokeBorder({ color: '#C7A33E', shape: 'roundedRectangle', cornerRadius: 10, style: { lineWidth: 1 } })] : []}>
                 {index > 0 ? <Divider /> : null}
-                {message.agentHandoff ? <AgentIdentity handoff={message.agentHandoff} /> : null}
+                {message.agentHandoff ? <AgentIdentity handoff={message.agentHandoff} requestId={message.requestId} /> : null}
                 <HStack spacing={0} modifiers={[frame({ maxWidth: Infinity, minHeight: 44 })]}>
                   <VStack
                     alignment="leading"
