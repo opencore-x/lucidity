@@ -27,6 +27,7 @@ export class LocalAttachments {
   constructor(
     private options: {
       identity(): string | undefined;
+      available?(route: 'upload' | 'read'): boolean;
       mint(): Promise<Proof>;
       directory?: string;
       fetch?: typeof fetch;
@@ -94,12 +95,13 @@ export class LocalAttachments {
     const endpoint = await this.endpoint();
     if (!endpoint || endpoint.computerId !== computerId) return;
     const check = () => {
-      if (this.options.identity() !== identity) throw Error('The account or computer changed.');
+      if (this.options.identity() !== identity) throw Error('The account or computer changed. Attach the file again on the current computer.');
     };
     try {
       check();
       const proof = await this.session(identity, endpoint);
       check();
+      if (this.options.available?.(route) === false) return;
       const response = await (this.options.fetch ?? fetch)(
         `http://127.0.0.1:${endpoint.port}/attachments/${route}`,
         {

@@ -13,6 +13,7 @@ import { conversationView, createConversationProjector, insertConversationOverla
 import { ArchiveDoctor } from './archiveDoctor.js';
 import { RecoveryRead } from './recoveryRead.js';
 import { ImageUploads } from './imageUploads.js';
+import { AttachmentConnectionError } from './attachmentUpload.js';
 import { DocumentUploads } from './documentUploads.js';
 import { UploadedDocumentSchema, type UploadedDocument } from './documentTypes.js';
 import { McpInventoryCache } from './mcpInventory.js';
@@ -62,23 +63,44 @@ export class RemoteWorkbench {
   private identity?: string;
   /** What the computer last said it supports, for messages saved while it is away. */
   private knownFeatures?: string[];
-  private documentUploads = new DocumentUploads(() => this.closed ? undefined : this.identity,
+  private documentUploads = new DocumentUploads(() => this.attachmentIdentity,
     command => this.uploadAttachment(command));
-  private imageUploads = new ImageUploads(() => this.closed ? undefined : this.identity,
+  private imageUploads = new ImageUploads(() => this.attachmentIdentity,
     command => this.uploadAttachment(command));
-  private async uploadAttachment(command: FileUploadCommand) {
-    if (!this.ready || !this.online || this.connection.view.presence?.readOnly !== false)
-      throw new Error('The connection changed. Reconnect before uploading.');
-    const epoch = this.epoch, computerId = this.connection.view.presence.computer?.id;
-    if (computerId && this.connection.view.presence.runtime?.features.includes('chat-attachments')) {
-      const local = await this.connection.uploadLocalAttachment?.(computerId, command);
-      if (epoch !== this.epoch || !this.ready || this.connection.view.presence?.readOnly !== false)
-        throw new Error('The connection changed. Reconnect before uploading.');
-      if (local) return local;
+  private async uploadAttachment(command: FileUploadCommand): Promise<FileUploadReceipt> {
+    const identity = this.attachmentIdentity, epoch = this.epoch;
+    const assertIdentity = () => {
+      if (!identity || epoch !== this.epoch || this.attachmentIdentity !== identity)
+        throw new Error('The account or computer changed. Your message was not sent. Attach the file again on the current computer.');
+    };
+    const assertAvailable = () => {
+      assertIdentity();
+      if (!this.online) throw new AttachmentConnectionError();
+      if (!this.ready) throw new Error('Wait for your computer to finish updating, then try Send again.');
+      if (this.connection.view.presence?.readOnly !== false)
+        throw new Error('Use your computer on this device, then try Send again. Your message was not sent.');
+    };
+    assertAvailable();
+    const presence = this.connection.view.presence;
+    const computerId = presence?.computer?.id;
+    try {
+      if (computerId && presence?.runtime?.features.includes('chat-attachments')) {
+        const local = await this.connection.uploadLocalAttachment?.(computerId, command);
+        assertIdentity();
+        if (local) return local;
+        assertAvailable();
+      }
+      const response = await this.request({ id: uuidv7(), kind: 'file-upload', command });
+      assertIdentity();
+      if (response.kind !== 'file-upload') throw new Error('Unexpected attachment upload response.');
+      return response.receipt;
+    } catch (error) {
+      assertIdentity();
+      if (!this.online || error instanceof RoomRequestTimeoutError ||
+        (error instanceof Error && ['Connection interrupted.', 'Connection timed out.'].includes(error.message)))
+        throw new AttachmentConnectionError(error, error instanceof RoomRequestTimeoutError && this.online);
+      throw error;
     }
-    const response = await this.request({ id: uuidv7(), kind: 'file-upload', command });
-    if (response.kind !== 'file-upload') throw new Error('Unexpected attachment upload response.');
-    return response.receipt;
   }
   private epoch = 0;
   private mcp = new McpInventoryCache(() => this.publish());
@@ -232,7 +254,9 @@ export class RemoteWorkbench {
     const view = this.connection.view;
     const identity = view.auth === 'signed-in' && view.account && view.presence?.computer
       ? JSON.stringify([view.account.id, view.presence.computer.id]) : undefined;
-    if (view.auth !== 'signed-in' || (identity && identity !== this.identity)) {
+    const previousAccount = this.identity && (JSON.parse(this.identity) as string[])[0];
+    if (view.auth !== 'signed-in' || (previousAccount && previousAccount !== view.account?.id) ||
+      (identity && identity !== this.identity)) {
       this.clearRecovery();
       for (const attempt of this.archiveAttempts.values()) attempt.doctor?.close();
       this.archiveAttempts.clear(); this.archiving.clear();
@@ -697,8 +721,11 @@ export class RemoteWorkbench {
     if (!this.online) throw new Error('Your computer is unavailable. Your request has not been sent.');
     if (this.connection.view.presence?.readOnly !== false)
       throw new Error(CONTROL_UNAVAILABLE_MESSAGE);
-    if (entry && this.archiving.has(entry)) throw new Error('This worktree is being archived.');
-    if (entry && !entry.workspace.writable) throw new Error('This checkout is unavailable for changes. Create a worktree or enable Main checkout coding on your computer.');
+    if (entry) this.requireWritableCheckout(entry);
+  }
+  private requireWritableCheckout(entry: Conversation): void {
+    if (this.archiving.has(entry)) throw new Error('This worktree is being archived.');
+    if (!entry.workspace.writable) throw new Error('This checkout is unavailable for changes. Create a worktree or enable Main checkout coding on your computer.');
   }
   private get steeringAvailable(): boolean {
     const features = this.connection.view.presence?.runtime?.features;
@@ -1366,9 +1393,9 @@ export class RemoteWorkbench {
       return;
     }
     else if (method === 'stageDocument') {
-      this.requireControl(entry);
-      if (!this.ready || !this.connection.view.presence?.runtime?.features.includes('file-upload'))
-        throw new Error('Connect to an updated computer to attach files over 10 MB.');
+      this.requireWritableCheckout(entry);
+      if (!this.knownFeatures?.includes('file-upload'))
+        throw new Error('Connect to an updated computer to attach files.');
       return this.documentUploads.stage(args.command as import('./documentTypes.js').DocumentStageCommand);
     }
     else if (method === 'olderHistory') await this.history(entry, true);

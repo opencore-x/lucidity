@@ -6,15 +6,38 @@ import {
   type FileUploadReceipt,
 } from '@lucidity/shared';
 
-/** Ordered, bounded batches. Drain failures before a retry asks for the stored offset. */
-export async function uploadAttachment(
-  metadata: FileUploadMetadata,
-  io: {
-    request(command: FileUploadCommand): Promise<FileUploadReceipt>;
-    read(offset: number, length: number): Buffer;
-    assertActive(): void;
+export class AttachmentConnectionError extends Error {
+  constructor(cause?: unknown, responseTimedOut = false) {
+    const problem = responseTimedOut ? 'Your computer did not confirm the upload.' : 'Connection dropped during the upload.';
+    super(`${problem} Your message was not sent. Try Send again once your computer reconnects.`, { cause });
   }
-): Promise<void> {
+}
+
+export async function retryAttachmentTransfer<T>(transfer: () => Promise<T>): Promise<T> {
+  const delays = [500, 1500];
+  for (let attempt = 0; ; attempt++) {
+    try {
+      return await transfer();
+    } catch (error) {
+      const delay = delays[attempt];
+      if (!(error instanceof AttachmentConnectionError) || delay === undefined) throw error;
+      await new Promise(resolve => setTimeout(resolve, delay));
+    }
+  }
+}
+
+interface UploadIO {
+  request(command: FileUploadCommand): Promise<FileUploadReceipt>;
+  read(offset: number, length: number): Buffer;
+  assertActive(): void;
+}
+
+/** Resume from the stored offset after the last batch's pending requests drain. */
+export function uploadAttachment(metadata: FileUploadMetadata, io: UploadIO): Promise<void> {
+  return retryAttachmentTransfer(() => uploadFromStoredOffset(metadata, io));
+}
+
+async function uploadFromStoredOffset(metadata: FileUploadMetadata, io: UploadIO): Promise<void> {
   const request = async (command: FileUploadCommand) => {
     io.assertActive();
     const receipt = FileUploadReceiptSchema.parse(await io.request(command));
