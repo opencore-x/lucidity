@@ -25,10 +25,10 @@ function sinceOf(value: string): string {
 }
 
 function credentials(): { apiKey: string; apiUrl: string } {
-  if (process.env.LUCIDITY_API_KEY) return { apiKey: process.env.LUCIDITY_API_KEY, apiUrl: process.env.LUCIDITY_API_URL ?? 'https://api.lucidity.my' };
+  if (process.env.LUCIDITY_API_KEY) return { apiKey: process.env.LUCIDITY_API_KEY, apiUrl: process.env.LUCIDITY_API_URL ?? 'https://api.lucidity.build' };
   const config = JSON.parse(readFileSync(join(homedir(), '.lucidity', 'config.json'), 'utf8')) as { apiKey?: string; apiUrl?: string };
   if (!config.apiKey) throw new Error('No API key: set LUCIDITY_API_KEY or pair the daemon (~/.lucidity/config.json).');
-  return { apiKey: config.apiKey, apiUrl: config.apiUrl ?? 'https://api.lucidity.my' };
+  return { apiKey: config.apiKey, apiUrl: config.apiUrl ?? 'https://api.lucidity.build' };
 }
 
 const { apiKey, apiUrl } = credentials();
