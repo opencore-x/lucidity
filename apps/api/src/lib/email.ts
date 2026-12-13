@@ -16,7 +16,7 @@
 import { PAIRING_WEB_ORIGIN } from '@lucidity/shared';
 
 const API_KEY = process.env['RESEND_API_KEY'];
-const FROM = process.env['RESEND_FROM'] ?? 'Lucidity <invites@lucidity.my>';
+const FROM = process.env['RESEND_FROM'] ?? 'Lucidity <invites@lucidity.build>';
 
 /**
  * Where an invite link points.
@@ -27,8 +27,7 @@ const FROM = process.env['RESEND_FROM'] ?? 'Lucidity <invites@lucidity.my>';
  *
  * Defaults to the public site, which proxies to this API and serves `/invite/:token`
  * (see `routes/inviteLanding.ts`). Links already sent to `api.lucidity.my` keep working
- * because that host reaches the same API. The sender stays on lucidity.my below, since
- * that is the domain Resend has verified.
+ * because that host reaches the same API.
  */
 export const APP_URL = process.env['APP_URL'] ?? PAIRING_WEB_ORIGIN;
 
