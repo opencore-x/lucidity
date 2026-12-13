@@ -7,6 +7,7 @@ import { ProviderAccountService, nativeAccountDriver } from './providerAccounts/
 import { ClaudeTokenVault } from './providerAccounts/claudeToken.js';
 import { createSecretStore } from './providerAccounts/secretStore.js';
 import { AccountExecutor } from './providerAccounts/executor.js';
+import { ModelCatalog } from './models/modelCatalog.js';
 import { AttachmentStore } from './attachments/store.js';
 import { attachmentInUse, startAttachmentCleanup } from './attachments/cleanup.js';
 import { AttachmentSessions } from './attachments/sessions.js';
@@ -231,13 +232,16 @@ async function main(): Promise<void> {
   const claudeToken = new ClaudeTokenVault(createSecretStore(CONFIG_DIR), (id, token) => { if (id === 'current') config.oauthToken = token; });
   await claudeToken.load(accountStore.view().accounts.filter(a => a.provider === 'claude').map(a => a.id)).catch(error => console.warn('[daemon] could not read the stored Claude token:', error instanceof Error ? error.message : error));
   const accountService = new ProviderAccountService(accountStore, nativeAccountDriver(() => config.oauthToken), (provider, id) => providers[provider].reset(id), claudeToken);
+  const modelCatalog = new ModelCatalog({ file: join(CONFIG_DIR, 'model-catalog.json'),
+    onError: (key, error) => console.warn('[models]', key, error instanceof Error ? error.message : error) });
   const accountExecutor = (provider: 'claude' | 'codex'): AccountExecutor => new AccountExecutor(provider, accountStore,
     id => new HealthAwareExecutor(new OwnedExecutor(new RecoveryExecutor(
       provider === 'claude' ? new ClaudeAgentExecutor({ ...sessionOptions(provider), ...(id === 'current' ? { oauthToken: config.oauthToken } : { configDirectory: accountStore.directory(provider, id), oauthToken: claudeToken.get(id) }) })
         : new CodexExecutor({ ...sessionOptions(provider), ...(id === 'current' ? {} : { home: accountStore.directory(provider, id) }) }),
       provider, turnLogs?.runtime), provider, ownership)),
-    id => accountService.verify(provider, id), id => accountService.signingIn(provider, id));
+    id => accountService.verify(provider, id), id => accountService.signingIn(provider, id), { cache: modelCatalog });
   const providers = { claude: accountExecutor('claude'), codex: accountExecutor('codex') };
+  for (const provider of Object.values(providers)) provider.warmModels();
   const controls = new AgentControls(Object.values(providers), event =>
     console.info('[steering]', JSON.stringify(event)));
   const fallbackOptions = { fallbackContext: (input: import('@lucidity/runtime').ExecutorRunInput) =>
