@@ -17,7 +17,7 @@ const profile = await mkdtemp(path.join(output, 'browser-'));
 const uploadedFiles = new AttachmentStore(path.join(profile, 'uploads'), { previews: false });
 const clients = new Set();
 let receive;
-let rejectSend = false;
+let rejectSend = false, rejectUpload = false;
 let holdAcceptance = false, confirmSend;
 let holdStartup = false, startSend;
 const sent = [], attempted = [];
@@ -89,7 +89,10 @@ connection.client = { watchTurn() {}, unwatchTurn() {}, send(request) {
   };
   if (holdAcceptance) confirmSend = confirm; else confirm();
 }, async request(request) {
-  if (request.kind === 'file-upload') return { kind: 'file-upload', receipt: await uploadedFiles.command(request.command) };
+  if (request.kind === 'file-upload') {
+    if (rejectUpload) throw Error('Connection interrupted.');
+    return { kind: 'file-upload', receipt: await uploadedFiles.command(request.command) };
+  }
   if (request.kind === 'mcp-status') return new Promise((resolve, reject) => mcpRequests.push({ request,
     resolve: servers => resolve({ kind: 'mcp-status', provider: request.provider, servers }), reject }));
   if (request.kind === 'workspace-io') {
@@ -1485,10 +1488,21 @@ try {
   await call('Input.insertText', { text: 'Review this presentation' });
   const presentation = path.join(output, 'All Model PCB & Meter Detail.ppt');
   await writeFile(presentation, Buffer.alloc(11 * 1024 * 1024, 0x61));
-  await drop([presentation]);
-  await until(() => evaluate(`document.querySelector('.composer-editor [data-attachment-kind="file"]')?.textContent.includes('All Model PCB')`));
-  await until(async () => !(await measure()).disabled);
+  rejectUpload = true;
   const beforeDocument = sent.length;
+  await drop([presentation]);
+  const fileChip = () => evaluate(`document.querySelector('.composer-editor [data-attachment-kind="file"]')?.textContent.includes('All Model PCB')`);
+  await until(fileChip);
+  await until(async () => !(await measure()).disabled);
+  await until(() => evaluate(`document.body.textContent.includes('Connection dropped during the upload. Your message was not sent.')`));
+  const documentDraft = (await measure()).draft;
+  assert.equal(documentDraft.trim(), 'Review this presentation');
+  await evaluate(`document.querySelector('.send-button').click()`);
+  await until(async () => (await measure()).draft === '');
+  await until(async () => (await measure()).draft === documentDraft && await fileChip());
+  assert.equal(sent.length, beforeDocument, 'a failed upload restores the draft and never dispatches it');
+  rejectUpload = false;
+  await until(async () => !(await measure()).disabled);
   await evaluate(`document.querySelector('.send-button').click()`);
   await until(() => sent.length > beforeDocument);
   const documentRequest = sent.at(-1);
@@ -1500,7 +1514,7 @@ try {
   assert.ok(JSON.stringify(documentRequest).length < 2000);
   await until(async () => (await measure()).draft === '');
   assert.equal(await evaluate(`document.querySelector('.composer-editor [data-attachment-kind="file"]')`), null);
-  console.log('PASS: an 11 MB PowerPoint dropped into the real renderer uploads in chunks and sends a small verified reference.');
+  console.log('PASS: a failed 11 MB document upload keeps the file and text in the composer, then Send retries and sends a small verified reference.');
 
   const beforeDoctor = sent.length;
   let repair;

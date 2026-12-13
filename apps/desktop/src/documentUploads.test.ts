@@ -7,7 +7,7 @@ import { FILE_UPLOAD_MAX_CHUNK_BYTES, type FileUploadCommand } from '@lucidity/s
 import { AttachmentStore } from '../../daemon/src/attachments/store.js';
 import { AttachmentConnectionError } from './attachmentUpload.js';
 import { DocumentUploads } from './documentUploads.js';
-import { prepareComposerFile, uploadComposerFile, isUploadedDocument } from '../renderer/composerFiles.js';
+import { uploadComposerFile } from '../renderer/composerFiles.js';
 
 test('an 11 MB PowerPoint resumes lost chunk and finish receipts and sends only a verified reference', async t => {
   const root = await mkdtemp(join(tmpdir(), 'desktop-documents-'));
@@ -23,8 +23,7 @@ test('an 11 MB PowerPoint resumes lost chunk and finish receipts and sends only 
   });
   const bytes = Buffer.alloc(11 * 1024 * 1024, 0x61);
   const file = new File([bytes], 'All Model PCB & Meter Detail.ppt', { type: 'application/vnd.ms-powerpoint' });
-  const prepared = await prepareComposerFile(file, file => uploadComposerFile(file, command => uploads.stage(command)));
-  assert.ok(isUploadedDocument(prepared));
+  const prepared = await uploadComposerFile(file, command => uploads.stage(command));
   assert.ok(JSON.stringify(prepared).length < 1000);
   assert.deepEqual(await readFile(join(root, prepared.fileId, 'content.ppt')), bytes);
   assert.equal(commands.filter(command => command.action === 'start').length, 3);
