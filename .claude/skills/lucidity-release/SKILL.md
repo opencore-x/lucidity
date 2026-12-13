@@ -11,7 +11,10 @@ that release. Mobile EAS builds only run when asked for in that message.
 
 ## Ground rules
 
-- Mac builds run on the Mac mini only. Stop heavy work below 10 GB free disk.
+- Mac builds run on the Mac mini only. Stop heavy work below 10 GB free disk. A
+  batch that touches mobile or shared source also runs the keyboard iOS check on
+  the Mac mini (about 10 GB free, 30 to 60 minutes), so keep other builds off it
+  until Prerelease is green.
 - Never squash. Feature PRs rebase-merge into `dev`; `main` only moves through
   `node scripts/prerelease/promote.mjs PR_NUMBER` after **Prerelease approval**
   passes for that exact candidate. A changed source, version or base needs a new run.
@@ -27,19 +30,36 @@ that release. Mobile EAS builds only run when asked for in that message.
 2. **Promote** with `promote.mjs`. Then sync `main` back into `dev` with a PR.
    The repo deletes merged head branches, so check `git ls-remote --heads origin main`
    after the sync and recreate `main` at the sync PR's head SHA if it is gone.
-3. **API** deploys itself from `main` (`api-deploy.yml`). Watch the run to green.
+3. **API** deploys itself from `main` (`api-deploy.yml`). Watch the run to green
+   before step 4: the new daemon calls API routes the old API lacks.
    See [API deployment](../../../docs/api-deployment.md).
 4. **npm and daemon**: `gh workflow run npm-package.yml --ref main -f publish=true -f version=X.Y.Z`.
-   No local `npm login` is needed. See [npm release](../../../docs/npm-release.md)
+   No local `npm login` is needed. The run goes green a few minutes before
+   `npm view` shows the version, so poll before calling it failed. See [npm release](../../../docs/npm-release.md)
    and [automation handoff](../../../docs/release-automation-handoff.md).
-5. **Desktop installers.** Build the daemon setup payload from a daemon version the
-   catalog will list, sign it on the Mac, then build the installers with it. Sign
-   the next catalog sequence listing the daemon and every new release ID
-   (`scripts/sign-update-catalog.mjs`) and upload it. Only then publish the GitHub
-   release (Mac) and replace `tester-win32-x64.yml` last (Windows tester). The website
-   and auto-update both follow those, so publishing earlier hands out installers
-   whose setup the catalog rejects. See [desktop distribution](../../../docs/desktop-distribution.md)
+5. **Desktop installers.** The order is daemon archive, payload, installers,
+   upload the archives, catalog, then publish. Details in [desktop distribution](../../../docs/desktop-distribution.md)
    and [daemon updates](../../../docs/daemon-updates.md#assemble-the-desktop-setup-payload).
+   - Build the managed daemon archive from the promoted commit (`npm run pack:npm -- --managed`),
+     then prepare the runtime on each target OS and build the setup payload with the
+     Node that will ship. The Mac payload is signed on the Mac. The managed archive is
+     not the npm tarball and is never published to npm; the catalog's runtime archives
+     are what clients download.
+   - Package each installer with `LUCIDITY_DAEMON_SETUP_PAYLOAD` set (the packager
+     refuses without it). Check the release ID ends in `-setup-<digest>`. The archive
+     host (`api.lucidity.my` today) is baked into the installers, so pick it before
+     building. Mac installers are signed and notarized; Windows is the unsigned tester.
+   - Upload the runtime archives to the update host, fetch each back with redirects
+     off and compare the SHA-512. Then sign the next catalog sequence with
+     `scripts/sign-update-catalog.mjs` (previous catalog, keys, artifact map), keeping
+     existing entries and adding the daemon and every new release ID, and replace
+     `catalogs/internal.json` last. See [direct downloads](../../../infra/daemon-updates/README.md).
+   - Only then publish. Create the GitHub release as a draft, upload the big files one
+     at a time (a 500 MB asset can time out with a 408, retry it alone), verify size and
+     digest, publish as Latest. Windows: versioned installer first, then replace
+     `tester-win32-x64.yml` last, release stays a prerelease. The website and
+     auto-update both follow those, so publishing earlier hands out installers whose
+     setup the catalog rejects.
 6. **Mobile** uses the guarded scripts in the development workflow, never raw EAS.
 
 ## Done means checked
@@ -50,8 +70,8 @@ not checked. "Merged to main" is not released.
 ```sh
 gh run list -w "Deploy API" -L 3                 # success on the main head SHA
 npm view @opencorelabs/lucidity version          # the new version
-curl -s https://api.lucidity.build/computer-releases/catalogs/internal.json \
-  | python3 -c "import json,sys,base64;p=json.loads(base64.b64decode(json.load(sys.stdin)['payload']));print(p['sequence'],[d['artifact']['version'] for d in p['daemons']])"
+curl -s https://api.lucidity.my/computer-releases/catalogs/internal.json \
+  | python3 -c "import json,sys,base64;p=json.loads(base64.b64decode(json.load(sys.stdin)['payload']));print(p['sequence'],[c['id'] for c in p['clients']],[d['artifact']['version'] for d in p['daemons']])"
 gh release view desktop-vX.Y.Z -R opencore-x/lucidity-releases   # assets present, marked Latest
 curl -s https://lucidity.build/ | grep -oE 'Lucidity-[A-Za-z]+-[0-9.]+-[a-z0-9-]+\.(dmg|exe)' | sort -u
 ```
@@ -66,5 +86,7 @@ link as a failure. Also hit one route or page that only the new API serves.
   install script prunes old releases; if it still fails, someone with host access
   checks `df -h` and `du -sh /opt/apps/lucidity-api/releases/*`.
 - **Every Actions job fails in seconds:** GitHub billing. It is a blocker, not a pass.
+- **Uploads to GitHub return 408:** the uplink is slow. One file at a time, retry
+  with backoff, and never publish a partial release.
 - **A failed deploy after promotion:** re-run it on `main` once the cause is fixed.
   Do not report the release as done in the meantime.
