@@ -92,6 +92,9 @@ export const AgentMessageCommandSchema = z.discriminatedUnion('action', [
     limit: z.number().int().min(1).max(20).default(10),
     offset: z.number().int().min(0).max(10000).default(0) }),
   AgentMessageSchema.omit({ dispatch: true }).extend({ action: z.literal('send'), requestId: z.uuidv7(),
+    /** Exactly one of targetId or workerId names the recipient; the daemon checks that and resolves workerId. */
+    targetId: agentId.optional(),
+    workerId: z.string().uuid().optional(),
     /** Inject into the target's running turn instead of queueing behind it. Without one it queues as usual. */
     steer: z.boolean().optional(),
     /** Start batch mode in the target conversation until its queue empties. */

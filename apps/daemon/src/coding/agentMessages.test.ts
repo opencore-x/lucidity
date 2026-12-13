@@ -487,6 +487,25 @@ test('list_agents reports shortName and filters by name, returning every match',
   assert.equal(paged.agents.length, 2); assert.equal(paged.nextOffset, 2);
 });
 
+test('send accepts worker_id in place of target_id and rejects missing, double, unknown ones', async t => {
+  const f = fixture(t), workerId = uuidv7();
+  f.logs.runtime.set('workers', workerId, { workerId, workspaceId: workerId, repoId: 'one/app', conversationId: JSON.stringify(['code', 'one/app', workerId]),
+    title: 'Worktree 9', shortName: 'Worktree 9', state: 'ready', path: f.repos[0]!.path, branch: 'dev',
+    createdAt: new Date().toISOString(), updatedAt: new Date().toISOString() });
+  const { targetId: _drop, ...bare } = f.send;
+  const list = await f.service.command({ action: 'list', sourceId: f.ids[0] }) as any;
+  const agentId = list.agents.find((agent: any) => agent.workerId === workerId).id;
+  await assert.rejects(f.service.command(bare), /exactly one of target_id or worker_id/);
+  await assert.rejects(f.service.command({ ...bare, targetId: agentId, workerId }), /exactly one of target_id or worker_id/);
+  await assert.rejects(f.service.command({ ...bare, workerId: uuidv7() }), /No agent has worker_id/);
+  const receipt = await f.service.command({ ...bare, workerId }) as any;
+  assert.equal(receipt.status, 'queued');
+  await until(() => f.logs.read(bare.requestId).terminated);
+  assert.equal(f.calls[0]!.workerId, workerId);
+  const retry = await f.service.command({ ...bare, targetId: agentId }) as any;
+  assert.equal(retry.requestId, bare.requestId, 'a retry by agent id is the same message');
+});
+
 test('busy target queues one attributed turn, survives restart, and returns the linked reply', async t => {
   const f = fixture(t);
   const busy = { ...f.requests[1]!, id: uuidv7(), prompt: 'Active work' };
