@@ -11,6 +11,17 @@ root=$(pwd -P)
 archive="$root/incoming/$revision-$upload.tar.gz"
 printf '%s  %s\n' "$digest" "$archive" | sha256sum --check --status
 mkdir -p releases
+# Each release carries its own node_modules, so unpruned releases fill the disk (failed deploy of 165fd61e).
+# Keep the serving release, the one being installed and the two newest others for rollback.
+serving=$(sed -n 's/^API_RELEASE_DIR=//p' compose.env 2>/dev/null || true)
+kept=0
+for old in $(ls -1dt "$root"/releases/* 2>/dev/null); do
+  [[ "$old" =~ /releases/[a-f0-9]{40}$ ]] || continue
+  [[ "$old" == "$serving" || "$old" == "$root/releases/$revision" ]] && continue
+  if (( kept < 2 )); then kept=$((kept + 1)); continue; fi
+  rm -rf -- "$old"
+done
+find releases -mindepth 1 -maxdepth 1 -name '.incoming-*' -mmin +60 -exec rm -rf -- {} +
 stage=$(mktemp -d "$root/releases/.incoming-XXXXXX")
 trap 'rm -rf "$stage"; rm -f "$archive"' EXIT
 tar -xzf "$archive" -C "$stage" --no-same-owner
