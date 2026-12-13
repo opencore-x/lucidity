@@ -107,6 +107,13 @@ The 22 November Devices refinement found that the standalone fixture omitted the
 
 The 17 November repository-request review found that a two-line queue clamp also clipped the avatar and sender row. Keep identity above the clamped prompt, and suppress an internal pasted-text preview when the approved message already supplies the complete text. The [request browser check](../apps/desktop/scripts/repository-requests-check.mjs) measures the two-line body below its identity and checks that approved prompts cannot be edited. Mobile layout previews must load the app fonts and clearly identify any native-control stand-ins; they do not establish native touch, keyboard or accessibility acceptance.
 
+Agent handoffs also need a body disclosure after they leave the queue. Keep the
+owner/avatar and source metadata outside the ten-line transcript preview on both
+platforms, measure native wrapping rather than relying on character count, and
+retain the full text for copying. Use the durable request creation time for relative
+timestamps so reconnecting does not make an old message appear new. Legacy linked
+replies can lack trusted sender metadata; do not reconstruct identity from their prose.
+
 ## Match parsed Markdown blocks to native renderers
 
 The 11 November mobile report showed an entire table missing between two visible

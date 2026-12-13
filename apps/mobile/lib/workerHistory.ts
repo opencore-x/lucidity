@@ -14,7 +14,7 @@ export function workerRunMessages(
 ): AskMessage[] {
   if (run.linkedCompletion) {
     const text = run.frames.at(-1)?.text;
-    return typeof text === 'string' ? [{ id: `${run.requestId}:handoff-completion`, role: 'lucid', text, state: 'done' }] : [];
+    return typeof text === 'string' ? [{ id: `${run.requestId}:handoff-completion`, role: 'lucid', requestId: run.requestId, linkedAgentReply: true, text, state: 'done' }] : [];
   }
   const at = cached.findIndex(
     (m) => m.role === 'lucid' && m.requestId === run.requestId,
@@ -23,7 +23,7 @@ export function workerRunMessages(
   let question = cached.find((m) => m.role === 'user' && m.requestId === run.requestId) ??
     (at > 0 && cached[at - 1]?.role === 'user' ? cached[at - 1] : undefined) ??
     { id: `${run.requestId}:user`, requestId: run.requestId, role: 'user' as const, text: run.prompt };
-  if (run.agentHandoff) question = { ...question, text: run.agentHandoff.message, agentHandoff: run.agentHandoff };
+  if (run.agentHandoff) question = { ...question, requestId: run.requestId, text: run.agentHandoff.message, agentHandoff: run.agentHandoff };
   if (run.attachments) question = { ...question, attachments: run.attachments.reduce(withAttachment, question.attachments ?? []), images: undefined };
   const terminal = run.frames.at(-1);
   if (terminal?.type === 'cancelled' && terminal.queueAction === 'cancel') return [];
