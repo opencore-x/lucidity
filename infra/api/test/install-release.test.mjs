@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, rmSync, existsSync, realpathSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, rmSync, existsSync, realpathSync, utimesSync } from 'node:fs';
 import { createHash } from 'node:crypto';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
@@ -62,4 +62,27 @@ test('wrong source revision and tampered package contents cannot reach deploymen
   writeFileSync(join(tampered.stage, 'infra/api/deploy.sh'), 'exit 0');
   assert.notEqual(tampered.run(tampered.pack()).status, 0);
   assert.equal(existsSync(join(tampered.root, 'deployed')), false);
+});
+
+test('installing prunes old releases but keeps the serving one and two for rollback', t => {
+  const f = fixture(t);
+  const releases = join(f.root, 'releases');
+  const old = ['1', '2', '3', '4', '5'].map(c => join(releases, c.repeat(40)));
+  old.forEach((dir, i) => {
+    mkdirSync(dir, { recursive: true });
+    const when = new Date(Date.UTC(2026, 0, 1 + i));
+    utimesSync(dir, when, when);
+  });
+  writeFileSync(join(f.root, 'compose.env'), `API_RELEASE_DIR=${old[0]}\nAPI_ENTRY_POINT=apps/api/dist/index.js\n`);
+  const stale = join(releases, '.incoming-stale');
+  const fresh = join(releases, '.incoming-fresh');
+  mkdirSync(stale);
+  mkdirSync(fresh);
+  utimesSync(stale, new Date(Date.now() - 2 * 3600e3), new Date(Date.now() - 2 * 3600e3));
+  const result = f.run(f.pack());
+  assert.equal(result.status, 0, result.stderr);
+  assert.deepEqual(old.map(existsSync), [true, false, false, true, true]);
+  assert.equal(existsSync(join(releases, revision)), true);
+  assert.equal(existsSync(stale), false);
+  assert.equal(existsSync(fresh), true);
 });
