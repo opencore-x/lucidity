@@ -39,8 +39,9 @@ computer-releases/
 
 The version is illustrative. Use the exact approved release declaration and
 platform matrix. Plan archive URLs as
-`https://api.lucidity.my/computer-releases/VERSION/lucidity-VERSION-PLATFORM.tgz`
-before packing. Bootstrap feeds use the corresponding `catalogs/CHANNEL.json`.
+`https://api.lucidity.build/computer-releases/VERSION/lucidity-VERSION-PLATFORM.tgz`
+before packing (`api.lucidity.build` imports the same file as a `handle /computer-releases/*`
+block). Versions already in the catalog keep their `api.lucidity.my` URLs. Bootstrap feeds use the corresponding `catalogs/CHANNEL.json`.
 Keep source archives, artifact-path maps, build reports and private signing keys
 outside this directory. The route serves only platform archives and the three
 named catalogs; directory listings and other filenames return 404. Catalogs and

@@ -66,6 +66,13 @@ not establish authenticated pairing, background service/reboot, N-to-N+1 upgrade
 company-network, physical Intel or Windows acceptance.
 
 The configured feed is `https://api.lucidity.my/computer-releases/catalogs/internal.json`.
+`api.lucidity.build` serves the same catalogs and archives, but setup payloads keep the
+`.my` feed for now. A bootstrap refuses a changed `feedUrl` (`prepareUpdateBootstrap` and
+`validateChange` in `bootstrapUpgrade.ts` compare it exactly), so moving existing installs
+needs a daemon change that treats both names as one feed. A payload's `release` must also
+equal the catalog entry for that version, archive URL included, so never rewrite the
+URLs of versions already in the catalog. New versions may use `.build` archive URLs as long
+as the payload and the catalog carry the same ones.
 Its hosting route is now enabled on the existing DigitalOcean server using
 `e436c11b` plus cache fix `cfb22972`; the public directory remains empty and the
 catalog still returns 404. Caddy validation, isolated route/cache tests and live
