@@ -25,7 +25,7 @@ test('local feature checks retain API units and promotion retains integration ch
   assert.doesNotMatch(promotion, /test:unit/);
 });
 test('dev runs no automatic CI; promotion retains package and native gates', () => {
-  for (const file of ['ci', 'api-package', 'powersync', 'mobile-sync-pilot', 'watch-capture', 'code-keyboard', 'desktop-package']) {
+  for (const file of ['ci', 'api-package', 'powersync', 'mobile-sync-pilot', 'watch-capture', 'desktop-package']) {
     const workflow = readFileSync(`.github/workflows/${file}.yml`, 'utf8');
     assert.match(workflow, /  workflow_call:/);
     assert.match(workflow, /  workflow_dispatch:/);
@@ -38,7 +38,7 @@ test('dev runs no automatic CI; promotion retains package and native gates', () 
   assert.match(release, /name: Prerelease approval\n    if: always\(\)/);
   assert.match(release, /uses: \.\/\.github\/workflows\/ci.yml/);
   assert.match(release, /desktop:\n    needs: plan\n    if: needs.plan.outputs.desktop == 'true'\n    uses: \.\/\.github\/workflows\/desktop-package.yml/);
-  assert.match(release, /needs: \[plan, verify, api, sync, pilot, watch, keyboard, desktop\]/);
+  assert.match(release, /needs: \[plan, verify, api, sync, pilot, watch, desktop\]/);
   assert.doesNotMatch(readFileSync('.github/workflows/api-deploy.yml', 'utf8'), /  pull_request:|build-release.sh/);
 });
 
