@@ -7,6 +7,55 @@ const windowsIcon = '<svg aria-hidden="true" width="20" height="20" viewBox="0 0
 const macSilicon = `${releases}/desktop-v0.5.1/Lucidity-Code-0.5.1-darwin-arm64.dmg`;
 const macIntel = `${releases}/desktop-v0.5.1/Lucidity-Code-0.5.1-darwin-x64.dmg`;
 const windowsDownload = `${releases}/windows-tester/Lucidity-Build-0.5.1-windows-x64.exe`;
+
+type Installers = { macSilicon: string; macIntel: string; windows: string };
+// The shipped links are the fallback until the release feeds answer, and whenever they fail.
+let installers: Installers = { macSilicon, macIntel, windows: windowsDownload };
+const macDmg = new RegExp(`^${releases.replaceAll('.', '\\.')}/desktop-v(\\d+\\.\\d+\\.\\d+)/Lucidity-Code-\\1-darwin-(arm64|x64)\\.dmg$`);
+const windowsExe = /^path: (Lucidity-Build-\d+\.\d+\.\d+-windows-x64\.exe)$/m;
+
+async function feed(fetchImpl: typeof fetch, url: string): Promise<string> {
+  const response = await fetchImpl(url, { signal: AbortSignal.timeout(10_000) });
+  if (!response.ok) throw new Error(`${url} answered ${response.status}`);
+  return response.text();
+}
+
+// Mac follows the release GitHub marks Latest, Windows the tester update feed, so the
+// website offers the same installers the apps update to.
+export async function refreshLatestInstallers(fetchImpl: typeof fetch = fetch): Promise<Installers> {
+  const [mac, windows] = await Promise.allSettled([
+    feed(fetchImpl, `${releases.replace(/\/download$/, '')}/latest/download/downloads.json`).then(text => {
+      const downloads = (JSON.parse(text) as { downloads?: { platform?: string; arch?: string; url?: string }[] }).downloads ?? [];
+      const url = (arch: string) => downloads.find(d => d.platform === 'macos' && d.arch === arch)?.url ?? '';
+      const [silicon, intel] = [url('arm64'), url('x64')];
+      const [a, b] = [macDmg.exec(silicon), macDmg.exec(intel)];
+      if (!a || !b || a[2] !== 'arm64' || b[2] !== 'x64' || a[1] !== b[1]) throw new Error('downloads.json has no matching Mac installers');
+      return { macSilicon: silicon, macIntel: intel };
+    }),
+    feed(fetchImpl, `${releases}/windows-tester/tester-win32-x64.yml`).then(text => {
+      const file = windowsExe.exec(text)?.[1];
+      if (!file) throw new Error('tester-win32-x64.yml names no Windows installer');
+      return { windows: `${releases}/windows-tester/${file}` };
+    }),
+  ]);
+  for (const result of [mac, windows]) {
+    if (result.status === 'fulfilled') installers = { ...installers, ...result.value };
+    else console.warn('[downloads] keeping current installer links:', (result.reason as Error).message);
+  }
+  return installers;
+}
+
+export function keepInstallersLatest(intervalMs = 5 * 60_000): () => void {
+  const refresh = () => void refreshLatestInstallers().catch(() => undefined);
+  refresh();
+  const timer = setInterval(refresh, intervalMs);
+  timer.unref();
+  return () => clearInterval(timer);
+}
+
+export function resetInstallersForTest(): void {
+  installers = { macSilicon, macIntel, windows: windowsDownload };
+}
 const downloadIcon = '<svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M12 3v12m-5-5 5 5 5-5M4 16v5h16v-5"/></svg>';
 const styles = readFileSync(new URL('../../assets/desktop-downloads.css', import.meta.url), 'utf8');
 const script = readFileSync(new URL('../../assets/desktop-downloads.js', import.meta.url), 'utf8');
@@ -16,14 +65,16 @@ export function desktopDownloadAssets(nonce: string): string {
 }
 
 export function desktopDownloadControls(macEnabled = true): string {
+  const { macSilicon, macIntel, windows } = installers;
   return `<div class="download-actions">
 ${macEnabled ? `<button class="download-platform mac" type="button" data-mac-download aria-haspopup="dialog" aria-controls="mac-download-dialog" hidden>${appleIcon}Download for Mac</button>
 <div class="mac-download-fallback"><a href="${macSilicon}">Mac Apple Silicon</a><a href="${macIntel}">Mac Intel</a></div>` : ''}
-<a class="download-platform windows" href="${windowsDownload}" aria-describedby="windows-preview-note">${windowsIcon}Download for Windows</a>
+<a class="download-platform windows" href="${windows}" aria-describedby="windows-preview-note">${windowsIcon}Download for Windows</a>
 </div>`;
 }
 
 export function macDownloadDialog(): string {
+  const { macSilicon, macIntel } = installers;
   return `<dialog id="mac-download-dialog" aria-labelledby="mac-download-title" aria-describedby="mac-download-description">
 <div class="download-dialog-top">${appleIcon}<form method="dialog"><button class="download-close" type="submit" aria-label="Close Mac downloads" autofocus><svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="m6 6 12 12M18 6 6 18"/></svg></button></form></div>
 <h2 id="mac-download-title">Lucidity for your Mac.</h2>
