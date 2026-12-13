@@ -42,7 +42,7 @@ function PublicProjectPage() {
         <p className="max-w-sm text-sm text-muted-foreground">
           The link may be wrong, or the project is no longer shared publicly.
         </p>
-        <a href="https://lucidity.my" className="mt-2 text-sm text-primary hover:underline">
+        <a href="https://lucidity.build" className="mt-2 text-sm text-primary hover:underline">
           Lucidity
         </a>
       </div>
@@ -105,7 +105,7 @@ function PublicProjectPage() {
         {/* Footer */}
         <div className="mt-12 border-t pt-4 text-center text-xs text-muted-foreground">
           Shared via{' '}
-          <a href="https://lucidity.my" className="text-primary hover:underline">
+          <a href="https://lucidity.build" className="text-primary hover:underline">
             Lucidity
           </a>
         </div>
