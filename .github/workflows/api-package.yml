@@ -44,3 +44,22 @@ jobs:
           if-no-files-found: error
           retention-days: 7
           overwrite: true
+
+  image:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Build API image
+        run: docker build --platform linux/amd64 -f infra/api/Dockerfile -t lucidity-api:candidate .
+      - name: Check size, user and boot
+        run: |
+          docker image inspect lucidity-api:candidate --format 'image size: {{.Size}} bytes'
+          docker run --rm lucidity-api:candidate id -u | grep -qx 1000
+          docker run --rm --entrypoint node lucidity-api:candidate --input-type=module -e 'await import("/app/infra/api/migrate.mjs")'
+          docker run -d --name api-boot -e PORT=3001 -e DATABASE_URL=postgres://u:p@127.0.0.1:1/x -e CLERK_SECRET_KEY=sk_test_x -e CLERK_PUBLISHABLE_KEY=pk_test_x lucidity-api:candidate
+          sleep 6
+          docker logs api-boot 2>&1 | tee boot.log
+          grep -q 'Server running on port 3001' boot.log
