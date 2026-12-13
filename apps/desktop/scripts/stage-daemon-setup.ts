@@ -3,11 +3,12 @@ import { mkdir, copyFile, chmod, stat } from 'node:fs/promises';
 import path from 'node:path';
 import { DesktopDaemonSetup } from '../src/daemonSetup.js';
 import { verifyMacDaemonSignatures } from './mac-daemon-signing.js';
+import { HOSTED_API_URL } from '@lucidity/shared';
 async function main() {
   const [source, destination, platform] = process.argv.slice(2);
   if (!source || !destination || !platform) throw Error('Expected payload, destination and target platform.');
   const setup = new DesktopDaemonSetup({ payload: path.resolve(source), retained: '', managed: '',
-    apiUrl: 'https://api.lucidity.my', target: platform,
+    apiUrl: HOSTED_API_URL, target: platform,
     view: () => ({ auth: 'signed-out', connected: false, presence: null }) });
   const { manifest, node, id } = await setup.verifyPayload();
   const team = process.argv[6];
