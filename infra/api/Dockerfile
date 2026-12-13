@@ -27,7 +27,7 @@ RUN set -eu; \
   cp package.json pnpm-lock.yaml /stage/; \
   cp -a infra/api/. /stage/infra/api/; \
   for p in apps/api packages/db packages/shared packages/decisions; do \
-    cp -a "$p/package.json" "$p/dist" "$p/node_modules" "/stage/$p/"; \
+    cp -a "$p/." "/stage/$p/"; \
   done; \
   cp -a packages/typescript-config/. /stage/packages/typescript-config/; \
   cp -a node_modules /stage/; \
