@@ -93,6 +93,9 @@ export {
   ORG_CAPABILITY_VALUES,
   orgCapabilityAllows,
   PAIRING_WEB_ORIGIN,
+  HOSTED_API_URL,
+  LEGACY_HOSTED_API_URL,
+  isHostedApiUrl,
   DESKTOP_LINK_SCHEME,
 } from './constants.js';
 export type {
