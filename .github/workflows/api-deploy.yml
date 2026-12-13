@@ -127,7 +127,10 @@ jobs:
           done
           scp "${ssh_args[@]}" "$archive" "$target:/opt/apps/lucidity-api/incoming/$SOURCE_REVISION-$upload.tar.gz"
           ssh "${ssh_args[@]}" "$target" bash -s -- "$SOURCE_REVISION" "$digest" "$upload" < "$GITHUB_WORKSPACE/infra/api/install-release.sh"
-          curl --fail --silent --show-error --retry 5 --retry-all-errors --retry-delay 3 https://api.lucidity.my/
+          # Both names reach this API: .build for new clients, .my for builds already installed.
+          for host in api.lucidity.build api.lucidity.my; do
+            curl --fail --silent --show-error --retry 5 --retry-all-errors --retry-delay 3 "https://$host/"
+          done
       - name: Remove only this run's temporary SSH rule
         if: always()
         env:
