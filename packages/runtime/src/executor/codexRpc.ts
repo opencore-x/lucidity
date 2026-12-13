@@ -9,7 +9,7 @@ const { version: lucidityVersion } = require('../../package.json') as {
   version: string;
 };
 
-export const CODEX_RUNTIME_VERSION = '0.172.0';
+export const CODEX_RUNTIME_VERSION = '0.177.4';
 export interface RpcMessage {
   id?: number | string;
   method?: string;
