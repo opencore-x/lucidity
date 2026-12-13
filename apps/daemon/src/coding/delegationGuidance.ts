@@ -8,6 +8,7 @@ export const REPOSITORY_DELEGATION_FILE = '.lucidity/orchestration.md';
  * no rules of their own. Part of the static workflow block, so it is sent once per provider
  * session and again only after compaction or when this text changes. */
 export const DELEGATION_GUIDANCE = `Working with other Lucidity agents (list_agents, send_agent_message):
+Find an agent by name with list_agents query (a title, a shortName such as "Worktree 83" or a workerId). Short names repeat across repositories, so check the repoId of every match and never assume one. Page with offset and the returned nextOffset. In send_agent_message pass either target_id or the worktree's workerId as worker_id. Tools reject argument names they do not have and list the valid ones, so an error naming an unknown argument means the call did not run as written.
 Put everything the worker needs in the first message: the problem, the wanted behaviour, constraints and what to report back. It cannot see this chat.
 Say how to deliver: one commit per item, push once at the end, open a pull request, do not merge it. Say that if the worker is unsure what to change it carries on with the clear items and names the unclear ones in its report instead of stopping on a question.
 Reuse an idle worktree (get_worktrees) for related work instead of creating a new one.
