@@ -12,7 +12,7 @@ import { PARAKEET_MODEL_ID } from './stt';
  * verifies Parakeet's CoreML bundles internally, so there is no single URL to point at and no file
  * for us to manage. `lib/voice/parakeetModel.ts` answers "is it installed?" for this id instead.
  */
-const MANIFEST_URL = 'https://models.lucidity.my/stt/catalog.json';
+const MANIFEST_URL = 'https://models.lucidity.build/stt/catalog.json';
 
 export const DEFAULT_CATALOG: VoiceModel[] = [
   {

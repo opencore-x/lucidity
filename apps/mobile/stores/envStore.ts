@@ -2,11 +2,11 @@ import { create } from 'zustand';
 import { persist, createJSONStorage } from 'zustand/middleware';
 import * as SecureStore from 'expo-secure-store';
 import Constants from 'expo-constants';
-import type { WorkspaceMode } from '@lucidity/shared';
+import { HOSTED_API_URL, type WorkspaceMode } from '@lucidity/shared';
 
 export const PROD_API_URL = process.env.EXPO_PUBLIC_HOSTED_API_URL
   || (Constants.expoConfig?.extra?.hostedApiUrl as string | undefined)
-  || 'https://api.lucidity.my';
+  || HOSTED_API_URL;
 /** Isolated relay fixtures are opt-in for development bundles only. */
 export const ROOM_API_URL = (__DEV__ && process.env.EXPO_PUBLIC_ROOM_API_URL) || PROD_API_URL;
 const DEFAULT_DEV_URL = 'http://localhost:3001';
