@@ -11,10 +11,10 @@ that release. Mobile EAS builds only run when asked for in that message.
 
 ## Ground rules
 
-- Mac builds run on the Mac mini only. Stop heavy work below 10 GB free disk. A
-  batch that touches mobile or shared source also runs the keyboard iOS check on
-  the Mac mini (about 10 GB free, 30 to 60 minutes), so keep other builds off it
-  until Prerelease is green.
+- Mac builds run on the Mac mini only. Stop heavy work below 10 GB free disk. The
+  iOS pilot and watch checks run there when mobile or shared source changed, so keep
+  other builds off it until Prerelease is green. The keyboard regression is not part
+  of the gate; Ankit runs `code-keyboard.yml` by hand about once a month.
 - Never squash. Feature PRs rebase-merge into `dev`; `main` only moves through
   `node scripts/prerelease/promote.mjs PR_NUMBER` after **Prerelease approval**
   passes for that exact candidate. A changed source, version or base needs a new run.
