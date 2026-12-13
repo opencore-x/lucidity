@@ -347,3 +347,21 @@ test('fallback reports each resolved attempt without inventing runtime confirmat
   assert.deepEqual(reports.map(r => [r.stage, r.settings.provider]), [['resolved', 'claude'], ['resolved', 'codex']]);
   assert.equal(reports[1].settings.model, null);
 });
+
+test('a catalog default chosen by the user supplies the model and effort and is recorded as the user default', async () => {
+  const calls: ExecutorRunInput[] = [];
+  const settings: unknown[] = [];
+  const executor: AgentExecutor = { name: 'fake',
+    models: async () => [{ id: 'sol', resolvedId: 'sol-1', label: 'Sol', isDefault: true, defaultSource: 'latest', defaultEffort: 'high', efforts: ['low', 'high'] }],
+    async run(input) { calls.push(input); return { text: 'ok', sessionId: 'session' }; },
+  };
+  const router = new ProviderRouter({ codex: executor, claude: executor }, () => ({ provider: 'codex', model: 'default', effort: 'auto' }));
+  await router.run({ userPrompt: 'go', noTools: true, onExecutionSettings: event => settings.push(event) });
+  assert.equal(calls[0]?.model, 'sol-1');
+  assert.equal(calls[0]?.effort, 'high');
+  const resolved = (settings[0] as { settings: { provenance: Record<string, string> } }).settings;
+  assert.equal(resolved.provenance.model, 'user-default');
+  assert.equal(resolved.provenance.effort, 'user-default');
+  await router.run({ userPrompt: 'again', noTools: true, effort: 'low' });
+  assert.equal(calls[1]?.effort, 'low', 'an explicit effort is kept');
+});

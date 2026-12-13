@@ -441,7 +441,8 @@ export type {
   VoiceDiagAckResponse,
 } from './types.js';
 
-export { AgentModelOptionSchema } from './schemas/harness.js';
+export { AgentModelOptionSchema, ModelDefaultsSchema, ProviderModelDefaultSchema } from './schemas/harness.js';
+export type { ModelDefaults } from './schemas/harness.js';
 export { findAgentModel, unavailableModelMessage } from './modelSelection.js';
 export type { AgentModelOption } from './schemas/harness.js';
 export { AgentMcpServerSchema } from './schemas/harness.js';
