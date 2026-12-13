@@ -1,4 +1,5 @@
 import { readFileSync } from 'node:fs';
+import { HOSTED_API_URL } from '@lucidity/shared';
 
 /** Read at server startup so client settings never contain a credential. */
 export function pairedMcpEnvironment(
@@ -18,7 +19,7 @@ export function pairedMcpEnvironment(
   }
   let url: URL;
   try {
-    url = new URL(config.apiUrl ?? 'https://api.lucidity.my');
+    url = new URL(config.apiUrl ?? HOSTED_API_URL);
   } catch {
     throw new Error(
       'Your Lucidity API address is invalid. Check its settings.',
