@@ -46,9 +46,11 @@ that release. Mobile EAS builds only run when asked for in that message.
      not the npm tarball and is never published to npm; the catalog's runtime archives
      are what clients download.
    - Package each installer with `LUCIDITY_DAEMON_SETUP_PAYLOAD` set (the packager
-     refuses without it). Check the release ID ends in `-setup-<digest>`. The archive
-     host (`api.lucidity.my` today) is baked into the installers, so pick it before
-     building. Mac installers are signed and notarized; Windows is the unsigned tester.
+     refuses without it). Check the release ID ends in `-setup-<digest>`. The payload's
+     `apiUrl` must equal the desktop default (`https://api.lucidity.build` from
+     0.5.2) or the app rejects it. Keep the bootstrap `feedUrl` on `api.lucidity.my`;
+     new archive URLs may use `api.lucidity.build`, but the payload and catalog must
+     carry the same ones, and older catalog entries keep theirs. Mac installers are signed and notarized; Windows is the unsigned tester.
    - Upload the runtime archives to the update host, fetch each back with redirects
      off and compare the SHA-512. Then sign the next catalog sequence with
      `scripts/sign-update-catalog.mjs` (previous catalog, keys, artifact map), keeping
@@ -70,7 +72,7 @@ not checked. "Merged to main" is not released.
 ```sh
 gh run list -w "Deploy API" -L 3                 # success on the main head SHA
 npm view @opencorelabs/lucidity version          # the new version
-curl -s https://api.lucidity.my/computer-releases/catalogs/internal.json \
+curl -s https://api.lucidity.build/computer-releases/catalogs/internal.json \
   | python3 -c "import json,sys,base64;p=json.loads(base64.b64decode(json.load(sys.stdin)['payload']));print(p['sequence'],[c['id'] for c in p['clients']],[d['artifact']['version'] for d in p['daemons']])"
 gh release view desktop-vX.Y.Z -R opencore-x/lucidity-releases   # assets present, marked Latest
 curl -s https://lucidity.build/ | grep -oE 'Lucidity-[A-Za-z]+-[0-9.]+-[a-z0-9-]+\.(dmg|exe)' | sort -u

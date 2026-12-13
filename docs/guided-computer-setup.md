@@ -14,7 +14,7 @@ phone or narrow window, the rail collapses above the content. Motion is decorati
 and respects reduced-motion preferences.
 
 1. **Welcome:** explain what connecting adds. No setup jargon or credentials.
-2. **Connect:** open the account approval page at `lucidity.my`. A signed-in
+2. **Connect:** open the account approval page at `lucidity.build`. A signed-in
    person confirms the computer name and matching code. Signing in never approves
    automatically. Keep the local page open and show waiting, expiration and retry.
 3. **Setting up:** starts as soon as the computer is approved, with no questions.
@@ -153,7 +153,7 @@ Render deployed the API through its existing `main` branch integration. The owne
 chose the light appearance for the hosted approval page, including on devices that
 prefer dark mode.
 
-[Connect a computer](https://lucidity.my/connect-computer) loads the real
+[Connect a computer](https://lucidity.build/connect-computer) loads the real
 Clerk sign-in form on desktop and mobile, without browser errors or mobile overflow.
 Live checks verify request creation, secret-protected polling/cancellation, and
 rejection of unauthenticated approval and unapproved credentials. An oversized
@@ -170,10 +170,11 @@ daemon or mobile app.
 
 ### Public domain
 
-The setup UI uses `https://lucidity.my/connect-computer`; the homepage redirects
-there as well. The existing `api.lucidity.my/connect-computer` URL redirects to
-the public page, with browsers preserving the pairing code in the fragment.
-Daemon API calls and saved configurations continue to use `https://api.lucidity.my`.
+The setup UI uses `https://lucidity.build/connect-computer`. The old
+`lucidity.my` and `api.lucidity.my` approval addresses redirect to it, with browsers
+preserving the pairing code in the fragment. New setups save `https://api.lucidity.build`.
+Configurations saved by daemons up to 0.13 keep `https://api.lucidity.my`, which reaches
+the same API and relay and stays served.
 Explicit development or custom API origins use their own approval page.
 
 Both domains point to the existing Render service. For Cloudflare DNS, use a

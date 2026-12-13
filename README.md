@@ -135,7 +135,7 @@ npm install -g @opencorelabs/lucidity@0.3.0
 lucidity setup
 ```
 
-Sign in at `lucidity.my`, approve this computer, and choose an authenticated provider.
+Sign in at `lucidity.build`, approve this computer, and choose an authenticated provider.
 Select **Use Lucidity in Claude Code**, **Use Lucidity in Codex**, or both. These are
 independent choices: each app keeps its own account and subscription, and no token
 copying is needed. Open a new session in each chosen client after setup.

@@ -8,7 +8,7 @@ the daemon's existing internal MCP wiring.
 ## User flow
 
 1. Install `@opencorelabs/lucidity@0.3.0` or newer and run `lucidity setup`.
-2. Sign in at `lucidity.my` and approve the computer. The setup page moves on to
+2. Sign in at `lucidity.build` and approve the computer. The setup page moves on to
    **Setting up** by itself.
 3. Setup adds Lucidity to every Claude Code and Codex install it finds, with no
    question asked, and the **Lucidity in your AI apps** row
