@@ -55,7 +55,7 @@ module.exports = config => {
   } } };
   config = withInfoPlist(config, c => {
     c.modResults.NSSupportsLiveActivities = true;
-    c.modResults.CodingActivityAPIURL = (process.env.EXPO_PUBLIC_ROOM_API_URL || process.env.EXPO_PUBLIC_HOSTED_API_URL || 'https://api.lucidity.my').replace(/\/$/, '');
+    c.modResults.CodingActivityAPIURL = (process.env.EXPO_PUBLIC_ROOM_API_URL || process.env.EXPO_PUBLIC_HOSTED_API_URL || 'https://api.lucidity.build').replace(/\/$/, '');
     return c;
   });
   return withXcodeProject(config, c => {
