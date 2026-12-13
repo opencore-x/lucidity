@@ -2265,6 +2265,60 @@ test('document messages retain bytes and filenames through queueing and draft re
   } finally { await f.close(); }
 });
 
+test('desktop document upload recovers a stored chunk after the relay disconnects', async () => {
+  const f = await fixture(true);
+  try {
+    const d = f.desktop();
+    await until(() => !!d.current()?.messages.length);
+    f.setImageUploadsAvailable();
+    await until(() => d.client.presence?.runtime?.features.includes('file-upload') === true);
+    const workspaceId = d.current().id;
+    const stage = (command: import('./documentTypes.js').DocumentStageCommand) =>
+      d.workbench.call('stageDocument', { workspaceId, command });
+    const { fileId } = await stage({ action: 'start', name: 'skills-lock.json', mediaType: 'application/json', size: 4 }) as { fileId: string };
+    await stage({ action: 'chunk', fileId, offset: 0, base64: 'e30gIA==' });
+    const request = d.client.request.bind(d.client);
+    const offsets: number[] = [];
+    let stored = 0, starts = 0;
+    d.client.request = async input => {
+      if (input.kind !== 'file-upload') return request(input);
+      const { command } = input;
+      assert.equal(command.fileId, fileId);
+      if (command.action === 'start') starts++;
+      if (command.action === 'chunk') {
+        offsets.push(command.offset);
+        stored += Buffer.from(command.base64, 'base64').length;
+        if (command.offset === 0) {
+          const disconnected = new Promise<void>(resolve => {
+            let lost = false;
+            const detach = d.client.subscribe(event => {
+              if (event.type !== 'connection') return;
+              if (!event.connected) { lost = true; resolve(); }
+              if (lost && event.presence) {
+                detach();
+                f.daemonOnline();
+              }
+            });
+          });
+          f.disconnect();
+          await disconnected;
+          throw new Error('Connection interrupted.');
+        }
+      }
+      return { requestId: input.id, kind: 'file-upload',
+        receipt: { fileId, offset: stored, ready: command.action === 'finish', chunkBytes: 2 } };
+    };
+    const result = await stage({ action: 'finish', fileId }) as { document: { fileId: string } };
+    assert.equal(result.document.fileId, fileId);
+    assert.equal(starts, 2);
+    assert.deepEqual(offsets, [0, 2]);
+    assert.equal(stored, 4);
+    assert.equal(f.requests.some(r => r.kind === 'code'), false, 'only file operations are retried');
+  } finally {
+    await f.close();
+  }
+});
+
 test('uploaded documents survive the outbox, reopening and queue editing without downloading bytes', async () => {
   const f = await fixture(true, false, 'canonical-phone-session', false, true);
   const store = new MemoryDeliveryStore();

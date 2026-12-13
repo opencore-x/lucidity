@@ -1,5 +1,5 @@
 import { createHash, type Hash } from 'node:crypto';
-import { uploadAttachment } from './attachmentUpload.js';
+import { retryAttachmentTransfer, uploadAttachment } from './attachmentUpload.js';
 import { uuidv7 } from 'uuidv7';
 import { FileUploadMetadataSchema, FileUploadReceiptSchema,
   type FileUploadCommand, type FileUploadMetadata, type FileUploadReceipt } from '@lucidity/shared';
@@ -80,7 +80,10 @@ export class DocumentUploads {
     for (const document of documents) {
       if (document.identity !== this.identity()) throw new Error('This file belongs to a different computer or account. Attach it again.');
       const metadata = FileUploadMetadataSchema.parse(document);
-      const receipt = FileUploadReceiptSchema.parse(await this.request({ action: 'start', ...metadata }));
+      const receipt = await retryAttachmentTransfer(async () => {
+        if (document.identity !== this.identity()) throw new Error('The paired computer or account changed. Attach the file again.');
+        return FileUploadReceiptSchema.parse(await this.request({ action: 'start', ...metadata }));
+      });
       if (document.identity !== this.identity()) throw new Error('The paired computer or account changed.');
       if (receipt.fileId !== metadata.fileId || !receipt.ready || receipt.offset !== metadata.size)
         throw new Error(`${metadata.name} is no longer ready on the computer. Attach it again.`);

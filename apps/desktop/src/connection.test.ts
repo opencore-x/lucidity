@@ -74,8 +74,19 @@ test('desktop main signs in through the browser and joins only as a UI client', 
     assert.equal(memoryEvents()[1]?.checking, false);
     publishMemory('existing-computer', true);
     await until(() => memoryEvents().length === 3);
+    const uploadScope = connection['localAttachmentIdentity']();
+    assert.ok(uploadScope);
+    const duringReconnect: (string | undefined)[] = [];
+    const stopRecording = connection.subscribe(event => {
+      if (event.type === 'connection' && !event.presence) {
+        duringReconnect.push(connection['localAttachmentIdentity']());
+      }
+    });
     connection.takeControl();
     await until(() => connection.view.presence?.readOnly === false);
+    stopRecording();
+    assert.ok(duringReconnect.length);
+    assert.ok(duringReconnect.every(scope => scope === uploadScope), 'the same account and computer retain their upload scope');
     assert.equal(memoryEvents().at(-1)?.checking, false, 'reconnecting clears ephemeral lookup activity');
     assert.deepEqual(handshakes.map(({ role, takeover }) => ({ role, takeover })), [
       { role: 'phone', takeover: false }, { role: 'phone', takeover: true },
@@ -86,6 +97,7 @@ test('desktop main signs in through the browser and joins only as a UI client', 
     await connection.signOut();
     assert.equal(connection.view.auth, 'signed-out');
     assert.equal(connection.client, undefined);
+    assert.equal(connection['localAttachmentIdentity'](), undefined);
     assert.equal(frames.some((frame) => frame.kind === 'cancel'), false, 'sign out does not stop daemon work');
   } finally {
     connection.close();

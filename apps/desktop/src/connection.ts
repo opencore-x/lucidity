@@ -32,11 +32,11 @@ interface Options {
 export class DesktopConnection {
   private readonly local = new LocalWorkspaceReader();
   private readonly attachments = new LocalAttachments({
-    identity: () => {
+    identity: () => this.localAttachmentIdentity(),
+    available: (route) => {
       const view = this.view;
-      return !this.closed && this.auth.credential && view.auth === 'signed-in' && view.connected &&
-        view.presence?.daemonConnected && view.presence.computer && view.workReady !== false
-        ? JSON.stringify([this.options.apiUrl, this.auth.credential, view.presence.computer.id]) : undefined;
+      return view.connected && !!view.presence?.daemonConnected && view.workReady !== false &&
+        (route === 'read' || view.presence.readOnly === false);
     },
     mint: async () => {
       if (!this.client) throw Error('Reconnect to your computer.');
@@ -158,6 +158,15 @@ export class DesktopConnection {
       || view.workReady === false || view.presence.computer?.id !== computerId) return;
     return this.local.read(computerId, command);
   }
+  private attachmentComputer?: { credential: string; id: string };
+  private localAttachmentIdentity(): string | undefined {
+    const credential = this.auth.credential;
+    if (this.closed || !credential) return;
+    const computer = this.client?.presence?.computer;
+    if (computer) this.attachmentComputer = { credential, id: computer.id };
+    if (this.attachmentComputer?.credential !== credential) return;
+    return JSON.stringify([this.options.apiUrl, credential, this.attachmentComputer.id]);
+  }
   async uploadLocalAttachment(computerId: string, command: FileUploadCommand) {
     if (this.view.presence?.readOnly !== false || this.view.presence.computer?.id !== computerId) return;
     return this.attachments.upload(computerId, command);
@@ -171,6 +180,7 @@ export class DesktopConnection {
   private synchronize(): void {
     const credential = this.auth.credential;
     if (credential !== this.credential) {
+      this.attachmentComputer = undefined;
       this.client?.close(); this.updates?.close(); this.updates = undefined;
       this.client = undefined;
       this.credential = credential;
@@ -192,6 +202,7 @@ export class DesktopConnection {
         client.subscribe((event) => {
           if (this.client !== client) return;
           if (event.type === 'connection') {
+            this.localAttachmentIdentity();
             this.message = event.reason; this.publish();
             void this.local.computerId().then(id => {
               if (this.client !== client || id === this.localComputerId) return;
