@@ -19,7 +19,7 @@ test('silence triggers one isolated advisory check, never a coding cancellation 
   t.mock.timers.tick(PROGRESS_QUIET_MS);
   await flush();
   assert.deepEqual(events.map(e => e.progress.state), ['checking', 'uncertain']);
-  assert.equal(events.at(-1).notify, true);
+  assert.equal(events.at(-1).notify, false, 'quiet builds never send a progress push');
   assert.equal(calls.length, 1);
   assert.equal(calls[0]!.noTools, true);
   assert.equal(calls[0]!.isolateContext, true);
@@ -69,6 +69,7 @@ test('an unavailable assessor leaves an uncertain notice and repeated taps share
   await first;
   assert.equal(calls, 1);
   assert.equal(events.at(-1).progress.state, 'uncertain');
+  assert.equal(events.at(-1).notify, false, 'an unavailable assessor is not an actionable alert');
   await assert.rejects(checks.check(target.id), /just checked/);
   run.close();
 });
@@ -82,6 +83,7 @@ test('recent activity and actual approvals need no AI inference', async (t) => {
   assert.equal(events.at(-1).progress.state, 'working');
   run.approval(true);
   assert.equal(events.at(-1).progress.state, 'needs_input');
+  assert.equal(events.at(-1).notify, true, 'real approval requests still notify');
   await checks.check(target.id);
   assert.equal(events.at(-1).notify, false);
   run.approval(false);
