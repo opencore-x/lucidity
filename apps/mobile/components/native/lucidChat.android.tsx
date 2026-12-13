@@ -1518,7 +1518,7 @@ export function ChatSurface({
                     onTap={onTranscriptTap}
                   />
                   {m.progress && m.requestId ? <ProgressNotice progress={m.progress} requestId={m.requestId}
-                    active={!['done', 'error', 'cancelled'].includes(m.state ?? '')} readOnly={readOnly} dark={dark} /> : null}
+                    active={isActiveTurn(m)} readOnly={readOnly} dark={dark} /> : null}
                 </View>
               )
             )
