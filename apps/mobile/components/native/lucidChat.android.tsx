@@ -1,6 +1,7 @@
 import { formatProviderErrorDetail, providerErrorHint } from '@lucidity/shared';
 import { ChatAttachments } from '@/components/code/chat-attachments';
 import { AgentIdentity } from './AgentIdentity';
+import { ExpandableAgentMessage } from './ExpandableAgentMessage';
 import { useRevealedText } from '@/hooks/useRevealedText';
 import { useTurnConnectionNotice } from '@/hooks/useTurnConnectionNotice';
 import { ProgressNotice } from '@/components/code/ProgressNotice';
@@ -315,6 +316,7 @@ function CopyContextMenu({
   speakText,
   scheme,
   onTap,
+  fullWidth,
   children,
 }: {
   text: string;
@@ -324,6 +326,7 @@ function CopyContextMenu({
    *  the touch responder for the bubble, so without it a tap on a message would do nothing. */
   onTap?: () => void;
   children: React.ReactNode;
+  fullWidth?: boolean;
 }) {
   const speaking = useAloudSpeaking();
   const [menuOpen, setMenuOpen] = React.useState(false);
@@ -337,7 +340,7 @@ function CopyContextMenu({
 
   return (
     <>
-      <Pressable onPress={onTap} onLongPress={() => setMenuOpen(true)} delayLongPress={350}>
+      <Pressable style={fullWidth ? { alignSelf: 'stretch' } : undefined} onPress={onTap} onLongPress={() => setMenuOpen(true)} delayLongPress={350}>
         {children}
       </Pressable>
       <Modal
@@ -465,7 +468,7 @@ const UserBubble = React.memo(function UserBubble({
     : SENT_THUMB;
   return (
     <View style={styles.leadingColumn}>
-      {handoff ? <AgentIdentity handoff={handoff} /> : null}
+      {handoff ? <AgentIdentity handoff={handoff} requestId={attachmentMessage?.requestId} /> : null}
       {attachmentMessage?.attachments?.length ? <ChatAttachments attachments={attachmentMessage.attachments} requestId={attachmentMessage.attachmentRequestId ?? attachmentMessage.requestId} computerId={attachmentMessage.attachmentComputerId} dark={scheme === 'dark'} /> : null}
       {images && images.length > 0 ? (
         // Echo the photos the user attached, above their text — a leading-aligned strip so the
@@ -484,9 +487,10 @@ const UserBubble = React.memo(function UserBubble({
         </View>
       ) : null}
       {text ? (
-        <CopyContextMenu text={text} scheme={scheme} onTap={onTap}>
+        <CopyContextMenu text={text} scheme={scheme} onTap={onTap} fullWidth={!!handoff || attachmentMessage?.linkedAgentReply}>
           <View style={[styles.userBubble, { backgroundColor: BUBBLE[scheme] }, handoff && { gap: 6, borderWidth: 1, borderColor: '#C7A33E' }]}>
-            <Text style={[styles.userText, { color: COLORS[scheme].foreground }]}>{text}</Text>
+            {handoff || attachmentMessage?.linkedAgentReply ? <ExpandableAgentMessage key={attachmentMessage?.id} text={text} color={COLORS[scheme].foreground} />
+              : <Text style={[styles.userText, { color: COLORS[scheme].foreground }]}>{text}</Text>}
           </View>
         </CopyContextMenu>
       ) : null}
@@ -1494,7 +1498,7 @@ export function ChatSurface({
             shown.map((m) =>
               m.role === 'notice' ? (
                 <NoticeRow key={m.id} text={m.text} />
-              ) : m.role === 'user' ? (
+              ) : m.role === 'user' || m.linkedAgentReply ? (
                 <UserBubble
                   attachmentMessage={m}
                   key={m.id}

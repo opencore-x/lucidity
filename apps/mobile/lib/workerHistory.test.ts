@@ -10,7 +10,7 @@ test('linked completions survive history refresh as a single display-only reply'
     linkedCompletion: { handoffId: '01900000-0000-7000-8000-000000000007' } };
   const snapshot = { workers: [], runs: [report] };
   const messages = workerHistory(snapshot, workerHistory(snapshot, []));
-  assert.deepEqual(messages, [{ id: `${report.requestId}:handoff-completion`, role: 'lucid', text, state: 'done' }]);
+  assert.deepEqual(messages, [{ id: `${report.requestId}:handoff-completion`, role: 'lucid', requestId: report.requestId, linkedAgentReply: true, text, state: 'done' }]);
 });
 
 test('history refresh preserves idle placement through queued receipts, restart and explicit holds', () => {

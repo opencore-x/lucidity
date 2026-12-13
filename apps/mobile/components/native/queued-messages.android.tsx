@@ -123,7 +123,7 @@ export function QueueStrip({
                     }}
                   />
                 ) : null}
-                {message.agentHandoff ? <AgentIdentity handoff={message.agentHandoff} /> : null}
+                {message.agentHandoff ? <AgentIdentity handoff={message.agentHandoff} requestId={message.requestId} /> : null}
                 <View style={{ minHeight: 44, flexDirection: 'row', alignItems: 'center', gap: 0 }}>
                   <View style={{ flex: 1, gap: 3 }}>
                     {attachments > 0 ? (

@@ -1,4 +1,6 @@
-import { Button, HStack, Text } from '@expo/ui/swift-ui';
+import { agentMessageMeta, agentMessageTime } from '@/lib/agentMessagePresentation';
+import { useMessageTime } from '@/hooks/useMessageTime';
+import { Button, HStack, Text, VStack } from '@expo/ui/swift-ui';
 import { useRouter } from 'expo-router';
 import type { AgentHandoff } from '@lucidity/shared';
 import { Monogram } from './Monogram';
@@ -6,11 +8,12 @@ import { buttonStyle, disabled, contentShape, shapes, font, frame, foregroundSty
 import { useColorScheme } from '@/hooks/useColorScheme';
 import { COLORS } from '@/lib/theme';
 
-export function AgentIdentity({ handoff }: { handoff: AgentHandoff }) {
+export function AgentIdentity({ handoff, requestId }: { handoff: AgentHandoff; requestId?: string }) {
   const router = useRouter();
+  const now = useMessageTime();
   const { colorScheme } = useColorScheme();
   const owner = handoff.owner;
-  return <HStack spacing={8} modifiers={[frame({ maxWidth: Infinity, alignment: 'leading' })]}>
+  return <VStack alignment="leading" spacing={0} modifiers={[frame({ maxWidth: Infinity, alignment: 'leading' })]}>
     {owner ? <Button onPress={() => {
       if (owner.handle) router.push({ pathname: '/profile/[handle]', params: { handle: owner.handle, userId: owner.id } });
     }} modifiers={[buttonStyle('plain'), disabled(!owner.handle)]}>
@@ -20,7 +23,7 @@ export function AgentIdentity({ handoff }: { handoff: AgentHandoff }) {
       </HStack>
     </Button> : null}
     <Text modifiers={[font({ size: 12 }), foregroundStyle(COLORS[colorScheme].mutedForeground)]}>
-      {handoff.continuationOf ? 'Linked continuation' : handoff.kind === 'team-request' ? `Approved by ${handoff.approvedBy?.name ?? 'you'}` : `Agent · ${handoff.sender}`}
+      {agentMessageMeta(handoff, agentMessageTime(requestId), now)}
     </Text>
-  </HStack>;
+  </VStack>;
 }

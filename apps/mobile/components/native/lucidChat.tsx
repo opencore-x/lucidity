@@ -1,6 +1,7 @@
 import { formatProviderErrorDetail, providerErrorHint } from '@lucidity/shared';
 import { ChatAttachments } from '@/components/code/chat-attachments';
 import { AgentIdentity } from './AgentIdentity';
+import { ExpandableAgentMessage } from './ExpandableAgentMessage';
 import { useRevealedText } from '@/hooks/useRevealedText';
 import { useTurnConnectionNotice } from '@/hooks/useTurnConnectionNotice';
 import { ProgressNotice } from '@/components/code/ProgressNotice';
@@ -468,7 +469,7 @@ const UserBubble = React.memo(function UserBubble({
       alignment="leading"
       spacing={6}
       modifiers={[frame({ maxWidth: Infinity, alignment: 'leading' })]}>
-      {handoff ? <AgentIdentity handoff={handoff} /> : null}
+      {handoff ? <AgentIdentity handoff={handoff} requestId={attachmentMessage?.requestId} /> : null}
       {attachmentMessage?.attachments?.length ? <RNHostView matchContents><ChatAttachments attachments={attachmentMessage.attachments} requestId={attachmentMessage.attachmentRequestId ?? attachmentMessage.requestId} computerId={attachmentMessage.attachmentComputerId} dark={scheme === 'dark'} /></RNHostView> : null}
       {images && images.length > 0 ? (
         // Echo the photos the user attached, above their text — a leading-aligned strip so the
@@ -495,7 +496,8 @@ const UserBubble = React.memo(function UserBubble({
             glassEffect({ glass: { variant: 'regular' }, shape: 'roundedRectangle', cornerRadius: 20 }),
             ...(handoff ? [strokeBorder({ color: '#C7A33E', shape: 'roundedRectangle', cornerRadius: 20, style: { lineWidth: 1 } })] : []),
           ]}>
-            <UIText modifiers={[foregroundStyle(BUBBLE_FG[scheme]), font({ size: 16 })]}>{text}</UIText>
+            {handoff || attachmentMessage?.linkedAgentReply ? <ExpandableAgentMessage key={attachmentMessage?.id} text={text} color={BUBBLE_FG[scheme]} />
+              : <UIText modifiers={[foregroundStyle(BUBBLE_FG[scheme]), font({ size: 16 })]}>{text}</UIText>}
           </VStack>
         </CopyContextMenu>
       ) : null}
@@ -1467,7 +1469,7 @@ export function ChatSurface({
               shown.map((m) =>
                 m.role === 'notice' ? (
                   <NoticeRow key={m.id} text={m.text} />
-                ) : m.role === 'user' ? (
+                ) : m.role === 'user' || m.linkedAgentReply ? (
                   <UserBubble attachmentMessage={m} key={m.id} text={m.text} images={m.images} scheme={scheme} handoff={m.agentHandoff} />
                 ) : (
                   <VStack key={m.id} alignment="leading" spacing={12} modifiers={[fullWidthLeading]}>
