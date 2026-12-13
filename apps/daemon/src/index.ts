@@ -8,6 +8,7 @@ import { ClaudeTokenVault } from './providerAccounts/claudeToken.js';
 import { createSecretStore } from './providerAccounts/secretStore.js';
 import { AccountExecutor } from './providerAccounts/executor.js';
 import { ModelCatalog } from './models/modelCatalog.js';
+import { applyModelDefault, savedModelDefault } from './models/modelDefaults.js';
 import { AttachmentStore } from './attachments/store.js';
 import { attachmentInUse, startAttachmentCleanup } from './attachments/cleanup.js';
 import { AttachmentSessions } from './attachments/sessions.js';
@@ -239,7 +240,8 @@ async function main(): Promise<void> {
       provider === 'claude' ? new ClaudeAgentExecutor({ ...sessionOptions(provider), ...(id === 'current' ? { oauthToken: config.oauthToken } : { configDirectory: accountStore.directory(provider, id), oauthToken: claudeToken.get(id) }) })
         : new CodexExecutor({ ...sessionOptions(provider), ...(id === 'current' ? {} : { home: accountStore.directory(provider, id) }) }),
       provider, turnLogs?.runtime), provider, ownership)),
-    id => accountService.verify(provider, id), id => accountService.signingIn(provider, id), { cache: modelCatalog });
+    id => accountService.verify(provider, id), id => accountService.signingIn(provider, id), { cache: modelCatalog,
+      decorate: models => applyModelDefault(provider, models, savedModelDefault(config, provider)) });
   const providers = { claude: accountExecutor('claude'), codex: accountExecutor('codex') };
   for (const provider of Object.values(providers)) provider.warmModels();
   const controls = new AgentControls(Object.values(providers), event =>
@@ -541,8 +543,15 @@ async function main(): Promise<void> {
     executionSettings: (target, initial) => {
       const request = { ...target, id: '', prompt: '', provider: initial?.provider };
       const resume = workspaces.resume(request);
-      return executor.executionSettings({ userPrompt: '', resume, provider: initial?.provider,
+      const settings = executor.executionSettings({ userPrompt: '', resume, provider: initial?.provider,
         modelPreferences: workspaces.modelPreferences({ ...request, resume }, config.codeProvider ?? 'claude') });
+      // "default" and "auto" mean the user's default, so a dispatch record names what they resolve to.
+      const cached = modelCatalog.snapshot(ModelCatalog.key(settings.provider, accountStore.view().routing.defaults[settings.provider]));
+      const chosen = cached && applyModelDefault(settings.provider, cached.models, savedModelDefault(config, settings.provider)).find(model => model.isDefault && model.defaultSource);
+      if (!chosen) return settings;
+      const automaticModel = !settings.model || settings.model === 'default', automaticEffort = !settings.effort || settings.effort === 'auto';
+      return { ...settings, ...(automaticModel ? { model: chosen.id } : {}), ...(automaticEffort && chosen.defaultEffort ? { effort: chosen.defaultEffort } : {}),
+        provenance: { ...settings.provenance, ...(automaticModel ? { model: 'user-default' } : {}), ...(automaticEffort && chosen.defaultEffort ? { effort: 'user-default' } : {}) } };
     },
   });
   const repositoryRequests = new RepositoryRequestWorker({ account: () => ({ apiUrl: config.apiUrl, apiKey: config.apiKey }),

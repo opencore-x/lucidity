@@ -397,6 +397,17 @@ export type ProviderRole = z.infer<typeof ProviderRoleSchema>;
 // The daemon's config as shown to the phone — every displayable field, with secrets
 // (`apiKey`, `oauthToken`) redacted to a presence boolean. Read-only fields (paths,
 // repo allowlist, apiUrl) are included so the screen can surface the whole config.
+/** What the user chose as the default for one provider. Omitted parts follow the catalog: the latest Sonnet or Sol at high effort. */
+export const ProviderModelDefaultSchema = z.object({
+  model: z.string().trim().min(1).max(200).optional(),
+  effort: z.enum(EFFORT_LEVELS).optional(),
+});
+export const ModelDefaultsSchema = z.object({
+  claude: ProviderModelDefaultSchema.optional(),
+  codex: ProviderModelDefaultSchema.optional(),
+});
+export type ModelDefaults = z.infer<typeof ModelDefaultsSchema>;
+
 export const DaemonConfigViewSchema = z.object({
   sttModel: SpeechModelIdSchema.optional(),
   speech: ComputerSpeechSchema.optional(),
@@ -413,6 +424,7 @@ export const DaemonConfigViewSchema = z.object({
   chatEffort: z.enum(EFFORT_LEVELS),
   codeModel: z.string(),
   codeEffort: z.enum(EFFORT_LEVELS),
+  modelDefaults: ModelDefaultsSchema.optional(),
   reflect: z.boolean(),
   allowInPlace: z.boolean(),
   // Editable, applied on daemon restart
@@ -463,6 +475,7 @@ export const DaemonConfigPatchSchema = z
     chatEffort: z.enum(EFFORT_LEVELS),
     codeModel: z.string().min(1),
     codeEffort: z.enum(EFFORT_LEVELS),
+    modelDefaults: ModelDefaultsSchema,
     reflect: z.boolean(),
     allowInPlace: z.boolean(),
     briefingTime: timeString,
@@ -861,6 +874,8 @@ export const AgentModelOptionSchema = z.object({
   description: z.string().optional(),
   isDefault: z.boolean().optional(),
   defaultEffort: z.string().optional(),
+  /** Set on the default model: 'saved' when Settings chose it, 'latest' when it was computed from the catalog. */
+  defaultSource: z.enum(['saved', 'latest']).optional(),
   upgrade: z.string().optional(),
 });
 export type AgentModelOption = z.infer<typeof AgentModelOptionSchema>;

@@ -14,8 +14,10 @@ import {
   DEFAULT_BATCH_INSTRUCTIONS,
   DEFAULT_SPEECH_MODEL,
   SpeechModelIdSchema,
+  ModelDefaultsSchema,
   EFFORT_LEVELS,
   type AgentMode,
+  type ModelDefaults,
   type DaemonConfigView,
   type DaemonConfigPatch,
 } from '@lucidity/shared';
@@ -102,6 +104,8 @@ export interface DaemonConfig {
   codeModel: string;
   /** Coding/batch effort, or `auto` to omit the provider override. */
   codeEffort: EffortLevel;
+  /** Per-provider default model and effort. Unset parts use the latest Sonnet (Claude) or Sol (Codex) at high effort. */
+  modelDefaults?: ModelDefaults;
   /** Optional IANA timezone for scheduling (e.g. `Asia/Kolkata`). Default: system tz. */
   timezone?: string;
   /** Optional long-lived token from `claude setup-token` for headless hosts. */
@@ -383,6 +387,7 @@ export function loadConfig(configPath: string = CONFIG_PATH): DaemonConfig {
     chatEffort,
     codeModel,
     codeEffort,
+    modelDefaults: parseModelDefaults(obj['modelDefaults']),
     timezone,
     oauthToken,
     delivery,
@@ -418,6 +423,7 @@ const EDITABLE_KEYS = [
   'chatEffort',
   'codeModel',
   'codeEffort',
+  'modelDefaults',
   'reflect',
   'allowInPlace',
   'briefingTime',
@@ -446,6 +452,7 @@ export function configView(config: DaemonConfig): DaemonConfigView {
     chatEffort: config.chatEffort,
     codeModel: config.codeModel,
     codeEffort: config.codeEffort,
+    modelDefaults: config.modelDefaults ?? {},
     reflect: config.reflect,
     allowInPlace: config.allowInPlace,
     briefingTime: config.briefingTime,
@@ -650,6 +657,7 @@ export function applyPatchInMemory(
   if (patch.chatEffort !== undefined) config.chatEffort = patch.chatEffort;
   if (patch.codeModel !== undefined) config.codeModel = patch.codeModel;
   if (patch.codeEffort !== undefined) config.codeEffort = patch.codeEffort;
+  if (patch.modelDefaults !== undefined) config.modelDefaults = patch.modelDefaults;
   if (patch.reflect !== undefined) config.reflect = patch.reflect;
   if (patch.allowInPlace !== undefined)
     config.allowInPlace = patch.allowInPlace;
@@ -874,4 +882,10 @@ function parseSessionRetention(value: unknown): DaemonConfig['sessionRetention']
     catch (error) { throw new Error(`sessionRetention.${provider}: ${(error as Error).message}`); }
   }
   return result;
+}
+
+/** Saved per-provider defaults. Anything malformed is dropped rather than blocking the daemon at start. */
+function parseModelDefaults(value: unknown): ModelDefaults | undefined {
+  const parsed = ModelDefaultsSchema.safeParse(value);
+  return parsed.success ? parsed.data : undefined;
 }

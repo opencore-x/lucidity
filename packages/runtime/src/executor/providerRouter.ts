@@ -113,8 +113,15 @@ export class ProviderRouter implements AgentExecutor {
         // Resolve again for every turn, including resumes, while retaining the
         // automatic preference in Lucidity's session reference.
         resolved.input.model = selected.resolvedId ?? selected.id;
+        // A catalog that carries the user's default (saved, or the latest of their default family) says so.
+        const chosen = selected.defaultSource !== undefined;
         resolved.settings = { ...resolved.settings, model: resolved.input.model,
-          provenance: { ...resolved.settings.provenance, model: 'provider-catalog-default' } };
+          provenance: { ...resolved.settings.provenance, model: chosen ? 'user-default' : 'provider-catalog-default' } };
+        if (chosen && !resolved.input.effort && selected.defaultEffort && selected.efforts.includes(selected.defaultEffort)) {
+          resolved.input.effort = selected.defaultEffort;
+          resolved.settings = { ...resolved.settings, effort: selected.defaultEffort,
+            provenance: { ...resolved.settings.provenance, effort: 'user-default' } };
+        }
       }
     }
     return resolved;
