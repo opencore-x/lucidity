@@ -33,6 +33,8 @@ for package in apps/api packages/db packages/shared packages/decisions; do
   cp -a "$package/node_modules" "$stage/$package/"
 done
 cp -a node_modules "$stage/"
+# Drop dev dependencies and the optional peers pnpm links into drizzle-orm (react-native tree, op-sqlite).
+node infra/api/prune-release.mjs "$stage"
 # Verify that the deploy-time migrator resolves from the packaged dependency tree.
 LUCIDITY_MIGRATOR_MODULE="$stage/infra/api/migrate.mjs" \
   node --input-type=module -e 'await import(process.env.LUCIDITY_MIGRATOR_MODULE)'
