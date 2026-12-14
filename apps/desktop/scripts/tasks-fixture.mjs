@@ -451,13 +451,59 @@ async function run() {
       console.log('Captured baseline Tasks matrix.');
       return;
     }
+    await resize(1920, 1000, 1);
+    const paneWidth = (selector) => evaluate(`document.querySelector(${JSON.stringify(selector)}).getBoundingClientRect().width`);
+    const list = '.task-list-panel', detail = '.tasks-mode .tasks-detail-panel';
+    const sidebar = '.tasks-mode .personal-sidebar';
+    assert.ok(await paneWidth(detail) >= 900);
+    assert.ok(await paneWidth(list) >= 320);
+    await screenshot('wide-selected');
+    const navHandle = '[aria-label="Resize task navigation"]';
+    const listHandle = '[aria-label="Resize task list"]';
+    const press = (keyCode) => {
+      window.webContents.sendInputEvent({ type: 'keyDown', keyCode });
+      window.webContents.sendInputEvent({ type: 'keyUp', keyCode });
+    };
+    for (const [handle, pane] of [[navHandle, sidebar], [listHandle, list]]) {
+      const before = await paneWidth(pane);
+      await evaluate(`document.querySelector(${JSON.stringify(handle)}).focus()`);
+      press('Right');
+      await until(`document.querySelector(${JSON.stringify(pane)}).getBoundingClientRect().width === ${before + 15}`);
+    }
+    const beforeDrag = await paneWidth(list);
+    const handlePoint = await evaluate(`(() => {
+      const rect = document.querySelector(${JSON.stringify(listHandle)}).getBoundingClientRect();
+      return { x: Math.floor(rect.x + rect.width / 2), y: Math.floor(rect.y + rect.height / 2) };
+    })()`);
+    window.webContents.sendInputEvent({ type: 'mouseDown', button: 'left', clickCount: 1, ...handlePoint });
+    window.webContents.sendInputEvent({ type: 'mouseMove', button: 'left', modifiers: ['leftButtonDown'], ...handlePoint, x: handlePoint.x + 55 });
+    window.webContents.sendInputEvent({ type: 'mouseUp', button: 'left', clickCount: 1, ...handlePoint, x: handlePoint.x + 55 });
+    await until(`document.querySelector('.task-list-panel').getBoundingClientRect().width === ${beforeDrag + 55}`);
+    const focusToggle = '[aria-label="Task focus mode"]';
+    await text('[aria-label="Task title"]', 'Draft held during focus mode');
+    await evaluate(`document.querySelector(${JSON.stringify(focusToggle)}).focus()`);
+    press('Space');
+    await until(`document.querySelector('.tasks-mode').dataset.view === 'focus'`);
+    assert.equal(await paneWidth(list), 0);
+    assert.equal(await paneWidth(sidebar), 0);
+    assert.equal(await evaluate(`document.activeElement.getAttribute('aria-label')`), 'Task focus mode');
+    assert.equal(await evaluate(`document.querySelector('[aria-label="Task title"]').value`), 'Draft held during focus mode');
+    await button('Reset changes');
+    await screenshot('wide-focus');
+    await click(focusToggle);
+    await until(`document.querySelector('.tasks-mode').dataset.view === 'split'`);
+    assert.equal(await paneWidth(list), beforeDrag + 55);
+    await click('[aria-label="Close task"]');
+    await screenshot('wide-list');
+    await click('.task-row-body');
+    await until(`!!document.querySelector('[aria-label="Task title"]')`);
     await resize(1480, 960, 1);
     await click('[aria-label="Close task"]');
     await button('Load more');
     await until(`document.querySelectorAll('.task-row').length===13`);
     assert.equal(
       await evaluate(`document.querySelectorAll('.tasks-row-status').length`),
-      13,
+      2,
     );
     await text('[aria-label="Search all tasks"]', 'keyboard');
     await until(`document.querySelectorAll('.task-row').length===1`);
@@ -1079,6 +1125,7 @@ async function run() {
           profileContextNavigation: true,
           nativeZoom: [1, 1.3],
           windows: [
+            [1920, 1000],
             [1480, 960],
             [1000, 650],
             [1280, 560],

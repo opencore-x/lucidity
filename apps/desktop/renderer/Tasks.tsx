@@ -1,12 +1,13 @@
 import { useDesktopCommands } from './useDesktopCommands';
-import { useEffect, useId, useRef, useState } from 'react';
+import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import { z } from 'zod';
 import { uuidv7 } from 'uuidv7';
-import { Check, Circle, Inbox, CalendarDays, ListTodo, Plus, RefreshCw, Search, X } from 'lucide-react';
-import { type Task, type Project, type Milestone, type Comment, type UpdateTask } from '@lucidity/shared';
+import { Check, Circle, Inbox, CalendarDays, ListTodo, Plus, RefreshCw, Search, Maximize2, Minimize2, X } from 'lucide-react';
+import { taskIdentifier, type Task, type Project, type Milestone, type Comment, type UpdateTask } from '@lucidity/shared';
 import type { TaskFilter, TaskPage } from '../src/taskService';
 import { api, errorText } from './api';
 import { useDraft } from './personalDrafts';
+import { ResizeHandle } from './ResizeHandle';
 import './personal.css';
 import './tasks.css';
 
@@ -18,6 +19,31 @@ const dateInput = (value: Date | null | undefined) => {
   const date = new Date(value);
   return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
 };
+const minNavigation = 156;
+const minList = 320;
+const minDetail = 440;
+const splitThreshold = 1040;
+
+function useTaskPanes() {
+  const layout = useRef<HTMLDivElement>(null);
+  const [width, setWidth] = useState(0);
+  const [preferredNavigation, setNavigation] = useState(204);
+  const [preferredList, setList] = useState<number>();
+  useLayoutEffect(() => {
+    const element = layout.current;
+    if (!element) return;
+    const observer = new ResizeObserver(([entry]) => setWidth(Math.round(entry.contentRect.width)));
+    observer.observe(element);
+    return () => observer.disconnect();
+  }, []);
+  const split = width >= splitThreshold;
+  const navigationMax = split ? Math.min(300, width - minList - minDetail - 8) : 240;
+  const navigation = Math.min(preferredNavigation, navigationMax);
+  const listMax = Math.max(minList, width - navigation - minDetail - 8);
+  const list = Math.min(preferredList ?? Math.max(364, Math.min(530, Math.round((width - navigation) * .33))), listMax);
+  return { layout, split, navigation, navigationMax, setNavigation, list, listMax, setList };
+}
+
 function canEdit(task: Task, projects: Project[]) {
   return !task.projectId || ['owner', 'edit'].includes(projects.find(p => p.id === task.projectId)?.userAccess ?? '');
 }
@@ -37,7 +63,10 @@ export function Tasks({ accountId, active, projectRequest, taskRequest }: { proj
   const groupInput = useRef<HTMLInputElement>(null);
   const searchInput = useRef<HTMLInputElement>(null), opener = useRef<HTMLButtonElement | null>(null);
   const [focusRequest, requestFocus] = useState<'search' | 'opener' | 'heading' | null>(null);
-  const closeDetail = () => { setSelected(''); requestFocus('opener'); };
+  const panes = useTaskPanes();
+  const [focused, setFocused] = useState(false);
+  const dismissDetail = () => { setSelected(''); setFocused(false); };
+  const closeDetail = () => { dismissDetail(); requestFocus('opener'); };
   useEffect(() => {
     if (!focusRequest) return;
     const target = focusRequest === 'heading' ? heading.current : focusRequest === 'opener' && opener.current?.isConnected ? opener.current : searchInput.current;
@@ -46,10 +75,10 @@ export function Tasks({ accountId, active, projectRequest, taskRequest }: { proj
   useDesktopCommands(command => {
     if (!active) return false;
     if (command === 'closeTab') { closeDetail(); return true; }
-    if (command === 'search' || command === 'quickOpen') { setSelected(''); requestFocus('search'); return true; }
+    if (command === 'search' || command === 'quickOpen') { dismissDetail(); requestFocus('search'); return true; }
     return false;
   });
-  useEffect(() => { if (newGroup) { if (selected) setSelected(''); else groupInput.current?.focus(); } }, [newGroup, selected]);
+  useEffect(() => { if (newGroup) { if (selected) dismissDetail(); else groupInput.current?.focus(); } }, [newGroup, selected]);
   const project = projects.find(p => p.id === view);
   const builtInView = ['inbox', 'today', 'all'].includes(view);
   const writable = builtInView || !!project && ['owner', 'edit'].includes(project.userAccess ?? '');
@@ -93,7 +122,7 @@ export function Tasks({ accountId, active, projectRequest, taskRequest }: { proj
     try { await action(); refreshList(); } catch (cause) { setError(errorText(cause)); }
     finally { mutation.current = false; setBusy(false); }
   }
-  const navigate = (next: string) => { setSelected(''); setView(next); setMilestone(''); setQuery(''); setSearch(''); setPage({ tasks: [], total: 0, hasMore: false }); };
+  const navigate = (next: string) => { dismissDetail(); setView(next); setMilestone(''); setQuery(''); setSearch(''); setPage({ tasks: [], total: 0, hasMore: false }); };
   useEffect(() => {
     if (!active || !projectRequest || handledProject.current === projectRequest.sequence) return;
     handledProject.current = projectRequest.sequence;
@@ -102,17 +131,21 @@ export function Tasks({ accountId, active, projectRequest, taskRequest }: { proj
   useEffect(() => {
     if (!active || !taskRequest || handledTask.current === taskRequest.sequence) return;
     handledTask.current = taskRequest.sequence;
-    opener.current = null; setNewGroup(undefined); setSelected(taskRequest.id);
+    opener.current = null; setFocused(false); setNewGroup(undefined); setSelected(taskRequest.id);
   }, [active, taskRequest]);
-  return <div className="personal-layout tasks-mode">
-    <aside className="personal-sidebar">
+  const showList = !selected || (panes.split && !focused);
+  return <div ref={panes.layout} className="personal-layout tasks-mode"
+    data-view={focused ? 'focus' : selected ? (panes.split ? 'split' : 'detail') : 'list'}>
+    <aside className="personal-sidebar" aria-label="Task navigation" style={{ flexBasis: panes.navigation }}>
       <div className="personal-section-label">Tasks</div>
       {([['inbox', 'Inbox', Inbox], ['today', 'Today', CalendarDays], ['all', 'All tasks', ListTodo]] as const).map(([key, name, Icon]) =>
         <button key={key} className={view === key ? 'selected' : ''} onClick={() => navigate(key)}><Icon size={16} />{name}</button>)}
       <div className="personal-section-label">Projects<button aria-label="New project" onClick={() => { setNewGroup('project'); setGroupName(''); }}><Plus size={14} /></button></div>
       {projects.map(item => <button key={item.id} className={view === item.id ? 'selected' : ''} onClick={() => navigate(item.id)}><span className="project-color" style={{ background: item.color ?? '#a78bfa' }} /><span>{item.name}</span></button>)}
     </aside>
-    <main className="personal-main task-list-panel">
+    {!focused && <ResizeHandle direction="horizontal" label="Resize task navigation" value={panes.navigation} min={minNavigation} max={panes.navigationMax} onChange={panes.setNavigation} />}
+    <main className="personal-main task-list-panel" hidden={!showList} style={selected ? { flexBasis: panes.list } : undefined}>
+      <div className="tasks-list-frame">
       <header className="tasks-list-header">
         <div className="tasks-heading"><h1 ref={heading} tabIndex={-1}>{search ? 'Search results' : project?.name ?? ({ inbox: 'Inbox', today: 'Today', all: 'All tasks' }[view] ?? (projectsLoading ? 'Project' : 'Project unavailable'))}</h1><span className="tasks-count" aria-live="polite">{loading ? 'Loading…' : `${page.total}${search && page.total >= 50 ? '+' : ''} tasks`}</span></div>
         <div className="tasks-list-tools"><label className="personal-search"><Search size={15} /><input ref={searchInput} aria-label="Search all tasks" placeholder="Search all tasks" value={query} onChange={e => setQuery(e.target.value)} />{query && <button aria-label="Clear search" onClick={() => { setQuery(''); searchInput.current?.focus(); }}><X size={14} /></button>}</label><button aria-label="Refresh tasks" title="Refresh tasks" disabled={loading} onClick={refreshList}><RefreshCw size={15} /></button></div>
@@ -136,30 +169,42 @@ export function Tasks({ accountId, active, projectRequest, taskRequest }: { proj
       {(error || draftError || (builtInView && projectsError)) && <p className="personal-error" role="alert">{error || draftError || projectsError}</p>}
       <div className="personal-scroll tasks-list-scroll" aria-label="Task list" aria-busy={loading}>
         {!page.tasks.length && <p className="personal-empty">{loading ? 'Loading tasks…' : error ? 'Tasks could not load. Try Refresh.' : search ? 'No matching tasks.' : !writable ? 'No tasks are visible in this project.' : showCompleted ? 'No tasks here yet. Add your first task above.' : 'No open tasks. Add a task or show completed work.'}</p>}
-        {page.tasks.map(task => <div className={`task-row ${selected === task.id ? 'selected' : ''}`} key={task.id}>
+        {page.tasks.map(task => {
+          const taskProject = projects.find(p => p.id === task.projectId);
+          const dueDate = task.dueDate && new Date(task.dueDate);
+          return <div className={`task-row ${selected === task.id ? 'selected' : ''}`} key={task.id}>
           <button className={`task-check ${task.status === 'completed' ? 'complete' : ''}`} aria-label={`${task.status === 'completed' ? 'Reopen' : 'Complete'} ${task.title}`} disabled={busy || !canEdit(task, projects)} onClick={() => void mutate(async () => {
             if (task.recurringFrequency && !task.currentOccurrenceId) throw Error('Open this repeating task to load its current occurrence.');
             await api.request('taskComplete', { id: task.id, state: task.status === 'completed' ? 'pending' : 'completed', occurrenceId: task.currentOccurrenceId ?? undefined });
           })}>{task.status === 'completed' ? <Check size={16} /> : <Circle size={17} />}</button>
           <button className="task-row-body" aria-current={selected === task.id ? 'true' : undefined} onClick={e => { opener.current = e.currentTarget; setSelected(task.id); }}>
             <span className={`tasks-row-title ${task.status === 'completed' ? 'task-completed' : ''}`}>{task.title}</span>
-            <small className="tasks-row-context">{[task.taskNumber ? `#${task.taskNumber}` : '', !project ? projects.find(p => p.id === task.projectId)?.name : '', task.recurringFrequency ? `Repeats ${task.recurringFrequency}` : '', task.subtaskTotal ? `${task.subtaskCompleted}/${task.subtaskTotal} subtasks` : ''].filter(Boolean).join(' · ')}</small>
-            <span className="tasks-row-status" data-status={task.status}>{statusLabel(task.status)}</span>
-            <span className="tasks-row-date">{task.dueDate ? <time dateTime={new Date(task.dueDate).toISOString()} title={`Due ${new Date(task.dueDate).toLocaleDateString()}`}>{new Date(task.dueDate).toLocaleDateString(undefined, { month: 'short', day: 'numeric' })}</time> : <span aria-label="No due date">—</span>}</span>
+            <span className="tasks-row-context">
+              {taskProject && !project && <span className="tasks-row-project"><span className="project-color" style={{ background: taskProject.color ?? '#a78bfa' }} />{taskProject.name}</span>}
+              {task.taskNumber != null && <span>{taskIdentifier(taskProject?.key, task.taskNumber) ?? `#${task.taskNumber}`}</span>}
+              {task.status !== 'pending' && <span className="tasks-row-status" data-status={task.status}>{statusLabel(task.status)}</span>}
+              {dueDate && <time dateTime={dueDate.toISOString()} title={`Due ${dueDate.toLocaleDateString()}`}><CalendarDays size={12} aria-hidden="true" /><span className="tasks-sr-only">Due </span>{dueDate.toLocaleDateString(undefined, { month: 'short', day: 'numeric' })}</time>}
+              {task.subtaskTotal ? <span>{task.subtaskCompleted ?? 0}/{task.subtaskTotal} subtasks</span> : null}
+              {task.recurringFrequency && <span>Repeats {task.recurringFrequency}</span>}
+              {task.assignee && <span>{task.assignee.name}</span>}
+            </span>
           </button>
-        </div>)}
+        </div>; })}
         {page.hasMore && <button className="personal-load" disabled={loading} onClick={() => void load(true)}>Load more</button>}
         {search && page.tasks.length >= 50 && <p className="personal-hint">Search returns up to 50 matches. Refine your search to find more.</p>}
       </div>
+      </div>
     </main>
-    {selected && <TaskDetail key={selected} accountId={accountId} id={selected} projects={projects} onClose={closeDetail} onChange={refreshList} onSelect={setSelected} />}
+    {selected && showList && <ResizeHandle direction="horizontal" label="Resize task list" value={panes.list} min={minList} max={panes.listMax} onChange={panes.setList} />}
+    {selected && <TaskDetail key={selected} accountId={accountId} id={selected} projects={projects} onClose={closeDetail} onChange={refreshList} onSelect={setSelected}
+      workspace={{ focused, toggleFocus: () => setFocused(value => !value) }} />}
   </div>;
 }
 
 const editsSchema = z.object({ title: z.string(), description: z.string(), projectId: z.string().nullable(), milestoneId: z.string().nullable(),
   dueDate: z.string(), recurringFrequency: z.enum(['daily', 'weekly', 'monthly', 'yearly']).nullable(), priority: z.number() });
 const taskDraftSchema = editsSchema.extend({ base: editsSchema });
-export function TaskDetail({ accountId, id, projects, onClose, onChange, onSelect, referencedCommentId }: { accountId: string; id: string; projects?: Project[]; onClose: () => void; onChange: () => void; onSelect: (id: string) => void; referencedCommentId?: string }) {
+export function TaskDetail({ accountId, id, projects, onClose, onChange, onSelect, referencedCommentId, workspace }: { accountId: string; id: string; projects?: Project[]; onClose: () => void; onChange: () => void; onSelect: (id: string) => void; referencedCommentId?: string; workspace?: { focused: boolean; toggleFocus: () => void } }) {
   const [task, setTask] = useState<Task>(), [loadedProjects, setLoadedProjects] = useState<Project[]>(), [error, setError] = useState(''), [revision, retry] = useState(0);
   const closeButton = useRef<HTMLButtonElement>(null);
   useEffect(() => { closeButton.current?.focus(); }, [id]);
@@ -169,7 +214,10 @@ export function TaskDetail({ accountId, id, projects, onClose, onChange, onSelec
     return () => { stale = true; };
   }, [id, revision, projects]);
   return <aside className="personal-layout task-detail tasks-detail-panel" aria-label="Task details">
-    <div className="personal-toolbar tasks-detail-header"><span>{task?.taskNumber ? `Task #${task.taskNumber}` : 'Task'}</span><button ref={closeButton} aria-label="Close task" title="Close task" onClick={onClose}><X size={16} /></button></div>
+    <div className="personal-toolbar tasks-detail-header"><span>{task?.taskNumber ? `Task #${task.taskNumber}` : 'Task'}</span><div className="tasks-detail-tools">
+      {workspace && <button type="button" aria-label="Task focus mode" aria-pressed={workspace.focused} title={workspace.focused ? 'Exit focus mode' : 'Focus task'} onClick={workspace.toggleFocus}>{workspace.focused ? <Minimize2 size={16} /> : <Maximize2 size={16} />}</button>}
+      <button ref={closeButton} aria-label="Close task" title="Close task" onClick={onClose}><X size={16} /></button>
+    </div></div>
     {error ? <div className="tasks-detail-error"><p role="alert" className="personal-error">{error}</p><button onClick={() => retry(n => n + 1)}>Retry task</button></div> : task && loadedProjects ? <TaskEditor key={id} {...{ accountId, task, onClose, onChange, onSelect, referencedCommentId }} projects={projects ?? loadedProjects} onTask={setTask} /> : <p className="personal-empty" role="status">Loading task…</p>}
   </aside>;
 }
