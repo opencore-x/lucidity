@@ -735,6 +735,8 @@ The 19 November desktop Chat review caught history loading that doubled the brow
 
 Seen receipts must acknowledge the exact incoming messages that were visible in the foreground. Check an earlier skipped message after acknowledging a later visible message, with the window scrolled, a dialog covering the thread, or the app in the background. On mobile, check the visible area between the navigation header and the keyboard or floating composer. Exercise receipt retries after scrolling away and keep each group member's unread count independent.
 
+Validate saved group drafts, quotes and send retries against the current membership before showing or sending them. Exercise restarting a closed client after leaving or rejoining on another device, and finish an old quote request after membership changes.
+
 The 21 November onboarding review found a full-window screen collapsing to content height because its ancestor had no explicit height. Use fixed insets for first-run screens outside the workbench, and verify both tall and compact window bounds. The [onboarding browser check](../apps/desktop/scripts/onboarding-check.mjs) checks those bounds alongside local/remote selection and reconnect behavior.
 
 ## Resolve the condition, not just the connection

@@ -332,6 +332,9 @@ router.post('/:id/messages', async (c) => {
   const parsed = CreateMessageSchema.safeParse(body);
   if (!parsed.success) return c.json({ error: parsed.error.flatten() }, 400);
   if (group && parsed.data.invokeLucid) return c.json({ error: 'Lucid is available in direct chats.' }, 400);
+  if (parsed.data.joinedVersion !== undefined && (!group || parsed.data.joinedVersion !== membership.joinedVersion)) {
+    return c.json({ error: 'Your group membership changed. Open the conversation again to send a message.' }, 409);
+  }
 
   if (body?.id !== undefined && !z.uuid().safeParse(body.id).success) {
     return c.json({ error: 'Invalid message ID' }, 400);
