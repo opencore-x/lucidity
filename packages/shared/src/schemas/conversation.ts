@@ -42,6 +42,7 @@ export const MessageSchema = z.object({
 export const CreateMessageSchema = z.object({
   invokeLucid: z.boolean().optional(),
   invocationTimeZone: RecurrenceTimeZoneSchema.optional(),
+  joinedVersion: z.number().int().positive().optional(),
   replyToId: z.uuid().nullish(),
   content: z
     .string()

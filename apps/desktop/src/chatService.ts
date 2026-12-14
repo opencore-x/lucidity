@@ -33,7 +33,7 @@ const contracts = {
   chatLeaveGroup: { input: identifier, output: z.void() },
   chatMessages: { input: z.object({ id, before: id.optional(), at: id.optional() }).strict(), output: z.array(MessageWithAuthorSchema) },
   // POST returns the saved row (also on an idempotent retry); GET joins author details.
-  chatSend: { input: CreateMessageSchema.omit({ invokeLucid: true }).extend({ conversationId: id, id: z.uuidv7(), group: z.boolean().optional() }).strict(), output: MessageSchema },
+  chatSend: { input: CreateMessageSchema.omit({ invokeLucid: true }).extend({ conversationId: id, id: z.uuidv7() }).strict(), output: MessageSchema },
   chatRead: { input: VisibleMessagesSchema.extend({ id }), output: z.object({ read: z.number() }) },
   chatTyping: { input: identifier, output: z.object({ notified: z.number() }) },
   chatReceipts: { input: identifier, output: z.array(ChatReceiptSchema) },
@@ -130,9 +130,9 @@ export class ChatService {
         result = await request(`${thread}/messages?${query}`); break;
       }
       case 'chatSend': {
-        const { conversationId, group, ...body } = input;
+        const { conversationId, ...body } = input;
         let invokeLucid = false;
-        if (!group && hasLucidMention(String(input.content))) {
+        if (body.joinedVersion === undefined && hasLucidMention(String(input.content))) {
           const identity = parseChatResponse(z.object({ available: z.boolean() }), await request('/api/lucid/identity'));
           if (!identity.available) throw Error('Lucid is not available in chat yet. Your message has not been sent. Try again later.');
           invokeLucid = true;
