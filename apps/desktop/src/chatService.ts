@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import {
-  ConversationSummarySchema, MessageSchema, MessageWithAuthorSchema, CreateMessageSchema,
+  ChatReceiptSchema, VisibleMessagesSchema, ConversationSummarySchema, MessageSchema, MessageWithAuthorSchema, CreateMessageSchema,
   PublicUserSchema, PublicProfileSchema, HandleSchema, ConnectionWithUserSchema,
   SharedProjectSchema, UserOrganizationSchema, MessageReportSchema, ContentReportSchema,
   LucidInvocationSchema, LucidFollowupSchema, SaveLucidFollowupSchema, LucidSourceSchema, InvocationRoutingSchema, ROUTING_CONSENT_VERSION, hasLucidMention,
@@ -9,7 +9,6 @@ import {
 const id = z.uuid(), identifier = z.object({ id }).strict();
 const handle = z.object({ handle: HandleSchema }).strict();
 const safety = z.object({ blockedByMe: z.boolean(), canMessage: z.boolean() });
-const receipt = z.object({ messageId: id, userId: id, deliveredAt: z.string().nullable(), readAt: z.string().nullable() });
 const report = z.object({ id, status: z.string() });
 const invocation = z.object({ invocation: LucidInvocationSchema });
 const followupDetails = z.object({ followup: LucidFollowupSchema, references: z.array(z.object({ source: LucidSourceSchema, userId: id, name: z.string(), handle: z.string().nullable(), content: z.string() })), deliveryEnabled: z.boolean() });
@@ -32,9 +31,9 @@ const contracts = {
   chatMessages: { input: z.object({ id, before: id.optional(), at: id.optional() }).strict(), output: z.array(MessageWithAuthorSchema) },
   // POST returns the saved row (also on an idempotent retry); GET joins author details.
   chatSend: { input: CreateMessageSchema.omit({ invokeLucid: true }).extend({ conversationId: id, id: z.uuidv7() }).strict(), output: MessageSchema },
-  chatRead: { input: z.object({ id, upTo: id }).strict(), output: z.object({ read: z.number() }) },
+  chatRead: { input: VisibleMessagesSchema.extend({ id }), output: z.object({ read: z.number() }) },
   chatTyping: { input: identifier, output: z.object({ notified: z.number() }) },
-  chatReceipts: { input: identifier, output: z.array(receipt) },
+  chatReceipts: { input: identifier, output: z.array(ChatReceiptSchema) },
   chatConnections: { input: z.object({ kind: z.enum(['accepted', 'pending', 'outgoing']) }).strict(), output: z.array(ConnectionWithUserSchema) },
   chatConnect: { input: handle, output: ConnectionWithUserSchema },
   chatAccept: { input: identifier, output: ConnectionWithUserSchema },
@@ -133,7 +132,7 @@ export class ChatService {
         }
         result = await request(`/api/conversations/${conversationId}/messages`, 'POST', { ...body, invokeLucid }); break;
       }
-      case 'chatRead': result = await request(`${thread}/read`, 'POST', { upTo: input.upTo }); break;
+      case 'chatRead': result = await request(`${thread}/read-visible`, 'POST', { messageIds: input.messageIds }); break;
       case 'chatTyping': result = await request(`${thread}/typing`, 'POST'); break;
       case 'chatReceipts': result = await request(`${thread}/receipts`); break;
       case 'chatConnections': result = await request(`/api/connections${input.kind === 'accepted' ? '' : `/${input.kind}`}`); break;

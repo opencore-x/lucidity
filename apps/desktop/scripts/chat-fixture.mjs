@@ -77,7 +77,7 @@ export function chatFixture(accountId, emit) {
         if (u.searchParams.has('before')) messages = messages.filter(row => row.id < u.searchParams.get('before'));
         return Response.json(messages.slice(-50).map(row => account.id === me.id ? row : { ...row, lucidInvocation: undefined }));
       }
-      if (path.endsWith('/read')) { reads++; unread.set(id, 0); return Response.json({ read: 1 }); }
+      if (path.endsWith('/read-visible')) { reads++; unread.set(id, 0); return Response.json({ read: 1 }); }
       if (path.endsWith('/receipts')) return Response.json(receipts);
       if (path.endsWith('/typing')) return Response.json({ notified: 1 });
     }

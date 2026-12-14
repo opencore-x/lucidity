@@ -1,3 +1,5 @@
+import { ChatReceiptSchema } from '@lucidity/shared';
+import { z } from 'zod';
 import { deviceTimeZone } from '@/lib/recurrenceDisplay';
 import { ApiError, apiClient } from './client';
 import { lucidApi } from './lucid';
@@ -144,11 +146,14 @@ export const conversationsApi = {
     });
   },
 
-  markRead: (conversationId: string, upTo?: string) =>
-    apiClient<{ read: number }>(`/api/conversations/${conversationId}/read`, {
+  markRead: (conversationId: string, messageIds: string[]) =>
+    apiClient<{ read: number }>(`/api/conversations/${conversationId}/read-visible`, {
       method: 'POST',
-      body: JSON.stringify(upTo ? { upTo } : {}),
+      body: JSON.stringify({ messageIds }),
     }),
+
+  receipts: async (conversationId: string) =>
+    z.array(ChatReceiptSchema).parse(await apiClient(`/api/conversations/${conversationId}/receipts`)),
 
   /** Fire-and-forget: the server drops it if the other side isn't connected, and
    *  nothing is stored, so a failure here is never worth surfacing. */
