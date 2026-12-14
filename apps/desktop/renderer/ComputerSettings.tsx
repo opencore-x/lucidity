@@ -57,12 +57,19 @@ export function ComputerSettings({ page, onPendingChange }: { page: ComputerPage
       connected={connected} writable={writable} connectionPending={!connection && !error} connectionMessage={connection?.message}
       health={connection?.presence?.runtime?.providers} relay={connection?.presence?.relay} />
   </>;
+  const isModels = page === 'models';
+  const computerStatus = <div className={`settings-computer-status${isModels ? ' settings-computer-status-inline' : ''}`}>
+    <div><strong>{label}</strong><span>{!connection ? 'Checking connection…' : !connected ? 'Computer unavailable' : connection.presence?.readOnly ? 'Viewing' : 'Connected'}</span></div>
+    {needsControl && <button className="primary-button" disabled={busy} onClick={() => void state.takeControl()}>Use on this device</button>}
+    <button className="settings-refresh" aria-label="Reload computer settings" title="Reload computer settings" disabled={!connected || busy || restarting || loading} onClick={refresh}><RefreshCw size={isModels ? 14 : 16} /></button>
+  </div>;
   return <>
-    <div className="settings-computer-status">
-      <div><strong>{label}</strong><span>{!connection ? 'Checking connection…' : !connected ? 'Computer unavailable' : connection.presence?.readOnly ? 'Viewing' : 'Connected'}</span></div>
-      {needsControl && <button className="primary-button" disabled={busy} onClick={() => void state.takeControl()}>Use on this device</button>}
-      <button className="settings-refresh" aria-label="Reload computer settings" title="Reload computer settings" disabled={!connected || busy || restarting || loading} onClick={refresh}><RefreshCw size={16} /></button>
-    </div>
+    {isModels ? <div className="settings-models-header">
+      <p className="settings-section-description">{config?.modelLoadouts
+        ? 'Set the model order for new conversations and background runs.'
+        : 'Shared with your iPhone and saved on your paired computer.'}</p>
+      {computerStatus}
+    </div> : computerStatus}
     {connection && !connected && <p className="settings-message" role="status">{connection.message || 'Connect to your paired computer to read or change these settings.'}</p>}
     {connected && !connection?.presence?.automaticControl && connection?.presence?.readOnly && <p className="settings-message">These are the same settings shown on your iPhone. Use on this device to make changes.</p>}
     {loading && !loaded && <p role="status" className="settings-message">Reading computer settings…</p>}

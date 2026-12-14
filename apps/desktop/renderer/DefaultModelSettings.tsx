@@ -206,7 +206,6 @@ export function DefaultModelSettings({ computerId, loadouts, health, disabled, o
   }
 
   return <section className="loadout-settings" aria-label="Model loadouts">
-    <p className="settings-section-description">Choose the order Lucidity tries models in. Changes apply to new conversations and future background runs.</p>
     <div className="loadout-layout">
       <section className="loadout-catalog" aria-label="Model catalog">
         <div className="loadout-catalog-header">
