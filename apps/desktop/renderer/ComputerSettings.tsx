@@ -4,6 +4,7 @@ import { RefreshCw } from 'lucide-react';
 import { BATCH_INSTRUCTIONS_MAX, DEFAULT_BATCH_INSTRUCTIONS, DELIVERY_CHANNELS } from '@lucidity/shared';
 import { useComputerSettings } from './useComputerSettings';
 import { DefaultModelSettings } from './DefaultModelSettings';
+import { LegacyDefaultModelSettings } from './LegacyDefaultModelSettings';
 import { SettingRow } from './settingsUi';
 import { Modal } from './ui';
 
@@ -45,6 +46,8 @@ export function ComputerSettings({ page, onPendingChange }: { page: ComputerPage
   const label = connection?.presence?.computer?.name ?? connection?.presence?.machine ?? 'Paired computer';
   const needsControl = connected && !connection?.presence?.automaticControl && connection?.presence?.readOnly;
   const computerId = connection?.presence?.computer?.id;
+  const relay = connection?.presence?.relay;
+  const loadoutRelayReady = !relay || !!relay.configFields?.includes('modelLoadouts');
   if (page === 'accounts' && connection?.auth === 'signed-out')
     return <p className="settings-message" role="status">Sign in to Lucidity to see your AI accounts.</p>;
   if (page === 'accounts') return <>
@@ -66,10 +69,16 @@ export function ComputerSettings({ page, onPendingChange }: { page: ComputerPage
     {error && <div className="settings-error" role="alert">{error} <button className="settings-link" disabled={!connected || busy || restarting} onClick={refresh}>Reload settings</button></div>}
     {notice && <p className="settings-message" role="status">{notice}</p>}
     {config && draft && loaded && <>
-      {page === 'models' && <>
-        <DefaultModelSettings computerId={loaded.server.computerId} role="chat" config={config} disabled={!writable} onChange={patch => void state.save(patch, false)} />
-        <DefaultModelSettings computerId={loaded.server.computerId} role="code" config={config} disabled={!writable} onChange={patch => void state.save(patch, false)} />
-      </>}
+      {page === 'models' && (config.modelLoadouts ? <>
+        {!loadoutRelayReady && <p className="settings-message" role="status">The relay needs a Lucidity update before you can edit loadouts.</p>}
+        <DefaultModelSettings key={loaded.server.computerId} computerId={loaded.server.computerId} loadouts={config.modelLoadouts}
+          health={connection?.presence?.runtime?.providers} disabled={!writable || !loadoutRelayReady}
+          onChange={modelLoadouts => void state.save({ modelLoadouts }, false)} />
+      </> : <>
+        <p className="settings-message" role="status">Update Lucidity on the paired computer to use model loadouts.</p>
+        {(['chat', 'code'] as const).map(role => <LegacyDefaultModelSettings key={role} computerId={loaded.server.computerId}
+          role={role} config={config} disabled={!writable} onChange={patch => void state.save(patch, false)} />)}
+      </>)}
       {page === 'voice' && <section className="settings-section">
         <h3>Speech recognition</h3>
         {config.speech ? <fieldset disabled={!writable || !config.speech.available}>
