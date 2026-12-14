@@ -9,6 +9,7 @@ import { api, errorText } from './api';
 import { useDraft } from './personalDrafts';
 import { ResizeHandle } from './ResizeHandle';
 import { TaskDescription } from './TaskDescription';
+import { TaskActivity } from './TaskActivity';
 import './personal.css';
 import './tasks.css';
 
@@ -231,14 +232,24 @@ function TaskEditor({ accountId, task, projects, onClose, onChange, onSelect, on
   const [child, setChild, childError] = useDraft(`${accountId}:child:${task.id}`, emptyCapture(), captureSchema.parse);
   const [milestones, setMilestones] = useState<Milestone[]>([]), [comments, setComments] = useState<Comment[]>([]), [children, setChildren] = useState<TaskPage>({ tasks: [], total: 0, hasMore: false });
   const [relatedLoading, setRelatedLoading] = useState(true);
+  const [commentsError, setCommentsError] = useState('');
   const [busy, setBusy] = useState(false), [error, setError] = useState(''), [deleting, setDeleting] = useState(false), [revision, refresh] = useState(0);
   const lock = useRef(false), alive = useRef(true);
   useEffect(() => () => { alive.current = false; }, []);
   const writable = canEdit(task, projects);
   useEffect(() => { let stale = false; setMilestones([]); if (edits.projectId) void api.request('taskMilestones', { projectId: edits.projectId }).then(items => { if (!stale) setMilestones(items); }, e => { if (!stale) setError(errorText(e)); }); return () => { stale = true; }; }, [edits.projectId]);
   useEffect(() => {
-    let stale = false; setRelatedLoading(true);
-    void Promise.all([api.request('taskComments', { id: task.id }), api.request('taskList', { parentTaskId: task.id })]).then(([a, b]) => { if (!stale) { setComments(a); setChildren(b); } }, e => { if (!stale) setError(errorText(e)); }).finally(() => { if (!stale) setRelatedLoading(false); });
+    let stale = false;
+    setRelatedLoading(true);
+    setCommentsError('');
+    void Promise.allSettled([api.request('taskComments', { id: task.id }), api.request('taskList', { parentTaskId: task.id })]).then(([commentResult, childResult]) => {
+      if (stale) return;
+      if (commentResult.status === 'fulfilled') setComments(commentResult.value);
+      else setCommentsError(errorText(commentResult.reason));
+      if (childResult.status === 'fulfilled') setChildren(childResult.value);
+      else setError(errorText(childResult.reason));
+      setRelatedLoading(false);
+    });
     return () => { stale = true; };
   }, [task.id, revision]);
   async function act(action: () => Promise<void>, reload = true) {
@@ -278,9 +289,20 @@ function TaskEditor({ accountId, task, projects, onClose, onChange, onSelect, on
     {![100, 500, 900].includes(edits.priority) && <option value={edits.priority}>Custom priority</option>}<option value={100}>Low</option><option value={500}>Normal</option><option value={900}>High</option>
   </select>;
   const parentLink = task.parentTaskId && <button type="button" className="personal-link" onClick={() => onSelect(task.parentTaskId!)}>Open parent task</button>;
+  const commentComposer = writable && <form className={inWorkspace ? 'task-activity-composer' : undefined} onSubmit={event => {
+    event.preventDefault();
+    void act(async () => {
+      await api.request('taskCommentCreate', { id: task.id, draftId: comment.id, content: comment.text });
+      setComment(emptyCapture());
+    });
+  }}>
+    <textarea aria-label="New comment" rows={3} placeholder="Write a comment…" value={comment.text} disabled={busy} onChange={event => setComment({ ...comment, text: event.target.value })} />
+    <button disabled={busy || !comment.text.trim()}>Post comment</button>
+  </form>;
+  const editorError = error || draftError || commentError || childError || (!inWorkspace && commentsError);
   const saveActions = <><button form={formId} className="primary" disabled={!writable || busy || !edits.title.trim() || !dirty}>Save changes</button><button type="button" disabled={!writable || busy || !dirty} onClick={() => clearEdits({ ...original, base: original })}>Reset changes</button></>;
   return <div className="tasks-editor"><div className="tasks-detail-content"><div className="tasks-detail-document">
-    {(error || draftError || commentError || childError) && <p ref={errorNotice} tabIndex={-1} className="personal-error" role="alert">{error || draftError || commentError || childError}</p>}
+    {editorError && <p ref={errorNotice} tabIndex={-1} className="personal-error" role="alert">{editorError}</p>}
     {!writable && <p className="personal-hint">This project is read-only.</p>}
     {referencedCommentId && <section className="task-referenced-comment"><h2>Referenced comment</h2>{relatedLoading ? <p role="status">Loading comment…</p> : referencedComment ? <article className="task-comment"><small>{referencedComment.authorName ?? (referencedComment.authorKind === 'agent' ? 'Lucid' : 'You')}</small><p>{referencedComment.content}</p></article> : <p className="personal-hint">This comment is no longer available.</p>}</section>}
     {inWorkspace ? <div className="tasks-document-status" data-status={task.status}>{statusControl || statusLabel(task.status)}</div>
@@ -324,8 +346,14 @@ function TaskEditor({ accountId, task, projects, onClose, onChange, onSelect, on
         {parentLink}
       </details>
     </section>}
-    <h2>Comments{!relatedLoading && <span>{comments.length}</span>}</h2>{!relatedLoading && !comments.length && <p className="personal-hint">No comments yet.</p>}{comments.map(c => <article className="task-comment" key={c.id}><small>{c.authorName ?? (c.authorKind === 'agent' ? 'Lucid' : 'You')} · {new Date(c.createdAt).toLocaleString()}</small><p>{c.content}</p></article>)}
-    {writable && <form onSubmit={e => { e.preventDefault(); void act(async () => { await api.request('taskCommentCreate', { id: task.id, draftId: comment.id, content: comment.text }); setComment(emptyCapture()); }); }}><textarea aria-label="New comment" rows={3} placeholder="Write a comment…" value={comment.text} disabled={busy} onChange={e => setComment({ ...comment, text: e.target.value })} /><button disabled={busy || !comment.text.trim()}>Post comment</button></form>}
+    {inWorkspace ? <TaskActivity id={task.id} revision={revision} comments={comments} commentsLoading={relatedLoading}
+      commentsError={commentsError} onRetryComments={() => refresh(value => value + 1)} composer={commentComposer} />
+      : <>
+        <h2>Comments{!relatedLoading && <span>{comments.length}</span>}</h2>
+        {!relatedLoading && !commentsError && !comments.length && <p className="personal-hint">No comments yet.</p>}
+        {comments.map(c => <article className="task-comment" key={c.id}><small>{c.authorName ?? (c.authorKind === 'agent' ? 'Lucid' : 'You')} · {new Date(c.createdAt).toLocaleString()}</small><p>{c.content}</p></article>)}
+        {commentComposer}
+      </>}
     {writable && <div className="personal-actions task-delete">{deleting ? <><span>Move task to Trash?</span><button disabled={busy} onClick={() => void act(async () => { await api.request('taskDelete', { id: task.id }); onChange(); onClose(); })}>Move to Trash</button><button onClick={() => setDeleting(false)}>Cancel</button></> : <button onClick={() => setDeleting(true)}>Move to Trash…</button>}</div>}
-  </div></div><footer className="tasks-editor-footer">{error && <button className="tasks-error-link" onClick={() => { errorNotice.current?.scrollIntoView({ block: 'nearest' }); errorNotice.current?.focus(); }}>Action failed. View error</button>}<span className="tasks-save-state" role="status">{!writable ? 'Read-only' : busy ? 'Saving…' : dirty ? (draftError ? 'Draft could not be stored' : 'Unsaved changes') : 'No unsaved changes'}</span><div className="personal-actions">{inWorkspace && completeAction}{saveActions}</div></footer></div>;
+  </div></div><footer className="tasks-editor-footer">{(error || (!inWorkspace && commentsError)) && <button className="tasks-error-link" onClick={() => { errorNotice.current?.scrollIntoView({ block: 'nearest' }); errorNotice.current?.focus(); }}>Action failed. View error</button>}<span className="tasks-save-state" role="status">{!writable ? 'Read-only' : busy ? 'Saving…' : dirty ? (draftError ? 'Draft could not be stored' : 'Unsaved changes') : 'No unsaved changes'}</span><div className="personal-actions">{inWorkspace && completeAction}{saveActions}</div></footer></div>;
 }

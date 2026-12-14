@@ -1,8 +1,8 @@
 import { z } from 'zod';
 import {
   CreateTaskSchema, UpdateTaskSchema, TaskSchema, ProjectSchema, MilestoneSchema,
-  CommentSchema, CreateProjectSchema, CreateMilestoneSchema,
-  type Task, type Project, type Milestone, type Comment, type CreateTask, type UpdateTask,
+  CommentSchema, CreateProjectSchema, CreateMilestoneSchema, TaskEventSchema,
+  type Task, type Project, type Milestone, type Comment, type CreateTask, type UpdateTask, type TaskActivityPage,
 } from '@lucidity/shared';
 
 export interface TaskFilter {
@@ -22,6 +22,7 @@ export interface TaskRequests {
   taskProjectCreate: { input: { name: string }; output: Project };
   taskMilestones: { input: { projectId: string }; output: Milestone[] };
   taskMilestoneCreate: { input: { projectId: string; name: string }; output: Milestone };
+  taskActivity: { input: { id: string; cursor?: string }; output: TaskActivityPage };
   taskComments: { input: { id: string }; output: Comment[] };
   taskCommentCreate: { input: { id: string; draftId: string; content: string }; output: Comment };
 }
@@ -41,6 +42,7 @@ const inputs = {
   taskProjectCreate: z.object({ name: z.string().trim().min(1).max(255) }).strict(),
   taskMilestones: z.object({ projectId: identifier }).strict(),
   taskMilestoneCreate: z.object({ projectId: identifier, name: z.string().trim().min(1).max(255) }).strict(),
+  taskActivity: idInput.extend({ cursor: z.string().max(500).optional() }),
   taskComments: idInput,
   taskCommentCreate: z.object({ id: identifier, draftId: z.uuidv7(), content: z.string().trim().min(1).max(100_000) }).strict(),
 };
@@ -83,6 +85,13 @@ export class TaskService {
       case 'taskProjectCreate': endpoint = '/api/projects'; verb = 'POST'; body = CreateProjectSchema.parse(input); break;
       case 'taskMilestones': endpoint = `/api/milestones?${new URLSearchParams({ project_id: (input as { projectId: string }).projectId })}`; break;
       case 'taskMilestoneCreate': endpoint = '/api/milestones'; verb = 'POST'; body = CreateMilestoneSchema.parse(input); break;
+      case 'taskActivity': {
+        const { cursor } = input as TaskRequests['taskActivity']['input'];
+        const query = new URLSearchParams({ limit: '50' });
+        if (cursor) query.set('cursor', cursor);
+        endpoint += `/${id}/activity?${query}`;
+        break;
+      }
       case 'taskComments': endpoint += `/${id}/comments`; break;
       case 'taskCommentCreate': {
         endpoint += `/${id}/comments`; verb = 'POST';
@@ -106,6 +115,7 @@ export class TaskService {
       case 'taskProjectCreate': return ProjectSchema.parse(result);
       case 'taskMilestones': return z.array(MilestoneSchema).parse(result);
       case 'taskMilestoneCreate': return MilestoneSchema.parse(result);
+      case 'taskActivity': return z.object({ events: z.array(TaskEventSchema), nextCursor: z.string().nullable() }).parse(result);
       case 'taskComments': return z.array(CommentSchema).parse(result);
       case 'taskCommentCreate': return CommentSchema.parse(result);
       case 'taskDelete': return;

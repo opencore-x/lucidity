@@ -151,8 +151,48 @@ const comments = [
     createdAt: now,
     updatedAt: now,
   },
+  {
+    id: uuidv7(),
+    taskId: rows[0].id,
+    userId: owner,
+    source: 'claude',
+    authorKind: 'agent',
+    authorName: 'Alex Rivera',
+    authorHandle: 'alex',
+    agentProvider: 'codex',
+    agentClient: 'Desktop',
+    content: 'Reproduced the split at 130% zoom. The list and editor still fit when both are visible.',
+    createdAt: '2026-11-20T09:30:00.000Z',
+    updatedAt: '2026-11-20T09:30:00.000Z',
+  },
 ];
-let failCreate = false,
+const activityEvent = {
+  id: uuidv7(),
+  taskId: rows[0].id,
+  actorId: owner,
+  actorKind: 'agent',
+  actorName: 'Alex Rivera',
+  actorHandle: 'alex',
+  agentProvider: 'codex',
+  agentModel: null,
+  agentClient: 'Desktop',
+  type: 'updated',
+  changes: [{ field: 'description', from: 'Check the layout.', to: rows[0].description }],
+  createdAt: '2026-11-20T09:15:00.000Z',
+};
+const createdEvent = {
+  ...activityEvent,
+  id: uuidv7(),
+  actorKind: 'human',
+  agentProvider: null,
+  agentClient: null,
+  type: 'created',
+  changes: [],
+  createdAt: '2026-11-20T08:45:00.000Z',
+};
+let failActivity = false,
+  failComments = false,
+  failCreate = false,
   failList = false,
   failGet = false;
 const completions = [];
@@ -188,7 +228,15 @@ const taskService = new TaskService({
       });
     const id = u.pathname.split('/')[3],
       row = rows.find((t) => t.id === id);
+    if (u.pathname.endsWith('/activity')) {
+      if (failActivity) return Response.json({ error: 'Activity is offline.' }, { status: 503 });
+      const cursor = u.searchParams.get('cursor');
+      return Response.json(id !== rows[0].id ? { events: [], nextCursor: null }
+        : cursor ? { events: [activityEvent, createdEvent], nextCursor: null }
+          : { events: [activityEvent], nextCursor: 'earlier' });
+    }
     if (u.pathname.endsWith('/comments')) {
+      if (failComments && method === 'GET') return Response.json({ error: 'Comments are offline.' }, { status: 503 });
       if (method === 'POST')
         comments.push({
           ...body,
@@ -463,6 +511,25 @@ async function run() {
     const sidebar = '.tasks-mode .personal-sidebar';
     assert.ok(await paneWidth(detail) >= 900);
     assert.ok(await paneWidth(list) >= 320);
+    await until(`document.querySelectorAll('.task-activity-list li').length === 3`);
+    const activityItems = () => evaluate(`[...document.querySelectorAll('.task-activity-list li')].map(item => item.textContent)`);
+    const recentActivity = await activityItems();
+    assert.match(recentActivity[0], /via Codex.*Reproduced the split/);
+    assert.match(recentActivity[1], /@alex.*via Codex.*updated description/);
+    assert.match(recentActivity[2], /Morgan.*Keep the navigation/);
+    failActivity = true;
+    await button('Load older activity');
+    await until(`document.querySelector('.task-activity-error')?.innerText.includes('Activity is offline')`);
+    assert.deepEqual(await activityItems(), recentActivity);
+    failActivity = false;
+    await button('Retry activity');
+    await until(`document.querySelectorAll('.task-activity-list li').length === 4`);
+    assert.match((await activityItems()).at(-1), /@alex.*created this task/);
+    await click('.task-more-details summary');
+    await evaluate(`document.querySelector('.task-activity').scrollIntoView({block:'end'})`);
+    await screenshot('wide-activity');
+    await click('.task-more-details summary');
+    await evaluate(`document.querySelector('.tasks-detail-content').scrollTop=0`);
     await screenshot('wide-selected');
     assert.ok(await paneWidth('.tasks-detail-document') <= 700);
     assert.equal(await evaluate(`document.querySelector('.task-description-copy strong')?.textContent`), 'All tasks');
@@ -667,7 +734,13 @@ async function run() {
       ),
       rows[0].title,
     );
+    failComments = true;
     await button('Post comment');
+    await until(`document.querySelector('.task-activity-error')?.innerText.includes('Comments are offline')`);
+    assert.ok((await activityItems()).some(item => item.includes('updated description')));
+    failComments = false;
+    await button('Retry comments');
+    await until(`document.querySelector('.task-activity-list')?.innerText.includes('A retained comment')`);
     await until(
       `document.querySelector('[aria-label="New comment"]').value===''`,
     );
@@ -1174,7 +1247,7 @@ async function run() {
       ),
     );
     console.log(
-      'PASS: Tasks native layout matrix, available baseline sidebar comparisons, list scanning, search, pagination, read-only access, empty/error recovery retained creation drafts, save/reset/conflicts, native keyboard/focus, comments/subtasks, recurrence IDs, project/milestone creation account-scoped drafts, and shared Chat task panel navigation, comments, focus, retries and draft retention.',
+      'PASS: Tasks native layout matrix, pane resizing and focus, description editing, activity and comments with attribution and retry, list scanning, search, pagination, read-only access, empty/error recovery retained creation drafts, save/reset/conflicts, native keyboard/focus, comments/subtasks, recurrence IDs, project/milestone creation account-scoped drafts, and shared Chat task panel navigation, comments, focus, retries and draft retention.',
     );
   } catch (error) {
     console.error(error);
