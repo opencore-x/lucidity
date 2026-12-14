@@ -57,7 +57,7 @@ export class WorkspaceEditor {
         case 'restoreFile': return this.actions.restore(id, op.recoveryId);
         case 'search': return this.actions.search(id, op.query);
         case 'changes': return this.files.changes(id);
-        case 'diff': return this.files.diff(id, op.path);
+        case 'diff': return this.files.diff(id, op.path, op.committed);
         case 'commit': return this.git.commit(id, op.message, op.files);
         case 'push': return this.git.push(id);
         case 'pullRequest': return this.git.pullRequest(id, op.title, op.body, op.base);
