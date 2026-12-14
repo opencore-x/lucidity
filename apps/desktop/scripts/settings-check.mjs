@@ -56,6 +56,12 @@ export async function checkSettings({ fixture, evaluate, click, text, button, wa
   await enabled(lunaFirst);
   assert.match(await evaluate(`document.querySelector('.settings-models-header .settings-computer-status-inline')?.textContent`), /Connected/);
   await screenshot('settings-model-loadouts');
+  const catalogFilter = '[aria-label="Filter models by provider"]';
+  await choose(catalogFilter, 'codex');
+  await until(() => evaluate(`!document.querySelector('.loadout-catalog-provider[aria-label="Claude"]')`));
+  assert.equal(await evaluate(`document.querySelector('${firstChat}')?.textContent.includes('Haiku 5.5')`), true);
+  await choose(catalogFilter, 'all');
+  await until(() => evaluate(`Boolean(document.querySelector('.loadout-catalog-provider[aria-label="Claude"]'))`));
   await evaluate(`document.querySelector(${JSON.stringify(lunaFirst)}).focus()`);
   for (const type of ['keyDown', 'keyUp']) await call('Input.dispatchKeyEvent', { type, key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13, ...(type === 'keyDown' ? { text: '\r' } : {}) });
   await until(() => fixture.config.modelLoadouts.chat[0].provider === 'codex');

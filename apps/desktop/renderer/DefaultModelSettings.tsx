@@ -6,10 +6,11 @@ import {
 } from '@lucidity/shared';
 import { api, errorText } from './api';
 
-const providers = { claude: 'Claude', codex: 'Codex' } as const;
+type Provider = ModelSlot['provider'];
+const providers = { claude: 'Claude', codex: 'Codex' } satisfies Record<Provider, string>;
+const providerIds = Object.keys(providers) as Provider[];
 const names = { chat: 'Chat & Voice', code: 'Coding', ...MODEL_LOADOUT_ROLES };
 const overrides = Object.keys(MODEL_LOADOUT_ROLES) as (keyof typeof MODEL_LOADOUT_ROLES)[];
-type Provider = ModelSlot['provider'];
 type Catalogs = Partial<Record<Provider, { models: AgentModelOption[] } | { error: string }>>;
 type PickedModel = { provider: Provider; option: AgentModelOption };
 type Dragged = { model: PickedModel } | { role: ModelLoadoutRole; index: number };
@@ -32,6 +33,8 @@ export function DefaultModelSettings({ computerId, loadouts, health, disabled, o
 }) {
   const [catalogs, setCatalogs] = useState<Catalogs>({});
   const [catalogRevision, setCatalogRevision] = useState(0);
+  const [catalogProvider, setCatalogProvider] = useState<Provider | 'all'>('all');
+  const catalogProviders = catalogProvider === 'all' ? providerIds : [catalogProvider];
   const [picked, setPicked] = useState<PickedModel>();
   const [target, setTarget] = useState<ModelLoadoutRole>('chat');
   const [dragged, setDragged] = useState<Dragged>();
@@ -42,7 +45,7 @@ export function DefaultModelSettings({ computerId, loadouts, health, disabled, o
   useEffect(() => {
     let current = true;
     setCatalogs({});
-    for (const provider of ['claude', 'codex'] as const) {
+    for (const provider of providerIds) {
       void api.request('computerModels', { computerId, provider }).then(
         models => { if (current) setCatalogs(value => ({ ...value, [provider]: { models } })); },
         cause => { if (current) setCatalogs(value => ({ ...value, [provider]: { error: errorText(cause) } })); },
@@ -225,8 +228,15 @@ export function DefaultModelSettings({ computerId, loadouts, health, disabled, o
             slotsForRole(loadouts, target).some(slot => slot.provider === picked.provider && slot.selection === 'model' && slot.model === picked.option.id)}
             onClick={() => assign(target, picked)}>Add as fallback</button>
         </div>}
-        <div className="loadout-provider-grid">
-          {(['claude', 'codex'] as const).map(provider => {
+        <div className="loadout-catalog-filter">
+          <select aria-label="Filter models by provider" value={catalogProvider}
+            onChange={event => setCatalogProvider(event.target.value as Provider | 'all')}>
+            <option value="all">All providers</option>
+            {providerIds.map(provider => <option key={provider} value={provider}>{providers[provider]}</option>)}
+          </select>
+        </div>
+        <div className="loadout-provider-list" key={catalogProvider}>
+          {catalogProviders.map(provider => {
             const result = catalogs[provider];
             const options = result && 'models' in result ? result.models.filter(model => model.id !== 'default') : [];
             const issue = providerIssue(health?.[provider]);
