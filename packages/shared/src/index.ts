@@ -144,6 +144,13 @@ export {
 
 export {
   ConversationSchema,
+  CreateGroupChatSchema,
+  AddGroupChatMembersSchema,
+  GroupConversationSummarySchema,
+  HumanConversationSummarySchema,
+  GROUP_CHAT_LIMIT,
+  type GroupConversationSummary,
+  type HumanConversationSummary,
   CreateConversationSchema,
   ConversationSummarySchema,
   MessageSchema,
