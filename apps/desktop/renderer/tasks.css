@@ -163,3 +163,17 @@
 .tasks-mode .task-more-details .task-property-fields > :last-child { border-bottom:0; }
 .tasks-mode .tasks-editor-footer { padding:9px 16px; background:#28272a; }
 .tasks-mode .tasks-detail-panel .tasks-editor-footer .primary { background:#bca5f5; color:#21182d; }
+
+.task-activity { margin-top:24px; }
+.task-activity-composer { padding-bottom:12px; }
+.task-activity-composer textarea { display:block; field-sizing:content; min-height:64px; max-height:200px; }
+.task-activity-list { position:relative; list-style:none; margin:6px 0 8px; padding:0; }
+.task-activity-list::before { content:''; position:absolute; inset:13px auto 13px 12px; width:1px; background:#ffffff17; }
+.task-activity-list li { position:relative; display:grid; grid-template-columns:25px minmax(0,1fr); align-items:start; gap:10px; padding:7px 0; }
+.task-activity-icon { display:grid; place-items:center; width:25px; height:25px; border-radius:50%; color:#baafc9; background:#312d37; }
+.task-activity-entry { padding:3px 0 0; min-width:0; overflow-wrap:anywhere; }
+.task-activity-meta { display:flex; align-items:baseline; flex-wrap:wrap; gap:2px 7px; font-size:12px; line-height:1.5; color:#b9b2bf; }
+.task-activity-meta strong { color:#e5e1e9; font-weight:600; }
+.task-activity-meta time { color:#a39ba9; font-variant-numeric:tabular-nums; }
+.task-activity-meta .task-activity-agent { color:#cbb5ff; }
+.task-activity-entry p { margin:4px 0 0; color:#dedbe2; font-size:13px; line-height:1.6; white-space:pre-wrap; }
