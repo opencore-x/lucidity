@@ -7,6 +7,23 @@ merge `origin/dev` before opening a new PR; do not reset or rewrite someone else
 work. Review every commit, retain focused commits and use real merges or rebase
 merges, never squash. An authorized feature merge goes into `dev`, not `main`.
 
+## Local builds and worker PRs
+
+Worker PRs target `dev` and omit AI attribution. Rebase-merge reviewed worker
+PRs and keep any branch that another PR depends on. Get owner approval before
+promoting to `main`, deploying the API, reloading the daemon or starting a mobile
+build. Update release tickets from the checklist after the owner confirms release.
+
+For heavy local work such as dependency installs, native builds, packaging and
+cross-package tests, check the owner's MacBook Pro first with a short SSH probe
+(`ssh -o ConnectTimeout=5 <host> true`). Use the connection details in the private
+handoff. Run compatible jobs there when reachable. Reserve Apple Silicon,
+simulator and release packaging work for the Mac mini. Run one heavy job at a
+time on the mini and stop below 10 GB free.
+
+Run long remote jobs detached with a log. Poll over short SSH connections,
+retry for about five minutes after a network drop and use rsync to resume copies.
+
 ## Local feature checks and release batches
 
 - PRs into `dev` run one advisory Linux job, **Dev type checks**, which runs
