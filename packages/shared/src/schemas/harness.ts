@@ -1,3 +1,4 @@
+import { ModelLoadoutsSchema } from '../modelLoadouts.js';
 import { ProviderAccountCommandSchema, ProviderAccountsViewSchema } from '../providerAccounts.js';
 import { FileUploadIdSchema, FileUploadCommandSchema, FileUploadReceiptSchema, FileUploadMetadataSchema } from '../fileUploads.js';
 import { AgentMessageSchema } from '../agentMessages.js';
@@ -425,6 +426,7 @@ export const DaemonConfigViewSchema = z.object({
   codeModel: z.string(),
   codeEffort: z.enum(EFFORT_LEVELS),
   modelDefaults: ModelDefaultsSchema.optional(),
+  modelLoadouts: ModelLoadoutsSchema.optional(),
   reflect: z.boolean(),
   allowInPlace: z.boolean(),
   // Editable, applied on daemon restart
@@ -476,6 +478,7 @@ export const DaemonConfigPatchSchema = z
     codeModel: z.string().min(1),
     codeEffort: z.enum(EFFORT_LEVELS),
     modelDefaults: ModelDefaultsSchema,
+    modelLoadouts: ModelLoadoutsSchema,
     reflect: z.boolean(),
     allowInPlace: z.boolean(),
     briefingTime: timeString,

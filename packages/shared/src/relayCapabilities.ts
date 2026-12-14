@@ -1,4 +1,4 @@
-import { HarnessRequestSchema } from './schemas/harness.js';
+import { DaemonConfigPatchSchema, HarnessRequestSchema } from './schemas/harness.js';
 import { ProviderAccountCommandSchema } from './providerAccounts.js';
 import type { RelayCapabilities } from './computer.js';
 
@@ -6,6 +6,7 @@ import type { RelayCapabilities } from './computer.js';
 export function describeRelayCapabilities(): RelayCapabilities {
   return {
     kinds: HarnessRequestSchema.options.map((option) => option.shape.kind.value),
+    configFields: Object.keys(DaemonConfigPatchSchema.shape),
     providerAccounts: Object.fromEntries(ProviderAccountCommandSchema.options.map((option) =>
       [option.shape.action.value, Object.keys(option.shape).filter((field) => field !== 'action')])),
   };
