@@ -1,8 +1,12 @@
+import { randomUUID } from 'node:crypto';
+import { TaskAgentRunScheduleSchema, type TaskAgentRun } from '@lucidity/shared';
+import { turnRequestId } from '../turnIds.js';
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { z } from 'zod';
 import { apiRequest } from '../client.js';
 
 interface Task {
+  agentRun?: TaskAgentRun;
   id: string;
   title: string;
   description: string | null;
@@ -198,6 +202,7 @@ export function registerTaskTools(server: McpServer) {
         ? taskPageData(await apiRequest<TaskPage>(`/api/tasks?${new URLSearchParams({ parent_task_id: taskId, limit: '50' })}`))
         : undefined;
       let text = formatTaskDetail(task, comments);
+      if (task.agentRun) text += `\nAgent run: ${task.agentRun.status} · ${task.agentRun.runAt} [${task.agentRun.id}]`;
       if (subtasks) {
         text += `\n\nDirect subtasks (${subtasks.tasks.length} of ${subtasks.total}):\n`;
         text += subtasks.tasks.map((child) => `- ${child.title}${child.taskNumber != null ? ` #${child.taskNumber}` : ''} [${child.id}] · ${child.status ?? 'pending'}${child.subtaskTotal ? ` · subtasks: ${child.subtaskCompleted ?? 0}/${child.subtaskTotal} completed` : ''}`).join('\n');
@@ -353,9 +358,13 @@ export function registerTaskTools(server: McpServer) {
 
   server.tool(
     'create_task',
-    'Create a new task.',
+    'Create a new task. Set agent_run only when the person explicitly asks for a scheduled Code run. It inherits the repository and computer of this Code conversation. An ordinary reminder never runs an agent.',
     {
       title: z.string().describe('Task title'),
+      agent_run: z.object({
+        run_at: z.string().datetime({ offset: true }).describe('One-time start in ISO 8601 with an explicit UTC offset'),
+        worktree: z.enum(['current', 'new']).default('current').describe('Reuse the current worktree or explicitly start a new one in this repository'),
+      }).optional().describe('Schedule an authorized agent run from an active Code turn'),
       status: z.enum(['pending', 'in_progress', 'completed', 'blocked', 'deferred']).optional().describe('Initial status'),
       position: z.number().optional().describe('Manual sort position; use reorder_tasks for a whole sibling list.'),
       assignee_id: z.string().uuid().nullable().optional().describe('Assigned user UUID; null leaves the task unassigned.'),
@@ -398,6 +407,7 @@ export function registerTaskTools(server: McpServer) {
     },
     async ({
       title,
+      agent_run,
       status,
       position,
       assignee_id,
@@ -413,6 +423,22 @@ export function registerTaskTools(server: McpServer) {
       // MCP/Watch tasks have already been interpreted by the caller. Do not
       // charge a second AI operation or invent a recording time/timezone.
       const body: Record<string, unknown> = { title };
+      if (agent_run) {
+        const context = process.env.LUCIDITY_TASK_RUN_CONTEXT;
+        const inherited = context ? JSON.parse(context) : null;
+        if (!inherited || !turnRequestId('taskSchedule'))
+          throw new Error('Schedule this task from a Code conversation during a turn started by the account owner.');
+        if (agent_run.worktree === 'current' && !inherited.workerId)
+          throw new Error('Select a worktree in Code or request a new worktree.');
+        body.agentRun = {
+          scheduleKey: randomUUID(),
+          schedule: TaskAgentRunScheduleSchema.parse({
+            computerId: inherited.computerId, repoId: inherited.repoId,
+            workerId: agent_run.worktree === 'current' ? inherited.workerId : undefined,
+            runAt: agent_run.run_at,
+          }),
+        };
+      }
       if (status !== undefined) body['status'] = status;
       if (position !== undefined) body['position'] = position;
       const assigneeId = await resolveAssignee(assignee_id, assignee_handle);
@@ -430,16 +456,19 @@ export function registerTaskTools(server: McpServer) {
       if (recurrence_anchor !== undefined) body['recurrenceAnchor'] = recurrence_anchor;
       if (reminder_at !== undefined) body['reminderAt'] = reminder_at;
       if (recurring_reminder !== undefined) body['recurringReminder'] = recurring_reminder;
-      const task = await apiRequest<Task>('/api/tasks', {
+      const task = await apiRequest<Task>(agent_run ? '/api/tasks/scheduled-agent' : '/api/tasks', {
         method: 'POST',
         body: JSON.stringify(body),
       });
 
+      if (agent_run && !task.agentRun) throw new Error('The server did not return a scheduled run. Check the saved task before retrying.');
       return {
+        ...(task.agentRun ? { structuredContent: { task } } : {}),
         content: [
           {
             type: 'text' as const,
-            text: `Created task: ${formatTask(task)} [${task.id}]`,
+            text: `Created task: ${formatTask(task)} [${task.id}]` +
+              (task.agentRun ? ` · Agent run ${task.agentRun.id} scheduled for ${task.agentRun.runAt}` : ''),
           },
         ],
       };

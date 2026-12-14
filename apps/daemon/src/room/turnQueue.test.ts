@@ -831,3 +831,21 @@ test('removing the last queued message still sends the marker after the last fin
     assert.equal(f.markers[0]!.resume, `session-${b.id}`);
   } finally { f.close(); }
 });
+
+test('a scheduled task can be cancelled while queued and keeps its saved assignment', async () => {
+  const f = fixture(), gate = deferred();
+  try {
+    const queue = f.create(), running = request();
+    const scheduled = { ...request(), senderKind: 'agent' as const, scheduledTaskId: uuidv7() };
+    f.gates.set(running.id, gate);
+    queue.enqueue(running);
+    queue.enqueue(scheduled);
+    await until(() => f.calls.length === 1);
+    assert.throws(() => queue.draft(scheduled.id), /saved assignment/);
+    await assert.rejects(queue.control(scheduled.id, 'steer', running.id), /separate turn/);
+    assert.equal(await queue.cancelUnstarted(scheduled.id), true);
+    gate.resolve();
+    await until(() => f.logs.read(running.id).terminated);
+    assert.equal(f.calls.length, 1);
+  } finally { gate.resolve(); f.close(); }
+});

@@ -37,14 +37,15 @@ async function connect(
     titleTools?: boolean;
     summaryTools?: boolean;
     /** The ids of the turn running now, as the daemon publishes them in the turn-ids file. */
-    turn?: { title?: string; summary?: string };
+    turn?: { title?: string; summary?: string; taskSchedule?: string };
+    taskRunContext?: { repoId: string; computerId: string; workerId?: string };
     agentSourceId?: string;
     clientName?: string;
   } = {},
 ) {
   const root = mkdtempSync(join(tmpdir(), 'lucidity-mcp-'));
   const turnIdsFile = join(root, 'turn-ids.json');
-  const publishTurn = (turn: { title?: string; summary?: string }) => writeFileSync(turnIdsFile, JSON.stringify(turn));
+  const publishTurn = (turn: NonNullable<typeof options.turn>) => writeFileSync(turnIdsFile, JSON.stringify(turn));
   publishTurn(options.turn ?? {});
   const client = new Client({
     name: options.clientName ?? 'lucidity-mcp-test',
@@ -75,6 +76,7 @@ async function connect(
       LUCIDITY_RECALL_REPO_ID: options.recallRepoId ?? '',
       LUCIDITY_WORKTREE_TOOLS: options.worktrees ? '1' : '',
       LUCIDITY_TURN_IDS_FILE: turnIdsFile,
+      LUCIDITY_TASK_RUN_CONTEXT: JSON.stringify(options.taskRunContext ?? null),
       LUCIDITY_TITLE_TOOLS: options.titleTools ? '1' : '',
       LUCIDITY_SUMMARY_TOOLS: options.summaryTools ? '1' : '',
       LUCIDITY_AGENT_SOURCE_ID: options.agentSourceId ?? '',
@@ -1262,4 +1264,50 @@ test('read_note exposes a citation for the returned revision over stdio and keep
   assert.equal((local.structuredContent as any).source.status, 'unavailable');
   assert.equal((local.structuredContent as any).content, content);
   assert.equal(calls, before);
+});
+
+
+test('only an active Code turn can schedule a task using its repository and worktree', hangGuard, async t => {
+  const workerId = '01900000-0000-7000-8000-000000000001';
+  const taskId = '01900000-0000-7000-8000-000000000002';
+  const runId = '01900000-0000-7000-8000-000000000003';
+  const repoId = 'opencore/lucidity';
+  const computerId = 'mac-mini';
+  const runAt = '2027-01-05T13:30:00.000Z';
+  const requests: Array<{ path?: string; body: any }> = [];
+  const api = createServer(async (req, res) => {
+    const chunks: Buffer[] = [];
+    for await (const chunk of req) chunks.push(Buffer.from(chunk));
+    requests.push({ path: req.url, body: JSON.parse(Buffer.concat(chunks).toString()) });
+    res.setHeader('Content-Type', 'application/json');
+    res.end(JSON.stringify({
+      id: taskId, title: 'Check the renderer', taskNumber: 615,
+      ...(req.url === '/api/tasks/scheduled-agent' ? { agentRun: {
+        id: runId, taskId, repoId, computerId, workerId, runAt, status: 'scheduled', newWorktree: false,
+      } } : {}),
+    }));
+  });
+  await new Promise<void>(resolve => api.listen(0, '127.0.0.1', resolve));
+  t.after(() => api.close());
+  const address = api.address();
+  assert.ok(address && typeof address !== 'string');
+  const { client, publishTurn } = await connect(t, {
+    apiUrl: `http://127.0.0.1:${address.port}`, taskRunContext: { repoId, computerId, workerId },
+  });
+  const create = (extra: object) => client.callTool({ name: 'create_task', arguments: { title: 'Check the renderer', ...extra } });
+  const scheduled = { agent_run: { run_at: runAt } };
+  assert.equal((await create(scheduled)).isError, true);
+  assert.equal(requests.length, 0);
+
+  publishTurn({ taskSchedule: 'active-turn' });
+  assert.ok(!(await create({ reminder_at: runAt })).isError);
+  assert.equal(requests[0]?.path, '/api/tasks');
+  assert.equal(requests[0]?.body.agentRun, undefined);
+  assert.ok(!(await create(scheduled)).isError);
+  assert.equal(requests[1]?.path, '/api/tasks/scheduled-agent');
+  assert.deepEqual(requests[1]?.body.agentRun.schedule, { runAt, repoId, computerId, workerId });
+
+  publishTurn({});
+  assert.equal((await create(scheduled)).isError, true);
+  assert.equal(requests.length, 2);
 });

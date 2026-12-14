@@ -147,6 +147,8 @@ export const CodeRequestSchema = HarnessRequestBase.extend({
   agentContinuationOf: z.uuidv7().optional(),
   /** Revalidated against server approval immediately before execution. */
   teamRequest: RepositoryRequestSchema.optional(),
+  /** Set only by the paired computer's scheduled task dispatcher. */
+  scheduledTaskId: z.uuidv7().optional(),
   /** Original message resolved by the daemon within this conversation. */
   replyTo: ConversationSourceSchema.optional(),
   recoveryOf: z.uuidv7().optional(),

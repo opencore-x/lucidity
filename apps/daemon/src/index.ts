@@ -14,6 +14,7 @@ import { attachmentInUse, startAttachmentCleanup } from './attachments/cleanup.j
 import { AttachmentSessions } from './attachments/sessions.js';
 import { AgentMessages } from './coding/agentMessages.js';
 import { RepositoryRequestWorker } from './coding/repositoryRequests.js';
+import { TaskAgentRunner } from './coding/taskAgentRuns.js';
 import { CodingProgressChecks } from './coding/progress.js';
 import { VideoStore } from './video/store.js';
 import { videoContext } from './video/context.js';
@@ -557,6 +558,11 @@ async function main(): Promise<void> {
   const repositoryRequests = new RepositoryRequestWorker({ account: () => ({ apiUrl: config.apiUrl, apiKey: config.apiKey }),
     computerId: computerId(), store: turnLogs.runtime, workspaces, allowInPlace: () => config.allowInPlace,
     enqueue: request => roomClient.enqueueCode(request), signal: roomController.signal });
+  const taskAgentRunner = new TaskAgentRunner({
+    account: () => ({ apiUrl: config.apiUrl, apiKey: config.apiKey }), computerId: computerId(),
+    store: turnLogs.runtime, workspaces, enabled: () => config.scheduledWork !== false && admission.accepting,
+    enqueue: request => roomClient.enqueueCode(request), signal: roomController.signal,
+  });
   // One durable store per account for everything attached in chat: uploads from any device,
   // files agents deliver and adopted video clips. Content stays until someone deletes it.
   const accountHash = videoAccountHash('sha256').update(config.apiUrl + '\n' + config.apiKey).digest('hex');
@@ -695,12 +701,14 @@ async function main(): Promise<void> {
         return;
       }
       await repositoryRequests.validate({ ...request, kind: 'code' });
+      await taskAgentRunner.begin(request);
       const initial = await agents.prepareExecution({ ...request, kind: 'code' });
       if (initial) workspaces.initializeAgentSettings(request, initial);
       const linkedResult = agents.continuationContext({ ...request, kind: 'code' });
       const linkedReply = agents.isReply({ ...request, kind: 'code' });
       const followUpsLeft = agents.followUpsLeft({ ...request, kind: 'code' });
       return runCodeTurn({ ...request, linkedResult, linkedReply, followUpsLeft }, {
+        taskRunsComputer: computerId(),
         agentSourceId: () => agents.sourceFor(request),
         onExecutionSettings: request.agentMessage ? report => agents.recordExecution({ ...request, kind: 'code' }, report) : undefined,
         recall: (query, repoId) => recallContext(recall, query, repoId ? codeRecallRepository(query, repoId) : undefined),
@@ -783,6 +791,7 @@ async function main(): Promise<void> {
     roomClient.push({ kind: 'memory-activity', computerId: memoryComputerId, checking });
   });
   repositoryRequests.start();
+  taskAgentRunner.start();
 
   // Live branch in the phone's header (#121 follow-up): watch each in-place repo's HEAD and push a
   // fresh `repos` the instant the Mac's checkout moves, so the header doesn't wait for the phone's
@@ -883,6 +892,7 @@ async function main(): Promise<void> {
         roomClient.drain(),
         lucidInvocations.drain(),
         repositoryRequests.drain(),
+        taskAgentRunner.drain(),
         ...Object.values(providers).map((provider) => provider.dispose()),
       ]);
       await queue.drain();
