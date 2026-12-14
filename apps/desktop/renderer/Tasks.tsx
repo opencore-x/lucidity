@@ -54,7 +54,7 @@ export function Tasks({ accountId, active, projectRequest, taskRequest }: { proj
   const handledProject = useRef<number | undefined>(undefined), handledTask = useRef<number | undefined>(undefined);
   const heading = useRef<HTMLHeadingElement>(null);
   const [projects, setProjects] = useState<Project[]>([]), [milestones, setMilestones] = useState<Milestone[]>([]);
-  const [view, setView] = useState('inbox'), [milestone, setMilestone] = useState('');
+  const [view, setView] = useState('all'), [milestone, setMilestone] = useState('');
   const [query, setQuery] = useState(''), [search, setSearch] = useState(''), [showCompleted, setShowCompleted] = useState(false);
   const [page, setPage] = useState<TaskPage>({ tasks: [], total: 0, hasMore: false });
   const [selected, setSelected] = useState(''), [revision, refresh] = useState(0), [loading, setLoading] = useState(true);
