@@ -22,6 +22,11 @@ export interface ConnectionView {
   device?: import('@lucidity/shared').ControlDeviceProfile & { id: string };
 }
 export type Provider = 'claude' | 'codex';
+export interface SubscriptionUsage {
+  scope: number;
+  sections: (import('@lucidity/shared').UsageSection & { provider: Provider; canRead: boolean; checked: boolean })[];
+  notice?: string;
+}
 export type ApprovalMode = 'auto' | 'default';
 export type TurnStatus =
   | 'idle'
@@ -145,6 +150,7 @@ export interface Snapshot {
   version: 1;
   revision?: number;
   workReady?: boolean;
+  usage?: SubscriptionUsage;
   workspaces: Workspace[];
   activeId?: string;
   approvals: Approval[];
@@ -203,6 +209,7 @@ export interface Requests extends ChatRequests, TaskRequests, NotesRequests, Com
   stageDocument: { input: { workspaceId: string; command: import('./documentTypes.js').DocumentStageCommand }; output: { fileId: string; document?: import('./documentTypes.js').UploadedDocument } };
   prepareImages: { input: { workspaceId: string; images: HarnessImage[] }; output: void };
   providerMcpStatus: { input: { workspaceId: string; refresh?: boolean }; output: import('@lucidity/shared').AgentMcpServer[] };
+  readUsage: { input: { scope: number; refresh?: boolean }; output: void };
   notificationHealth: { input: void; output: { available: boolean; issue?: 'daemon_updating' } };
   updateWorktreePlan: { input: { workspaceId: string; update: import('@lucidity/shared').PlanUpdate }; output: import('@lucidity/shared').WorktreePlan };
   conversationOverview: { input: { workspaceId: string; retry?: boolean }; output: ConversationOverviewState };

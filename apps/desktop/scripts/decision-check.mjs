@@ -76,6 +76,7 @@ async function answer(method, input) {
   }
   if (method === 'taskProjects' || method === 'taskMilestones') return [];
   if (method === 'taskList') return { tasks: [], total: 0, hasMore: false };
+  if (method === 'taskActivity') return { events: [], nextCursor: null };
   if (method === 'taskComments') return [{ id: id(200), content: 'Parked until the paid developer program is active.', authorKind: 'human', authorName: 'Fixture', createdAt: '2026-12-01T10:00:00.000Z' }];
   if (method === 'taskGet') return tasks.get(input.id);
   if (method === 'taskComplete') {
@@ -276,6 +277,8 @@ try {
   await shot('05-details');
   await clickText('.decision-dock', 'Open full task');
   await until(() => evaluate(`document.querySelector('.tasks-detail-panel textarea')?.value === ${JSON.stringify(title)}`), 'full task in Tasks');
+  assert.equal(await textOf('.tasks-heading h1'), 'All tasks');
+  assert.equal(await exists('[aria-label="Quick add task"]'), false);
   await shot('06-full-task');
   await clickText('.mode-switcher', 'Code');
   await wait('.decision-dock.is-detail');

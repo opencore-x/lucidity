@@ -3,10 +3,11 @@ import { FileImage, FileText } from 'lucide-react';
 import type { MessageImage } from '../src/protocol';
 import { api, errorText } from './api';
 import { ImageHoverPreview } from './ImageHoverPreview';
-import { Modal } from './ui';
+import { ChatImageDialog } from './ChatImageDialog';
 
 function Attachment({ workspaceId, image, thumbnail }: { workspaceId: string; image: MessageImage; thumbnail?: boolean }) {
   const ref = useRef<HTMLDivElement>(null);
+  const opener = useRef<HTMLButtonElement>(null);
   const [dataUrl, setDataUrl] = useState(image.dataUrl);
   const [error, setError] = useState('');
   const [expanded, setExpanded] = useState(false);
@@ -25,7 +26,7 @@ function Attachment({ workspaceId, image, thumbnail }: { workspaceId: string; im
     return () => { stale = true; observer.disconnect(); };
   }, [workspaceId, image.requestId, image.steeringId, image.index, image.dataUrl, retry]);
   const label = image.name || `Image ${image.index + 1}`;
-  const chip = <button type="button" className="message-image-open" disabled={!dataUrl && !error}
+  const chip = <button ref={opener} type="button" className="message-image-open" disabled={!dataUrl && !error}
     aria-label={error ? `Retry ${label}` : dataUrl ? `Open ${label}` : `Loading ${label}`}
     onClick={() => dataUrl ? setExpanded(true) : setRetry(value => value + 1)}>
     {thumbnail && dataUrl ? <img className="message-image-thumbnail" src={dataUrl} alt={label} /> : <FileImage size={15} aria-hidden="true" />}
@@ -34,9 +35,7 @@ function Attachment({ workspaceId, image, thumbnail }: { workspaceId: string; im
   </button>;
   return <div ref={ref} className="message-image">
     {dataUrl ? <ImageHoverPreview src={dataUrl}>{chip}</ImageHoverPreview> : chip}
-    {expanded && dataUrl && <Modal title={label} className="message-image-modal" onClose={() => setExpanded(false)}>
-      <img src={dataUrl} alt={label} />
-    </Modal>}
+    {expanded && dataUrl && <ChatImageDialog name={label} src={dataUrl} opener={opener} onClose={() => setExpanded(false)} />}
   </div>;
 }
 

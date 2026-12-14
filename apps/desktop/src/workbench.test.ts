@@ -7,7 +7,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createHash, generateKeyPairSync, sign } from 'node:crypto';
 import { RoomClient, RoomRequestError, RoomRequestTimeoutError, type RoomFrame } from '@lucidity/shared/room-client';
-import { CodeRequestSchema, computerAvailability, type ProviderHealth, type WorkspaceRun, type WorkspaceModelPreferences, type WorkerWorkspace, type WorkspaceSnapshot, type WorktreeOperation, type ShellCommand, WORKTREE_UNAVAILABLE_CODE } from '@lucidity/shared';
+import { CodeRequestSchema, computerAvailability, type AiUsage, type ProviderHealth, type WorkspaceRun, type WorkspaceModelPreferences, type WorkerWorkspace, type WorkspaceSnapshot, type WorktreeOperation, type ShellCommand, WORKTREE_UNAVAILABLE_CODE } from '@lucidity/shared';
 import { workspaceAurora } from '../renderer/workspaceStatus';
 import { requestBatchMode } from '../renderer/batchMode';
 import { FileDeliveryStore, MemoryDeliveryStore, type DeliveryStore } from './deliveryStore.js';
@@ -50,6 +50,7 @@ async function fixture(navigation = false, imagePreviews = false, resume = 'cano
     claude: { auth: 'authenticated', allowance: 'unknown' }, codex: { auth: 'authenticated', allowance: 'unknown' },
   };
   let modelCheck: ((provider: 'claude' | 'codex', finish: (error?: string, publish?: boolean, responseProvider?: 'claude' | 'codex') => void) => void) | undefined;
+  let usageCheck: ((provider: AiUsage['provider'], finish: (usage: AiUsage) => void) => void) | undefined;
   let computer = 'host-one', holdAcceptance = false;
   let fileText = 'Shared source', runCommand = '', gitBranch = 'main';
   const file = () => ({ path: 'file.txt', text: fileText, version: createHash('sha256').update(fileText).digest('hex') });
@@ -69,7 +70,7 @@ async function fixture(navigation = false, imagePreviews = false, resume = 'cano
   let holdSteer: ((finish: (accepted: boolean) => void) => void) | undefined;
   let muteQueuePush = false;
   const presence = (readOnly = true) => ({ type: 'presence' as const, readOnly, daemonConnected: true,
-    runtime: { protocol: 1, features: ['code', ...(repliesAvailable ? ['message-replies'] : []), 'file-attachments', ...(imageUploadsAvailable ? ['file-upload', 'image-uploads'] : []), 'models', 'workspace-io', 'clone-repository', 'queue-control', 'queue-status', 'queue-batch', ...(queuePauseAvailable ? ['queue-pause'] : []), ...(deliverySupport ? ['durable-delivery'] : []), ...(shellSupport ? ['shell-commands', 'shell-receipts'] : []), ...(draftsAvailable ? ['queue-draft'] : []), ...(steeringAvailable ? ['steer', 'steer-unavailable-receipt'] : []), ...(imageSteeringAvailable ? ['steer-images'] : []), ...(imagePreviews ? ['image-preview'] : [])], permissions: ['coding'], defaults: { chat: 'claude' as const, code: 'claude' as const }, providers },
+    runtime: { protocol: 1, features: ['code', ...(repliesAvailable ? ['message-replies'] : []), 'file-attachments', ...(imageUploadsAvailable ? ['file-upload', 'image-uploads'] : []), 'models', ...(usageCheck ? ['usage'] : []), 'workspace-io', 'clone-repository', 'queue-control', 'queue-status', 'queue-batch', ...(queuePauseAvailable ? ['queue-pause'] : []), ...(deliverySupport ? ['durable-delivery'] : []), ...(shellSupport ? ['shell-commands', 'shell-receipts'] : []), ...(draftsAvailable ? ['queue-draft'] : []), ...(steeringAvailable ? ['steer', 'steer-unavailable-receipt'] : []), ...(imageSteeringAvailable ? ['steer-images'] : []), ...(imagePreviews ? ['image-preview'] : [])], permissions: ['coding'], defaults: { chat: 'claude' as const, code: 'claude' as const }, providers },
     computer: { id: computer, name: 'Fixture host', pairedAt: new Date().toISOString(), lastSeenAt: new Date().toISOString() } });
   const broadcast = (frame: RoomFrame) => { for (const socket of wss.clients) if (socket.readyState === 1) socket.send(JSON.stringify(frame)); };
   const append = (id: string, event: RoomFrame) => {
@@ -115,6 +116,10 @@ async function fixture(navigation = false, imagePreviews = false, resume = 'cano
           uploadedMetadata.set(command.fileId, metadata);
         }
         reply({ kind: 'file-upload', receipt: { fileId: command.fileId, offset: uploadedSizes.get(command.fileId), ready: true } });
+        return;
+      }
+      if (request.kind === 'usage') {
+        usageCheck?.(request.provider as AiUsage['provider'], usage => reply({ kind: 'usage', usage }));
         return;
       }
       if (request.kind === 'models') {
@@ -295,6 +300,7 @@ async function fixture(navigation = false, imagePreviews = false, resume = 'cano
     repositoriesChanged: () => broadcast({ kind: 'repos', repos: [] }),
     setProviderHealth: (provider: 'claude' | 'codex', health: ProviderHealth) => { providers[provider] = health; broadcast(presence(false)); },
     onModelCheck: (check: typeof modelCheck) => { modelCheck = check; },
+    onUsageCheck: (check: typeof usageCheck) => { usageCheck = check; broadcast(presence()); },
     holdModelPreferences: (hold: typeof holdModelPreferences) => { holdModelPreferences = hold; },
     yieldControl: () => broadcast(presence(true)),
     setInspectError: (message?: string) => { inspectError = message; },
@@ -3451,5 +3457,60 @@ test('a rename whose reply is lost settles once the new name shows up', async ()
     };
     await d.workbench.call('renameWorkspace', { workspaceId: created.activeId, title: 'Better name' });
     assert.equal(d.workbench.snapshot.workspaces.find(workspace => workspace.id === created.activeId)?.name, 'Better name');
+  } finally { await f.close(); }
+});
+
+test('subscription usage keeps readings and pending replies within the paired identity and provider sign-in', async () => {
+  const f = await fixture(true);
+  try {
+    const requests: { provider: AiUsage['provider']; finish: (reading: AiUsage) => void }[] = [];
+    f.onUsageCheck((provider, finish) => requests.push({ provider, finish }));
+    const d = f.desktop();
+    const usage = () => d.workbench.snapshot.usage!;
+    await until(() => usage().sections.length === 2);
+    assert.equal(d.client.presence?.readOnly, true);
+    assert.equal(requests.length, 0);
+    const read = (refresh = false) => d.workbench.call('readUsage', { scope: usage().scope, refresh });
+    const reply = (index: number, provider = requests[index].provider) => {
+      requests[index].finish({ provider, status: 'available', sampledAt: new Date().toISOString(), windows: [] });
+    };
+
+    const first = read();
+    await until(() => requests.length === 2);
+    await read(true);
+    assert.equal(requests.length, 2, 'concurrent requests share each provider read');
+    reply(0);
+    reply(1, 'fast-ai');
+    await first;
+    assert.equal(usage().sections.find(s => s.provider === 'claude')?.data?.provider, 'claude');
+    assert.equal(usage().sections.find(s => s.provider === 'codex')?.notice, 'Couldn’t check usage');
+
+    const refresh = read(true);
+    await until(() => requests.length === 4);
+    const previousScope = usage().scope;
+    d.setAccount('different-account');
+    reply(2);
+    reply(3);
+    await refresh;
+    assert.notEqual(usage().scope, previousScope);
+    assert.ok(usage().sections.every(s => !s.data));
+    await d.workbench.call('readUsage', { scope: previousScope, refresh: true });
+    assert.equal(requests.length, 4, 'an outdated renderer cannot start a read');
+
+    const current = read();
+    await until(() => requests.length === 6);
+    f.setProviderHealth('claude', { auth: 'login_required', allowance: 'unknown' });
+    await until(() => usage().sections.length === 1);
+    reply(4);
+    reply(5);
+    await current;
+    assert.deepEqual(usage().sections.map(s => s.data?.provider), ['codex']);
+    f.setProviderHealth('claude', { auth: 'authenticated', allowance: 'unknown' });
+    await until(() => usage().sections.length === 2);
+    assert.equal(usage().sections.find(s => s.provider === 'claude')?.data, undefined);
+
+    f.switchComputer();
+    await until(() => d.client.presence?.computer?.id === 'host-two');
+    assert.ok(usage().sections.every(s => !s.data));
   } finally { await f.close(); }
 });

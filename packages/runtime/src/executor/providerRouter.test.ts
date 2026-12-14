@@ -5,6 +5,8 @@ import {
   encodeSession,
   decodeSession,
 } from './providerRouter.js';
+import { DEFAULT_MODEL_LOADOUTS, type ModelSlot } from '@lucidity/shared';
+import { ProviderError } from './providerError.js';
 import type { AgentExecutor, ExecutorRunInput } from './types.js';
 
 test('automatic selection follows catalog changes on resume without pinning the session', async () => {
@@ -364,4 +366,83 @@ test('a catalog default chosen by the user supplies the model and effort and is 
   assert.equal(resolved.provenance.effort, 'user-default');
   await router.run({ userPrompt: 'again', noTools: true, effort: 'low' });
   assert.equal(calls[1]?.effort, 'low', 'an explicit effort is kept');
+});
+
+
+test('loadouts skip retired models, respect order and pin the model used to start', async () => {
+  const calls: string[][] = [];
+  const fake = (name: 'claude' | 'codex'): AgentExecutor => ({
+    name,
+    models: async () => name === 'claude'
+      ? [{ id: 'haiku', label: 'Haiku 5.5', efforts: ['medium'] }]
+      : [{ id: 'alias', resolvedId: 'luna-v2', label: 'GPT-6.2 Luna', efforts: ['medium'] }],
+    async run(input) {
+      calls.push([name, input.model!, input.effort!]);
+      return { text: name, sessionId: 'session' };
+    },
+  });
+  const retired: ModelSlot = { provider: 'codex', model: 'retired', selection: 'model', effort: 'medium' };
+  let slots = [retired, ...[...DEFAULT_MODEL_LOADOUTS.chat].reverse()];
+  const router = new ProviderRouter({ claude: fake('claude'), codex: fake('codex') },
+    () => ({ provider: slots[0]!.provider }), { loadout: () => slots });
+  const first = await router.run({ userPrompt: 'new conversation', noTools: true });
+  assert.equal(decodeSession(first.sessionId!).model, 'luna-v2');
+  slots = DEFAULT_MODEL_LOADOUTS.chat;
+  await router.run({ userPrompt: 'resume', resume: first.sessionId, noTools: true });
+  assert.deepEqual(calls, [['codex', 'luna-v2', 'medium'], ['codex', 'luna-v2', 'medium']]);
+});
+
+test('loadout fallback happens only before progress and never on a resumed turn', async () => {
+  let progressed = false;
+  let alternateCalls = 0;
+  const primary: AgentExecutor = { name: 'Claude', async run() { throw new Error('Expected streaming'); },
+    async *runStream() {
+      yield { type: 'session', sessionId: 'failed' };
+      if (progressed) yield { type: 'delta', text: 'Started.' };
+      throw new ProviderError('Usage limit reached', { kind: 'usage_limit' });
+    } };
+  const alternate: AgentExecutor = { name: 'Codex', async run() { throw new Error('Expected streaming'); },
+    async *runStream(input) {
+      alternateCalls++;
+      assert.equal(input.effort, 'medium');
+      yield { type: 'done', text: 'Recovered', sessionId: 'available' };
+    } };
+  const router = new ProviderRouter({ claude: primary, codex: alternate }, () => ({ provider: 'claude' }),
+    { loadout: () => DEFAULT_MODEL_LOADOUTS.chat });
+  const read = async (input: ExecutorRunInput) => {
+    const events = [];
+    for await (const event of router.runStream(input)) events.push(event);
+    return events;
+  };
+  const events = await read({ userPrompt: 'try the slots' });
+  assert.deepEqual(events.map(event => event.type), ['done']);
+  progressed = true;
+  await assert.rejects(read({ userPrompt: 'already sent output' }), /Usage limit/);
+  progressed = false;
+  await assert.rejects(read({ userPrompt: 'continue', resume: encodeSession({ provider: 'claude', id: 'session' }) }), /Usage limit/);
+  assert.equal(alternateCalls, 1);
+});
+
+test('a legacy automatic session resumes without inheriting the new loadout model', async () => {
+  const fake: AgentExecutor = { name: 'Provider',
+    async models() { throw new Error('A legacy resume should keep its native selection'); },
+    async run(input) {
+      assert.equal(input.resume, 'old');
+      assert.equal(input.model, undefined);
+      return { text: 'Resumed' };
+    },
+  };
+  const router = new ProviderRouter({ claude: fake, codex: fake }, () => ({ provider: 'codex' }),
+    { loadout: () => DEFAULT_MODEL_LOADOUTS.code });
+  await router.run({ userPrompt: 'Continue', noTools: true,
+    resume: encodeSession({ provider: 'claude', id: 'old', model: 'default' }) });
+});
+
+test('exhausting a loadout reports the reason for each unavailable choice', async () => {
+  const claude: AgentExecutor = { name: 'Claude', async run() { throw new Error('Claude Code CLI not found'); } };
+  const codex: AgentExecutor = { name: 'Codex', async run() { throw new ProviderError('Sign in', { kind: 'sign_in' }); } };
+  const router = new ProviderRouter({ claude, codex }, () => ({ provider: 'claude' }),
+    { loadout: () => DEFAULT_MODEL_LOADOUTS.chat });
+  await assert.rejects(router.run({ userPrompt: 'hello', noTools: true }),
+    /Claude · haiku: provider unavailable; Codex · luna: sign in required/);
 });

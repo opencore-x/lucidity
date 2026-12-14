@@ -486,6 +486,7 @@ export * from './commentMentions.js';
 
 export { AiUsageSchema, AiUsageWindowSchema } from './aiUsage.js';
 export type { AiUsage, AiUsageWindow } from './aiUsage.js';
+export { usageRows, type UsageSection, type UsageRow } from './aiUsageRows.js';
 
 export * from './artifacts.js';
 export * from './lucidInvocations.js';
@@ -513,4 +514,9 @@ export * from './requestImages.js';
 export * from './handleCandidates.js';
 export * from './providerAccounts.js';
 
-export * from "./chatReceipts.js";
+export {
+  DEFAULT_MODEL_LOADOUTS, MODEL_LOADOUT_LIMIT, MODEL_LOADOUT_ROLES, ModelLoadoutsSchema,
+  latestInFamily, modelFamily, modelSlotKey, loadoutBaseRole, slotsForRole, type ModelLoadouts, type ModelLoadoutRole, type ModelLoadoutOverride, type ModelSlot,
+} from './modelLoadouts.js';
+
+export * from './chatReceipts.js';
