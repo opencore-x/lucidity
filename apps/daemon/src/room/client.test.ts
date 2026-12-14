@@ -1547,6 +1547,23 @@ test('room cancellation remains available while an update waits for turn teardow
 });
 
 
+test('steering into a linked reply returns the safe queue fallback receipt without delivering input', async () => {
+  const logs = tmpStore();
+  const { deps, sent } = harness({}, logs);
+  const target = { id: rid(1495), senderKind: 'agent' as const, kind: 'code' as const, repoId: 'repo',
+    workerId: rid(1496), mode: 'worktree' as const, prompt: 'Worker replied', agentContinuationOf: rid(1494), stream: true };
+  logs.runtime.accept(target);
+  let calls = 0;
+  deps.controls = new AgentControls([{ name: 'fixture', run: async () => assert.fail(), steer: async () => { calls++; } }]);
+  const request = { id: rid(1497), kind: 'steer', targetId: target.id, prompt: 'Delegate another task' };
+  for (let i = 0; i < 2; i++) {
+    await dispatchRequest(JSON.stringify(request), deps);
+    assert.deepEqual(sent.at(-1), { kind: 'control', requestId: request.id, accepted: false,
+      message: 'This turn cannot accept a correction now. Queue a new message instead.' });
+  }
+  assert.equal(calls, 0);
+});
+
 test('image steering survives wire parsing and delivery retries without duplicate input', async () => {
   const logs = tmpStore();
   const { deps, sent } = harness({}, logs);
