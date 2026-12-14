@@ -1213,7 +1213,9 @@ export class RemoteWorkbench {
     if (!runtime) return;
     const selected = entry.providerChoice ?? this.provider(entry);
     // Session-free continuations also pass the daemon's default-provider gate.
-    const providers = new Set([selected, entry.providerChoice ?? runtime.defaults.code]);
+    const usingLoadouts = runtime.features.includes('model-loadouts');
+    if (usingLoadouts && !entry.providerChoice && !entry.resume) return;
+    const providers = new Set(usingLoadouts ? [selected] : [selected, entry.providerChoice ?? runtime.defaults.code]);
     for (const provider of providers) {
       const availability = () => computerAvailability(this.connection.view.presence, 'online', 'code', provider);
       if (availability().state !== 'provider') continue;
