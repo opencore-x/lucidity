@@ -716,6 +716,7 @@ try {
   await evaluate(`(()=>{const input=document.querySelector('.rename-worktree input'); Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(input,'Custom worktree name');input.dispatchEvent(new Event('input',{bubbles:true}));})()`);
   await click('.rename-worktree button[type="submit"]');
   await until(() => evaluate(`Boolean(document.querySelector('[aria-label="Archive Custom worktree name"]')) && !document.querySelector('.rename-worktree')`));
+  await until(() => evaluate(`document.querySelector('[aria-label^="Custom worktree name,"] .worktree-descriptive-name')?.textContent === 'Custom worktree name'`));
   assert.equal(workers[1].title, 'Custom worktree name');
   const autoRename = '.worktree-context-menu [role="menuitem"]:nth-child(2)';
   await click('[aria-label="More actions for Custom worktree name"]');
@@ -726,6 +727,8 @@ try {
   };
   await menuKey('ArrowDown', 40);
   assert.equal(await evaluate(`document.activeElement.textContent`), 'Rename automatically');
+  assert.equal(await evaluate(`document.activeElement.offsetHeight`),
+    await evaluate(`document.activeElement.previousElementSibling.offsetHeight`), 'both menu actions fit on one line');
   await writeFile(path.join(output, 'worktree-rename-menu.png'), Buffer.from((await call('Page.captureScreenshot')).data, 'base64'));
   await menuKey('Enter', 13);
   await until(() => finishNameRefresh && evaluate(`!document.querySelector('.worktree-context-menu')`));

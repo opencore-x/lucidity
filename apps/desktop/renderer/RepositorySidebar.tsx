@@ -187,10 +187,15 @@ function WorktreeContextMenu({ x, y, opener, onClose, onRename, onRefresh, canRe
   const menu = useRef<HTMLDivElement>(null);
   const rename = useRef<HTMLButtonElement>(null);
   const automatic = useRef<HTMLButtonElement>(null);
-  const [top, setTop] = useState(y);
+  const [position, setPosition] = useState({ left: x, top: y });
   useLayoutEffect(() => {
-    setTop(Math.max(8, Math.min(y, window.innerHeight - (menu.current?.offsetHeight ?? 0) - 8)));
-  }, [y]);
+    const bounds = menu.current?.getBoundingClientRect();
+    if (!bounds) return;
+    setPosition({
+      left: Math.max(8, Math.min(x, window.innerWidth - bounds.width - 8)),
+      top: Math.max(8, Math.min(y, window.innerHeight - bounds.height - 8)),
+    });
+  }, [x, y]);
   useEffect(() => {
     rename.current?.focus();
     const outside = (event: PointerEvent) => { if (!menu.current?.contains(event.target as Node)) onClose(); };
@@ -205,7 +210,7 @@ function WorktreeContextMenu({ x, y, opener, onClose, onRename, onRefresh, canRe
   }, [onClose]);
   const choose = (action: () => void) => { opener.focus(); onClose(); action(); };
   return createPortal(<div ref={menu} className="worktree-context-menu" role="menu" aria-label="Worktree actions"
-    style={{ left: Math.max(8, Math.min(x, window.innerWidth - 188)), top }}
+    style={position}
     onKeyDown={event => {
       if (['Escape', 'Tab'].includes(event.key)) { event.preventDefault(); opener.focus(); onClose(); }
       if (['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(event.key)) {

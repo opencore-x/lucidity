@@ -370,7 +370,7 @@ kbd {
 .activity-reveal { animation: activity-reveal 220ms ease-out both; }
 @keyframes activity-reveal { from { opacity: 0; transform: translateY(3px); } to { opacity: 1; transform: translateY(0); } }
 @media (prefers-reduced-motion: reduce) { .activity-reveal { animation: none; } }
-.worktree-context-menu { position: fixed; z-index: 100; width: 180px; padding: 4px; border: 1px solid var(--overlay-border); border-radius: 6px; background: var(--overlay-surface); box-shadow: var(--overlay-shadow); }
+.worktree-context-menu { position: fixed; z-index: 100; width: min(208px, calc(100vw - 16px)); padding: 4px; border: 1px solid var(--overlay-border); border-radius: 6px; background: var(--overlay-surface); box-shadow: var(--overlay-shadow); }
 .worktree-context-menu button { display: flex; align-items: center; gap: 8px; width: 100%; padding: 7px 9px; border-radius: 3px; text-align: left; }
 .worktree-context-menu button:hover, .worktree-context-menu button:focus-visible { background: var(--surface-raised); }
 .worktree-context-menu button[aria-disabled="true"] { color: var(--muted); cursor: default; }
