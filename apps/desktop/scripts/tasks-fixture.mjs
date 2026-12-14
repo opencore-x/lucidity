@@ -450,7 +450,9 @@ async function run() {
     await until(`!!document.querySelector('.onboarding')`);
     await click('.onboarding-later');
     await until(`!!document.querySelector('.mode-switcher')`);
+    assert.equal(await evaluate(`document.querySelector('.mode-switcher [aria-pressed="true"] span')?.textContent`), 'Code');
     await mode('Tasks');
+    await until(`document.querySelector('.tasks-heading h1')?.textContent === 'All tasks' && document.querySelector('.tasks-count')?.textContent === '14 tasks'`);
     await until(
       `document.querySelector('.personal-sidebar')?.textContent.includes('Studio')`,
     );
@@ -632,6 +634,9 @@ async function run() {
     await until(
       `document.querySelector('.personal-empty')?.textContent.includes('No open tasks')`,
     );
+    await mode('Code');
+    await mode('Tasks');
+    assert.equal(await evaluate(`document.querySelector('.tasks-heading h1')?.textContent`), 'Inbox');
     failList = true;
     await click('[aria-label="Refresh tasks"]');
     await until(
