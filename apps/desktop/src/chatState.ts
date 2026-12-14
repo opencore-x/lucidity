@@ -1,5 +1,5 @@
 import { uuidv7 } from 'uuidv7';
-import type { ConversationSummary, MessageWithAuthor, MessagingSafetyState } from '@lucidity/shared';
+import { VisibleReceiptTracker, type ConversationSummary, type MessageWithAuthor, type MessagingSafetyState } from '@lucidity/shared';
 import type { DesktopBridge } from './protocol';
 import type { ChatRequests } from './chatService';
 import { errorText } from './errorText';
@@ -25,7 +25,7 @@ export class ChatStateStore {
   private requests = new Set<string>();
   private refreshAgain = new Set<string>();
   private typingAt = new Map<string, number>();
-  private readThrough = new Map<string, string>();
+  private seen = new Map<string, VisibleReceiptTracker>();
   private unsubscribe?: () => void;
   private timer?: ReturnType<typeof setInterval>;
   constructor(readonly accountId: string, private bridge: DesktopBridge, private storage?: Pick<Storage, 'getItem' | 'setItem'>) {
@@ -141,11 +141,14 @@ export class ChatStateStore {
     }
     this.persist();
   }
-  async read(id: string, upTo: string) {
-    if (this.readThrough.get(id) === upTo || this.disposed) return;
-    this.readThrough.set(id, upTo);
-    try { await this.bridge.request('chatRead', { id, upTo }); await this.refresh(); }
-    catch { this.readThrough.delete(id); }
+  async read(id: string, visible: readonly string[]) {
+    if (this.disposed) return;
+    let tracker = this.seen.get(id);
+    if (!tracker) { tracker = new VisibleReceiptTracker(); this.seen.set(id, tracker); }
+    await tracker.report(visible, async messageIds => {
+      await this.bridge.request('chatRead', { id, messageIds });
+      await this.refresh();
+    });
   }
   async reference(id: string, messageId: string) {
     const [message] = await this.bridge.request('chatMessages', { id, at: messageId });

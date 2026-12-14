@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { ArrowLeft, ArrowDown, ArrowUp, Plus, RefreshCw, Reply, Search, X } from 'lucide-react';
 import type { ConversationSummary, MessageWithAuthor, ParticipantIdentity } from '@lucidity/shared';
-import { MESSAGE_MAX_LENGTH } from '@lucidity/shared';
+import { chatReceiptLabel, MESSAGE_MAX_LENGTH } from '@lucidity/shared';
 import { ChatStateStore, type ChatState } from '../src/chatState';
 import { api, errorText } from './api';
 import { PersonAvatar, PersonButton } from './PersonButton';
@@ -79,13 +79,12 @@ function ChatThread({ conversation, state, store, active, detailOpen, tip, onCod
   conversation: ConversationSummary; state: ChatState; store: ChatStateStore; active: boolean; detailOpen: boolean; tip: string; onCode: () => void; onBack: () => void; onProfile: (person: ParticipantIdentity) => void; onTask: (message: MessageWithAuthor, opener: HTMLButtonElement) => void;
 }) {
   const id = conversation.id, thread = state.threads[id], draft = state.drafts[id] ?? { text: '' };
-  const scroll = useRef<HTMLDivElement>(null), end = useRef<HTMLDivElement>(null), input = useRef<HTMLTextAreaElement>(null);
+  const scroll = useRef<HTMLDivElement>(null), input = useRef<HTMLTextAreaElement>(null);
   const pinned = useRef(true), previousHeight = useRef<{ height: number; top: number } | undefined>(undefined);
   const [atBottom, setAtBottom] = useState(true), [reference, setReference] = useState<MessageWithAuthor>(), [referenceError, setReferenceError] = useState('');
   const [report, setReport] = useState<MessageWithAuthor>();
   const [now, setNow] = useState(Date.now());
   const messages = thread?.messages ?? [], outgoing = state.outgoing.filter(row => row.conversationId === id);
-  const last = messages.at(-1)?.id;
   useLayoutEffect(() => {
     if (!input.current || !active) return;
     input.current.style.height = 'auto';
@@ -103,19 +102,30 @@ function ChatThread({ conversation, state, store, active, detailOpen, tip, onCod
     if (active && element?.clientHeight && pinned.current && previousHeight.current === undefined) element.scrollTop = element.scrollHeight;
   }, [active]);
   useEffect(() => {
-    if (!active || !last || !thread?.safety?.canMessage || thread.error) return;
+    const root = scroll.current;
+    const me = state.me?.id;
+    if (!root || !active || detailOpen || !me || !thread?.safety?.canMessage || thread.error) return;
     const mark = () => {
-      const root = scroll.current, tail = end.current;
-      if (!root || !tail || document.visibilityState !== 'visible' || !document.hasFocus() || document.querySelector('dialog[open]')) return;
-      const bounds = root.getBoundingClientRect(), marker = tail.getBoundingClientRect();
-      if (bounds.height > 0 && marker.bottom <= bounds.bottom + 2 && marker.top >= bounds.top) void store.read(id, last);
+      if (document.visibilityState !== 'visible' || !document.hasFocus() || document.querySelector('dialog[open]')) return;
+      const bounds = root.getBoundingClientRect();
+      if (!bounds.height || !bounds.width) return;
+      const ids: string[] = [];
+      for (const row of root.querySelectorAll<HTMLElement>('[data-incoming-id]')) {
+        const rect = row.getBoundingClientRect();
+        const overlap = Math.min(bounds.bottom, rect.bottom) - Math.max(bounds.top, rect.top);
+        if (rect.height && overlap >= Math.min(rect.height, bounds.height) / 2) ids.push(row.dataset.incomingId!);
+      }
+      if (ids.length) void store.read(id, ids);
     };
-    const observer = new IntersectionObserver(mark, { root: scroll.current, threshold: 1 });
-    if (end.current) observer.observe(end.current);
-    window.addEventListener('focus', mark); document.addEventListener('visibilitychange', mark);
-    const timer = setInterval(mark, 1500); mark();
-    return () => { observer.disconnect(); clearInterval(timer); window.removeEventListener('focus', mark); document.removeEventListener('visibilitychange', mark); };
-  }, [active, last, atBottom, id, store, thread?.error, thread?.safety?.canMessage]);
+    window.addEventListener('focus', mark);
+    document.addEventListener('visibilitychange', mark);
+    const timer = setInterval(mark, 800);
+    return () => {
+      clearInterval(timer);
+      window.removeEventListener('focus', mark);
+      document.removeEventListener('visibilitychange', mark);
+    };
+  }, [active, detailOpen, id, store, state.me?.id, thread?.error, thread?.safety?.canMessage]);
   const openReference = async (messageId: string) => {
     setReferenceError('');
     try { setReference(await store.reference(id, messageId)); } catch (cause) { setReferenceError(errorText(cause)); }
@@ -133,7 +143,7 @@ function ChatThread({ conversation, state, store, active, detailOpen, tip, onCod
         {thread?.loaded && !messages.length && thread.safety?.canMessage && <div className="social-empty"><p>This is the start of your conversation with {conversation.otherUser.name}.</p></div>}
         {messages.map((message, index) => <div key={message.id}>
           {(!index || new Date(message.createdAt).toDateString() !== new Date(messages[index - 1].createdAt).toDateString()) && <div className="chat-day">{new Date(message.createdAt).toLocaleDateString([], { weekday: 'short', month: 'long', day: 'numeric' })}</div>}
-          <article className={`chat-message ${message.senderUserId === state.me?.id && message.senderKind === 'human' ? 'mine' : ''}`} data-message-id={message.id}>
+          <article className={`chat-message ${message.senderUserId === state.me?.id && message.senderKind === 'human' ? 'mine' : ''}`} data-message-id={message.id} data-incoming-id={message.senderUserId !== state.me?.id ? message.id : undefined}>
             <div className="chat-message-meta">{message.senderKind === 'agent' ? <strong>{message.lucidInvocation ? 'Lucid' : `${message.authorName} · via AI`}</strong> : <PersonButton onProfile={onProfile} person={{ id: message.senderUserId, name: message.authorName, handle: message.authorHandle, avatarUrl: message.authorAvatarUrl }} />}
               <time title={new Date(message.createdAt).toLocaleString()}>{chatTime(message.createdAt)}</time>
               {message.senderKind === 'agent' && message.lucidInvocation && <small>Requested by {message.authorName}</small>}</div>
@@ -141,13 +151,13 @@ function ChatThread({ conversation, state, store, active, detailOpen, tip, onCod
               <p>{message.content}</p>{message.taskId && <button className="chat-task-link" onClick={event => onTask(message, event.currentTarget)}>{message.commentId ? 'Open comment' : 'Open task'}</button>}</div>
             <div className="chat-message-actions"><button onClick={() => reply(message)} aria-label={`Reply to ${message.authorName}`}><Reply size={13} /> Reply</button>
               {message.senderUserId !== state.me?.id && <button onClick={() => setReport(message)}>Report</button>}
-              {message.senderUserId === state.me?.id && message.senderKind === 'human' && <small>{thread?.receipts.some(row => row.messageId === message.id && row.readAt) ? 'Read' : thread?.receipts.some(row => row.messageId === message.id && row.deliveredAt) ? 'Delivered' : 'Sent'}</small>}</div>
+              {message.senderUserId === state.me?.id && message.senderKind === 'human' && <small>{chatReceiptLabel(thread?.receipts.filter(row => row.messageId === message.id) ?? [])}</small>}</div>
           </article>
           {message.lucidInvocation && <ChatLucidStatus key={`${store.accountId}:${message.lucidInvocation.id}`} accountId={store.accountId} active={active} recipient={conversation.otherUser.name} onCode={onCode} message={message} myId={state.me?.id} onLayout={privateReplyChanged} onRefresh={() => void store.load(id)} />}
         </div>)}
         {outgoing.map(row => <article key={row.id} className="chat-message mine chat-outgoing" data-outgoing-id={row.id}><div className="chat-bubble"><p>{row.content}</p></div>
           {!row.sending && row.error && <div role="alert" className="chat-send-status">{row.error}<button onClick={() => void store.retry(row.id)}>Retry send</button></div>}</article>)}
-        <div ref={end} className="chat-end" />
+        <div className="chat-end" />
       </div>
     </div>
     <div className="chat-compose-wrap">

@@ -4,7 +4,7 @@ import { uuidv7 } from 'uuidv7';
 import { conversationsApi } from '@/api/social';
 import type { ChatEvent } from '@/lib/roomClient';
 import { useChatTypingStore } from '@/stores/chatTypingStore';
-import type { ConversationSummary, MessageWithAuthor } from '@lucidity/shared';
+import type { MessageWithAuthor } from '@lucidity/shared';
 import { hasActiveLucid } from '@/lib/lucidInvocationView';
 
 const listKey = ['conversations'] as const;
@@ -99,28 +99,20 @@ export function useSendMessage(conversationId: string) {
   });
 }
 
+export function useReceipts(conversationId: string | undefined, visible: boolean) {
+  return useQuery({
+    queryKey: ['conversations', conversationId, 'receipts'],
+    queryFn: () => conversationsApi.receipts(conversationId!),
+    enabled: !!conversationId && visible,
+    refetchInterval: 10_000,
+  });
+}
+
 export function useMarkRead(conversationId: string) {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: (upTo?: string) => conversationsApi.markRead(conversationId, upTo),
-    onMutate: async () => {
-      // Zero the badge immediately. A count that lingers after you've opened the
-      // thread reads as broken even though the server will agree a moment later.
-      await queryClient.cancelQueries({ queryKey: listKey });
-      const previous = queryClient.getQueryData<ConversationSummary[]>(listKey);
-      queryClient.setQueryData<ConversationSummary[]>(listKey, (old) =>
-        old?.map((c) =>
-          c.id === conversationId ? { ...c, unreadCount: 0 } : c,
-        ),
-      );
-      return { previous };
-    },
-    onError: (_err, _vars, context) => {
-      if (context?.previous) queryClient.setQueryData(listKey, context.previous);
-    },
-    onSettled: () => {
-      queryClient.invalidateQueries({ queryKey: listKey });
-    },
+    mutationFn: (messageIds: string[]) => conversationsApi.markRead(conversationId, messageIds),
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: listKey, exact: true }),
   });
 }
 
@@ -198,6 +190,7 @@ export function useChatEventSink() {
       }
 
       if (event.type === 'read') {
+        void queryClient.invalidateQueries({ queryKey: listKey, exact: true });
         // Ticks render from the receipts query, so refresh that for this thread rather
         // than trying to mutate per-message state in place.
         queryClient.invalidateQueries({

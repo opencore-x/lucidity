@@ -1,4 +1,4 @@
-import { Hono } from 'hono';
+import { Hono, type Context } from 'hono';
 import { z } from 'zod';
 import { uuidv7 } from 'uuidv7';
 import {
@@ -20,6 +20,7 @@ import {
 import {
   CreateConversationSchema,
   CreateMessageSchema,
+  VisibleMessagesSchema,
 } from '@lucidity/shared';
 import { db } from '../lib/db.js';
 import { getCurrentUser } from '../lib/auth.js';
@@ -452,7 +453,12 @@ router.post('/:id/typing', async (c) => {
 // POST /api/conversations/:id/read — mark everything up to `upTo` (or all) as read.
 // Sets deliveredAt too when it's still null: a client that read a message obviously
 // received it, and leaving delivered null would make delivery counts wrong.
-router.post('/:id/read', async (c) => {
+router.post('/:id/read', c => acknowledgeRead(c, false));
+// Separate endpoint so a new client never sends exact IDs to an older server
+// that interprets an unknown body as permission to mark the entire thread.
+router.post('/:id/read-visible', c => acknowledgeRead(c, true));
+
+async function acknowledgeRead(c: Context, exact: boolean) {
   const user = await getCurrentUser(c);
   const conversationId = c.req.param('id');
 
@@ -463,18 +469,17 @@ router.post('/:id/read', async (c) => {
   if (!peer || !(await messagingState(user.id, peer)).canMessage) return c.json({ read: 0 });
 
   const body = await c.req.json().catch(() => null);
-  const upTo = typeof body?.upTo === 'string' ? body.upTo : null;
+  const visible = exact ? VisibleMessagesSchema.safeParse(body) : undefined;
+  if (visible && !visible.success) return c.json({ error: 'Invalid visible message IDs' }, 400);
+  const upTo = !exact && typeof body?.upTo === 'string' ? body.upTo : null;
+  if (upTo && !z.uuid().safeParse(upTo).success) return c.json({ error: 'Invalid message ID' }, 400);
 
   const mine = db
     .select({ id: messages.id })
     .from(messages)
     .where(
-      upTo
-        ? and(
-            eq(messages.conversationId, conversationId),
-            sql`${messages.id} <= ${upTo}`,
-          )
-        : eq(messages.conversationId, conversationId),
+      and(eq(messages.conversationId, conversationId),
+        visible?.success ? inArray(messages.id, visible.data.messageIds) : upTo ? sql`${messages.id} <= ${upTo}` : undefined),
     );
 
   const now = new Date();
@@ -506,19 +511,19 @@ router.post('/:id/read', async (c) => {
           sql`${conversationParticipants.userId} <> ${user.id}`,
         ),
       );
-    for (const o of others) {
-      notifySocialUser(o.userId, {
-        type: 'read',
-        conversationId,
-        byUserId: user.id,
-        messageIds: updated.map((u) => u.messageId),
-        at: now.toISOString(),
-      });
-    }
+    const event = {
+      type: 'read',
+      conversationId,
+      byUserId: user.id,
+      messageIds: updated.map((u) => u.messageId),
+      at: now.toISOString(),
+    };
+    for (const o of others) notifySocialUser(o.userId, event);
+    notifySocialUser(user.id, event);
   }
 
   return c.json({ read: updated.length });
-});
+}
 
 // GET /api/conversations/:id/receipts — per-message state for MY sent messages, so
 // the thread can render ticks. Only the sender needs this, so it only reports on
@@ -537,11 +542,13 @@ router.get('/:id/receipts', async (c) => {
     .select({
       messageId: messageReceipts.messageId,
       userId: messageReceipts.userId,
+      recipientName: users.name,
       deliveredAt: messageReceipts.deliveredAt,
       readAt: messageReceipts.readAt,
     })
     .from(messageReceipts)
     .innerJoin(messages, eq(messageReceipts.messageId, messages.id))
+    .innerJoin(users, eq(users.id, messageReceipts.userId))
     .where(
       and(
         eq(messages.conversationId, conversationId),
