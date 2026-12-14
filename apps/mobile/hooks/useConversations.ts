@@ -8,10 +8,11 @@ import type { MessageWithAuthor } from '@lucidity/shared';
 import { hasActiveLucid } from '@/lib/lucidInvocationView';
 
 const listKey = ['conversations'] as const;
-const threadKey = (id: string) => ['conversations', id, 'messages'] as const;
+const threadKey = (id: string, joinedVersion?: number) => joinedVersion === undefined
+  ? ['conversations', id, 'messages'] as const : ['conversations', id, 'messages', joinedVersion] as const;
 
 export function useConversations() {
-  return useQuery({ queryKey: listKey, queryFn: conversationsApi.list });
+  return useQuery({ queryKey: listKey, queryFn: conversationsApi.list, refetchInterval: 10_000 });
 }
 
 export function useTotalUnread(): number {
@@ -19,12 +20,12 @@ export function useTotalUnread(): number {
   return data?.reduce((n, c) => n + (c.unreadCount ?? 0), 0) ?? 0;
 }
 
-export function useMessages(conversationId: string | undefined) {
+export function useMessages(conversationId: string | undefined, joinedVersion?: number, active = true) {
   return useQuery({
-    queryKey: threadKey(conversationId ?? ''),
+    queryKey: threadKey(conversationId ?? '', joinedVersion),
     queryFn: () => conversationsApi.messages(conversationId!),
-    enabled: !!conversationId,
-    refetchInterval: (query) => hasActiveLucid(query.state.data) ? 3000 : false,
+    enabled: !!conversationId && active,
+    refetchInterval: (query) => hasActiveLucid(query.state.data) ? 3000 : 10_000,
   });
 }
 
@@ -48,16 +49,16 @@ export function useOpenConversation() {
  * content and timestamp — which breaks the moment someone sends the same text twice.
  * It also makes a retry after a lost response idempotent server-side.
  */
-export function useSendMessage(conversationId: string) {
+export function useSendMessage(conversationId: string, joinedVersion?: number) {
   const queryClient = useQueryClient();
   return useMutation({
     mutationFn: ({ content, id, replyToId }: { content: string; id: string; replyToId?: string }) =>
-      conversationsApi.send(conversationId, content, id, replyToId),
+      conversationsApi.send(conversationId, content, id, replyToId, joinedVersion !== undefined),
 
     onMutate: async ({ content, id, replyToId }) => {
-      await queryClient.cancelQueries({ queryKey: threadKey(conversationId) });
+      await queryClient.cancelQueries({ queryKey: threadKey(conversationId, joinedVersion) });
       const previous = queryClient.getQueryData<MessageWithAuthor[]>(
-        threadKey(conversationId),
+        threadKey(conversationId, joinedVersion),
       );
 
       // `pending: true` marks it un-acked so the UI can show a clock rather than a
@@ -77,7 +78,7 @@ export function useSendMessage(conversationId: string) {
       } as MessageWithAuthor & { pending: boolean };
 
       queryClient.setQueryData<MessageWithAuthor[]>(
-        threadKey(conversationId),
+        threadKey(conversationId, joinedVersion),
         (old) => [...(old ?? []), optimistic],
       );
       return { previous };
@@ -87,14 +88,14 @@ export function useSendMessage(conversationId: string) {
       // Replace by id — same id, so this is an in-place upgrade of the optimistic row
       // rather than an append. The server's copy has the real sender and timestamp.
       queryClient.setQueryData<MessageWithAuthor[]>(
-        threadKey(conversationId),
+        threadKey(conversationId, joinedVersion),
         (old) => old?.map((m) => (m.id === saved.id ? { ...saved } : m)),
       );
       queryClient.invalidateQueries({ queryKey: listKey });
     },
 
     onError: (_err, _vars, context) => {
-      queryClient.setQueryData(threadKey(conversationId), context?.previous ?? []);
+      queryClient.setQueryData(threadKey(conversationId, joinedVersion), context?.previous ?? []);
     },
   });
 }
@@ -161,6 +162,13 @@ export function useChatEventSink() {
   return useCallback(
     (event: ChatEvent) => {
       const { markTyping, clearTyping } = useChatTypingStore.getState();
+
+      if (event.type === 'group_changed') {
+        void queryClient.invalidateQueries({ queryKey: listKey, exact: true }).then(() => {
+          void queryClient.invalidateQueries({ queryKey: ['conversations', event.conversationId] });
+        });
+        return;
+      }
 
       if (event.type === 'typing') {
         markTyping(event.conversationId, Date.now());

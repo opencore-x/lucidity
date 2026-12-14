@@ -1,4 +1,4 @@
-import { ChatReceiptSchema } from '@lucidity/shared';
+import { ChatReceiptSchema, HumanConversationSummarySchema, type CreateGroupChatSchema as GroupCreateShape } from '@lucidity/shared';
 import { z } from 'zod';
 import { deviceTimeZone } from '@/lib/recurrenceDisplay';
 import { ApiError, apiClient } from './client';
@@ -10,7 +10,6 @@ import type {
   SharedProject,
   UpdateProfile,
   ConnectionWithUser,
-  ConversationSummary,
   MessageWithAuthor,
 } from '@lucidity/shared';
 
@@ -106,7 +105,12 @@ export const connectionsApi = {
 };
 
 export const conversationsApi = {
-  list: () => apiClient<ConversationSummary[]>('/api/conversations'),
+  list: async () => z.array(HumanConversationSummarySchema).parse(await apiClient('/api/conversations?groups=true')),
+  createGroup: (group: z.input<typeof GroupCreateShape>) =>
+    apiClient<{ id: string }>('/api/conversations/groups', { method: 'POST', body: JSON.stringify(group) }),
+  addMembers: (id: string, memberIds: string[]) =>
+    apiClient<{ added: number }>(`/api/conversations/${id}/members`, { method: 'POST', body: JSON.stringify({ memberIds }) }),
+  leaveGroup: (id: string) => apiClient<void>(`/api/conversations/${id}/members/me`, { method: 'DELETE' }),
 
   /** Find-or-create. Returns `existing` so a caller can tell whether it just made
    *  a thread, without having to compare against a previous list. */
@@ -128,9 +132,9 @@ export const conversationsApi = {
 
   /** `id` is a client-generated uuidv7 so the optimistic bubble keeps its identity
    *  and a retry after a lost response can't post the message twice. */
-  send: async (conversationId: string, content: string, id?: string, replyToId?: string) => {
+  send: async (conversationId: string, content: string, id?: string, replyToId?: string, group = false) => {
     let invokeLucid = false;
-    if (hasLucidMention(content)) {
+    if (!group && hasLucidMention(content)) {
       try {
         // Older servers accept the message but silently discard invokeLucid.
         invokeLucid = (await lucidApi.identity()).available;
