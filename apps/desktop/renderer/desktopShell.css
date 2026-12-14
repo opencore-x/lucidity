@@ -19,3 +19,8 @@
   .titlebar:has(.mode-switcher) .computer-badge-icon { border-right:0; }
   .mode-switcher button { padding-inline:8px; }
 }
+@media (max-width:550px) {
+  .titlebar-sidebar:has(.mode-switcher) { padding-right:4px; }
+  .titlebar:has(.mode-switcher) .window-actions { gap:4px; padding-right:6px; }
+  .mode-switcher button { gap:4px; padding-inline:5px; }
+}

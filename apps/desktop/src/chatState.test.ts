@@ -99,3 +99,26 @@ test('an event during a list fetch queues a fresh list before resolving', async 
   const pending = f.store.refresh(); release(); await pending;
   assert.equal(lists, 2); f.store.dispose();
 });
+
+test('group rejoin drops prior history and reloads through the new membership', async () => {
+  const f = fixture();
+  const original = f.bridge.request;
+  const members = [{ id: alice, name: 'Alice', handle: 'alice', avatarUrl: null },
+    { id: bob, name: 'Bob', handle: 'bob', avatarUrl: null }];
+  let joinedVersion = 1;
+  f.bridge.request = (async (method: string, input: unknown) => method === 'chatList'
+    ? [{ id: thread, kind: 'group', title: 'Review', canMessage: true, joinedVersion, members, unreadCount: 0, lastMessage: null }]
+    : original(method as never, input as never)) as DesktopBridge['request'];
+  f.store.start();
+  await f.store.refresh();
+  await f.store.load(thread);
+  f.store.draft(thread, { text: 'Before rejoining' });
+  assert.equal(f.store.getSnapshot().threads[thread].messages.length, 1);
+  joinedVersion = 2;
+  f.rows.splice(0, f.rows.length, message('After rejoining'));
+  f.emit({ type: 'chat', accountId: alice, event: { type: 'group_changed', conversationId: thread } });
+  await settled();
+  assert.deepEqual(f.store.getSnapshot().threads[thread].messages.map(row => row.content), ['After rejoining']);
+  assert.equal(f.store.getSnapshot().drafts[thread], undefined);
+  f.store.dispose();
+});
