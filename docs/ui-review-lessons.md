@@ -782,6 +782,13 @@ wide/narrow/short windows, drafts, conflicts, permissions and account switching.
 Its optional baseline comparison checks unchanged sidebar markup, computed styles
 and bounds; rendered captures remain synthetic-account evidence.
 
+The 15 December desktop Tasks review caught the shared Chat detail width still
+capping the Task workspace panel even though the surrounding split expanded.
+Measure the rendered panes at a genuinely wide viewport. Also measure the
+reading column and a long edited description separately. The pane can grow
+while the text keeps a comfortable measure, and the description should scroll
+with the document.
+
 The integration review also caught sidebar navigation updating an invisible list
 while the previous task remained selected. Every sidebar destination must dismiss
 the detail panel; test a project change and Inbox at narrow native zoom, then
