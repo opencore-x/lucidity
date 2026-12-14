@@ -419,6 +419,26 @@ try {
   chat.groupSeen(group.id, groupMessage.id, chat.carol);
   await until(() => evaluate(`document.querySelector('[data-message-id="${groupMessage.id}"]')?.textContent.includes('Seen by everyone')`));
   await screenshot('group-seen-everyone');
+  assert.equal(chat.calls.find(call => call.method === 'POST' && call.body.id === groupMessage.id).body.joinedVersion, group.joinedVersion);
+  await click(`[data-message-id="${groupIncoming.id}"] [aria-label="Reply to ${chat.bob.name}"]`);
+  await text('.chat-composer textarea', 'Draft for this membership');
+  const reopenGroup = async () => {
+    await call('Page.reload');
+    await waitFor('.mode-switcher'); await mode('Chat');
+    await until(() => evaluate(`(() => {
+      const row = [...document.querySelectorAll('.chat-conversation')].find(row => row.querySelector('strong')?.textContent === 'Design review');
+      if (!row) return false;
+      row.click(); return true;
+    })()`));
+    await until(() => evaluate(`document.querySelector('.chat-thread-header')?.textContent.includes('Design review')`));
+  };
+  await reopenGroup();
+  assert.equal(await evaluate(`document.querySelector('.chat-composer textarea').value`), 'Draft for this membership');
+  assert.equal(await evaluate(`document.querySelector('.chat-reply-draft small').textContent`), groupIncoming.content);
+  group.joinedVersion++;
+  await reopenGroup();
+  assert.equal(await evaluate(`document.querySelector('.chat-composer textarea').value`), '');
+  assert.equal(await evaluate(`!!document.querySelector('.chat-reply-draft')`), false);
   await button('Members');
   await screenshot('group-members');
   if (!chat.connections.some(row => row.user.id === chat.dana.id && row.status === 'accepted')) {

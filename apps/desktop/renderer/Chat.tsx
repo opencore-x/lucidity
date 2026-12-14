@@ -90,6 +90,7 @@ function ChatThread({ conversation, state, store, active, detailOpen, tip, onCod
 }) {
   const id = conversation.id, thread = state.threads[id], draft = state.drafts[id] ?? { text: '' };
   const group = conversation.kind === 'group' ? conversation : undefined;
+  const joinedVersion = group?.joinedVersion;
   const other = conversation.kind !== 'group' ? conversation.otherUser : undefined;
   const name = group?.title ?? other?.name ?? 'Chat';
   const scroll = useRef<HTMLDivElement>(null), input = useRef<HTMLTextAreaElement>(null);
@@ -141,10 +142,10 @@ function ChatThread({ conversation, state, store, active, detailOpen, tip, onCod
   }, [active, detailOpen, id, store, state.me?.id, thread?.error, thread?.safety?.canMessage]);
   const openReference = async (messageId: string) => {
     setReferenceError('');
-    try { setReference(await store.reference(id, messageId)); } catch (cause) { setReferenceError(errorText(cause)); }
+    try { setReference(await store.reference(id, messageId, joinedVersion)); } catch (cause) { setReferenceError(errorText(cause)); }
   };
-  const send = () => { void store.send(id); input.current?.focus(); };
-  const reply = (message: MessageWithAuthor) => { store.draft(id, { ...draft, reply: message }); input.current?.focus(); };
+  const send = () => { void store.send(id, joinedVersion); input.current?.focus(); };
+  const reply = (message: MessageWithAuthor) => { store.draft(id, { ...draft, reply: message }, joinedVersion); input.current?.focus(); };
   return <main className="chat-thread" aria-label={`Chat with ${name}`}>
     <header className="chat-thread-header"><IconButton label="Back to conversations" onClick={onBack}><ArrowLeft size={18} /></IconButton>
       {group ? <button className="chat-person-heading" onClick={onMembers}><GroupAvatar /><span><strong>{name}</strong><small>{group.members.length} people</small></span></button>
@@ -182,9 +183,9 @@ function ChatThread({ conversation, state, store, active, detailOpen, tip, onCod
       {thread?.safety && !thread.safety.canMessage && <div className="chat-error">{thread.safety.blockedByMe ? 'You blocked this person. Unblock them in Profile to reconnect.' : 'Messaging is unavailable for this conversation.'}{other && <button onClick={() => onProfile(other)}>Profile</button>}</div>}
       {state.storageError && <p role="alert">{state.storageError}</p>}
       <ComposerFrame surfaceClassName="chat-composer" footnote={<><span className="chat-typing" role="status">{(thread?.typingUntil ?? 0) > now ? `${name} is typing…` : ''}</span><span className="chat-composer-tip">{(thread?.typingUntil ?? 0) > now ? '' : tip}</span></>}>
-        {draft.reply && <div className="chat-reply-draft"><Reply size={14} /><span>Replying to {draft.reply.authorName}<small>{draft.reply.content}</small></span><IconButton label="Cancel reply" onClick={() => store.draft(id, { text: draft.text })}><X size={14} /></IconButton></div>}
+        {draft.reply && <div className="chat-reply-draft"><Reply size={14} /><span>Replying to {draft.reply.authorName}<small>{draft.reply.content}</small></span><IconButton label="Cancel reply" onClick={() => store.draft(id, { text: draft.text }, joinedVersion)}><X size={14} /></IconButton></div>}
         <textarea ref={input} className="composer-text-input" rows={1} aria-label={`Message ${name}`} placeholder={`Message ${name}…`} maxLength={MESSAGE_MAX_LENGTH} value={draft.text}
-          onChange={event => { store.draft(id, { ...draft, text: event.target.value }); if (!group && thread?.safety?.canMessage) store.typing(id); }}
+          onChange={event => { store.draft(id, { ...draft, text: event.target.value }, joinedVersion); if (!group && thread?.safety?.canMessage) store.typing(id); }}
           onKeyDown={event => { if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) { event.preventDefault(); send(); } }} />
         <div className="composer-actions chat-composer-toolbar"><button className="send-button" title="Send message · Enter" aria-label="Send message" disabled={!draft.text.trim() || !thread?.safety?.canMessage || !!thread.error} onClick={send}><ArrowUp size={17} /></button></div>
       </ComposerFrame>

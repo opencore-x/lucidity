@@ -91,9 +91,14 @@ describe('human group chat membership and history', { skip: !hasDb }, () => {
     assert.deepEqual((await dana('GET', `${url}/messages`)).body, []);
     assert.deepEqual((await dana('GET', `${url}/receipts`)).body, []);
     assert.equal((await dana('POST', `${url}/messages`, { id: first.id, content: 'While a member' })).status, 409);
+    const queued = { id: uuidv7(), content: 'Queued during the previous membership' };
+    assert.equal((await dana('POST', `${url}/messages`, { ...queued, joinedVersion: 2 })).status, 409);
+    assert.deepEqual((await dana('GET', `${url}/messages`)).body, []);
+    assert.equal((await dana('POST', `${url}/messages`, { id: uuidv7(), content: 'New membership', joinedVersion: 3 })).status, 201);
     const backdatedId = '01900000-0000-7000-8000-000000000000';
     assert.equal((await alice('POST', `${url}/messages`, { id: backdatedId, content: 'After Dana rejoined' })).status, 201);
-    assert.deepEqual((await dana('GET', `${url}/messages`)).body.map((row: { id: string }) => row.id), [backdatedId]);
+    assert.deepEqual((await dana('GET', `${url}/messages`)).body.map((row: { content: string }) => row.content),
+      ['After Dana rejoined', 'New membership']);
   });
 
   test('blocks between invitees and after creation apply to group sends', async () => {
