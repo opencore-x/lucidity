@@ -84,6 +84,7 @@ import { ComposerFrame } from './ComposerFrame';
 import { useChatColumn } from './useChatColumn';
 import { ComposerModel } from './ComposerModel';
 import { ComposerMcp } from './ComposerMcp';
+import { ComposerUsage } from './ComposerUsage';
 import { Problems, useProblems } from './Problems';
 import { IconButton, Modal } from './ui';
 import { SearchPanel } from './SearchPanel';
@@ -1662,6 +1663,7 @@ export function App({ accountId, active = true, modeSwitcher, personalContent, o
                       <div className="composer-actions">
                         <ComposerModel workspace={ws} onClick={() => setModal('settings')} />
                         {active && <ComposerMcp key={`${ws.id}:${ws.provider}`} workspaceId={ws.id} provider={ws.provider} scope={ws.mcpScope} inventory={ws.mcp} />}
+                        {active && snapshot?.usage && <ComposerUsage key={`${ws.id}:${snapshot.usage.scope}`} usage={snapshot.usage} />}
                         <div className="spacer" />
                         {ws.hasActiveTurn && (
                           <IconButton

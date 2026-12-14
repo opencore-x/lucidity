@@ -1046,7 +1046,7 @@ kbd {
   font-size: 11px;
 }
 .thinking-orb { display: block; width: 20px; height: 20px; flex-shrink: 0; }
-.composer-mcp-popover {
+.composer-popover {
   position: fixed;
   z-index: 100;
   display: flex;
@@ -1071,6 +1071,18 @@ kbd {
 .composer-mcp-status { flex-shrink: 0; color: var(--muted); }
 .composer-mcp-status.connected { color: #4baf79; }
 .composer-mcp-empty { color: var(--muted); font-size: 12px; line-height: 1.6; margin: 10px 0; overflow-wrap: anywhere; }
+.composer-usage-trigger, .composer-mcp-trigger { flex-shrink: 0; }
+.composer-usage-row { padding: 9px 0; }
+.composer-usage-row + .composer-usage-row { border-top: 1px solid var(--overlay-border); }
+.composer-usage-reading { display: flex; justify-content: space-between; gap: 8px; align-items: baseline; }
+.composer-usage-reading > :first-child { min-width: 0; overflow-wrap: anywhere; }
+.composer-usage-reading > :nth-child(2) { flex-shrink: 0; font-variant-numeric: tabular-nums; }
+.composer-usage-reading small { margin-inline-start: 6px; }
+.composer-usage-detail, .composer-usage-reading small { color: var(--muted); font-size: 12px; }
+.composer-usage-detail { margin-top: 4px; }
+.composer-usage-row progress { display: block; width: 100%; height: 4px; margin-top: 6px; border: none; appearance: none; }
+.composer-usage-row progress::-webkit-progress-bar { background: var(--overlay-border); border-radius: 4px; }
+.composer-usage-row progress::-webkit-progress-value { background: var(--accent); border-radius: 4px; }
 .chat-activity { display: flex; align-items: center; gap: 7px; min-height: 26px; color: var(--muted); font-size: 15px; }
 .tool-label, .tool-summary { font: 12px/1.6 var(--font-code); overflow-wrap: anywhere; color: var(--muted); }
 .tool-summary { margin-top: 8px; }
