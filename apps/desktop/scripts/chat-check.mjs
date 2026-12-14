@@ -170,7 +170,8 @@ try {
   await text('.composer-editor', 'Keep this Code draft');
   const composerStyle = `(() => { const style = getComputedStyle(document.querySelector('.composer-input')); return [style.borderRadius, style.backgroundImage, style.boxShadow]; })()`;
   const codeComposerStyle = await evaluate(composerStyle);
-  await mode('Tasks'); await waitFor('.task-row'); await text('[aria-label="New task"]', 'Keep this task draft');
+  await mode('Tasks'); await waitFor('.task-row'); await button('New task');
+  await text('[aria-label="New task"]', 'Keep this task draft');
   await mode('Chat');
   assert.equal(await evaluate(`document.querySelector('.chat-welcome').textContent`), 'New chat');
   await text('[aria-label="Search conversations"]', 'no matching person');
