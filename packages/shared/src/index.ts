@@ -501,6 +501,7 @@ export * from './activityRecovery.js';
 export * from './accountDevices.js';
 export * from './deviceInteraction.js';
 export * from './repositoryRequests.js';
+export * from './taskAgentRuns.js';
 export * from './requestImages.js';
 
 export * from './handleCandidates.js';
