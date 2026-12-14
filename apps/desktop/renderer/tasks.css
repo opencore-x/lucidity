@@ -121,7 +121,7 @@
 .tasks-mode .tasks-document-status[data-status=in_progress] select { color:#d0bcff; }
 .tasks-mode .tasks-title-field { margin:0 0 22px; }
 .tasks-mode .tasks-detail-panel .tasks-title-field textarea {
-  display:block; min-height:36px; max-height:none; padding:0; resize:none;
+  display:block; min-height:36px; max-height:none; padding:0; resize:none; overflow:hidden;
   font-size:clamp(24px, 2.2vw, 32px); font-weight:620; line-height:1.23; letter-spacing:-.02em;
 }
 .tasks-mode .tasks-detail-panel textarea:disabled { opacity:1; }
@@ -134,6 +134,7 @@
 }
 .task-description-copy { font-size:14px; line-height:1.65; color:#dad8dd; overflow-wrap:anywhere; }
 .task-description-copy :is(p, li) { white-space:pre-line; }
+.task-description-copy > * + * { margin-block-start:.75em; }
 .task-description-copy > :first-child { margin-top:0; }
 .task-description-copy > :last-child { margin-bottom:0; }
 .task-description-copy a { color:#cbb5ff; text-underline-offset:3px; }
