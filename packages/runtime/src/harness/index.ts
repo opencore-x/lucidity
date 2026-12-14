@@ -30,7 +30,10 @@ export interface LucidHarnessDeps {
   /** Default model engine for batch work; chat can select another provider. */
   executor: AgentExecutor;
   chatExecutor?: AgentExecutor;
+  voiceExecutor?: AgentExecutor;
   planningExecutor?: AgentExecutor;
+  planningEffort?: string | null;
+  briefingExecutor?: AgentExecutor;
   /** Persona/system text (SOUL.md or the packaged default). */
   persona: string;
   /** Optional run-log/DB source for journal reads (transport supplies it). */
@@ -90,6 +93,7 @@ export function createLucidHarness(deps: LucidHarnessDeps): LucidHarness {
   }
 
   const chatExecutor = deps.chatExecutor ?? executor;
+  const briefingExecutor = deps.briefingExecutor ?? executor;
 
   function streamFn(
     engine = executor,
@@ -107,7 +111,8 @@ export function createLucidHarness(deps: LucidHarnessDeps): LucidHarness {
         if (!deps.planningExecutor) throw new Error('Daily planning needs a computer update.');
         const result = await deps.planningExecutor.run({
           ...buildDayPlanningPrompt(input.prompt, input.dayPlan),
-          requestId: input.requestId, noTools: true, effort: 'high',
+          requestId: input.requestId, noTools: true,
+          effort: deps.planningEffort === null ? undefined : deps.planningEffort ?? 'high',
           provider: input.provider,
           timeoutMs: 120_000, signal: input.signal,
         });
@@ -131,7 +136,7 @@ export function createLucidHarness(deps: LucidHarnessDeps): LucidHarness {
         };
       }
       const { systemPrompt, userPrompt, images } = askPrompts(input);
-      const result = await chatExecutor.run({
+      const result = await (input.spoken ? deps.voiceExecutor ?? chatExecutor : chatExecutor).run({
         systemPrompt,
         userPrompt,
         images,
@@ -164,7 +169,7 @@ export function createLucidHarness(deps: LucidHarnessDeps): LucidHarness {
           yield { type: 'done' as const, text: reply.text, costUsd: reply.costUsd };
         })();
       }
-      const run = streamFn(chatExecutor);
+      const run = streamFn(input.spoken ? deps.voiceExecutor ?? chatExecutor : chatExecutor);
       const { systemPrompt, userPrompt, images } = askPrompts(input);
       return run({
         systemPrompt,
@@ -187,7 +192,7 @@ export function createLucidHarness(deps: LucidHarnessDeps): LucidHarness {
 
     async briefing(input) {
       const { systemPrompt, userPrompt } = briefingPrompts(input);
-      const result = await executor.run({
+      const result = await briefingExecutor.run({
         systemPrompt,
         userPrompt,
         model: input.model,
@@ -202,7 +207,7 @@ export function createLucidHarness(deps: LucidHarnessDeps): LucidHarness {
     },
 
     briefingStream(input) {
-      const run = streamFn();
+      const run = streamFn(briefingExecutor);
       const { systemPrompt, userPrompt } = briefingPrompts(input);
       return run({
         systemPrompt,
