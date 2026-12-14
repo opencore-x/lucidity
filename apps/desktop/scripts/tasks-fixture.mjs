@@ -91,8 +91,14 @@ const rows = [
     dueDate: index < 3 ? '2026-11-23T12:00:00.000Z' : null,
   }),
 );
-rows[0].description =
-  'Give the task list a clear rhythm and keep editing close to the work.\n\nReview the main area and details together, including short windows and keyboard navigation.';
+rows[0].description = [
+  'Run the Tasks workspace on a large monitor and a laptop. Start in **All tasks**, open this item, and check that the list stays useful alongside the task.',
+  'Resize both dividers with the mouse and arrow keys. Enter focus mode, make a draft edit, then return to the split view and confirm the draft is still there.',
+  'At 130% zoom, close the task from the keyboard and check where focus returns.',
+].join('\n\n');
+rows[0].assigneeId = owner;
+rows[0].assignee = { id: owner, name: 'Alex Rivera', handle: 'alex', avatarUrl: null };
+rows[0].reminderAt = '2026-11-23T10:00:00.000Z';
 rows[0].subtaskTotal = 2;
 rows[0].subtaskCompleted = 1;
 rows.push(
@@ -458,6 +464,30 @@ async function run() {
     assert.ok(await paneWidth(detail) >= 900);
     assert.ok(await paneWidth(list) >= 320);
     await screenshot('wide-selected');
+    assert.ok(await paneWidth('.tasks-detail-document') <= 700);
+    assert.equal(await evaluate(`document.querySelector('.task-description-copy strong')?.textContent`), 'All tasks');
+    const description = '[aria-label="Task description"]';
+    await button('Edit description');
+    assert.equal(await evaluate(`document.activeElement?.getAttribute('aria-label')`), 'Task description');
+    const longDescription = `${rows[0].description}\n\n${'Review wrapping and keep the full task readable at laptop width. '.repeat(48)}`;
+    await text(description, longDescription);
+    const editorSize = await evaluate(`(() => {
+      const editor = document.querySelector('[aria-label="Task description"]');
+      return { client: editor.clientHeight, content: editor.scrollHeight };
+    })()`);
+    assert.ok(editorSize.client > 240 && editorSize.content <= editorSize.client + 1, JSON.stringify(editorSize));
+    await button('Done editing');
+    assert.ok(await evaluate(`document.querySelector('.task-description-copy').clientHeight > 240`));
+    await button('Save changes');
+    await until(`document.querySelector('.tasks-save-state')?.textContent === 'No unsaved changes'`);
+    assert.equal(rows[0].description, longDescription);
+    await button('Edit description');
+    await text(description, longDescription.split('\n\n').slice(0, 3).join('\n\n'));
+    await evaluate(`document.querySelector('[aria-label="Task description"]').focus()`);
+    await button('Done editing');
+    await button('Save changes');
+    await until(`document.querySelector('.tasks-save-state')?.textContent === 'No unsaved changes'`);
+    await evaluate(`document.querySelector('.tasks-detail-content').scrollTop=0`);
     const navHandle = '[aria-label="Resize task navigation"]';
     const listHandle = '[aria-label="Resize task list"]';
     const press = (keyCode) => {
@@ -494,7 +524,11 @@ async function run() {
     await until(`document.querySelector('.tasks-mode').dataset.view === 'split'`);
     assert.equal(await paneWidth(list), beforeDrag + 55);
     await click('[aria-label="Close task"]');
+    await button('All tasks');
+    await until(`document.querySelector('.tasks-row-project')?.textContent === 'Studio'`);
     await screenshot('wide-list');
+    await button('Studio');
+    await until(`document.querySelector('.task-row-body')?.textContent.includes('Review the desktop task workflow')`);
     await click('.task-row-body');
     await until(`!!document.querySelector('[aria-label="Task title"]')`);
     await resize(1480, 960, 1);
@@ -660,11 +694,14 @@ async function run() {
     );
     assert.equal(
       await evaluate(
-        `document.querySelector('.personal-fields select').disabled`,
+        `document.querySelector('.task-property-fields [aria-label=Project]').disabled`,
       ),
       true,
       'child project cannot change',
     );
+    assert.equal(await evaluate(`document.querySelector('.task-more-details').open`), false);
+    await click('.task-more-details summary');
+    assert.equal(await evaluate(`document.querySelector('.task-more-details').open`), true);
     await button('Open parent task');
     await until(
       `document.querySelector('[aria-label="Task title"]')?.value==='A retained task draft'`,
