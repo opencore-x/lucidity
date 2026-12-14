@@ -5,7 +5,7 @@ import { DecisionSummary } from './DecisionSummary';
 import { useDecisions } from './useDecisions';
 import { aboutDecision } from '@lucidity/shared';
 import './agentHandoff.css';
-import { AgentMessageLabel, agentMessageLabel } from './AgentMessageLabel';
+import { AgentMessageLabel, AgentReportLabel, agentMessageLabel } from './AgentMessageLabel';
 import { RepositoryRequests } from './RepositoryRequests';
 import { MemoryIndicator } from './MemoryIndicator';
 import { AutomationsIndicator } from './AutomationsIndicator';
@@ -1450,10 +1450,11 @@ export function App({ accountId, active = true, modeSwitcher, personalContent, o
                       <article
                         key={`${ws.id}:${message.id}`}
                         data-message-id={message.id}
-                        className={`message ${message.role}${message.agentHandoff ? ' agent-handoff' : ''}${message.live && message.role === 'assistant' ? ' message-streaming' : ''}${enteringMessages.has(message.id) ? ' message-entering' : ''}`}
-                        aria-label={message.agentHandoff ? agentMessageLabel(message.agentHandoff, message.steered) : message.role === 'user' ? 'Your prompt' : message.role === 'notice' ? 'Conversation notice' : `${message.provider === 'claude' ? 'Claude' : message.provider === 'codex' ? 'Codex' : 'Agent'} response`}
+                        className={`message ${message.role}${message.agentHandoff || message.agentReport ? ' agent-handoff' : ''}${message.live && message.role === 'assistant' ? ' message-streaming' : ''}${enteringMessages.has(message.id) ? ' message-entering' : ''}`}
+                        aria-label={message.agentReport ? message.agentReport.label : message.agentHandoff ? agentMessageLabel(message.agentHandoff, message.steered) : message.role === 'user' ? 'Your prompt' : message.role === 'notice' ? 'Conversation notice' : `${message.provider === 'claude' ? 'Claude' : message.provider === 'codex' ? 'Codex' : 'Agent'} response`}
                       >
                         {message.replyTo && <MessageReference workspaceId={ws.id} source={message.replyTo} />}
+                        {message.agentReport && <AgentReportLabel label={message.agentReport.label} at={message.at} />}
                         {message.agentHandoff && <AgentMessageLabel at={message.at} handoff={message.agentHandoff} steered={message.steered} workspaces={snapshot?.workspaces}
                           onOpenWorkspace={item => void openAgentWorkspace(item)} />}
                         {!!message.attachments?.length && message.attachmentRequestId && <ChatAttachments workspaceId={ws.id} requestId={message.attachmentRequestId} attachments={message.attachments} />}
@@ -1465,7 +1466,7 @@ export function App({ accountId, active = true, modeSwitcher, personalContent, o
                         message.text || (message.live && message.role === 'assistant') ? (
                           message.role === 'user' || message.agentHandoff ? <ExpandableMessage text={message.text || ''}>
                             <MessageMarkdown text={message.text || ''} workspacePath={ws.path} onOpenFile={openMessageFile} onError={setError} />
-                          </ExpandableMessage> : <MessageMarkdown text={message.text || ''} live={message.live && message.role === 'assistant' && active && content === 'conversation'} workspacePath={ws.path} onOpenFile={openMessageFile} onError={setError} />
+                          </ExpandableMessage> : <MessageMarkdown text={message.agentReport?.body ?? message.text} live={message.live && message.role === 'assistant' && active && content === 'conversation'} workspacePath={ws.path} onOpenFile={openMessageFile} onError={setError} />
                         ) : !message.images?.length && !message.attachments?.length && !message.decisions?.length && !message.live && !message.tools?.length ? (
                           <span className="thinking">
                             {message.stopped ? 'Stopped.' : 'No response received.'}

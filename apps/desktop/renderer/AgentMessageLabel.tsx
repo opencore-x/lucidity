@@ -13,6 +13,14 @@ export function agentMessageLabel(handoff: AgentHandoff, steered = false): strin
   return handoff.owner ? `${handoff.owner.name}’s agent · ${handoff.sender}` : `Agent message · ${handoff.sender}`;
 }
 
+export function AgentReportLabel({ label, at }: { label: string; at?: number }) {
+  return <div className="agent-handoff-label">
+    <span className="agent-handoff-origin"><Bot size={14} aria-hidden="true" />
+      <span>{label}{at !== undefined && <> · <MessageTime at={at} /></>}</span>
+    </span>
+  </div>;
+}
+
 export function AgentMessageLabel({ handoff, at, steered = false, workspaces = [], onOpenWorkspace }: {
   handoff: AgentHandoff; at?: number; steered?: boolean; workspaces?: Workspace[]; onOpenWorkspace?: (workspace: Workspace) => void;
 }) {

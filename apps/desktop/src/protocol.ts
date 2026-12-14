@@ -58,6 +58,7 @@ export interface Message {
   decisions?: import('@lucidity/shared').DecisionSet[];
   shell?: ShellCommand;
   fileNames?: string[];
+  agentReport?: { label: string; body: string };
   agentHandoff?: import('@lucidity/shared').AgentHandoff;
   /** An agent message injected into a running turn rather than run as its own. */
   steered?: boolean;

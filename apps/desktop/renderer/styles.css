@@ -938,7 +938,8 @@ kbd {
   color: var(--text);
   overflow-wrap: anywhere;
 }
-.message.user {
+.message.user,
+.message.agent-handoff {
   width: fit-content;
   max-width: 100%;
   padding: 12px 18px;

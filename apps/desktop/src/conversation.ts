@@ -137,7 +137,14 @@ export function conversationView(workspaceId: string, runs: ConversationRun[], l
     const at = admittedAt(run);
     if (run.linkedCompletion) {
       const text = run.frames.at(-1)?.text;
-      if (typeof text === 'string') linkedCompletions.push({ id: `${run.requestId}:handoff-completion`, role: 'assistant', text, at });
+      if (typeof text === 'string') {
+        // The daemon puts the worker title and outcome in the first paragraph.
+        const split = text.indexOf('\n\n');
+        const agentReport = split > 0 && text.slice(0, split).includes(' · ')
+          ? { label: text.slice(0, split), body: text.slice(split + 2) }
+          : { label: 'Agent report', body: text };
+        linkedCompletions.push({ id: `${run.requestId}:handoff-completion`, role: 'assistant', text, at, agentReport });
+      }
       continue;
     }
     let text = '', state: 'queued' | 'running' | 'done' | 'failed' | 'cancelled' = 'queued';
