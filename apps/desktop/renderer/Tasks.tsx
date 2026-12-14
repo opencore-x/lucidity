@@ -61,29 +61,44 @@ export function Tasks({ accountId, active, projectRequest, taskRequest }: { proj
   const [error, setError] = useState(''), [busy, setBusy] = useState(false);
   const [newGroup, setNewGroup] = useState<'project' | 'milestone'>(), [groupName, setGroupName] = useState('');
   const [capture, setCapture, draftError] = useDraft(`${accountId}:capture`, emptyCapture(), captureSchema.parse);
+  const [captureOpen, setCaptureOpen] = useState(false), [captureError, setCaptureError] = useState('');
+  const captureId = useId();
+  const captureInput = useRef<HTMLInputElement>(null), captureButton = useRef<HTMLButtonElement>(null);
+  const captureVersion = useRef(0);
   const request = useRef(0), mutation = useRef(false);
   const groupInput = useRef<HTMLInputElement>(null);
   const searchInput = useRef<HTMLInputElement>(null), opener = useRef<HTMLButtonElement | null>(null);
-  const [focusRequest, requestFocus] = useState<'search' | 'opener' | 'heading' | null>(null);
+  const [focusRequest, requestFocus] = useState<'search' | 'opener' | 'heading' | 'capture-input' | 'capture-button' | null>(null);
   const panes = useTaskPanes();
   const [focused, setFocused] = useState(false);
   const dismissDetail = () => { setSelected(''); setFocused(false); };
   const closeDetail = () => { dismissDetail(); requestFocus('opener'); };
+  const dismissCapture = () => { captureVersion.current++; setCaptureOpen(false); setCaptureError(''); };
+  const cancelCapture = () => { dismissCapture(); requestFocus('capture-button'); };
+  const startGroup = (kind: 'project' | 'milestone') => {
+    dismissCapture(); setNewGroup(kind); setGroupName('');
+  };
   useEffect(() => {
     if (!focusRequest) return;
-    const target = focusRequest === 'heading' ? heading.current : focusRequest === 'opener' && opener.current?.isConnected ? opener.current : searchInput.current;
+    const targets = {
+      heading: heading.current, opener: opener.current?.isConnected ? opener.current : searchInput.current,
+      search: searchInput.current, 'capture-input': captureInput.current, 'capture-button': captureButton.current,
+    };
+    const target = targets[focusRequest];
     target?.focus(); if (focusRequest === 'search') searchInput.current?.select(); requestFocus(null);
   }, [focusRequest]);
   useDesktopCommands(command => {
     if (!active) return false;
     if (command === 'closeTab') { closeDetail(); return true; }
-    if (command === 'search' || command === 'quickOpen') { dismissDetail(); requestFocus('search'); return true; }
+    if (command === 'search' || command === 'quickOpen') { dismissDetail(); dismissCapture(); requestFocus('search'); return true; }
     return false;
   });
   useEffect(() => { if (newGroup) { if (selected) dismissDetail(); else groupInput.current?.focus(); } }, [newGroup, selected]);
   const project = projects.find(p => p.id === view);
   const builtInView = ['inbox', 'today', 'all'].includes(view);
   const writable = builtInView || !!project && ['owner', 'edit'].includes(project.userAccess ?? '');
+  const canCapture = writable && !query.trim() && !search;
+  const showCapture = canCapture && captureOpen && !newGroup;
   const end = new Date(); end.setHours(23, 59, 59, 999);
   const filter: TaskFilter = { ...(view === 'inbox' ? { projectId: null } : !builtInView ? { projectId: view } : {}),
     ...(view === 'today' ? { dueBefore: end.toISOString() } : {}), ...(milestone ? { milestoneId: milestone } : {}), open: !showCompleted };
@@ -119,12 +134,12 @@ export function Tasks({ accountId, active, projectRequest, taskRequest }: { proj
     }
     return () => { request.current++; };
   }, [active, view, milestone, search, showCompleted, revision, project?.id, projectsLoading]);
-  async function mutate(action: () => Promise<void>) {
+  async function mutate(action: () => Promise<void>, onFailure: (message: string) => void = setError) {
     if (mutation.current) return; mutation.current = true; setBusy(true); setError('');
-    try { await action(); refreshList(); } catch (cause) { setError(errorText(cause)); }
+    try { await action(); refreshList(); } catch (cause) { onFailure(errorText(cause)); }
     finally { mutation.current = false; setBusy(false); }
   }
-  const navigate = (next: string) => { dismissDetail(); setView(next); setMilestone(''); setQuery(''); setSearch(''); setPage({ tasks: [], total: 0, hasMore: false }); };
+  const navigate = (next: string) => { dismissDetail(); dismissCapture(); setView(next); setMilestone(''); setQuery(''); setSearch(''); setPage({ tasks: [], total: 0, hasMore: false }); };
   useEffect(() => {
     if (!active || !projectRequest || handledProject.current === projectRequest.sequence) return;
     handledProject.current = projectRequest.sequence;
@@ -133,7 +148,7 @@ export function Tasks({ accountId, active, projectRequest, taskRequest }: { proj
   useEffect(() => {
     if (!active || !taskRequest || handledTask.current === taskRequest.sequence) return;
     handledTask.current = taskRequest.sequence;
-    opener.current = null; setFocused(false); setNewGroup(undefined); setSelected(taskRequest.id);
+    dismissCapture(); opener.current = null; setFocused(false); setNewGroup(undefined); setSelected(taskRequest.id);
   }, [active, taskRequest]);
   const showList = !selected || (panes.split && !focused);
   return <div ref={panes.layout} className="personal-layout tasks-mode"
@@ -142,7 +157,7 @@ export function Tasks({ accountId, active, projectRequest, taskRequest }: { proj
       <div className="personal-section-label">Tasks</div>
       {([['inbox', 'Inbox', Inbox], ['today', 'Today', CalendarDays], ['all', 'All tasks', ListTodo]] as const).map(([key, name, Icon]) =>
         <button key={key} className={view === key ? 'selected' : ''} onClick={() => navigate(key)}><Icon size={16} />{name}</button>)}
-      <div className="personal-section-label">Projects<button aria-label="New project" onClick={() => { setNewGroup('project'); setGroupName(''); }}><Plus size={14} /></button></div>
+      <div className="personal-section-label">Projects<button aria-label="New project" onClick={() => startGroup('project')}><Plus size={14} /></button></div>
       {projects.map(item => <button key={item.id} className={view === item.id ? 'selected' : ''} onClick={() => navigate(item.id)}><span className="project-color" style={{ background: item.color ?? '#a78bfa' }} /><span>{item.name}</span></button>)}
     </aside>
     {!focused && <ResizeHandle direction="horizontal" label="Resize task navigation" value={panes.navigation} min={minNavigation} max={panes.navigationMax} onChange={panes.setNavigation} />}
@@ -150,10 +165,22 @@ export function Tasks({ accountId, active, projectRequest, taskRequest }: { proj
       <div className="tasks-list-frame">
       <header className="tasks-list-header">
         <div className="tasks-heading"><h1 ref={heading} tabIndex={-1}>{search ? 'Search results' : project?.name ?? ({ inbox: 'Inbox', today: 'Today', all: 'All tasks' }[view] ?? (projectsLoading ? 'Project' : 'Project unavailable'))}</h1><span className="tasks-count" aria-live="polite">{loading ? 'Loading…' : `${page.total}${search && page.total >= 50 ? '+' : ''} tasks`}</span></div>
-        <div className="tasks-list-tools"><label className="personal-search"><Search size={15} /><input ref={searchInput} aria-label="Search all tasks" placeholder="Search all tasks" value={query} onChange={e => setQuery(e.target.value)} />{query && <button aria-label="Clear search" onClick={() => { setQuery(''); searchInput.current?.focus(); }}><X size={14} /></button>}</label><button aria-label="Refresh tasks" title="Refresh tasks" disabled={loading} onClick={refreshList}><RefreshCw size={15} /></button></div>
+        <div className="tasks-list-tools">
+          <label className="personal-search"><Search size={15} /><input ref={searchInput} aria-label="Search all tasks" placeholder="Search all tasks" value={query} onChange={event => {
+            setQuery(event.target.value);
+            if (event.target.value.trim()) dismissCapture();
+          }} />{query && <button aria-label="Clear search" onClick={() => { setQuery(''); searchInput.current?.focus(); }}><X size={14} /></button>}</label>
+          <button aria-label="Refresh tasks" title="Refresh tasks" disabled={loading} onClick={refreshList}><RefreshCw size={15} /></button>
+          {canCapture && <button ref={captureButton} className="tasks-new-task" type="button" aria-expanded={showCapture}
+            aria-controls={showCapture ? captureId : undefined} disabled={busy || !!newGroup}
+            onClick={() => {
+              if (showCapture) cancelCapture();
+              else { setCaptureOpen(true); requestFocus('capture-input'); }
+            }}><Plus size={14} aria-hidden="true" />New task</button>}
+        </div>
       </header>
       <div className="personal-filters tasks-list-filters">
-        {project && <><select aria-label="Milestone" value={milestone} onChange={e => setMilestone(e.target.value)}><option value="">All milestones</option>{milestones.map(m => <option key={m.id} value={m.id}>{m.name}</option>)}</select>{writable && <button aria-label="New milestone" title="New milestone" onClick={() => { setNewGroup('milestone'); setGroupName(''); }}><Plus size={15} /></button>}</>}
+        {project && <><select aria-label="Milestone" value={milestone} onChange={e => setMilestone(e.target.value)}><option value="">All milestones</option>{milestones.map(m => <option key={m.id} value={m.id}>{m.name}</option>)}</select>{writable && <button aria-label="New milestone" title="New milestone" onClick={() => startGroup('milestone')}><Plus size={15} /></button>}</>}
         {!search && <label><input type="checkbox" checked={showCompleted} onChange={e => setShowCompleted(e.target.checked)} /> Show completed</label>}
         {!writable && <span className="tasks-access">Read-only project</span>}
       </div>
@@ -162,11 +189,39 @@ export function Tasks({ accountId, active, projectRequest, taskRequest }: { proj
         else if (project) { const created = await api.request('taskMilestoneCreate', { projectId: project.id, name: groupName }); setMilestone(created.id); }
         setNewGroup(undefined); setGroupName('');
       }); }}><input ref={groupInput} autoFocus aria-label={`New ${newGroup} name`} placeholder={`New ${newGroup} name`} value={groupName} disabled={busy} onChange={e => setGroupName(e.target.value)} /><button disabled={busy || !groupName.trim()}>Create</button><button type="button" aria-label="Cancel creation" onClick={() => setNewGroup(undefined)}><X size={14} /></button></form>}
-      {!search && writable && <form className="personal-capture tasks-capture" onSubmit={e => { e.preventDefault(); void mutate(async () => {
-        const created = await api.request('taskCreate', { id: capture.id, title: capture.text.trim(), projectId: project?.id ?? null, milestoneId: milestone || null,
-          ...(view === 'today' ? { dueDate: new Date() } : {}), captureContext: { capturedAt: new Date().toISOString(), timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone, source: 'app' } });
-        setCapture(emptyCapture()); setSelected(created.id);
-      }); }}><Plus size={17} /><input aria-label="New task" placeholder="Add a task…" maxLength={500} disabled={busy} value={capture.text} onChange={e => setCapture({ ...capture, text: e.target.value })} /><button disabled={busy || !capture.text.trim()}>Add</button></form>}
+      {showCapture && <>
+        <form id={captureId} className="personal-capture tasks-capture" aria-label="Quick add task" onSubmit={event => {
+          event.preventDefault();
+          const title = capture.text.trim();
+          if (busy || !title) return;
+          const version = captureVersion.current;
+          setCaptureError('');
+          void mutate(async () => {
+            const created = await api.request('taskCreate', { id: capture.id, title, projectId: project?.id ?? null, milestoneId: milestone || null,
+              ...(view === 'today' ? { dueDate: new Date() } : {}), captureContext: { capturedAt: new Date().toISOString(), timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone, source: 'app' } });
+            setCapture(emptyCapture());
+            if (captureVersion.current !== version) return;
+            dismissCapture();
+            opener.current = captureButton.current;
+            setSelected(created.id);
+          }, message => {
+            if (captureVersion.current !== version) return;
+            setCaptureError(message);
+            requestFocus('capture-input');
+          });
+        }} onKeyDown={event => {
+          if (event.key !== 'Escape' || busy || event.nativeEvent.isComposing) return;
+          event.preventDefault();
+          event.stopPropagation();
+          cancelCapture();
+        }}>
+          <input ref={captureInput} aria-label="New task" aria-describedby={captureError ? `${captureId}-error` : undefined} placeholder="Add a task…"
+            maxLength={500} disabled={busy} value={capture.text} onChange={event => setCapture({ ...capture, text: event.target.value })} />
+          <button disabled={busy || !capture.text.trim()}>Add</button>
+          <button type="button" disabled={busy} onClick={cancelCapture}>Cancel</button>
+        </form>
+        {captureError && <p id={`${captureId}-error`} className="personal-error" role="alert">{captureError}</p>}
+      </>}
       {!search && !builtInView && !projectsLoading && !project && <p className="personal-error" role="alert">{projectsError || 'This project is unavailable. Your access may have changed or the project may be archived.'}</p>}
       {(error || draftError || (builtInView && projectsError)) && <p className="personal-error" role="alert">{error || draftError || projectsError}</p>}
       <div className="personal-scroll tasks-list-scroll" aria-label="Task list" aria-busy={loading}>
