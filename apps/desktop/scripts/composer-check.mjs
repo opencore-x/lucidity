@@ -1095,6 +1095,19 @@ try {
   const stream = frame => receive({ type: 'frame', frame: { requestId: streamId, seq: streamSeq++, ...frame } });
   stream({ type: 'queue_state', state: 'running' });
   await until(() => evaluate(`!!document.querySelector('.message-streaming')`));
+  const latest = `document.querySelector('.chat-jump-anchor .chat-jump')`;
+  const bottomGap = `(() => {
+    const e = document.querySelector('.messages');
+    return e.scrollHeight - e.scrollTop - e.clientHeight;
+  })()`;
+  await evaluate(`(() => {
+    const e = document.querySelector('.messages');
+    e.scrollTop = 0;
+    e.dispatchEvent(new Event('scroll'));
+  })()`);
+  await until(() => evaluate(`Boolean(${latest})`));
+  await evaluate(`${latest}.click()`);
+  await until(() => evaluate(`${bottomGap} === 0 && !${latest}`));
   await evaluate(`window.streamSamples = []; window.streamScroll = []; document.querySelector('.messages').addEventListener('scroll', () => window.streamScroll.push(document.querySelector('.messages').scrollTop)); window.streamObserver = new MutationObserver(() => {
     const el = document.querySelector('.message-streaming');
     window.streamSamples.push(el ? [...el.querySelectorAll('p')].map(p => p.textContent).join('|') : '');
@@ -1107,14 +1120,54 @@ try {
   await evaluate(`window.firstStreamParagraph = document.querySelector('.message-streaming p'); window.repeatedEntrances = 0; window.firstStreamParagraph.addEventListener('animationstart', () => window.repeatedEntrances++);`);
   await until(() => evaluate(`(() => { const e = document.querySelector('.messages'); return e.scrollHeight-e.scrollTop-e.clientHeight < 2; })()`));
   assert.ok(await evaluate(`new Set(window.streamScroll).size >= 3`), 'following new lines eases across multiple frames');
+  for (const input of [
+    "new WheelEvent('wheel', { deltaY: -2 })",
+    "new Event('touchstart')",
+    "new KeyboardEvent('keydown', { key: 'PageUp' })",
+  ]) {
+    await evaluate(`document.querySelector('.messages').dispatchEvent(${input})`);
+    await until(() => evaluate(`document.querySelector('.messages').style.overflowAnchor === 'auto'`));
+    assert.equal(await evaluate(`Boolean(${latest})`), false, 'intent to scroll does not show Latest near the bottom');
+    await evaluate(`(() => { const e = document.querySelector('.messages'); e.scrollTop -= 160; })()`);
+    await until(() => evaluate(`Boolean(${latest})`));
+    assert.equal(await evaluate(`${latest}.textContent.trim()`), 'Latest');
+    assert.equal(await evaluate(`Boolean(${latest}.querySelector('.lucide-arrow-down'))`), true);
+    await evaluate(`(() => { const e = document.querySelector('.messages'); e.scrollTop = e.scrollHeight; })()`);
+    await until(() => evaluate(`!${latest} && document.querySelector('.messages').style.overflowAnchor === 'none'`));
+  }
+
+  // Resize the existing transcript without sending a scroll input.
+  await evaluate(`(() => {
+    const e = document.querySelector('.messages');
+    e.scrollTop -= 110;
+  })()`);
+  await until(() => evaluate(`Boolean(${latest})`));
+  const scrollSize = await evaluate(`({ width: innerWidth, height: innerHeight, scale: devicePixelRatio })`);
+  await call('Emulation.setDeviceMetricsOverride', {
+    width: scrollSize.width, height: scrollSize.height + 80, deviceScaleFactor: scrollSize.scale, mobile: false,
+  });
+  await until(() => evaluate(`${bottomGap} < 60 && !${latest}`));
+  await call('Emulation.setDeviceMetricsOverride', {
+    width: scrollSize.width, height: scrollSize.height, deviceScaleFactor: scrollSize.scale, mobile: false,
+  });
   await evaluate(`(() => { const e = document.querySelector('.messages'); e.dispatchEvent(new WheelEvent('wheel', { deltaY: -200 })); e.scrollTop = 0; })()`);
   stream({ type: 'delta', text: '\n\nMore text while reading older history.' });
   await until(() => evaluate(`document.querySelector('.message-streaming').textContent.includes('older history.')`));
   assert.equal(await evaluate(`window.firstStreamParagraph === document.querySelector('.message-streaming p')`), true, 'new streamed text preserves already visible blocks');
   assert.equal(await evaluate(`window.repeatedEntrances`), 0, 'existing blocks must not replay their entrance animation');
   assert.equal(await evaluate(`document.querySelector('.messages').scrollTop`), 0, 'streaming must not pull the reader back down');
+  await until(() => evaluate(`Boolean(${latest})`));
+  const latestShot = await call('Page.captureScreenshot', { format: 'png' });
+  await writeFile(path.join(output, 'latest-history.png'), Buffer.from(latestShot.data, 'base64'));
+  await evaluate(`${latest}.click()`);
+  const afterJump = '\n\n' + Array.from({ length: 8 }, (_, i) => `Continued after jumping ${i}.`).join('\n\n');
+  stream({ type: 'delta', text: afterJump });
+  await until(() => evaluate(`document.querySelector('.message-streaming').textContent.includes('Continued after jumping 7.')`));
+  await until(() => evaluate(`${bottomGap} < 2 && !${latest}`));
+  const followedShot = await call('Page.captureScreenshot', { format: 'png' });
+  await writeFile(path.join(output, 'latest-following.png'), Buffer.from(followedShot.data, 'base64'));
   await call('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'reduce' }] });
-  const final = burst + '\n\nMore text while reading older history.\n\nFinal **formatted** answer.';
+  const final = burst + '\n\nMore text while reading older history.' + afterJump + '\n\nFinal **formatted** answer.';
   stream({ type: 'delta', text: '\n\nFinal **formatted** answer.' });
   await until(() => evaluate(`document.querySelector('.message-streaming strong')?.textContent === 'formatted'`));
   assert.equal(await evaluate(`getComputedStyle(document.querySelector('.message-streaming p')).animationName`), 'none');
@@ -1122,6 +1175,7 @@ try {
   await until(() => evaluate(`!document.querySelector('.message-streaming')`));
   assert.equal(await evaluate(`[...document.querySelectorAll('.message.assistant')].at(-1).querySelector('strong').textContent`), 'formatted');
   await evaluate(`window.streamObserver.disconnect()`);
+  console.log('PASS: Latest hides near the bottom, appears in history, and resumes following a streamed reply.');
   console.log('PASS: streamed bursts reveal progressively, follow rendered growth, preserve manual scroll, settle complete Markdown and respect reduced motion.');
   queuedRuns.push({ requestId: '01900000-0000-7000-8000-000000000099', prompt: 'Read this PDF', fileNames: ['Report.pdf'], terminated: true,
     frames: [{ seq: 1, type: 'done', text: 'Read the document.' }] });
