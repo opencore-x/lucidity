@@ -1,9 +1,11 @@
+import { DEFAULT_MODEL_LOADOUTS } from '@lucidity/shared';
 import { ComputerSettingsService, computerSettingsMethods } from '../src/computerSettings.ts';
 
 export function settingsFixture(connection, publish) {
   let config = {
     chatProvider: 'claude', codeProvider: 'claude', chatModel: 'default', codeModel: 'Fixture model',
     chatEffort: 'auto', codeEffort: 'high', reflect: true, allowInPlace: true,
+    modelLoadouts: structuredClone(DEFAULT_MODEL_LOADOUTS),
     briefingTime: '08:00', weeklyReview: true, weeklyReviewDay: 0, weeklyReviewTime: '18:00',
     delivery: 'stdout', machineName: 'Studio computer', timezone: null,
     capabilities: { tasks: true, memory: true, connected: true, automations: true }, agentMode: 'off',
@@ -31,10 +33,16 @@ export function settingsFixture(connection, publish) {
         if (holdRead) { holdRead = false; await new Promise(resolve => { releaseRead = resolve; }); }
         return reply;
       }
-      if (request.kind === 'models') return { requestId: request.id, kind: 'models', provider: request.provider, models: [
-        { id: 'model-one', label: 'Model One', efforts: ['low', 'high'], isDefault: true, defaultEffort: 'high' },
-        { id: 'model-two', label: 'Model Two', efforts: ['low'], defaultEffort: 'low' },
-      ] };
+      if (request.kind === 'models') return { requestId: request.id, kind: 'models', provider: request.provider,
+        models: request.provider === 'claude' ? [
+          { id: 'haiku-5.5', label: 'Haiku 5.5', efforts: ['low', 'medium', 'high'] },
+          { id: 'sonnet-5.5', label: 'Sonnet 5.5', efforts: ['low', 'medium', 'high', 'max'] },
+          { id: 'opus-5.5', label: 'Opus 5.5', efforts: ['low', 'medium', 'high', 'max'] },
+        ] : [
+          { id: 'gpt-6-luna', label: 'GPT-6 Luna', efforts: ['low', 'medium', 'high'] },
+          { id: 'gpt-6.2-sol', label: 'GPT-6.2 Sol', efforts: ['low', 'medium', 'high', 'xhigh'] },
+          { id: 'gpt-6-astra', label: 'GPT-6 Astra', efforts: ['low', 'high', 'xhigh'] },
+        ] };
       if (request.kind !== 'setConfig') return;
       if (failWrite) throw Error('Fixture save rejected');
       writes.push(request);
