@@ -436,9 +436,13 @@ export function App({ accountId, active = true, modeSwitcher, personalContent, o
   const attachment = wsId ? attachments[wsId] : undefined;
   const working = ws?.status === 'running' || ws?.status === 'needs-approval';
   const needsAttention = ws?.status === 'needs-approval' || ws?.status === 'failed';
+  const changeGroups = useMemo(() => [
+    { label: 'Uncommitted', committed: false, files: changes?.files ?? [] },
+    { label: 'Committed', committed: true, files: changes?.committed?.files ?? [] },
+  ].filter(group => group.files.length), [changes]);
   const changed = useMemo(
-    () => new Set(changes?.files.map((f) => f.path)),
-    [changes],
+    () => new Set(changeGroups.flatMap(group => group.files.map(file => file.path))),
+    [changeGroups],
   );
   const filtered = useMemo(
     () => files.filter((f) => f.toLowerCase().includes(filter.toLowerCase())),
@@ -634,7 +638,7 @@ export function App({ accountId, active = true, modeSwitcher, personalContent, o
     const timer = setInterval(() => {
       if (document.hidden) return;
       void api
-        .request('diff', { workspaceId: wsId, path: diff.path })
+        .request('diff', { workspaceId: wsId, path: diff.path, committed: diff.committed })
         .then((next) => {
           if (!stale)
             setDiff((current) =>
@@ -649,7 +653,7 @@ export function App({ accountId, active = true, modeSwitcher, personalContent, o
       stale = true;
       clearInterval(timer);
     };
-  }, [wsId, editorView, diff?.path]);
+  }, [wsId, editorView, diff?.path, diff?.committed]);
   const openFile = useCallback((file: string) => {
     if (!wsId) return;
     closedTabs.current[wsId] = (closedTabs.current[wsId] || []).filter(path => path !== file);
@@ -778,12 +782,12 @@ export function App({ accountId, active = true, modeSwitcher, personalContent, o
       setCreatingRepository(undefined);
     }
   }
-  async function selectDiff(file: string) {
+  async function selectDiff(file: string, committed: boolean) {
     if (!wsId) return;
     const id = wsId;
     const request = ++diffRequest.current;
     const result = await act(() =>
-      api.request('diff', { workspaceId: id, path: file }),
+      api.request('diff', { workspaceId: id, path: file, committed }),
     );
     if (
       result &&
@@ -1163,7 +1167,7 @@ export function App({ accountId, active = true, modeSwitcher, personalContent, o
                   <ChevronRight size={11} />
                   <span>
                     {editorView === 'changes'
-                      ? diff?.path || 'Changes against HEAD'
+                      ? diff?.path || 'Changes'
                       : selected || 'Files'}
                   </span>
                   <div className="spacer" />
@@ -1278,12 +1282,12 @@ export function App({ accountId, active = true, modeSwitcher, personalContent, o
                       <div className="editor-empty">
                         <GitCompareArrows size={28} />
                         <h2>
-                          {ws.preparing ? 'Preparing worktree…' : !ws.toolsAvailable ? 'File tools need an update.' : !changes ? 'Git status unavailable.' : changes.files.length
+                          {ws.preparing ? 'Preparing worktree…' : !ws.toolsAvailable ? 'File tools need an update.' : !changes ? 'Git status unavailable.' : changed.size
                             ? 'See what changed.'
                             : 'A clean working tree.'}
                         </h2>
                         <p>
-                          {!ws.toolsAvailable ? unavailableTools : !changes ? 'Waiting for your paired computer to report changes.' : changes.files.length
+                          {!ws.toolsAvailable ? unavailableTools : !changes ? 'Waiting for your paired computer to report changes.' : changed.size
                             ? 'Choose a file in Changes to review its diff.'
                             : 'Your edits and the agent’s changes will appear here.'}
                         </p>
@@ -1392,7 +1396,7 @@ export function App({ accountId, active = true, modeSwitcher, personalContent, o
                   <span>
                     {buffer && editorView !== 'changes'
                       ? languageFor(buffer.path)
-                      : 'Working tree'}
+                      : editorView === 'changes' && diff?.committed ? 'Committed' : 'Working tree'}
                   </span>
                   <IconButton
                     label="Toggle terminal · ⌘`"
@@ -1750,7 +1754,7 @@ export function App({ accountId, active = true, modeSwitcher, personalContent, o
                   onClick={() => setView('changes')}
                 >
                   <GitCompareArrows size={13} /> Changes{' '}
-                  {changes && <span className="count">{changes.files.length}</span>}
+                  {changes && <span className="count">{changed.size}</span>}
                 </button>
               </div>
               {view !== 'activity' && view !== 'search' && ws.toolsAvailable && (
@@ -1774,6 +1778,9 @@ export function App({ accountId, active = true, modeSwitcher, personalContent, o
               )}
               <div className={`file-list${view === 'activity' ? ' activity-file-list' : ''}`}>
                 {ws.toolsAvailable && view === 'files' && fileError && <p className="sidebar-empty" role="status">{fileError}{fileStatus === 'ready' ? ' Showing the last received files.' : ''} <button className="text-button" disabled={refreshing} onClick={refresh}>Retry</button></p>}
+                {ws.toolsAvailable && view === 'changes' && changes?.committedError && (
+                  <p className="sidebar-empty" role="status">{changes.committedError}</p>
+                )}
                 {ws.toolsAvailable && view === 'changes' && gitError && <p className="sidebar-empty" role="status">{gitError}{changes ? ' Showing the last received changes.' : ''} <button className="text-button" disabled={refreshing} onClick={refresh}>Retry</button></p>}
                 <div hidden={view !== 'activity'} className={`activity-viewport${view === 'activity' && automaticActivity ? ' activity-reveal' : ''}`}>
                   <ActivityPanel key={activityKey} workspace={ws} enabled={active && watchActivity} onReady={activityReady} notices={notices} />
@@ -1800,30 +1807,35 @@ export function App({ accountId, active = true, modeSwitcher, personalContent, o
                     onOpen={openFile}
                     changed={changed}
                   />
-                ) : changes?.files.length ? (
-                  changes.files
-                    .filter((f) =>
-                      f.path.toLowerCase().includes(filter.toLowerCase()),
-                    )
-                    .map((file) => (
-                      <button
-                        className={`tree-row change-row ${diff?.path === file.path ? 'selected' : ''}`}
-                        key={file.path}
-                        onClick={() => void selectDiff(file.path)}
-                        title={file.path}
-                      >
-                        <FileCode2 size={13} />
-                        <span>
-                          {file.path.split('/').pop()}
-                          <small>
-                            {file.path.includes('/')
-                              ? file.path.slice(0, file.path.lastIndexOf('/'))
-                              : ''}
-                          </small>
-                        </span>
-                        <b>{file.status === '??' ? 'U' : file.status}</b>
-                      </button>
-                    ))
+                ) : changeGroups.length ? (
+                  changeGroups.map(group => (
+                    <div key={group.label}>
+                      {(group.committed || changeGroups.length > 1) && <div className="section-label">{group.label}</div>}
+                      {group.files
+                        .filter((f) =>
+                          f.path.toLowerCase().includes(filter.toLowerCase()),
+                        )
+                        .map((file) => (
+                          <button
+                            className={`tree-row change-row ${diff?.path === file.path && !!diff.committed === group.committed ? 'selected' : ''}`}
+                            key={file.path}
+                            onClick={() => void selectDiff(file.path, group.committed)}
+                            title={file.path}
+                          >
+                            <FileCode2 size={13} />
+                            <span>
+                              {file.path.split('/').pop()}
+                              <small>
+                                {file.path.includes('/')
+                                  ? file.path.slice(0, file.path.lastIndexOf('/'))
+                                  : ''}
+                              </small>
+                            </span>
+                            <b>{file.status === '??' ? 'U' : file.status}</b>
+                          </button>
+                        ))}
+                    </div>
+                  ))
                 ) : (
                   <p className="sidebar-empty">{changes ? 'Your working tree is clean.' : 'Git status unavailable.'}</p>
                 )}

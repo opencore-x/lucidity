@@ -179,8 +179,11 @@ export interface Changes {
   ahead?: number;
   behind?: number;
   files: Change[];
+  committed?: { base: string; files: Change[] };
+  committedError?: string;
 }
 export interface FileDiff {
+  committed?: boolean;
   path: string;
   before: string;
   after: string;
@@ -300,7 +303,7 @@ export interface Requests extends ChatRequests, TaskRequests, NotesRequests, Com
     output: SaveResult;
   };
   changes: { input: { workspaceId: string }; output: Changes };
-  diff: { input: { workspaceId: string; path: string }; output: FileDiff };
+  diff: { input: { workspaceId: string; path: string; committed?: boolean }; output: FileDiff };
   settings: {
     input: {
       workspaceId: string;
