@@ -163,21 +163,22 @@ export function DefaultModelSettings({ computerId, loadouts, health, disabled, o
             data-position={index} tabIndex={-1} aria-label={`${positions[index]}, ${providers[slot.provider]}, ${label}`}
             {...dropZone(role, index)}>
             <div className="loadout-slot-top">
-              <span>{positions[index]}</span>
-              <span className="loadout-grip" aria-hidden="true" draggable={!disabled}
-                onDragStart={event => startDrag(event, { role, index })} onDragEnd={finishDrag}><GripVertical size={16} /></span>
-            </div>
-            <span className="loadout-provider" data-provider={slot.provider}>{providers[slot.provider]}</span>
-            <strong title={label}>{label}</strong>
-            {issue && <span className="loadout-unavailable">{issue}</span>}
-            <div className="loadout-slot-controls">
+              <span className="loadout-position">{positions[index]}</span>
+              {index > 0 && <button className="loadout-first" type="button" disabled={disabled}
+                aria-label={`Make ${label} first for ${names[role]}`} onClick={() => move(role, index, 0)}>Make first</button>}
               <select value={slot.effort} disabled={disabled} aria-label={`Reasoning effort for ${label} in ${names[role]}`}
                 onChange={event => setSlots(role, slots.map((value, i) => i === index
                   ? { ...value, effort: event.target.value as ModelSlot['effort'] } : value))}>
                 {allowEffort.map(effort => <option key={effort.value} value={effort.value}>{effort.label}</option>)}
               </select>
-              {index > 0 && <button className="loadout-first" type="button" disabled={disabled}
-                aria-label={`Make ${label} first for ${names[role]}`} onClick={() => move(role, index, 0)}>Make first</button>}
+              <span className="loadout-grip" aria-hidden="true" draggable={!disabled}
+                onDragStart={event => startDrag(event, { role, index })} onDragEnd={finishDrag}><GripVertical size={14} /></span>
+            </div>
+            <div className="loadout-slot-model-line">
+              <div className="loadout-slot-model">
+                <strong>{label}</strong>
+                <span className="loadout-provider" data-provider={slot.provider}>{providers[slot.provider]}</span>
+              </div>
               <select className="loadout-actions" aria-label={`Actions for ${label} in ${names[role]}`} value="" disabled={disabled || (slots.length === 1 && !picked)}
                 onChange={event => {
                   switch (event.target.value) {
@@ -194,6 +195,7 @@ export function DefaultModelSettings({ computerId, loadouts, health, disabled, o
                 {slots.length > 1 && <option value="remove">Remove</option>}
               </select>
             </div>
+            {issue && <span className="loadout-unavailable">{issue}</span>}
           </li>;
         })}
         {(picked || dragged && 'model' in dragged) && slots.length < MODEL_LOADOUT_LIMIT &&
