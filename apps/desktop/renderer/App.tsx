@@ -39,7 +39,7 @@ import { isComposerImage, isComposerDocument, isUploadedDocument, isInlineDocume
 import { ChatActivity } from './ChatActivity';
 import { liveTranscriptActivity } from '../src/conversation';
 import { ChatAurora } from './ChatAurora';
-import { workspaceAurora } from './workspaceStatus';
+import { workspaceAurora, workspaceReviewReceipt } from './workspaceStatus';
 import { toolLineLabel, formatElapsed } from '@lucidity/shared/chat-activity';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react';
 import {
@@ -132,6 +132,7 @@ interface UIState {
   collapsedRepos: Record<string, boolean>;
   repositoryOrder: string[];
   worktreeOrder: Record<string, string[]>;
+  reviewedWorktreeRuns: Record<string, string>;
   opened: string[];
   /** Main workspace IDs include the account and computer, unlike repository names. */
   closedRepositories: string[];
@@ -154,6 +155,7 @@ const defaultUI: UIState = {
   collapsedRepos: {},
   repositoryOrder: [],
   worktreeOrder: {},
+  reviewedWorktreeRuns: {},
   opened: [],
   closedRepositories: [],
 };
@@ -420,6 +422,23 @@ export function App({ accountId, active = true, modeSwitcher, personalContent, o
   const problems = useProblems(wsId);
   const selected = wsId ? ui.selected[wsId] : undefined;
   const content = wsId && (selected || diff) ? ui.content[wsId] || 'conversation' : 'conversation';
+  const reviewReceipt = workspaceReviewReceipt(ws);
+  useEffect(() => {
+    if (!wsId || !reviewReceipt || !active || content !== 'conversation' || modal || quick) return;
+    const acknowledge = () => {
+      if (document.hidden || !document.hasFocus()) return;
+      setUI(current => current.reviewedWorktreeRuns[wsId] === reviewReceipt ? current : {
+        ...current, reviewedWorktreeRuns: { ...current.reviewedWorktreeRuns, [wsId]: reviewReceipt },
+      });
+    };
+    acknowledge();
+    window.addEventListener('focus', acknowledge);
+    document.addEventListener('visibilitychange', acknowledge);
+    return () => {
+      window.removeEventListener('focus', acknowledge);
+      document.removeEventListener('visibilitychange', acknowledge);
+    };
+  }, [wsId, reviewReceipt, active, content, modal, quick]);
   const liveActivity = ws && content === 'conversation' ? liveTranscriptActivity(ws.messages) : undefined;
   const inlineLiveActivity = liveActivity?.inline && !worktreeActivity && !ws?.preparationError;
   const liveStatus = liveActivity && <ChatActivity key={`${wsId}:${liveActivity.message.id}`}
@@ -1001,6 +1020,7 @@ export function App({ accountId, active = true, modeSwitcher, personalContent, o
             <RepositorySidebar
               workspaces={sidebarWorkspaces}
               selected={wsId} collapsed={ui.collapsedRepos}
+              reviewedWorktreeRuns={ui.reviewedWorktreeRuns}
               repositoryOrder={ui.repositoryOrder} worktreeOrder={ui.worktreeOrder}
               onReorder={(repo, ids) => setUI(current => repo === undefined
                 ? { ...current, repositoryOrder: [...ids, ...current.repositoryOrder.filter(id => !ids.includes(id))] }

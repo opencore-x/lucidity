@@ -17,6 +17,19 @@ test('a linked completion adds a single transcript reply without changing queue 
 const first = '01900000-0000-7000-8000-000000000001', second = '01900000-0000-7000-8000-000000000002';
 const run = (frames: WorkspaceRun['frames'], terminated = false): WorkspaceRun => ({ requestId: first, prompt: 'Started on mobile', frames, terminated });
 
+test('only a successful settled turn is ready to review', () => {
+  const done = run([{ seq: 1, type: 'done', text: 'Done' }], true);
+  assert.equal(conversationView('workspace', [done]).completedTurnId, first);
+  for (const type of ['error', 'cancelled', 'queue_state']) {
+    const next = { ...run([{ seq: 1, type, state: 'queued' }], type !== 'queue_state'), requestId: second };
+    assert.equal(conversationView('workspace', [done, next]).completedTurnId, undefined, type);
+  }
+  const blocked = { ...run([{ seq: 1, type: 'queue_state', state: 'queued', paused: true }]), requestId: second };
+  assert.equal(conversationView('workspace', [done, blocked]).completedTurnId, undefined, 'paused follow-up');
+  const replay = createConversationProjector('workspace');
+  assert.equal(replay([done], [], 'claude').completedTurnId, replay([mergeRun(done, done)], [], 'claude').completedTurnId);
+});
+
 test('a handoff completion during a live turn stays above newer incoming instructions', () => {
   const reportId = '01900000-0010-7000-8000-000000000001';
   const instructionId = '01900000-0020-7000-8000-000000000001';

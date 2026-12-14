@@ -4,7 +4,7 @@ import { Archive, ChevronDown, ChevronRight, FolderOpen, Folders, Inbox, LoaderC
 import type { Workspace } from '../src/protocol';
 import type { RepositoryPendingCount } from '@lucidity/shared';
 import { IconButton, Modal } from './ui';
-import { workspaceIsWorking, workspaceNeedsAttention, workspaceStatusLabel } from './workspaceStatus';
+import { workspaceIsWorking, workspaceNeedsAttention, workspaceReviewReceipt, workspaceStatusLabel } from './workspaceStatus';
 import { RepositoryAvatar } from './RepositoryAvatar';
 import { useWorkspaceMotion } from './useWorkspaceMotion';
 import { WorkspaceLabel } from './WorkspaceLabel';
@@ -25,9 +25,10 @@ function sidebarStatus(workspace: Workspace) {
   return workspace.providerTurnFailed ? 'Provider error stopped the turn' : workspaceStatusLabel[workspace.status];
 }
 
-export function RepositorySidebar({ workspaces, selected, collapsed, repositoryOrder, worktreeOrder, onReorder, creatingRepository, archiving, onToggle, onSelect, onNew, onBrowse, onAnnounce, onRequests, requestCounts, onClose, onArchive }: {
+export function RepositorySidebar({ workspaces, selected, collapsed, repositoryOrder, worktreeOrder, reviewedWorktreeRuns = {}, onReorder, creatingRepository, archiving, onToggle, onSelect, onNew, onBrowse, onAnnounce, onRequests, requestCounts, onClose, onArchive }: {
   workspaces: Workspace[]; selected?: string; collapsed: Record<string, boolean>;
   repositoryOrder: string[]; worktreeOrder: Record<string, string[]>;
+  reviewedWorktreeRuns?: Record<string, string>;
   onReorder: (repo: string | undefined, ids: string[]) => void;
   creatingRepository?: string;
   archiving: ReadonlySet<string>;
@@ -119,8 +120,11 @@ export function RepositorySidebar({ workspaces, selected, collapsed, repositoryO
               onClick={() => onRequests(main.repoId!)}><Inbox size={15} />{requestCount > 0 && <span aria-hidden="true">{requestCount > 99 ? '99+' : requestCount}</span>}</button>}
           </div>
           {expanded && <div className="repository-worktrees">
-            {itemIds.map(itemId => items.find(item => item.id === itemId)!).map(item =>
-              <div key={item.id} className={`workspace-motion ${motion.get(item.id) ? `workspace-${motion.get(item.id)}` : ''}`}
+            {itemIds.map(itemId => items.find(item => item.id === itemId)!).map(item => {
+              const receipt = workspaceReviewReceipt(item);
+              const readyForReview = !!receipt && receipt !== reviewedWorktreeRuns[item.id] && !archiving.has(item.id);
+              const status = readyForReview ? 'Ready to review' : sidebarStatus(item);
+              return <div key={item.id} className={`workspace-motion ${motion.get(item.id) ? `workspace-${motion.get(item.id)}` : ''}`}
                 {...reorder.containerProps(id, item.id, itemIds)}
                 inert={motion.get(item.id) === 'exit'} aria-hidden={motion.get(item.id) === 'exit' ? true : undefined}>
               <div className={`workspace-row ${item.id === selected ? 'selected' : ''} ${workspaceNeedsAttention(item) ? 'has-status' : ''} ${archiving.has(item.id) ? 'is-archiving' : ''}`} aria-busy={archiving.has(item.id)}
@@ -133,8 +137,8 @@ export function RepositorySidebar({ workspaces, selected, collapsed, repositoryO
                 }}>
                 <button className="workspace-select"
                   {...reorder.props(id, item.id, itemIds, worktreeName(item))}
-                  title={[item.isolated ? worktreeName(item) : item.branch, item.status !== 'idle' && sidebarStatus(item)].filter(Boolean).join(' · ')}
-                  aria-label={`${worktreeName(item)}, ${sidebarStatus(item)}${!item.isolated && item.branch ? `, branch ${item.branch}` : ''}`}
+                  title={[item.isolated ? worktreeName(item) : item.branch, (item.status !== 'idle' || readyForReview) && status].filter(Boolean).join(' · ')}
+                  aria-label={`${worktreeName(item)}, ${status}${!item.isolated && item.branch ? `, branch ${item.branch}` : ''}`}
                   aria-current={item.id === selected ? 'page' : undefined}
                   aria-haspopup={item.isolated ? 'menu' : undefined}
                   onKeyDown={event => {
@@ -147,7 +151,7 @@ export function RepositorySidebar({ workspaces, selected, collapsed, repositoryO
                   }}
                   onClick={() => onSelect(item)}>
                   <WorkspaceLabel name={worktreeName(item)} isolated={!!item.isolated} branch={item.branch}
-                    working={workspaceIsWorking(item)} failed={item.providerTurnFailed} />
+                    working={workspaceIsWorking(item)} failed={item.providerTurnFailed} readyForReview={readyForReview} />
                 </button>
                 {(item.isolated || !hasWorktrees) && <div className="sidebar-row-actions">
                   {item.isolated && <IconButton label={`More actions for ${worktreeName(item)}`} title="More actions" popup="menu"
@@ -163,7 +167,8 @@ export function RepositorySidebar({ workspaces, selected, collapsed, repositoryO
                       </IconButton>
                     : <IconButton label={`Close Main in ${name}`} title="Close Main in this sidebar. Saved work is kept." disabled={pending} onClick={() => onClose(main)}><X size={15} /></IconButton>}
                 </div>}
-              </div></div>)}
+              </div></div>;
+            })}
           </div>}
         </section>;
       })}

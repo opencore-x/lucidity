@@ -63,8 +63,9 @@ connection.client = { watchTurn() {}, unwatchTurn() {}, async request(request) {
     }
     if (command.action === 'overview-source') return { kind: 'workspaces', snapshot: { workers: [], sourceResult: { status: 'available', source, role: 'user', text: 'Keep the label on hover.' } } };
     if (command.action === 'history') return { kind: 'workspaces', snapshot: { workers: [], checkout: { revision: '0' }, runs: [
-      { requestId: '01900000-0000-7000-8000-000000000005', prompt: 'Keep the sidebar tidy.', terminated: true,
-        frames: [{seq: 1, type: 'done', text: 'Your saved conversation stays available when you close and reopen the repository.'}] },
+      ...(!command.workerId || command.workerId === workers[0].workerId
+        ? [{ requestId: '01900000-0000-7000-8000-000000000005', prompt: 'Keep the sidebar tidy.', terminated: true,
+          frames: [{seq: 1, type: 'done', text: 'Your saved conversation stays available when you close and reopen the repository.'}] }] : []),
       ...(handoffState && !command.workerId ? [{ requestId: '01900000-0000-7000-8000-000000000006', prompt: 'Canonical handoff', terminated: false,
         agentHandoff: { sender: 'Seamless device switching', message: 'Alice asked me to keep working with Main.',
           owner: { id: '01900000-0000-7000-8000-000000000010', name: 'Alice Morgan', handle: 'alice', avatarUrl: null },

@@ -2242,7 +2242,7 @@ kbd {
 .worktree-title { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .workspace-label { display:flex; align-items:center; gap:10px; flex:1; min-width:0; }
 .workspace-icon { display:flex; align-items:center; justify-content:center; width:14px; height:20px; flex:0 0 14px; color:var(--muted); }
-.workspace-row.has-status .workspace-icon, .workspace-turn-warning { color: #dfbf81; }
+.workspace-row.has-status .workspace-icon, .workspace-turn-warning, .workspace-icon-ready { color: #dfbf81; }
 .workspace-icon .thinking-orb { width:20px; height:20px; }
 .workspace-label-shimmer .worktree-descriptive-name {
   display:inline-block; max-width:100%; overflow:hidden; text-overflow:ellipsis; vertical-align:bottom;

@@ -8,6 +8,11 @@ export function workspaceNeedsAttention(workspace: Pick<Workspace, 'status'>): b
   return workspace.status === 'needs-approval' || workspace.status === 'failed' || workspace.status === 'interrupted';
 }
 
+export function workspaceReviewReceipt(workspace: Workspace | undefined) {
+  return workspace?.isolated && workspace.status === 'idle' && !workspace.hasActiveTurn && !workspace.queue.length &&
+    !workspace.preparing && !workspace.preparationError && workspace.lifecycle?.state !== 'running' ? workspace.completedTurnId : undefined;
+}
+
 export function workspaceAurora(workspace: Pick<Workspace, 'preparing' | 'lifecycle' | 'hasActiveTurn' | 'status'>): AuroraVariant | null {
   if (workspace.lifecycle?.state === 'running') return 'archive';
   if (workspace.preparing) return 'create';
