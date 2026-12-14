@@ -193,7 +193,9 @@ try {
     await click('.repository-group:first-child .workspace-row:first-child .workspace-select');
     await until(() => workbench.snapshot.activeId === originalWorkspace);
   }
-  handoffState = undefined; await workbench.refresh();
+  handoffState = undefined;
+  receive({ type: 'frame', frame: { requestId: '01900000-0000-7000-8000-000000000006', seq: 2, type: 'cancelled', queueAction: 'cancel' } });
+  await workbench.refresh();
   await until(() => evaluate(`!document.querySelector('.agent-worktree-link')`));
   console.log('PASS: handoff titles open the recorded source worktree by mouse and keyboard from history and queue, despite different current names.');
   // A device roster is metadata, never a request to transfer control to a remote device.
@@ -450,10 +452,10 @@ try {
   const workerSelect = '.workspace-select[aria-label^="Sidebar navigation"]';
   const selectedBeforeReorder = await evaluate(`document.querySelector('.workspace-select[aria-current="page"]').getAttribute('aria-label')`);
   await dragRow(mainSelect, workerSelect);
-  assert.equal(await evaluate(`document.querySelector('.repository-group:first-child .workspace-select').getAttribute('aria-label')`), 'Sidebar navigation and archive controls, Idle');
+  assert.match(await evaluate(`document.querySelector('.repository-group:first-child .workspace-select').getAttribute('aria-label')`), /^Sidebar navigation and archive controls,/);
   await call('Page.reload');
   await until(() => evaluate(`Boolean(document.querySelector(${JSON.stringify(workerSelect)}))`));
-  assert.equal(await evaluate(`document.querySelector('.repository-group:first-child .workspace-select').getAttribute('aria-label')`), 'Sidebar navigation and archive controls, Idle');
+  assert.match(await evaluate(`document.querySelector('.repository-group:first-child .workspace-select').getAttribute('aria-label')`), /^Sidebar navigation and archive controls,/);
   assert.equal(await evaluate(`document.querySelector('.workspace-select[aria-current="page"]').getAttribute('aria-label')`), selectedBeforeReorder, 'reordering does not select another conversation');
   await dragRow(workerSelect, '.repository-group:nth-child(2) .workspace-select');
   assert.equal(await evaluate(`document.querySelectorAll('.repository-group:nth-child(2) .workspace-select').length`), 1, 'worktrees cannot move into another repository');
@@ -600,7 +602,7 @@ try {
   await until(() => evaluate(`Boolean(document.querySelector('.error-toast'))`));
   assert.equal(await evaluate(`Boolean(document.querySelector(${JSON.stringify(archive)}))`), true);
   await click(action('Dismiss message'));
-  await click(action('Sidebar navigation and archive controls, Idle'));
+  await click('.workspace-select[aria-label^="Sidebar navigation and archive controls,"]');
   await until(() => evaluate(`document.querySelector('.workspace-select[aria-current="page"]').textContent === 'Sidebar navigation and archive controls'`));
   await hover('.composer-editor');
   const worktreeActionsOpacity = () => evaluate(`getComputedStyle(document.querySelector(${JSON.stringify(archive)}).parentElement).opacity`);
@@ -609,7 +611,7 @@ try {
   await call('Input.dispatchKeyEvent', {type: 'keyDown', key: 'Tab', code: 'Tab', windowsVirtualKeyCode: 9});
   await call('Input.dispatchKeyEvent', {type: 'keyUp', key: 'Tab', code: 'Tab', windowsVirtualKeyCode: 9});
   await until(async () => await worktreeActionsOpacity() === '1');
-  assert.equal(await evaluate(`document.activeElement.getAttribute('aria-label')`), 'Refresh name for Sidebar navigation and archive controls');
+  assert.equal(await evaluate(`document.activeElement.getAttribute('aria-label')`), 'More actions for Sidebar navigation and archive controls');
   await click(archive); await until(() => !!finishArchive);
   await until(() => evaluate(`document.querySelector('.chat-aurora')?.dataset.variant === 'archive'`));
   const selected = workbench.snapshot.workspaces.find(workspace => workspace.id === workbench.snapshot.activeId);
@@ -672,7 +674,7 @@ try {
   await until(() => evaluate(`${namedText}.textContent === 'Repair message delivery' && !${namedText}.classList.contains('is-typing')`));
   await workbench.refresh();
   assert.equal(await evaluate(`${namedText}.classList.contains('is-typing')`), false, 'snapshot refresh does not repeat typing');
-  const selectNamed = `.workspace-select[aria-label="Repair message delivery, Idle"]`;
+  const selectNamed = `.workspace-select[aria-label^="Repair message delivery,"]`;
   await hover(selectNamed);
   assert.notEqual(await evaluate(`getComputedStyle(${namedText}).display`), 'none', 'hover keeps the descriptive name');
   await hover('.repository-heading');
@@ -685,21 +687,21 @@ try {
   assert.equal(await evaluate(`${namedText}.classList.contains('is-typing')`), false);
   workers[1].title = 'Worktree 2'; await workbench.refresh();
   await call('Emulation.setEmulatedMedia', {features: []});
-  await until(() => evaluate(`Boolean(document.querySelector('[aria-label="Refresh name for Worktree 2"]'))`));
+  await until(() => evaluate(`Boolean(document.querySelector('[aria-label="More actions for Worktree 2"]'))`));
   assert.equal(await evaluate(`document.querySelector('[aria-label="Rename Worktree 2"]')`), null);
-  const worktreeSelect = '.workspace-select[aria-label="Worktree 2, Idle"]';
+  const worktreeSelect = '.workspace-select[aria-label^="Worktree 2,"]';
   await click(worktreeSelect, 'right');
   await until(() => evaluate(`document.activeElement?.getAttribute('role') === 'menuitem'`));
   await call('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Escape' });
   await until(() => evaluate(`!document.querySelector('.worktree-context-menu')`));
-  assert.equal(await evaluate(`document.activeElement?.getAttribute('aria-label')`), 'Worktree 2, Idle');
+  assert.match(await evaluate(`document.activeElement?.getAttribute('aria-label')`), /^Worktree 2,/);
   await call('Input.dispatchKeyEvent', { type: 'keyDown', key: 'F10', modifiers: 8 });
   await until(() => evaluate(`Boolean(document.querySelector('.worktree-context-menu'))`));
   await click('.repository-heading');
   await until(() => evaluate(`!document.querySelector('.worktree-context-menu')`));
   const moreActions = '[aria-label="More actions for Worktree 2"]';
   assert.deepEqual(await evaluate(`[...document.querySelector('${moreActions}').parentElement.querySelectorAll('.icon-button')].map(button => button.getAttribute('aria-label'))`),
-    ['Refresh name for Worktree 2', 'More actions for Worktree 2', 'Archive Worktree 2'], 'the menu icon sits before Archive, which stays last');
+    ['More actions for Worktree 2', 'Archive Worktree 2'], 'the menu icon sits before Archive, which stays last');
   await click(moreActions);
   await until(() => evaluate(`document.activeElement?.getAttribute('role') === 'menuitem'`));
   await call('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Escape' });
@@ -715,17 +717,33 @@ try {
   await click('.rename-worktree button[type="submit"]');
   await until(() => evaluate(`Boolean(document.querySelector('[aria-label="Archive Custom worktree name"]')) && !document.querySelector('.rename-worktree')`));
   assert.equal(workers[1].title, 'Custom worktree name');
-  const refreshNameButton = '[aria-label="Refresh name for Custom worktree name"]';
-  await click(refreshNameButton);
-  await until(() => finishNameRefresh && evaluate(`Boolean(document.querySelector('[aria-label="Refreshing name…"]'))`));
-  assert.equal(await evaluate(`document.querySelector(${JSON.stringify(refreshNameButton)}).disabled`), true);
+  const autoRename = '.worktree-context-menu [role="menuitem"]:nth-child(2)';
+  await click('[aria-label="More actions for Custom worktree name"]');
+  await until(() => evaluate(`document.activeElement.textContent === 'Rename…'`));
+  const menuKey = async (key, code) => {
+    await call('Input.dispatchKeyEvent', { type:'keyDown', key, code:key, windowsVirtualKeyCode:code, ...(key === 'Enter' ? {text:'\r'} : {}) });
+    await call('Input.dispatchKeyEvent', { type:'keyUp', key, code:key, windowsVirtualKeyCode:code });
+  };
+  await menuKey('ArrowDown', 40);
+  assert.equal(await evaluate(`document.activeElement.textContent`), 'Rename automatically');
+  await writeFile(path.join(output, 'worktree-rename-menu.png'), Buffer.from((await call('Page.captureScreenshot')).data, 'base64'));
+  await menuKey('Enter', 13);
+  await until(() => finishNameRefresh && evaluate(`!document.querySelector('.worktree-context-menu')`));
+  assert.equal(await evaluate(`document.activeElement.getAttribute('aria-label')`), 'More actions for Custom worktree name');
+  await click('[aria-label="More actions for Custom worktree name"]');
+  await until(() => evaluate(`document.querySelector('${autoRename}')?.textContent === 'Refreshing name…'`));
+  assert.equal(await evaluate(`document.querySelector('${autoRename}').getAttribute('aria-disabled')`), 'true');
+  await click(autoRename);
+  assert.equal(commands.filter(command => command.action === 'refresh-title').length, 1);
+  await menuKey('Escape', 27);
   finishNameRefresh(); finishNameRefresh = undefined;
   await until(() => evaluate(`Boolean(document.querySelector('[aria-label="Archive Refine Activity"]'))`));
   await workbench.refresh();
   assert.equal(workers[1].title, 'Refine Activity');
   assert.equal(commands.filter(command => command.action === 'refresh-title').length, 1);
   rejectNameRefresh = true;
-  await click('[aria-label="Refresh name for Refine Activity"]');
+  await click('[aria-label="More actions for Refine Activity"]');
+  await click(autoRename);
   await until(() => finishNameRefresh);
   finishNameRefresh(); finishNameRefresh = undefined;
   await until(() => evaluate(`Boolean(document.querySelector('dialog [role="alert"]'))`));

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { Archive, ChevronDown, ChevronRight, FolderOpen, Folders, Inbox, LoaderCircle, Megaphone, MoreHorizontal, Pencil, Plus, RefreshCw, Search, X } from 'lucide-react';
 import type { Workspace } from '../src/protocol';
@@ -43,6 +43,7 @@ export function RepositorySidebar({ workspaces, selected, collapsed, repositoryO
   const [refreshing, setRefreshing] = useState<ReadonlySet<string>>(new Set());
   const [nameError, setNameError] = useState('');
   const closeMenu = useCallback(() => setMenu(undefined), []);
+  const menuWorkspace = menu && workspaces.find(item => item.id === menu.workspace.id);
   const refreshName = async (workspace: Workspace) => {
     if (refreshing.has(workspace.id)) return;
     setRefreshing(previous => new Set(previous).add(workspace.id));
@@ -149,10 +150,6 @@ export function RepositorySidebar({ workspaces, selected, collapsed, repositoryO
                     working={workspaceIsWorking(item)} failed={item.providerTurnFailed} />
                 </button>
                 {(item.isolated || !hasWorktrees) && <div className="sidebar-row-actions">
-                  {item.isolated && <IconButton label={`Refresh name for ${worktreeName(item)}`} title="Refresh name from conversation"
-                    disabled={!item.canArchive || pending || refreshing.has(item.id)} onClick={() => { void refreshName(item); }}>
-                    {refreshing.has(item.id) ? <LoaderCircle size={14} className="worktree-spinner" role="status" aria-label="Refreshing name…" /> : <RefreshCw size={14} />}
-                  </IconButton>}
                   {item.isolated && <IconButton label={`More actions for ${worktreeName(item)}`} title="More actions" popup="menu"
                     disabled={!item.canArchive || pending} onClick={event => {
                       const bounds = event.currentTarget.getBoundingClientRect();
@@ -173,18 +170,27 @@ export function RepositorySidebar({ workspaces, selected, collapsed, repositoryO
       {!groups.length && <div className="sidebar-empty">Open a repository to start, or resume saved work from your paired computer.</div>}
     </nav>
     <span className="sr-only" role="status">{reorder.announcement}</span>
-    {menu && <WorktreeContextMenu x={menu.x} y={menu.y} opener={menu.opener} onClose={closeMenu}
-      onRename={() => { setRenaming(workspaces.find(item => item.id === menu.workspace.id) ?? menu.workspace); setMenu(undefined); }} />}
+    {menu && menuWorkspace && <WorktreeContextMenu x={menu.x} y={menu.y} opener={menu.opener} onClose={closeMenu}
+      canRename={!!menuWorkspace.canArchive && creatingRepository !== repositoryId(menuWorkspace) &&
+        !workspaces.some(item => repositoryId(item) === repositoryId(menuWorkspace) && archiving.has(item.id))}
+      refreshing={refreshing.has(menuWorkspace.id)}
+      onRename={() => setRenaming(menuWorkspace)} onRefresh={() => { void refreshName(menuWorkspace); }} />}
     {renaming && <RenameWorktree key={renaming.id} workspace={renaming} onClose={() => setRenaming(undefined)} />}
     {nameError && <Modal title="Couldn’t refresh the name" onClose={() => setNameError('')}><p role="alert">{nameError}</p></Modal>}
   </>;
 }
 
-function WorktreeContextMenu({ x, y, opener, onClose, onRename }: {
-  x: number; y: number; opener: HTMLElement; onClose: () => void; onRename: () => void;
+function WorktreeContextMenu({ x, y, opener, onClose, onRename, onRefresh, canRename, refreshing }: {
+  x: number; y: number; opener: HTMLElement; onClose: () => void; onRename: () => void; onRefresh: () => void;
+  canRename: boolean; refreshing: boolean;
 }) {
   const menu = useRef<HTMLDivElement>(null);
   const rename = useRef<HTMLButtonElement>(null);
+  const automatic = useRef<HTMLButtonElement>(null);
+  const [top, setTop] = useState(y);
+  useLayoutEffect(() => {
+    setTop(Math.max(8, Math.min(y, window.innerHeight - (menu.current?.offsetHeight ?? 0) - 8)));
+  }, [y]);
   useEffect(() => {
     rename.current?.focus();
     const outside = (event: PointerEvent) => { if (!menu.current?.contains(event.target as Node)) onClose(); };
@@ -197,13 +203,24 @@ function WorktreeContextMenu({ x, y, opener, onClose, onRename }: {
       window.removeEventListener('scroll', onClose, true);
     };
   }, [onClose]);
+  const choose = (action: () => void) => { opener.focus(); onClose(); action(); };
   return createPortal(<div ref={menu} className="worktree-context-menu" role="menu" aria-label="Worktree actions"
-    style={{ left: Math.max(8, Math.min(x, window.innerWidth - 188)), top: Math.max(8, Math.min(y, window.innerHeight - 52)) }}
+    style={{ left: Math.max(8, Math.min(x, window.innerWidth - 188)), top }}
     onKeyDown={event => {
       if (['Escape', 'Tab'].includes(event.key)) { event.preventDefault(); opener.focus(); onClose(); }
-      if (['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(event.key)) { event.preventDefault(); rename.current?.focus(); }
+      if (['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(event.key)) {
+        event.preventDefault();
+        const first = event.key === 'Home' || (event.key !== 'End' && document.activeElement === automatic.current);
+        (first ? rename : automatic).current?.focus();
+      }
     }}>
-    <button ref={rename} role="menuitem" onClick={onRename}><Pencil size={14} />Rename…</button>
+    <button ref={rename} role="menuitem" tabIndex={-1} aria-disabled={!canRename}
+      onClick={() => { if (canRename) choose(onRename); }}><Pencil size={14} />Rename…</button>
+    <button ref={automatic} role="menuitem" tabIndex={-1} aria-disabled={!canRename || refreshing}
+      title="Refresh name from conversation" onClick={() => { if (canRename && !refreshing) choose(onRefresh); }}>
+      {refreshing ? <LoaderCircle size={14} className="worktree-spinner" /> : <RefreshCw size={14} />}
+      {refreshing ? 'Refreshing name…' : 'Rename automatically'}
+    </button>
   </div>, document.body);
 }
 
