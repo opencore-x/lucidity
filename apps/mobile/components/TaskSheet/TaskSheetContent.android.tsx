@@ -1,3 +1,4 @@
+import { taskAgentRunTint } from '@/hooks/useTaskAgentRun';
 import { openContentReport } from '@/lib/reportContent';
 import { shareTask } from '@/lib/shareTask';
 import { useMyUserId } from '@/hooks/useMe';
@@ -174,6 +175,7 @@ function IconAction({
   iconSize = 20,
   floating = false,
   destructive = false,
+  highlighted = false,
 }: {
   icon: ImageSourcePropType;
   label: string;
@@ -182,17 +184,18 @@ function IconAction({
   iconSize?: number;
   floating?: boolean;
   destructive?: boolean;
+  highlighted?: boolean;
 }) {
   const colors = useMaterialColors();
   return (
     <IconButton onClick={onClick} enabled={enabled}
-      colors={floating ? { containerColor: colors.surfaceContainerHigh } : undefined}
+      colors={highlighted ? { containerColor: taskAgentRunTint } : floating ? { containerColor: colors.surfaceContainerHigh } : undefined}
       modifiers={[size(48, 48), testID(label)]}>
       <TaskIcon
         icon={icon}
         label={label}
         size={iconSize}
-        color={enabled ? destructive ? colors.error : colors.onSurface : colors.onSurfaceVariant}
+        color={highlighted ? '#241B00' : enabled ? destructive ? colors.error : colors.onSurface : colors.onSurfaceVariant}
       />
     </IconButton>
   );
@@ -286,6 +289,7 @@ export type TaskSheetContentProps = {
   onOpenAuthor: (handle: string) => void;
   onDelete: () => void;
   onLucid: () => void;
+  lucidAction?: { label: string; highlighted: boolean; enabled: boolean };
   onBack: () => void;
   onClose: () => void;
   onUndo: () => void;
@@ -903,7 +907,8 @@ export function TaskSheetContent(props: TaskSheetContentProps) {
             ]}
           />
           <IconAction icon={require('@/assets/images/lucidity-mark-chalk.png')} iconSize={21}
-            label="Work on task with Lucid" onClick={props.onLucid} enabled={editable} />
+            label={props.lucidAction?.label ?? 'Work on task with Lucid'} onClick={props.onLucid}
+            highlighted={props.lucidAction?.highlighted} enabled={props.lucidAction?.enabled ?? editable} />
         </Row>
       )}
       {props.error ? (

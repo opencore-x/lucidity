@@ -1,4 +1,5 @@
 import { useTaskDetail } from '@/hooks/useLocalTasks';
+import { useTaskAgentRun } from '@/hooks/useTaskAgentRun';
 import { taskSyncEnabled } from '@/lib/local-sync/task-config';
 import * as React from 'react';
 import { splitTaskInput } from '@/lib/taskInput';
@@ -135,6 +136,7 @@ function TaskDetails({
   const router = useRouter();
   const { colorScheme } = useColorScheme();
   const detail = useTaskDetail(snapshot.id, taskSyncEnabled);
+  const agentRun = useTaskAgentRun(snapshot.id);
   const list = useTasks({ projectId: detail.data?.projectId ?? snapshot.projectId ?? null });
   const projects = useProjects();
   const allTasks = list.data ?? [];
@@ -316,8 +318,13 @@ function TaskDetails({
           router.push(`/profile/${handle}`);
         }}
         onDelete={() => removeTask(task.id)}
+        lucidAction={{ label: agentRun.label, highlighted: agentRun.highlighted, enabled: !busy && !agentRun.checking && (canEdit || !!agentRun.run) }}
         onLucid={() => {
-          if (!canEdit || busy) return;
+          if (busy) return;
+          if (agentRun.open(run => {
+            onClose();
+            router.push({ pathname: '/(tabs)/(code)', params: { repo: run.repoId, worker: run.workerId, computer: run.computerId } });
+          }) || !canEdit) return;
           onClose();
           router.push({
             pathname: '/(tabs)/(code)/task-handoff',
