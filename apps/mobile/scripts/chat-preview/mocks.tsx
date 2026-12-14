@@ -33,7 +33,8 @@ const history = [{
 }];
 export const useMessages = () => ({ data: history, isLoading: false, refetch: async () => {} });
 export const useSendMessage = () => ({ mutateAsync: async () => {} });
-export const useMarkRead = () => ({ mutate: () => {} });
+export const useMarkRead = () => ({ mutateAsync: async () => {} });
+export const useReceipts = () => ({ data: [] });
 export const useTypingPing = () => () => {};
 export const newMessageId = () => 'fixture';
 export const useMessagingSafety = () => ({ data: { canMessage: true }, refetch: async () => {} });

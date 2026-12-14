@@ -48,7 +48,7 @@ test('refreshes and incoming frames never mark unread messages as read', async (
   f.emit({ type: 'chat', accountId: alice, event: { type: 'message', conversationId: thread, message: f.rows.at(-1)! } });
   await settled(); assert.equal(f.store.getSnapshot().threads[thread].messages.length, 2);
   assert.equal(f.calls.filter(call => call.method === 'chatRead').length, 0);
-  await f.store.read(thread, f.rows.at(-1)!.id); await f.store.read(thread, f.rows.at(-1)!.id);
+  await f.store.read(thread, [f.rows.at(-1)!.id]); await f.store.read(thread, [f.rows.at(-1)!.id]);
   assert.equal(f.calls.filter(call => call.method === 'chatRead').length, 1); f.store.dispose();
 });
 test('drafts and uncertain sends survive conversation changes and restart with one message identity', async () => {

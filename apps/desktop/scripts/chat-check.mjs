@@ -276,7 +276,7 @@ try {
   await button('Retry send'); await until(() => evaluate(`!document.querySelector('.chat-outgoing')`));
   assert.equal(chat.history.filter(row => row.content === 'A reliable message').length, 1);
   const sentMessage = chat.history.find(row => row.content === 'A reliable message'); chat.read(sentMessage.id);
-  await until(() => evaluate(`document.querySelector('[data-message-id="${sentMessage.id}"]')?.textContent.includes('Read')`));
+  await until(() => evaluate(`document.querySelector('[data-message-id="${sentMessage.id}"]')?.textContent.includes('Seen')`));
   chat.typing(); await until(() => evaluate(`document.querySelector('.chat-typing')?.textContent.includes('Sam Rivera is typing')`));
   await until(() => evaluate(`document.querySelector('.chat-typing')?.textContent === ''`));
   await click(`[data-message-id="${chat.quoted.id}"] [aria-label^="Reply to"]`);
