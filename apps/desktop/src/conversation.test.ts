@@ -10,6 +10,9 @@ test('a linked completion adds a single transcript reply without changing queue 
     linkedCompletion: { handoffId: '01900000-0000-7000-8000-000000000007' } };
   const view = conversationView('source', [mergeRun(report, report)]);
   assert.deepEqual(view.messages.map(({ role, text }) => ({ role, text })), [{ role: 'assistant', text }]);
+  assert.deepEqual(view.messages[0]?.agentReport, { label: 'Worker · Reply received', body: 'Checked.' });
+  const ordinary = conversationView('source', [{ ...report, linkedCompletion: undefined }]);
+  assert.equal(ordinary.messages[0]?.agentReport, undefined);
   assert.equal(view.status, 'idle');
   assert.deepEqual(view.queue, []);
 });
