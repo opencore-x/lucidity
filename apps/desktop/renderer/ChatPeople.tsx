@@ -12,7 +12,7 @@ import { PersonAvatar } from './PersonButton';
 import './chatPeople.css';
 
 type Connections = ChatRequests['chatConnections']['output'];
-export function ChatContacts({ onClose, onOpen, onProfile }: { onClose: () => void; onOpen: (id: string) => Promise<void>; onProfile: (person: ParticipantIdentity) => void }) {
+export function ChatContacts({ onClose, onOpen, onProfile, onGroup }: { onGroup: () => void; onClose: () => void; onOpen: (id: string) => Promise<void>; onProfile: (person: ParticipantIdentity) => void }) {
   const [accepted, setAccepted] = useState<Connections>(), [pending, setPending] = useState<Connections>([]), [outgoing, setOutgoing] = useState<Connections>([]);
   const [blocks, setBlocks] = useState<ChatRequests['chatBlocks']['output']>([]);
   const [handle, setHandle] = useState(''), [error, setError] = useState(''), [actionError, setActionError] = useState(''), [busy, setBusy] = useState(false), [revision, setRevision] = useState(0);
@@ -31,6 +31,7 @@ export function ChatContacts({ onClose, onOpen, onProfile }: { onClose: () => vo
     finally { mutation.current = false; if (mounted.current) setBusy(false); }
   };
   return <Modal title="New chat" onClose={onClose} initialFocus={search} className="chat-dialog">
+    <button type="button" onClick={onGroup}>New group chat</button>
     <form className="chat-find" onSubmit={event => { event.preventDefault(); void act(async () => { const person = await api.request('chatProfile', { handle }); if (mounted.current) onProfile(person); }); }}>
       <label htmlFor="chat-find-handle">Find someone by @handle</label><div><input id="chat-find-handle" ref={search} value={handle} onChange={event => setHandle(event.target.value)} placeholder="@handle" autoComplete="off" /><button disabled={busy || !handle.trim()}>Find</button></div>
     </form>

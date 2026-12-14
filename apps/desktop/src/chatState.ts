@@ -1,14 +1,14 @@
 import { uuidv7 } from 'uuidv7';
-import { VisibleReceiptTracker, type ConversationSummary, type MessageWithAuthor, type MessagingSafetyState } from '@lucidity/shared';
+import { VisibleReceiptTracker, type HumanConversationSummary, type MessageWithAuthor, type MessagingSafetyState } from '@lucidity/shared';
 import type { DesktopBridge } from './protocol';
 import type { ChatRequests } from './chatService';
 import { errorText } from './errorText';
 
 export type ChatDraft = { text: string; reply?: MessageWithAuthor };
-export type Outgoing = { id: string; conversationId: string; content: string; replyToId?: string; error?: string; sending: boolean };
+export type Outgoing = { id: string; conversationId: string; content: string; replyToId?: string; error?: string; sending: boolean; group?: boolean };
 export type ThreadState = { messages: MessageWithAuthor[]; loaded: boolean; loading: boolean; error?: string; more: boolean;
   receipts: ChatRequests['chatReceipts']['output']; safety?: MessagingSafetyState; typingUntil: number };
-export type ChatState = { conversations?: ConversationSummary[]; error?: string; me?: ChatRequests['chatMe']['output'];
+export type ChatState = { conversations?: HumanConversationSummary[]; error?: string; me?: ChatRequests['chatMe']['output'];
   threads: Record<string, ThreadState>; drafts: Record<string, ChatDraft>; outgoing: Outgoing[]; storageError?: string };
 const emptyThread = (): ThreadState => ({ messages: [], loaded: false, loading: false, more: true, receipts: [], typingUntil: 0 });
 export function mergeMessages(old: MessageWithAuthor[], incoming: MessageWithAuthor[]) {
@@ -63,7 +63,11 @@ export class ChatStateStore {
       }
       if (event.type !== 'chat' || event.accountId !== this.accountId) return;
       const chat = event.event, current = this.state.threads[chat.conversationId];
-      if (chat.type === 'typing') {
+      if (chat.type === 'group_changed') {
+        void this.refresh().then(() => {
+          if (current && this.state.conversations?.some(row => row.id === chat.conversationId)) void this.load(chat.conversationId);
+        });
+      } else if (chat.type === 'typing') {
         if (current && chat.userId !== this.state.me?.id && current.safety?.canMessage) this.thread(chat.conversationId, { typingUntil: Date.now() + 5000 });
       } else {
         // Re-fetch through membership/visibility checks instead of trusting a stale socket's content.
@@ -82,11 +86,26 @@ export class ChatStateStore {
     if (this.disposed) return Promise.resolve();
     if (this.listRequest) { this.listAgain = true; return this.listRequest; }
     this.listRequest = Promise.all([this.bridge.request('chatList', undefined), this.bridge.request('chatMe', undefined)])
-      .then(([conversations, me]) => { this.update({ conversations, me, error: undefined }); })
+      .then(([conversations, me]) => {
+        for (const existing of this.state.conversations ?? []) {
+          if (existing.kind !== 'group') continue;
+          const next = conversations.find(row => row.id === existing.id);
+          if (next?.kind !== 'group' || next.joinedVersion !== existing.joinedVersion) this.forgetGroup(existing.id);
+        }
+        this.update({ conversations, me, error: undefined });
+      })
       .catch(cause => this.update({ error: errorText(cause) }))
       .finally(() => { this.listRequest = undefined; if (this.listAgain) { this.listAgain = false; return this.refresh(); } });
     return this.listRequest;
   };
+  forgetGroup(id: string) {
+    const threads = { ...this.state.threads }, drafts = { ...this.state.drafts };
+    delete threads[id]; delete drafts[id];
+    this.seen.delete(id);
+    this.update({ threads, drafts, outgoing: this.state.outgoing.filter(row => row.conversationId !== id) });
+    this.persist();
+  }
+
   async load(id: string, before?: string) {
     if (this.disposed) return;
     if (this.requests.has(id)) { if (!before) this.refreshAgain.add(id); return; }
@@ -96,11 +115,16 @@ export class ChatStateStore {
       if (!conversation) { await this.refresh(); conversation = this.state.conversations?.find(row => row.id === id); }
       if (this.disposed) return;
       if (!conversation) throw Error('This conversation is no longer available. Refresh your conversations.');
-      const safety = await this.bridge.request('chatSafety', { id: conversation.otherUser.id });
+      const safety = conversation.kind === 'group' ? { blockedByMe: false, canMessage: conversation.canMessage }
+        : await this.bridge.request('chatSafety', { id: conversation.otherUser.id });
       if (this.disposed) return;
-      if (!safety.canMessage) { this.thread(id, { safety, messages: [], receipts: [], loaded: true, error: undefined, typingUntil: 0 }); return; }
+      if (conversation.kind !== 'group' && !safety.canMessage) { this.thread(id, { safety, messages: [], receipts: [], loaded: true, error: undefined, typingUntil: 0 }); return; }
       const [messages, receipts] = await Promise.all([this.bridge.request('chatMessages', { id, before }), this.bridge.request('chatReceipts', { id })]);
       const current = this.state.threads[id];
+      if (conversation.kind === 'group') {
+        const latest = this.state.conversations?.find(row => row.id === id);
+        if (latest?.kind !== 'group' || latest.joinedVersion !== conversation.joinedVersion) return;
+      }
       this.thread(id, { safety, messages: mergeMessages(current?.messages ?? [], messages), receipts, loaded: true,
         ...(!current?.loaded || before ? { more: messages.length >= 50 } : {}), error: undefined });
       const saved = new Set(messages.map(message => message.id));
@@ -119,7 +143,7 @@ export class ChatStateStore {
   async send(id: string) {
     const draft = this.state.drafts[id];
     if (!draft?.text.trim() || !this.state.threads[id]?.safety?.canMessage) return;
-    const outgoing: Outgoing = { id: uuidv7(), conversationId: id, content: draft.text.trim(), replyToId: draft.reply?.id, sending: false };
+    const outgoing: Outgoing = { id: uuidv7(), conversationId: id, content: draft.text.trim(), replyToId: draft.reply?.id, sending: false, group: this.state.conversations?.find(row => row.id === id)?.kind === 'group' };
     this.update({ outgoing: [...this.state.outgoing, outgoing], drafts: { ...this.state.drafts, [id]: { text: '' } } }); this.persist();
     await this.retry(outgoing.id);
   }
@@ -132,7 +156,8 @@ export class ChatStateStore {
       const me = this.state.me ?? await this.bridge.request('chatMe', undefined);
       if (this.disposed) return;
       const message = await this.bridge.request('chatSend', { id: row.id, conversationId: row.conversationId, content: row.content,
-        replyToId: row.replyToId, invocationTimeZone: Intl.DateTimeFormat().resolvedOptions().timeZone });
+        replyToId: row.replyToId, group: row.group || undefined, invocationTimeZone: Intl.DateTimeFormat().resolvedOptions().timeZone });
+      if (row.group && !this.state.outgoing.some(item => item.id === id)) return;
       this.thread(row.conversationId, { messages: mergeMessages(this.state.threads[row.conversationId]?.messages ?? [], [{ ...message,
         authorName: me.name, authorHandle: me.handle, authorAvatarUrl: me.avatarUrl }]) });
       this.update({ outgoing: this.state.outgoing.filter(item => item.id !== id) }); void this.refresh();
