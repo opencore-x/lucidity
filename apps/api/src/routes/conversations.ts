@@ -20,7 +20,7 @@ import {
 import {
   CreateConversationSchema,
   CreateMessageSchema,
-  VisibleMessagesSchema,
+  VisibleMessagesSchema, CreateGroupChatSchema, AddGroupChatMembersSchema, GROUP_CHAT_LIMIT,
 } from '@lucidity/shared';
 import { db } from '../lib/db.js';
 import { getCurrentUser } from '../lib/auth.js';
@@ -30,6 +30,10 @@ import { isObjectionableMessage } from '../lib/messageFilter.js';
 import { consumeRateLimit } from '../lib/rateLimit.js';
 import { findOrCreateDirectConversation } from '../lib/directMessages.js';
 import { enqueueLucid, withLucidInvocations } from '../lib/lucidInvocations.js';
+import {
+  humanChatMembership, visibleChatMessage, groupChatCanMessage, assertGroupCanMessage,
+  groupMemberIds, validateGroupInvite, addGroupMemberships, defaultGroupTitle, notifyGroupChange,
+} from '../lib/groupChats.js';
 
 const router = new Hono();
 router.use('*', socialMutation);
@@ -46,43 +50,6 @@ router.use('*', socialMutation);
  */
 
 const MESSAGE_PAGE_SIZE = 50;
-
-/** Conversation ids the caller participates in. */
-/**
- * DMs only. A standup thread is also a conversation the person participates in,
- * but this list renders "the other participant" per row and a standup has no
- * single other — it would show up as a nameless thread with someone arbitrary's
- * face on it.
- */
-async function myConversationIds(userId: string): Promise<string[]> {
-  const rows = await db
-    .select({ id: conversationParticipants.conversationId })
-    .from(conversationParticipants)
-    .innerJoin(conversations, eq(conversations.id, conversationParticipants.conversationId))
-    .where(
-      and(eq(conversationParticipants.userId, userId), eq(conversations.kind, 'dm')),
-    );
-  return rows.map((r) => r.id);
-}
-
-/** Throws-free participation check. */
-async function isParticipant(
-  conversationId: string,
-  userId: string,
-): Promise<boolean> {
-  const [row] = await db
-    .select({ id: conversationParticipants.id })
-    .from(conversationParticipants)
-    .innerJoin(conversations, eq(conversations.id, conversationParticipants.conversationId))
-    .where(
-      and(
-        eq(conversations.kind, 'dm'),
-        eq(conversationParticipants.conversationId, conversationId),
-        eq(conversationParticipants.userId, userId),
-      ),
-    );
-  return Boolean(row);
-}
 
 /** Whether these two have an accepted connection, in either direction. */
 async function areConnected(a: string, b: string): Promise<boolean> {
@@ -141,11 +108,70 @@ router.post('/', async (c) => {
   return c.json({ ...conversation, otherUser: target }, conversation.existing ? 200 : 201);
 });
 
+router.post('/groups', async c => {
+  const viewer = await getCurrentUser(c);
+  const parsed = CreateGroupChatSchema.safeParse(await c.req.json().catch(() => null));
+  if (!parsed.success || parsed.data.memberIds.includes(viewer.id))
+    return c.json({ error: 'Choose at least two other connections.' }, 400);
+  const { id, title, memberIds } = parsed.data;
+  const [existing] = await db.select({ id: conversations.id }).from(conversations).where(eq(conversations.id, id));
+  if (existing) {
+    const membership = await humanChatMembership(id, viewer.id);
+    return membership?.kind === 'group' ? c.json({ id }) : c.json({ error: 'Conversation ID is already in use' }, 409);
+  }
+  await validateGroupInvite(viewer.id, [viewer.id], memberIds);
+  await db.insert(conversations).values({ id, kind: 'group', groupVersion: 1, title: title || await defaultGroupTitle(memberIds) });
+  const members = [viewer.id, ...memberIds];
+  await addGroupMemberships(id, members, 1);
+  notifyGroupChange(id, members);
+  return c.json({ id }, 201);
+});
+
+router.post('/:id/members', async c => {
+  const viewer = await getCurrentUser(c);
+  const id = c.req.param('id');
+  const membership = z.uuid().safeParse(id).success ? await humanChatMembership(id, viewer.id) : undefined;
+  if (membership?.kind !== 'group') return c.json({ error: 'Conversation not found' }, 404);
+  const parsed = AddGroupChatMembersSchema.safeParse(await c.req.json().catch(() => null));
+  if (!parsed.success) return c.json({ error: 'Choose connections to add.' }, 400);
+  const members = await groupMemberIds(id);
+  const joining = parsed.data.memberIds.filter(member => !members.includes(member));
+  if (!joining.length) return c.json({ added: 0 });
+  if (members.length + joining.length > GROUP_CHAT_LIMIT)
+    return c.json({ error: `Groups can have up to ${GROUP_CHAT_LIMIT} people.` }, 400);
+  await assertGroupCanMessage(id, viewer.id);
+  await validateGroupInvite(viewer.id, members, joining);
+  const version = membership.groupVersion + 1;
+  await db.update(conversations).set({ groupVersion: version }).where(eq(conversations.id, id));
+  await addGroupMemberships(id, joining, version);
+  notifyGroupChange(id, [...members, ...joining]);
+  return c.json({ added: joining.length });
+});
+
+router.delete('/:id/members/me', async c => {
+  const viewer = await getCurrentUser(c);
+  const id = c.req.param('id');
+  const membership = z.uuid().safeParse(id).success ? await humanChatMembership(id, viewer.id) : undefined;
+  if (membership?.kind !== 'group') return c.json({ error: 'Conversation not found' }, 404);
+  await db.delete(conversationParticipants).where(and(eq(conversationParticipants.conversationId, id), eq(conversationParticipants.userId, viewer.id)));
+  notifyGroupChange(id, [viewer.id, ...await groupMemberIds(id)]);
+  return c.body(null, 204);
+});
+
 // GET /api/conversations — list with last-message preview and unread count.
 router.get('/', async (c) => {
   const user = await getCurrentUser(c);
 
-  const ids = await myConversationIds(user.id);
+  // Legacy clients expect exactly one peer and must never receive group rows.
+  const kinds: Array<'dm' | 'group'> = c.req.query('groups') === 'true' ? ['dm', 'group'] : ['dm'];
+  const threads = await db.select({
+    id: conversations.id, kind: conversations.kind, title: conversations.title,
+    joinedVersion: conversationParticipants.joinedVersion,
+    canMessage: groupChatCanMessage(sql`${conversations.id}`, user.id),
+  }).from(conversationParticipants)
+    .innerJoin(conversations, eq(conversations.id, conversationParticipants.conversationId))
+    .where(and(eq(conversationParticipants.userId, user.id), inArray(conversations.kind, kinds)));
+  const ids = threads.map(thread => thread.id);
   if (ids.length === 0) return c.json([]);
 
   // The other participant of each thread.
@@ -162,16 +188,22 @@ router.get('/', async (c) => {
     .where(
       and(
         inArray(conversationParticipants.conversationId, ids),
-        sql`${conversationParticipants.userId} <> ${user.id}`,
+        sql`exists (select 1 from conversation_participants viewer
+          where viewer.conversation_id = ${conversationParticipants.conversationId} and viewer.user_id = ${user.id})`,
       ),
     );
-  const otherByConversation = new Map(others.map((o) => [o.conversationId, o]));
+  const peopleByConversation = new Map<string, Array<Omit<(typeof others)[number], 'conversationId'>>>();
+  for (const { conversationId, ...person } of others) {
+    const people = peopleByConversation.get(conversationId) ?? [];
+    people.push(person);
+    peopleByConversation.set(conversationId, people);
+  }
 
   // Last message per conversation. DISTINCT ON is the one-query version of this;
   // ordering by id (uuidv7, time-ordered) rather than createdAt so two messages in
   // the same millisecond can't tie and pick arbitrarily.
   const lastRows = await db
-    .select({
+    .selectDistinctOn([messages.conversationId], {
       conversationId: messages.conversationId,
       content: messages.content,
       senderUserId: messages.senderUserId,
@@ -179,14 +211,8 @@ router.get('/', async (c) => {
       createdAt: messages.createdAt,
     })
     .from(messages)
-    .where(
-      sql`${messages.id} in (
-        select distinct on (m.conversation_id) m.id
-        from messages m
-        where m.conversation_id in ${ids}
-        order by m.conversation_id, m.id desc
-      )`,
-    );
+    .where(and(inArray(messages.conversationId, ids), visibleChatMessage(user.id)))
+    .orderBy(messages.conversationId, desc(messages.id));
   const lastByConversation = new Map(
     lastRows.map((m) => [m.conversationId, m]),
   );
@@ -204,6 +230,7 @@ router.get('/', async (c) => {
         eq(messageReceipts.userId, user.id),
         isNull(messageReceipts.readAt),
         inArray(messages.conversationId, ids),
+        visibleChatMessage(user.id),
       ),
     )
     .groupBy(messages.conversationId);
@@ -211,27 +238,22 @@ router.get('/', async (c) => {
     unreadRows.map((r) => [r.conversationId, r.n]),
   );
 
-  // Drop threads whose other participant no longer exists. `users` cascades to
-  // `conversation_participants`, so deleting an account leaves a one-sided DM behind —
-  // which rendered as a row labelled "Unknown" with a '?' avatar and nothing you could do
-  // with it. There's no one to message, so it isn't a conversation any more.
-  const alive = ids.filter((id) => otherByConversation.has(id));
-
-  const list = alive.map((id) => {
+  const list = threads.flatMap(thread => {
+    const { id } = thread;
+    const members = peopleByConversation.get(id) ?? [];
+    const otherUser = members.find(person => person.id !== user.id);
+    if (!members.some(person => person.id === user.id) || (thread.kind === 'dm' && !otherUser)) return [];
     const last = lastByConversation.get(id);
-    return {
+    const common = {
       id,
-      otherUser: otherByConversation.get(id) ?? null,
-      lastMessage: last
-        ? {
-            content: last.content,
-            senderUserId: last.senderUserId,
-            senderKind: last.senderKind,
-            createdAt: last.createdAt,
-          }
-        : null,
+      lastMessage: last ? {
+        content: last.content, senderUserId: last.senderUserId, senderKind: last.senderKind, createdAt: last.createdAt,
+      } : null,
       unreadCount: unreadByConversation.get(id) ?? 0,
     };
+    return [{ ...common, ...(thread.kind === 'group' ? {
+      kind: 'group', title: thread.title, members, joinedVersion: thread.joinedVersion, canMessage: thread.canMessage,
+    } : { otherUser }) }];
   });
 
   // Most recently active first; a thread with no messages yet sorts by its own id so
@@ -252,18 +274,15 @@ router.get('/:id/messages', async (c) => {
   const user = await getCurrentUser(c);
   const conversationId = c.req.param('id');
 
-  if (!(await isParticipant(conversationId, user.id))) {
+  if (!z.uuid().safeParse(conversationId).success || !(await humanChatMembership(conversationId, user.id))) {
     // 404 rather than 403 — a non-participant shouldn't learn the thread exists.
     return c.json({ error: 'Conversation not found' }, 404);
   }
 
   const before = c.req.query('before');
   const at = c.req.query('at');
-  if (at && !z.uuid().safeParse(at).success) return c.json({ error: 'Invalid message link' }, 400);
-  const limit = Math.min(
-    Number(c.req.query('limit')) || MESSAGE_PAGE_SIZE,
-    MESSAGE_PAGE_SIZE,
-  );
+  if ((at && !z.uuid().safeParse(at).success) || (before && !z.uuid().safeParse(before).success)) return c.json({ error: 'Invalid message link' }, 400);
+  const limit = Math.min(Math.max(1, Math.floor(Number(c.req.query('limit')) || MESSAGE_PAGE_SIZE)), MESSAGE_PAGE_SIZE);
 
   const rows = await db
     .select({
@@ -282,14 +301,8 @@ router.get('/:id/messages', async (c) => {
     })
     .from(messages)
     .innerJoin(users, eq(messages.senderUserId, users.id))
-    .where(
-      at ? and(eq(messages.conversationId, conversationId), eq(messages.id, at)) : before
-        ? and(
-            eq(messages.conversationId, conversationId),
-            sql`${messages.id} < ${before}`,
-          )
-        : eq(messages.conversationId, conversationId),
-    )
+    .where(and(eq(messages.conversationId, conversationId), visibleChatMessage(user.id),
+      at ? eq(messages.id, at) : before ? sql`${messages.id} < ${before}` : undefined))
     .orderBy(desc(messages.id))
     .limit(limit);
 
@@ -305,16 +318,20 @@ router.post('/:id/messages', async (c) => {
   const user = await getCurrentUser(c);
   const conversationId = c.req.param('id');
 
-  if (!(await isParticipant(conversationId, user.id))) {
-    return c.json({ error: 'Conversation not found' }, 404);
+  const membership = z.uuid().safeParse(conversationId).success ? await humanChatMembership(conversationId, user.id) : undefined;
+  if (!membership) return c.json({ error: 'Conversation not found' }, 404);
+  const group = membership.kind === 'group';
+  if (group) await assertGroupCanMessage(conversationId, user.id);
+  else {
+    const peer = await otherParticipant(conversationId, user.id);
+    if (!peer) return c.json({ error: 'Conversation not found' }, 404);
+    await assertSocialContact(user.id, peer, true);
   }
-  const peer = await otherParticipant(conversationId, user.id);
-  if (!peer) return c.json({ error: 'Conversation not found' }, 404);
-  await assertSocialContact(user.id, peer, true);
 
   const body = await c.req.json().catch(() => null);
   const parsed = CreateMessageSchema.safeParse(body);
   if (!parsed.success) return c.json({ error: parsed.error.flatten() }, 400);
+  if (group && parsed.data.invokeLucid) return c.json({ error: 'Lucid is available in direct chats.' }, 400);
 
   if (body?.id !== undefined && !z.uuid().safeParse(body.id).success) {
     return c.json({ error: 'Invalid message ID' }, 400);
@@ -324,7 +341,7 @@ router.post('/:id/messages', async (c) => {
     const [existing] = await db.select().from(messages).where(eq(messages.id, clientId));
     if (existing) {
       if (existing.conversationId !== conversationId || existing.senderUserId !== user.id ||
-          existing.content !== parsed.data.content || existing.replyToId !== (parsed.data.replyToId ?? null) || existing.taskId || existing.commentId) {
+          (group && (existing.groupVersion ?? 0) < membership.joinedVersion) || existing.content !== parsed.data.content || existing.replyToId !== (parsed.data.replyToId ?? null) || existing.taskId || existing.commentId) {
         return c.json({ error: 'Message ID is already in use' }, 409);
       }
       return c.json((await withLucidInvocations([existing], user.id))[0], 200);
@@ -339,7 +356,7 @@ router.post('/:id/messages', async (c) => {
   }
 
   if (parsed.data.replyToId) {
-    const [parent] = await db.select().from(messages).where(and(eq(messages.id, parsed.data.replyToId), eq(messages.conversationId, conversationId)));
+    const [parent] = await db.select().from(messages).where(and(eq(messages.id, parsed.data.replyToId), eq(messages.conversationId, conversationId), visibleChatMessage(user.id)));
     if (!parent) return c.json({ error: 'Reply source not found' }, 404);
   }
 
@@ -351,12 +368,13 @@ router.post('/:id/messages', async (c) => {
       conversationId,
       senderUserId: user.id,
       senderKind: 'human',
+      groupVersion: group ? membership.groupVersion : null,
       content: parsed.data.content,
       replyToId: parsed.data.replyToId,
     })
     .returning();
 
-  const lucidInvocation = await enqueueLucid(created!, parsed.data.invokeLucid === true && body?.senderKind !== 'agent', parsed.data.invocationTimeZone);
+  const lucidInvocation = group ? undefined : await enqueueLucid(created!, parsed.data.invokeLucid === true && body?.senderKind !== 'agent', parsed.data.invocationTimeZone);
 
   // A receipt per OTHER participant. The sender gets none — their own message is
   // trivially read by them, and omitting it keeps unread counts a plain row count.
@@ -377,6 +395,11 @@ router.post('/:id/messages', async (c) => {
         userId: r.userId,
       })),
     );
+  }
+
+  if (group) {
+    notifyGroupChange(conversationId, [user.id, ...recipients.map(row => row.userId)]);
+    return c.json(created, 201);
   }
 
   // Live delivery. Strictly AFTER the commit above, so the socket is an accelerator
@@ -421,7 +444,7 @@ router.post('/:id/typing', async (c) => {
   const user = await getCurrentUser(c);
   const conversationId = c.req.param('id');
 
-  if (!(await isParticipant(conversationId, user.id))) {
+  if (!z.uuid().safeParse(conversationId).success || (await humanChatMembership(conversationId, user.id))?.kind !== 'dm') {
     return c.json({ error: 'Conversation not found' }, 404);
   }
   const peer = await otherParticipant(conversationId, user.id);
@@ -462,11 +485,13 @@ async function acknowledgeRead(c: Context, exact: boolean) {
   const user = await getCurrentUser(c);
   const conversationId = c.req.param('id');
 
-  if (!(await isParticipant(conversationId, user.id))) {
-    return c.json({ error: 'Conversation not found' }, 404);
+  const membership = z.uuid().safeParse(conversationId).success ? await humanChatMembership(conversationId, user.id) : undefined;
+  if (!membership || (!exact && membership.kind !== 'dm')) return c.json({ error: 'Conversation not found' }, 404);
+  if (membership.kind === 'group') await assertGroupCanMessage(conversationId, user.id);
+  else {
+    const peer = await otherParticipant(conversationId, user.id);
+    if (!peer || !(await messagingState(user.id, peer)).canMessage) return c.json({ read: 0 });
   }
-  const peer = await otherParticipant(conversationId, user.id);
-  if (!peer || !(await messagingState(user.id, peer)).canMessage) return c.json({ read: 0 });
 
   const body = await c.req.json().catch(() => null);
   const visible = exact ? VisibleMessagesSchema.safeParse(body) : undefined;
@@ -478,7 +503,7 @@ async function acknowledgeRead(c: Context, exact: boolean) {
     .select({ id: messages.id })
     .from(messages)
     .where(
-      and(eq(messages.conversationId, conversationId),
+      and(eq(messages.conversationId, conversationId), visibleChatMessage(user.id),
         visible?.success ? inArray(messages.id, visible.data.messageIds) : upTo ? sql`${messages.id} <= ${upTo}` : undefined),
     );
 
@@ -502,6 +527,15 @@ async function acknowledgeRead(c: Context, exact: boolean) {
   // appears on their next fetch, which is the difference between ticks that feel live
   // and ticks that feel broken.
   if (updated.length > 0) {
+    if (membership.kind === 'group') {
+      const authors = await db.selectDistinct({ id: messages.senderUserId })
+        .from(messages)
+        .innerJoin(conversationParticipants, and(eq(conversationParticipants.conversationId, messages.conversationId),
+          eq(conversationParticipants.userId, messages.senderUserId)))
+        .where(and(inArray(messages.id, updated.map(row => row.messageId)), visibleChatMessage(user.id)));
+      notifyGroupChange(conversationId, [user.id, ...authors.map(row => row.id)]);
+      return c.json({ read: updated.length });
+    }
     const others = await db
       .select({ userId: conversationParticipants.userId })
       .from(conversationParticipants)
@@ -532,11 +566,12 @@ router.get('/:id/receipts', async (c) => {
   const user = await getCurrentUser(c);
   const conversationId = c.req.param('id');
 
-  if (!(await isParticipant(conversationId, user.id))) {
-    return c.json({ error: 'Conversation not found' }, 404);
+  const membership = z.uuid().safeParse(conversationId).success ? await humanChatMembership(conversationId, user.id) : undefined;
+  if (!membership) return c.json({ error: 'Conversation not found' }, 404);
+  if (membership.kind === 'dm') {
+    const peer = await otherParticipant(conversationId, user.id);
+    if (!peer || !(await messagingState(user.id, peer)).canMessage) return c.json([]);
   }
-  const peer = await otherParticipant(conversationId, user.id);
-  if (!peer || !(await messagingState(user.id, peer)).canMessage) return c.json([]);
 
   const rows = await db
     .select({
@@ -553,6 +588,7 @@ router.get('/:id/receipts', async (c) => {
       and(
         eq(messages.conversationId, conversationId),
         eq(messages.senderUserId, user.id),
+        visibleChatMessage(user.id),
       ),
     )
     .orderBy(asc(messageReceipts.messageId));
