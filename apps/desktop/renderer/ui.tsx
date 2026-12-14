@@ -38,6 +38,8 @@ export function Modal({
   onClose,
   className = '',
   initialFocus,
+  returnFocus,
+  compactTitle,
   footer,
 }: {
   title: string;
@@ -45,6 +47,8 @@ export function Modal({
   onClose: () => void;
   className?: string;
   initialFocus?: RefObject<HTMLElement | null>;
+  returnFocus?: RefObject<HTMLElement | null>;
+  compactTitle?: ReactNode;
   footer?: ReactNode;
 }) {
   const ref = useRef<HTMLDialogElement>(null);
@@ -56,7 +60,7 @@ export function Modal({
   };
   useEffect(() => {
     const dialog = ref.current;
-    const opener = document.activeElement;
+    const opener = returnFocus?.current ?? document.activeElement;
     dialog?.showModal();
     // React's autoFocus runs before showModal(), while the input is still hidden.
     initialFocus?.current?.focus();
@@ -68,7 +72,8 @@ export function Modal({
   return (
     <dialog
       className={`modal ${className}`}
-      aria-labelledby={titleId}
+      aria-label={compactTitle ? title : undefined}
+      aria-labelledby={compactTitle ? undefined : titleId}
       ref={ref}
       onKeyDown={(event) => {
         if (event.key === 'Escape' && event.target instanceof Element && event.target.closest('dialog') === event.currentTarget) {
@@ -95,7 +100,7 @@ export function Modal({
       }}
     >
       <header>
-        <h2 id={titleId}>{title}</h2>
+        {compactTitle ?? <h2 id={titleId}>{title}</h2>}
         <IconButton label="Close dialog" onClick={onClose}>
           <X size={17} />
         </IconButton>

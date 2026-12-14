@@ -281,8 +281,8 @@ try {
   await call('Input.dispatchMouseEvent', { type:'mousePressed', button:'left', clickCount:1, ...sentImagePoint });
   await call('Input.dispatchMouseEvent', { type:'mouseReleased', button:'left', clickCount:1, ...sentImagePoint });
   await until(() => evaluate(`!document.querySelector('.image-hover-preview')`));
-  await until(() => evaluate(`!!document.querySelector('.message-image-modal img')`));
-  await evaluate(`document.querySelector('.message-image-modal [aria-label="Close dialog"]').click()`);
+  await until(() => evaluate(`!!document.querySelector('.chat-image-modal img')`));
+  await evaluate(`document.querySelector('.chat-image-modal [aria-label="Close dialog"]').click()`);
   historyImage = sent[0].images[0];
   queuedRuns.push({ requestId: '01900000-0000-7000-8000-000000000005', prompt: sent[0].prompt,
     imageCount: 1, imageNames: ['First screenshot.png'], imageOnly: true, terminated: true, frames: [{ seq: 1, type: 'done', text: 'Saved image fixture.' }] });
