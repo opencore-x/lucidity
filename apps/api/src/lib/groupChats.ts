@@ -23,7 +23,7 @@ export function visibleChatMessage(viewer: string): SQL {
   return sql`exists (
     select 1 from conversation_participants cp
     where cp.conversation_id = ${messages.conversationId} and cp.user_id = ${viewer}
-      and (${messages.groupVersion} is null or ${messages.groupVersion} >= cp.joined_version)
+      and (cp.joined_version = 0 or ${messages.groupVersion} >= cp.joined_version)
   )`;
 }
 

@@ -1,6 +1,11 @@
 import { before, beforeEach, describe, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
+import { once } from 'node:events';
+import { serve, type ServerType } from '@hono/node-server';
+import { createNodeWebSocket } from '@hono/node-ws';
+import { Hono } from 'hono';
+import { WebSocket } from 'ws';
 import { uuidv7 } from 'uuidv7';
 import { apiKeys, users } from '@lucidity/db';
 import { hasDb, setTestEnv, resetDatabase, as, ALICE, BOB, CAROL } from '../test/harness.js';
@@ -103,5 +108,57 @@ describe('human group chat membership and history', { skip: !hasDb }, () => {
     assert.equal((await carol('POST', `${url}/messages`, { content: 'blocked' })).status, 403);
     assert.equal((await carol('DELETE', `${url}/members/me`)).status, 204);
     assert.equal((await bob('POST', `${url}/messages`, { content: 'Can talk now' })).status, 201);
+  });
+
+  test('room events reach current members, with REST recovery after reconnect', async t => {
+    const room = new Hono();
+    const { createRoomHandler } = await import('../room/index.js');
+    const { upgradeWebSocket, injectWebSocket } = createNodeWebSocket({ app: room });
+    room.get('/api/room', createRoomHandler(upgradeWebSocket, async c => {
+      const id = c.req.query('account');
+      return id ? { id } : null;
+    }, { get: async () => null, observe: async () => { throw Error('Expected only phones'); } }));
+    let server: ServerType;
+    const port = await new Promise<number>(resolve => {
+      server = serve({ fetch: room.fetch, hostname: '127.0.0.1', port: 0 }, info => resolve(info.port));
+      injectWebSocket(server);
+    });
+    t.after(() => server.close());
+    async function listen(account: string) {
+      const socket = new WebSocket(`ws://127.0.0.1:${port}/api/room?role=phone&account=${account}`);
+      const changes: unknown[] = [];
+      socket.on('message', wire => {
+        const frame = JSON.parse(wire.toString());
+        if (frame.type === 'group_changed') changes.push(frame);
+      });
+      t.after(() => socket.terminate());
+      await once(socket, 'open');
+      return { socket, changes };
+    }
+    async function waitForChange(changes: unknown[], count: number) {
+      for (let attempt = 0; attempt < 100 && changes.length < count; attempt++) {
+        await new Promise(resolve => setTimeout(resolve, 10));
+      }
+      assert.equal(changes.length, count);
+    }
+    const [bobRoom, carolRoom, danaRoom] = await Promise.all([listen(BOB.id), listen(CAROL.id), listen(DANA.id)]);
+    const id = uuidv7(), url = `/api/conversations/${id}`;
+    const change = { type: 'group_changed', conversationId: id };
+    assert.equal((await alice('POST', '/api/conversations/groups', { id, title: 'Planning', memberIds: [BOB.id, CAROL.id] })).status, 201);
+    await Promise.all([waitForChange(bobRoom.changes, 1), waitForChange(carolRoom.changes, 1)]);
+    assert.equal((await bob('DELETE', `${url}/members/me`)).status, 204);
+    await waitForChange(bobRoom.changes, 2);
+    const carolClosed = once(carolRoom.socket, 'close');
+    carolRoom.socket.close();
+    await carolClosed;
+    const sent = await alice('POST', `${url}/messages`, { content: 'For current members' });
+    assert.equal(sent.status, 201);
+    const reconnected = await listen(CAROL.id);
+    assert.deepEqual((await carol('GET', `${url}/messages`)).body.map((row: { id: string }) => row.id), [sent.body.id]);
+    assert.equal((await alice('POST', `${url}/messages`, { content: 'After reconnection' })).status, 201);
+    await waitForChange(reconnected.changes, 1);
+    assert.deepEqual(reconnected.changes, [change]);
+    assert.deepEqual(bobRoom.changes, [change, change]);
+    assert.deepEqual(danaRoom.changes, []);
   });
 });
