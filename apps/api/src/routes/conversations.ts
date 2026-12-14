@@ -531,7 +531,8 @@ async function acknowledgeRead(c: Context, exact: boolean) {
       const authors = await db.selectDistinct({ id: messages.senderUserId })
         .from(messages)
         .innerJoin(conversationParticipants, and(eq(conversationParticipants.conversationId, messages.conversationId),
-          eq(conversationParticipants.userId, messages.senderUserId)))
+          eq(conversationParticipants.userId, messages.senderUserId),
+          sql`${messages.groupVersion} >= ${conversationParticipants.joinedVersion}`))
         .where(and(inArray(messages.id, updated.map(row => row.messageId)), visibleChatMessage(user.id)));
       notifyGroupChange(conversationId, [user.id, ...authors.map(row => row.id)]);
       return c.json({ read: updated.length });
