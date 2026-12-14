@@ -54,6 +54,7 @@ export async function checkSettings({ fixture, evaluate, click, text, button, wa
   const firstChat = '#loadout-role-chat [data-position="0"]';
   const lunaFirst = '[aria-label="Make GPT-6 Luna first for Chat & Voice"]';
   await enabled(lunaFirst);
+  assert.match(await evaluate(`document.querySelector('.settings-models-header .settings-computer-status-inline')?.textContent`), /Connected/);
   await screenshot('settings-model-loadouts');
   await evaluate(`document.querySelector(${JSON.stringify(lunaFirst)}).focus()`);
   for (const type of ['keyDown', 'keyUp']) await call('Input.dispatchKeyEvent', { type, key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13, ...(type === 'keyDown' ? { text: '\r' } : {}) });
