@@ -23,7 +23,7 @@ let holdStartup = false, startSend;
 const sent = [], attempted = [];
 const savedPastes = new Map();
 const modelRequests = [], modelPreferences = new Map();
-const mcpRequests = [];
+const mcpRequests = [], usageRequests = [];
 let fileReads = 0;
 const openedLinks = [], citationReads = [];
 const fixtureFolders = [], createdFolders = [];
@@ -93,6 +93,11 @@ connection.client = { watchTurn() {}, unwatchTurn() {}, send(request) {
     if (rejectUpload) throw Error('Connection interrupted.');
     return { kind: 'file-upload', receipt: await uploadedFiles.command(request.command) };
   }
+  if (request.kind === 'usage') return new Promise((resolve, reject) => usageRequests.push({
+    provider: request.provider, reject, resolve: windows => resolve({ kind: 'usage', usage: {
+      provider: request.provider, status: 'available', sampledAt: new Date().toISOString(), windows,
+    } }),
+  }));
   if (request.kind === 'mcp-status') return new Promise((resolve, reject) => mcpRequests.push({ request,
     resolve: servers => resolve({ kind: 'mcp-status', provider: request.provider, servers }), reject }));
   if (request.kind === 'workspace-io') {
@@ -202,7 +207,7 @@ const server = createServer(async (request, response) => {
       const { method, input } = JSON.parse(body);
       const result = method === 'connection' ? connection.view : method === 'openExternal'
         ? (openedLinks.push(input.url), null) : await workbench.call(method, input);
-      response.setHeader('Content-Type', 'application/json'); response.end(JSON.stringify(result)); return;
+      response.setHeader('Content-Type', 'application/json'); response.end(JSON.stringify(result ?? null)); return;
     }
     if (request.url === '/fixture.js') { response.setHeader('Content-Type', 'text/javascript'); response.end(bridge); return; }
     const file = path.resolve(dist, `.${request.url === '/' ? '/index.html' : request.url}`);
@@ -1716,6 +1721,85 @@ try {
   await call('Input.dispatchMouseEvent', { type: 'mouseReleased', x: 5, y: 5, button: 'left', clickCount: 1 });
   await until(() => evaluate(`!document.querySelector('.composer-mcp-popover')`));
   console.log('PASS: MCP button loading, connected-first sorting, cancel/reopen while pending, cached reopening, small refresh spinner, pending deduplication, retained error data, empty results, reconnect isolation and dismissal.');
+  const usageButton = `document.querySelector('[aria-label="Check usage"]')`;
+  const usageDialog = `document.querySelector('[role="dialog"][aria-label="Usage"]')`;
+  const usageContent = '.composer-usage-content';
+  const usageText = text => evaluate(`document.querySelector('${usageContent}')?.textContent.includes(${JSON.stringify(text)})`);
+  const usageShot = async name => {
+    const capture = await call('Page.captureScreenshot', { format: 'png' });
+    await writeFile(path.join(output, `usage-${name}.png`), Buffer.from(capture.data, 'base64'));
+  };
+  assert.equal(usageRequests.length, 0, 'closed Usage makes no room reads');
+  await evaluate(`${usageButton}.click()`);
+  await until(() => usageText('Update Lucidity on your computer'));
+  assert.equal(usageRequests.length, 0);
+  await quickOpenKey('Escape', 'Escape', 27);
+  connection.view.presence.runtime.features.push('usage');
+  connection.view.presence.readOnly = true;
+  workbench.reconcile();
+  await evaluate(`${usageButton}.focus(); ${usageButton}.click()`);
+  await until(() => usageRequests.length === 2);
+  assert.deepEqual(usageRequests.map(r => r.provider), ['claude', 'codex']);
+  assert.equal(await evaluate(`${usageButton}.querySelector('canvas').getBoundingClientRect().width`), 20);
+  assert.equal(await evaluate(`Boolean(${usageDialog})`), false);
+  await usageShot('loading');
+  await quickOpenKey('Escape', 'Escape', 27);
+  await until(() => evaluate(`!${usageButton}.querySelector('canvas') && document.activeElement === ${usageButton}`));
+  await evaluate(`${usageButton}.click()`);
+  const windowReading = (label, usedPercent, windowMinutes, resetsIn) => ({
+    id: label, label, usedPercent, windowMinutes, resetsAt: new Date(Date.now() + resetsIn).toISOString(),
+  });
+  usageRequests[0].resolve([
+    windowReading('5 hours', 22, 300, 3_600_000),
+    windowReading('Weekly', 47, 10080, 86_400_000),
+  ]);
+  await until(() => usageText('47% used'));
+  assert.equal(await usageText('Checking usage…'), true, 'Claude can arrive while Codex is pending');
+  usageRequests[1].resolve([
+    windowReading('5 hours', 0.4, 300, 7_200_000),
+    windowReading('Weekly', 99, 10080, -3_600_000),
+  ]);
+  await until(() => usageText('<1% used'));
+  assert.equal(await usageText('Waiting for the new period'), true);
+  assert.equal(await usageText('99% used'), false);
+  assert.equal(await evaluate(`document.activeElement === ${usageDialog}`), true);
+  await usageShot('ready');
+  await call('Emulation.setDeviceMetricsOverride', { width: 620, height: 461, deviceScaleFactor: 1.3, mobile: false });
+  await until(() => evaluate(`innerWidth === 620`));
+  assert.equal(await evaluate(`(() => {
+    const panel = ${usageDialog}.getBoundingClientRect();
+    const button = ${usageButton}.getBoundingClientRect();
+    return panel.x >= 12 && panel.right <= innerWidth - 12 && panel.y >= 12 && panel.bottom < button.top;
+  })()`), true, 'Usage fits above its trigger at narrow width and 130% zoom');
+  await usageShot('narrow');
+  await quickOpenKey('Tab', 'Tab', 9);
+  assert.equal(await evaluate(`document.activeElement.getAttribute('aria-label')`), 'Refresh usage');
+  await quickOpenKey('Escape', 'Escape', 27);
+  await until(() => evaluate(`!${usageDialog} && document.activeElement === ${usageButton}`));
+  await call('Emulation.setDeviceMetricsOverride', { width: 1280, height: 900, deviceScaleFactor: 1, mobile: false });
+  await evaluate(`${usageButton}.click()`);
+  await until(() => usageText('47% used'));
+  assert.equal(usageRequests.length, 2, 'reopening serves fresh readings from the same computer');
+  await evaluate(`document.querySelector('[aria-label="Refresh usage"]').click()`);
+  await until(() => usageRequests.length === 4);
+  await until(() => usageText('Refreshing'));
+  assert.equal(await usageText('47% used'), true);
+  usageRequests[2].reject(Error('Fixture usage unavailable'));
+  usageRequests[3].resolve([]);
+  await until(() => usageText('Couldn’t refresh'));
+  await until(() => usageText('No usage windows reported.'));
+  assert.equal(await usageText('47% used'), true);
+  await usageShot('refresh-failed');
+  connection.view.presence.daemonConnected = false;
+  workbench.reconcile();
+  await until(() => usageText('Computer offline'));
+  assert.equal(await usageText('47% used'), true);
+  assert.equal(await evaluate(`document.querySelector('[aria-label="Refresh usage"]').getAttribute('aria-disabled')`), 'true');
+  await usageShot('offline');
+  await call('Input.dispatchMouseEvent', { type: 'mousePressed', x: 5, y: 5, button: 'left', clickCount: 1 });
+  await call('Input.dispatchMouseEvent', { type: 'mouseReleased', x: 5, y: 5, button: 'left', clickCount: 1 });
+  await until(() => evaluate(`!${usageDialog}`));
+  console.log('PASS: on-demand Claude and Codex usage, partial arrival, reset expiration, refresh and offline readings, narrow layout and keyboard focus.');
   console.log('PASS: branch and outgoing/incoming counts, unknown/no-upstream states, automatic refresh, error retry and narrow footer layout.');
   const explorerShot = await call('Page.captureScreenshot', { format: 'png' });
   await writeFile(path.join(output, 'explorer.png'), Buffer.from(explorerShot.data, 'base64'));
