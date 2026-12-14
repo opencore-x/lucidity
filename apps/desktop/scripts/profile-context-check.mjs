@@ -36,7 +36,7 @@ export async function checkProfileContext({ evaluate, click, button, text, until
   await until(`document.querySelector('.personal-mode:not([hidden])')?.getAttribute('aria-label')==='Tasks workspace'`);
   await until(`document.querySelector('.tasks-heading')?.textContent.includes('Reference library') && document.querySelector('.task-row')?.textContent.includes('Shared research notes')`);
   assert.equal(await evaluate(`document.querySelector('[aria-label="Search all tasks"]').value`), '');
-  assert.equal(await evaluate(`!!document.querySelector('.tasks-mode [aria-label="New task"]')`), false);
+  assert.equal(await evaluate(`!!document.querySelector('.tasks-mode .tasks-new-task, .tasks-mode [aria-label="New task"]')`), false);
   assert.equal(await evaluate(`!!document.querySelector('.tasks-mode .task-detail')`), false);
   await mode('Chat');
   assert.equal(await evaluate(`document.querySelector('.chat-composer textarea').value`), 'Keep this while browsing shared work');
@@ -53,7 +53,7 @@ export async function checkProfileContext({ evaluate, click, button, text, until
   await button('Open project');
   await until(`document.querySelector('.tasks-mode').textContent.includes('Project unavailable')`);
   assert.equal(await evaluate(`document.querySelectorAll('.tasks-mode .task-row').length`), 0);
-  assert.equal(await evaluate(`!!document.querySelector('.tasks-mode [aria-label="New task"]')`), false);
+  assert.equal(await evaluate(`!!document.querySelector('.tasks-mode .tasks-new-task, .tasks-mode [aria-label="New task"]')`), false);
   setProjectsAvailable(true);
   await mode('Chat');
   await button('Open project');

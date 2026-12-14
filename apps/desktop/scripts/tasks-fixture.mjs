@@ -195,6 +195,7 @@ let failActivity = false,
   failCreate = false,
   failList = false,
   failGet = false;
+let beforeCreate;
 const completions = [];
 const taskService = new TaskService({
   apiUrl: 'https://fixture.invalid',
@@ -281,6 +282,7 @@ const taskService = new TaskService({
         );
       const existing = rows.find((t) => t.id === body.id);
       if (existing) return Response.json(existing);
+      await beforeCreate?.();
       const task = makeTask(body);
       rows.push(task);
       return Response.json(task);
@@ -477,6 +479,11 @@ async function run() {
         );
         assert.equal(bounds.overflow, false);
         assert.equal(bounds.contentOverflow, false);
+        assert.equal(await evaluate(`(() => {
+          const toolbar = document.querySelector('.tasks-list-tools').getBoundingClientRect();
+          const action = document.querySelector('.tasks-new-task').getBoundingClientRect();
+          return action.width > 0 && action.right > toolbar.right + 1;
+        })()`), false, 'quick add fits the split list toolbar');
         assert.ok(
           bounds.footer <= bounds.height + 1 &&
             bounds.top >= 0 &&
@@ -597,6 +604,47 @@ async function run() {
     await button('All tasks');
     await until(`document.querySelector('.tasks-row-project')?.textContent === 'Studio'`);
     await screenshot('wide-list');
+    const quickAdd = '.tasks-new-task', newTaskInput = '[aria-label="New task"]';
+    const quickDraft = 'Write the first onboarding checklist';
+    for (const [name, width, height, zoom] of [
+      ['wide', 1920, 1000, 1],
+      ['laptop', 1480, 960, 1],
+      ['narrow', 1000, 650, 1.3],
+      ['compact', 760, 620, 1.3],
+    ]) {
+      await resize(width, height, zoom);
+      const measure = () => evaluate(`(() => {
+        const list = document.querySelector('.task-list-panel').getBoundingClientRect();
+        const items = [...document.querySelectorAll('.tasks-list-tools > *, [aria-label="Quick add task"] > *')];
+        return {
+          overflow: items.some(item => {
+            const rect = item.getBoundingClientRect();
+            return rect.left < list.left || rect.right > list.right;
+          }),
+          firstRowY: document.querySelector('.task-row').getBoundingClientRect().top,
+        };
+      })()`);
+      assert.equal(await evaluate(`!!document.querySelector(${JSON.stringify(newTaskInput)})`), false);
+      const collapsed = await measure();
+      assert.equal(collapsed.overflow, false, name);
+      await screenshot(`quick-add-${name}-collapsed`);
+      await evaluate(`document.querySelector(${JSON.stringify(quickAdd)}).focus()`);
+      press('Space');
+      await until(`document.activeElement.matches(${JSON.stringify(newTaskInput)})`);
+      assert.equal(await evaluate(`document.querySelector(${JSON.stringify(quickAdd)}).getAttribute('aria-expanded')`), 'true');
+      if (name === 'wide') await text(newTaskInput, quickDraft);
+      else assert.equal(await evaluate(`document.querySelector(${JSON.stringify(newTaskInput)}).value`), quickDraft);
+      const expanded = await measure();
+      assert.equal(expanded.overflow, false, name);
+      assert.ok(expanded.firstRowY > collapsed.firstRowY, name);
+      await screenshot(`quick-add-${name}-expanded`);
+      if (name === 'wide') press('Escape');
+      else await button('Cancel');
+      await until(`document.activeElement.matches(${JSON.stringify(quickAdd)})`);
+      assert.equal(await evaluate(`document.querySelector(${JSON.stringify(quickAdd)}).getAttribute('aria-expanded')`), 'false');
+      assert.deepEqual(await measure(), collapsed);
+    }
+    await resize(1480, 960, 1);
     await button('Studio');
     await until(`document.querySelector('.task-row-body')?.textContent.includes('Review the desktop task workflow')`);
     await click('.task-row-body');
@@ -609,10 +657,14 @@ async function run() {
       await evaluate(`document.querySelectorAll('.tasks-row-status').length`),
       2,
     );
+    await button('New task');
+    assert.equal(await evaluate(`document.querySelector('[aria-label="New task"]').value`), quickDraft);
     await text('[aria-label="Search all tasks"]', 'keyboard');
     await until(`document.querySelectorAll('.task-row').length===1`);
+    assert.equal(await evaluate(`!!document.querySelector('.tasks-new-task, [aria-label="New task"]')`), false);
     await click('[aria-label="Clear search"]');
     await until(`document.querySelectorAll('.task-row').length===8`);
+    assert.equal(await evaluate(`document.querySelector('.tasks-new-task')?.getAttribute('aria-expanded')`), 'false');
     assert.equal(
       await evaluate(`document.activeElement?.getAttribute('aria-label')`),
       'Search all tasks',
@@ -622,7 +674,7 @@ async function run() {
       `document.querySelector('.task-row')?.textContent.includes('Shared research')`,
     );
     assert.equal(
-      await evaluate(`!!document.querySelector('[aria-label="New task"]')`),
+      await evaluate(`!!document.querySelector('.tasks-new-task, [aria-label="New task"]')`),
       false,
     );
     assert.equal(
@@ -648,10 +700,13 @@ async function run() {
       `!document.querySelector('.personal-error') && !document.querySelector('[aria-busy=true]')`,
     );
     failCreate = true;
+    await button('New task');
+    assert.equal(await evaluate(`document.querySelector('[aria-label="New task"]').value`), quickDraft);
     await text(
       '[aria-label="New task"]',
       'Draft retained after failed creation',
     );
+    await until(`document.activeElement.matches('[aria-label="New task"]')`);
     await button('Add');
     await until(
       `document.querySelector('.personal-error')?.textContent.includes('Offline fixture')`,
@@ -660,6 +715,7 @@ async function run() {
       await evaluate(`document.querySelector('[aria-label="New task"]').value`),
       'Draft retained after failed creation',
     );
+    await until(`document.activeElement.matches('[aria-label="New task"]')`);
     failCreate = false;
     await button('Add');
     await until(
@@ -671,6 +727,7 @@ async function run() {
       1,
     );
     await click('[aria-label="Close task"]');
+    assert.equal(await evaluate(`document.activeElement.matches('.tasks-new-task')`), true);
     await button('Studio');
     await until(`document.querySelectorAll('.task-row').length===8`);
     await evaluate(
@@ -970,7 +1027,27 @@ async function run() {
     await text('[aria-label="New milestone name"]', 'Iteration one');
     await button('Create');
     await until(`!document.querySelector('[aria-label="New milestone name"]')`);
-    await button('Inbox');
+    await button('New task');
+    const scopedTaskTitle = 'Review the first experiment';
+    await text(newTaskInput, scopedTaskTitle);
+    let releaseCreate, markStarted;
+    const blocked = new Promise(resolve => { releaseCreate = resolve; });
+    const started = new Promise(resolve => { markStarted = resolve; });
+    beforeCreate = () => { markStarted(); return blocked; };
+    try {
+      await button('Add');
+      await started;
+      await button('Inbox');
+    } finally {
+      beforeCreate = undefined;
+      releaseCreate();
+    }
+    await until(`document.querySelector('.tasks-new-task')?.disabled === false`);
+    const experimentProject = projects.find(item => item.name === 'Small experiments');
+    assert.ok(experimentProject);
+    assert.equal(rows.find(task => task.title === scopedTaskTitle)?.projectId, experimentProject.id);
+    assert.equal(await evaluate(`document.querySelector('.tasks-heading h1').textContent`), 'Inbox');
+    assert.equal(await evaluate(`!!document.querySelector('.task-detail, [aria-label="Quick add task"]')`), false);
     await until(
       `document.querySelector('.task-row')?.textContent.includes('Draft retained after failed creation')`,
     );
