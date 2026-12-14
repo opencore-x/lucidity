@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import {
-  ChatReceiptSchema, VisibleMessagesSchema, ConversationSummarySchema, MessageSchema, MessageWithAuthorSchema, CreateMessageSchema,
+  ChatReceiptSchema, VisibleMessagesSchema, HumanConversationSummarySchema, CreateGroupChatSchema, AddGroupChatMembersSchema, MessageSchema, MessageWithAuthorSchema, CreateMessageSchema,
   PublicUserSchema, PublicProfileSchema, HandleSchema, ConnectionWithUserSchema,
   SharedProjectSchema, UserOrganizationSchema, MessageReportSchema, ContentReportSchema,
   LucidInvocationSchema, LucidFollowupSchema, SaveLucidFollowupSchema, LucidSourceSchema, InvocationRoutingSchema, ROUTING_CONSENT_VERSION, hasLucidMention,
@@ -26,11 +26,14 @@ const contracts = {
   chatHandleAvailable: { input: handle, output: z.object({ available: z.boolean(), handle: z.string().optional(), reason: z.string().optional() }) },
   chatClaimHandle: { input: handle, output: z.object({ id, handle: HandleSchema }) },
   chatMe: { input: z.void(), output: z.object({ id, name: z.string(), handle: z.string().nullable(), avatarUrl: z.string().nullable() }) },
-  chatList: { input: z.void(), output: z.array(ConversationSummarySchema) },
+  chatList: { input: z.void(), output: z.array(HumanConversationSummarySchema) },
   chatOpen: { input: handle, output: z.object({ id, otherUser: PublicUserSchema, existing: z.boolean() }) },
+  chatCreateGroup: { input: CreateGroupChatSchema, output: identifier },
+  chatAddMembers: { input: AddGroupChatMembersSchema.extend({ id }), output: z.object({ added: z.number().int().nonnegative() }) },
+  chatLeaveGroup: { input: identifier, output: z.void() },
   chatMessages: { input: z.object({ id, before: id.optional(), at: id.optional() }).strict(), output: z.array(MessageWithAuthorSchema) },
   // POST returns the saved row (also on an idempotent retry); GET joins author details.
-  chatSend: { input: CreateMessageSchema.omit({ invokeLucid: true }).extend({ conversationId: id, id: z.uuidv7() }).strict(), output: MessageSchema },
+  chatSend: { input: CreateMessageSchema.omit({ invokeLucid: true }).extend({ conversationId: id, id: z.uuidv7(), group: z.boolean().optional() }).strict(), output: MessageSchema },
   chatRead: { input: VisibleMessagesSchema.extend({ id }), output: z.object({ read: z.number() }) },
   chatTyping: { input: identifier, output: z.object({ notified: z.number() }) },
   chatReceipts: { input: identifier, output: z.array(ChatReceiptSchema) },
@@ -58,6 +61,7 @@ export type ChatRequests = { [K in keyof typeof contracts]: {
 export const chatMethods = new Set(Object.keys(contracts));
 
 export const ChatEventSchema = z.discriminatedUnion('type', [
+  z.object({ type: z.literal('group_changed'), conversationId: id }),
   z.object({ type: z.literal('message'), conversationId: id, message: MessageWithAuthorSchema }),
   z.object({ type: z.literal('typing'), conversationId: id, userId: id, handle: z.string().nullable() }),
   z.object({ type: z.literal('read'), conversationId: id, byUserId: id, messageIds: z.array(id), at: z.string() }),
@@ -114,8 +118,11 @@ export class ChatService {
       case 'chatHandleAvailable': result = await request(`/api/users/handle-available?handle=${encodeURIComponent(String(input.handle))}`); break;
       case 'chatClaimHandle': result = await request('/api/users/me/handle', 'PATCH', input); break;
       case 'chatMe': result = await request('/api/users/me'); break;
-      case 'chatList': result = await request('/api/conversations'); break;
+      case 'chatList': result = await request('/api/conversations?groups=true'); break;
       case 'chatOpen': result = await request('/api/conversations', 'POST', input); break;
+      case 'chatCreateGroup': result = await request('/api/conversations/groups', 'POST', input); break;
+      case 'chatAddMembers': result = await request(`${thread}/members`, 'POST', { memberIds: input.memberIds }); break;
+      case 'chatLeaveGroup': result = await request(`${thread}/members/me`, 'DELETE'); break;
       case 'chatMessages': {
         const query = new URLSearchParams();
         if (input.before) query.set('before', String(input.before));
@@ -123,9 +130,9 @@ export class ChatService {
         result = await request(`${thread}/messages?${query}`); break;
       }
       case 'chatSend': {
-        const { conversationId, ...body } = input;
+        const { conversationId, group, ...body } = input;
         let invokeLucid = false;
-        if (hasLucidMention(String(input.content))) {
+        if (!group && hasLucidMention(String(input.content))) {
           const identity = parseChatResponse(z.object({ available: z.boolean() }), await request('/api/lucid/identity'));
           if (!identity.available) throw Error('Lucid is not available in chat yet. Your message has not been sent. Try again later.');
           invokeLucid = true;
