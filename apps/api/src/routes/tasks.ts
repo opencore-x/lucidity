@@ -1,10 +1,10 @@
 import { OccurrenceIdentitySchema } from '@lucidity/shared';
 import { resolveSyncOccurrence } from '../lib/taskOccurrences.js';
-import { Hono } from 'hono';
+import { Hono, type Context } from 'hono';
 import { uuidv7 } from 'uuidv7';
 import { z } from 'zod';
-import { db } from '../lib/db.js';
-import { tasks, users, projects, projectMembers, organizationMembers, eq, and, asc, desc, isNull, sql, type SQL } from '@lucidity/db';
+import { db, withDatabaseTransaction } from '../lib/db.js';
+import { tasks, taskAgentRuns, users, projects, projectMembers, organizationMembers, eq, and, asc, desc, isNull, sql, type SQL } from '@lucidity/db';
 import { CreateTaskSchema, UpdateTaskSchema, HandleSchema, TASK_SYNC_OPERATION_HEADER } from '@lucidity/shared';
 import { getCurrentUser } from '../lib/auth.js';
 import { allocateTaskNumber } from '../lib/taskNumbers.js';
@@ -15,6 +15,9 @@ import { taskActor, withTaskActor } from '../lib/taskActivity.js';
 import { trashTask } from '../lib/taskTrash.js';
 import { updateOccurrence } from '../lib/taskOccurrences.js';
 import { assertTaskTreeWrite, assertValidParent } from '../lib/taskTree.js';
+import {
+  existingScheduledTask, parseAgentRunInput, requireAgentRunComputer, runView, taskAgentRunFor, TaskAgentRunCreateSchema,
+} from '../lib/taskAgentRuns.js';
 import {
   accessibleProjectIds,
   assertAssignable,
@@ -164,7 +167,10 @@ router.get('/', async (c) => {
   });
 });
 
-router.post('/', taskAssignmentMutation, async (c) => {
+router.post('/', taskAssignmentMutation, c => createTask(c, false));
+router.post('/scheduled-agent', taskAssignmentMutation, c => createTask(c, true));
+
+async function createTask(c: Context, scheduled: boolean) {
   const body = await c.req.json();
   const user = await getCurrentUser(c);
   const parsed = CreateTaskSchema.safeParse(body);
@@ -195,19 +201,43 @@ router.post('/', taskAssignmentMutation, async (c) => {
     await assertValidParent(id, parsed.data.parentTaskId, parsed.data.projectId ?? null, user.id);
   }
 
-  let taskNumber: number | null = null;
-  if (parsed.data.projectId) {
-    taskNumber = await allocateTaskNumber(parsed.data.projectId);
+  const run = scheduled ? parseAgentRunInput(TaskAgentRunCreateSchema, body.agentRun) : undefined;
+  const actor = taskActor(c, user.id);
+  const insert = async () => {
+    const taskNumber = parsed.data.projectId ? await allocateTaskNumber(parsed.data.projectId) : null;
+    const [task] = await withTaskActor(actor, database => database.insert(tasks)
+      .values({ ...parsed.data, id, userId: user.id, taskNumber }).returning());
+    const [saved] = await db.select().from(tasks).where(eq(tasks.id, task.id));
+    return saved;
+  };
+  if (!run) {
+    const saved = await insert();
+    await notifyTaskAssignment(saved, user);
+    return c.json(saved, 201);
   }
 
-  const [newTask] = await withTaskActor(taskActor(c, user.id), (database) => database
-    .insert(tasks)
-    .values({ ...parsed.data, id, userId: user.id, taskNumber })
-    .returning());
-  const [saved] = await db.select().from(tasks).where(eq(tasks.id, newTask.id));
-  await notifyTaskAssignment(saved, user);
-  return c.json(saved, 201);
-});
+  const { computerId, repoId, runAt, workerId } = run.schedule;
+  await requireAgentRunComputer(c, user.id, computerId);
+  return withDatabaseTransaction(async () => {
+    await db.execute(sql`SELECT pg_advisory_xact_lock(hashtextextended(${run.scheduleKey}, 0))`);
+    const previous = await existingScheduledTask(user.id, run, parsed.data.title, parsed.data.description);
+    if (previous) return c.json(previous);
+    if (parsed.data.status !== 'pending' || parsed.data.recurringFrequency) {
+      return c.json({ error: 'Schedule an agent on a pending, one-time task.' }, 400);
+    }
+    if (Date.parse(runAt) <= Date.now()) {
+      return c.json({ error: 'Choose a future time for the agent run.' }, 400);
+    }
+    const saved = await insert();
+    const [row] = await db.insert(taskAgentRuns).values({
+      id: uuidv7(), scheduleKey: run.scheduleKey, taskId: id, userId: user.id,
+      computerId, repoId, workerId: workerId ?? uuidv7(), newWorktree: !workerId, runAt: new Date(runAt),
+      title: saved.title, description: saved.description,
+    }).returning();
+    await notifyTaskAssignment(saved, user);
+    return c.json({ ...saved, agentRun: runView(row) }, 201);
+  });
+}
 
 // Reorder route must come before /:id to avoid matching "reorder" as a UUID
 router.patch('/reorder', async (c) => {
@@ -280,7 +310,8 @@ router.get('/:id', async (c) => {
   await assertTaskAccess(user.id, task, 'read');
   const accessibleIds = await accessibleProjectIds(user.id, 'read');
   const [detail] = await withSubtaskCounts(await withAssignees([task]), user.id, accessibleIds);
-  return c.json(detail);
+  const agentRun = task.userId === user.id ? await taskAgentRunFor(user.id, id) : undefined;
+  return c.json(agentRun ? { ...detail, agentRun: runView(agentRun) } : detail);
 });
 
 router.patch('/:id', taskAssignmentMutation, async (c) => {

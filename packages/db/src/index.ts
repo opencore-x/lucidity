@@ -10,6 +10,7 @@ import * as schema from './schema/index.js';
 const nodeRequire = createRequire(import.meta.url);
 
 export * from './schema/tasks.js';
+export * from './schema/taskAgentRuns.js';
 export * from './schema/earlyPreview.js';
 export * from './schema/users.js';
 export * from './schema/fastAiUsage.js';
