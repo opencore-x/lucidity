@@ -24,6 +24,29 @@ time on the mini and stop below 10 GB free.
 Run long remote jobs detached with a log. Poll over short SSH connections,
 retry for about five minutes after a network drop and use rsync to resume copies.
 
+## Compatibility fallbacks
+
+Before adding or extending a temporary path for an older client, daemon, relay,
+schema or stored format, the PR author must create or update a Lucidity project
+task titled `Fallback cleanup for <feature>`. Include the affected code and PR,
+the older versions it serves, the exact removal condition, and how to test the
+oldest supported upgrade and rollback paths. Permanent provider failover and
+ordinary error recovery are outside this rule.
+
+Every PR must include one standalone line in its description. For example,
+`Fallback cleanup: LUCI-615` identifies the legacy Default models screen.
+Separate multiple IDs with commas. Use `Fallback cleanup: none` only when no
+ticket applies. CI checks the format. Before merging, the reviewer must compare
+the diff with the declaration, open each ticket and verify the removal condition.
+A missing ticket blocks the merge even if CI passes.
+
+For each release or hotfix, the release owner must also review all open
+`Fallback cleanup for` tasks in the Lucidity project, including earlier batches.
+List all reviewed IDs on the same line. Record the candidate and remaining
+blocker or cleanup PR on each task. Close it only after removal merges and
+verification passes. Prerelease checks the live PR description. Re-run the
+failed plan after editing it. Promotion checks the declaration again.
+
 ## Local feature checks and release batches
 
 - PRs into `dev` run one advisory Linux job, **Dev type checks**, which runs

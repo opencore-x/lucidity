@@ -19,6 +19,10 @@ that release. Mobile EAS builds only run when asked for in that message.
   `node scripts/prerelease/promote.mjs PR_NUMBER` after **Prerelease approval**
   passes for that exact candidate. A changed source, version or base needs a new run.
 - A missing, failed, cancelled, skipped or billing-blocked check is not a pass.
+- Before each release or hotfix, review all open Lucidity tasks titled
+  `Fallback cleanup for ...`, record each outcome and list the reviewed IDs on
+  the release PR's `Fallback cleanup:` line. Use `none` only after checking.
+  Follow the [compatibility policy](../../../docs/development-workflow.md#compatibility-fallbacks).
 - A release PR states `API release: needed` or `API release: not needed`.
 
 ## Order

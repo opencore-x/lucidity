@@ -1,3 +1,4 @@
+import { requireFallbackCleanup } from './fallback-cleanup.mjs';
 import { api, command, findApproval, repository } from './verify.mjs';
 
 const number = Number(process.argv[2]);
@@ -14,6 +15,7 @@ if (parents[0] !== pr.base.sha || parents[1] !== pr.head.sha) throw new Error('G
 const receipt = findApproval({ tree, pr: number, base: pr.base.sha, head: pr.head.sha });
 // Check again immediately before merging. GitHub's head guard also rejects a new dev commit.
 const fresh = api(`pulls/${number}`);
+requireFallbackCleanup(fresh.body);
 if (fresh.base.sha !== pr.base.sha || fresh.head.sha !== pr.head.sha || fresh.draft ||
     api('git/ref/heads/main').object.sha !== pr.base.sha) throw new Error('Candidate changed; rerun prerelease.');
 console.log(command('gh', ['pr', 'merge', String(number), '--repo', repository, '--merge', '--match-head-commit', pr.head.sha]));
