@@ -7,12 +7,15 @@ export function chatFixture(accountId, emit) {
   const bob = { id: uuidv7(), name: 'Sam Rivera', handle: 'sam', avatarUrl: null };
   const carol = { id: uuidv7(), name: 'Taylor Chen', handle: 'taylor', avatarUrl: null };
   const dana = { id: uuidv7(), name: 'Jordan Lee', handle: 'jordan', avatarUrl: null };
+  const avery = { id: uuidv7(), name: 'Avery Rhodes', handle: 'averyr', avatarUrl: null };
+  const casey = { id: uuidv7(), name: 'Casey Morgan-Washington from Northstar Design and Research', handle: 'caseym', avatarUrl: null };
   const sharedProjects = [{ id: uuidv7(), name: 'Desktop workspace', color: null, access: 'edit' }];
   const organizations = [{ id: uuidv7(), name: 'Example Studio', handle: 'studio', avatarUrl: null, role: 'member' }];
-  const people = [me, bob, carol, dana], thread = uuidv7(), second = uuidv7();
+  const people = [me, bob, carol, dana, avery, casey], thread = uuidv7(), second = uuidv7();
   let account = me, blocked = false, fail = false, invalidList = false, lost = false, privateReads = 0, shares = 0, reads = 0;
   let handleConflict = false, availabilityGate, releaseAvailability;
   let sendGate, releaseSend, privateGate, releasePrivate, shareLost = false;
+  let personGate, releasePerson;
   const privateText = 'Private synthesis: keep Code, Tasks and Chat together, preserve drafts, and use a quiet split view.';
   const groups = new Map(), visibleReads = new Set();
   const calls = [], unread = new Map([[thread, 2], [second, 1]]), receipts = [];
@@ -132,6 +135,7 @@ export function chatFixture(accountId, emit) {
       if (path.endsWith('/shared-projects')) return Response.json(sharedProjects);
       if (path.endsWith('/organizations')) return Response.json(organizations);
       const person = people.find(person => person.handle === path.split('/')[4]);
+      if (person === avery && personGate) await personGate;
       return person ? Response.json({ ...person, bio: 'Building thoughtful tools with a small team.' }) : Response.json({ error: 'Person not found.' }, { status: 404 });
     }
     if (path === '/api/messaging-safety/blocks') return Response.json(blocked ? [{ userId: bob.id, name: bob.name, handle: bob.handle }] : []);
@@ -162,7 +166,9 @@ export function chatFixture(accountId, emit) {
     }
     throw Error(`Unexpected social fixture ${method} ${path}`);
   } });
-  return { service, sharedProjects, organizations, me, bob, carol, dana, thread, second, quoted, invocation, followupId, routingId, history, calls, connections, privateText, waitingMessage,
+  return { service, sharedProjects, organizations, me, bob, carol, dana, avery, casey, thread, second, quoted, invocation, followupId, routingId, history, calls, connections, privateText, waitingMessage,
+    holdPerson() { personGate = new Promise(resolve => { releasePerson = resolve; }); },
+    releasePerson() { releasePerson?.(); personGate = undefined; },
     visibleReads, groups, get reads() { return reads; }, get privateReads() { return privateReads; }, get shares() { return shares; },
     holdSend() { sendGate = new Promise(resolve => { releaseSend = resolve; }); },
     releaseSend() { releaseSend?.(); sendGate = undefined; },

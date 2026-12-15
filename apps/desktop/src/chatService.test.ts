@@ -7,6 +7,21 @@ const alice = uuidv7(), bob = uuidv7(), conversationId = uuidv7();
 const message = (id: string, content = 'Hello') => ({ id, conversationId, senderUserId: alice, senderKind: 'human', content,
   createdAt: new Date().toISOString(), authorName: 'Alice', authorHandle: 'alice', authorAvatarUrl: null });
 
+test('handle lookup distinguishes a missing person from a failed request', async () => {
+  let status = 404;
+  const service = new ChatService({ apiUrl: 'https://fixture.invalid', session: () => ({ accountId: alice, credential: 'fixture-only' }),
+    fetch: async url => {
+      assert.equal(new URL(String(url)).pathname, '/api/users/by-handle/bob');
+      return Response.json(status === 200 ? { id: bob, name: 'Bob', handle: 'bob', avatarUrl: null, bio: null } : { error: 'Lookup unavailable.' }, { status });
+    } });
+  assert.equal(await service.call('chatFindPerson', { handle: '@Bob' }), null);
+  await assert.rejects(service.call('chatProfile', { handle: 'bob' }), /Lookup unavailable/);
+  status = 503;
+  await assert.rejects(service.call('chatFindPerson', { handle: 'bob' }), /Lookup unavailable/);
+  status = 200;
+  assert.equal((await service.call('chatFindPerson', { handle: 'bob' }) as { id: string }).id, bob);
+});
+
 test('send acknowledgements accept the API message projection without joined author fields', async () => {
   const draft = { conversationId, id: uuidv7(), content: 'Hello' };
   const { authorName, authorHandle, authorAvatarUrl, ...saved } = message(draft.id);

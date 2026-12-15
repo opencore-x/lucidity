@@ -688,6 +688,8 @@ React's `autoFocus` can run while a dialog is still hidden. For Quick Open, focu
 
 Backdrop dismissal must check both where the pointer press starts and where the click ends. A dialog's own padding is not backdrop, and dragging from its contents onto the backdrop must not close it. Exercise actual pointer input and verify that dismissal returns focus to the opener.
 
+Keep a picker dialog mounted when switching steps so Back and Escape can restore the earlier search. Test a delayed handle lookup against a newer query, and keep group creation reachable while the contacts list scrolls at enlarged zoom.
+
 ## Route desktop shortcuts through native menus
 
 Electron's `close` menu role binds ⌘W to the window, which reached Lucidity's quit path. Define Close Tab explicitly in the native menu and route it to the active view. Keep dialog dismissal ahead of workspace actions and retain unsaved buffers when closing files. Test both renderer key input and actual native menu actions in Electron; a browser-only check cannot detect a conflicting native menu role. Scope Save and Search to the visible Code, Tasks or Notes mode.

@@ -43,6 +43,7 @@ const contracts = {
   chatDecline: { input: identifier, output: z.void() },
   chatRemove: { input: identifier, output: z.void() },
   chatProfile: { input: handle.extend({ id: id.optional() }).strict(), output: PublicProfileSchema },
+  chatFindPerson: { input: handle, output: PublicProfileSchema.nullable() },
   chatProjects: { input: handle, output: z.array(SharedProjectSchema) },
   chatOrganizations: { input: handle, output: z.array(UserOrganizationSchema) },
   chatSafety: { input: identifier, output: safety },
@@ -89,7 +90,7 @@ export class ChatService {
     const input = (parsed ?? {}) as Record<string, unknown>;
     const session = this.options.session();
     if (!session) throw Error('Sign in to use Chat.');
-    const request = async (path: string, verb = 'GET', body?: unknown) => {
+    const request = async (path: string, verb = 'GET', body?: unknown, allowMissing = false) => {
       if (this.options.session()?.credential !== session.credential || this.options.session()?.accountId !== session.accountId)
         throw Error('Your account changed. Reopen Chat.');
       const response = await (this.options.fetch ?? fetch)(new URL(path, this.options.apiUrl), {
@@ -100,6 +101,7 @@ export class ChatService {
       const current = this.options.session();
       if (current?.accountId !== session.accountId || current?.credential !== session.credential)
         throw Error('Your account changed. Reopen Chat.');
+      if (allowMissing && response.status === 404) return null;
       if (!response.ok) throw Error(typeof result?.error === 'string' ? result.error.slice(0, 500) : `Chat request failed (${response.status}). Try again.`);
       return result;
     };
@@ -147,6 +149,7 @@ export class ChatService {
       case 'chatAccept': result = await request(`/api/connections/${input.id}/accept`, 'POST'); break;
       case 'chatDecline': result = await request(`/api/connections/${input.id}/decline`, 'POST'); break;
       case 'chatRemove': result = await request(`/api/connections/${input.id}`, 'DELETE'); break;
+      case 'chatFindPerson': result = await request(person, 'GET', undefined, true); break;
       case 'chatProfile': {
         result = await request(person);
         if (input.id && parseChatResponse(PublicProfileSchema, result).id !== input.id) throw Error('This handle now belongs to someone else.');

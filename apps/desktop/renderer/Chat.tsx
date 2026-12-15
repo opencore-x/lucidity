@@ -7,7 +7,8 @@ import { api, errorText } from './api';
 import { PersonAvatar, PersonButton } from './PersonButton';
 import { Modal, IconButton } from './ui';
 import { useDesktopCommands } from './useDesktopCommands';
-import { ChatContacts, ChatProfile, ChatReport } from './ChatPeople';
+import { ChatProfile, ChatReport } from './ChatPeople';
+import { NewChat } from './NewChat';
 import { ChatGroup, GroupAvatar } from './ChatGroup';
 import { ChatLucidStatus, ChatTask } from './ChatMessageDetails';
 import { ComposerFrame } from './ComposerFrame';
@@ -22,8 +23,10 @@ export function Chat({ accountId, active, onCode, onUnread, onOpenProject }: { o
   const [store] = useState(() => new ChatStateStore(accountId, api, localStorage));
   const state = useSyncExternalStore(store.subscribe, store.getSnapshot);
   const [selected, setSelected] = useState(''), [query, setQuery] = useState('');
-  const [groupSheet, setGroupSheet] = useState<'create' | 'members'>();
+  const [groupSheet, setGroupSheet] = useState(false);
   const [contacts, setContacts] = useState(false), [person, setPerson] = useState<ParticipantIdentity>();
+  const contactsOpener = useRef<HTMLElement | null>(null);
+  const showNewChat = (event: React.MouseEvent<HTMLButtonElement>) => { contactsOpener.current = event.currentTarget; setContacts(true); };
   const search = useRef<HTMLInputElement>(null), detailOpener = useRef<HTMLElement | null>(null);
   const profileOpener = useRef<HTMLElement | null>(null);
   const [task, setTask] = useState<MessageWithAuthor>(), [focusRequest, requestFocus] = useState<'task' | 'profile' | 'search' | null>(null);
@@ -49,11 +52,11 @@ export function Chat({ accountId, active, onCode, onUnread, onOpenProject }: { o
   });
   const conversation = state.conversations?.find(row => row.id === selected);
   const selectedGroup = conversation?.kind === 'group' ? conversation : undefined;
-  useEffect(() => { if (groupSheet === 'members' && !selectedGroup) setGroupSheet(undefined); }, [groupSheet, selectedGroup]);
+  useEffect(() => { if (groupSheet && !selectedGroup) setGroupSheet(false); }, [groupSheet, selectedGroup]);
   const tip = useChatComposerTip(active && !!conversation && !state.drafts[selected]?.text && !contacts && !person && !task &&
     !!state.threads[selected]?.safety?.canMessage && !state.threads[selected]?.error);
   const select = (row: HumanConversationSummary) => { setPerson(undefined); setTask(undefined); setSelected(row.id); void store.load(row.id); };
-  const opened = async (id: string) => { await store.refresh(); setTask(undefined); setSelected(id); void store.load(id); setContacts(false); setGroupSheet(undefined); setPerson(undefined); };
+  const opened = async (id: string) => { await store.refresh(); setTask(undefined); setSelected(id); void store.load(id); setContacts(false); setGroupSheet(false); setPerson(undefined); };
   const rows = state.conversations?.filter(row => (row.kind === 'group'
     ? [row.title, ...row.members.map(member => member.name)].join(' ')
     : `${row.otherUser.name} ${row.otherUser.handle ?? ''}`).toLowerCase().includes(query.toLowerCase()));
@@ -62,25 +65,25 @@ export function Chat({ accountId, active, onCode, onUnread, onOpenProject }: { o
       <div className="file-filter chat-search"><Search size={14} aria-hidden="true" /><input ref={search} aria-label="Search conversations" placeholder="Search conversations" value={query} onChange={event => setQuery(event.target.value)} />
         <IconButton label="Clear conversation search" disabled={!query} onClick={() => { setQuery(''); search.current?.focus(); }}><X size={14} /></IconButton>
         <IconButton label="Refresh conversations" onClick={() => void store.refresh()}><RefreshCw size={14} /></IconButton>
-        <IconButton label="New chat" onClick={() => setContacts(true)}><Plus size={15} /></IconButton></div>
+        <IconButton label="New chat" onClick={showNewChat}><Plus size={15} /></IconButton></div>
       {state.error && <div className="chat-error" role="alert">{state.error}<button onClick={() => void store.refresh()}>Try again</button></div>}
       {!state.conversations && !state.error && <p className="social-empty" role="status">Loading conversations…</p>}
-      {rows?.length === 0 && <div className="social-empty"><p>{query ? 'No matching conversations.' : 'Your conversations start here.'}</p>{!query && <button onClick={() => setContacts(true)}>Find a colleague</button>}</div>}
+      {rows?.length === 0 && <div className="social-empty"><p>{query ? 'No matching conversations.' : 'Your conversations start here.'}</p>{!query && <button onClick={showNewChat}>Find a colleague</button>}</div>}
       <div className="chat-conversations">{rows?.map(row => <button key={row.id} className={`chat-conversation ${row.id === selected ? 'selected' : ''}`} onClick={() => select(row)} aria-current={row.id === selected ? 'true' : undefined}>
         {row.kind === 'group' ? <GroupAvatar /> : <PersonAvatar person={row.otherUser} />}<span className="chat-conversation-copy"><span className="chat-conversation-heading"><strong>{row.kind === 'group' ? row.title : row.otherUser.name}</strong><time>{row.lastMessage ? listTime(row.lastMessage.createdAt) : ''}</time></span>
           <span className="chat-preview-row"><span className="chat-preview">{row.lastMessage?.senderKind === 'agent' ? 'AI · ' : row.lastMessage?.senderUserId === state.me?.id ? 'You: ' : row.kind === 'group' && row.lastMessage ? `${row.members.find(member => member.id === row.lastMessage?.senderUserId)?.name ?? 'Former member'}: ` : ''}{row.lastMessage?.content ?? 'Say hello'}</span>
             {row.unreadCount > 0 && <span className="chat-unread" aria-label={`${row.unreadCount} unread messages`}>{row.unreadCount > 99 ? '99+' : row.unreadCount}</span>}</span></span>
       </button>)}</div>
-      <footer><button onClick={() => setContacts(true)}>Contacts & requests</button></footer>
+      <footer><button onClick={showNewChat}>Contacts & requests</button></footer>
     </aside>
-    {conversation ? <ChatThread key={`${conversation.id}:${selectedGroup?.joinedVersion ?? 0}`} onMembers={() => setGroupSheet('members')} conversation={conversation} state={state} store={store} active={active} detailOpen={!!task || !!person} tip={tip} onCode={onCode} onBack={() => { setTask(undefined); setSelected(''); }} onTask={(message, opener) => { setPerson(undefined); detailOpener.current = opener; setTask({ ...message }); }} onProfile={openProfile} />
-      : <main className="chat-welcome"><button onClick={() => setContacts(true)}><Plus size={15} aria-hidden="true" />New chat</button></main>}
+    {conversation ? <ChatThread key={`${conversation.id}:${selectedGroup?.joinedVersion ?? 0}`} onMembers={() => setGroupSheet(true)} conversation={conversation} state={state} store={store} active={active} detailOpen={!!task || !!person} tip={tip} onCode={onCode} onBack={() => { setTask(undefined); setSelected(''); }} onTask={(message, opener) => { setPerson(undefined); detailOpener.current = opener; setTask({ ...message }); }} onProfile={openProfile} />
+      : <main className="chat-welcome"><button onClick={showNewChat}><Plus size={15} aria-hidden="true" />New chat</button></main>}
     {task && <ChatTask key={task.id} accountId={accountId} message={task} onClose={closeTask} />}
-    {contacts && <ChatContacts onGroup={() => { setContacts(false); setGroupSheet('create'); }} onClose={() => setContacts(false)} onOpen={opened} onProfile={value => { setContacts(false); openProfile(value); }} />}
-    {(groupSheet === 'create' || (groupSheet === 'members' && selectedGroup)) && <ChatGroup group={groupSheet === 'members' ? selectedGroup : undefined}
-      onClose={() => setGroupSheet(undefined)} onOpen={opened}
+    {contacts && <NewChat opener={contactsOpener} onClose={() => setContacts(false)} onOpen={opened}
+      onProfile={value => { setContacts(false); openProfile(value); profileOpener.current = contactsOpener.current; }} />}
+    {groupSheet && selectedGroup && <ChatGroup group={selectedGroup} onClose={() => setGroupSheet(false)}
       onChange={async () => { await store.refresh(); if (selected) void store.load(selected); }}
-      onLeave={() => { store.forgetGroup(selected); setSelected(''); setGroupSheet(undefined); requestFocus('search'); void store.refresh(); }} />}
+      onLeave={() => { store.forgetGroup(selected); setSelected(''); setGroupSheet(false); requestFocus('search'); void store.refresh(); }} />}
     {person && <ChatProfile onOpenProject={onOpenProject} key={person.id} person={person} onClose={closeProfile} onOpen={opened} onChanged={() => { void store.refresh(); if (selected) void store.load(selected); }} />}
   </div>;
 }
