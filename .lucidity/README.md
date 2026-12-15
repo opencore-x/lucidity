@@ -4,4 +4,6 @@ Files that belong to the Lucidity product itself and are safe to commit and shar
 
 This is not the same as `~/.lucidity/` in a user's home directory, which holds one computer's runtime data (worktrees, incident bundles, diagnostics).
 
-- [orchestration.md](orchestration.md): how an orchestrator agent delegates to worktree agents, reviews and merges.
+This repository uses Lucidity's [built-in delegation guidance](../apps/daemon/src/coding/delegationGuidance.ts). The folder alone leaves those defaults active. Adding `orchestration.md` here replaces them with a prompt to read that file.
+
+Keep project-specific build and release rules in the [development workflow](../docs/development-workflow.md).

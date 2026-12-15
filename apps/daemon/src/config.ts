@@ -1,3 +1,4 @@
+import { effectiveModelLoadouts, legacyModelFields, normalizeModelLoadoutPatch } from './models/loadouts.js';
 import { resolveSessionRetention, type SessionRetention } from '@lucidity/runtime';
 import { homedir, hostname } from 'node:os';
 import { dirname, join } from 'node:path';
@@ -15,9 +16,11 @@ import {
   DEFAULT_SPEECH_MODEL,
   SpeechModelIdSchema,
   ModelDefaultsSchema,
+  ModelLoadoutsSchema,
   EFFORT_LEVELS,
   type AgentMode,
   type ModelDefaults,
+  type ModelLoadouts,
   type DaemonConfigView,
   type DaemonConfigPatch,
 } from '@lucidity/shared';
@@ -106,6 +109,7 @@ export interface DaemonConfig {
   codeEffort: EffortLevel;
   /** Per-provider default model and effort. Unset parts use the latest Sonnet (Claude) or Sol (Codex) at high effort. */
   modelDefaults?: ModelDefaults;
+  modelLoadouts?: ModelLoadouts;
   /** Optional IANA timezone for scheduling (e.g. `Asia/Kolkata`). Default: system tz. */
   timezone?: string;
   /** Optional long-lived token from `claude setup-token` for headless hosts. */
@@ -388,6 +392,7 @@ export function loadConfig(configPath: string = CONFIG_PATH): DaemonConfig {
     codeModel,
     codeEffort,
     modelDefaults: parseModelDefaults(obj['modelDefaults']),
+    modelLoadouts: obj['modelLoadouts'] === undefined ? undefined : ModelLoadoutsSchema.parse(obj['modelLoadouts']),
     timezone,
     oauthToken,
     delivery,
@@ -424,6 +429,7 @@ const EDITABLE_KEYS = [
   'codeModel',
   'codeEffort',
   'modelDefaults',
+  'modelLoadouts',
   'reflect',
   'allowInPlace',
   'briefingTime',
@@ -443,16 +449,13 @@ const EDITABLE_KEYS = [
  * `hasOauthToken` presence bit does).
  */
 export function configView(config: DaemonConfig): DaemonConfigView {
+  const modelLoadouts = effectiveModelLoadouts(config);
   return {
     sttModel: config.sttModel ?? DEFAULT_SPEECH_MODEL,
-    chatProvider: config.chatProvider ?? 'claude',
-    codeProvider: config.codeProvider ?? 'claude',
     backgroundFallback: true,
-    chatModel: config.chatModel,
-    chatEffort: config.chatEffort,
-    codeModel: config.codeModel,
-    codeEffort: config.codeEffort,
+    ...legacyModelFields(modelLoadouts),
     modelDefaults: config.modelDefaults ?? {},
+    modelLoadouts,
     reflect: config.reflect,
     allowInPlace: config.allowInPlace,
     briefingTime: config.briefingTime,
@@ -658,6 +661,7 @@ export function applyPatchInMemory(
   if (patch.codeModel !== undefined) config.codeModel = patch.codeModel;
   if (patch.codeEffort !== undefined) config.codeEffort = patch.codeEffort;
   if (patch.modelDefaults !== undefined) config.modelDefaults = patch.modelDefaults;
+  if (patch.modelLoadouts !== undefined) config.modelLoadouts = patch.modelLoadouts;
   if (patch.reflect !== undefined) config.reflect = patch.reflect;
   if (patch.allowInPlace !== undefined)
     config.allowInPlace = patch.allowInPlace;
@@ -708,16 +712,18 @@ export function normalizeProviderPatch(
   config: DaemonConfig,
   patch: DaemonConfigPatch,
 ): DaemonConfigPatch {
+  const view = legacyModelFields(effectiveModelLoadouts(config));
   const next = { ...patch };
   for (const role of ['chat', 'code'] as const) {
     const provider = next[`${role}Provider`];
-    if (provider && provider !== (config[`${role}Provider`] ?? 'claude')) {
+    if (provider && provider !== view[`${role}Provider`]) {
       next[`${role}Model`] ??= 'default';
       next[`${role}Effort`] ??= 'auto';
     }
   }
-  validateProviderEfforts({ ...config, ...next });
-  return next;
+  const normalized = normalizeModelLoadoutPatch(config, next);
+  validateProviderEfforts({ ...view, ...normalized });
+  return normalized;
 }
 
 function validateProviderEfforts(

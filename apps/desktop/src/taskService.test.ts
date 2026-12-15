@@ -44,3 +44,18 @@ test('task edits do not inject defaults or accept arbitrary fields', async () =>
   assert.deepEqual(body, { title: 'New title' });
   await assert.rejects(service.call('taskUpdate', { id, changes: { userId: id } }));
 });
+
+test('task activity validates pages and sends opaque cursors only to the task endpoint', async () => {
+  const urls: URL[] = [];
+  let page: unknown = { events: [], nextCursor: 'previous page' };
+  const service = new TaskService({ apiUrl: 'https://fixture.invalid', session: () => ({ accountId: id, credential: 'secret' }),
+    fetch: async url => { urls.push(url as URL); return Response.json(page); } });
+  assert.deepEqual(await service.call('taskActivity', { id, cursor: 'opaque&limit=100' }), page);
+  assert.equal(urls[0].pathname, `/api/tasks/${id}/activity`);
+  assert.deepEqual([...urls[0].searchParams], [['limit', '50'], ['cursor', 'opaque&limit=100']]);
+  await assert.rejects(service.call('taskActivity', { id, cursor: 'a'.repeat(501) }));
+  await assert.rejects(service.call('taskActivity', { id, url: '/other' }));
+  assert.equal(urls.length, 1);
+  page = { events: [{ id }], nextCursor: null };
+  await assert.rejects(service.call('taskActivity', { id }));
+});

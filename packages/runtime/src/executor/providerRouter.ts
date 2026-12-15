@@ -5,7 +5,9 @@ import type {
   ExecutorStreamEvent,
 } from './types.js';
 import { providerFailure } from './health.js';
-import { findAgentModel, unavailableModelMessage } from '@lucidity/shared';
+import { findAgentModel, latestInFamily, unavailableModelMessage, type ModelSlot } from '@lucidity/shared';
+import { ProviderError } from './providerError.js';
+import type { ProviderMove } from './fallback.js';
 
 const PREFIX = 'lucidity-session:';
 class ModelSelectionError extends Error {}
@@ -55,24 +57,41 @@ export class ProviderRouter implements AgentExecutor {
     },
     private readonly options: {
       fallbackContext?: (input: ExecutorRunInput) => string | undefined;
+      loadout?: () => ModelSlot[];
+      onFallback?: (move: ProviderMove | null) => void;
     } = {},
   ) {}
 
-  private resolve(input: ExecutorRunInput) {
+  private loadout(input: ExecutorRunInput) {
+    if (input.resume) return undefined;
+    const slots = this.options.loadout?.();
+    if (!slots?.length) return undefined;
+    const provider = input.provider ?? input.modelPreferences?.provider;
+    if (provider) {
+      return [slots.find(slot => slot.provider === provider)
+        ?? { provider, selection: 'model', model: 'default', effort: 'auto' } satisfies ModelSlot];
+    }
+    return input.model || input.automaticFallback === false ? slots.slice(0, 1) : slots;
+  }
+
+  private resolve(input: ExecutorRunInput, slot?: ModelSlot) {
     const defaults = this.defaults();
     const session = input.resume ? decodeSession(input.resume) : undefined;
-    const provider = session?.provider ?? input.provider ?? defaults.provider;
+    const provider = session?.provider ?? input.provider ?? slot?.provider ?? defaults.provider;
     const switched = provider !== defaults.provider;
     // Never pass the newly selected provider's model alias into an existing other-provider thread.
     const scoped = input.modelPreferences?.provider === provider ? input.modelPreferences : undefined;
-    const model = scoped?.model ?? (switched ? session?.model : (input.model ?? defaults.model));
-    const effort = scoped?.effort ?? (switched ? session?.effort : (input.effort ?? defaults.effort));
+    const keepSessionSettings = (this.options.loadout && session) || (!slot && switched);
+    const model = scoped?.model ?? (keepSessionSettings ? session?.model : input.model ?? slot?.model ?? defaults.model);
+    const effort = scoped?.effort ?? (keepSessionSettings ? session?.effort : input.effort ?? slot?.effort ?? defaults.effort);
     const provenance = {
       provider: session ? 'session-affinity' : input.provider ? 'request-override' : 'role-default',
-      model: scoped?.model !== undefined ? 'workspace-override' : switched ? (session?.model ? 'session-setting' : 'provider-default')
-        : input.model !== undefined ? 'request-override' : defaults.model !== undefined ? 'role-default' : 'provider-default',
-      effort: scoped?.effort !== undefined ? 'workspace-override' : switched ? (session?.effort ? 'session-setting' : 'provider-default')
-        : input.effort !== undefined ? 'request-override' : defaults.effort !== undefined ? 'role-default' : 'provider-default',
+      model: scoped?.model !== undefined ? 'workspace-override'
+        : keepSessionSettings ? (session?.model ? 'session-setting' : 'provider-default')
+        : input.model !== undefined ? 'request-override' : (slot || defaults.model !== undefined) ? 'role-default' : 'provider-default',
+      effort: scoped?.effort !== undefined ? 'workspace-override'
+        : keepSessionSettings ? (session?.effort ? 'session-setting' : 'provider-default')
+        : input.effort !== undefined ? 'request-override' : (slot || defaults.effort !== undefined) ? 'role-default' : 'provider-default',
     };
     const boundInput = this.providers[provider].bindInput?.({ ...input, accountId: session ? (session.accountId ?? 'current') : input.accountId, resume: session?.id });
     return {
@@ -96,31 +115,47 @@ export class ProviderRouter implements AgentExecutor {
 
   /** Configuration resolution only. Provider defaults/aliases are not runtime confirmation. */
   executionSettings(input: ExecutorRunInput): import('@lucidity/shared').AgentExecutionSettings {
-    return this.resolve(input).settings;
+    return this.resolve(input, this.loadout(input)?.[0]).settings;
   }
 
-  private async prepare(input: ExecutorRunInput) {
-    const resolved = this.resolve(input);
+  private async prepare(input: ExecutorRunInput, slot?: ModelSlot) {
+    const resolved = this.resolve(input, slot);
     const executor = this.providers[resolved.provider];
-    if (executor.models) {
+    // Older session handles sometimes only stored "default". Let the native resume
+    // restore those settings instead of applying today's catalog recommendation.
+    const scopedModel = input.modelPreferences?.provider === resolved.provider ? input.modelPreferences.model : undefined;
+    const nativeResume = this.options.loadout && input.resume && scopedModel === undefined &&
+      (!resolved.model || resolved.model === 'default');
+    if (executor.models && !nativeResume) {
       const models = await executor.models(resolved.input);
       input.signal?.throwIfAborted();
-      const selected = findAgentModel(models, resolved.model);
-      if (!selected) throw new ModelSelectionError(unavailableModelMessage(resolved.model));
-      if (resolved.input.effort && !selected.efforts.includes(resolved.input.effort))
-        throw new ModelSelectionError('The saved effort is unavailable for this model. Choose automatic effort in settings.');
-      if (!resolved.model || resolved.model === 'default') {
-        // Resolve again for every turn, including resumes, while retaining the
-        // automatic preference in Lucidity's session reference.
+      const family = slot?.selection === 'family' && !input.model && scopedModel === undefined;
+      const selected = family ? latestInFamily(models, slot.model) : findAgentModel(models, resolved.model);
+      if (!selected) {
+        const message = input.resume && this.options.loadout
+          ? 'The model for this conversation is unavailable. Start a new conversation to use your current loadout.'
+          : family ? `No ${slot.model} model is available in this account’s catalog.` : unavailableModelMessage(resolved.model);
+        throw slot ? new ProviderError(message, { kind: 'model_unavailable', provider: slot.provider }) : new ModelSelectionError(message);
+      }
+      if (resolved.input.effort && !selected.efforts.includes(resolved.input.effort)) {
+        if (!family) throw new ModelSelectionError('The saved effort is unavailable for this model. Choose automatic effort in settings.');
+        resolved.input.effort = undefined;
+        resolved.settings = { ...resolved.settings, effort: null };
+      }
+      if (slot || !resolved.model || resolved.model === 'default') {
         resolved.input.model = selected.resolvedId ?? selected.id;
-        // A catalog that carries the user's default (saved, or the latest of their default family) says so.
-        const chosen = selected.defaultSource !== undefined;
+        const automatic = !resolved.model || resolved.model === 'default';
+        const chosen = automatic && selected.defaultSource !== undefined;
         resolved.settings = { ...resolved.settings, model: resolved.input.model,
-          provenance: { ...resolved.settings.provenance, model: chosen ? 'user-default' : 'provider-catalog-default' } };
+          provenance: { ...resolved.settings.provenance, ...(automatic ? { model: chosen ? 'user-default' : 'provider-catalog-default' } : {}) } };
         if (chosen && !resolved.input.effort && selected.defaultEffort && selected.efforts.includes(selected.defaultEffort)) {
           resolved.input.effort = selected.defaultEffort;
           resolved.settings = { ...resolved.settings, effort: selected.defaultEffort,
             provenance: { ...resolved.settings.provenance, effort: 'user-default' } };
+        }
+        if (slot) {
+          resolved.model = resolved.input.model;
+          resolved.effort = resolved.input.effort;
         }
       }
     }
@@ -128,12 +163,19 @@ export class ProviderRouter implements AgentExecutor {
   }
 
   withOwnership<T>(input: ExecutorRunInput, action: () => Promise<T>): Promise<T> {
-    const r = this.resolve(input);
+    const r = this.resolve(input, this.loadout(input)?.[0]);
     const executor = this.providers[r.provider];
     return executor.withOwnership ? executor.withOwnership(r.input, action) : action();
   }
 
   async run(input: ExecutorRunInput) {
+    const slots = this.loadout(input);
+    if (slots) {
+      for await (const event of this.runLoadout(input, slots, !input.noTools)) {
+        if (event.type === 'done') return event;
+      }
+      throw new Error('The provider ended without a final result.');
+    }
     // Observe tool/output events before retrying a call that can perform actions.
     const initial = this.resolve(input);
     input = { ...input, accountId: initial.input.accountId,
@@ -154,8 +196,8 @@ export class ProviderRouter implements AgentExecutor {
     }
   }
 
-  private async runOn(input: ExecutorRunInput) {
-    const r = await this.prepare(input);
+  private async runOn(input: ExecutorRunInput, slot?: ModelSlot) {
+    const r = await this.prepare(input, slot);
     input.onExecutionSettings?.({ stage: 'resolved', settings: r.settings });
     const result = await this.providers[r.provider].run(r.input);
     return {
@@ -175,6 +217,11 @@ export class ProviderRouter implements AgentExecutor {
   async *runStream(
     input: ExecutorRunInput,
   ): AsyncIterable<ExecutorStreamEvent> {
+    const slots = this.loadout(input);
+    if (slots) {
+      yield* this.runLoadout(input, slots, true);
+      return;
+    }
     let progressed = false;
     let accepted = false;
     const initial = this.resolve(input);
@@ -208,10 +255,71 @@ export class ProviderRouter implements AgentExecutor {
       this.providers[other].allowsAutomaticFallback?.({ ...input, accountId: undefined, resume: undefined }) !== false;
   }
 
+  private async *runLoadout(input: ExecutorRunInput, slots: ModelSlot[], stream: boolean): AsyncIterable<ExecutorStreamEvent> {
+    const first = slots[0]!;
+    const failures: string[] = [];
+    const unavailableProviders = new Map<AgentProvider, 'login' | 'allowance' | 'connection'>();
+    for (const slot of slots) {
+      input.signal?.throwIfAborted();
+      const adapter = this.providers[slot.provider];
+      const crossed = slot.provider !== first.provider;
+      const candidate = crossed ? { ...input, accountId: undefined, sessionId: undefined } : input;
+      if (crossed && (this.providers[first.provider].allowsAutomaticFallback?.(input) === false ||
+        adapter.allowsAutomaticFallback?.(candidate) === false)) continue;
+      if (unavailableProviders.has(slot.provider)) continue;
+
+      let progressed = false;
+      let accepted = false;
+      let session: Extract<ExecutorStreamEvent, { type: 'session' }> | undefined;
+      try {
+        const attempt = { ...candidate, automaticFallback: false,
+          onRecovery: input.onRecovery ? (ref: import('./types.js').ProviderRunRef) => { accepted = true; input.onRecovery!(ref); } : undefined,
+          onApproval: input.onApproval ? (approval: import('./types.js').ExecutorApproval) => {
+            progressed = true;
+            return input.onApproval!(approval);
+          } : undefined,
+        };
+        const events = stream && adapter.runStream ? this.streamOn(attempt, slot) : this.singleResult(attempt, slot);
+        for await (const event of events) {
+          if (event.type === 'session' && !progressed) { session = event; continue; }
+          progressed = true;
+          if (session) { yield session; session = undefined; }
+          if (event.type === 'done') {
+            const reason = unavailableProviders.get(first.provider);
+            this.options.onFallback?.(crossed && (reason === 'login' || reason === 'allowance')
+              ? { from: first.provider, to: slot.provider, reason } : null);
+          }
+          yield event;
+        }
+        return;
+      } catch (error) {
+        const unavailable = providerFailure(error)?.problem;
+        const accountUnavailable = unavailable === 'login' || unavailable === 'allowance';
+        const kind = error instanceof ProviderError ? error.kind : undefined;
+        const retired = kind === 'model_unavailable';
+        const connection = kind === 'busy' || kind === 'connection' ||
+          (error instanceof Error && /CLI not found|ECONNREFUSED|ECONNRESET|ENOTFOUND|ETIMEDOUT|service unavailable/i.test(error.message));
+        if (progressed || input.signal?.aborted || (!accountUnavailable && !retired && !connection)
+          || (accepted && (!accountUnavailable || !(error instanceof ProviderError)))) throw error;
+        if (slots.length === 1) throw error;
+        if (accountUnavailable || connection) unavailableProviders.set(slot.provider, accountUnavailable ? unavailable : 'connection');
+        const provider = slot.provider === 'claude' ? 'Claude' : 'Codex';
+        const reason = accountUnavailable ? (unavailable === 'login' ? 'sign in required' : 'usage limit reached')
+          : retired ? 'model unavailable' : 'provider unavailable';
+        failures.push(`${provider} · ${slot.model}: ${reason}`);
+      }
+    }
+    throw new Error(`No model in this loadout could start. Open Settings → Default models or AI accounts, then retry. ${failures.join('; ')}.`);
+  }
+
+  private async *singleResult(input: ExecutorRunInput, slot: ModelSlot) {
+    yield { type: 'done' as const, ...await this.runOn(input, slot) };
+  }
+
   private fallbackInput(input: ExecutorRunInput, from: AgentProvider, error: unknown, progressed: boolean): ExecutorRunInput | undefined {
     const session = input.resume ? decodeSession(input.resume) : undefined;
     if (this.providers[from].allowsAutomaticFallback?.({ ...input, accountId: session?.accountId ?? (session ? 'current' : input.accountId) }) === false) return;
-    if (error instanceof ModelSelectionError || input.automaticFallback === false || input.signal?.aborted || progressed ||
+    if (this.options.loadout || error instanceof ModelSelectionError || input.automaticFallback === false || input.signal?.aborted || progressed ||
       (error instanceof Error && error.name === 'AbortError')) return;
     const message = error instanceof Error ? error.message : String(error);
     if (!providerFailure(error) &&
@@ -229,8 +337,8 @@ export class ProviderRouter implements AgentExecutor {
         : input.userPrompt };
   }
 
-  private async *streamOn(input: ExecutorRunInput): AsyncIterable<ExecutorStreamEvent> {
-    const r = await this.prepare(input);
+  private async *streamOn(input: ExecutorRunInput, slot?: ModelSlot): AsyncIterable<ExecutorStreamEvent> {
+    const r = await this.prepare(input, slot);
     const executor = this.providers[r.provider];
     input.onExecutionSettings?.({ stage: 'resolved', settings: r.settings });
     if (!executor.runStream) throw new Error('This provider cannot stream.');

@@ -1,5 +1,6 @@
 import { ProviderAccountCommandSchema, ProviderAccountsViewSchema, type ProviderAccountCommand, type ProviderAccountsView } from '@lucidity/shared';
 import { z } from 'zod';
+import { isDeepStrictEqual } from 'node:util';
 import { uuidv7 } from 'uuidv7';
 import {
   ConfigResponseSchema, AgentModelOptionSchema, DaemonConfigPatchSchema, DaemonConfigViewSchema,
@@ -83,6 +84,10 @@ export class ComputerSettingsService {
     if (write) {
       const args = input as ComputerSettingsRequests['saveComputerSettings']['input'];
       if (!Object.keys(args.patch).length) throw Error('No settings changed.');
+      if (args.patch.modelLoadouts && (!result.config.modelLoadouts ||
+        (this.connection.view.presence?.relay && !this.connection.view.presence.relay.configFields?.includes('modelLoadouts')))) {
+        throw Error('Update Lucidity on your computer and relay to edit model loadouts.');
+      }
       // Only compare edited fields; unrelated phone edits can safely coexist with this draft.
       for (const field of Object.keys(args.patch) as (keyof DaemonConfigPatch)[]) {
         if (field === 'capabilities') {
@@ -90,7 +95,7 @@ export class ComputerSettingsService {
             if ((args.expected.capabilities[capability] ?? false) !== (result.config.capabilities[capability] ?? false))
               throw Error('Computer settings changed on another device. Reload settings before saving.');
           }
-        } else if (args.expected[field] !== result.config[field]) {
+        } else if (!isDeepStrictEqual(args.expected[field], result.config[field])) {
           throw Error('Computer settings changed on another device. Reload settings before saving.');
         }
       }
@@ -102,12 +107,14 @@ export class ComputerSettingsService {
           const matches = (Object.keys(args.patch) as (keyof DaemonConfigPatch)[]).every(field => field === 'capabilities'
             ? Object.entries(args.patch.capabilities ?? {}).every(([capability, value]) =>
               (saved.config.capabilities[capability as keyof typeof saved.config.capabilities] ?? false) === value)
-            : JSON.stringify(saved.config[field]) === JSON.stringify(args.patch[field]));
+            : isDeepStrictEqual(saved.config[field], args.patch[field]));
           if (matches) result = saved;
           return matches;
         }, 'The computer settings weren’t saved. Try again.');
       }
-      // An older relay drops fields it does not know, so the write succeeds and changes nothing.
+      // An older relay can drop unknown settings fields and still return a successful response.
+      if (args.patch.modelLoadouts && !isDeepStrictEqual(result.config.modelLoadouts, args.patch.modelLoadouts))
+        throw Error('The model loadout was not saved. Update Lucidity on your computer and relay.');
       if (args.patch.batchInstructions !== undefined && result.config.batchInstructions !== args.patch.batchInstructions)
         throw Error('The batch instructions were not saved. The relay or your computer needs a Lucidity update first.');
     }

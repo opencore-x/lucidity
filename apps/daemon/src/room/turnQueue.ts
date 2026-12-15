@@ -506,6 +506,8 @@ export class DurableTurnQueue {
       if (!activeId || !this.deps.steer)
         throw new Error('There is no active turn to influence.');
       const active = this.entries.get(activeId);
+      if (active?.request.kind === 'code' && active.request.agentContinuationOf)
+        throw new Error('An agent reply is running. Your message will stay queued for its own turn.');
       if (
         active
           ? turnLane(active.request) !== turnLane(entry.request) ||

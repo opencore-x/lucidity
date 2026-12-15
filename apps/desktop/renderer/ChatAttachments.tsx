@@ -4,6 +4,7 @@ import type { ChatAttachment } from '@lucidity/shared';
 import { api, errorText } from './api';
 import { Modal } from './ui';
 import { ImageHoverPreview } from './ImageHoverPreview';
+import { ChatImageDialog } from './ChatImageDialog';
 
 export function ChatAttachments({
   workspaceId,
@@ -44,6 +45,7 @@ function Attachment({
     [details, setDetails] = useState(false),
     [failedAction, setFailedAction] = useState<'open' | 'save'>('open');
   const pending = useRef<Promise<string> | undefined>(undefined);
+  const opener = useRef<HTMLButtonElement>(null);
   const active = useRef(true);
   useEffect(() => {
     active.current = true;
@@ -107,6 +109,7 @@ function Attachment({
   const Icon = image ? FileImage : video ? Film : FileText;
   const chip = (
     <button
+      ref={opener}
       className="message-image-open chat-attachment-open"
       disabled={!!attachment.deleted || busy}
       aria-busy={busy}
@@ -149,15 +152,15 @@ function Attachment({
         <p className="attachment-status-name">{attachment.name}</p>
         <p>{needsUpdate ? 'Update Lucidity on the computer holding this file, then check again to open or save it.' : error}</p>
       </Modal>}
-      {expanded && url && (
+      {expanded && url && (image ? (
+        <ChatImageDialog name={attachment.name} src={url} opener={opener} onClose={() => setExpanded(false)} />
+      ) : (
         <Modal
           title={attachment.name}
           className="message-image-modal"
           onClose={() => setExpanded(false)}
         >
-          {image ? (
-            <img src={url} alt={attachment.name} />
-          ) : video ? (
+          {video ? (
             <video controls src={url} style={{ maxWidth: '100%', maxHeight: '75vh' }} />
           ) : (
             <iframe
@@ -168,7 +171,7 @@ function Attachment({
             />
           )}
         </Modal>
-      )}
+      ))}
     </div>
   );
 }

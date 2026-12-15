@@ -1,3 +1,4 @@
+import { withSpokenReplyNudge } from '@lucidity/shared';
 import type { ProviderAccountCommand, ProviderAccountsView } from '@lucidity/shared';
 import { diskFailure } from '../diskSpace.js';
 import type { AttachmentStore } from '../attachments/store.js';
@@ -12,7 +13,7 @@ import { CodingActivityTracker } from './codingActivity.js';
 import { computerId, computerRuntime } from './computer.js';
 import { DurableTurnQueue } from './turnQueue.js';
 import { WorkPausedError, type WorkAdmission } from '../updates/admission.js';
-import type { AgentControls } from '../agentControls.js';
+import { STEER_UNAVAILABLE, type AgentControls } from '../agentControls.js';
 import type { AgentProvider, ExecutorModel } from '@lucidity/runtime';
 import { WebSocket } from 'ws';
 import {
@@ -467,7 +468,7 @@ async function dispatchParsedRequest(req: HarnessRequest, deps: DispatchDeps): P
   ) {
     let provider: AgentProvider | undefined;
     try {
-      provider = req.kind === 'ask' && req.dayPlan ? deps.runtime().defaults.code :
+      provider = req.kind === 'ask' && req.dayPlan && !deps.runtime().features.includes('model-loadouts') ? deps.runtime().defaults.code :
         'resume' in req && req.resume
           ? decodeSession(req.resume).provider
           : 'provider' in req
@@ -564,9 +565,13 @@ async function dispatchParsedRequest(req: HarnessRequest, deps: DispatchDeps): P
     }
     const result = deps.controls
       ? await deps.controls.once(req.id, JSON.stringify(req), async () => {
-          if (control.kind === 'steer')
+          if (control.kind === 'steer') {
+            // A linked turn can only act within the original exchange. Let the
+            // composer deliver the person's instruction in its own turn instead.
+            const target = deps.turnLogs.runtime.command(control.targetId);
+            if (target?.kind === 'code' && target.agentContinuationOf) throw new Error(STEER_UNAVAILABLE);
             await deps.controls!.steer(control.targetId, steering!.prompt, steering!.images, control.id);
-          else
+          } else
             deps.controls!.approve(
               control.targetId,
               control.approvalId,
@@ -833,6 +838,7 @@ async function dispatchParsedRequest(req: HarnessRequest, deps: DispatchDeps): P
             : '',
         ].filter(Boolean).join('\n\n');
         const base = {
+          spoken: req.prompt.endsWith(withSpokenReplyNudge('')),
           ...(structured ? { user: { name: '' } } : await askContext(req.prompt)),
           prompt: `${req.handoff && !req.resume && !structured
             ? handoffPrompt(req.prompt, req.handoff, { coding: false })
@@ -1125,6 +1131,7 @@ async function dispatchParsedRequest(req: HarnessRequest, deps: DispatchDeps): P
 }
 
 export interface RoomClientOptions {
+  modelLoadouts?: boolean;
   workspaceIO?: (command: WorkspaceIOCommand) => Promise<unknown>;
   memoryContext?: (query?: string) => Promise<string | undefined>;
   recallService?: RecallBackend;
@@ -1545,6 +1552,7 @@ export function startRoomClient(opts: RoomClientOptions): RoomClientHandle {
     sendRaw,
     ready: opts.models && opts.providerHealth && opts.onProviderHealth ? (request) => {
       const runtime = computerRuntime(opts);
+      if (opts.modelLoadouts && !request.resume && !request.provider) return true;
       try {
         const provider = request.kind === 'ask' && request.dayPlan ? runtime.defaults.code
           : request.resume ? decodeSession(request.resume).provider

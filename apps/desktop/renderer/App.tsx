@@ -5,7 +5,7 @@ import { DecisionSummary } from './DecisionSummary';
 import { useDecisions } from './useDecisions';
 import { aboutDecision } from '@lucidity/shared';
 import './agentHandoff.css';
-import { AgentMessageLabel, agentMessageLabel } from './AgentMessageLabel';
+import { AgentMessageLabel, AgentReportLabel, agentMessageLabel } from './AgentMessageLabel';
 import { RepositoryRequests } from './RepositoryRequests';
 import { MemoryIndicator } from './MemoryIndicator';
 import { AutomationsIndicator } from './AutomationsIndicator';
@@ -84,6 +84,7 @@ import { ComposerFrame } from './ComposerFrame';
 import { useChatColumn } from './useChatColumn';
 import { ComposerModel } from './ComposerModel';
 import { ComposerMcp } from './ComposerMcp';
+import { ComposerUsage } from './ComposerUsage';
 import { Problems, useProblems } from './Problems';
 import { IconButton, Modal } from './ui';
 import { SearchPanel } from './SearchPanel';
@@ -454,9 +455,13 @@ export function App({ accountId, active = true, modeSwitcher, personalContent, o
   const attachment = wsId ? attachments[wsId] : undefined;
   const working = ws?.status === 'running' || ws?.status === 'needs-approval';
   const needsAttention = ws?.status === 'needs-approval' || ws?.status === 'failed';
+  const changeGroups = useMemo(() => [
+    { label: 'Uncommitted', committed: false, files: changes?.files ?? [] },
+    { label: 'Committed', committed: true, files: changes?.committed?.files ?? [] },
+  ].filter(group => group.files.length), [changes]);
   const changed = useMemo(
-    () => new Set(changes?.files.map((f) => f.path)),
-    [changes],
+    () => new Set(changeGroups.flatMap(group => group.files.map(file => file.path))),
+    [changeGroups],
   );
   const filtered = useMemo(
     () => files.filter((f) => f.toLowerCase().includes(filter.toLowerCase())),
@@ -652,7 +657,7 @@ export function App({ accountId, active = true, modeSwitcher, personalContent, o
     const timer = setInterval(() => {
       if (document.hidden) return;
       void api
-        .request('diff', { workspaceId: wsId, path: diff.path })
+        .request('diff', { workspaceId: wsId, path: diff.path, committed: diff.committed })
         .then((next) => {
           if (!stale)
             setDiff((current) =>
@@ -667,7 +672,7 @@ export function App({ accountId, active = true, modeSwitcher, personalContent, o
       stale = true;
       clearInterval(timer);
     };
-  }, [wsId, editorView, diff?.path]);
+  }, [wsId, editorView, diff?.path, diff?.committed]);
   const openFile = useCallback((file: string) => {
     if (!wsId) return;
     closedTabs.current[wsId] = (closedTabs.current[wsId] || []).filter(path => path !== file);
@@ -796,12 +801,12 @@ export function App({ accountId, active = true, modeSwitcher, personalContent, o
       setCreatingRepository(undefined);
     }
   }
-  async function selectDiff(file: string) {
+  async function selectDiff(file: string, committed: boolean) {
     if (!wsId) return;
     const id = wsId;
     const request = ++diffRequest.current;
     const result = await act(() =>
-      api.request('diff', { workspaceId: id, path: file }),
+      api.request('diff', { workspaceId: id, path: file, committed }),
     );
     if (
       result &&
@@ -1182,7 +1187,7 @@ export function App({ accountId, active = true, modeSwitcher, personalContent, o
                   <ChevronRight size={11} />
                   <span>
                     {editorView === 'changes'
-                      ? diff?.path || 'Changes against HEAD'
+                      ? diff?.path || 'Changes'
                       : selected || 'Files'}
                   </span>
                   <div className="spacer" />
@@ -1297,12 +1302,12 @@ export function App({ accountId, active = true, modeSwitcher, personalContent, o
                       <div className="editor-empty">
                         <GitCompareArrows size={28} />
                         <h2>
-                          {ws.preparing ? 'Preparing worktree…' : !ws.toolsAvailable ? 'File tools need an update.' : !changes ? 'Git status unavailable.' : changes.files.length
+                          {ws.preparing ? 'Preparing worktree…' : !ws.toolsAvailable ? 'File tools need an update.' : !changes ? 'Git status unavailable.' : changed.size
                             ? 'See what changed.'
                             : 'A clean working tree.'}
                         </h2>
                         <p>
-                          {!ws.toolsAvailable ? unavailableTools : !changes ? 'Waiting for your paired computer to report changes.' : changes.files.length
+                          {!ws.toolsAvailable ? unavailableTools : !changes ? 'Waiting for your paired computer to report changes.' : changed.size
                             ? 'Choose a file in Changes to review its diff.'
                             : 'Your edits and the agent’s changes will appear here.'}
                         </p>
@@ -1411,7 +1416,7 @@ export function App({ accountId, active = true, modeSwitcher, personalContent, o
                   <span>
                     {buffer && editorView !== 'changes'
                       ? languageFor(buffer.path)
-                      : 'Working tree'}
+                      : editorView === 'changes' && diff?.committed ? 'Committed' : 'Working tree'}
                   </span>
                   <IconButton
                     label="Toggle terminal · ⌘`"
@@ -1465,10 +1470,11 @@ export function App({ accountId, active = true, modeSwitcher, personalContent, o
                       <article
                         key={`${ws.id}:${message.id}`}
                         data-message-id={message.id}
-                        className={`message ${message.role}${message.agentHandoff ? ' agent-handoff' : ''}${message.live && message.role === 'assistant' ? ' message-streaming' : ''}${enteringMessages.has(message.id) ? ' message-entering' : ''}`}
-                        aria-label={message.agentHandoff ? agentMessageLabel(message.agentHandoff, message.steered) : message.role === 'user' ? 'Your prompt' : message.role === 'notice' ? 'Conversation notice' : `${message.provider === 'claude' ? 'Claude' : message.provider === 'codex' ? 'Codex' : 'Agent'} response`}
+                        className={`message ${message.role}${message.agentHandoff || message.agentReport ? ' agent-handoff' : ''}${message.live && message.role === 'assistant' ? ' message-streaming' : ''}${enteringMessages.has(message.id) ? ' message-entering' : ''}`}
+                        aria-label={message.agentReport ? message.agentReport.label : message.agentHandoff ? agentMessageLabel(message.agentHandoff, message.steered) : message.role === 'user' ? 'Your prompt' : message.role === 'notice' ? 'Conversation notice' : `${message.provider === 'claude' ? 'Claude' : message.provider === 'codex' ? 'Codex' : 'Agent'} response`}
                       >
                         {message.replyTo && <MessageReference workspaceId={ws.id} source={message.replyTo} />}
+                        {message.agentReport && <AgentReportLabel label={message.agentReport.label} at={message.at} />}
                         {message.agentHandoff && <AgentMessageLabel at={message.at} handoff={message.agentHandoff} steered={message.steered} workspaces={snapshot?.workspaces}
                           onOpenWorkspace={item => void openAgentWorkspace(item)} />}
                         {!!message.attachments?.length && message.attachmentRequestId && <ChatAttachments workspaceId={ws.id} requestId={message.attachmentRequestId} attachments={message.attachments} />}
@@ -1480,7 +1486,7 @@ export function App({ accountId, active = true, modeSwitcher, personalContent, o
                         message.text || (message.live && message.role === 'assistant') ? (
                           message.role === 'user' || message.agentHandoff ? <ExpandableMessage text={message.text || ''}>
                             <MessageMarkdown text={message.text || ''} workspacePath={ws.path} onOpenFile={openMessageFile} onError={setError} />
-                          </ExpandableMessage> : <MessageMarkdown text={message.text || ''} live={message.live && message.role === 'assistant' && active && content === 'conversation'} workspacePath={ws.path} onOpenFile={openMessageFile} onError={setError} />
+                          </ExpandableMessage> : <MessageMarkdown text={message.agentReport?.body ?? message.text} live={message.live && message.role === 'assistant' && active && content === 'conversation'} workspacePath={ws.path} onOpenFile={openMessageFile} onError={setError} />
                         ) : !message.images?.length && !message.attachments?.length && !message.decisions?.length && !message.live && !message.tools?.length ? (
                           <span className="thinking">
                             {message.stopped ? 'Stopped.' : 'No response received.'}
@@ -1616,7 +1622,7 @@ export function App({ accountId, active = true, modeSwitcher, personalContent, o
                     blocked={!(ws.canSend || ws.canQueue)} onDeck={decisions.change} onClose={decisions.close}
                     onDismiss={() => { decisions.change(undefined); textarea.current?.focus(); }}
                     onSend={() => void sendDecisions()} onOpenTask={onOpenTask} />}
-                  {chatScroll.readingHistory && ws.messages.length > 0 && <div className="chat-jump-anchor"><button className="chat-jump" onClick={chatScroll.jumpToLatest}><ArrowDown size={14} /> Latest messages</button></div>}
+                  {chatScroll.showLatest && ws.messages.length > 0 && <div className="chat-jump-anchor"><button className="chat-jump" onClick={chatScroll.jumpToLatest}><ArrowDown size={14} /> Latest</button></div>}
                   <ComposerFrame className={dropTarget === ws.id ? 'composer-drop-target' : ''}
                     announceFootnote footnote={<><BatchChip workspace={ws} instructions={snapshot?.batchInstructions} />
                       <span>{preparingImages[ws.id] ? 'Preparing attachments…' : ws.composerNotice ?? ''}</span></>}
@@ -1682,6 +1688,7 @@ export function App({ accountId, active = true, modeSwitcher, personalContent, o
                       <div className="composer-actions">
                         <ComposerModel workspace={ws} onClick={() => setModal('settings')} />
                         {active && <ComposerMcp key={`${ws.id}:${ws.provider}`} workspaceId={ws.id} provider={ws.provider} scope={ws.mcpScope} inventory={ws.mcp} />}
+                        {active && snapshot?.usage && <ComposerUsage key={`${ws.id}:${snapshot.usage.scope}`} usage={snapshot.usage} />}
                         <div className="spacer" />
                         {ws.hasActiveTurn && (
                           <IconButton
@@ -1768,7 +1775,7 @@ export function App({ accountId, active = true, modeSwitcher, personalContent, o
                   onClick={() => setView('changes')}
                 >
                   <GitCompareArrows size={13} /> Changes{' '}
-                  {changes && <span className="count">{changes.files.length}</span>}
+                  {changes && <span className="count">{changed.size}</span>}
                 </button>
               </div>
               {view !== 'activity' && view !== 'search' && ws.toolsAvailable && (
@@ -1792,6 +1799,9 @@ export function App({ accountId, active = true, modeSwitcher, personalContent, o
               )}
               <div className={`file-list${view === 'activity' ? ' activity-file-list' : ''}`}>
                 {ws.toolsAvailable && view === 'files' && fileError && <p className="sidebar-empty" role="status">{fileError}{fileStatus === 'ready' ? ' Showing the last received files.' : ''} <button className="text-button" disabled={refreshing} onClick={refresh}>Retry</button></p>}
+                {ws.toolsAvailable && view === 'changes' && changes?.committedError && (
+                  <p className="sidebar-empty" role="status">{changes.committedError}</p>
+                )}
                 {ws.toolsAvailable && view === 'changes' && gitError && <p className="sidebar-empty" role="status">{gitError}{changes ? ' Showing the last received changes.' : ''} <button className="text-button" disabled={refreshing} onClick={refresh}>Retry</button></p>}
                 <div hidden={view !== 'activity'} className={`activity-viewport${view === 'activity' && automaticActivity ? ' activity-reveal' : ''}`}>
                   <ActivityPanel key={activityKey} workspace={ws} enabled={active && watchActivity} onReady={activityReady} notices={notices} />
@@ -1818,30 +1828,35 @@ export function App({ accountId, active = true, modeSwitcher, personalContent, o
                     onOpen={openFile}
                     changed={changed}
                   />
-                ) : changes?.files.length ? (
-                  changes.files
-                    .filter((f) =>
-                      f.path.toLowerCase().includes(filter.toLowerCase()),
-                    )
-                    .map((file) => (
-                      <button
-                        className={`tree-row change-row ${diff?.path === file.path ? 'selected' : ''}`}
-                        key={file.path}
-                        onClick={() => void selectDiff(file.path)}
-                        title={file.path}
-                      >
-                        <FileCode2 size={13} />
-                        <span>
-                          {file.path.split('/').pop()}
-                          <small>
-                            {file.path.includes('/')
-                              ? file.path.slice(0, file.path.lastIndexOf('/'))
-                              : ''}
-                          </small>
-                        </span>
-                        <b>{file.status === '??' ? 'U' : file.status}</b>
-                      </button>
-                    ))
+                ) : changeGroups.length ? (
+                  changeGroups.map(group => (
+                    <div key={group.label}>
+                      {(group.committed || changeGroups.length > 1) && <div className="section-label">{group.label}</div>}
+                      {group.files
+                        .filter((f) =>
+                          f.path.toLowerCase().includes(filter.toLowerCase()),
+                        )
+                        .map((file) => (
+                          <button
+                            className={`tree-row change-row ${diff?.path === file.path && !!diff.committed === group.committed ? 'selected' : ''}`}
+                            key={file.path}
+                            onClick={() => void selectDiff(file.path, group.committed)}
+                            title={file.path}
+                          >
+                            <FileCode2 size={13} />
+                            <span>
+                              {file.path.split('/').pop()}
+                              <small>
+                                {file.path.includes('/')
+                                  ? file.path.slice(0, file.path.lastIndexOf('/'))
+                                  : ''}
+                              </small>
+                            </span>
+                            <b>{file.status === '??' ? 'U' : file.status}</b>
+                          </button>
+                        ))}
+                    </div>
+                  ))
                 ) : (
                   <p className="sidebar-empty">{changes ? 'Your working tree is clean.' : 'Git status unavailable.'}</p>
                 )}

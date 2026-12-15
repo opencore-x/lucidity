@@ -76,7 +76,7 @@ export function SettingsPage({ onClose, initialPage = 'appearance', diagnostics 
       <div className="settings-scroll" ref={scrollRef}><section className={`settings-content ${page === 'health' ? 'settings-health' : ''}`} aria-labelledby="settings-heading">
         {page !== 'devices' && <>
           <h2 id="settings-heading" tabIndex={-1} ref={headingRef}>{pages.find(([id]) => id === page)?.[1]}</h2>
-          <p className="settings-intro">{page === 'profile' ? 'How people find you across Lucidity. Shared with your phone.' : page === 'health' ? 'Review notification reliability on this desktop.' : page === 'appearance' ? 'Choose how Lucidity looks. Saved on this desktop.' : page === 'accounts' ? 'Connect multiple Claude or Codex accounts and choose where Lucidity uses each one.' : page === 'computer' ? 'Manage this app and settings for your paired computer.' : 'Shared with your iPhone and saved on your paired computer.'}</p>
+          {page !== 'models' && <p className="settings-intro">{page === 'profile' ? 'How people find you across Lucidity. Shared with your phone.' : page === 'health' ? 'Review notification reliability on this desktop.' : page === 'appearance' ? 'Choose how Lucidity looks. Saved on this desktop.' : page === 'accounts' ? 'Connect multiple Claude or Codex accounts and choose where Lucidity uses each one.' : page === 'computer' ? 'Manage this app and settings for your paired computer.' : 'Shared with your iPhone and saved on your paired computer.'}</p>}
         </>}
         {visitedProfile && <div hidden={page !== 'profile'}><ProfileSettings onBusy={setProfileBusy} /></div>}
         <div hidden={page !== 'appearance'}><AppearanceSettings /></div>

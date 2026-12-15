@@ -283,6 +283,25 @@ test('only a turn that has not started can be cancelled without a client', async
   }
 });
 
+test('a queued human instruction keeps its own turn after an automatic reply', async () => {
+  const f = fixture();
+  try {
+    const q = f.create(async () => assert.fail('must not join the linked reply'));
+    const reply = { ...request(), senderKind: 'agent' as const, agentContinuationOf: uuidv7() };
+    const human = request(reply.id);
+    const gate = deferred();
+    f.gates.set(reply.id, gate);
+    q.enqueue(reply);
+    q.enqueue(human);
+    await until(() => f.calls.length === 1);
+    await assert.rejects(q.control(human.id, 'steer', reply.id), /stay queued/);
+    assert.equal(q.draft(human.id).text, human.prompt);
+    gate.resolve();
+    await until(() => f.logs.read(human.id).terminated);
+    assert.deepEqual(f.calls.map(turn => [turn.id, turn.senderKind]), [[reply.id, 'agent'], [human.id, 'human']]);
+  } finally { f.close(); }
+});
+
 test('steering owns the queued message even when the active turn finishes before acknowledgement', async () => {
   const f = fixture();
   try {

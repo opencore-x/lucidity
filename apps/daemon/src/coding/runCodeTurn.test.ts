@@ -1340,15 +1340,25 @@ test('a repository with its own orchestration file gets a pointer instead of the
       return executor.calls[0]!.userPrompt;
     };
     const sid = encodeSession({ provider: 'claude', id: 'sid' });
-    assert.match(await turn(), /Working with other Lucidity agents/, 'the default applies until the repository adds a file');
-
     mkdirSync(join(repo, '.lucidity'));
+    writeFileSync(join(repo, '.lucidity', 'README.md'), 'Shared conventions');
+    const initial = await turn();
+    assert.match(initial, /Working with other Lucidity agents/, 'a README alone keeps the default');
+    assert.match(initial, /attach screenshots/);
+    assert.match(initial, /active worktrees, open PRs, pending decisions/);
+
     writeFileSync(join(repo, '.lucidity', 'orchestration.md'), '# Ours\n');
     const pointed = await turn(sid);
     assert.match(pointed, /\.lucidity\/orchestration\.md/);
     assert.doesNotMatch(pointed, /Working with other Lucidity agents/, 'the pointer replaces the default');
     assert.match(pointed, /Lucidity coding workflow for this checkout/, 'the changed block is sent again');
     assert.doesNotMatch(await turn(sid), /\.lucidity\/orchestration\.md|Lucidity coding workflow for this checkout/, 'then only the standing note');
+
+    rmSync(join(repo, '.lucidity', 'orchestration.md'));
+    const restored = await turn(sid);
+    assert.match(restored, /Working with other Lucidity agents/, 'removing the override restores defaults on resume');
+    assert.doesNotMatch(restored, /\.lucidity\/orchestration\.md/);
+    assert.doesNotMatch(await turn(sid), /Working with other Lucidity agents/, 'defaults are sent once');
   } finally { rmSync(repo, { recursive: true, force: true }); rmSync(baseDir, { recursive: true, force: true }); }
 });
 

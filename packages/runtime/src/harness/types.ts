@@ -14,6 +14,7 @@ import type { AttentionBoardEntry } from '../prompts/briefing.js';
  */
 
 export interface AskInput {
+  spoken?: boolean;
   projectPlan?: ProjectPlanningContext;
   dayPlan?: DayPlanningContext;
   requestId?: string;

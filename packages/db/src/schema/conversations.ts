@@ -1,5 +1,5 @@
 /**
- * PERSONAL FOREVER. Direct messages between two people.
+ * Personal DMs and groups stay independent of organizations.
  *
  * This table must never gain an `organization_id`, and nothing here may be
  * exposed through an org-scoped endpoint. A company adopting Lucidity gets its
@@ -14,6 +14,7 @@ import {
   timestamp,
   text,
   varchar,
+  integer,
   unique,
   index,
 } from 'drizzle-orm/pg-core';
@@ -25,19 +26,7 @@ import { tasks } from './tasks.js';
 
 export const senderKindEnum = pgEnum('sender_kind', ['human', 'agent']);
 
-/**
- * A conversation carries no title, type or owner — it's an id, and its participants
- * are rows in `conversation_participants`.
- *
- * v1 only creates 2-participant DMs, but deliberately isn't shaped as userA/userB:
- * that shape makes group threads a migration instead of just more rows, and it makes
- * "find the DM between these two" a query with two orderings to worry about.
- */
-/**
- * A DM has no name and no owner; a standup thread has both. `kind` is what tells
- * them apart, and it's what keeps "list my DMs" from returning the standup.
- */
-export const conversationKindEnum = pgEnum('conversation_kind', ['dm', 'standup']);
+export const conversationKindEnum = pgEnum('conversation_kind', ['dm', 'standup', 'group']);
 
 export const conversations = pgTable('conversations', {
   id: uuid('id').primaryKey(),
@@ -48,6 +37,8 @@ export const conversations = pgTable('conversations', {
    * per team, named for what that team is doing.
    */
   title: varchar('title', { length: 120 }),
+  // Joining advances the group version under the social transaction lock.
+  groupVersion: integer('group_version').notNull().default(0),
   /**
    * The org a standup belongs to. Null for a DM, and it must STAY null for one —
    * a direct message between two people is not the company's, even when both
@@ -72,6 +63,7 @@ export const conversationParticipants = pgTable(
       .references(() => users.id, { onDelete: 'cascade' })
       .notNull(),
     createdAt: timestamp('created_at').defaultNow(),
+    joinedVersion: integer('joined_version').notNull().default(0),
   },
   (table) => [
     unique('conversation_participants_conversation_user_unique').on(
@@ -97,6 +89,8 @@ export const messages = pgTable(
     // mediated turn will be, and exists now so that doesn't need a migration.
     senderKind: senderKindEnum('sender_kind').default('human').notNull(),
     content: text('content').notNull(),
+    // Client-supplied message IDs cannot determine who can see group history.
+    groupVersion: integer('group_version'),
     replyToId: uuid('reply_to_id'),
     taskId: uuid('task_id').references(() => tasks.id, { onDelete: 'set null' }),
     commentId: uuid('comment_id'),

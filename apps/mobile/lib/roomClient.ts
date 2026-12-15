@@ -309,6 +309,7 @@ export interface AskCallbacks {
  *  - `read` reports which of MY messages the other side just read, so ticks advance.
  */
 export type ChatEvent =
+  | { type: 'group_changed'; conversationId: string }
   | {
       type: 'message';
       conversationId: string;
@@ -1787,7 +1788,7 @@ export class LucidRoomClient {
     //
     // A dropped frame is never a lost message: the server committed it before pushing,
     // so the next fetch of the thread still has it. This is only the fast path.
-    if (msg.type === 'message' || msg.type === 'typing' || msg.type === 'read') {
+    if (msg.type === 'message' || msg.type === 'typing' || msg.type === 'read' || msg.type === 'group_changed') {
       const conversationId = typeof msg.conversationId === 'string' ? msg.conversationId : null;
       if (conversationId) {
         this.diag('chat', `${msg.type} in ${conversationId.slice(0, 8)}`);
