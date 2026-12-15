@@ -872,15 +872,15 @@ export class WorkspaceRegistry {
         const branchExists = await workspaceBranchExists(repo.root, repoId, gitWorkerId);
         // A branch deleted on archive is re-created from the commit its snapshot was taken on.
         const archivedTip = gitWorkerId && !branchExists && !existsSync(path) ? await archivedHead(repo.root, workerId) : undefined;
-        if (worker.legacy && !existsSync(path) && !branchExists && !archivedTip)
+        if (worker.legacy && !existsSync(path) && !branchExists && archivedTip === undefined)
           throw new Error('The original worker branch and files are missing. Its conversation is preserved; create a new worker for new work.');
         // A known legacy directory is adopted without fetching or resetting it.
-        const base = existsSync(path) || branchExists || archivedTip || previous?.baseSha
+        const base = existsSync(path) || branchExists || archivedTip !== undefined || previous?.baseSha
           ? previous?.baseSha ? { ref: previous.baseRef!, sha: previous.baseSha } : undefined
           : await workspaceBase(repo.root, this.settings(repoId).baseRef || this.repos().find((r) => r.id === repoId)?.baseRef);
         if (base) this.save({ ...worker, state: 'creating', baseRef: base.ref, baseSha: base.sha });
         const fresh = !existsSync(path);
-        const workspace = await ensureWorkspace(repo.root, repoId, { workerId: gitWorkerId, baseDir: this.baseDir, startPoint: archivedTip ?? base?.sha });
+        const workspace = await ensureWorkspace(repo.root, repoId, { workerId: gitWorkerId, baseDir: this.baseDir, startPoint: archivedTip === undefined ? base?.sha : archivedTip });
         if (gitWorkerId) await restoreArchivedFiles(repo.root, workspace, workerId);
         const ready: SavedWorker = { ...worker, state: 'ready', error: undefined, path: await realpath(workspace.path),
           port: this.portOf(worker), branch: workspace.branch, ...(base ? { baseRef: base.ref, baseSha: base.sha } : {}) };
