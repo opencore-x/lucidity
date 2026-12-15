@@ -22,7 +22,7 @@ function fixture(newWorktree = false) {
     store: { command: id => requests.find(req => req.id === id) as ReturnType<RuntimeStore['command']>, terminal: () => terminal },
     workspaces: { editorWorkspace: () => {
       workspaceReads++;
-      return { path: '/tmp/worktree', branch: 'feature/test', status: 'idle', revision: '0' };
+      return { path: '/tmp/worktree', branch: 'feature/test', baseRef: undefined, baseSha: undefined, status: 'idle', revision: '0' };
     } },
     enabled: () => !paused, signal: new AbortController().signal,
     enqueue: request => { requests.push(request); },
