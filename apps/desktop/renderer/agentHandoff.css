@@ -1,4 +1,5 @@
 .message.user.agent-handoff,
+.message.assistant.agent-handoff,
 .queue-message.agent-handoff {
   border: 1px solid #c7a33e;
 }

@@ -2,6 +2,9 @@
 
 ## Development and release workflow
 
+Before delegating work or running heavy jobs, read the
+[project constraints](docs/development-workflow.md#local-builds-and-worker-prs).
+
 Do not use GitHub-hosted macOS runners. Mac builds run locally on the Mac mini;
 Actions jobs target only `[self-hosted, macOS, ARM64, lucidity-mac-mini]`, with no
 hosted fallback. Keep required native checks intact. See the runner policy in

@@ -1,3 +1,4 @@
+import { effectiveModelLoadouts, legacyModelFields } from '../models/loadouts.js';
 import { randomUUID } from 'node:crypto';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
@@ -35,6 +36,7 @@ export function computerId(
 }
 const unknown: ProviderHealth = { auth: 'unknown', allowance: 'unknown' };
 export function computerRuntime(opts: RoomClientOptions): ComputerRuntime {
+  const routing = opts.modelLoadouts ? legacyModelFields(effectiveModelLoadouts(opts.config)) : opts.config;
   return {
     protocol: COMPUTER_PROTOCOL,
     ...(opts.updateReadiness?.version ? { appVersion: opts.updateReadiness.version } : {}),
@@ -63,6 +65,7 @@ export function computerRuntime(opts: RoomClientOptions): ComputerRuntime {
       'durable-delivery',
       'provider-handoff',
       'provider-fallback',
+      ...(opts.modelLoadouts ? ['model-loadouts'] : []),
       'incident',
       'voice-diag',
       ...(opts.speech?.view().available ? ['transcribe'] : []),
@@ -93,8 +96,8 @@ export function computerRuntime(opts: RoomClientOptions): ComputerRuntime {
       ...(opts.config.capabilities.memory ? ['memory'] : []),
     ],
     defaults: {
-      chat: opts.config.chatProvider ?? 'claude',
-      code: opts.config.codeProvider ?? 'claude',
+      chat: routing.chatProvider ?? 'claude',
+      code: routing.codeProvider ?? 'claude',
     },
     providers: opts.providerHealth?.() ?? { claude: unknown, codex: unknown },
   };

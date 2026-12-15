@@ -12,7 +12,7 @@ import { LaneQueue } from '../queue.js';
 import { WorkspaceEditor } from './service.js';
 import { WorkspaceTerminals } from './terminals.js';
 import { git } from './files.js';
-import type { FileContent, SaveResult } from './types.js';
+import type { Changes, FileContent, FileDiff, SaveResult } from './types.js';
 
 async function fixture() {
   const root = await mkdtemp(path.join(tmpdir(), 'lucidity-editor-'));
@@ -66,6 +66,32 @@ test('remote editor resolves registered scopes, checks saves and enforces Main p
     f.store.append(request.id, { type: 'done', text: 'Finished' });
     await f.call({ action: 'commit', message: 'Changed', files: ['new.txt'] }, scope);
     assert.match(await git(f.registry.editorWorkspace(scope).path, ['log', '-1', '--format=%s']), /Changed/);
+  } finally { await f.close(); }
+});
+
+test('Changes keeps committed worktree edits reviewable separately from local edits', async () => {
+  const f = await fixture();
+  try {
+    const scope = { repoId: 'repo', workerId: uuidv7() };
+    await f.registry.command({ action: 'create', ...scope, title: 'Review' });
+    const root = f.registry.editorWorkspace(scope).path;
+    const file = 'CLAUDE.md';
+    await writeFile(path.join(root, file), 'Instructions');
+    await git(root, ['add', file]);
+    await git(root, ['commit', '-m', 'Document']);
+    const changes = await f.call({ action: 'changes' }, scope) as Changes;
+    assert.deepEqual(changes.files, []);
+    assert.deepEqual(changes.committed?.files.map(change => change.path), [file]);
+    assert.equal((await f.call({ action: 'changes' }) as Changes).committed, undefined);
+    await writeFile(path.join(root, file), 'Draft');
+    const saved = await f.call({ action: 'diff', path: file, committed: true }, scope) as FileDiff;
+    assert.equal(saved.before, '');
+    assert.equal(saved.after, 'Instructions');
+    const draft = await f.call({ action: 'diff', path: file }, scope) as FileDiff;
+    assert.equal(draft.before, 'Instructions');
+    assert.equal(draft.after, 'Draft');
+    await git(root, ['update-ref', 'refs/remotes/origin/main', 'HEAD']);
+    assert.equal((await f.call({ action: 'changes' }, scope) as Changes).committed, undefined);
   } finally { await f.close(); }
 });
 

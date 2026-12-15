@@ -33,13 +33,14 @@ import { UserMenu } from '@/components/user-menu';
 import { ListBottomInset } from '@/components/native/ListBottomInset';
 import { HeaderGlassButton } from '@/components/native/HeaderGlassButton';
 import { Monogram } from '@/components/native/Monogram';
+import { GroupChatSheet } from '@/components/chat/group-chat-sheet';
 import { useConversations } from '@/hooks/useConversations';
 import { usePendingRequests } from '@/hooks/useConnections';
 import { useIsTyping } from '@/stores/chatTypingStore';
 import { useNeedsHandle } from '@/hooks/useMe';
 import { HandleNeeded } from '@/components/handle-prompt/HandleNeeded';
 import { formatRelativeTime } from '@/utils/helpers';
-import type { ConversationSummary, ConnectionWithUser } from '@lucidity/shared';
+import type { HumanConversationSummary, ConnectionWithUser } from '@lucidity/shared';
 
 const MUTED_GRAY = '#8E8E93';
 const ICON_BLUE = '#0A84FF';
@@ -48,32 +49,35 @@ function ConversationRow({
   conversation,
   onPress,
 }: {
-  conversation: ConversationSummary;
+  conversation: HumanConversationSummary;
   onPress: () => void;
 }) {
   // Read per-row rather than passed down, so a ping in one thread re-renders only that
   // row instead of the whole list.
   const typing = useIsTyping(conversation.id);
   const unread = (conversation.unreadCount ?? 0) > 0;
-  const other = conversation.otherUser;
-  const title = other?.handle ? `@${other.handle}` : (other?.name ?? 'Unknown');
+  const group = conversation.kind === 'group' ? conversation : undefined;
+  const other = conversation.kind !== 'group' ? conversation.otherUser : undefined;
+  const title = group?.title ?? (other?.handle ? `@${other.handle}` : other?.name ?? 'Chat');
 
   // Typing outranks the stored preview: it's the more current fact about the thread,
   // and showing the last message while someone is mid-reply reads as stale.
   const preview = typing
     ? 'typing…'
-    : (conversation.lastMessage?.content ?? 'No messages yet');
+    : conversation.lastMessage
+      ? `${group ? (group.members.find(person => person.id === conversation.lastMessage?.senderUserId)?.name ?? 'Former member') + ': ' : ''}${conversation.lastMessage.content}`
+      : 'No messages yet';
 
   return (
     <HStack
       spacing={12}
       modifiers={[contentShape(shapes.rectangle()), onTapGesture(onPress)]}>
-      <Monogram
+      {group ? <Image systemName="person.2.fill" size={32} color={ICON_BLUE} /> : <Monogram
         name={other?.name}
         handle={other?.handle}
         avatarUrl={other?.avatarUrl}
         size={38}
-      />
+      />}
       <VStack spacing={2} modifiers={[frame({ maxWidth: Infinity, alignment: 'leading' })]}>
         <UIText
           modifiers={[
@@ -145,6 +149,10 @@ export default function ChatScreen() {
 
   const conversations = useConversations();
   const pending = usePendingRequests();
+  const [newGroup, setNewGroup] = React.useState(false);
+  const groupSheet = newGroup ? <GroupChatSheet onClose={() => setNewGroup(false)} onOpen={id => {
+    setNewGroup(false); router.push({ pathname: '/chat/[id]', params: { id } });
+  }} /> : null;
 
   const onRefresh = React.useCallback(async () => {
     await Promise.all([conversations.refetch(), pending.refetch()]);
@@ -162,6 +170,7 @@ export default function ChatScreen() {
   const headerRight = React.useCallback(
     () => (
       <View style={layout.row}>
+        <HeaderGlassButton systemImage="person.2.fill" accessibilityLabel="New group chat" onPress={() => setNewGroup(true)} />
         <HeaderGlassButton
           systemImage={
             pendingCount > 0 ? 'person.crop.circle.badge.plus' : 'person.badge.plus'
@@ -192,6 +201,7 @@ export default function ChatScreen() {
     return (
       <>
         <Stack.Screen options={{ title: 'Messages', headerRight }} />
+        {groupSheet}
         <View style={[layout.center, { backgroundColor: COLORS[scheme].background }]}>
           <ActivityIndicator size="large" />
         </View>
@@ -213,6 +223,7 @@ export default function ChatScreen() {
         {/* headerRight stays: the add-person button is the only route to the connections
             screen, and this is exactly the state where you need it. */}
         <Stack.Screen options={{ title: 'Messages', headerRight }} />
+        {groupSheet}
         <Host style={{ flex: 1 }} colorScheme={scheme}>
           <ContentUnavailableView
             title="No conversations"
@@ -233,6 +244,7 @@ export default function ChatScreen() {
       <Stack.Screen
         options={{ title: 'Messages', headerRight, headerTitle }}
       />
+      {groupSheet}
       <Host style={{ flex: 1 }} colorScheme={scheme}>
           <List
             modifiers={[

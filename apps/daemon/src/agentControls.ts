@@ -2,6 +2,9 @@ import { uuidv7 } from 'uuidv7';
 import { createHash } from 'node:crypto';
 import { CodexRpcError, TurnNotRunningError, type AgentExecutor, type ExecutorApproval, type ExecutorImage, type SteeringState } from '@lucidity/runtime';
 
+/** Desktop queues a new turn only on this definitive non-delivery receipt. */
+export const STEER_UNAVAILABLE = 'This turn cannot accept a correction now. Queue a new message instead.';
+
 export interface SteeringEvent {
   requestId: string;
   controlId?: string;
@@ -69,9 +72,7 @@ export class AgentControls {
     if (outcomes.some((r) => r.status === 'fulfilled')) return;
     const failure = outcomes.find(r => r.status === 'rejected' && !(r.reason instanceof TurnNotRunningError));
     if (failure?.status === 'rejected') throw failure.reason;
-    throw new Error(
-      'This turn cannot accept a correction now. Queue a new message instead.',
-    );
+    throw new Error(STEER_UNAVAILABLE);
   }
 
   async interrupt(requestId: string): Promise<boolean> {

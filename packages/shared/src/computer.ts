@@ -72,6 +72,8 @@ export const ComputerHelloSchema = z.object({
 export const RelayCapabilitiesSchema = z.object({
   /** Request kinds the relay accepts. */
   kinds: z.array(z.string().max(60)).max(128),
+  /** Settings keys retained by the relay on a setConfig request. */
+  configFields: z.array(z.string().max(60)).max(128).optional(),
   /** Provider-account actions the relay accepts, each with the fields it keeps. */
   providerAccounts: z.record(z.string().max(60), z.array(z.string().max(60)).max(32)),
 });
@@ -255,6 +257,8 @@ export function computerAvailability(
       'Configure a workspace folder on your computer before cloning repositories.',
     );
   if (INFERENCE_FEATURES.has(feature)) {
+    const loadouts = runtime.features.includes('model-loadouts');
+    if (loadouts && !provider) return { state: 'ready', title: 'Ready', detail: 'Lucidity selects an available model from your loadout.', canSend: true };
     const selected =
       provider ?? runtime.defaults[feature === 'ask' ? 'chat' : 'code'];
     const health = runtime.providers[selected];
@@ -263,7 +267,7 @@ export function computerAvailability(
     const label = selected === 'claude' ? 'Claude' : 'Codex';
     const other = selected === 'claude' ? 'codex' : 'claude';
     const alternate = runtime.providers[other];
-    if (runtime.features.includes('provider-fallback') &&
+    if (!loadouts && runtime.features.includes('provider-fallback') &&
       (health.auth !== 'authenticated' || health.allowance === 'exhausted' || health.problem) &&
       alternate.auth === 'authenticated' && alternate.allowance !== 'exhausted' && !alternate.problem) {
       return { state: 'ready', title: `${other === 'claude' ? 'Claude' : 'Codex'} available`,

@@ -96,6 +96,19 @@ function timestamp(id: string): number | undefined {
   return /^[a-f0-9]{8}-[a-f0-9]{4}-7/i.test(id) ? Number.parseInt(id.replaceAll('-', '').slice(0, 12), 16) : undefined;
 }
 
+// An agent can reserve a request ID well before sending its message.
+function admittedAt(run: ConversationRun): number | undefined {
+  const first = run.frames[0];
+  if (first?.type === 'accepted' && typeof first.at === 'number' && Number.isSafeInteger(first.at)) return first.at;
+  return timestamp(run.requestId);
+}
+
+export function compareConversationRuns(a: ConversationRun, b: ConversationRun): number {
+  const left = admittedAt(a), right = admittedAt(b);
+  if (left !== undefined && right !== undefined && left !== right) return left - right;
+  return a.requestId.localeCompare(b.requestId);
+}
+
 function lineChanges(value: unknown): Message['changes'] {
   if (!value || typeof value !== 'object') return undefined;
   const { added, removed } = value as Record<string, unknown>;
@@ -120,10 +133,18 @@ export function conversationView(workspaceId: string, runs: ConversationRun[], l
   let batch: BatchView | undefined;
   const anchored = new Set(runs.flatMap(run => (run.steering ?? []).map(item => item.id)));
   const runsById = new Map(runs.map(run => [run.requestId, run]));
-  for (const run of [...runs].sort((a, b) => a.requestId.localeCompare(b.requestId))) {
+  for (const run of [...runs].sort(compareConversationRuns)) {
+    const at = admittedAt(run);
     if (run.linkedCompletion) {
       const text = run.frames.at(-1)?.text;
-      if (typeof text === 'string') linkedCompletions.push({ id: `${run.requestId}:handoff-completion`, role: 'assistant', text, at: timestamp(run.requestId) });
+      if (typeof text === 'string') {
+        // The daemon puts the worker title and outcome in the first paragraph.
+        const split = text.indexOf('\n\n');
+        const agentReport = split > 0 && text.slice(0, split).includes(' · ')
+          ? { label: text.slice(0, split), body: text.slice(split + 2) }
+          : { label: 'Agent report', body: text };
+        linkedCompletions.push({ id: `${run.requestId}:handoff-completion`, role: 'assistant', text, at, agentReport });
+      }
       continue;
     }
     let text = '', state: 'queued' | 'running' | 'done' | 'failed' | 'cancelled' = 'queued';
@@ -150,7 +171,7 @@ export function conversationView(workspaceId: string, runs: ConversationRun[], l
         const instruction = instructions[nextInstruction++];
         const agentHandoff = instruction.agentHandoff ?? runsById.get(instruction.id)?.agentHandoff;
         if (text || tools.length || attachments.length || decisions.length) segments.push({ id: `${run.requestId}:before:${instruction.id}`, role: 'assistant',
-          text, tools, ...(attachments.length ? { attachments, attachmentRequestId: run.requestId } : {}), ...(decisions.length ? { decisions } : {}), provider, at: timestamp(run.requestId), live: false, canReply: run.terminated && !!text.trim() });
+          text, tools, ...(attachments.length ? { attachments, attachmentRequestId: run.requestId } : {}), ...(decisions.length ? { decisions } : {}), provider, at, live: false, canReply: run.terminated && !!text.trim() });
         segments.push({ id: `${instruction.id}:user`, role: 'user', canReply: run.terminated,
           ...userContent(instruction, run.requestId, instruction.id),
           ...(agentHandoff ? { text: agentHandoff.message, agentHandoff, steered: true } : {}), at: timestamp(instruction.id) });
@@ -222,7 +243,6 @@ export function conversationView(workspaceId: string, runs: ConversationRun[], l
       state = 'failed'; failure = 'This turn ended without a saved result. Review its work before continuing.';
     }
     if (queueAction === 'cancel' || (queueAction === 'steer' && anchored.has(run.requestId))) continue;
-    const at = timestamp(run.requestId);
     if (run.handoff) messages.push({ id: `${run.requestId}:handoff`, role: 'notice', text: `Continuing with ${run.handoff.to === 'claude' ? 'Claude' : 'Codex'}.`, at });
     const waiting = state === 'queued' && !run.terminated;
     if (waiting) activity = progress ?? 'Waiting for computer…';

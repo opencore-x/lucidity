@@ -14,6 +14,7 @@ export function chatFixture(accountId, emit) {
   let handleConflict = false, availabilityGate, releaseAvailability;
   let sendGate, releaseSend, privateGate, releasePrivate, shareLost = false;
   const privateText = 'Private synthesis: keep Code, Tasks and Chat together, preserve drafts, and use a quiet split view.';
+  const groups = new Map(), visibleReads = new Set();
   const calls = [], unread = new Map([[thread, 2], [second, 1]]), receipts = [];
   const make = (person, content, extra = {}) => ({ id: uuidv7(), conversationId: thread, senderUserId: person.id, senderKind: 'human', content,
     createdAt: new Date().toISOString(), authorHandle: person.handle, authorName: person.name, authorAvatarUrl: person.avatarUrl, ...extra });
@@ -56,17 +57,46 @@ export function chatFixture(accountId, emit) {
     if (path === '/api/conversations') {
       if (method === 'POST') return Response.json({ id: body.handle === bob.handle ? thread : second, otherUser: people.find(person => person.handle === body.handle), existing: true });
       if (invalidList) return Response.json([{ id: thread }]);
-      return Response.json([thread, second].map((id, index) => ({ id, otherUser: index ? carol : account.id === me.id ? bob : me,
-        unreadCount: unread.get(id) ?? 0, lastMessage: history.filter(row => row.conversationId === id).at(-1) ?? null })));
+      const directs = [thread, second].map((id, index) => ({ id, otherUser: index ? carol : account.id === me.id ? bob : me,
+        unreadCount: unread.get(id) ?? 0, lastMessage: history.filter(row => row.conversationId === id).at(-1) ?? null }));
+      const memberGroups = [...groups.values()].filter(group => group.members.some(person => person.id === account.id))
+        .map(group => ({ ...group, unreadCount: unread.get(group.id) ?? 0,
+          lastMessage: history.filter(row => row.conversationId === group.id).at(-1) ?? null }));
+      return Response.json([...memberGroups, ...directs]);
+    }
+    if (path === '/api/conversations/groups' && method === 'POST') {
+      const members = [account, ...people.filter(person => body.memberIds.includes(person.id))];
+      groups.set(body.id, { id: body.id, title: body.title || 'New group', kind: 'group', members, joinedVersion: 1, canMessage: true });
+      events({ type: 'group_changed', conversationId: body.id });
+      return Response.json({ id: body.id }, { status: 201 });
     }
     if (path.startsWith('/api/conversations/')) {
       const id = path.split('/')[3];
+      const group = groups.get(id);
+      if (group && !group.members.some(person => person.id === account.id))
+        return Response.json({ error: 'Conversation not found' }, { status: 404 });
+      if (path.endsWith('/members') && group) {
+        group.members.push(...people.filter(person => body.memberIds.includes(person.id)));
+        events({ type: 'group_changed', conversationId: id });
+        return Response.json({ added: body.memberIds.length });
+      }
+      if (path.endsWith('/members/me') && group) {
+        group.members = group.members.filter(person => person.id !== account.id);
+        events({ type: 'group_changed', conversationId: id });
+        return new Response(null, { status: 204 });
+      }
       if (path.endsWith('/messages')) {
         if (method === 'POST') {
           if (sendGate) await sendGate;
           if (blocked) return Response.json({ error: 'Messaging is unavailable for this conversation.' }, { status: 403 });
           let row = history.find(row => row.id === body.id);
-          if (!row) { row = make(account, body.content, { id: body.id, conversationId: id, replyToId: body.replyToId }); history.push(row); }
+          if (!row) {
+            row = make(account, body.content, { id: body.id, conversationId: id, replyToId: body.replyToId });
+            history.push(row);
+            if (group) for (const person of group.members) {
+              if (person.id !== account.id) receipts.push({ messageId: row.id, userId: person.id, recipientName: person.name, deliveredAt: null, readAt: null });
+            }
+          }
           if (lost) { lost = false; throw Error('Response lost. The message may have arrived.'); }
           // POST returns the stored row; only GET /messages joins the author.
           const { authorName, authorHandle, authorAvatarUrl, ...saved } = row;
@@ -77,7 +107,14 @@ export function chatFixture(accountId, emit) {
         if (u.searchParams.has('before')) messages = messages.filter(row => row.id < u.searchParams.get('before'));
         return Response.json(messages.slice(-50).map(row => account.id === me.id ? row : { ...row, lucidInvocation: undefined }));
       }
-      if (path.endsWith('/read')) { reads++; unread.set(id, 0); return Response.json({ read: 1 }); }
+      if (path.endsWith('/read-visible')) {
+        reads++;
+        for (const messageId of body.messageIds) {
+          if (!visibleReads.has(messageId)) unread.set(id, Math.max(0, (unread.get(id) ?? 0) - 1));
+          visibleReads.add(messageId);
+        }
+        return Response.json({ read: body.messageIds.length });
+      }
       if (path.endsWith('/receipts')) return Response.json(receipts);
       if (path.endsWith('/typing')) return Response.json({ notified: 1 });
     }
@@ -126,7 +163,7 @@ export function chatFixture(accountId, emit) {
     throw Error(`Unexpected social fixture ${method} ${path}`);
   } });
   return { service, sharedProjects, organizations, me, bob, carol, dana, thread, second, quoted, invocation, followupId, routingId, history, calls, connections, privateText, waitingMessage,
-    get reads() { return reads; }, get privateReads() { return privateReads; }, get shares() { return shares; },
+    visibleReads, groups, get reads() { return reads; }, get privateReads() { return privateReads; }, get shares() { return shares; },
     holdSend() { sendGate = new Promise(resolve => { releaseSend = resolve; }); },
     releaseSend() { releaseSend?.(); sendGate = undefined; },
     holdPrivate() { privateGate = new Promise(resolve => { releasePrivate = resolve; }); },
@@ -149,6 +186,16 @@ export function chatFixture(accountId, emit) {
     lose() { lost = true; }, fail(value) { fail = value; }, invalidList(value) { invalidList = value; }, switchAccount() { account = bob; },
     incoming(content) { const row = make(bob, content); history.push(row); unread.set(thread, (unread.get(thread) ?? 0) + 1); events({ type: 'message', conversationId: thread, message: row }); return row; },
     typing() { events({ type: 'typing', conversationId: thread, userId: bob.id, handle: bob.handle }); },
+    groupIncoming(id, person, content) {
+      const row = make(person, content, { conversationId: id });
+      history.push(row); unread.set(id, (unread.get(id) ?? 0) + 1);
+      events({ type: 'group_changed', conversationId: id }); return row;
+    },
+    groupSeen(id, messageId, person) {
+      const receipt = receipts.find(row => row.messageId === messageId && row.userId === person.id);
+      Object.assign(receipt, { readAt: new Date().toISOString(), deliveredAt: new Date().toISOString() });
+      events({ type: 'group_changed', conversationId: id });
+    },
     read(messageId) { receipts.push({ messageId, userId: bob.id, deliveredAt: new Date().toISOString(), readAt: new Date().toISOString() }); events({ type: 'read', conversationId: thread, byUserId: bob.id, messageIds: [messageId], at: new Date().toISOString() }); },
   };
 }

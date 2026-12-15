@@ -9,7 +9,7 @@ import { computerAvailability, sessionProvider, sessionPreferences, CodeRequestS
   type WorkspaceRun, type WorkspaceSnapshot as SavedWorkspace, type WorkerWorkspace, type WorkspaceIOOperation, type WorkspaceIOCommand, type ShellCommand } from '@lucidity/shared';
 import { RoomRequestTimeoutError, type RoomClient, type RoomClientEvent, type RoomFrame } from '@lucidity/shared/room-client';
 import { MemoryDeliveryStore, type DeliveryStore, type Delivery, type StoredDelivery, type ShellDelivery, isShellDelivery } from './deliveryStore.js';
-import { conversationView, createConversationProjector, insertConversationOverlays, mergeRun, type ConversationRun } from './conversation.js';
+import { compareConversationRuns, conversationView, createConversationProjector, insertConversationOverlays, mergeRun, type ConversationRun } from './conversation.js';
 import { ArchiveDoctor } from './archiveDoctor.js';
 import { RecoveryRead } from './recoveryRead.js';
 import { ImageUploads } from './imageUploads.js';
@@ -18,12 +18,15 @@ import { DocumentUploads } from './documentUploads.js';
 import { UploadedDocumentSchema, type UploadedDocument } from './documentTypes.js';
 import { McpInventoryCache } from './mcpInventory.js';
 import { ReadCache } from './readCache.js';
-import type { AgentModelOption } from '@lucidity/shared';
+import type { AgentModelOption, AiUsage } from '@lucidity/shared';
 import { automationJobRows } from './automations.js';
-import type { ConnectionView, HostEvent, Snapshot, Workspace, Provider, Requests } from './protocol.js';
+import type { ConnectionView, HostEvent, Snapshot, Workspace, Provider, Requests, SubscriptionUsage } from './protocol.js';
 
 const MAX_DELIVERY_CHECKS = 5;
 const MODEL_CATALOG_MAX_AGE = 60_000;
+const USAGE_MAX_AGE = 30_000;
+const USAGE_PROVIDERS = ['claude', 'codex'] as const;
+interface UsageReading { data?: AiUsage; checkedAt?: number; loading?: boolean; failed?: boolean }
 
 export interface WorkbenchConnection {
   readonly view: ConnectionView;
@@ -104,6 +107,7 @@ export class RemoteWorkbench {
   }
   private epoch = 0;
   private mcp = new McpInventoryCache(() => this.publish());
+  private usageReadings = new Map<Provider, UsageReading>();
   private modelCatalogs = new ReadCache<AgentModelOption[]>();
   private revision = 0;
   private online = false;
@@ -173,6 +177,7 @@ export class RemoteWorkbench {
     this.clearRecovery();
     this.historyPreloadQueue = [];
     this.mcp.clear();
+    this.usageReadings.clear();
     this.modelCatalogs.clear();
     for (const attempt of this.archiveAttempts.values()) attempt.doctor?.close();
     this.archiveAttempts.clear(); this.archiving.clear();
@@ -246,7 +251,7 @@ export class RemoteWorkbench {
           : failedMessage ? 'Retry or remove the saved message above.' : undefined,
         historyLoading: (!!entry.loading || this.historyRecovery.has(entry)) && !entry.loaded };
     });
-    return { version: 1, revision: this.revision, workReady: this.ready, activeId: this.activeId, workspaces, approvals,
+    return { version: 1, revision: this.revision, workReady: this.ready, usage: this.subscriptionUsage, activeId: this.activeId, workspaces, approvals,
       ...(this.config?.batchInstructions ? { batchInstructions: this.config.batchInstructions } : {}) };
   }
   /** Auth publishes separately from room presence, including successful sign-out. */
@@ -266,6 +271,7 @@ export class RemoteWorkbench {
       this.epoch++; this.identity = identity; this.knownFeatures = undefined; this.documentUploads.clear(); this.entries.clear(); this.runOwners.clear();
       this.historyPreloadQueue = [];
       this.mcp.clear();
+      this.usageReadings.clear();
       this.modelCatalogs.clear();
       this.activeId = undefined; this.creatingWorker = undefined; this.config = undefined; this.repos = []; this.listRevision = -1; this.listing = undefined;
       for (const id of this.watches) this.connection.client?.unwatchTurn(id);
@@ -289,6 +295,12 @@ export class RemoteWorkbench {
     }
     this.ready = ready;
     this.online = online;
+    for (const provider of USAGE_PROVIDERS) {
+      const reading = this.usageReadings.get(provider);
+      if (view.presence?.runtime?.providers[provider].auth === 'login_required') this.usageReadings.delete(provider);
+      else if (reading && (!this.usageAvailability.canSend || view.presence?.runtime?.providers[provider].auth !== 'authenticated'))
+        this.usageReadings.set(provider, { data: reading.data });
+    }
     if (ready && view.presence?.runtime) this.knownFeatures = view.presence.runtime.features;
     for (const delivery of this.deliveries.values()) this.scheduleDelivery(delivery);
     this.publish();
@@ -308,6 +320,55 @@ export class RemoteWorkbench {
       this.painting = undefined;
       this.emit({ type: 'snapshot', snapshot: this.snapshot });
     }, 32);
+  }
+  private get usageAvailability() {
+    return computerAvailability(this.connection.view.presence, this.online ? 'online' : 'offline', 'usage');
+  }
+  private get subscriptionUsage(): SubscriptionUsage {
+    const scope = this.epoch;
+    const sections: SubscriptionUsage['sections'] = [];
+    const presence = this.connection.view.presence;
+    const availability = this.usageAvailability;
+    const offline = !this.online ? 'Computer offline'
+      : availability.state === 'update' ? 'Update Lucidity on your computer' : undefined;
+    if (this.attachmentIdentity) for (const provider of USAGE_PROVIDERS) {
+      const auth = presence?.runtime?.providers[provider].auth;
+      const reading = this.usageReadings.get(provider);
+      if (auth === 'login_required' || (auth !== 'authenticated' && !reading?.data)) continue;
+      const canRead = availability.canSend && auth === 'authenticated';
+      const loading = canRead && reading?.loading === true;
+      const notice = offline ?? (!canRead ? 'Checking provider sign-in' : loading ? 'Refreshing'
+        : reading?.failed ? (reading.data ? 'Couldn’t refresh' : 'Couldn’t check usage') : undefined);
+      sections.push({ provider, canRead, loading, data: reading?.data, notice,
+        checked: !!(reading?.data || reading?.failed),
+        stale: !canRead || loading || !!reading?.failed || !reading?.checkedAt });
+    }
+    const notice = offline ?? (USAGE_PROVIDERS.every(provider => presence?.runtime?.providers[provider].auth === 'login_required')
+      ? 'Sign in to Claude or Codex on your computer.' : 'No subscription usage available yet.');
+    return { scope, sections, notice: sections.length ? undefined : notice };
+  }
+  private async readUsage({ scope, refresh }: Requests['readUsage']['input']): Promise<void> {
+    if (this.closed || scope !== this.epoch) return;
+    const reads = this.subscriptionUsage.sections.filter(section => section.canRead).map(async ({ provider }) => {
+      const previous = this.usageReadings.get(provider);
+      if (previous?.loading || (!refresh && previous?.checkedAt !== undefined && Date.now() - previous.checkedAt < USAGE_MAX_AGE)) return;
+      const pending: UsageReading = { data: previous?.data, loading: true };
+      this.usageReadings.set(provider, pending);
+      this.publish();
+      let result: UsageReading;
+      try {
+        const response = await this.request({ id: uuidv7(), kind: 'usage', provider });
+        if (response.kind !== 'usage' || response.usage.provider !== provider || response.usage.status !== 'available')
+          throw new Error('Usage unavailable');
+        result = { data: response.usage, checkedAt: Date.now() };
+      } catch {
+        result = { data: pending.data, failed: true };
+      }
+      if (this.usageReadings.get(provider) !== pending) return;
+      this.usageReadings.set(provider, result);
+      this.publish();
+    });
+    await Promise.all(reads);
   }
   /** `settled` marks a failure that already exhausted its own retries, so it is shown at once. */
   private background(operation: Promise<unknown>, entry?: Conversation, settled = false): void {
@@ -1152,7 +1213,9 @@ export class RemoteWorkbench {
     if (!runtime) return;
     const selected = entry.providerChoice ?? this.provider(entry);
     // Session-free continuations also pass the daemon's default-provider gate.
-    const providers = new Set([selected, entry.providerChoice ?? runtime.defaults.code]);
+    const usingLoadouts = runtime.features.includes('model-loadouts');
+    if (usingLoadouts && !entry.providerChoice && !entry.resume) return;
+    const providers = new Set(usingLoadouts ? [selected] : [selected, entry.providerChoice ?? runtime.defaults.code]);
     for (const provider of providers) {
       const availability = () => computerAvailability(this.connection.view.presence, 'online', 'code', provider);
       if (availability().state !== 'provider') continue;
@@ -1244,7 +1307,7 @@ export class RemoteWorkbench {
     }
     const id = recovery?.continuationId ?? uuidv7();
     const previous = [...entry.runs.values()].filter((run) => !run.terminated &&
-      typeof run.frames.slice().reverse().find(frame => frame.type === 'queue_state')?.blockedBy !== 'string').sort((a, b) => a.requestId.localeCompare(b.requestId)).at(-1);
+      typeof run.frames.slice().reverse().find(frame => frame.type === 'queue_state')?.blockedBy !== 'string').sort(compareConversationRuns).at(-1);
     const from = this.provider(entry);
     const provider = entry.providerChoice;
     // Switching providers is explicit. Normal continuation leaves session selection
@@ -1306,6 +1369,7 @@ export class RemoteWorkbench {
     return id;
   }
   async call(method: string, input?: unknown): Promise<unknown> {
+    if (method === 'readUsage') return this.readUsage(input as Requests['readUsage']['input']);
     if (method === 'automationJobs') {
       const presence = this.connection.view.presence;
       const availability = computerAvailability(presence, this.online ? 'online' : 'offline', 'getAutomations');

@@ -224,3 +224,13 @@ test('updated computers allow inference when the alternate provider is ready', (
     assert.equal(computerAvailability(presence, 'online', 'ask', selected).canSend, false);
   }
 });
+
+test('the daemon can select a loadout for new turns while pinned providers still check sign-in', () => {
+  const presence: ComputerPresence = { ...ready, runtime: {
+    ...ready.runtime!, features: [...ready.runtime!.features, 'provider-fallback', 'model-loadouts'],
+    providers: { ...ready.runtime!.providers, claude: { auth: 'login_required' } },
+  } };
+  assert.equal(computerAvailability(presence, 'online', 'ask').canSend, true);
+  assert.equal(computerAvailability(presence, 'online', 'ask', 'claude').canSend, false);
+  assert.equal(computerAvailability(presence, 'online', 'ask', 'codex').canSend, true);
+});

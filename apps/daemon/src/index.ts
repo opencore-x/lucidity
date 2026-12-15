@@ -9,6 +9,8 @@ import { createSecretStore } from './providerAccounts/secretStore.js';
 import { AccountExecutor } from './providerAccounts/executor.js';
 import { ModelCatalog } from './models/modelCatalog.js';
 import { applyModelDefault, savedModelDefault } from './models/modelDefaults.js';
+import { effectiveModelLoadouts } from './models/loadouts.js';
+import { latestInFamily, MODEL_LOADOUT_ROLES, slotsForRole, type ModelLoadoutRole } from '@lucidity/shared';
 import { AttachmentStore } from './attachments/store.js';
 import { attachmentInUse, startAttachmentCleanup } from './attachments/cleanup.js';
 import { AttachmentSessions } from './attachments/sessions.js';
@@ -19,7 +21,7 @@ import { CodingProgressChecks } from './coding/progress.js';
 import { VideoStore } from './video/store.js';
 import { videoContext } from './video/context.js';
 import { createHash as videoAccountHash } from 'node:crypto';
-import { HealthAwareExecutor, ExecutionOwnership, OwnedExecutor, ProviderFallback, type AgentExecutor } from '@lucidity/runtime';
+import { HealthAwareExecutor, ExecutionOwnership, OwnedExecutor, type AgentExecutor } from '@lucidity/runtime';
 import { AgentControls } from './agentControls.js';
 import { WorkspaceRegistry } from './coding/workspaceRegistry.js';
 import { WorkspaceEditor } from './editor/service.js';
@@ -29,7 +31,6 @@ import { RuntimeStore } from './runtimeStore.js';
 import { recallContext } from './recall/context.js';
 import { codeRecallRepository } from './recall/query.js';
 import { WorkspaceOverviews } from './coding/workspaceOverview.js';
-import { providerFallbackContext } from './providerFallbackContext.js';
 import { join } from 'node:path';
 import {
   ClaudeAgentExecutor,
@@ -247,38 +248,38 @@ async function main(): Promise<void> {
   for (const provider of Object.values(providers)) provider.warmModels();
   const controls = new AgentControls(Object.values(providers), event =>
     console.info('[steering]', JSON.stringify(event)));
-  const fallbackOptions = { fallbackContext: (input: import('@lucidity/runtime').ExecutorRunInput) =>
-    turnLogs ? providerFallbackContext(turnLogs.runtime, input) : undefined };
-  const executor = new ProviderRouter(providers, () => ({
-    provider: config.codeProvider ?? 'claude',
-    model: config.codeModel,
-    effort: config.codeEffort,
-  }), fallbackOptions);
-  const chatExecutor = new ProviderRouter(providers, () => ({
-    provider: config.chatProvider ?? 'claude',
-    model: config.chatModel,
-    effort: config.chatEffort,
-  }), fallbackOptions);
-  const planningExecutor = new ProviderRouter(providers, () => ({
-    provider: config.codeProvider ?? 'claude',
-    model: /haiku/i.test(config.codeModel ?? '') ? 'default' : config.codeModel,
-    effort: 'high',
-  }));
   const movedJobs: MovedJobs = new Map();
-  const fallback = new ProviderFallback({
-    executor,
-    enabled: () => true,
-    provider: () => config.codeProvider ?? 'claude',
-    health: (provider) => providers[provider].health(),
-    onRun: (job, move) => {
-      if (move) movedJobs.set(job, { ...move, at: new Date().toISOString() });
-      else movedJobs.delete(job);
-    },
-  });
-  /** The default executor for one background job, which may change provider if allowed. */
+  const roleExecutor = (role: ModelLoadoutRole) => {
+    const slots = () => slotsForRole(effectiveModelLoadouts(config), role);
+    return new ProviderRouter(providers, () => {
+      const first = slots()[0]!;
+      return { provider: first.provider, model: first.selection === 'model' ? first.model : undefined, effort: first.effort };
+    }, {
+      loadout: slots,
+      onFallback: move => {
+        if (move) movedJobs.set(role, { ...move, at: new Date().toISOString() });
+        else movedJobs.delete(role);
+      },
+    });
+  };
+  const executor = roleExecutor('code');
+  const chatExecutor = roleExecutor('chat');
+  const voiceExecutor = roleExecutor('voice');
+  const planningExecutor = roleExecutor('day-plan');
+  const briefingExecutor = roleExecutor('briefing');
+  const scheduledExecutors = new Map(Object.keys(MODEL_LOADOUT_ROLES).map(role => [role,
+    role === 'briefing' ? briefingExecutor : role === 'voice' ? voiceExecutor
+      : role === 'day-plan' ? planningExecutor : roleExecutor(role as ModelLoadoutRole)]));
   const jobExecutor = (job: string, signal?: AbortSignal): AgentExecutor => {
-    const bounded: AgentExecutor = Object.create(executor);
-    bounded.run = (input) => fallback.run(job, { ...input, ...(signal ? { signal } : {}) });
+    const engine = scheduledExecutors.get(job) ?? executor;
+    const bounded: AgentExecutor = Object.create(engine);
+    bounded.run = input => engine.run({
+      ...input,
+      // A resumed workflow may carry the old single-model settings in its checkpoint.
+      ...(job === 'briefing' || job === 'weekly-review' ? { model: undefined, effort: undefined, provider: undefined } : {}),
+      ...(job === 'extraction' ? { modelPreferences: undefined } : {}),
+      ...(signal ? { signal } : {}),
+    });
     return bounded;
   };
   const queue = new LaneQueue();
@@ -520,7 +521,6 @@ async function main(): Promise<void> {
     executor: chatExecutor, store: turnLogs.runtime, signal: roomController.signal,
     coding: new LucidRepositoryWorker({ admission, store: turnLogs.runtime, workspaces, repos: () => listAllowlist(config),
       computerId: computerId(), executor, queue, signal: roomController.signal, mcp: buildCodingMcpConfig(config, CONFIG_DIR, false),
-      model: config.codeModel, effort: config.codeEffort,
       onApproval: (id, approval, signal, send) => controls.request(id, approval, signal, send),
     }),
   });
@@ -545,9 +545,14 @@ async function main(): Promise<void> {
       const request = { ...target, id: '', prompt: '', provider: initial?.provider };
       const resume = workspaces.resume(request);
       const settings = executor.executionSettings({ userPrompt: '', resume, provider: initial?.provider,
-        modelPreferences: workspaces.modelPreferences({ ...request, resume }, config.codeProvider ?? 'claude') });
+        modelPreferences: workspaces.modelPreferences({ ...request, resume }, effectiveModelLoadouts(config).code[0]!.provider) });
       // "default" and "auto" mean the user's default, so a dispatch record names what they resolve to.
       const cached = modelCatalog.snapshot(ModelCatalog.key(settings.provider, accountStore.view().routing.defaults[settings.provider]));
+      const first = effectiveModelLoadouts(config).code[0]!;
+      if (!resume && !initial?.provider && settings.provenance.model === 'role-default' && first.selection === 'family') {
+        const model = cached && latestInFamily(cached.models, first.model);
+        return { ...settings, model: model?.resolvedId ?? model?.id ?? null };
+      }
       const chosen = cached && applyModelDefault(settings.provider, cached.models, savedModelDefault(config, settings.provider)).find(model => model.isDefault && model.defaultSource);
       if (!chosen) return settings;
       const automaticModel = !settings.model || settings.model === 'default', automaticEffort = !settings.effort || settings.effort === 'auto';
@@ -612,7 +617,10 @@ async function main(): Promise<void> {
   const harness = createLucidHarness({
     executor,
     chatExecutor,
+    voiceExecutor,
     planningExecutor,
+    planningEffort: null,
+    briefingExecutor,
     persona: vault.readPersona(),
     journalSource: createSessionJournalSource(
       join(config.vaultPath, 'sessions'),
@@ -631,7 +639,7 @@ async function main(): Promise<void> {
   );
   const speechConfigView = () => ({
     ...configView(config),
-    providerRoles: providerRoles(config, movedJobs),
+    providerRoles: providerRoles(effectiveModelLoadouts(config), movedJobs),
     speech: speech.view(),
   });
   const videos = new VideoStore(join(CONFIG_DIR, 'videos', accountHash), {
@@ -639,6 +647,7 @@ async function main(): Promise<void> {
   });
   const attachmentCleanup = startAttachmentCleanup({ attachments, videos });
   const roomClient = startRoomClient({
+    modelLoadouts: true,
     workspaceIO: (command) => editor.command(command),
     memoryContext: query => recall.memoryContext(query),
     recallService: recall,
@@ -735,7 +744,7 @@ async function main(): Promise<void> {
         send: ctx.send,
         signal: ctx.signal,
         // ProviderRouter resolves live coding defaults and records their provenance.
-        modelPreferences: workspaces.modelPreferences(request, config.codeProvider ?? 'claude'),
+        modelPreferences: workspaces.modelPreferences(request, effectiveModelLoadouts(config).code[0]!.provider),
         allowInPlace: config.allowInPlace,
       });
     },

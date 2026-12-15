@@ -65,7 +65,11 @@ connection.client = { watchTurn() {}, unwatchTurn() {}, async request(request) {
     if (command.action === 'history') return { kind: 'workspaces', snapshot: { workers: [], checkout: { revision: '0' }, runs: [
       { requestId: '01900000-0000-7000-8000-000000000005', prompt: 'Keep the sidebar tidy.', terminated: true,
         frames: [{seq: 1, type: 'done', text: 'Your saved conversation stays available when you close and reopen the repository.'}] },
-      ...(handoffState && !command.workerId ? [{ requestId: '01900000-0000-7000-8000-000000000006', prompt: 'Canonical handoff', terminated: false,
+      ...(handoffState && !command.workerId ? [{
+        requestId: '01900000-0000-7000-8000-000000000007', prompt: '', terminated: true,
+        linkedCompletion: { handoffId: '01900000-0000-7000-8000-000000000006' },
+        frames: [{ seq: 1, type: 'done', text: 'Worker · Reply received\n\n**Checked** the change.' }],
+      }, { requestId: '01900000-0000-7000-8000-000000000006', prompt: 'Canonical handoff', terminated: false,
         agentHandoff: { sender: 'Seamless device switching', message: 'Alice asked me to keep working with Main.',
           owner: { id: '01900000-0000-7000-8000-000000000010', name: 'Alice Morgan', handle: 'alice', avatarUrl: null },
           sourceConversationId: JSON.stringify(['code', workers[0].repoId, workers[0].workerId]) },
@@ -174,6 +178,13 @@ try {
     const selector = `${state === 'queued' ? '.queue-message' : '.message'}.agent-handoff .agent-worktree-link`;
     await until(() => evaluate(`!!document.querySelector(${JSON.stringify(selector)})`));
     assert.equal(await evaluate(`document.querySelector(${JSON.stringify(selector)}).textContent`), 'Seamless device switching');
+    await until(() => evaluate(`!!document.querySelector('.message.assistant.agent-handoff')`));
+    assert.deepEqual(await evaluate(`(() => {
+      const report = document.querySelector('.message.assistant.agent-handoff');
+      return [getComputedStyle(report).borderTop, report.querySelector('strong')?.textContent,
+        !!report.querySelector('.agent-handoff-origin time'), report.textContent.split('Reply received').length - 1,
+        document.querySelectorAll('.message.assistant.agent-handoff').length];
+    })()`), ['1px solid rgb(199, 163, 62)', 'Checked', true, 1, 1]);
     if (state === 'running') {
       await writeFile(path.join(output, 'handoff-worktree-link.png'), Buffer.from((await call('Page.captureScreenshot')).data, 'base64'));
       await click(selector);

@@ -20,8 +20,11 @@ export interface Changes {
   ahead?: number;
   behind?: number;
   files: Change[];
+  committed?: { base: string; files: Change[] };
+  committedError?: string;
 }
 export interface FileDiff {
+  committed?: boolean;
   path: string;
   before: string;
   after: string;

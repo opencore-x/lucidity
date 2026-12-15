@@ -330,7 +330,7 @@ test('configView: redacts secrets — apiKey/oauthToken never leave, only hasOau
   );
 });
 
-test('loadConfig: legacy top-level model/effort migrate into the coding pair; chat uses provider defaults', () => {
+test('loadConfig: legacy top-level model/effort migrate into Coding while Chat uses its own loadout', () => {
   withConfig({ apiKey: 'luc_test', model: 'sonnet', effort: 'max' }, (path) => {
     const view = configView(loadConfig(path));
     assert.equal(view.codeModel, 'sonnet', 'legacy model → codeModel');
@@ -338,9 +338,10 @@ test('loadConfig: legacy top-level model/effort migrate into the coding pair; ch
     assert.equal(
       view.chatModel,
       'default',
-      'chat uses the provider default, preserving the legacy coding model',
+      'the older client still sees automatic selection for a model family',
     );
-    assert.equal(view.chatEffort, 'auto', 'chat uses the provider effort');
+    assert.equal(view.chatEffort, 'medium');
+    assert.equal(view.modelLoadouts?.chat[0]?.model, 'haiku');
   });
 });
 
@@ -375,8 +376,9 @@ test('persistNormalizedConfig: rewrites a legacy config to the two-model schema 
 test('configView: defaults + absent timezone/notesPath surface as expected (JSON-safe)', () => {
   withConfig({ apiKey: 'luc_test' }, (path) => {
     const view = configView(loadConfig(path));
-    assert.equal(view.chatEffort, 'auto');
-    assert.equal(view.codeEffort, 'auto');
+    assert.equal(view.chatEffort, 'medium');
+    assert.equal(view.codeEffort, 'high');
+    assert.equal(view.codeProvider, 'codex');
     assert.equal(view.timezone, null);
     assert.equal(view.notesPath, null);
     assert.equal(view.hasOauthToken, false);
@@ -501,10 +503,12 @@ test('Codex supports ultra and provider changes replace incompatible defaults at
       const config = loadConfig(path);
       assert.equal(config.codeModel, 'default');
       assert.equal(config.codeEffort, 'ultra');
-      assert.deepEqual(
-        normalizeProviderPatch(config, { codeProvider: 'claude' }),
-        { codeProvider: 'claude', codeModel: 'default', codeEffort: 'auto' },
-      );
+      const patch = normalizeProviderPatch(config, { codeProvider: 'claude' });
+      assert.deepEqual(patch.modelLoadouts?.code[0], {
+        provider: 'claude', selection: 'model', model: 'default', effort: 'auto',
+      });
+      assert.equal(patch.codeProvider, 'claude');
+      assert.equal(patch.codeEffort, 'auto');
       assert.throws(
         () => normalizeProviderPatch(config, { chatEffort: 'ultra' }),
         /chatEffort/,
@@ -528,4 +532,28 @@ test('a missing config points a new user at setup instead of printing a sample f
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
+});
+
+test('preserves saved models on upgrade and round-trips loadouts and older settings writes', async () => {
+  const { normalizeProviderPatch } = await import('./config.js');
+  withConfig({ apiKey: 'luc_test', codeProvider: 'codex', codeModel: 'gpt-6-astra', codeEffort: 'high' }, path => {
+    const config = loadConfig(path);
+    const loadouts = configView(config).modelLoadouts!;
+    assert.deepEqual(loadouts.chat.map(slot => [slot.provider, slot.model, slot.effort]),
+      [['claude', 'haiku', 'medium'], ['codex', 'luna', 'medium']]);
+    assert.deepEqual(loadouts.code[0], {
+      provider: 'codex', selection: 'model', model: 'gpt-6-astra', effort: 'high',
+    });
+    const patch = normalizeProviderPatch(config, { modelLoadouts: {
+      ...loadouts, code: [...loadouts.code].reverse(), voice: [...loadouts.chat].reverse(),
+    } });
+    writeConfigPatch(path, patch);
+    applyPatchInMemory(config, patch);
+    assert.deepEqual(configView(loadConfig(path)), configView(config));
+    assert.equal(configView(config).codeProvider, 'claude');
+    const legacy = normalizeProviderPatch(config, { codeModel: 'opus', codeEffort: 'medium' });
+    assert.equal(legacy.modelLoadouts?.code[0]?.model, 'opus');
+    assert.equal(legacy.modelLoadouts?.code[1]?.model, 'gpt-6-astra');
+    assert.deepEqual(legacy.modelLoadouts?.voice, patch.modelLoadouts?.voice);
+  });
 });

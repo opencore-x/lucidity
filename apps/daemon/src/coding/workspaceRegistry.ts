@@ -213,6 +213,7 @@ export class WorkspaceRegistry {
     if (!scope.workerId && !scope.checkout) throw new Error('Select Main checkout or a registered worktree.');
     const conversation = conversationKey({ kind: 'code', repoId: scope.repoId, workerId: scope.workerId, mode: scope.checkout ? 'in-place' : 'worktree' });
     return { path: realpathSync(worker?.path ?? repo.root), branch: worker?.branch ?? '',
+      baseRef: worker?.baseRef, baseSha: worker?.baseSha,
       revision: worker ? '0' : this.store.get<SavedCheckout>('checkout-conversations', conversation)?.revision ?? '0',
       status: this.store.unfinished(conversation) ? 'running' as const : 'idle' as const };
   }
