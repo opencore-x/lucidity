@@ -6,8 +6,8 @@ import { observeVisibility } from './visibility';
 import { useWorktreeActivity } from './WorktreeActivityPreferences';
 
 /** Activity lasts for the whole running turn, including tool execution and gaps between events. */
-export function WorkspaceLabel({ name, isolated, branch, working, failed }: {
-  name: string; isolated: boolean; branch?: string; working: boolean; failed?: boolean;
+export function WorkspaceLabel({ name, isolated, branch, working, failed, readyForReview }: {
+  name: string; isolated: boolean; branch?: string; working: boolean; failed?: boolean; readyForReview?: boolean;
 }) {
   const { style } = useWorktreeActivity();
   const root = useRef<HTMLSpanElement>(null);
@@ -16,7 +16,7 @@ export function WorkspaceLabel({ name, isolated, branch, working, failed }: {
     ? observeVisibility(root.current, setVisible) : undefined, [working, style]);
   return <span ref={root} className={`workspace-label${working && style === 'shimmer' ? ' workspace-label-shimmer' : ''}`}
     style={{ animationPlayState: visible ? 'running' : 'paused' }} aria-hidden="true">
-    <span className="workspace-icon">
+    <span className={`workspace-icon${readyForReview ? ' workspace-icon-ready' : ''}`}>
       {failed ? <TriangleAlert size={14} className="workspace-turn-warning" />
         : working && style === 'orb' ? <ThinkingOrb state="working" /> : isolated ? <GitBranch size={14} /> : <House size={14} />}
     </span>

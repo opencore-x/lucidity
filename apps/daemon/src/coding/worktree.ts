@@ -71,20 +71,45 @@ export async function workspaceBranchExists(repoRoot: string, repoId: string, wo
   return git(repoRoot, ['show-ref', '--verify', `refs/heads/${sessionBranch(repoId, workerId)}`]).then(() => true, () => false);
 }
 
-/** Resolve the fetched remote base without changing the existing checkout. */
-export async function workspaceBase(repoRoot: string, configured?: string): Promise<{ ref: string; sha: string }> {
+/** Only a missing symbolic branch is unborn. Propagate broken refs and Git errors. */
+async function checkoutHead(root: string): Promise<string | null> {
+  try {
+    return (await git(root, ['rev-parse', '--verify', 'HEAD^{commit}'])).trim();
+  } catch (error) {
+    const ref = (await git(root, ['symbolic-ref', '-q', 'HEAD'])).trim();
+    if (ref.startsWith('refs/heads/')) {
+      try { await git(root, ['show-ref', '--verify', '--quiet', ref]); }
+      catch (missing) { if ((missing as { code?: number }).code === 1) return null; }
+    }
+    throw error;
+  }
+}
+
+async function localBase(root: string) {
+  const sha = await checkoutHead(root);
+  return sha ? { ref: 'HEAD', sha } : undefined;
+}
+
+/** An empty origin has no default commit. Diagnose it before asking for a base override. */
+export async function workspaceBase(repoRoot: string, configured?: string): Promise<{ ref: string; sha: string } | undefined> {
   const remotes = (await git(repoRoot, ['remote'])).trim().split('\n');
   if (!remotes.includes('origin')) {
     if (configured) throw new Error('The configured workspace base requires an origin remote.');
-    return { ref: 'HEAD', sha: (await git(repoRoot, ['rev-parse', 'HEAD'])).trim() };
+    return localBase(repoRoot);
   }
   await git(repoRoot, ['fetch', 'origin']);
   let ref = configured;
   if (!ref) {
     const remoteHead = await git(repoRoot, ['ls-remote', '--symref', 'origin', 'HEAD']);
     const branch = /^ref: refs\/heads\/(.+)\s+HEAD$/m.exec(remoteHead)?.[1];
-    if (!branch) throw new Error('Could not resolve the remote default branch. Set this repository\'s baseRef.');
-    ref = `origin/${branch}`;
+    if (branch) ref = `origin/${branch}`;
+    else {
+      const heads = (await git(repoRoot, ['ls-remote', '--heads', 'origin'])).trim().split('\n').filter(Boolean);
+      if (!heads.length && !remoteHead.trim()) return localBase(repoRoot);
+      const only = heads.length === 1 && /^[0-9a-f]+\s+refs\/heads\/(.+)$/.exec(heads[0]!)?.[1];
+      if (!only) throw new Error('Origin has no usable default branch. Choose a base branch in repository settings.');
+      ref = `origin/${only}`;
+    }
   }
   if (!ref.startsWith('origin/')) ref = `origin/${ref}`;
   const sha = (await git(repoRoot, ['rev-parse', '--verify', '--end-of-options', `${ref}^{commit}`])).trim();
@@ -167,7 +192,8 @@ export async function ensureWorkspace(
     mode?: WorkspaceMode;
     /** Legacy callers may pass this; conversation resets never reset a workspace. */
     fresh?: boolean;
-    startPoint?: string;
+    /** null restores a worktree archived before its first commit. */
+    startPoint?: string | null;
     baseDir?: string;
     /** Present → that worktree's own folder and branch. Absent → the main session. */
     workerId?: string;
@@ -189,9 +215,13 @@ export async function ensureWorkspace(
   // Recover branches left behind by the old automatic delivery path.
   const existing = await git(repoRoot, ['show-ref', '--verify', `refs/heads/${branch}`])
     .then(() => true, () => false);
-  await git(repoRoot, existing
-    ? ['worktree', 'add', path, branch]
-    : ['worktree', 'add', '-b', branch, path, opts.startPoint ?? 'HEAD']);
+  if (existing) await git(repoRoot, ['worktree', 'add', path, branch]);
+  else {
+    const start = opts.startPoint === undefined ? await checkoutHead(repoRoot) : opts.startPoint;
+    await git(repoRoot, start
+      ? ['worktree', 'add', '-b', branch, path, start]
+      : ['worktree', 'add', '--orphan', '-b', branch, path]);
+  }
   return { path, branch, mode };
 }
 
@@ -333,17 +363,23 @@ export async function archiveWorktree(repoRoot: string, ws: Workspace, workerId:
   }
   if (!existsSync(ws.path)) return;
   const tree = await snapshotTree(ws);
-  const head = (await git(ws.path, ['rev-parse', 'HEAD'])).trim();
-  const sha = (await git(ws.path, ['commit-tree', tree, '-p', head, '-m', 'Archived worktree'])).trim();
+  const head = await checkoutHead(ws.path);
+  const sha = (await git(ws.path, ['commit-tree', tree, ...(head ? ['-p', head] : []), '-m', 'Archived worktree'])).trim();
   await git(repoRoot, ['update-ref', archivedWorktreeRef(workerId), sha]);
   await git(repoRoot, ['worktree', 'remove', '--force', ws.path]);
   // The snapshot's parent is the branch tip, so the branch can be re-created from it on restore.
-  if (opts.deleteBranch) await git(repoRoot, ['branch', '-D', ws.branch]).catch(() => {});
+  if (head && opts.deleteBranch) await git(repoRoot, ['branch', '-D', ws.branch]).catch(() => {});
 }
 
-/** The commit an archived worker's branch pointed at, for re-creating a branch deleted on archive. */
-export async function archivedHead(repoRoot: string, workerId: string): Promise<string | undefined> {
-  return git(repoRoot, ['rev-parse', '--verify', '--quiet', `${archivedWorktreeRef(workerId)}^`]).then((s) => s.trim() || undefined, () => undefined);
+/** A parentless snapshot represents an unborn branch. Missing snapshots return undefined. */
+export async function archivedHead(repoRoot: string, workerId: string): Promise<string | null | undefined> {
+  const ref = archivedWorktreeRef(workerId);
+  try { await git(repoRoot, ['show-ref', '--verify', '--quiet', ref]); }
+  catch (error) {
+    if ((error as { code?: number }).code === 1) return undefined;
+    throw error;
+  }
+  return (await git(repoRoot, ['log', '-1', '--format=%P', ref])).trim() || null;
 }
 
 /**
@@ -368,9 +404,10 @@ export async function unmergedArchivedWork(
   const present = async (refs: (string | undefined)[]) =>
     [...new Set((await Promise.all(refs.map((ref) => (ref ? sha(ref) : undefined)))).filter((s): s is string => !!s))];
   const snapshot = archivedWorktreeRef(workerId);
-  const trees = await git(repoRoot, ['rev-parse', '--verify', '--quiet', `${snapshot}^{tree}`])
-    .then(async (tree) => [tree.trim(), (await git(repoRoot, ['rev-parse', '--verify', '--quiet', `${snapshot}^^{tree}`])).trim()], () => []);
-  const uncommitted = trees.length === 2 && trees[0] !== trees[1];
+  const parent = await archivedHead(repoRoot, workerId);
+  const uncommitted = parent === null
+    ? !!(await git(repoRoot, ['ls-tree', '--name-only', snapshot]))
+    : !!parent && (await git(repoRoot, ['rev-parse', `${snapshot}^{tree}`])) !== (await git(repoRoot, ['rev-parse', `${parent}^{tree}`]));
   const tips = await present([`refs/heads/${branch}`, `${snapshot}^`]);
   if (!tips.length) return { commits: 0, uncommitted };
   const kept = async () => {
@@ -457,10 +494,10 @@ export async function headSha(path: string): Promise<string> {
  */
 export async function restoreArchivedFiles(repoRoot: string, ws: Workspace, workerId: string): Promise<void> {
   const ref = archivedWorktreeRef(workerId);
-  const parent = await git(repoRoot, ['rev-parse', '--verify', '--quiet', `${ref}^`]).then((s) => s.trim(), () => '');
-  if (!parent) return;
-  if (parent !== (await git(ws.path, ['rev-parse', 'HEAD'])).trim()) return;
-  await git(ws.path, ['restore', `--source=${ref}`, '--worktree', '--', '.']);
+  const parent = await archivedHead(repoRoot, workerId);
+  if (parent === undefined || parent !== await checkoutHead(ws.path)) return;
+  if (parent || await git(repoRoot, ['ls-tree', '--name-only', ref]))
+    await git(ws.path, ['restore', `--source=${ref}`, '--worktree', '--', '.']);
   await git(repoRoot, ['update-ref', '-d', ref]);
 }
 
