@@ -291,6 +291,7 @@ async function fixture(navigation = false, imagePreviews = false, resume = 'cano
     onCancel: (handler: typeof cancelHandler) => { cancelHandler = handler; },
     setQueuePauseAvailable(value: boolean) { queuePauseAvailable = value; broadcast(presence(false)); },
     setRepliesAvailable(value: boolean) { repliesAvailable = value; broadcast(presence(false)); },
+    omitRuntime() { broadcast({ ...presence(false), runtime: null }); },
     setReplySourceAvailable(value: boolean) { replySourceAvailable = value; },
     onShell: (callback: typeof shellHandler) => { shellHandler = callback; },
     onDoctor: (callback: WorkbenchConnection['ensureCapability']) => { ensureCapability = callback; },
@@ -3019,9 +3020,17 @@ test('replies persist their source through sending and history and reject unsupp
     f.setReplySourceAvailable(false);
     await assert.rejects(d.workbench.call('send', input), /original message/);
     f.setReplySourceAvailable(true); f.setRepliesAvailable(false);
-    await until(() => !d.current().messageRepliesAvailable);
+    await until(() => d.current().messageReplyAvailability === 'unsupported');
     await assert.rejects(d.workbench.call('send', input), /Update Lucidity/);
-    f.setRepliesAvailable(true); await until(() => !!d.current().messageRepliesAvailable);
+    f.omitRuntime();
+    await until(() => d.current().messageReplyAvailability === 'checking');
+    await assert.rejects(d.workbench.call('messageSource', { workspaceId, source: result.source }), /Waiting for your computer/);
+    await assert.rejects(d.workbench.call('send', input), /Waiting for your computer/);
+    f.daemonOffline();
+    await until(() => d.current().messageReplyAvailability === 'offline');
+    await assert.rejects(d.workbench.call('messageSource', { workspaceId, source: result.source }), /Reconnect/);
+    assert.equal(f.requests.some(request => request.kind === 'code' && request.prompt === input.text), false);
+    f.setRepliesAvailable(true); await until(() => d.current().messageReplyAvailability === 'available');
     await d.workbench.call('send', input);
     const sent = f.requests.find(request => request.kind === 'code' && request.prompt === input.text)!;
     assert.deepEqual(sent.replyTo, result.source);
@@ -3031,6 +3040,36 @@ test('replies persist their source through sending and history and reject unsupp
   } finally { await f.close(); }
 });
 
+
+test('a durable tagged reply waits for live capability metadata after it is saved', async () => {
+  const f = await fixture(true, false, 'canonical-phone-session', false, true);
+  const store = new MemoryDeliveryStore();
+  const put = store.put.bind(store);
+  let finishSave: (() => void) | undefined;
+  store.put = async delivery => {
+    await new Promise<void>(resolve => { finishSave = resolve; });
+    await put(delivery);
+  };
+  try {
+    const d = f.desktop('owner', undefined, undefined, store);
+    await until(() => !!d.current() && !d.current().historyLoading);
+    d.client.takeControl(); await until(() => !!d.current().canSend);
+    const workspaceId = d.current().id;
+    const source = await d.workbench.call('messageSource', { workspaceId, messageId: `${f.initial}:user` }) as import('@lucidity/shared').ConversationSourceResult;
+    assert.equal(source.status, 'available');
+    if (source.status !== 'available') throw new Error('Missing source');
+    const text = 'Keep the reference through reconnect';
+    const sent = d.workbench.call('send', { workspaceId, text, replyTo: source.source });
+    await until(() => !!finishSave);
+    f.omitRuntime(); await until(() => d.current().messageReplyAvailability === 'checking');
+    finishSave!(); await sent;
+    assert.equal(f.requests.some(request => request.kind === 'code' && request.prompt === text), false);
+    assert.equal(d.current().messages.find(message => message.text === text)?.delivery?.retryable, false);
+    f.daemonOnline();
+    await until(() => f.requests.some(request => request.kind === 'code' && request.prompt === text));
+    assert.deepEqual(f.requests.find(request => request.kind === 'code' && request.prompt === text)?.replyTo, source.source);
+  } finally { finishSave?.(); await f.close(); }
+});
 
 test('Stop gives immediate feedback, retries lost delivery and shares repeated clicks until confirmation', async () => {
   const f = await fixture();

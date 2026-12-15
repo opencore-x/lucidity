@@ -1,3 +1,4 @@
+import { messageReplyNotice } from '../src/messageReplyAvailability';
 import { ChatAttachments } from './ChatAttachments';
 import './decisions.css';
 import { DecisionDock } from './DecisionDock';
@@ -869,9 +870,9 @@ export function App({ accountId, active = true, modeSwitcher, personalContent, o
     const id = wsId;
     const draft = ui.drafts[id] || '';
     const tag = ui.messageTags[id];
-    if (tag && (!tag.source || !ws.messageRepliesAvailable)) {
-      setError(tag.error || 'Wait for the tagged message to load, or remove it.'); return;
-    }
+    const tagAvailability = ws.messageReplyAvailability ?? 'checking';
+    if (tag && tagAvailability !== 'available') { setError(messageReplyNotice[tagAvailability]); return; }
+    if (tag && !tag.source) { setError('Wait for the tagged message to load, or remove it.'); return; }
     if (tag && /^[!/]/.test(draft.trimStart())) {
       setError('Remove the tagged message before running a command.'); return;
     }
@@ -1664,7 +1665,7 @@ export function App({ accountId, active = true, modeSwitcher, personalContent, o
                       )}
                       <ComposerEditor key={ws.id} ref={textarea}
                         workspaceId={ws.id} filesAvailable={ws.toolsAvailable}
-                        tag={ui.messageTags[ws.id]} tagAvailable={ws.messageRepliesAvailable}
+                        tag={ui.messageTags[ws.id]} tagAvailability={ws.messageReplyAvailability}
                         value={ui.drafts[ws.id] || ''} images={images[ws.id] ?? []}
                         readOnly={editingQueueWorkspace === ws.id} busy={busy}
                         onPasteFiles={files => void attachFiles(files)}
@@ -1713,7 +1714,7 @@ export function App({ accountId, active = true, modeSwitcher, personalContent, o
                           aria-label={
                             shellDraft ? 'Run command' : working ? 'Queue follow-up' : 'Send message'
                           }
-                          disabled={busy || editingQueueWorkspace === ws.id || preparingImages[ws.id] || !(ws.canSend || ws.canQueue) || (!!ui.messageTags[ws.id] && (!ui.messageTags[ws.id]?.source || !ws.messageRepliesAvailable)) || (!(ui.drafts[ws.id] || '').trim() && !images[ws.id]?.length)}
+                          disabled={busy || editingQueueWorkspace === ws.id || preparingImages[ws.id] || !(ws.canSend || ws.canQueue) || (!!ui.messageTags[ws.id] && (!ui.messageTags[ws.id]?.source || ws.messageReplyAvailability !== 'available')) || (!(ui.drafts[ws.id] || '').trim() && !images[ws.id]?.length)}
                           onClick={() => void send()}
                         >
                           <ArrowUp size={17} />

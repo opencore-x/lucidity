@@ -1,3 +1,4 @@
+import type { MessageReplyAvailability } from '../src/messageReplyAvailability';
 import { createContext, useContext, useEffect, useImperativeHandle, useLayoutEffect, useRef, useMemo, useState, type ReactNode, type Ref } from 'react';
 import { LexicalComposer } from '@lexical/react/LexicalComposer';
 import { useLexicalComposerContext } from '@lexical/react/LexicalComposerContext';
@@ -23,7 +24,7 @@ export interface ComposerEditorHandle { focus(): void }
 type ImageWithPosition = ComposerAttachment & { offset?: number };
 type ImageJSON = SerializedLexicalNode & { image: ImageWithPosition };
 const AttachmentLocked = createContext(false);
-const TagScope = createContext({ workspaceId: '', available: false });
+const TagScope = createContext<{ workspaceId: string; availability: MessageReplyAvailability }>({ workspaceId: '', availability: 'checking' });
 const SYNC_DRAFT = 'sync-composer-draft';
 const MAX_ATTACHMENT_NAME_LENGTH = 50;
 const attachmentNameSegmenter = new Intl.Segmenter(undefined, { granularity: 'grapheme' });
@@ -173,7 +174,7 @@ function insertAttachments(images: ImageWithPosition[], previous: RangeSelection
 interface Props {
   workspaceId?: string;
   filesAvailable?: boolean;
-  tagAvailable?: boolean;
+  tagAvailability?: MessageReplyAvailability;
   tag?: MessageTag;
   ref?: Ref<ComposerEditorHandle>;
   value: string;
@@ -264,7 +265,7 @@ function Sync({ ref, value, images, tag, readOnly, busy, onChange, onSend, onPas
 }
 
 export function ComposerEditor(props: Props) {
-  return <AttachmentLocked value={props.readOnly || props.busy}><TagScope value={{ workspaceId: props.workspaceId ?? '', available: !!props.tagAvailable }}><LexicalComposer initialConfig={{
+  return <AttachmentLocked value={props.readOnly || props.busy}><TagScope value={{ workspaceId: props.workspaceId ?? '', availability: props.tagAvailability ?? 'checking' }}><LexicalComposer initialConfig={{
     namespace: 'LucidityComposer', nodes: [ImageNode, MessageTagNode], editable: !props.readOnly,
     onError: error => props.onError(error.message),
     editorState: () => replaceDraft(props.value, props.images, props.tag),

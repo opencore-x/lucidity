@@ -1,3 +1,4 @@
+import { messageReplyNotice, type MessageReplyAvailability } from './messageReplyAvailability.js';
 import { AttachmentReadCommandSchema, AttachmentReadResultSchema, type AttachmentReadCommand, type AttachmentReadResult, type FileUploadCommand, type FileUploadReceipt, WORKTREE_UNAVAILABLE_CODE } from '@lucidity/shared';
 import { computerIssue } from './workbenchNotices.js';
 import { settleLostReply } from './lostReply.js';
@@ -213,7 +214,7 @@ export class RemoteWorkbench {
         queue: view.queue.map(prompt => ({ ...prompt, pending: this.receipts.has(prompt.id) || this.deliveries.has(prompt.id) })),
         queueChecking: this.queueRecovery.has(entry),
         toolsAvailable: !entry.workspace.preparing && !this.archiving.has(entry) && (this.connection.view.presence?.runtime?.features.includes('workspace-io') ?? false),
-        messageRepliesAvailable: this.connection.view.presence?.runtime?.features.includes('message-replies') ?? false,
+        messageReplyAvailability: this.messageReplyAvailability,
         imagePreviewsAvailable: this.connection.view.presence?.runtime?.features.includes('image-preview') ?? false,
         shellCommandsAvailable: true,
         canStopShell: this.ready && control,
@@ -314,6 +315,16 @@ export class RemoteWorkbench {
       const previous = this.listing;
       this.background(previous ? previous.catch(() => {}).then(() => this.refresh()) : this.refresh());
     } else if (ready && !this.entries.size && !this.listing) this.background(this.refresh());
+  }
+  private get messageReplyAvailability(): MessageReplyAvailability {
+    const { connected, presence } = this.connection.view;
+    if (!connected || presence?.daemonConnected === false) return 'offline';
+    if (!this.ready || !presence?.runtime) return 'checking';
+    return presence.runtime.features.includes('message-replies') ? 'available' : 'unsupported';
+  }
+  private requireMessageReplies(): void {
+    const availability = this.messageReplyAvailability;
+    if (availability !== 'available') throw new Error(messageReplyNotice[availability]);
   }
   private publish(): void {
     this.revision++;
@@ -605,11 +616,15 @@ export class RemoteWorkbench {
     if (item.error || !entry || this.closed || this.savingDeliveries.has(id) || this.deliveries.get(id) !== item) return;
     if (this.deliveryBusy.has(id)) { this.scheduleDelivery(item); return; }
     if (!this.ready || this.earlierDelivery(item)) { this.scheduleDelivery(item); return; }
+    const tagAvailable = (delivery: Delivery) => {
+      if (!delivery.request.replyTo) return true;
+      const availability = this.messageReplyAvailability;
+      if (availability === 'unsupported') this.failDelivery(delivery, messageReplyNotice[availability]);
+      return availability === 'available';
+    };
+    if (!tagAvailable(item)) { this.scheduleDelivery(item); return; }
     if (!this.connection.view.presence?.runtime?.features.includes('durable-delivery')) {
       this.failDelivery(item, 'Update Lucidity on your computer to finish sending this saved message.'); return;
-    }
-    if (item.request.replyTo && !this.connection.view.presence?.runtime?.features.includes('message-replies')) {
-      this.failDelivery(item, 'Update Lucidity on your computer to send this message with its tagged reference.'); return;
     }
     if (item.request.uploadedImages?.length && !this.connection.view.presence?.runtime?.features.includes('image-uploads')) {
       this.failDelivery(item, 'Update Lucidity on your computer to finish sending these prepared images.'); return;
@@ -664,6 +679,10 @@ export class RemoteWorkbench {
         // Receipt checks count from this first dispatch.
         this.deliveryChecks.set(id, 1);
         this.requireControl(entry);
+      }
+      if (!tagAvailable(latest)) {
+        if (current()) this.deliveryChecks.set(id, checks - 1);
+        return;
       }
       this.firstSends.delete(id);
       this.connection.client!.watchTurn(id, 0, false); this.watches.add(id);
@@ -1250,8 +1269,7 @@ export class RemoteWorkbench {
     const replyTo = CodeRequestSchema.shape.replyTo.parse(replyInput);
     if (replyTo) {
       if (queue) throw new Error('Tagged messages need your computer. Remove the tag, or send when it is back.');
-      if (!supports('message-replies'))
-        throw new Error('Update Lucidity on your computer to tag earlier messages.');
+      this.requireMessageReplies();
       if (text.trim().startsWith('/')) throw new Error('Remove the tagged message before running a command.');
       const result = await this.command({ action: 'message-source', ...this.scope(entry), source: replyTo });
       if (result.sourceResult?.status !== 'available') throw new Error('The original message changed or is no longer available. Tag that message again.');
@@ -1321,6 +1339,11 @@ export class RemoteWorkbench {
       await this.imageUploads.prepare(images);
       this.requireControl(entry);
       if (!this.imageUploads.ready(images)) throw new Error('Wait for the images to finish uploading.');
+    }
+    if (replyTo) {
+      this.requireMessageReplies();
+      this.requireControl(entry);
+      if (this.entries.get(entry.workspace.id) !== entry) throw new Error('The connection changed. Reopen the conversation.');
     }
     const uploadedImages = !queue && images && supports('image-uploads') ? this.imageUploads.ready(images) : undefined;
     const request: HarnessRequestInput = { id, kind: 'code', stream: true, repoId: entry.workspace.repoId!,
@@ -1514,8 +1537,7 @@ export class RemoteWorkbench {
       return result.overviewState;
     }
     else if (method === 'messageSource') {
-      if (!this.connection.view.presence?.runtime?.features.includes('message-replies'))
-        throw new Error('Update Lucidity on your computer to tag earlier messages.');
+      this.requireMessageReplies();
       const result = await this.command({ action: 'message-source', ...this.scope(entry),
         messageId: typeof args.messageId === 'string' ? args.messageId : undefined,
         source: args.source as Requests['messageSource']['input']['source'] });
