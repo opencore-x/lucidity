@@ -144,6 +144,13 @@ export {
 
 export {
   ConversationSchema,
+  CreateGroupChatSchema,
+  AddGroupChatMembersSchema,
+  GroupConversationSummarySchema,
+  HumanConversationSummarySchema,
+  GROUP_CHAT_LIMIT,
+  type GroupConversationSummary,
+  type HumanConversationSummary,
   CreateConversationSchema,
   ConversationSummarySchema,
   MessageSchema,
@@ -510,3 +517,5 @@ export {
   DEFAULT_MODEL_LOADOUTS, MODEL_LOADOUT_LIMIT, MODEL_LOADOUT_ROLES, ModelLoadoutsSchema,
   latestInFamily, modelFamily, modelSlotKey, loadoutBaseRole, slotsForRole, type ModelLoadouts, type ModelLoadoutRole, type ModelLoadoutOverride, type ModelSlot,
 } from './modelLoadouts.js';
+
+export * from './chatReceipts.js';

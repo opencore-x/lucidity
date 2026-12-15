@@ -1,3 +1,4 @@
+import { visibleChatMessage } from '../lib/groupChats.js';
 import { Hono } from 'hono';
 import { z } from 'zod';
 import { uuidv7 } from 'uuidv7';
@@ -60,7 +61,7 @@ router.post('/reports', async c => {
   const [message] = await db.select({ id: messages.id, sender: messages.senderUserId, content: messages.content })
     .from(messages).innerJoin(conversations, eq(conversations.id, messages.conversationId))
     .innerJoin(conversationParticipants, and(eq(conversationParticipants.conversationId, messages.conversationId), eq(conversationParticipants.userId, user.id)))
-    .where(eq(messages.id, input.messageId));
+    .where(and(eq(messages.id, input.messageId), visibleChatMessage(user.id)));
   if (!message || message.sender === user.id) return c.json({ error: 'Message not found.' }, 404);
   const [existing] = await db.select().from(messageReports).where(or(eq(messageReports.id, input.id),
     and(eq(messageReports.reporterId, user.id), eq(messageReports.messageId, input.messageId))));
