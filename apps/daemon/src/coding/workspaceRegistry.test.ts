@@ -9,7 +9,7 @@ import { join } from 'node:path';
 import { uuidv7 } from 'uuidv7';
 import { RuntimeStore } from '../runtimeStore.js';
 import { WorkspaceRegistry, nextPortBlock, nextWorkerTitle } from './workspaceRegistry.js';
-import { ensureWorkspace, sessionWorktreePath } from './worktree.js';
+import { ensureWorkspace, sessionWorktreePath, workspaceBase, unmergedArchivedWork } from './worktree.js';
 import { WorkspaceOverviews } from './workspaceOverview.js';
 import { overviewEntry } from './overviewSources.js';
 
@@ -373,6 +373,73 @@ test('clearing Main creates a durable boundary without deleting receipts or chec
     assert.deepEqual(repeated.runs?.map((run) => run.requestId), [next.id]);
     assert.equal(repeated.checkout?.resume, 'new-session');
     assert.equal((await f.registry.command({ action: 'history', checkout: true, repoId: 'repo', before: next.id })).runs?.length, 0);
+  } finally { f.close(); }
+});
+
+test('a local repository without commits can archive and restore an empty worker', async () => {
+  const f = fixture();
+  try {
+    const repo = join(f.root, 'local');
+    git(f.root, 'init', '-b', 'main', repo);
+    git(repo, 'config', 'user.name', 'test');
+    git(repo, 'config', 'user.email', 'test@example.com');
+    const registry = new WorkspaceRegistry(f.store, () => [{ id: 'local', path: repo }], f.base);
+    const workerId = uuidv7(), scope = { repoId: 'local', workerId };
+    const worker = await registry.create('local', workerId);
+    assert.equal(worker.state, 'ready');
+    await registry.command({ action: 'archive', ...scope });
+    assert.deepEqual(await unmergedArchivedWork(repo, workerId, worker.branch!), { commits: 0, uncommitted: false });
+    await registry.command({ action: 'restore', ...scope });
+    assert.equal(git(sessionWorktreePath('local', f.base, workerId), 'branch', '--show-current'), worker.branch);
+    assert.equal(git(repo, 'for-each-ref', 'refs/heads'), '');
+  } finally { f.close(); }
+});
+
+test('empty origin starts an independent worktree and protects drafts before the first commit', async () => {
+  const f = fixture();
+  try {
+    const remote = join(f.root, 'empty.git'), repo = join(f.root, 'empty');
+    git(f.root, 'init', '--bare', '-b', 'main', remote);
+    git(f.root, 'clone', remote, repo);
+    git(repo, 'config', 'user.name', 'test');
+    git(repo, 'config', 'user.email', 'test@example.com');
+    writeFileSync(join(repo, 'private'), 'main only');
+    git(repo, 'add', 'private');
+    const registry = new WorkspaceRegistry(f.store, () => [{ id: 'empty', path: repo }], f.base);
+    const workerId = uuidv7(), scope = { repoId: 'empty', workerId };
+    const worker = await registry.create('empty', workerId);
+    assert.equal(worker.state, 'ready');
+    assert.equal(worker.baseSha, undefined);
+    const path = sessionWorktreePath('empty', f.base, workerId);
+    assert.equal(git(path, 'branch', '--show-current'), worker.branch);
+    assert.equal(existsSync(join(path, 'private')), false);
+    assert.equal(git(repo, 'for-each-ref', 'refs/heads'), '');
+    assert.equal(git(repo, 'diff', '--cached', '--name-only'), 'private');
+    writeFileSync(join(path, 'draft'), 'work in progress');
+    await registry.command({ action: 'archive', ...scope });
+    assert.deepEqual(await unmergedArchivedWork(repo, workerId, worker.branch!), { commits: 0, uncommitted: true });
+    git(repo, 'commit', '-qm', 'local first commit');
+    assert.deepEqual(await workspaceBase(repo), { ref: 'HEAD', sha: git(repo, 'rev-parse', 'HEAD') });
+    await registry.command({ action: 'restore', ...scope });
+    assert.equal(readFileSync(join(path, 'draft'), 'utf8'), 'work in progress');
+    assert.equal(existsSync(join(path, 'private')), false);
+    git(path, 'add', 'draft');
+    git(path, 'commit', '-qm', 'first worker commit');
+    assert.equal(git(path, 'rev-list', '--count', 'HEAD'), '1');
+    assert.equal(git(remote, 'for-each-ref', 'refs/heads'), '');
+  } finally { f.close(); }
+});
+
+test('missing remote HEAD uses a sole branch but never guesses among multiple branches', async () => {
+  const f = fixture();
+  try {
+    git(f.remote, 'symbolic-ref', 'HEAD', 'refs/heads/missing');
+    const sha = git(f.remote, 'rev-parse', 'main');
+    assert.deepEqual(await workspaceBase(f.repo), { ref: 'origin/main', sha });
+    git(f.remote, 'branch', 'release', 'main');
+    await assert.rejects(workspaceBase(f.repo), /Choose a base branch/);
+    assert.deepEqual(await workspaceBase(f.repo, 'release'), { ref: 'origin/release', sha });
+    await assert.rejects(workspaceBase(f.repo, 'typo'));
   } finally { f.close(); }
 });
 
