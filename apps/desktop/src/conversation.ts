@@ -129,6 +129,7 @@ export function conversationView(workspaceId: string, runs: ConversationRun[], l
   const linkedCompletions: Message[] = [];
   let status: TurnStatus = 'idle', error: string | undefined, activity: string | undefined;
   let providerTurnFailed = false;
+  let completedTurnId: string | undefined, hasWaitingTurn = false;
   let resume: string | undefined, activeId: string | undefined, reviewRequestId: string | undefined, queuePaused = false, queueManuallyPaused = false, queueBlocked = false;
   let batch: BatchView | undefined;
   const anchored = new Set(runs.flatMap(run => (run.steering ?? []).map(item => item.id)));
@@ -245,6 +246,7 @@ export function conversationView(workspaceId: string, runs: ConversationRun[], l
     if (queueAction === 'cancel' || (queueAction === 'steer' && anchored.has(run.requestId))) continue;
     if (run.handoff) messages.push({ id: `${run.requestId}:handoff`, role: 'notice', text: `Continuing with ${run.handoff.to === 'claude' ? 'Claude' : 'Codex'}.`, at });
     const waiting = state === 'queued' && !run.terminated;
+    hasWaitingTurn ||= waiting;
     if (waiting) activity = progress ?? 'Waiting for computer…';
     if (waiting && (!run.submittedWhileIdle || blocked || paused)) {
       if (run.prompt) queue.push({ id: run.requestId, at, replyTo: run.replyTo, text: run.agentHandoff?.message ?? userContent(run, run.requestId).text, agentHandoff: run.agentHandoff, fileNames: run.fileNames, ...((run.imageCount ?? run.images?.length) ? { imageCount: run.imageCount ?? run.images?.length } : {}) });
@@ -268,6 +270,7 @@ export function conversationView(workspaceId: string, runs: ConversationRun[], l
       approvals.push(...pending.values());
     } else if (!activeId) {
       status = interrupted || state === 'cancelled' ? 'interrupted' : state === 'failed' ? 'failed' : 'idle';
+      completedTurnId = state === 'done' ? run.requestId : undefined;
       error = interrupted ? undefined : failure;
       providerTurnFailed = providerError;
     }
@@ -275,6 +278,7 @@ export function conversationView(workspaceId: string, runs: ConversationRun[], l
   if (queue.length && !activeId && !queuePaused) status = 'running';
   return { messages: linkedCompletions.length ? insertConversationOverlays(messages, linkedCompletions) : messages,
     queue, approvals, status, error, activity, resume, activeId, reviewRequestId, queuePaused, queueManuallyPaused, queueBlocked,
+    completedTurnId: status === 'idle' && !hasWaitingTurn ? completedTurnId : undefined,
     ...(batch ? { batch } : {}),
     providerTurnFailed: status === 'failed' && providerTurnFailed };
 }

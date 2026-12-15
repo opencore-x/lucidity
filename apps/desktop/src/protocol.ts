@@ -105,6 +105,7 @@ export interface Workspace {
   queueChecking?: boolean;
   canPauseQueue?: boolean;
   status: TurnStatus;
+  completedTurnId?: string;
   providerTurnFailed?: boolean;
   activity?: string;
   error?: string;
