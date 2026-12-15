@@ -130,7 +130,7 @@ export interface Workspace {
   canEditQueued?: boolean;
   composerNotice?: string;
   toolsAvailable?: boolean;
-  messageRepliesAvailable?: boolean;
+  messageReplyAvailability?: import('./messageReplyAvailability.js').MessageReplyAvailability;
   imagePreviewsAvailable?: boolean;
   shellCommandsAvailable?: boolean;
   canStopShell?: boolean;

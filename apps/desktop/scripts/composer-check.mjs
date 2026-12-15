@@ -56,7 +56,7 @@ const connection = { view: { auth: 'signed-in', account: { id: 'fixture', name: 
 };
 let hold = false, release, historyReads = 0;
 let historyImage, imageReads = 0;
-let replySourceMissing = false;
+let replySourceMissing = false, rejectReplyLookup = false;
 let queuedRuns = [], queuedImages = [], rejectWithdrawal = false, finishWithdrawal;
 const queueActions = [], steers = [];
 let holdSteer = false, confirmSteer;
@@ -152,6 +152,7 @@ connection.client = { watchTurn() {}, unwatchTurn() {}, send(request) {
     if (['model-settings', 'save-model-settings'].includes(request.command.action))
       return { kind: 'workspaces', snapshot: { workers: [], modelPreferences: modelPreferences.get(request.command.provider) ?? null } };
     if (request.command.action === 'message-source') {
+      if (rejectReplyLookup) throw new Error('Connection interrupted.');
       const source = request.command.source ?? { version: 1, conversationId: 'fixture-conversation',
         messageId: request.command.messageId.split(':')[0], requestId: request.command.messageId.split(':')[0],
         kind: request.command.messageId.endsWith(':reply') ? 'reply' : 'prompt', revision: 'a'.repeat(64) };
@@ -1352,11 +1353,31 @@ try {
   const tagButton = `document.querySelector('[data-message-id="01900000-0000-7000-8000-000000000001:user"] [aria-label="Tag this message"]')`;
   const agentTagButton = `document.querySelector('[data-message-id="01900000-0000-7000-8000-000000000001:reply"] [aria-label="Tag this message"]')`;
   const tagChip = `.composer-editor [data-attachment-kind="message"]`;
+  const tagRuntime = connection.view.presence.runtime;
+  connection.view.presence.runtime = null; workbench.reconcile();
   await evaluate(`${tagButton}.click()`);
-  await until(() => evaluate(`document.querySelector('.message-tag-error')?.textContent.includes('Update Lucidity')`));
+  const tagNotice = text => evaluate(`document.querySelector('.message-tag-error')?.textContent.includes(${JSON.stringify(text)})`);
+  await until(() => tagNotice('Waiting for your computer'));
   assert.equal(await evaluate(`document.querySelector('.send-button').disabled`), true);
-  connection.view.presence.runtime.features.push('message-replies'); workbench.reconcile();
-  await until(() => evaluate(`!!document.querySelector('${tagChip} .message-reference')`));
+  const waitingTagShot = await call('Page.captureScreenshot', { format: 'png' });
+  await writeFile(path.join(output, 'message-tag-checking.png'), Buffer.from(waitingTagShot.data, 'base64'));
+  connection.view.presence.runtime = tagRuntime; workbench.reconcile();
+  await until(() => tagNotice('Update Lucidity'));
+  assert.equal(await evaluate(`document.querySelector('.send-button').disabled`), true);
+  rejectReplyLookup = true;
+  tagRuntime.features.push('message-replies'); workbench.reconcile();
+  await until(() => tagNotice('Connection interrupted'));
+  connection.view.presence.daemonConnected = false;
+  connection.view.presence.runtime = null; workbench.reconcile();
+  await until(() => tagNotice('Reconnect to your computer'));
+  assert.equal(await evaluate(`document.querySelector('.send-button').disabled`), true);
+  assert.equal(await evaluate(`!!document.querySelector('${tagChip}')`), true);
+  rejectReplyLookup = false;
+  connection.view.presence.daemonConnected = true;
+  connection.view.presence.runtime = tagRuntime; workbench.reconcile();
+  await until(() => evaluate(`!!document.querySelector('${tagChip} .message-reference') && !document.querySelector('.send-button').disabled`));
+  const recoveredTagShot = await call('Page.captureScreenshot', { format: 'png' });
+  await writeFile(path.join(output, 'message-tag-reconnected.png'), Buffer.from(recoveredTagShot.data, 'base64'));
   assert.equal((await measure()).draft, 'Explain this older message');
   assert.equal(await evaluate(`document.querySelectorAll('.composer-editor').length`), 1);
   assert.equal(await evaluate(`!!document.querySelector('.inline-reply')`), false);

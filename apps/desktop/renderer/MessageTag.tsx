@@ -3,6 +3,7 @@ import { Tag, X } from 'lucide-react';
 import type { ConversationSource, ConversationSourceResult } from '@lucidity/shared';
 import type { MessageImage } from '../src/protocol';
 import { api, errorText } from './api';
+import { messageReplyNotice, type MessageReplyAvailability } from '../src/messageReplyAvailability';
 import { MessageImages } from './MessageImages';
 import { Modal } from './ui';
 import './messageTag.css';
@@ -15,31 +16,39 @@ export interface MessageTag {
   label: string;
   images?: MessageImage[];
   source?: ConversationSource;
-  error?: string;
 }
 
-export function ComposerMessageTag({ workspaceId, tag, available, disabled, onChange, onRemove }: {
-  workspaceId: string; tag: MessageTag; available: boolean; disabled: boolean;
+export function ComposerMessageTag({ workspaceId, tag, availability, disabled, onChange, onRemove }: {
+  workspaceId: string; tag: MessageTag; availability: MessageReplyAvailability; disabled: boolean;
   onChange: (tag: MessageTag) => void; onRemove: () => void;
 }) {
-  const changed = useRef(onChange); changed.current = onChange;
+  const latest = useRef({ onChange, tag }); latest.current = { onChange, tag };
+  const [failure, setFailure] = useState<{ id: string; message: string }>();
+  const [retry, setRetry] = useState(0);
+  const { id, messageId } = tag;
+  const resolved = !!tag.source;
   useEffect(() => {
-    if (!available || tag.source || tag.error) return;
+    setFailure(undefined);
+    if (availability !== 'available' || resolved) return;
     let stale = false;
-    void api.request('messageSource', { workspaceId, messageId: tag.messageId }).then(result => {
-      if (!stale) changed.current(result.status === 'available'
-        ? { ...tag, source: result.source } : { ...tag, error: result.message });
-    }).catch(cause => { if (!stale) changed.current({ ...tag, error: errorText(cause) }); });
+    void api.request('messageSource', { workspaceId, messageId }).then(result => {
+      if (stale || latest.current.tag.id !== id) return;
+      if (result.status === 'available') latest.current.onChange({ ...latest.current.tag, source: result.source });
+      else setFailure({ id, message: result.message });
+    }).catch(cause => { if (!stale) setFailure({ id, message: errorText(cause) }); });
     return () => { stale = true; };
-  }, [workspaceId, tag, available]);
-  const error = !available ? 'Update Lucidity on your computer to tag earlier messages.' : tag.error;
+  }, [workspaceId, id, messageId, availability, resolved, retry]);
+  const notice = availability !== 'available' ? messageReplyNotice[availability] : failure?.id === id ? failure.message : undefined;
+  const pending = !resolved && !notice;
   return <span className="composer-message-tag">
-    <span className="composer-image" data-attachment-kind="message" aria-busy={!tag.source && !error}>
+    <span className="composer-image" data-attachment-kind="message" aria-busy={pending}>
       {tag.source ? <MessageReference workspaceId={workspaceId} source={tag.source} images={tag.images} label={tag.label} />
-        : <span className="message-tag-label"><Tag size={13} aria-hidden="true" />{error ? tag.label : 'Loading message…'}</span>}
+        : <span className="message-tag-label"><Tag size={13} aria-hidden="true" />{pending ? 'Loading message…' : tag.label}</span>}
       <button type="button" className="icon-button" aria-label="Remove tagged message" disabled={disabled} onClick={onRemove}><X size={12} /></button>
     </span>
-    {error && <span className="message-tag-error" role="alert">{error} {available && <button type="button" disabled={disabled} onClick={() => onChange({ ...tag, error: undefined })}>Try again</button>}</span>}
+    {notice && <span className="message-tag-error" role={availability === 'checking' || availability === 'offline' ? 'status' : 'alert'}>
+      {notice} {availability === 'available' && <button type="button" disabled={disabled} onClick={() => setRetry(value => value + 1)}>Try again</button>}
+    </span>}
   </span>;
 }
 
