@@ -8,6 +8,7 @@ import { Modal } from './ui';
 import { api } from './api';
 import { NotificationHealth } from './NotificationHealth';
 import type { NoticeDiagnostics } from '../src/noticeDiagnostics';
+import wordmark from '../../../packages/shared/assets/brand/lucidity-wordmark-chalk.svg';
 import './settings.css';
 import { SoftwareUpdateSetting } from './SoftwareUpdates';
 import { WindowsTitlebar } from './WindowsTitlebar';
@@ -69,7 +70,7 @@ export function SettingsPage({ onClose, initialPage = 'appearance', diagnostics 
           <button disabled={profileBusy} aria-current={page === id ? 'page' : undefined} onClick={() => select(id)}><Icon size={17} />{label}</button>
         </div>)}
       </nav>
-      <p className="settings-sidebar-footer">Lucidity</p>
+      <img className="settings-sidebar-footer" src={wordmark} width={203} height={82} alt="Lucidity" />
     </aside>
     <main className="settings-main">
       <header className="settings-titlebar"><button autoFocus className="settings-back" disabled={pending.busy || profileBusy} onClick={close}><ArrowLeft size={16} />Back</button></header>
