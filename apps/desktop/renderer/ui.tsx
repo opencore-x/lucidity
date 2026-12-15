@@ -36,6 +36,7 @@ export function Modal({
   title,
   children,
   onClose,
+  onEscape = onClose,
   className = '',
   initialFocus,
   returnFocus,
@@ -45,6 +46,7 @@ export function Modal({
   title: string;
   children: ReactNode;
   onClose: () => void;
+  onEscape?: () => void;
   className?: string;
   initialFocus?: RefObject<HTMLElement | null>;
   returnFocus?: RefObject<HTMLElement | null>;
@@ -79,7 +81,7 @@ export function Modal({
         if (event.key === 'Escape' && event.target instanceof Element && event.target.closest('dialog') === event.currentTarget) {
           event.preventDefault();
           event.stopPropagation();
-          onClose();
+          onEscape();
         }
       }}
       onPointerDown={event => {
@@ -96,7 +98,7 @@ export function Modal({
       onCancel={(event) => {
         event.preventDefault();
         event.stopPropagation();
-        onClose();
+        onEscape();
       }}
     >
       <header>
