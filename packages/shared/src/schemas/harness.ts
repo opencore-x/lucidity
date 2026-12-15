@@ -1,3 +1,4 @@
+import { ModelLoadoutsSchema } from '../modelLoadouts.js';
 import { ProviderAccountCommandSchema, ProviderAccountsViewSchema } from '../providerAccounts.js';
 import { FileUploadIdSchema, FileUploadCommandSchema, FileUploadReceiptSchema, FileUploadMetadataSchema } from '../fileUploads.js';
 import { AgentMessageSchema } from '../agentMessages.js';
@@ -147,6 +148,8 @@ export const CodeRequestSchema = HarnessRequestBase.extend({
   agentContinuationOf: z.uuidv7().optional(),
   /** Revalidated against server approval immediately before execution. */
   teamRequest: RepositoryRequestSchema.optional(),
+  /** Set only by the paired computer's scheduled task dispatcher. */
+  scheduledTaskId: z.uuidv7().optional(),
   /** Original message resolved by the daemon within this conversation. */
   replyTo: ConversationSourceSchema.optional(),
   recoveryOf: z.uuidv7().optional(),
@@ -425,6 +428,7 @@ export const DaemonConfigViewSchema = z.object({
   codeModel: z.string(),
   codeEffort: z.enum(EFFORT_LEVELS),
   modelDefaults: ModelDefaultsSchema.optional(),
+  modelLoadouts: ModelLoadoutsSchema.optional(),
   reflect: z.boolean(),
   allowInPlace: z.boolean(),
   // Editable, applied on daemon restart
@@ -476,6 +480,7 @@ export const DaemonConfigPatchSchema = z
     codeModel: z.string().min(1),
     codeEffort: z.enum(EFFORT_LEVELS),
     modelDefaults: ModelDefaultsSchema,
+    modelLoadouts: ModelLoadoutsSchema,
     reflect: z.boolean(),
     allowInPlace: z.boolean(),
     briefingTime: timeString,

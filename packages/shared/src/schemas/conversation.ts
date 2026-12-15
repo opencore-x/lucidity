@@ -42,6 +42,7 @@ export const MessageSchema = z.object({
 export const CreateMessageSchema = z.object({
   invokeLucid: z.boolean().optional(),
   invocationTimeZone: RecurrenceTimeZoneSchema.optional(),
+  joinedVersion: z.number().int().positive().optional(),
   replyToId: z.uuid().nullish(),
   content: z
     .string()
@@ -85,3 +86,26 @@ export const ConversationSummarySchema = z.object({
   // receipts, so it's inherently per-viewer rather than a property of the thread.
   unreadCount: z.number().int().nonnegative(),
 });
+
+export const GROUP_CHAT_LIMIT = 12;
+const GroupChatInviteesSchema = z.array(z.uuidv7()).min(1).max(GROUP_CHAT_LIMIT - 1)
+  .refine(ids => new Set(ids).size === ids.length, 'Choose each person once.');
+
+export const CreateGroupChatSchema = z.object({
+  id: z.uuidv7(),
+  title: z.string().trim().max(120),
+  memberIds: GroupChatInviteesSchema.refine(ids => ids.length >= 2, 'Choose at least two people.'),
+}).strict();
+
+export const AddGroupChatMembersSchema = z.object({ memberIds: GroupChatInviteesSchema }).strict();
+
+export const GroupConversationSummarySchema = ConversationSummarySchema.omit({ otherUser: true }).extend({
+  kind: z.literal('group'),
+  title: z.string().min(1),
+  members: z.array(ConversationSummarySchema.shape.otherUser),
+  joinedVersion: z.number().int().positive(),
+  canMessage: z.boolean(),
+});
+export const HumanConversationSummarySchema = z.union([GroupConversationSummarySchema, ConversationSummarySchema.extend({ kind: z.literal('dm').optional() })]);
+export type HumanConversationSummary = z.infer<typeof HumanConversationSummarySchema>;
+export type GroupConversationSummary = z.infer<typeof GroupConversationSummarySchema>;

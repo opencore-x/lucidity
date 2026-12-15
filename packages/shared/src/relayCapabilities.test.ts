@@ -14,6 +14,7 @@ test('the relay describes what its own schemas accept', () => {
   assert.ok(relay.providerAccounts.login!.includes('method'));
   assert.deepEqual(relay.providerAccounts.list, ['inspectCurrent']);
   assert.equal(relayHandlesTokens(relay), true);
+  assert.ok(relay.configFields?.includes('modelLoadouts'));
 });
 
 test('what is not listed is not accepted, and an unlisted field is dropped without an error', () => {

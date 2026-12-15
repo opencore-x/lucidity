@@ -19,7 +19,7 @@ export const WorkspaceIOCommandSchema = z.object({
     z.object({ action: z.literal('restoreFile'), recoveryId: z.uuid() }),
     z.object({ action: z.literal('search'), query: z.string().max(500) }),
     z.object({ action: z.literal('changes') }),
-    z.object({ action: z.literal('diff'), ...file }),
+    z.object({ action: z.literal('diff'), ...file, committed: z.boolean().optional() }),
     z.object({ action: z.literal('commit'), message: z.string().trim().min(1).max(10000), files: z.array(file.path).min(1).max(300) }),
     z.object({ action: z.literal('push') }),
     z.object({ action: z.literal('pullRequest'), title: z.string().trim().min(1).max(256), body: z.string().max(100000), base: z.string().trim().min(1).max(256) }),
