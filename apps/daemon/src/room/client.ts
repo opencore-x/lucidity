@@ -116,6 +116,7 @@ export type CodeHandler = (
     agentMessage?: import('@lucidity/shared').AgentMessage;
     agentContinuationOf?: string;
     teamRequest?: import('@lucidity/shared').RepositoryRequest;
+    scheduledTaskId?: string;
     replyTo?: import('@lucidity/shared').ConversationSource;
     recoveryOf?: string;
     id: string;
@@ -348,6 +349,10 @@ export async function dispatchRequest(
     return;
   }
   const req = parsed.data;
+  if (deps.recordAcceptance && req.kind === 'code' && req.scheduledTaskId) {
+    deps.sendRaw({ type: 'error', requestId: req.id, message: 'Scheduled tasks must enter from the paired computer.' });
+    return;
+  }
   if (deps.recordAcceptance && req.kind === 'code' && (req.agentContinuationOf || req.agentMessage?.continuation || req.agentMessage?.dispatch?.source.revision !== undefined)) {
     deps.sendRaw({ type: 'error', requestId: req.id, message: 'Linked agent completions must be admitted by the local handoff service.' });
     return;
@@ -1082,6 +1087,7 @@ async function dispatchParsedRequest(req: HarnessRequest, deps: DispatchDeps): P
             ...(req.agentMessage ? { agentMessage: req.agentMessage, senderKind: req.senderKind } : {}),
             ...(req.agentContinuationOf ? { agentContinuationOf: req.agentContinuationOf, senderKind: req.senderKind } : {}),
             ...(req.teamRequest ? { teamRequest: req.teamRequest, senderKind: req.senderKind } : {}),
+            ...(req.scheduledTaskId ? { scheduledTaskId: req.scheduledTaskId, senderKind: req.senderKind } : {}),
             repoId: req.repoId,
             prompt: req.prompt,
             ...(req.replyTo ? { replyTo: req.replyTo } : {}),
@@ -1530,6 +1536,7 @@ export function startRoomClient(opts: RoomClientOptions): RoomClientHandle {
         ? (patch, restart) => {
             const result = setConfig(patch, restart);
             publishComputer();
+            durableQueue?.wake();
             return result;
           }
         : undefined,
@@ -1550,7 +1557,9 @@ export function startRoomClient(opts: RoomClientOptions): RoomClientHandle {
     logs: turnLogs,
     lanes: executionLanes,
     sendRaw,
-    ready: opts.models && opts.providerHealth && opts.onProviderHealth ? (request) => {
+    ready: (request) => {
+      if (request.kind === 'code' && request.scheduledTaskId && config.scheduledWork === false) return false;
+      if (!opts.models || !opts.providerHealth || !opts.onProviderHealth) return true;
       const runtime = computerRuntime(opts);
       if (opts.modelLoadouts && !request.resume && !request.provider) return true;
       try {
@@ -1564,7 +1573,7 @@ export function startRoomClient(opts: RoomClientOptions): RoomClientHandle {
       } catch {
         return true; // Dispatch reports an invalid saved session with its normal receipt.
       }
-    } : undefined,
+    },
     execute: (request) =>
       dispatch(JSON.stringify(request), {
         recordAcceptance: false,
@@ -1773,7 +1782,7 @@ export function startRoomClient(opts: RoomClientOptions): RoomClientHandle {
   return { stop, push: sendRaw, pushRepos, enqueueCode(request) {
     if (stopped) throw new Error('Lucidity is stopping. Reconnect before sending.');
     const parsed = HarnessRequestSchema.parse(request);
-    if (parsed.kind !== 'code' || !(parsed.agentMessage || parsed.teamRequest || parsed.agentContinuationOf) || parsed.senderKind !== 'agent')
+    if (parsed.kind !== 'code' || !(parsed.agentMessage || parsed.teamRequest || parsed.agentContinuationOf || parsed.scheduledTaskId) || parsed.senderKind !== 'agent')
       throw new Error('Expected an attributed Code agent message.');
     durableQueue!.enqueue(parsed);
   }, cancelQueued: id => durableQueue!.cancelUnstarted(id), async steerQueued(id, joining) {

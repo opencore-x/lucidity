@@ -5,6 +5,7 @@ import { MentionCommentBody } from './MentionCommentBody';
 import { LucidCommentStatus } from './LucidCommentStatus';
 import { taskSyncEnabled } from '@/lib/local-sync/task-config';
 import { useTaskDetail } from '@/hooks/useLocalTasks';
+import { taskAgentRunTint, useTaskAgentRun } from '@/hooks/useTaskAgentRun';
 import { displayTaskDueDate } from '@lucidity/shared';
 import { TaskRecurrenceSection, TaskReminderRows } from './TaskRecurrenceSection';
 import { TaskOptionRow as MenuRow } from './TaskOptionRow';
@@ -587,12 +588,6 @@ function TaskSheetLevel({ depth, fullPage = false, pageWidth = 0 }: { depth: num
   const [showProperties, setShowProperties] = React.useState(false);
   const hasSidebar = fullPage && pageWidth >= 700;
   const { colorScheme } = useColorScheme();
-  const lucidMarkUri = useBundledImageUri(
-    colorScheme === 'dark'
-      ? require('@/assets/images/lucidity-mark-chalk.png')
-      : require('@/assets/images/lucidity-mark-ink.png'),
-  );
-
   const isPresented = useSheetStore((s) => s.isPresented);
   const taskStack = useSheetStore((s) => s.taskStack);
   const commentFocus = useSheetStore((s) => s.commentFocus);
@@ -607,6 +602,12 @@ function TaskSheetLevel({ depth, fullPage = false, pageWidth = 0 }: { depth: num
   // task this level shows, but it can go stale (e.g. the #number the server assigns on
   // create lands in the ['tasks'] cache, not here).
   const stackTask = depth < taskStack.length ? taskStack[depth] : null;
+  const agentRun = useTaskAgentRun(isPresented ? stackTask?.id : undefined);
+  const lucidMarkUri = useBundledImageUri(
+    colorScheme === 'dark' && !agentRun.highlighted
+      ? require('@/assets/images/lucidity-mark-chalk.png')
+      : require('@/assets/images/lucidity-mark-ink.png'),
+  );
   const [activityEntry, setActivityEntry] = React.useState<{ taskId?: string; visible: boolean }>({ visible: false });
   const activityGeometry = React.useRef<{
     taskId?: string; scrollY: number; viewportBottom?: number; headingY?: number; headingScrollY: number;
@@ -784,7 +785,14 @@ function TaskSheetLevel({ depth, fullPage = false, pageWidth = 0 }: { depth: num
   }, [task, deleteTask]);
 
   const handoff = () => {
-    if (!task || readOnly || isEditingText || updateTask.isPending) return;
+    if (!task || isEditingText || updateTask.isPending) return;
+    if (agentRun.open(run => {
+      closeSheet();
+      router.push({
+        pathname: '/(tabs)/(code)',
+        params: { repo: run.repoId, worker: run.workerId, computer: run.computerId },
+      });
+    }) || readOnly) return;
     closeSheet();
     router.push({
       pathname: '/(tabs)/(code)/task-handoff',
@@ -801,6 +809,12 @@ function TaskSheetLevel({ depth, fullPage = false, pageWidth = 0 }: { depth: num
       shape: 'circle',
     }),
   ];
+
+  const lucidGlass = agentRun.highlighted ? [
+    buttonStyle('plain'),
+    frame({ width: 44, height: 44 }),
+    glassEffect({ glass: { variant: 'regular', interactive: true, tint: taskAgentRunTint }, shape: 'circle' }),
+  ] : circleGlass;
 
   const footerGlass = [
     buttonStyle('plain'),
@@ -1078,7 +1092,7 @@ function TaskSheetLevel({ depth, fullPage = false, pageWidth = 0 }: { depth: num
           </Button>
         ) : (
           <Button onPress={handoff}
-            modifiers={[...circleGlass, accessibilityLabel('Work on task with Lucid'), disabled(!task || readOnly || updateTask.isPending)]}>
+            modifiers={[...lucidGlass, accessibilityLabel(agentRun.label), disabled(!task || agentRun.checking || (readOnly && !agentRun.run) || updateTask.isPending)]}>
             <HStack modifiers={[frame({ width: 44, height: 44 }), contentShape(shapes.rectangle())]}>
               {lucidMarkUri ? (
                 <Image uiImage={lucidMarkUri} modifiers={[resizable(), frame({ width: 21, height: 21 })]} />

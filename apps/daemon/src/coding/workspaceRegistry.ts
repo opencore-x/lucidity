@@ -33,6 +33,9 @@ function agentMetadata(request: ReturnType<RuntimeStore['command']>, store?: Run
   if (request?.kind === 'code' && store?.get('queue-markers', request.id)) return {
     agentHandoff: { sender: 'Lucidity', message: request.prompt },
   };
+  if (request?.kind === 'code' && request.scheduledTaskId) return {
+    agentHandoff: { sender: 'Lucidity', message: `Scheduled task ${request.scheduledTaskId}` },
+  };
   if (request?.kind === 'code' && request.agentContinuationOf) return {
     agentHandoff: { sender: 'Lucidity', message: request.prompt, continuationOf: request.agentContinuationOf },
   };

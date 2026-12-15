@@ -16,6 +16,7 @@ import { limitRelayFrames } from './room/limits.js';
 
 // Router
 import taskRouter from './routes/tasks.js';
+import taskAgentRunRouter from './routes/taskAgentRuns.js';
 import syncRouter from './routes/sync.js';
 import taskActivityRouter from './routes/taskActivity.js';
 import taskTrashRouter from './routes/taskTrash.js';
@@ -138,6 +139,7 @@ export function createApp(options: { commandClient?: DecisionClient; planningCli
   app.route('/api/tasks', taskOccurrenceRouter);
   app.route('/api/tasks', taskReminderRouter);
   app.route('/api/tasks', taskRouter);
+  app.route('/api/task-agent-runs', taskAgentRunRouter);
   app.route('/api/reminder-devices', reminderDeviceRouter);
   app.route('/api/users', userRouter);
   app.route('/api/account', accountRouter);
