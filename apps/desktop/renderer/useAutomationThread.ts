@@ -1,10 +1,15 @@
 import { useEffect, useRef, useState } from 'react';
 import { uuidv7 } from 'uuidv7';
 import type { WorkspaceModelPreferences } from '@lucidity/shared';
-import { applyAutomationFrame, automationAfterClosed, automationModel, automationResume, AutomationThreadSchema, type AutomationFrame, type AutomationThread } from '../src/automationChat';
+import { appendToDraft, applyAutomationFrame, automationAfterClosed, automationModel, automationResume, AutomationThreadSchema, checkedAutomationPrompt, type AutomationFrame, type AutomationThread } from '../src/automationChat';
+import { WebhookChatContextSchema, type WebhookRow } from '../src/automations';
 import { api, errorText } from './api';
 
 const UNDO_CLEAR_MS = 6000;
+
+type DraftThread = AutomationThread & { selectedWebhook?: { id: string; previousDraft: string } };
+
+const savedDraft = (thread: DraftThread) => thread.selectedWebhook?.previousDraft ?? thread.draft ?? '';
 
 function readClosedAt(key: string): number | undefined {
   try { return Number(localStorage.getItem(`${key}:closedAt`)) || undefined; } catch { return undefined; }
@@ -24,28 +29,29 @@ function readModel(key: string) {
 }
 
 /** `choosesModel`: the computer honours a per-request model, so the panel's choice is sent. */
-export function useAutomationThread(scope: string | undefined, online: boolean, choosesModel = false) {
+export function useAutomationThread(scope: string | undefined, online: boolean, choosesModel: boolean, webhooks: WebhookRow[] | undefined) {
   const key = `desktop-automation-chat:${scope}`;
   const [model, setModelState] = useState(() => readModel(key));
   function setModel(next: WorkspaceModelPreferences) {
     setModelState(next);
     try { localStorage.setItem(`${key}:model`, JSON.stringify(next)); } catch { /* Continue in memory. */ }
   }
-  const [thread, setThread] = useState(() => scope ? readThread(key) : { messages: [] } as AutomationThread);
+  const [thread, setThread] = useState<DraftThread>(() => scope ? readThread(key) : { messages: [] });
   const [approval, setApproval] = useState<AutomationFrame>();
   const [localError, setLocalError] = useState<string>();
   const [controlling, setControlling] = useState(false);
   const current = useRef(thread);
   const active = useRef(false);
 
-  function update(next: AutomationThread, persist = true) {
-    const draftChanged = next.draft !== current.current.draft;
+  function update(next: DraftThread, persist = true) {
+    const draftChanged = savedDraft(next) !== savedDraft(current.current);
     current.current = next;
     setThread(next);
     if (!scope) return;
     try {
-      if (persist) localStorage.setItem(key, JSON.stringify({ ...next, draft: undefined }));
-      if (draftChanged) localStorage.setItem(`${key}:draft`, next.draft ?? '');
+      if (persist) localStorage.setItem(key, JSON.stringify({ ...next, draft: undefined, selectedWebhook: undefined }));
+      // Only retain the typed part of a row suggestion across restarts. Its selection is tied to this panel.
+      if (draftChanged) localStorage.setItem(`${key}:draft`, savedDraft(next));
     } catch { /* Continue in memory. */ }
   }
 
@@ -73,18 +79,38 @@ export function useAutomationThread(scope: string | undefined, online: boolean, 
     return () => { alive = false; };
   }, [scope, online]);
 
+  function discardSelection(previous: DraftThread) {
+    setLocalError(undefined);
+    update({ ...previous, draft: savedDraft(previous), selectedWebhook: undefined, error: undefined });
+  }
+
+  useEffect(() => {
+    const previous = current.current;
+    const selected = previous.selectedWebhook;
+    if (selected && webhooks && !webhooks.some(rule => rule.id === selected.id)) discardSelection(previous);
+  }, [webhooks, thread.selectedWebhook]);
+
   async function send() {
     const previous = current.current, text = previous.draft?.trim();
     if (!scope || !online || !text || previous.pending) return;
+    const selected = previous.selectedWebhook;
+    const rule = selected && webhooks?.find(item => item.id === selected.id);
+    if (selected && !rule) { discardSelection(previous); return; }
+    const webhook = rule && WebhookChatContextSchema.parse(rule);
+    try { checkedAutomationPrompt(text, webhook); }
+    catch (cause) { setLocalError(errorText(cause)); return; }
     const id = uuidv7();
     setLocalError(undefined);
     const chosen = choosesModel ? model : undefined;
-    update({ ...previous, draft: '', messages: [...previous.messages, { id, role: 'user', text }],
+    update({ ...previous, draft: '', selectedWebhook: undefined, messages: [...previous.messages, { id, role: 'user', text }],
       error: undefined, cleared: undefined, pending: { id, seq: 0, text: '', ...(chosen ? { provider: chosen.provider } : {}) } });
-    try { await api.request('automationChatSend', { scope, id, text, resume: automationResume(previous.context, Date.now(), chosen?.provider), model: chosen }); }
+    try { await api.request('automationChatSend', { scope, id, text, resume: automationResume(previous.context, Date.now(), chosen?.provider), model: chosen, webhook }); }
     catch (cause) {
-      if (active.current && current.current.pending?.id === id)
-        update({ ...previous, error: errorText(cause) });
+      const latest = current.current;
+      if (active.current && latest.pending?.id === id) {
+        const draft = latest.draft ? latest : previous;
+        update({ ...previous, draft: draft.draft, selectedWebhook: draft.selectedWebhook, error: errorText(cause) });
+      }
     }
   }
 
@@ -113,7 +139,7 @@ export function useAutomationThread(scope: string | undefined, online: boolean, 
     if (previous.pending || !previous.messages.length) return;
     setLocalError(undefined);
     setApproval(undefined);
-    update({ messages: [], draft: previous.draft, cleared: true });
+    update({ messages: [], draft: previous.draft, selectedWebhook: previous.selectedWebhook, cleared: true });
     setCleared(previous);
   }
 
@@ -121,7 +147,7 @@ export function useAutomationThread(scope: string | undefined, online: boolean, 
     const saved = cleared;
     setCleared(undefined);
     if (!saved || current.current.messages.length || current.current.pending) return;
-    update({ ...saved, draft: current.current.draft, error: undefined, cleared: undefined });
+    update({ ...saved, draft: current.current.draft, selectedWebhook: current.current.selectedWebhook, error: undefined, cleared: undefined });
   }
 
   /** The panel opened: clear a chat it left closed for over an hour. */
@@ -137,10 +163,16 @@ export function useAutomationThread(scope: string | undefined, online: boolean, 
     try { localStorage.setItem(`${key}:closedAt`, String(Date.now())); } catch { /* Continue in memory. */ }
   }
 
-  return { thread, approval, opened, closed, model, setModel, controlling, error: localError ?? thread.error, send, clear, undoClear, canUndoClear: !!cleared, control, setLocalError,
-    changeDraft: (draft: string) => {
-      const hadError = !!current.current.error || !!localError;
-      setLocalError(undefined);
-      update({ ...current.current, draft, error: undefined }, hadError);
-    } };
+  function changeDraft(draft: string, selectedWebhook?: DraftThread['selectedWebhook']) {
+    const hadError = !!current.current.error || !!localError;
+    setLocalError(undefined);
+    update({ ...current.current, draft, selectedWebhook, error: undefined }, hadError);
+  }
+
+  function suggest(prompt: string, webhookId?: string) {
+    const previousDraft = savedDraft(current.current);
+    changeDraft(appendToDraft(previousDraft, prompt), webhookId ? { id: webhookId, previousDraft } : undefined);
+  }
+
+  return { thread, approval, opened, closed, model, setModel, controlling, error: localError ?? thread.error, send, clear, undoClear, canUndoClear: !!cleared, control, setLocalError, changeDraft, suggest };
 }

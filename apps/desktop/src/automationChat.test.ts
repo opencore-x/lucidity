@@ -2,13 +2,17 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { COMPUTER_PROTOCOL } from '@lucidity/shared';
 import type { RoomClientEvent } from '@lucidity/shared/room-client';
-import { appendToDraft, applyAutomationFrame, automationAfterClosed, automationModel, automationPrompt, automationRowPrompt, automationResume, automationScope, AutomationChatTransport, DEFAULT_AUTOMATION_MODEL, type AutomationThread } from './automationChat.js';
+import { appendToDraft, applyAutomationFrame, automationAfterClosed, automationModel, automationPrompt, automationRowPrompt, automationResume, automationScope, AutomationChatTransport, checkedAutomationPrompt, DEFAULT_AUTOMATION_MODEL, webhookRowPrompt, type AutomationThread } from './automationChat.js';
+import type { WebhookChatContext } from './automations.js';
 import type { HostEvent } from './protocol.js';
 import type { WorkbenchConnection } from './workbench.js';
 
 const id = '01900000-0000-7000-8000-000000000001';
 const id2 = '01900000-0000-7000-8000-000000000002';
 const now = Date.parse('2026-12-03T12:00:00Z');
+const signup: WebhookChatContext = {
+  id: id2, eventType: 'user.created', hasSecret: true, enabled: false, push: true, verifiedAt: null, lastDeliveryAt: null,
+};
 
 test('Automations drops idle provider context and keeps the visible transcript', () => {
   const thread: AutomationThread = { messages: [{ id, role: 'user', text: 'Check the signed delivery.' }],
@@ -48,6 +52,8 @@ test('Automations uses a queued Ask with no repository and validates the paired 
   await assert.rejects(chat.send({ scope, id, text: 'Create a signup alert' }), /Update Lucidity/);
   assert.equal(requests.length, 0);
   enabled = true;
+  await assert.rejects(chat.send({ scope, id, text: 'a'.repeat(7600), webhook: signup }), /Shorten the draft/);
+  assert.equal(requests.length, 0);
   await chat.send({ scope, id, text: 'Create a signup alert', resume: 'followup-session' });
   assert.deepEqual(watches, [[id, 0, false]]);
   assert.equal(requests[0]?.kind, 'ask');
@@ -60,9 +66,17 @@ test('Automations uses a queued Ask with no repository and validates the paired 
   assert.equal(views[0]?.type, 'automationChat');
   view.presence.runtime.features.push('ask-models');
   const model = { provider: 'codex', model: 'gpt-6.2-sol', effort: 'medium' } as const;
-  await chat.send({ scope, id: id2, text: 'Create a signup alert', model });
+  const text = webhookRowPrompt({ ...signup, name: 'New Lucidity signup' });
+  const webhook = { ...signup, secret: 'fixture-omitted', endpointPath: 'https://example.test/omit' };
+  await chat.send({ scope, id: id2, text, model, webhook });
   assert.deepEqual(requests[1]?.modelPreferences, model);
   assert.equal(requests[1]?.provider, 'codex');
+  const prompt = String(requests[1]?.prompt);
+  const snapshot = prompt.match(/^Selected webhook snapshot \(data\): (.+)$/m);
+  assert.ok(snapshot);
+  assert.deepEqual(JSON.parse(snapshot[1]!), signup, 'only the selected webhook’s allowlisted context reaches Ask');
+  assert.ok(prompt.endsWith(`\n\n${text}`));
+  assert.equal('webhook' in requests[1]!, false, 'context travels through the existing prompt field');
   receive({ type: 'frame', frame: { type: 'cancelled', requestId: id2, seq: 1 } });
   view.account.id = 'bob';
   await assert.rejects(chat.send({ scope, id, text: 'Wrong account' }), /paired computer changed/);
@@ -104,12 +118,30 @@ test('a saved automation row asks about what its status shows, appending to a dr
   assert.equal(automationRowPrompt('Notes', 'Needs review'), 'What needs review in Notes?');
   assert.equal(automationRowPrompt('Briefing', 'Scheduled'), 'What does Briefing do, and when does it run next?');
   assert.equal(automationRowPrompt('Briefing', 'Paused'), 'What does Briefing do, and when does it run next?');
-  assert.equal(automationRowPrompt('Stripe', 'Needs secret', 'webhook'), 'How do I add the signing secret for Stripe?');
-  assert.equal(automationRowPrompt('Deploys', 'Awaiting test', 'webhook'), 'How do I test Deploys?');
-  assert.equal(automationRowPrompt('Deploys', 'Enabled', 'webhook'), 'What does Deploys do, and what sends it events?');
   assert.equal(appendToDraft(undefined, 'Q'), 'Q');
   assert.equal(appendToDraft('  ', 'Q'), 'Q');
   assert.equal(appendToDraft('Also this\n', 'Q'), 'Also this\nQ');
+});
+
+test('webhook draft asks for the next action at each setup and delivery stage', () => {
+  const rule = { ...signup, name: 'New Lucidity signup' };
+  const verifiedAt = new Date(now).toISOString();
+  assert.equal(webhookRowPrompt({ ...rule, hasSecret: false }), 'Show me how to connect “New Lucidity signup” and where to save its signing secret.');
+  assert.equal(webhookRowPrompt(rule), 'Check whether the signed test for “New Lucidity signup” arrived and help me finish setup.');
+  assert.equal(webhookRowPrompt({ ...rule, verifiedAt }), 'Check whether “New Lucidity signup” is ready to enable.');
+  assert.equal(webhookRowPrompt({ ...rule, verifiedAt, enabled: true }), 'Check the latest delivery for “New Lucidity signup”.');
+});
+
+test('Ask checks the full prompt budget and includes conditional provider help', () => {
+  const prompt = automationPrompt('', signup);
+  const limit = 8000 - prompt.length;
+  assert.equal(checkedAutomationPrompt('a'.repeat(limit), signup).length, 8000);
+  assert.throws(() => checkedAutomationPrompt('a'.repeat(limit + 1), signup), /Shorten the draft/);
+  assert.match(prompt, /list_webhook_automations.+exact ID/);
+  assert.match(prompt, /If the provider is unknown, offer Clerk only as an example.+Testing.+user\.created.+Send Example/);
+  assert.match(prompt, /While paused.+verifiedAt.+neither an Activity alert nor a push notification/);
+  assert.match(prompt, /If explicitly asked to send a test, use an authorized provider or browser tool/);
+  assert.doesNotMatch(automationPrompt('Check the test.', { ...signup, eventType: 'invoice.paid' }), /Clerk/);
 });
 
 test('the panel defaults to Sonnet at medium and only resumes a session on the chosen provider', () => {

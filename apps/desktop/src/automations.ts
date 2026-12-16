@@ -1,4 +1,4 @@
-import { isSystemAutomation, type AutomationSnapshot } from '@lucidity/shared';
+import { CreateWebhookAutomationSchema, isSystemAutomation, type AutomationSnapshot } from '@lucidity/shared';
 import { z } from 'zod';
 
 export interface AutomationJobRow {
@@ -23,11 +23,18 @@ export function automationJobRows(snapshot: AutomationSnapshot, now = Date.now()
   });
 }
 
-const WebhookRowSchema = z.object({
-  id: z.uuid(), name: z.string(), enabled: z.boolean(), hasSecret: z.boolean(),
-  verifiedAt: z.string().nullable(), lastDeliveryAt: z.string().nullable(),
+export const WebhookChatContextSchema = z.object({
+  id: z.uuid(), eventType: CreateWebhookAutomationSchema.shape.eventType,
+  enabled: z.boolean(), hasSecret: z.boolean(), push: z.boolean(),
+  verifiedAt: z.iso.datetime().nullable(), lastDeliveryAt: z.iso.datetime().nullable(),
 });
+export type WebhookChatContext = z.infer<typeof WebhookChatContextSchema>;
+const WebhookRowSchema = WebhookChatContextSchema.extend({ name: z.string() });
 export type WebhookRow = z.infer<typeof WebhookRowSchema>;
+
+export function webhookStatus(rule: WebhookRow) {
+  return !rule.hasSecret ? 'Needs secret' : !rule.verifiedAt ? 'Awaiting test' : rule.enabled ? 'Enabled' : 'Paused';
+}
 type Session = { accountId: string; credential: string };
 
 export async function readWebhookRows(apiUrl: string, session: () => Session | undefined, request = fetch): Promise<WebhookRow[]> {
