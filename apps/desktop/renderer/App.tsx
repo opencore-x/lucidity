@@ -4,7 +4,7 @@ import './decisions.css';
 import { DecisionDock } from './DecisionDock';
 import { DecisionSummary } from './DecisionSummary';
 import { useDecisions } from './useDecisions';
-import { aboutDecision } from '@lucidity/shared';
+import { aboutDecision, DESKTOP_NAVIGATION_REPO_LIMIT } from '@lucidity/shared';
 import './agentHandoff.css';
 import { AgentMessageLabel, AgentReportLabel, agentMessageLabel } from './AgentMessageLabel';
 import { RepositoryRequests } from './RepositoryRequests';
@@ -111,6 +111,7 @@ import { Terminal } from './Terminal';
 import { languageFor } from './monaco';
 import { ConnectionBar } from './ConnectionBar';
 import { RepositorySidebar, RepositoryPicker, repositoryId, repositoryName, worktreeName } from './RepositorySidebar';
+import { orderedIds } from './useSidebarReorder';
 import { workspaceStatusLabel as statusLabel } from './workspaceStatus';
 import { QueuedMessages } from './QueuedMessages';
 import { requestBatchMode } from './batchMode';
@@ -413,6 +414,14 @@ export function App({ accountId, active = true, modeSwitcher, personalContent, o
   }, [snapshot, ui.closedRepositories, ui.opened]);
   const ws = sidebarWorkspaces.find(w => w.id === snapshot?.activeId) || sidebarWorkspaces.find(w => w.opened !== false);
   const wsId = ws?.id;
+  const desktopNavigation = ready && snapshot?.desktopNavigation?.accountId === accountId
+    ? JSON.stringify({ ...snapshot.desktopNavigation, openRepos: orderedIds([...new Set(sidebarWorkspaces
+      .filter(item => item.repoId && (item.opened !== false || item.id === wsId))
+      .map(item => item.repoId!))], ui.repositoryOrder).slice(0, DESKTOP_NAVIGATION_REPO_LIMIT) })
+    : undefined;
+  useEffect(() => {
+    if (desktopNavigation) void api.request('publishDesktopNavigation', JSON.parse(desktopNavigation)).catch(() => {});
+  }, [desktopNavigation]);
   const settingsTarget = modal && typeof modal === 'object' ? modal : undefined;
   const settingsWorkspace = sidebarWorkspaces.find(item => item.id === settingsTarget?.workspaceId);
   const decisions = useDecisions(accountId, wsId, ws?.messages, wsId ? ui.drafts[wsId] || '' : '');

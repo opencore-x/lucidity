@@ -154,6 +154,7 @@ export interface Snapshot {
   workReady?: boolean;
   attachmentReconnect?: number;
   restoringWorkspaces?: boolean;
+  desktopNavigation?: { accountId: string; computerId: string; connection: number };
   usage?: SubscriptionUsage;
   workspaces: Workspace[];
   activeId?: string;
@@ -202,6 +203,7 @@ export type RepositoryFolderScan = {
   folders: { name: string; path: string }[];
 } & ({ status: 'scanning' } | { status: 'complete'; count: number } | { status: 'failed'; message: string });
 export interface Requests extends ChatRequests, TaskRequests, NotesRequests, ComputerSettingsRequests, PeopleRequests, RepositoryRequestMethods {
+  publishDesktopNavigation: { input: NonNullable<Snapshot['desktopNavigation']> & { openRepos: string[] }; output: void };
   automationJobs: { input: void; output: import('./automations.js').AutomationJobRow[] };
   webhookAutomations: { input: void; output: import('./automations.js').WebhookRow[] };
   automationChatSend: { input: { scope: string; id: string; text: string; resume?: string; model?: import('@lucidity/shared').WorkspaceModelPreferences; webhook?: import('./automations.js').WebhookChatContext }; output: void };

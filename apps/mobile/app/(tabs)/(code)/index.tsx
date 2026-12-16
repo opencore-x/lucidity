@@ -1,4 +1,5 @@
 import { worktreeActivity } from '@/lib/worktree-sync';
+import { desktopWorkspaceRepos, worktreeDisplayName, type WorkspaceMenuProps } from '@/lib/worktree-menu';
 import { useAuth } from '@clerk/clerk-expo';
 import { usePendingCodingActivityStore } from '@/stores/pendingCodingActivityStore';
 import { activityLinkMatches } from '@/lib/codingActivity/link';
@@ -9,7 +10,7 @@ import { Alert, Keyboard, Platform, View } from 'react-native';
 import { sessionProvider, type WorkspaceMode } from '@lucidity/shared';
 import { Stack, useFocusEffect, useRouter, useLocalSearchParams } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { WorkspaceMenu } from '@/components/native/WorkspaceMenu';
+import { StandaloneWorkspaceMenu, WorkspaceMenu } from '@/components/native/WorkspaceMenu';
 import { pendingSwitch } from '@/lib/providerHandoff';
 import { ChatBeam } from '@/components/native/ChatBeam';
 import { ChatGlow } from '@/components/native/ChatGlow';
@@ -101,6 +102,7 @@ export default function CodeScreen() {
     prepareMainCheckout,
     activeRepo,
     openRepos,
+    closedDesktopRepos,
     focusNonce,
     openRepo,
     needsAttention,
@@ -221,10 +223,25 @@ export default function CodeScreen() {
     if (!activeRepo) return EMPTY_WORKERS;
     const scoped: Record<string, WorkerLane> = {};
     for (const [id, w] of Object.entries(worktrees.state.workers)) {
-      if (w.repoId === activeRepo) scoped[id] = w;
+      if (w.repoId === activeRepo && (!w.computerId || w.computerId === computerId)) scoped[id] = w;
     }
     return scoped;
-  }, [worktrees.state.workers, activeRepo]);
+  }, [worktrees.state.workers, activeRepo, computerId]);
+  const menuRepos = React.useMemo(() => {
+    const desktop = new Set(desktopWorkspaceRepos(worktrees.state.desktopNavigation,
+      computerAccount === activityAccount ? computerId : undefined, closedDesktopRepos));
+    const workers = new Map<string, WorkerLane[]>();
+    for (const lane of Object.values(worktrees.state.workers)) {
+      if (lane.computerId !== computerId || lane.archived || !desktop.has(lane.repoId)) continue;
+      const repoWorkers = workers.get(lane.repoId) ?? [];
+      repoWorkers.push(lane);
+      workers.set(lane.repoId, repoWorkers);
+    }
+    const ids = [...new Set([...openRepos, ...desktop])];
+    const labels = ids.map(shortRepo);
+    return ids.map((id, index) => ({ id, label: labels.indexOf(labels[index]!) === labels.lastIndexOf(labels[index]!) ? labels[index]! : id,
+      desktopWorktrees: workers.get(id) }));
+  }, [worktrees.state.desktopNavigation, worktrees.state.workers, computerAccount, activityAccount, computerId, closedDesktopRepos, openRepos]);
   const hasOpenWorktrees = Object.values(boardWorkers).some((lane) => !lane.archived);
 
   const [showWheel, setShowWheel] = React.useState(false);
@@ -433,6 +450,29 @@ export default function CodeScreen() {
     leaveConversation();
     worktrees.createWorker(activeRepo);
   };
+  const workspaceMenu: WorkspaceMenuProps = {
+    restoring: worktrees.restoringWorkspaces,
+    repoId: activeRepo ?? undefined,
+    repoLabel: activeRepo ? shortRepo(activeRepo) : undefined,
+    selectedWorker: workerId,
+    workers: Object.values(boardWorkers),
+    onMain: () => openWorker(null),
+    onWorker: openWorker,
+    onNewWorker: newWorker,
+    repos: menuRepos,
+    attention: attentionList,
+    onRepo: switchRepo,
+    onRepoWorkspace: (repoId, workerId) => {
+      const current = useComputerStore.getState();
+      if (current.account !== activityAccount || current.presence?.computer?.id !== computerId) return;
+      worktrees.selectWorktree(repoId, workerId);
+      switchRepo(repoId);
+    },
+    onChooseRepo: () => {
+      leaveConversation();
+      setShowWheel(true);
+    },
+  };
 
   // While focused with a repo open the user is viewing it — clears its attention dot;
   // re-runs when the open repo changes. null off-tab, and on the wheel only when it's the root
@@ -461,19 +501,15 @@ export default function CodeScreen() {
       <Stack.Screen
         options={{
           title: activeRepo ? shortRepo(activeRepo) : 'Code',
-          // Two-line title. Under the short repo name sits the workspace this session runs in —
-          // the branch Lucid commits onto (#121). That's worth more of the subtitle than the
-          // owner half of the id, which this line used to spend itself on. It only *reports*:
-          // a nav title view can't receive taps, so the switcher lives in the session menu.
-          // No repo open → plain "Code", no subtitle.
+          // The header identifies the same workspace as the switcher.
           headerTitle: () => (
             <HeaderTitle
               title={activeRepo ? shortRepo(activeRepo) : 'Code'}
               subtitle={
                 activeRepo
-                  ? worker
-                    ? worker.shortName ?? worker.title
-                    : `Main${!workerId && activeRow?.branch ? ` · ${activeRow.branch}` : ''}`
+                  ? workerId
+                    ? worktreeDisplayName(worker)
+                    : `Main${activeRow?.branch ? ` · ${activeRow.branch}` : ''}`
                   : null
               }
               scheme={scheme}
@@ -591,22 +627,7 @@ export default function CodeScreen() {
                 // them while it is tucked away. Keep them unwrapped so both layouts can arrange
                 // the individual menus.
                 <>
-                  <WorkspaceMenu
-                    repoId={activeRepo}
-                    repoLabel={shortRepo(activeRepo)}
-                    selectedWorker={workerId}
-                    workers={Object.values(boardWorkers)}
-                    onMain={() => openWorker(null)}
-                    onWorker={openWorker}
-                    onNewWorker={newWorker}
-                    repos={openRepos.map((id) => ({ id, label: shortRepo(id) }))}
-                    attention={attentionList}
-                    onRepo={switchRepo}
-                    onChooseRepo={() => {
-                      leaveConversation();
-                      setShowWheel(true);
-                    }}
-                  />
+                  <WorkspaceMenu {...workspaceMenu} />
                   <SessionActionsMenu
                     closeLabel={workerId ? 'Archive' : 'Close'}
                     machine={machine}
@@ -696,6 +717,11 @@ export default function CodeScreen() {
           }}
           onClose={() => setShowWheel(false)}
         />
+      ) : null}
+      {wheelVisible && !activeRepo && (menuRepos.length > 0 || worktrees.restoringWorkspaces) ? (
+        <View style={{ position: 'absolute', right: 20, bottom: insets.bottom + chrome.bottom + 52, zIndex: 3 }}>
+          <StandaloneWorkspaceMenu {...workspaceMenu} />
+        </View>
       ) : null}
       <CloneRepoSheet
         visible={cloneOpen}

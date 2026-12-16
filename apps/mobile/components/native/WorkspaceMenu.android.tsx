@@ -6,8 +6,14 @@ import { ATTENTION_YELLOW } from '@/lib/theme';
 import { useColorScheme } from '@/hooks/useColorScheme';
 import {
   workspaceMenuGroups,
+  type WorkspaceMenuItem,
   type WorkspaceMenuProps,
 } from '@/lib/worktree-menu';
+
+function menuAction(item: WorkspaceMenuItem): MenuAction {
+  return { id: item.id, title: item.title, state: item.selected ? 'on' : 'off',
+    subactions: item.children?.map(menuAction) };
+}
 
 export function WorkspaceMenu(props: WorkspaceMenuProps) {
   const { colorScheme } = useColorScheme();
@@ -25,18 +31,14 @@ export function WorkspaceMenu(props: WorkspaceMenuProps) {
         title: group.title,
         attributes: { disabled: true },
       },
-      ...group.items.map((item) => ({
-        id: item.id,
-        title: item.title,
-        state: item.selected ? ('on' as const) : ('off' as const),
-      })),
+      ...group.items.map(menuAction),
     ],
   }));
   return (
     <MenuView
       actions={actions}
       onPressAction={({ nativeEvent }) =>
-        items.find((item) => item.id === nativeEvent.event)?.action()
+        items.flatMap(item => item.children ?? [item]).find(item => item.id === nativeEvent.event)?.action()
       }
     >
       <View
@@ -61,3 +63,5 @@ export function WorkspaceMenu(props: WorkspaceMenuProps) {
     </MenuView>
   );
 }
+
+export { WorkspaceMenu as StandaloneWorkspaceMenu };

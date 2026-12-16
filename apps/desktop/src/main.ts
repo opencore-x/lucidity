@@ -132,6 +132,7 @@ const rendererMethods = new Set([
   'restoreFile',
   'search',
   'snapshot',
+  'publishDesktopNavigation',
   'announcementTargets',
   'sendAnnouncement',
   'activate',
