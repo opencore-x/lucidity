@@ -1,4 +1,4 @@
-import { Image, Menu, Section, Button, ScrollView } from '@expo/ui/swift-ui';
+import { Host, Image, Menu, Section, Button, ScrollView } from '@expo/ui/swift-ui';
 import {
   accessibilityLabel,
   frame,
@@ -6,6 +6,7 @@ import {
 } from '@expo/ui/swift-ui/modifiers';
 import {
   workspaceMenuGroups,
+  type WorkspaceMenuItem,
   type WorkspaceMenuProps,
 } from '@/lib/worktree-menu';
 import {
@@ -15,6 +16,19 @@ import {
   ACCENT,
   YELLOW,
 } from './lucidChat';
+
+function WorkspaceAction({ item }: { item: WorkspaceMenuItem }) {
+  if (item.children) return <Menu label={item.title} systemImage={item.attention ? 'exclamationmark.circle.fill' : 'folder'}>
+    {item.children.map(child => <WorkspaceAction key={child.id} item={child} />)}
+  </Menu>;
+  const icon = item.selected ? 'circle.fill' : item.attention ? 'exclamationmark.circle.fill'
+    : item.id === 'new-worktree' ? 'plus' : item.id === 'choose-repo' ? 'folder' : 'circle';
+  return <Button label={item.title} systemImage={icon} onPress={item.action} />;
+}
+
+export function StandaloneWorkspaceMenu(props: WorkspaceMenuProps) {
+  return <Host matchContents colorScheme="dark"><WorkspaceMenu {...props} /></Host>;
+}
 
 export function WorkspaceMenu(props: WorkspaceMenuProps) {
   const groups = workspaceMenuGroups(props);
@@ -45,24 +59,7 @@ export function WorkspaceMenu(props: WorkspaceMenuProps) {
       >
         {groups.map((group) => (
           <Section key={group.title} title={group.title}>
-            {group.items.map((item) => (
-              <Button
-                key={item.id}
-                label={item.title}
-                systemImage={
-                  item.selected
-                      ? 'circle.fill'
-                      : item.attention
-                        ? 'exclamationmark.circle.fill'
-                        : item.id === 'new-worktree'
-                          ? 'plus'
-                          : item.id === 'choose-repo'
-                            ? 'folder'
-                            : 'circle'
-                }
-                onPress={item.action}
-              />
-            ))}
+            {group.items.map(item => <WorkspaceAction key={item.id} item={item} />)}
           </Section>
         ))}
       </Menu>

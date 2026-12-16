@@ -204,6 +204,28 @@ test('automatic activity preserves the socket, refreshes passively and sends the
   assert.equal(socket().sent.filter(frame => JSON.parse(frame).request?.id === requestId).length, 1);
 });
 
+test('an observing iPhone gets desktop navigation in a single list and ignores other computers’ pushes', async t => {
+  const { client, socket } = await makeClient();
+  t.after(() => client.close()); socket().open();
+  const current = client.getComputerPresence()!;
+  socket().message({ ...current, automaticControl: 1, controlRevision: 3, readOnly: true });
+  const pushes: string[][] = [];
+  client.subscribeWorkspaces(snapshot => pushes.push(snapshot.desktopOpenRepos!));
+  const start = socket().sent.length;
+  const listing = client.workspaces({ action: 'list' });
+  const [request] = socket().sent.slice(start).map(text => JSON.parse(text));
+  assert.deepEqual(request.command, { action: 'list' });
+  assert.equal(request.type, undefined);
+  const snapshot = { workers: [], scope: { repoIds: ['open', 'catalog'], revision: 1 }, desktopOpenRepos: ['open'] };
+  socket().message({ kind: 'workspaces', requestId: request.id, snapshot });
+  assert.deepEqual((await listing).desktopOpenRepos, ['open']);
+  const update = { ...snapshot, scope: { ...snapshot.scope, revision: 2 }, desktopOpenRepos: [] };
+  socket().message({ kind: 'workspace-update', computerId: 'other', snapshot: update });
+  socket().message({ kind: 'workspace-update', computerId: current.computer!.id, snapshot: update });
+  assert.deepEqual(pushes, [[]]);
+  assert.equal(socket().sent.length, start + 1);
+});
+
 test('remote Code receipts target their history and live replay does not lose intervening text', async t => {
   const observed: unknown[] = [];
   const { client, socket } = await makeClient({ onObservedEvent: (event, seq, scope) => observed.push({ event, scope }) });

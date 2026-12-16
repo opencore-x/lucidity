@@ -4,6 +4,7 @@ import { computerIssue } from './workbenchNotices.js';
 import { settleLostReply } from './lostReply.js';
 import { CONTROL_UNAVAILABLE_MESSAGE } from './errorText.js';
 import { uuidv7 } from 'uuidv7';
+import { DesktopNavigationSchema } from '@lucidity/shared';
 import { createHash } from 'node:crypto';
 import { computerAvailability, sessionProvider, sessionPreferences, CodeRequestSchema, ControlResponseSchema, WorkspaceModelPreferencesSchema, WorkspaceSnapshotSchema, WorkspaceIOCommandSchema, WORKSPACE_IO_READ_ACTIONS, ShellCommandSchema, ShellReceiptSchema, DOCTOR_SHELL_FEATURES, type DoctorRequest, type DoctorProgress,
   type HarnessRequestInput, type HarnessResponse, type WorkspaceCommand,
@@ -66,6 +67,7 @@ type Repo = Extract<HarnessResponse, { kind: 'repos' }>['repos'][number];
  * executable queues belong to the paired daemon, including while this is closed. */
 export class RemoteWorkbench {
   private identity?: string;
+  private navigationGeneration = -1;
   /** What the computer last said it supports, for messages saved while it is away. */
   private knownFeatures?: string[];
   private documentUploads = new DocumentUploads(() => this.attachmentIdentity,
@@ -262,7 +264,16 @@ export class RemoteWorkbench {
         historyLoading: (!!entry.loading || this.historyRecovery.has(entry)) && !entry.loaded };
     });
     return { version: 1, revision: this.revision, workReady: this.ready, attachmentReconnect: this.attachmentReconnect, usage: this.subscriptionUsage, activeId: this.activeId, workspaces, approvals,
+      desktopNavigation: this.desktopNavigationScope,
       ...(this.config?.batchInstructions ? { batchInstructions: this.config.batchInstructions } : {}) };
+  }
+
+  private get desktopNavigationScope(): Snapshot['desktopNavigation'] {
+    const { account, presence } = this.connection.view;
+    if (!this.ready || this.navigationGeneration !== this.historyGeneration ||
+        !account || !presence?.computer || !presence.runtime?.features.includes('desktop-navigation')) return;
+    if (this.identity !== JSON.stringify([account.id, presence.computer.id])) return;
+    return { accountId: account.id, computerId: presence.computer.id, connection: this.attachmentReconnect };
   }
   /** Auth publishes separately from room presence, including successful sign-out. */
   reconcile(): void {
@@ -279,6 +290,7 @@ export class RemoteWorkbench {
       this.deliveryTimers.clear(); this.deliveryChecks.clear(); this.firstSends.clear(); this.deliveries.clear(); this.deliveriesLoaded = undefined;
       for (const stop of this.stops.values()) stop.finish(new Error('The signed-in account or paired computer changed.'));
       this.epoch++; this.identity = identity; this.knownFeatures = undefined; this.documentUploads.clear(); this.entries.clear(); this.runOwners.clear();
+      this.navigationGeneration = -1;
       this.historyPreloadQueue = [];
       this.mcp.clear();
       this.usageReadings.clear();
@@ -878,6 +890,8 @@ export class RemoteWorkbench {
       saved.openedCheckouts = opened;
       if (incomplete) this.emit({ type: 'hostError', message: 'Some saved conversations could not be checked. Their repositories remain visible; open one to retry.' });
     }
+    if (epoch === this.epoch && generation === this.historyGeneration && this.ready)
+      this.navigationGeneration = generation;
     this.applyList(saved);
     await this.restoreDeliveries();
     try {
@@ -1416,6 +1430,16 @@ export class RemoteWorkbench {
     return id;
   }
   async call(method: string, input?: unknown): Promise<unknown> {
+    if (method === 'publishDesktopNavigation') {
+      const scope = this.desktopNavigationScope;
+      const payload = input as Requests['publishDesktopNavigation']['input'] | undefined;
+      if (!scope || scope.accountId !== payload?.accountId || scope.computerId !== payload.computerId ||
+          scope.connection !== payload.connection) return;
+      const desktopNavigation = DesktopNavigationSchema.parse(payload);
+      // Do not replay a delayed sidebar publish over a more recent open or close.
+      await this.connection.client?.request({ id: uuidv7(), kind: 'workspaces', command: { action: 'list', desktopNavigation } });
+      return;
+    }
     if (method === 'readUsage') return this.readUsage(input as Requests['readUsage']['input']);
     if (method === 'automationJobs') {
       const presence = this.connection.view.presence;

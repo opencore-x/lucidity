@@ -87,7 +87,8 @@ export class WorkspaceRegistry {
   private archiving = new Set<string>();
   private editorGuards = new Set<(repoId: string, workerId?: string) => boolean>();
   constructor(private readonly store: RuntimeStore, private readonly repos: () => RepoEntry[], private readonly baseDir?: string,
-    private readonly overviews?: WorkspaceOverviews) {
+    private readonly overviews?: WorkspaceOverviews,
+    private readonly desktopNavigation?: { computerId: string; accountKey: string }) {
     this.plans = new WorktreePlans(store);
     // Preserve existing numbered labels first; custom titles receive a stable unused number.
     const workers = this.store.list<SavedWorker>('workers');
@@ -139,8 +140,14 @@ export class WorkspaceRegistry {
     for (const listener of this.listeners) { try { listener(); } catch { /* Reconnect repairs a missed push. */ } }
   }
   private revision(): number { return this.store.get<number>('workspace-revision', 'current') ?? 0; }
+  private get desktopNavigationKey(): string | undefined {
+    const scope = this.desktopNavigation;
+    return scope && JSON.stringify([scope.accountKey, scope.computerId]);
+  }
   snapshot(repoId?: string): WorkspaceSnapshot {
     const repoIds = this.repos().map(r => r.id).filter(id => !repoId || id === repoId);
+    const desktopKey = !repoId && this.desktopNavigationKey;
+    const desktopOpenRepos = desktopKey ? this.store.get<string[]>('desktop-open-repos', desktopKey) : undefined;
     const scopes = [...repoIds.map(repoId => ({ repoId, workerId: undefined as string | undefined })),
       ...this.list(repoId).map(w => ({ repoId: w.repoId, workerId: w.workerId }))];
     const planRevisions = scopes.flatMap(scope => {
@@ -148,6 +155,7 @@ export class WorkspaceRegistry {
       catch { return []; }
     });
     return { planRevisions, workers: this.list(repoId), scope: { repoIds, revision: this.revision() },
+      desktopOpenRepos: desktopOpenRepos?.filter(id => repoIds.includes(id)),
       openedCheckouts: repoIds.filter(id => {
         const conversation = conversationKey({ kind: 'code', repoId: id, mode: 'in-place' });
         return this.store.get('opened-checkouts', conversation) || this.store.get('checkout-conversations', conversation) ||
@@ -1091,6 +1099,19 @@ export class WorkspaceRegistry {
   }
 
   async command(command: WorkspaceCommand, commandId?: string): Promise<WorkspaceSnapshot> {
+    if (command.desktopNavigation) {
+      const { computerId, openRepos } = command.desktopNavigation;
+      const key = this.desktopNavigationKey;
+      if (command.action !== 'list' || command.repoId || command.checkout || !key || computerId !== this.desktopNavigation?.computerId)
+        throw new Error('The paired computer changed. Refresh the workspace list.');
+      const known = new Set(this.repos().map(repo => repo.id));
+      const next = [...new Set(openRepos)].filter(repoId => known.has(repoId));
+      const previous = this.store.get<string[]>('desktop-open-repos', key);
+      if (!previous || next.length !== previous.length || next.some((id, index) => id !== previous[index])) {
+        this.store.set('desktop-open-repos', key, next);
+        this.changed();
+      }
+    }
     if (command.action === 'delivery-status') {
       if (!command.repoId || !command.requestId) throw new Error('Select a conversation and message.');
       const scope = { repoId: command.repoId, workerId: command.workerId, checkout: command.checkout };
