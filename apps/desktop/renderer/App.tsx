@@ -885,6 +885,7 @@ export function App({ accountId, active = true, modeSwitcher, personalContent, o
     if (shellCommand !== undefined) {
       if (!ws.canSend) { setError('Commands need your computer. Your draft is kept.'); return; }
       if (!shellCommand) { setError('Type a shell command after !.'); return; }
+      if (shellCommand.length > 10000) { setError('Shell commands must fit in 10,000 characters.'); return; }
       if (attached || attachedImages.length || attachedFiles.length) { setError('Remove attachments before running a shell command.'); return; }
       if (!ws.shellCommandsAvailable) { setError('Update Lucidity on your paired computer to run !commands.'); return; }
     }
@@ -1643,7 +1644,7 @@ export function App({ accountId, active = true, modeSwitcher, personalContent, o
                       setDropTarget(undefined);
                       void attachFiles(Array.from(event.dataTransfer.files));
                     }}>
-                      {shellDraft && <div className="composer-shell-hint"><TerminalSquare size={13} />Shell command · runs directly in this worktree</div>}
+                      {shellDraft && <div className="composer-shell-hint"><TerminalSquare size={13} />Shell command · runs in {ws.isolated ? 'this worktree' : 'Main'}</div>}
                       {attachment && (
                         <div className="attachment">
                           <FileCode2 size={12} />

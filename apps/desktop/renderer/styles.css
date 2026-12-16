@@ -1181,7 +1181,8 @@ kbd {
   height: 20px;
   padding: 0;
 }
-.composer-editor-wrap { position: relative; }
+.composer-editor-wrap { position: relative; --composer-shell-prefix: #ff818d; --composer-shell-gap: 0px; }
+.composer-editor-wrap[data-shell-gap] { --composer-shell-gap: 0.28em; }
 .file-mentions { position: absolute; bottom: calc(100% + 8px); left: 0; right: 0; z-index: 20; background: #202020; border: 1px solid var(--line); border-radius: 10px; box-shadow: 0 8px 24px #0005; padding: 5px; }
 .file-mentions [role="listbox"] { max-height: min(300px, 35vh); overflow-y: auto; overscroll-behavior: contain; }
 .file-mentions [role="option"] { display: flex; align-items: center; gap: 8px; width: 100%; min-width: 0; padding: 8px 10px; border: 0; border-radius: 5px; background: transparent; color: var(--text); text-align: left; }
