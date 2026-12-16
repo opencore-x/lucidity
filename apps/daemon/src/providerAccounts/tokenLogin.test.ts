@@ -31,12 +31,12 @@ test('setup-token runs in a pty, keeps the token out of the view and hands it to
     emit('Opening browser…\r\n'); emit(`Your OAuth token:\r\n${token.slice(0, 40)}`); emit(`${token.slice(40)}\r\n`); exit(0);
   });
   const driver = nativeAccountDriver(undefined, spawn);
-  await driver.login('claude', '/unused', patch => { if (patch.output) seen.push(patch.output); }, new AbortController().signal, true,
+  await driver.login('claude', '/unused', patch => { seen.push(JSON.stringify(patch)); }, new AbortController().signal, true,
     { mode: 'token', onInput() {}, saveToken: async value => { saved.push(value); } });
   assert.deepEqual(calls.map(call => call.args), [['setup-token']]);
   assert.deepEqual(saved, [token]);
-  assert.ok(seen.length >= 3);
-  assert.ok(seen.every(output => !output.includes('xxxxxxxx')), 'no part of the token reaches the view');
+  assert.match(seen[0]!, /Finish Claude sign-in/);
+  assert.deepEqual(seen.slice(1), ['{}', '{}', '{}'], 'no terminal transcript or partial token reaches the view');
 });
 
 test('setup-token fails when no token was printed', async () => {
