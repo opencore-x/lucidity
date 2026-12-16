@@ -120,8 +120,8 @@ describe('account devices', { skip: !hasDb && 'set TEST_DATABASE_URL' }, () => {
   test('only independently proven sign-ins converge on the installation and inherit its review state', async () => {
     const { db } = await import('../lib/db.js');
     const { computerCredentials } = await import('@lucidity/db');
-    const observer = 'luc_pc_alice_observer', spoof = 'luc_pc_alice_spoof', repeat = 'luc_pc_alice_repeat';
-    await db.insert(computerCredentials).values([observer, spoof, repeat].map(key => ({
+    const observer = 'luc_pc_alice_observer', spoof = 'luc_pc_alice_spoof', repeat = 'luc_pc_alice_repeat', retry = 'luc_pc_alice_retry';
+    await db.insert(computerCredentials).values([observer, spoof, repeat, retry].map(key => ({
       id: uuidv7(), userId: ALICE.id, keyHash: hash(key), name: 'Fixture',
     })));
     await request(observer, 'PUT', '/current', { name: 'iPad', kind: 'tablet', installationId: 'observer' });
@@ -145,6 +145,9 @@ describe('account devices', { skip: !hasDb && 'set TEST_DATABASE_URL' }, () => {
     assert.ok(known.every((row: any) => 'signedInAt' in row));
     assert.doesNotMatch(JSON.stringify(before), new RegExp(proof + '|' + hash(proof)));
 
+    await request(retry, 'PUT', '/current', profile, proof);
+    assert.deepEqual((await request(retry, 'GET', '/')).body.newDevices, [other.id],
+      'recognized re-sign-in keeps another installation pending');
     const through = before.devices.find((row: any) => row.id === other.id).createdAt;
     await request(keys[1]!, 'POST', '/reviewed', { through });
     const third = (await request(repeat, 'PUT', '/current', { ...profile, appVersion: '0.20.0' }, proof)).body;
@@ -180,6 +183,10 @@ describe('account devices', { skip: !hasDb && 'set TEST_DATABASE_URL' }, () => {
     const { registerDevice } = await import('../lib/accountDevices.js');
     const host = await registerDevice(ALICE.id, { principal: hash(ALICE.key), authKind: 'api-key', legacy: false },
       { name: 'Mac mini', kind: 'desktop', installationId: 'agent' }, 'computer', { installation: 'd'.repeat(64) });
+    const rekeyed = await registerDevice(ALICE.id, { principal: hash('fixture-paired-key'), authKind: 'credential', legacy: false },
+      { name: 'Mac mini', kind: 'desktop', installationId: 'agent' }, 'computer', { installation: 'd'.repeat(64) });
+    assert.equal(rekeyed.installationGroupId, host.id);
+    assert.notEqual(rekeyed.id, host.id);
     await request(keys[1]!, 'PUT', '/current', { name: 'iPad', kind: 'tablet', installationId: 'observer' });
     const profile = { name: 'Mac mini', kind: 'desktop', installationId: 'app', localComputerId: 'agent' };
     const access = (await request(keys[0]!, 'PUT', '/current', profile, 'e'.repeat(64), 'f'.repeat(64))).body;

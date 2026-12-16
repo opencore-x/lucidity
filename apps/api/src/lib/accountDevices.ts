@@ -43,7 +43,7 @@ export async function registerDevice(userId: string, auth: DevicePrincipal, prof
     // A bound sign-in cannot be moved to a different installation by a later registration.
     const matching = installationProofHash && !current?.installationGroupId
       ? active.filter(row => row.installationProofHash === installationProofHash &&
-          row.installationId === profile.installationId && row.role === role && row.kind === profile.kind && row.authKind === auth.authKind)
+          row.installationId === profile.installationId && row.role === role && row.kind === profile.kind)
       : [];
     const recognized = matching[0];
     const named = matching.filter(row => row.customName).sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime())[0];
