@@ -998,3 +998,8 @@ tree and capture the highlight with both handles. UIKit exposes Reply and Copy a
 menu items in XCTest. Test moving a handle and assert the selected text passed to
 Reply with the surrounding draft intact.
 
+UIKit selection stays within one text view. Test an expanded selection across
+two adjacent Markdown paragraphs and check that Reply preserves the paragraph
+break. Inspect the message before selecting to catch persistent action buttons
+that add space above every reply.
+

@@ -50,7 +50,7 @@ import {
   Image,
   Button,
   ContextMenu,
-  Menu,
+  Rectangle,
   RNHostView,
   Spacer,
   Text as UIText,
@@ -407,14 +407,14 @@ function CopyContextMenu({
     <>
       {separate ? (
         <VStack alignment="leading" spacing={0} modifiers={[fullWidthLeading]}>
-          <HStack modifiers={[fullWidthLeading]}>
-            <Spacer />
-            <Menu label={<Image systemName="ellipsis.circle" size={18} modifiers={[frame({ width: 44, height: 44 })]} />}
-              modifiers={[buttonStyle('plain'), accessibilityLabel('Message actions')]}>
-              {items}
-            </Menu>
-          </HStack>
           {children}
+          <ContextMenu>
+            <ContextMenu.Items>{items}</ContextMenu.Items>
+            <ContextMenu.Trigger>
+              <Rectangle modifiers={[foregroundStyle('clear'), frame({ maxWidth: Infinity, height: 12 }),
+                contentShape(shapes.rectangle()), accessibilityLabel('Message actions')]} />
+            </ContextMenu.Trigger>
+          </ContextMenu>
         </VStack>
       ) : <ContextMenu>
         <ContextMenu.Items>{items}</ContextMenu.Items>

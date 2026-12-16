@@ -62,6 +62,12 @@ function findClose(tokens: MarkdownItToken[], openIdx: number): number {
 
 const fullWidth = frame({ maxWidth: Infinity, alignment: 'leading' });
 
+function normalizeSoftBreaks(content: string, breaks?: boolean) {
+  // SwiftUI's Markdown renderer drops a soft break. Collapse it to a space
+  // for prose and preserve it as a hard break for narration logs.
+  return content.replace(/([^\s\\])[ \t]*\n[ \t]*/g, breaks ? '$1  \n' : '$1 ');
+}
+
 function InlineText({
   content,
   theme,
@@ -77,12 +83,7 @@ function InlineText({
   breaks?: boolean;
   alignment?: TableAlignment;
 }) {
-  // SwiftUI's `markdownEnabled` Text drops a soft line break (a single '\n' inside a paragraph)
-  // entirely rather than rendering it as a space, gluing "end.Next" together. In `breaks` mode (a
-  // narration log, where the model's own line structure is the point) turn every soft break into a
-  // hard break so each line stands on its own; otherwise follow CommonMark and collapse it to a
-  // single space — leaving genuine hard breaks (two trailing spaces or a backslash) for SwiftUI.
-  const text = content.replace(/([^\s\\])[ \t]*\n[ \t]*/g, breaks ? '$1  \n' : '$1 ');
+  const text = normalizeSoftBreaks(content, breaks);
   const selection = React.useContext(CodeSelectionContext);
   if (selection && text) return <CodeSelectableText text={text} color={theme.text} fontSize={size}
     markdown bold={weight === 'semibold'} alignment={alignment} />;
@@ -127,6 +128,7 @@ function ListBlock({
   keyBase: string;
   breaks?: boolean;
 }) {
+  const groupParagraphs = React.useContext(CodeSelectionContext) !== null;
   const items: React.ReactNode[] = [];
   let i = 0;
   let n = 1;
@@ -139,7 +141,7 @@ function ListBlock({
         <HStack key={`${keyBase}-li-${i}`} spacing={8} alignment="top">
           <Text modifiers={[foregroundStyle(theme.muted), font({ size: 16 })]}>{marker}</Text>
           <VStack spacing={4} alignment="leading" modifiers={[fullWidth]}>
-            {renderBlocks(inner, theme, `${keyBase}-li-${i}`, breaks)}
+            {renderBlocks(inner, theme, `${keyBase}-li-${i}`, breaks, groupParagraphs)}
           </VStack>
         </HStack>
       );
@@ -196,7 +198,8 @@ function renderBlocks(
   tokens: MarkdownItToken[],
   theme: Theme,
   keyBase: string,
-  breaks?: boolean
+  breaks?: boolean,
+  groupParagraphs = false,
 ): React.ReactNode[] {
   const out: React.ReactNode[] = [];
   let i = 0;
@@ -227,6 +230,15 @@ function renderBlocks(
         break;
       }
       case 'paragraph_open': {
+        if (groupParagraphs) {
+          const paragraphs: string[] = [];
+          do {
+            paragraphs.push(normalizeSoftBreaks(tokens[i + 1]?.content ?? '', breaks));
+            i = findClose(tokens, i) + 1;
+          } while (tokens[i]?.type === 'paragraph_open');
+          out.push(<CodeSelectableText key={key} text={paragraphs.join('\n\n')} color={theme.text} markdown />);
+          break;
+        }
         const inline = tokens[i + 1];
         out.push(
           <InlineText key={key} content={inline?.content ?? ''} theme={theme} size={16} breaks={breaks} />
@@ -260,7 +272,7 @@ function renderBlocks(
         const close = findClose(tokens, i);
         out.push(
           <Blockquote key={key} theme={theme}>
-            {renderBlocks(tokens.slice(i + 1, close), theme, key, breaks)}
+            {renderBlocks(tokens.slice(i + 1, close), theme, key, breaks, groupParagraphs)}
           </Blockquote>
         );
         i = close + 1;
@@ -312,6 +324,7 @@ export function MarkdownView({
   breaks?: boolean;
 }) {
   const theme = React.useMemo(() => themeFor(dark), [dark]);
+  const groupParagraphs = React.useContext(CodeSelectionContext) !== null;
   // Re-parsing the whole (growing) message on every streamed flush is cheap in JS, but rebuilding
   // every block's native SwiftUI subtree each time is not — late in a long reply it blows the frame
   // budget and text lands in clumps. So cache each rendered block by its source-derived key and
@@ -327,7 +340,13 @@ export function MarkdownView({
   const blocks = React.useMemo(() => {
     const cache = cacheRef.current;
     const rendered = recallMarkdown(content, Constants.expoConfig?.scheme);
-    const parsed = splitTopLevel(md.parse(rendered, {}), rendered.split('\n'));
+    const tokens = md.parse(rendered, {});
+    if (groupParagraphs) {
+      // A UIKit selection belongs to one text view. Keep consecutive prose
+      // together so the selection can cross the boundary between paragraphs.
+      return renderBlocks(tokens, theme, 'markdown', breaks, true);
+    }
+    const parsed = splitTopLevel(tokens, rendered.split('\n'));
     const live = new Set<string>();
     const out: React.ReactNode[] = [];
     for (const b of parsed) {
@@ -343,7 +362,7 @@ export function MarkdownView({
     }
     for (const k of cache.keys()) if (!live.has(k)) cache.delete(k); // drop superseded tail states
     return out;
-  }, [content, theme, breaks]);
+  }, [content, theme, breaks, groupParagraphs]);
 
   return (
     <VStack spacing={10} alignment="leading" modifiers={[fullWidth]}>
