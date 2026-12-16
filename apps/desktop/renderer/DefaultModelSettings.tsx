@@ -41,6 +41,7 @@ export function DefaultModelSettings({ computerId, loadouts, health, disabled, o
   const [hovered, setHovered] = useState('');
   const pendingFocus = useRef<{ role: ModelLoadoutRole; key: string } | undefined>(undefined);
   const slotNodes = useRef(new Map<string, HTMLElement>());
+  const slotControlPressed = useRef(false);
 
   useEffect(() => {
     let current = true;
@@ -109,7 +110,7 @@ export function DefaultModelSettings({ computerId, loadouts, health, disabled, o
 
   function dropZone(role: ModelLoadoutRole, index?: number) {
     const key = `${role}:${index ?? 'add'}`;
-    const canDrop = !disabled && dragged && ('model' in dragged || (dragged.role === role && index !== undefined));
+    const canDrop = !disabled && dragged && ('model' in dragged || (dragged.role === role && index !== undefined && dragged.index !== index));
     return {
       'data-drag-over': hovered === key ? true : undefined,
       onDragOver: (event: DragEvent<HTMLElement>) => {
@@ -164,18 +165,24 @@ export function DefaultModelSettings({ computerId, loadouts, health, disabled, o
             if (node) slotNodes.current.set(id, node); else slotNodes.current.delete(id);
           }} className="loadout-slot" data-primary={index === 0 || undefined}
             data-position={index} tabIndex={-1} aria-label={`${positions[index]}, ${providers[slot.provider]}, ${label}`}
+            draggable={!disabled && slots.length > 1}
+            data-dragging={dragged && 'role' in dragged && dragged.role === role && dragged.index === index || undefined}
+            onPointerDownCapture={event => {
+              slotControlPressed.current = event.target instanceof Element && !!event.target.closest('select');
+            }}
+            onDragStart={event => {
+              if (slotControlPressed.current || slots.length < 2) { event.preventDefault(); return; }
+              startDrag(event, { role, index });
+            }}
+            onDragEnd={finishDrag}
             {...dropZone(role, index)}>
             <div className="loadout-slot-top">
               <span className="loadout-position">{positions[index]}</span>
-              {index > 0 && <button className="loadout-first" type="button" disabled={disabled}
-                aria-label={`Make ${label} first for ${names[role]}`} onClick={() => move(role, index, 0)}>Make first</button>}
               <select value={slot.effort} disabled={disabled} aria-label={`Reasoning effort for ${label} in ${names[role]}`}
                 onChange={event => setSlots(role, slots.map((value, i) => i === index
                   ? { ...value, effort: event.target.value as ModelSlot['effort'] } : value))}>
                 {allowEffort.map(effort => <option key={effort.value} value={effort.value}>{effort.label}</option>)}
               </select>
-              <span className="loadout-grip" aria-hidden="true" draggable={!disabled}
-                onDragStart={event => startDrag(event, { role, index })} onDragEnd={finishDrag}><GripVertical size={14} /></span>
             </div>
             <div className="loadout-slot-model-line">
               <div className="loadout-slot-model">
