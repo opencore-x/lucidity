@@ -2,7 +2,10 @@ import * as React from 'react';
 import { create } from 'zustand';
 import type { WorkspaceSnapshot, WorkerWorkspace, WorktreeOperation } from '@lucidity/shared';
 export const useAuth = () => ({ userId: 'lifecycle-preview' });
-export const useComputerStore = create(() => ({ status: 'open', presence: { daemonConnected: true, computer: { id: 'preview', name: 'Preview Mac' } } }));
+export const useComputerStore = create(() => ({ account: 'lifecycle-preview', status: 'open', presence: {
+  daemonConnected: true, computer: { id: 'preview', name: 'Preview Mac' },
+  runtime: { protocol: 1, features: ['workspaces'], permissions: ['coding'] },
+} }));
 export const useComputerUpdates = () => ({ connection: 'offline' });
 export const useChromeInsets = () => ({ bottom: 64, left: 0, safeAreaExtra: 0 });
 export const usePathname = () => '/code';

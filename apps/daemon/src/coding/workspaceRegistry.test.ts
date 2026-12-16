@@ -31,6 +31,35 @@ function fixture() {
     close: () => { store.close(); rmSync(root, { recursive: true, force: true }); } };
 }
 
+test('desktop navigation publishes known repositories including Main-only and persists an explicit close', async () => {
+  const f = fixture();
+  try {
+    const scope = { computerId: 'mac-mini', accountKey: 'owner' };
+    const registry = new WorkspaceRegistry(f.store, f.repos, f.base, undefined, scope);
+    const updates: string[][] = [];
+    registry.subscribe(() => { updates.push(registry.snapshot().desktopOpenRepos!); });
+    const list = () => registry.command({ action: 'list' });
+    const publish = (openRepos: string[]) => registry.command({ action: 'list', desktopNavigation: { computerId: 'mac-mini', openRepos } });
+    assert.equal((await list()).desktopOpenRepos, undefined);
+    const opened = WorkspaceSnapshotSchema.parse(await publish(['repo', 'repo', 'unknown']));
+    assert.deepEqual(opened.desktopOpenRepos, ['repo']);
+    assert.deepEqual(opened.openedCheckouts, []);
+    assert.deepEqual(opened.workers, []);
+    assert.equal(opened.runs, undefined);
+    assert.deepEqual((await publish(['repo'])).scope, opened.scope);
+    assert.equal(registry.snapshot('repo').desktopOpenRepos, undefined);
+    await assert.rejects(registry.command({ action: 'list', desktopNavigation: { computerId: 'other-mac', openRepos: [] } }), /paired computer changed/);
+    assert.deepEqual((await list()).desktopOpenRepos, ['repo']);
+    assert.equal(new WorkspaceRegistry(f.store, f.repos, f.base, undefined, { ...scope, accountKey: 'different' }).snapshot().desktopOpenRepos, undefined);
+    assert.equal(new WorkspaceRegistry(f.store, f.repos, f.base, undefined, { ...scope, computerId: 'macbook' }).snapshot().desktopOpenRepos, undefined);
+
+    await publish([]);
+    const reopened = new WorkspaceRegistry(f.store, f.repos, f.base, undefined, scope);
+    assert.deepEqual(reopened.snapshot().desktopOpenRepos, []);
+    assert.deepEqual(updates, [['repo'], []]);
+  } finally { f.close(); }
+});
+
 test('history carries agent attribution without classifying human text as a handoff', async () => {
   const f = fixture();
   try {

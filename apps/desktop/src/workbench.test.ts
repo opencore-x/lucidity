@@ -70,7 +70,7 @@ async function fixture(navigation = false, imagePreviews = false, resume = 'cano
   let holdSteer: ((finish: (accepted: boolean) => void) => void) | undefined;
   let muteQueuePush = false;
   const presence = (readOnly = true) => ({ type: 'presence' as const, readOnly, daemonConnected: true,
-    runtime: { protocol: 1, features: ['code', ...(repliesAvailable ? ['message-replies'] : []), 'file-attachments', ...(imageUploadsAvailable ? ['file-upload', 'image-uploads'] : []), 'models', ...(usageCheck ? ['usage'] : []), 'workspace-io', 'clone-repository', 'queue-control', 'queue-status', 'queue-batch', ...(queuePauseAvailable ? ['queue-pause'] : []), ...(deliverySupport ? ['durable-delivery'] : []), ...(shellSupport ? ['shell-commands', 'shell-receipts'] : []), ...(draftsAvailable ? ['queue-draft'] : []), ...(steeringAvailable ? ['steer', 'steer-unavailable-receipt'] : []), ...(imageSteeringAvailable ? ['steer-images'] : []), ...(imagePreviews ? ['image-preview'] : [])], permissions: ['coding'], defaults: { chat: 'claude' as const, code: 'claude' as const }, providers },
+    runtime: { protocol: 1, features: ['code', ...(navigation ? ['desktop-navigation'] : []), ...(repliesAvailable ? ['message-replies'] : []), 'file-attachments', ...(imageUploadsAvailable ? ['file-upload', 'image-uploads'] : []), 'models', ...(usageCheck ? ['usage'] : []), 'workspace-io', 'clone-repository', 'queue-control', 'queue-status', 'queue-batch', ...(queuePauseAvailable ? ['queue-pause'] : []), ...(deliverySupport ? ['durable-delivery'] : []), ...(shellSupport ? ['shell-commands', 'shell-receipts'] : []), ...(draftsAvailable ? ['queue-draft'] : []), ...(steeringAvailable ? ['steer', 'steer-unavailable-receipt'] : []), ...(imageSteeringAvailable ? ['steer-images'] : []), ...(imagePreviews ? ['image-preview'] : [])], permissions: ['coding'], defaults: { chat: 'claude' as const, code: 'claude' as const }, providers },
     computer: { id: computer, name: 'Fixture host', pairedAt: new Date().toISOString(), lastSeenAt: new Date().toISOString() } });
   const broadcast = (frame: RoomFrame) => { for (const socket of wss.clients) if (socket.readyState === 1) socket.send(JSON.stringify(frame)); };
   const append = (id: string, event: RoomFrame) => {
@@ -925,6 +925,32 @@ test('navigation separates saved work from the repository catalog, including old
       assert.equal(f.requests.some(r => r.kind === 'code'), false, 'navigation never executes a prompt');
     } finally { await f.close(); }
   }
+});
+
+test('sidebar publishing is passive and rejects snapshots from a former connection or account', async () => {
+  const f = await fixture(true);
+  try {
+    const d = f.desktop();
+    await until(() => !!d.workbench.snapshot.desktopNavigation && !d.current().historyLoading);
+    f.yieldControl();
+    await until(() => d.client.presence?.readOnly === true);
+    const scope = d.workbench.snapshot.desktopNavigation!;
+    const publishes = () => f.requests.filter(request => request.kind === 'workspaces' && (request.command as any)?.desktopNavigation);
+    await d.workbench.call('publishDesktopNavigation', { ...scope, openRepos: ['repo'] });
+    assert.deepEqual(publishes().map(req => req.command), [{ action: 'list', desktopNavigation: { computerId: scope.computerId, openRepos: ['repo'] } }]);
+    d.setWorkReady(false);
+    await d.workbench.call('publishDesktopNavigation', { ...scope, openRepos: [] });
+    d.setWorkReady(true);
+    await until(() => !!d.workbench.snapshot.desktopNavigation);
+    await d.workbench.call('publishDesktopNavigation', { ...scope, openRepos: [] });
+    assert.equal(publishes().length, 1);
+    await d.workbench.call('publishDesktopNavigation', { ...d.workbench.snapshot.desktopNavigation, openRepos: [] });
+    assert.equal(publishes().length, 2);
+    d.setAccount('another');
+    await d.workbench.call('publishDesktopNavigation', { ...scope, openRepos: [] });
+    assert.equal(publishes().length, 2);
+    assert.equal(f.requests.some(req => req.kind === 'code' || req.type === 'client_command'), false);
+  } finally { await f.close(); }
 });
 
 test('an automatic desktop creates on the first click while another device has attention', async () => {
