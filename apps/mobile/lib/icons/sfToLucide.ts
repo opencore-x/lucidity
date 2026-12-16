@@ -213,6 +213,7 @@ const MAP: Record<string, LucideIcon> = {
   paperplane: Lucide.Send,
   'calendar.badge.minus': Lucide.CalendarMinus,
   'arrow.uturn.backward': Lucide.Undo2,
+  'arrowshape.turn.up.left': Lucide.Reply,
   'apple.logo': AppleMark,
 };
 
