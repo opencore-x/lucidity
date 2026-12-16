@@ -63,6 +63,24 @@ test('account deletion closes all peers and drops buffered replies without affec
   assert.equal(reg.isObserver('deleted', observer), false);
 });
 
+test('a public device ID cannot replace a different sign-in or its connection', () => {
+  const registry = new RoomRegistry();
+  const deviceId = 'public-id';
+  const automatic = { deviceId, automaticControl: true };
+  const original = fakeSocket(), copy = fakeSocket(), fresh = fakeSocket(), copyRetry = fakeSocket();
+  assert.equal(registry.join('account', 'phone', original, { deviceId, principal: 'initial' }), true);
+  assert.equal(registry.join('account', 'phone', fakeSocket(), { principal: 'without-id' }), false);
+  assert.equal(registry.join('account', 'phone', copy, { ...automatic, principal: 'copy' }), true);
+  assert.equal(registry.join('account', 'phone', copyRetry, { ...automatic, principal: 'copy' }), true);
+  assert.equal(registry.peer('account', 'phone'), original);
+  assert.equal(registry.controllerPrincipal('account'), 'initial');
+  assert.equal(original.closedWith(), undefined);
+  assert.equal(copy.closedWith(), 4409);
+  assert.equal(registry.join('account', 'phone', fresh, { deviceId, principal: 'initial' }), true);
+  assert.equal(registry.peer('account', 'phone'), fresh);
+  assert.equal(original.closedWith(), 4409);
+});
+
 test('forward bridges phone -> daemon and daemon -> phone by userId', () => {
   const reg = new RoomRegistry();
   const phone = fakeSocket();
