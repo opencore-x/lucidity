@@ -38,6 +38,7 @@ import {
   type ProviderSwitchFields,
 } from '@/lib/roomClient';
 import { getDeviceId } from '@/lib/deviceId';
+import { getDeviceInstallationProof } from '@/lib/deviceInstallationProof';
 import { getControlDevice, currentControlDevice } from '@/lib/controlDevice';
 import { COMPUTER_RELEASE_ID } from '@/lib/computer-release';
 import { ComputerUpdateProvider } from './useComputerUpdates';
@@ -370,6 +371,7 @@ function useLucidAskState() {
     const client = new LucidRoomClient({
       url,
       getToken: () => getTokenRef.current(),
+      getInstallationProof: getDeviceInstallationProof,
       recorderStore: fileFlightRecorderStore(accountId), // durable ledger (#314); the client stays expo-agnostic
       onObservedEvent: (event, seq, scope) => {
         // Code history owns these receipts and subscribes to their saved output.

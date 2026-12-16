@@ -348,6 +348,25 @@ class FakeSocket {
   }
 }
 
+test('installation recognition uses a header on authenticated dials only', async () => {
+  const calls: { url: string; headers?: Record<string, string> }[] = [];
+  const proof = 'a'.repeat(64);
+  for (const token of ['test-token', null]) {
+    const client = new LucidRoomClient({ url: 'ws://fixture/api/room?role=phone&device=public-id',
+      getToken: async () => token, getInstallationProof: async () => proof,
+      socketFactory: (url, options) => {
+        calls.push({ url, headers: options?.headers });
+        return new FakeSocket() as unknown as WebSocket;
+      },
+    });
+    await client.connect();
+    client.close();
+  }
+  assert.equal(calls[0]?.headers?.['X-Lucidity-Installation-Proof'], proof);
+  assert.equal(calls[1]?.headers, undefined);
+  assert.ok(calls.every(call => !call.url.includes(proof)));
+});
+
 /** An in-memory recorder store so persistence is observable without expo-file-system. */
 function memStore() {
   const box: { saved: TurnRecord[] | null } = { saved: null };

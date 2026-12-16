@@ -12,7 +12,8 @@ import type { HostEvent } from './protocol.js';
 test('desktop main signs in through the browser and joins only as a UI client', { timeout: 10000 }, async () => {
   const directory = await mkdtemp(path.join(tmpdir(), 'lucidity-desktop-connection-'));
   const account = { id: randomUUID(), name: 'Fixture', email: 'fixture@example.com' };
-  const events: HostEvent[] = [], urls: string[] = [], handshakes: { role: string | null; auth: string; takeover: boolean }[] = [];
+  const events: HostEvent[] = [], urls: string[] = [];
+  const handshakes: { role: string | null; auth: string; takeover: boolean; proof?: string }[] = [];
   const frames: Record<string, unknown>[] = [];
   const server = createServer((request, response) => {
     response.setHeader('Content-Type', 'application/json');
@@ -26,7 +27,9 @@ test('desktop main signs in through the browser and joins only as a UI client', 
   wss.on('connection', (socket, request) => {
     const url = new URL(request.url!, 'http://fixture');
     assert.equal(url.searchParams.get('control'), 'automatic');
-    handshakes.push({ role: url.searchParams.get('role'), auth: request.headers.authorization ?? '', takeover: url.searchParams.get('takeover') === '1' });
+    const proof = request.headers['x-lucidity-installation-proof']?.toString();
+    if (proof) assert.equal(url.href.includes(proof), false);
+    handshakes.push({ role: url.searchParams.get('role'), auth: request.headers.authorization ?? '', takeover: url.searchParams.get('takeover') === '1', proof });
     socket.on('message', (raw) => frames.push(JSON.parse(raw.toString())));
     socket.send(JSON.stringify({ type: 'presence', daemonConnected: true, readOnly: url.searchParams.get('takeover') !== '1',
       computer: { id: 'existing-computer', name: 'Paired Mac', pairedAt: new Date().toISOString(), lastSeenAt: new Date().toISOString() } }));
@@ -92,6 +95,10 @@ test('desktop main signs in through the browser and joins only as a UI client', 
       { role: 'phone', takeover: false }, { role: 'phone', takeover: true },
     ]);
     assert.ok(handshakes.every((entry) => entry.auth.startsWith('Bearer luc_pc_')));
+    const proof = handshakes[0]?.proof;
+    assert.match(proof ?? '', /^[a-f0-9]{64}$/);
+    assert.ok(handshakes.every(entry => entry.proof === proof));
+    assert.equal(JSON.stringify(events).includes(proof!), false);
     assert.equal(JSON.stringify(events).includes(handshakes[0]!.auth.slice(7)), false);
     assert.equal(frames.some((frame) => frame.type === 'computer_hello'), false);
     await connection.signOut();

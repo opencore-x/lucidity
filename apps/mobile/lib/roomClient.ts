@@ -8,6 +8,7 @@ import { DecisionSetSchema, providerRetryFromFrame, type DecisionSet, type Provi
 import type { DiffChanges } from './diffChanges';
 import { perf } from './perfMeter';
 import {
+  DEVICE_INSTALLATION_PROOF_HEADER,
   interactiveRoomRequest,
   passiveRoomRequest,
   type DeviceActivity,
@@ -335,6 +336,7 @@ export interface RoomClientOptions {
   /** ws(s)://host/api/room?role=phone */
   url: string;
   getToken: () => Promise<string | null>;
+  getInstallationProof?: () => Promise<string | undefined>;
   onStatus?: (status: RoomStatus) => void;
   /** Raw close code (e.g. 4401 unauthorized) for diagnostics. */
   onClose?: (code: number) => void;
@@ -967,8 +969,10 @@ export class LucidRoomClient {
     this.diag('connect');
     this.setStatus('connecting');
     let token: string | null = null;
+    let proof: string | undefined;
     try {
       token = await this.opts.getToken();
+      if (token) proof = await this.opts.getInstallationProof?.();
     } catch {
       // fall through with no token → the room rejects and we surface it via onClose
     }
@@ -988,7 +992,7 @@ export class LucidRoomClient {
         new (WebSocket as unknown as RNWebSocketCtor)(url, undefined, options));
     const ws = makeSocket(
       this.takeoverNext ? `${this.opts.url}&takeover=1` : this.opts.url,
-      token ? { headers: { Authorization: `Bearer ${token}` } } : undefined
+      token ? { headers: { Authorization: `Bearer ${token}`, ...(proof ? { [DEVICE_INSTALLATION_PROOF_HEADER]: proof } : {}) } } : undefined
     );
     this.ws = ws;
     this.connecting = false;

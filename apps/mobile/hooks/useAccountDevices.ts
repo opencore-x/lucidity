@@ -2,22 +2,26 @@ import { useEffect, useRef } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useAuth } from '@clerk/clerk-expo';
 import * as SecureStore from 'expo-secure-store';
-import { DeviceListSchema, RegisterDeviceSchema, type DeviceList } from '@lucidity/shared';
+import { DEVICE_INSTALLATION_PROOF_HEADER, DeviceListSchema, RegisterDeviceSchema, type DeviceList } from '@lucidity/shared';
 import { apiClient, ApiError } from '@/api/client';
 import { getDeviceId } from '@/lib/deviceId';
+import { getDeviceInstallationProof } from '@/lib/deviceInstallationProof';
 import { getControlDevice, saveControlDevice } from '@/lib/controlDevice';
 import { version } from '../package.json';
 
 export const deviceQueryKey = ['account-devices'] as const;
 const json = (method: string, body: unknown): RequestInit => ({ method, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
 export async function loadAccountDevices(signal?: AbortSignal) {
-  const [installationId, profile] = await Promise.all([getDeviceId(), getControlDevice()]);
+  const [installationId, profile, proof] = await Promise.all([getDeviceId(), getControlDevice(), getDeviceInstallationProof()]);
   // The reminder installation has its own existing ID; never rotate its push token here.
   const savedReminderId = await SecureStore.getItemAsync('lucidity-reminder-device').catch(() => null);
   const reminderDeviceId = RegisterDeviceSchema.shape.reminderDeviceId.safeParse(savedReminderId ?? undefined);
-  await apiClient('/api/devices/current', { ...json('PUT', { ...profile, installationId, appVersion: version,
+  const registration = json('PUT', { ...profile, installationId, appVersion: version,
     ...(reminderDeviceId.success ? { reminderDeviceId: reminderDeviceId.data } : {}),
-  }), signal });
+  });
+  const headers = new Headers(registration.headers);
+  if (proof) headers.set(DEVICE_INSTALLATION_PROOF_HEADER, proof);
+  await apiClient('/api/devices/current', { ...registration, headers, signal, redirect: 'error' });
   return DeviceListSchema.parse(await apiClient('/api/devices', { signal }));
 }
 

@@ -11,6 +11,7 @@ import { ModelCatalog } from './models/modelCatalog.js';
 import { applyModelDefault, savedModelDefault } from './models/modelDefaults.js';
 import { effectiveModelLoadouts } from './models/loadouts.js';
 import { latestInFamily, MODEL_LOADOUT_ROLES, slotsForRole, type ModelLoadoutRole } from '@lucidity/shared';
+import { COMPUTER_INSTALLATION_PROOF_FILE, loadOrCreateDeviceProof } from '@lucidity/shared/device-proof-file';
 import { AttachmentStore } from './attachments/store.js';
 import { attachmentInUse, startAttachmentCleanup } from './attachments/cleanup.js';
 import { AttachmentSessions } from './attachments/sessions.js';
@@ -647,6 +648,7 @@ async function main(): Promise<void> {
   });
   const attachmentCleanup = startAttachmentCleanup({ attachments, videos });
   const roomClient = startRoomClient({
+    installationProof: loadOrCreateDeviceProof(join(CONFIG_DIR, COMPUTER_INSTALLATION_PROOF_FILE)),
     modelLoadouts: true,
     workspaceIO: (command) => editor.command(command),
     memoryContext: query => recall.memoryContext(query),

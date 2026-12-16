@@ -1,6 +1,8 @@
 import { ChatEventSchema } from './chatService.js';
 import { AccountDevicesClient, DeviceRemovedError } from './accountDevices.js';
+import { join } from 'node:path';
 import type { DeviceList } from '@lucidity/shared';
+import { loadOrCreateDeviceProof } from '@lucidity/shared/device-proof-file';
 import { WebSocket } from 'ws';
 import { uuidv7 } from 'uuidv7';
 import { RoomClient, type RoomClientEvent } from '@lucidity/shared/room-client';
@@ -12,7 +14,7 @@ import { LocalWorkspaceReader } from './localWorkspace.js';
 import { LocalAttachments } from './localAttachments.js';
 import type { FileUploadCommand, AttachmentReadCommand } from '@lucidity/shared';
 import { loadDeviceProfile, saveDeviceProfile } from './deviceProfile.js';
-import { ControlDeviceProfileSchema, type ControlDeviceProfile } from '@lucidity/shared';
+import { ControlDeviceProfileSchema, DEVICE_INSTALLATION_PROOF_HEADER, type ControlDeviceProfile } from '@lucidity/shared';
 
 interface Options {
   directory: string;
@@ -48,6 +50,7 @@ export class DesktopConnection {
   readonly auth: DesktopAuth;
   readonly devices: AccountDevicesClient;
   private deviceList?: DeviceList;
+  private installationProof?: string;
   private deviceTimer?: ReturnType<typeof setTimeout>;
   private refreshingDevices = false;
   private closed = false;
@@ -80,6 +83,7 @@ export class DesktopConnection {
       localComputerId: this.localComputerId, device: { id: this.auth.deviceId, ...this.profile } };
   }
   async start(): Promise<void> {
+    this.installationProof = loadOrCreateDeviceProof(join(this.options.directory, 'desktop-installation-proof'));
     this.profile = await loadDeviceProfile(this.options.directory);
     this.localComputerId = await this.local.computerId();
     try { await this.auth.load(); }
@@ -118,7 +122,12 @@ export class DesktopConnection {
   }
   async listDevices(): Promise<DeviceList> {
     const credential = this.auth.credential;
-    try { await this.devices.register({ ...this.profile, installationId: this.auth.deviceId, appVersion: this.options.release }); }
+    const link = await this.local.deviceRosterLink();
+    if (credential !== this.auth.credential) throw new Error('Your account changed. Reopen Devices.');
+    try {
+      await this.devices.register({ ...this.profile, installationId: this.auth.deviceId, appVersion: this.options.release,
+        localComputerId: link?.id }, this.installationProof, link?.proof);
+    }
     catch (error) {
       if (credential && error instanceof DeviceRemovedError) await this.auth.forgetRevoked(credential);
       throw error;
@@ -195,7 +204,8 @@ export class DesktopConnection {
         const client = new RoomClient({ url: new URL('/api/room', this.options.apiUrl).toString(),
           deviceId: this.auth.deviceId, automaticControl: true, release: this.options.release, requestId: uuidv7,
           deviceProfile: { ...this.profile, localComputerId: this.localComputerId },
-          socket: (url) => new WebSocket(url, { headers: { Authorization: `Bearer ${credential}` } }),
+          socket: (url) => new WebSocket(url, { headers: { Authorization: `Bearer ${credential}`,
+            ...(this.installationProof ? { [DEVICE_INSTALLATION_PROOF_HEADER]: this.installationProof } : {}) } }),
         });
         this.client = client;
         client.activity(this.foreground ? 'foreground' : 'background');
