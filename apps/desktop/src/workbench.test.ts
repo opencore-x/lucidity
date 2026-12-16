@@ -3382,6 +3382,55 @@ test('plan updates use the selected workspace, require control and receive pushe
 });
 
 
+test('restoring repositories settles on errors, disconnect and an empty listing without clearing cached rows early', async () => {
+  const f = await fixture(true);
+  try {
+    const d = f.desktop();
+    await until(() => !!d.current() && !d.workbench.snapshot.restoringWorkspaces);
+    const active = d.workbench.snapshot.activeId;
+    const originalScope = d.workbench.snapshot.desktopNavigation;
+    assert.ok(originalScope);
+    const request = d.client.request.bind(d.client);
+    let delayed: { error: boolean; gate: Promise<void> } | undefined;
+    d.client.request = async input => {
+      if (input.kind !== 'repos' || !delayed) return request(input);
+      const response = delayed;
+      await response.gate;
+      if (response.error) throw Error('Fixture listing failed.');
+      return { kind: 'repos', requestId: input.id, repos: [] };
+    };
+    const holdList = async (error = false) => {
+      f.daemonOffline(); await until(() => d.workbench.snapshot.workReady === false);
+      let release!: () => void;
+      delayed = { error, gate: new Promise<void>(resolve => { release = resolve; }) };
+      f.daemonOnline(); await until(() => d.workbench.snapshot.restoringWorkspaces === true);
+      assert.equal(d.workbench.snapshot.activeId, active);
+      assert.equal(d.workbench.snapshot.desktopNavigation, undefined);
+      return release;
+    };
+    (await holdList(true))();
+    await until(() => !d.workbench.snapshot.restoringWorkspaces);
+    assert.equal(d.workbench.snapshot.activeId, active);
+    assert.equal(d.workbench.snapshot.desktopNavigation, undefined, 'a failed list must not publish cached navigation');
+
+    const finishOldList = await holdList();
+    f.daemonOffline();
+    await until(() => d.workbench.snapshot.workReady === false);
+    assert.equal(d.workbench.snapshot.restoringWorkspaces, false);
+    finishOldList();
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(d.workbench.snapshot.activeId, active);
+    assert.equal(d.workbench.snapshot.desktopNavigation, undefined, 'a list from the lost connection must not enable publishing');
+
+    (await holdList())();
+    await until(() => !d.workbench.snapshot.restoringWorkspaces && d.workbench.snapshot.workspaces.length === 0);
+    assert.equal(d.workbench.snapshot.activeId, undefined);
+    await until(() => d.events.some(event => event.type === 'snapshot' && !event.snapshot.restoringWorkspaces &&
+      event.snapshot.workspaces.length === 0 && !!event.snapshot.desktopNavigation &&
+      event.snapshot.desktopNavigation.connection !== originalScope.connection));
+  } finally { await f.close(); }
+});
+
 test('attachment reads prefer local bytes, fall back through the relay and reject a changed computer', async () => {
   const f = await fixture(true);
   try {

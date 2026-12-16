@@ -153,6 +153,7 @@ export interface Snapshot {
   revision?: number;
   workReady?: boolean;
   attachmentReconnect?: number;
+  restoringWorkspaces?: boolean;
   desktopNavigation?: { accountId: string; computerId: string; connection: number };
   usage?: SubscriptionUsage;
   workspaces: Workspace[];
