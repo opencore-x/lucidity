@@ -33,6 +33,12 @@ let finishNameRefresh;
 let rejectNameRefresh = false;
 let interceptedDrag;
 let handoffState;
+let holdWorkspaceList;
+function delayWorkspaceList() {
+  let release;
+  holdWorkspaceList = new Promise(resolve => { release = resolve; });
+  return () => { holdWorkspaceList = undefined; release(); };
+}
 const source = { version: 1, conversationId: 'fixture-main', messageId: 'fixture-message', kind: 'prompt', revision: 'a'.repeat(64) };
 const overview = { title: 'Improve the sidebar', summary: 'You refined worktree labels and archive feedback. You are now improving the Activity panel so a compact overview leaves more room for the conversation timeline and its recent topics.', sourceVersion: 1, updatedAt: new Date().toISOString(),
   topics: [{ id: 'labels', title: 'Worktree labels', summary: 'Keep descriptive names stable.', decisions: ['Keep the label on hover.', 'Add a rename control.'], sources: [source], decisionSources: [[source], [source]],
@@ -59,6 +65,7 @@ connection.client = { watchTurn() {}, unwatchTurn() {}, async request(request) {
   }
   if (request.kind === 'workspaces') {
     const command = request.command; commands.push(command);
+    if (command.action === 'list' && holdWorkspaceList) await holdWorkspaceList;
     if (command.action === 'save-model-settings') savedModels.set(command.workerId ?? command.repoId, command.modelPreferences);
     if (command.action === 'model-settings') return { kind: 'workspaces', snapshot: { workers: [], modelPreferences: savedModels.get(command.workerId ?? command.repoId) ?? null } };
     if (command.action === 'overview') {
@@ -140,7 +147,8 @@ let child, socket;
 const pending = new Map(); let next = 0;
 const until = async (check) => { for (let n = 0; n < 200; n++) { const value = await check(); if (value) return value; await new Promise(r => setTimeout(r, 25)); } throw Error('Fixture timed out'); };
 try {
-  workbench.reconcile(); await workbench.refresh();
+  const finishInitialList = delayWorkspaceList();
+  workbench.reconcile();
   child = spawn(chrome, ['--headless=new', '--no-first-run', '--no-default-browser-check', '--remote-debugging-port=0', `--user-data-dir=${profile}`, 'about:blank'], { stdio: 'ignore' });
   child.on('error', error => { console.error(error); });
   const port = await until(async () => { try { return (await readFile(path.join(profile, 'DevToolsActivePort'), 'utf8')).split('\n')[0]; } catch { return null; } });
@@ -168,7 +176,35 @@ try {
   await call('Fetch.enable', {patterns: [{urlPattern: 'https://github.com/*', resourceType: 'Image'}, {urlPattern: 'https://avatars.githubusercontent.com/*', resourceType: 'Image'}]});
   await call('Emulation.setDeviceMetricsOverride', { width: 1280, height: 800, deviceScaleFactor: 1, mobile: false });
   await call('Page.navigate', { url: origin });
+  const restoring = `!!document.querySelector('.repository-restoring-spinner')`;
+  const captureRestore = async name => writeFile(path.join(output, name), Buffer.from((await call('Page.captureScreenshot')).data, 'base64'));
+  await until(() => evaluate(restoring));
+  assert.equal(await evaluate(`document.querySelector('.repository-heading [role="status"]').textContent`), 'Restoring repositories and worktrees');
+  assert.equal(await evaluate(`!!document.querySelector('.sidebar-empty')`), false);
+  assert.equal(await evaluate(`document.querySelector('.repository-heading [aria-label="Open repository"]').disabled`), false);
+  await captureRestore('repository-restore-initial.png');
+  finishInitialList();
   await until(() => evaluate(`Boolean(document.querySelector('.composer-editor'))`));
+  await until(() => evaluate(`!(${restoring})`));
+  await workbench.refresh();
+  const initialSelection = workbench.snapshot.activeId;
+  const finishRefreshList = delayWorkspaceList();
+  const refreshing = workbench.refresh();
+  await new Promise(resolve => setTimeout(resolve, 260));
+  assert.equal(await evaluate(restoring), false, 'routine refresh does not make the sidebar show a spinner');
+  finishRefreshList();
+  await refreshing;
+  const finishReconnectList = delayWorkspaceList();
+  connection.view.presence.daemonConnected = false; workbench.reconcile();
+  connection.view.presence.daemonConnected = true; workbench.reconcile();
+  await until(() => evaluate(restoring));
+  assert.equal(workbench.snapshot.activeId, initialSelection);
+  assert.equal(await evaluate(`document.querySelectorAll('.repository-group').length`), 2, 'cached repositories remain visible during restoration');
+  await captureRestore('repository-restore-reconnect.png');
+  finishReconnectList();
+  await until(() => evaluate(`!(${restoring})`));
+  await captureRestore('repository-restore-settled.png');
+  console.log('PASS: delayed repository restoration is announced at startup and reconnect, keeps cached rows and controls, and stops when the listing settles.');
   const click = async (selector, button = 'left') => {
     const point = await evaluate(`(() => { const rect = document.querySelector(${JSON.stringify(selector)}).getBoundingClientRect(); return {x:rect.x + rect.width / 2, y:rect.y + rect.height / 2}; })()`);
     await call('Input.dispatchMouseEvent', {type:'mouseMoved', ...point});

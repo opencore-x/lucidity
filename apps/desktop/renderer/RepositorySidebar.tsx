@@ -25,8 +25,8 @@ function sidebarStatus(workspace: Workspace) {
   return workspace.providerTurnFailed ? 'Provider error stopped the turn' : workspaceStatusLabel[workspace.status];
 }
 
-export function RepositorySidebar({ workspaces, selected, collapsed, repositoryOrder, worktreeOrder, reviewedWorktreeRuns = {}, onReorder, creatingRepository, archiving, onToggle, onSelect, onNew, onBrowse, onAnnounce, onRequests, requestCounts, onClose, onArchive, onSettings }: {
-  workspaces: Workspace[]; selected?: string; collapsed: Record<string, boolean>;
+export function RepositorySidebar({ workspaces, restoring, selected, collapsed, repositoryOrder, worktreeOrder, reviewedWorktreeRuns = {}, onReorder, creatingRepository, archiving, onToggle, onSelect, onNew, onBrowse, onAnnounce, onRequests, requestCounts, onClose, onArchive, onSettings }: {
+  workspaces: Workspace[]; restoring?: boolean; selected?: string; collapsed: Record<string, boolean>;
   repositoryOrder: string[]; worktreeOrder: Record<string, string[]>;
   reviewedWorktreeRuns?: Record<string, string>;
   onReorder: (repo: string | undefined, ids: string[]) => void;
@@ -40,6 +40,12 @@ export function RepositorySidebar({ workspaces, selected, collapsed, repositoryO
   onSettings: (workspace: Workspace) => void;
 }) {
   const reorder = useSidebarReorder(onReorder);
+  const [showRestoring, setShowRestoring] = useState(false);
+  useEffect(() => {
+    if (!restoring) { setShowRestoring(false); return; }
+    const delay = setTimeout(() => setShowRestoring(true), 200);
+    return () => clearTimeout(delay);
+  }, [restoring]);
   const [renaming, setRenaming] = useState<Workspace>();
   const [menu, setMenu] = useState<{ workspace: Workspace; x: number; y: number; opener: HTMLElement }>();
   const [refreshing, setRefreshing] = useState<ReadonlySet<string>>(new Set());
@@ -80,7 +86,12 @@ export function RepositorySidebar({ workspaces, selected, collapsed, repositoryO
   const groups = groupIds.map(id => [id, groupMap.get(id)!] as const);
   const names = groups.map(([, items]) => repositoryName(items[0]));
   return <>
-    <div className="repository-heading"><Folders size={16} aria-hidden="true" /><span>Repositories</span>
+    <div className="repository-heading"><Folders size={16} aria-hidden="true" /><span>Repositories
+      <span role="status">{restoring && showRestoring && <>
+        <LoaderCircle className="repository-restoring-spinner worktree-spinner" size={13} aria-hidden="true" />
+        <span className="sr-only">Restoring repositories and worktrees</span>
+      </>}</span>
+    </span>
       {onAnnounce && <IconButton label="Announce to agents" onClick={onAnnounce}><Megaphone size={16} /></IconButton>}
       <IconButton label="Open repository" onClick={onBrowse}><FolderOpen size={16} /></IconButton>
     </div>
@@ -172,7 +183,7 @@ export function RepositorySidebar({ workspaces, selected, collapsed, repositoryO
           </div>}
         </section>;
       })}
-      {!groups.length && <div className="sidebar-empty">Open a repository to start, or resume saved work from your paired computer.</div>}
+      {!groups.length && !restoring && <div className="sidebar-empty">Open a repository to start, or resume saved work from your paired computer.</div>}
     </nav>
     <span className="sr-only" role="status">{reorder.announcement}</span>
     {menu && menuWorkspace && <WorkspaceContextMenu key={menuWorkspace.id} x={menu.x} y={menu.y} opener={menu.opener} onClose={closeMenu}

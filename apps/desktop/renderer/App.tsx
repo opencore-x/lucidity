@@ -1028,6 +1028,7 @@ export function App({ accountId, active = true, modeSwitcher, personalContent, o
           <aside className="sidebar">
             <RepositorySidebar
               workspaces={sidebarWorkspaces}
+              restoring={snapshot?.restoringWorkspaces}
               selected={wsId} collapsed={ui.collapsedRepos}
               reviewedWorktreeRuns={ui.reviewedWorktreeRuns}
               repositoryOrder={ui.repositoryOrder} worktreeOrder={ui.worktreeOrder}

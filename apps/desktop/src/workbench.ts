@@ -141,6 +141,7 @@ export class RemoteWorkbench {
   private refreshes = new Map<string, ReturnType<typeof setTimeout>>();
   private listRevision = -1;
   private listing?: Promise<void>;
+  private workspaceRestoreGeneration?: number;
   private historyGeneration = 0;
   private historyPreloadQueue: Conversation[] = [];
   private historyPreloads = new Set<Conversation>();
@@ -261,7 +262,8 @@ export class RemoteWorkbench {
           : failedMessage ? 'Retry or remove the saved message above.' : undefined,
         historyLoading: (!!entry.loading || this.historyRecovery.has(entry)) && !entry.loaded };
     });
-    return { version: 1, revision: this.revision, workReady: this.ready, attachmentReconnect: this.attachmentReconnect, usage: this.subscriptionUsage, activeId: this.activeId, workspaces, approvals,
+    return { version: 1, revision: this.revision, workReady: this.ready, attachmentReconnect: this.attachmentReconnect,
+      restoringWorkspaces: this.workspaceRestoreGeneration !== undefined, usage: this.subscriptionUsage, activeId: this.activeId, workspaces, approvals,
       ...(this.config?.batchInstructions ? { batchInstructions: this.config.batchInstructions } : {}) };
   }
   /** Auth publishes separately from room presence, including successful sign-out. */
@@ -269,9 +271,10 @@ export class RemoteWorkbench {
     const view = this.connection.view;
     const identity = view.auth === 'signed-in' && view.account && view.presence?.computer
       ? JSON.stringify([view.account.id, view.presence.computer.id]) : undefined;
+    const changedComputer = identity !== undefined && identity !== this.identity;
     const previousAccount = this.identity && (JSON.parse(this.identity) as string[])[0];
     if (view.auth !== 'signed-in' || (previousAccount && previousAccount !== view.account?.id) ||
-      (identity && identity !== this.identity)) {
+      changedComputer) {
       this.clearRecovery();
       for (const attempt of this.archiveAttempts.values()) attempt.doctor?.close();
       this.archiveAttempts.clear(); this.archiving.clear();
@@ -291,6 +294,8 @@ export class RemoteWorkbench {
     const online = !!identity && view.connected && !!view.presence?.daemonConnected;
     const ready = online && view.workReady !== false;
     const cameOnline = ready && !this.ready;
+    const restoreWorkspaces = ready && (cameOnline || changedComputer);
+    if (restoreWorkspaces) this.workspaceRestoreGeneration = this.historyGeneration;
     if (cameOnline) this.attachmentReconnect++;
     if (ready !== this.ready) {
       this.mcp.clear();
@@ -303,6 +308,7 @@ export class RemoteWorkbench {
       // A disconnect expires freshness, not the transcript already on screen.
       this.historyGeneration++;
       this.historyPreloadQueue = [];
+      this.workspaceRestoreGeneration = undefined;
     }
     this.ready = ready;
     this.online = online;
@@ -319,9 +325,14 @@ export class RemoteWorkbench {
       for (const read of this.historyRecovery.values()) read.resume();
       for (const check of this.queueRecovery.values()) check.read.resume();
       for (const attempt of this.archiveAttempts.values()) attempt.doctor?.resume();
+    }
+    if (restoreWorkspaces) {
       // A pre-disconnect refresh cannot establish that the reconnected history is current.
-      const previous = this.listing;
-      this.background(previous ? previous.catch(() => {}).then(() => this.refresh()) : this.refresh());
+      const previous = this.listing, generation = this.historyGeneration, epoch = this.epoch;
+      const refresh = async () => {
+        if (this.ready && generation === this.historyGeneration && epoch === this.epoch) await this.refresh();
+      };
+      this.background(previous ? previous.catch(() => {}).then(refresh) : refresh());
     } else if (ready && !this.entries.size && !this.listing) this.background(this.refresh());
   }
   private get messageReplyAvailability(): MessageReplyAvailability {
@@ -848,10 +859,31 @@ export class RemoteWorkbench {
   private async loadList(): Promise<void> {
     const epoch = this.epoch;
     const generation = this.historyGeneration;
+    const current = () => !this.closed && this.ready && epoch === this.epoch && generation === this.historyGeneration;
+    try { await this.loadWorkspaceList(current); }
+    finally {
+      if (epoch === this.epoch && this.workspaceRestoreGeneration === generation) {
+        this.workspaceRestoreGeneration = undefined;
+        this.publish();
+      }
+    }
+    if (!current()) return;
+    await this.restoreDeliveries();
+    try {
+      if (this.activeId) await this.refreshHistory(this.entry(this.activeId));
+    } finally {
+      if (current()) {
+        this.historyPreloadQueue = [...this.entries.values()].filter(entry => entry.workspace.opened);
+        this.preloadHistory();
+      }
+    }
+  }
+  private async loadWorkspaceList(current: () => boolean): Promise<void> {
     const [repos, config, saved] = await Promise.all([
       this.request({ id: uuidv7(), kind: 'repos' }), this.request({ id: uuidv7(), kind: 'getConfig' }),
       this.command({ action: 'list' }),
     ]);
+    if (!current()) return;
     if (repos.kind !== 'repos' || config.kind !== 'config') throw new Error('Update Lucidity on your paired computer to list repositories and worktrees.');
     if (JSON.stringify(this.config) !== JSON.stringify(config.config)) this.mcp.clear();
     this.repos = repos.repos; this.config = config.config;
@@ -862,32 +894,24 @@ export class RemoteWorkbench {
       const opened: string[] = [];
       let incomplete = false;
       await Promise.all(Array.from({ length: Math.min(4, pending.length) }, async () => {
-        for (let repo = pending.shift(); repo; repo = pending.shift()) {
+        for (let repo = pending.shift(); repo && current(); repo = pending.shift()) {
           try {
             const history = await this.command({ action: 'history', repoId: repo.id, checkout: true });
             if (history.runs?.length || history.legacyMessages?.length || history.checkout?.resume ||
               (history.checkout?.revision && history.checkout.revision !== '0')) opened.push(repo.id);
           } catch (error) {
-            if (epoch !== this.epoch || !this.ready) throw error;
+            if (!current()) return;
             // A failed read is not evidence that this repository has no saved work.
             opened.push(repo.id);
             incomplete = true;
           }
         }
       }));
+      if (!current()) return;
       saved.openedCheckouts = opened;
       if (incomplete) this.emit({ type: 'hostError', message: 'Some saved conversations could not be checked. Their repositories remain visible; open one to retry.' });
     }
     this.applyList(saved);
-    await this.restoreDeliveries();
-    try {
-      if (this.activeId) await this.refreshHistory(this.entry(this.activeId));
-    } finally {
-      if (epoch === this.epoch && generation === this.historyGeneration && this.ready && !this.closed) {
-        this.historyPreloadQueue = [...this.entries.values()].filter(entry => entry.workspace.opened);
-        this.preloadHistory();
-      }
-    }
   }
   private preloadHistory(): void {
     // The renderer can restore a different selected tab during the initial read.
