@@ -81,6 +81,45 @@ test('provider accounts validate replies and block observer mutations', async t 
   await assert.rejects(invalid, /Update Lucidity/);
 });
 
+test('workspace shell operations read passively and send one revision-bound mutation from a controller', async t => {
+  const { client, socket } = await makeClient();
+  t.after(() => client.close());
+  socket().open();
+  const current = client.getComputerPresence()!;
+  const runtime = { ...current.runtime, features: [...current.runtime!.features, 'workspace-io', 'shell-commands', 'shell-receipts'] };
+  const scope = { repoId: 'repo', checkout: true };
+  const operation = { action: 'shellStart', id: '01900000-0000-7000-8000-000000000001', command: 'git status', expectedRevision: '4' } as const;
+  socket().message({ ...current, runtime, readOnly: true });
+  const listing = client.workspaceIO({ ...scope, operation: { action: 'shellList' } });
+  const read = JSON.parse(socket().sent.at(-1)!);
+  assert.equal(read.kind, 'workspace-io');
+  socket().message({ requestId: read.id, kind: 'workspace-io', result: [] });
+  assert.deepEqual(await listing, []);
+  const before = socket().sent.length;
+  await assert.rejects(client.workspaceIO({ ...scope, operation }), /Another device is in control/);
+  assert.equal(socket().sent.length, before);
+
+  socket().message({ ...current, runtime, readOnly: false, automaticControl: 1, controlRevision: 3 });
+  const start = client.workspaceIO({ ...scope, operation });
+  const frame = JSON.parse(socket().sent.at(-1)!);
+  assert.equal(frame.type, 'client_command');
+  assert.equal(frame.revision, 3);
+  assert.equal(frame.request.kind, 'workspace-io');
+  assert.deepEqual(frame.request.command, { ...scope, operation });
+  socket().message({ requestId: frame.request.id, kind: 'workspace-io', result: { id: operation.id } });
+  assert.deepEqual(await start, { id: operation.id });
+  const stop = client.workspaceIO({ ...scope, operation: { action: 'shellStop', id: operation.id } });
+  const stopping = JSON.parse(socket().sent.at(-1)!);
+  assert.deepEqual(stopping.request.command.operation, { action: 'shellStop', id: operation.id });
+  socket().message({ requestId: stopping.request.id, kind: 'workspace-io', result: null });
+  assert.equal(await stop, null);
+  const lost = client.workspaceIO({ ...scope, operation: { ...operation, id: '01900000-0000-7000-8000-000000000002' } });
+  const interrupted = assert.rejects(lost);
+  socket().drop();
+  await interrupted;
+  assert.equal(client.snapshot().pending, 0, 'shell recovery does not leave an agent history pull pending');
+});
+
 test('recall transports source availability and rejects malformed results', async t => {
   const { client, socket } = await makeClient();
   t.after(() => client.close());
