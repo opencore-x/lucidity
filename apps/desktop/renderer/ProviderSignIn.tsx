@@ -1,0 +1,60 @@
+import { useState } from 'react';
+import { Terminal } from 'lucide-react';
+import type { ProviderAccountsView } from '@lucidity/shared';
+import { providerNames } from './providerAccountParts';
+
+export type SignInMethod = 'signin' | 'token';
+type Login = ProviderAccountsView['logins'][number];
+
+function signInLink(login: Login) {
+  if (!login.url) return undefined;
+  try {
+    const url = new URL(login.url);
+    const domains = login.provider === 'codex' ? ['auth.openai.com'] : ['claude.ai', 'claude.com', 'anthropic.com'];
+    if (url.protocol === 'https:' && !url.username && !url.password &&
+      domains.some(domain => url.hostname === domain || url.hostname.endsWith('.' + domain))) return url.href;
+  } catch { /* A malformed link is not actionable. */ }
+}
+
+export function ProviderSignIn({ login, method, profile, computerName, disabled, onInput, onCancel, onRetry }: {
+  login: Login; method?: SignInMethod; profile: string; computerName: string; disabled: boolean;
+  onInput: (data: string) => Promise<boolean>; onCancel: () => void; onRetry: () => void;
+}) {
+  const [code, setCode] = useState('');
+  const [submitted, setSubmitted] = useState(false);
+  const waiting = login.state === 'waiting';
+  const claude = login.provider === 'claude';
+  const token = method === 'token' || (waiting && login.message.includes('token is saved'));
+  const command = login.provider === 'codex' ? 'ChatGPT device sign-in'
+    : token ? 'claude setup-token' : method === 'signin' || waiting ? 'claude auth login --claudeai' : 'Claude sign-in';
+  const url = waiting ? signInLink(login) : undefined;
+  // Terminal text can include echoed authorization codes or credentials. Only
+  // project recognized prompts to the display, never interpolate their output.
+  const output = login.output?.replace(/\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)|\x1b\[[0-?]*[ -/]*[@-~]/g, '').replace(/\r/g, ' ');
+  const asksForCode = claude && !!output && /\b(?:paste|enter)\b[^\n]{0,65}\bcode\b/i.test(output);
+  const progress = asksForCode ? (submitted ? 'Code sent. Waiting for confirmation…' : 'Claude is waiting for an authorization code.')
+    : url ? (claude ? 'Claude opened a browser sign-in.' : 'ChatGPT returned a device code.')
+    : output ? 'Waiting for Claude to finish sign-in…' : undefined;
+  return <section className="provider-account-login" aria-label={`Sign-in for ${profile}`} data-state={login.state}>
+    <header><Terminal size={15} aria-hidden="true" /><strong><code>{command}</code></strong></header>
+    <p>{profile} · {computerName}</p>
+    <div role="status">{login.message}</div>
+    {waiting ? <>
+      {progress && <div className="provider-sign-in-output" role="log">{progress}</div>}
+      <div className="provider-account-actions">
+        {!claude && login.code && /^[A-Z0-9-]{1,40}$/i.test(login.code) && <span>Code <code>{login.code}</code></span>}
+        {url && <a className="settings-link" href={url} target="_blank" rel="noreferrer">Open {claude ? 'Claude' : 'ChatGPT'} sign-in</a>}
+        <button className="quiet-button" type="button" disabled={disabled} onClick={onCancel}>Cancel sign-in</button>
+      </div>
+      {asksForCode && <form className="provider-inline-form" onSubmit={async event => {
+        event.preventDefault();
+        if (!code.trim() || disabled) return;
+        if (await onInput(code.trim() + '\r')) { setCode(''); setSubmitted(true); }
+      }}>
+        <label>Authorization code<input type="password" value={code} onChange={event => setCode(event.target.value)}
+          autoComplete="off" spellCheck={false} disabled={disabled} maxLength={3999} required /></label>
+        <button className="quiet-button" disabled={disabled || !code.trim()}>Send code</button>
+      </form>}
+    </> : <button className="quiet-button" type="button" disabled={disabled} onClick={onRetry}>Try sign-in again</button>}
+  </section>;
+}
