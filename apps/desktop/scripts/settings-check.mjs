@@ -52,8 +52,8 @@ export async function checkSettings({ fixture, evaluate, click, text, button, wa
   assert.equal(fixture.writes[0].restart, true);
   await category('Default models');
   const firstChat = '#loadout-role-chat [data-position="0"]';
-  const lunaFirst = '[aria-label="Make GPT-6 Luna first for Chat & Voice"]';
-  await enabled(lunaFirst);
+  const secondChat = '#loadout-role-chat [data-position="1"]';
+  await enabled(`${secondChat} .loadout-actions`);
   assert.match(await evaluate(`document.querySelector('.settings-models-header .settings-computer-status-inline')?.textContent`), /Connected/);
   await screenshot('settings-model-loadouts');
   const catalogFilter = '[aria-label="Filter models by provider"]';
@@ -62,16 +62,27 @@ export async function checkSettings({ fixture, evaluate, click, text, button, wa
   assert.equal(await evaluate(`document.querySelector('${firstChat}')?.textContent.includes('Haiku 5.5')`), true);
   await choose(catalogFilter, 'all');
   await until(() => evaluate(`Boolean(document.querySelector('.loadout-catalog-provider[aria-label="Claude"]'))`));
-  await evaluate(`document.querySelector(${JSON.stringify(lunaFirst)}).focus()`);
-  for (const type of ['keyDown', 'keyUp']) await call('Input.dispatchKeyEvent', { type, key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13, ...(type === 'keyDown' ? { text: '\r' } : {}) });
+  const dragSlot = (selector, event) => evaluate(`document.querySelector(${JSON.stringify(selector)})
+    .dispatchEvent(new DragEvent(${JSON.stringify(event)}, { bubbles: true, cancelable: true, dataTransfer: window.loadoutDrag }))`);
+  assert.equal(await evaluate(`document.querySelector('${secondChat}').draggable`), true);
+  await evaluate('window.loadoutDrag = new DataTransfer()');
+  await dragSlot(secondChat, 'dragstart');
+  await until(() => evaluate(`document.querySelector('${secondChat}').dataset.dragging === 'true'`));
+  await dragSlot(firstChat, 'dragover');
+  await until(() => evaluate(`document.querySelector('${firstChat}').dataset.dragOver === 'true'`));
+  assert.equal(await evaluate(`getComputedStyle(document.querySelector('${firstChat}')).animationName`), 'loadout-drop-target');
+  await screenshot('settings-model-drop-target');
+  await dragSlot(firstChat, 'drop');
+  await evaluate('delete window.loadoutDrag');
   await until(() => fixture.config.modelLoadouts.chat[0].provider === 'codex');
   await until(() => evaluate(`document.activeElement?.matches('${firstChat}')`));
   await choose(`${firstChat} select`, 'high');
   await until(() => fixture.config.modelLoadouts.chat[0].effort === 'high');
 
   await click('.loadout-overrides summary');
-  await enabled('[aria-label="Make Haiku 5.5 first for Voice"]');
-  await click('[aria-label="Make Haiku 5.5 first for Voice"]');
+  const voiceActions = '[aria-label="Actions for Haiku 5.5 in Voice"]';
+  await enabled(voiceActions);
+  await choose(voiceActions, 'earlier');
   await until(() => fixture.config.modelLoadouts.voice?.[0].provider === 'claude');
   assert.equal(fixture.config.modelLoadouts.chat[0].provider, 'codex');
   await screenshot('settings-model-role-override');

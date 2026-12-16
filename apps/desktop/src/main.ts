@@ -357,7 +357,14 @@ app.whenReady().then(async () => {
       if (method === 'listDevices') return connection.listDevices();
       if (method === 'renameAccountDevice') { const value = input as { id: string; name: string }; await connection.devices.rename(value.id, value.name); await connection.listDevices(); return; }
       if (method === 'removeAccountDevice') { await connection.devices.remove((input as { id: string }).id); return; }
-      if (method === 'reviewDevices') { await connection.devices.reviewed((input as { through: string }).through); await connection.listDevices(); return; }
+      if (method === 'reviewDevices') {
+        const { through, accountId } = input as import('./protocol.js').Requests['reviewDevices']['input'];
+        if (accountId !== undefined && (connection.view.auth !== 'signed-in' || connection.view.account?.id !== accountId))
+          throw Error('Your account changed. Open Notifications again.');
+        await connection.devices.reviewed(through);
+        await connection.listDevices();
+        return;
+      }
       if (method === 'renameDevice') return connection.renameDevice((input as { name: string })?.name);
       if (method === 'chooseRepository') return openRepository();
       if (method === 'repositoryFolderScan') return repositoryFolders.scan;

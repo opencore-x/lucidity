@@ -239,7 +239,7 @@ export interface Requests extends ChatRequests, TaskRequests, NotesRequests, Com
   listDevices: { input: void; output: import('@lucidity/shared').DeviceList };
   renameAccountDevice: { input: { id: string; name: string }; output: void };
   removeAccountDevice: { input: { id: string }; output: void };
-  reviewDevices: { input: { through: string }; output: void };
+  reviewDevices: { input: { through: string; accountId?: string }; output: void };
   renameDevice: { input: { name: string }; output: ConnectionView };
   commit: {
     input: { workspaceId: string; message: string; files: string[] };

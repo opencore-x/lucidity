@@ -2239,6 +2239,43 @@ test('a lost shell acknowledgement is reconciled from saved output without execu
   } finally { await f.close(); }
 });
 
+test('late shell output clears an uncertain delivery only for the exact command, without replay', async () => {
+  const f = await fixture(true, false, 'canonical-phone-session', true), store = new MemoryDeliveryStore();
+  try {
+    const d = f.desktop('owner', undefined, () => true, store);
+    await until(() => !!d.current() && !d.current().historyLoading);
+    d.client.takeControl(); await until(() => !!d.current().canSend);
+    const workspaceId = d.current().id;
+    const original = d.client.request.bind(d.client);
+    let starts = 0;
+    d.client.request = async input => {
+      if (input.kind === 'workspace-io' && input.command.operation.action === 'shellStart') {
+        starts++;
+        throw new RoomRequestTimeoutError(input);
+      }
+      return original(input);
+    };
+    await d.workbench.call('shellStart', { workspaceId, command: 'git pull' });
+    const warning = () => d.current().messages.find(message => message.delivery?.label.includes('uncertain'));
+    await until(() => !!warning());
+    const id = warning()!.delivery!.id;
+    assert.equal(d.current().canSend, true);
+    await d.workbench.call('send', { workspaceId, text: 'Continue the conversation' });
+    assert.ok(f.requests.some(request => request.kind === 'code' && request.prompt === 'Continue the conversation'));
+    const record: ShellCommand = { id: uuidv7(), command: 'git pull', output: 'Updated', state: 'done',
+      exitCode: 0, startedAt: Date.now(), truncated: false };
+    f.shellCommands.push(record);
+    await d.workbench.call('activate', { workspaceId });
+    assert.ok(warning(), 'another invocation with the same text is not a receipt');
+    f.shellCommands.push({ ...record, id });
+    await d.workbench.call('activate', { workspaceId });
+    await until(() => !warning());
+    assert.equal(d.current().messages.find(message => message.shell?.id === id)?.shell?.exitCode, 0);
+    assert.equal((await store.list(JSON.stringify(['owner', 'host-one']))).length, 0);
+    assert.equal(starts, 1);
+  } finally { await f.close(); }
+});
+
 test('older computers retain shell intent and explain managed installation without submitting to a model', async () => {
   const f = await fixture();
   try {

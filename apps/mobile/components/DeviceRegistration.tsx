@@ -1,5 +1,5 @@
 import { useEffect, useRef } from 'react';
-import { AppState } from 'react-native';
+import { AppState, Platform } from 'react-native';
 import { useRouter } from 'expo-router';
 import { useAccountDevices } from '@/hooks/useAccountDevices';
 import { useToastStore } from '@/stores/toastStore';
@@ -13,7 +13,7 @@ export function DeviceRegistration() {
     return () => subscription.remove();
   }, [refetch]);
   useEffect(() => {
-    if (!data || AppState.currentState !== 'active') return;
+    if (Platform.OS === 'ios' || !data || AppState.currentState !== 'active') return;
     const devices = data.devices.filter(device => data.newDevices.includes(device.id) && !shown.current.has(device.id));
     const toast = useToastStore.getState();
     // An undo toast is time-limited; this one can wait for the next refresh.
