@@ -3,7 +3,8 @@ import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import { URL } from 'node:url';
 import { runInNewContext } from 'node:vm';
-import { hasLucidMention } from '@lucidity/shared';
+import * as shared from '@lucidity/shared';
+import { z } from 'zod';
 import ts from 'typescript';
 
 class ApiError extends Error {
@@ -15,7 +16,8 @@ function setup(identity: () => Promise<{ available: boolean }>) {
   let identityChecks = 0;
   const mocks: Record<string, unknown> = {
     '@/lib/recurrenceDisplay': { deviceTimeZone: () => 'Asia/Kolkata' },
-    '@lucidity/shared': { hasLucidMention },
+    '@lucidity/shared': shared,
+    zod: { z },
     './lucid': { lucidApi: { identity: () => { identityChecks++; return identity(); } } },
     './client': {
       ApiError,

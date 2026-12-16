@@ -21,8 +21,8 @@ const config = {
   agentMode: 'off', apiUrl: 'http://fixture', chatPort: 4849, shellCwd: '/fixture', vaultPath: '/fixture', notesPath: null,
   workspaceRoot: null, repos: [{ id: 'repo', path: '/fixture/repo' }], repoRoots: [], hasOauthToken: false,
 };
-async function until(condition: () => boolean) {
-  for (let i = 0; i < 300; i++) { if (condition()) return; await new Promise((r) => setTimeout(r, 10)); }
+async function until(condition: () => boolean, attempts = 300) {
+  for (let i = 0; i < attempts; i++) { if (condition()) return; await new Promise((r) => setTimeout(r, 10)); }
   assert.fail('The fixture did not reach the expected state.');
 }
 async function fixture(navigation = false, imagePreviews = false, resume = 'canonical-phone-session', shellSupport = false, deliverySupport = false, settings = config) {
@@ -2992,7 +2992,8 @@ test('one submission crosses signed capability recovery and lost acknowledgement
     assert.equal((await store.list(JSON.stringify(['owner', 'host-one']))).length, 1);
     finish!(); finish = undefined;
     await Promise.all(repairs);
-    await until(() => d.current().messages.some(message => message.shell?.state === 'done'));
+    // Allow for a cold PowerShell startup and the next receipt poll on Windows CI.
+    await until(() => d.current().messages.some(message => message.shell?.state === 'done'), process.platform === 'win32' ? 1500 : 300);
     assert.equal(await readFile(join(root, 'once.txt'), 'utf8'), 'x');
     assert.equal(activations, 1);
     assert.equal(service.doctorStates()[0]?.phase, 'ready');
