@@ -451,6 +451,7 @@ export default function CodeScreen() {
     worktrees.createWorker(activeRepo);
   };
   const workspaceMenu: WorkspaceMenuProps = {
+    restoring: worktrees.restoringWorkspaces,
     repoId: activeRepo ?? undefined,
     repoLabel: activeRepo ? shortRepo(activeRepo) : undefined,
     selectedWorker: workerId,
@@ -717,7 +718,7 @@ export default function CodeScreen() {
           onClose={() => setShowWheel(false)}
         />
       ) : null}
-      {wheelVisible && !activeRepo && menuRepos.length > 0 ? (
+      {wheelVisible && !activeRepo && (menuRepos.length > 0 || worktrees.restoringWorkspaces) ? (
         <View style={{ position: 'absolute', right: 20, bottom: insets.bottom + chrome.bottom + 52, zIndex: 3 }}>
           <StandaloneWorkspaceMenu {...workspaceMenu} />
         </View>
