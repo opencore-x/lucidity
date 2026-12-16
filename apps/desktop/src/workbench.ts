@@ -221,7 +221,7 @@ export class RemoteWorkbench {
         queueStatusAvailable: this.connection.view.presence?.runtime?.features.includes('queue-status') ?? false,
         sessions: entry.resume ? { [sessionProvider(entry.resume) ?? provider]: entry.resume } : {},
         writable: control && entry.workspace.writable && !this.archiving.has(entry),
-        canSend: this.ready && control && entry.workspace.writable && !this.archiving.has(entry) && entry.loaded && !this.sending.has(entry) && !hasDelivery,
+        canSend: this.ready && control && entry.workspace.writable && !this.archiving.has(entry) && entry.loaded && !this.sending.has(entry) && !this.sendBlocked(entry),
         canQueue: this.canQueue(entry, view),
         canArchive: this.ready && control && entry.workspace.isolated && !this.archiving.has(entry) && !hasDelivery,
         hasActiveTurn: !!view.activeId,
@@ -466,6 +466,14 @@ export class RemoteWorkbench {
     const operation = (async () => {
       const result = ShellCommandSchema.array().parse(await this.io(entry, { action: 'shellList' }));
       if (this.entries.get(entry.workspace.id) !== entry) return;
+      // A start may finish after the first receipt lookup. Only the scoped receipt
+      // can settle the saved attempt, even if another command has identical text.
+      for (const record of result) {
+        const item = this.deliveries.get(record.id);
+        if (item && isShellDelivery(item) && item.error && item.attempted && item.identity === this.identity &&
+          item.workspaceId === entry.workspace.id && item.request.command === record.command)
+          void this.deliverShell(item, true);
+      }
       if (JSON.stringify(entry.shell) !== JSON.stringify(result)) { entry.shell = result; this.publish(); }
     })();
     entry.shellLoading = operation;
@@ -474,7 +482,7 @@ export class RemoteWorkbench {
   private async startShell(entry: Conversation, command: unknown): Promise<void> {
     this.requireControl(entry);
     if (!entry.loaded || !this.identity) throw new Error('Wait for this conversation to reconnect.');
-    if (this.sending.has(entry) || [...this.deliveries.values()].some(item => isShellDelivery(item) && item.workspaceId === entry.workspace.id))
+    if (this.sending.has(entry) || [...this.deliveries.values()].some(item => isShellDelivery(item) && !item.error && item.workspaceId === entry.workspace.id))
       throw new Error('A command is already waiting for this computer.');
     const op = WorkspaceIOCommandSchema.parse({ ...this.scope(entry), operation: { action: 'shellStart', id: uuidv7(), command } }).operation;
     if (op.action !== 'shellStart') return;
@@ -495,9 +503,9 @@ export class RemoteWorkbench {
     if (problem === 'live_capability') return 'Your computer could not confirm command support. Your command is saved.';
     return 'No compatible published update is available yet. Your command is saved.';
   }
-  private async deliverShell(item: ShellDelivery): Promise<void> {
+  private async deliverShell(item: ShellDelivery, verifyOnly = false): Promise<void> {
     const id = item.request.id, entry = this.entries.get(item.workspaceId), epoch = this.epoch;
-    if (item.error || !entry || this.closed || this.deliveries.get(id) !== item) return;
+    if ((item.error && !verifyOnly) || !entry || this.closed || this.deliveries.get(id) !== item) return;
     if (this.deliveryBusy.has(id)) { this.scheduleDelivery(item); return; }
     const current = () => !this.closed && epoch === this.epoch && this.identity === item.identity &&
       this.deliveries.get(id) === item && this.entries.get(item.workspaceId) === entry;
@@ -507,6 +515,7 @@ export class RemoteWorkbench {
       if (!this.online || !computerId) return;
       const features = this.connection.view.presence?.runtime?.features ?? [];
       if (!DOCTOR_SHELL_FEATURES.every(feature => features.includes(feature))) {
+        if (verifyOnly) return;
         if (!this.connection.ensureCapability) { this.failDelivery(item, 'Install the managed Lucidity updater on your computer to continue. Your command is saved.'); return; }
         try { this.connection.ensureCapability({ type: 'doctor_ensure', protocol: 1, id, computerId, capability: 'shell-commands' }); }
         catch (error) { this.failDelivery(item, error instanceof Error ? error.message : 'Computer recovery needs attention. Your command is saved.'); }
@@ -515,10 +524,12 @@ export class RemoteWorkbench {
       if (!this.ready || !entry.loaded) return;
       const scope: Pick<WorkspaceIOCommand, 'repoId' | 'workerId' | 'checkout'> = this.scope(entry), request = item.request;
       if (scope.repoId !== request.repoId || scope.workerId !== request.workerId || scope.checkout !== request.checkout || entry.revision !== item.revision) {
+        if (verifyOnly) return;
         this.failDelivery(item, 'This conversation or worktree changed. The saved command was not replayed.'); return;
       }
       const receipt = ShellReceiptSchema.parse(await this.io(entry, { action: 'shellReceipt', id, command: request.command, expectedRevision: item.revision }));
       if (!current()) return;
+      if (verifyOnly && receipt.state !== 'recorded') return;
       if (receipt.id !== id || receipt.revision !== item.revision || receipt.state === 'conflict' || receipt.state === 'unavailable') {
         this.failDelivery(item, 'Your computer could not verify this command. It was not replayed.'); return;
       }
@@ -553,6 +564,9 @@ export class RemoteWorkbench {
       if (pending && epoch === this.epoch) this.scheduleDelivery(pending);
       this.publish();
     }
+  }
+  private sendBlocked(entry: Conversation) {
+    return [...this.deliveries.values()].some(item => item.workspaceId === entry.workspace.id && !(isShellDelivery(item) && item.error));
   }
   private hasDelivery(entry: Conversation) { return [...this.deliveries.values()].some(item => item.workspaceId === entry.workspace.id); }
   private async restoreDeliveries(): Promise<void> {
@@ -1254,7 +1268,7 @@ export class RemoteWorkbench {
   private async send(entry: Conversation, text: string, imageInput?: unknown, fileInput?: unknown, replyInput?: unknown, uploadedInput?: unknown): Promise<string> {
     const queue = this.canQueue(entry);
     // Online, one message waits for its receipt at a time. Away, they stack up in order.
-    if (this.sending.has(entry) || (!queue && this.hasDelivery(entry))) throw new Error('This message is still being sent.');
+    if (this.sending.has(entry) || (!queue && this.sendBlocked(entry))) throw new Error('This message is still being sent.');
     this.sending.add(entry); this.publish();
     try { return await this.sendTurn(entry, queue, text, imageInput, fileInput, replyInput, uploadedInput); }
     finally { this.sending.delete(entry); this.publish(); }
