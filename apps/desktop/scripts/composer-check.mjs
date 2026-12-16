@@ -225,6 +225,7 @@ let child, socket, captureFailure;
 const pending = new Map(); let next = 0;
 const until = async (check, tries = 200) => { for (let n = 0; n < tries; n++) { const value = await check(); if (value) return value; await new Promise(r => setTimeout(r, 25)); } throw Error('Fixture timed out'); };
 try {
+  fixture: {
   workbench.reconcile(); await workbench.refresh();
   child = spawn(chrome, ['--headless=new', '--no-first-run', '--no-default-browser-check', '--remote-debugging-port=0', `--user-data-dir=${profile}`, 'about:blank'], { stdio: 'ignore' });
   child.on('error', error => { console.error(error); });
@@ -242,6 +243,50 @@ try {
   await call('Page.navigate', { url: origin });
   await until(() => evaluate(`Boolean(document.querySelector('.composer-editor'))`));
   await until(() => evaluate(`!!document.querySelector('.message-change-stat')`));
+  const replaceDraft = async text => {
+    await evaluate(`document.querySelector('.composer-editor').focus(); window.getSelection().selectAllChildren(document.querySelector('.composer-editor'))`);
+    await call('Input.insertText', { text });
+  };
+  const eraseDraft = async () => {
+    await evaluate(`window.getSelection().selectAllChildren(document.querySelector('.composer-editor'))`);
+    await call('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Backspace', code: 'Backspace', windowsVirtualKeyCode: 8 });
+    await call('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Backspace', code: 'Backspace', windowsVirtualKeyCode: 8 });
+    await until(async () => (await prefixStyle()).text === '');
+  };
+  const prefixStyle = () => evaluate(`(() => {
+    const editor = document.querySelector('.composer-editor');
+    const prefix = editor.querySelector('span[style*="--composer-shell-prefix"]');
+    return { text: editor.dataset.draft, prefix: prefix?.textContent ?? null,
+      gap: prefix ? parseFloat(getComputedStyle(prefix).paddingInlineEnd) : 0 };
+  })()`);
+  await replaceDraft('!');
+  await until(async () => (await prefixStyle()).prefix === '!');
+  assert.ok((await prefixStyle()).gap > 0);
+  await call('Input.insertText', { text: 'git status' });
+  await until(async () => (await prefixStyle()).text === '!git status');
+  assert.ok((await prefixStyle()).gap > 0);
+  await writeFile(path.join(output, 'shell-prefix.png'), Buffer.from((await call('Page.captureScreenshot')).data, 'base64'));
+  await call('Input.imeSetComposition', { text: 'nihon', selectionStart: 5, selectionEnd: 5 });
+  await call('Input.insertText', { text: '日本' });
+  await until(async () => (await prefixStyle()).text === '!git status日本');
+  assert.equal((await prefixStyle()).prefix, '!');
+  assert.equal(sent.length, 0);
+  await eraseDraft();
+  await evaluate(`(() => {
+    const editor = document.querySelector('.composer-editor');
+    const clipboard = new DataTransfer();
+    clipboard.setData('text/plain', '! git status');
+    editor.dispatchEvent(new ClipboardEvent('paste', { bubbles: true, cancelable: true, clipboardData: clipboard }));
+  })()`);
+  await until(async () => (await prefixStyle()).text === '! git status');
+  assert.deepEqual(await prefixStyle(), { text: '! git status', prefix: '!', gap: 0 });
+  await replaceDraft('ordinary ! prompt');
+  await until(async () => (await prefixStyle()).text === 'ordinary ! prompt');
+  assert.equal((await prefixStyle()).prefix, null);
+  await eraseDraft();
+  assert.equal((await prefixStyle()).prefix, null);
+  console.log('PASS: shell-prefix typing, visual gap, paste, deletion, IME composition and normal drafts.');
+  if (process.argv.includes('--shell-only')) break fixture;
   await evaluate(`document.fonts.ready.then(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))))`);
   assert.deepEqual(await evaluate(`(() => {
     const added = document.querySelector('.message-lines-added'), removed = document.querySelector('.message-lines-removed');
@@ -1886,6 +1931,7 @@ try {
   console.log('PASS: inline screenshots share the bounded text area at normal/130% zoom, with keyboard removal and reachable Send.');
   console.log('PASS: idle sends stay in chat through delayed acceptance, history refresh and queued startup receipts without mounting the queue.');
   console.log(`PASS: Enter showed the pending message in ${sendVisibleMs.toFixed(1)}ms while history and acceptance were held; no duplicate send.`);
+  }
 } catch (error) {
   console.error('Composer regression failed:', error);
   await captureFailure?.().catch(() => {});
