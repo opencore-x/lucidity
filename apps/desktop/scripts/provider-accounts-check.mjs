@@ -3,19 +3,20 @@ import { build } from 'esbuild';
 import { createServer } from 'node:http';
 import { spawn } from 'node:child_process';
 import { mkdir, readFile, writeFile, mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
 import path from 'node:path';
 import assert from 'node:assert/strict';
 import { fileURLToPath } from 'node:url';
 const root = fileURLToPath(new URL('..', import.meta.url));
 const output = path.resolve(root, '../../.context/provider-accounts/browser');
 await mkdir(output, { recursive: true });
-const profile = await mkdtemp(path.join(output, 'chrome-'));
+const profile = await mkdtemp(path.join(tmpdir(), 'lucidity-accounts-'));
 const fixture = `
 import React from 'react'; import { createRoot } from 'react-dom/client';
 import './renderer/styles.css'; import './renderer/settings.css';
-const connection = { auth: 'signed-in', account: { id: 'fixture-user' }, connected: true, presence: { daemonConnected: true, readOnly: false, computer: { id: 'fixture-computer', name: 'Test computer' } } };
+const connection = { auth: 'signed-in', account: { id: 'fixture-user' }, connected: true, presence: { daemonConnected: true, readOnly: false, relay: { kinds: ['provider-accounts'], providerAccounts: { login: ['provider','accountId','method'], loginCli: ['provider','accountId'], saveToken: ['accountId','token'] } }, computer: { id: 'fixture-computer', name: 'Test computer' } } };
 const config = { chatProvider:'claude', codeProvider:'codex', briefingTime:'08:00', weeklyReview:true, weeklyReviewDay:0, weeklyReviewTime:'18:00', delivery:'stdout', machineName:'Test computer', timezone:null, capabilities:{tasks:false,memory:false,automations:false}, agentMode:'off', shellCwd:'/fixture', repos:[], hasOauthToken:false };
-window.accountView = { revision: 0, tokenSupported: true, accounts: ['claude','codex'].map(provider=>({provider,id:'current',label:'Current computer account',source:'current',status:'unknown'})), routing:{defaults:{claude:'current',codex:'current'},rules:[]},logins:[] };
+window.accountView = { revision: 0, tokenSupported: true, codexCliLogin: true, accounts: ['claude','codex'].map(provider=>({provider,id:'current',label:'Current computer account',source:'current',status:'unknown'})), routing:{defaults:{claude:'current',codex:'current'},rules:[]},logins:[] };
 window.writes=[]; window.failAccounts=false; window.claudeConnected=false; window.codexConnected=false;
 window.configReads=0;
 const connectionReady = new Promise(resolve => { window.releaseConnection = resolve; });
@@ -43,11 +44,12 @@ window.lucidityCode = { platform:'darwin', subscribe(listener){ window.connectio
   if(c.action==='check' && c.provider==='claude' && !window.claudeConnected)Object.assign(v.accounts.find(a=>a.provider===c.provider&&a.id===c.accountId),{status:'sign-in-needed'});
   else if(c.action==='check')Object.assign(v.accounts.find(a=>a.provider===c.provider&&a.id===c.accountId),{status:'signed-in',identity:'example@example.test'});
   if(c.action==='route'){v.routing=c.routing;v.revision++;}
-  if(c.action==='login'){
-    if(c.provider==='codex' && c.accountId==='current') throw Error('Codex requires an isolated profile');
-    v.logins=[{id:crypto.randomUUID(),provider:c.provider,accountId:c.accountId,state:'waiting',
+  if(c.action==='login' || c.action==='loginCli'){
+    if(c.action==='login' && c.provider==='codex' && c.accountId==='current') throw Error('Codex requires an isolated profile');
+    v.logins=[{id:crypto.randomUUID(),provider:c.provider,accountId:c.accountId,state:'waiting',method:c.action==='loginCli'?'cli':c.method??'signin',
       ...(c.provider==='claude' ? {message:'Finish Claude sign-in in the browser.',url:'https://claude.ai/oauth/authorize',
         output:'Paste code here > sk-ant-fixture-secret'} :
+        c.action==='loginCli' ? {message:'Finish Codex sign-in in the browser.',url:'https://auth.openai.com/oauth/authorize?state=fixture'} :
         {message:'Open ChatGPT sign-in and enter this code.',code:'TEST-CODE',url:'https://auth.openai.com/codex/device'}),expiresAt:Date.now()+600000}];
   }
   if(c.action==='cancel')v.logins[0].state='cancelled';
@@ -75,7 +77,7 @@ const server = createServer(async (req, res) => {
   } catch { res.writeHead(404); res.end(); }
 });
 await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
-const chrome = spawn('/Applications/Google Chrome.app/Contents/MacOS/Google Chrome', ['--headless=new', '--no-first-run', '--no-default-browser-check', '--remote-debugging-port=0', `--user-data-dir=${profile}`, 'about:blank'], { stdio: 'ignore' });
+const chrome = spawn('/Applications/Google Chrome.app/Contents/MacOS/Google Chrome', ['--headless=new', '--disable-gpu', '--use-mock-keychain', '--no-first-run', '--no-default-browser-check', '--remote-debugging-port=0', `--user-data-dir=${profile}`, 'about:blank'], { stdio: 'ignore' });
 const until = async check => { for (let i = 0; i < 200; i++) { const value = await check(); if (value) return value; await new Promise(r => setTimeout(r, 50)); } throw Error('Browser check timed out'); };
 let socket;
 try {
@@ -97,7 +99,7 @@ try {
   assert.equal(await evaluate('window.configReads'), 0);
   await evaluate('window.releaseInspection()');
   const button = label => evaluate(`([...document.querySelectorAll('.settings-page button')]
-    .find(b=>b.checkVisibility() && (b.getAttribute('aria-label') ?? b.textContent) === ${JSON.stringify(label)})).click()`);
+    .find(b=>b.checkVisibility() && (b.getAttribute('aria-label') ?? b.textContent.trim()) === ${JSON.stringify(label)})).click()`);
   const field = (selector,value) => evaluate(`(()=>{const e=document.querySelector(${JSON.stringify(selector)});
     Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(e,${JSON.stringify(value)});
     e.dispatchEvent(new Event('input',{bubbles:true}));})()`);
@@ -115,7 +117,8 @@ try {
   const complete = email => evaluate(`(() => {
     const login = window.accountView.logins[0];
     Object.assign(window.accountView.accounts.find(a=>a.id===login.accountId && a.provider===login.provider),
-      {status:'signed-in', identity:${JSON.stringify(email)}});
+      {status:'signed-in', identity:${JSON.stringify(email)},plan:login.provider==='claude'?'Claude Max':'ChatGPT Pro'});
+    if(login.accountId==='current') window[login.provider+'Connected']=true;
     login.state = 'complete';
   })()`);
   await until(() => contains('Signed out'));
@@ -123,9 +126,9 @@ try {
   assert.equal(await evaluate(`document.querySelectorAll('.provider-inline-account .run-command-button').length`), 1);
   assert.equal(await evaluate(`document.querySelector('.provider-inline-form') === null`), true);
   await capture('claude-first-use');
-  await button('Run claude setup-token');
+  await button('Run claude auth login --claudeai');
   await until(() => contains('Claude is waiting for an authorization code.'));
-  assert.deepEqual(await evaluate('window.writes.at(-1)'), {action:'login', provider:'claude', accountId:'current', method:'token'});
+  assert.deepEqual(await evaluate('window.writes.at(-1)'), {action:'login', provider:'claude', accountId:'current'});
   assert.equal(await contains('sk-ant-fixture-secret'), false);
   await capture('claude-guided');
   await field('input[type=password]', 'test-authorization-code');
@@ -141,10 +144,13 @@ try {
   assert.equal(await evaluate(`document.querySelector('.provider-account-login') === null`), true);
   assert.equal(await contains('personal@example.test'), false);
   await capture('claude-success');
-  await button('Add account');
+  await button('Sign in to another account');
   await field('.provider-add-account input', 'Work Claude');
   assert.equal(await evaluate(`document.querySelectorAll('.provider-add-account input').length`), 1);
   await button('Continue');
+  await until(() => evaluate(`window.writes.at(-1)?.action==='add'`));
+  assert.equal(await evaluate(`!document.querySelector('.provider-account-login')`), true);
+  await evaluate(`[...document.querySelectorAll('.provider-inline-account')].find(row=>row.textContent.includes('Work Claude')).querySelector('.run-command-button').click()`);
   await until(() => contains('Claude is waiting for an authorization code.'));
   assert.deepEqual(await evaluate('window.writes.slice(-2).map(c=>c.action)'), ['add','login']);
   await capture('claude-secondary');
@@ -152,24 +158,36 @@ try {
   await until(() => evaluate(`!document.querySelector('.provider-account-login')`));
 
   await button('Codex');
-  await until(() => contains('Sign in with ChatGPT'));
+  await until(() => contains('Run codex login'));
+  assert.equal(await evaluate(`[...document.querySelectorAll('.provider-login-methods button')].find(b=>b.textContent==='CLI').getAttribute('aria-pressed')`), 'true');
   await capture('codex-first-use');
-  await button('Sign in with ChatGPT');
-  await until(() => contains('TEST-CODE'));
-  assert.deepEqual(await evaluate('window.writes.slice(-2).map(c=>c.action)'), ['add','login']);
-  assert.notEqual(await evaluate('window.writes.at(-1).accountId'), 'current');
+  await button('Run codex login');
+  await until(() => contains('Open Codex sign-in'));
+  assert.deepEqual(await evaluate(`window.writes.at(-1)`), {action:'loginCli',provider:'codex',accountId:'current'});
+  assert.equal(await contains('TEST-CODE'), false);
   await capture('codex-guided');
   await complete('codex@example.test');
   await until(() => contains('c•••@example.test'));
+  assert.equal(await contains('ChatGPT Pro'), true);
   assert.equal(await evaluate(`document.querySelector('.provider-account-login') === null`), true);
-  await button('Use as default');
-  await until(() => evaluate('window.accountView.routing.defaults.codex !== "current"'));
+  assert.equal(await evaluate(`window.accountView.routing.defaults.codex`), 'current');
   await capture('codex-success');
-  await button('Add account');
+  await button('Sign in to another account');
   await field('.provider-add-account input', 'Work Codex');
   await button('Continue');
-  await until(() => contains('TEST-CODE'));
+  await until(() => evaluate(`window.writes.at(-1)?.action==='add'`));
+  assert.equal(await evaluate(`!document.querySelector('.provider-account-login')`), true);
+  await button('Run codex login');
+  await until(() => contains('Open Codex sign-in'));
+  assert.equal(await evaluate(`window.writes.at(-1).action`), 'loginCli');
+  assert.notEqual(await evaluate(`window.writes.at(-1).accountId`), 'current');
   await capture('codex-secondary');
+  await button('Cancel sign-in');
+  await until(() => evaluate(`!document.querySelector('.provider-account-login')`));
+  await button('ChatGPT device code');
+  await button('Sign in with ChatGPT');
+  await until(() => contains('TEST-CODE'));
+  assert.equal(await evaluate(`window.writes.at(-1).action`), 'login');
   await button('Cancel sign-in');
   await until(() => evaluate(`!document.querySelector('.provider-account-login')`));
   await button('More options for Work Codex');
@@ -183,19 +201,31 @@ try {
   await evaluate('window.failAccounts=true');
   await button('Refresh accounts');
   await until(() => contains('Fixture computer unavailable'));
-  assert.equal(await evaluate(`document.querySelectorAll('.provider-inline-account').length`),3);
+  assert.equal(await evaluate(`document.querySelectorAll('.provider-inline-account').length`),2);
   await evaluate('window.failAccounts=false');
   await button('Refresh accounts');
   await until(() => evaluate(`!document.querySelector('.provider-account-settings [role="alert"]')`));
-  await evaluate('window.accountView.tokenSupported = false');
+  await evaluate('window.accountView.codexCliLogin = false');
   await button('Refresh accounts');
+  await button('CLI');
+  await until(() => contains('Update Lucidity on the paired computer to use Codex CLI sign-in.'));
+  assert.equal(await evaluate(`[...document.querySelectorAll('.run-command-button')].every(button=>button.disabled)`), true);
   await button('Claude Code');
-  await until(() => contains('Sign in with your browser'));
-  await button('Sign in with your browser');
-  await until(() => contains('claude auth login --claudeai'));
-  assert.equal(await evaluate('window.writes.at(-1).method'), undefined);
+  await button('More options for Claude account 1');
+  await button('Run claude setup-token');
+  await until(() => contains('Claude is waiting for an authorization code.'));
+  assert.equal(await evaluate(`window.writes.at(-1).method`), 'token');
   await button('Cancel sign-in');
   await evaluate(`window.connectionEvent({type:'connection',connection:{auth:'signed-out',connected:false}})`);
   await until(() => evaluate(`!document.querySelector('.provider-account-settings')`));
-  console.log('AI accounts: first use, guided sign-in, privacy, retry, cancel, multiple profiles, routing, and responsive layouts passed.');
-} finally { socket?.close(); const exited = new Promise(resolve => chrome.once('exit', resolve)); chrome.kill(); await exited; server.close(); await rm(profile, {recursive: true, force: true, maxRetries: 4, retryDelay: 200}); }
+  console.log('AI accounts: both CLI sign-ins, isolated profiles, separate device code, token options, capability gating, privacy, routing, and responsive layouts passed.');
+} finally {
+  socket?.close();
+  if (chrome.exitCode === null && chrome.signalCode === null) {
+    const exited = new Promise(resolve => chrome.once('exit', resolve));
+    chrome.kill();
+    await exited;
+  }
+  server.close();
+  await rm(profile, {recursive: true, force: true, maxRetries: 4, retryDelay: 200});
+}

@@ -70,6 +70,7 @@ export function ActivityLine({ text }: { text: string }) {
 export const activityText = (command: { action: string; method?: string }) => ({
   saveToken: 'Checking the token with Claude. This can take up to a minute…',
   login: command.method === 'token' ? 'Starting claude setup-token…' : 'Starting sign-in…',
+  loginCli: 'Starting codex login…',
   check: 'Checking sign-in…', add: 'Adding the account…', remove: 'Disconnecting the account…', rename: 'Saving the name…',
   route: 'Saving…', clearToken: 'Removing the token…', cancel: 'Cancelling…',
 } as Record<string, string>)[command.action];
