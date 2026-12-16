@@ -3379,6 +3379,12 @@ test('attachment reads prefer local bytes, fall back through the relay and rejec
     assert.equal(remote, 0);
     mode = 'relay'; assert.deepEqual(await d.workbench.call('readChatAttachment', input), result);
     assert.equal(remote, 1);
+    const beforeOffline = d.workbench.snapshot.attachmentReconnect ?? 0;
+    f.daemonOffline(); await until(() => !d.workbench.snapshot.workReady);
+    assert.equal(d.client.connected, true, 'the relay remains connected while the computer is offline');
+    await assert.rejects(d.workbench.call('readChatAttachment', input), /connection to your computer was interrupted/);
+    f.daemonOnline(); await until(() => d.workbench.snapshot.workReady === true);
+    assert.equal(d.workbench.snapshot.attachmentReconnect, beforeOffline + 1);
     mode = 'delay'; const changed = assert.rejects(d.workbench.call('readChatAttachment', input), /connection changed/);
     await until(() => !!release); f.switchComputer(); await until(() => d.client.presence?.computer?.id === 'host-two');
     release!(); await changed; assert.equal(remote, 1);

@@ -1,6 +1,7 @@
 import { createHash, randomUUID } from 'node:crypto';
+import { createReadStream } from 'node:fs';
 import { mkdir, open, rename, rm, stat, readdir, utimes } from 'node:fs/promises';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import {
   ATTACHMENT_READ_CHUNK_BYTES,
   AttachmentReadResultSchema,
@@ -9,12 +10,18 @@ import {
   type AttachmentReadCommand,
   type AttachmentReadResult,
 } from '@lucidity/shared';
+import { ChatImageConnectionError, isChatImage } from './chatImageDownload.js';
+
+const IMAGE_CHUNK_BYTES = 256 * 1024;
+const SLOW_IMAGE_CHUNK_BYTES = 64 * 1024;
+const PARTIAL_MAX_AGE = 60 * 60_000;
 
 /** Verified local cache. Renderer URLs are opaque grants, valid only for this signed-in identity. */
 export class ChatAttachmentCache {
   private pruning: Promise<void> = Promise.resolve();
   private revoked = new Set<string>();
   private pending = new Map<string, Promise<string>>();
+  private resumeOffsets = new Map<string, number>();
   private assets = new Map<string, { identity: string; path: string; mediaType: string }>();
   constructor(
     private directory: string,
@@ -28,22 +35,24 @@ export class ChatAttachmentCache {
 
   private trim(): Promise<void> {
     const job = this.pruning.then(async () => {
-      const files: { path: string; size: number; at: number }[] = [];
+      const files: { path: string; size: number; at: number; partial: boolean }[] = [];
       for (const folder of await readdir(this.directory, { withFileTypes: true }).catch(() => [])) {
         if (!folder.isDirectory() || !/^[a-f0-9]{64}$/.test(folder.name)) continue;
         const directory = join(this.directory, folder.name);
         for (const file of await readdir(directory, { withFileTypes: true }).catch(() => [])) {
-          if (!file.isFile() || !/^[a-f0-9]{64}$/.test(file.name)) continue;
+          if (!file.isFile() || !/^[a-f0-9]{64}(\.part)?$/.test(file.name)) continue;
           const path = join(directory, file.name),
             info = await stat(path).catch(() => undefined);
-          if (info) files.push({ path, size: info.size, at: info.mtimeMs });
+          if (info) files.push({ path, size: info.size, at: info.mtimeMs, partial: file.name.endsWith('.part') });
         }
       }
       let total = files.reduce((sum, file) => sum + file.size, 0);
       for (const file of files.sort((a, b) => a.at - b.at)) {
-        if (total <= this.maxBytes) break;
-        if (this.pending.has(file.path)) continue;
+        if (total <= this.maxBytes && !(file.partial && Date.now() - file.at > PARTIAL_MAX_AGE)) continue;
+        const target = file.partial ? file.path.slice(0, -5) : file.path;
+        if (this.pending.has(target)) continue;
         await rm(file.path, { force: true });
+        this.resumeOffsets.delete(target);
         total -= file.size;
         for (const [key, value] of this.assets)
           if (value.path === file.path) this.assets.delete(key);
@@ -74,6 +83,7 @@ export class ChatAttachmentCache {
       identity = this.identity();
     if (!identity) throw new Error('Sign in to open this attachment.');
 
+    const image = isChatImage(attachment.mediaType);
     const scope = createHash('sha256')
       .update(JSON.stringify([identity, requestId, attachment.id]))
       .digest('hex');
@@ -82,11 +92,12 @@ export class ChatAttachmentCache {
     const check = () => {
       if (identity !== this.identity())
         throw new Error('The signed-in account or computer changed.');
-      if (this.revoked.has(path)) throw new Error('This attachment was deleted.');
+      if (this.revoked.has(folder)) throw new Error('This attachment was deleted.');
     };
     if (attachment.deleted) {
-      this.revoked.add(path);
-      for (const [key, value] of this.assets) if (value.path === path) this.assets.delete(key);
+      this.revoked.add(folder);
+      for (const key of this.resumeOffsets.keys()) if (dirname(key) === folder) this.resumeOffsets.delete(key);
+      for (const [key, value] of this.assets) if (dirname(value.path) === folder) this.assets.delete(key);
       await rm(folder, { recursive: true, force: true });
       throw new Error('This attachment was deleted.');
     }
@@ -97,13 +108,21 @@ export class ChatAttachmentCache {
         check();
         if ((await stat(path).catch(() => null))?.size === attachment.size) return path;
         await mkdir(folder, { recursive: true, mode: 0o700 });
-        const partial = path + '.part',
-          handle = await open(partial, 'w', 0o600);
+        const partial = path + '.part';
+        const resumeAt = this.resumeOffsets.get(path) ?? 0;
+        const partInfo = resumeAt ? await stat(partial).catch(() => undefined) : undefined;
+        let offset = partInfo && partInfo.size >= resumeAt && Date.now() - partInfo.mtimeMs <= PARTIAL_MAX_AGE ? resumeAt : 0;
+        const handle = await open(partial, offset ? 'r+' : 'w', 0o600);
+        const chunkBytes = image ? (this.resumeOffsets.has(path) ? SLOW_IMAGE_CHUNK_BYTES : IMAGE_CHUNK_BYTES) : ATTACHMENT_READ_CHUNK_BYTES;
         const hash = createHash('sha256');
         try {
-          for (let offset = 0; offset < attachment.size; ) {
+          if (offset) {
+            await handle.truncate(offset);
+            for await (const bytes of createReadStream(partial, { end: offset - 1 })) hash.update(bytes);
+          }
+          while (offset < attachment.size) {
             check();
-            const length = Math.min(ATTACHMENT_READ_CHUNK_BYTES, attachment.size - offset);
+            const length = Math.min(chunkBytes, attachment.size - offset);
             const result = AttachmentReadResultSchema.parse(
               await this.read(workspaceId, {
                 attachmentId: attachment.id,
@@ -118,6 +137,7 @@ export class ChatAttachmentCache {
               result.attachment.id !== attachment.id ||
               result.attachment.size !== attachment.size ||
               result.attachment.sha256 !== attachment.sha256 ||
+              result.attachment.mediaType !== attachment.mediaType ||
               result.offset !== offset ||
               result.base64.length > Math.ceil(length / 3) * 4
             )
@@ -129,7 +149,6 @@ export class ChatAttachmentCache {
               result.eof !== (offset + length === attachment.size)
             )
               throw new Error('The attachment download was incomplete. Try again.');
-            hash.update(bytes);
             let written = 0;
             while (written < bytes.length) {
               const result = await handle.write(
@@ -142,6 +161,7 @@ export class ChatAttachmentCache {
                 throw new Error('The attachment cache could not be written.');
               written += result.bytesWritten;
             }
+            hash.update(bytes);
             offset += length;
           }
           if (hash.digest('hex') !== attachment.sha256)
@@ -150,11 +170,20 @@ export class ChatAttachmentCache {
           check();
           await rename(partial, path);
           check();
+          this.resumeOffsets.delete(path);
           return path;
         } catch (error) {
           await handle.close().catch(() => {});
-          await rm(partial, { force: true });
-          if (this.revoked.has(path)) await rm(path, { force: true });
+          if (image && error instanceof ChatImageConnectionError && identity === this.identity() && !this.revoked.has(folder)) {
+            this.resumeOffsets.delete(path);
+            this.resumeOffsets.set(path, offset);
+            if (this.resumeOffsets.size > 256) this.resumeOffsets.delete(this.resumeOffsets.keys().next().value!);
+            if (!offset) await rm(partial, { force: true });
+          } else {
+            this.resumeOffsets.delete(path);
+            await rm(partial, { force: true });
+          }
+          if (this.revoked.has(folder)) await rm(path, { force: true });
           throw error;
         }
       })();
@@ -167,12 +196,14 @@ export class ChatAttachmentCache {
       await utimes(path, now, now).catch(() => {});
       await this.trim();
       check();
-      const key = '/__attachments/' + randomUUID();
+      const key = [...this.assets].find(([, asset]) => asset.path === path)?.[0] ?? '/__attachments/' + randomUUID();
+      this.assets.delete(key);
       this.assets.set(key, { identity, path, mediaType: attachment.mediaType });
       if (this.assets.size > 256) this.assets.delete(this.assets.keys().next().value!);
       return { url: 'lucidity-code://app' + key, path };
     } finally {
       if (this.pending.get(path) === task) this.pending.delete(path);
+      if (this.resumeOffsets.has(path)) await this.trim();
     }
   }
 }

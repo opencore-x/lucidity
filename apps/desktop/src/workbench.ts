@@ -8,13 +8,14 @@ import { createHash } from 'node:crypto';
 import { computerAvailability, sessionProvider, sessionPreferences, CodeRequestSchema, ControlResponseSchema, WorkspaceModelPreferencesSchema, WorkspaceSnapshotSchema, WorkspaceIOCommandSchema, WORKSPACE_IO_READ_ACTIONS, ShellCommandSchema, ShellReceiptSchema, DOCTOR_SHELL_FEATURES, type DoctorRequest, type DoctorProgress,
   type HarnessRequestInput, type HarnessResponse, type WorkspaceCommand,
   type WorkspaceRun, type WorkspaceSnapshot as SavedWorkspace, type WorkerWorkspace, type WorkspaceIOOperation, type WorkspaceIOCommand, type ShellCommand } from '@lucidity/shared';
-import { RoomRequestTimeoutError, type RoomClient, type RoomClientEvent, type RoomFrame } from '@lucidity/shared/room-client';
+import { RoomRequestError, RoomRequestTimeoutError, type RoomClient, type RoomClientEvent, type RoomFrame } from '@lucidity/shared/room-client';
 import { MemoryDeliveryStore, type DeliveryStore, type Delivery, type StoredDelivery, type ShellDelivery, isShellDelivery } from './deliveryStore.js';
 import { compareConversationRuns, conversationView, createConversationProjector, insertConversationOverlays, mergeRun, type ConversationRun } from './conversation.js';
 import { ArchiveDoctor } from './archiveDoctor.js';
 import { RecoveryRead } from './recoveryRead.js';
 import { ImageUploads } from './imageUploads.js';
 import { AttachmentConnectionError } from './attachmentUpload.js';
+import { ChatImageConnectionError } from './chatImageDownload.js';
 import { DocumentUploads } from './documentUploads.js';
 import { UploadedDocumentSchema, type UploadedDocument } from './documentTypes.js';
 import { McpInventoryCache } from './mcpInventory.js';
@@ -107,6 +108,7 @@ export class RemoteWorkbench {
     }
   }
   private epoch = 0;
+  private attachmentReconnect = 0;
   private mcp = new McpInventoryCache(() => this.publish());
   private usageReadings = new Map<Provider, UsageReading>();
   private modelCatalogs = new ReadCache<AgentModelOption[]>();
@@ -192,8 +194,13 @@ export class RemoteWorkbench {
   get attachmentIdentity(): string | undefined {
     const view = this.connection.view;
     if (this.closed || view.auth !== 'signed-in' || !this.identity || !view.account) return;
-    const [accountId] = JSON.parse(this.identity) as string[];
-    return accountId === view.account.id ? this.identity : undefined;
+    const [accountId, computerId] = JSON.parse(this.identity) as string[];
+    return accountId === view.account.id && (!view.presence?.computer || view.presence.computer.id === computerId) ? this.identity : undefined;
+  }
+  assertChatAttachmentOwner(workspaceId: unknown, requestId: string) {
+    const { runs } = this.entry(workspaceId);
+    if (!runs.has(requestId) && ![...runs.values()].some(run => run.steering?.some(item => item.id === requestId)))
+      throw new Error('Open the attachment from its original conversation.');
   }
   get snapshot(): Snapshot {
     const approvals: Snapshot['approvals'] = [];
@@ -254,7 +261,7 @@ export class RemoteWorkbench {
           : failedMessage ? 'Retry or remove the saved message above.' : undefined,
         historyLoading: (!!entry.loading || this.historyRecovery.has(entry)) && !entry.loaded };
     });
-    return { version: 1, revision: this.revision, workReady: this.ready, usage: this.subscriptionUsage, activeId: this.activeId, workspaces, approvals,
+    return { version: 1, revision: this.revision, workReady: this.ready, attachmentReconnect: this.attachmentReconnect, usage: this.subscriptionUsage, activeId: this.activeId, workspaces, approvals,
       ...(this.config?.batchInstructions ? { batchInstructions: this.config.batchInstructions } : {}) };
   }
   /** Auth publishes separately from room presence, including successful sign-out. */
@@ -284,6 +291,7 @@ export class RemoteWorkbench {
     const online = !!identity && view.connected && !!view.presence?.daemonConnected;
     const ready = online && view.workReady !== false;
     const cameOnline = ready && !this.ready;
+    if (cameOnline) this.attachmentReconnect++;
     if (ready !== this.ready) {
       this.mcp.clear();
       this.modelCatalogs.clear();
@@ -1585,17 +1593,27 @@ export class RemoteWorkbench {
     }
     else if (method === 'readChatAttachment') {
       const command = AttachmentReadCommandSchema.parse(args.command);
-      if (!entry.runs.has(command.requestId) && ![...entry.runs.values()].some(run => run.steering?.some(item => item.id === command.requestId)))
-        throw new Error('Open the attachment from its original conversation.');
+      this.assertChatAttachmentOwner(entry.workspace.id, command.requestId);
       const computerId = this.connection.view.presence?.computer?.id, epoch = this.epoch;
-      if (this.online && this.ready && computerId) {
-        const local = await this.connection.readLocalAttachment?.(computerId, command);
-        if (epoch !== this.epoch || !this.ready) throw new Error('The connection changed. Reopen the attachment.');
-        if (local) return AttachmentReadResultSchema.parse(local);
+      if (!this.ready) throw new ChatImageConnectionError();
+      try {
+        if (computerId) {
+          const local = await this.connection.readLocalAttachment?.(computerId, command);
+          if (epoch !== this.epoch) throw new Error('The connection changed. Reopen the attachment.');
+          if (!this.ready) throw new ChatImageConnectionError();
+          if (local) return AttachmentReadResultSchema.parse(local);
+        }
+        const response = await this.request({ id: uuidv7(), kind: 'attachment-read', command });
+        if (response.kind !== 'attachment-read') throw new Error('Unexpected attachment response.');
+        return AttachmentReadResultSchema.parse(response.result);
+      } catch (error) {
+        const issue = computerIssue(error, error instanceof RoomRequestError ? error.code : undefined);
+        if (epoch === this.epoch && (!this.ready || error instanceof RoomRequestTimeoutError ||
+          issue === 'computer-update' || issue === 'computer-offline' ||
+          (error instanceof Error && /^Connection (interrupted|timed out)\.$/.test(error.message))))
+          throw new ChatImageConnectionError(error);
+        throw error;
       }
-      const response = await this.request({ id: uuidv7(), kind: 'attachment-read', command });
-      if (response.kind !== 'attachment-read') throw new Error('Unexpected attachment response.');
-      return AttachmentReadResultSchema.parse(response.result);
     }
     else if (method === 'messageImage') {
       const result = await this.command({ action: 'message-image', ...this.scope(entry), requestId: String(args.requestId),
