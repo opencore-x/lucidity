@@ -989,3 +989,10 @@ two. Short ticked labels now shrink instead. Render the built component in
 `apps/mobile/scripts/decision-preview` before asking the owner to look, including
 states the study did not draw.
 
+## Verify native text selection with handles and menu items
+
+When testing direct text selection on iOS 26.5, inspect the edit menu's accessibility
+tree and capture the highlight with both handles. UIKit exposes Reply and Copy as
+menu items in XCTest. Test moving a handle and assert the selected text passed to
+Reply with the surrounding draft intact.
+
