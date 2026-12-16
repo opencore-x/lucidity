@@ -49,7 +49,8 @@ test('Mac distribution includes the updater ZIP and requires notarization; platf
   assert.equal(config.mac.notarize, true);
   assert.equal(config.forceCodeSigning, true);
   assert.equal(config.mac.executableName, 'Lucidity Build');
-  assert.deepEqual(config.mac.extendInfo, { CFBundleDisplayName: 'Lucidity Build' });
+  assert.equal(config.mac.extendInfo.CFBundleDisplayName, 'Lucidity Build');
+  assert.match(config.mac.extendInfo.NSLocalNetworkUsageDescription, /chat attachments.*paired computer/);
   assert.equal(config.productName, 'Lucidity');
   assert.equal(config.appId, 'com.opencore.lucidity.code');
   const names = ['darwin', 'win32'].flatMap(platform => ['arm64', 'x64'].map(arch => updateMetadataName(platform, arch)));
