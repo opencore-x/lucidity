@@ -796,7 +796,7 @@ export const LucidComposer = React.forwardRef<
               padding({ all: 4 }),
               ...(shellMode ? [autocorrectionDisabled(), textInputAutocapitalization('never'), accessibilityLabel('Shell command')] : []),
               // Handle hardware Return natively so Shift+Return cannot also submit the draft.
-              composerKeyboard(() => submit(), () => submit('steer'), keepKeyboardFocus),
+              composerKeyboard(() => submit(), () => submit('steer'), keepKeyboardFocus, !!shell),
             ]}
           />
         )}

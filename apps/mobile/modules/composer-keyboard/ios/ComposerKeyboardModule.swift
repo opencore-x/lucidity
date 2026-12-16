@@ -6,11 +6,12 @@ public class ComposerKeyboardModule: Module {
     Name("ComposerKeyboard")
 
     OnCreate {
-      ViewModifierRegistry.register("lucidityComposerKeyboard") { _, _, eventDispatcher in
+      ViewModifierRegistry.register("lucidityComposerKeyboard") { props, _, eventDispatcher in
         ComposerKeyboardModifier(
           onSubmit: { eventDispatcher(["lucidityComposerKeyboard": ["action": "submit"]]) },
           onSteer: { eventDispatcher(["lucidityComposerKeyboard": ["action": "steer"]]) },
-          onKeepFocus: { eventDispatcher(["lucidityComposerKeyboard": ["action": "keepFocus"]]) }
+          onKeepFocus: { eventDispatcher(["lucidityComposerKeyboard": ["action": "keepFocus"]]) },
+          shellPrefix: props["shellPrefix"] as? Bool ?? false
         )
       }
     }
