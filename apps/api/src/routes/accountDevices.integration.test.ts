@@ -8,8 +8,12 @@ const hash = (text: string) => createHash('sha256').update(text).digest('hex');
 describe('account devices', { skip: !hasDb && 'set TEST_DATABASE_URL' }, () => {
   let app: ReturnType<(typeof import('../app.js'))['createApp']>['app'];
   const keys = ['luc_pc_alice_one', 'luc_pc_alice_two', 'luc_pc_bob'];
-  const request = async (key: string, method: string, path: string, body?: unknown) => {
-    const response = await app.request(`/api/devices${path === '/' ? '' : path}`, { method, headers: { Authorization: `Bearer ${key}`, 'Content-Type': 'application/json' }, ...(body ? { body: JSON.stringify(body) } : {}) });
+  const request = async (key: string, method: string, path: string, body?: unknown, proof?: string, localProof?: string) => {
+    const response = await app.request(`/api/devices${path === '/' ? '' : path}`, { method, headers: {
+      Authorization: `Bearer ${key}`, 'Content-Type': 'application/json',
+      ...(proof ? { 'X-Lucidity-Installation-Proof': proof } : {}),
+      ...(localProof ? { 'X-Lucidity-Local-Computer-Proof': localProof } : {}),
+    }, ...(body ? { body: JSON.stringify(body) } : {}) });
     return { status: response.status, body: response.status === 204 ? null : await response.json() as any };
   };
   beforeEach(async () => {
@@ -109,6 +113,78 @@ describe('account devices', { skip: !hasDb && 'set TEST_DATABASE_URL' }, () => {
   test('concurrent registration allocates distinct readable names', async () => {
     const results = await Promise.all(keys.slice(0, 2).map((key, index) => request(key, 'PUT', '/current', { name: 'iPhone', kind: 'phone', installationId: `phone-${index}` })));
     assert.deepEqual(results.map(result => result.body.name).sort(), ['iPhone', 'iPhone 2']);
+  });
+  test('only independently proven sign-ins converge on the installation and inherit its review state', async () => {
+    const { db } = await import('../lib/db.js');
+    const { computerCredentials } = await import('@lucidity/db');
+    const observer = 'luc_pc_alice_observer', spoof = 'luc_pc_alice_spoof', repeat = 'luc_pc_alice_repeat';
+    await db.insert(computerCredentials).values([observer, spoof, repeat].map(key => ({
+      id: uuidv7(), userId: ALICE.id, keyHash: hash(key), name: 'Fixture',
+    })));
+    await request(observer, 'PUT', '/current', { name: 'iPad', kind: 'tablet', installationId: 'observer' });
+    const profile = { name: 'iPhone 14', kind: 'phone', installationId: 'public-iphone-id' };
+    const proof = 'a'.repeat(64);
+    const first = (await request(keys[0]!, 'PUT', '/current', profile)).body;
+    const unproven = (await request(keys[1]!, 'PUT', '/current', profile)).body;
+    assert.deepEqual((await request(observer, 'GET', '/')).body.newDevices, [first.id, unproven.id]);
+    await request(keys[0]!, 'PATCH', `/${first.id}`, { name: 'Travel iPhone' });
+    await request(keys[0]!, 'PUT', '/current', profile, proof);
+    assert.deepEqual((await request(observer, 'GET', '/')).body.newDevices, [first.id, unproven.id],
+      'proof on a current session does not silently attach another legacy session');
+    await request(keys[1]!, 'PUT', '/current', profile, proof);
+    const other = (await request(spoof, 'PUT', '/current', profile, 'b'.repeat(64))).body;
+    const before = (await request(observer, 'GET', '/')).body;
+    assert.deepEqual(before.newDevices, [first.id, other.id]);
+    const known = before.devices.filter((row: any) => row.installationGroupId === first.id);
+    assert.deepEqual(known.map((row: any) => row.id).sort(), [first.id, unproven.id].sort());
+    assert.ok(known.every((row: any) => row.name === 'Travel iPhone'));
+    assert.ok(known.every((row: any) => row.createdAt === known[0].createdAt));
+    assert.ok(known.every((row: any) => 'signedInAt' in row));
+    assert.doesNotMatch(JSON.stringify(before), new RegExp(proof + '|' + hash(proof)));
+
+    const through = before.devices.find((row: any) => row.id === other.id).createdAt;
+    await request(keys[1]!, 'POST', '/reviewed', { through });
+    const third = (await request(repeat, 'PUT', '/current', { ...profile, appVersion: '0.20.0' }, proof)).body;
+    const after = (await request(repeat, 'GET', '/')).body;
+    assert.deepEqual(after.newDevices, []);
+    assert.equal(after.devices.find((row: any) => row.id === third.id).installationGroupId, first.id);
+    assert.equal((await request(observer, 'GET', '/')).body.newDevices.includes(third.id), false);
+    await request(spoof, 'PUT', '/current', profile, proof);
+    assert.equal((await request(spoof, 'GET', '/')).body.devices.find((row: any) => row.current).installationGroupId, other.id,
+      'a bound session cannot rebadge its installation');
+    const bob = (await request(keys[2]!, 'PUT', '/current', profile, proof)).body;
+    assert.equal((await request(keys[2]!, 'GET', '/')).body.devices[0].installationGroupId, bob.id);
+  });
+
+  test('removal keeps a tombstone and the next authenticated registration is new when the group is gone', async () => {
+    const proof = 'c'.repeat(64);
+    const profile = { name: 'Studio computer', kind: 'desktop', installationId: 'studio' };
+    const first = (await request(keys[0]!, 'PUT', '/current', profile, proof)).body;
+    await request(keys[1]!, 'PUT', '/current', { ...profile, installationId: 'other' });
+    assert.equal((await request(keys[1]!, 'DELETE', `/${first.id}`)).status, 204);
+    assert.equal((await request(keys[0]!, 'PUT', '/current', profile, proof)).status, 401);
+    const { db } = await import('../lib/db.js');
+    const { computerCredentials } = await import('@lucidity/db');
+    const replacement = 'luc_pc_alice_replacement';
+    await db.insert(computerCredentials).values({ id: uuidv7(), userId: ALICE.id, keyHash: hash(replacement), name: 'Desktop' });
+    const fresh = (await request(replacement, 'PUT', '/current', profile, proof)).body;
+    const roster = (await request(keys[1]!, 'GET', '/')).body;
+    assert.deepEqual(roster.newDevices, [fresh.id]);
+    assert.equal(roster.devices.find((row: any) => row.id === fresh.id).installationGroupId, fresh.id);
+  });
+
+  test('desktop co-location requires the paired host proof and leaves the access sign-in independently pending', async () => {
+    const { registerDevice } = await import('../lib/accountDevices.js');
+    const host = await registerDevice(ALICE.id, { principal: hash(ALICE.key), authKind: 'api-key', legacy: false },
+      { name: 'Mac mini', kind: 'desktop', installationId: 'agent' }, 'computer', { installation: 'd'.repeat(64) });
+    await request(keys[1]!, 'PUT', '/current', { name: 'iPad', kind: 'tablet', installationId: 'observer' });
+    const profile = { name: 'Mac mini', kind: 'desktop', installationId: 'app', localComputerId: 'agent' };
+    const access = (await request(keys[0]!, 'PUT', '/current', profile, 'e'.repeat(64), 'f'.repeat(64))).body;
+    assert.equal((await request(keys[1]!, 'GET', '/')).body.devices.find((row: any) => row.id === access.id).computerGroupId, undefined);
+    await request(keys[0]!, 'PUT', '/current', profile, 'e'.repeat(64), 'd'.repeat(64));
+    const roster = (await request(keys[1]!, 'GET', '/')).body;
+    assert.equal(roster.devices.find((row: any) => row.id === access.id).computerGroupId, host.id);
+    assert.deepEqual(roster.newDevices, [access.id]);
   });
   test('control presence prefers the connected sign-in when two sign-ins share an installation', async () => {
     const { serve } = await import('@hono/node-server');

@@ -2,11 +2,11 @@ import { Hono } from 'hono';
 import { bodyLimit } from 'hono/body-limit';
 import { z } from 'zod';
 import { RegisterDeviceSchema } from '@lucidity/shared';
-import { accountDevices, eq, and, isNull, sql } from '@lucidity/db';
+import { accountDevices, eq, and, isNull } from '@lucidity/db';
 import { db } from '../lib/db.js';
 import { getCurrentUser } from '../lib/auth.js';
 import { devicePrincipal } from '../lib/devicePrincipal.js';
-import { registerDevice, renameAccountDevice, removeAccountDevice } from '../lib/accountDevices.js';
+import { accountDeviceRoster, deviceRegistrationProofs, registerDevice, renameAccountDevice, removeAccountDevice, reviewAccountDevices } from '../lib/accountDevices.js';
 import { badRequestError, unauthorizedError } from '../lib/errors.js';
 import { deviceConnected } from '../room/deviceSockets.js';
 import { accountControlState, refreshDevicePresence } from '../room/index.js';
@@ -22,26 +22,20 @@ router.put('/current', async c => {
   const { user, auth } = await identity(c);
   const parsed = RegisterDeviceSchema.safeParse(await c.req.json().catch(() => null));
   if (!parsed.success) throw badRequestError('Invalid device details.');
-  const row = await registerDevice(user.id, auth, parsed.data);
+  const row = await registerDevice(user.id, auth, parsed.data, 'access', deviceRegistrationProofs(c));
   return c.json({ id: row.id, name: row.name });
 });
 router.get('/', async c => {
   const { user, auth } = await identity(c);
   const rows = await db.select().from(accountDevices).where(and(eq(accountDevices.userId, user.id), isNull(accountDevices.revokedAt)));
-  const current = rows.find(row => row.principal === auth.principal);
-  const control = accountControlState(user.id);
-  return c.json({ devices: rows.map(row => ({ id: row.id, installationId: row.installationId, name: row.name, kind: row.kind, role: row.role,
-    appVersion: row.appVersion, createdAt: row.createdAt.toISOString(), lastSeenAt: row.lastSeenAt.toISOString(),
-    sharedCredential: row.authKind === 'api-key', current: row.principal === auth.principal, connected: deviceConnected(row.principal),
-    inControl: deviceConnected(row.principal) && control === row.installationId && row.role === 'access',
-  })), newDevices: current ? rows.filter(row => row.id !== current.id && row.createdAt > current.reviewedAt).map(row => row.id) : [] });
+  return c.json(accountDeviceRoster(rows, auth.principal, deviceConnected, accountControlState(user.id)));
 });
 router.post('/reviewed', async c => {
   const { user, auth } = await identity(c);
   const parsed = z.object({ through: z.string().datetime() }).strict().safeParse(await c.req.json().catch(() => null));
   if (!parsed.success) throw badRequestError('Invalid review date.');
   const through = new Date(Math.min(Date.now(), Date.parse(parsed.data.through)));
-  await db.update(accountDevices).set({ reviewedAt: sql`greatest(${accountDevices.reviewedAt}, ${through.toISOString()}::timestamptz)` }).where(and(eq(accountDevices.userId, user.id), eq(accountDevices.principal, auth.principal)));
+  await reviewAccountDevices(user.id, auth.principal, through);
   return c.body(null, 204);
 });
 router.patch('/:id', async c => {
