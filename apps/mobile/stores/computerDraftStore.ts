@@ -1,10 +1,12 @@
 import { create } from 'zustand';
 import * as FileSystem from 'expo-file-system/legacy';
 import type { ComposerImage } from '@/lib/imageAttachments';
+import type { CodeReplyDraft } from '@/lib/codeMessageReply';
 
 export interface ComputerDraft {
   text: string;
   images?: ComposerImage[];
+  codeReply?: CodeReplyDraft;
   restoredAt?: number;
 }
 interface DraftState {
@@ -70,7 +72,7 @@ export function restoreRejectedDraft(
     const store = useComputerDraftStore.getState();
     if (store.account !== account) return;
     const current = store.drafts[key];
-    if (!current?.text && !current?.images?.length)
+    if (!current?.text && !current?.images?.length && !current?.codeReply)
       store.put(key, { ...draft, restoredAt: ++restoreRevision });
   });
 }

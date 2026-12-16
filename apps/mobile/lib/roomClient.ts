@@ -1184,11 +1184,19 @@ export class LucidRoomClient {
     afterRequestId?: string,
     switchTo?: ProviderSwitchFields,
     /** A saved message keeps its id across attempts, so the computer runs it once. */
-    id?: string
+    id?: string,
+    reply?: import('./codeMessageReply').CodeReplyDraft
   ): string {
+    if (reply && (!reply.source || !this.availability('message-replies').canSend ||
+        this.computerPresence?.computer?.id !== reply.scope.computer ||
+        repoId !== reply.scope.repoId || workerId !== reply.scope.workerId || (!workerId && mode !== 'in-place'))) {
+      queueMicrotask(() => cb.onError('Reconnect the original workspace or update Lucidity to send this reply. Your reference is kept.'));
+      return id ?? uuidv7();
+    }
     return this.enqueue(
       {
         kind: 'code',
+        ...(reply ? { replyTo: reply.source, expectedConversationRevision: reply.scope.revision } : {}),
         repoId,
         prompt,
         resume,

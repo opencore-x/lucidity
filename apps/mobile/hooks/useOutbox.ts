@@ -28,6 +28,7 @@ function readiness(item: OutboxItem, provider?: ComputerProvider) {
   const images = item.images ?? [];
   const needs = [
     'turn-queue',
+    ...(item.codeReply ? ['message-replies'] : []),
     ...(images.some(isPhoto) ? ['chat-attachments', 'file-upload', 'image-uploads'] : []),
     ...(images.some((image) => image.upload) ? ['file-upload'] : []),
     ...(images.some((image) => image.file && !image.upload) ? ['file-attachments'] : []),

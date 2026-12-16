@@ -31,6 +31,7 @@ export async function takeQueuedDraft({
   const user = messages[at - 1];
   if (turn?.state !== 'queued' || turn.observed || user?.role !== 'user')
     throw new Error('This message is no longer queued.');
+  if (user.replyTo) throw new Error('Keep the reference by sending this reply as queued, or cancel it and select Reply again.');
   const images = await Promise.all(
     (user.images ?? []).map(async ({ uri, video, file, upload }): Promise<ComposerImage> => {
       if (video) await validateVideo?.(video);
