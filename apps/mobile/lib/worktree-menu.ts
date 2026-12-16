@@ -2,6 +2,7 @@ import type { WorkerLane } from '../hooks/useWorktrees';
 import { workerNeedsAttention } from './workerAttention';
 
 export interface WorkspaceMenuProps {
+  restoring?: boolean;
   repoId?: string;
   repoLabel?: string;
   selectedWorker?: string | null;
