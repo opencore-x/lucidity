@@ -5,7 +5,7 @@ import { activityLinkMatches } from '@/lib/codingActivity/link';
 import { viewCodingConversation } from '@/lib/codingProgressNotification';
 import { stoppableTurn } from '@/lib/chat-transcript';
 import * as React from 'react';
-import { Alert, Keyboard, View } from 'react-native';
+import { Alert, Keyboard, Platform, View } from 'react-native';
 import { sessionProvider, type WorkspaceMode } from '@lucidity/shared';
 import { Stack, useFocusEffect, useRouter, useLocalSearchParams } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -58,6 +58,8 @@ import { useLucid, EMPTY_MESSAGES } from '@/hooks/useLucidAsk';
 import { useVoiceInput } from '@/hooks/useVoiceInput';
 import { useSpeakReply } from '@/hooks/useSpeakReply';
 import { stopAloud } from '@/lib/voice/tts/speaker';
+import { useShellCommands } from '@/hooks/useShellCommands';
+import { shellDraftCommand } from '@/lib/shellCommands';
 
 const NEW_REPO = '__new__';
 // Stable empty roster so the board doesn't re-render whenever a worktree changes while no repo is open.
@@ -336,6 +338,10 @@ export default function CodeScreen() {
   const submit = React.useCallback(
     (prompt: string, images?: ComposerImage[], later?: string) => {
       if (!activeRepo) return;
+      if (Platform.OS === 'ios' && shellDraftCommand(prompt) !== undefined) {
+        Alert.alert('Shell command', 'Enter the command in the composer and choose Run command.');
+        return;
+      }
       if (workerId) { worktrees.sendToWorker(activeRepo, workerId, prompt, undefined, images, later); return; }
       if (inPlace === 'denied') {
         restoreRejectedDraft(`code:${activeRepo}`, { text: prompt, images });
@@ -360,6 +366,22 @@ export default function CodeScreen() {
       return () => setFocused(false);
     }, []),
   );
+  const checkout = activeRepo ? checkoutContexts[activeRepo] : undefined;
+  const shellTarget = activeRepo && computerId
+    ? workerId
+      // Registered worktree IDs have a fixed editor revision. Main's revision can change on clear.
+      ? worker?.computerId === computerId && worker.repoId === activeRepo && worker.registered && !worker.archived
+        ? { repoId: activeRepo, workerId, revision: '0' }
+        : undefined
+      : checkout?.computerId === computerId ? { repoId: activeRepo, revision: checkout.revision } : undefined
+    : undefined;
+  const shell = useShellCommands({
+    enabled: Platform.OS === 'ios' && focused && !!activityAccount && activityAccount === computerAccount,
+    target: shellTarget,
+    writable: !!shellTarget && !archiving && !preparing &&
+      (workerId ? worker?.setupState === 'ready' && !worker.setup : mainReady && inPlace === 'allowed'),
+    label: workerId ? worker?.shortName ?? worker?.title ?? 'this worktree' : 'Main',
+  });
   const speakNextRef = React.useRef(false);
   const speak = useSpeakReply({ messages, shouldSpeakRef: speakNextRef });
   const voiceInput = useVoiceInput({
@@ -489,6 +511,7 @@ export default function CodeScreen() {
             }
             composerRole="code"
             messages={messages}
+            shell={Platform.OS === 'ios' && activeRepo ? shell : undefined}
             emptyHint=""
             emptyTip={emptyNote ? undefined : workerId
               ? 'Ask Lucid to review your changes'

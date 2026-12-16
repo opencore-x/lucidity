@@ -110,6 +110,8 @@ import { useTabBarStore } from '@/stores/tabBarStore';
 import { COLORS } from '@/lib/theme';
 import { getSharedRoomClient } from '@/lib/roomClient';
 import type { AskMessage } from '@/hooks/useLucidAsk';
+import type { ShellCommandsView } from '@/hooks/useShellCommands';
+import { ShellCommandResults } from './ShellCommandResults';
 import { workingLogText } from '@/lib/workingLog';
 import type { ComposerImage } from '@/lib/imageAttachments';
 import { scheduleOnUI } from 'react-native-worklets';
@@ -985,6 +987,7 @@ export function ChatSurface({
   onContinueWith,
   supportsImages,
   messages,
+  shell,
   emptyHint,
   emptyNote,
   emptyTip,
@@ -1022,6 +1025,7 @@ export function ChatSurface({
   commandSessionId?: string;
   commandContext?: import('@lucidity/shared').AgentCommandContext;
   messages: AskMessage[];
+  shell?: ShellCommandsView;
   emptyHint: string;
   /** Teaching note above `emptyHint` on an empty transcript. Absent → nothing to teach. */
   emptyNote?: EmptyNote;
@@ -1250,6 +1254,7 @@ export function ChatSurface({
   React.useEffect(noteChatRender);
   React.useEffect(() => watchFrames(), []);
   const shown = transcript.length > limit ? transcript.slice(-limit) : transcript;
+  const showShell = !!shell && !!(shell.records.length || shell.pending || shell.unresolved || shell.notice);
 
   // The native scroll callback must stay identity-stable, so it reads live values off refs
   // rather than closing over them.
@@ -1400,7 +1405,7 @@ export function ChatSurface({
             </HStack>
             {transcriptOverride ? (
               transcriptOverride
-            ) : messages.length === 0 ? emptyTip ? null : (
+            ) : messages.length === 0 ? emptyTip || showShell ? null : (
               // Wrapper so the mode note can sit above whichever empty body applies. With no note
               // this is a single-child VStack — `spacing` never applies, so the layout is byte-for
               // -byte what it was before.
@@ -1480,6 +1485,7 @@ export function ChatSurface({
                 )
               )
             )}
+            {showShell && !transcriptOverride && <ShellCommandResults shell={shell} />}
             {/* Reserves the room the composer + fabs float over — their measured height, so the
                 newest message clears the fab column instead of hiding behind it. Doubles as the
                 scroll target:
@@ -1495,7 +1501,7 @@ export function ChatSurface({
           </VStack>
         </ScrollView>
         </React.Profiler>
-        {messages.length === 0 && !transcriptOverride && emptyTip && !keyboardUp ? (
+        {messages.length === 0 && !showShell && !transcriptOverride && emptyTip && !keyboardUp ? (
           <CodeEmptyState tip={emptyTip} scheme={scheme} topInset={topInset} gutter={gutter}
             bottomInset={readOnly ? 24 : composerHeight + liftInset + 24 + fabClearance} />
         ) : null}
@@ -1550,6 +1556,7 @@ export function ChatSurface({
                   disabled={editing}
                   placeholder={decisions.placeholder ?? placeholder ?? ''}
                   onSubmit={(text, images, later) => onSubmit?.(decisions.prepare(text), images, later)}
+                  shell={shell}
                   onSteer={onSteer}
                   onStop={sending && !stopInNavbar ? onStop : undefined}
                   onChangeText={onChangeText}
