@@ -1,10 +1,10 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { Archive, ChevronDown, ChevronRight, FolderOpen, Folders, Inbox, LoaderCircle, Megaphone, MoreHorizontal, Pencil, Plus, RefreshCw, Search, X } from 'lucide-react';
+import { Archive, ChevronDown, ChevronRight, FolderOpen, Folders, Inbox, LoaderCircle, Megaphone, MoreHorizontal, Pencil, Plus, RefreshCw, Search, Settings2, X } from 'lucide-react';
 import type { Workspace } from '../src/protocol';
 import type { RepositoryPendingCount } from '@lucidity/shared';
 import { IconButton, Modal } from './ui';
-import { workspaceIsWorking, workspaceNeedsAttention, workspaceStatusLabel } from './workspaceStatus';
+import { workspaceIsWorking, workspaceNeedsAttention, workspaceReviewReceipt, workspaceStatusLabel } from './workspaceStatus';
 import { RepositoryAvatar } from './RepositoryAvatar';
 import { useWorkspaceMotion } from './useWorkspaceMotion';
 import { WorkspaceLabel } from './WorkspaceLabel';
@@ -25,9 +25,10 @@ function sidebarStatus(workspace: Workspace) {
   return workspace.providerTurnFailed ? 'Provider error stopped the turn' : workspaceStatusLabel[workspace.status];
 }
 
-export function RepositorySidebar({ workspaces, selected, collapsed, repositoryOrder, worktreeOrder, onReorder, creatingRepository, archiving, onToggle, onSelect, onNew, onBrowse, onAnnounce, onRequests, requestCounts, onClose, onArchive }: {
-  workspaces: Workspace[]; selected?: string; collapsed: Record<string, boolean>;
+export function RepositorySidebar({ workspaces, restoring, selected, collapsed, repositoryOrder, worktreeOrder, reviewedWorktreeRuns = {}, onReorder, creatingRepository, archiving, onToggle, onSelect, onNew, onBrowse, onAnnounce, onRequests, requestCounts, onClose, onArchive, onSettings }: {
+  workspaces: Workspace[]; restoring?: boolean; selected?: string; collapsed: Record<string, boolean>;
   repositoryOrder: string[]; worktreeOrder: Record<string, string[]>;
+  reviewedWorktreeRuns?: Record<string, string>;
   onReorder: (repo: string | undefined, ids: string[]) => void;
   creatingRepository?: string;
   archiving: ReadonlySet<string>;
@@ -36,13 +37,21 @@ export function RepositorySidebar({ workspaces, selected, collapsed, repositoryO
   onRequests?: (repoId: string) => void;
   requestCounts?: RepositoryPendingCount;
   onClose: (workspace: Workspace) => void; onArchive: (workspace: Workspace) => void;
+  onSettings: (workspace: Workspace) => void;
 }) {
   const reorder = useSidebarReorder(onReorder);
+  const [showRestoring, setShowRestoring] = useState(false);
+  useEffect(() => {
+    if (!restoring) { setShowRestoring(false); return; }
+    const delay = setTimeout(() => setShowRestoring(true), 200);
+    return () => clearTimeout(delay);
+  }, [restoring]);
   const [renaming, setRenaming] = useState<Workspace>();
   const [menu, setMenu] = useState<{ workspace: Workspace; x: number; y: number; opener: HTMLElement }>();
   const [refreshing, setRefreshing] = useState<ReadonlySet<string>>(new Set());
   const [nameError, setNameError] = useState('');
   const closeMenu = useCallback(() => setMenu(undefined), []);
+  const menuWorkspace = menu && workspaces.find(item => item.id === menu.workspace.id);
   const refreshName = async (workspace: Workspace) => {
     if (refreshing.has(workspace.id)) return;
     setRefreshing(previous => new Set(previous).add(workspace.id));
@@ -77,7 +86,12 @@ export function RepositorySidebar({ workspaces, selected, collapsed, repositoryO
   const groups = groupIds.map(id => [id, groupMap.get(id)!] as const);
   const names = groups.map(([, items]) => repositoryName(items[0]));
   return <>
-    <div className="repository-heading"><Folders size={16} aria-hidden="true" /><span>Repositories</span>
+    <div className="repository-heading"><Folders size={16} aria-hidden="true" /><span>Repositories
+      <span role="status">{restoring && showRestoring && <>
+        <LoaderCircle className="repository-restoring-spinner worktree-spinner" size={13} aria-hidden="true" />
+        <span className="sr-only">Restoring repositories and worktrees</span>
+      </>}</span>
+    </span>
       {onAnnounce && <IconButton label="Announce to agents" onClick={onAnnounce}><Megaphone size={16} /></IconButton>}
       <IconButton label="Open repository" onClick={onBrowse}><FolderOpen size={16} /></IconButton>
     </div>
@@ -118,13 +132,15 @@ export function RepositorySidebar({ workspaces, selected, collapsed, repositoryO
               onClick={() => onRequests(main.repoId!)}><Inbox size={15} />{requestCount > 0 && <span aria-hidden="true">{requestCount > 99 ? '99+' : requestCount}</span>}</button>}
           </div>
           {expanded && <div className="repository-worktrees">
-            {itemIds.map(itemId => items.find(item => item.id === itemId)!).map(item =>
-              <div key={item.id} className={`workspace-motion ${motion.get(item.id) ? `workspace-${motion.get(item.id)}` : ''}`}
+            {itemIds.map(itemId => items.find(item => item.id === itemId)!).map(item => {
+              const receipt = workspaceReviewReceipt(item);
+              const readyForReview = !!receipt && receipt !== reviewedWorktreeRuns[item.id] && !archiving.has(item.id);
+              const status = readyForReview ? 'Ready to review' : sidebarStatus(item);
+              return <div key={item.id} className={`workspace-motion ${motion.get(item.id) ? `workspace-${motion.get(item.id)}` : ''}`}
                 {...reorder.containerProps(id, item.id, itemIds)}
                 inert={motion.get(item.id) === 'exit'} aria-hidden={motion.get(item.id) === 'exit' ? true : undefined}>
               <div className={`workspace-row ${item.id === selected ? 'selected' : ''} ${workspaceNeedsAttention(item) ? 'has-status' : ''} ${archiving.has(item.id) ? 'is-archiving' : ''}`} aria-busy={archiving.has(item.id)}
                 onContextMenu={event => {
-                  if (!item.isolated || !item.canArchive || pending) return;
                   event.preventDefault();
                   const opener = event.currentTarget.querySelector<HTMLElement>('.workspace-select')!;
                   const bounds = opener.getBoundingClientRect();
@@ -132,13 +148,13 @@ export function RepositorySidebar({ workspaces, selected, collapsed, repositoryO
                 }}>
                 <button className="workspace-select"
                   {...reorder.props(id, item.id, itemIds, worktreeName(item))}
-                  title={[item.isolated ? worktreeName(item) : item.branch, item.status !== 'idle' && sidebarStatus(item)].filter(Boolean).join(' · ')}
-                  aria-label={`${worktreeName(item)}, ${sidebarStatus(item)}${!item.isolated && item.branch ? `, branch ${item.branch}` : ''}`}
+                  title={[item.isolated ? worktreeName(item) : item.branch, (item.status !== 'idle' || readyForReview) && status].filter(Boolean).join(' · ')}
+                  aria-label={`${worktreeName(item)}, ${status}${!item.isolated && item.branch ? `, branch ${item.branch}` : ''}`}
                   aria-current={item.id === selected ? 'page' : undefined}
-                  aria-haspopup={item.isolated ? 'menu' : undefined}
+                  aria-haspopup="menu"
                   onKeyDown={event => {
                     reorder.props(id, item.id, itemIds, worktreeName(item)).onKeyDown(event);
-                    if ((event.key === 'ContextMenu' || (event.shiftKey && event.key === 'F10')) && item.isolated && item.canArchive && !pending) {
+                    if (event.key === 'ContextMenu' || (event.shiftKey && event.key === 'F10')) {
                       event.preventDefault();
                       const bounds = event.currentTarget.getBoundingClientRect();
                       setMenu({ workspace: item, x: bounds.left, y: bounds.bottom, opener: event.currentTarget });
@@ -146,47 +162,57 @@ export function RepositorySidebar({ workspaces, selected, collapsed, repositoryO
                   }}
                   onClick={() => onSelect(item)}>
                   <WorkspaceLabel name={worktreeName(item)} isolated={!!item.isolated} branch={item.branch}
-                    working={workspaceIsWorking(item)} failed={item.providerTurnFailed} />
+                    working={workspaceIsWorking(item)} failed={item.providerTurnFailed} readyForReview={readyForReview} />
                 </button>
-                {(item.isolated || !hasWorktrees) && <div className="sidebar-row-actions">
-                  {item.isolated && <IconButton label={`Refresh name for ${worktreeName(item)}`} title="Refresh name from conversation"
-                    disabled={!item.canArchive || pending || refreshing.has(item.id)} onClick={() => { void refreshName(item); }}>
-                    {refreshing.has(item.id) ? <LoaderCircle size={14} className="worktree-spinner" role="status" aria-label="Refreshing name…" /> : <RefreshCw size={14} />}
-                  </IconButton>}
-                  {item.isolated && <IconButton label={`More actions for ${worktreeName(item)}`} title="More actions" popup="menu"
-                    disabled={!item.canArchive || pending} onClick={event => {
+                <div className="sidebar-row-actions">
+                  <IconButton label={`More actions for ${item.isolated ? worktreeName(item) : `Main in ${name}`}`} title="More actions" popup="menu"
+                    onClick={event => {
                       const bounds = event.currentTarget.getBoundingClientRect();
                       setMenu({ workspace: item, x: bounds.left, y: bounds.bottom + 2, opener: event.currentTarget });
-                    }}><MoreHorizontal size={15} /></IconButton>}
+                    }}><MoreHorizontal size={15} /></IconButton>
                   {item.isolated
                     ? <IconButton label={`Archive ${worktreeName(item)}`} disabled={!item.canArchive || pending}
                         title={archiving.has(item.id) ? 'Archiving worktree…' : !item.canArchive ? item.composerNotice || 'Connect and use on this device to archive.' : `Archive ${worktreeName(item)}`}
                         onClick={() => onArchive(item)}>
                         {archiving.has(item.id) ? <LoaderCircle size={15} className="worktree-spinner" role="status" aria-label="Archiving worktree…" /> : <Archive size={15} />}
                       </IconButton>
-                    : <IconButton label={`Close Main in ${name}`} title="Close Main in this sidebar. Saved work is kept." disabled={pending} onClick={() => onClose(main)}><X size={15} /></IconButton>}
-                </div>}
-              </div></div>)}
+                    : !hasWorktrees && <IconButton label={`Close Main in ${name}`} title="Close Main in this sidebar. Saved work is kept." disabled={pending} onClick={() => onClose(main)}><X size={15} /></IconButton>}
+                </div>
+              </div></div>;
+            })}
           </div>}
         </section>;
       })}
-      {!groups.length && <div className="sidebar-empty">Open a repository to start, or resume saved work from your paired computer.</div>}
+      {!groups.length && !restoring && <div className="sidebar-empty">Open a repository to start, or resume saved work from your paired computer.</div>}
     </nav>
     <span className="sr-only" role="status">{reorder.announcement}</span>
-    {menu && <WorktreeContextMenu x={menu.x} y={menu.y} opener={menu.opener} onClose={closeMenu}
-      onRename={() => { setRenaming(workspaces.find(item => item.id === menu.workspace.id) ?? menu.workspace); setMenu(undefined); }} />}
+    {menu && menuWorkspace && <WorkspaceContextMenu key={menuWorkspace.id} x={menu.x} y={menu.y} opener={menu.opener} onClose={closeMenu}
+      isolated={!!menuWorkspace.isolated} onSettings={() => onSettings(menuWorkspace)}
+      canRename={!!menuWorkspace.canArchive && creatingRepository !== repositoryId(menuWorkspace) &&
+        !workspaces.some(item => repositoryId(item) === repositoryId(menuWorkspace) && archiving.has(item.id))}
+      refreshing={refreshing.has(menuWorkspace.id)}
+      onRename={() => setRenaming(menuWorkspace)} onRefresh={() => { void refreshName(menuWorkspace); }} />}
     {renaming && <RenameWorktree key={renaming.id} workspace={renaming} onClose={() => setRenaming(undefined)} />}
     {nameError && <Modal title="Couldn’t refresh the name" onClose={() => setNameError('')}><p role="alert">{nameError}</p></Modal>}
   </>;
 }
 
-function WorktreeContextMenu({ x, y, opener, onClose, onRename }: {
-  x: number; y: number; opener: HTMLElement; onClose: () => void; onRename: () => void;
+function WorkspaceContextMenu({ x, y, opener, onClose, onSettings, onRename, onRefresh, isolated, canRename, refreshing }: {
+  x: number; y: number; opener: HTMLElement; onClose: () => void; onRename: () => void; onRefresh: () => void;
+  onSettings: () => void; isolated: boolean; canRename: boolean; refreshing: boolean;
 }) {
   const menu = useRef<HTMLDivElement>(null);
-  const rename = useRef<HTMLButtonElement>(null);
+  const [position, setPosition] = useState({ left: x, top: y });
+  useLayoutEffect(() => {
+    const bounds = menu.current?.getBoundingClientRect();
+    if (!bounds) return;
+    setPosition({
+      left: Math.max(8, Math.min(x, window.innerWidth - bounds.width - 8)),
+      top: Math.max(8, Math.min(y, window.innerHeight - bounds.height - 8)),
+    });
+  }, [x, y]);
   useEffect(() => {
-    rename.current?.focus();
+    menu.current?.querySelector<HTMLElement>('[role="menuitem"]')?.focus();
     const outside = (event: PointerEvent) => { if (!menu.current?.contains(event.target as Node)) onClose(); };
     window.addEventListener('pointerdown', outside);
     window.addEventListener('resize', onClose);
@@ -197,13 +223,28 @@ function WorktreeContextMenu({ x, y, opener, onClose, onRename }: {
       window.removeEventListener('scroll', onClose, true);
     };
   }, [onClose]);
-  return createPortal(<div ref={menu} className="worktree-context-menu" role="menu" aria-label="Worktree actions"
-    style={{ left: Math.max(8, Math.min(x, window.innerWidth - 188)), top: Math.max(8, Math.min(y, window.innerHeight - 52)) }}
+  const choose = (action: () => void) => { opener.focus(); onClose(); action(); };
+  return createPortal(<div ref={menu} className="worktree-context-menu" role="menu" aria-label={isolated ? 'Worktree actions' : 'Main actions'}
+    style={position}
     onKeyDown={event => {
       if (['Escape', 'Tab'].includes(event.key)) { event.preventDefault(); opener.focus(); onClose(); }
-      if (['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(event.key)) { event.preventDefault(); rename.current?.focus(); }
+      if (['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(event.key)) {
+        event.preventDefault();
+        const items = Array.from(event.currentTarget.querySelectorAll<HTMLElement>('[role="menuitem"]'));
+        const index = items.indexOf(document.activeElement as HTMLElement);
+        const next = event.key === 'Home' ? 0 : event.key === 'End' ? items.length - 1
+          : (index + (event.key === 'ArrowUp' ? -1 : 1) + items.length) % items.length;
+        items[next]?.focus();
+      }
     }}>
-    <button ref={rename} role="menuitem" onClick={onRename}><Pencil size={14} />Rename…</button>
+    {isolated && <><button role="menuitem" tabIndex={-1} aria-disabled={!canRename}
+      onClick={() => { if (canRename) choose(onRename); }}><Pencil size={14} />Rename…</button>
+    <button role="menuitem" tabIndex={-1} aria-disabled={!canRename || refreshing}
+      title="Refresh name from conversation" onClick={() => { if (canRename && !refreshing) choose(onRefresh); }}>
+      {refreshing ? <LoaderCircle size={14} className="worktree-spinner" /> : <RefreshCw size={14} />}
+      {refreshing ? 'Refreshing name…' : 'Rename automatically'}
+    </button></>}
+    <button role="menuitem" tabIndex={-1} onClick={() => choose(onSettings)}><Settings2 size={14} aria-hidden="true" />Settings</button>
   </div>, document.body);
 }
 

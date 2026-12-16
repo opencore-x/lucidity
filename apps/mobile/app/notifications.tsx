@@ -1,6 +1,6 @@
 import { openContentReport } from '@/lib/reportContent';
 import * as React from 'react';
-import { View, ActivityIndicator, Alert } from 'react-native';
+import { View, ActivityIndicator, Alert, Platform } from 'react-native';
 import { Stack, useRouter } from 'expo-router';
 import {
   Host,
@@ -38,8 +38,9 @@ import {
   useMarkUnread,
 } from '@/hooks/useNotifications';
 import { useSheetStore } from '@/stores/sheetStore';
+import { usePendingDeviceSignIns } from '@/hooks/useAccountDevices';
 import { tasksApi } from '@/api/tasks';
-import type { Notification, NotificationKind } from '@lucidity/shared';
+import type { AccountDevice, Notification, NotificationKind } from '@lucidity/shared';
 
 const MUTED = '#8E8E93';
 const UNREAD_BLUE = '#0A84FF';
@@ -60,6 +61,24 @@ function ago(date: Date): string {
   const hours = Math.round(mins / 60);
   if (hours < 24) return `${hours}h`;
   return `${Math.round(hours / 24)}d`;
+}
+
+function DeviceSignInRow({ devices, onReview }: { devices: AccountDevice[]; onReview: () => void }) {
+  const title = devices.length === 1 ? 'New device sign-in' : `${devices.length} new device sign-ins`;
+  const names = devices.map(device => device.name).join(', ');
+  return (
+    <Button onPress={onReview} modifiers={[buttonStyle('plain'), accessibilityLabel(`${title}. ${names}. Review devices`)]}>
+      <HStack spacing={12} modifiers={[frame({ minHeight: 44 }), contentShape(shapes.rectangle())]}>
+        <Image systemName="person.crop.circle.badge.exclamationmark" size={22} color={MUTED} />
+        <VStack alignment="leading" spacing={3}>
+          <UIText>{title}</UIText>
+          <UIText modifiers={[font({ size: 13 }), foregroundStyle('secondary')]}>{names}</UIText>
+        </VStack>
+        <Spacer />
+        <Image systemName="chevron.right" size={13} color={MUTED} />
+      </HStack>
+    </Button>
+  );
 }
 
 function NotificationRow({
@@ -155,6 +174,10 @@ export default function NotificationsScreen() {
   const markRead = useMarkRead();
   const markUnread = useMarkUnread();
   const openTask = useSheetStore((s) => s.openSheet);
+  const deviceSignIns = usePendingDeviceSignIns();
+  const showDeviceSignIns = Platform.OS === 'ios';
+  const pendingSignIns = deviceSignIns.data ?? [];
+  const hasDeviceSection = showDeviceSignIns && (pendingSignIns.length > 0 || deviceSignIns.isError);
 
   const handleOpen = React.useCallback(
     async (item: Notification) => {
@@ -193,7 +216,7 @@ export default function NotificationsScreen() {
     [openTask, router, markRead],
   );
 
-  if (isLoading) {
+  if (isLoading && !hasDeviceSection) {
     return (
       <>
         <Stack.Screen options={{ title: 'Activity' }} />
@@ -215,7 +238,7 @@ export default function NotificationsScreen() {
   // uses for this everywhere else — symbol, title, sentence, centred on the bare
   // background. The cost is no pull-to-refresh while empty; the feed refetches on
   // arrival, and this is the least useful refresh in the app.
-  if (!isError && items.length === 0) {
+  if (!isError && items.length === 0 && !hasDeviceSection) {
     return (
       <>
         <Stack.Screen options={{ title: 'Activity' }} />
@@ -238,18 +261,33 @@ export default function NotificationsScreen() {
           modifiers={[
             listStyle('insetGrouped'),
             refreshable(async () => {
-              await refetch();
+              await Promise.all([
+                refetch(),
+                showDeviceSignIns ? deviceSignIns.refetch({ cancelRefetch: false }) : undefined,
+              ]);
             }),
           ]}
         >
+          {hasDeviceSection && (
+            <Section>
+              {pendingSignIns.length > 0 && (
+                <DeviceSignInRow devices={pendingSignIns} onReview={() => router.push('/devices')} />
+              )}
+              {deviceSignIns.isError && (
+                <LoadFailed what="device sign-ins" error={deviceSignIns.error} />
+              )}
+            </Section>
+          )}
           {/* Before the empty case: a dropped request rendering as "nothing has
               happened" is the app telling you you're up to date when it doesn't
               know. */}
-          {isError ? (
+          {isLoading ? (
+            <Section><UIText>Loading activity…</UIText></Section>
+          ) : isError ? (
             <Section>
               <LoadFailed what="your activity" error={error} />
             </Section>
-          ) : (
+          ) : items.length > 0 ? (
             <Section>
               {items.map((item) => (
                 <NotificationRow
@@ -264,7 +302,7 @@ export default function NotificationsScreen() {
                 />
               ))}
             </Section>
-          )}
+          ) : null}
           <ListBottomInset />
         </List>
       </Host>

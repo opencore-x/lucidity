@@ -7,6 +7,46 @@ merge `origin/dev` before opening a new PR; do not reset or rewrite someone else
 work. Review every commit, retain focused commits and use real merges or rebase
 merges, never squash. An authorized feature merge goes into `dev`, not `main`.
 
+## Local builds and worker PRs
+
+Worker PRs target `dev` and omit AI attribution. Rebase-merge reviewed worker
+PRs and keep any branch that another PR depends on. Get owner approval before
+promoting to `main`, deploying the API, reloading the daemon or starting a mobile
+build. Update release tickets from the checklist after the owner confirms release.
+
+For heavy local work such as dependency installs, native builds, packaging and
+cross-package tests, check the owner's MacBook Pro first with a short SSH probe
+(`ssh -o ConnectTimeout=5 <host> true`). Use the connection details in the private
+handoff. Run compatible jobs there when reachable. Reserve Apple Silicon,
+simulator and release packaging work for the Mac mini. Run one heavy job at a
+time on the mini and stop below 10 GB free.
+
+Run long remote jobs detached with a log. Poll over short SSH connections,
+retry for about five minutes after a network drop and use rsync to resume copies.
+
+## Compatibility fallbacks
+
+Before adding or extending a temporary path for an older client, daemon, relay,
+schema or stored format, the PR author must create or update a Lucidity project
+task titled `Fallback cleanup for <feature>`. Include the affected code and PR,
+the older versions it serves, the exact removal condition, and how to test the
+oldest supported upgrade and rollback paths. Permanent provider failover and
+ordinary error recovery are outside this rule.
+
+Every PR must include one standalone line in its description. For example,
+`Fallback cleanup: LUCI-615` identifies the legacy Default models screen.
+Separate multiple IDs with commas. Use `Fallback cleanup: none` only when no
+ticket applies. CI checks the format. Before merging, the reviewer must compare
+the diff with the declaration, open each ticket and verify the removal condition.
+A missing ticket blocks the merge even if CI passes.
+
+For each release or hotfix, the release owner must also review all open
+`Fallback cleanup for` tasks in the Lucidity project, including earlier batches.
+List all reviewed IDs on the same line. Record the candidate and remaining
+blocker or cleanup PR on each task. Close it only after removal merges and
+verification passes. Prerelease checks the live PR description. Re-run the
+failed plan after editing it. Promotion checks the declaration again.
+
 ## Local feature checks and release batches
 
 - PRs into `dev` run one advisory Linux job, **Dev type checks**, which runs

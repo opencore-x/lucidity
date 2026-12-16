@@ -58,7 +58,10 @@ export function installerConfig({ desktop, application, output, electronVersion,
       // The executable name also sets the .app filename. Keep CFBundleName
       // aligned with the helper names generated from productName.
       executableName: 'Lucidity Build',
-      extendInfo: { CFBundleDisplayName: 'Lucidity Build' },
+      extendInfo: {
+        CFBundleDisplayName: 'Lucidity Build',
+        NSLocalNetworkUsageDescription: 'Lucidity downloads chat attachments directly from your paired computer on this network.',
+      },
       // These native files are signed and verified before the inventory is sealed.
       // Re-signing them here would change the bytes referenced by the release.
       ...(daemonSetup ? { signIgnore: ['[/]Contents[/]Resources[/]daemon-setup(?:[/]|$)'] } : {}),

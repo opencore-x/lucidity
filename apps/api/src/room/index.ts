@@ -40,12 +40,12 @@ const defaultAuthenticate: RoomAuthenticator = async (c) => {
     const { devicePrincipal } = await import('../lib/devicePrincipal.js');
     const auth = devicePrincipal(c);
     if (auth) {
-      const { registerDevice } = await import('../lib/accountDevices.js');
+      const { registerDevice, deviceRegistrationProofs } = await import('../lib/accountDevices.js');
       const role = c.req.query('role') === 'daemon' ? 'computer' : 'access';
       const profile = ControlDeviceProfileSchema.safeParse({ name: c.req.query('deviceName'), kind: c.req.query('deviceKind') });
       const installationId = c.req.query('device');
       if (installationId && installationId.length <= 128 && (profile.success || role === 'computer'))
-        await registerDevice(user.id, auth, { installationId, ...(profile.success ? profile.data : { name: c.req.query('machine')?.slice(0,120) || 'Computer', kind: 'desktop' as const }), appVersion: c.req.query('release')?.slice(0,120) }, role);
+        await registerDevice(user.id, auth, { installationId, ...(profile.success ? profile.data : { name: c.req.query('machine')?.slice(0,120) || 'Computer', kind: 'desktop' as const }), appVersion: c.req.query('release')?.slice(0,120) }, role, deviceRegistrationProofs(c));
     }
     return { id: user.id, principal: auth?.principal };
   } catch {
@@ -69,10 +69,7 @@ const registry = new RoomRegistry();
 const relayCapabilities = describeRelayCapabilities();
 let refreshPresence: ((userId: string) => Promise<void>) | undefined;
 export const refreshDevicePresence = async (userId: string) => { await refreshPresence?.(userId); };
-export const accountControlState = (userId: string) => {
-  const phone = registry.phones(userId)[0];
-  return phone ? registry.controlPresence(userId, phone).controllerId : null;
-};
+export const accountControlPrincipal = (userId: string) => registry.controllerPrincipal(userId);
 const codingAlerts = new CodingProgressAlerts(async (alert) => {
   const { sendCodingProgressPush } = await import('../lib/codingProgressPush.js');
   await sendCodingProgressPush(alert);
@@ -292,9 +289,13 @@ export function createRoomHandler(
           await computers.observe(userId, current.id, current.name);
           if (authenticate === defaultAuthenticate) {
             const { devicePrincipal } = await import('../lib/devicePrincipal.js');
-            const { registerDevice } = await import('../lib/accountDevices.js');
+            const { registerDevice, deviceRegistrationProofs } = await import('../lib/accountDevices.js');
             const auth = devicePrincipal(c);
-            if (auth) await registerDevice(userId, auth, { installationId: current.id, name: current.name, kind: 'desktop', appVersion: runtimes.get(userId)?.appVersion }, 'computer');
+            const proofs = deviceRegistrationProofs(c);
+            // On a handshake without a device ID, wait for hello before binding a proof.
+            if (auth && (current.id !== 'legacy' || !proofs.installation)) {
+              await registerDevice(userId, auth, { installationId: current.id, name: current.name, kind: 'desktop', appVersion: runtimes.get(userId)?.appVersion }, 'computer', proofs);
+            }
           }
           await pushPresence(userId);
         })
@@ -334,6 +335,7 @@ export function createRoomHandler(
           !registry.join(userId, role, ws, {
             machine,
             deviceId,
+            principal: user?.principal,
             takeover,
             observe: observeOnly,
             explicitControl,

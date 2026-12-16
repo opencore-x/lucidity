@@ -10,12 +10,45 @@ test('a linked completion adds a single transcript reply without changing queue 
     linkedCompletion: { handoffId: '01900000-0000-7000-8000-000000000007' } };
   const view = conversationView('source', [mergeRun(report, report)]);
   assert.deepEqual(view.messages.map(({ role, text }) => ({ role, text })), [{ role: 'assistant', text }]);
+  assert.deepEqual(view.messages[0]?.agentReport, { label: 'Worker · Reply received', body: 'Checked.' });
+  const ordinary = conversationView('source', [{ ...report, linkedCompletion: undefined }]);
+  assert.equal(ordinary.messages[0]?.agentReport, undefined);
   assert.equal(view.status, 'idle');
   assert.deepEqual(view.queue, []);
 });
 
 const first = '01900000-0000-7000-8000-000000000001', second = '01900000-0000-7000-8000-000000000002';
 const run = (frames: WorkspaceRun['frames'], terminated = false): WorkspaceRun => ({ requestId: first, prompt: 'Started on mobile', frames, terminated });
+
+test('only a successful settled turn is ready to review', () => {
+  const done = run([{ seq: 1, type: 'done', text: 'Done' }], true);
+  assert.equal(conversationView('workspace', [done]).completedTurnId, first);
+  for (const type of ['error', 'cancelled', 'queue_state']) {
+    const next = { ...run([{ seq: 1, type, state: 'queued' }], type !== 'queue_state'), requestId: second };
+    assert.equal(conversationView('workspace', [done, next]).completedTurnId, undefined, type);
+  }
+  const blocked = { ...run([{ seq: 1, type: 'queue_state', state: 'queued', paused: true }]), requestId: second };
+  assert.equal(conversationView('workspace', [done, blocked]).completedTurnId, undefined, 'paused follow-up');
+  const replay = createConversationProjector('workspace');
+  assert.equal(replay([done], [], 'claude').completedTurnId, replay([mergeRun(done, done)], [], 'claude').completedTurnId);
+});
+
+test('a reserved agent ID cannot move a later handoff above the human turn', () => {
+  const human = { ...run([{ seq: 1, type: 'accepted', at: 1_000 }, { seq: 2, type: 'done', text: 'Fixed' }], true),
+    requestId: '01900000-0020-7000-8000-000000000001', prompt: 'Check the panel' };
+  const agent = { ...run([{ seq: 1, type: 'accepted', at: 1_587 }, { seq: 2, type: 'queue_state', state: 'queued' }]),
+    agentHandoff: { sender: 'Orchestrator', message: 'Handle the upgrade' } };
+  const queued = conversationView('worker', [human, agent]);
+  assert.deepEqual(queued.queue.map(item => item.at), [1_587]);
+  const live = mergeRun(agent, run([{ seq: 3, type: 'delta', text: 'Checking' }]));
+  const finished = mergeRun(live, run([{ seq: 4, type: 'done', text: 'Verified' }], true));
+  for (const followUp of [live, finished]) {
+    const view = conversationView('worker', [followUp, human]);
+    assert.deepEqual(view.messages.map(message => message.text),
+      ['Check the panel', 'Fixed', 'Handle the upgrade', followUp.terminated ? 'Verified' : 'Checking']);
+    assert.deepEqual(view.messages.map(message => message.at), [1_000, 1_000, 1_587, 1_587]);
+  }
+});
 
 test('a handoff completion during a live turn stays above newer incoming instructions', () => {
   const reportId = '01900000-0010-7000-8000-000000000001';

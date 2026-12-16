@@ -12,9 +12,22 @@ test('the relay describes what its own schemas accept', () => {
   assert.equal(new Set(relay.kinds).size, relay.kinds.length);
   assert.deepEqual(relay.providerAccounts.saveToken, ['accountId', 'token', 'createdAt']);
   assert.ok(relay.providerAccounts.login!.includes('method'));
+  assert.deepEqual(relay.providerAccounts.loginCli, ['provider', 'accountId']);
   assert.deepEqual(relay.providerAccounts.list, ['inspectCurrent']);
   assert.equal(relayHandlesTokens(relay), true);
   assert.ok(relay.configFields?.includes('modelLoadouts'));
+});
+
+test('Codex CLI login has a distinct Codex-only action and cannot silently become device sign-in', () => {
+  const request = { id: '0190bd5e-6c3f-7abc-8def-000000000001', kind: 'provider-accounts',
+    command: { action: 'loginCli', provider: 'codex', accountId: 'current' } };
+  const parsed = HarnessRequestSchema.parse(request);
+  assert.ok(parsed.kind === 'provider-accounts');
+  assert.deepEqual(parsed.command, request.command);
+  assert.equal(HarnessRequestSchema.safeParse({ ...request, command: { ...request.command, provider: 'claude' } }).success, false);
+  const relay = describeRelayCapabilities();
+  const { loginCli: _cli, ...olderActions } = relay.providerAccounts;
+  assert.equal(relayKeepsProviderAction({ ...relay, providerAccounts: olderActions }, 'loginCli'), false);
 });
 
 test('what is not listed is not accepted, and an unlisted field is dropped without an error', () => {

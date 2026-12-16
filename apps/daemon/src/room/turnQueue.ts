@@ -440,6 +440,8 @@ export class DurableTurnQueue {
   }
   draft(id: string, includeFiles = false, includeUploadedFiles = false) {
     const entry = this.entries.get(id);
+    if (entry?.request.kind === 'code' && entry.request.scheduledTaskId)
+      throw new Error('Scheduled tasks use the saved assignment. Cancel the run to change it.');
     if (entry?.request.kind === 'code' && entry.request.teamRequest)
       throw new Error('Approved teammate requests cannot be edited. Cancel it and ask for a new request.');
     if (entry?.request.kind === 'code' && entry.request.agentContinuationOf)
@@ -494,6 +496,8 @@ export class DurableTurnQueue {
     if (entry.state !== 'queued' && entry.state !== 'held')
       throw new Error('This message has already started or left the queue.');
     if (action === 'steer') {
+      if (entry.request.kind === 'code' && entry.request.scheduledTaskId)
+        throw new Error('Scheduled tasks must run as a separate turn.');
       if (entry.request.kind === 'code' && entry.request.teamRequest)
         throw new Error('Approved teammate requests must run as a separate turn.');
       if (entry.request.kind === 'code' && entry.request.agentContinuationOf)
@@ -506,6 +510,8 @@ export class DurableTurnQueue {
       if (!activeId || !this.deps.steer)
         throw new Error('There is no active turn to influence.');
       const active = this.entries.get(activeId);
+      if (active?.request.kind === 'code' && active.request.agentContinuationOf)
+        throw new Error('An agent reply is running. Your message will stay queued for its own turn.');
       if (
         active
           ? turnLane(active.request) !== turnLane(entry.request) ||

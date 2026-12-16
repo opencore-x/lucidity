@@ -5,11 +5,7 @@ import type { Workspace } from '../src/protocol';
 import { Modal } from './ui';
 import { api, errorText } from './api';
 
-export function SettingsModal({
-  workspace,
-  onClose,
-  onSave,
-}: {
+type SettingsProps = {
   workspace: Workspace;
   onClose: () => void;
   onSave: (
@@ -18,13 +14,39 @@ export function SettingsModal({
       'provider' | 'permissionMode' | 'model' | 'runCommand' | 'effort'
     >,
   ) => Promise<void>;
-}) {
+};
+
+export function SettingsModal({ workspace, onClose, onSave, refresh = false, contextLabel }: SettingsProps & { refresh?: boolean; contextLabel?: string }) {
+  const [loaded, setLoaded] = useState<Workspace>();
+  const [loadError, setLoadError] = useState('');
+  const [attempt, setAttempt] = useState(0);
+  useEffect(() => {
+    if (!refresh) return;
+    let stale = false;
+    void api.request('workspaceSettings', { workspaceId: workspace.id }).then(initial => {
+      if (!stale) setLoaded(initial);
+    }, cause => {
+      if (!stale) setLoadError(errorText(cause));
+    });
+    return () => { stale = true; };
+  }, [workspace.id, refresh, attempt]);
+  const initial = refresh ? loaded : workspace;
+  return <Modal title={workspace.isolated ? 'Worktree settings' : 'Main settings'} onClose={onClose} className="worktree-settings">
+    {contextLabel && <p className="field-hint">{contextLabel}</p>}
+    {initial ? <SettingsForm workspace={workspace} initial={initial} onClose={onClose} onSave={onSave} />
+      : loadError ? <><p className="form-error" role="alert">{loadError}</p>
+        <button type="button" className="quiet-button" onClick={() => { setLoadError(''); setAttempt(value => value + 1); }}>Retry</button></>
+      : <p role="status">Loading workspace settings…</p>}
+  </Modal>;
+}
+
+function SettingsForm({ workspace, initial, onSave, onClose }: SettingsProps & { initial: Workspace }) {
   const [values, setValues] = useState({
-    provider: workspace.provider,
-    permissionMode: workspace.permissionMode,
-    model: workspace.model || 'default',
-    runCommand: workspace.runCommand,
-    effort: workspace.effort ?? 'auto',
+    provider: initial.provider,
+    permissionMode: initial.permissionMode,
+    model: initial.model || 'default',
+    runCommand: initial.runCommand,
+    effort: initial.effort ?? 'auto',
   });
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
@@ -68,7 +90,6 @@ export function SettingsModal({
   const effort = efforts[effortIndex]!;
   const canSave = !busy && !checking && !catalogError && !unavailable && !!values.model && workspace.writable;
   return (
-    <Modal title={workspace.isolated ? 'Worktree settings' : 'Main settings'} onClose={onClose} className="worktree-settings">
       <form
         onSubmit={(event) => {
           event.preventDefault();
@@ -172,6 +193,5 @@ export function SettingsModal({
           </button>
         </footer>
       </form>
-    </Modal>
   );
 }

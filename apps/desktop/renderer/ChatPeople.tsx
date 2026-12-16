@@ -12,41 +12,6 @@ import { PersonAvatar } from './PersonButton';
 import './chatPeople.css';
 
 type Connections = ChatRequests['chatConnections']['output'];
-export function ChatContacts({ onClose, onOpen, onProfile }: { onClose: () => void; onOpen: (id: string) => Promise<void>; onProfile: (person: ParticipantIdentity) => void }) {
-  const [accepted, setAccepted] = useState<Connections>(), [pending, setPending] = useState<Connections>([]), [outgoing, setOutgoing] = useState<Connections>([]);
-  const [blocks, setBlocks] = useState<ChatRequests['chatBlocks']['output']>([]);
-  const [handle, setHandle] = useState(''), [error, setError] = useState(''), [actionError, setActionError] = useState(''), [busy, setBusy] = useState(false), [revision, setRevision] = useState(0);
-  const search = useRef<HTMLInputElement>(null), mounted = useRef(true), mutation = useRef(false);
-  useEffect(() => () => { mounted.current = false; }, []);
-  useEffect(() => {
-    let current = true; setError('');
-    void Promise.all([api.request('chatConnections', { kind: 'accepted' }), api.request('chatConnections', { kind: 'pending' }), api.request('chatConnections', { kind: 'outgoing' }), api.request('chatBlocks', undefined)])
-      .then(([a, p, o, b]) => { if (current) { setAccepted(a); setPending(p); setOutgoing(o); setBlocks(b); } }).catch(cause => { if (current) setError(errorText(cause)); });
-    return () => { current = false; };
-  }, [revision]);
-  const act = async (action: () => Promise<unknown>) => {
-    if (mutation.current) return; mutation.current = true; setBusy(true); setActionError('');
-    try { await action(); if (mounted.current) setRevision(value => value + 1); }
-    catch (cause) { if (mounted.current) setActionError(errorText(cause)); }
-    finally { mutation.current = false; if (mounted.current) setBusy(false); }
-  };
-  return <Modal title="New chat" onClose={onClose} initialFocus={search} className="chat-dialog">
-    <form className="chat-find" onSubmit={event => { event.preventDefault(); void act(async () => { const person = await api.request('chatProfile', { handle }); if (mounted.current) onProfile(person); }); }}>
-      <label htmlFor="chat-find-handle">Find someone by @handle</label><div><input id="chat-find-handle" ref={search} value={handle} onChange={event => setHandle(event.target.value)} placeholder="@handle" autoComplete="off" /><button disabled={busy || !handle.trim()}>Find</button></div>
-    </form>
-    {error && <div className="chat-error" role="alert">{error}<button onClick={() => setRevision(value => value + 1)}>Try again</button></div>}
-    {actionError && <p className="chat-error" role="alert">{actionError}</p>}
-    {!accepted && !error && <p role="status">Loading contacts…</p>}
-    {pending.length > 0 && <section><h3>Connection requests</h3>{pending.map(row => <div className="chat-contact" key={row.id}><button className="chat-contact-person" onClick={() => onProfile(row.user)}><PersonAvatar person={row.user} /><span>{row.user.name}<small>@{row.user.handle}</small></span></button>
-      <button disabled={busy} onClick={() => void act(() => api.request('chatAccept', { id: row.id }))}>Accept</button><button disabled={busy} onClick={() => void act(() => api.request('chatDecline', { id: row.id }))}>Decline</button></div>)}</section>}
-    {accepted && <section><h3>Contacts</h3>{!accepted.length && <p className="chat-muted">No connections yet. Find a colleague by their handle to connect.</p>}
-      {accepted.map(row => <div className="chat-contact" key={row.id}><button className="chat-contact-person" onClick={() => onProfile(row.user)}><PersonAvatar person={row.user} /><span>{row.user.name}<small>@{row.user.handle}</small></span></button>
-        <button disabled={busy} onClick={() => void act(async () => { const thread = await api.request('chatOpen', { handle: row.user.handle }); if (mounted.current) await onOpen(thread.id); })}>Message</button></div>)}</section>}
-    {!!outgoing.length && <section><h3>Sent requests</h3>{outgoing.map(row => <div className="chat-contact" key={row.id}><button className="chat-contact-person" onClick={() => onProfile(row.user)}><PersonAvatar person={row.user} /><span>{row.user.name}<small>Request pending</small></span></button><button disabled={busy} onClick={() => void act(() => api.request('chatRemove', { id: row.id }))}>Cancel request</button></div>)}</section>}
-    {!!blocks.length && <section><h3>Blocked people</h3><p className="chat-muted">Unblocking does not restore a removed connection.</p>{blocks.map(row => <div className="chat-contact" key={row.userId}><span>{row.name ?? row.handle ?? 'Person'}</span><button disabled={busy} onClick={() => void act(() => api.request('chatUnblock', { id: row.userId }))}>Unblock</button></div>)}</section>}
-  </Modal>;
-}
-
 export function ChatProfile({ person, onClose, onOpen, onChanged, onOpenProject }: { onOpenProject: (id: string) => void; person: ParticipantIdentity; onClose: () => void; onOpen: (id: string) => Promise<void>; onChanged: () => void }) {
   const accountProfile = useAccountProfile();
   const ownProfile = accountProfile?.me?.id === person.id ? accountProfile.me : undefined;

@@ -33,6 +33,9 @@ function agentMetadata(request: ReturnType<RuntimeStore['command']>, store?: Run
   if (request?.kind === 'code' && store?.get('queue-markers', request.id)) return {
     agentHandoff: { sender: 'Lucidity', message: request.prompt },
   };
+  if (request?.kind === 'code' && request.scheduledTaskId) return {
+    agentHandoff: { sender: 'Lucidity', message: `Scheduled task ${request.scheduledTaskId}` },
+  };
   if (request?.kind === 'code' && request.agentContinuationOf) return {
     agentHandoff: { sender: 'Lucidity', message: request.prompt, continuationOf: request.agentContinuationOf },
   };
@@ -84,7 +87,8 @@ export class WorkspaceRegistry {
   private archiving = new Set<string>();
   private editorGuards = new Set<(repoId: string, workerId?: string) => boolean>();
   constructor(private readonly store: RuntimeStore, private readonly repos: () => RepoEntry[], private readonly baseDir?: string,
-    private readonly overviews?: WorkspaceOverviews) {
+    private readonly overviews?: WorkspaceOverviews,
+    private readonly desktopNavigation?: { computerId: string; accountKey: string }) {
     this.plans = new WorktreePlans(store);
     // Preserve existing numbered labels first; custom titles receive a stable unused number.
     const workers = this.store.list<SavedWorker>('workers');
@@ -136,8 +140,14 @@ export class WorkspaceRegistry {
     for (const listener of this.listeners) { try { listener(); } catch { /* Reconnect repairs a missed push. */ } }
   }
   private revision(): number { return this.store.get<number>('workspace-revision', 'current') ?? 0; }
+  private get desktopNavigationKey(): string | undefined {
+    const scope = this.desktopNavigation;
+    return scope && JSON.stringify([scope.accountKey, scope.computerId]);
+  }
   snapshot(repoId?: string): WorkspaceSnapshot {
     const repoIds = this.repos().map(r => r.id).filter(id => !repoId || id === repoId);
+    const desktopKey = !repoId && this.desktopNavigationKey;
+    const desktopOpenRepos = desktopKey ? this.store.get<string[]>('desktop-open-repos', desktopKey) : undefined;
     const scopes = [...repoIds.map(repoId => ({ repoId, workerId: undefined as string | undefined })),
       ...this.list(repoId).map(w => ({ repoId: w.repoId, workerId: w.workerId }))];
     const planRevisions = scopes.flatMap(scope => {
@@ -145,6 +155,7 @@ export class WorkspaceRegistry {
       catch { return []; }
     });
     return { planRevisions, workers: this.list(repoId), scope: { repoIds, revision: this.revision() },
+      desktopOpenRepos: desktopOpenRepos?.filter(id => repoIds.includes(id)),
       openedCheckouts: repoIds.filter(id => {
         const conversation = conversationKey({ kind: 'code', repoId: id, mode: 'in-place' });
         return this.store.get('opened-checkouts', conversation) || this.store.get('checkout-conversations', conversation) ||
@@ -210,6 +221,7 @@ export class WorkspaceRegistry {
     if (!scope.workerId && !scope.checkout) throw new Error('Select Main checkout or a registered worktree.');
     const conversation = conversationKey({ kind: 'code', repoId: scope.repoId, workerId: scope.workerId, mode: scope.checkout ? 'in-place' : 'worktree' });
     return { path: realpathSync(worker?.path ?? repo.root), branch: worker?.branch ?? '',
+      baseRef: worker?.baseRef, baseSha: worker?.baseSha,
       revision: worker ? '0' : this.store.get<SavedCheckout>('checkout-conversations', conversation)?.revision ?? '0',
       status: this.store.unfinished(conversation) ? 'running' as const : 'idle' as const };
   }
@@ -871,15 +883,15 @@ export class WorkspaceRegistry {
         const branchExists = await workspaceBranchExists(repo.root, repoId, gitWorkerId);
         // A branch deleted on archive is re-created from the commit its snapshot was taken on.
         const archivedTip = gitWorkerId && !branchExists && !existsSync(path) ? await archivedHead(repo.root, workerId) : undefined;
-        if (worker.legacy && !existsSync(path) && !branchExists && !archivedTip)
+        if (worker.legacy && !existsSync(path) && !branchExists && archivedTip === undefined)
           throw new Error('The original worker branch and files are missing. Its conversation is preserved; create a new worker for new work.');
         // A known legacy directory is adopted without fetching or resetting it.
-        const base = existsSync(path) || branchExists || archivedTip || previous?.baseSha
+        const base = existsSync(path) || branchExists || archivedTip !== undefined || previous?.baseSha
           ? previous?.baseSha ? { ref: previous.baseRef!, sha: previous.baseSha } : undefined
           : await workspaceBase(repo.root, this.settings(repoId).baseRef || this.repos().find((r) => r.id === repoId)?.baseRef);
         if (base) this.save({ ...worker, state: 'creating', baseRef: base.ref, baseSha: base.sha });
         const fresh = !existsSync(path);
-        const workspace = await ensureWorkspace(repo.root, repoId, { workerId: gitWorkerId, baseDir: this.baseDir, startPoint: archivedTip ?? base?.sha });
+        const workspace = await ensureWorkspace(repo.root, repoId, { workerId: gitWorkerId, baseDir: this.baseDir, startPoint: archivedTip === undefined ? base?.sha : archivedTip });
         if (gitWorkerId) await restoreArchivedFiles(repo.root, workspace, workerId);
         const ready: SavedWorker = { ...worker, state: 'ready', error: undefined, path: await realpath(workspace.path),
           port: this.portOf(worker), branch: workspace.branch, ...(base ? { baseRef: base.ref, baseSha: base.sha } : {}) };
@@ -1087,6 +1099,19 @@ export class WorkspaceRegistry {
   }
 
   async command(command: WorkspaceCommand, commandId?: string): Promise<WorkspaceSnapshot> {
+    if (command.desktopNavigation) {
+      const { computerId, openRepos } = command.desktopNavigation;
+      const key = this.desktopNavigationKey;
+      if (command.action !== 'list' || command.repoId || command.checkout || !key || computerId !== this.desktopNavigation?.computerId)
+        throw new Error('The paired computer changed. Refresh the workspace list.');
+      const known = new Set(this.repos().map(repo => repo.id));
+      const next = [...new Set(openRepos)].filter(repoId => known.has(repoId));
+      const previous = this.store.get<string[]>('desktop-open-repos', key);
+      if (!previous || next.length !== previous.length || next.some((id, index) => id !== previous[index])) {
+        this.store.set('desktop-open-repos', key, next);
+        this.changed();
+      }
+    }
     if (command.action === 'delivery-status') {
       if (!command.repoId || !command.requestId) throw new Error('Select a conversation and message.');
       const scope = { repoId: command.repoId, workerId: command.workerId, checkout: command.checkout };

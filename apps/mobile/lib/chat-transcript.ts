@@ -50,7 +50,7 @@ export function canSteerQueued(messages: AskMessage[], lucidId: string): boolean
   const queued = messages[at];
   const user = at > 0 ? messages[at - 1] : undefined;
   return queued?.agentHandoff?.kind !== 'team-request' && !queued?.blockedBy &&
-    user?.role === 'user' && (!!user.text.trim() || !!user.images?.length);
+    user?.role === 'user' && !user.replyTo && (!!user.text.trim() || !!user.images?.length);
 }
 
 export function anchorSteering(user: AskMessage, active: AskMessage): AskMessage {
@@ -102,6 +102,8 @@ export function transcriptMessages(messages: AskMessage[]): AskMessage[] {
       const tools = snapshot.beforeTools.slice(previousTools).map(tool => ({ ...tool, afterChars: Math.max(0, tool.afterChars - offset) }));
       if (text || tools.length) result.push({
         id: `${message.id}:before:${input.id}`, role: 'lucid', text, tools, state: 'done',
+        replySourceId: message.requestId && input.requestId && ['done', 'error', 'cancelled'].includes(message.state ?? '')
+          ? `${message.requestId}:before:${input.requestId}` : '',
       });
       result.push(input);
       previousText = snapshot.beforeText;

@@ -6,6 +6,8 @@ import {
   Keyboard,
   Platform,
   ActivityIndicator,
+  AppState,
+  type ViewToken,
   Pressable,
   useWindowDimensions,
 } from 'react-native';
@@ -19,6 +21,7 @@ import { useMessagingSafety } from '@/hooks/useMessagingSafety';
 import { Host, RNHostView, ZStack, VStack, Text as UIText } from '@expo/ui/swift-ui';
 import { frame, padding, onGeometryChange, onTapGesture, foregroundStyle } from '@/lib/ui/modifiers';
 import { Stack, useLocalSearchParams, useRouter } from 'expo-router';
+import { useIsFocused, useHeaderHeight } from 'expo-router/react-navigation';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useColorScheme } from '@/hooks/useColorScheme';
 import { useDockedKeyboard } from '@/hooks/useDockedKeyboard';
@@ -30,14 +33,16 @@ import {
   useMessages,
   useSendMessage,
   useMarkRead,
+  useReceipts,
   useTypingPing,
   newMessageId,
 } from '@/hooks/useConversations';
 import { useMyUserId } from '@/hooks/useMe';
 import { TaskComposer } from '@/components/native/TaskComposer';
 import { TaskAssignmentNotice } from '@/components/chat/TaskAssignmentNotice';
+import { GroupChatSheet } from '@/components/chat/group-chat-sheet';
 import { ChatSettingsMenu } from '@/components/chat/ChatSettingsMenu';
-import type { MessageWithAuthor } from '@lucidity/shared';
+import { chatReceiptLabel, VisibleReceiptTracker, type MessageWithAuthor } from '@lucidity/shared';
 
 const BLUE = '#0A84FF';
 const MUTED = '#8E8E93';
@@ -80,7 +85,7 @@ function Bubble({
   onReport,
   onReply,
   onOpen,
-  focused,
+  focused, receipt, group,
 }: {
   message: ThreadMessage;
   mine: boolean;
@@ -91,6 +96,8 @@ function Bubble({
   onReply?: () => void;
   onOpen: (id: string) => void;
   focused: boolean;
+  receipt?: string;
+  group?: boolean;
 }) {
   const { width, fontScale } = useWindowDimensions();
   const dark = scheme === 'dark';
@@ -166,7 +173,9 @@ function Bubble({
         Requested by {mine ? 'you' : author}
       </Text>
     </View> : null}
+    {group && !mine && <Text style={{ marginHorizontal: 25, marginTop: 8, color: COLORS[scheme].mutedForeground, fontSize: 13, fontWeight: '600' }}>{message.authorName}</Text>}
     {messageContent}
+    {receipt && <Text style={{ alignSelf: 'flex-end', marginHorizontal: 24, marginBottom: 3, color: COLORS[scheme].mutedForeground, fontSize: 12 }}>{receipt}</Text>}
     {message.lucidInvocation ? <View style={{ alignSelf: outgoing ? 'flex-end' : 'flex-start', width: '78%', marginHorizontal: 12, paddingHorizontal: 6, paddingTop: 2 }}>
       <LucidMessageStatus run={message.lucidInvocation} rowId={message.id} scheme={scheme} onOpen={onOpen} author={author} mine={mine} />
     </View> : null}
@@ -183,24 +192,57 @@ export default function ThreadScreen({ bottomInset }: { bottomInset?: number } =
   const [composerHeight, setComposerHeight] = React.useState(0);
   const floatingComposer = Platform.OS === 'ios';
   const router = useRouter();
+  const screenFocused = useIsFocused();
+  const headerHeight = useHeaderHeight();
+  const [foreground, setForeground] = React.useState(AppState.currentState === 'active');
+  React.useEffect(() => {
+    const change = AppState.addEventListener('change', state => setForeground(state === 'active'));
+    if (Platform.OS !== 'android') return () => change.remove();
+    const blur = AppState.addEventListener('blur', () => setForeground(false));
+    const focus = AppState.addEventListener('focus', () => setForeground(AppState.currentState === 'active'));
+    return () => { change.remove(); blur.remove(); focus.remove(); };
+  }, []);
 
   const myUserId = useMyUserId();
   // Title comes from the already-loaded conversation list rather than its own request —
   // you always arrive here from that list, so it's warm.
-  const { data: conversations } = useConversations();
-  const other = conversations?.find((c) => c.id === id)?.otherUser;
+  const conversationsQuery = useConversations();
+  const conversation = conversationsQuery.data?.find(row => row.id === id);
+  const group = conversation?.kind === 'group' ? conversation : undefined;
+  const other = conversation?.kind !== 'group' ? conversation?.otherUser : undefined;
+  const [groupSheet, setGroupSheet] = React.useState(false);
+  const [lastGroupId, setLastGroupId] = React.useState<string>();
+  React.useEffect(() => { if (group) setLastGroupId(group.id); }, [group?.id]);
+  const groupUnavailable = !!id && lastGroupId === id && !group;
+  const joinedVersion = group?.joinedVersion;
   // Plain binding, not `other?.handle` read inside the callbacks below — the React
   // Compiler can't preserve memoization across an optional member expression that the
   // body then dereferences. Same trap as the profile screen.
   const otherHandle = other?.handle ?? null;
-  const headerLabel = otherHandle ? `@${otherHandle}` : (other?.name ?? 'Chat');
-  const { data, isLoading, error: messagesError, refetch: refetchMessages } = useMessages(id);
+  const headerLabel = group?.title ?? (otherHandle ? `@${otherHandle}` : other?.name ?? 'Chat');
+  const { data, isLoading, error: messagesError, refetch: refetchMessages } = useMessages(id, joinedVersion, !groupUnavailable);
   const safety = useMessagingSafety(other?.id);
-  const send = useSendMessage(id ?? '');
-  const markRead = useMarkRead(id ?? '');
+  const send = useSendMessage(id ?? '', joinedVersion);
+  const { mutateAsync: markRead } = useMarkRead(id ?? '');
+  const { data: receipts } = useReceipts(id, screenFocused && foreground && !groupUnavailable);
+  const receiptMap = React.useMemo(() => {
+    const byMessage = new Map<string, NonNullable<typeof receipts>>();
+    for (const receipt of receipts ?? []) {
+      const rows = byMessage.get(receipt.messageId) ?? [];
+      rows.push(receipt);
+      byMessage.set(receipt.messageId, rows);
+    }
+    return byMessage;
+  }, [receipts]);
   const pingTyping = useTypingPing(id);
 
   const otherId = other?.id;
+  const canMessage = group?.canMessage ?? safety.data?.canMessage;
+  const refreshAccess = () => group ? conversationsQuery.refetch() : safety.refetch();
+  const headerRight = React.useCallback(() => group
+    ? <Pressable accessibilityRole="button" onPress={() => setGroupSheet(true)} style={{ minHeight: 44, justifyContent: 'center', paddingHorizontal: 14 }}>
+      <Text style={{ color: COLORS[scheme].foreground, fontWeight: '600' }}>Members</Text>
+    </Pressable> : null, [group, scheme]);
   const headerTitle = React.useCallback(
     () => otherId ? (
       <ChatSettingsMenu label={headerLabel} scheme={scheme}
@@ -211,18 +253,43 @@ export default function ThreadScreen({ bottomInset }: { bottomInset?: number } =
   );
 
   const listRef = React.useRef<FlatList<ThreadMessage>>(null);
-  const anchor = useQuery({ queryKey: ['conversations', id, 'message', focusedId],
-    queryFn: () => conversationsApi.message(id!, focusedId!), enabled: !!id && !!focusedId, retry: false,
+  const anchor = useQuery({ queryKey: ['conversations', id, 'message', focusedId, joinedVersion],
+    queryFn: () => conversationsApi.message(id!, focusedId!), enabled: !!id && !!focusedId && !groupUnavailable, retry: false,
     refetchInterval: (query) => hasActiveLucid(query.state.data ? [query.state.data] : []) ? 3000 : false });
+  const scope = `${id ?? ''}:${joinedVersion ?? 0}`;
+  const currentScope = React.useRef(scope);
+  currentScope.current = scope;
+  const [older, setOlder] = React.useState<{ scope: string; rows: MessageWithAuthor[]; more: boolean }>();
+  const [paging, setPaging] = React.useState<string>();
+  const [pageError, setPageError] = React.useState<string>();
+  const olderRows = older?.scope === scope ? older.rows : undefined;
+  const more = older?.scope === scope ? older.more : (data?.length ?? 0) >= 50;
+  async function loadEarlier() {
+    const before = olderRows?.[0]?.id ?? data?.[0]?.id;
+    if (!id || !before || paging === scope || !more) return;
+    pinned.current = false;
+    setPaging(scope);
+    setPageError(undefined);
+    try {
+      const rows = await conversationsApi.messages(id, before);
+      if (currentScope.current !== scope) return;
+      setOlder({ scope, rows: [...rows, ...(olderRows ?? [])], more: rows.length >= 50 });
+    } catch {
+      if (currentScope.current === scope) setPageError(scope);
+    } finally {
+      setPaging(current => current === scope ? undefined : current);
+    }
+  }
   const messages = React.useMemo(() => {
-    const rows = new Map((data ?? []).map((item) => [item.id, item]));
+    const rows = new Map([...(olderRows ?? []), ...(data ?? [])].map(item => [item.id, item]));
     if (anchor.data) rows.set(anchor.data.id, anchor.data);
     if (focusedId && (anchor.data === null || (anchor.error instanceof ApiError && [403, 404].includes(anchor.error.status)))) rows.delete(focusedId);
     return [...rows.values()].sort((a, b) => a.id.localeCompare(b.id)) as ThreadMessage[];
-  }, [data, anchor.data, anchor.error, focusedId]);
+  }, [data, olderRows, anchor.data, anchor.error, focusedId]);
   const focusedIndex = messages.findIndex((message) => message.id === focusedId);
   const scrollAttempts = React.useRef(0);
   const touched = React.useRef(false);
+  const pinned = React.useRef(true);
   const scrollTimer = React.useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   React.useEffect(() => { scrollAttempts.current = 0; touched.current = false; }, [focusedId]);
   React.useEffect(() => {
@@ -232,16 +299,44 @@ export default function ThreadScreen({ bottomInset }: { bottomInset?: number } =
   }, [focusedIndex]);
   React.useEffect(() => () => clearTimeout(scrollTimer.current), []);
 
-  // The thread is open, so anything in it has been seen. Keyed on the newest message
-  // id rather than length so a replaced optimistic row doesn't re-trigger it.
-  const newestId = messages.length > 0 ? messages[messages.length - 1]!.id : null;
+  const receiptTracker = React.useMemo(() => new VisibleReceiptTracker(), [id, myUserId, joinedVersion]);
+  const viewport = React.useRef<View>(null);
+  const rowViews = React.useRef(new Map<string, View>());
+  const viewable = React.useRef<ThreadMessage[]>([]);
+  const viewabilityConfig = React.useRef({ itemVisiblePercentThreshold: 1, minimumViewTime: 300 }).current;
+  const onViewableItemsChanged = React.useCallback(({ viewableItems }: { viewableItems: ViewToken<ThreadMessage>[] }) => {
+    viewable.current = viewableItems.map(token => token.item);
+  }, []);
   React.useEffect(() => {
-    if (!id || !newestId) return;
-    markRead.mutate(newestId);
-    // markRead is a stable mutation object per render of this hook; including it would
-    // re-run this on every render.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [id, newestId]);
+    if (!id || !myUserId || !screenFocused || !foreground || !canMessage || groupSheet || messagesError) return;
+    let cancelled = false;
+    const active = () => !cancelled && AppState.currentState === 'active';
+    const inspect = () => {
+      if (!active()) return;
+      viewport.current?.measureInWindow((_x, y, width, height) => {
+        const top = Math.max(y, headerHeight);
+        const bottom = y + height - (floatingComposer ? composerHeight : 0);
+        if (!active() || !width || bottom <= top || (floatingComposer && !composerHeight)) return;
+        const candidates = viewable.current.filter(item => !item.pending && item.conversationId === id && !isMine(item, myUserId));
+        const measurements = candidates.flatMap(item => {
+          const view = rowViews.current.get(item.id);
+          return view ? [new Promise<string | null>(resolve => {
+            view.measureInWindow((_rx, rowTop, rowWidth, rowHeight) => {
+              const visible = Math.min(rowTop + rowHeight, bottom) - Math.max(rowTop, top);
+              resolve(rowWidth && rowHeight && visible >= Math.min(rowHeight, bottom - top) / 2 ? item.id : null);
+            });
+          })] : [];
+        });
+        void Promise.all(measurements).then(rows => {
+          if (!active()) return;
+          const current = new Set(viewable.current.map(item => item.id));
+          void receiptTracker.report(rows.filter((row): row is string => !!row && current.has(row)), async ids => { await markRead(ids); });
+        });
+      });
+    };
+    const timer = setInterval(inspect, 800);
+    return () => { cancelled = true; clearInterval(timer); };
+  }, [id, myUserId, screenFocused, foreground, canMessage, groupSheet, messagesError, headerHeight, composerHeight, floatingComposer, markRead, receiptTracker]);
 
   // SwiftUI fields and route transitions can outlive a keyboard's will-event. Use the
   // same completed-frame tracking as Code before removing the iOS safe-area clearance.
@@ -258,40 +353,50 @@ export default function ThreadScreen({ bottomInset }: { bottomInset?: number } =
   }, []);
   const keyboardUp = Platform.OS === 'ios' ? iosKeyboardUp : androidKeyboardUp;
 
-  const [replyTo, setReplyTo] = React.useState<ThreadMessage | null>(null);
+  const [reply, setReply] = React.useState<{ scope: string; message: ThreadMessage }>();
+  const replyTo = reply?.scope === scope ? reply.message : undefined;
   const replyToId = replyTo?.id;
-  const pendingMessage = React.useRef<{ id: string; content: string; replyToId?: string } | null>(null);
+  const pendingMessage = React.useRef<{ scope: string; id: string; content: string; replyToId?: string } | null>(null);
   const onSubmit = React.useCallback(
     async (content: string) => {
       if (!id) throw new Error('Conversation is unavailable.');
-      if (!pendingMessage.current || pendingMessage.current.content !== content || pendingMessage.current.replyToId !== replyToId)
-        pendingMessage.current = { content, replyToId, id: newMessageId() };
-      await send.mutateAsync(pendingMessage.current);
+      const pending = pendingMessage.current;
+      const attempt = pending?.scope === scope && pending.content === content && pending.replyToId === replyToId
+        ? pending : { scope, content, replyToId, id: newMessageId() };
+      pendingMessage.current = attempt;
+      await send.mutateAsync(attempt);
+      if (currentScope.current !== scope || pendingMessage.current !== attempt) return;
       pendingMessage.current = null;
-      setReplyTo(null);
+      setReply(undefined);
       setFocusedId(undefined);
     },
-    [id, send, replyToId],
+    [id, send, replyToId, scope],
   );
 
   const onChangeText = React.useCallback(
     (text: string) => {
-      if (text.length > 0) pingTyping();
+      if (!group && text.length > 0) pingTyping();
     },
-    [pingTyping],
+    [pingTyping, group],
   );
 
   const renderItem = React.useCallback(
     ({ item }: { item: ThreadMessage }) => (
-      <Bubble message={item} mine={isMine(item, myUserId)} scheme={scheme} focused={item.id === focusedId} onOpen={setFocusedId} onReply={safety.data?.canMessage && !item.pending && !item.taskId ? () => setReplyTo(item) : undefined} onReport={!isMine(item, myUserId) && !item.pending && otherId ? () => router.push({ pathname: '/messaging-safety', params: { userId: otherId, handle: otherHandle ?? '', messageId: item.id } }) : undefined} />
+      <View collapsable={false} ref={node => {
+        if (node) rowViews.current.set(item.id, node);
+        else rowViews.current.delete(item.id);
+      }}>
+      <Bubble group={!!group} receipt={isMine(item, myUserId) && !item.pending && item.senderKind === 'human' ? chatReceiptLabel(receiptMap.get(item.id) ?? [], !!group) : undefined}
+        message={item} mine={isMine(item, myUserId)} scheme={scheme} focused={item.id === focusedId} onOpen={setFocusedId} onReply={canMessage && !item.pending && !item.taskId ? () => setReply({ scope, message: item }) : undefined} onReport={!isMine(item, myUserId) && !item.pending ? () => router.push({ pathname: '/messaging-safety', params: { userId: group ? item.senderUserId : otherId ?? item.senderUserId, handle: group ? item.authorHandle ?? '' : otherHandle ?? '', messageId: item.id } }) : undefined} />
+      </View>
     ),
-    [myUserId, scheme, focusedId, otherId, otherHandle, router, safety.data?.canMessage],
+    [myUserId, scheme, focusedId, otherId, otherHandle, router, canMessage, receiptMap, group, scope],
   );
 
-  const composer = <TaskComposer persistent mentionLucid placeholder="Message"
-    replyContext={replyTo ? { label: `Replying to ${replyTo.authorName}: ${replyTo.content}`, onCancel: () => setReplyTo(null) } : undefined}
+  const composer = <TaskComposer persistent mentionLucid={!group} placeholder="Message"
+    replyContext={replyTo ? { label: `Replying to ${replyTo.authorName}: ${replyTo.content}`, onCancel: () => setReply(undefined) } : undefined}
     onSubmit={onSubmit} onChangeText={onChangeText} />;
-  const accessMessage = safety.error ? 'Could not check messaging access. Tap to retry.' : !safety.data ? 'Checking messaging access…' : safety.data.blockedByMe ? 'You blocked this person. Tap their name above, then Privacy settings to unblock.' : 'Messaging is unavailable. You may need to reconnect.';
+  const accessMessage = group ? 'Messaging is unavailable for this group.' : safety.error ? 'Could not check messaging access. Tap to retry.' : !safety.data ? 'Checking messaging access…' : safety.data.blockedByMe ? 'You blocked this person. Tap their name above, then Privacy settings to unblock.' : 'Messaging is unavailable. You may need to reconnect.';
   // Keep the composer in SwiftUI so interactive keyboard movement never waits for an RN layout.
   // Measure the full footer, including reply context, to reserve room in the transcript.
   const footer = Platform.OS === 'ios' ? (
@@ -300,23 +405,28 @@ export default function ThreadScreen({ bottomInset }: { bottomInset?: number } =
       padding({ bottom: keyboardUp ? 0 : bottomClearance }),
       onGeometryChange(({ height }) => setComposerHeight(current => Math.abs(current - height) > 1 ? height : current)),
     ]}>
-      {safety.data?.canMessage ? composer : <UIText modifiers={[
-        foregroundStyle(MUTED), padding({ all: 16 }), onTapGesture(() => { void safety.refetch(); }),
+      {canMessage ? composer : <UIText modifiers={[
+        foregroundStyle(MUTED), padding({ all: 16 }), onTapGesture(() => { void refreshAccess(); }),
       ]}>{accessMessage}</UIText>}
     </VStack>
   ) : (
     <View style={{ paddingBottom: keyboardUp ? 0 : bottomClearance }}>
-      {safety.data?.canMessage ? <Host matchContents={{ vertical: true }} colorScheme={scheme}>{composer}</Host>
-        : <Text style={{ color: MUTED, padding: 16 }} onPress={() => { void safety.refetch(); }}>{accessMessage}</Text>}
+      {canMessage ? <Host matchContents={{ vertical: true }} colorScheme={scheme}>{composer}</Host>
+        : <Text style={{ color: MUTED, padding: 16 }} onPress={() => { void refreshAccess(); }}>{accessMessage}</Text>}
     </View>
   );
 
   return (
     <>
       <Stack.Screen
-        options={{ title: headerLabel, headerLargeTitle: false, headerTitle, headerTitleAlign: 'center' }}
+        options={{ title: headerLabel, headerLargeTitle: false, headerTitle, headerRight, headerTitleAlign: 'center' }}
       />
-      <View style={[layout.flex1, { backgroundColor: COLORS[scheme].background }]}>
+      {groupSheet && group && <GroupChatSheet group={group} onOpen={() => {}} onClose={() => setGroupSheet(false)} onLeave={() => {
+        setGroupSheet(false);
+        if (router.canGoBack()) router.back(); else router.replace('/(tabs)/(chat)/chat');
+      }} />}
+      {groupUnavailable ? <View style={{ padding: 20 }}><Text accessibilityRole="alert" style={{ color: COLORS[scheme].foreground }}>This group is no longer available.</Text></View>
+        : <View style={[layout.flex1, { backgroundColor: COLORS[scheme].background }]}>
       <ThreadKeyboardSurface scheme={scheme} footer={footer}>
         <View style={layout.flex1}>
           {messagesError && <Text accessibilityRole="alert" style={{ color: COLORS[scheme].foreground, padding: 16 }} onPress={() => { void refetchMessages(); }}>
@@ -335,9 +445,12 @@ export default function ThreadScreen({ bottomInset }: { bottomInset?: number } =
               <ActivityIndicator />
             </View>
           ) : (
+            <View ref={viewport} collapsable={false} style={layout.flex1}>
             <FlatList
               ref={listRef}
               data={messages}
+              viewabilityConfig={viewabilityConfig}
+              onViewableItemsChanged={onViewableItemsChanged}
               keyExtractor={(m) => m.id}
               // Native menu hosts lose their message view when Android clips a keyboard resize.
               removeClippedSubviews={false}
@@ -364,7 +477,16 @@ export default function ThreadScreen({ bottomInset }: { bottomInset?: number } =
               }}
               onContentSizeChange={() => {
                 if (focusedIndex >= 0 && !touched.current) listRef.current?.scrollToIndex({ index: focusedIndex, viewPosition: 0.3, animated: false });
-                else if (!focusedId) listRef.current?.scrollToEnd({ animated: false });
+                else if (!focusedId && pinned.current) listRef.current?.scrollToEnd({ animated: false });
+              }}
+              maintainVisibleContentPosition={{ minIndexForVisible: 1 }}
+              ListHeaderComponent={more ? <Pressable accessibilityRole="button" disabled={paging === scope}
+                onPress={() => void loadEarlier()} style={{ minHeight: 44, alignItems: 'center', justifyContent: 'center' }}>
+                <Text style={{ color: COLORS[scheme].mutedForeground }}>{paging === scope ? 'Loading earlier messages…' : pageError === scope ? 'Retry earlier messages' : 'Load earlier messages'}</Text>
+              </Pressable> : null}
+              scrollEventThrottle={32}
+              onScroll={({ nativeEvent }) => {
+                pinned.current = nativeEvent.contentSize.height - nativeEvent.contentOffset.y - nativeEvent.layoutMeasurement.height < 40;
               }}
               onScrollBeginDrag={() => { touched.current = true; }}
               onScrollToIndexFailed={({ index, averageItemLength }) => {
@@ -384,10 +506,11 @@ export default function ThreadScreen({ bottomInset }: { bottomInset?: number } =
                 </Text>
               }
             />
+            </View>
           )}
         </View>
       </ThreadKeyboardSurface>
-      </View>
+      </View>}
     </>
   );
 }

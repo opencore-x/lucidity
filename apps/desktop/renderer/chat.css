@@ -67,6 +67,7 @@
 .chat-reply-draft small { display:block; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; margin-top:3px; color:var(--muted); }
 .chat-jump-anchor { position:relative; height:0; align-self:center; pointer-events:auto; }
 .chat-jump { position:absolute; bottom:calc(100% + 4px); left:50%; transform:translateX(-50%); display:flex; align-items:center; gap:6px; background:var(--surface-raised); border:1px solid var(--line); border-radius:20px; padding:7px 12px; box-shadow:0 4px 12px #0004; white-space:nowrap; font-size:12px!important; }
+.chat-jump-anchor > .chat-jump { width:32px; height:32px; justify-content:center; padding:0; }
 .chat-error, .chat-send-status { padding:10px 12px; font-size:12px; line-height:1.5; color:#e1c875; overflow-wrap:anywhere; }
 .chat-error button, .chat-send-status button { display:inline-block; margin-left:8px; text-decoration:underline; color:inherit; }
 .social-empty { padding:24px 16px; color:var(--muted); font-size:13px; line-height:1.6; text-align:center; }
@@ -106,3 +107,16 @@
 }
 
 @media (max-width:900px) { .chat-workspace.has-detail .chat-sidebar { display:none; } }
+
+.chat-group-avatar { display:inline-grid; place-items:center; width:34px; height:34px; flex:0 0 34px; }
+.chat-group-dialog .chat-group-name { display:flex; justify-content:space-between; align-items:baseline; gap:12px; font-weight:600; }
+.chat-group-dialog small { display:block; color:var(--muted); font-size:12px; font-weight:400; }
+.chat-member-list { list-style:none; margin:8px 0; padding:0; max-height:35vh; overflow:auto; }
+.chat-member-list .chat-contact { align-items:center; flex-flow:row nowrap; gap:10px; min-height:44px; margin:0; padding-inline:8px; }
+.chat-member-list .person-avatar { flex:none; }
+.chat-member-list .chat-group-option { cursor:pointer; }
+.chat-group-option:hover { background:var(--surface-raised); }
+.modal .chat-group-option input { width:16px; height:16px; flex:none; margin:0; accent-color:#ad95f2; }
+.chat-group-actions { display:flex; justify-content:flex-end; flex-wrap:wrap; margin-top:12px; }
+.chat-group-dialog .chat-group-primary:not(:disabled) { background:#a78bfa; color:#191323; }
+.chat-group-dialog .chat-group-danger { color:#f5a6ad; }

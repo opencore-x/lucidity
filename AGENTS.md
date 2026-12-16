@@ -2,6 +2,14 @@
 
 ## Development and release workflow
 
+Every PR needs a `Fallback cleanup:` line with Lucidity task IDs or `none`.
+Before merging a temporary compatibility fallback, verify its cleanup ticket and
+removal condition. Review open tickets at every release. Follow the
+[compatibility policy](docs/development-workflow.md#compatibility-fallbacks).
+
+Before delegating work or running heavy jobs, read the
+[project constraints](docs/development-workflow.md#local-builds-and-worker-prs).
+
 Do not use GitHub-hosted macOS runners. Mac builds run locally on the Mac mini;
 Actions jobs target only `[self-hosted, macOS, ARM64, lucidity-mac-mini]`, with no
 hosted fallback. Keep required native checks intact. See the runner policy in

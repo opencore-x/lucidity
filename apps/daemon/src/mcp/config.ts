@@ -141,6 +141,7 @@ export interface CodingToolScope {
   conversation: string;
   title?: boolean;
   summary?: boolean;
+  taskSchedule?: { computerId: string; workerId?: string };
 }
 
 function turnIdsPath(wiring: { configPath: string }, conversation: string) {
@@ -159,11 +160,14 @@ function turnIdsPath(wiring: { configPath: string }, conversation: string) {
 export function scopeCodingMcpConfig<T extends { configPath: string }>(wiring: T, repoId: string, agentSourceId?: string, tools?: CodingToolScope): T {
   const config = JSON.parse(readFileSync(wiring.configPath, 'utf8'));
   const lucidity = config.mcpServers?.lucidity;
-  if (!lucidity?.env || (!lucidity.env.LUCIDITY_RECALL_CONFIG_PATH && !tools?.title && !tools?.summary)) return wiring;
+  if (!lucidity?.env || (!lucidity.env.LUCIDITY_RECALL_CONFIG_PATH && !tools?.title && !tools?.summary && !tools?.taskSchedule)) return wiring;
   if (lucidity.env.LUCIDITY_RECALL_CONFIG_PATH) {
     lucidity.env.LUCIDITY_RECALL_REPO_ID = repoId;
     lucidity.env.LUCIDITY_AGENT_SOURCE_ID = agentSourceId ?? '';
   }
+  if (tools?.taskSchedule) {
+    lucidity.env.LUCIDITY_TASK_RUN_CONTEXT = JSON.stringify({ repoId, ...tools.taskSchedule });
+  } else delete lucidity.env.LUCIDITY_TASK_RUN_CONTEXT;
   lucidity.env.LUCIDITY_TITLE_TOOLS = tools?.title ? '1' : '';
   lucidity.env.LUCIDITY_SUMMARY_TOOLS = tools?.summary ? '1' : '';
   if (tools) lucidity.env.LUCIDITY_TURN_IDS_FILE = turnIdsPath(wiring, tools.conversation);
@@ -180,7 +184,7 @@ export function scopeCodingMcpConfig<T extends { configPath: string }>(wiring: T
  * Tell a conversation's MCP server which turn is running. Returns a function that clears the ids
  * when the turn ends, unless a later turn has already replaced them.
  */
-export function publishTurnIds(wiring: { configPath: string }, conversation: string, ids: { title?: string; summary?: string }) {
+export function publishTurnIds(wiring: { configPath: string }, conversation: string, ids: { title?: string; summary?: string; taskSchedule?: string }) {
   const path = turnIdsPath(wiring, conversation);
   const write = (content: string) => {
     mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
@@ -188,7 +192,8 @@ export function publishTurnIds(wiring: { configPath: string }, conversation: str
     writeFileSync(temporary, content, { mode: 0o600 });
     renameSync(temporary, path);
   };
-  const content = JSON.stringify({ title: ids.title ?? '', summary: ids.summary ?? '' });
+  const content = JSON.stringify({ title: ids.title ?? '', summary: ids.summary ?? '',
+    ...(ids.taskSchedule ? { taskSchedule: ids.taskSchedule } : {}) });
   write(content);
   return () => {
     try {

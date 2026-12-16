@@ -486,6 +486,7 @@ export * from './commentMentions.js';
 
 export { AiUsageSchema, AiUsageWindowSchema } from './aiUsage.js';
 export type { AiUsage, AiUsageWindow } from './aiUsage.js';
+export { usageRows, type UsageSection, type UsageRow } from './aiUsageRows.js';
 
 export * from './artifacts.js';
 export * from './lucidInvocations.js';

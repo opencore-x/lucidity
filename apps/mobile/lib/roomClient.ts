@@ -8,6 +8,7 @@ import { DecisionSetSchema, providerRetryFromFrame, type DecisionSet, type Provi
 import type { DiffChanges } from './diffChanges';
 import { perf } from './perfMeter';
 import {
+  DEVICE_INSTALLATION_PROOF_HEADER,
   interactiveRoomRequest,
   passiveRoomRequest,
   type DeviceActivity,
@@ -218,6 +219,7 @@ export interface AskCallbacks {
   onAttachmentRead?: (result: AttachmentReadResult) => void;
   onArtifact?: (artifact: Artifact, seq?: number) => void;
   onWorkspaces?: (snapshot: import('@lucidity/shared').WorkspaceSnapshot) => void;
+  onWorkspaceIO?: (result: unknown) => void;
   onAutomations?: (snapshot: AutomationSnapshot) => void;
   onTiming?: (frame: import('@lucidity/shared').TurnTimingFrame) => void;
   onCompaction?: (phase: 'start' | 'end', seq?: number) => void;
@@ -309,6 +311,7 @@ export interface AskCallbacks {
  *  - `read` reports which of MY messages the other side just read, so ticks advance.
  */
 export type ChatEvent =
+  | { type: 'group_changed'; conversationId: string }
   | {
       type: 'message';
       conversationId: string;
@@ -334,6 +337,7 @@ export interface RoomClientOptions {
   /** ws(s)://host/api/room?role=phone */
   url: string;
   getToken: () => Promise<string | null>;
+  getInstallationProof?: () => Promise<string | undefined>;
   onStatus?: (status: RoomStatus) => void;
   /** Raw close code (e.g. 4401 unauthorized) for diagnostics. */
   onClose?: (code: number) => void;
@@ -434,6 +438,7 @@ function asResponse(m: Record<string, unknown>): HarnessResponse | null {
       k === 'automations' ||
       k === 'provider-accounts' ||
       k === 'workspaces' ||
+      k === 'workspace-io' ||
       k === 'recall' ||
       k === 'incident' ||
       k === 'attention')
@@ -966,8 +971,10 @@ export class LucidRoomClient {
     this.diag('connect');
     this.setStatus('connecting');
     let token: string | null = null;
+    let proof: string | undefined;
     try {
       token = await this.opts.getToken();
+      if (token) proof = await this.opts.getInstallationProof?.();
     } catch {
       // fall through with no token → the room rejects and we surface it via onClose
     }
@@ -987,7 +994,7 @@ export class LucidRoomClient {
         new (WebSocket as unknown as RNWebSocketCtor)(url, undefined, options));
     const ws = makeSocket(
       this.takeoverNext ? `${this.opts.url}&takeover=1` : this.opts.url,
-      token ? { headers: { Authorization: `Bearer ${token}` } } : undefined
+      token ? { headers: { Authorization: `Bearer ${token}`, ...(proof ? { [DEVICE_INSTALLATION_PROOF_HEADER]: proof } : {}) } } : undefined
     );
     this.ws = ws;
     this.connecting = false;
@@ -1177,11 +1184,19 @@ export class LucidRoomClient {
     afterRequestId?: string,
     switchTo?: ProviderSwitchFields,
     /** A saved message keeps its id across attempts, so the computer runs it once. */
-    id?: string
+    id?: string,
+    reply?: import('./codeMessageReply').CodeReplyDraft
   ): string {
+    if (reply && (!reply.source || !this.availability('message-replies').canSend ||
+        this.computerPresence?.computer?.id !== reply.scope.computer ||
+        repoId !== reply.scope.repoId || workerId !== reply.scope.workerId || (!workerId && mode !== 'in-place'))) {
+      queueMicrotask(() => cb.onError('Reconnect the original workspace or update Lucidity to send this reply. Your reference is kept.'));
+      return id ?? uuidv7();
+    }
     return this.enqueue(
       {
         kind: 'code',
+        ...(reply ? { replyTo: reply.source, expectedConversationRevision: reply.scope.revision } : {}),
         repoId,
         prompt,
         resume,
@@ -1416,6 +1431,20 @@ export class LucidRoomClient {
         onGaveUp: () => reject(new Error('Could not read workspaces. Reconnect and retry.')),
         onWorkspaces: resolve,
       }, CODE_FIRST_TOKEN_TIMEOUT);
+    });
+  }
+
+  workspaceIO(command: import('@lucidity/shared').WorkspaceIOCommand): Promise<unknown> {
+    return new Promise((resolve, reject) => {
+      const failed = (message: string) => {
+        // Shell recovery reads its workspace receipt, so it does not pull agent history.
+        queueMicrotask(() => this.finish(id));
+        reject(new Error(message));
+      };
+      const id = this.enqueue({ kind: 'workspace-io', command }, {
+        onDelta: () => {}, onDone: () => {}, onError: failed,
+        onInterrupted: failed, onWorkspaceIO: resolve,
+      }, 10_000);
     });
   }
 
@@ -1787,7 +1816,7 @@ export class LucidRoomClient {
     //
     // A dropped frame is never a lost message: the server committed it before pushing,
     // so the next fetch of the thread still has it. This is only the fast path.
-    if (msg.type === 'message' || msg.type === 'typing' || msg.type === 'read') {
+    if (msg.type === 'message' || msg.type === 'typing' || msg.type === 'read' || msg.type === 'group_changed') {
       const conversationId = typeof msg.conversationId === 'string' ? msg.conversationId : null;
       if (conversationId) {
         this.diag('chat', `${msg.type} in ${conversationId.slice(0, 8)}`);
@@ -2030,6 +2059,8 @@ export class LucidRoomClient {
       cb.onPrs?.({ branch: resp.branch, prs: resp.prs, error: resp.error });
     } else if (resp.kind === 'workspaces') {
       cb.onWorkspaces?.(resp.snapshot);
+    } else if (resp.kind === 'workspace-io') {
+      cb.onWorkspaceIO?.(resp.result);
     } else if (resp.kind === 'recall') {
       const result = RecallResponseSchema.safeParse(resp.result);
       if (result.success) cb.onRecall?.(result.data);

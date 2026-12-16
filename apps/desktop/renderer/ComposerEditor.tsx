@@ -1,3 +1,4 @@
+import type { MessageReplyAvailability } from '../src/messageReplyAvailability';
 import { createContext, useContext, useEffect, useImperativeHandle, useLayoutEffect, useRef, useMemo, useState, type ReactNode, type Ref } from 'react';
 import { LexicalComposer } from '@lexical/react/LexicalComposer';
 import { useLexicalComposerContext } from '@lexical/react/LexicalComposerContext';
@@ -8,7 +9,7 @@ import { HistoryPlugin } from '@lexical/react/LexicalHistoryPlugin';
 import { OnChangePlugin } from '@lexical/react/LexicalOnChangePlugin';
 import {
   $createParagraphNode, $createTextNode, $getRoot, $getNodeByKey,
-  $isElementNode, $isTextNode, $insertNodes, $getSelection, $setSelection, $isRangeSelection, $getAdjacentNode, DecoratorNode,
+  $isElementNode, $isTextNode, $insertNodes, $getSelection, $setSelection, $isRangeSelection, $getAdjacentNode, DecoratorNode, RootNode,
   CLEAR_HISTORY_COMMAND, COMMAND_PRIORITY_HIGH, HISTORY_PUSH_TAG, KEY_ENTER_COMMAND, PASTE_COMMAND,
   type EditorState, type LexicalNode, type NodeKey, type SerializedLexicalNode, type RangeSelection, type PointType,
 } from 'lexical';
@@ -23,7 +24,7 @@ export interface ComposerEditorHandle { focus(): void }
 type ImageWithPosition = ComposerAttachment & { offset?: number };
 type ImageJSON = SerializedLexicalNode & { image: ImageWithPosition };
 const AttachmentLocked = createContext(false);
-const TagScope = createContext({ workspaceId: '', available: false });
+const TagScope = createContext<{ workspaceId: string; availability: MessageReplyAvailability }>({ workspaceId: '', availability: 'checking' });
 const SYNC_DRAFT = 'sync-composer-draft';
 const MAX_ATTACHMENT_NAME_LENGTH = 50;
 const attachmentNameSegmenter = new Intl.Segmenter(undefined, { granularity: 'grapheme' });
@@ -173,7 +174,7 @@ function insertAttachments(images: ImageWithPosition[], previous: RangeSelection
 interface Props {
   workspaceId?: string;
   filesAvailable?: boolean;
-  tagAvailable?: boolean;
+  tagAvailability?: MessageReplyAvailability;
   tag?: MessageTag;
   ref?: Ref<ComposerEditorHandle>;
   value: string;
@@ -211,7 +212,8 @@ function Sync({ ref, value, images, tag, readOnly, busy, onChange, onSend, onPas
     const text = event.clipboardData?.getData('text/plain');
     if (!text) return false;
     const draft = readDraft();
-    if (text.length + draft.text.length <= INLINE_TEXT_LIMIT) return false;
+    if (/^\s*!/.test(draft.text) || (!draft.text.trim() && /^\s*!/.test(text)) ||
+      text.length + draft.text.length <= INLINE_TEXT_LIMIT) return false;
     event.preventDefault();
     if (busy) { onError('Wait for the current message to finish, then paste again.'); return true; }
     try {
@@ -263,19 +265,42 @@ function Sync({ ref, value, images, tag, readOnly, busy, onChange, onSend, onPas
   }} />;
 }
 
+const SHELL_PREFIX_STYLE = 'color: var(--composer-shell-prefix); padding-inline-end: var(--composer-shell-gap)';
+
+function ShellPrefix() {
+  const [editor] = useLexicalComposerContext();
+  useEffect(() => editor.registerNodeTransform(RootNode, () => {
+    if (editor.isComposing()) return;
+    const text = readDraft().text;
+    const nodes = $getRoot().getAllTextNodes();
+    const first = text.trimStart().startsWith('!') && nodes.find(item => item.getTextContent().trimStart());
+    for (const node of nodes) {
+      if (node !== first && node.getStyle() === SHELL_PREFIX_STYLE) node.setStyle('');
+    }
+    if (!first || (first.getTextContent() === '!' && first.getStyle() === SHELL_PREFIX_STYLE)) return;
+    if (first.getStyle() === SHELL_PREFIX_STYLE) first.setStyle('');
+    const index = first.getTextContent().search(/\S/);
+    const parts = first.splitText(index, index + 1);
+    parts[index === 0 ? 0 : 1].setStyle(SHELL_PREFIX_STYLE);
+  }), [editor]);
+  return null;
+}
+
 export function ComposerEditor(props: Props) {
-  return <AttachmentLocked value={props.readOnly || props.busy}><TagScope value={{ workspaceId: props.workspaceId ?? '', available: !!props.tagAvailable }}><LexicalComposer initialConfig={{
+  return <AttachmentLocked value={props.readOnly || props.busy}><TagScope value={{ workspaceId: props.workspaceId ?? '', availability: props.tagAvailability ?? 'checking' }}><LexicalComposer initialConfig={{
     namespace: 'LucidityComposer', nodes: [ImageNode, MessageTagNode], editable: !props.readOnly,
     onError: error => props.onError(error.message),
     editorState: () => replaceDraft(props.value, props.images, props.tag),
   }}>
-    <div className="composer-editor-wrap">
-      <PlainTextPlugin contentEditable={<ContentEditable className="composer-editor" aria-label="Message the agent"
+    <div className="composer-editor-wrap" data-shell-gap={/^\s*!(?!\s)/.test(props.value) || undefined}>
+      <PlainTextPlugin contentEditable={<ContentEditable className="composer-editor"
+        aria-label={props.value.trimStart().startsWith('!') ? 'Shell command' : 'Message the agent'}
         aria-placeholder={props.placeholder} aria-readonly={props.readOnly} data-draft={props.value}
         placeholder={<span className="composer-placeholder">{props.placeholder}</span>} />}
         ErrorBoundary={LexicalErrorBoundary} />
       <HistoryPlugin />
-      <FileMentions workspaceId={props.workspaceId} available={!!props.filesAvailable && !props.readOnly} />
+      <ShellPrefix />
+      <FileMentions workspaceId={props.workspaceId} available={!!props.filesAvailable && !props.readOnly && !props.value.trimStart().startsWith('!')} />
       <Sync {...props} />
     </div>
   </LexicalComposer></TagScope></AttachmentLocked>;

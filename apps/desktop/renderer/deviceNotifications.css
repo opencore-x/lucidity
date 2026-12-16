@@ -1,0 +1,38 @@
+.device-notifications .popover-trigger {
+  position: relative;
+  justify-content: center;
+  width: 28px;
+  min-height: 28px;
+  padding: 0;
+  border: 1px solid var(--overlay-border);
+}
+.device-notifications .popover-trigger:hover { background: var(--surface-raised); color: var(--text); }
+.device-notifications-dot {
+  position: absolute;
+  top: 4px;
+  right: 4px;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--accent);
+  box-shadow: 0 0 0 2px var(--overlay-surface);
+}
+.device-notifications .popover-content {
+  width: 300px;
+  max-height: calc(100dvh - 64px);
+  overflow: auto;
+  padding: 12px;
+  font-size: 13px;
+}
+.device-notifications h2 { margin: 0 0 10px; font-size: 14px; }
+.device-notifications h3 { margin: 0; font-size: 12px; color: var(--muted); font-weight: 500; }
+.device-notifications ul { list-style: none; padding: 0; margin: 4px 0 0; }
+.device-notifications li { display: flex; align-items: flex-start; gap: 8px; padding: 8px 0; border-bottom: 1px solid var(--overlay-border); }
+.device-notifications li svg { flex: none; color: var(--muted); }
+.device-notifications li div { min-width: 0; overflow-wrap: anywhere; }
+.device-notifications time { display: block; margin-top: 2px; color: var(--muted); font-size: 11px; }
+.device-notifications p { margin: 6px 0; overflow-wrap: anywhere; color: var(--muted); }
+.device-notifications-error { margin-top: 8px; }
+.device-notifications-actions { display: flex; justify-content: end; gap: 6px; flex-wrap: wrap; margin-top: 12px; }
+.device-notifications-actions button { padding: 5px 9px; font-size: 12px; }
+.device-notifications-actions button[aria-disabled='true'] { opacity: .5; cursor: default; }

@@ -239,7 +239,8 @@ export const LucidComposer = React.forwardRef<
     commandSessionId?: string;
     commandContext?: import('@lucidity/shared').AgentCommandContext;
     placeholder: string;
-    onSubmit: (text: string, images?: ComposerImage[], later?: string) => void;
+    onSubmit: (text: string, images?: ComposerImage[], later?: string) => void | false;
+    validateReply?: (text: string) => void;
     /** Present while a turn can be stopped; independent of whether sending is disabled. */
     onSteer?: (text: string) => Promise<void>;
     onStop?: () => void;
@@ -259,6 +260,7 @@ export const LucidComposer = React.forwardRef<
   {
     placeholder,
     onSubmit,
+    validateReply,
     onStop,
     disabled = false,
     voice,
@@ -469,6 +471,11 @@ export const LucidComposer = React.forwardRef<
     if (takeover.current) return;
     setNotice(null);
     const v = valueRef.current.trim();
+    try { validateReply?.(v); }
+    catch (error) {
+      setNotice({ text: error instanceof Error ? error.message : 'Review the message reference before sending.' });
+      return;
+    }
     const problem = commandDraftProblem(v, {
       enabled: true,
       sessionId: commandSessionId,
@@ -525,7 +532,12 @@ export const LucidComposer = React.forwardRef<
       if (upload.state === 'later') later = upload.note;
     }
     if (valueRef.current.trim() !== v) return;
-    onSubmit(v, images.length ? withPreparedImages(images) : undefined, later);
+    try {
+      if (onSubmit(v, images.length ? withPreparedImages(images) : undefined, later) === false) return;
+    } catch (error) {
+      setNotice({ text: error instanceof Error ? error.message : 'Review the message reference before sending.' });
+      return;
+    }
     if (valueRef.current.trim() !== v) return;
     valueRef.current = '';
     setValue('');

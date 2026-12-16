@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import {
-  ConversationSummarySchema, MessageSchema, MessageWithAuthorSchema, CreateMessageSchema,
+  ChatReceiptSchema, VisibleMessagesSchema, HumanConversationSummarySchema, CreateGroupChatSchema, AddGroupChatMembersSchema, MessageSchema, MessageWithAuthorSchema, CreateMessageSchema,
   PublicUserSchema, PublicProfileSchema, HandleSchema, ConnectionWithUserSchema,
   SharedProjectSchema, UserOrganizationSchema, MessageReportSchema, ContentReportSchema,
   LucidInvocationSchema, LucidFollowupSchema, SaveLucidFollowupSchema, LucidSourceSchema, InvocationRoutingSchema, ROUTING_CONSENT_VERSION, hasLucidMention,
@@ -9,7 +9,6 @@ import {
 const id = z.uuid(), identifier = z.object({ id }).strict();
 const handle = z.object({ handle: HandleSchema }).strict();
 const safety = z.object({ blockedByMe: z.boolean(), canMessage: z.boolean() });
-const receipt = z.object({ messageId: id, userId: id, deliveredAt: z.string().nullable(), readAt: z.string().nullable() });
 const report = z.object({ id, status: z.string() });
 const invocation = z.object({ invocation: LucidInvocationSchema });
 const followupDetails = z.object({ followup: LucidFollowupSchema, references: z.array(z.object({ source: LucidSourceSchema, userId: id, name: z.string(), handle: z.string().nullable(), content: z.string() })), deliveryEnabled: z.boolean() });
@@ -27,20 +26,24 @@ const contracts = {
   chatHandleAvailable: { input: handle, output: z.object({ available: z.boolean(), handle: z.string().optional(), reason: z.string().optional() }) },
   chatClaimHandle: { input: handle, output: z.object({ id, handle: HandleSchema }) },
   chatMe: { input: z.void(), output: z.object({ id, name: z.string(), handle: z.string().nullable(), avatarUrl: z.string().nullable() }) },
-  chatList: { input: z.void(), output: z.array(ConversationSummarySchema) },
+  chatList: { input: z.void(), output: z.array(HumanConversationSummarySchema) },
   chatOpen: { input: handle, output: z.object({ id, otherUser: PublicUserSchema, existing: z.boolean() }) },
+  chatCreateGroup: { input: CreateGroupChatSchema, output: identifier },
+  chatAddMembers: { input: AddGroupChatMembersSchema.extend({ id }), output: z.object({ added: z.number().int().nonnegative() }) },
+  chatLeaveGroup: { input: identifier, output: z.void() },
   chatMessages: { input: z.object({ id, before: id.optional(), at: id.optional() }).strict(), output: z.array(MessageWithAuthorSchema) },
   // POST returns the saved row (also on an idempotent retry); GET joins author details.
   chatSend: { input: CreateMessageSchema.omit({ invokeLucid: true }).extend({ conversationId: id, id: z.uuidv7() }).strict(), output: MessageSchema },
-  chatRead: { input: z.object({ id, upTo: id }).strict(), output: z.object({ read: z.number() }) },
+  chatRead: { input: VisibleMessagesSchema.extend({ id }), output: z.object({ read: z.number() }) },
   chatTyping: { input: identifier, output: z.object({ notified: z.number() }) },
-  chatReceipts: { input: identifier, output: z.array(receipt) },
+  chatReceipts: { input: identifier, output: z.array(ChatReceiptSchema) },
   chatConnections: { input: z.object({ kind: z.enum(['accepted', 'pending', 'outgoing']) }).strict(), output: z.array(ConnectionWithUserSchema) },
   chatConnect: { input: handle, output: ConnectionWithUserSchema },
   chatAccept: { input: identifier, output: ConnectionWithUserSchema },
   chatDecline: { input: identifier, output: z.void() },
   chatRemove: { input: identifier, output: z.void() },
   chatProfile: { input: handle.extend({ id: id.optional() }).strict(), output: PublicProfileSchema },
+  chatFindPerson: { input: handle, output: PublicProfileSchema.nullable() },
   chatProjects: { input: handle, output: z.array(SharedProjectSchema) },
   chatOrganizations: { input: handle, output: z.array(UserOrganizationSchema) },
   chatSafety: { input: identifier, output: safety },
@@ -59,6 +62,7 @@ export type ChatRequests = { [K in keyof typeof contracts]: {
 export const chatMethods = new Set(Object.keys(contracts));
 
 export const ChatEventSchema = z.discriminatedUnion('type', [
+  z.object({ type: z.literal('group_changed'), conversationId: id }),
   z.object({ type: z.literal('message'), conversationId: id, message: MessageWithAuthorSchema }),
   z.object({ type: z.literal('typing'), conversationId: id, userId: id, handle: z.string().nullable() }),
   z.object({ type: z.literal('read'), conversationId: id, byUserId: id, messageIds: z.array(id), at: z.string() }),
@@ -86,7 +90,7 @@ export class ChatService {
     const input = (parsed ?? {}) as Record<string, unknown>;
     const session = this.options.session();
     if (!session) throw Error('Sign in to use Chat.');
-    const request = async (path: string, verb = 'GET', body?: unknown) => {
+    const request = async (path: string, verb = 'GET', body?: unknown, allowMissing = false) => {
       if (this.options.session()?.credential !== session.credential || this.options.session()?.accountId !== session.accountId)
         throw Error('Your account changed. Reopen Chat.');
       const response = await (this.options.fetch ?? fetch)(new URL(path, this.options.apiUrl), {
@@ -97,6 +101,7 @@ export class ChatService {
       const current = this.options.session();
       if (current?.accountId !== session.accountId || current?.credential !== session.credential)
         throw Error('Your account changed. Reopen Chat.');
+      if (allowMissing && response.status === 404) return null;
       if (!response.ok) throw Error(typeof result?.error === 'string' ? result.error.slice(0, 500) : `Chat request failed (${response.status}). Try again.`);
       return result;
     };
@@ -115,8 +120,11 @@ export class ChatService {
       case 'chatHandleAvailable': result = await request(`/api/users/handle-available?handle=${encodeURIComponent(String(input.handle))}`); break;
       case 'chatClaimHandle': result = await request('/api/users/me/handle', 'PATCH', input); break;
       case 'chatMe': result = await request('/api/users/me'); break;
-      case 'chatList': result = await request('/api/conversations'); break;
+      case 'chatList': result = await request('/api/conversations?groups=true'); break;
       case 'chatOpen': result = await request('/api/conversations', 'POST', input); break;
+      case 'chatCreateGroup': result = await request('/api/conversations/groups', 'POST', input); break;
+      case 'chatAddMembers': result = await request(`${thread}/members`, 'POST', { memberIds: input.memberIds }); break;
+      case 'chatLeaveGroup': result = await request(`${thread}/members/me`, 'DELETE'); break;
       case 'chatMessages': {
         const query = new URLSearchParams();
         if (input.before) query.set('before', String(input.before));
@@ -126,14 +134,14 @@ export class ChatService {
       case 'chatSend': {
         const { conversationId, ...body } = input;
         let invokeLucid = false;
-        if (hasLucidMention(String(input.content))) {
+        if (body.joinedVersion === undefined && hasLucidMention(String(input.content))) {
           const identity = parseChatResponse(z.object({ available: z.boolean() }), await request('/api/lucid/identity'));
           if (!identity.available) throw Error('Lucid is not available in chat yet. Your message has not been sent. Try again later.');
           invokeLucid = true;
         }
         result = await request(`/api/conversations/${conversationId}/messages`, 'POST', { ...body, invokeLucid }); break;
       }
-      case 'chatRead': result = await request(`${thread}/read`, 'POST', { upTo: input.upTo }); break;
+      case 'chatRead': result = await request(`${thread}/read-visible`, 'POST', { messageIds: input.messageIds }); break;
       case 'chatTyping': result = await request(`${thread}/typing`, 'POST'); break;
       case 'chatReceipts': result = await request(`${thread}/receipts`); break;
       case 'chatConnections': result = await request(`/api/connections${input.kind === 'accepted' ? '' : `/${input.kind}`}`); break;
@@ -141,6 +149,7 @@ export class ChatService {
       case 'chatAccept': result = await request(`/api/connections/${input.id}/accept`, 'POST'); break;
       case 'chatDecline': result = await request(`/api/connections/${input.id}/decline`, 'POST'); break;
       case 'chatRemove': result = await request(`/api/connections/${input.id}`, 'DELETE'); break;
+      case 'chatFindPerson': result = await request(person, 'GET', undefined, true); break;
       case 'chatProfile': {
         result = await request(person);
         if (input.id && parseChatResponse(PublicProfileSchema, result).id !== input.id) throw Error('This handle now belongs to someone else.');

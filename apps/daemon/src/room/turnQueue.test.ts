@@ -283,6 +283,25 @@ test('only a turn that has not started can be cancelled without a client', async
   }
 });
 
+test('a queued human instruction keeps its own turn after an automatic reply', async () => {
+  const f = fixture();
+  try {
+    const q = f.create(async () => assert.fail('must not join the linked reply'));
+    const reply = { ...request(), senderKind: 'agent' as const, agentContinuationOf: uuidv7() };
+    const human = request(reply.id);
+    const gate = deferred();
+    f.gates.set(reply.id, gate);
+    q.enqueue(reply);
+    q.enqueue(human);
+    await until(() => f.calls.length === 1);
+    await assert.rejects(q.control(human.id, 'steer', reply.id), /stay queued/);
+    assert.equal(q.draft(human.id).text, human.prompt);
+    gate.resolve();
+    await until(() => f.logs.read(human.id).terminated);
+    assert.deepEqual(f.calls.map(turn => [turn.id, turn.senderKind]), [[reply.id, 'agent'], [human.id, 'human']]);
+  } finally { f.close(); }
+});
+
 test('steering owns the queued message even when the active turn finishes before acknowledgement', async () => {
   const f = fixture();
   try {
@@ -830,4 +849,22 @@ test('removing the last queued message still sends the marker after the last fin
     await until(() => f.markers.length === 1);
     assert.equal(f.markers[0]!.resume, `session-${b.id}`);
   } finally { f.close(); }
+});
+
+test('a scheduled task can be cancelled while queued and keeps its saved assignment', async () => {
+  const f = fixture(), gate = deferred();
+  try {
+    const queue = f.create(), running = request();
+    const scheduled = { ...request(), senderKind: 'agent' as const, scheduledTaskId: uuidv7() };
+    f.gates.set(running.id, gate);
+    queue.enqueue(running);
+    queue.enqueue(scheduled);
+    await until(() => f.calls.length === 1);
+    assert.throws(() => queue.draft(scheduled.id), /saved assignment/);
+    await assert.rejects(queue.control(scheduled.id, 'steer', running.id), /separate turn/);
+    assert.equal(await queue.cancelUnstarted(scheduled.id), true);
+    gate.resolve();
+    await until(() => f.logs.read(running.id).terminated);
+    assert.equal(f.calls.length, 1);
+  } finally { gate.resolve(); f.close(); }
 });

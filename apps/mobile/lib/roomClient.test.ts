@@ -21,6 +21,39 @@ import { checkoutMessages, loadWorkspaceHistory } from './checkoutHistory';
 
 const NOOP: AskCallbacks = { onDelta: () => {}, onDone: () => {}, onError: () => {} };
 
+test('tagged Code turns carry the original source and workspace revision, and require reply support', async t => {
+  const { client, socket } = await makeClient();
+  t.after(() => client.close());
+  socket().open();
+  const before = socket().sent.length;
+  const reply: import('./codeMessageReply').CodeReplyDraft = {
+    scope: { account: 'account', computer: 'c1', repoId: 'repo', revision: '6' },
+    role: 'assistant', messageId: 'original:reply', excerpt: 'An earlier answer',
+    source: { version: 1, conversationId: 'main', kind: 'reply', messageId: 'original', revision: 'b'.repeat(64) },
+  };
+  const rejected = new Promise<string>(resolve =>
+    client.code('repo', 'Explain this', { ...NOOP, onError: resolve }, undefined, 'in-place',
+      undefined, undefined, undefined, undefined, undefined, undefined, reply));
+  assert.match(await rejected, /update Lucidity/);
+  assert.equal(socket().sent.length, before, 'a tagged reply never falls through as a plain prompt');
+
+  const presence = client.getComputerPresence()!;
+  socket().message({ ...presence, runtime: { ...presence.runtime, features: [...presence.runtime!.features, 'message-replies'] } });
+  client.code('repo', 'Explain this', NOOP, undefined, 'in-place', undefined, undefined, undefined, undefined, undefined, undefined, reply);
+  const main = JSON.parse(socket().sent.at(-1)!);
+  assert.deepEqual(main.replyTo, reply.source);
+  assert.equal(main.expectedConversationRevision, '6');
+  assert.equal(main.prompt, 'Explain this');
+  assert.equal(main.queue, true);
+  const workerId = '01900000-0000-7000-8000-000000000001';
+  const workerReply = { ...reply, scope: { ...reply.scope, workerId, revision: '0' } };
+  client.code('repo', 'Explain this', NOOP, undefined, undefined, undefined, undefined, workerId, undefined, undefined, undefined, workerReply);
+  const worker = JSON.parse(socket().sent.at(-1)!);
+  assert.equal(worker.workerId, workerId);
+  assert.deepEqual(worker.replyTo, reply.source);
+  assert.equal(worker.expectedConversationRevision, '0');
+});
+
 test('offline presence settles model reads without interrupting or replaying an agent turn', async t => {
   const { client, socket } = await makeClient();
   t.after(() => client.close()); socket().open();
@@ -81,6 +114,45 @@ test('provider accounts validate replies and block observer mutations', async t 
   await assert.rejects(invalid, /Update Lucidity/);
 });
 
+test('workspace shell operations read passively and send one revision-bound mutation from a controller', async t => {
+  const { client, socket } = await makeClient();
+  t.after(() => client.close());
+  socket().open();
+  const current = client.getComputerPresence()!;
+  const runtime = { ...current.runtime, features: [...current.runtime!.features, 'workspace-io', 'shell-commands', 'shell-receipts'] };
+  const scope = { repoId: 'repo', checkout: true };
+  const operation = { action: 'shellStart', id: '01900000-0000-7000-8000-000000000001', command: 'git status', expectedRevision: '4' } as const;
+  socket().message({ ...current, runtime, readOnly: true });
+  const listing = client.workspaceIO({ ...scope, operation: { action: 'shellList' } });
+  const read = JSON.parse(socket().sent.at(-1)!);
+  assert.equal(read.kind, 'workspace-io');
+  socket().message({ requestId: read.id, kind: 'workspace-io', result: [] });
+  assert.deepEqual(await listing, []);
+  const before = socket().sent.length;
+  await assert.rejects(client.workspaceIO({ ...scope, operation }), /Another device is in control/);
+  assert.equal(socket().sent.length, before);
+
+  socket().message({ ...current, runtime, readOnly: false, automaticControl: 1, controlRevision: 3 });
+  const start = client.workspaceIO({ ...scope, operation });
+  const frame = JSON.parse(socket().sent.at(-1)!);
+  assert.equal(frame.type, 'client_command');
+  assert.equal(frame.revision, 3);
+  assert.equal(frame.request.kind, 'workspace-io');
+  assert.deepEqual(frame.request.command, { ...scope, operation });
+  socket().message({ requestId: frame.request.id, kind: 'workspace-io', result: { id: operation.id } });
+  assert.deepEqual(await start, { id: operation.id });
+  const stop = client.workspaceIO({ ...scope, operation: { action: 'shellStop', id: operation.id } });
+  const stopping = JSON.parse(socket().sent.at(-1)!);
+  assert.deepEqual(stopping.request.command.operation, { action: 'shellStop', id: operation.id });
+  socket().message({ requestId: stopping.request.id, kind: 'workspace-io', result: null });
+  assert.equal(await stop, null);
+  const lost = client.workspaceIO({ ...scope, operation: { ...operation, id: '01900000-0000-7000-8000-000000000002' } });
+  const interrupted = assert.rejects(lost);
+  socket().drop();
+  await interrupted;
+  assert.equal(client.snapshot().pending, 0, 'shell recovery does not leave an agent history pull pending');
+});
+
 test('recall transports source availability and rejects malformed results', async t => {
   const { client, socket } = await makeClient();
   t.after(() => client.close());
@@ -130,6 +202,28 @@ test('automatic activity preserves the socket, refreshes passively and sends the
   client.noteBackground(); client.resumeForeground();
   assert.equal(sockets.length, 1); assert.equal(yields.at(-1), null);
   assert.equal(socket().sent.filter(frame => JSON.parse(frame).request?.id === requestId).length, 1);
+});
+
+test('an observing iPhone gets desktop navigation in a single list and ignores other computers’ pushes', async t => {
+  const { client, socket } = await makeClient();
+  t.after(() => client.close()); socket().open();
+  const current = client.getComputerPresence()!;
+  socket().message({ ...current, automaticControl: 1, controlRevision: 3, readOnly: true });
+  const pushes: string[][] = [];
+  client.subscribeWorkspaces(snapshot => pushes.push(snapshot.desktopOpenRepos!));
+  const start = socket().sent.length;
+  const listing = client.workspaces({ action: 'list' });
+  const [request] = socket().sent.slice(start).map(text => JSON.parse(text));
+  assert.deepEqual(request.command, { action: 'list' });
+  assert.equal(request.type, undefined);
+  const snapshot = { workers: [], scope: { repoIds: ['open', 'catalog'], revision: 1 }, desktopOpenRepos: ['open'] };
+  socket().message({ kind: 'workspaces', requestId: request.id, snapshot });
+  assert.deepEqual((await listing).desktopOpenRepos, ['open']);
+  const update = { ...snapshot, scope: { ...snapshot.scope, revision: 2 }, desktopOpenRepos: [] };
+  socket().message({ kind: 'workspace-update', computerId: 'other', snapshot: update });
+  socket().message({ kind: 'workspace-update', computerId: current.computer!.id, snapshot: update });
+  assert.deepEqual(pushes, [[]]);
+  assert.equal(socket().sent.length, start + 1);
 });
 
 test('remote Code receipts target their history and live replay does not lose intervening text', async t => {
@@ -347,6 +441,25 @@ class FakeSocket {
     this.onclose?.({ code });
   }
 }
+
+test('installation recognition uses a header on authenticated dials only', async () => {
+  const calls: { url: string; headers?: Record<string, string> }[] = [];
+  const proof = 'a'.repeat(64);
+  for (const token of ['test-token', null]) {
+    const client = new LucidRoomClient({ url: 'ws://fixture/api/room?role=phone&device=public-id',
+      getToken: async () => token, getInstallationProof: async () => proof,
+      socketFactory: (url, options) => {
+        calls.push({ url, headers: options?.headers });
+        return new FakeSocket() as unknown as WebSocket;
+      },
+    });
+    await client.connect();
+    client.close();
+  }
+  assert.equal(calls[0]?.headers?.['X-Lucidity-Installation-Proof'], proof);
+  assert.equal(calls[1]?.headers, undefined);
+  assert.ok(calls.every(call => !call.url.includes(proof)));
+});
 
 /** An in-memory recorder store so persistence is observable without expo-file-system. */
 function memStore() {

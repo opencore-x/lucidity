@@ -15,6 +15,7 @@ import { useComputerStore, useComputerAvailability } from '@/stores/computerStor
 import { useComputerDraftStore, restoreRejectedDraft } from '@/stores/computerDraftStore';
 import * as React from 'react';
 import { uuidv7 } from 'uuidv7';
+import { codeReplyProblem, type CodeReplyDraft } from '@/lib/codeMessageReply';
 import { trackDelivery, type Attempt, type DispatchContext, type OutboxItem } from '@/lib/outbox';
 import { useOutboxStore, isSaved } from '@/stores/outboxStore';
 import { useDecisionStore } from '@/stores/decisionStore';
@@ -38,6 +39,7 @@ import {
   type ProviderSwitchFields,
 } from '@/lib/roomClient';
 import { getDeviceId } from '@/lib/deviceId';
+import { getDeviceInstallationProof } from '@/lib/deviceInstallationProof';
 import { getControlDevice, currentControlDevice } from '@/lib/controlDevice';
 import { COMPUTER_RELEASE_ID } from '@/lib/computer-release';
 import { ComputerUpdateProvider } from './useComputerUpdates';
@@ -60,6 +62,10 @@ import {
 } from '@/lib/providerHandoff';
 
 export interface AskMessage {
+  replyTo?: import('@lucidity/shared').ConversationSource;
+  codeReply?: import('@/lib/codeMessageReply').CodeReplyDraft;
+  /** Daemon message-source ID. An empty value marks an unsaved projection. */
+  replySourceId?: string;
   /** A queue row for a message still saved on this phone. */
   outbox?: { failed?: boolean; unconfirmed?: boolean };
   /** Legacy linked replies have no trusted sender identity in their saved payload. */
@@ -267,6 +273,7 @@ function useLucidAskState() {
   // independent of whether they've chatted in them yet — so you can stack several repos
   // as tabs before coding in any. Persisted so the strip survives a relaunch.
   const [openRepos, setOpenRepos] = React.useState<string[]>([]);
+  const [closedDesktopRepos, setClosedDesktopRepos] = React.useState<Record<string, string[]>>({});
   const openReposRef = React.useRef(openRepos);
   openReposRef.current = openRepos;
   // The session the user is *currently looking at* (set by whichever screen is focused):
@@ -370,6 +377,7 @@ function useLucidAskState() {
     const client = new LucidRoomClient({
       url,
       getToken: () => getTokenRef.current(),
+      getInstallationProof: getDeviceInstallationProof,
       recorderStore: fileFlightRecorderStore(accountId), // durable ledger (#314); the client stays expo-agnostic
       onObservedEvent: (event, seq, scope) => {
         // Code history owns these receipts and subscribes to their saved output.
@@ -487,14 +495,13 @@ function useLucidAskState() {
         setActiveRepo(data.activeRepo ?? null);
         // Restore the open-tab strip; if an older save predates it, seed from any repo
         // sessions that still have history so past coding tabs reappear as tabs.
-        const seeded = data.openRepos?.length
-          ? data.openRepos
-          : Object.keys(healed).filter((k) => k !== CHAT_SESSION && healed[k]!.length);
+        const seeded = data.openRepos ?? Object.keys(healed).filter((k) => k !== CHAT_SESSION && healed[k]!.length);
         const withActive =
           data.activeRepo && !seeded.includes(data.activeRepo)
             ? [...seeded, data.activeRepo]
             : seeded;
         setOpenRepos(withActive);
+        setClosedDesktopRepos(data.closedDesktopRepos ?? {});
         setModes(data.modes ?? {});
         setTurnBranches(data.turnBranches ?? {});
         setCheckoutContexts(data.checkoutContexts ?? {});
@@ -512,10 +519,10 @@ function useLucidAskState() {
   React.useLayoutEffect(() => {
     persistRef.current = async (contexts) => {
       if (hydratedRef.current)
-        await saveSessions({ sessions: sessionsRef.current, sessionIds: sessionIdsRef.current, activeRepo, openRepos, modes, turnBranches,
+        await saveSessions({ sessions: sessionsRef.current, sessionIds: sessionIdsRef.current, activeRepo, openRepos, closedDesktopRepos, modes, turnBranches,
           checkoutContexts: contexts ?? checkoutContextsRef.current }, accountId ?? '');
     };
-  }, [sessions, sessionIds, activeRepo, openRepos, modes, turnBranches, checkoutContexts, accountId]);
+  }, [sessions, sessionIds, activeRepo, openRepos, closedDesktopRepos, modes, turnBranches, checkoutContexts, accountId]);
   const receiptKey = perf.time('receiptKey', () =>
     Object.values(sessions)
       .flatMap((messages) =>
@@ -533,11 +540,11 @@ function useLucidAskState() {
   React.useEffect(() => {
     if (!hydratedRef.current) return;
     const t = setTimeout(
-      () => void saveSessions({ sessions, sessionIds, activeRepo, openRepos, modes, turnBranches, checkoutContexts }, accountId ?? ''),
+      () => void saveSessions({ sessions, sessionIds, activeRepo, openRepos, closedDesktopRepos, modes, turnBranches, checkoutContexts }, accountId ?? ''),
       600
     );
     return () => clearTimeout(t);
-  }, [sessions, sessionIds, activeRepo, openRepos, modes, turnBranches, checkoutContexts, accountId]);
+  }, [sessions, sessionIds, activeRepo, openRepos, closedDesktopRepos, modes, turnBranches, checkoutContexts, accountId]);
 
   // Mark a session as the one being viewed (or null when nothing specific is). Opening
   // a session clears its attention dot. Called by each screen on focus / view change.
@@ -557,10 +564,16 @@ function useLucidAskState() {
   // wheel picker and by a fresh clone — both should stack a tab, not replace one.
   const openRepo = React.useCallback((id: string) => {
     if (!id) return;
+    const computer = useComputerStore.getState();
+    const computerId = computer.presence?.computer?.id;
+    if (computerId && computer.account === accountId) setClosedDesktopRepos(previous => {
+      if (!previous[computerId]?.includes(id)) return previous;
+      return { ...previous, [computerId]: previous[computerId].filter(repoId => repoId !== id) };
+    });
     setOpenRepos((prev) => (prev.includes(id) ? prev : [...prev, id]));
     setActiveRepo(id);
     setFocusNonce((n) => n + 1); // signal the Code tab to close the wheel and show this chat
-  }, []);
+  }, [accountId]);
 
   /**
    * Where `repoId`'s turns actually run: its own setting, else the global default (#121).
@@ -833,7 +846,7 @@ function useLucidAskState() {
   const runTurn = React.useCallback(
     (session: string, userLabel: string, invoke: TurnInvoke, userImages?: import('@/lib/videoTypes').AttachmentEcho[], handoffContext?: string,
       /** A saved message being sent. Bubbles from an earlier attempt are replaced. */
-      saved?: { id: string; context?: DispatchContext }) => {
+      saved?: { id: string; context?: DispatchContext }, reply?: CodeReplyDraft) => {
       const userId = `u-${nextStamp()}`;
       const lucidId = `l-${nextStamp()}`;
       const history = (sessionsRef.current[session] ?? []).filter((m) => !saved || m.requestId !== saved.id);
@@ -868,6 +881,7 @@ function useLucidAskState() {
               role: 'user',
               text: userLabel,
               requestId,
+              ...(reply ? { replyTo: reply.source, codeReply: reply } : {}),
               ...(handoffContext ? { handoffContext } : {}),
               ...(userImages?.length ? { images: userImages } : {}),
             },
@@ -1039,9 +1053,10 @@ function useLucidAskState() {
   const dispatchCode = React.useCallback(
     (repoId: string, text: string, expectedBranch: string | undefined, images: ComposerImage[] | undefined,
       saved?: { item: OutboxItem; settle: (attempt: Attempt) => void; mode?: WorkspaceMode }) => {
+      const reply = saved?.item.codeReply;
       const { wire, echo } = splitImages(images);
       const sent = saved?.item.sent;
-      const mode: WorkspaceMode = sent?.mode ?? saved?.mode ?? modeFor(repoId);
+      const mode: WorkspaceMode = reply ? 'in-place' : sent?.mode ?? saved?.mode ?? modeFor(repoId);
       const branch = sent ? sent.expectedBranch : expectedBranch;
       if (saved) clientRef.current!.forget(saved.item.id);
       runTurn(
@@ -1053,7 +1068,7 @@ function useLucidAskState() {
           let callbacks: AskCallbacks = {
             ...cb,
             onError: (m, seq, errorCode, failure) => {
-              if (errorCode !== 'interrupted_unknown') restoreRejectedDraft(`code:${repoId}`, { text, images }, accountId);
+              if (errorCode !== 'interrupted_unknown') restoreRejectedDraft(`code:${repoId}`, { text, images, codeReply: reply }, accountId);
               refreshRepos();
               cb.onError(m, seq, errorCode, failure);
             },
@@ -1083,12 +1098,14 @@ function useLucidAskState() {
             undefined,
             context.afterRequestId,
             context.switchTo,
-            saved?.item.id
+            saved?.item.id,
+            reply
           );
         },
         echo,
         undefined,
-        saved && { id: saved.item.id, context: sent }
+        saved && { id: saved.item.id, context: sent },
+        reply
       );
     },
     [runTurn, modeFor, refreshRepos, discardTurn, accountId]
@@ -1099,28 +1116,37 @@ function useLucidAskState() {
   // the user, so the daemon can refuse a turn aimed at a branch that has since moved.
   // `later` says why the composer could not finish the attachments now.
   const code = React.useCallback(
-    (repoId: string, prompt: string, expectedBranch?: string, images?: ComposerImage[], later?: string) => {
+    (repoId: string, prompt: string, expectedBranch?: string, images?: ComposerImage[], later?: string, reply?: CodeReplyDraft) => {
       const client = clientRef.current;
       const p = prompt.trim();
-      if (!client || (!p && !images?.length) || !repoId) return;
+      if (!client || (!p && !images?.length) || !repoId) return reply ? false : undefined;
       if (mainClearing.current.has(repoId)) {
-        restoreRejectedDraft(`code:${repoId}`, { text: p, images }, accountId);
+        restoreRejectedDraft(`code:${repoId}`, { text: p, images, codeReply: reply }, accountId);
         Alert.alert('Clearing conversation', 'Wait for the computer to confirm before sending.');
-        return;
+        return reply ? false : undefined;
       }
       const available = client.availability('code', providerFor(repoId));
       const computerId = useComputerStore.getState().presence?.computer?.id;
+      const checkout = checkoutContextsRef.current[repoId];
+      const problem = codeReplyProblem(reply, accountId && computerId && checkout?.computerId === computerId
+        ? { account: accountId, computer: computerId, repoId, revision: checkout.revision } : undefined, p,
+        client.availability('message-replies', undefined, true).canSend);
+      if (problem) {
+        restoreRejectedDraft(`code:${repoId}`, { text: p, images, codeReply: reply }, accountId);
+        Alert.alert('Reply unavailable', problem);
+        return false;
+      }
       const item: OutboxItem | undefined = computerId
-        ? { id: uuidv7(), key: `code:${repoId}`, computerId, text: p, images, branch: expectedBranch, createdAt: Date.now() }
+        ? { id: uuidv7(), key: `code:${repoId}`, computerId, text: p, images, codeReply: reply, branch: expectedBranch, createdAt: Date.now() }
         : undefined;
       if (item && (later || queuesFor(available) || outbox.holds(item.key))) {
         useOutboxStore.getState().add({ ...item, note: later });
         return;
       }
       if (!available.canSend) {
-        restoreRejectedDraft(`code:${repoId}`, { text: p, images }, accountId);
+        restoreRejectedDraft(`code:${repoId}`, { text: p, images, codeReply: reply }, accountId);
         Alert.alert(available.title, available.detail);
-        return;
+        return reply ? false : undefined;
       }
       if (!item) dispatchCode(repoId, p, expectedBranch, images);
       else outbox.submit(item, () => new Promise((settle) => dispatchCode(repoId, p, expectedBranch, images, { item, settle })));
@@ -1136,13 +1162,27 @@ function useLucidAskState() {
       const msgs = sessionsRef.current[session] ?? [];
       const idx = msgs.findIndex((m) => m.id === lucidId);
       if (idx < 1 || !canResendTurn(msgs[idx])) return;
-      const userMessage = msgs
+      const userMessage = (msgs[idx]?.requestId && msgs.find(m => m.role === 'user' && m.requestId === msgs[idx]?.requestId)) || msgs
         .slice(0, idx)
         .reverse()
         .find((m) => m.role === 'user');
       const prompt = userMessage?.text;
-      if (userMessage?.images?.some(image => image.video || image.file)) {
-        void restoreVideoDraft(`code:${session}`, prompt ?? '', userMessage.images);
+      const checkout = checkoutContextsRef.current[session];
+      const source = userMessage?.replyTo;
+      const reply = userMessage?.codeReply ?? (source && accountId && checkout ? {
+        source, messageId: source.messageId, excerpt: '', role: source.kind === 'reply' ? 'assistant' as const : 'user' as const,
+        scope: { account: accountId, computer: checkout.computerId, repoId: session, revision: checkout.revision },
+      } : undefined);
+      if (source && !reply) {
+        Alert.alert('Reply unavailable', 'Reconnect to the original conversation before retrying.');
+        return;
+      }
+      if (reply && userMessage?.attachments?.length && !userMessage.images?.length) {
+        Alert.alert('Attachments unavailable for retry', 'Select Reply again and reattach the files before sending.');
+        return;
+      }
+      if (userMessage?.images?.some(image => reply || image.video || image.file)) {
+        void restoreVideoDraft(`code:${session}`, prompt ?? '', userMessage.images, reply);
         return;
       }
       if (!prompt) return;
@@ -1155,9 +1195,9 @@ function useLucidAskState() {
         ),
       }));
       if (session === CHAT_SESSION) return ask(prompt, { context: userMessage?.handoffContext });
-      else code(session, prompt);
+      else code(session, prompt, undefined, undefined, undefined, reply);
     },
-    [ask, code]
+    [ask, code, accountId]
   );
 
   /**
@@ -1235,6 +1275,11 @@ function useLucidAskState() {
   // on screen, fall back to another open coding session; if none remain, go to null so
   // the repo wheel takes over. The in-flight turn, if any, finishes on the Mac untouched.
   const closeSession = React.useCallback((key: string) => {
+    const computer = useComputerStore.getState();
+    const computerId = computer.presence?.computer?.id;
+    if (computerId && computer.account === accountId) setClosedDesktopRepos(previous => ({
+      ...previous, [computerId]: [...new Set([...(previous[computerId] ?? []), key])],
+    }));
     setActiveRepo((cur) => {
       if (cur !== key) return cur;
       // Fall back to the neighbouring open tab; null (→ wheel) when it was the last.
@@ -1260,7 +1305,7 @@ function useLucidAskState() {
       next.delete(key);
       return next;
     });
-  }, []);
+  }, [accountId]);
 
   // A fresh thread drops local continuity. Already accepted work keeps its daemon-owned
   // dependencies and finishes before later work in the same checkout.
@@ -1581,6 +1626,11 @@ function useLucidAskState() {
     if (repos.find((r) => r.id === repoId)?.allowInPlace === false)
       return { state: 'failed', note: 'This computer only allows work in worktrees.' };
     await prepareMainCheckout(repoId);
+    const checkout = checkoutContextsRef.current[repoId];
+    const replyProblem = codeReplyProblem(item.codeReply, accountId && checkout && checkout.computerId === item.computerId
+      ? { account: accountId, computer: item.computerId, repoId, revision: checkout.revision } : undefined,
+      item.text, true);
+    if (replyProblem) return { state: 'failed', note: replyProblem };
     const images = await uploadSaved(item);
     const latest = useOutboxStore.getState().items.find((saved) => saved.id === item.id);
     if (!latest || !clientRef.current) return { state: 'waiting' };
@@ -1621,6 +1671,7 @@ function useLucidAskState() {
       setActiveRepo,
       focusNonce,
       openRepos,
+      closedDesktopRepos: historyComputer ? closedDesktopRepos[historyComputer] : undefined,
       openRepo,
       needsAttention,
       hydrated,
@@ -1667,6 +1718,8 @@ function useLucidAskState() {
       activeRepo,
       focusNonce,
       openRepos,
+      closedDesktopRepos,
+      historyComputer,
       openRepo,
       needsAttention,
       hydrated,

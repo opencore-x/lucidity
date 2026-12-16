@@ -22,6 +22,11 @@ export interface ConnectionView {
   device?: import('@lucidity/shared').ControlDeviceProfile & { id: string };
 }
 export type Provider = 'claude' | 'codex';
+export interface SubscriptionUsage {
+  scope: number;
+  sections: (import('@lucidity/shared').UsageSection & { provider: Provider; canRead: boolean; checked: boolean })[];
+  notice?: string;
+}
 export type ApprovalMode = 'auto' | 'default';
 export type TurnStatus =
   | 'idle'
@@ -53,6 +58,7 @@ export interface Message {
   decisions?: import('@lucidity/shared').DecisionSet[];
   shell?: ShellCommand;
   fileNames?: string[];
+  agentReport?: { label: string; body: string };
   agentHandoff?: import('@lucidity/shared').AgentHandoff;
   /** An agent message injected into a running turn rather than run as its own. */
   steered?: boolean;
@@ -99,6 +105,7 @@ export interface Workspace {
   queueChecking?: boolean;
   canPauseQueue?: boolean;
   status: TurnStatus;
+  completedTurnId?: string;
   providerTurnFailed?: boolean;
   activity?: string;
   error?: string;
@@ -123,7 +130,7 @@ export interface Workspace {
   canEditQueued?: boolean;
   composerNotice?: string;
   toolsAvailable?: boolean;
-  messageRepliesAvailable?: boolean;
+  messageReplyAvailability?: import('./messageReplyAvailability.js').MessageReplyAvailability;
   imagePreviewsAvailable?: boolean;
   shellCommandsAvailable?: boolean;
   canStopShell?: boolean;
@@ -145,6 +152,10 @@ export interface Snapshot {
   version: 1;
   revision?: number;
   workReady?: boolean;
+  attachmentReconnect?: number;
+  restoringWorkspaces?: boolean;
+  desktopNavigation?: { accountId: string; computerId: string; connection: number };
+  usage?: SubscriptionUsage;
   workspaces: Workspace[];
   activeId?: string;
   approvals: Approval[];
@@ -173,8 +184,11 @@ export interface Changes {
   ahead?: number;
   behind?: number;
   files: Change[];
+  committed?: { base: string; files: Change[] };
+  committedError?: string;
 }
 export interface FileDiff {
+  committed?: boolean;
   path: string;
   before: string;
   after: string;
@@ -189,13 +203,15 @@ export type RepositoryFolderScan = {
   folders: { name: string; path: string }[];
 } & ({ status: 'scanning' } | { status: 'complete'; count: number } | { status: 'failed'; message: string });
 export interface Requests extends ChatRequests, TaskRequests, NotesRequests, ComputerSettingsRequests, PeopleRequests, RepositoryRequestMethods {
+  publishDesktopNavigation: { input: NonNullable<Snapshot['desktopNavigation']> & { openRepos: string[] }; output: void };
   automationJobs: { input: void; output: import('./automations.js').AutomationJobRow[] };
   webhookAutomations: { input: void; output: import('./automations.js').WebhookRow[] };
-  automationChatSend: { input: { scope: string; id: string; text: string; resume?: string; model?: import('@lucidity/shared').WorkspaceModelPreferences }; output: void };
+  automationChatSend: { input: { scope: string; id: string; text: string; resume?: string; model?: import('@lucidity/shared').WorkspaceModelPreferences; webhook?: import('./automations.js').WebhookChatContext }; output: void };
   automationChatWatch: { input: { scope: string; id: string; seq: number }; output: void };
   automationChatApprove: { input: { scope: string; id: string; approvalId: string; allow: boolean }; output: void };
   automationChatStop: { input: { scope: string; id: string }; output: void };
   prepareChatAttachment: { input: { workspaceId: string; requestId: string; attachment: import('@lucidity/shared').ChatAttachment }; output: string };
+  loadChatImage: { input: Requests['prepareChatAttachment']['input']; output: import('./chatImageDownload.js').ChatImageDownload };
   saveChatAttachment: { input: { workspaceId: string; requestId: string; attachment: import('@lucidity/shared').ChatAttachment }; output: void };
   readChatAttachment: { input: { workspaceId: string; command: import('@lucidity/shared').AttachmentReadCommand }; output: import('@lucidity/shared').AttachmentReadResult };
   addRepositoryFolders: { input: void; output: { id: string; path: string }[] | null };
@@ -203,6 +219,7 @@ export interface Requests extends ChatRequests, TaskRequests, NotesRequests, Com
   stageDocument: { input: { workspaceId: string; command: import('./documentTypes.js').DocumentStageCommand }; output: { fileId: string; document?: import('./documentTypes.js').UploadedDocument } };
   prepareImages: { input: { workspaceId: string; images: HarnessImage[] }; output: void };
   providerMcpStatus: { input: { workspaceId: string; refresh?: boolean }; output: import('@lucidity/shared').AgentMcpServer[] };
+  readUsage: { input: { scope: number; refresh?: boolean }; output: void };
   notificationHealth: { input: void; output: { available: boolean; issue?: 'daemon_updating' } };
   updateWorktreePlan: { input: { workspaceId: string; update: import('@lucidity/shared').PlanUpdate }; output: import('@lucidity/shared').WorktreePlan };
   conversationOverview: { input: { workspaceId: string; retry?: boolean }; output: ConversationOverviewState };
@@ -227,7 +244,7 @@ export interface Requests extends ChatRequests, TaskRequests, NotesRequests, Com
   listDevices: { input: void; output: import('@lucidity/shared').DeviceList };
   renameAccountDevice: { input: { id: string; name: string }; output: void };
   removeAccountDevice: { input: { id: string }; output: void };
-  reviewDevices: { input: { through: string }; output: void };
+  reviewDevices: { input: { through: string; accountId?: string }; output: void };
   renameDevice: { input: { name: string }; output: ConnectionView };
   commit: {
     input: { workspaceId: string; message: string; files: string[] };
@@ -293,7 +310,8 @@ export interface Requests extends ChatRequests, TaskRequests, NotesRequests, Com
     output: SaveResult;
   };
   changes: { input: { workspaceId: string }; output: Changes };
-  diff: { input: { workspaceId: string; path: string }; output: FileDiff };
+  diff: { input: { workspaceId: string; path: string; committed?: boolean }; output: FileDiff };
+  workspaceSettings: { input: { workspaceId: string }; output: Workspace };
   settings: {
     input: {
       workspaceId: string;

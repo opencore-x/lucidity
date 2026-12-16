@@ -260,6 +260,7 @@ export async function apiClient<T>(path: string, options?: RequestInit): Promise
   const url = new URL(path, 'https://preview.invalid');
   let result: unknown;
   if (url.pathname === '/api/users/me') result = me;
+  else if (method === 'GET' && /^\/api\/task-agent-runs\/task\/[^/]+$/.test(url.pathname)) result = null;
   else if (url.pathname === '/api/goals') result = { goals, refreshedAt: new Date().toISOString() };
   else if (/^\/api\/goals\/[^/]+\/links$/.test(url.pathname)) {
     const detail = goals.find((item) => item.goal.id === url.pathname.split('/')[3]);

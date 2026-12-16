@@ -1,15 +1,16 @@
 import { worktreeActivity } from '@/lib/worktree-sync';
+import { desktopWorkspaceRepos, worktreeDisplayName, type WorkspaceMenuProps } from '@/lib/worktree-menu';
 import { useAuth } from '@clerk/clerk-expo';
 import { usePendingCodingActivityStore } from '@/stores/pendingCodingActivityStore';
 import { activityLinkMatches } from '@/lib/codingActivity/link';
 import { viewCodingConversation } from '@/lib/codingProgressNotification';
 import { stoppableTurn } from '@/lib/chat-transcript';
 import * as React from 'react';
-import { Alert, Keyboard, View } from 'react-native';
+import { Alert, Keyboard, Platform, View } from 'react-native';
 import { sessionProvider, type WorkspaceMode } from '@lucidity/shared';
 import { Stack, useFocusEffect, useRouter, useLocalSearchParams } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { WorkspaceMenu } from '@/components/native/WorkspaceMenu';
+import { StandaloneWorkspaceMenu, WorkspaceMenu } from '@/components/native/WorkspaceMenu';
 import { pendingSwitch } from '@/lib/providerHandoff';
 import { ChatBeam } from '@/components/native/ChatBeam';
 import { ChatGlow } from '@/components/native/ChatGlow';
@@ -52,12 +53,16 @@ import { useColorScheme, useThemeColors } from '@/hooks/useColorScheme';
 import { COLORS } from '@/lib/theme';
 import type { ComposerImage } from '@/lib/imageAttachments';
 import { layout } from '@/lib/layout';
-import { restoreRejectedDraft } from '@/stores/computerDraftStore';
+import { restoreRejectedDraft, useComputerDraftStore } from '@/stores/computerDraftStore';
 import { useChromeInsets } from '@/components/tabbar/chrome';
 import { useLucid, EMPTY_MESSAGES } from '@/hooks/useLucidAsk';
 import { useVoiceInput } from '@/hooks/useVoiceInput';
 import { useSpeakReply } from '@/hooks/useSpeakReply';
 import { stopAloud } from '@/lib/voice/tts/speaker';
+import { useShellCommands } from '@/hooks/useShellCommands';
+import { useCodeMessageReply } from '@/hooks/useCodeMessageReply';
+import type { CodeReplyDraft } from '@/lib/codeMessageReply';
+import { shellDraftCommand } from '@/lib/shellCommands';
 
 const NEW_REPO = '__new__';
 // Stable empty roster so the board doesn't re-render whenever a worktree changes while no repo is open.
@@ -97,6 +102,7 @@ export default function CodeScreen() {
     prepareMainCheckout,
     activeRepo,
     openRepos,
+    closedDesktopRepos,
     focusNonce,
     openRepo,
     needsAttention,
@@ -217,10 +223,25 @@ export default function CodeScreen() {
     if (!activeRepo) return EMPTY_WORKERS;
     const scoped: Record<string, WorkerLane> = {};
     for (const [id, w] of Object.entries(worktrees.state.workers)) {
-      if (w.repoId === activeRepo) scoped[id] = w;
+      if (w.repoId === activeRepo && (!w.computerId || w.computerId === computerId)) scoped[id] = w;
     }
     return scoped;
-  }, [worktrees.state.workers, activeRepo]);
+  }, [worktrees.state.workers, activeRepo, computerId]);
+  const menuRepos = React.useMemo(() => {
+    const desktop = new Set(desktopWorkspaceRepos(worktrees.state.desktopNavigation,
+      computerAccount === activityAccount ? computerId : undefined, closedDesktopRepos));
+    const workers = new Map<string, WorkerLane[]>();
+    for (const lane of Object.values(worktrees.state.workers)) {
+      if (lane.computerId !== computerId || lane.archived || !desktop.has(lane.repoId)) continue;
+      const repoWorkers = workers.get(lane.repoId) ?? [];
+      repoWorkers.push(lane);
+      workers.set(lane.repoId, repoWorkers);
+    }
+    const ids = [...new Set([...openRepos, ...desktop])];
+    const labels = ids.map(shortRepo);
+    return ids.map((id, index) => ({ id, label: labels.indexOf(labels[index]!) === labels.lastIndexOf(labels[index]!) ? labels[index]! : id,
+      desktopWorktrees: workers.get(id) }));
+  }, [worktrees.state.desktopNavigation, worktrees.state.workers, computerAccount, activityAccount, computerId, closedDesktopRepos, openRepos]);
   const hasOpenWorktrees = Object.values(boardWorkers).some((lane) => !lane.archived);
 
   const [showWheel, setShowWheel] = React.useState(false);
@@ -334,18 +355,30 @@ export default function CodeScreen() {
       mainError ?? 'This computer allows work in isolated worktrees. Create one from the workspace menu.',
   } : undefined;
   const submit = React.useCallback(
-    (prompt: string, images?: ComposerImage[], later?: string) => {
-      if (!activeRepo) return;
-      if (workerId) { worktrees.sendToWorker(activeRepo, workerId, prompt, undefined, images, later); return; }
+    (prompt: string, images?: ComposerImage[], later?: string, reply?: CodeReplyDraft) => {
+      if (!activeRepo) return false;
+      if (!reply && useComputerDraftStore.getState().drafts[draftKey]?.codeReply) {
+        Alert.alert('Reply from the composer', 'Send your tagged reply from the composer, or remove the reference.');
+        return false;
+      }
+      if (Platform.OS === 'ios' && shellDraftCommand(prompt) !== undefined) {
+        Alert.alert('Shell command', 'Enter the command in the composer and choose Run command.');
+        return;
+      }
+      if (workerId) {
+        const request = worktrees.sendToWorker(activeRepo, workerId, prompt, undefined, images, later, reply);
+        if (reply && !request) return false;
+        return;
+      }
       if (inPlace === 'denied') {
-        restoreRejectedDraft(`code:${activeRepo}`, { text: prompt, images });
+        restoreRejectedDraft(`code:${activeRepo}`, { text: prompt, images, codeReply: reply });
         Alert.alert('Main checkout', 'This computer allows work in isolated worktrees. Create one from the workspace menu.');
         return;
       }
       // A checkout that is not ready yet is prepared again when the queued message sends.
-      code(activeRepo, prompt, activeRow?.branch, images, later ?? (mainReady ? undefined : mainError ?? 'Preparing Main checkout…'));
+      return code(activeRepo, prompt, activeRow?.branch, images, later ?? (mainReady ? undefined : mainError ?? 'Preparing Main checkout…'), reply);
     },
-    [activeRepo, workerId, worktrees.sendToWorker, mainReady, inPlace, mainError, code, activeRow],
+    [activeRepo, workerId, worktrees.sendToWorker, mainReady, inPlace, mainError, code, activeRow, draftKey],
   );
 
   // Voice (#290/#291): mirror the Lucid tab — one mic in the composer, no mode toggle. Talk → the
@@ -360,6 +393,25 @@ export default function CodeScreen() {
       return () => setFocused(false);
     }, []),
   );
+  const checkout = activeRepo ? checkoutContexts[activeRepo] : undefined;
+  const workspaceTarget = activeRepo && computerId
+    ? workerId
+      // Registered worktree IDs have a fixed editor revision. Main's revision can change on clear.
+      ? worker?.computerId === computerId && worker.repoId === activeRepo && worker.registered && !worker.archived
+        ? { repoId: activeRepo, workerId, revision: '0' }
+        : undefined
+      : checkout?.computerId === computerId ? { repoId: activeRepo, revision: checkout.revision } : undefined
+    : undefined;
+  const shell = useShellCommands({
+    enabled: Platform.OS === 'ios' && focused && !!activityAccount && activityAccount === computerAccount,
+    target: workspaceTarget,
+    writable: !!workspaceTarget && !archiving && !preparing &&
+      (workerId ? worker?.setupState === 'ready' && !worker.setup : mainReady && inPlace === 'allowed'),
+    label: workerId ? worker?.shortName ?? worker?.title ?? 'this worktree' : 'Main',
+  });
+  const codeReply = useCodeMessageReply(draftKey, workspaceTarget && activityAccount && activityAccount === computerAccount && computerId
+    ? { ...workspaceTarget, account: activityAccount, computer: computerId }
+    : undefined);
   const speakNextRef = React.useRef(false);
   const speak = useSpeakReply({ messages, shouldSpeakRef: speakNextRef });
   const voiceInput = useVoiceInput({
@@ -398,6 +450,29 @@ export default function CodeScreen() {
     leaveConversation();
     worktrees.createWorker(activeRepo);
   };
+  const workspaceMenu: WorkspaceMenuProps = {
+    restoring: worktrees.restoringWorkspaces,
+    repoId: activeRepo ?? undefined,
+    repoLabel: activeRepo ? shortRepo(activeRepo) : undefined,
+    selectedWorker: workerId,
+    workers: Object.values(boardWorkers),
+    onMain: () => openWorker(null),
+    onWorker: openWorker,
+    onNewWorker: newWorker,
+    repos: menuRepos,
+    attention: attentionList,
+    onRepo: switchRepo,
+    onRepoWorkspace: (repoId, workerId) => {
+      const current = useComputerStore.getState();
+      if (current.account !== activityAccount || current.presence?.computer?.id !== computerId) return;
+      worktrees.selectWorktree(repoId, workerId);
+      switchRepo(repoId);
+    },
+    onChooseRepo: () => {
+      leaveConversation();
+      setShowWheel(true);
+    },
+  };
 
   // While focused with a repo open the user is viewing it — clears its attention dot;
   // re-runs when the open repo changes. null off-tab, and on the wheel only when it's the root
@@ -426,19 +501,15 @@ export default function CodeScreen() {
       <Stack.Screen
         options={{
           title: activeRepo ? shortRepo(activeRepo) : 'Code',
-          // Two-line title. Under the short repo name sits the workspace this session runs in —
-          // the branch Lucid commits onto (#121). That's worth more of the subtitle than the
-          // owner half of the id, which this line used to spend itself on. It only *reports*:
-          // a nav title view can't receive taps, so the switcher lives in the session menu.
-          // No repo open → plain "Code", no subtitle.
+          // The header identifies the same workspace as the switcher.
           headerTitle: () => (
             <HeaderTitle
               title={activeRepo ? shortRepo(activeRepo) : 'Code'}
               subtitle={
                 activeRepo
-                  ? worker
-                    ? worker.shortName ?? worker.title
-                    : `Main${!workerId && activeRow?.branch ? ` · ${activeRow.branch}` : ''}`
+                  ? workerId
+                    ? worktreeDisplayName(worker)
+                    : `Main${activeRow?.branch ? ` · ${activeRow.branch}` : ''}`
                   : null
               }
               scheme={scheme}
@@ -489,6 +560,8 @@ export default function CodeScreen() {
             }
             composerRole="code"
             messages={messages}
+            codeReply={codeReply}
+            shell={Platform.OS === 'ios' && activeRepo ? shell : undefined}
             emptyHint=""
             emptyTip={emptyNote ? undefined : workerId
               ? 'Ask Lucid to review your changes'
@@ -554,22 +627,7 @@ export default function CodeScreen() {
                 // them while it is tucked away. Keep them unwrapped so both layouts can arrange
                 // the individual menus.
                 <>
-                  <WorkspaceMenu
-                    repoId={activeRepo}
-                    repoLabel={shortRepo(activeRepo)}
-                    selectedWorker={workerId}
-                    workers={Object.values(boardWorkers)}
-                    onMain={() => openWorker(null)}
-                    onWorker={openWorker}
-                    onNewWorker={newWorker}
-                    repos={openRepos.map((id) => ({ id, label: shortRepo(id) }))}
-                    attention={attentionList}
-                    onRepo={switchRepo}
-                    onChooseRepo={() => {
-                      leaveConversation();
-                      setShowWheel(true);
-                    }}
-                  />
+                  <WorkspaceMenu {...workspaceMenu} />
                   <SessionActionsMenu
                     closeLabel={workerId ? 'Archive' : 'Close'}
                     machine={machine}
@@ -659,6 +717,11 @@ export default function CodeScreen() {
           }}
           onClose={() => setShowWheel(false)}
         />
+      ) : null}
+      {wheelVisible && !activeRepo && (menuRepos.length > 0 || worktrees.restoringWorkspaces) ? (
+        <View style={{ position: 'absolute', right: 20, bottom: insets.bottom + chrome.bottom + 52, zIndex: 3 }}>
+          <StandaloneWorkspaceMenu {...workspaceMenu} />
+        </View>
       ) : null}
       <CloneRepoSheet
         visible={cloneOpen}

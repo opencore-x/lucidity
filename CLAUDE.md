@@ -2,6 +2,11 @@
 
 ## Development and release workflow
 
+Every PR needs a `Fallback cleanup:` line with Lucidity task IDs or `none`.
+Before merging a temporary compatibility fallback, verify its cleanup ticket and
+removal condition. Review open tickets at every release. Follow the
+[compatibility policy](docs/development-workflow.md#compatibility-fallbacks).
+
 Do not use GitHub-hosted macOS runners. Mac builds run locally on the Mac mini;
 Actions jobs target only `[self-hosted, macOS, ARM64, lucidity-mac-mini]`, with no
 hosted fallback. Keep required native checks intact. See the runner policy in
@@ -32,10 +37,8 @@ Request npm account authentication only for initial trust setup or a confirmed
 package-settings repair, following the runbook; do not recreate validated trust
 or add a stored npm token to work around an expired local session.
 
-When acting as an orchestrator for worktree agents, or when briefing one, read
-[.lucidity/orchestration.md](.lucidity/orchestration.md) first. Product-level
-files that are safe to share live in `.lucidity/`; per-tool config stays in
-`.claude/` and `.agents/`.
+Before delegating work or running heavy jobs, read the
+[project constraints](docs/development-workflow.md#local-builds-and-worker-prs).
 
 Play tester administration also has an existing CLI: `pnpm play:testers`. The same automation handoff records its login setup and successful live test.
 

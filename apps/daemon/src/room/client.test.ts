@@ -1547,6 +1547,23 @@ test('room cancellation remains available while an update waits for turn teardow
 });
 
 
+test('steering into a linked reply returns the safe queue fallback receipt without delivering input', async () => {
+  const logs = tmpStore();
+  const { deps, sent } = harness({}, logs);
+  const target = { id: rid(1495), senderKind: 'agent' as const, kind: 'code' as const, repoId: 'repo',
+    workerId: rid(1496), mode: 'worktree' as const, prompt: 'Worker replied', agentContinuationOf: rid(1494), stream: true };
+  logs.runtime.accept(target);
+  let calls = 0;
+  deps.controls = new AgentControls([{ name: 'fixture', run: async () => assert.fail(), steer: async () => { calls++; } }]);
+  const request = { id: rid(1497), kind: 'steer', targetId: target.id, prompt: 'Delegate another task' };
+  for (let i = 0; i < 2; i++) {
+    await dispatchRequest(JSON.stringify(request), deps);
+    assert.deepEqual(sent.at(-1), { kind: 'control', requestId: request.id, accepted: false,
+      message: 'This turn cannot accept a correction now. Queue a new message instead.' });
+  }
+  assert.equal(calls, 0);
+});
+
 test('image steering survives wire parsing and delivery retries without duplicate input', async () => {
   const logs = tmpStore();
   const { deps, sent } = harness({}, logs);
@@ -1629,6 +1646,36 @@ test('accepted requests bind their uploads, carry references, and serve bound re
   assert.equal(slice.kind, 'attachment-read');
   assert.equal(Buffer.from(slice.result.base64, 'base64').toString(), '-1.4 ');
   assert.equal(slice.result.eof, false);
+  const peerId = rid(1780);
+  let available = true;
+  const deliveries: string[] = [];
+  deps.attachmentPeers = {
+    async answer(id, computer, offer) {
+      assert.deepEqual([id, computer, offer], [peerId, 'mac', 'offer']);
+      return 'answer';
+    },
+    send(peer, id, base64) {
+      assert.equal(peer, peerId);
+      if (!available) return false;
+      deliveries.push(Buffer.from(base64, 'base64').toString());
+      return true;
+    },
+  };
+  await dispatchRequest(JSON.stringify({ id: peerId, kind: 'attachment-peer', computerId: 'mac', offer: 'offer' }), deps);
+  assert.equal((sent.at(-1) as any).answer, 'answer');
+  const peerRead = (id: number, requestId: string) => dispatchRequest(JSON.stringify({
+    id: rid(id), kind: 'attachment-read', peerId, command: { attachmentId: metadata.fileId, requestId, offset: 4, length: 5 },
+  }), deps);
+  await peerRead(1781, request.id);
+  assert.equal((sent.at(-1) as any).direct, true);
+  assert.equal((sent.at(-1) as any).result.base64, '');
+  assert.deepEqual(deliveries, ['-1.4 ']);
+  await peerRead(1782, rid(1799));
+  assert.match((sent.at(-1) as any).message, /not part/);
+  available = false;
+  await peerRead(1783, request.id);
+  assert.deepEqual(sent.at(-1), { ...slice, requestId: rid(1783) });
+  available = true;
   await read(1704, rid(1799), 0, 5);
   assert.match((sent.at(-1) as any).message, /not part/, 'another request id opens nothing');
   await dispatchRequest(JSON.stringify({ id: rid(1705), kind: 'attachment-delete', command: { attachmentId: metadata.fileId, requestId: request.id } }), deps);
@@ -1636,6 +1683,9 @@ test('accepted requests bind their uploads, carry references, and serve bound re
   assert.equal(removed.kind, 'attachment-delete');
   assert.equal(removed.attachment.deleted, true);
   assert.equal(logs.runtime.attachments(request.id)[0]!.deleted, true, 'history references carry the tombstone');
+  await peerRead(1784, request.id);
+  assert.deepEqual(deliveries, ['-1.4 '], 'unrelated and deleted turns never reach the peer');
+  assert.match((sent.at(-1) as any).message, /deleted/);
   await read(1706, request.id, 0, 5);
   assert.match((sent.at(-1) as any).message, /deleted/);
   sent.length = 0;

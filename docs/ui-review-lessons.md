@@ -688,6 +688,8 @@ React's `autoFocus` can run while a dialog is still hidden. For Quick Open, focu
 
 Backdrop dismissal must check both where the pointer press starts and where the click ends. A dialog's own padding is not backdrop, and dragging from its contents onto the backdrop must not close it. Exercise actual pointer input and verify that dismissal returns focus to the opener.
 
+Keep a picker dialog mounted when switching steps so Back and Escape can restore the earlier search. Test a delayed handle lookup against a newer query, and keep group creation reachable while the contacts list scrolls at enlarged zoom.
+
 ## Route desktop shortcuts through native menus
 
 Electron's `close` menu role binds ⌘W to the window, which reached Lucidity's quit path. Define Close Tab explicitly in the native menu and route it to the active view. Keep dialog dismissal ahead of workspace actions and retain unsaved buffers when closing files. Test both renderer key input and actual native menu actions in Electron; a browser-only check cannot detect a conflicting native menu role. Scope Save and Search to the visible Code, Tasks or Notes mode.
@@ -732,6 +734,10 @@ Native checks must wait for the exact message's transition and inspect both
 working and failure states above the composer at enlarged zoom.
 
 The 19 November desktop Chat review caught history loading that doubled the browser's scroll adjustment and jumped toward the latest messages. Preserve both scroll height and scroll position before loading an older page, then restore their delta after rendering and disable automatic scroll anchoring for that container. A hidden, unfocused or scrolled-up thread must not clear incoming unread counts. The production-renderer [chat acceptance check](../apps/desktop/scripts/chat-check.mjs) verifies those states alongside account switching, private replies and the retained Code/Tasks drafts. Check the real toolbar and composer at narrow widths and enlarged app zoom; a correct split view alone does not prove the entire window fits. Use native Electron zoom for the final check; CSS body zoom does not change viewport units the same way. The [native keyboard fixture](../apps/desktop/scripts/keyboard-fixture.mjs) checks the production preload/menu, Chat keyboard input and composer bounds at 100% and 130%.
+
+Seen receipts must acknowledge the exact incoming messages that were visible in the foreground. Check an earlier skipped message after acknowledging a later visible message, with the window scrolled, a dialog covering the thread, or the app in the background. On mobile, check the visible area between the navigation header and the keyboard or floating composer. Exercise receipt retries after scrolling away and keep each group member's unread count independent.
+
+Validate saved group drafts, quotes and send retries against the current membership before showing or sending them. Exercise restarting a closed client after leaving or rejoining on another device, and finish an old quote request after membership changes.
 
 The 21 November onboarding review found a full-window screen collapsing to content height because its ancestor had no explicit height. Use fixed insets for first-run screens outside the workbench, and verify both tall and compact window bounds. The [onboarding browser check](../apps/desktop/scripts/onboarding-check.mjs) checks those bounds alongside local/remote selection and reconnect behavior.
 
@@ -781,6 +787,13 @@ zoom and keyboard events, not just CSS scaling. The Tasks Electron fixture cover
 wide/narrow/short windows, drafts, conflicts, permissions and account switching.
 Its optional baseline comparison checks unchanged sidebar markup, computed styles
 and bounds; rendered captures remain synthetic-account evidence.
+
+The 15 December desktop Tasks review caught the shared Chat detail width still
+capping the Task workspace panel even though the surrounding split expanded.
+Measure the rendered panes at a genuinely wide viewport. Also measure the
+reading column and a long edited description separately. The pane can grow
+while the text keeps a comfortable measure, and the description should scroll
+with the document.
 
 The integration review also caught sidebar navigation updating an invisible list
 while the previous task remained selected. Every sidebar destination must dismiss

@@ -45,6 +45,7 @@ interface RoomPeers {
    *  basis for telling "my own stale socket is reconnecting" apart from "a second device
    *  wants in" — see {@link RoomRegistry.join}. Absent for peers that send no id. */
   devices?: Partial<Record<Role, string>>;
+  principals?: Partial<Record<Role, string>>;
   profiles?: Map<string, ControlDeviceProfile>;
   controlRevision?: number;
   lastInputAt?: number;
@@ -57,6 +58,8 @@ export interface JoinOptions {
   machine?: string;
   /** Stable per-install id. The phone sends one; the daemon doesn't. */
   deviceId?: string;
+  /** Set by the authenticator. A copied device ID cannot claim another sign-in's control. */
+  principal?: string;
   /** "The human is on THIS device now" — take the room from whoever holds it. */
   takeover?: boolean;
   observe?: boolean;
@@ -171,6 +174,7 @@ interface Turn {
 
 export class RoomRegistry {
   private readonly automatic = new WeakSet<PeerSocket>();
+  private readonly socketPrincipals = new WeakMap<PeerSocket, string>();
 
   automaticControl(socket: PeerSocket): boolean { return this.automatic.has(socket); }
 
@@ -198,6 +202,7 @@ export class RoomRegistry {
     observers.delete(socket);
     r.phone = socket;
     (r.devices ??= {}).phone = id;
+    (r.principals ??= {}).phone = this.socketPrincipals.get(socket);
     r.foreground = true;
     r.controlRevision = (r.controlRevision ?? 0) + 1;
     r.lastInputAt = this.now();
@@ -259,9 +264,8 @@ export class RoomRegistry {
    * (#221). `takeover` is the newcomer saying the human is HERE now — it restores
    * last-writer-wins for that one dial, which is what the phone's "Use here" sends.
    *
-   * A device id on only one side proves nothing (an older build, or the daemon, sends none), so
-   * that case stays last-writer-wins: better a rare storm than locking someone out of their own
-   * room. The loser is always told in-band before its socket closes; close codes alone don't
+   * The signed-in principal must still match for silent replacement. Older clients without
+   * an installation ID can reconnect within the same sign-in. Close codes alone don't
    * survive the trip (the phone usually observes 1005).
    */
   join(
@@ -273,16 +277,19 @@ export class RoomRegistry {
     const r = this.room(userId);
     const existing = r[role];
     const incumbentDevice = r.devices?.[role];
-    const otherDevice = !!opts.deviceId && !!incumbentDevice && opts.deviceId !== incumbentDevice;
+    const incumbentPrincipal = r.principals?.[role];
+    const otherDevice = (!!incumbentPrincipal && opts.principal !== incumbentPrincipal) ||
+      (!!opts.deviceId && !!incumbentDevice && opts.deviceId !== incumbentDevice);
+    if (opts.principal) this.socketPrincipals.set(socket, opts.principal);
     if (role === 'phone' && opts.automaticControl && opts.deviceId) {
       this.automatic.add(socket);
       const observers = this.observers.get(userId) ?? new Map<PeerSocket, string | undefined>();
       this.observers.set(userId, observers);
       // Replace only this installation's retired connection, never a different device.
-      for (const [peer, id] of observers) if (id === opts.deviceId) {
+      for (const [peer, id] of observers) if (id === opts.deviceId && opts.principal === this.socketPrincipals.get(peer)) {
         observers.delete(peer); peer.close(4409, 'replaced by a newer connection');
       }
-      if (r.phone && incumbentDevice === opts.deviceId) {
+      if (r.phone && !otherDevice && incumbentDevice === opts.deviceId) {
         const previous = r.phone;
         r.phone = socket;
         previous.close(4409, 'replaced by a newer connection');
@@ -327,6 +334,7 @@ export class RoomRegistry {
       }
     }
     r[role] = socket;
+    (r.principals ??= {})[role] = opts.principal;
     if (opts.deviceId) (r.devices ??= {})[role] = opts.deviceId;
     else delete r.devices?.[role];
     if (role === 'daemon') r.daemonMachine = opts.machine?.trim() || undefined;
@@ -376,6 +384,7 @@ export class RoomRegistry {
       // observer can steal control simply by reconnecting before the phone.
       if (role === 'daemon') {
         delete r.devices?.daemon;
+        delete r.principals?.daemon;
         delete r.daemonMachine;
       }
     }
@@ -391,6 +400,11 @@ export class RoomRegistry {
 
   device(userId: string, role: Role): string | undefined {
     return this.rooms.get(userId)?.devices?.[role];
+  }
+
+  controllerPrincipal(userId: string): string | undefined {
+    const phone = this.peer(userId, 'phone');
+    return phone ? this.socketPrincipals.get(phone) : undefined;
   }
 
   isObserver(userId: string, socket: PeerSocket): boolean {

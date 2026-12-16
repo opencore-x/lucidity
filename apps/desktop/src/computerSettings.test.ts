@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { ComputerSettingsService, type ComputerSettingsState } from './computerSettings.js';
 import type { WorkbenchConnection } from './workbench.js';
-import type { DaemonConfigView, HarnessRequestInput, HarnessResponse } from '@lucidity/shared';
+import { DEFAULT_MODEL_LOADOUTS, type DaemonConfigView, type HarnessRequestInput, type HarnessResponse } from '@lucidity/shared';
 
 function fixture() {
   let config: DaemonConfigView = {
@@ -17,11 +17,16 @@ function fixture() {
   const calls: HarnessRequestInput[] = [];
   let beforeReply: (() => void) | undefined;
   let error: string | undefined;
+  let dropLoadouts = false;
   const connection = { view: { auth: 'signed-in', account: { id: 'account' }, connected: true, workReady: true,
     presence: { daemonConnected: true, readOnly: false, computer: { id: 'computer' } } },
     client: { async request(input: HarnessRequestInput) {
       calls.push(input);
-      if (input.kind === 'setConfig') config = { ...config, ...input.patch, capabilities: { ...config.capabilities, ...input.patch.capabilities } };
+      if (input.kind === 'setConfig') {
+        const patch = { ...input.patch };
+        if (dropLoadouts) delete patch.modelLoadouts;
+        config = { ...config, ...patch, capabilities: { ...config.capabilities, ...patch.capabilities } };
+      }
       beforeReply?.();
       if (input.kind === 'provider-accounts') return { requestId: input.id, kind: 'provider-accounts', accounts: { revision: 0, accounts: [], routing: { defaults: { claude: 'current', codex: 'current' }, rules: [] }, logins: [], secret: 'must-not-leave-main' } };
       if (input.kind === 'models') return { requestId: input.id, kind: 'models', provider: input.provider, models: [{ id: 'discovered', label: 'Discovered model', efforts: ['high'] }] };
@@ -30,6 +35,7 @@ function fixture() {
     } },
   };
   return { calls, connection, service: new ComputerSettingsService(connection as unknown as WorkbenchConnection),
+    dropLoadouts() { dropLoadouts = true; },
     get config() { return structuredClone(config); }, change: (patch: Partial<DaemonConfigView>) => { config = { ...config, ...patch }; },
     beforeReply: (fn: () => void) => { beforeReply = fn; }, fail: (message: string) => { error = message; } };
 }
@@ -111,4 +117,21 @@ test('discovers provider models without requiring an open conversation', async (
   const f = fixture(); f.connection.view.presence.readOnly = true;
   const models = await f.service.call('computerModels', { computerId: 'computer', provider: 'codex' });
   assert.deepEqual(models, [{ id: 'discovered', label: 'Discovered model', efforts: ['high'] }]);
+});
+
+test('round-trips loadout writes and detects stale or silently dropped changes', async () => {
+  const f = fixture();
+  f.change({ modelLoadouts: DEFAULT_MODEL_LOADOUTS });
+  const expected = f.config;
+  const modelLoadouts = { ...DEFAULT_MODEL_LOADOUTS, code: [...DEFAULT_MODEL_LOADOUTS.code].reverse() };
+  const args = { computerId: 'computer', expected, patch: { modelLoadouts }, restart: false };
+  f.dropLoadouts();
+  await assert.rejects(f.service.call('saveComputerSettings', args), /loadout was not saved/);
+  f.change({ modelLoadouts });
+  await assert.rejects(f.service.call('saveComputerSettings', args), /another device/);
+
+  const current = fixture();
+  current.change({ modelLoadouts: DEFAULT_MODEL_LOADOUTS });
+  const result = await current.service.call('saveComputerSettings', args) as ComputerSettingsState;
+  assert.deepEqual(result.config.modelLoadouts, modelLoadouts);
 });

@@ -8,9 +8,13 @@ struct ComposerKeyboardModifier: ViewModifier {
   var onSubmit: () -> Void = {}
   var onSteer: () -> Void = {}
   var onKeepFocus: () -> Void = {}
+  var shellPrefix = false
   @State private var state = ComposerKeyboardState()
   func body(content: Content) -> some View {
-    content.onKeyPress(phases: [.down, .repeat, .up]) { press in
+    content.background {
+      if shellPrefix { ComposerShellPrefix().allowsHitTesting(false).accessibilityHidden(true) }
+    }
+    .onKeyPress(phases: [.down, .repeat, .up]) { press in
       // Hardware keyboards may report Return, line feed, or keypad Enter.
       guard ["\r", "\n", "\u{3}"].contains(String(press.key.character)) else { return .ignored }
       if press.phase == .up {
@@ -34,7 +38,7 @@ struct ComposerKeyboardModifier: ViewModifier {
     }
     .onSubmit {
       if state.insertingNewline { onKeepFocus() }
-      else { onSubmit() }
+      else if !shellPrefix || !ComposerNewlineRequest.hasMarkedText() { onSubmit() }
     }
   }
 }
@@ -44,6 +48,7 @@ struct ComposerKeyboardModifier: ViewModifier {
 final class ComposerNewlineRequest: NSObject {
   var inserted = false
   var newline = true
+  var marked = false
 
   @MainActor static func insert(newline: Bool) -> Bool {
     let request = ComposerNewlineRequest()
@@ -53,14 +58,22 @@ final class ComposerNewlineRequest: NSObject {
     )
     return request.inserted
   }
+
+  @MainActor static func hasMarkedText() -> Bool {
+    let request = ComposerNewlineRequest()
+    request.newline = false
+    UIApplication.shared.sendAction(
+      #selector(UIResponder.lucidityInsertComposerNewline(_:)), to: nil, from: request, for: nil
+    )
+    return request.marked
+  }
 }
 
 extension UIResponder {
   @objc fileprivate func lucidityInsertComposerNewline(_ request: ComposerNewlineRequest) {
-    guard let input = self as? UITextInput,
-      input.markedTextRange == nil,
-      let selection = input.selectedTextRange
-    else { return }
+    guard let input = self as? UITextInput else { return }
+    request.marked = input.markedTextRange != nil
+    guard !request.marked, let selection = input.selectedTextRange else { return }
     if request.newline {
       input.replace(selection, withText: "\n")
       // UITextInput replacement is a programmatic edit. Explicitly notify the owning binding:

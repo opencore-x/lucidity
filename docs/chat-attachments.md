@@ -2,11 +2,11 @@
 
 Contract and implementation notes for the daemon-owned attachment store and its mobile/desktop clients. Everything under **Protocol** is the wire and type contract; the file layout and retention rules describe the daemon. Earlier behaviour (iCloud `Artifacts/`, the seven-day `files/` cache, `artifact` events) is replaced, not migrated: old chat attachments stay where they were and are not readable through the new commands.
 
-**What changes.** Every file, photo or video a person attaches in Code or Ask, and every file an agent delivers with `attach_file`, lands in one account-scoped store on the paired computer: `~/.lucidity/attachments/<accountHash>/`. Accepted content stays until someone deletes it. Only abandoned uploads and unreferenced imports expire. Clients hold references (`ChatAttachment`) in history and read bytes on demand, in bounded chunks, either over the relay or over the daemon's loopback route when they run on the same computer. Notes and Journal are untouched; `attach_file` no longer writes into the Notes vault.
+**What changes.** Every file, photo or video a person attaches in Code or Ask, and every file an agent delivers with `attach_file`, lands in one account-scoped store on the paired computer: `~/.lucidity/attachments/<accountHash>/`. Accepted content stays until someone deletes it. Only abandoned uploads and unreferenced imports expire. Clients hold references (`ChatAttachment`) in history and read bytes on demand, in bounded chunks, using the relay, a direct desktop WebRTC data channel, or the daemon's loopback route on the same computer. Notes and Journal are untouched; `attach_file` no longer writes into the Notes vault.
 
 ## Protocol
 
-All schemas live in `packages/shared/src/chatAttachments.ts` and `packages/shared/src/fileUploads.ts`, exported from `@lucidity/shared`. The daemon advertises the whole feature set as one runtime feature, `chat-attachments`. A client that does not see it must keep today's behaviour (192 KiB chunks, one in flight, no reads).
+The attachment schemas live in `packages/shared/src/chatAttachments.ts` and `packages/shared/src/fileUploads.ts`. Room envelopes and peer signaling live in `packages/shared/src/schemas/harness.ts`. The daemon advertises the base feature as `chat-attachments` and direct desktop reads separately as `attachment-peer`. A client that does not see it must keep today's behaviour (192 KiB chunks, one in flight, no reads).
 
 ### The reference
 
@@ -45,7 +45,7 @@ Durability is unchanged where it matters: a finished upload is verified against 
 
 The same `fileId` is the attachment `id`. Clients upload while composing and reference the ids later in `uploadedImages` and `uploadedFiles` (Code and Ask).
 
-### Reading (relay `attachment-read`, loopback `/attachments/read`)
+### Reading (room `attachment-read`, loopback `/attachments/read`)
 
 ```ts
 request:  { id, kind: 'attachment-read', command: { attachmentId: string; requestId: string; offset: number; length: number } }
@@ -53,6 +53,36 @@ response: { kind: 'attachment-read', requestId, result: { attachment: ChatAttach
 ```
 
 `requestId` is the retained turn the attachment belongs to: the Code or Ask request it was attached to, or the turn whose agent produced it. The daemon refuses a read unless that request exists in its runtime store and the attachment's reference list names it. There is no lookup by id or hash alone. `length` is at most `ATTACHMENT_READ_CHUNK_BYTES` (1 MiB); `eof` is true when `offset + bytes` reaches `size`. Reads are allowed for observing devices, like `message-image`. Reading a deleted attachment fails with the tombstone in the message; the reference itself is still in history with `deleted: true`.
+
+### Direct desktop downloads
+
+The desktop checks its verified cache first. For uncached reads the route depends on the devices.
+
+| Situation | How the bytes travel |
+| --- | --- |
+| Desktop and daemon on the same computer | Existing authenticated loopback HTTP, with relay recovery |
+| Two computers with a reachable IPv4 UDP path | Binary WebRTC data channel, including on the same LAN |
+| No compatible peer, blocked UDP or failed negotiation | Existing WebSocket attachment read through the API |
+
+The room connection remains necessary for uncached downloads. It carries signaling, authorization, range requests, metadata and acknowledgements even when file bytes travel directly. A relay outage pauses new reads. This feature does not change mobile transfers, uploads, commands or chat streaming.
+
+**Setup and privacy.** The API must recognize the new signaling request and the paired daemon must advertise `attachment-peer`. The desktop initiates negotiation when a download starts. On macOS the app may request local network access. Denying access leaves the relay available. The relay sees ICE candidates (including local addresses), temporary ICE credentials and DTLS fingerprints. Keep signaling payloads out of logs. Neither device opens the daemon's loopback HTTP server to the network.
+
+By default the peers advertise IPv4 host candidates and contact no external STUN service. Routable networks, including a shared LAN, can work directly. For NAT traversal, set `LUCIDITY_ATTACHMENT_STUN=stun:your-host.example:3478` in each process environment using an approved STUN server. That server learns the public endpoint. Symmetric NAT, denied local network access or blocked UDP may still require the relay. There is no TURN dependency. The same WebRTC negotiation covers LAN and routed connections.
+
+**Protocol.** The desktop sends `{ id, kind: 'attachment-peer', computerId, offer }` in its authenticated room. The daemon verifies its computer ID and replies with `{ requestId, kind: 'attachment-peer', answer }`. Both sides restrict the description to one ordered data channel. The offer ID becomes the peer ID for this daemon socket. Idle channels expire after 60 seconds. Disconnecting closes the channel.
+
+Each ordinary `attachment-read` can include a top-level `peerId`. The daemon performs the same retained-turn, ownership, range and deletion checks before sending anything. The data channel accepts no file commands. The daemon sends frames of up to 32 KiB of binary payload prefixed with the 36 ASCII bytes of the read request UUID. A room reply with `direct: true` and an empty `result.base64` identifies this route. Otherwise the normal reply contains the bytes. The client correlates concurrent reads by UUID and checks the complete file digest before publishing it to the cache.
+
+**Recovery.** Negotiation has a 2.5 second budget. If direct bytes fail to arrive within eight seconds of starting a read, the desktop requests that range through the relay. A failed direct path gets a one-minute cooldown. The relay is a permanent route. A refused attachment read still fails.
+
+**Verification.** After installing dependencies and building the shared package, run the following in `apps/desktop` on a machine with an active IPv4 interface.
+
+```sh
+LUCIDITY_TEST_WEBRTC=1 node --import tsx --test src/peerAttachments.test.ts src/localAttachments.test.ts src/chatAttachments.test.ts
+```
+
+The opt-in test opens two real WebRTC peers on the test host with simulated room signaling. For two-device acceptance, use a fresh attachment on a separate paired computer, inspect only the direct flag and byte counts, then repeat with UDP blocked and a new uncached file. Compare SHA-256 digests. Test on a routed network separately from LAN. Confirm an unrelated turn and a deleted attachment cannot be read on either route.
 
 ### Deleting (relay `attachment-delete`)
 
@@ -130,7 +160,7 @@ History references live in `runtime.sqlite`, which retains frames. The JSONL tur
 
 ## Out of scope
 
-Person-to-person messages stay text only. Inline `images` and `files` in a request (the legacy base64 fields) still work for the model but are not stored as attachments; clients should upload instead. No cloud replica, no public URL, no cross-computer fetch: a client offline from the computer shows what it cached.
+Person-to-person messages stay text only. Inline `images` and `files` in a request (the legacy base64 fields) still work for the model but are not stored as attachments; clients should upload instead. There is no cloud replica or public URL. A disconnected client can show only what it cached from the selected computer.
 
 ## Client behaviour and verification
 
@@ -138,6 +168,6 @@ Person-to-person messages stay text only. Inline `images` and `files` in a reque
 - Desktop uses the local routes only for the selected computer after the relay proves the account. Messages, control and history still use the relay. Photos and documents negotiate bounded relay batches (up to four 1 MiB chunks); local HTTP uses one chunk at a time to preserve ordering.
 - Mobile and desktop verify downloaded bytes against the attachment's SHA-256 before publishing a cache entry. Their cache identities include account, computer, turn and attachment. Concurrent opens share one download; a tombstone revokes a cached entry and blocks a late download from recreating it.
 - Mobile keeps up to 512 MiB of completed cached files, desktop up to 1 GiB, evicting older copies. Eviction never deletes the daemon's durable original. Cached files remain usable when the computer is offline; an uncached file waits for that computer to return.
-- Desktop supports thumbnail hover and click-to-open images, video/PDF viewing and saving files. Mobile supports tap-to-open images, video playback and document sharing. Agent screenshot handoffs preserve original image indexes when another image is deleted.
+- Desktop Code automatically downloads up to two visible images at a time. It retries temporary failures on reconnect and resumes from completed chunks in the same session while the partial file remains cached. Image errors offer inline Retry. Desktop supports thumbnail hover and click-to-open images, video/PDF viewing and saving files. Mobile supports tap-to-open images, video playback and document sharing. Agent screenshot handoffs preserve original image indexes when another image is deleted.
 
 Local verification on 22 November 2026 covered mobile typechecking and targeted tests, desktop typechecking/build/browser interactions, and daemon/runtime/MCP/relay checks. `node --import tsx --test scripts/local-attachments-check.mjs` from `apps/desktop` exercises the actual local HTTP route, desktop upload/download and cached reopening after its isolated daemon stops. No installed daemon was restarted and no mobile build or publication was performed. Native iPhone/iPad and Windows acceptance remains outstanding, including device switching, video/PDF opening and offline cache behaviour.

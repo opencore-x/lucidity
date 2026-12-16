@@ -9,7 +9,8 @@ export interface PersistedSessions {
   sessions: Record<string, AskMessage[]>;
   sessionIds: Record<string, string>; // Lucid session key → Claude Code session id (for --resume)
   activeRepo: string | null; // the Code tab's last-open repo (null = the repo wheel is showing)
-  openRepos: string[]; // the Code tab's open-tab strip, in order
+  openRepos?: string[]; // the Code tab's open-tab strip, in order
+  closedDesktopRepos?: Record<string, string[]>; // Mobile Close wins on that computer until explicitly reopened.
   /** Repo id → where its turns run (#121). Sticky: you pick once per repo. Absent → worktree.
    *  Lives on the phone; the daemon holds no per-repo mode, only its `allowInPlace` veto. */
   modes: Record<string, WorkspaceMode>;
@@ -26,7 +27,8 @@ function cache(accountId: string) {
     sessions: parsed.sessions,
     sessionIds: parsed.sessionIds ?? {},
     activeRepo: parsed.activeRepo ?? null,
-    openRepos: parsed.openRepos ?? [],
+    openRepos: parsed.openRepos,
+    closedDesktopRepos: parsed.closedDesktopRepos,
     modes: parsed.modes ?? {},
     turnBranches: parsed.turnBranches ?? {},
     checkoutContexts: parsed.checkoutContexts ?? {},

@@ -160,6 +160,10 @@ try {
     await until(() => evaluate(`(() => { const button = ${match}; if (!button) return false; button.click(); return true; })()`));
   };
   const mode = label => evaluate(`([...document.querySelectorAll('.mode-switcher button')].find(b=>b.querySelector('span')?.textContent===${JSON.stringify(label)})).click()`);
+  const press = async (key, windowsVirtualKeyCode) => {
+    await call('Input.dispatchKeyEvent', { type: 'keyDown', key, windowsVirtualKeyCode });
+    await call('Input.dispatchKeyEvent', { type: 'keyUp', key, windowsVirtualKeyCode });
+  };
   const waitFor = selector => until(() => evaluate(`Boolean(document.querySelector(${JSON.stringify(selector)}))`));
   const screenshot = async name => { const result = await call('Page.captureScreenshot'); await writeFile(path.join(output, `${name}.png`), Buffer.from(result.data, 'base64')); };
   await call('Emulation.setDeviceMetricsOverride', { width: 1440, height: 960, deviceScaleFactor: 1, mobile: false });
@@ -170,7 +174,8 @@ try {
   await text('.composer-editor', 'Keep this Code draft');
   const composerStyle = `(() => { const style = getComputedStyle(document.querySelector('.composer-input')); return [style.borderRadius, style.backgroundImage, style.boxShadow]; })()`;
   const codeComposerStyle = await evaluate(composerStyle);
-  await mode('Tasks'); await waitFor('.task-row'); await text('[aria-label="New task"]', 'Keep this task draft');
+  await mode('Tasks'); await waitFor('.task-row'); await button('New task');
+  await text('[aria-label="New task"]', 'Keep this task draft');
   await mode('Chat');
   assert.equal(await evaluate(`document.querySelector('.chat-welcome').textContent`), 'New chat');
   await text('[aria-label="Search conversations"]', 'no matching person');
@@ -179,9 +184,22 @@ try {
   await until(() => evaluate(`document.querySelectorAll('.chat-conversation').length === 2`));
   assert.equal(await evaluate(`document.activeElement === document.querySelector('[aria-label="Search conversations"]')`), true);
   await screenshot('chat-empty');
-  await click('.chat-welcome button'); await waitFor('dialog'); await click('dialog [aria-label="Close dialog"]');
+  const newChatSearch = '#new-chat-search';
+  await click('.chat-welcome button'); await waitFor('.new-chat-results [data-chat-result]');
+  await until(() => evaluate(`document.activeElement.matches(${JSON.stringify(newChatSearch)})`));
+  await screenshot('new-chat-direct');
+  await text(newChatSearch, 'Taylor C');
+  await until(() => evaluate(`document.querySelectorAll('.new-chat-results [data-chat-result]').length === 1`));
+  await press('ArrowDown', 40);
+  assert.ok(await evaluate(`document.activeElement.textContent.includes('Taylor Chen')`));
+  await press('ArrowUp', 38);
+  assert.ok(await evaluate(`document.activeElement.matches(${JSON.stringify(newChatSearch)})`));
+  await press('Escape', 27);
+  await until(() => evaluate(`!document.querySelector('.new-chat-dialog') && document.activeElement.matches('.chat-welcome button')`));
   chat.holdPrivate();
-  await click('.chat-conversation'); await waitFor('.chat-message');
+  await click('.chat-welcome button'); await waitFor('.new-chat-results [data-chat-result]');
+  await text(newChatSearch, '@SAM'); await press('Enter', 13);
+  await waitFor('.chat-message');
   await until(() => chat.reads > 0);
   await until(() => evaluate(`!document.querySelector('.chat-thread .chat-error')`));
   assert.equal(await evaluate(`document.querySelectorAll('.chat-message').length`), 50);
@@ -276,7 +294,7 @@ try {
   await button('Retry send'); await until(() => evaluate(`!document.querySelector('.chat-outgoing')`));
   assert.equal(chat.history.filter(row => row.content === 'A reliable message').length, 1);
   const sentMessage = chat.history.find(row => row.content === 'A reliable message'); chat.read(sentMessage.id);
-  await until(() => evaluate(`document.querySelector('[data-message-id="${sentMessage.id}"]')?.textContent.includes('Read')`));
+  await until(() => evaluate(`document.querySelector('[data-message-id="${sentMessage.id}"]')?.textContent.includes('Seen')`));
   chat.typing(); await until(() => evaluate(`document.querySelector('.chat-typing')?.textContent.includes('Sam Rivera is typing')`));
   await until(() => evaluate(`document.querySelector('.chat-typing')?.textContent === ''`));
   await click(`[data-message-id="${chat.quoted.id}"] [aria-label^="Reply to"]`);
@@ -306,10 +324,10 @@ try {
   await button('Load earlier messages'); await until(() => evaluate(`document.querySelectorAll('.chat-message').length > ${historyAnchor.count}`));
   const restoredTop = await evaluate(`document.querySelector('[data-message-id="${historyAnchor.id}"]').getBoundingClientRect().top`);
   assert.ok(Math.abs(restoredTop - historyAnchor.top) < 2, `history anchor moved from ${historyAnchor.top} to ${restoredTop}`);
-  const beforeIncoming = chat.reads; const incoming = chat.incoming('A new message while you read history.');
+  const incoming = chat.incoming('A new message while you read history.');
   await until(() => evaluate(`!!document.querySelector('[data-message-id="${incoming.id}"]')`));
-  await new Promise(resolve => setTimeout(resolve, 1700)); assert.equal(chat.reads, beforeIncoming, 'reading history does not clear a new message');
-  await button('Latest messages'); await until(() => chat.reads > beforeIncoming);
+  await new Promise(resolve => setTimeout(resolve, 1700)); assert.equal(chat.visibleReads.has(incoming.id), false, 'reading history does not clear a new message');
+  await button('Latest messages'); await until(() => chat.visibleReads.has(incoming.id));
   const historyTop = `document.querySelector('.chat-history').scrollTop`;
   await call('Input.dispatchMouseEvent', { type: 'mouseWheel', ...historyPoint, deltaX: 0, deltaY: -500 });
   await until(() => evaluate(`${historyTop} < document.querySelector('.chat-history').scrollHeight - document.querySelector('.chat-history').clientHeight - 200`));
@@ -344,7 +362,25 @@ try {
   await click('[aria-label="Close profile"]'); await button('Profile'); await button('Message');
   await until(() => evaluate(`!document.querySelector('.chat-profile-panel')`));
   await click('[aria-label="New chat"]'); await button('Accept'); await until(() => chat.connections.find(row => row.user.id === chat.dana.id).status === 'accepted');
-  await text('#chat-find-handle', '@sam'); await button('Find'); await until(() => evaluate(`document.querySelector('.chat-profile-panel')?.textContent.includes('Shared projects')`));
+  chat.holdPerson();
+  await text(newChatSearch, '@averyr');
+  await until(() => chat.calls.some(row => row.path === '/api/users/by-handle/averyr'));
+  await text(newChatSearch, '@missingperson');
+  await until(() => evaluate(`document.querySelector('.new-chat-results [role="status"]')?.textContent === 'No matching people.'`));
+  chat.fail(true); await text(newChatSearch, '@caseym');
+  await until(() => evaluate(`document.querySelector('.new-chat-results [role="alert"]')?.textContent.includes('interrupted')`));
+  chat.fail(false); await button('Retry search');
+  await until(() => evaluate(`document.querySelector('.new-chat-results [data-chat-result]')?.textContent.includes('Casey Morgan-Washington')`));
+  chat.releasePerson();
+  await new Promise(resolve => setTimeout(resolve, 120));
+  assert.equal(await evaluate(`document.querySelector('.new-chat-results').textContent.includes('Avery Rhodes')`), false, 'late lookups cannot replace the current result');
+  await screenshot('new-chat-search');
+  assert.ok(await evaluate(`(() => { const results = document.querySelector('.new-chat-results'); return results.scrollWidth <= results.clientWidth; })()`), 'a long name wraps inside the search results');
+  assert.ok(await evaluate(`document.activeElement.matches(${JSON.stringify(newChatSearch)})`), 'retry restores search focus');
+  await press('Enter', 13);
+  await until(() => evaluate(`document.querySelector('.chat-profile-panel')?.textContent.includes('Casey Morgan-Washington')`));
+  await button('Connect');
+  await until(() => evaluate(`document.querySelector('.chat-profile-panel')?.textContent.includes('Cancel pending request')`));
   await click('[aria-label="Close profile"]');
   await text('.chat-composer textarea', 'Saved for later');
   await call('Page.reload'); await waitFor('.chat-conversation'); await click('.chat-conversation');
@@ -368,6 +404,109 @@ try {
   chat.fail(true); await click('[aria-label="Refresh conversations"]'); await until(() => evaluate(`document.querySelector('.chat-sidebar .chat-error')?.textContent.includes('interrupted')`));
   chat.fail(false); await click('[aria-label="Refresh conversations"]'); await until(() => evaluate(`!document.querySelector('.chat-sidebar .chat-error')`));
   await click('[aria-label="Back to conversations"]');
+  await call('Emulation.setDeviceMetricsOverride', { width: 1440, height: 960, deviceScaleFactor: 1, mobile: false });
+  if (!chat.connections.some(row => row.user.id === chat.bob.id && row.status === 'accepted')) {
+    chat.connections.push({ id: uuidv7(), user: chat.bob, status: 'accepted', direction: 'outgoing', createdAt: new Date().toISOString() });
+  }
+  await click('.chat-search [aria-label="New chat"]');
+  await button('New group');
+  await waitFor('.new-chat-row[aria-pressed]');
+  const pickerFits = await evaluate(`(() => {
+    const row = document.querySelector('.new-chat-row[aria-pressed]');
+    const avatar = row.querySelector('.person-avatar').getBoundingClientRect();
+    const check = row.querySelector('.new-chat-checkbox').getBoundingClientRect();
+    return avatar.width === avatar.height && check.left > avatar.right && check.y < avatar.bottom;
+  })()`);
+  assert.ok(pickerFits, 'contact avatar and checkbox fit on the same row');
+  await text('.new-chat-group-name input', 'Design review');
+  for (const name of [chat.bob.name, chat.carol.name]) {
+    await evaluate(`[...document.querySelectorAll('.new-chat-row[aria-pressed]')].find(row => row.textContent.includes(${JSON.stringify(name)})).click()`);
+  }
+  await press('Escape', 27);
+  await until(() => evaluate(`document.querySelector('dialog[open]').getAttribute('aria-label') === 'New chat'`));
+  await button('New group');
+  assert.equal(await evaluate(`document.querySelectorAll('.new-chat-row[aria-pressed="true"]').length`), 2);
+  assert.equal(await evaluate(`document.querySelector('.new-chat-group-name input').value`), 'Design review');
+  await screenshot('new-chat-group');
+  await call('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-color-scheme', value: 'light' }] });
+  await call('Emulation.setDeviceMetricsOverride', { width: 380, height: 420, deviceScaleFactor: 1.3, mobile: false });
+  const dialogFits = await evaluate(`(() => {
+    const dialog = document.querySelector('dialog[open]'), rect = dialog.getBoundingClientRect();
+    const submit = dialog.querySelector('.new-chat-submit').getBoundingClientRect();
+    return rect.left >= 0 && rect.top >= 0 && rect.right <= innerWidth && rect.bottom <= innerHeight && submit.bottom <= rect.bottom;
+  })()`);
+  assert.ok(dialogFits, 'the group picker keeps its action in view in a narrow window at enlarged zoom');
+  await screenshot('new-chat-group-narrow');
+  await call('Emulation.setEmulatedMedia', { features: [] });
+  await call('Emulation.setDeviceMetricsOverride', { width: 1440, height: 960, deviceScaleFactor: 1, mobile: false });
+  await button('Start group');
+  await until(() => evaluate(`document.querySelector('.chat-thread-header')?.textContent.includes('Design review')`));
+  const group = [...chat.groups.values()][0];
+  assert.equal(group.members.length, 3);
+  assert.equal(await evaluate(`document.querySelector('.chat-history').textContent.includes('Earlier design note')`), false, 'DM history stays private');
+  await call('Page.bringToFront');
+  await call('Emulation.setFocusEmulationEnabled', { enabled: true });
+  await evaluate(`document.querySelector('.chat-composer textarea').focus()`);
+  const groupIncoming = chat.groupIncoming(group.id, chat.bob, 'Can you review the new layout?');
+  await waitFor(`[data-message-id="${groupIncoming.id}"]`);
+  try {
+    await until(() => chat.visibleReads.has(groupIncoming.id));
+  } catch (cause) {
+    await screenshot('group-incoming-failure');
+    const visibility = await evaluate(`(() => {
+      const row = document.querySelector('[data-message-id="${groupIncoming.id}"]');
+      return { focused: document.hasFocus(), visibility: document.visibilityState,
+        dialogs: [...document.querySelectorAll('dialog[open]')].map(dialog => dialog.getAttribute('aria-labelledby')),
+        row: row?.getBoundingClientRect().toJSON(), viewport: document.querySelector('.chat-history')?.getBoundingClientRect().toJSON() };
+    })()`);
+    throw Error(`Visible group message had no receipt: ${JSON.stringify({ visibility, calls: chat.calls.filter(call => call.path.includes(group.id)).slice(-15) })}`, { cause });
+  }
+  await text('.chat-composer textarea', 'I can look this afternoon.');
+  await click('[aria-label="Send message"]');
+  await until(() => chat.history.some(row => row.conversationId === group.id && row.content === 'I can look this afternoon.'));
+  const groupMessage = chat.history.find(row => row.conversationId === group.id && row.content === 'I can look this afternoon.');
+  chat.groupSeen(group.id, groupMessage.id, chat.bob);
+  await until(() => evaluate(`document.querySelector('[data-message-id="${groupMessage.id}"]')?.textContent.includes('Seen by Sam Rivera · 1 of 2')`));
+  await screenshot('group-seen-partial');
+  chat.groupSeen(group.id, groupMessage.id, chat.carol);
+  await until(() => evaluate(`document.querySelector('[data-message-id="${groupMessage.id}"]')?.textContent.includes('Seen by everyone')`));
+  await screenshot('group-seen-everyone');
+  assert.equal(chat.calls.find(call => call.method === 'POST' && call.body.id === groupMessage.id).body.joinedVersion, group.joinedVersion);
+  await click(`[data-message-id="${groupIncoming.id}"] [aria-label="Reply to ${chat.bob.name}"]`);
+  await text('.chat-composer textarea', 'Draft for this membership');
+  const reopenGroup = async () => {
+    await call('Page.reload');
+    await waitFor('.mode-switcher'); await mode('Chat');
+    await until(() => evaluate(`(() => {
+      const row = [...document.querySelectorAll('.chat-conversation')].find(row => row.querySelector('strong')?.textContent === 'Design review');
+      if (!row) return false;
+      row.click(); return true;
+    })()`));
+    await until(() => evaluate(`document.querySelector('.chat-thread-header')?.textContent.includes('Design review')`));
+  };
+  await reopenGroup();
+  assert.equal(await evaluate(`document.querySelector('.chat-composer textarea').value`), 'Draft for this membership');
+  assert.equal(await evaluate(`document.querySelector('.chat-reply-draft small').textContent`), groupIncoming.content);
+  group.joinedVersion++;
+  await reopenGroup();
+  assert.equal(await evaluate(`document.querySelector('.chat-composer textarea').value`), '');
+  assert.equal(await evaluate(`!!document.querySelector('.chat-reply-draft')`), false);
+  await button('Members');
+  await screenshot('group-members');
+  if (!chat.connections.some(row => row.user.id === chat.dana.id && row.status === 'accepted')) {
+    const dana = chat.connections.find(row => row.user.id === chat.dana.id);
+    if (dana) dana.status = 'accepted';
+    else chat.connections.push({ id: uuidv7(), user: chat.dana, status: 'accepted', direction: 'outgoing', createdAt: new Date().toISOString() });
+  }
+  await button('Add people');
+  await waitFor('.chat-group-option input');
+  await click('.chat-group-option input');
+  await button('Add selected');
+  await until(() => evaluate(`document.querySelector('.chat-member-list')?.textContent.includes('Jordan Lee')`));
+  await button('Leave group');
+  await button('Leave group');
+  await until(() => evaluate(`![...document.querySelectorAll('.chat-conversation')].some(row => row.textContent.includes('Design review'))`));
+  await call('Emulation.setFocusEmulationEnabled', { enabled: false });
   chat.invalidList(true); await click('[aria-label="Refresh conversations"]');
   await until(() => evaluate(`document.querySelector('.chat-sidebar .chat-error')?.textContent.includes('Chat received an unexpected response. Try again.')`));
   assert.equal(await evaluate(`document.querySelector('.chat-sidebar .chat-error').textContent.includes('invalid_type')`), false);
@@ -384,14 +523,20 @@ try {
   await evaluate(`localStorage.setItem('desktop-onboarding:${chat.bob.id}', 'done')`);
   chat.switchAccount(); connection.view = { ...connection.view, auth: 'signed-in', account: { id: chat.bob.id, name: chat.bob.name, email: 'sam@example.test' } };
   for (const response of clients) response.write(`data: ${JSON.stringify({ type: 'connection', connection: connection.view })}\n\n`);
-  await waitFor('.mode-switcher'); await mode('Chat'); await waitFor('.chat-conversation'); await click('.chat-conversation'); await waitFor('.chat-message');
+  await waitFor('.mode-switcher'); await mode('Chat');
+  await until(() => evaluate(`(() => {
+    const direct = [...document.querySelectorAll('.chat-conversation')].find(row => row.querySelector('strong')?.textContent === ${JSON.stringify(chat.me.name)});
+    if (!direct) return false;
+    direct.click(); return true;
+  })()`));
+  await waitFor('.chat-message');
   chat.releasePrivate(); await new Promise(resolve => setTimeout(resolve, 150));
   assert.equal(chat.privateReads, privateReadsBeforeSwitch, 'another account never requests the private reply');
   assert.equal(await evaluate(`document.querySelector('.chat-composer textarea').value`), '');
   assert.equal(await evaluate(`!!document.querySelector('.chat-private-reply')`), false);
   assert.equal(await evaluate(`document.querySelector('.chat-history').textContent.includes('Private to you')`), false, 'late private data never appears in another account');
   assert.equal(await evaluate(`document.querySelector('.chat-history').textContent.includes(${JSON.stringify(chat.privateText)})`), true, 'the recipient sees the explicitly shared copy');
-  await writeFile(path.join(output, 'result.json'), JSON.stringify({ passed: true, accounts: 2, privateReads: chat.privateReads, explicitShares: chat.shares, checks: ['Code/Tasks drafts', 'conversation drafts and restart', 'lost-response deduplication', 'incoming and read receipts', 'typing expiry', 'quoted replies', 'keyboard send and newline', 'linked task/comment', 'private follow-up save/resolve', 'repository choice/consent', 'message reporting', 'private visibility and explicit sharing', 'history anchoring', 'unread only when visible at bottom', 'profile context', 'block/unblock/connect/accept', 'narrow navigation', 'wide/narrow layouts and viewport equivalent to 130% native zoom', 'errors/retry', 'sign-out/account switch'] }, null, 2));
+  await writeFile(path.join(output, 'result.json'), JSON.stringify({ passed: true, accounts: 2, privateReads: chat.privateReads, explicitShares: chat.shares, checks: ['Code/Tasks drafts', 'conversation drafts and restart', 'lost-response deduplication', 'incoming and read receipts', 'typing expiry', 'quoted replies', 'keyboard send and newline', 'linked task/comment', 'private follow-up save/resolve', 'repository choice/consent', 'message reporting', 'private visibility and explicit sharing', 'history anchoring', 'exact receipts for visible messages', 'profile context', 'block/unblock/connect/accept', 'group create/add/leave', 'partial and everyone Seen', 'narrow navigation', 'wide/narrow layouts and viewport equivalent to 130% native zoom', 'errors/retry', 'sign-out/account switch'] }, null, 2));
   console.log(`Chat acceptance passed: ${output}`);
 } finally {
   socket?.close(); child?.kill(); for (const response of clients) response.end(); server.closeAllConnections(); await new Promise(resolve => server.close(resolve)); workbench.close();

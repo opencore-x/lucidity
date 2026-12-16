@@ -1,29 +1,35 @@
+import { messageReplyNotice, type MessageReplyAvailability } from './messageReplyAvailability.js';
 import { AttachmentReadCommandSchema, AttachmentReadResultSchema, type AttachmentReadCommand, type AttachmentReadResult, type FileUploadCommand, type FileUploadReceipt, WORKTREE_UNAVAILABLE_CODE } from '@lucidity/shared';
 import { computerIssue } from './workbenchNotices.js';
 import { settleLostReply } from './lostReply.js';
 import { CONTROL_UNAVAILABLE_MESSAGE } from './errorText.js';
 import { uuidv7 } from 'uuidv7';
+import { DesktopNavigationSchema } from '@lucidity/shared';
 import { createHash } from 'node:crypto';
 import { computerAvailability, sessionProvider, sessionPreferences, CodeRequestSchema, ControlResponseSchema, WorkspaceModelPreferencesSchema, WorkspaceSnapshotSchema, WorkspaceIOCommandSchema, WORKSPACE_IO_READ_ACTIONS, ShellCommandSchema, ShellReceiptSchema, DOCTOR_SHELL_FEATURES, type DoctorRequest, type DoctorProgress,
   type HarnessRequestInput, type HarnessResponse, type WorkspaceCommand,
   type WorkspaceRun, type WorkspaceSnapshot as SavedWorkspace, type WorkerWorkspace, type WorkspaceIOOperation, type WorkspaceIOCommand, type ShellCommand } from '@lucidity/shared';
-import { RoomRequestTimeoutError, type RoomClient, type RoomClientEvent, type RoomFrame } from '@lucidity/shared/room-client';
+import { RoomRequestError, RoomRequestTimeoutError, type RoomClient, type RoomClientEvent, type RoomFrame } from '@lucidity/shared/room-client';
 import { MemoryDeliveryStore, type DeliveryStore, type Delivery, type StoredDelivery, type ShellDelivery, isShellDelivery } from './deliveryStore.js';
-import { conversationView, createConversationProjector, insertConversationOverlays, mergeRun, type ConversationRun } from './conversation.js';
+import { compareConversationRuns, conversationView, createConversationProjector, insertConversationOverlays, mergeRun, type ConversationRun } from './conversation.js';
 import { ArchiveDoctor } from './archiveDoctor.js';
 import { RecoveryRead } from './recoveryRead.js';
 import { ImageUploads } from './imageUploads.js';
 import { AttachmentConnectionError } from './attachmentUpload.js';
+import { ChatImageConnectionError } from './chatImageDownload.js';
 import { DocumentUploads } from './documentUploads.js';
 import { UploadedDocumentSchema, type UploadedDocument } from './documentTypes.js';
 import { McpInventoryCache } from './mcpInventory.js';
 import { ReadCache } from './readCache.js';
-import type { AgentModelOption } from '@lucidity/shared';
+import type { AgentModelOption, AiUsage } from '@lucidity/shared';
 import { automationJobRows } from './automations.js';
-import type { ConnectionView, HostEvent, Snapshot, Workspace, Provider, Requests } from './protocol.js';
+import type { ConnectionView, HostEvent, Snapshot, Workspace, Provider, Requests, SubscriptionUsage } from './protocol.js';
 
 const MAX_DELIVERY_CHECKS = 5;
 const MODEL_CATALOG_MAX_AGE = 60_000;
+const USAGE_MAX_AGE = 30_000;
+const USAGE_PROVIDERS = ['claude', 'codex'] as const;
+interface UsageReading { data?: AiUsage; checkedAt?: number; loading?: boolean; failed?: boolean }
 
 export interface WorkbenchConnection {
   readonly view: ConnectionView;
@@ -61,6 +67,7 @@ type Repo = Extract<HarnessResponse, { kind: 'repos' }>['repos'][number];
  * executable queues belong to the paired daemon, including while this is closed. */
 export class RemoteWorkbench {
   private identity?: string;
+  private navigationGeneration = -1;
   /** What the computer last said it supports, for messages saved while it is away. */
   private knownFeatures?: string[];
   private documentUploads = new DocumentUploads(() => this.attachmentIdentity,
@@ -103,7 +110,9 @@ export class RemoteWorkbench {
     }
   }
   private epoch = 0;
+  private attachmentReconnect = 0;
   private mcp = new McpInventoryCache(() => this.publish());
+  private usageReadings = new Map<Provider, UsageReading>();
   private modelCatalogs = new ReadCache<AgentModelOption[]>();
   private revision = 0;
   private online = false;
@@ -134,6 +143,7 @@ export class RemoteWorkbench {
   private refreshes = new Map<string, ReturnType<typeof setTimeout>>();
   private listRevision = -1;
   private listing?: Promise<void>;
+  private workspaceRestoreGeneration?: number;
   private historyGeneration = 0;
   private historyPreloadQueue: Conversation[] = [];
   private historyPreloads = new Set<Conversation>();
@@ -173,6 +183,7 @@ export class RemoteWorkbench {
     this.clearRecovery();
     this.historyPreloadQueue = [];
     this.mcp.clear();
+    this.usageReadings.clear();
     this.modelCatalogs.clear();
     for (const attempt of this.archiveAttempts.values()) attempt.doctor?.close();
     this.archiveAttempts.clear(); this.archiving.clear();
@@ -186,8 +197,13 @@ export class RemoteWorkbench {
   get attachmentIdentity(): string | undefined {
     const view = this.connection.view;
     if (this.closed || view.auth !== 'signed-in' || !this.identity || !view.account) return;
-    const [accountId] = JSON.parse(this.identity) as string[];
-    return accountId === view.account.id ? this.identity : undefined;
+    const [accountId, computerId] = JSON.parse(this.identity) as string[];
+    return accountId === view.account.id && (!view.presence?.computer || view.presence.computer.id === computerId) ? this.identity : undefined;
+  }
+  assertChatAttachmentOwner(workspaceId: unknown, requestId: string) {
+    const { runs } = this.entry(workspaceId);
+    if (!runs.has(requestId) && ![...runs.values()].some(run => run.steering?.some(item => item.id === requestId)))
+      throw new Error('Open the attachment from its original conversation.');
   }
   get snapshot(): Snapshot {
     const approvals: Snapshot['approvals'] = [];
@@ -200,22 +216,24 @@ export class RemoteWorkbench {
       const archiveDoctor = this.archiveAttempts.get(entry)?.doctor;
       const failedMessage = view.messages.some(message => message.role === 'user' && message.delivery?.retryable);
       const failedFollowUp = view.queue.some(prompt => prompt.delivery?.retryable);
+      const hasDelivery = this.hasDelivery(entry);
       return { ...entry.workspace, ...view, provider,
+        completedTurnId: hasDelivery || this.sending.has(entry) ? undefined : view.completedTurnId,
         mcpScope: this.mcpKey(entry), mcp: this.mcp.get(this.mcpKey(entry)),
         conversationRevision: entry.revision,
         queue: view.queue.map(prompt => ({ ...prompt, pending: this.receipts.has(prompt.id) || this.deliveries.has(prompt.id) })),
         queueChecking: this.queueRecovery.has(entry),
         toolsAvailable: !entry.workspace.preparing && !this.archiving.has(entry) && (this.connection.view.presence?.runtime?.features.includes('workspace-io') ?? false),
-        messageRepliesAvailable: this.connection.view.presence?.runtime?.features.includes('message-replies') ?? false,
+        messageReplyAvailability: this.messageReplyAvailability,
         imagePreviewsAvailable: this.connection.view.presence?.runtime?.features.includes('image-preview') ?? false,
         shellCommandsAvailable: true,
         canStopShell: this.ready && control,
         queueStatusAvailable: this.connection.view.presence?.runtime?.features.includes('queue-status') ?? false,
         sessions: entry.resume ? { [sessionProvider(entry.resume) ?? provider]: entry.resume } : {},
         writable: control && entry.workspace.writable && !this.archiving.has(entry),
-        canSend: this.ready && control && entry.workspace.writable && !this.archiving.has(entry) && entry.loaded && !this.sending.has(entry) && !this.hasDelivery(entry),
+        canSend: this.ready && control && entry.workspace.writable && !this.archiving.has(entry) && entry.loaded && !this.sending.has(entry) && !this.sendBlocked(entry),
         canQueue: this.canQueue(entry, view),
-        canArchive: this.ready && control && entry.workspace.isolated && !this.archiving.has(entry) && !this.hasDelivery(entry),
+        canArchive: this.ready && control && entry.workspace.isolated && !this.archiving.has(entry) && !hasDelivery,
         hasActiveTurn: !!view.activeId,
         stopping: !!view.activeId && this.stops.has(view.activeId),
         canPauseQueue: !!(this.ready && control && entry.workspace.writable && !this.archiving.has(entry) &&
@@ -246,17 +264,28 @@ export class RemoteWorkbench {
           : failedMessage ? 'Retry or remove the saved message above.' : undefined,
         historyLoading: (!!entry.loading || this.historyRecovery.has(entry)) && !entry.loaded };
     });
-    return { version: 1, revision: this.revision, workReady: this.ready, activeId: this.activeId, workspaces, approvals,
+    return { version: 1, revision: this.revision, workReady: this.ready, attachmentReconnect: this.attachmentReconnect,
+      restoringWorkspaces: this.workspaceRestoreGeneration !== undefined, desktopNavigation: this.desktopNavigationScope,
+      usage: this.subscriptionUsage, activeId: this.activeId, workspaces, approvals,
       ...(this.config?.batchInstructions ? { batchInstructions: this.config.batchInstructions } : {}) };
+  }
+
+  private get desktopNavigationScope(): Snapshot['desktopNavigation'] {
+    const { account, presence } = this.connection.view;
+    if (!this.ready || this.navigationGeneration !== this.historyGeneration ||
+        !account || !presence?.computer || !presence.runtime?.features.includes('desktop-navigation')) return;
+    if (this.identity !== JSON.stringify([account.id, presence.computer.id])) return;
+    return { accountId: account.id, computerId: presence.computer.id, connection: this.attachmentReconnect };
   }
   /** Auth publishes separately from room presence, including successful sign-out. */
   reconcile(): void {
     const view = this.connection.view;
     const identity = view.auth === 'signed-in' && view.account && view.presence?.computer
       ? JSON.stringify([view.account.id, view.presence.computer.id]) : undefined;
+    const changedComputer = identity !== undefined && identity !== this.identity;
     const previousAccount = this.identity && (JSON.parse(this.identity) as string[])[0];
     if (view.auth !== 'signed-in' || (previousAccount && previousAccount !== view.account?.id) ||
-      (identity && identity !== this.identity)) {
+      changedComputer) {
       this.clearRecovery();
       for (const attempt of this.archiveAttempts.values()) attempt.doctor?.close();
       this.archiveAttempts.clear(); this.archiving.clear();
@@ -264,8 +293,10 @@ export class RemoteWorkbench {
       this.deliveryTimers.clear(); this.deliveryChecks.clear(); this.firstSends.clear(); this.deliveries.clear(); this.deliveriesLoaded = undefined;
       for (const stop of this.stops.values()) stop.finish(new Error('The signed-in account or paired computer changed.'));
       this.epoch++; this.identity = identity; this.knownFeatures = undefined; this.documentUploads.clear(); this.entries.clear(); this.runOwners.clear();
+      this.navigationGeneration = -1;
       this.historyPreloadQueue = [];
       this.mcp.clear();
+      this.usageReadings.clear();
       this.modelCatalogs.clear();
       this.activeId = undefined; this.creatingWorker = undefined; this.config = undefined; this.repos = []; this.listRevision = -1; this.listing = undefined;
       for (const id of this.watches) this.connection.client?.unwatchTurn(id);
@@ -275,6 +306,9 @@ export class RemoteWorkbench {
     const online = !!identity && view.connected && !!view.presence?.daemonConnected;
     const ready = online && view.workReady !== false;
     const cameOnline = ready && !this.ready;
+    const restoreWorkspaces = ready && (cameOnline || changedComputer);
+    if (restoreWorkspaces) this.workspaceRestoreGeneration = this.historyGeneration;
+    if (cameOnline) this.attachmentReconnect++;
     if (ready !== this.ready) {
       this.mcp.clear();
       this.modelCatalogs.clear();
@@ -286,9 +320,16 @@ export class RemoteWorkbench {
       // A disconnect expires freshness, not the transcript already on screen.
       this.historyGeneration++;
       this.historyPreloadQueue = [];
+      this.workspaceRestoreGeneration = undefined;
     }
     this.ready = ready;
     this.online = online;
+    for (const provider of USAGE_PROVIDERS) {
+      const reading = this.usageReadings.get(provider);
+      if (view.presence?.runtime?.providers[provider].auth === 'login_required') this.usageReadings.delete(provider);
+      else if (reading && (!this.usageAvailability.canSend || view.presence?.runtime?.providers[provider].auth !== 'authenticated'))
+        this.usageReadings.set(provider, { data: reading.data });
+    }
     if (ready && view.presence?.runtime) this.knownFeatures = view.presence.runtime.features;
     for (const delivery of this.deliveries.values()) this.scheduleDelivery(delivery);
     this.publish();
@@ -296,10 +337,25 @@ export class RemoteWorkbench {
       for (const read of this.historyRecovery.values()) read.resume();
       for (const check of this.queueRecovery.values()) check.read.resume();
       for (const attempt of this.archiveAttempts.values()) attempt.doctor?.resume();
+    }
+    if (restoreWorkspaces) {
       // A pre-disconnect refresh cannot establish that the reconnected history is current.
-      const previous = this.listing;
-      this.background(previous ? previous.catch(() => {}).then(() => this.refresh()) : this.refresh());
+      const previous = this.listing, generation = this.historyGeneration, epoch = this.epoch;
+      const refresh = async () => {
+        if (this.ready && generation === this.historyGeneration && epoch === this.epoch) await this.refresh();
+      };
+      this.background(previous ? previous.catch(() => {}).then(refresh) : refresh());
     } else if (ready && !this.entries.size && !this.listing) this.background(this.refresh());
+  }
+  private get messageReplyAvailability(): MessageReplyAvailability {
+    const { connected, presence } = this.connection.view;
+    if (!connected || presence?.daemonConnected === false) return 'offline';
+    if (!this.ready || !presence?.runtime) return 'checking';
+    return presence.runtime.features.includes('message-replies') ? 'available' : 'unsupported';
+  }
+  private requireMessageReplies(): void {
+    const availability = this.messageReplyAvailability;
+    if (availability !== 'available') throw new Error(messageReplyNotice[availability]);
   }
   private publish(): void {
     this.revision++;
@@ -308,6 +364,55 @@ export class RemoteWorkbench {
       this.painting = undefined;
       this.emit({ type: 'snapshot', snapshot: this.snapshot });
     }, 32);
+  }
+  private get usageAvailability() {
+    return computerAvailability(this.connection.view.presence, this.online ? 'online' : 'offline', 'usage');
+  }
+  private get subscriptionUsage(): SubscriptionUsage {
+    const scope = this.epoch;
+    const sections: SubscriptionUsage['sections'] = [];
+    const presence = this.connection.view.presence;
+    const availability = this.usageAvailability;
+    const offline = !this.online ? 'Computer offline'
+      : availability.state === 'update' ? 'Update Lucidity on your computer' : undefined;
+    if (this.attachmentIdentity) for (const provider of USAGE_PROVIDERS) {
+      const auth = presence?.runtime?.providers[provider].auth;
+      const reading = this.usageReadings.get(provider);
+      if (auth === 'login_required' || (auth !== 'authenticated' && !reading?.data)) continue;
+      const canRead = availability.canSend && auth === 'authenticated';
+      const loading = canRead && reading?.loading === true;
+      const notice = offline ?? (!canRead ? 'Checking provider sign-in' : loading ? 'Refreshing'
+        : reading?.failed ? (reading.data ? 'Couldn’t refresh' : 'Couldn’t check usage') : undefined);
+      sections.push({ provider, canRead, loading, data: reading?.data, notice,
+        checked: !!(reading?.data || reading?.failed),
+        stale: !canRead || loading || !!reading?.failed || !reading?.checkedAt });
+    }
+    const notice = offline ?? (USAGE_PROVIDERS.every(provider => presence?.runtime?.providers[provider].auth === 'login_required')
+      ? 'Sign in to Claude or Codex on your computer.' : 'No subscription usage available yet.');
+    return { scope, sections, notice: sections.length ? undefined : notice };
+  }
+  private async readUsage({ scope, refresh }: Requests['readUsage']['input']): Promise<void> {
+    if (this.closed || scope !== this.epoch) return;
+    const reads = this.subscriptionUsage.sections.filter(section => section.canRead).map(async ({ provider }) => {
+      const previous = this.usageReadings.get(provider);
+      if (previous?.loading || (!refresh && previous?.checkedAt !== undefined && Date.now() - previous.checkedAt < USAGE_MAX_AGE)) return;
+      const pending: UsageReading = { data: previous?.data, loading: true };
+      this.usageReadings.set(provider, pending);
+      this.publish();
+      let result: UsageReading;
+      try {
+        const response = await this.request({ id: uuidv7(), kind: 'usage', provider });
+        if (response.kind !== 'usage' || response.usage.provider !== provider || response.usage.status !== 'available')
+          throw new Error('Usage unavailable');
+        result = { data: response.usage, checkedAt: Date.now() };
+      } catch {
+        result = { data: pending.data, failed: true };
+      }
+      if (this.usageReadings.get(provider) !== pending) return;
+      this.usageReadings.set(provider, result);
+      this.publish();
+    });
+    await Promise.all(reads);
   }
   /** `settled` marks a failure that already exhausted its own retries, so it is shown at once. */
   private background(operation: Promise<unknown>, entry?: Conversation, settled = false): void {
@@ -392,6 +497,14 @@ export class RemoteWorkbench {
     const operation = (async () => {
       const result = ShellCommandSchema.array().parse(await this.io(entry, { action: 'shellList' }));
       if (this.entries.get(entry.workspace.id) !== entry) return;
+      // A start may finish after the first receipt lookup. Only the scoped receipt
+      // can settle the saved attempt, even if another command has identical text.
+      for (const record of result) {
+        const item = this.deliveries.get(record.id);
+        if (item && isShellDelivery(item) && item.error && item.attempted && item.identity === this.identity &&
+          item.workspaceId === entry.workspace.id && item.request.command === record.command)
+          void this.deliverShell(item, true);
+      }
       if (JSON.stringify(entry.shell) !== JSON.stringify(result)) { entry.shell = result; this.publish(); }
     })();
     entry.shellLoading = operation;
@@ -400,7 +513,7 @@ export class RemoteWorkbench {
   private async startShell(entry: Conversation, command: unknown): Promise<void> {
     this.requireControl(entry);
     if (!entry.loaded || !this.identity) throw new Error('Wait for this conversation to reconnect.');
-    if (this.sending.has(entry) || [...this.deliveries.values()].some(item => isShellDelivery(item) && item.workspaceId === entry.workspace.id))
+    if (this.sending.has(entry) || [...this.deliveries.values()].some(item => isShellDelivery(item) && !item.error && item.workspaceId === entry.workspace.id))
       throw new Error('A command is already waiting for this computer.');
     const op = WorkspaceIOCommandSchema.parse({ ...this.scope(entry), operation: { action: 'shellStart', id: uuidv7(), command } }).operation;
     if (op.action !== 'shellStart') return;
@@ -421,9 +534,9 @@ export class RemoteWorkbench {
     if (problem === 'live_capability') return 'Your computer could not confirm command support. Your command is saved.';
     return 'No compatible published update is available yet. Your command is saved.';
   }
-  private async deliverShell(item: ShellDelivery): Promise<void> {
+  private async deliverShell(item: ShellDelivery, verifyOnly = false): Promise<void> {
     const id = item.request.id, entry = this.entries.get(item.workspaceId), epoch = this.epoch;
-    if (item.error || !entry || this.closed || this.deliveries.get(id) !== item) return;
+    if ((item.error && !verifyOnly) || !entry || this.closed || this.deliveries.get(id) !== item) return;
     if (this.deliveryBusy.has(id)) { this.scheduleDelivery(item); return; }
     const current = () => !this.closed && epoch === this.epoch && this.identity === item.identity &&
       this.deliveries.get(id) === item && this.entries.get(item.workspaceId) === entry;
@@ -433,6 +546,7 @@ export class RemoteWorkbench {
       if (!this.online || !computerId) return;
       const features = this.connection.view.presence?.runtime?.features ?? [];
       if (!DOCTOR_SHELL_FEATURES.every(feature => features.includes(feature))) {
+        if (verifyOnly) return;
         if (!this.connection.ensureCapability) { this.failDelivery(item, 'Install the managed Lucidity updater on your computer to continue. Your command is saved.'); return; }
         try { this.connection.ensureCapability({ type: 'doctor_ensure', protocol: 1, id, computerId, capability: 'shell-commands' }); }
         catch (error) { this.failDelivery(item, error instanceof Error ? error.message : 'Computer recovery needs attention. Your command is saved.'); }
@@ -441,10 +555,12 @@ export class RemoteWorkbench {
       if (!this.ready || !entry.loaded) return;
       const scope: Pick<WorkspaceIOCommand, 'repoId' | 'workerId' | 'checkout'> = this.scope(entry), request = item.request;
       if (scope.repoId !== request.repoId || scope.workerId !== request.workerId || scope.checkout !== request.checkout || entry.revision !== item.revision) {
+        if (verifyOnly) return;
         this.failDelivery(item, 'This conversation or worktree changed. The saved command was not replayed.'); return;
       }
       const receipt = ShellReceiptSchema.parse(await this.io(entry, { action: 'shellReceipt', id, command: request.command, expectedRevision: item.revision }));
       if (!current()) return;
+      if (verifyOnly && receipt.state !== 'recorded') return;
       if (receipt.id !== id || receipt.revision !== item.revision || receipt.state === 'conflict' || receipt.state === 'unavailable') {
         this.failDelivery(item, 'Your computer could not verify this command. It was not replayed.'); return;
       }
@@ -479,6 +595,9 @@ export class RemoteWorkbench {
       if (pending && epoch === this.epoch) this.scheduleDelivery(pending);
       this.publish();
     }
+  }
+  private sendBlocked(entry: Conversation) {
+    return [...this.deliveries.values()].some(item => item.workspaceId === entry.workspace.id && !(isShellDelivery(item) && item.error));
   }
   private hasDelivery(entry: Conversation) { return [...this.deliveries.values()].some(item => item.workspaceId === entry.workspace.id); }
   private async restoreDeliveries(): Promise<void> {
@@ -542,11 +661,15 @@ export class RemoteWorkbench {
     if (item.error || !entry || this.closed || this.savingDeliveries.has(id) || this.deliveries.get(id) !== item) return;
     if (this.deliveryBusy.has(id)) { this.scheduleDelivery(item); return; }
     if (!this.ready || this.earlierDelivery(item)) { this.scheduleDelivery(item); return; }
+    const tagAvailable = (delivery: Delivery) => {
+      if (!delivery.request.replyTo) return true;
+      const availability = this.messageReplyAvailability;
+      if (availability === 'unsupported') this.failDelivery(delivery, messageReplyNotice[availability]);
+      return availability === 'available';
+    };
+    if (!tagAvailable(item)) { this.scheduleDelivery(item); return; }
     if (!this.connection.view.presence?.runtime?.features.includes('durable-delivery')) {
       this.failDelivery(item, 'Update Lucidity on your computer to finish sending this saved message.'); return;
-    }
-    if (item.request.replyTo && !this.connection.view.presence?.runtime?.features.includes('message-replies')) {
-      this.failDelivery(item, 'Update Lucidity on your computer to send this message with its tagged reference.'); return;
     }
     if (item.request.uploadedImages?.length && !this.connection.view.presence?.runtime?.features.includes('image-uploads')) {
       this.failDelivery(item, 'Update Lucidity on your computer to finish sending these prepared images.'); return;
@@ -601,6 +724,10 @@ export class RemoteWorkbench {
         // Receipt checks count from this first dispatch.
         this.deliveryChecks.set(id, 1);
         this.requireControl(entry);
+      }
+      if (!tagAvailable(latest)) {
+        if (current()) this.deliveryChecks.set(id, checks - 1);
+        return;
       }
       this.firstSends.delete(id);
       this.connection.client!.watchTurn(id, 0, false); this.watches.add(id);
@@ -744,10 +871,31 @@ export class RemoteWorkbench {
   private async loadList(): Promise<void> {
     const epoch = this.epoch;
     const generation = this.historyGeneration;
+    const current = () => !this.closed && this.ready && epoch === this.epoch && generation === this.historyGeneration;
+    try { await this.loadWorkspaceList(generation, current); }
+    finally {
+      if (epoch === this.epoch && this.workspaceRestoreGeneration === generation) {
+        this.workspaceRestoreGeneration = undefined;
+        this.publish();
+      }
+    }
+    if (!current()) return;
+    await this.restoreDeliveries();
+    try {
+      if (this.activeId) await this.refreshHistory(this.entry(this.activeId));
+    } finally {
+      if (current()) {
+        this.historyPreloadQueue = [...this.entries.values()].filter(entry => entry.workspace.opened);
+        this.preloadHistory();
+      }
+    }
+  }
+  private async loadWorkspaceList(generation: number, current: () => boolean): Promise<void> {
     const [repos, config, saved] = await Promise.all([
       this.request({ id: uuidv7(), kind: 'repos' }), this.request({ id: uuidv7(), kind: 'getConfig' }),
       this.command({ action: 'list' }),
     ]);
+    if (!current()) return;
     if (repos.kind !== 'repos' || config.kind !== 'config') throw new Error('Update Lucidity on your paired computer to list repositories and worktrees.');
     if (JSON.stringify(this.config) !== JSON.stringify(config.config)) this.mcp.clear();
     this.repos = repos.repos; this.config = config.config;
@@ -758,32 +906,24 @@ export class RemoteWorkbench {
       const opened: string[] = [];
       let incomplete = false;
       await Promise.all(Array.from({ length: Math.min(4, pending.length) }, async () => {
-        for (let repo = pending.shift(); repo; repo = pending.shift()) {
+        for (let repo = pending.shift(); repo && current(); repo = pending.shift()) {
           try {
             const history = await this.command({ action: 'history', repoId: repo.id, checkout: true });
             if (history.runs?.length || history.legacyMessages?.length || history.checkout?.resume ||
               (history.checkout?.revision && history.checkout.revision !== '0')) opened.push(repo.id);
           } catch (error) {
-            if (epoch !== this.epoch || !this.ready) throw error;
+            if (!current()) return;
             // A failed read is not evidence that this repository has no saved work.
             opened.push(repo.id);
             incomplete = true;
           }
         }
       }));
+      if (!current()) return;
       saved.openedCheckouts = opened;
       if (incomplete) this.emit({ type: 'hostError', message: 'Some saved conversations could not be checked. Their repositories remain visible; open one to retry.' });
     }
-    this.applyList(saved);
-    await this.restoreDeliveries();
-    try {
-      if (this.activeId) await this.refreshHistory(this.entry(this.activeId));
-    } finally {
-      if (epoch === this.epoch && generation === this.historyGeneration && this.ready && !this.closed) {
-        this.historyPreloadQueue = [...this.entries.values()].filter(entry => entry.workspace.opened);
-        this.preloadHistory();
-      }
-    }
+    this.applyList(saved, generation);
   }
   private preloadHistory(): void {
     // The renderer can restore a different selected tab during the initial read.
@@ -805,7 +945,7 @@ export class RemoteWorkbench {
     // Stable across desktop restarts, distinct across accounts, computers and modes.
     return `remote:${Buffer.from(JSON.stringify([this.identity, repo, worker ?? 'checkout'])).toString('base64url')}`;
   }
-  private applyList(saved: SavedWorkspace): void {
+  private applyList(saved: SavedWorkspace, generation?: number): void {
     if (saved.scope && saved.scope.revision < this.listRevision) return;
     if (saved.scope) this.listRevision = saved.scope.revision;
     for (const [entry, attempt] of this.archiveAttempts) {
@@ -875,6 +1015,7 @@ export class RemoteWorkbench {
         this.background(this.refreshHistory(fallback), fallback);
       }
     }
+    if (generation !== undefined) this.navigationGeneration = generation;
     this.publish();
   }
   private clearRecovery(): void {
@@ -1152,7 +1293,9 @@ export class RemoteWorkbench {
     if (!runtime) return;
     const selected = entry.providerChoice ?? this.provider(entry);
     // Session-free continuations also pass the daemon's default-provider gate.
-    const providers = new Set([selected, entry.providerChoice ?? runtime.defaults.code]);
+    const usingLoadouts = runtime.features.includes('model-loadouts');
+    if (usingLoadouts && !entry.providerChoice && !entry.resume) return;
+    const providers = new Set(usingLoadouts ? [selected] : [selected, entry.providerChoice ?? runtime.defaults.code]);
     for (const provider of providers) {
       const availability = () => computerAvailability(this.connection.view.presence, 'online', 'code', provider);
       if (availability().state !== 'provider') continue;
@@ -1170,7 +1313,7 @@ export class RemoteWorkbench {
   private async send(entry: Conversation, text: string, imageInput?: unknown, fileInput?: unknown, replyInput?: unknown, uploadedInput?: unknown): Promise<string> {
     const queue = this.canQueue(entry);
     // Online, one message waits for its receipt at a time. Away, they stack up in order.
-    if (this.sending.has(entry) || (!queue && this.hasDelivery(entry))) throw new Error('This message is still being sent.');
+    if (this.sending.has(entry) || (!queue && this.sendBlocked(entry))) throw new Error('This message is still being sent.');
     this.sending.add(entry); this.publish();
     try { return await this.sendTurn(entry, queue, text, imageInput, fileInput, replyInput, uploadedInput); }
     finally { this.sending.delete(entry); this.publish(); }
@@ -1185,8 +1328,7 @@ export class RemoteWorkbench {
     const replyTo = CodeRequestSchema.shape.replyTo.parse(replyInput);
     if (replyTo) {
       if (queue) throw new Error('Tagged messages need your computer. Remove the tag, or send when it is back.');
-      if (!supports('message-replies'))
-        throw new Error('Update Lucidity on your computer to tag earlier messages.');
+      this.requireMessageReplies();
       if (text.trim().startsWith('/')) throw new Error('Remove the tagged message before running a command.');
       const result = await this.command({ action: 'message-source', ...this.scope(entry), source: replyTo });
       if (result.sourceResult?.status !== 'available') throw new Error('The original message changed or is no longer available. Tag that message again.');
@@ -1244,7 +1386,7 @@ export class RemoteWorkbench {
     }
     const id = recovery?.continuationId ?? uuidv7();
     const previous = [...entry.runs.values()].filter((run) => !run.terminated &&
-      typeof run.frames.slice().reverse().find(frame => frame.type === 'queue_state')?.blockedBy !== 'string').sort((a, b) => a.requestId.localeCompare(b.requestId)).at(-1);
+      typeof run.frames.slice().reverse().find(frame => frame.type === 'queue_state')?.blockedBy !== 'string').sort(compareConversationRuns).at(-1);
     const from = this.provider(entry);
     const provider = entry.providerChoice;
     // Switching providers is explicit. Normal continuation leaves session selection
@@ -1256,6 +1398,11 @@ export class RemoteWorkbench {
       await this.imageUploads.prepare(images);
       this.requireControl(entry);
       if (!this.imageUploads.ready(images)) throw new Error('Wait for the images to finish uploading.');
+    }
+    if (replyTo) {
+      this.requireMessageReplies();
+      this.requireControl(entry);
+      if (this.entries.get(entry.workspace.id) !== entry) throw new Error('The connection changed. Reopen the conversation.');
     }
     const uploadedImages = !queue && images && supports('image-uploads') ? this.imageUploads.ready(images) : undefined;
     const request: HarnessRequestInput = { id, kind: 'code', stream: true, repoId: entry.workspace.repoId!,
@@ -1306,6 +1453,17 @@ export class RemoteWorkbench {
     return id;
   }
   async call(method: string, input?: unknown): Promise<unknown> {
+    if (method === 'publishDesktopNavigation') {
+      const scope = this.desktopNavigationScope;
+      const payload = input as Requests['publishDesktopNavigation']['input'] | undefined;
+      if (!scope || scope.accountId !== payload?.accountId || scope.computerId !== payload.computerId ||
+          scope.connection !== payload.connection) return;
+      const desktopNavigation = DesktopNavigationSchema.parse(payload);
+      // Do not replay a delayed sidebar publish over a more recent open or close.
+      await this.connection.client?.request({ id: uuidv7(), kind: 'workspaces', command: { action: 'list', desktopNavigation } });
+      return;
+    }
+    if (method === 'readUsage') return this.readUsage(input as Requests['readUsage']['input']);
     if (method === 'automationJobs') {
       const presence = this.connection.view.presence;
       const availability = computerAvailability(presence, this.online ? 'online' : 'offline', 'getAutomations');
@@ -1448,8 +1606,7 @@ export class RemoteWorkbench {
       return result.overviewState;
     }
     else if (method === 'messageSource') {
-      if (!this.connection.view.presence?.runtime?.features.includes('message-replies'))
-        throw new Error('Update Lucidity on your computer to tag earlier messages.');
+      this.requireMessageReplies();
       const result = await this.command({ action: 'message-source', ...this.scope(entry),
         messageId: typeof args.messageId === 'string' ? args.messageId : undefined,
         source: args.source as Requests['messageSource']['input']['source'] });
@@ -1483,17 +1640,27 @@ export class RemoteWorkbench {
     }
     else if (method === 'readChatAttachment') {
       const command = AttachmentReadCommandSchema.parse(args.command);
-      if (!entry.runs.has(command.requestId) && ![...entry.runs.values()].some(run => run.steering?.some(item => item.id === command.requestId)))
-        throw new Error('Open the attachment from its original conversation.');
+      this.assertChatAttachmentOwner(entry.workspace.id, command.requestId);
       const computerId = this.connection.view.presence?.computer?.id, epoch = this.epoch;
-      if (this.online && this.ready && computerId) {
-        const local = await this.connection.readLocalAttachment?.(computerId, command);
-        if (epoch !== this.epoch || !this.ready) throw new Error('The connection changed. Reopen the attachment.');
-        if (local) return AttachmentReadResultSchema.parse(local);
+      if (!this.ready) throw new ChatImageConnectionError();
+      try {
+        if (computerId) {
+          const local = await this.connection.readLocalAttachment?.(computerId, command);
+          if (epoch !== this.epoch) throw new Error('The connection changed. Reopen the attachment.');
+          if (!this.ready) throw new ChatImageConnectionError();
+          if (local) return AttachmentReadResultSchema.parse(local);
+        }
+        const response = await this.request({ id: uuidv7(), kind: 'attachment-read', command });
+        if (response.kind !== 'attachment-read') throw new Error('Unexpected attachment response.');
+        return AttachmentReadResultSchema.parse(response.result);
+      } catch (error) {
+        const issue = computerIssue(error, error instanceof RoomRequestError ? error.code : undefined);
+        if (epoch === this.epoch && (!this.ready || error instanceof RoomRequestTimeoutError ||
+          issue === 'computer-update' || issue === 'computer-offline' ||
+          (error instanceof Error && /^Connection (interrupted|timed out)\.$/.test(error.message))))
+          throw new ChatImageConnectionError(error);
+        throw error;
       }
-      const response = await this.request({ id: uuidv7(), kind: 'attachment-read', command });
-      if (response.kind !== 'attachment-read') throw new Error('Unexpected attachment response.');
-      return AttachmentReadResultSchema.parse(response.result);
     }
     else if (method === 'messageImage') {
       const result = await this.command({ action: 'message-image', ...this.scope(entry), requestId: String(args.requestId),
@@ -1596,6 +1763,12 @@ export class RemoteWorkbench {
         if (!response.models.length) throw new Error('No models are available for this agent. Reload models or choose another agent.');
         return response.models;
       }, args.refresh === true ? 0 : MODEL_CATALOG_MAX_AGE);
+    } else if (method === 'workspaceSettings') {
+      const epoch = this.epoch;
+      if (!entry.workspace.preparing && !this.archiving.has(entry)) await this.history(entry);
+      const workspace = this.snapshot.workspaces.find(item => item.id === entry.workspace.id);
+      if (!workspace || this.epoch !== epoch) throw new Error('This workspace changed. Reopen its settings.');
+      return workspace;
     } else if (method === 'settings') {
       this.requireControl(entry);
       const values = args as unknown as Requests['settings']['input'];

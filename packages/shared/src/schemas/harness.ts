@@ -600,7 +600,9 @@ export const AttentionRequestSchema = HarnessRequestBase.extend({
 export const HarnessRequestSchema = z.discriminatedUnion('kind', [
   HarnessRequestBase.extend({ kind: z.literal('provider-accounts'), command: ProviderAccountCommandSchema }),
   HarnessRequestBase.extend({ kind: z.literal('file-upload'), command: FileUploadCommandSchema }),
-  HarnessRequestBase.extend({ kind: z.literal('attachment-read'), command: AttachmentReadCommandSchema }),
+  // Only bulk bytes can bypass the relay. Each read still needs a retained turn.
+  HarnessRequestBase.extend({ kind: z.literal('attachment-peer'), computerId: z.string().min(1).max(128), offer: z.string().min(1).max(8192) }),
+  HarnessRequestBase.extend({ kind: z.literal('attachment-read'), command: AttachmentReadCommandSchema, peerId: z.uuidv7().optional() }),
   HarnessRequestBase.extend({ kind: z.literal('attachment-delete'), command: AttachmentDeleteCommandSchema }),
   /** A relay-authenticated device asks for a short-lived proof it may use the computer's loopback attachment routes. */
   HarnessRequestBase.extend({ kind: z.literal('attachment-session') }),
@@ -922,7 +924,8 @@ export const HarnessResponseSchema = z.discriminatedUnion('kind', [
   HarnessResponseBase.extend({ kind: z.literal('clone-repository'), plan: ClonePlanSchema, cloned: z.boolean().optional() }),
   HarnessResponseBase.extend({ kind: z.literal('provider-accounts'), accounts: ProviderAccountsViewSchema }),
   HarnessResponseBase.extend({ kind: z.literal('file-upload'), receipt: FileUploadReceiptSchema }),
-  HarnessResponseBase.extend({ kind: z.literal('attachment-read'), result: AttachmentReadResultSchema }),
+  HarnessResponseBase.extend({ kind: z.literal('attachment-peer'), answer: z.string().min(1).max(8192) }),
+  HarnessResponseBase.extend({ kind: z.literal('attachment-read'), result: AttachmentReadResultSchema, direct: z.literal(true).optional() }),
   HarnessResponseBase.extend({ kind: z.literal('attachment-delete'), attachment: ChatAttachmentSchema }),
   HarnessResponseBase.extend({ kind: z.literal('attachment-session'), token: z.string().min(32).max(128), expiresAt: z.string().datetime() }),
   HarnessResponseBase.extend({ kind: z.literal('video-upload'), receipt: VideoUploadReceiptSchema }),

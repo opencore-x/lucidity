@@ -23,15 +23,18 @@ export function workerRunMessages(
   let question = cached.find((m) => m.role === 'user' && m.requestId === run.requestId) ??
     (at > 0 && cached[at - 1]?.role === 'user' ? cached[at - 1] : undefined) ??
     { id: `${run.requestId}:user`, requestId: run.requestId, role: 'user' as const, text: run.prompt };
+  if (run.replyTo) question = { ...question, replyTo: run.replyTo };
   if (run.agentHandoff) question = { ...question, requestId: run.requestId, text: run.agentHandoff.message, agentHandoff: run.agentHandoff };
   if (run.attachments) question = { ...question, attachments: run.attachments.reduce(withAttachment, question.attachments ?? []), images: undefined };
   const terminal = run.frames.at(-1);
   if (terminal?.type === 'cancelled' && terminal.queueAction === 'cancel') return [];
   if (terminal?.type === 'cancelled' && terminal.queueAction === 'steer') return [question];
+  question = { ...question, replySourceId: run.terminated ? `${run.requestId}:user` : '' };
   let message: AskMessage = {
     id: previous?.id ?? `${run.requestId}:reply`,
     role: 'lucid',
     requestId: run.requestId,
+    replySourceId: run.terminated ? `${run.requestId}:reply` : '',
     text: '',
     ...(previous?.attachments ? { attachments: previous.attachments } : {}),
     state: 'queued',
@@ -52,6 +55,7 @@ export function workerRunMessages(
       if (local) matched.add(local.id);
       corrections.push(anchorSteering({ ...local, id: local?.id ?? `${instruction.id}:user`, requestId: instruction.id,
         role: 'user', text: instruction.agentHandoff?.message ?? instruction.prompt,
+        replySourceId: run.terminated ? `${instruction.id}:user` : '',
         ...(instruction.agentHandoff ? { agentHandoff: instruction.agentHandoff } : {}),
         ...(instruction.attachments ? { attachments: instruction.attachments.reduce(withAttachment, local?.attachments ?? []), attachmentRequestId: run.requestId, images: undefined } : {}),
       }, message));
@@ -178,7 +182,7 @@ export function workerHistory(
   const runs = snapshot.runs ?? [];
   const anchored = new Set(runs.flatMap(run => (run.steering ?? []).map(instruction => instruction.id)));
   const covered = new Set([...runs.map((run) => run.requestId), ...anchored]);
-  const legacy = (snapshot.legacyMessages ?? []) as AskMessage[];
+  const legacy: AskMessage[] = (snapshot.legacyMessages ?? []).map(message => ({ ...message, replySourceId: message.id }) as AskMessage);
   const messages = legacy.filter(
     (m, i) =>
       !covered.has(m.requestId ?? '') &&

@@ -1,4 +1,5 @@
 import { ChatAttachmentCache } from './chatAttachments.js';
+import { ChatImageConnectionError, isChatImage, type ChatImageDownload } from './chatImageDownload.js';
 import { ChatAttachmentSchema, DESKTOP_LINK_SCHEME, HOSTED_API_URL, PAIRING_WEB_ORIGIN } from '@lucidity/shared';
 import { copyFile } from 'node:fs/promises';
 import {
@@ -122,6 +123,7 @@ const rendererMethods = new Set([
   'pullRequest',
   'providerModels',
   'providerMcpStatus',
+  'readUsage',
   'cloneRepository',
   'createFile',
   'createFolder',
@@ -130,6 +132,7 @@ const rendererMethods = new Set([
   'restoreFile',
   'search',
   'snapshot',
+  'publishDesktopNavigation',
   'announcementTargets',
   'sendAnnouncement',
   'activate',
@@ -153,6 +156,7 @@ const rendererMethods = new Set([
   'save',
   'changes',
   'diff',
+  'workspaceSettings',
   'settings',
   'send',
   'steer',
@@ -356,7 +360,14 @@ app.whenReady().then(async () => {
       if (method === 'listDevices') return connection.listDevices();
       if (method === 'renameAccountDevice') { const value = input as { id: string; name: string }; await connection.devices.rename(value.id, value.name); await connection.listDevices(); return; }
       if (method === 'removeAccountDevice') { await connection.devices.remove((input as { id: string }).id); return; }
-      if (method === 'reviewDevices') { await connection.devices.reviewed((input as { through: string }).through); await connection.listDevices(); return; }
+      if (method === 'reviewDevices') {
+        const { through, accountId } = input as import('./protocol.js').Requests['reviewDevices']['input'];
+        if (accountId !== undefined && (connection.view.auth !== 'signed-in' || connection.view.account?.id !== accountId))
+          throw Error('Your account changed. Open Notifications again.');
+        await connection.devices.reviewed(through);
+        await connection.listDevices();
+        return;
+      }
       if (method === 'renameDevice') return connection.renameDevice((input as { name: string })?.name);
       if (method === 'chooseRepository') return openRepository();
       if (method === 'repositoryFolderScan') return repositoryFolders.scan;
@@ -365,10 +376,21 @@ app.whenReady().then(async () => {
         if (result?.length) void workbench.refresh().catch(() => {});
         return result;
       }
-      if (method === 'prepareChatAttachment' || method === 'saveChatAttachment') {
+      if (method === 'prepareChatAttachment' || method === 'saveChatAttachment' || method === 'loadChatImage') {
         const value = input as import('./protocol.js').Requests['prepareChatAttachment']['input'];
         const attachment = ChatAttachmentSchema.parse(value?.attachment);
         if (typeof value?.workspaceId !== 'string' || typeof value?.requestId !== 'string' || !chatAttachments) throw Error('Invalid attachment request.');
+        if (isChatImage(attachment.mediaType)) workbench.assertChatAttachmentOwner(value.workspaceId, value.requestId);
+        if (method === 'loadChatImage') {
+          if (!isChatImage(attachment.mediaType)) throw Error('Invalid image attachment.');
+          return chatAttachments.prepare(value.workspaceId, value.requestId, attachment).then(
+            ({ url }): ChatImageDownload => ({ url }),
+            (error): ChatImageDownload => ({
+              message: error instanceof Error ? error.message : 'Could not download this image.',
+              retryable: error instanceof ChatImageConnectionError,
+            }),
+          );
+        }
         const ready = await chatAttachments.prepare(value.workspaceId, value.requestId, attachment);
         if (method === 'prepareChatAttachment') return ready.url;
         const chosen = await dialog.showSaveDialog(window!, { title: 'Save attachment', defaultPath: attachment.name });

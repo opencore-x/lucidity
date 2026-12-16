@@ -2,7 +2,7 @@
   "name": "@lucidity/desktop",
   "private": true,
   "license": "SEE LICENSE IN LICENSE",
-  "version": "0.5.2",
+  "version": "0.5.3",
   "description": "Lucidity Build desktop workbench for your paired computer.",
   "main": "dist-main/main.cjs",
   "scripts": {
@@ -63,6 +63,7 @@
     "electron-updater": "6.8.11",
     "lexical": "0.53.0",
     "uuidv7": "^1.1.0",
+    "werift": "0.29.4",
     "ws": "^8.18.1",
     "zod": "^4.3.6"
   }

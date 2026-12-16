@@ -5,12 +5,16 @@ import { AccountDevicesClient, DeviceRemovedError } from './accountDevices.js';
 test('device management authenticates in main and never follows redirects', async () => {
   const seen: string[] = [];
   const client = new AccountDevicesClient('https://api.example.test', () => 'private-key', async (url, init) => {
-    assert.equal(new Headers(init?.headers).get('Authorization'), 'Bearer private-key');
+    const headers = new Headers(init?.headers);
+    assert.equal(headers.get('Authorization'), 'Bearer private-key');
+    assert.equal(headers.get('X-Lucidity-Installation-Proof'), init?.method === 'PUT' ? 'a'.repeat(64) : null);
+    assert.equal(headers.get('X-Lucidity-Local-Computer-Proof'), init?.method === 'PUT' ? 'b'.repeat(64) : null);
+    assert.doesNotMatch(String(url) + String(init?.body), /a{64}|b{64}/);
     assert.equal(init?.redirect, 'error');
     seen.push(`${init?.method} ${new URL(String(url)).pathname}`);
     return init?.method === 'GET' ? Response.json({ devices: [], newDevices: [] }) : new Response(null, { status: 204 });
   });
-  await client.register({ name: 'iPad', kind: 'tablet', installationId: 'tablet' });
+  await client.register({ name: 'Mac mini', kind: 'desktop', installationId: 'desktop', localComputerId: 'agent' }, 'a'.repeat(64), 'b'.repeat(64));
   await client.list(); await client.rename('one', 'Travel iPad'); await client.remove('one');
   assert.deepEqual(seen, ['PUT /api/devices/current', 'GET /api/devices', 'PATCH /api/devices/one', 'DELETE /api/devices/one']);
 });

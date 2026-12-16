@@ -1,10 +1,9 @@
-import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
-import { createPortal } from 'react-dom';
+import { useEffect, useState } from 'react';
 import { Plug, Check, CircleAlert, Clock3, Minus, RefreshCw } from 'lucide-react';
 import type { AgentMcpServer } from '@lucidity/shared';
 import { api } from './api';
 import type { McpInventoryState } from '../src/mcpInventory';
-import { ThinkingOrb } from './ThinkingOrb';
+import { ComposerPopover } from './ComposerPopover';
 
 const labels: Record<AgentMcpServer['status'], string> = {
   connected: 'Connected', pending: 'Connecting', failed: 'Unavailable',
@@ -14,56 +13,14 @@ const labels: Record<AgentMcpServer['status'], string> = {
 export function ComposerMcp({ workspaceId, provider, scope, inventory }: { workspaceId: string; provider: string; scope?: string; inventory?: McpInventoryState }) {
   const [open, setOpen] = useState(false);
   const initialLoading = open && (!inventory || (inventory.loading && !inventory.servers));
-  const showPanel = open && !initialLoading;
   useEffect(() => {
     if (open) void api.request('providerMcpStatus', { workspaceId }).catch(() => {});
   }, [open, workspaceId, scope]);
-  const trigger = useRef<HTMLButtonElement>(null);
-  const panel = useRef<HTMLDivElement>(null);
-  const id = useId();
-  const [position, setPosition] = useState({ left: 12, bottom: 60, width: 320, maxHeight: 400 });
-  useLayoutEffect(() => {
-    if (!open) return;
-    const place = () => {
-      const rect = trigger.current!.getBoundingClientRect();
-      const width = Math.min(320, window.innerWidth - 24);
-      setPosition({ left: Math.max(12, Math.min(rect.left, window.innerWidth - width - 12)),
-        bottom: window.innerHeight - rect.top + 8, width, maxHeight: Math.max(80, Math.min(400, rect.top - 20)) });
-    };
-    place();
-    if (showPanel) panel.current?.focus();
-    window.addEventListener('resize', place);
-    const outside = (event: PointerEvent) => {
-      if (!panel.current?.contains(event.target as Node) && !trigger.current?.contains(event.target as Node)) setOpen(false);
-    };
-    document.addEventListener('pointerdown', outside);
-    const blur = (event: FocusEvent) => {
-      if (!panel.current?.contains(event.target as Node) && !trigger.current?.contains(event.target as Node)) setOpen(false);
-    };
-    document.addEventListener('focusin', blur);
-    const escape = (event: KeyboardEvent) => {
-      if (!showPanel && event.key === 'Escape') {
-        event.preventDefault(); setOpen(false); trigger.current?.focus();
-      }
-    };
-    document.addEventListener('keydown', escape);
-    return () => {
-      window.removeEventListener('resize', place);
-      document.removeEventListener('pointerdown', outside);
-      document.removeEventListener('focusin', blur);
-      document.removeEventListener('keydown', escape);
-    };
-  }, [open, showPanel]);
-  return <>
-    <button ref={trigger} className={`icon-button composer-mcp-trigger ${open ? 'active' : ''}`} aria-label="MCP connections" title={initialLoading ? 'Checking MCP connections…' : 'MCP connections'}
-      aria-busy={initialLoading} aria-expanded={showPanel} aria-controls={showPanel ? id : undefined} aria-haspopup="dialog" onClick={() => setOpen(value => !value)}>
-      {initialLoading ? <ThinkingOrb state="searching" size={20} /> : <Plug size={16} />}
-    </button>
-    {showPanel && createPortal(<div ref={panel} id={id} className="composer-mcp-popover" role="dialog" tabIndex={-1} aria-label={`${provider === 'codex' ? 'Codex' : 'Claude'} MCP connections`}
-      style={position} onKeyDown={event => { if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); setOpen(false); trigger.current?.focus(); } }}>
-      <McpInventory key={scope} workspaceId={workspaceId} state={inventory} />
-    </div>, document.body)}
-  </>;
+  return <ComposerPopover open={open} onOpenChange={setOpen} loading={initialLoading} icon={<Plug size={16} />}
+    label="MCP connections" loadingLabel="Checking MCP connections…" triggerClassName="composer-mcp-trigger"
+    panelClassName="composer-mcp-popover" panelLabel={`${provider === 'codex' ? 'Codex' : 'Claude'} MCP connections`}>
+    <McpInventory key={scope} workspaceId={workspaceId} state={inventory} />
+  </ComposerPopover>;
 }
 
 function McpInventory({ workspaceId, state = { loading: true } }: { workspaceId: string; state?: McpInventoryState }) {

@@ -21,6 +21,8 @@ import { composerKeyboard } from '../../modules/composer-keyboard';
 import { useComputerAvailability, useComputerStore } from '@/stores/computerStore';
 import { useComputerDraftStore } from '@/stores/computerDraftStore';
 import { getSharedRoomClient } from '@/lib/roomClient';
+import { shellDraftCommand } from '@/lib/shellCommands';
+import type { ShellCommandsView } from '@/hooks/useShellCommands';
 import * as React from 'react';
 import { AppState, useWindowDimensions } from 'react-native';
 import {
@@ -62,6 +64,8 @@ import {
   disabled as disabledModifier,
   layoutPriority,
   lineLimit,
+  autocorrectionDisabled,
+  textInputAutocapitalization,
 } from '@/lib/ui/modifiers';
 import { effortLabel } from '@lucidity/shared';
 import { useColorScheme } from '@/hooks/useColorScheme';
@@ -242,7 +246,9 @@ export const LucidComposer = React.forwardRef<
     commandSessionId?: string;
     commandContext?: import('@lucidity/shared').AgentCommandContext;
     placeholder: string;
-    onSubmit: (text: string, images?: ComposerImage[], later?: string) => void;
+    onSubmit: (text: string, images?: ComposerImage[], later?: string) => void | false;
+    validateReply?: (text: string) => void;
+    shell?: Pick<ShellCommandsView, 'run' | 'label' | 'useHere'>;
     /** A live turn can accept text immediately instead of queueing a follow-up. */
     onSteer?: (text: string) => Promise<void>;
     /** Present while a turn can be stopped; independent of whether sending is disabled. */
@@ -263,6 +269,8 @@ export const LucidComposer = React.forwardRef<
   {
     placeholder,
     onSubmit,
+    validateReply,
+    shell,
     onSteer,
     onStop,
     disabled = false,
@@ -320,6 +328,7 @@ export const LucidComposer = React.forwardRef<
   const textState = useNativeState('');
   const valueRef = React.useRef('');
   const [value, setValue] = React.useState('');
+  const shellMode = !!shell && shellDraftCommand(value) !== undefined;
   const fieldRef = React.useRef<TextFieldRef>(null);
   const keyboardFocusFrame = React.useRef<number | null>(null);
   const keepKeyboardFocus = React.useCallback(() => {
@@ -503,11 +512,57 @@ export const LucidComposer = React.forwardRef<
           : 'No matching commands.'));
 
   const steering = React.useRef(false);
+  const [runningShell, setRunningShell] = React.useState(false);
+  const shellSubmission = React.useRef(false);
+  const liveDraft = React.useRef<{ draftKey: string; attachments: number; disabled: boolean } | null>(null);
+  React.useLayoutEffect(() => {
+    liveDraft.current = { draftKey, attachments: images.length, disabled };
+    return () => { liveDraft.current = null; };
+  }, [draftKey, images.length, disabled]);
+  const clearDraft = () => {
+    valueRef.current = '';
+    setValue('');
+    textState.set('');
+    setHasText(false);
+    setImages([]);
+    onChangeTextRef.current?.('');
+    useComputerDraftStore.getState().put(draftKey, { text: '' });
+  };
   const submit = async (intent: 'send' | 'steer' = 'send') => {
-    if (steering.current) return;
-    if (takeover.current) return;
+    if (steering.current || takeover.current || disabled) return;
     setNotice(null);
     const v = valueRef.current.trim();
+    try { validateReply?.(v); }
+    catch (error) {
+      setNotice({ text: error instanceof Error ? error.message : 'Review the message reference before sending.' });
+      return;
+    }
+    const command = shell && shellDraftCommand(v);
+    if (command !== undefined && shell) {
+      if (shellSubmission.current) return;
+      const problem = !command ? 'Type a shell command after !.'
+        : images.length ? 'Remove attachments before running a shell command.'
+        : command.length > 10000 ? 'Shell commands must fit in 10,000 characters.' : undefined;
+      if (problem) { setNotice({ text: problem }); return; }
+      shellSubmission.current = true;
+      setRunningShell(true);
+      try {
+        await shell.run(command, () => {
+          const live = liveDraft.current;
+          if (!live || live.draftKey !== draftKey || live.attachments || live.disabled || valueRef.current.trim() !== v) return false;
+          try { validateReply?.(v); } catch { return false; }
+          clearDraft();
+          return true;
+        });
+      } catch (error) {
+        if (liveDraft.current?.draftKey === draftKey)
+          setNotice({ text: error instanceof Error ? error.message : 'Could not run the command. Your draft is kept.' });
+      } finally {
+        shellSubmission.current = false;
+        setRunningShell(false);
+      }
+      return;
+    }
     const problem = commandDraftProblem(v, {
       enabled: true,
       sessionId: commandSessionId,
@@ -580,16 +635,15 @@ export const LucidComposer = React.forwardRef<
         if (upload.state === 'later') later = upload.note;
       }
       if (valueRef.current.trim() !== v) return;
-      onSubmit(v, images.length ? withPreparedImages(images) : undefined, later);
+      try {
+        if (onSubmit(v, images.length ? withPreparedImages(images) : undefined, later) === false) return;
+      } catch (error) {
+        setNotice({ text: error instanceof Error ? error.message : 'Review the message reference before sending.' });
+        return;
+      }
     }
     if (valueRef.current.trim() !== v) return;
-    valueRef.current = '';
-    setValue('');
-    textState.set('');
-    setHasText(false);
-    setImages([]);
-    onChangeTextRef.current?.('');
-    useComputerDraftStore.getState().put(draftKey, { text: '' });
+    clearDraft();
   };
 
   // The mic that opens a session: offered while the field is empty.
@@ -617,7 +671,7 @@ export const LucidComposer = React.forwardRef<
           />
         </ComposerPanel>
       ) : null}
-      {offerSwitch ? (
+      {offerSwitch && !shellMode ? (
         <ComposerPanel testID="composer-provider-notice">
           <Text modifiers={[font({ size: 14 })]}>
             {`${availability.title}. ${PROVIDER_NAMES[alternative]} can carry on with this conversation; it gets the messages above.`}
@@ -626,6 +680,12 @@ export const LucidComposer = React.forwardRef<
             label={`Continue with ${PROVIDER_NAMES[alternative]}`}
             onPress={() => onContinueWith(alternative)}
           />
+        </ComposerPanel>
+      ) : null}
+      {shellMode && shell ? (
+        <ComposerPanel testID="composer-shell-mode">
+          <Text modifiers={[font({ size: 14 })]}>{`Shell command · runs in ${shell.label}`}</Text>
+          {shell.useHere ? <Button label="Use on this device" onPress={shell.useHere} /> : null}
         </ComposerPanel>
       ) : null}
       {notice ? (
@@ -747,8 +807,9 @@ export const LucidComposer = React.forwardRef<
               // Size the outer frame too; an inner fixedSize can still overflow a compressed frame.
               ...(role === 'code' ? [fixedSize({ horizontal: false, vertical: true })] : []),
               padding({ all: 4 }),
+              ...(shellMode ? [autocorrectionDisabled(), textInputAutocapitalization('never'), accessibilityLabel('Shell command')] : []),
               // Handle hardware Return natively so Shift+Return cannot also submit the draft.
-              composerKeyboard(() => submit(), () => submit('steer'), keepKeyboardFocus),
+              composerKeyboard(() => submit(), () => submit('steer'), keepKeyboardFocus, !!shell),
             ]}
           />
         )}
@@ -861,7 +922,8 @@ export const LucidComposer = React.forwardRef<
               ) : (
                 <Button
                   onPress={() => submit()}
-                  modifiers={[buttonStyle('plain'), accessibilityLabel('Send message')]}>
+                  modifiers={[buttonStyle('plain'), disabledModifier(shellMode && runningShell),
+                    accessibilityLabel(shellMode ? 'Run command' : 'Send message')]}>
                   <Image
                     systemName="arrow.up.circle.fill"
                     size={28}

@@ -19,8 +19,12 @@ let devices = ['Mac mini', 'iPhone', 'iPad'].map((name, index) => ({ id: String(
 let newDevices = ['2']; window.deviceWrites = []; window.failDevices = false;
 window.deviceReads = 0; window.holdDeviceReads = true; window.pendingDeviceReads = [];
 window.setDeviceFixture = (rows, fresh = []) => { devices = rows; newDevices = fresh; };
+window.reviewLinks = 0; window.deviceAccountId = 'fixture-account';
+const connection = () => ({ auth: 'signed-in', account: { id: window.deviceAccountId }, newDevices: devices.filter(d => newDevices.includes(d.id)) });
+window.publishDevices = () => window.deviceEvent({type:'connection', connection:connection()});
 window.releaseDeviceReads = () => { window.holdDeviceReads = false; window.pendingDeviceReads.splice(0).forEach(resolve => resolve()); };
 window.lucidityCode = { platform: 'darwin', subscribe(listener) { window.deviceEvent = listener; return () => { window.deviceEvent = undefined; }; }, async request(method, input) {
+  if (method === 'connection') return connection();
   if (method === 'listDevices') {
     window.deviceReads++;
     const result = { devices: [...devices], newDevices: [...newDevices] }, fail = window.failDevices;
@@ -32,14 +36,31 @@ window.lucidityCode = { platform: 'darwin', subscribe(listener) { window.deviceE
   window.deviceWrites.push({ method, input });
   if (method === 'renameAccountDevice') devices = devices.map(d => d.id === input.id ? {...d, name: input.name} : d);
   if (method === 'removeAccountDevice') devices = devices.filter(d => d.id !== input.id);
-  if (method === 'reviewDevices') newDevices = [];
+  if (method === 'reviewDevices') {
+    if (window.addSignInOnReview) {
+      window.addSignInOnReview = false;
+      devices = [...devices, {...devices[0], id: 'new-phone', name: 'New iPhone', kind: 'phone', createdAt: new Date(Date.parse(input.through) + 1000).toISOString()}];
+      newDevices = [...newDevices, 'new-phone'];
+    }
+    newDevices = newDevices.filter(id => devices.some(d => d.id === id && d.createdAt > input.through));
+    window.publishDevices();
+  }
 }};
 const { SettingsPage } = await import('./renderer/SettingsPage');
+const { DeviceNotifications } = await import('./renderer/DeviceNotifications');
 const { IconButton } = await import('./renderer/ui');
-createRoot(document.getElementById('root')).render(<>
-  <div className="window-actions"><IconButton label="Toolbar reference" onClick={() => {}}>↻</IconButton></div>
-  <SettingsPage initialPage="devices" onClose={() => {}} />
-</>);
+function Fixture() {
+  const [showSettings, setShowSettings] = React.useState(true);
+  window.closeFixtureSettings = () => setShowSettings(false);
+  return <>
+  <div className="window-actions" style={{ justifyContent: 'flex-end' }}>
+    <IconButton label="Toolbar reference" onClick={() => {}}>↻</IconButton>
+    <DeviceNotifications accountId="fixture-account" onReview={() => { window.reviewLinks++; setShowSettings(true); }} />
+  </div>
+  {showSettings && <SettingsPage initialPage="devices" onClose={() => setShowSettings(false)} />}
+  </>;
+}
+createRoot(document.getElementById('root')).render(<Fixture />);
 `;
 // The unrelated hidden Appearance pane loads Monaco workers through Vite.
 // Keep this fixture on the production Settings shell and Devices pane only.
@@ -90,6 +111,10 @@ try {
     await call('Input.dispatchKeyEvent', {type: 'keyDown', key, code: key, text: key === 'Enter' ? '\r' : undefined, windowsVirtualKeyCode: key === 'Tab' ? 9 : key === 'Enter' ? 13 : 27});
     await call('Input.dispatchKeyEvent', {type: 'keyUp', key, code: key});
   };
+  const bell = '.device-notifications .popover-trigger';
+  const inbox = '.device-notifications [role=dialog]';
+  await until(() => evaluate(`document.querySelector('${bell}')?.getAttribute('aria-label').includes('1 new device sign-in')`));
+  assert.equal(await evaluate(`Boolean(document.querySelector('${inbox}'))`), false);
   await until(() => evaluate(`!!document.querySelector('${refresh}')?.disabled`));
   assert.equal(await evaluate(`document.querySelectorAll('.devices-settings section').length`), 0);
   assert.match(await evaluate(`document.querySelector('.devices-settings').textContent`), /Loading devices/);
@@ -192,6 +217,31 @@ try {
   await click(refresh);
   await until(() => evaluate(`document.querySelectorAll('.devices-empty').length === 2`));
   await screenshot('devices-empty');
+  await call('Emulation.setDeviceMetricsOverride', {width:960, height:780, deviceScaleFactor:1, mobile:false});
+  await evaluate(`(() => {
+    const date = '2026-12-16T12:10:00.000Z';
+    const device = { connected: false, appVersion: '0.18.0', createdAt: date, lastSeenAt: date, signedInAt: date };
+    window.setDeviceFixture([
+      {...device,id:'host-mini',installationId:'mini',name:'Mac mini',kind:'desktop',role:'computer',connected:true},
+      {...device,id:'app-mini',installationId:'mini-app',name:'Mac mini app',kind:'desktop',role:'access',computerGroupId:'host-mini',current:true,inControl:true,connected:true},
+      {...device,id:'host-pro',installationId:'pro',name:'MacBook Pro',kind:'desktop',role:'computer'},
+      {...device,id:'phone',installationId:'phone',name:'iPhone 14',kind:'phone',role:'access',installationGroupId:'phone'},
+      {...device,id:'phone-recent',installationId:'phone',name:'iPhone 14',kind:'phone',role:'access',installationGroupId:'phone',connected:true},
+    ]);
+  })()`);
+  await click(refresh);
+  await until(() => evaluate(`document.querySelectorAll('.devices-settings section > ul > li').length === 3`));
+  assert.equal(await evaluate(`document.querySelectorAll('.account-device-group summary').length`), 2);
+  assert.match(await evaluate(`document.querySelector('.account-device-group summary').textContent`), /Mac mini.*This device.*In control/);
+  await screenshot('devices-installations');
+  await click('.account-device-group summary');
+  await until(() => evaluate(`document.querySelector('.account-device-group details[open]')?.innerText.includes('App sign-in')`));
+  await screenshot('devices-installations-expanded');
+  await click('[aria-label="Remove Mac mini app"]');
+  await until(() => evaluate(`document.querySelector('.modal')?.textContent.includes('Other sign-ins keep their access')`));
+  await click('.modal .danger-button');
+  await until(() => evaluate(`!document.querySelector('[aria-label="Remove Mac mini app"]') && !!document.querySelector('[aria-label="Remove Mac mini"]')`));
+  assert.equal(await evaluate(`window.deviceWrites.filter(write => write.method === 'removeAccountDevice').at(-1).input.id`), 'app-mini');
   await evaluate(`window.setDeviceFixture([{id:'late',name:'Old account device',kind:'phone',role:'access',createdAt:new Date().toISOString(),lastSeenAt:new Date().toISOString()}]); window.holdDeviceReads = true`);
   await click(refresh);
   await until(() => evaluate(`window.pendingDeviceReads.length === 1`));
@@ -213,4 +263,48 @@ try {
   await click(refresh);
   await until(() => evaluate(`document.querySelectorAll('.account-device-list li').length === 1`));
   console.log('Devices UI: production Settings shell, toolbar styling/focus, initial loading, refresh coalescing/failure/retry, reduced motion, roster/status, rename failure/retry, removal/cancel/security disclosure, review, empty groups, narrow/130% layout and late-read sign-out passed.');
+  // The shell normally remounts per account. Reload the fixture after the Settings sign-out case.
+  await call('Page.reload', {ignoreCache:true});
+  await until(() => evaluate(`document.querySelector('${bell}')?.getAttribute('aria-label').includes('1 new device sign-in')`));
+  await evaluate('window.releaseDeviceReads()');
+  await evaluate('window.closeFixtureSettings()');
+  await until(() => evaluate(`!document.querySelector('dialog[open]')`));
+  await screenshot('device-bell-closed');
+  await evaluate(`document.querySelector('${bell}').focus()`);
+  await key('Enter');
+  await until(() => evaluate(`document.querySelector('${inbox} li strong')?.textContent === 'iPad'`));
+  assert.equal(await evaluate(`window.deviceWrites.length`), 0, 'opening Notifications never reviews sign-ins');
+  await screenshot('device-bell-pending');
+  await key('Tab');
+  assert.equal(await evaluate('document.activeElement.textContent'), 'Review devices');
+  await key('Escape');
+  await until(() => evaluate(`!document.querySelector('${inbox}') && document.activeElement === document.querySelector('${bell}')`));
+  await click(bell);
+  await click(`${inbox} .quiet-button`);
+  assert.equal(await evaluate('window.reviewLinks'), 1);
+  await until(() => evaluate(`!!document.querySelector('.devices-settings')`));
+  assert.equal(await evaluate('window.deviceWrites.length'), 0, 'Review devices only opens Settings');
+  await evaluate('window.closeFixtureSettings()');
+  await until(() => evaluate(`!document.querySelector('dialog[open]')`));
+  await evaluate('window.failDevices = true');
+  await click(bell);
+  await until(() => evaluate(`document.querySelector('${inbox} [role=alert]')?.textContent.includes('Offline')`));
+  await screenshot('device-bell-error');
+  assert.equal(await evaluate(`document.querySelector('${inbox} li strong').textContent`), 'iPad');
+  await evaluate('window.failDevices = false');
+  await click(`${inbox} .quiet-button:nth-child(2)`);
+  await until(() => evaluate(`document.querySelector('${inbox} .primary-button')?.getAttribute('aria-disabled') === 'false'`));
+  assert.equal(await evaluate('document.activeElement.textContent'), 'Review devices');
+  await evaluate('window.addSignInOnReview = true');
+  await click(`${inbox} .primary-button`);
+  await until(() => evaluate(`document.querySelector('${inbox} li strong')?.textContent === 'New iPhone'`));
+  assert.equal(await evaluate(`window.deviceWrites.filter(w => w.method === 'reviewDevices').length`), 1);
+  assert.equal(await evaluate(`window.deviceWrites[0].input.accountId`), 'fixture-account');
+  await click(`${inbox} .primary-button`);
+  await until(() => evaluate(`document.querySelector('${inbox}')?.textContent.includes('No new device sign-ins')`));
+  assert.equal(await evaluate(`document.querySelector('${bell}').getAttribute('aria-label')`), 'Notifications');
+  await screenshot('device-bell-empty');
+  await evaluate(`window.deviceEvent({type:'connection',connection:{auth:'signed-out'}})`);
+  await until(() => evaluate(`!document.querySelector('${inbox}')`));
+  console.log('Device notifications: quiet bell, keyboard dismissal, review link, failed refresh and retry, explicit approval and empty state passed.');
 } finally { socket?.close(); const exited = new Promise(resolve => chrome.once('exit', resolve)); chrome.kill(); await exited; server.close(); await rm(profile, {recursive: true, force: true, maxRetries: 4, retryDelay: 200}); }

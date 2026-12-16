@@ -18,13 +18,14 @@ import {
   useComputerDraftStore,
   restoreRejectedDraft,
 } from '@/stores/computerDraftStore';
-import { Alert, AppState } from 'react-native';
+import { Alert, AppState, Platform } from 'react-native';
 import * as React from 'react';
 import { uuidv7 } from 'uuidv7';
 import type {
   WorkerStatus,
 } from '@lucidity/shared';
 import { getSharedRoomClient, type AskCallbacks } from '@/lib/roomClient';
+import { codeReplyProblem, type CodeReplyDraft } from '@/lib/codeMessageReply';
 import { trackDelivery, type Attempt, type OutboxItem } from '@/lib/outbox';
 import { useOutboxStore, isSaved } from '@/stores/outboxStore';
 import { useOutbox, uploadSaved, queuesFor } from '@/hooks/useOutbox';
@@ -35,6 +36,7 @@ import { workerHistory } from '@/lib/workerHistory';
 import { HistoryPages } from '@/lib/historyPages';
 import { HistoryReads } from '@/lib/historyReads';
 import { useConversationRefresh } from './useConversationRefresh';
+import { useWorkspaceRestore } from './useWorkspaceRestore';
 import { healLanes } from '@/lib/worktreeHeal';
 import { workingLogText } from '@/lib/workingLog';
 import { loadWorktrees, saveWorktrees } from '@/lib/worktreeStore';
@@ -83,6 +85,7 @@ export interface WorkerLane {
 
 export interface WorktreesState {
   workspaceNotices?: { key: string; computerId: string; notice: WorktreeNotice }[];
+  desktopNavigation?: { computerId: string; openRepos: string[] };
   phase: WorktreesPhase;
   selectedWorktrees?: Record<string, string | null>;
   repoId?: string;
@@ -101,8 +104,11 @@ export function useWorktrees() {
   const computerPresence = useComputerStore((s) => s.presence);
   const roomStatus = useComputerStore((s) => s.status);
   const computerId = computerPresence?.computer?.id;
+  const connectionState = roomStatus === 'open' ? 'online' : roomStatus === 'idle' ? 'checking' : 'offline';
+  const canReadWorkers = computerAvailability(computerPresence && { ...computerPresence, readOnly: false }, connectionState, 'workspaces').canSend;
+  const canImportWorkers = computerAvailability(computerPresence, connectionState, 'workspaces').canSend;
   const canRecover = computerAvailability(computerPresence,
-    roomStatus === 'open' ? 'online' : roomStatus === 'idle' ? 'checking' : 'offline', 'pull').canSend;
+    connectionState, 'pull').canSend;
   const [state, setState] = React.useState<WorktreesState>(INITIAL);
   const submittedRef = React.useRef<
     Record<string, { requestId: string; messageId: string }>
@@ -447,12 +453,13 @@ export function useWorktrees() {
       };
       const cb = workerTurnCallbacks(workerId, messageId);
       const draftAccount = useComputerDraftStore.getState().account;
+      const reply = saved?.item.codeReply;
       let callbacks: AskCallbacks = {
         ...cb,
         onError: (error, seq, errorCode, failure) => {
           if (errorCode !== 'interrupted_unknown') restoreRejectedDraft(
             `worker:${workerId}`,
-            { text: prompt, images },
+            { text: prompt, images, codeReply: reply },
             draftAccount,
           );
           cb.onError(error, seq, errorCode, failure);
@@ -484,6 +491,7 @@ export function useWorktrees() {
         context.afterRequestId,
         context.switchTo,
         saved?.item.id,
+        reply,
       );
       submittedRef.current[workerId] = { requestId, messageId };
       setState((s) => {
@@ -500,7 +508,7 @@ export function useWorktrees() {
                 ...kept.map((m) =>
                   m.id === resendId ? { ...m, resent: true } : m,
                 ),
-                { id: uuidv7(), role: 'user', text: prompt, requestId, images: images?.map(attachmentEcho) },
+                { id: uuidv7(), role: 'user', text: prompt, requestId, images: images?.map(attachmentEcho), replyTo: reply?.source, codeReply: reply },
                 createSendingTurn(messageId, requestId, kept),
               ],
             },
@@ -517,6 +525,10 @@ export function useWorktrees() {
     const lane = stateRef.current.workers[workerId];
     if (!lane) return { state: 'failed', note: 'This worktree is no longer on this phone.' };
     if (lane.archived) return { state: 'failed', note: 'This worktree is archived. Restore it, then retry.' };
+    const account = useComputerDraftStore.getState().account;
+    const replyProblem = codeReplyProblem(item.codeReply, account && lane.computerId === item.computerId
+      ? { account, computer: item.computerId, repoId: lane.repoId, workerId, revision: '0' } : undefined, item.text, true);
+    if (replyProblem) return { state: 'failed', note: replyProblem };
     const images = await uploadSaved(item);
     const latest = useOutboxStore.getState().items.find((saved) => saved.id === item.id);
     if (!latest || !stateRef.current.workers[workerId]) return { state: 'waiting' };
@@ -527,17 +539,37 @@ export function useWorktrees() {
   const sendToWorker = React.useCallback(
     (repoId: string, workerId: string, prompt: string, resendId?: string, images?: ComposerImage[],
       /** Why the composer could not finish the attachments now. */
-      later?: string) => {
+      later?: string, reply?: CodeReplyDraft) => {
       const client = getSharedRoomClient();
       const lane = stateRef.current.workers[workerId];
       if (!client || !lane) return;
+      const account = useComputerDraftStore.getState().account;
+      const computer = useComputerStore.getState().presence?.computer?.id;
+      const scope = account && computer && lane.computerId === computer && lane.repoId === repoId && lane.registered && !lane.archived
+        ? { account, computer, repoId, workerId, revision: '0' } : undefined;
       if (resendId) {
         const index = lane.messages.findIndex(message => message.id === resendId);
-        const user = lane.messages.slice(0, index).reverse().find(message => message.role === 'user');
-        if (user?.images?.some(image => image.video || image.file) && canResendTurn(lane.messages[index])) {
-          void restoreVideoDraft(`worker:${workerId}`, user.text, user.images);
+        const original = lane.messages[index];
+        const user = (original?.requestId && lane.messages.find(message =>
+          message.role === 'user' && message.requestId === original.requestId)) ||
+          lane.messages.slice(0, index).reverse().find(message => message.role === 'user');
+        const source = user?.replyTo;
+        reply = user?.codeReply ?? (source && scope ? {
+          source, scope, messageId: source.messageId, excerpt: '', role: source.kind === 'reply' ? 'assistant' : 'user',
+        } : undefined);
+        if (source && !reply) {
+          Alert.alert('Reply unavailable', 'Reconnect to the original conversation before retrying.');
           return;
         }
+        if (reply && user?.attachments?.length && !user.images?.length) {
+          Alert.alert('Attachments unavailable for retry', 'Select Reply again and reattach the files before sending.');
+          return;
+        }
+        if (user?.images?.some(image => reply || image.video || image.file) && canResendTurn(original)) {
+          void restoreVideoDraft(`worker:${workerId}`, user.text, user.images, reply);
+          return;
+        }
+        if (reply && user) prompt = user.text;
       }
       if (!prompt.trim() && !images?.length) return;
       if (resendId && !canResendTurn(lane.messages.find((m) => m.id === resendId))) return;
@@ -547,11 +579,17 @@ export function useWorktrees() {
           lane.computerId !==
             useComputerStore.getState().presence?.computer?.id)
       ) {
-        restoreRejectedDraft(`worker:${workerId}`, { text: prompt, images });
+        restoreRejectedDraft(`worker:${workerId}`, { text: prompt, images, codeReply: reply });
         Alert.alert(
           'Worktree unavailable',
           'Restore this worktree on its paired computer before continuing.',
         );
+        return;
+      }
+      const problem = codeReplyProblem(reply, scope, prompt, client.availability('message-replies', undefined, true).canSend);
+      if (problem) {
+        restoreRejectedDraft(`worker:${workerId}`, { text: prompt, images, codeReply: reply });
+        Alert.alert('Reply unavailable', problem);
         return;
       }
       const available = client.availability(
@@ -560,7 +598,7 @@ export function useWorktrees() {
       );
       const computerId = useComputerStore.getState().presence?.computer?.id;
       const item: OutboxItem | undefined = computerId
-        ? { id: uuidv7(), key: `worker:${workerId}`, computerId, repoId, text: prompt, images, createdAt: Date.now() }
+        ? { id: uuidv7(), key: `worker:${workerId}`, computerId, repoId, text: prompt, images, codeReply: reply, createdAt: Date.now() }
         : undefined;
       if (item && (later || queuesFor(available) || outbox.holds(item.key))) {
         useOutboxStore.getState().add({ ...item, note: later });
@@ -568,7 +606,7 @@ export function useWorktrees() {
         return item.id;
       }
       if (!available.canSend || !client.availability('turn-queue').canSend) {
-        restoreRejectedDraft(`worker:${workerId}`, { text: prompt, images });
+        restoreRejectedDraft(`worker:${workerId}`, { text: prompt, images, codeReply: reply });
         Alert.alert(
           available.canSend ? 'Computer update required' : available.title,
           available.canSend
@@ -801,8 +839,9 @@ export function useWorktrees() {
   }, []);
 
   const workspaceRevisions = React.useRef(new Map<string, number>());
-  const applyWorkspaceSnapshot = React.useCallback((snapshot: WorkspaceSnapshot, sourceComputer: string) => {
-    if (!hydratedRef.current || sourceComputer !== useComputerStore.getState().presence?.computer?.id) return;
+  const applyWorkspaceSnapshot = React.useCallback((snapshot: WorkspaceSnapshot, sourceComputer: string, fullList = false) => {
+    const computer = useComputerStore.getState();
+    if (!hydratedRef.current || computer.account !== accountId || sourceComputer !== computer.presence?.computer?.id) return;
     const revision = snapshot.scope?.revision;
     if (revision !== undefined && revision < (workspaceRevisions.current.get(sourceComputer) ?? -1)) return;
     if (revision !== undefined) workspaceRevisions.current.set(sourceComputer, revision);
@@ -811,10 +850,13 @@ export function useWorktrees() {
       const result = reconcileWorktrees(current.workers, snapshot, sourceComputer);
       const notices = result.notices.map(notice => ({ notice, computerId: sourceComputer,
         key: JSON.stringify([sourceComputer, revision, notice.workerId, notice.action, notice.state, notice.message]) }));
+      const desktopNavigation = snapshot.desktopOpenRepos !== undefined
+        ? { computerId: sourceComputer, openRepos: snapshot.desktopOpenRepos }
+        : fullList ? undefined : current.desktopNavigation;
       return { ...current, workers: result.workers, error: undefined,
-        workspaceNotices: [...(current.workspaceNotices ?? []), ...notices] };
+        desktopNavigation, workspaceNotices: [...(current.workspaceNotices ?? []), ...notices] };
     });
-  }, []);
+  }, [accountId]);
   const shownWorkspaceNotices = React.useRef(new Set<string>());
   React.useEffect(() => {
     const pending = state.workspaceNotices;
@@ -860,41 +902,62 @@ export function useWorktrees() {
     return getSharedRoomClient()?.subscribeWorkspaces(applyWorkspaceSnapshot);
   }, [hydrated, roomStatus, computerId, applyWorkspaceSnapshot]);
 
-  const refreshWorkers = React.useCallback(async () => {
+  const refreshingWorkers = React.useRef<{
+    computerId: string; client: NonNullable<ReturnType<typeof getSharedRoomClient>>;
+    token: symbol; listed: Promise<void>; done: Promise<void>;
+  } | undefined>(undefined);
+  const refreshWorkers = React.useCallback(async (firstListOnly = false) => {
     const client = getSharedRoomClient();
-    if (!hydratedRef.current || !client?.availability('workspaces', undefined, true).canSend)
-      return;
-    const computerId = useComputerStore.getState().presence?.computer?.id;
-    try {
-      for (const lane of Object.values(stateRef.current.workers)) {
-        if (
-          lane.registered || lane.setupState || !client.availability('workspaces').canSend ||
-          (lane.computerId && lane.computerId !== computerId)
-        )
-          continue;
-        await client.workspaces({
-          action: 'import',
-          repoId: lane.repoId,
-          workerId: lane.workerId,
-          title: lane.title.slice(0, 200),
-          brief: lane.brief,
-          legacy: {
-            messages: lane.messages.map((m) => ({ ...m })),
-            resume: lane.resume,
-          },
-        });
-        patchWorker(lane.workerId, { registered: true, computerId });
-      }
+    const computer = useComputerStore.getState();
+    const computerId = computer.presence?.computer?.id;
+    if (!hydratedRef.current || !computerId || computer.account !== accountId || !client?.availability('workspaces', undefined, true).canSend) return;
+    const pending = refreshingWorkers.current;
+    if (pending?.client === client && pending.computerId === computerId) return firstListOnly ? pending.listed : pending.done;
+    const token = Symbol();
+    const current = () => {
+      const computer = useComputerStore.getState();
+      return refreshingWorkers.current?.token === token && client === getSharedRoomClient() &&
+        computer.account === accountId && computer.presence?.computer?.id === computerId;
+    };
+    const list = async () => {
       const snapshot = await client.workspaces({ action: 'list' });
-      if (computerId && client === getSharedRoomClient()) applyWorkspaceSnapshot(snapshot, computerId);
-    } catch (error) {
-      if (client !== getSharedRoomClient() || computerId !== useComputerStore.getState().presence?.computer?.id) return;
-      setState((s) => ({ ...s, error: (error as Error).message }));
-    }
-  }, [patchWorker, applyWorkspaceSnapshot]);
+      if (current()) applyWorkspaceSnapshot(snapshot, computerId, true);
+    };
+    const listed = list();
+    const refresh = async () => {
+      try {
+        await listed;
+        let imported = false;
+        for (const lane of Object.values(stateRef.current.workers)) {
+          if (!current() || !client.availability('workspaces').canSend) break;
+          if (lane.registered || lane.setupState || (lane.computerId && lane.computerId !== computerId)) continue;
+          await client.workspaces({ action: 'import', repoId: lane.repoId, workerId: lane.workerId,
+            title: lane.title.slice(0, 200), brief: lane.brief,
+            legacy: { messages: lane.messages.map(m => ({ ...m })), resume: lane.resume } });
+          if (!current()) return;
+          patchWorker(lane.workerId, { registered: true, computerId });
+          imported = true;
+        }
+        if (imported && current()) await list();
+      } catch (error) {
+        if (current()) setState(s => ({ ...s, error: (error as Error).message }));
+      }
+    };
+    const done = refresh();
+    refreshingWorkers.current = { computerId, client, token, listed, done };
+    void done.then(() => { if (refreshingWorkers.current?.done === done) refreshingWorkers.current = undefined; });
+    return firstListOnly ? listed : done;
+  }, [accountId, patchWorker, applyWorkspaceSnapshot]);
+
   React.useEffect(() => {
-    void refreshWorkers();
-  }, [computerPresence, roomStatus, hydrated, refreshWorkers]);
+    if (!canReadWorkers) refreshingWorkers.current = undefined;
+  }, [canReadWorkers]);
+  const readInitialWorkspaces = React.useCallback(() => refreshWorkers(true), [refreshWorkers]);
+  const restoringWorkspaces = useWorkspaceRestore(hydrated && canReadWorkers ? computerId : undefined,
+    readInitialWorkspaces, Platform.OS === 'ios');
+  React.useEffect(() => {
+    if (canImportWorkers && hydrated) void refreshWorkers();
+  }, [computerId, canImportWorkers, hydrated, refreshWorkers]);
 
   React.useEffect(() => {
     const subscription = AppState.addEventListener('change', next => { if (next === 'active') void refreshWorkers(); });
@@ -1015,6 +1078,7 @@ export function useWorktrees() {
   return {
     state: { ...state, workers: visible },
     hydrated,
+    restoringWorkspaces,
     setViewingWorker,
     refreshWorkers,
     setOverview,

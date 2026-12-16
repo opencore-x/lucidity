@@ -1,3 +1,7 @@
+import { CodeReplyDraftPreview, SentCodeReplyReference } from '@/components/code/CodeReplyReference';
+import { codeReplyMessageId, type CodeReplyDraft } from '@/lib/codeMessageReply';
+import type { ConversationSource } from '@lucidity/shared';
+import type { CodeMessageReply } from '@/hooks/useCodeMessageReply';
 import { formatProviderErrorDetail, providerErrorHint } from '@lucidity/shared';
 import { ChatAttachments } from '@/components/code/chat-attachments';
 import { AgentIdentity } from './AgentIdentity';
@@ -110,6 +114,8 @@ import { useTabBarStore } from '@/stores/tabBarStore';
 import { COLORS } from '@/lib/theme';
 import { getSharedRoomClient } from '@/lib/roomClient';
 import type { AskMessage } from '@/hooks/useLucidAsk';
+import type { ShellCommandsView } from '@/hooks/useShellCommands';
+import { ShellCommandResults } from './ShellCommandResults';
 import { workingLogText } from '@/lib/workingLog';
 import type { ComposerImage } from '@/lib/imageAttachments';
 import { scheduleOnUI } from 'react-native-worklets';
@@ -341,33 +347,37 @@ const LIFT_PREVIEW_LINES = 12;
 function CopyContextMenu({
   text,
   speakText,
+  onReply,
   dark,
   children,
 }: {
   text: string;
   speakText?: string;
+  onReply?: () => void;
   dark: boolean;
   children: React.ReactNode;
 }) {
   const speaking = useAloudSpeaking();
   const [selecting, setSelecting] = React.useState(false);
-  if (!text) return <>{children}</>;
+  if (!text && !onReply) return <>{children}</>;
   return (
     <>
       <ContextMenu>
         <ContextMenu.Items>
-          <Button
+          {onReply && <Button systemImage="arrowshape.turn.up.left" label="Reply"
+            onPress={() => setTimeout(onReply, 200)} />}
+          {text ? <Button
             systemImage="doc.on.doc"
             label="Copy"
             onPress={() => void Clipboard.setStringAsync(text)}
-          />
-          <Button
+          /> : null}
+          {text ? <Button
             systemImage="character.cursor.ibeam"
             label="Select Text"
             // Let the native context menu finish dismissing before presenting the RN modal;
             // presenting mid-dismiss can silently drop the sheet on iOS.
             onPress={() => setTimeout(() => setSelecting(true), 200)}
-          />
+          /> : null}
           {speakText ? (
             speaking ? (
               <Button systemImage="stop.fill" label="Stop" onPress={() => void stopAloud()} />
@@ -449,13 +459,21 @@ const UserBubble = React.memo(function UserBubble({
   scheme,
   handoff,
   attachmentMessage,
+  replyId,
+  replyToMessage,
+  openReplySource,
 }: {
+  replyId?: string;
+  replyToMessage?: (message: AskMessage, id: string) => void;
+  openReplySource?: (source: ConversationSource) => void;
   attachmentMessage?: AskMessage;
   text: string;
   handoff?: AskMessage['agentHandoff'];
   images?: import('@/lib/videoTypes').AttachmentEcho[];
   scheme: 'dark' | 'light';
 }) {
+  const onReply = attachmentMessage && replyId && replyToMessage
+    ? () => replyToMessage(attachmentMessage, replyId) : undefined;
   const { width: windowWidth } = useWindowDimensions();
   // Shrink the thumbnails so the whole strip fits the content column instead of overflowing it.
   // Fixed 132pt frames don't wrap or shrink, so a full row of attachments (e.g. 4×132 + 3×6 = 546pt)
@@ -469,6 +487,9 @@ const UserBubble = React.memo(function UserBubble({
       alignment="leading"
       spacing={6}
       modifiers={[frame({ maxWidth: Infinity, alignment: 'leading' })]}>
+      {attachmentMessage?.replyTo && openReplySource ?
+        <RNHostView matchContents><SentCodeReplyReference source={attachmentMessage.replyTo}
+          onOpen={openReplySource} excerpt={attachmentMessage.codeReply?.excerpt} /></RNHostView> : null}
       {handoff ? <AgentIdentity handoff={handoff} requestId={attachmentMessage?.requestId} /> : null}
       {attachmentMessage?.attachments?.length ? <RNHostView matchContents><ChatAttachments attachments={attachmentMessage.attachments} requestId={attachmentMessage.attachmentRequestId ?? attachmentMessage.requestId} computerId={attachmentMessage.attachmentComputerId} dark={scheme === 'dark'} /></RNHostView> : null}
       {images && images.length > 0 ? (
@@ -489,15 +510,15 @@ const UserBubble = React.memo(function UserBubble({
           ))}
         </HStack>
       ) : null}
-      {text ? (
-        <CopyContextMenu text={text} dark={scheme === 'dark'}>
+      {text || onReply ? (
+        <CopyContextMenu onReply={onReply} text={text} dark={scheme === 'dark'}>
           <VStack alignment="leading" spacing={6} modifiers={[
             padding({ horizontal: 15, vertical: 12 }),
             glassEffect({ glass: { variant: 'regular' }, shape: 'roundedRectangle', cornerRadius: 20 }),
             ...(handoff ? [strokeBorder({ color: '#C7A33E', shape: 'roundedRectangle', cornerRadius: 20, style: { lineWidth: 1 } })] : []),
           ]}>
             {handoff || attachmentMessage?.linkedAgentReply ? <ExpandableAgentMessage key={attachmentMessage?.id} text={text} color={BUBBLE_FG[scheme]} />
-              : <UIText modifiers={[foregroundStyle(BUBBLE_FG[scheme]), font({ size: 16 })]}>{text}</UIText>}
+              : <UIText modifiers={[foregroundStyle(BUBBLE_FG[scheme]), font({ size: 16 })]}>{text || 'Attachments'}</UIText>}
           </VStack>
         </CopyContextMenu>
       ) : null}
@@ -733,10 +754,14 @@ const LucidBubble = React.memo(function LucidBubble({
   dark,
   onResend,
   onReview,
+  replyId,
+  replyToMessage,
 }: {
   msg: AskMessage;
   dark: boolean;
   onResend?: (lucidId: string) => void;
+  replyId?: string;
+  replyToMessage?: (message: AskMessage, id: string) => void;
   onReview?: (requestId: string) => void;
 }) {
   const hasTools = !!msg.tools && msg.tools.length > 0;
@@ -817,7 +842,7 @@ const LucidBubble = React.memo(function LucidBubble({
   }
 
   return (
-    <CopyContextMenu text={copyText} speakText={msg.text || undefined} dark={dark}>
+    <CopyContextMenu onReply={replyId && replyToMessage ? () => replyToMessage(msg, replyId) : undefined} text={copyText} speakText={msg.text || undefined} dark={dark}>
       <VStack alignment="leading" spacing={6} modifiers={[fullWidthLeading, padding({ vertical: 3 })]}>
         {working
           ? msg.approvals?.map((approval) => <ApprovalCard key={approval.id} approval={approval} />)
@@ -985,6 +1010,8 @@ export function ChatSurface({
   onContinueWith,
   supportsImages,
   messages,
+  codeReply,
+  shell,
   emptyHint,
   emptyNote,
   emptyTip,
@@ -1022,6 +1049,8 @@ export function ChatSurface({
   commandSessionId?: string;
   commandContext?: import('@lucidity/shared').AgentCommandContext;
   messages: AskMessage[];
+  codeReply?: CodeMessageReply;
+  shell?: ShellCommandsView;
   emptyHint: string;
   /** Teaching note above `emptyHint` on an empty transcript. Absent → nothing to teach. */
   emptyNote?: EmptyNote;
@@ -1029,7 +1058,7 @@ export function ChatSurface({
   emptyTip?: string;
   /** Required unless `readOnly` — there's no composer to place it in. */
   placeholder?: string;
-  onSubmit?: (text: string, images?: ComposerImage[], later?: string) => void;
+  onSubmit?: (text: string, images?: ComposerImage[], later?: string, reply?: CodeReplyDraft) => void | false;
   /** Send a queued message to the running turn instead of starting a later turn. */
   onSteer?: (text: string) => Promise<void>;
   onSteerQueued?: (lucidId: string) => Promise<void>;
@@ -1183,6 +1212,23 @@ export function ChatSurface({
   // TextField — which is why the keyboard only came up on some taps. Instead the tap records
   // intent, and we focus once the un-disabled props have actually reached the native view.
   const focusOnReveal = React.useRef(false);
+  const replyId = (message: AskMessage) =>
+    !readOnly && !editing && codeReply?.canSelect ? codeReplyMessageId(message, messages) : undefined;
+  const replyUI = React.useRef({ codeReply, editing, composerHidden, voice });
+  React.useLayoutEffect(() => { replyUI.current = { codeReply, editing, composerHidden, voice }; });
+  const replyToMessage = React.useCallback((message: AskMessage, id: string) => {
+    const current = replyUI.current;
+    if (current.editing || current.codeReply?.scopeKey !== codeReply?.scopeKey || !current.codeReply?.select(message, id)) return;
+    if (current.voice?.open) current.voice.onClose();
+    if (current.composerHidden) {
+      focusOnReveal.current = true;
+      setComposerHidden(false);
+    } else requestAnimationFrame(() => composerRef.current?.focus());
+  }, [codeReply?.scopeKey, composerRef]);
+  const openReplySource = React.useCallback((source: ConversationSource) => {
+    if (replyUI.current.codeReply?.scopeKey === codeReply?.scopeKey) replyUI.current.codeReply?.open(source);
+  }, [codeReply?.scopeKey]);
+
   React.useEffect(() => {
     if (composerHidden || !focusOnReveal.current) return;
     focusOnReveal.current = false;
@@ -1250,6 +1296,7 @@ export function ChatSurface({
   React.useEffect(noteChatRender);
   React.useEffect(() => watchFrames(), []);
   const shown = transcript.length > limit ? transcript.slice(-limit) : transcript;
+  const showShell = !!shell && !!(shell.records.length || shell.pending || shell.unresolved || shell.notice);
 
   // The native scroll callback must stay identity-stable, so it reads live values off refs
   // rather than closing over them.
@@ -1400,7 +1447,7 @@ export function ChatSurface({
             </HStack>
             {transcriptOverride ? (
               transcriptOverride
-            ) : messages.length === 0 ? emptyTip ? null : (
+            ) : messages.length === 0 ? emptyTip || showShell ? null : (
               // Wrapper so the mode note can sit above whichever empty body applies. With no note
               // this is a single-child VStack — `spacing` never applies, so the layout is byte-for
               // -byte what it was before.
@@ -1470,16 +1517,18 @@ export function ChatSurface({
                 m.role === 'notice' ? (
                   <NoticeRow key={m.id} text={m.text} />
                 ) : m.role === 'user' || m.linkedAgentReply ? (
-                  <UserBubble attachmentMessage={m} key={m.id} text={m.text} images={m.images} scheme={scheme} handoff={m.agentHandoff} />
+                  <UserBubble attachmentMessage={m} key={m.id} text={m.text} images={m.images} scheme={scheme} handoff={m.agentHandoff}
+                    replyId={replyId(m)} replyToMessage={replyToMessage} openReplySource={codeReply ? openReplySource : undefined} />
                 ) : (
                   <VStack key={m.id} alignment="leading" spacing={12} modifiers={[fullWidthLeading]}>
-                    <LucidBubble msg={m} dark={dark} onResend={onResend} onReview={onReview} />
+                    <LucidBubble msg={m} dark={dark} onResend={onResend} onReview={onReview} replyId={replyId(m)} replyToMessage={replyToMessage} />
                     {m.progress && m.requestId ? <ProgressNotice progress={m.progress} requestId={m.requestId}
                       active={isActiveTurn(m)} readOnly={readOnly} dark={dark} /> : null}
                   </VStack>
                 )
               )
             )}
+            {showShell && !transcriptOverride && <ShellCommandResults shell={shell} />}
             {/* Reserves the room the composer + fabs float over — their measured height, so the
                 newest message clears the fab column instead of hiding behind it. Doubles as the
                 scroll target:
@@ -1495,7 +1544,7 @@ export function ChatSurface({
           </VStack>
         </ScrollView>
         </React.Profiler>
-        {messages.length === 0 && !transcriptOverride && emptyTip && !keyboardUp ? (
+        {messages.length === 0 && !showShell && !transcriptOverride && emptyTip && !keyboardUp ? (
           <CodeEmptyState tip={emptyTip} scheme={scheme} topInset={topInset} gutter={gutter}
             bottomInset={readOnly ? 24 : composerHeight + liftInset + 24 + fabClearance} />
         ) : null}
@@ -1545,12 +1594,21 @@ export function ChatSurface({
                   onSteer={onSteerQueued}
                   maxHeight={keyboardUp ? 100 : 180}
                 />
+                {codeReply?.draft ? <RNHostView matchContents><CodeReplyDraftPreview reply={codeReply} /></RNHostView> : null}
                 <LucidComposer
                   ref={composerRef}
                   disabled={editing}
                   placeholder={decisions.placeholder ?? placeholder ?? ''}
-                  onSubmit={(text, images, later) => onSubmit?.(decisions.prepare(text), images, later)}
-                  onSteer={onSteer}
+                  validateReply={codeReply?.prepare}
+                  onSubmit={(text, images, later) => {
+                    const reply = codeReply?.prepare(text);
+                    return onSubmit?.(reply ? text : decisions.prepare(text), images, later, reply);
+                  }}
+                  shell={shell}
+                  onSteer={onSteer && (async text => {
+                    if (codeReply?.prepare(text)) throw new Error('Use Send to queue your tagged reply.');
+                    await onSteer(text);
+                  })}
                   onStop={sending && !stopInNavbar ? onStop : undefined}
                   onChangeText={onChangeText}
                   voice={voice}

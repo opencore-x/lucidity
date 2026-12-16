@@ -50,16 +50,57 @@ export async function checkSettings({ fixture, evaluate, click, text, button, wa
   assert.equal(fixture.writes.length, 1);
   assert.deepEqual(fixture.writes[0].patch, { briefingTime: '09:30', machineName: 'Studio desktop', timezone: 'Asia/Kolkata' });
   assert.equal(fixture.writes[0].restart, true);
-  await category('Default models'); await enabled('#chat-provider');
-  await choose('#chat-provider', 'codex'); await until(() => fixture.config.chatProvider === 'codex');
-  assert.equal(fixture.config.chatModel, 'default'); assert.equal(fixture.config.chatEffort, 'auto');
-  await enabled('#chat-model');
-  await until(() => evaluate(`Boolean(document.querySelector('#chat-model option[value="model-one"]'))`));
-  await choose('#chat-model', 'model-one');
-  await until(() => fixture.config.chatModel === 'model-one');
-  await enabled('#chat-effort'); await choose('#chat-effort', 'high'); await until(() => fixture.config.chatEffort === 'high');
-  await enabled('#chat-model'); await choose('#chat-model', 'model-two'); await until(() => fixture.config.chatModel === 'model-two');
-  assert.equal(fixture.config.chatEffort, 'auto', 'changing models drops an unsupported effort');
+  await category('Default models');
+  const firstChat = '#loadout-role-chat [data-position="0"]';
+  const secondChat = '#loadout-role-chat [data-position="1"]';
+  await enabled(`${secondChat} .loadout-actions`);
+  assert.match(await evaluate(`document.querySelector('.settings-models-header .settings-computer-status-inline')?.textContent`), /Connected/);
+  await screenshot('settings-model-loadouts');
+  const catalogFilter = '[aria-label="Filter models by provider"]';
+  await choose(catalogFilter, 'codex');
+  await until(() => evaluate(`!document.querySelector('.loadout-catalog-provider[aria-label="Claude"]')`));
+  assert.equal(await evaluate(`document.querySelector('${firstChat}')?.textContent.includes('Haiku 5.5')`), true);
+  await choose(catalogFilter, 'all');
+  await until(() => evaluate(`Boolean(document.querySelector('.loadout-catalog-provider[aria-label="Claude"]'))`));
+  const dragSlot = (selector, event) => evaluate(`document.querySelector(${JSON.stringify(selector)})
+    .dispatchEvent(new DragEvent(${JSON.stringify(event)}, { bubbles: true, cancelable: true, dataTransfer: window.loadoutDrag }))`);
+  assert.equal(await evaluate(`document.querySelector('${secondChat}').draggable`), true);
+  await evaluate('window.loadoutDrag = new DataTransfer()');
+  await dragSlot(secondChat, 'dragstart');
+  await until(() => evaluate(`document.querySelector('${secondChat}').dataset.dragging === 'true'`));
+  await dragSlot(firstChat, 'dragover');
+  await until(() => evaluate(`document.querySelector('${firstChat}').dataset.dragOver === 'true'`));
+  assert.equal(await evaluate(`getComputedStyle(document.querySelector('${firstChat}')).animationName`), 'loadout-drop-target');
+  await screenshot('settings-model-drop-target');
+  await dragSlot(firstChat, 'drop');
+  await evaluate('delete window.loadoutDrag');
+  await until(() => fixture.config.modelLoadouts.chat[0].provider === 'codex');
+  await until(() => evaluate(`document.activeElement?.matches('${firstChat}')`));
+  await choose(`${firstChat} select`, 'high');
+  await until(() => fixture.config.modelLoadouts.chat[0].effort === 'high');
+
+  await click('.loadout-overrides summary');
+  const voiceActions = '[aria-label="Actions for Haiku 5.5 in Voice"]';
+  await enabled(voiceActions);
+  await choose(voiceActions, 'earlier');
+  await until(() => fixture.config.modelLoadouts.voice?.[0].provider === 'claude');
+  assert.equal(fixture.config.modelLoadouts.chat[0].provider, 'codex');
+  await screenshot('settings-model-role-override');
+  await click('#loadout-role-voice .settings-link');
+  await until(() => fixture.config.modelLoadouts.voice === undefined);
+  await click('.loadout-overrides summary');
+
+  const opus = '[aria-label="Select Claude Opus 5.5"]';
+  await enabled(opus);
+  await evaluate(`(() => { window.loadoutDrag = new DataTransfer(); document.querySelector(${JSON.stringify(opus)})
+    .dispatchEvent(new DragEvent('dragstart', { bubbles: true, dataTransfer: window.loadoutDrag })); })()`);
+  await until(() => evaluate(`Boolean(document.querySelector('#loadout-role-chat .loadout-drop-slot'))`));
+  await evaluate(`(() => { const slot = document.querySelector(${JSON.stringify(firstChat)});
+    slot.dispatchEvent(new DragEvent('dragover', { bubbles: true, cancelable: true, dataTransfer: window.loadoutDrag }));
+    slot.dispatchEvent(new DragEvent('drop', { bubbles: true, cancelable: true, dataTransfer: window.loadoutDrag }));
+    delete window.loadoutDrag; })()`);
+  await until(() => fixture.config.modelLoadouts.chat[0].model === 'opus-5.5');
+
   await category('Voice'); await enabled('#speech-model'); await choose('#speech-model', 'speech-two');
   await until(() => fixture.config.sttModel === 'speech-two');
   await category('Computer'); await enabled('#agent-access'); await click('#agent-access'); await waitFor('.settings-confirm[open]'); await confirm('Cancel');
@@ -78,7 +119,7 @@ export async function checkSettings({ fixture, evaluate, click, text, button, wa
     await call('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: false }); await evaluate(`document.body.style.zoom=${zoom}`);
     for (const label of ['Default models', 'Voice', 'Schedule', 'Computer']) {
       await category(label);
-      if (label === 'Default models') await enabled('#chat-model');
+      if (label === 'Default models') await enabled('[aria-label="Select Claude Haiku 5.5"]');
       const bounds = await evaluate(`(() => { const r=document.querySelector('.settings-page').getBoundingClientRect(); const main=document.querySelector('.settings-scroll'); return {right:r.right,bottom:r.bottom,innerWidth,innerHeight,overflow:main.scrollWidth>main.clientWidth}; })()`);
       assert.ok(bounds.right <= bounds.innerWidth + 1 && bounds.bottom <= bounds.innerHeight + 1); assert.equal(bounds.overflow, false);
       await screenshot(`settings-${label.toLowerCase().replaceAll(' ', '-')}-${width}-${zoom}`);

@@ -23,7 +23,7 @@ let holdStartup = false, startSend;
 const sent = [], attempted = [];
 const savedPastes = new Map();
 const modelRequests = [], modelPreferences = new Map();
-const mcpRequests = [];
+const mcpRequests = [], usageRequests = [];
 let fileReads = 0;
 const openedLinks = [], citationReads = [];
 const fixtureFolders = [], createdFolders = [];
@@ -56,7 +56,7 @@ const connection = { view: { auth: 'signed-in', account: { id: 'fixture', name: 
 };
 let hold = false, release, historyReads = 0;
 let historyImage, imageReads = 0;
-let replySourceMissing = false;
+let replySourceMissing = false, rejectReplyLookup = false;
 let queuedRuns = [], queuedImages = [], rejectWithdrawal = false, finishWithdrawal;
 const queueActions = [], steers = [];
 let holdSteer = false, confirmSteer;
@@ -93,6 +93,11 @@ connection.client = { watchTurn() {}, unwatchTurn() {}, send(request) {
     if (rejectUpload) throw Error('Connection interrupted.');
     return { kind: 'file-upload', receipt: await uploadedFiles.command(request.command) };
   }
+  if (request.kind === 'usage') return new Promise((resolve, reject) => usageRequests.push({
+    provider: request.provider, reject, resolve: windows => resolve({ kind: 'usage', usage: {
+      provider: request.provider, status: 'available', sampledAt: new Date().toISOString(), windows,
+    } }),
+  }));
   if (request.kind === 'mcp-status') return new Promise((resolve, reject) => mcpRequests.push({ request,
     resolve: servers => resolve({ kind: 'mcp-status', provider: request.provider, servers }), reject }));
   if (request.kind === 'workspace-io') {
@@ -147,6 +152,7 @@ connection.client = { watchTurn() {}, unwatchTurn() {}, send(request) {
     if (['model-settings', 'save-model-settings'].includes(request.command.action))
       return { kind: 'workspaces', snapshot: { workers: [], modelPreferences: modelPreferences.get(request.command.provider) ?? null } };
     if (request.command.action === 'message-source') {
+      if (rejectReplyLookup) throw new Error('Connection interrupted.');
       const source = request.command.source ?? { version: 1, conversationId: 'fixture-conversation',
         messageId: request.command.messageId.split(':')[0], requestId: request.command.messageId.split(':')[0],
         kind: request.command.messageId.endsWith(':reply') ? 'reply' : 'prompt', revision: 'a'.repeat(64) };
@@ -202,7 +208,7 @@ const server = createServer(async (request, response) => {
       const { method, input } = JSON.parse(body);
       const result = method === 'connection' ? connection.view : method === 'openExternal'
         ? (openedLinks.push(input.url), null) : await workbench.call(method, input);
-      response.setHeader('Content-Type', 'application/json'); response.end(JSON.stringify(result)); return;
+      response.setHeader('Content-Type', 'application/json'); response.end(JSON.stringify(result ?? null)); return;
     }
     if (request.url === '/fixture.js') { response.setHeader('Content-Type', 'text/javascript'); response.end(bridge); return; }
     const file = path.resolve(dist, `.${request.url === '/' ? '/index.html' : request.url}`);
@@ -219,6 +225,7 @@ let child, socket, captureFailure;
 const pending = new Map(); let next = 0;
 const until = async (check, tries = 200) => { for (let n = 0; n < tries; n++) { const value = await check(); if (value) return value; await new Promise(r => setTimeout(r, 25)); } throw Error('Fixture timed out'); };
 try {
+  fixture: {
   workbench.reconcile(); await workbench.refresh();
   child = spawn(chrome, ['--headless=new', '--no-first-run', '--no-default-browser-check', '--remote-debugging-port=0', `--user-data-dir=${profile}`, 'about:blank'], { stdio: 'ignore' });
   child.on('error', error => { console.error(error); });
@@ -233,9 +240,59 @@ try {
     console.error('Composer state:', await evaluate(`JSON.stringify({ focus: document.activeElement?.outerHTML.slice(0, 500), composer: document.querySelector('.composer-input')?.outerHTML.slice(0, 7000), notices: [...document.querySelectorAll('[role="alert"], .composer-footnote')].map(e => e.textContent) })`));
     await writeFile(path.join(output, 'failure.png'), Buffer.from((await call('Page.captureScreenshot', { format: 'png' })).data, 'base64'));
   };
+  await call('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'no-preference' }] });
   await call('Page.navigate', { url: origin });
   await until(() => evaluate(`Boolean(document.querySelector('.composer-editor'))`));
   await until(() => evaluate(`!!document.querySelector('.message-change-stat')`));
+  const replaceDraft = async text => {
+    await evaluate(`document.querySelector('.composer-editor').focus(); window.getSelection().selectAllChildren(document.querySelector('.composer-editor'))`);
+    await call('Input.insertText', { text });
+  };
+  const eraseDraft = async () => {
+    await evaluate(`window.getSelection().selectAllChildren(document.querySelector('.composer-editor'))`);
+    await call('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Backspace', code: 'Backspace', windowsVirtualKeyCode: 8 });
+    await call('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Backspace', code: 'Backspace', windowsVirtualKeyCode: 8 });
+    await until(async () => (await prefixStyle()).text === '');
+  };
+  const prefixStyle = () => evaluate(`(() => {
+    const editor = document.querySelector('.composer-editor');
+    const prefix = editor.querySelector('span[style*="--composer-shell-prefix"]');
+    return { text: editor.dataset.draft, prefix: prefix?.textContent ?? null,
+      gap: prefix ? parseFloat(getComputedStyle(prefix).paddingInlineEnd) : 0 };
+  })()`);
+  await replaceDraft('!');
+  await until(async () => (await prefixStyle()).prefix === '!');
+  assert.ok((await prefixStyle()).gap > 0);
+  await call('Input.insertText', { text: 'git status' });
+  await until(async () => (await prefixStyle()).text === '!git status');
+  assert.ok((await prefixStyle()).gap > 0);
+  await writeFile(path.join(output, 'shell-prefix.png'), Buffer.from((await call('Page.captureScreenshot')).data, 'base64'));
+  await call('Input.imeSetComposition', { text: 'nihon', selectionStart: 5, selectionEnd: 5 });
+  await call('Input.insertText', { text: '日本' });
+  await until(async () => (await prefixStyle()).text === '!git status日本');
+  assert.equal((await prefixStyle()).prefix, '!');
+  assert.equal(sent.length, 0);
+  await eraseDraft();
+  await evaluate(`(() => {
+    const editor = document.querySelector('.composer-editor');
+    const clipboard = new DataTransfer();
+    clipboard.setData('text/plain', '! git status');
+    editor.dispatchEvent(new ClipboardEvent('paste', { bubbles: true, cancelable: true, clipboardData: clipboard }));
+  })()`);
+  await until(async () => (await prefixStyle()).text === '! git status');
+  assert.deepEqual(await prefixStyle(), { text: '! git status', prefix: '!', gap: 0 });
+  await replaceDraft('ordinary ! prompt');
+  await until(async () => (await prefixStyle()).text === 'ordinary ! prompt');
+  assert.equal((await prefixStyle()).prefix, null);
+  await eraseDraft();
+  assert.equal((await prefixStyle()).prefix, null);
+  console.log('PASS: shell-prefix typing, visual gap, paste, deletion, IME composition and normal drafts.');
+  if (process.argv.includes('--shell-only')) break fixture;
+  if (process.argv.includes('--jump-only')) {
+    await call('Emulation.setDeviceMetricsOverride', { width: 1080, height: 630, deviceScaleFactor: 1, mobile: false });
+    await checkJumpToLatest();
+    break fixture;
+  }
   await evaluate(`document.fonts.ready.then(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))))`);
   assert.deepEqual(await evaluate(`(() => {
     const added = document.querySelector('.message-lines-added'), removed = document.querySelector('.message-lines-removed');
@@ -281,8 +338,8 @@ try {
   await call('Input.dispatchMouseEvent', { type:'mousePressed', button:'left', clickCount:1, ...sentImagePoint });
   await call('Input.dispatchMouseEvent', { type:'mouseReleased', button:'left', clickCount:1, ...sentImagePoint });
   await until(() => evaluate(`!document.querySelector('.image-hover-preview')`));
-  await until(() => evaluate(`!!document.querySelector('.message-image-modal img')`));
-  await evaluate(`document.querySelector('.message-image-modal [aria-label="Close dialog"]').click()`);
+  await until(() => evaluate(`!!document.querySelector('.chat-image-modal img')`));
+  await evaluate(`document.querySelector('.chat-image-modal [aria-label="Close dialog"]').click()`);
   historyImage = sent[0].images[0];
   queuedRuns.push({ requestId: '01900000-0000-7000-8000-000000000005', prompt: sent[0].prompt,
     imageCount: 1, imageNames: ['First screenshot.png'], imageOnly: true, terminated: true, frames: [{ seq: 1, type: 'done', text: 'Saved image fixture.' }] });
@@ -957,7 +1014,7 @@ try {
   const options = () => evaluate(`Array.from(document.querySelector('${modelField}').options, option => option.value)`);
   const catalogReady = () => evaluate(`!document.querySelector('${modelField}').disabled`);
   const resolvedClaude = catalogs.claude.map(model => ({ ...model, resolvedId: `claude-${model.id}-fixture` }));
-  await evaluate(`document.querySelector('[aria-label="Main settings"]').click()`);
+  await evaluate(`document.querySelector('[aria-label="Model and effort"]').click()`);
   await until(() => modelRequests.length === 1);
   assert.equal(modelRequests[0].provider, 'claude', 'opening settings discovers models without a manual check');
   await select(0, 'codex'); await until(() => modelRequests.length === 2);
@@ -978,7 +1035,7 @@ try {
   await until(() => evaluate(`!document.querySelector('dialog[open]')`));
   assert.equal(modelPreferences.get('codex').model, 'gpt-b');
   assert.equal(modelPreferences.get('codex').effort, 'low');
-  await evaluate(`document.querySelector('[aria-label="Main settings"]').click()`);
+  await evaluate(`document.querySelector('[aria-label="Model and effort"]').click()`);
   await until(catalogReady);
   assert.equal(modelRequests.length, 2, 'reopening uses the fresh worktree catalog');
   assert.equal(await evaluate(`document.querySelector('${modelField}').value`), 'gpt-b', 'saved choice survives reopening');
@@ -1002,7 +1059,7 @@ try {
   const modelCapture = await call('Page.captureScreenshot', { format: 'png' });
   await writeFile(path.join(output, 'composer-model.png'), Buffer.from(modelCapture.data, 'base64'));
   console.log('PASS: model menus load automatically, discard old agent replies, retain full options, save/reopen exact choices and recover from discovery failure.');
-  await evaluate(`document.querySelector('[aria-label="Main settings"]').click()`);
+  await evaluate(`document.querySelector('[aria-label="Model and effort"]').click()`);
   await until(catalogReady);
   await evaluate(`document.querySelector('${reloadModels}').click()`);
   await until(() => modelRequests.length === 5);
@@ -1079,45 +1136,119 @@ try {
   await enter(); await until(() => sent.length === sentBeforeMention + 1);
   assert.equal(sent.at(-1).prompt, 'Read @LICENSE ', 'the exact relative file reference reaches the agent');
   console.log('PASS: @file discovery, icons, duplicate filenames, keyboard/mouse choice, quoted paths, caching, empty results, Escape and exact delivery.');
-  holdAcceptance = false; holdStartup = true;
-  await until(() => evaluate(`!document.querySelector('.composer-editor').dataset.draft && !document.querySelector('.composer-input[aria-busy=\"true\"]')`));
-  await mentionDraft('Streaming motion fixture');
-  await until(() => evaluate(`!document.querySelector('.send-button').disabled`));
-  const beforeStream = sent.length;
-  await enter(); await until(() => sent.length === beforeStream + 1);
-  const streamId = sent.at(-1).id;
-  let streamSeq = 3;
-  const stream = frame => receive({ type: 'frame', frame: { requestId: streamId, seq: streamSeq++, ...frame } });
-  stream({ type: 'queue_state', state: 'running' });
-  await until(() => evaluate(`!!document.querySelector('.message-streaming')`));
-  await evaluate(`window.streamSamples = []; window.streamScroll = []; document.querySelector('.messages').addEventListener('scroll', () => window.streamScroll.push(document.querySelector('.messages').scrollTop)); window.streamObserver = new MutationObserver(() => {
-    const el = document.querySelector('.message-streaming');
-    window.streamSamples.push(el ? [...el.querySelectorAll('p')].map(p => p.textContent).join('|') : '');
-  }); window.streamObserver.observe(document.querySelector('.message-streaming'), { childList: true, subtree: true, characterData: true });`);
-  const burst = Array.from({ length: 16 }, (_, i) => `Paragraph ${i}: Words arrive together but should become readable in smaller groups.`).join('\n\n');
-  stream({ type: 'delta', text: burst });
-  await until(() => evaluate(`document.querySelectorAll('.message-streaming p').length === 16 && document.querySelector('.message-streaming p:last-of-type').textContent.endsWith('groups.')`));
-  assert.ok(await evaluate(`window.streamSamples.some(Boolean) && window.streamSamples.filter(Boolean).every(sample => ${JSON.stringify(burst.replaceAll('\n\n', '|'))}.startsWith(sample))`), 'streamed updates preserve received text without corrupting it');
-  await evaluate(`Promise.all(document.querySelector('.message-streaming p').getAnimations().map(animation => animation.finished))`);
-  await evaluate(`window.firstStreamParagraph = document.querySelector('.message-streaming p'); window.repeatedEntrances = 0; window.firstStreamParagraph.addEventListener('animationstart', () => window.repeatedEntrances++);`);
-  await until(() => evaluate(`(() => { const e = document.querySelector('.messages'); return e.scrollHeight-e.scrollTop-e.clientHeight < 2; })()`));
-  assert.ok(await evaluate(`new Set(window.streamScroll).size >= 3`), 'following new lines eases across multiple frames');
-  await evaluate(`(() => { const e = document.querySelector('.messages'); e.dispatchEvent(new WheelEvent('wheel', { deltaY: -200 })); e.scrollTop = 0; })()`);
-  stream({ type: 'delta', text: '\n\nMore text while reading older history.' });
-  await until(() => evaluate(`document.querySelector('.message-streaming').textContent.includes('older history.')`));
-  assert.equal(await evaluate(`window.firstStreamParagraph === document.querySelector('.message-streaming p')`), true, 'new streamed text preserves already visible blocks');
-  assert.equal(await evaluate(`window.repeatedEntrances`), 0, 'existing blocks must not replay their entrance animation');
-  assert.equal(await evaluate(`document.querySelector('.messages').scrollTop`), 0, 'streaming must not pull the reader back down');
-  await call('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'reduce' }] });
-  const final = burst + '\n\nMore text while reading older history.\n\nFinal **formatted** answer.';
-  stream({ type: 'delta', text: '\n\nFinal **formatted** answer.' });
-  await until(() => evaluate(`document.querySelector('.message-streaming strong')?.textContent === 'formatted'`));
-  assert.equal(await evaluate(`getComputedStyle(document.querySelector('.message-streaming p')).animationName`), 'none');
-  stream({ type: 'done', text: final });
-  await until(() => evaluate(`!document.querySelector('.message-streaming')`));
-  assert.equal(await evaluate(`[...document.querySelectorAll('.message.assistant')].at(-1).querySelector('strong').textContent`), 'formatted');
-  await evaluate(`window.streamObserver.disconnect()`);
-  console.log('PASS: streamed bursts reveal progressively, follow rendered growth, preserve manual scroll, settle complete Markdown and respect reduced motion.');
+  await checkJumpToLatest();
+
+  async function checkJumpToLatest() {
+    holdAcceptance = false; holdStartup = true;
+    await until(() => evaluate(`!document.querySelector('.composer-editor').dataset.draft && !document.querySelector('.composer-input[aria-busy=\"true\"]')`));
+    const beforeStream = sent.length;
+    await workbench.call('send', { workspaceId: workbench.snapshot.activeId, text: 'Streaming motion fixture' });
+    await until(() => sent.length === beforeStream + 1);
+    const streamId = sent.at(-1).id;
+    let streamSeq = 3;
+    const stream = frame => receive({ type: 'frame', frame: { requestId: streamId, seq: streamSeq++, ...frame } });
+    stream({ type: 'queue_state', state: 'running' });
+    await until(() => evaluate(`!!document.querySelector('.message-streaming')`));
+    const latest = `document.querySelector('.chat-jump-anchor .chat-jump')`;
+    const bottomGap = `(() => {
+      const e = document.querySelector('.messages');
+      return e.scrollHeight - e.scrollTop - e.clientHeight;
+    })()`;
+    await evaluate(`(() => {
+      const e = document.querySelector('.messages');
+      e.scrollTop = 0;
+      e.dispatchEvent(new Event('scroll'));
+    })()`);
+    await until(() => evaluate(`Boolean(${latest})`));
+    await evaluate(`${latest}.click()`);
+    await until(() => evaluate(`${bottomGap} === 0 && !${latest}`));
+    await evaluate(`window.streamSamples = []; window.streamScroll = []; document.querySelector('.messages').addEventListener('scroll', () => window.streamScroll.push(document.querySelector('.messages').scrollTop)); window.streamObserver = new MutationObserver(() => {
+      const el = document.querySelector('.message-streaming');
+      window.streamSamples.push(el ? [...el.querySelectorAll('p')].map(p => p.textContent).join('|') : '');
+    }); window.streamObserver.observe(document.querySelector('.message-streaming'), { childList: true, subtree: true, characterData: true });`);
+    const burst = Array.from({ length: 16 }, (_, i) => `Paragraph ${i}: Words arrive together but should become readable in smaller groups.`).join('\n\n');
+    stream({ type: 'delta', text: burst });
+    await until(() => evaluate(`document.querySelectorAll('.message-streaming p').length === 16 && document.querySelector('.message-streaming p:last-of-type').textContent.endsWith('groups.')`));
+    assert.ok(await evaluate(`window.streamSamples.some(Boolean) && window.streamSamples.filter(Boolean).every(sample => ${JSON.stringify(burst.replaceAll('\n\n', '|'))}.startsWith(sample))`), 'streamed updates preserve received text without corrupting it');
+    await evaluate(`Promise.all(document.querySelector('.message-streaming p').getAnimations().map(animation => animation.finished))`);
+    await evaluate(`window.firstStreamParagraph = document.querySelector('.message-streaming p'); window.repeatedEntrances = 0; window.firstStreamParagraph.addEventListener('animationstart', () => window.repeatedEntrances++);`);
+    await until(() => evaluate(`(() => { const e = document.querySelector('.messages'); return e.scrollHeight-e.scrollTop-e.clientHeight < 2; })()`));
+    assert.ok(await evaluate(`new Set(window.streamScroll).size >= 3`), 'following new lines eases across multiple frames');
+    for (const input of [
+      "new WheelEvent('wheel', { deltaY: -2 })",
+      "new Event('touchstart')",
+      "new KeyboardEvent('keydown', { key: 'PageUp' })",
+    ]) {
+      await evaluate(`document.querySelector('.messages').dispatchEvent(${input})`);
+      await until(() => evaluate(`document.querySelector('.messages').style.overflowAnchor === 'auto'`));
+      assert.equal(await evaluate(`Boolean(${latest})`), false, 'intent to scroll does not show Latest near the bottom');
+      await evaluate(`(() => { const e = document.querySelector('.messages'); e.scrollTop -= 160; })()`);
+      await until(() => evaluate(`Boolean(${latest})`));
+      assert.equal(await evaluate(`${latest}.textContent.trim()`), '');
+      assert.equal(await evaluate(`${latest}.getAttribute('aria-label')`), 'Jump to latest');
+      assert.equal(await evaluate(`Boolean(${latest}.querySelector('.lucide-arrow-down'))`), true);
+      await evaluate(`(() => { const e = document.querySelector('.messages'); e.scrollTop = e.scrollHeight; })()`);
+      await until(() => evaluate(`!${latest} && document.querySelector('.messages').style.overflowAnchor === 'none'`));
+    }
+
+    // Extra trailing space must not make the arrow stick after resizing reveals the last message.
+    const beforeLatestResize = await evaluate(`(() => {
+      const e = document.querySelector('.messages');
+      const body = document.querySelector('.messages-body');
+      const padding = body.style.paddingBottom;
+      body.style.paddingBottom = parseFloat(padding) + 160 + 'px';
+      const end = document.querySelector('.messages-end').getBoundingClientRect().bottom;
+      const dock = document.querySelector('.chat-dock').getBoundingClientRect().top;
+      e.scrollTop += end - dock - 75;
+      return { padding, top: e.scrollTop };
+    })()`);
+    await until(() => evaluate(`Boolean(${latest})`));
+    const scrollSize = await evaluate(`({ width: innerWidth, height: innerHeight, scale: devicePixelRatio })`);
+    await call('Emulation.setDeviceMetricsOverride', {
+      width: scrollSize.width, height: scrollSize.height + 80, deviceScaleFactor: scrollSize.scale, mobile: false,
+    });
+    await until(() => evaluate(`${bottomGap} > 60 && !${latest} &&
+      document.querySelector('.messages-end').getBoundingClientRect().bottom <= document.querySelector('.chat-dock').getBoundingClientRect().top + 8`));
+    assert.ok(Math.abs(await evaluate(`document.querySelector('.messages').scrollTop`) - beforeLatestResize.top) < 1,
+      'revealing the latest message on resize hides the arrow without moving the reader');
+    assert.equal(await evaluate(`document.querySelector('.messages').style.overflowAnchor`), 'auto');
+    const nearLatestShot = await call('Page.captureScreenshot', { format: 'png' });
+    await writeFile(path.join(output, 'latest-near-bottom.png'), Buffer.from(nearLatestShot.data, 'base64'));
+    await call('Emulation.setDeviceMetricsOverride', {
+      width: scrollSize.width, height: scrollSize.height, deviceScaleFactor: scrollSize.scale, mobile: false,
+    });
+    await evaluate(`(() => {
+      document.querySelector('.messages-body').style.paddingBottom = ${JSON.stringify(beforeLatestResize.padding)};
+      const e = document.querySelector('.messages'); e.dispatchEvent(new WheelEvent('wheel', { deltaY: -200 })); e.scrollTop = 0;
+    })()`);
+    stream({ type: 'delta', text: '\n\nMore text while reading older history.' });
+    await until(() => evaluate(`document.querySelector('.message-streaming').textContent.includes('older history.')`));
+    assert.equal(await evaluate(`window.firstStreamParagraph === document.querySelector('.message-streaming p')`), true, 'new streamed text preserves already visible blocks');
+    assert.equal(await evaluate(`window.repeatedEntrances`), 0, 'existing blocks must not replay their entrance animation');
+    assert.equal(await evaluate(`document.querySelector('.messages').scrollTop`), 0, 'streaming must not pull the reader back down');
+    await until(() => evaluate(`Boolean(${latest})`));
+    const latestShot = await call('Page.captureScreenshot', { format: 'png' });
+    await writeFile(path.join(output, 'latest-history.png'), Buffer.from(latestShot.data, 'base64'));
+    await evaluate(`${latest}.click()`);
+    const afterJump = '\n\n' + Array.from({ length: 8 }, (_, i) => `Continued after jumping ${i}.`).join('\n\n');
+    stream({ type: 'delta', text: afterJump });
+    await until(() => evaluate(`document.querySelector('.message-streaming').textContent.includes('Continued after jumping 7.')`));
+    await until(() => evaluate(`${bottomGap} < 2 && !${latest}`));
+    const followedShot = await call('Page.captureScreenshot', { format: 'png' });
+    await writeFile(path.join(output, 'latest-following.png'), Buffer.from(followedShot.data, 'base64'));
+    await call('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'reduce' }] });
+    const final = burst + '\n\nMore text while reading older history.' + afterJump + '\n\nFinal **formatted** answer.';
+    stream({ type: 'delta', text: '\n\nFinal **formatted** answer.' });
+    await until(() => evaluate(`document.querySelector('.message-streaming strong')?.textContent === 'formatted'`));
+    assert.equal(await evaluate(`getComputedStyle(document.querySelector('.message-streaming p')).animationName`), 'none');
+    stream({ type: 'done', text: final });
+    await until(() => evaluate(`!document.querySelector('.message-streaming')`));
+    assert.equal(await evaluate(`[...document.querySelectorAll('.message.assistant')].at(-1).querySelector('strong').textContent`), 'formatted');
+    await evaluate(`window.streamObserver.disconnect()`);
+    console.log('PASS: Latest hides near the bottom, appears in history, and resumes following a streamed reply.');
+    console.log('PASS: streamed bursts reveal progressively, follow rendered growth, preserve manual scroll, settle complete Markdown and respect reduced motion.');
+  }
+
   queuedRuns.push({ requestId: '01900000-0000-7000-8000-000000000099', prompt: 'Read this PDF', fileNames: ['Report.pdf'], terminated: true,
     frames: [{ seq: 1, type: 'done', text: 'Read the document.' }] });
   await workbench.refresh();
@@ -1160,8 +1291,8 @@ try {
   holdAcceptance = false;
   console.log('PASS: a stalled send offers recovery and removing it unlocks Send with the next draft intact.');
   const queuedHandoffText = 'Please review the handoff styling.\n\n' + Array.from({length:24},(_,i)=>`Review detail ${i+1}: preserve the original request and verify the result.`).join('\n');
-  // Half a minute of margin, so the "55 min ago" label cannot tick over to 56 while the check runs.
-  const handoffAt = Date.now() - 55.5*60000;
+  // Use the middle of an hour so the renderer’s minute-rounded clock cannot change the label during the check.
+  const handoffAt = Date.now() - 90 * 60_000;
   const handoffPrefix = handoffAt.toString(16).padStart(12,'0');
   const handoffRun = { requestId: `${handoffPrefix.slice(0,8)}-${handoffPrefix.slice(8)}-7000-8000-000000000001`, prompt: 'Canonical execution instructions',
     agentHandoff: { sender: 'Desktop Distribution Implementation', message: queuedHandoffText }, terminated: false,
@@ -1181,8 +1312,8 @@ try {
   holdAcceptance = false;
   console.log('PASS: a collapsed queue signals a failed send and offers recovery after expansion.');
   assert.equal(await evaluate(`document.querySelectorAll('.queue-message.agent-handoff .queue-actions button').length`), 3);
-  assert.equal(await evaluate(`document.querySelector('.queue-message.agent-handoff time').textContent`),'55 min ago');
-  assert.equal(await evaluate(`document.querySelector('.queue-message.agent-handoff .agent-handoff-origin').textContent`), 'Agent message · Desktop Distribution Implementation · 55 min ago');
+  assert.equal(await evaluate(`document.querySelector('.queue-message.agent-handoff time').textContent`),'1 hr ago');
+  assert.equal(await evaluate(`document.querySelector('.queue-message.agent-handoff .agent-handoff-origin').textContent`), 'Agent message · Desktop Distribution Implementation · 1 hr ago');
   assert.equal(await evaluate(`!!document.querySelector('.queue-message.agent-handoff [aria-label="Edit queued message"]')`),false);
   await evaluate(`document.querySelector('.queue-message.agent-handoff [aria-label="View full agent message"]').click()`);
   await until(()=>evaluate(`!!document.querySelector('.queued-agent-message[open]')`));
@@ -1210,20 +1341,20 @@ try {
     return { border: getComputedStyle(e).borderTopColor, label: e.querySelector('.agent-handoff-identity').textContent,
       width: e.getBoundingClientRect().width, viewport: innerWidth }; })()`);
   assert.equal(handoffStyle.border, 'rgb(199, 163, 62)');
-  assert.equal(handoffStyle.label, 'Agent message · Desktop Distribution Implementation · 55 min ago');
+  assert.equal(handoffStyle.label, 'Agent message · Desktop Distribution Implementation · 1 hr ago');
   assert.equal(await evaluate(`document.querySelector('.message.agent-handoff time').getAttribute('datetime')`),new Date(handoffAt).toISOString());
   assert.ok(handoffStyle.width <= handoffStyle.viewport);
   assert.equal(await evaluate(`Boolean(document.querySelector('.agent-handoff-label .lucide-bot'))`), true);
   handoffRun.agentHandoff.sender = 'Another agent';
   await workbench.refresh();
-  await until(() => evaluate(`document.querySelector('.message.agent-handoff .agent-handoff-identity')?.textContent === 'Agent message · Another agent · 55 min ago'`));
+  await until(() => evaluate(`document.querySelector('.message.agent-handoff .agent-handoff-identity')?.textContent === 'Agent message · Another agent · 1 hr ago'`));
   handoffRun.agentHandoff.sender = 'Desktop Distribution Implementation';
   await workbench.refresh();
   await until(() => evaluate(`document.querySelector('.message.agent-handoff .agent-handoff-label')?.textContent.includes('Desktop Distribution Implementation')`));
   handoffRun.agentHandoff.owner = { id: 'fixture-owner', name: 'Ankit Sejwal' };
   await workbench.refresh();
   await until(() => evaluate(`document.querySelector('.message.agent-handoff .person-button')?.textContent.includes('Ankit Sejwal')`));
-  assert.equal(await evaluate(`document.querySelector('.message.agent-handoff .agent-handoff-origin').textContent`), 'Agent · Desktop Distribution Implementation · 55 min ago');
+  assert.equal(await evaluate(`document.querySelector('.message.agent-handoff .agent-handoff-origin').textContent`), 'Agent · Desktop Distribution Implementation · 1 hr ago');
   assert.ok(await evaluate(`(() => {
     const label = document.querySelector('.message.agent-handoff .agent-handoff-label');
     const owner = label.querySelector('.person-button').getBoundingClientRect();
@@ -1293,11 +1424,31 @@ try {
   const tagButton = `document.querySelector('[data-message-id="01900000-0000-7000-8000-000000000001:user"] [aria-label="Tag this message"]')`;
   const agentTagButton = `document.querySelector('[data-message-id="01900000-0000-7000-8000-000000000001:reply"] [aria-label="Tag this message"]')`;
   const tagChip = `.composer-editor [data-attachment-kind="message"]`;
+  const tagRuntime = connection.view.presence.runtime;
+  connection.view.presence.runtime = null; workbench.reconcile();
   await evaluate(`${tagButton}.click()`);
-  await until(() => evaluate(`document.querySelector('.message-tag-error')?.textContent.includes('Update Lucidity')`));
+  const tagNotice = text => evaluate(`document.querySelector('.message-tag-error')?.textContent.includes(${JSON.stringify(text)})`);
+  await until(() => tagNotice('Waiting for your computer'));
   assert.equal(await evaluate(`document.querySelector('.send-button').disabled`), true);
-  connection.view.presence.runtime.features.push('message-replies'); workbench.reconcile();
-  await until(() => evaluate(`!!document.querySelector('${tagChip} .message-reference')`));
+  const waitingTagShot = await call('Page.captureScreenshot', { format: 'png' });
+  await writeFile(path.join(output, 'message-tag-checking.png'), Buffer.from(waitingTagShot.data, 'base64'));
+  connection.view.presence.runtime = tagRuntime; workbench.reconcile();
+  await until(() => tagNotice('Update Lucidity'));
+  assert.equal(await evaluate(`document.querySelector('.send-button').disabled`), true);
+  rejectReplyLookup = true;
+  tagRuntime.features.push('message-replies'); workbench.reconcile();
+  await until(() => tagNotice('Connection interrupted'));
+  connection.view.presence.daemonConnected = false;
+  connection.view.presence.runtime = null; workbench.reconcile();
+  await until(() => tagNotice('Reconnect to your computer'));
+  assert.equal(await evaluate(`document.querySelector('.send-button').disabled`), true);
+  assert.equal(await evaluate(`!!document.querySelector('${tagChip}')`), true);
+  rejectReplyLookup = false;
+  connection.view.presence.daemonConnected = true;
+  connection.view.presence.runtime = tagRuntime; workbench.reconcile();
+  await until(() => evaluate(`!!document.querySelector('${tagChip} .message-reference') && !document.querySelector('.send-button').disabled`));
+  const recoveredTagShot = await call('Page.captureScreenshot', { format: 'png' });
+  await writeFile(path.join(output, 'message-tag-reconnected.png'), Buffer.from(recoveredTagShot.data, 'base64'));
   assert.equal((await measure()).draft, 'Explain this older message');
   assert.equal(await evaluate(`document.querySelectorAll('.composer-editor').length`), 1);
   assert.equal(await evaluate(`!!document.querySelector('.inline-reply')`), false);
@@ -1716,6 +1867,85 @@ try {
   await call('Input.dispatchMouseEvent', { type: 'mouseReleased', x: 5, y: 5, button: 'left', clickCount: 1 });
   await until(() => evaluate(`!document.querySelector('.composer-mcp-popover')`));
   console.log('PASS: MCP button loading, connected-first sorting, cancel/reopen while pending, cached reopening, small refresh spinner, pending deduplication, retained error data, empty results, reconnect isolation and dismissal.');
+  const usageButton = `document.querySelector('[aria-label="Check usage"]')`;
+  const usageDialog = `document.querySelector('[role="dialog"][aria-label="Usage"]')`;
+  const usageContent = '.composer-usage-content';
+  const usageText = text => evaluate(`document.querySelector('${usageContent}')?.textContent.includes(${JSON.stringify(text)})`);
+  const usageShot = async name => {
+    const capture = await call('Page.captureScreenshot', { format: 'png' });
+    await writeFile(path.join(output, `usage-${name}.png`), Buffer.from(capture.data, 'base64'));
+  };
+  assert.equal(usageRequests.length, 0, 'closed Usage makes no room reads');
+  await evaluate(`${usageButton}.click()`);
+  await until(() => usageText('Update Lucidity on your computer'));
+  assert.equal(usageRequests.length, 0);
+  await quickOpenKey('Escape', 'Escape', 27);
+  connection.view.presence.runtime.features.push('usage');
+  connection.view.presence.readOnly = true;
+  workbench.reconcile();
+  await evaluate(`${usageButton}.focus(); ${usageButton}.click()`);
+  await until(() => usageRequests.length === 2);
+  assert.deepEqual(usageRequests.map(r => r.provider), ['claude', 'codex']);
+  assert.equal(await evaluate(`${usageButton}.querySelector('canvas').getBoundingClientRect().width`), 20);
+  assert.equal(await evaluate(`Boolean(${usageDialog})`), false);
+  await usageShot('loading');
+  await quickOpenKey('Escape', 'Escape', 27);
+  await until(() => evaluate(`!${usageButton}.querySelector('canvas') && document.activeElement === ${usageButton}`));
+  await evaluate(`${usageButton}.click()`);
+  const windowReading = (label, usedPercent, windowMinutes, resetsIn) => ({
+    id: label, label, usedPercent, windowMinutes, resetsAt: new Date(Date.now() + resetsIn).toISOString(),
+  });
+  usageRequests[0].resolve([
+    windowReading('5 hours', 22, 300, 3_600_000),
+    windowReading('Weekly', 47, 10080, 86_400_000),
+  ]);
+  await until(() => usageText('47% used'));
+  assert.equal(await usageText('Checking usage…'), true, 'Claude can arrive while Codex is pending');
+  usageRequests[1].resolve([
+    windowReading('5 hours', 0.4, 300, 7_200_000),
+    windowReading('Weekly', 99, 10080, -3_600_000),
+  ]);
+  await until(() => usageText('<1% used'));
+  assert.equal(await usageText('Waiting for the new period'), true);
+  assert.equal(await usageText('99% used'), false);
+  assert.equal(await evaluate(`document.activeElement === ${usageDialog}`), true);
+  await usageShot('ready');
+  await call('Emulation.setDeviceMetricsOverride', { width: 620, height: 461, deviceScaleFactor: 1.3, mobile: false });
+  await until(() => evaluate(`innerWidth === 620`));
+  assert.equal(await evaluate(`(() => {
+    const panel = ${usageDialog}.getBoundingClientRect();
+    const button = ${usageButton}.getBoundingClientRect();
+    return panel.x >= 12 && panel.right <= innerWidth - 12 && panel.y >= 12 && panel.bottom < button.top;
+  })()`), true, 'Usage fits above its trigger at narrow width and 130% zoom');
+  await usageShot('narrow');
+  await quickOpenKey('Tab', 'Tab', 9);
+  assert.equal(await evaluate(`document.activeElement.getAttribute('aria-label')`), 'Refresh usage');
+  await quickOpenKey('Escape', 'Escape', 27);
+  await until(() => evaluate(`!${usageDialog} && document.activeElement === ${usageButton}`));
+  await call('Emulation.setDeviceMetricsOverride', { width: 1280, height: 900, deviceScaleFactor: 1, mobile: false });
+  await evaluate(`${usageButton}.click()`);
+  await until(() => usageText('47% used'));
+  assert.equal(usageRequests.length, 2, 'reopening serves fresh readings from the same computer');
+  await evaluate(`document.querySelector('[aria-label="Refresh usage"]').click()`);
+  await until(() => usageRequests.length === 4);
+  await until(() => usageText('Refreshing'));
+  assert.equal(await usageText('47% used'), true);
+  usageRequests[2].reject(Error('Fixture usage unavailable'));
+  usageRequests[3].resolve([]);
+  await until(() => usageText('Couldn’t refresh'));
+  await until(() => usageText('No usage windows reported.'));
+  assert.equal(await usageText('47% used'), true);
+  await usageShot('refresh-failed');
+  connection.view.presence.daemonConnected = false;
+  workbench.reconcile();
+  await until(() => usageText('Computer offline'));
+  assert.equal(await usageText('47% used'), true);
+  assert.equal(await evaluate(`document.querySelector('[aria-label="Refresh usage"]').getAttribute('aria-disabled')`), 'true');
+  await usageShot('offline');
+  await call('Input.dispatchMouseEvent', { type: 'mousePressed', x: 5, y: 5, button: 'left', clickCount: 1 });
+  await call('Input.dispatchMouseEvent', { type: 'mouseReleased', x: 5, y: 5, button: 'left', clickCount: 1 });
+  await until(() => evaluate(`!${usageDialog}`));
+  console.log('PASS: on-demand Claude and Codex usage, partial arrival, reset expiration, refresh and offline readings, narrow layout and keyboard focus.');
   console.log('PASS: branch and outgoing/incoming counts, unknown/no-upstream states, automatic refresh, error retry and narrow footer layout.');
   const explorerShot = await call('Page.captureScreenshot', { format: 'png' });
   await writeFile(path.join(output, 'explorer.png'), Buffer.from(explorerShot.data, 'base64'));
@@ -1727,6 +1957,7 @@ try {
   console.log('PASS: inline screenshots share the bounded text area at normal/130% zoom, with keyboard removal and reachable Send.');
   console.log('PASS: idle sends stay in chat through delayed acceptance, history refresh and queued startup receipts without mounting the queue.');
   console.log(`PASS: Enter showed the pending message in ${sendVisibleMs.toFixed(1)}ms while history and acceptance were held; no duplicate send.`);
+  }
 } catch (error) {
   console.error('Composer regression failed:', error);
   await captureFailure?.().catch(() => {});

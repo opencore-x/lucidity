@@ -21,6 +21,8 @@ let receive, finishArchive;
 let rejectArchive = true;
 let loseArchiveReply = false;
 const commands = [];
+const modelRequests = [];
+const savedModels = new Map();
 let overviewUpdating = true;
 let activityRecovery;
 let failActivityRead = false;
@@ -31,6 +33,12 @@ let finishNameRefresh;
 let rejectNameRefresh = false;
 let interceptedDrag;
 let handoffState;
+let holdWorkspaceList;
+function delayWorkspaceList() {
+  let release;
+  holdWorkspaceList = new Promise(resolve => { release = resolve; });
+  return () => { holdWorkspaceList = undefined; release(); };
+}
 const source = { version: 1, conversationId: 'fixture-main', messageId: 'fixture-message', kind: 'prompt', revision: 'a'.repeat(64) };
 const overview = { title: 'Improve the sidebar', summary: 'You refined worktree labels and archive feedback. You are now improving the Activity panel so a compact overview leaves more room for the conversation timeline and its recent topics.', sourceVersion: 1, updatedAt: new Date().toISOString(),
   topics: [{ id: 'labels', title: 'Worktree labels', summary: 'Keep descriptive names stable.', decisions: ['Keep the label on hover.', 'Add a rename control.'], sources: [source], decisionSources: [[source], [source]],
@@ -51,8 +59,15 @@ connection.client = { watchTurn() {}, unwatchTurn() {}, async request(request) {
   if (request.kind === 'repos') return { kind: 'repos', repos: repos.map((id, index) => ({id, branch: index === 0 ? 'dev' : 'feature/a-long-working-branch-name', allowInPlace: true,
     htmlUrl: id === repos[0] ? 'https://github.com/example-owner/lucidity' : undefined })) };
   if (request.kind === 'getConfig') return { kind: 'config', config: { repos: [], codeProvider: 'claude' } };
+  if (request.kind === 'models') {
+    modelRequests.push(request);
+    return { kind: 'models', provider: request.provider, models: [{ id: 'sonnet', label: 'Sonnet', efforts: ['high'], isDefault: true }] };
+  }
   if (request.kind === 'workspaces') {
     const command = request.command; commands.push(command);
+    if (command.action === 'list' && holdWorkspaceList) await holdWorkspaceList;
+    if (command.action === 'save-model-settings') savedModels.set(command.workerId ?? command.repoId, command.modelPreferences);
+    if (command.action === 'model-settings') return { kind: 'workspaces', snapshot: { workers: [], modelPreferences: savedModels.get(command.workerId ?? command.repoId) ?? null } };
     if (command.action === 'overview') {
       if (holdActivityRead) await new Promise(resolve => { finishHeldActivityRead = resolve; });
       if (failActivityRead) throw new Error('SECRET provider raw output');
@@ -63,9 +78,14 @@ connection.client = { watchTurn() {}, unwatchTurn() {}, async request(request) {
     }
     if (command.action === 'overview-source') return { kind: 'workspaces', snapshot: { workers: [], sourceResult: { status: 'available', source, role: 'user', text: 'Keep the label on hover.' } } };
     if (command.action === 'history') return { kind: 'workspaces', snapshot: { workers: [], checkout: { revision: '0' }, runs: [
-      { requestId: '01900000-0000-7000-8000-000000000005', prompt: 'Keep the sidebar tidy.', terminated: true,
-        frames: [{seq: 1, type: 'done', text: 'Your saved conversation stays available when you close and reopen the repository.'}] },
-      ...(handoffState && !command.workerId ? [{ requestId: '01900000-0000-7000-8000-000000000006', prompt: 'Canonical handoff', terminated: false,
+      ...(!command.workerId || command.workerId === workers[0].workerId
+        ? [{ requestId: '01900000-0000-7000-8000-000000000005', prompt: 'Keep the sidebar tidy.', terminated: true,
+          frames: [{seq: 1, type: 'done', text: 'Your saved conversation stays available when you close and reopen the repository.'}] }] : []),
+      ...(handoffState && !command.workerId ? [{
+        requestId: '01900000-0000-7000-8000-000000000007', prompt: '', terminated: true,
+        linkedCompletion: { handoffId: '01900000-0000-7000-8000-000000000006' },
+        frames: [{ seq: 1, type: 'done', text: 'Worker · Reply received\n\n**Checked** the change.' }],
+      }, { requestId: '01900000-0000-7000-8000-000000000006', prompt: 'Canonical handoff', terminated: false,
         agentHandoff: { sender: 'Seamless device switching', message: 'Alice asked me to keep working with Main.',
           owner: { id: '01900000-0000-7000-8000-000000000010', name: 'Alice Morgan', handle: 'alice', avatarUrl: null },
           sourceConversationId: JSON.stringify(['code', workers[0].repoId, workers[0].workerId]) },
@@ -127,7 +147,8 @@ let child, socket;
 const pending = new Map(); let next = 0;
 const until = async (check) => { for (let n = 0; n < 200; n++) { const value = await check(); if (value) return value; await new Promise(r => setTimeout(r, 25)); } throw Error('Fixture timed out'); };
 try {
-  workbench.reconcile(); await workbench.refresh();
+  const finishInitialList = delayWorkspaceList();
+  workbench.reconcile();
   child = spawn(chrome, ['--headless=new', '--no-first-run', '--no-default-browser-check', '--remote-debugging-port=0', `--user-data-dir=${profile}`, 'about:blank'], { stdio: 'ignore' });
   child.on('error', error => { console.error(error); });
   const port = await until(async () => { try { return (await readFile(path.join(profile, 'DevToolsActivePort'), 'utf8')).split('\n')[0]; } catch { return null; } });
@@ -155,7 +176,35 @@ try {
   await call('Fetch.enable', {patterns: [{urlPattern: 'https://github.com/*', resourceType: 'Image'}, {urlPattern: 'https://avatars.githubusercontent.com/*', resourceType: 'Image'}]});
   await call('Emulation.setDeviceMetricsOverride', { width: 1280, height: 800, deviceScaleFactor: 1, mobile: false });
   await call('Page.navigate', { url: origin });
+  const restoring = `!!document.querySelector('.repository-restoring-spinner')`;
+  const captureRestore = async name => writeFile(path.join(output, name), Buffer.from((await call('Page.captureScreenshot')).data, 'base64'));
+  await until(() => evaluate(restoring));
+  assert.equal(await evaluate(`document.querySelector('.repository-heading [role="status"]').textContent`), 'Restoring repositories and worktrees');
+  assert.equal(await evaluate(`!!document.querySelector('.sidebar-empty')`), false);
+  assert.equal(await evaluate(`document.querySelector('.repository-heading [aria-label="Open repository"]').disabled`), false);
+  await captureRestore('repository-restore-initial.png');
+  finishInitialList();
   await until(() => evaluate(`Boolean(document.querySelector('.composer-editor'))`));
+  await until(() => evaluate(`!(${restoring})`));
+  await workbench.refresh();
+  const initialSelection = workbench.snapshot.activeId;
+  const finishRefreshList = delayWorkspaceList();
+  const refreshing = workbench.refresh();
+  await new Promise(resolve => setTimeout(resolve, 260));
+  assert.equal(await evaluate(restoring), false, 'routine refresh does not make the sidebar show a spinner');
+  finishRefreshList();
+  await refreshing;
+  const finishReconnectList = delayWorkspaceList();
+  connection.view.presence.daemonConnected = false; workbench.reconcile();
+  connection.view.presence.daemonConnected = true; workbench.reconcile();
+  await until(() => evaluate(restoring));
+  assert.equal(workbench.snapshot.activeId, initialSelection);
+  assert.equal(await evaluate(`document.querySelectorAll('.repository-group').length`), 2, 'cached repositories remain visible during restoration');
+  await captureRestore('repository-restore-reconnect.png');
+  finishReconnectList();
+  await until(() => evaluate(`!(${restoring})`));
+  await captureRestore('repository-restore-settled.png');
+  console.log('PASS: delayed repository restoration is announced at startup and reconnect, keeps cached rows and controls, and stops when the listing settles.');
   const click = async (selector, button = 'left') => {
     const point = await evaluate(`(() => { const rect = document.querySelector(${JSON.stringify(selector)}).getBoundingClientRect(); return {x:rect.x + rect.width / 2, y:rect.y + rect.height / 2}; })()`);
     await call('Input.dispatchMouseEvent', {type:'mouseMoved', ...point});
@@ -174,6 +223,13 @@ try {
     const selector = `${state === 'queued' ? '.queue-message' : '.message'}.agent-handoff .agent-worktree-link`;
     await until(() => evaluate(`!!document.querySelector(${JSON.stringify(selector)})`));
     assert.equal(await evaluate(`document.querySelector(${JSON.stringify(selector)}).textContent`), 'Seamless device switching');
+    await until(() => evaluate(`!!document.querySelector('.message.assistant.agent-handoff')`));
+    assert.deepEqual(await evaluate(`(() => {
+      const report = document.querySelector('.message.assistant.agent-handoff');
+      return [getComputedStyle(report).borderTop, report.querySelector('strong')?.textContent,
+        !!report.querySelector('.agent-handoff-origin time'), report.textContent.split('Reply received').length - 1,
+        document.querySelectorAll('.message.assistant.agent-handoff').length];
+    })()`), ['1px solid rgb(199, 163, 62)', 'Checked', true, 1, 1]);
     if (state === 'running') {
       await writeFile(path.join(output, 'handoff-worktree-link.png'), Buffer.from((await call('Page.captureScreenshot')).data, 'base64'));
       await click(selector);
@@ -193,7 +249,9 @@ try {
     await click('.repository-group:first-child .workspace-row:first-child .workspace-select');
     await until(() => workbench.snapshot.activeId === originalWorkspace);
   }
-  handoffState = undefined; await workbench.refresh();
+  handoffState = undefined;
+  receive({ type: 'frame', frame: { requestId: '01900000-0000-7000-8000-000000000006', seq: 2, type: 'cancelled', queueAction: 'cancel' } });
+  await workbench.refresh();
   await until(() => evaluate(`!document.querySelector('.agent-worktree-link')`));
   console.log('PASS: handoff titles open the recorded source worktree by mouse and keyboard from history and queue, despite different current names.');
   // A device roster is metadata, never a request to transfer control to a remote device.
@@ -386,6 +444,48 @@ try {
   assert.equal(await evaluate(`Boolean(document.querySelector('.repository-group:nth-child(2) .repository-avatar svg'))`), true, 'local repository keeps its folder icon');
   assert.equal(await evaluate(`Boolean(document.querySelector('[aria-label="Close Main in lucidity"]'))`), false);
   assert.equal(await evaluate(`Boolean(document.querySelector('[aria-label="Close Main in ${longRepoName}"]'))`), true);
+  assert.equal(await evaluate(`!!document.querySelector('.titlebar :is([aria-label="Main settings"], [aria-label="Worktree settings"])')`), false);
+  const captureSettings = async name => writeFile(path.join(output, `${name}.png`), Buffer.from((await call('Page.captureScreenshot')).data, 'base64'));
+  const settingsMenuItem = '.worktree-context-menu button:last-child';
+  const cancelSettings = 'dialog.worktree-settings footer .quiet-button';
+  const mainMenu = action('More actions for Main in lucidity');
+  await click(mainMenu);
+  await until(() => evaluate(`document.activeElement.textContent === 'Settings'`));
+  assert.deepEqual(await evaluate(`[...document.querySelectorAll('[role="menu"] [role="menuitem"]')].map(item => item.textContent)`), ['Settings']);
+  await captureSettings('main-settings-menu');
+  await click(settingsMenuItem);
+  await until(() => evaluate(`document.querySelector('dialog.worktree-settings h2')?.textContent === 'Main settings'`));
+  await click(cancelSettings);
+  await until(() => evaluate(`!document.querySelector('dialog.worktree-settings') && document.activeElement.matches('${mainMenu}')`));
+  const otherMain = `.repository-group:nth-child(2) .workspace-select`;
+  await click(otherMain, 'right');
+  await click(settingsMenuItem);
+  await until(() => evaluate(`document.querySelector('dialog.worktree-settings .settings-path code')?.textContent.includes('${longRepoName}')`));
+  await click(cancelSettings);
+  assert.equal(workbench.snapshot.activeId, originalWorkspace, 'Main settings with no worktrees preserves selection');
+
+  await click('.composer-editor');
+  await call('Input.insertText', { text: 'Settings leave this draft alone' });
+  savedModels.set(workers[0].workerId, { provider: 'claude', model: 'sonnet', effort: 'high' });
+  await click(action('More actions for Sidebar navigation and archive controls'));
+  await until(() => evaluate(`!!document.querySelector('${settingsMenuItem}')`));
+  await captureSettings('worktree-settings-menu');
+  await call('Input.dispatchKeyEvent', { type: 'keyDown', key: 'End' });
+  assert.equal(await evaluate(`document.activeElement.textContent`), 'Settings');
+  await click(settingsMenuItem);
+  await until(() => evaluate(`document.querySelector('dialog.worktree-settings .model-field select')?.value === 'sonnet' && !document.querySelector('dialog.worktree-settings .primary-button').disabled`));
+  assert.ok(modelRequests.some(request => request.context.workerId === workers[0].workerId), 'the dialog loads the worktree catalog');
+  await captureSettings('targeted-worktree-settings');
+  await click('dialog.worktree-settings .primary-button');
+  await until(() => evaluate(`!document.querySelector('dialog.worktree-settings')`));
+  assert.equal(commands.findLast(command => command.action === 'save-model-settings')?.workerId, workers[0].workerId);
+  assert.equal(workbench.snapshot.activeId, originalWorkspace, 'saving inactive workspace settings keeps Main selected');
+  assert.equal(await evaluate(`document.querySelector('.composer-editor').getAttribute('data-draft')`), 'Settings leave this draft alone');
+  await click('.composer-editor');
+  await call('Input.dispatchKeyEvent', { type: 'keyDown', key: 'a', code: 'KeyA', modifiers: 4, windowsVirtualKeyCode: 65 });
+  await call('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Backspace', code: 'Backspace', windowsVirtualKeyCode: 8 });
+  await until(() => evaluate(`!document.querySelector('.composer-editor').getAttribute('data-draft')`));
+  console.log('PASS: Main and inactive worktree menus open and save the targeted settings without switching or replacing the draft.');
   const dragRow = async (from, to, after = true) => {
     await evaluate(`(() => { window.sidebarDrag = new DataTransfer(); document.querySelector(${JSON.stringify(from)}).dispatchEvent(new DragEvent('dragstart', { bubbles: true, dataTransfer: window.sidebarDrag })); })()`);
     await evaluate(`(() => { const target = document.querySelector(${JSON.stringify(to)}), box = target.getBoundingClientRect(); target.dispatchEvent(new DragEvent('dragover', { bubbles: true, cancelable: true, dataTransfer: window.sidebarDrag, clientY: box.top + box.height * ${after ? 0.8 : 0.2} })); })()`);
@@ -450,10 +550,10 @@ try {
   const workerSelect = '.workspace-select[aria-label^="Sidebar navigation"]';
   const selectedBeforeReorder = await evaluate(`document.querySelector('.workspace-select[aria-current="page"]').getAttribute('aria-label')`);
   await dragRow(mainSelect, workerSelect);
-  assert.equal(await evaluate(`document.querySelector('.repository-group:first-child .workspace-select').getAttribute('aria-label')`), 'Sidebar navigation and archive controls, Idle');
+  assert.match(await evaluate(`document.querySelector('.repository-group:first-child .workspace-select').getAttribute('aria-label')`), /^Sidebar navigation and archive controls,/);
   await call('Page.reload');
   await until(() => evaluate(`Boolean(document.querySelector(${JSON.stringify(workerSelect)}))`));
-  assert.equal(await evaluate(`document.querySelector('.repository-group:first-child .workspace-select').getAttribute('aria-label')`), 'Sidebar navigation and archive controls, Idle');
+  assert.match(await evaluate(`document.querySelector('.repository-group:first-child .workspace-select').getAttribute('aria-label')`), /^Sidebar navigation and archive controls,/);
   assert.equal(await evaluate(`document.querySelector('.workspace-select[aria-current="page"]').getAttribute('aria-label')`), selectedBeforeReorder, 'reordering does not select another conversation');
   await dragRow(workerSelect, '.repository-group:nth-child(2) .workspace-select');
   assert.equal(await evaluate(`document.querySelectorAll('.repository-group:nth-child(2) .workspace-select').length`), 1, 'worktrees cannot move into another repository');
@@ -600,7 +700,7 @@ try {
   await until(() => evaluate(`Boolean(document.querySelector('.error-toast'))`));
   assert.equal(await evaluate(`Boolean(document.querySelector(${JSON.stringify(archive)}))`), true);
   await click(action('Dismiss message'));
-  await click(action('Sidebar navigation and archive controls, Idle'));
+  await click('.workspace-select[aria-label^="Sidebar navigation and archive controls,"]');
   await until(() => evaluate(`document.querySelector('.workspace-select[aria-current="page"]').textContent === 'Sidebar navigation and archive controls'`));
   await hover('.composer-editor');
   const worktreeActionsOpacity = () => evaluate(`getComputedStyle(document.querySelector(${JSON.stringify(archive)}).parentElement).opacity`);
@@ -609,7 +709,7 @@ try {
   await call('Input.dispatchKeyEvent', {type: 'keyDown', key: 'Tab', code: 'Tab', windowsVirtualKeyCode: 9});
   await call('Input.dispatchKeyEvent', {type: 'keyUp', key: 'Tab', code: 'Tab', windowsVirtualKeyCode: 9});
   await until(async () => await worktreeActionsOpacity() === '1');
-  assert.equal(await evaluate(`document.activeElement.getAttribute('aria-label')`), 'Refresh name for Sidebar navigation and archive controls');
+  assert.equal(await evaluate(`document.activeElement.getAttribute('aria-label')`), 'More actions for Sidebar navigation and archive controls');
   await click(archive); await until(() => !!finishArchive);
   await until(() => evaluate(`document.querySelector('.chat-aurora')?.dataset.variant === 'archive'`));
   const selected = workbench.snapshot.workspaces.find(workspace => workspace.id === workbench.snapshot.activeId);
@@ -672,7 +772,7 @@ try {
   await until(() => evaluate(`${namedText}.textContent === 'Repair message delivery' && !${namedText}.classList.contains('is-typing')`));
   await workbench.refresh();
   assert.equal(await evaluate(`${namedText}.classList.contains('is-typing')`), false, 'snapshot refresh does not repeat typing');
-  const selectNamed = `.workspace-select[aria-label="Repair message delivery, Idle"]`;
+  const selectNamed = `.workspace-select[aria-label^="Repair message delivery,"]`;
   await hover(selectNamed);
   assert.notEqual(await evaluate(`getComputedStyle(${namedText}).display`), 'none', 'hover keeps the descriptive name');
   await hover('.repository-heading');
@@ -685,21 +785,21 @@ try {
   assert.equal(await evaluate(`${namedText}.classList.contains('is-typing')`), false);
   workers[1].title = 'Worktree 2'; await workbench.refresh();
   await call('Emulation.setEmulatedMedia', {features: []});
-  await until(() => evaluate(`Boolean(document.querySelector('[aria-label="Refresh name for Worktree 2"]'))`));
+  await until(() => evaluate(`Boolean(document.querySelector('[aria-label="More actions for Worktree 2"]'))`));
   assert.equal(await evaluate(`document.querySelector('[aria-label="Rename Worktree 2"]')`), null);
-  const worktreeSelect = '.workspace-select[aria-label="Worktree 2, Idle"]';
+  const worktreeSelect = '.workspace-select[aria-label^="Worktree 2,"]';
   await click(worktreeSelect, 'right');
   await until(() => evaluate(`document.activeElement?.getAttribute('role') === 'menuitem'`));
   await call('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Escape' });
   await until(() => evaluate(`!document.querySelector('.worktree-context-menu')`));
-  assert.equal(await evaluate(`document.activeElement?.getAttribute('aria-label')`), 'Worktree 2, Idle');
+  assert.match(await evaluate(`document.activeElement?.getAttribute('aria-label')`), /^Worktree 2,/);
   await call('Input.dispatchKeyEvent', { type: 'keyDown', key: 'F10', modifiers: 8 });
   await until(() => evaluate(`Boolean(document.querySelector('.worktree-context-menu'))`));
   await click('.repository-heading');
   await until(() => evaluate(`!document.querySelector('.worktree-context-menu')`));
   const moreActions = '[aria-label="More actions for Worktree 2"]';
   assert.deepEqual(await evaluate(`[...document.querySelector('${moreActions}').parentElement.querySelectorAll('.icon-button')].map(button => button.getAttribute('aria-label'))`),
-    ['Refresh name for Worktree 2', 'More actions for Worktree 2', 'Archive Worktree 2'], 'the menu icon sits before Archive, which stays last');
+    ['More actions for Worktree 2', 'Archive Worktree 2'], 'the menu icon sits before Archive, which stays last');
   await click(moreActions);
   await until(() => evaluate(`document.activeElement?.getAttribute('role') === 'menuitem'`));
   await call('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Escape' });
@@ -714,18 +814,37 @@ try {
   await evaluate(`(()=>{const input=document.querySelector('.rename-worktree input'); Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(input,'Custom worktree name');input.dispatchEvent(new Event('input',{bubbles:true}));})()`);
   await click('.rename-worktree button[type="submit"]');
   await until(() => evaluate(`Boolean(document.querySelector('[aria-label="Archive Custom worktree name"]')) && !document.querySelector('.rename-worktree')`));
+  await until(() => evaluate(`document.querySelector('[aria-label^="Custom worktree name,"] .worktree-descriptive-name')?.textContent === 'Custom worktree name'`));
   assert.equal(workers[1].title, 'Custom worktree name');
-  const refreshNameButton = '[aria-label="Refresh name for Custom worktree name"]';
-  await click(refreshNameButton);
-  await until(() => finishNameRefresh && evaluate(`Boolean(document.querySelector('[aria-label="Refreshing name…"]'))`));
-  assert.equal(await evaluate(`document.querySelector(${JSON.stringify(refreshNameButton)}).disabled`), true);
+  const autoRename = '.worktree-context-menu [role="menuitem"]:nth-child(2)';
+  await click('[aria-label="More actions for Custom worktree name"]');
+  await until(() => evaluate(`document.activeElement.textContent === 'Rename…'`));
+  const menuKey = async (key, code) => {
+    await call('Input.dispatchKeyEvent', { type:'keyDown', key, code:key, windowsVirtualKeyCode:code, ...(key === 'Enter' ? {text:'\r'} : {}) });
+    await call('Input.dispatchKeyEvent', { type:'keyUp', key, code:key, windowsVirtualKeyCode:code });
+  };
+  await menuKey('ArrowDown', 40);
+  assert.equal(await evaluate(`document.activeElement.textContent`), 'Rename automatically');
+  assert.equal(await evaluate(`document.activeElement.offsetHeight`),
+    await evaluate(`document.activeElement.previousElementSibling.offsetHeight`), 'both menu actions fit on one line');
+  await writeFile(path.join(output, 'worktree-rename-menu.png'), Buffer.from((await call('Page.captureScreenshot')).data, 'base64'));
+  await menuKey('Enter', 13);
+  await until(() => finishNameRefresh && evaluate(`!document.querySelector('.worktree-context-menu')`));
+  assert.equal(await evaluate(`document.activeElement.getAttribute('aria-label')`), 'More actions for Custom worktree name');
+  await click('[aria-label="More actions for Custom worktree name"]');
+  await until(() => evaluate(`document.querySelector('${autoRename}')?.textContent === 'Refreshing name…'`));
+  assert.equal(await evaluate(`document.querySelector('${autoRename}').getAttribute('aria-disabled')`), 'true');
+  await click(autoRename);
+  assert.equal(commands.filter(command => command.action === 'refresh-title').length, 1);
+  await menuKey('Escape', 27);
   finishNameRefresh(); finishNameRefresh = undefined;
   await until(() => evaluate(`Boolean(document.querySelector('[aria-label="Archive Refine Activity"]'))`));
   await workbench.refresh();
   assert.equal(workers[1].title, 'Refine Activity');
   assert.equal(commands.filter(command => command.action === 'refresh-title').length, 1);
   rejectNameRefresh = true;
-  await click('[aria-label="Refresh name for Refine Activity"]');
+  await click('[aria-label="More actions for Refine Activity"]');
+  await click(autoRename);
   await until(() => finishNameRefresh);
   finishNameRefresh(); finishNameRefresh = undefined;
   await until(() => evaluate(`Boolean(document.querySelector('dialog [role="alert"]'))`));
@@ -928,6 +1047,11 @@ try {
 
   connection.view.presence.readOnly = true; workbench.reconcile();
   await until(() => evaluate(`document.querySelector('[aria-label="Archive Worktree 2"]').disabled`));
+  await click(action('More actions for Worktree 2'));
+  assert.deepEqual(await evaluate(`Array.from(document.querySelectorAll('.worktree-context-menu button'), button => button.getAttribute('aria-disabled'))`), ['true', 'true', null]);
+  await click(settingsMenuItem);
+  await until(() => evaluate(`document.querySelector('dialog.worktree-settings .primary-button')?.disabled === true`));
+  await click(cancelSettings);
   connection.view.presence.daemonConnected = false; workbench.reconcile();
   await until(() => evaluate(`document.querySelector('.composer-footnote').textContent.includes('offline')`));
   assert.equal(await evaluate(`document.querySelector('[aria-label="Archive Worktree 2"]').disabled`), true);

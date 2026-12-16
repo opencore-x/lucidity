@@ -40,7 +40,34 @@ export function validateEditorPath(relative: string): void {
     throw new Error('Invalid workspace path.');
 }
 
-export interface EditorWorkspace { path: string; branch: string; status: 'idle' | 'running' | 'needs-approval'; }
+export interface EditorWorkspace {
+  path: string;
+  branch: string;
+  baseRef?: string;
+  baseSha?: string;
+  status: 'idle' | 'running' | 'needs-approval';
+}
+
+async function committedChanges(ws: EditorWorkspace, head: string): Promise<Changes['committed']> {
+  const { baseSha } = ws;
+  if (!baseSha || !head || baseSha === head) return;
+  // Follow the fetched base across rebases and merges. Local-only worktrees
+  // start at HEAD, which would now refer to the worker's own tip.
+  const remote = ws.baseRef?.startsWith('origin/') ? `refs/remotes/${ws.baseRef}` : undefined;
+  const mergeBase = (ref: string) => git(ws.path, ['merge-base', head, ref]);
+  const revision = remote ? await mergeBase(remote).catch(() => mergeBase(baseSha)) : await mergeBase(baseSha);
+  const base = revision.trim();
+  if (base === head) return;
+  const fields = (await git(ws.path, ['diff', '--name-status', '-z', '--find-renames', base, head, '--'])).split('\0');
+  const files: Changes['files'] = [];
+  for (let i = 0; fields[i];) {
+    const status = fields[i++]![0]!;
+    const previousPath = status === 'R' ? fields[i++] : undefined;
+    files.push({ path: fields[i++]!, status, previousPath });
+    if (files.length > 3000) throw new Error('Too many committed changes for the Git panel.');
+  }
+  return { base, files };
+}
 export class WorkspaceFiles {
   readonly mutations = new Set<string>();
   private fileLocks = new Map<string, Promise<unknown>>();
@@ -242,15 +269,37 @@ export class WorkspaceFiles {
           tracking = { ahead, behind };
       } catch { /* The upstream can be configured but not fetched yet. Never report zero for unknown counts. */ }
     }
-    return { branch, head, files, upstream, ...tracking };
+    const result: Changes = { branch, head, files, upstream, ...tracking };
+    try {
+      const committed = await committedChanges(ws, head);
+      if (committed) result.committed = committed;
+    } catch {
+      result.committedError = 'Could not compare commits with the worktree base.';
+    }
+    return result;
   }
-  async diff(id: string, relative: string): Promise<FileDiff> {
+  async diff(id: string, relative: string, committed = false): Promise<FileDiff> {
     // Validate lexically even for a deleted path; don't use arbitrary Git revisions.
     validateEditorPath(relative);
     const ws = this.get(id);
     let before = '';
     let after = '';
-    const change = (await this.changes(id)).files.find(
+    const snapshot = await this.changes(id);
+    if (committed) {
+      const change = snapshot.committed?.files.find(file => file.path === relative);
+      if (!snapshot.committed || !change) throw new Error('This committed change is no longer available.');
+      const { base } = snapshot.committed;
+      const blob = async (revision: string, file: string) => {
+        const text = await git(ws.path, ['show', `${revision}:${file}`]);
+        if (text.includes('\0') || Buffer.byteLength(text) > MAX_FILE_BYTES)
+          throw new Error('This diff is too large or contains binary data.');
+        return text;
+      };
+      const before = change.status === 'A' ? '' : await blob(base, change.previousPath ?? relative);
+      const after = change.status === 'D' ? '' : await blob(snapshot.head, relative);
+      return { path: relative, before, after, base, committed: true };
+    }
+    const change = snapshot.files.find(
       (f) => f.path === relative,
     );
     try {
