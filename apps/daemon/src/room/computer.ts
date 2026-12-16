@@ -43,7 +43,7 @@ export function computerRuntime(opts: RoomClientOptions): ComputerRuntime {
     ...(opts.updateReadiness?.managed ? { managedUpdates: 1 as const } : {}),
     features: [
       'ask',
-      ...(opts.attachments ? ['file-upload', 'image-uploads', 'chat-attachments'] : []),
+      ...(opts.attachments ? ['file-upload', 'image-uploads', 'chat-attachments', 'attachment-peer'] : []),
       ...(opts.codeHandler && opts.videos?.available ? ['video-upload'] : []),
       'project-plan',
       'day-plan',

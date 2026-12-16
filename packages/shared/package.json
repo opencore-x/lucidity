@@ -15,6 +15,10 @@
       "types": "./dist/quickAdd.d.ts",
       "default": "./dist/quickAdd.js"
     },
+    "./attachment-peer": {
+      "types": "./dist/attachmentPeer.d.ts",
+      "default": "./dist/attachmentPeer.js"
+    },
     "./room-client": {
       "types": "./dist/roomClient.d.ts",
       "default": "./dist/roomClient.js"
@@ -47,6 +51,7 @@
     "@repo/typescript-config": "workspace:*",
     "@types/node": "^20.11.17",
     "tsx": "^4.21.0",
-    "typescript": "^5.8.3"
+    "typescript": "^5.8.3",
+    "werift": "0.29.4"
   }
 }
