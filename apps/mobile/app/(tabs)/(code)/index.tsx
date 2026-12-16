@@ -52,13 +52,15 @@ import { useColorScheme, useThemeColors } from '@/hooks/useColorScheme';
 import { COLORS } from '@/lib/theme';
 import type { ComposerImage } from '@/lib/imageAttachments';
 import { layout } from '@/lib/layout';
-import { restoreRejectedDraft } from '@/stores/computerDraftStore';
+import { restoreRejectedDraft, useComputerDraftStore } from '@/stores/computerDraftStore';
 import { useChromeInsets } from '@/components/tabbar/chrome';
 import { useLucid, EMPTY_MESSAGES } from '@/hooks/useLucidAsk';
 import { useVoiceInput } from '@/hooks/useVoiceInput';
 import { useSpeakReply } from '@/hooks/useSpeakReply';
 import { stopAloud } from '@/lib/voice/tts/speaker';
 import { useShellCommands } from '@/hooks/useShellCommands';
+import { useCodeMessageReply } from '@/hooks/useCodeMessageReply';
+import type { CodeReplyDraft } from '@/lib/codeMessageReply';
 import { shellDraftCommand } from '@/lib/shellCommands';
 
 const NEW_REPO = '__new__';
@@ -336,22 +338,30 @@ export default function CodeScreen() {
       mainError ?? 'This computer allows work in isolated worktrees. Create one from the workspace menu.',
   } : undefined;
   const submit = React.useCallback(
-    (prompt: string, images?: ComposerImage[], later?: string) => {
-      if (!activeRepo) return;
+    (prompt: string, images?: ComposerImage[], later?: string, reply?: CodeReplyDraft) => {
+      if (!activeRepo) return false;
+      if (!reply && useComputerDraftStore.getState().drafts[draftKey]?.codeReply) {
+        Alert.alert('Reply from the composer', 'Send your tagged reply from the composer, or remove the reference.');
+        return false;
+      }
       if (Platform.OS === 'ios' && shellDraftCommand(prompt) !== undefined) {
         Alert.alert('Shell command', 'Enter the command in the composer and choose Run command.');
         return;
       }
-      if (workerId) { worktrees.sendToWorker(activeRepo, workerId, prompt, undefined, images, later); return; }
+      if (workerId) {
+        const request = worktrees.sendToWorker(activeRepo, workerId, prompt, undefined, images, later, reply);
+        if (reply && !request) return false;
+        return;
+      }
       if (inPlace === 'denied') {
-        restoreRejectedDraft(`code:${activeRepo}`, { text: prompt, images });
+        restoreRejectedDraft(`code:${activeRepo}`, { text: prompt, images, codeReply: reply });
         Alert.alert('Main checkout', 'This computer allows work in isolated worktrees. Create one from the workspace menu.');
         return;
       }
       // A checkout that is not ready yet is prepared again when the queued message sends.
-      code(activeRepo, prompt, activeRow?.branch, images, later ?? (mainReady ? undefined : mainError ?? 'Preparing Main checkout…'));
+      return code(activeRepo, prompt, activeRow?.branch, images, later ?? (mainReady ? undefined : mainError ?? 'Preparing Main checkout…'), reply);
     },
-    [activeRepo, workerId, worktrees.sendToWorker, mainReady, inPlace, mainError, code, activeRow],
+    [activeRepo, workerId, worktrees.sendToWorker, mainReady, inPlace, mainError, code, activeRow, draftKey],
   );
 
   // Voice (#290/#291): mirror the Lucid tab — one mic in the composer, no mode toggle. Talk → the
@@ -367,7 +377,7 @@ export default function CodeScreen() {
     }, []),
   );
   const checkout = activeRepo ? checkoutContexts[activeRepo] : undefined;
-  const shellTarget = activeRepo && computerId
+  const workspaceTarget = activeRepo && computerId
     ? workerId
       // Registered worktree IDs have a fixed editor revision. Main's revision can change on clear.
       ? worker?.computerId === computerId && worker.repoId === activeRepo && worker.registered && !worker.archived
@@ -377,11 +387,14 @@ export default function CodeScreen() {
     : undefined;
   const shell = useShellCommands({
     enabled: Platform.OS === 'ios' && focused && !!activityAccount && activityAccount === computerAccount,
-    target: shellTarget,
-    writable: !!shellTarget && !archiving && !preparing &&
+    target: workspaceTarget,
+    writable: !!workspaceTarget && !archiving && !preparing &&
       (workerId ? worker?.setupState === 'ready' && !worker.setup : mainReady && inPlace === 'allowed'),
     label: workerId ? worker?.shortName ?? worker?.title ?? 'this worktree' : 'Main',
   });
+  const codeReply = useCodeMessageReply(draftKey, workspaceTarget && activityAccount && activityAccount === computerAccount && computerId
+    ? { ...workspaceTarget, account: activityAccount, computer: computerId }
+    : undefined);
   const speakNextRef = React.useRef(false);
   const speak = useSpeakReply({ messages, shouldSpeakRef: speakNextRef });
   const voiceInput = useVoiceInput({
@@ -511,6 +524,7 @@ export default function CodeScreen() {
             }
             composerRole="code"
             messages={messages}
+            codeReply={codeReply}
             shell={Platform.OS === 'ios' && activeRepo ? shell : undefined}
             emptyHint=""
             emptyTip={emptyNote ? undefined : workerId

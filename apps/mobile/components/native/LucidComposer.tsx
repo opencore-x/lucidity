@@ -246,7 +246,8 @@ export const LucidComposer = React.forwardRef<
     commandSessionId?: string;
     commandContext?: import('@lucidity/shared').AgentCommandContext;
     placeholder: string;
-    onSubmit: (text: string, images?: ComposerImage[], later?: string) => void;
+    onSubmit: (text: string, images?: ComposerImage[], later?: string) => void | false;
+    validateReply?: (text: string) => void;
     shell?: Pick<ShellCommandsView, 'run' | 'label' | 'useHere'>;
     /** A live turn can accept text immediately instead of queueing a follow-up. */
     onSteer?: (text: string) => Promise<void>;
@@ -268,6 +269,7 @@ export const LucidComposer = React.forwardRef<
   {
     placeholder,
     onSubmit,
+    validateReply,
     shell,
     onSteer,
     onStop,
@@ -530,6 +532,11 @@ export const LucidComposer = React.forwardRef<
     if (steering.current || takeover.current || disabled) return;
     setNotice(null);
     const v = valueRef.current.trim();
+    try { validateReply?.(v); }
+    catch (error) {
+      setNotice({ text: error instanceof Error ? error.message : 'Review the message reference before sending.' });
+      return;
+    }
     const command = shell && shellDraftCommand(v);
     if (command !== undefined && shell) {
       if (shellSubmission.current) return;
@@ -543,6 +550,7 @@ export const LucidComposer = React.forwardRef<
         await shell.run(command, () => {
           const live = liveDraft.current;
           if (!live || live.draftKey !== draftKey || live.attachments || live.disabled || valueRef.current.trim() !== v) return false;
+          try { validateReply?.(v); } catch { return false; }
           clearDraft();
           return true;
         });
@@ -627,7 +635,12 @@ export const LucidComposer = React.forwardRef<
         if (upload.state === 'later') later = upload.note;
       }
       if (valueRef.current.trim() !== v) return;
-      onSubmit(v, images.length ? withPreparedImages(images) : undefined, later);
+      try {
+        if (onSubmit(v, images.length ? withPreparedImages(images) : undefined, later) === false) return;
+      } catch (error) {
+        setNotice({ text: error instanceof Error ? error.message : 'Review the message reference before sending.' });
+        return;
+      }
     }
     if (valueRef.current.trim() !== v) return;
     clearDraft();

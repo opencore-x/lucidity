@@ -28,6 +28,8 @@ import { PILL_HEIGHT } from '../../components/tabbar/theme';
 import { useComputerDraftStore } from '../../stores/computerDraftStore';
 import type { AskMessage } from '../../hooks/useLucidAsk';
 import type { ComposerImage } from '../../lib/imageAttachments';
+import { useCodeMessageReply } from '../../hooks/useCodeMessageReply';
+import { replyFixtureMessages, useComputerStore } from './mocks';
 const Stack = createNativeStackNavigator();
 const client = new QueryClient();
 // Synthetic account only. Exercise the real composer draft hydration without real services.
@@ -49,7 +51,7 @@ function Menu({ navigation }: any) {
           setColorScheme(colorScheme === 'dark' ? 'light' : 'dark')
         }
       />
-      {['Main', 'Worktree', 'Loading Main', 'Creating worktree', 'Running setup', 'Setup failed', 'History', 'Queued image'].map((state) => (
+      {['Main', 'Worktree', 'Loading Main', 'Creating worktree', 'Running setup', 'Setup failed', 'History', 'Queued image', 'Tagged reply', 'Reply unavailable'].map((state) => (
         <Button
           key={state}
           title={state}
@@ -63,10 +65,20 @@ function Chat({ navigation, route }: any) {
   const { colorScheme } = useColorScheme();
   const insets = useSafeAreaInsets();
   const state = route.params.state;
-  const main = state === 'Main' || state === 'Loading Main';
+  const replyPreview = state === 'Tagged reply' || state === 'Reply unavailable';
+  const main = state === 'Main' || state === 'Loading Main' || replyPreview;
   const preparing = state === 'Creating worktree' || state === 'Running setup';
   const queuedImage = state === 'Queued image';
-  const draftKey = queuedImage ? 'keyboard-image' : `empty-${main ? 'main' : 'worktree'}`;
+  const draftKey = replyPreview ? state : queuedImage ? 'keyboard-image' : `empty-${main ? 'main' : 'worktree'}`;
+  const reply = useCodeMessageReply(draftKey, replyPreview
+    ? { account: 'preview-account', computer: 'preview-computer', repoId: 'preview/main', revision: '0' }
+    : undefined);
+  React.useLayoutEffect(() => {
+    const { presence } = useComputerStore.getState();
+    useComputerStore.setState({ presence: {
+      ...presence, runtime: { features: state === 'Reply unavailable' ? [] : ['message-replies'] },
+    } });
+  }, [state]);
   const [imageReady, setImageReady] = React.useState(!queuedImage);
   React.useEffect(() => {
     if (!queuedImage) return;
@@ -81,7 +93,7 @@ function Chat({ navigation, route }: any) {
     })();
     return () => { current = false; };
   }, [queuedImage, draftKey]);
-  const [messages, setMessages] = React.useState<AskMessage[]>(() => state === 'History'
+  const [messages, setMessages] = React.useState<AskMessage[]>(() => replyPreview ? replyFixtureMessages : state === 'History'
     ? Array.from({ length: 30 }, (_, i): AskMessage => ({ id: `history-${i}`, role: 'user', state: 'done', text: `Earlier message ${i}. Review the keyboard and keep the draft while scrolling.` }))
     : queuedImage ? Array.from({ length: 3 }, (_, i): AskMessage[] => [
       { id: `prompt-${i}`, role: 'user', text: `Queued request ${i + 1}: review the pending changes and preserve this draft.` },
@@ -107,6 +119,7 @@ function Chat({ navigation, route }: any) {
           <ChatSurface
             onReady={onReady}
             messages={messages}
+            codeReply={replyPreview ? reply : undefined}
             sending={false}
             emptyHint=""
             draftKey={draftKey}
@@ -133,9 +146,11 @@ function Chat({ navigation, route }: any) {
             dark={colorScheme === 'dark'}
             scheme={colorScheme}
             composerRole="code"
-            onSubmit={(text, images) =>
-              setMessages([
-                { id: 'preview-user', role: 'user', text, images: images?.map(({ uri }) => ({ uri })), state: 'done' },
+            onSubmit={(text, images, _later, tagged) =>
+              setMessages(previous => [
+                ...(replyPreview ? previous : []),
+                { id: `preview-user-${previous.length}`, role: 'user', text,
+                  images: images?.map(({ uri }) => ({ uri })), state: 'done', replyTo: tagged?.source, codeReply: tagged },
               ])
             }
             topInset={insets.top + 44}
