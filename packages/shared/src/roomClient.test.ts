@@ -103,6 +103,7 @@ test('timeout retry eligibility is limited to explicit reads', () => {
     { id, kind: 'repos' }, { id, kind: 'getConfig' },
     { id, kind: 'provider-accounts', command: { action: 'list', inspectCurrent: true } },
     { id, kind: 'attachment-session' },
+    { id, kind: 'attachment-peer', computerId: 'mac', offer: 'offer' },
     { id, kind: 'attachment-read', command: { attachmentId: id, requestId: id, offset: 0, length: 1 } },
     { id, kind: 'workspaces', command: { action: 'history', repoId: 'repo', checkout: true } },
     { id, kind: 'workspaces', command: { action: 'model-settings', repoId: 'repo', checkout: true } },

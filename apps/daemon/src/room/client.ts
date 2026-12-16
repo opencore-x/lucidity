@@ -1,3 +1,4 @@
+import { AttachmentPeers } from '../attachments/peers.js';
 import { DEVICE_INSTALLATION_PROOF_HEADER, withSpokenReplyNudge } from '@lucidity/shared';
 import type { ProviderAccountCommand, ProviderAccountsView } from '@lucidity/shared';
 import { diskFailure } from '../diskSpace.js';
@@ -160,6 +161,7 @@ export interface RepoInfo {
 }
 
 export interface DispatchDeps {
+  attachmentPeers?: Pick<AttachmentPeers, 'answer' | 'send'>;
   workspaceIO?: (command: WorkspaceIOCommand) => Promise<unknown>;
   recallService?: RecallBackend;
   admission?: WorkAdmission;
@@ -360,7 +362,7 @@ export async function dispatchRequest(
   const execute = () => dispatchParsedRequest(req, deps);
   if (!deps.admission) return execute();
   try {
-    const control = ['pull', 'cancel', 'permission', 'steer', 'queue-control', 'progress-check', 'attachment-read', 'attachment-session'].includes(req.kind)
+    const control = ['pull', 'cancel', 'permission', 'steer', 'queue-control', 'progress-check', 'attachment-read', 'attachment-peer', 'attachment-session'].includes(req.kind)
       || (req.kind === 'workspace-io' && ['terminalRead', 'terminalWrite', 'terminalResize', 'stopRun', 'shellList', 'shellStop'].includes(req.command.operation.action))
       || (req.kind === 'automation' && req.command.action === 'cancel');
     if (control) await deps.admission.control(execute);
@@ -597,6 +599,16 @@ async function dispatchParsedRequest(req: HarnessRequest, deps: DispatchDeps): P
       ...(target?.kind === 'code' ? { historyScope: { kind: 'code', repoId: target.repoId, workerId: target.workerId, mode: target.mode } } : {}) });
     return;
   }
+  if (req.kind === 'attachment-peer') {
+    try {
+      if (!deps.attachmentPeers || !deps.attachments) throw Error('Peer unavailable');
+      const answer = await deps.attachmentPeers.answer(req.id, req.computerId, req.offer);
+      send({ kind: 'attachment-peer', requestId: req.id, answer });
+    } catch {
+      send({ type: 'error', requestId: req.id, message: 'Direct attachment transfer unavailable.' });
+    }
+    return;
+  }
   if (req.kind === 'attachment-session') {
     // Only a device the relay admitted to this account's room can ask, so the token proves the account to the loopback routes.
     if (!deps.attachmentSessions) send({ type: 'error', requestId: req.id, message: 'Update Lucidity on your computer to open attachments locally.' });
@@ -610,7 +622,12 @@ async function dispatchParsedRequest(req: HarnessRequest, deps: DispatchDeps): P
       // Bound to a retained request on this computer; an id alone opens nothing.
       const retained = (id: string) => !!deps.turnLogs.runtime.command(id) || deps.turnLogs.read(id).exists;
       if (req.kind === 'attachment-read') {
-        send({ kind: 'attachment-read', requestId: req.id, result: await store.read(req.command, retained) });
+        const result = await store.read(req.command, retained);
+        if (req.peerId && deps.attachmentPeers?.send(req.peerId, req.id, result.base64)) {
+          send({ kind: 'attachment-read', requestId: req.id, direct: true, result: { ...result, base64: '' } });
+        } else {
+          send({ kind: 'attachment-read', requestId: req.id, result });
+        }
       } else {
         const { attachment, refs } = await store.delete(req.command, retained);
         deps.turnLogs.runtime.markAttachmentDeleted(attachment.id, refs);
@@ -1662,6 +1679,7 @@ export function startRoomClient(opts: RoomClientOptions): RoomClientHandle {
         ...(opts.installationProof ? { [DEVICE_INSTALLATION_PROOF_HEADER]: opts.installationProof } : {}) },
     });
     socket = ws;
+    const attachmentPeers = new AttachmentPeers(identity);
     const readinessNonce = randomUUID();
     opts.updateReadiness?.changed(false);
     const heartbeat = createHeartbeat(ws);
@@ -1704,13 +1722,14 @@ export function startRoomClient(opts: RoomClientOptions): RoomClientHandle {
           }
         } catch { /* ordinary request */ }
       }
-      void dispatch(raw).catch((err) => {
+      void dispatch(raw, { attachmentPeers }).catch((err) => {
         log(
           `dispatch error: ${err instanceof Error ? err.message : String(err)}`,
         );
       });
     });
     ws.on('close', (code: number, reason: Buffer) => {
+      attachmentPeers.close();
       if (heartbeatTimer) {
         clearInterval(heartbeatTimer);
         heartbeatTimer = null;
