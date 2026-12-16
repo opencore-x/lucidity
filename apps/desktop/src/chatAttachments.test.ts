@@ -7,6 +7,7 @@ import { join } from 'node:path';
 import { uuidv7 } from 'uuidv7';
 import { ATTACHMENT_READ_CHUNK_BYTES, type ChatAttachment } from '@lucidity/shared';
 import { ChatAttachmentCache } from './chatAttachments.js';
+import { ChatImageConnectionError } from './chatImageDownload.js';
 
 async function fixture(
   t: { after(fn: () => Promise<void>): void },
@@ -88,6 +89,58 @@ test('rejects corrupt bytes and account switches without granting an asset', asy
     cache.prepare('work', f.requestId, f.attachment),
     /account or computer changed/
   );
+});
+
+test('resumes interrupted images from the last completed chunk using smaller reads and verifies the full image', async t => {
+  const f = await fixture(t, 700 * 1024);
+  const image = { ...f.attachment, mediaType: 'image/png', name: 'Screenshot.png' };
+  const slices: { offset: number; length: number }[] = [];
+  let badLink = true;
+  const cache = new ChatAttachmentCache(f.directory, () => 'owner/computer', async (_workspace, command) => {
+    const { offset, length } = command;
+    slices.push({ offset, length });
+    if (offset && badLink) throw new ChatImageConnectionError();
+    return { attachment: image, offset, base64: f.bytes.subarray(offset, offset + length).toString('base64'), eof: offset + length === image.size };
+  });
+  await assert.rejects(cache.prepare('one', f.requestId, image), ChatImageConnectionError);
+  const completed = slices[1]!.offset;
+  assert.ok(completed > 0);
+  badLink = false;
+  const resumed = await cache.prepare('one', f.requestId, image);
+  assert.equal(slices[2]!.offset, completed);
+  assert.ok(slices[2]!.length < slices[0]!.length);
+  assert.deepEqual(await readFile(resumed.path), f.bytes);
+  const other = await cache.prepare('two', uuidv7(), image);
+  assert.notEqual(other.path, resumed.path);
+  await assert.rejects(cache.prepare('one', f.requestId, { ...image, deleted: true }), /deleted/);
+  assert.equal(cache.asset(resumed.url), undefined);
+  assert.equal(cache.asset(other.url)?.path, other.path);
+});
+
+test('corrupt resumed images restart at zero and oversized partials are evicted', async t => {
+  const f = await fixture(t, 300 * 1024);
+  const image = { ...f.attachment, mediaType: 'image/png' };
+  for (const evict of [false, true]) {
+    const offsets: number[] = [];
+    let mode: 'interrupt' | 'corrupt' | 'ok' = 'interrupt';
+    const cache = new ChatAttachmentCache(f.directory, () => 'owner', async (_workspace, { offset, length }) => {
+      offsets.push(offset);
+      if (mode === 'interrupt' && offset) throw new ChatImageConnectionError();
+      const bytes = mode === 'corrupt' && offset ? Buffer.alloc(length) : f.bytes.subarray(offset, offset + length);
+      return { attachment: image, offset, base64: bytes.toString('base64'), eof: offset + length === image.size };
+    }, evict ? 1 : undefined);
+    const workspace = String(evict);
+    const requestId = uuidv7();
+    await assert.rejects(cache.prepare(workspace, requestId, image), ChatImageConnectionError);
+    if (!evict) {
+      mode = 'corrupt';
+      await assert.rejects(cache.prepare(workspace, requestId, image), /verification/);
+    }
+    mode = 'ok';
+    offsets.length = 0;
+    await cache.prepare(workspace, requestId, image);
+    assert.equal(offsets[0], 0);
+  }
 });
 
 test('a tombstone revokes cached URLs and prevents a concurrent download restoring the file', async (t) => {

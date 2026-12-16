@@ -1,4 +1,5 @@
 import { ChatAttachmentCache } from './chatAttachments.js';
+import { ChatImageConnectionError, isChatImage, type ChatImageDownload } from './chatImageDownload.js';
 import { ChatAttachmentSchema, DESKTOP_LINK_SCHEME, HOSTED_API_URL, PAIRING_WEB_ORIGIN } from '@lucidity/shared';
 import { copyFile } from 'node:fs/promises';
 import {
@@ -374,10 +375,21 @@ app.whenReady().then(async () => {
         if (result?.length) void workbench.refresh().catch(() => {});
         return result;
       }
-      if (method === 'prepareChatAttachment' || method === 'saveChatAttachment') {
+      if (method === 'prepareChatAttachment' || method === 'saveChatAttachment' || method === 'loadChatImage') {
         const value = input as import('./protocol.js').Requests['prepareChatAttachment']['input'];
         const attachment = ChatAttachmentSchema.parse(value?.attachment);
         if (typeof value?.workspaceId !== 'string' || typeof value?.requestId !== 'string' || !chatAttachments) throw Error('Invalid attachment request.');
+        if (isChatImage(attachment.mediaType)) workbench.assertChatAttachmentOwner(value.workspaceId, value.requestId);
+        if (method === 'loadChatImage') {
+          if (!isChatImage(attachment.mediaType)) throw Error('Invalid image attachment.');
+          return chatAttachments.prepare(value.workspaceId, value.requestId, attachment).then(
+            ({ url }): ChatImageDownload => ({ url }),
+            (error): ChatImageDownload => ({
+              message: error instanceof Error ? error.message : 'Could not download this image.',
+              retryable: error instanceof ChatImageConnectionError,
+            }),
+          );
+        }
         const ready = await chatAttachments.prepare(value.workspaceId, value.requestId, attachment);
         if (method === 'prepareChatAttachment') return ready.url;
         const chosen = await dialog.showSaveDialog(window!, { title: 'Save attachment', defaultPath: attachment.name });

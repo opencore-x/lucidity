@@ -152,6 +152,7 @@ export interface Snapshot {
   version: 1;
   revision?: number;
   workReady?: boolean;
+  attachmentReconnect?: number;
   usage?: SubscriptionUsage;
   workspaces: Workspace[];
   activeId?: string;
@@ -207,6 +208,7 @@ export interface Requests extends ChatRequests, TaskRequests, NotesRequests, Com
   automationChatApprove: { input: { scope: string; id: string; approvalId: string; allow: boolean }; output: void };
   automationChatStop: { input: { scope: string; id: string }; output: void };
   prepareChatAttachment: { input: { workspaceId: string; requestId: string; attachment: import('@lucidity/shared').ChatAttachment }; output: string };
+  loadChatImage: { input: Requests['prepareChatAttachment']['input']; output: import('./chatImageDownload.js').ChatImageDownload };
   saveChatAttachment: { input: { workspaceId: string; requestId: string; attachment: import('@lucidity/shared').ChatAttachment }; output: void };
   readChatAttachment: { input: { workspaceId: string; command: import('@lucidity/shared').AttachmentReadCommand }; output: import('@lucidity/shared').AttachmentReadResult };
   addRepositoryFolders: { input: void; output: { id: string; path: string }[] | null };
