@@ -26,6 +26,10 @@
     "./chat-activity": {
       "types": "./dist/chatActivity.d.ts",
       "default": "./dist/chatActivity.js"
+    },
+    "./device-proof-file": {
+      "types": "./dist/deviceProofFile.d.ts",
+      "default": "./dist/deviceProofFile.js"
     }
   },
   "scripts": {

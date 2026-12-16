@@ -1,4 +1,4 @@
-import { withSpokenReplyNudge } from '@lucidity/shared';
+import { DEVICE_INSTALLATION_PROOF_HEADER, withSpokenReplyNudge } from '@lucidity/shared';
 import type { ProviderAccountCommand, ProviderAccountsView } from '@lucidity/shared';
 import { diskFailure } from '../diskSpace.js';
 import type { AttachmentStore } from '../attachments/store.js';
@@ -1158,6 +1158,7 @@ export interface RoomClientOptions {
   speech?: SpeechService;
   capturesDir?: string;
   computerId?: string;
+  installationProof?: string;
   providerHealth?: () => { claude: ProviderHealth; codex: ProviderHealth };
   onProviderHealth?: (listener: () => void) => () => void;
   progressChecks?: CodingProgressChecks;
@@ -1657,7 +1658,8 @@ export function startRoomClient(opts: RoomClientOptions): RoomClientHandle {
   function connect(): void {
     if (stopped) return;
     const ws = new WebSocket(url, {
-      headers: { Authorization: `Bearer ${config.apiKey}` },
+      headers: { Authorization: `Bearer ${config.apiKey}`,
+        ...(opts.installationProof ? { [DEVICE_INSTALLATION_PROOF_HEADER]: opts.installationProof } : {}) },
     });
     socket = ws;
     const readinessNonce = randomUUID();

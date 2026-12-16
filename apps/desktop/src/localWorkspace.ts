@@ -2,6 +2,7 @@ import { readFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { WORKSPACE_IO_READ_ACTIONS, type WorkspaceIOCommand } from '@lucidity/shared';
+import { COMPUTER_INSTALLATION_PROOF_FILE, readDeviceProof } from '@lucidity/shared/device-proof-file';
 import { z } from 'zod';
 
 class FileReadError extends Error {}
@@ -31,6 +32,13 @@ export class LocalWorkspaceReader {
   async computerId(refresh = false): Promise<string | undefined> {
     if (refresh) this.refreshAt = 0;
     return (await this.endpoint())?.computerId;
+  }
+
+  async deviceRosterLink() {
+    const id = await this.computerId();
+    if (!id) return undefined;
+    const proof = readDeviceProof(join(this.options.directory ?? join(homedir(), '.lucidity'), COMPUTER_INSTALLATION_PROOF_FILE));
+    return proof ? { id, proof } : undefined;
   }
 
   async addRepositories(computerId: string, paths: string[], scan = false) {
