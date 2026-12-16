@@ -1,7 +1,5 @@
-import { useState, type ReactNode } from 'react';
-import { Info, Loader2 } from 'lucide-react';
+import { Loader2 } from 'lucide-react';
 import { TOKEN_IDENTITY_LABEL, type ProviderAccount } from '@lucidity/shared';
-import { Popover } from './Popover';
 
 export type Provider = ProviderAccount['provider'];
 export const providerNames = { claude: 'Claude', codex: 'Codex' } as const;
@@ -10,17 +8,6 @@ export const providerTitles = { claude: 'Claude Code', codex: 'Codex' } as const
 export function maskEmails(value: string) {
   return value.replace(/[\p{L}\p{N}.!#$%&'*+/=?^_\x60{|}~+-]+@([\p{L}\p{N}-]+(?:\.[\p{L}\p{N}-]+)*)/gu,
     (email, domain: string) => `${email[0]}•••@${domain}`);
-}
-
-export function AccountIdentity({ identity }: { identity: string }) {
-  const masked = maskEmails(identity);
-  const [hovered, setHovered] = useState(false), [focused, setFocused] = useState(false);
-  if (masked === identity) return <span>{identity}</span>;
-  return <span className="provider-account-identity" tabIndex={0}
-    onPointerEnter={event => setHovered(event.pointerType !== 'touch')}
-    onPointerLeave={() => setHovered(false)}
-    onFocus={event => setFocused(event.currentTarget.matches(':focus-visible'))}
-    onBlur={() => setFocused(false)}>{hovered || focused ? identity : masked}</span>;
 }
 
 /** The computer's own login has no name of its own, so it reads as the first account of its kind. */
@@ -88,11 +75,3 @@ export const activityText = (command: { action: string; method?: string }) => ({
 } as Record<string, string>)[command.action];
 
 export const relayTokenMessage = 'Your relay does not support one-year tokens yet. It needs an update first. Browser sign-in still works.';
-
-/** A small "i" that explains a choice without taking space until it is asked for. */
-export function InfoTip({ label, children }: { label: string; children: ReactNode }) {
-  return <Popover className="info-tip" label={label} trigger={<Info size={14} aria-hidden="true" />}>{children}</Popover>;
-}
-
-export const oneYearTip = 'A normal Claude sign-in expires every few weeks. A token from claude setup-token lasts a year, can only be used to run Claude (it cannot change your account), and is kept in this computer’s keychain.';
-export const browserTip = 'A normal Claude sign-in expires every few weeks, and you sign in again when it does. Pick this if you do not want a long-lived token.';
