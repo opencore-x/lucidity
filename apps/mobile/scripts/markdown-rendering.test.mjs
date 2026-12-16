@@ -96,8 +96,8 @@ for (const platform of ['ios', 'android']) {
     assert.equal(visible.match(/Automations/g)?.length, 1);
     assert.match(visible, /End of table/);
   });
-  if (CodeSelectionContext) test('iPhone prototype selects prose, inline Markdown, and fenced code by block', async t => {
-    const markdown = '**Retry** the [build](https://example.test).\n\n```sh\ngit status\n```';
+  if (CodeSelectionContext) test('iPhone Code shares a selection across adjacent prose paragraphs', async t => {
+    const markdown = '**Retry** the [build](https://example.test).\nCheck the status.\n\nThen confirm.\n\n```sh\ngit status\n```\n\nContinue after the code.';
     const ordinary = await mount(t, markdown);
     assert.equal(ordinary.root.findAllByType('SelectableText').length, 0);
     let selected;
@@ -105,12 +105,13 @@ for (const platform of ['ios', 'android']) {
     await act(() => { root = create(React.createElement(CodeSelectionContext.Provider,
       { value: { onReply: text => { selected = text; } } }, React.createElement(MarkdownView, { content: markdown, dark: false }))); });
     t.after(() => act(() => root.unmount()));
-    const [prose, code] = root.root.findAllByType('SelectableText');
+    const [prose, code, after] = root.root.findAllByType('SelectableText');
     assert.equal(prose.props.markdown, true);
-    assert.match(prose.props.text, /\[build\]\(https:\/\/example.test\)/);
+    assert.equal(prose.props.text, '**Retry** the [build](https://example.test). Check the status.\n\nThen confirm.');
     assert.equal(code.props.monospaced, true);
     assert.equal(code.props.text, 'git status');
-    prose.props.onSelectionReply({ nativeEvent: { text: 'Retry' } });
-    assert.equal(selected, 'Retry');
+    assert.equal(after.props.text, 'Continue after the code.');
+    prose.props.onSelectionReply({ nativeEvent: { text: 'Check the status.\n\nThen confirm.' } });
+    assert.equal(selected, 'Check the status.\n\nThen confirm.');
   });
 }

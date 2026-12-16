@@ -13,7 +13,8 @@ final class SelectionPreviewTests: XCTestCase {
     app.launch()
     let message = app.textViews["assistant-text"]
     XCTAssertTrue(message.waitForExistence(timeout: 10))
-    message.coordinate(withNormalizedOffset: CGVector(dx: 0.14, dy: 0.17)).press(forDuration: 1)
+    let origin = message.coordinate(withNormalizedOffset: .zero)
+    origin.withOffset(CGVector(dx: 52, dy: 10)).press(forDuration: 1)
     let reply = app.menuItems["Reply"]
     XCTAssertTrue(reply.waitForExistence(timeout: 5))
     XCTAssertTrue(app.menuItems["Copy"].exists)
@@ -30,18 +31,18 @@ final class SelectionPreviewTests: XCTestCase {
     app.terminate()
     app.launch()
     XCTAssertTrue(message.waitForExistence(timeout: 10))
-    message.coordinate(withNormalizedOffset: CGVector(dx: 0.14, dy: 0.17)).press(forDuration: 1)
+    origin.withOffset(CGVector(dx: 52, dy: 10)).press(forDuration: 1)
     XCTAssertTrue(reply.waitForExistence(timeout: 5))
     // iPhone 17 at standard text size. Hit the bottom of the native trailing handle,
-    // below the first line, and extend the same selection through the bold words.
-    let origin = message.coordinate(withNormalizedOffset: .zero)
+    // below the first line, then extend the selection into the next paragraph.
     origin.withOffset(CGVector(dx: 67, dy: 25)).press(forDuration: 0.08,
-      thenDragTo: origin.withOffset(CGVector(dx: 165, dy: 25)))
+      thenDragTo: origin.withOffset(CGVector(dx: 150, dy: 154)), withVelocity: .slow, thenHoldForDuration: 0.3)
     XCTAssertTrue(reply.waitForExistence(timeout: 5))
     capture("native-selection-after-drag")
     reply.tap()
     XCTAssertTrue(quote.waitForExistence(timeout: 5))
-    XCTAssertEqual(quote.label, "build retries once")
+    XCTAssertTrue(quote.label.hasPrefix("build retries once"), quote.label)
+    XCTAssertTrue(quote.label.contains("\n\nThe second"), quote.label)
     XCTAssertEqual(app.textFields["draft"].value as? String, "Keep this draft")
   }
 
@@ -76,7 +77,8 @@ final class SelectionPreviewTests: XCTestCase {
     XCTAssertEqual(app.textFields["draft"].value as? String, "Keep this draft")
     app.scrollViews["transcript"].swipeDown()
     app.scrollViews["transcript"].swipeDown()
-    app.descendants(matching: .any)["message-actions"].firstMatch.tap()
+    app.textViews["assistant-text"].coordinate(withNormalizedOffset: CGVector(dx: 0.55, dy: 1))
+      .withOffset(CGVector(dx: 0, dy: 6)).press(forDuration: 1)
     XCTAssertTrue(app.descendants(matching: .any)["Reply to message"].firstMatch.waitForExistence(timeout: 5))
     capture("whole-message-menu")
   }
