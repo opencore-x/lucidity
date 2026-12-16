@@ -129,15 +129,32 @@ test('agent webhook setup uses the hosted API and keeps signing secrets out of t
   const { client } = await connect(t, { apiUrl, daemonConfig: '/offline/computer.json' });
   const list = await client.callTool({ name: 'list_webhook_automations', arguments: {} });
   assert.match(JSON.stringify(list.content), new RegExp(`${apiUrl}${rule.endpointPath}`));
+  const readState = (response: typeof list) => {
+    assert.ok(Array.isArray(response.content));
+    const [item] = response.content;
+    assert.ok(item?.type === 'text');
+    return JSON.parse(item.text)[0].setupState;
+  };
+  assert.equal(readState(list), 'needs_secret');
   const invalid = await client.callTool({ name: 'manage_webhook_automation', arguments: {
     command: { action: 'create', input: { ...input, secret: 'fixture' } },
   } });
   assert.equal(invalid.isError, true);
   const created = await client.callTool({ name: 'manage_webhook_automation', arguments: { command: { action: 'create', input } } });
   assert.notEqual(created.isError, true);
+  for (const [patch, expected] of [
+    [{ hasSecret: true, push: true }, 'awaiting_signed_test'],
+    [{ verifiedAt: '2026-12-15T10:00:00Z' }, 'verified_paused'],
+    [{ enabled: true }, 'enabled'],
+  ] as const) {
+    Object.assign(rule, patch);
+    const refreshed = await client.callTool({ name: 'list_webhook_automations', arguments: {} });
+    assert.equal(readState(refreshed), expected);
+  }
   assert.deepEqual(requests, [
     { method: 'GET', path: '/api/webhook-automations', body: null },
     { method: 'POST', path: '/api/webhook-automations', body: input },
+    ...Array(3).fill({ method: 'GET', path: '/api/webhook-automations', body: null }),
   ]);
 });
 

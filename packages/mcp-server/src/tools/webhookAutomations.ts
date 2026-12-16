@@ -35,7 +35,11 @@ const command = z.discriminatedUnion('action', [
 ]);
 
 function withEndpoint(rule: WebhookAutomation) {
-  return { ...rule, endpointUrl: new URL(rule.endpointPath, API_URL).href };
+  // A paused verification writes verifiedAt without recording an alert delivery.
+  const setupState = !rule.hasSecret ? 'needs_secret'
+    : !rule.verifiedAt ? 'awaiting_signed_test'
+    : rule.enabled ? 'enabled' : 'verified_paused';
+  return { ...rule, setupState, endpointUrl: new URL(rule.endpointPath, API_URL).href };
 }
 
 function result(value: unknown) {
@@ -45,7 +49,7 @@ function result(value: unknown) {
 export function registerWebhookAutomationTools(server: McpServer) {
   server.tool(
     'list_webhook_automations',
-    'List your account’s hosted webhook automations, callback URLs, enabled state, signed-test status and last Activity delivery. These rules run without a paired computer online. Signing secrets are never returned.',
+    'List your account’s hosted webhook automations, callback URLs, enabled state, signed-test status and last Activity delivery. Match the selected ID and check setupState. A paused signed test sets verifiedAt without creating Activity or push. lastDeliveryAt tracks an Activity entry and does not confirm device delivery. Rules run while the computer is offline. Signing secrets are never returned.',
     {},
     { readOnlyHint: true, destructiveHint: false, idempotentHint: true },
     async () =>
@@ -56,7 +60,7 @@ export function registerWebhookAutomationTools(server: McpServer) {
 
   server.tool(
     'manage_webhook_automation',
-    'Create, update, pause, enable or delete an account-owned incoming webhook rule. The sender must use Standard Webhooks or Svix signatures and a JSON type field. A matching event creates a private Activity entry with the saved message. Push is optional. List existing rules first. New rules start paused. Give the owner the callback URL, ask them to enter the signing secret in Lucidity Automations outside chat, and have the sender send a signed matching test. List again to verify it. Enable only when the user authorizes future alerts. Delete only when requested.',
+    'Create, update, pause, enable or delete an account-owned incoming webhook rule. The sender must use Standard Webhooks or Svix signatures and a JSON type field. Only enabled rules create Activity entries and optional push alerts. List existing rules first. New rules start paused. Give the owner the callback URL, ask them to enter the signing secret in Lucidity Automations outside chat, and have the sender send a signed matching test. List again and check verifiedAt before enabling. Enable only when the user authorizes future alerts. Delete only when requested.',
     { command },
     {
       readOnlyHint: false,
