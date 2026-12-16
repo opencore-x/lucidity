@@ -218,6 +218,7 @@ export interface AskCallbacks {
   onAttachmentRead?: (result: AttachmentReadResult) => void;
   onArtifact?: (artifact: Artifact, seq?: number) => void;
   onWorkspaces?: (snapshot: import('@lucidity/shared').WorkspaceSnapshot) => void;
+  onWorkspaceIO?: (result: unknown) => void;
   onAutomations?: (snapshot: AutomationSnapshot) => void;
   onTiming?: (frame: import('@lucidity/shared').TurnTimingFrame) => void;
   onCompaction?: (phase: 'start' | 'end', seq?: number) => void;
@@ -435,6 +436,7 @@ function asResponse(m: Record<string, unknown>): HarnessResponse | null {
       k === 'automations' ||
       k === 'provider-accounts' ||
       k === 'workspaces' ||
+      k === 'workspace-io' ||
       k === 'recall' ||
       k === 'incident' ||
       k === 'attention')
@@ -1420,6 +1422,20 @@ export class LucidRoomClient {
     });
   }
 
+  workspaceIO(command: import('@lucidity/shared').WorkspaceIOCommand): Promise<unknown> {
+    return new Promise((resolve, reject) => {
+      const failed = (message: string) => {
+        // Shell recovery reads its workspace receipt, so it does not pull agent history.
+        queueMicrotask(() => this.finish(id));
+        reject(new Error(message));
+      };
+      const id = this.enqueue({ kind: 'workspace-io', command }, {
+        onDelta: () => {}, onDone: () => {}, onError: failed,
+        onInterrupted: failed, onWorkspaceIO: resolve,
+      }, 10_000);
+    });
+  }
+
   recall(command: import('@lucidity/shared').RecallCommand): Promise<import('@lucidity/shared').RecallResponse> {
     return new Promise((resolve, reject) => {
       this.enqueue({ kind: 'recall', command }, {
@@ -2031,6 +2047,8 @@ export class LucidRoomClient {
       cb.onPrs?.({ branch: resp.branch, prs: resp.prs, error: resp.error });
     } else if (resp.kind === 'workspaces') {
       cb.onWorkspaces?.(resp.snapshot);
+    } else if (resp.kind === 'workspace-io') {
+      cb.onWorkspaceIO?.(resp.result);
     } else if (resp.kind === 'recall') {
       const result = RecallResponseSchema.safeParse(resp.result);
       if (result.success) cb.onRecall?.(result.data);
