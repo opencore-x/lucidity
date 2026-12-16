@@ -172,3 +172,16 @@ test('automation chat capability explains real jobs independently of task access
     /manage saved Lucidity automations/,
   );
 });
+
+test('webhook guidance separates a signed sample from enabling and delivery', () => {
+  const caps = { tasks: false, memory: false, automations: true };
+  const note = buildChatToolsNote('Ada', true, caps);
+  assert.match(note, /list_webhook_automations first.*selected ID/);
+  assert.match(note, /selection never authorizes changes/);
+  assert.match(note, /authorized provider or browser tool.*exact endpoint and event/);
+  assert.match(note, /Clerk.*Testing → user.created → Send Example/);
+  assert.match(note, /verifiedAt.*without Activity, push or a new lastDeliveryAt/);
+  assert.match(note, /manage_webhook_automation only when authorized/);
+  assert.doesNotMatch(buildChatToolsNote('Ada', false, caps), /list_webhook_automations/);
+  assert.doesNotMatch(buildChatToolsNote('Ada', true, { ...caps, automations: false }), /list_webhook_automations/);
+});
