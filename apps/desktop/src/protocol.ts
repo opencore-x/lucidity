@@ -306,6 +306,7 @@ export interface Requests extends ChatRequests, TaskRequests, NotesRequests, Com
   };
   changes: { input: { workspaceId: string }; output: Changes };
   diff: { input: { workspaceId: string; path: string; committed?: boolean }; output: FileDiff };
+  workspaceSettings: { input: { workspaceId: string }; output: Workspace };
   settings: {
     input: {
       workspaceId: string;

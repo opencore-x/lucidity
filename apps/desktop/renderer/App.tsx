@@ -346,7 +346,7 @@ export function App({ accountId, active = true, modeSwitcher, personalContent, o
   const [quickQuery, setQuickQuery] = useState('');
   const quickInput = useRef<HTMLInputElement>(null);
   const [modal, setModal] = useState<
-    'settings' | 'appearance' | 'devices' | 'repositories' | null
+    { workspaceId: string; refresh: boolean } | 'appearance' | 'devices' | 'repositories' | null
   >(null);
   const [busy, setBusy] = useState(false);
   const [creatingRepository, setCreatingRepository] = useState<string>();
@@ -413,6 +413,8 @@ export function App({ accountId, active = true, modeSwitcher, personalContent, o
   }, [snapshot, ui.closedRepositories, ui.opened]);
   const ws = sidebarWorkspaces.find(w => w.id === snapshot?.activeId) || sidebarWorkspaces.find(w => w.opened !== false);
   const wsId = ws?.id;
+  const settingsTarget = modal && typeof modal === 'object' ? modal : undefined;
+  const settingsWorkspace = sidebarWorkspaces.find(item => item.id === settingsTarget?.workspaceId);
   const decisions = useDecisions(accountId, wsId, ws?.messages, wsId ? ui.drafts[wsId] || '' : '');
   const activityKey = `${wsId ?? ''}:${ws?.conversationRevision ?? '0'}`;
   const { view, setView, activityReady, watchActivity, automaticActivity } = useExplorerView(activityKey, ui.right && active);
@@ -553,7 +555,7 @@ export function App({ accountId, active = true, modeSwitcher, personalContent, o
     setFileAction(undefined);
     setSplitPath(undefined);
     setDelivery(false);
-    setModal((current) => current === 'settings' ? null : current);
+    setModal((current) => current && typeof current === 'object' && !current.refresh ? null : current);
     setDiff(undefined);
     setEditorView('files');
     setFilter('');
@@ -1014,7 +1016,6 @@ export function App({ accountId, active = true, modeSwitcher, personalContent, o
           {active && ws && needsAttention && <span className={`status-label ${ws.status}`} title={statusLabel[ws.status]}><span className={`workspace-dot ${ws.status}`} /><span>{statusLabel[ws.status]}</span></span>}
           <MemoryIndicator />
           <AutomationsIndicator />
-          {active && ws && <IconButton label={ws.isolated ? 'Worktree settings' : 'Main settings'} onClick={() => setModal('settings')}><Settings2 size={16} /></IconButton>}
           <RepositoryRequests workspaces={snapshot?.workspaces ?? []} repository={requestRepository} clearRepository={() => setRequestRepository(undefined)} onPendingChange={setRequestCounts} />
           <DeviceNotifications key={accountId} accountId={accountId} onReview={() => setModal('devices')} />
           <ConnectionBar compact onSettings={() => setModal('devices')} />
@@ -1039,6 +1040,7 @@ export function App({ accountId, active = true, modeSwitcher, personalContent, o
               archiving={archiving}
               onClose={item => void closeRepository(item)}
               onArchive={item => void archiveWorkspace(item)}
+              onSettings={item => setModal({ workspaceId: item.id, refresh: item.id !== wsId })}
               onNew={item => void createWorktree(item)}
               onBrowse={() => void openRepo()}
               onAnnounce={() => setAnnouncing(true)}
@@ -1689,7 +1691,7 @@ export function App({ accountId, active = true, modeSwitcher, personalContent, o
                         onSend={steer => void send(steer && !!ws.hasActiveTurn)} onError={setError}
                       />
                       <div className="composer-actions">
-                        <ComposerModel workspace={ws} onClick={() => setModal('settings')} />
+                        <ComposerModel workspace={ws} onClick={() => setModal({ workspaceId: ws.id, refresh: false })} />
                         {active && <ComposerMcp key={`${ws.id}:${ws.provider}`} workspaceId={ws.id} provider={ws.provider} scope={ws.mcpScope} inventory={ws.mcp} />}
                         {active && snapshot?.usage && <ComposerUsage key={`${ws.id}:${snapshot.usage.scope}`} usage={snapshot.usage} />}
                         <div className="spacer" />
@@ -2008,16 +2010,18 @@ export function App({ accountId, active = true, modeSwitcher, personalContent, o
         </Modal>
       )}
       {(modal === 'appearance' || modal === 'devices') && <SettingsPage diagnostics={notices.diagnostics} initialPage={modal} onClose={() => setModal(null)} />}
-      {modal === 'settings' && ws && (
+      {active && settingsTarget && settingsWorkspace && (
         <SettingsModal
-          key={ws.id}
-          workspace={ws}
+          key={settingsWorkspace.id}
+          workspace={settingsWorkspace}
+          refresh={settingsTarget.refresh}
+          contextLabel={`${repositoryName(settingsWorkspace)} / ${worktreeName(settingsWorkspace)}`}
           onClose={() => setModal(null)}
           onSave={async (values) => {
             setSnapshot(
-              await api.request('settings', { workspaceId: ws.id, ...values }),
+              await api.request('settings', { workspaceId: settingsWorkspace.id, ...values }),
             );
-            setModal(null);
+            setModal(current => current === settingsTarget ? null : current);
           }}
         />
       )}

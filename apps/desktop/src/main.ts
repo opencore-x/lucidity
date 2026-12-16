@@ -154,6 +154,7 @@ const rendererMethods = new Set([
   'save',
   'changes',
   'diff',
+  'workspaceSettings',
   'settings',
   'send',
   'steer',
