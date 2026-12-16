@@ -13,8 +13,9 @@ globalThis.IS_REACT_ACT_ENVIRONMENT = true;
 // Keep the real Markdown parser and both production renderers; replace only native
 // view/module boundaries so these regressions can run without a simulator.
 const stubs = {
-  'react-native': `export const Text='Text', View='View', ScrollView='ScrollView';
+  'react-native': `export const Text='Text', View='View', ScrollView='ScrollView', Platform={OS:'ios'};
     export const StyleSheet={create:s=>s,hairlineWidth:1}, Linking={openURL:async()=>{}};`,
+  'expo': `export const requireNativeView=()=> 'SelectableText';`,
   '@expo/ui/swift-ui': `export const Text='Text', VStack='VStack', HStack='HStack', Divider='Divider', ScrollView='ScrollView';`,
   '@/lib/ui/modifiers': ['font', 'foregroundStyle', 'background', 'cornerRadius', 'padding', 'frame', 'fixedSize', 'multilineTextAlignment']
     .map(name => `export const ${name}=value=>({name:'${name}',value});`).join('\n'),
@@ -26,7 +27,10 @@ const stubs = {
 async function renderer(platform) {
   const file = `../components/native/MarkdownView${platform === 'android' ? '.android' : ''}.tsx`;
   const result = await build({
-    entryPoints: [fileURLToPath(new URL(file, import.meta.url))], bundle: true, write: false,
+    stdin: { contents: `export { MarkdownView } from '${file}';
+      ${platform === 'ios' ? "export { CodeSelectionContext } from '../components/native/CodeSelectableText';" : ''}`,
+      resolveDir: fileURLToPath(new URL('.', import.meta.url)) },
+    bundle: true, write: false,
     platform: 'node', format: 'cjs', external: ['react', 'react/jsx-runtime'],
     plugins: [{ name: 'native-test-boundaries', setup(plugin) {
       plugin.onResolve({ filter: /.*/ }, ({ path }) => path in stubs ? { path, namespace: 'stub' } : undefined);
@@ -34,8 +38,9 @@ async function renderer(platform) {
     } }],
   });
   const module = { exports: {} };
-  runInNewContext(result.outputFiles[0].text, { module, exports: module.exports, require, console, URL });
-  return module.exports.MarkdownView;
+  runInNewContext(result.outputFiles[0].text, { module, exports: module.exports, require, console, URL,
+    process: { env: { EXPO_PUBLIC_CODE_TEXT_SELECTION: '1' } } });
+  return module.exports;
 }
 function text(node) {
   if (typeof node === 'string') return node;
@@ -43,7 +48,7 @@ function text(node) {
   return node?.children?.map(text).join(' ') ?? '';
 }
 for (const platform of ['ios', 'android']) {
-  const MarkdownView = await renderer(platform);
+  const { MarkdownView, CodeSelectionContext } = await renderer(platform);
   async function mount(t, value, dark = false) {
     let root;
     await act(() => { root = create(React.createElement(MarkdownView, { content: value, dark })); });
@@ -90,5 +95,22 @@ for (const platform of ['ios', 'android']) {
     const visible = text(root.toJSON());
     assert.equal(visible.match(/Automations/g)?.length, 1);
     assert.match(visible, /End of table/);
+  });
+  if (CodeSelectionContext) test('iPhone prototype selects prose, inline Markdown, and fenced code by block', async t => {
+    const markdown = '**Retry** the [build](https://example.test).\n\n```sh\ngit status\n```';
+    const ordinary = await mount(t, markdown);
+    assert.equal(ordinary.root.findAllByType('SelectableText').length, 0);
+    let selected;
+    let root;
+    await act(() => { root = create(React.createElement(CodeSelectionContext.Provider,
+      { value: { onReply: text => { selected = text; } } }, React.createElement(MarkdownView, { content: markdown, dark: false }))); });
+    t.after(() => act(() => root.unmount()));
+    const [prose, code] = root.root.findAllByType('SelectableText');
+    assert.equal(prose.props.markdown, true);
+    assert.match(prose.props.text, /\[build\]\(https:\/\/example.test\)/);
+    assert.equal(code.props.monospaced, true);
+    assert.equal(code.props.text, 'git status');
+    prose.props.onSelectionReply({ nativeEvent: { text: 'Retry' } });
+    assert.equal(selected, 'Retry');
   });
 }
