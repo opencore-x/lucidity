@@ -22,6 +22,10 @@ export interface WorkspaceMenuItem {
   action: () => void;
 }
 
+export function worktreeDisplayName(lane?: Pick<WorkerLane, 'title' | 'shortName'>): string {
+  return lane?.title.trim() || lane?.shortName || 'Worktree';
+}
+
 export function workspaceMenuGroups(
   props: WorkspaceMenuProps,
 ): { title: string; items: WorkspaceMenuItem[] }[] {
@@ -52,7 +56,7 @@ export function workspaceMenuGroups(
           .filter((lane) => !lane.archived)
           .map((lane) => ({
             id: lane.workerId,
-            title: lane.title.trim() || lane.shortName || 'Worktree',
+            title: worktreeDisplayName(lane),
             selected: lane.workerId === props.selectedWorker,
             attention: workerNeedsAttention(lane, props.selectedWorker),
             action: () => props.onWorker(lane.workerId),

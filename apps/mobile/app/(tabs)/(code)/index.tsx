@@ -1,4 +1,5 @@
 import { worktreeActivity } from '@/lib/worktree-sync';
+import { worktreeDisplayName } from '@/lib/worktree-menu';
 import { useAuth } from '@clerk/clerk-expo';
 import { usePendingCodingActivityStore } from '@/stores/pendingCodingActivityStore';
 import { activityLinkMatches } from '@/lib/codingActivity/link';
@@ -461,19 +462,15 @@ export default function CodeScreen() {
       <Stack.Screen
         options={{
           title: activeRepo ? shortRepo(activeRepo) : 'Code',
-          // Two-line title. Under the short repo name sits the workspace this session runs in —
-          // the branch Lucid commits onto (#121). That's worth more of the subtitle than the
-          // owner half of the id, which this line used to spend itself on. It only *reports*:
-          // a nav title view can't receive taps, so the switcher lives in the session menu.
-          // No repo open → plain "Code", no subtitle.
+          // The header identifies the same workspace as the switcher.
           headerTitle: () => (
             <HeaderTitle
               title={activeRepo ? shortRepo(activeRepo) : 'Code'}
               subtitle={
                 activeRepo
-                  ? worker
-                    ? worker.shortName ?? worker.title
-                    : `Main${!workerId && activeRow?.branch ? ` · ${activeRow.branch}` : ''}`
+                  ? workerId
+                    ? worktreeDisplayName(worker)
+                    : `Main${activeRow?.branch ? ` · ${activeRow.branch}` : ''}`
                   : null
               }
               scheme={scheme}

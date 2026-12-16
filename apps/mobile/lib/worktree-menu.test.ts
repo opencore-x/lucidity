@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { workspaceMenuGroups, type WorkspaceMenuProps } from './worktree-menu';
+import { workspaceMenuGroups, worktreeDisplayName, type WorkspaceMenuProps } from './worktree-menu';
 import type { WorkerLane } from '../hooks/useWorktrees';
 const lane = (workerId: string, repoId: string): WorkerLane => ({
   workerId,
@@ -21,6 +21,13 @@ test('renamed worktrees show their title without repeating the generated worktre
     selectedWorker: 'doctor', repos: [], attention: [], onWorker() {},
     onMain() {}, onNewWorker() {}, onRepo() {}, onChooseRepo() {} });
   assert.equal(groups[1]!.items[1]!.title, 'Lucidity Doctor');
+});
+test('the workspace label follows renames and falls back when a title is missing', () => {
+  const lane = { title: 'Audit sign-in notices', shortName: 'Worktree 90' };
+  assert.equal(worktreeDisplayName(lane), 'Audit sign-in notices');
+  assert.equal(worktreeDisplayName({ ...lane, title: '  Workspace continuity  ' }), 'Workspace continuity');
+  assert.equal(worktreeDisplayName({ ...lane, title: ' ' }), 'Worktree 90');
+  assert.equal(worktreeDisplayName(), 'Worktree');
 });
 test('worktree labels keep their full name while the overview title evolves', () => {
   const worker = { ...lane('one', 'lucidity'), title: 'Worktree 12', overview: {
