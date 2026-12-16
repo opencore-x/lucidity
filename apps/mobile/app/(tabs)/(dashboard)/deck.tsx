@@ -3,6 +3,7 @@ import { useQueryClient } from '@tanstack/react-query';
 import { StudioButton, StudioPanel, StudioText } from '@/components/card-studio/controls';
 import { useCardStudio } from '@/hooks/useCardStudio';
 import {
+  Platform,
   View,
   ScrollView,
   Text,
@@ -14,6 +15,7 @@ import { Stack, useRouter, type Href } from 'expo-router';
 import { useNavigation, useNavigationState, useHeaderHeight } from 'expo-router/react-navigation';
 import { UserMenu } from '@/components/user-menu';
 import { HeaderGlassButton } from '@/components/native/HeaderGlassButton';
+import { ActivityHeaderButton } from '@/components/native/ActivityHeaderButton';
 import { useAutomationRefresh } from '@/components/automations/controls';
 import { useAutomationStore } from '@/stores/automationStore';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -154,7 +156,8 @@ export default function DashboardScreen() {
     () => (
       <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
         {canGoBack && automationsButton()}
-        <UserMenu />
+        {Platform.OS === 'ios' && <ActivityHeaderButton />}
+        <UserMenu showActivity={Platform.OS !== 'ios'} />
       </View>
     ),
     [canGoBack, automationsButton]

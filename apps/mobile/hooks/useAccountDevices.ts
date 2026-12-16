@@ -2,7 +2,7 @@ import { useEffect, useRef } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useAuth } from '@clerk/clerk-expo';
 import * as SecureStore from 'expo-secure-store';
-import { DeviceListSchema, RegisterDeviceSchema } from '@lucidity/shared';
+import { DeviceListSchema, RegisterDeviceSchema, type DeviceList } from '@lucidity/shared';
 import { apiClient, ApiError } from '@/api/client';
 import { getDeviceId } from '@/lib/deviceId';
 import { getControlDevice, saveControlDevice } from '@/lib/controlDevice';
@@ -20,11 +20,26 @@ export async function loadAccountDevices(signal?: AbortSignal) {
   }), signal });
   return DeviceListSchema.parse(await apiClient('/api/devices', { signal }));
 }
+
+const deviceListQuery = {
+  queryKey: deviceQueryKey,
+  queryFn: ({ signal }: { signal: AbortSignal }) => loadAccountDevices(signal),
+  retry: false,
+};
+
+const selectPendingSignIns = (list: DeviceList) =>
+  list.devices.filter(device => list.newDevices.includes(device.id));
+
+/** Read-only observer of the device registration query. */
+export function usePendingDeviceSignIns() {
+  return useQuery({ ...deviceListQuery, enabled: false, select: selectPendingSignIns });
+}
+
 export function useAccountDevices() {
   const { isSignedIn, signOut } = useAuth();
   const client = useQueryClient();
-  const query = useQuery({ queryKey: deviceQueryKey, queryFn: ({ signal }) => loadAccountDevices(signal), enabled: !!isSignedIn,
-    staleTime: 60_000, refetchInterval: 300_000, refetchIntervalInBackground: false, retry: false });
+  const query = useQuery({ ...deviceListQuery, enabled: !!isSignedIn,
+    staleTime: 60_000, refetchInterval: 300_000, refetchIntervalInBackground: false });
   useEffect(() => {
     if (query.error instanceof ApiError && query.error.code === 'DEVICE_REVOKED') void signOut().catch(() => {});
   }, [query.error, signOut]);
