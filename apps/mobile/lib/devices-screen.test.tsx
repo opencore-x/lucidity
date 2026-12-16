@@ -7,7 +7,8 @@ import React from 'react';
 import * as jsx from 'react/jsx-runtime';
 import { act, create, type ReactTestRenderer, type ReactTestInstance } from 'react-test-renderer';
 import ts from 'typescript';
-import { deviceStatus, removalMessage } from '../components/native/deviceSettingsText';
+import { groupAccountDevices, type AccountDevice } from '@lucidity/shared';
+import { deviceStatus, groupStatus, removalMessage } from '../components/native/deviceSettingsText';
 
 (globalThis as any).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -16,9 +17,9 @@ const textOf = (node: ReactTestInstance | string): string => typeof node === 'st
 // Render production screen logic without a native client or account. Native layout is not
 // simulated: these checks protect refresh, disclosure, rename and destructive-action wiring.
 function fixture(android: boolean) {
-  const device = { id: 'computer', name: 'Studio computer', role: 'computer', kind: 'desktop',
+  const device: AccountDevice = { id: 'computer', installationId: 'studio', name: 'Studio computer', role: 'computer', kind: 'desktop',
     current: true, sharedCredential: true, inControl: true, connected: true,
-    lastSeenAt: '2026-11-22T07:00:00Z', appVersion: 'windows-x64-0.1.0-long-build-reference' };
+    createdAt: '2026-11-22T07:00:00Z', lastSeenAt: '2026-11-22T07:00:00Z', appVersion: 'windows-x64-0.1.0-long-build-reference' };
   const requests: unknown[] = [];
   const alerts: any[][] = [];
   let reject = false;
@@ -57,7 +58,8 @@ function fixture(android: boolean) {
     '@/lib/androidTheme': { SURFACES: { dark: palette } },
     '@/lib/theme': { THEME: { dark: { destructive: '#f00' } }, hslToHex: (color: string) => color },
     '@/lib/ui/modifiers': Object.fromEntries(['accessibilityLabel', 'buttonStyle', 'disabled', 'font', 'foregroundStyle', 'frame', 'padding'].map(name => [name, (value: any) => ({ [name]: value })])),
-    './deviceSettingsText': { deviceStatus, removalMessage },
+    '@lucidity/shared': { groupAccountDevices },
+    './deviceSettingsText': { deviceStatus, groupStatus, removalMessage },
   };
   const output = ts.transpileModule(readFileSync(new URL(`../components/native/DevicesScreen${android ? '.android' : ''}.tsx`, import.meta.url), 'utf8'), {
     compilerOptions: { module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.ReactJSX, esModuleInterop: true },
@@ -73,7 +75,7 @@ function fixture(android: boolean) {
     async rerender() { await act(async () => { tree.update(<Screen />); }); },
     async dispose() { await act(async () => tree.unmount()); },
     tree: () => tree,
-    async expand() { await act(async () => tree.root.findByType((android ? 'Pressable' : 'button') as any).props[android ? 'onPress' : 'onClick']()); },
+    async expand(index = 0) { await act(async () => tree.root.findAllByType((android ? 'Pressable' : 'button') as any)[index]?.props[android ? 'onPress' : 'onClick']()); },
     async press(label: string) { await act(async () => {
       const button = tree.root.findAllByType('Button' as any).find(node => node.props.label === label || textOf(node) === label);
       assert.ok(button, `Missing ${label}`); button.props.onPress();
@@ -117,6 +119,26 @@ for (const android of [false, true]) {
     await f.press('Cancel'); assert.equal(f.tree().root.findAllByType((android ? 'TextInput' : 'TextField') as any).length, 0);
     assert.match(textOf(f.tree().root), /New sign-in/);
     await f.press('Mark as reviewed'); assert.equal(JSON.stringify(f.requests[1]), JSON.stringify({ kind: 'review' }));
+    await f.dispose();
+  });
+  test(`${platform}: linked Macs have one entry with distinct agent and app removal actions`, async () => {
+    const f = fixture(android);
+    f.state.data.devices.push({
+      ...f.device, id: 'desktop', installationId: 'desktop-install', role: 'access', name: 'Studio desktop app',
+      computerGroupId: f.device.id, current: false, sharedCredential: false, inControl: false,
+    });
+    await f.mount();
+    assert.match(textOf(f.tree().root), /2 sign-ins/);
+    assert.doesNotMatch(textOf(f.tree().root), /Studio desktop app/);
+    await f.expand();
+    assert.match(textOf(f.tree().root), /Agent computer/);
+    assert.match(textOf(f.tree().root), /App sign-in/);
+    await f.expand(2);
+    await f.press(android ? 'Remove Studio desktop app' : 'Remove device');
+    assert.equal(f.alerts[0][0], 'Remove Studio desktop app?');
+    assert.equal(f.requests.length, 0);
+    await act(async () => f.alerts[0][2][1].onPress());
+    assert.equal(JSON.stringify(f.requests), JSON.stringify([{ kind: 'remove', id: 'desktop' }]));
     await f.dispose();
   });
 }

@@ -3,14 +3,14 @@ import { Alert, Pressable, Text, View } from 'react-native';
 import { Host, Button, TextInput, useNativeState } from '@expo/ui';
 import { Column, Text as NativeText } from '@expo/ui/jetpack-compose';
 import { ChevronDown, ChevronRight, Monitor, Smartphone, Tablet } from 'lucide-react-native';
-import type { AccountDevice } from '@lucidity/shared';
+import { groupAccountDevices, type AccountDevice } from '@lucidity/shared';
 import { HeaderGlassButton } from './HeaderGlassButton';
 import { ListScreen } from './ListScreen';
 import { useAccountDevices } from '@/hooks/useAccountDevices';
 import { useColorScheme } from '@/hooks/useColorScheme';
 import { SURFACES } from '@/lib/androidTheme';
 import { hslToHex, THEME } from '@/lib/theme';
-import { removalMessage, deviceStatus } from './deviceSettingsText';
+import { removalMessage, deviceStatus, groupStatus } from './deviceSettingsText';
 
 function Rename({ device, busy, save, cancel }: { device: AccountDevice; busy: boolean; save: (name: string) => void; cancel: () => void }) {
   const name = useNativeState(device.name);
@@ -33,10 +33,44 @@ export default function DevicesScreen() {
   const s = SURFACES[colorScheme];
   const [edit, setEdit] = useState<AccountDevice>();
   const [expanded, setExpanded] = useState<string>();
+  const [expandedGroup, setExpandedGroup] = useState<string>();
   const run = (action: Parameters<typeof state.act>[0]) => { void state.act(action).then(() => setEdit(undefined)).catch(() => {}); };
   const remove = (device: AccountDevice) => Alert.alert(`Remove ${device.name}?`, removalMessage(device), [
     { text: 'Cancel', style: 'cancel' }, { text: 'Remove device', style: 'destructive', onPress: () => run({ kind: 'remove', id: device.id }) },
   ]);
+  const deviceRow = (device: AccountDevice, index: number, sharedId = false, inGroup = false) => {
+    const Icon = device.kind === 'phone' ? Smartphone : device.kind === 'tablet' ? Tablet : Monitor;
+    const open = expanded === device.id;
+    const status = [inGroup && (device.role === 'computer' ? 'Agent computer' : 'App sign-in'), deviceStatus(device)].filter(Boolean).join(' · ');
+    const Chevron = open ? ChevronDown : ChevronRight;
+    return <View key={device.id} style={{ borderTopWidth: index ? 1 : 0, borderTopColor: s.separator }}>
+      <Pressable onPress={() => setExpanded(open ? undefined : device.id)} accessibilityRole="button"
+        accessibilityLabel={`${device.name}, ${status}${state.data?.newDevices.includes(device.id) ? ', New sign-in' : ''}`} accessibilityHint="Show device details and actions"
+        accessibilityState={{ expanded: open }} android_ripple={{ color: s.separator }}
+        style={{ flexDirection: 'row', alignItems: 'center', padding: 16, gap: 14, minHeight: 76 }}>
+        <Icon size={24} color={s.muted} />
+        <View style={{ flex: 1, gap: 4 }}>
+          <Text style={{ color: s.foreground, fontSize: 17, fontWeight: '600' }}>{device.name}</Text>
+          <Text style={{ color: s.muted, fontSize: 13 }}>{status}</Text>
+          {sharedId && <Text style={{ color: s.muted, fontSize: 13 }}>Shared installation ID · Review this sign-in</Text>}
+          {state.data?.newDevices.includes(device.id) && <Text style={{ color: s.foreground, fontSize: 13, fontWeight: '600' }}>New sign-in</Text>}
+        </View>
+        <Chevron size={18} color={s.muted} />
+      </Pressable>
+      {open && <View style={{ paddingHorizontal: 16, paddingBottom: 12, gap: 12 }}>
+        {inGroup && <Text style={{ color: s.muted }}>Signed in {new Date(device.signedInAt ?? device.createdAt).toLocaleString()}</Text>}
+        <View style={{ gap: 4 }}><Text style={{ color: s.muted, fontSize: 13 }}>Last seen</Text>
+          <Text style={{ color: s.foreground }}>{new Date(device.lastSeenAt).toLocaleString()}</Text></View>
+        <View style={{ gap: 4 }}><Text style={{ color: s.muted, fontSize: 13 }}>Version</Text>
+          <Text selectable style={{ color: s.foreground }}>{device.appVersion || 'Not reported'}</Text></View>
+        {edit?.id === device.id ? <Rename key={device.id} device={device} busy={state.busy}
+          save={name => run({ kind: 'rename', id: device.id, name })} cancel={() => setEdit(undefined)} /> :
+          <Action title={`Rename ${device.name}`} disabled={state.busy} onPress={() => setEdit(device)} />}
+        <Action destructive title={`Remove ${device.name}`} disabled={state.busy} onPress={() => remove(device)} />
+      </View>}
+    </View>;
+  };
+  const groups = state.data ? groupAccountDevices(state.data) : [];
   return <ListScreen title="Devices" headerRight={() => <HeaderGlassButton systemImage="arrow.clockwise"
     accessibilityLabel={state.isFetching ? 'Refreshing devices' : 'Refresh devices'} loading={state.isFetching}
     disabled={state.busy} onPress={() => { if (!state.isFetching && !state.busy) void state.refetch(); }} />}>
@@ -56,36 +90,30 @@ export default function DevicesScreen() {
         {role === 'computer' ? 'Agent computers' : 'Access devices'}
       </Text>
       <View style={{ backgroundColor: s.card, borderRadius: 16, overflow: 'hidden' }}>
-        {state.data?.devices.filter(device => device.role === role).map((device, index) => {
-          const Icon = device.kind === 'phone' ? Smartphone : device.kind === 'tablet' ? Tablet : Monitor;
-          const open = expanded === device.id;
+        {groups.filter(group => group.role === role).map((group, index) => {
+          if (group.devices.length === 1) return deviceRow(group.primary, index, group.sharedInstallationId);
+          const open = expandedGroup === group.id;
           const Chevron = open ? ChevronDown : ChevronRight;
-          return <View key={device.id} style={{ borderTopWidth: index ? 1 : 0, borderTopColor: s.separator }}>
-            <Pressable onPress={() => setExpanded(open ? undefined : device.id)} accessibilityRole="button"
-              accessibilityLabel={`${device.name}, ${deviceStatus(device)}${state.data?.newDevices.includes(device.id) ? ', New sign-in' : ''}`} accessibilityHint="Show device details and actions"
-              accessibilityState={{ expanded: open }} android_ripple={{ color: s.separator }}
+          const status = groupStatus(group);
+          const Icon = group.primary.kind === 'phone' ? Smartphone : group.primary.kind === 'tablet' ? Tablet : Monitor;
+          return <View key={group.id} style={{ borderTopWidth: index ? 1 : 0, borderTopColor: s.separator }}>
+            <Pressable accessibilityRole="button" accessibilityLabel={`${group.primary.name}, ${status}`}
+              accessibilityState={{ expanded: open }} onPress={() => setExpandedGroup(open ? undefined : group.id)}
+              android_ripple={{ color: s.separator }}
               style={{ flexDirection: 'row', alignItems: 'center', padding: 16, gap: 14, minHeight: 76 }}>
               <Icon size={24} color={s.muted} />
               <View style={{ flex: 1, gap: 4 }}>
-                <Text style={{ color: s.foreground, fontSize: 17, fontWeight: '600' }}>{device.name}</Text>
-                <Text style={{ color: s.muted, fontSize: 13 }}>{deviceStatus(device)}</Text>
-                {state.data?.newDevices.includes(device.id) && <Text style={{ color: s.foreground, fontSize: 13, fontWeight: '600' }}>New sign-in</Text>}
+                <Text style={{ color: s.foreground, fontSize: 17, fontWeight: '600' }}>{group.primary.name}</Text>
+                <Text style={{ color: s.muted, fontSize: 13 }}>{status}</Text>
               </View>
               <Chevron size={18} color={s.muted} />
             </Pressable>
-            {open && <View style={{ paddingHorizontal: 16, paddingBottom: 12, gap: 12 }}>
-              <View style={{ gap: 4 }}><Text style={{ color: s.muted, fontSize: 13 }}>Last seen</Text>
-                <Text style={{ color: s.foreground }}>{new Date(device.lastSeenAt).toLocaleString()}</Text></View>
-              <View style={{ gap: 4 }}><Text style={{ color: s.muted, fontSize: 13 }}>Version</Text>
-                <Text selectable style={{ color: s.foreground }}>{device.appVersion || 'Not reported'}</Text></View>
-              {edit?.id === device.id ? <Rename key={device.id} device={device} busy={state.busy}
-                save={name => run({ kind: 'rename', id: device.id, name })} cancel={() => setEdit(undefined)} /> :
-                <Action title={`Rename ${device.name}`} disabled={state.busy} onPress={() => setEdit(device)} />}
-              <Action destructive title={`Remove ${device.name}`} disabled={state.busy} onPress={() => remove(device)} />
+            {open && <View style={{ marginLeft: 16, borderLeftWidth: 1, borderLeftColor: s.separator }}>
+              {group.devices.map((device, index) => deviceRow(device, index, false, true))}
             </View>}
           </View>;
         })}
-        {state.data && !state.data.devices.some(device => device.role === role) && <Text style={{ color: s.muted, padding: 16 }}>
+        {state.data && !groups.some(group => group.role === role) && <Text style={{ color: s.muted, padding: 16 }}>
           {role === 'computer' ? 'No agent computers paired.' : 'No access devices registered.'}
         </Text>}
       </View>

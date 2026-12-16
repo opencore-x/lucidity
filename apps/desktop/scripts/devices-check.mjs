@@ -217,6 +217,31 @@ try {
   await click(refresh);
   await until(() => evaluate(`document.querySelectorAll('.devices-empty').length === 2`));
   await screenshot('devices-empty');
+  await call('Emulation.setDeviceMetricsOverride', {width:960, height:780, deviceScaleFactor:1, mobile:false});
+  await evaluate(`(() => {
+    const date = '2026-12-16T12:10:00.000Z';
+    const device = { connected: false, appVersion: '0.18.0', createdAt: date, lastSeenAt: date, signedInAt: date };
+    window.setDeviceFixture([
+      {...device,id:'host-mini',installationId:'mini',name:'Mac mini',kind:'desktop',role:'computer',connected:true},
+      {...device,id:'app-mini',installationId:'mini-app',name:'Mac mini app',kind:'desktop',role:'access',computerGroupId:'host-mini',current:true,inControl:true,connected:true},
+      {...device,id:'host-pro',installationId:'pro',name:'MacBook Pro',kind:'desktop',role:'computer'},
+      {...device,id:'phone',installationId:'phone',name:'iPhone 14',kind:'phone',role:'access',installationGroupId:'phone'},
+      {...device,id:'phone-recent',installationId:'phone',name:'iPhone 14',kind:'phone',role:'access',installationGroupId:'phone',connected:true},
+    ]);
+  })()`);
+  await click(refresh);
+  await until(() => evaluate(`document.querySelectorAll('.devices-settings section > ul > li').length === 3`));
+  assert.equal(await evaluate(`document.querySelectorAll('.account-device-group summary').length`), 2);
+  assert.match(await evaluate(`document.querySelector('.account-device-group summary').textContent`), /Mac mini.*This device.*In control/);
+  await screenshot('devices-installations');
+  await click('.account-device-group summary');
+  await until(() => evaluate(`document.querySelector('.account-device-group details[open]')?.innerText.includes('App sign-in')`));
+  await screenshot('devices-installations-expanded');
+  await click('[aria-label="Remove Mac mini app"]');
+  await until(() => evaluate(`document.querySelector('.modal')?.textContent.includes('Other sign-ins keep their access')`));
+  await click('.modal .danger-button');
+  await until(() => evaluate(`!document.querySelector('[aria-label="Remove Mac mini app"]') && !!document.querySelector('[aria-label="Remove Mac mini"]')`));
+  assert.equal(await evaluate(`window.deviceWrites.filter(write => write.method === 'removeAccountDevice').at(-1).input.id`), 'app-mini');
   await evaluate(`window.setDeviceFixture([{id:'late',name:'Old account device',kind:'phone',role:'access',createdAt:new Date().toISOString(),lastSeenAt:new Date().toISOString()}]); window.holdDeviceReads = true`);
   await click(refresh);
   await until(() => evaluate(`window.pendingDeviceReads.length === 1`));
