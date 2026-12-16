@@ -25,6 +25,11 @@ final class SelectionPreviewTests: XCTestCase {
     XCTAssertEqual(app.textFields["draft"].value as? String, "Keep this draft")
     capture("selected-reply-draft")
 
+    // Repeating a long press on the same word can leave the edit menu hidden
+    // while the handles remain active. Start this gesture from a fresh view.
+    app.terminate()
+    app.launch()
+    XCTAssertTrue(message.waitForExistence(timeout: 10))
     message.coordinate(withNormalizedOffset: CGVector(dx: 0.14, dy: 0.17)).press(forDuration: 1)
     XCTAssertTrue(reply.waitForExistence(timeout: 5))
     // iPhone 17 at standard text size. Hit the bottom of the native trailing handle,
@@ -35,7 +40,8 @@ final class SelectionPreviewTests: XCTestCase {
     XCTAssertTrue(reply.waitForExistence(timeout: 5))
     capture("native-selection-after-drag")
     reply.tap()
-    XCTAssertTrue(quote.label.hasPrefix("build retries"), quote.label)
+    XCTAssertTrue(quote.waitForExistence(timeout: 5))
+    XCTAssertEqual(quote.label, "build retries once")
     XCTAssertEqual(app.textFields["draft"].value as? String, "Keep this draft")
   }
 
@@ -53,7 +59,9 @@ final class SelectionPreviewTests: XCTestCase {
     capture("native-code-selection")
     copy.tap()
     code.coordinate(withNormalizedOffset: CGVector(dx: 0.07, dy: 0.20)).press(forDuration: 1)
-    let share = app.menuItems.matching(NSPredicate(format: "label BEGINSWITH %@", "Share")).firstMatch
+    // iOS exposes the overflow entries as buttons when it opens a vertical popover.
+    let share = app.descendants(matching: .any)
+      .matching(NSPredicate(format: "label BEGINSWITH %@", "Share")).firstMatch
     for _ in 0..<3 where !share.exists {
       let forward = app.buttons["Forward"]
       if !forward.exists { break }
