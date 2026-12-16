@@ -54,12 +54,13 @@ export function useOutboxQueue({
     const drafts = useComputerDraftStore.getState();
     if (!drafts.hydrated) throw new Error('Wait for your drafts to load, then try again.');
     const current = drafts.drafts[draftKey];
-    if (voiceOpen || current?.text || current?.images?.length)
+    if (voiceOpen || current?.text || current?.images?.length || current?.codeReply)
       throw new Error('Send or clear your current draft before editing a queued message.');
     const item = saved(id);
     withdraw(id);
     drafts.put(draftKey, {
       text: item.text,
+      codeReply: item.codeReply,
       images: item.images?.map((image) => ({ ...image, imageUpload: undefined })),
       restoredAt: Date.now(),
     });

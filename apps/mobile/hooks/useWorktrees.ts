@@ -25,6 +25,7 @@ import type {
   WorkerStatus,
 } from '@lucidity/shared';
 import { getSharedRoomClient, type AskCallbacks } from '@/lib/roomClient';
+import { codeReplyProblem, type CodeReplyDraft } from '@/lib/codeMessageReply';
 import { trackDelivery, type Attempt, type OutboxItem } from '@/lib/outbox';
 import { useOutboxStore, isSaved } from '@/stores/outboxStore';
 import { useOutbox, uploadSaved, queuesFor } from '@/hooks/useOutbox';
@@ -447,12 +448,13 @@ export function useWorktrees() {
       };
       const cb = workerTurnCallbacks(workerId, messageId);
       const draftAccount = useComputerDraftStore.getState().account;
+      const reply = saved?.item.codeReply;
       let callbacks: AskCallbacks = {
         ...cb,
         onError: (error, seq, errorCode, failure) => {
           if (errorCode !== 'interrupted_unknown') restoreRejectedDraft(
             `worker:${workerId}`,
-            { text: prompt, images },
+            { text: prompt, images, codeReply: reply },
             draftAccount,
           );
           cb.onError(error, seq, errorCode, failure);
@@ -484,6 +486,7 @@ export function useWorktrees() {
         context.afterRequestId,
         context.switchTo,
         saved?.item.id,
+        reply,
       );
       submittedRef.current[workerId] = { requestId, messageId };
       setState((s) => {
@@ -500,7 +503,7 @@ export function useWorktrees() {
                 ...kept.map((m) =>
                   m.id === resendId ? { ...m, resent: true } : m,
                 ),
-                { id: uuidv7(), role: 'user', text: prompt, requestId, images: images?.map(attachmentEcho) },
+                { id: uuidv7(), role: 'user', text: prompt, requestId, images: images?.map(attachmentEcho), replyTo: reply?.source, codeReply: reply },
                 createSendingTurn(messageId, requestId, kept),
               ],
             },
@@ -517,6 +520,10 @@ export function useWorktrees() {
     const lane = stateRef.current.workers[workerId];
     if (!lane) return { state: 'failed', note: 'This worktree is no longer on this phone.' };
     if (lane.archived) return { state: 'failed', note: 'This worktree is archived. Restore it, then retry.' };
+    const account = useComputerDraftStore.getState().account;
+    const replyProblem = codeReplyProblem(item.codeReply, account && lane.computerId === item.computerId
+      ? { account, computer: item.computerId, repoId: lane.repoId, workerId, revision: '0' } : undefined, item.text, true);
+    if (replyProblem) return { state: 'failed', note: replyProblem };
     const images = await uploadSaved(item);
     const latest = useOutboxStore.getState().items.find((saved) => saved.id === item.id);
     if (!latest || !stateRef.current.workers[workerId]) return { state: 'waiting' };
@@ -527,17 +534,37 @@ export function useWorktrees() {
   const sendToWorker = React.useCallback(
     (repoId: string, workerId: string, prompt: string, resendId?: string, images?: ComposerImage[],
       /** Why the composer could not finish the attachments now. */
-      later?: string) => {
+      later?: string, reply?: CodeReplyDraft) => {
       const client = getSharedRoomClient();
       const lane = stateRef.current.workers[workerId];
       if (!client || !lane) return;
+      const account = useComputerDraftStore.getState().account;
+      const computer = useComputerStore.getState().presence?.computer?.id;
+      const scope = account && computer && lane.computerId === computer && lane.repoId === repoId && lane.registered && !lane.archived
+        ? { account, computer, repoId, workerId, revision: '0' } : undefined;
       if (resendId) {
         const index = lane.messages.findIndex(message => message.id === resendId);
-        const user = lane.messages.slice(0, index).reverse().find(message => message.role === 'user');
-        if (user?.images?.some(image => image.video || image.file) && canResendTurn(lane.messages[index])) {
-          void restoreVideoDraft(`worker:${workerId}`, user.text, user.images);
+        const original = lane.messages[index];
+        const user = (original?.requestId && lane.messages.find(message =>
+          message.role === 'user' && message.requestId === original.requestId)) ||
+          lane.messages.slice(0, index).reverse().find(message => message.role === 'user');
+        const source = user?.replyTo;
+        reply = user?.codeReply ?? (source && scope ? {
+          source, scope, messageId: source.messageId, excerpt: '', role: source.kind === 'reply' ? 'assistant' : 'user',
+        } : undefined);
+        if (source && !reply) {
+          Alert.alert('Reply unavailable', 'Reconnect to the original conversation before retrying.');
           return;
         }
+        if (reply && user?.attachments?.length && !user.images?.length) {
+          Alert.alert('Attachments unavailable for retry', 'Select Reply again and reattach the files before sending.');
+          return;
+        }
+        if (user?.images?.some(image => reply || image.video || image.file) && canResendTurn(original)) {
+          void restoreVideoDraft(`worker:${workerId}`, user.text, user.images, reply);
+          return;
+        }
+        if (reply && user) prompt = user.text;
       }
       if (!prompt.trim() && !images?.length) return;
       if (resendId && !canResendTurn(lane.messages.find((m) => m.id === resendId))) return;
@@ -547,11 +574,17 @@ export function useWorktrees() {
           lane.computerId !==
             useComputerStore.getState().presence?.computer?.id)
       ) {
-        restoreRejectedDraft(`worker:${workerId}`, { text: prompt, images });
+        restoreRejectedDraft(`worker:${workerId}`, { text: prompt, images, codeReply: reply });
         Alert.alert(
           'Worktree unavailable',
           'Restore this worktree on its paired computer before continuing.',
         );
+        return;
+      }
+      const problem = codeReplyProblem(reply, scope, prompt, client.availability('message-replies', undefined, true).canSend);
+      if (problem) {
+        restoreRejectedDraft(`worker:${workerId}`, { text: prompt, images, codeReply: reply });
+        Alert.alert('Reply unavailable', problem);
         return;
       }
       const available = client.availability(
@@ -560,7 +593,7 @@ export function useWorktrees() {
       );
       const computerId = useComputerStore.getState().presence?.computer?.id;
       const item: OutboxItem | undefined = computerId
-        ? { id: uuidv7(), key: `worker:${workerId}`, computerId, repoId, text: prompt, images, createdAt: Date.now() }
+        ? { id: uuidv7(), key: `worker:${workerId}`, computerId, repoId, text: prompt, images, codeReply: reply, createdAt: Date.now() }
         : undefined;
       if (item && (later || queuesFor(available) || outbox.holds(item.key))) {
         useOutboxStore.getState().add({ ...item, note: later });
@@ -568,7 +601,7 @@ export function useWorktrees() {
         return item.id;
       }
       if (!available.canSend || !client.availability('turn-queue').canSend) {
-        restoreRejectedDraft(`worker:${workerId}`, { text: prompt, images });
+        restoreRejectedDraft(`worker:${workerId}`, { text: prompt, images, codeReply: reply });
         Alert.alert(
           available.canSend ? 'Computer update required' : available.title,
           available.canSend

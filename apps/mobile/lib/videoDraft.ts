@@ -21,6 +21,7 @@ export async function restoreVideoDraft(
   key: string,
   text: string,
   images: AttachmentEcho[],
+  codeReply?: import('./codeMessageReply').CodeReplyDraft,
 ) {
   const account = useComputerDraftStore.getState().account;
   const check = () => {
@@ -28,7 +29,7 @@ export async function restoreVideoDraft(
     if (store.account !== account || !store.hydrated)
       throw new Error('Wait for your drafts to load.');
     const draft = store.drafts[key];
-    if (draft?.text || draft?.images?.length)
+    if (draft?.text || draft?.images?.length || draft?.codeReply)
       throw new Error(
         'Review the attachments in your current draft, or clear it before retrying this message.',
       );
@@ -50,7 +51,7 @@ export async function restoreVideoDraft(
     check();
     useComputerDraftStore
       .getState()
-      .put(key, { text, images: attachments, restoredAt: Date.now() });
+      .put(key, { text, images: attachments, codeReply, restoredAt: Date.now() });
     Alert.alert(
       'Attachments ready to retry',
       'Review the draft and tap Send. The upload will resume if needed.',

@@ -3,6 +3,7 @@ import { attachmentEcho } from './attachmentPayload';
 import type { ComposerImage } from './imageAttachments';
 import type { AskCallbacks } from './roomClient';
 import type { AskMessage } from '@/hooks/useLucidAsk';
+import type { CodeReplyDraft } from './codeMessageReply';
 
 /** The settings of a first attempt. A resend repeats them, so the computer sees the same request. */
 export interface DispatchContext {
@@ -22,6 +23,7 @@ export interface OutboxItem {
   computerId: string;
   text: string;
   images?: ComposerImage[];
+  codeReply?: CodeReplyDraft;
   createdAt: number;
   repoId?: string;
   branch?: string;
@@ -112,6 +114,8 @@ export function outboxRows(
         text: item.text,
         requestId: item.id,
         images: item.images?.map(attachmentEcho),
+        replyTo: item.codeReply?.source,
+        codeReply: item.codeReply,
       },
       {
         id: `${ROW}${item.id}`,

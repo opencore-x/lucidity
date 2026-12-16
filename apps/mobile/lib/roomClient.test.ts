@@ -21,6 +21,39 @@ import { checkoutMessages, loadWorkspaceHistory } from './checkoutHistory';
 
 const NOOP: AskCallbacks = { onDelta: () => {}, onDone: () => {}, onError: () => {} };
 
+test('tagged Code turns carry the original source and workspace revision, and require reply support', async t => {
+  const { client, socket } = await makeClient();
+  t.after(() => client.close());
+  socket().open();
+  const before = socket().sent.length;
+  const reply: import('./codeMessageReply').CodeReplyDraft = {
+    scope: { account: 'account', computer: 'c1', repoId: 'repo', revision: '6' },
+    role: 'assistant', messageId: 'original:reply', excerpt: 'An earlier answer',
+    source: { version: 1, conversationId: 'main', kind: 'reply', messageId: 'original', revision: 'b'.repeat(64) },
+  };
+  const rejected = new Promise<string>(resolve =>
+    client.code('repo', 'Explain this', { ...NOOP, onError: resolve }, undefined, 'in-place',
+      undefined, undefined, undefined, undefined, undefined, undefined, reply));
+  assert.match(await rejected, /update Lucidity/);
+  assert.equal(socket().sent.length, before, 'a tagged reply never falls through as a plain prompt');
+
+  const presence = client.getComputerPresence()!;
+  socket().message({ ...presence, runtime: { ...presence.runtime, features: [...presence.runtime!.features, 'message-replies'] } });
+  client.code('repo', 'Explain this', NOOP, undefined, 'in-place', undefined, undefined, undefined, undefined, undefined, undefined, reply);
+  const main = JSON.parse(socket().sent.at(-1)!);
+  assert.deepEqual(main.replyTo, reply.source);
+  assert.equal(main.expectedConversationRevision, '6');
+  assert.equal(main.prompt, 'Explain this');
+  assert.equal(main.queue, true);
+  const workerId = '01900000-0000-7000-8000-000000000001';
+  const workerReply = { ...reply, scope: { ...reply.scope, workerId, revision: '0' } };
+  client.code('repo', 'Explain this', NOOP, undefined, undefined, undefined, undefined, workerId, undefined, undefined, undefined, workerReply);
+  const worker = JSON.parse(socket().sent.at(-1)!);
+  assert.equal(worker.workerId, workerId);
+  assert.deepEqual(worker.replyTo, reply.source);
+  assert.equal(worker.expectedConversationRevision, '0');
+});
+
 test('offline presence settles model reads without interrupting or replaying an agent turn', async t => {
   const { client, socket } = await makeClient();
   t.after(() => client.close()); socket().open();

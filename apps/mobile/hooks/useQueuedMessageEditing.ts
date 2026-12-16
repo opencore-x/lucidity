@@ -29,7 +29,7 @@ export function useQueuedMessageEditing({
       if (!account || store.account !== account || !store.hydrated)
         throw new Error('Wait for your drafts to load, then try again.');
       const current = store.drafts[draftKey];
-      if (voiceOpen || current?.text || current?.images?.length)
+      if (voiceOpen || current?.text || current?.images?.length || current?.codeReply)
         throw new Error('Send or clear your current draft before editing a queued message.');
     };
     assertDraftAvailable();
