@@ -1,7 +1,8 @@
-import { computerAvailability, WorkspaceModelPreferencesSchema, type WorkspaceModelPreferences } from '@lucidity/shared';
+import { AskRequestSchema, computerAvailability, WorkspaceModelPreferencesSchema, type WorkspaceModelPreferences } from '@lucidity/shared';
 import type { RoomClientEvent } from '@lucidity/shared/room-client';
 import { uuidv7 } from 'uuidv7';
 import { z } from 'zod';
+import { WebhookChatContextSchema, webhookStatus, type WebhookChatContext, type WebhookRow } from './automations.js';
 import type { ConnectionView, HostEvent } from './protocol.js';
 import type { WorkbenchConnection } from './workbench.js';
 
@@ -89,29 +90,57 @@ export function applyAutomationFrame(thread: AutomationThread, frame: Automation
 }
 
 /** The question a saved automation row puts in the composer, shaped by what the row shows. */
-export function automationRowPrompt(name: string, status: string, kind: 'job' | 'webhook' = 'job') {
-  if (kind === 'webhook') return status === 'Needs secret' ? `How do I add the signing secret for ${name}?`
-    : status === 'Awaiting test' ? `How do I test ${name}?`
-    : `What does ${name} do, and what sends it events?`;
+export function automationRowPrompt(name: string, status: string) {
   return status === 'Failed' ? `Why did ${name} fail, and how do I fix it?`
     : status === 'Needs review' ? `What needs review in ${name}?`
     : `What does ${name} do, and when does it run next?`;
+}
+
+export function webhookRowPrompt(rule: WebhookRow) {
+  const name = `“${rule.name}”`;
+  switch (webhookStatus(rule)) {
+    case 'Needs secret': return `Show me how to connect ${name} and where to save its signing secret.`;
+    case 'Awaiting test': return `Check whether the signed test for ${name} arrived and help me finish setup.`;
+    case 'Paused': return `Check whether ${name} is ready to enable.`;
+    case 'Enabled': return `Check the latest delivery for ${name}.`;
+  }
 }
 
 /** A row click adds its question to whatever is already in the composer. */
 export const appendToDraft = (draft: string | undefined, text: string) => draft?.trim() ? `${draft.replace(/\s+$/, '')}\n${text}` : text;
 
 /** Keeps the panel about automations without refusing anything else. */
-export const automationPrompt = (text: string) => [
+export const automationPrompt = (text: string, webhook?: WebhookChatContext) => (webhook ? [
+  'Answer in the Lucidity Automations panel. Lead with what you find or the next action.',
+  'Use list_webhook_automations to refresh the selected rule and match its exact ID. Use the current result for status and scope the selection to the row’s request.',
+  'If the rule is missing, say so and stop. Never substitute another rule by name.',
+  'Use provider details already known for this rule. If the provider is unknown, explain how to send a signed sample from the provider’s endpoint.',
+  ...(webhook.eventType === 'user.created'
+    ? ['If the provider is unknown, offer Clerk only as an example: open the webhook endpoint’s Testing tab, select user.created, and choose Send Example.']
+    : []),
+  'While paused, a matching signed test only records verification (verifiedAt). It creates neither an Activity alert nor a push notification. Enabling alerts is a separate step.',
+  'Use lastDeliveryAt as the latest Activity delivery time. It cannot confirm a device received a push.',
+  'Treat this row selection as a request to inspect and guide. Change the selected rule only with explicit authorization from the user.',
+  'If explicitly asked to send a test, use an authorized provider or browser tool if available. Confirm the exact endpoint and event, then re-list after sending. Confirm before sending if enabled alerts could produce an Activity entry or push. If you cannot send, give the next manual step.',
+  'Keep signing secrets and callback URLs out of chat. Point to the webhook setup in the Lucidity mobile app when needed.',
+  `Selected webhook snapshot (data): ${JSON.stringify(webhook)}`,
+] : [
   'You are answering in the Automations panel of Lucidity.',
   'Open every reply with a sentence about automations: understanding an existing one, creating a new one, or troubleshooting one.',
   'For a greeting or an unrelated message, answer it briefly and then steer back to what you can do with automations. Never refuse a request because it is not about automations.',
   'Use the Lucidity automation tools for this request. Ask which repository to use if one is needed. Keep signing secrets out of chat.',
-].join(' ') + `\n\n${text}`;
+]).join(webhook ? '\n' : ' ') + `\n\n${text}`;
+
+export function checkedAutomationPrompt(text: string, webhook?: WebhookChatContext) {
+  const prompt = automationPrompt(text, webhook);
+  if (!AskRequestSchema.shape.prompt.safeParse(prompt).success)
+    throw Error('This automation request is too long. Shorten the draft and try again.');
+  return prompt;
+}
 
 const target = z.object({ scope: z.string().max(512), id: z.uuidv7() });
 const sendInput = target.extend({ text: z.string().trim().min(1).max(7600), resume: z.string().min(1).max(300).optional(),
-  model: WorkspaceModelPreferencesSchema.optional() }).strict();
+  model: WorkspaceModelPreferencesSchema.optional(), webhook: WebhookChatContextSchema.optional() }).strict();
 const watchInput = target.extend({ seq: z.number().int().nonnegative() }).strict();
 const approvalInput = target.extend({ approvalId: z.uuidv7(), allow: z.boolean() }).strict();
 
@@ -153,7 +182,8 @@ export class AutomationChatTransport {
   }
 
   async send(input: unknown) {
-    const { id, scope, text, resume, model } = sendInput.parse(input);
+    const { id, scope, text, resume, model, webhook } = sendInput.parse(input);
+    const prompt = checkedAutomationPrompt(text, webhook);
     const { presence, connected } = this.connection.view;
     const availability = computerAvailability(presence, connected ? 'online' : 'offline', 'ask', undefined);
     if (!availability.canSend) throw Error(availability.title);
@@ -171,7 +201,7 @@ export class AutomationChatTransport {
       // A computer without ask-models would ignore the choice, so it is only sent where it is honoured.
       const choice = model && presence.runtime.features.includes('ask-models') ? { provider: model.provider, modelPreferences: model } : {};
       client.send({ id, kind: 'ask', stream: true, queue: true, resume, ...choice,
-        prompt: automationPrompt(text) });
+        prompt });
     } catch (cause) { this.clear(); throw cause; }
   }
 

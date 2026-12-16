@@ -2,7 +2,8 @@ import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { ArrowUp, Clock, Eraser, LoaderCircle, Square, Webhook, Zap } from 'lucide-react';
 import { computerAvailability } from '@lucidity/shared';
 import type { ConnectionView } from '../src/protocol';
-import { appendToDraft, automationRowPrompt, automationScope } from '../src/automationChat';
+import { automationRowPrompt, automationScope, webhookRowPrompt } from '../src/automationChat';
+import { webhookStatus } from '../src/automations';
 import { acceleratorLabel, desktopCommands } from '../src/commands';
 import { api } from './api';
 import { AutomationModelPicker } from './AutomationModelPicker';
@@ -37,8 +38,8 @@ function AutomationPanel({ connection }: { connection?: { view: ConnectionView; 
   const online = !!view?.connected && !!view.presence?.daemonConnected;
   const available = computerAvailability(view?.presence ?? null, view ? (view.connected ? 'online' : 'offline') : 'checking', 'ask');
   const choosesModel = !!view?.presence?.runtime?.features.includes('ask-models');
-  const chat = useAutomationThread(connection?.scope, online, choosesModel);
   const rows = useAutomationRows(connection?.scope);
+  const chat = useAutomationThread(connection?.scope, online, choosesModel, rows.webhooks);
   const [open, setOpen] = useState(false);
   const icon = useRef<HTMLSpanElement>(null);
   const intro = useStartupIntro();
@@ -85,7 +86,7 @@ function AutomationOverlay({ chat, rows, online, choosesModel, canSend, unavaila
   unavailable: string;
   close: () => void;
 }) {
-  const { thread, approval, error, controlling, send, control, clear, undoClear, canUndoClear, changeDraft, setLocalError } = chat;
+  const { thread, approval, error, controlling, send, control, clear, undoClear, canUndoClear, changeDraft, suggest, setLocalError } = chat;
   const { jobs, webhooks, problems, loading, refresh } = rows;
 
   useEffect(refresh, [refresh]);
@@ -121,7 +122,7 @@ function AutomationOverlay({ chat, rows, online, choosesModel, canSend, unavaila
     element.scrollTop = element.scrollHeight;
   }, [focusRequest]);
   /** Put a row's question in the composer for the reader to edit and send. */
-  const ask = (prompt: string) => { changeDraft(appendToDraft(thread.draft, prompt)); setFocusRequest(value => value + 1); };
+  const ask = (prompt: string, webhookId?: string) => { suggest(prompt, webhookId); setFocusRequest(value => value + 1); };
   const shortcut = acceleratorLabel(desktopCommands.toggleAutomations.accelerator,
     api?.platform ?? (navigator.platform.includes('Mac') ? 'darwin' : 'linux'));
   const date = (value?: string | null) => value ? new Date(value).toLocaleString() : undefined;
@@ -137,10 +138,9 @@ function AutomationOverlay({ chat, rows, online, choosesModel, canSend, unavaila
         <Clock size={14} aria-hidden="true" /><span title={job.name}>{job.name}</span><small>{job.status}</small>
       </button>)}
       {webhookRows.map(rule => {
-        const status = !rule.hasSecret ? 'Needs secret' : !rule.verifiedAt ? 'Awaiting test' : rule.enabled ? 'Enabled' : 'Paused';
         return <button type="button" className="automation-overlay-row" key={rule.id} title={date(rule.lastDeliveryAt)}
-          onClick={() => ask(automationRowPrompt(rule.name, status, 'webhook'))}>
-          <Webhook size={14} aria-hidden="true" /><span title={rule.name}>{rule.name}</span><small>{status}</small>
+          onClick={() => ask(webhookRowPrompt(rule), rule.id)}>
+          <Webhook size={14} aria-hidden="true" /><span title={rule.name}>{rule.name}</span><small>{webhookStatus(rule)}</small>
         </button>;
       })}
       {jobs && webhooks && !problems.length && !computerRows.length && !webhookRows.length && <p>No automations yet.</p>}

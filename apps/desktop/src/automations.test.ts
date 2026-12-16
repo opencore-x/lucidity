@@ -22,13 +22,13 @@ test('desktop automation rows keep attention visible and omit system maintenance
 test('hosted rows use the signed-in account and discard fields the overlay does not need', async () => {
   let session = { accountId: 'first', credential: 'fixture-key' };
   const row = { id: '01900000-0000-7000-8000-000000000001', name: 'Signup alerts', enabled: false,
-    hasSecret: true, verifiedAt: null, lastDeliveryAt: null };
+    eventType: 'user.created', hasSecret: true, push: true, verifiedAt: null, lastDeliveryAt: null };
   const load = (request: typeof fetch) => readWebhookRows('https://api.example.test', () => session, request);
   const result = await load(async (url, options) => {
     assert.equal(String(url), 'https://api.example.test/api/webhook-automations');
     assert.equal(new Headers(options?.headers).get('Authorization'), 'Bearer fixture-key');
     assert.equal(options?.redirect, 'error');
-    return Response.json([{ ...row, endpointPath: '/unused' }]);
+    return Response.json([{ ...row, endpointPath: '/unused', secret: 'fixture-test-secret' }]);
   });
   assert.deepEqual(result, [row]);
   await assert.rejects(load(async () => {
