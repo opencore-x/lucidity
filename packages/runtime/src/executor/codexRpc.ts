@@ -43,6 +43,10 @@ export function codexSubscriptionEnv(): NodeJS.ProcessEnv {
   return env;
 }
 
+export function bundledCodexEntrypoint(): string {
+  return require.resolve('@openai/codex/bin/codex.js');
+}
+
 /** Bidirectional stdio JSON-RPC. Pending requests fail on timeout or child exit. */
 export class CodexRpc implements CodexConnection {
   get pid(): number | undefined { return this.child.pid; }
@@ -73,7 +77,7 @@ export class CodexRpc implements CodexConnection {
     }
     const prefix = command
       ? []
-      : [require.resolve('@openai/codex/bin/codex.js')];
+      : [bundledCodexEntrypoint()];
     this.child = spawn(
       command ?? process.execPath,
       [

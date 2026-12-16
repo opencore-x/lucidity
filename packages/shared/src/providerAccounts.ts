@@ -37,6 +37,7 @@ export const ProviderAccountCommandSchema = z.discriminatedUnion('action', [
   z.object({ action: z.literal('remove'), provider, accountId: ProviderAccountIdSchema }),
   z.object({ action: z.literal('check'), provider, accountId: ProviderAccountIdSchema }),
   z.object({ action: z.literal('login'), provider, accountId: ProviderAccountIdSchema, method: z.enum(['signin', 'token']).optional() }),
+  z.object({ action: z.literal('loginCli'), provider: z.literal('codex'), accountId: ProviderAccountIdSchema }),
   z.object({ action: z.literal('clearToken'), accountId: ProviderAccountIdSchema.optional() }),
   z.object({ action: z.literal('saveToken'), accountId: ProviderAccountIdSchema, token: z.string().trim().min(20).max(500), /** When the pasted token was created, if the user knows, so its expiry can be shown. */ createdAt: z.number().int().positive().optional() }),
   z.object({ action: z.literal('cancel'), loginId: z.string().uuid() }),
@@ -50,6 +51,7 @@ export const ProviderAccountsViewSchema = z.object({
   routing: ProviderAccountsRoutingSchema,
   /** Set by computers that can create and store a long-lived sign-in token. Older ones omit it. */
   tokenSupported: z.boolean().optional(),
+  codexCliLogin: z.literal(true).optional(),
   /** Profile folders on the computer that look signed in and are not linked yet. */
   profiles: z.array(z.object({ provider, directory: z.string().max(2000), name: z.string().max(200) })).optional(),
   logins: z.array(z.object({
@@ -57,7 +59,8 @@ export const ProviderAccountsViewSchema = z.object({
     state: z.enum(['waiting', 'complete', 'failed', 'cancelled', 'expired']),
     url: z.string().url().optional(), code: z.string().max(100).optional(),
     message: z.string().max(500), expiresAt: z.number(),
-    /** Raw terminal output of an interactive sign-in, for an xterm view. Transient like url and code. */
+    method: z.enum(['signin', 'token', 'cli']).optional(),
+    /** A recognized sign-in prompt. Older computers may still return a terminal transcript. */
     output: z.string().max(100_000).optional(),
   })),
 });

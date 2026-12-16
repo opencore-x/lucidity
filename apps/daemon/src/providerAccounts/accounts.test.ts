@@ -72,7 +72,42 @@ test('login challenges are cancellable, profiles stay isolated and failed verifi
   assert.equal(service.view().logins[0]!.state, 'cancelled');
   assert.equal(service.view().logins[0]!.code, undefined);
   assert.ok(seen.every(directory => directory === store.directory('codex', account.id)));
-  await assert.rejects(service.command({ action: 'login', provider: 'codex', accountId: 'current' }), /Add account/);
+  await assert.rejects(service.command({ action: 'login', provider: 'codex', accountId: 'current' }), /separate profile/);
+});
+
+test('Codex CLI sign-in verifies the current and isolated profiles without switching routing or replacing an existing sign-in', async t => {
+  const store = fixture(t), work = store.add('codex', 'Work');
+  const authenticated = new Set<string>();
+  const started: string[] = [];
+  let finish!: () => void;
+  const service = new ProviderAccountService(store, {
+    codexCliLogin: true,
+    async check(_provider, directory) { return authenticated.has(directory) ? { key: directory, label: 'signed-in@example.test' } : null; },
+    async login(provider, directory, _update, _signal, current, io) {
+      assert.equal(provider, 'codex'); assert.equal(io?.mode, 'cli');
+      assert.equal(directory, store.directory('codex', current ? 'current' : work.id));
+      started.push(directory);
+      await new Promise<void>(resolve => { finish = resolve; });
+      authenticated.add(directory);
+    },
+  });
+  t.after(() => service.dispose());
+  const current = { action: 'loginCli', provider: 'codex', accountId: 'current' } as const;
+  const secondary = { ...current, accountId: work.id };
+  const launch = await service.command(current);
+  assert.equal(launch.codexCliLogin, true);
+  assert.equal(launch.logins[0]?.method, 'cli');
+  await assert.rejects(service.command(secondary), /other Codex CLI sign-in/);
+  finish(); await new Promise(resolve => setImmediate(resolve));
+  assert.equal(service.view().logins[0]?.state, 'complete');
+  await service.command(secondary);
+  finish(); await new Promise(resolve => setImmediate(resolve));
+  assert.equal(store.get('codex', work.id).status, 'signed-in');
+  assert.equal(store.view().routing.defaults.codex, 'current');
+  await service.command(current);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(started.length, 2);
+  assert.equal(service.view().logins.at(-1)?.state, 'complete');
 });
 
 test('opening account settings inspects both terminal sign-ins without binding their identities', async t => {
