@@ -40,12 +40,12 @@ const defaultAuthenticate: RoomAuthenticator = async (c) => {
     const { devicePrincipal } = await import('../lib/devicePrincipal.js');
     const auth = devicePrincipal(c);
     if (auth) {
-      const { registerDevice } = await import('../lib/accountDevices.js');
+      const { registerDevice, deviceRegistrationProofs } = await import('../lib/accountDevices.js');
       const role = c.req.query('role') === 'daemon' ? 'computer' : 'access';
       const profile = ControlDeviceProfileSchema.safeParse({ name: c.req.query('deviceName'), kind: c.req.query('deviceKind') });
       const installationId = c.req.query('device');
       if (installationId && installationId.length <= 128 && (profile.success || role === 'computer'))
-        await registerDevice(user.id, auth, { installationId, ...(profile.success ? profile.data : { name: c.req.query('machine')?.slice(0,120) || 'Computer', kind: 'desktop' as const }), appVersion: c.req.query('release')?.slice(0,120) }, role);
+        await registerDevice(user.id, auth, { installationId, ...(profile.success ? profile.data : { name: c.req.query('machine')?.slice(0,120) || 'Computer', kind: 'desktop' as const }), appVersion: c.req.query('release')?.slice(0,120) }, role, deviceRegistrationProofs(c));
     }
     return { id: user.id, principal: auth?.principal };
   } catch {
@@ -292,9 +292,9 @@ export function createRoomHandler(
           await computers.observe(userId, current.id, current.name);
           if (authenticate === defaultAuthenticate) {
             const { devicePrincipal } = await import('../lib/devicePrincipal.js');
-            const { registerDevice } = await import('../lib/accountDevices.js');
+            const { registerDevice, deviceRegistrationProofs } = await import('../lib/accountDevices.js');
             const auth = devicePrincipal(c);
-            if (auth) await registerDevice(userId, auth, { installationId: current.id, name: current.name, kind: 'desktop', appVersion: runtimes.get(userId)?.appVersion }, 'computer');
+            if (auth) await registerDevice(userId, auth, { installationId: current.id, name: current.name, kind: 'desktop', appVersion: runtimes.get(userId)?.appVersion }, 'computer', deviceRegistrationProofs(c));
           }
           await pushPresence(userId);
         })

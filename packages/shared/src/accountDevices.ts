@@ -1,6 +1,11 @@
 import { z } from 'zod';
 import { ControlDeviceProfileSchema } from './computer.js';
 
+// These headers carry optional installation recognition only. They never authenticate a request.
+export const DEVICE_INSTALLATION_PROOF_HEADER = 'X-Lucidity-Installation-Proof';
+export const DEVICE_LOCAL_COMPUTER_PROOF_HEADER = 'X-Lucidity-Local-Computer-Proof';
+export const DeviceInstallationProofSchema = z.string().regex(/^[a-f0-9]{64}$/);
+
 export const RegisterDeviceSchema = ControlDeviceProfileSchema.extend({
   reminderDeviceId: z.string().uuid().optional(),
   installationId: z.string().min(1).max(128),
@@ -11,6 +16,10 @@ export const AccountDeviceSchema = ControlDeviceProfileSchema.extend({
   role: z.enum(['computer', 'access']), appVersion: z.string().nullable(),
   createdAt: z.string(), lastSeenAt: z.string(),
   sharedCredential: z.boolean(), current: z.boolean(), connected: z.boolean(), inControl: z.boolean(),
+  installationGroupId: z.uuid().optional(),
+  computerGroupId: z.uuid().optional(),
+  signedInAt: z.string().optional(),
+  customName: z.boolean().optional(),
 });
 export const DeviceListSchema = z.object({ devices: z.array(AccountDeviceSchema), newDevices: z.array(z.string().uuid()) });
 export type AccountDevice = z.infer<typeof AccountDeviceSchema>;
