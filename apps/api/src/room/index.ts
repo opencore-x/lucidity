@@ -69,10 +69,7 @@ const registry = new RoomRegistry();
 const relayCapabilities = describeRelayCapabilities();
 let refreshPresence: ((userId: string) => Promise<void>) | undefined;
 export const refreshDevicePresence = async (userId: string) => { await refreshPresence?.(userId); };
-export const accountControlState = (userId: string) => {
-  const phone = registry.phones(userId)[0];
-  return phone ? registry.controlPresence(userId, phone).controllerId : null;
-};
+export const accountControlPrincipal = (userId: string) => registry.controllerPrincipal(userId);
 const codingAlerts = new CodingProgressAlerts(async (alert) => {
   const { sendCodingProgressPush } = await import('../lib/codingProgressPush.js');
   await sendCodingProgressPush(alert);
@@ -294,7 +291,11 @@ export function createRoomHandler(
             const { devicePrincipal } = await import('../lib/devicePrincipal.js');
             const { registerDevice, deviceRegistrationProofs } = await import('../lib/accountDevices.js');
             const auth = devicePrincipal(c);
-            if (auth) await registerDevice(userId, auth, { installationId: current.id, name: current.name, kind: 'desktop', appVersion: runtimes.get(userId)?.appVersion }, 'computer', deviceRegistrationProofs(c));
+            const proofs = deviceRegistrationProofs(c);
+            // On a handshake without a device ID, wait for hello before binding a proof.
+            if (auth && (current.id !== 'legacy' || !proofs.installation)) {
+              await registerDevice(userId, auth, { installationId: current.id, name: current.name, kind: 'desktop', appVersion: runtimes.get(userId)?.appVersion }, 'computer', proofs);
+            }
           }
           await pushPresence(userId);
         })
@@ -334,6 +335,7 @@ export function createRoomHandler(
           !registry.join(userId, role, ws, {
             machine,
             deviceId,
+            principal: user?.principal,
             takeover,
             observe: observeOnly,
             explicitControl,

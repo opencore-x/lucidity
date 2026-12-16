@@ -9,7 +9,7 @@ import { devicePrincipal } from '../lib/devicePrincipal.js';
 import { accountDeviceRoster, deviceRegistrationProofs, registerDevice, renameAccountDevice, removeAccountDevice, reviewAccountDevices } from '../lib/accountDevices.js';
 import { badRequestError, unauthorizedError } from '../lib/errors.js';
 import { deviceConnected } from '../room/deviceSockets.js';
-import { accountControlState, refreshDevicePresence } from '../room/index.js';
+import { accountControlPrincipal, refreshDevicePresence } from '../room/index.js';
 
 const router = new Hono();
 router.use('*', bodyLimit({ maxSize: 4096, onError: c => c.json({ error: 'Device request is too large.' }, 413) }));
@@ -28,7 +28,7 @@ router.put('/current', async c => {
 router.get('/', async c => {
   const { user, auth } = await identity(c);
   const rows = await db.select().from(accountDevices).where(and(eq(accountDevices.userId, user.id), isNull(accountDevices.revokedAt)));
-  return c.json(accountDeviceRoster(rows, auth.principal, deviceConnected, accountControlState(user.id)));
+  return c.json(accountDeviceRoster(rows, auth.principal, deviceConnected, accountControlPrincipal(user.id)));
 });
 router.post('/reviewed', async c => {
   const { user, auth } = await identity(c);

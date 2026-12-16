@@ -84,7 +84,9 @@ describe('account devices', { skip: !hasDb && 'set TEST_DATABASE_URL' }, () => {
     const phone = new WebSocket(`ws://127.0.0.1:${port}/api/room?role=phone&device=phone-observer&deviceName=iPhone&deviceKind=phone`, { headers: { Authorization: `Bearer ${keys[0]}` } });
     phone.on('message', data => { const message = JSON.parse(String(data)); if (message.type === 'presence') latestPresence = message; });
     await new Promise<void>((resolve, reject) => { phone.once('open', resolve); phone.once('error', reject); });
-    const socket = new WebSocket(`ws://127.0.0.1:${port}/api/room?role=daemon&machine=Mac%20mini`, { headers: { Authorization: `Bearer ${ALICE.key}` } });
+    const socket = new WebSocket(`ws://127.0.0.1:${port}/api/room?role=daemon&machine=Mac%20mini`, { headers: {
+      Authorization: `Bearer ${ALICE.key}`, 'X-Lucidity-Installation-Proof': 'a'.repeat(64),
+    } });
     try {
       await new Promise<void>((resolve, reject) => { socket.once('open', resolve); socket.once('error', reject); });
       socket.send(JSON.stringify({ type: 'computer_hello', id: 'daemon-install', name: 'Mac mini', runtime: {
@@ -99,6 +101,7 @@ describe('account devices', { skip: !hasDb && 'set TEST_DATABASE_URL' }, () => {
       assert.equal(device?.name, 'Mac mini');
       assert.equal(device?.role, 'computer');
       assert.equal(device?.appVersion, '0.9.6');
+      assert.equal(device?.installationGroupId, device?.id);
       assert.equal(device?.connected, true);
       for (let i = 0; i < 80 && latestPresence?.computer?.id !== 'daemon-install'; i++) await new Promise(resolve => setTimeout(resolve, 25));
       assert.equal(latestPresence?.computer?.id, 'daemon-install');

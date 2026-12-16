@@ -83,7 +83,7 @@ export async function registerDevice(userId: string, auth: DevicePrincipal, prof
 const groupId = (row: DeviceRow) => row.installationGroupId ?? row.id;
 const firstSeen = (row: DeviceRow) => row.installationFirstSeenAt ?? row.createdAt;
 
-export function accountDeviceRoster(rows: DeviceRow[], principal: string, connected: (principal: string) => boolean, control: string | undefined | null): DeviceList {
+export function accountDeviceRoster(rows: DeviceRow[], principal: string, connected: (principal: string) => boolean, controllerPrincipal: string | undefined): DeviceList {
   const current = rows.find(row => row.principal === principal);
   const devices = rows.map((row): AccountDevice => {
     const online = connected(row.principal);
@@ -100,7 +100,7 @@ export function accountDeviceRoster(rows: DeviceRow[], principal: string, connec
       localComputerId: localHost?.installationId,
       computerGroupId: localHost ? groupId(localHost) : undefined,
       sharedCredential: row.authKind === 'api-key', current: row.principal === principal, connected: online,
-      inControl: online && control === row.installationId && row.role === 'access',
+      inControl: online && controllerPrincipal === row.principal && row.role === 'access',
     };
   });
   const newDevices: string[] = [];
