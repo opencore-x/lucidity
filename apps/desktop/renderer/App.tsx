@@ -449,7 +449,7 @@ export function App({ accountId, active = true, modeSwitcher, personalContent, o
     startedAt={liveActivity.message.startedAt} compacting={liveActivity.message.compacting}
     retrying={liveActivity.message.retrying} tools={liveActivity.message.tools || []}
     hasText={!!liveActivity.message.text} paused={ws?.status === 'needs-approval'} />;
-  const chatScroll = useChatScroll(wsId, active && content === 'conversation', followChat);
+  const chatScroll = useChatScroll(wsId, active && content === 'conversation', followChat, chatDock);
   const buffer =
     wsId && selected ? getBuffer(bufferKey(wsId, selected)) : undefined;
   const tabs = wsId ? ui.tabs[wsId] || [] : [];
@@ -1533,6 +1533,7 @@ export function App({ accountId, active = true, modeSwitcher, personalContent, o
                     {ws.activity && !liveActivity && content === 'conversation' && (
                       <ConversationActivity key={ws.id} text={ws.activity} />
                     )}
+                    <div ref={chatScroll.end} className="messages-end" aria-hidden="true" />
                   </div>
                 </div>
                 <div className="chat-dock" ref={chatDock}>
@@ -1628,7 +1629,11 @@ export function App({ accountId, active = true, modeSwitcher, personalContent, o
                     blocked={!(ws.canSend || ws.canQueue)} onDeck={decisions.change} onClose={decisions.close}
                     onDismiss={() => { decisions.change(undefined); textarea.current?.focus(); }}
                     onSend={() => void sendDecisions()} onOpenTask={onOpenTask} />}
-                  {chatScroll.showLatest && ws.messages.length > 0 && <div className="chat-jump-anchor"><button className="chat-jump" onClick={chatScroll.jumpToLatest}><ArrowDown size={14} /> Latest</button></div>}
+                  {chatScroll.showLatest && ws.messages.length > 0 && <div className="chat-jump-anchor">
+                    <button className="chat-jump" type="button" aria-label="Jump to latest" title="Jump to latest" onClick={chatScroll.jumpToLatest}>
+                      <ArrowDown size={14} aria-hidden="true" />
+                    </button>
+                  </div>}
                   <ComposerFrame className={dropTarget === ws.id ? 'composer-drop-target' : ''}
                     announceFootnote footnote={<><BatchChip workspace={ws} instructions={snapshot?.batchInstructions} />
                       <span>{preparingImages[ws.id] ? 'Preparing attachments…' : ws.composerNotice ?? ''}</span></>}
