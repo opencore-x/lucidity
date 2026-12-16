@@ -1,8 +1,9 @@
 import ExpoModulesCore
+import ExpoUI
 import SwiftUI
 import UIKit
 
-final class CodeSelectableTextProps: ExpoSwiftUI.ViewProps {
+final class CodeSelectableTextProps: UIBaseViewProps {
   @Field var text = ""
   @Field var markdown = false
   @Field var monospaced = false
