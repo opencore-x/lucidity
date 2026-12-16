@@ -1008,7 +1008,7 @@ try {
   const options = () => evaluate(`Array.from(document.querySelector('${modelField}').options, option => option.value)`);
   const catalogReady = () => evaluate(`!document.querySelector('${modelField}').disabled`);
   const resolvedClaude = catalogs.claude.map(model => ({ ...model, resolvedId: `claude-${model.id}-fixture` }));
-  await evaluate(`document.querySelector('[aria-label="Main settings"]').click()`);
+  await evaluate(`document.querySelector('[aria-label="Model and effort"]').click()`);
   await until(() => modelRequests.length === 1);
   assert.equal(modelRequests[0].provider, 'claude', 'opening settings discovers models without a manual check');
   await select(0, 'codex'); await until(() => modelRequests.length === 2);
@@ -1029,7 +1029,7 @@ try {
   await until(() => evaluate(`!document.querySelector('dialog[open]')`));
   assert.equal(modelPreferences.get('codex').model, 'gpt-b');
   assert.equal(modelPreferences.get('codex').effort, 'low');
-  await evaluate(`document.querySelector('[aria-label="Main settings"]').click()`);
+  await evaluate(`document.querySelector('[aria-label="Model and effort"]').click()`);
   await until(catalogReady);
   assert.equal(modelRequests.length, 2, 'reopening uses the fresh worktree catalog');
   assert.equal(await evaluate(`document.querySelector('${modelField}').value`), 'gpt-b', 'saved choice survives reopening');
@@ -1053,7 +1053,7 @@ try {
   const modelCapture = await call('Page.captureScreenshot', { format: 'png' });
   await writeFile(path.join(output, 'composer-model.png'), Buffer.from(modelCapture.data, 'base64'));
   console.log('PASS: model menus load automatically, discard old agent replies, retain full options, save/reopen exact choices and recover from discovery failure.');
-  await evaluate(`document.querySelector('[aria-label="Main settings"]').click()`);
+  await evaluate(`document.querySelector('[aria-label="Model and effort"]').click()`);
   await until(catalogReady);
   await evaluate(`document.querySelector('${reloadModels}').click()`);
   await until(() => modelRequests.length === 5);

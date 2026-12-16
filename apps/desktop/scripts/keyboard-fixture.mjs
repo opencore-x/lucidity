@@ -46,8 +46,9 @@ async function checkMemoryIndicator() {
   const activity = (checking) => window.webContents.send('code:event', { type: 'memoryActivity', checking });
   const labelVisible = `getComputedStyle(document.querySelector('${tooltip}')).display !== 'none' && document.querySelector('${tooltip}').textContent === 'Lucidity Memory'`;
   const options = await evaluate(`Array.from(document.querySelectorAll('.window-actions button'), button => button.getAttribute('aria-label'))`);
-  assert.deepEqual(options.slice(0, 3), ['Lucidity Memory', 'Automations', 'Main settings']);
-  assert.match(options[3], /Team requests/);
+  assert.deepEqual(options.slice(0, 2), ['Lucidity Memory', 'Automations']);
+  assert.match(options[2], /Team requests/);
+  assert.equal(options.includes('Main settings'), false);
   window.webContents.debugger.attach();
   const motion = value => window.webContents.debugger.sendCommand('Emulation.setEmulatedMedia', {
     features: [{ name: 'prefers-reduced-motion', value }],

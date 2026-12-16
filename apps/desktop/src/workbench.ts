@@ -1698,6 +1698,12 @@ export class RemoteWorkbench {
         if (!response.models.length) throw new Error('No models are available for this agent. Reload models or choose another agent.');
         return response.models;
       }, args.refresh === true ? 0 : MODEL_CATALOG_MAX_AGE);
+    } else if (method === 'workspaceSettings') {
+      const epoch = this.epoch;
+      if (!entry.workspace.preparing && !this.archiving.has(entry)) await this.history(entry);
+      const workspace = this.snapshot.workspaces.find(item => item.id === entry.workspace.id);
+      if (!workspace || this.epoch !== epoch) throw new Error('This workspace changed. Reopen its settings.');
+      return workspace;
     } else if (method === 'settings') {
       this.requireControl(entry);
       const values = args as unknown as Requests['settings']['input'];
