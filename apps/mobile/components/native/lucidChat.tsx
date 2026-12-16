@@ -1,5 +1,6 @@
 import { CodeReplyDraftPreview, SentCodeReplyReference } from '@/components/code/CodeReplyReference';
-import { codeReplyMessageId, type CodeReplyDraft } from '@/lib/codeMessageReply';
+import { codeReplyMessageId, quoteCodeSelection, type CodeReplyDraft } from '@/lib/codeMessageReply';
+import { CodeSelectableText, CodeSelectionContext, codeTextSelectionPrototype } from './CodeSelectableText';
 import type { ConversationSource } from '@lucidity/shared';
 import type { CodeMessageReply } from '@/hooks/useCodeMessageReply';
 import { formatProviderErrorDetail, providerErrorHint } from '@lucidity/shared';
@@ -49,6 +50,7 @@ import {
   Image,
   Button,
   ContextMenu,
+  Menu,
   RNHostView,
   Spacer,
   Text as UIText,
@@ -83,6 +85,7 @@ import {
   resizable,
   aspectRatio,
   accessibilityElement,
+  accessibilityLabel,
   accessibilityIdentifier,
 } from '@/lib/ui/modifiers';
 import { MarkdownView } from '@/components/native/MarkdownView';
@@ -349,56 +352,72 @@ function CopyContextMenu({
   speakText,
   onReply,
   dark,
+  separate = false,
   children,
 }: {
   text: string;
   speakText?: string;
   onReply?: () => void;
   dark: boolean;
+  separate?: boolean;
   children: React.ReactNode;
 }) {
   const speaking = useAloudSpeaking();
   const [selecting, setSelecting] = React.useState(false);
   if (!text && !onReply) return <>{children}</>;
+  const items = (
+    <>
+      {onReply && <Button systemImage="arrowshape.turn.up.left" label={separate ? 'Reply to message' : 'Reply'}
+        onPress={() => setTimeout(onReply, 200)} />}
+      {text ? <Button
+        systemImage="doc.on.doc"
+        label="Copy"
+        onPress={() => void Clipboard.setStringAsync(text)}
+      /> : null}
+      {text ? <Button
+        systemImage="character.cursor.ibeam"
+        label="Select Text"
+        // Let the native context menu finish dismissing before presenting the RN modal;
+        // presenting mid-dismiss can silently drop the sheet on iOS.
+        onPress={() => setTimeout(() => setSelecting(true), 200)}
+      /> : null}
+      {speakText ? (
+        speaking ? (
+          <Button systemImage="stop.fill" label="Stop" onPress={() => void stopAloud()} />
+        ) : (
+          <>
+            <Button
+              systemImage="speaker.wave.2.fill"
+              label="Speak"
+              onPress={() => void speakAloud(speakText)}
+            />
+            {/* Speaks the reply and ships a capture of the whole TTS pipeline to the Mac, so a
+                Claude session can pin down where Kokoro drops words / collapses pauses. */}
+            <Button
+              systemImage="stethoscope"
+              label="Speak & Diagnose"
+              onPress={() => void speakAndDiagnose(speakText)}
+            />
+          </>
+        )
+      ) : null}
+    </>
+  );
   return (
     <>
-      <ContextMenu>
-        <ContextMenu.Items>
-          {onReply && <Button systemImage="arrowshape.turn.up.left" label="Reply"
-            onPress={() => setTimeout(onReply, 200)} />}
-          {text ? <Button
-            systemImage="doc.on.doc"
-            label="Copy"
-            onPress={() => void Clipboard.setStringAsync(text)}
-          /> : null}
-          {text ? <Button
-            systemImage="character.cursor.ibeam"
-            label="Select Text"
-            // Let the native context menu finish dismissing before presenting the RN modal;
-            // presenting mid-dismiss can silently drop the sheet on iOS.
-            onPress={() => setTimeout(() => setSelecting(true), 200)}
-          /> : null}
-          {speakText ? (
-            speaking ? (
-              <Button systemImage="stop.fill" label="Stop" onPress={() => void stopAloud()} />
-            ) : (
-              <>
-                <Button
-                  systemImage="speaker.wave.2.fill"
-                  label="Speak"
-                  onPress={() => void speakAloud(speakText)}
-                />
-                {/* Speaks the reply and ships a capture of the whole TTS pipeline to the Mac, so a
-                    Claude session can pin down where Kokoro drops words / collapses pauses. */}
-                <Button
-                  systemImage="stethoscope"
-                  label="Speak & Diagnose"
-                  onPress={() => void speakAndDiagnose(speakText)}
-                />
-              </>
-            )
-          ) : null}
-        </ContextMenu.Items>
+      {separate ? (
+        <VStack alignment="leading" spacing={0} modifiers={[fullWidthLeading]}>
+          <HStack modifiers={[fullWidthLeading]}>
+            <Spacer />
+            <Menu label={<Image systemName="ellipsis.circle" size={18} modifiers={[frame({ width: 44, height: 44 })]} />}
+              modifiers={[buttonStyle('plain'), accessibilityLabel('Message actions')]}>
+              {items}
+            </Menu>
+          </HStack>
+          {children}
+        </VStack>
+      ) : <ContextMenu>
+        <ContextMenu.Items>{items}</ContextMenu.Items>
         {text.length > LIFT_SQUASH_CHARS ? (
           <ContextMenu.Preview>
             <VStack
@@ -416,7 +435,7 @@ function CopyContextMenu({
           </ContextMenu.Preview>
         ) : null}
         <ContextMenu.Trigger>{children}</ContextMenu.Trigger>
-      </ContextMenu>
+      </ContextMenu>}
       <SelectTextSheet
         visible={selecting}
         text={text}
@@ -460,11 +479,13 @@ const UserBubble = React.memo(function UserBubble({
   handoff,
   attachmentMessage,
   replyId,
+  directSelection,
   replyToMessage,
   openReplySource,
 }: {
   replyId?: string;
-  replyToMessage?: (message: AskMessage, id: string) => void;
+  directSelection?: boolean;
+  replyToMessage?: (message: AskMessage, id: string, selection?: string) => void;
   openReplySource?: (source: ConversationSource) => void;
   attachmentMessage?: AskMessage;
   text: string;
@@ -474,6 +495,9 @@ const UserBubble = React.memo(function UserBubble({
 }) {
   const onReply = attachmentMessage && replyId && replyToMessage
     ? () => replyToMessage(attachmentMessage, replyId) : undefined;
+  const selectText = directSelection && !!text && !handoff && !attachmentMessage?.linkedAgentReply;
+  const onSelectionReply = attachmentMessage && replyId && replyToMessage
+    ? (selection: string) => replyToMessage(attachmentMessage, replyId, selection) : undefined;
   const { width: windowWidth } = useWindowDimensions();
   // Shrink the thumbnails so the whole strip fits the content column instead of overflowing it.
   // Fixed 132pt frames don't wrap or shrink, so a full row of attachments (e.g. 4×132 + 3×6 = 546pt)
@@ -511,14 +535,16 @@ const UserBubble = React.memo(function UserBubble({
         </HStack>
       ) : null}
       {text || onReply ? (
-        <CopyContextMenu onReply={onReply} text={text} dark={scheme === 'dark'}>
+        <CopyContextMenu onReply={onReply} separate={selectText} text={text} dark={scheme === 'dark'}>
           <VStack alignment="leading" spacing={6} modifiers={[
             padding({ horizontal: 15, vertical: 12 }),
             glassEffect({ glass: { variant: 'regular' }, shape: 'roundedRectangle', cornerRadius: 20 }),
             ...(handoff ? [strokeBorder({ color: '#C7A33E', shape: 'roundedRectangle', cornerRadius: 20, style: { lineWidth: 1 } })] : []),
           ]}>
             {handoff || attachmentMessage?.linkedAgentReply ? <ExpandableAgentMessage key={attachmentMessage?.id} text={text} color={BUBBLE_FG[scheme]} />
-              : <UIText modifiers={[foregroundStyle(BUBBLE_FG[scheme]), font({ size: 16 })]}>{text || 'Attachments'}</UIText>}
+              : selectText ? <CodeSelectionContext.Provider value={{ onReply: onSelectionReply }}>
+                <CodeSelectableText text={text} color={BUBBLE_FG[scheme]} />
+              </CodeSelectionContext.Provider> : <UIText modifiers={[foregroundStyle(BUBBLE_FG[scheme]), font({ size: 16 })]}>{text || 'Attachments'}</UIText>}
           </VStack>
         </CopyContextMenu>
       ) : null}
@@ -755,13 +781,15 @@ const LucidBubble = React.memo(function LucidBubble({
   onResend,
   onReview,
   replyId,
+  directSelection,
   replyToMessage,
 }: {
   msg: AskMessage;
   dark: boolean;
   onResend?: (lucidId: string) => void;
   replyId?: string;
-  replyToMessage?: (message: AskMessage, id: string) => void;
+  directSelection?: boolean;
+  replyToMessage?: (message: AskMessage, id: string, selection?: string) => void;
   onReview?: (requestId: string) => void;
 }) {
   const hasTools = !!msg.tools && msg.tools.length > 0;
@@ -790,6 +818,8 @@ const LucidBubble = React.memo(function LucidBubble({
   // with it. A no-change turn has diff === '', which is falsy → copyText stays empty and the menu
   // bails, same as a truly empty reply.
   const copyText = msg.text;
+  const selectText = directSelection && !!msg.text && !['sending', 'queued', 'streaming', 'interrupted'].includes(msg.state ?? '');
+  const onSelectionReply = replyId && replyToMessage ? (selection: string) => replyToMessage(msg, replyId, selection) : undefined;
   // The provider retrying a failed request; the elapsed counter below re-renders this each second.
   const retrying = working ? retryLine(msg) : undefined;
   const thinkingWord = useThinkingWord(working && !hasBody && !msg.compacting && !retrying);
@@ -842,7 +872,7 @@ const LucidBubble = React.memo(function LucidBubble({
   }
 
   return (
-    <CopyContextMenu onReply={replyId && replyToMessage ? () => replyToMessage(msg, replyId) : undefined} text={copyText} speakText={msg.text || undefined} dark={dark}>
+    <CopyContextMenu onReply={replyId && replyToMessage ? () => replyToMessage(msg, replyId) : undefined} separate={selectText} text={copyText} speakText={msg.text || undefined} dark={dark}>
       <VStack alignment="leading" spacing={6} modifiers={[fullWidthLeading, padding({ vertical: 3 })]}>
         {working
           ? msg.approvals?.map((approval) => <ApprovalCard key={approval.id} approval={approval} />)
@@ -860,7 +890,11 @@ const LucidBubble = React.memo(function LucidBubble({
             {msg.checkpointWarning}
           </UIText>
         ) : null}
-        {msg.text ? <MarkdownView content={revealed} dark={dark} /> : null}
+        {msg.text ? selectText ? (
+          <CodeSelectionContext.Provider value={{ onReply: onSelectionReply }}>
+            <MarkdownView content={msg.text} dark={dark} />
+          </CodeSelectionContext.Provider>
+        ) : <MarkdownView content={revealed} dark={dark} /> : null}
         {msg.decisions?.length ? <DecisionSummary sets={msg.decisions} scheme={dark ? 'dark' : 'light'} /> : null}
         {msg.attachments?.length ? <RNHostView matchContents><ChatAttachments attachments={msg.attachments} requestId={msg.attachmentRequestId ?? msg.requestId} computerId={msg.attachmentComputerId} dark={dark} /></RNHostView> : null}
         {msg.artifacts?.length ? (
@@ -1149,7 +1183,8 @@ export function ChatSurface({
   const wideRef = React.useRef(wide);
   wideRef.current = wide;
   const [hideComposer, setComposerHidden] = React.useState(false);
-  const composerHidden = !wide && hideComposer;
+  const directSelection = codeTextSelectionPrototype && feature === 'code' && !readOnly;
+  const composerHidden = !directSelection && !wide && hideComposer;
   const showComposer = React.useCallback(() => setComposerHidden(false), []);
   // The session fabs slide fully off the right edge while the transcript is being actively
   // scrolled, and snap back the instant it settles. Unlike `composerHidden` this is keyed purely
@@ -1216,9 +1251,9 @@ export function ChatSurface({
     !readOnly && !editing && codeReply?.canSelect ? codeReplyMessageId(message, messages) : undefined;
   const replyUI = React.useRef({ codeReply, editing, composerHidden, voice });
   React.useLayoutEffect(() => { replyUI.current = { codeReply, editing, composerHidden, voice }; });
-  const replyToMessage = React.useCallback((message: AskMessage, id: string) => {
+  const replyToMessage = React.useCallback((message: AskMessage, id: string, selection?: string) => {
     const current = replyUI.current;
-    if (current.editing || current.codeReply?.scopeKey !== codeReply?.scopeKey || !current.codeReply?.select(message, id)) return;
+    if (current.editing || current.codeReply?.scopeKey !== codeReply?.scopeKey || !current.codeReply?.select(message, id, selection)) return;
     if (current.voice?.open) current.voice.onClose();
     if (current.composerHidden) {
       focusOnReveal.current = true;
@@ -1422,18 +1457,18 @@ export function ChatSurface({
               // are transparent and swallow the tap. A rectangle hit-shape makes the whole column
               // tappable, so tapping *anywhere* in the transcript brings the composer back and
               // opens the keyboard (deferred focus via `focusOnReveal`, see above).
-              contentShape(shapes.rectangle()),
-              onTapGesture(() => {
-                // While a voice session is open this tap is the cancel gesture (#316) — the session
-                // has no buttons, so tapping off the waveform is the only way out. Deliberately not
-                // also revealing the composer/keyboard: you asked to leave voice, not to type.
-                if (voice?.open) {
-                  voice.onClose();
-                  return;
-                }
-                focusOnReveal.current = true;
-                setComposerHidden(false);
-              }),
+              ...(!directSelection || voice?.open ? [
+                contentShape(shapes.rectangle()),
+                onTapGesture(() => {
+                  // Voice sessions use taps outside the waveform to cancel (#316).
+                  if (voice?.open) {
+                    voice.onClose();
+                    return;
+                  }
+                  focusOnReveal.current = true;
+                  setComposerHidden(false);
+                }),
+              ] : []),
             ]}>
             {/* Second scroll target, and the reason the arrow works at all (GH #116).
                 `scrollPosition(id:)` only scrolls when the bound value CHANGES, and it resolves
@@ -1518,10 +1553,10 @@ export function ChatSurface({
                   <NoticeRow key={m.id} text={m.text} />
                 ) : m.role === 'user' || m.linkedAgentReply ? (
                   <UserBubble attachmentMessage={m} key={m.id} text={m.text} images={m.images} scheme={scheme} handoff={m.agentHandoff}
-                    replyId={replyId(m)} replyToMessage={replyToMessage} openReplySource={codeReply ? openReplySource : undefined} />
+                    directSelection={directSelection} replyId={replyId(m)} replyToMessage={replyToMessage} openReplySource={codeReply ? openReplySource : undefined} />
                 ) : (
                   <VStack key={m.id} alignment="leading" spacing={12} modifiers={[fullWidthLeading]}>
-                    <LucidBubble msg={m} dark={dark} onResend={onResend} onReview={onReview} replyId={replyId(m)} replyToMessage={replyToMessage} />
+                    <LucidBubble msg={m} dark={dark} onResend={onResend} onReview={onReview} directSelection={directSelection} replyId={replyId(m)} replyToMessage={replyToMessage} />
                     {m.progress && m.requestId ? <ProgressNotice progress={m.progress} requestId={m.requestId}
                       active={isActiveTurn(m)} readOnly={readOnly} dark={dark} /> : null}
                   </VStack>
@@ -1602,7 +1637,7 @@ export function ChatSurface({
                   validateReply={codeReply?.prepare}
                   onSubmit={(text, images, later) => {
                     const reply = codeReply?.prepare(text);
-                    return onSubmit?.(reply ? text : decisions.prepare(text), images, later, reply);
+                    return onSubmit?.(reply ? quoteCodeSelection(text, reply.selectedText) : decisions.prepare(text), images, later, reply);
                   }}
                   shell={shell}
                   onSteer={onSteer && (async text => {

@@ -15,6 +15,7 @@ export interface CodeReplyDraft {
   excerpt: string;
   role: 'user' | 'assistant';
   source?: ConversationSource;
+  selectedText?: string;
 }
 
 export const codeReplyScopeKey = (scope: CodeReplyScope) =>
@@ -25,6 +26,13 @@ export function sameCodeReplyScope(left: CodeReplyScope, right: CodeReplyScope |
 }
 
 export const replyExcerpt = (text: string) => text.trim().replace(/\s+/g, ' ').slice(0, 160);
+
+export function quoteCodeSelection(text: string, selectedText?: string) {
+  if (!selectedText) return text;
+  const quote = selectedText.split(/\r?\n/).map(line => `> ${line}`).join('\n').trimEnd();
+  // A failed or withdrawn send can restore the already quoted payload.
+  return text === quote || text.startsWith(`${quote}\n\n`) ? text : `${quote}\n\n${text}`;
+}
 
 const settled = (message?: AskMessage) =>
   !!message && ['done', 'error', 'cancelled'].includes(message.state ?? '');

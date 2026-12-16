@@ -4,6 +4,7 @@ import { recallMarkdown } from '@/lib/recallSources';
 import MarkdownIt, { type MarkdownItToken } from 'markdown-it';
 import { VStack, HStack, Text, Divider, ScrollView } from '@expo/ui/swift-ui';
 import { markdownTableRows, TABLE_COLUMN_WIDTH, type TableAlignment } from './markdownTable';
+import { CodeSelectableText, CodeSelectionContext } from './CodeSelectableText';
 import {
   font,
   foregroundStyle,
@@ -82,6 +83,9 @@ function InlineText({
   // hard break so each line stands on its own; otherwise follow CommonMark and collapse it to a
   // single space — leaving genuine hard breaks (two trailing spaces or a backslash) for SwiftUI.
   const text = content.replace(/([^\s\\])[ \t]*\n[ \t]*/g, breaks ? '$1  \n' : '$1 ');
+  const selection = React.useContext(CodeSelectionContext);
+  if (selection && text) return <CodeSelectableText text={text} color={theme.text} fontSize={size}
+    markdown bold={weight === 'semibold'} alignment={alignment} />;
   const nativeAlignment = alignment === 'right' ? 'trailing' : alignment === 'center' ? 'center' : 'leading';
   return (
     <Text markdownEnabled modifiers={[
@@ -97,13 +101,15 @@ function InlineText({
 }
 
 function CodeBlock({ code, theme }: { code: string; theme: Theme }) {
+  const selection = React.useContext(CodeSelectionContext);
   return (
     <VStack
       alignment="leading"
       modifiers={[fullWidth, padding({ horizontal: 12, vertical: 10 }), background(theme.codeBg), cornerRadius(8)]}>
+      {selection ? <CodeSelectableText text={code} color={theme.text} fontSize={13} monospaced /> :
       <Text modifiers={[font({ design: 'monospaced', size: 13 }), foregroundStyle(theme.text), fullWidth]}>
         {code}
-      </Text>
+      </Text>}
     </VStack>
   );
 }

@@ -4,6 +4,7 @@ import ExpoUI
 public class ComposerKeyboardModule: Module {
   public func definition() -> ModuleDefinition {
     Name("ComposerKeyboard")
+    ExpoUIView(CodeSelectableTextView.self)
 
     OnCreate {
       ViewModifierRegistry.register("lucidityComposerKeyboard") { props, _, eventDispatcher in
