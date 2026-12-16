@@ -366,7 +366,7 @@ function CopyContextMenu({
             {/* Decoration: this is a Modal, not a gesture-driven sheet. It is still the shape an
                 Android reader expects at the top of one. */}
             <View style={[styles.handle, { backgroundColor: SURFACES[scheme].outline }]} />
-            {onReply && <SheetRow icon="arrow.uturn.backward" label="Reply" scheme={scheme}
+            {onReply && <SheetRow icon="arrowshape.turn.up.left" label="Reply" scheme={scheme}
               onPress={() => act(() => setTimeout(onReply, 200))} />}
             {text ? <SheetRow
               icon="doc.on.doc"
