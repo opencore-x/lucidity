@@ -1,3 +1,7 @@
+import { CodeReplyDraftPreview, SentCodeReplyReference } from '@/components/code/CodeReplyReference';
+import { codeReplyMessageId, type CodeReplyDraft } from '@/lib/codeMessageReply';
+import type { ConversationSource } from '@lucidity/shared';
+import type { CodeMessageReply } from '@/hooks/useCodeMessageReply';
 import { formatProviderErrorDetail, providerErrorHint } from '@lucidity/shared';
 import { ChatAttachments } from '@/components/code/chat-attachments';
 import { AgentIdentity } from './AgentIdentity';
@@ -314,6 +318,7 @@ function SelectTextSheet({
 function CopyContextMenu({
   text,
   speakText,
+  onReply,
   scheme,
   onTap,
   fullWidth,
@@ -321,6 +326,7 @@ function CopyContextMenu({
 }: {
   text: string;
   speakText?: string;
+  onReply?: () => void;
   scheme: 'dark' | 'light';
   /** The transcript's "bring the composer back" handler. Forwarded because this Pressable claims
    *  the touch responder for the bubble, so without it a tap on a message would do nothing. */
@@ -331,7 +337,7 @@ function CopyContextMenu({
   const speaking = useAloudSpeaking();
   const [menuOpen, setMenuOpen] = React.useState(false);
   const [selecting, setSelecting] = React.useState(false);
-  if (!text) return <>{children}</>;
+  if (!text && !onReply) return <>{children}</>;
 
   const act = (fn: () => void) => {
     setMenuOpen(false);
@@ -360,20 +366,22 @@ function CopyContextMenu({
             {/* Decoration: this is a Modal, not a gesture-driven sheet. It is still the shape an
                 Android reader expects at the top of one. */}
             <View style={[styles.handle, { backgroundColor: SURFACES[scheme].outline }]} />
-            <SheetRow
+            {onReply && <SheetRow icon="arrow.uturn.backward" label="Reply" scheme={scheme}
+              onPress={() => act(() => setTimeout(onReply, 200))} />}
+            {text ? <SheetRow
               icon="doc.on.doc"
               label="Copy"
               scheme={scheme}
               onPress={() => act(() => void Clipboard.setStringAsync(text))}
-            />
-            <SheetRow
+            /> : null}
+            {text ? <SheetRow
               icon="character.cursor.ibeam"
               label="Select Text"
               scheme={scheme}
               // Let the sheet finish dismissing before presenting the next Modal; two modals
               // swapping in the same frame drops the second one on Android too.
               onPress={() => act(() => setTimeout(() => setSelecting(true), 180))}
-            />
+            /> : null}
             {speakText ? (
               speaking ? (
                 <SheetRow
@@ -451,7 +459,13 @@ const UserBubble = React.memo(function UserBubble({
   onTap,
   handoff,
   attachmentMessage,
+  replyId,
+  replyToMessage,
+  openReplySource,
 }: {
+  replyId?: string;
+  replyToMessage?: (message: AskMessage, id: string) => void;
+  openReplySource?: (source: ConversationSource) => void;
   attachmentMessage?: AskMessage;
   text: string;
   handoff?: AskMessage['agentHandoff'];
@@ -459,6 +473,8 @@ const UserBubble = React.memo(function UserBubble({
   scheme: 'dark' | 'light';
   onTap?: () => void;
 }) {
+  const onReply = attachmentMessage && replyId && replyToMessage
+    ? () => replyToMessage(attachmentMessage, replyId) : undefined;
   const { width: windowWidth } = useWindowDimensions();
   // Shrink the thumbnails so the whole strip fits the content column instead of overflowing it.
   // Cap at SENT_THUMB for 1-2 photos; below that, split the available width evenly. 16pt gutter,
@@ -468,6 +484,8 @@ const UserBubble = React.memo(function UserBubble({
     : SENT_THUMB;
   return (
     <View style={styles.leadingColumn}>
+      {attachmentMessage?.replyTo && openReplySource ?
+        <SentCodeReplyReference source={attachmentMessage.replyTo} onOpen={openReplySource} excerpt={attachmentMessage.codeReply?.excerpt} /> : null}
       {handoff ? <AgentIdentity handoff={handoff} requestId={attachmentMessage?.requestId} /> : null}
       {attachmentMessage?.attachments?.length ? <ChatAttachments attachments={attachmentMessage.attachments} requestId={attachmentMessage.attachmentRequestId ?? attachmentMessage.requestId} computerId={attachmentMessage.attachmentComputerId} dark={scheme === 'dark'} /> : null}
       {images && images.length > 0 ? (
@@ -486,11 +504,11 @@ const UserBubble = React.memo(function UserBubble({
           ))}
         </View>
       ) : null}
-      {text ? (
-        <CopyContextMenu text={text} scheme={scheme} onTap={onTap} fullWidth={!!handoff || attachmentMessage?.linkedAgentReply}>
+      {text || onReply ? (
+        <CopyContextMenu onReply={onReply} text={text} scheme={scheme} onTap={onTap} fullWidth={!!handoff || attachmentMessage?.linkedAgentReply}>
           <View style={[styles.userBubble, { backgroundColor: BUBBLE[scheme] }, handoff && { gap: 6, borderWidth: 1, borderColor: '#C7A33E' }]}>
             {handoff || attachmentMessage?.linkedAgentReply ? <ExpandableAgentMessage key={attachmentMessage?.id} text={text} color={COLORS[scheme].foreground} />
-              : <Text style={[styles.userText, { color: COLORS[scheme].foreground }]}>{text}</Text>}
+              : <Text style={[styles.userText, { color: COLORS[scheme].foreground }]}>{text || 'Attachments'}</Text>}
           </View>
         </CopyContextMenu>
       ) : null}
@@ -715,12 +733,16 @@ const LucidBubble = React.memo(function LucidBubble({
   dark,
   onResend,
   onReview,
+  replyId,
+  replyToMessage,
   onTap,
 }: {
   msg: AskMessage;
   scheme: 'dark' | 'light';
   dark: boolean;
   onResend?: (lucidId: string) => void;
+  replyId?: string;
+  replyToMessage?: (message: AskMessage, id: string) => void;
   onReview?: (requestId: string) => void;
   onTap?: () => void;
 }) {
@@ -793,7 +815,7 @@ const LucidBubble = React.memo(function LucidBubble({
   }
 
   return (
-    <CopyContextMenu
+    <CopyContextMenu onReply={replyId && replyToMessage ? () => replyToMessage(msg, replyId) : undefined}
       text={copyText}
       speakText={msg.text || undefined}
       scheme={scheme}
@@ -964,6 +986,7 @@ export function ChatSurface({
   onContinueWith,
   supportsImages,
   messages,
+  codeReply,
   emptyHint,
   emptyNote,
   emptyTip,
@@ -1000,6 +1023,7 @@ export function ChatSurface({
   commandSessionId?: string;
   commandContext?: import('@lucidity/shared').AgentCommandContext;
   messages: AskMessage[];
+  codeReply?: CodeMessageReply;
   emptyHint: string;
   /** Teaching note above `emptyHint` on an empty transcript. Absent → nothing to teach. */
   emptyNote?: EmptyNote;
@@ -1007,7 +1031,7 @@ export function ChatSurface({
   emptyTip?: string;
   /** Required unless `readOnly` — there's no composer to place it in. */
   placeholder?: string;
-  onSubmit?: (text: string, images?: ComposerImage[], later?: string) => void;
+  onSubmit?: (text: string, images?: ComposerImage[], later?: string, reply?: CodeReplyDraft) => void | false;
   /** Send a queued message to the running turn instead of starting a later turn. */
   onSteer?: (text: string) => Promise<void>;
   onSteerQueued?: (lucidId: string) => Promise<void>;
@@ -1356,6 +1380,23 @@ export function ChatSurface({
   // field is still behind `pointerEvents: 'none'` at that instant. So the tap records intent, and
   // we focus once the revealed props have actually reached the native view.
   const focusOnReveal = React.useRef(false);
+  const replyId = (message: AskMessage) =>
+    !readOnly && !editing && codeReply?.canSelect ? codeReplyMessageId(message, messages) : undefined;
+  const replyUI = React.useRef({ codeReply, editing, composerHidden, voice });
+  React.useLayoutEffect(() => { replyUI.current = { codeReply, editing, composerHidden, voice }; });
+  const replyToMessage = React.useCallback((message: AskMessage, id: string) => {
+    const current = replyUI.current;
+    if (current.editing || current.codeReply?.scopeKey !== codeReply?.scopeKey || !current.codeReply?.select(message, id)) return;
+    if (current.voice?.open) current.voice.onClose();
+    if (current.composerHidden) {
+      focusOnReveal.current = true;
+      setComposerHidden(false);
+    } else requestAnimationFrame(() => composerRef.current?.focus());
+  }, [codeReply?.scopeKey, composerRef]);
+  const openReplySource = React.useCallback((source: ConversationSource) => {
+    if (replyUI.current.codeReply?.scopeKey === codeReply?.scopeKey) replyUI.current.codeReply?.open(source);
+  }, [codeReply?.scopeKey]);
+
   React.useEffect(() => {
     if (composerHidden || !focusOnReveal.current) return;
     focusOnReveal.current = false;
@@ -1507,6 +1548,7 @@ export function ChatSurface({
                   images={m.images}
                   scheme={scheme}
                   onTap={onTranscriptTap}
+                  replyId={replyId(m)} replyToMessage={replyToMessage} openReplySource={codeReply ? openReplySource : undefined}
                 />
               ) : (
                 <View key={m.id} style={{ gap: 12 }}>
@@ -1516,6 +1558,7 @@ export function ChatSurface({
                     dark={dark}
                     onResend={onResend} onReview={onReview}
                     onTap={onTranscriptTap}
+                    replyId={replyId(m)} replyToMessage={replyToMessage}
                   />
                   {m.progress && m.requestId ? <ProgressNotice progress={m.progress} requestId={m.requestId}
                     active={isActiveTurn(m)} readOnly={readOnly} dark={dark} /> : null}
@@ -1614,11 +1657,13 @@ export function ChatSurface({
                 onRetry={queue.onRetry}
                 onSteer={onSteerQueued}
               />
+              {codeReply?.draft ? <CodeReplyDraftPreview reply={codeReply} /> : null}
               <LucidComposer
                 ref={composerRef}
                 disabled={editing}
                 placeholder={placeholder ?? ''}
-                onSubmit={onSubmit ?? (() => {})}
+                validateReply={codeReply?.prepare}
+                onSubmit={(text, images, later) => onSubmit?.(text, images, later, codeReply?.prepare(text))}
                 onSteer={onSteer}
                 onStop={sending ? onStop : undefined}
                 onChangeText={onChangeText}

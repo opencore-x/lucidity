@@ -21,6 +21,8 @@ Run from the repository root with `LUCIDITY_PORT=4380 node apps/mobile/scripts/c
 
 The menu opens Main, Worktree, loading Main, creating a worktree, running setup, a setup failure and a populated history; Appearance switches light/dark. It renders the production chat surface, composer and empty state. Sending adds a synthetic local message; Retry setup changes to the ready worktree. Services, model choices and floating session controls are synthetic. A noninteractive placeholder uses the bottom navigation's real geometry. No live messages or worktrees are created. The font endpoint uses port 4381.
 
+For tagged replies on either platform, open **Tagged reply**, type a draft, then long-press either saved message. Check that Reply sits beside Copy and Select Text, opens the keyboard, and preserves the draft. The reference should stay visible after Send. Open **Reply unavailable** to check the update notice and reference removal against a computer without reply support.
+
 Run the native regression before releasing a Code empty-state or composer layout change, including an OTA. With the preview running and a dedicated simulator containing a compatible development client:
 
 ```sh
