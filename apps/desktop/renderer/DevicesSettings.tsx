@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState, type Ref } from 'react';
-import { Monitor, RefreshCw, ShieldAlert, Smartphone, Tablet } from 'lucide-react';
-import type { AccountDevice, DeviceList } from '@lucidity/shared';
+import { ChevronRight, Monitor, RefreshCw, ShieldAlert, Smartphone, Tablet } from 'lucide-react';
+import { groupAccountDevices, type AccountDevice, type DeviceList } from '@lucidity/shared';
 import { api, errorText } from './api';
 import { IconButton, Modal } from './ui';
 
@@ -47,6 +47,22 @@ export function DevicesSettings({ headingRef }: { headingRef?: Ref<HTMLHeadingEl
     finally { if (current === generation.current) setBusy(false); }
   };
   const disabled = busy || loading;
+  const groups = list ? groupAccountDevices(list) : [];
+  const deviceIcon = (device: AccountDevice) => device.kind === 'phone' ? Smartphone : device.kind === 'tablet' ? Tablet : Monitor;
+  const row = (device: AccountDevice, sharedId: boolean, inGroup = false) => {
+    const Icon = deviceIcon(device);
+    return <li key={device.id}><Icon size={22} aria-hidden="true" /><div className="account-device-copy">
+      <strong>{device.name}</strong>
+      <span>{[inGroup && (device.role === 'computer' ? 'Agent computer' : 'App sign-in'), device.current && 'This device',
+        device.inControl && 'In control', device.connected ? 'Connected' : 'Offline'].filter(Boolean).join(' · ')}</span>
+      {inGroup && <span>Signed in {new Date(device.signedInAt ?? device.createdAt).toLocaleString()}</span>}
+      <span>Last seen {new Date(device.lastSeenAt).toLocaleString()}{device.appVersion ? ` · ${device.appVersion}` : ' · Version unknown'}</span>
+      {sharedId && <span>Shared installation ID · Review this sign-in</span>}
+    </div><div className="account-device-actions">
+      <button className="quiet-button" disabled={disabled} aria-label={`Rename ${device.name}`} onClick={() => { setName(device.name); setEdit(device); }}>Rename</button>
+      <button className="quiet-button" disabled={disabled} aria-label={`Remove ${device.name}`} onClick={() => setRemove(device)}>Remove</button>
+    </div></li>;
+  };
   return <div className="devices-settings">
     <header className="devices-heading">
       <h2 id="settings-heading" tabIndex={-1} ref={headingRef}>Devices</h2>
@@ -67,17 +83,24 @@ export function DevicesSettings({ headingRef }: { headingRef?: Ref<HTMLHeadingEl
     {list && (['computer', 'access'] as const).map(role => <section className="settings-section" key={role} aria-label={role === 'computer' ? 'Agent computers' : 'Access devices'}>
       <h3>{role === 'computer' ? 'Agent computers' : 'Access devices'}</h3>
       <p className="settings-section-description">{role === 'computer' ? 'Run your agents and hold your repositories.' : 'Use Lucidity and control your paired computer.'}</p>
-      {!list.devices.some(device => device.role === role) && <p className="devices-empty">{role === 'computer' ? 'No agent computers registered yet.' : 'No access devices registered yet.'} Open Lucidity on a device to register it.</p>}
-      <ul className="account-device-list">{list?.devices.filter(device => device.role === role).map(device => {
-        const Icon = device.kind === 'phone' ? Smartphone : device.kind === 'tablet' ? Tablet : Monitor;
-        return <li key={device.id}><Icon size={22} aria-hidden="true" /><div className="account-device-copy">
-          <strong>{device.name}</strong>
-          <span>{[device.current && 'This device', device.inControl && 'In control', device.connected ? 'Connected' : 'Offline'].filter(Boolean).join(' · ')}</span>
-          <span>Last seen {new Date(device.lastSeenAt).toLocaleString()}{device.appVersion ? ` · ${device.appVersion}` : ' · Version unknown'}</span>
-        </div><div className="account-device-actions">
-          <button className="quiet-button" disabled={disabled} aria-label={`Rename ${device.name}`} onClick={() => { setName(device.name); setEdit(device); }}>Rename</button>
-          <button className="quiet-button" disabled={disabled} aria-label={`Remove ${device.name}`} onClick={() => setRemove(device)}>Remove</button>
-        </div></li>;
+      {!groups.some(group => group.role === role) && <p className="devices-empty">{role === 'computer' ? 'No agent computers registered yet.' : 'No access devices registered yet.'} Open Lucidity on a device to register it.</p>}
+      <ul className="account-device-list">{groups.filter(group => group.role === role).map(group => {
+        if (group.devices.length === 1) return row(group.primary, group.sharedInstallationId);
+        const Icon = deviceIcon(group.primary);
+        const status = [
+          `${group.devices.length} sign-ins`,
+          group.devices.some(device => device.current) && 'This device',
+          group.devices.some(device => device.inControl) && 'In control',
+          group.devices.some(device => device.connected) ? 'Connected' : 'Offline',
+          group.pending && 'New sign-in',
+          group.sharedInstallationId && 'Shared installation ID',
+        ].filter(Boolean).join(' · ');
+        return <li className="account-device-group" key={group.id}><details>
+          <summary><Icon size={22} aria-hidden="true" /><span className="account-device-copy">
+            <strong>{group.primary.name}</strong><span>{status}</span>
+          </span><ChevronRight className="account-device-chevron" size={16} aria-hidden="true" /></summary>
+          <ul className="account-device-list">{group.devices.map(device => row(device, false, true))}</ul>
+        </details></li>;
       })}</ul>
     </section>)}
     {edit && <Modal title={`Rename ${edit.name}`} onClose={() => { if (!busy) setEdit(undefined); }}>
@@ -88,7 +111,7 @@ export function DevicesSettings({ headingRef }: { headingRef?: Ref<HTMLHeadingEl
       </form>
     </Modal>}
     {remove && <Modal title={`Remove ${remove.name}?`} onClose={() => { if (!busy) setRemove(undefined); }}>
-      <p>This disconnects the device and revokes its sign-in. It must sign in again to access Lucidity. Saved conversations and notes are kept.</p>
+      <p>This revokes the selected sign-in and disconnects its session. Other sign-ins keep their access. Saved conversations and notes are kept.</p>
       {remove.current && <p>This is the device you are using now.</p>}
       {remove.sharedCredential && <p>This older computer uses a shared API key. Removing it also disconnects other integrations using that key.</p>}
       {error && <p role="alert" className="form-error">{error}</p>}

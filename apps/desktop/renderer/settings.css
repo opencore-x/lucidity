@@ -104,6 +104,13 @@
 .account-device-copy strong { font-size: 14px; font-weight: 550; }
 .account-device-copy span { font-size: 12px; color: var(--muted); }
 .account-device-actions { display: flex; gap: 8px; flex-wrap: wrap; }
+.account-device-list > .account-device-group { display: block; padding: 0; }
+.account-device-group summary { display: flex; align-items: center; gap: 14px; min-height: 48px; padding: 14px 0; cursor: pointer; list-style: none; }
+.account-device-group summary::-webkit-details-marker { display: none; }
+.account-device-group summary svg { flex: none; color: var(--muted); }
+.account-device-group details[open] .account-device-chevron { transform: rotate(90deg); }
+.account-device-group .account-device-list { margin-left: 12px; padding-left: 12px; border-left: 1px solid var(--line); }
+.account-device-group .account-device-list li:last-child { border-bottom: 0; }
 .device-alert { margin-top: 24px; padding: 16px; border: 1px solid #c8a44d66; border-radius: 8px; background: var(--surface); display: grid; grid-template-columns: 20px minmax(0, 1fr) auto; gap: 12px; align-items: center; }
 .device-alert > svg { color: #c8a44d; align-self: start; }
 .device-alert-copy { min-width: 0; overflow-wrap: anywhere; }
