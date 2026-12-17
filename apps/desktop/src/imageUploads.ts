@@ -1,39 +1,76 @@
 import { createHash } from 'node:crypto';
 import { uuidv7 } from 'uuidv7';
-import { uploadAttachment } from './attachmentUpload.js';
+import { AttachmentConnectionError, uploadAttachment } from './attachmentUpload.js';
 import { type HarnessImage, type FileUploadCommand, type FileUploadReceipt } from '@lucidity/shared';
+
+type ImageUpload = { id: string; ready: boolean; touched: number; promise?: Promise<void> };
+type UploadScope = { identity: string; cache: Map<string, ImageUpload> };
+const READY_MS = 60 * 60_000;
+// The daemon keeps unfinished uploads and unreferenced photos for a day.
+const RESUME_MS = 24 * READY_MS;
+const MAX_CACHED_IMAGES = 64;
 
 /** Draft photo preparation, joined by Send before submitting durable references. */
 export class ImageUploads {
-  private cache = new Map<string, { id: string; ready: boolean; at: number; promise: Promise<void> }>();
+  private scope?: UploadScope;
   constructor(private identity: () => string | undefined,
     private request: (command: FileUploadCommand) => Promise<FileUploadReceipt>) {}
-  private key(identity: string, image: HarnessImage) {
-    return `${identity}:${createHash('sha256').update(JSON.stringify(image)).digest('hex')}`;
+
+  private currentScope() {
+    const identity = this.identity();
+    if (identity !== this.scope?.identity)
+      this.scope = identity ? { identity, cache: new Map() } : undefined;
+    return this.scope;
+  }
+  private key(image: HarnessImage) {
+    return createHash('sha256').update(JSON.stringify(image)).digest('hex');
   }
   ready(images: HarnessImage[]): string[] | undefined {
-    const identity = this.identity();
-    if (!identity || !images.length) return;
-    const entries = images.map(image => this.cache.get(this.key(identity, image)));
-    return entries.every(item => item?.ready && Date.now() - item.at < 60 * 60_000) ? entries.map(item => item!.id) : undefined;
+    const scope = this.currentScope();
+    if (!scope || !images.length) return;
+    const entries = images.map(image => scope.cache.get(this.key(image)));
+    return entries.every(item => item?.ready && Date.now() - item.touched < READY_MS)
+      ? entries.map(item => item!.id) : undefined;
   }
   async prepare(images: HarnessImage[]) {
-    const identity = this.identity();
-    if (!identity) return;
+    const scope = this.currentScope();
+    if (!scope) return;
+    const assertActive = () => {
+      if (scope !== this.currentScope()) throw new Error('The paired computer or account changed.');
+    };
     for (const image of images) {
-      const key = this.key(identity, image), old = this.cache.get(key);
-      if (old && Date.now() - old.at < 60 * 60_000) { await old.promise; continue; }
-      const item = { id: uuidv7(), ready: false, at: Date.now(), promise: Promise.resolve() };
-      this.cache.set(key, item);
-      if (this.cache.size > 64) this.cache.delete(this.cache.keys().next().value!);
-      item.promise = this.upload(identity, image, item.id).then(() => { item.ready = true; })
-        .catch(error => { if (this.cache.get(key) === item) this.cache.delete(key); throw error; });
+      assertActive();
+      const key = this.key(image);
+      const item = this.entry(scope.cache, key);
+      if (item.ready) continue;
+      item.promise ??= this.upload(image, item.id, assertActive)
+        .then(() => { item.ready = true; })
+        .catch(error => {
+          if (!(error instanceof AttachmentConnectionError)) scope.cache.delete(key);
+          throw error;
+        })
+        .finally(() => { item.promise = undefined; item.touched = Date.now(); });
       await item.promise;
     }
   }
-  private async upload(identity: string, image: HarnessImage, fileId: string) {
+
+  private entry(cache: UploadScope['cache'], key: string): ImageUpload {
+    const old = cache.get(key);
+    const now = Date.now();
+    if (old?.promise || (old && now - old.touched < (old.ready ? READY_MS : RESUME_MS))) return old;
+    cache.delete(key);
+    if (cache.size >= MAX_CACHED_IMAGES) {
+      const idle = [...cache].find(([, item]) => !item.promise);
+      if (!idle) throw new Error('Too many images are being prepared. Try again after an upload finishes.');
+      cache.delete(idle[0]);
+    }
+    const item = { id: uuidv7(), ready: false, touched: now };
+    cache.set(key, item);
+    return item;
+  }
+
+  private async upload(image: HarnessImage, fileId: string, assertActive: () => void) {
     const bytes = Buffer.from(image.dataBase64, 'base64');
-    const assertActive = () => { if (identity !== this.identity()) throw new Error('The paired computer or account changed.'); };
     const extension = image.mediaType.split('/')[1];
     await uploadAttachment({ fileId, name: image.name?.replace(/[\\/\u0000-\u001f]/g, '_').slice(0, 180) || `Image.${extension}`,
       mediaType: image.mediaType, size: bytes.length, md5: createHash('md5').update(bytes).digest('hex') },
