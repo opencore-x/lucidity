@@ -83,6 +83,60 @@ rotates that existing key. Credential revocation must close its live room socket
 The current relay still permits one controlling computer per account; additional
 credentials do not promise simultaneous execution on multiple computers.
 
+### Desktop computer management API
+
+Desktop sign-in sends `desktop: true` with the existing
+`POST /api/auth/computers/begin` payload. The usual browser approval binds that
+desktop credential to the account. The desktop uses its approved `Bearer luc_pc_…`
+on all three routes under `/api/computer-setup`. Existing unmarked credentials
+receive `403 DESKTOP_SIGN_IN_REQUIRED` and need a new desktop sign-in. The API
+cannot establish their original purpose from their device labels or roster.
+
+The local daemon begins the pending connection with the same endpoint and the
+existing `name`, `secretHash` and `keyHash` fields plus
+`"setup": {"accountId": "the Lucidity user UUID", "computerId": "the daemon installation ID"}`.
+It gives the desktop the returned 24-character code and keeps its polling secret
+and raw key local. The setup code is single-use and can only be approved by a
+desktop signed into the named account. The existing browser approval flow
+handles unscoped codes.
+
+- `GET /api/computer-setup` returns `{}` when unpaired, or
+  `{computerId, pairedAt, sharedCredential, activeWork}` when paired. An offline
+  recorded host still has an ID and pairing timestamp.
+- `POST /api/computer-setup/switch` accepts JSON with `code`,
+  `expectedComputerId` and `expectedPairedAt`. Send the exact ISO `pairedAt`
+  from status or room presence for a paired computer. For first setup send
+  `expectedComputerId: null` and omit `expectedPairedAt`. Success returns the
+  new status. Replacing the same installation ID advances the pairing timestamp.
+- `POST /api/computer-setup/disconnect` accepts JSON with `expectedComputerId` and
+  `expectedPairedAt`. Success returns `{}` and leaves desktop/mobile sign-ins
+  connected. The existing `POST /api/auth/computers/disconnect` still signs out
+  the calling desktop credential.
+
+An outdated ID or timestamp returns `409 COMPUTER_CHANGED`. Refresh status
+before presenting a new confirmation. Known active relay work or a competing
+setup change returns `409 COMPUTER_BUSY`. The relay has no visibility into an
+offline host’s local jobs. Expired, consumed or account-mismatched codes return
+`410 PAIRING_UNAVAILABLE`. A rejected request leaves the old binding intact.
+
+Switch and disconnect close the old AI and updater host sockets. A previously
+observed dedicated host key is revoked. Shared API keys remain usable by
+integrations, while managed relay hosts must present the current installation ID
+and the dedicated key issued for that pairing. A disconnected account needs
+a fresh approval to admit another host. Older offline records can
+lack a credential binding. Unlinking those records blocks their return as a
+relay host and leaves any unverified historical sign-ins available for review.
+
+After disconnecting or removing a host in Devices, standalone npm setup can
+also recover through a newly approved browser code. The API reserves that exact
+new credential until the daemon first connects with its installation ID.
+Pairing status and room presence both report the account as unpaired until
+that connection. Browser approval cannot replace a managed host that is still
+paired, or authorize a previously revoked credential.
+
+Deploy migration `0096_computer_setup_binding` with the updated API before
+shipping desktop and daemon clients that use this contract.
+
 The local setup server binds only to loopback, validates Host and Origin, requires
 a random session token on every operation, sets no-store and a restrictive CSP,
 limits request bodies, and never puts credentials in logs or the UI. Standalone setup

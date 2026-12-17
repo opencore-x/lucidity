@@ -30,9 +30,11 @@ async function human(c: Context) {
     throw unauthorizedError();
   return getCurrentUser(c);
 }
-const codeSchema = z.object({ code: z.string().regex(/^[A-F0-9]{24}$/) });
+export const computerPairingCodeSchema = z.string().regex(/^[A-F0-9]{24}$/);
+export const computerSetupIdSchema = z.string().min(1).max(128).regex(/^[A-Za-z0-9._-]+$/);
+const codeSchema = z.object({ code: computerPairingCodeSchema });
 const hash = z.string().regex(/^[a-f0-9]{64}$/);
-async function read<T>(c: Context, schema: z.ZodType<T>): Promise<T> {
+export async function readComputerRequest<T>(c: Context, schema: z.ZodType<T>): Promise<T> {
   if (!c.req.header('Content-Type')?.startsWith('application/json'))
     throw badRequestError('Expected JSON.');
   const result = schema.safeParse(
@@ -86,18 +88,20 @@ export function createComputerPairingRouter(
         429,
       );
     allowance--;
-    const input = await read(
+    const input = await readComputerRequest(
       c,
       z.object({
         name: z.string().trim().min(1).max(120),
         secretHash: hash,
         keyHash: hash,
-      }),
+        desktop: z.literal(true).optional(),
+        setup: z.object({ computerId: computerSetupIdSchema, accountId: z.uuid() }).strict().optional(),
+      }).refine(input => !(input.desktop && input.setup)),
     );
     return c.json(await beginPairing(input), 201);
   });
   router.post('/poll', async (c) => {
-    const input = await read(
+    const input = await readComputerRequest(
       c,
       z.object({
         id: z.string().uuid(),
@@ -107,7 +111,7 @@ export function createComputerPairingRouter(
     return c.json(await pollPairing(input.id, input.secret));
   });
   router.post('/cancel', async (c) => {
-    const input = await read(
+    const input = await readComputerRequest(
       c,
       z.object({
         id: z.string().uuid(),
@@ -132,16 +136,16 @@ export function createComputerPairingRouter(
   });
   router.post('/inspect', async (c) => {
     await authenticate(c);
-    return c.json(await inspectPairing((await read(c, codeSchema)).code));
+    return c.json(await inspectPairing((await readComputerRequest(c, codeSchema)).code));
   });
   router.post('/approve', async (c) => {
     const user = await authenticate(c);
-    await approvePairing((await read(c, codeSchema)).code, user.id);
+    await approvePairing((await readComputerRequest(c, codeSchema)).code, user.id);
     return c.json({ ok: true });
   });
   router.post('/deny', async (c) => {
     await authenticate(c);
-    await rejectPairing((await read(c, codeSchema)).code);
+    await rejectPairing((await readComputerRequest(c, codeSchema)).code);
     return c.json({ ok: true });
   });
   router.get('/', async (c) => {
