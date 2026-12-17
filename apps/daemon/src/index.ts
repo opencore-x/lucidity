@@ -58,7 +58,7 @@ import {
 import { LaneQueue } from './queue.js';
 import { WorkAdmission } from './updates/admission.js';
 import { DevelopmentAdmission, developmentStartupNonce } from './updates/developmentAdmission.js';
-import { ManagedDaemonLifecycle } from './updates/managedLifecycle.js';
+import { ManagedDaemonLifecycle, watchManagedPairing } from './updates/managedLifecycle.js';
 import { readFileSync } from 'node:fs';
 import { once } from 'node:events';
 import { LucidRepositoryWorker } from './coding/lucidRouting.js';
@@ -357,8 +357,10 @@ async function main(): Promise<void> {
   turnLogs.runtime.set('supervisor', 'current', lease!.owner);
   const roomController = new AbortController();
   const progressChecks = new CodingProgressChecks((input) => admission.run(() => chatExecutor.run(input)));
+  const accountHash = videoAccountHash('sha256').update(config.apiUrl + '\n' + config.apiKey).digest('hex');
+  const pairedComputerId = computerId();
   const workspaces = new WorkspaceRegistry(turnLogs.runtime, () => listAllowlist(config), undefined,
-    new WorkspaceOverviews(turnLogs.runtime));
+    new WorkspaceOverviews(turnLogs.runtime), { computerId: pairedComputerId, accountKey: accountHash });
   const recall = createPrivateRecall(config, turnLogs.runtime, workspaces, computerId());
   const editor = new WorkspaceEditor({ directory: join(CONFIG_DIR, 'editor'), registry: workspaces,
     store: turnLogs.runtime, lanes: queue, admission, allowInPlace: () => config.allowInPlace });
@@ -571,7 +573,6 @@ async function main(): Promise<void> {
   });
   // One durable store per account for everything attached in chat: uploads from any device,
   // files agents deliver and adopted video clips. Content stays until someone deletes it.
-  const accountHash = videoAccountHash('sha256').update(config.apiUrl + '\n' + config.apiKey).digest('hex');
   const retainedRequest = (id: string) => !!turnLogs.runtime.command(id) || turnLogs.read(id).exists;
   const attachments = new AttachmentStore(join(CONFIG_DIR, 'attachments', accountHash), { retained: retainedRequest });
   const attachmentSessions = new AttachmentSessions();
@@ -648,6 +649,7 @@ async function main(): Promise<void> {
   });
   const attachmentCleanup = startAttachmentCleanup({ attachments, videos });
   const roomClient = startRoomClient({
+    computerId: pairedComputerId,
     installationProof: loadOrCreateDeviceProof(join(CONFIG_DIR, COMPUTER_INSTALLATION_PROOF_FILE)),
     modelLoadouts: true,
     workspaceIO: (command) => editor.command(command),
@@ -875,9 +877,11 @@ async function main(): Promise<void> {
   );
 
   let cleaningUp: Promise<void> | undefined;
+  let stopWatchingPairing: (() => void) | undefined;
   const cleanup = (): Promise<void> => {
     if (cleaningUp) return cleaningUp;
     console.error('[daemon] shutting down.');
+    stopWatchingPairing?.();
     development?.dispose();
     const drained = admission.pause();
     speech.dispose();
@@ -922,6 +926,7 @@ async function main(): Promise<void> {
   process.on('SIGTERM', shutdown);
   await chatListening;
   managed?.initialize(cleanup);
+  if (managed) stopWatchingPairing = watchManagedPairing(CONFIG_PATH, config, () => { void shutdown(); });
   development?.initialize();
 }
 

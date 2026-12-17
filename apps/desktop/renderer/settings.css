@@ -334,12 +334,16 @@
 .provider-account-more-options button { display: block; text-align: left; width: 100%; padding: 7px; border-radius: 4px; font-size: 12px; }
 .provider-account-more-options button:hover:not(:disabled) { background: var(--surface-raised); }
 .provider-refresh, .provider-add-trigger { display: inline-flex; align-items: center; gap: 6px; }
-.provider-add-trigger { margin-top: 8px; }
 .provider-inline-form { display: flex; align-items: flex-end; flex-wrap: wrap; gap: 8px; }
 .provider-inline-form label { display: grid; flex: 1 1 165px; min-width: 0; gap: 5px; font-size: 12px; }
 .provider-inline-form :is(input, select) { width: 100%; min-width: 0; padding: 7px 8px; color: var(--text); background: var(--canvas); border: 1px solid var(--line); border-radius: 6px; font: inherit; }
 .provider-add-account { margin-top: 12px; }
 .provider-inline-account .provider-account-login { width: 100%; }
+.provider-login-controls { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
+.provider-login-controls > p { flex-basis: 100%; margin: 0; }
+.provider-login-methods { display: inline-flex; flex-wrap: wrap; gap: 2px; padding: 2px; border: 1px solid var(--line); border-radius: 7px; }
+.provider-login-methods button { padding: 5px 8px; border-radius: 4px; color: var(--muted); font-size: 12px; }
+.provider-login-methods button[aria-pressed="true"] { background: var(--surface-raised); color: var(--text); }
 .provider-account-login header { display: flex; align-items: center; gap: 7px; }
 .provider-account-login .provider-account-actions, .provider-account-login .provider-inline-form { margin-top: 9px; }
 .provider-sign-in-output { margin-top: 8px; border-radius: 5px; padding: 7px 9px; background: var(--canvas); font: 12px var(--font-code); color: var(--muted); }

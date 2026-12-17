@@ -98,6 +98,7 @@ export type ComputerPresence = z.infer<typeof ComputerPresenceSchema>;
 export type ComputerFeature =
   | 'file-attachments'
   | 'chat-attachments'
+  | 'attachment-peer'
   | 'pasted-text-previews'
   | 'file-upload'
   | 'image-uploads'

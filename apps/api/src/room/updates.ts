@@ -6,6 +6,7 @@ import type { RoomAuthenticator } from './index.js';
 import { computerStore, type ComputerStore } from './computers.js';
 import { credentialEpoch, trackCredential } from './credentialSockets.js';
 import { refuseSocket, relayLimits, type RelayLimits } from './limits.js';
+import { computerSetupChanging, computerSetupEpoch } from './computerSetupGate.js';
 
 type Socket = WSContext<WebSocket>;
 type Phone = { socket: Socket; deviceId: string; releaseId?: string; doctor: boolean };
@@ -43,10 +44,11 @@ export function createUpdateHandler(upgrade: UpgradeWebSocket<WebSocket>, authen
   limits: RelayLimits = relayLimits) {
   return upgrade(async (context) => {
     const deviceGeneration = deviceEpoch();
-    const epoch = credentialEpoch(), deletionEpoch = accountEpoch;
+    const key = context.req.header('Authorization')?.replace(/^Bearer /, '');
+    const epoch = credentialEpoch(key), deletionEpoch = accountEpoch;
     limits.admitNetwork(context);
     const user = await authenticate(context);
-    const key = context.req.header('Authorization')?.replace(/^Bearer /, '');
+    const setupEpoch = user ? computerSetupEpoch(user.id) : 0;
     const role = context.req.query('role'), deviceId = context.req.query('device');
     if (user) limits.admitAccount(user.id, `updates:${role === 'supervisor' || role === 'phone' ? role : null}`);
     const doctor = context.req.query('doctor') === '1';
@@ -54,7 +56,13 @@ export function createUpdateHandler(upgrade: UpgradeWebSocket<WebSocket>, authen
       (role === 'supervisor' ? key?.startsWith('luc_') : role === 'phone' && (!key?.startsWith('luc_') || key.startsWith('luc_pc_')));
     let paired = false;
     if (valid && role === 'supervisor') {
-      try { paired = (await computers.get(user.id))?.id === deviceId; } catch { /* Fail closed. */ }
+      try {
+        paired = (await computers.get(user.id))?.id === deviceId;
+        if (paired && authenticate === authenticateDefault && user.principal && key) {
+          const { assertComputerHost } = await import('../lib/computerHostAuth.js');
+          await assertComputerHost(user.id, deviceId, { hash: user.principal, kind: key.startsWith('luc_pc_') ? 'credential' : 'api-key' });
+        }
+      } catch { paired = false; }
     }
     let room: Room | undefined, joined: Socket | undefined, phone: Phone | undefined;
     const leave = () => {
@@ -66,7 +74,8 @@ export function createUpdateHandler(upgrade: UpgradeWebSocket<WebSocket>, authen
     };
     return {
       onOpen(_event, socket) {
-        if (deviceGeneration !== deviceEpoch() || !valid || (role === 'supervisor' && !paired) || epoch !== credentialEpoch() || deletionEpoch !== accountEpoch) {
+        if (deviceGeneration !== deviceEpoch() || !valid || (role === 'supervisor' &&
+            (!paired || computerSetupChanging(user.id) || setupEpoch !== computerSetupEpoch(user.id))) || epoch !== credentialEpoch(key) || deletionEpoch !== accountEpoch) {
           refuseSocket(socket, 4401, 'Update connection not authorized'); return;
         }
         room = rooms.get(user.id) ?? { phones: new Set() };
@@ -108,6 +117,7 @@ export function createUpdateHandler(upgrade: UpgradeWebSocket<WebSocket>, authen
             room.status = parsed.data; push(room);
           } else {
             if (frame?.type === 'doctor_ensure') {
+              if (computerSetupChanging(user!.id)) return;
               const request = DoctorRequestSchema.safeParse(frame);
               if (!doctor || !request.success || !phone!.releaseId || request.data.computerId !== room.computerId) {
                 socket.close(4400, 'Invalid repair request'); return;
@@ -139,6 +149,22 @@ export function closeUpdateAccountConnections(userId: string) {
   room.supervisor?.close(4401, 'Account disconnected');
   for (const phone of room.phones) phone.socket.close(4401, 'Account disconnected');
   delete room.supervisor; delete room.status; room.phones.clear();
+}
+export function disconnectUpdateSupervisor(userId: string) {
+  const room = rooms.get(userId);
+  if (!room) return;
+  const supervisor = room.supervisor;
+  delete room.supervisor;
+  delete room.status;
+  delete room.computerId;
+  delete room.doctorAvailable;
+  supervisor?.close(4401, 'Computer disconnected');
+  if (room.phones.size) push(room);
+  else rooms.delete(userId);
+}
+export function updateSupervisorBusy(userId: string): boolean {
+  const room = rooms.get(userId);
+  return room?.supervisor?.readyState === 1 && ['waiting_for_work', 'restarting', 'verifying'].includes(room.status?.status.phase ?? '');
 }
 export function closeUpdateConnections(force: boolean) {
   for (const socket of live.keys()) { if (force) socket.terminate(); else socket.close(1012, 'Service restarting'); }

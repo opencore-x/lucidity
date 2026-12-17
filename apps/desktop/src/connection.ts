@@ -1,3 +1,4 @@
+import { PeerAttachments } from './peerAttachments.js';
 import { ChatEventSchema } from './chatService.js';
 import { AccountDevicesClient, DeviceRemovedError } from './accountDevices.js';
 import { join } from 'node:path';
@@ -25,7 +26,6 @@ interface Options {
   encryption: CredentialEncryption;
   openBrowser(url: string): Promise<void>;
   approved?(): void;
-  companion?(): Promise<string | undefined>;
   emit(event: HostEvent): void;
 }
 
@@ -167,6 +167,7 @@ export class DesktopConnection {
       || view.workReady === false || view.presence.computer?.id !== computerId) return;
     return this.local.read(computerId, command);
   }
+  private peer?: PeerAttachments;
   private attachmentComputer?: { credential: string; id: string };
   private localAttachmentIdentity(): string | undefined {
     const credential = this.auth.credential;
@@ -182,13 +183,24 @@ export class DesktopConnection {
   }
   async readLocalAttachment(computerId: string, command: AttachmentReadCommand) {
     if (this.view.presence?.computer?.id !== computerId) return;
-    return this.attachments.read(computerId, command);
+    const client = this.client;
+    const local = await this.attachments.read(computerId, command);
+    if (local || this.localComputerId === computerId || client !== this.client) return local;
+    const presence = client?.presence;
+    if (!client?.connected || !presence?.daemonConnected || presence.computer?.id !== computerId ||
+        !presence.runtime?.features.includes('attachment-peer') || this.view.workReady === false) return;
+    if (this.peer?.computerId !== computerId) {
+      this.peer?.close();
+      this.peer = new PeerAttachments(client, computerId);
+    }
+    return this.peer.read(command);
   }
-  close(): void { this.closed = true; clearTimeout(this.deviceTimer); this.auth.close(); this.client?.close(); this.updates?.close(); }
+  close(): void { this.closed = true; this.peer?.close(); clearTimeout(this.deviceTimer); this.auth.close(); this.client?.close(); this.updates?.close(); }
 
   private synchronize(): void {
     const credential = this.auth.credential;
     if (credential !== this.credential) {
+      this.peer?.close(); this.peer = undefined;
       this.attachmentComputer = undefined;
       this.client?.close(); this.updates?.close(); this.updates = undefined;
       this.client = undefined;
@@ -211,6 +223,11 @@ export class DesktopConnection {
         client.activity(this.foreground ? 'foreground' : 'background');
         client.subscribe((event) => {
           if (this.client !== client) return;
+          if (this.peer && (!client.connected || !client.presence?.daemonConnected ||
+              client.presence.computer?.id !== this.peer.computerId)) {
+            this.peer.close();
+            this.peer = undefined;
+          }
           if (event.type === 'connection') {
             this.localAttachmentIdentity();
             this.message = event.reason; this.publish();

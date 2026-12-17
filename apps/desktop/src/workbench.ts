@@ -4,17 +4,19 @@ import { computerIssue } from './workbenchNotices.js';
 import { settleLostReply } from './lostReply.js';
 import { CONTROL_UNAVAILABLE_MESSAGE } from './errorText.js';
 import { uuidv7 } from 'uuidv7';
+import { DesktopNavigationSchema } from '@lucidity/shared';
 import { createHash } from 'node:crypto';
 import { computerAvailability, sessionProvider, sessionPreferences, CodeRequestSchema, ControlResponseSchema, WorkspaceModelPreferencesSchema, WorkspaceSnapshotSchema, WorkspaceIOCommandSchema, WORKSPACE_IO_READ_ACTIONS, ShellCommandSchema, ShellReceiptSchema, DOCTOR_SHELL_FEATURES, type DoctorRequest, type DoctorProgress,
   type HarnessRequestInput, type HarnessResponse, type WorkspaceCommand,
   type WorkspaceRun, type WorkspaceSnapshot as SavedWorkspace, type WorkerWorkspace, type WorkspaceIOOperation, type WorkspaceIOCommand, type ShellCommand } from '@lucidity/shared';
-import { RoomRequestTimeoutError, type RoomClient, type RoomClientEvent, type RoomFrame } from '@lucidity/shared/room-client';
+import { RoomRequestError, RoomRequestTimeoutError, type RoomClient, type RoomClientEvent, type RoomFrame } from '@lucidity/shared/room-client';
 import { MemoryDeliveryStore, type DeliveryStore, type Delivery, type StoredDelivery, type ShellDelivery, isShellDelivery } from './deliveryStore.js';
 import { compareConversationRuns, conversationView, createConversationProjector, insertConversationOverlays, mergeRun, type ConversationRun } from './conversation.js';
 import { ArchiveDoctor } from './archiveDoctor.js';
 import { RecoveryRead } from './recoveryRead.js';
 import { ImageUploads } from './imageUploads.js';
 import { AttachmentConnectionError } from './attachmentUpload.js';
+import { ChatImageConnectionError } from './chatImageDownload.js';
 import { DocumentUploads } from './documentUploads.js';
 import { UploadedDocumentSchema, type UploadedDocument } from './documentTypes.js';
 import { McpInventoryCache } from './mcpInventory.js';
@@ -65,6 +67,7 @@ type Repo = Extract<HarnessResponse, { kind: 'repos' }>['repos'][number];
  * executable queues belong to the paired daemon, including while this is closed. */
 export class RemoteWorkbench {
   private identity?: string;
+  private navigationGeneration = -1;
   /** What the computer last said it supports, for messages saved while it is away. */
   private knownFeatures?: string[];
   private documentUploads = new DocumentUploads(() => this.attachmentIdentity,
@@ -107,6 +110,7 @@ export class RemoteWorkbench {
     }
   }
   private epoch = 0;
+  private attachmentReconnect = 0;
   private mcp = new McpInventoryCache(() => this.publish());
   private usageReadings = new Map<Provider, UsageReading>();
   private modelCatalogs = new ReadCache<AgentModelOption[]>();
@@ -139,6 +143,7 @@ export class RemoteWorkbench {
   private refreshes = new Map<string, ReturnType<typeof setTimeout>>();
   private listRevision = -1;
   private listing?: Promise<void>;
+  private workspaceRestoreGeneration?: number;
   private historyGeneration = 0;
   private historyPreloadQueue: Conversation[] = [];
   private historyPreloads = new Set<Conversation>();
@@ -192,8 +197,13 @@ export class RemoteWorkbench {
   get attachmentIdentity(): string | undefined {
     const view = this.connection.view;
     if (this.closed || view.auth !== 'signed-in' || !this.identity || !view.account) return;
-    const [accountId] = JSON.parse(this.identity) as string[];
-    return accountId === view.account.id ? this.identity : undefined;
+    const [accountId, computerId] = JSON.parse(this.identity) as string[];
+    return accountId === view.account.id && (!view.presence?.computer || view.presence.computer.id === computerId) ? this.identity : undefined;
+  }
+  assertChatAttachmentOwner(workspaceId: unknown, requestId: string) {
+    const { runs } = this.entry(workspaceId);
+    if (!runs.has(requestId) && ![...runs.values()].some(run => run.steering?.some(item => item.id === requestId)))
+      throw new Error('Open the attachment from its original conversation.');
   }
   get snapshot(): Snapshot {
     const approvals: Snapshot['approvals'] = [];
@@ -254,17 +264,28 @@ export class RemoteWorkbench {
           : failedMessage ? 'Retry or remove the saved message above.' : undefined,
         historyLoading: (!!entry.loading || this.historyRecovery.has(entry)) && !entry.loaded };
     });
-    return { version: 1, revision: this.revision, workReady: this.ready, usage: this.subscriptionUsage, activeId: this.activeId, workspaces, approvals,
+    return { version: 1, revision: this.revision, workReady: this.ready, attachmentReconnect: this.attachmentReconnect,
+      restoringWorkspaces: this.workspaceRestoreGeneration !== undefined, desktopNavigation: this.desktopNavigationScope,
+      usage: this.subscriptionUsage, activeId: this.activeId, workspaces, approvals,
       ...(this.config?.batchInstructions ? { batchInstructions: this.config.batchInstructions } : {}) };
+  }
+
+  private get desktopNavigationScope(): Snapshot['desktopNavigation'] {
+    const { account, presence } = this.connection.view;
+    if (!this.ready || this.navigationGeneration !== this.historyGeneration ||
+        !account || !presence?.computer || !presence.runtime?.features.includes('desktop-navigation')) return;
+    if (this.identity !== JSON.stringify([account.id, presence.computer.id])) return;
+    return { accountId: account.id, computerId: presence.computer.id, connection: this.attachmentReconnect };
   }
   /** Auth publishes separately from room presence, including successful sign-out. */
   reconcile(): void {
     const view = this.connection.view;
     const identity = view.auth === 'signed-in' && view.account && view.presence?.computer
       ? JSON.stringify([view.account.id, view.presence.computer.id]) : undefined;
+    const changedComputer = identity !== undefined && identity !== this.identity;
     const previousAccount = this.identity && (JSON.parse(this.identity) as string[])[0];
     if (view.auth !== 'signed-in' || (previousAccount && previousAccount !== view.account?.id) ||
-      (identity && identity !== this.identity)) {
+      changedComputer) {
       this.clearRecovery();
       for (const attempt of this.archiveAttempts.values()) attempt.doctor?.close();
       this.archiveAttempts.clear(); this.archiving.clear();
@@ -272,6 +293,7 @@ export class RemoteWorkbench {
       this.deliveryTimers.clear(); this.deliveryChecks.clear(); this.firstSends.clear(); this.deliveries.clear(); this.deliveriesLoaded = undefined;
       for (const stop of this.stops.values()) stop.finish(new Error('The signed-in account or paired computer changed.'));
       this.epoch++; this.identity = identity; this.knownFeatures = undefined; this.documentUploads.clear(); this.entries.clear(); this.runOwners.clear();
+      this.navigationGeneration = -1;
       this.historyPreloadQueue = [];
       this.mcp.clear();
       this.usageReadings.clear();
@@ -284,6 +306,9 @@ export class RemoteWorkbench {
     const online = !!identity && view.connected && !!view.presence?.daemonConnected;
     const ready = online && view.workReady !== false;
     const cameOnline = ready && !this.ready;
+    const restoreWorkspaces = ready && (cameOnline || changedComputer);
+    if (restoreWorkspaces) this.workspaceRestoreGeneration = this.historyGeneration;
+    if (cameOnline) this.attachmentReconnect++;
     if (ready !== this.ready) {
       this.mcp.clear();
       this.modelCatalogs.clear();
@@ -295,6 +320,7 @@ export class RemoteWorkbench {
       // A disconnect expires freshness, not the transcript already on screen.
       this.historyGeneration++;
       this.historyPreloadQueue = [];
+      this.workspaceRestoreGeneration = undefined;
     }
     this.ready = ready;
     this.online = online;
@@ -311,9 +337,14 @@ export class RemoteWorkbench {
       for (const read of this.historyRecovery.values()) read.resume();
       for (const check of this.queueRecovery.values()) check.read.resume();
       for (const attempt of this.archiveAttempts.values()) attempt.doctor?.resume();
+    }
+    if (restoreWorkspaces) {
       // A pre-disconnect refresh cannot establish that the reconnected history is current.
-      const previous = this.listing;
-      this.background(previous ? previous.catch(() => {}).then(() => this.refresh()) : this.refresh());
+      const previous = this.listing, generation = this.historyGeneration, epoch = this.epoch;
+      const refresh = async () => {
+        if (this.ready && generation === this.historyGeneration && epoch === this.epoch) await this.refresh();
+      };
+      this.background(previous ? previous.catch(() => {}).then(refresh) : refresh());
     } else if (ready && !this.entries.size && !this.listing) this.background(this.refresh());
   }
   private get messageReplyAvailability(): MessageReplyAvailability {
@@ -840,10 +871,31 @@ export class RemoteWorkbench {
   private async loadList(): Promise<void> {
     const epoch = this.epoch;
     const generation = this.historyGeneration;
+    const current = () => !this.closed && this.ready && epoch === this.epoch && generation === this.historyGeneration;
+    try { await this.loadWorkspaceList(generation, current); }
+    finally {
+      if (epoch === this.epoch && this.workspaceRestoreGeneration === generation) {
+        this.workspaceRestoreGeneration = undefined;
+        this.publish();
+      }
+    }
+    if (!current()) return;
+    await this.restoreDeliveries();
+    try {
+      if (this.activeId) await this.refreshHistory(this.entry(this.activeId));
+    } finally {
+      if (current()) {
+        this.historyPreloadQueue = [...this.entries.values()].filter(entry => entry.workspace.opened);
+        this.preloadHistory();
+      }
+    }
+  }
+  private async loadWorkspaceList(generation: number, current: () => boolean): Promise<void> {
     const [repos, config, saved] = await Promise.all([
       this.request({ id: uuidv7(), kind: 'repos' }), this.request({ id: uuidv7(), kind: 'getConfig' }),
       this.command({ action: 'list' }),
     ]);
+    if (!current()) return;
     if (repos.kind !== 'repos' || config.kind !== 'config') throw new Error('Update Lucidity on your paired computer to list repositories and worktrees.');
     if (JSON.stringify(this.config) !== JSON.stringify(config.config)) this.mcp.clear();
     this.repos = repos.repos; this.config = config.config;
@@ -854,32 +906,24 @@ export class RemoteWorkbench {
       const opened: string[] = [];
       let incomplete = false;
       await Promise.all(Array.from({ length: Math.min(4, pending.length) }, async () => {
-        for (let repo = pending.shift(); repo; repo = pending.shift()) {
+        for (let repo = pending.shift(); repo && current(); repo = pending.shift()) {
           try {
             const history = await this.command({ action: 'history', repoId: repo.id, checkout: true });
             if (history.runs?.length || history.legacyMessages?.length || history.checkout?.resume ||
               (history.checkout?.revision && history.checkout.revision !== '0')) opened.push(repo.id);
           } catch (error) {
-            if (epoch !== this.epoch || !this.ready) throw error;
+            if (!current()) return;
             // A failed read is not evidence that this repository has no saved work.
             opened.push(repo.id);
             incomplete = true;
           }
         }
       }));
+      if (!current()) return;
       saved.openedCheckouts = opened;
       if (incomplete) this.emit({ type: 'hostError', message: 'Some saved conversations could not be checked. Their repositories remain visible; open one to retry.' });
     }
-    this.applyList(saved);
-    await this.restoreDeliveries();
-    try {
-      if (this.activeId) await this.refreshHistory(this.entry(this.activeId));
-    } finally {
-      if (epoch === this.epoch && generation === this.historyGeneration && this.ready && !this.closed) {
-        this.historyPreloadQueue = [...this.entries.values()].filter(entry => entry.workspace.opened);
-        this.preloadHistory();
-      }
-    }
+    this.applyList(saved, generation);
   }
   private preloadHistory(): void {
     // The renderer can restore a different selected tab during the initial read.
@@ -901,7 +945,7 @@ export class RemoteWorkbench {
     // Stable across desktop restarts, distinct across accounts, computers and modes.
     return `remote:${Buffer.from(JSON.stringify([this.identity, repo, worker ?? 'checkout'])).toString('base64url')}`;
   }
-  private applyList(saved: SavedWorkspace): void {
+  private applyList(saved: SavedWorkspace, generation?: number): void {
     if (saved.scope && saved.scope.revision < this.listRevision) return;
     if (saved.scope) this.listRevision = saved.scope.revision;
     for (const [entry, attempt] of this.archiveAttempts) {
@@ -971,6 +1015,7 @@ export class RemoteWorkbench {
         this.background(this.refreshHistory(fallback), fallback);
       }
     }
+    if (generation !== undefined) this.navigationGeneration = generation;
     this.publish();
   }
   private clearRecovery(): void {
@@ -1408,6 +1453,16 @@ export class RemoteWorkbench {
     return id;
   }
   async call(method: string, input?: unknown): Promise<unknown> {
+    if (method === 'publishDesktopNavigation') {
+      const scope = this.desktopNavigationScope;
+      const payload = input as Requests['publishDesktopNavigation']['input'] | undefined;
+      if (!scope || scope.accountId !== payload?.accountId || scope.computerId !== payload.computerId ||
+          scope.connection !== payload.connection) return;
+      const desktopNavigation = DesktopNavigationSchema.parse(payload);
+      // Do not replay a delayed sidebar publish over a more recent open or close.
+      await this.connection.client?.request({ id: uuidv7(), kind: 'workspaces', command: { action: 'list', desktopNavigation } });
+      return;
+    }
     if (method === 'readUsage') return this.readUsage(input as Requests['readUsage']['input']);
     if (method === 'automationJobs') {
       const presence = this.connection.view.presence;
@@ -1585,17 +1640,27 @@ export class RemoteWorkbench {
     }
     else if (method === 'readChatAttachment') {
       const command = AttachmentReadCommandSchema.parse(args.command);
-      if (!entry.runs.has(command.requestId) && ![...entry.runs.values()].some(run => run.steering?.some(item => item.id === command.requestId)))
-        throw new Error('Open the attachment from its original conversation.');
+      this.assertChatAttachmentOwner(entry.workspace.id, command.requestId);
       const computerId = this.connection.view.presence?.computer?.id, epoch = this.epoch;
-      if (this.online && this.ready && computerId) {
-        const local = await this.connection.readLocalAttachment?.(computerId, command);
-        if (epoch !== this.epoch || !this.ready) throw new Error('The connection changed. Reopen the attachment.');
-        if (local) return AttachmentReadResultSchema.parse(local);
+      if (!this.ready) throw new ChatImageConnectionError();
+      try {
+        if (computerId) {
+          const local = await this.connection.readLocalAttachment?.(computerId, command);
+          if (epoch !== this.epoch) throw new Error('The connection changed. Reopen the attachment.');
+          if (!this.ready) throw new ChatImageConnectionError();
+          if (local) return AttachmentReadResultSchema.parse(local);
+        }
+        const response = await this.request({ id: uuidv7(), kind: 'attachment-read', command });
+        if (response.kind !== 'attachment-read') throw new Error('Unexpected attachment response.');
+        return AttachmentReadResultSchema.parse(response.result);
+      } catch (error) {
+        const issue = computerIssue(error, error instanceof RoomRequestError ? error.code : undefined);
+        if (epoch === this.epoch && (!this.ready || error instanceof RoomRequestTimeoutError ||
+          issue === 'computer-update' || issue === 'computer-offline' ||
+          (error instanceof Error && /^Connection (interrupted|timed out)\.$/.test(error.message))))
+          throw new ChatImageConnectionError(error);
+        throw error;
       }
-      const response = await this.request({ id: uuidv7(), kind: 'attachment-read', command });
-      if (response.kind !== 'attachment-read') throw new Error('Unexpected attachment response.');
-      return AttachmentReadResultSchema.parse(response.result);
     }
     else if (method === 'messageImage') {
       const result = await this.command({ action: 'message-image', ...this.scope(entry), requestId: String(args.requestId),
@@ -1698,6 +1763,12 @@ export class RemoteWorkbench {
         if (!response.models.length) throw new Error('No models are available for this agent. Reload models or choose another agent.');
         return response.models;
       }, args.refresh === true ? 0 : MODEL_CATALOG_MAX_AGE);
+    } else if (method === 'workspaceSettings') {
+      const epoch = this.epoch;
+      if (!entry.workspace.preparing && !this.archiving.has(entry)) await this.history(entry);
+      const workspace = this.snapshot.workspaces.find(item => item.id === entry.workspace.id);
+      if (!workspace || this.epoch !== epoch) throw new Error('This workspace changed. Reopen its settings.');
+      return workspace;
     } else if (method === 'settings') {
       this.requireControl(entry);
       const values = args as unknown as Requests['settings']['input'];

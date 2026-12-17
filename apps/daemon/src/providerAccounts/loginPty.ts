@@ -31,11 +31,17 @@ export function stripTerminalCodes(text: string): string {
     .replace(/\x1b\[[0-9;?<>=]*[ -/]*[@-~]/g, '');
 }
 
-/** First https URL in the output, as a plain string the view schema accepts. */
-export function firstUrl(text: string): string | undefined {
-  const match = stripTerminalCodes(text).match(/https:\/\/[^\s"'<>]+/);
-  if (!match) return undefined;
-  try { return new URL(match[0]).toString(); } catch { return undefined; }
+export function signInUrl(text: string, provider: 'claude' | 'codex'): string | undefined {
+  const domains = provider === 'codex' ? ['auth.openai.com'] : ['claude.ai', 'claude.com', 'anthropic.com'];
+  for (const candidate of stripTerminalCodes(text).matchAll(/https:\/\/[^\s"'<>]+/g)) {
+    try {
+      const url = new URL(candidate[0]);
+      if (!url.username && !url.password && !url.port && !url.hash && url.pathname === '/oauth/authorize' &&
+        url.searchParams.has('client_id') && url.searchParams.has('state') &&
+        !['access_token', 'refresh_token', 'code'].some(key => url.searchParams.has(key)) &&
+        domains.some(domain => url.hostname === domain || (provider === 'claude' && url.hostname.endsWith('.' + domain)))) return url.href;
+    } catch { /* Wait for a complete provider URL. */ }
+  }
 }
 
 export function tail(text: string, limit = LOGIN_OUTPUT_LIMIT): string {

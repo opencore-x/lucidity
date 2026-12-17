@@ -240,6 +240,7 @@ try {
     console.error('Composer state:', await evaluate(`JSON.stringify({ focus: document.activeElement?.outerHTML.slice(0, 500), composer: document.querySelector('.composer-input')?.outerHTML.slice(0, 7000), notices: [...document.querySelectorAll('[role="alert"], .composer-footnote')].map(e => e.textContent) })`));
     await writeFile(path.join(output, 'failure.png'), Buffer.from((await call('Page.captureScreenshot', { format: 'png' })).data, 'base64'));
   };
+  await call('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'no-preference' }] });
   await call('Page.navigate', { url: origin });
   await until(() => evaluate(`Boolean(document.querySelector('.composer-editor'))`));
   await until(() => evaluate(`!!document.querySelector('.message-change-stat')`));
@@ -287,6 +288,11 @@ try {
   assert.equal((await prefixStyle()).prefix, null);
   console.log('PASS: shell-prefix typing, visual gap, paste, deletion, IME composition and normal drafts.');
   if (process.argv.includes('--shell-only')) break fixture;
+  if (process.argv.includes('--jump-only')) {
+    await call('Emulation.setDeviceMetricsOverride', { width: 1080, height: 630, deviceScaleFactor: 1, mobile: false });
+    await checkJumpToLatest();
+    break fixture;
+  }
   await evaluate(`document.fonts.ready.then(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))))`);
   assert.deepEqual(await evaluate(`(() => {
     const added = document.querySelector('.message-lines-added'), removed = document.querySelector('.message-lines-removed');
@@ -1008,7 +1014,7 @@ try {
   const options = () => evaluate(`Array.from(document.querySelector('${modelField}').options, option => option.value)`);
   const catalogReady = () => evaluate(`!document.querySelector('${modelField}').disabled`);
   const resolvedClaude = catalogs.claude.map(model => ({ ...model, resolvedId: `claude-${model.id}-fixture` }));
-  await evaluate(`document.querySelector('[aria-label="Main settings"]').click()`);
+  await evaluate(`document.querySelector('[aria-label="Model and effort"]').click()`);
   await until(() => modelRequests.length === 1);
   assert.equal(modelRequests[0].provider, 'claude', 'opening settings discovers models without a manual check');
   await select(0, 'codex'); await until(() => modelRequests.length === 2);
@@ -1029,7 +1035,7 @@ try {
   await until(() => evaluate(`!document.querySelector('dialog[open]')`));
   assert.equal(modelPreferences.get('codex').model, 'gpt-b');
   assert.equal(modelPreferences.get('codex').effort, 'low');
-  await evaluate(`document.querySelector('[aria-label="Main settings"]').click()`);
+  await evaluate(`document.querySelector('[aria-label="Model and effort"]').click()`);
   await until(catalogReady);
   assert.equal(modelRequests.length, 2, 'reopening uses the fresh worktree catalog');
   assert.equal(await evaluate(`document.querySelector('${modelField}').value`), 'gpt-b', 'saved choice survives reopening');
@@ -1053,7 +1059,7 @@ try {
   const modelCapture = await call('Page.captureScreenshot', { format: 'png' });
   await writeFile(path.join(output, 'composer-model.png'), Buffer.from(modelCapture.data, 'base64'));
   console.log('PASS: model menus load automatically, discard old agent replies, retain full options, save/reopen exact choices and recover from discovery failure.');
-  await evaluate(`document.querySelector('[aria-label="Main settings"]').click()`);
+  await evaluate(`document.querySelector('[aria-label="Model and effort"]').click()`);
   await until(catalogReady);
   await evaluate(`document.querySelector('${reloadModels}').click()`);
   await until(() => modelRequests.length === 5);
@@ -1130,99 +1136,119 @@ try {
   await enter(); await until(() => sent.length === sentBeforeMention + 1);
   assert.equal(sent.at(-1).prompt, 'Read @LICENSE ', 'the exact relative file reference reaches the agent');
   console.log('PASS: @file discovery, icons, duplicate filenames, keyboard/mouse choice, quoted paths, caching, empty results, Escape and exact delivery.');
-  holdAcceptance = false; holdStartup = true;
-  await until(() => evaluate(`!document.querySelector('.composer-editor').dataset.draft && !document.querySelector('.composer-input[aria-busy=\"true\"]')`));
-  await mentionDraft('Streaming motion fixture');
-  await until(() => evaluate(`!document.querySelector('.send-button').disabled`));
-  const beforeStream = sent.length;
-  await enter(); await until(() => sent.length === beforeStream + 1);
-  const streamId = sent.at(-1).id;
-  let streamSeq = 3;
-  const stream = frame => receive({ type: 'frame', frame: { requestId: streamId, seq: streamSeq++, ...frame } });
-  stream({ type: 'queue_state', state: 'running' });
-  await until(() => evaluate(`!!document.querySelector('.message-streaming')`));
-  const latest = `document.querySelector('.chat-jump-anchor .chat-jump')`;
-  const bottomGap = `(() => {
-    const e = document.querySelector('.messages');
-    return e.scrollHeight - e.scrollTop - e.clientHeight;
-  })()`;
-  await evaluate(`(() => {
-    const e = document.querySelector('.messages');
-    e.scrollTop = 0;
-    e.dispatchEvent(new Event('scroll'));
-  })()`);
-  await until(() => evaluate(`Boolean(${latest})`));
-  await evaluate(`${latest}.click()`);
-  await until(() => evaluate(`${bottomGap} === 0 && !${latest}`));
-  await evaluate(`window.streamSamples = []; window.streamScroll = []; document.querySelector('.messages').addEventListener('scroll', () => window.streamScroll.push(document.querySelector('.messages').scrollTop)); window.streamObserver = new MutationObserver(() => {
-    const el = document.querySelector('.message-streaming');
-    window.streamSamples.push(el ? [...el.querySelectorAll('p')].map(p => p.textContent).join('|') : '');
-  }); window.streamObserver.observe(document.querySelector('.message-streaming'), { childList: true, subtree: true, characterData: true });`);
-  const burst = Array.from({ length: 16 }, (_, i) => `Paragraph ${i}: Words arrive together but should become readable in smaller groups.`).join('\n\n');
-  stream({ type: 'delta', text: burst });
-  await until(() => evaluate(`document.querySelectorAll('.message-streaming p').length === 16 && document.querySelector('.message-streaming p:last-of-type').textContent.endsWith('groups.')`));
-  assert.ok(await evaluate(`window.streamSamples.some(Boolean) && window.streamSamples.filter(Boolean).every(sample => ${JSON.stringify(burst.replaceAll('\n\n', '|'))}.startsWith(sample))`), 'streamed updates preserve received text without corrupting it');
-  await evaluate(`Promise.all(document.querySelector('.message-streaming p').getAnimations().map(animation => animation.finished))`);
-  await evaluate(`window.firstStreamParagraph = document.querySelector('.message-streaming p'); window.repeatedEntrances = 0; window.firstStreamParagraph.addEventListener('animationstart', () => window.repeatedEntrances++);`);
-  await until(() => evaluate(`(() => { const e = document.querySelector('.messages'); return e.scrollHeight-e.scrollTop-e.clientHeight < 2; })()`));
-  assert.ok(await evaluate(`new Set(window.streamScroll).size >= 3`), 'following new lines eases across multiple frames');
-  for (const input of [
-    "new WheelEvent('wheel', { deltaY: -2 })",
-    "new Event('touchstart')",
-    "new KeyboardEvent('keydown', { key: 'PageUp' })",
-  ]) {
-    await evaluate(`document.querySelector('.messages').dispatchEvent(${input})`);
-    await until(() => evaluate(`document.querySelector('.messages').style.overflowAnchor === 'auto'`));
-    assert.equal(await evaluate(`Boolean(${latest})`), false, 'intent to scroll does not show Latest near the bottom');
-    await evaluate(`(() => { const e = document.querySelector('.messages'); e.scrollTop -= 160; })()`);
+  await checkJumpToLatest();
+
+  async function checkJumpToLatest() {
+    holdAcceptance = false; holdStartup = true;
+    await until(() => evaluate(`!document.querySelector('.composer-editor').dataset.draft && !document.querySelector('.composer-input[aria-busy=\"true\"]')`));
+    const beforeStream = sent.length;
+    await workbench.call('send', { workspaceId: workbench.snapshot.activeId, text: 'Streaming motion fixture' });
+    await until(() => sent.length === beforeStream + 1);
+    const streamId = sent.at(-1).id;
+    let streamSeq = 3;
+    const stream = frame => receive({ type: 'frame', frame: { requestId: streamId, seq: streamSeq++, ...frame } });
+    stream({ type: 'queue_state', state: 'running' });
+    await until(() => evaluate(`!!document.querySelector('.message-streaming')`));
+    const latest = `document.querySelector('.chat-jump-anchor .chat-jump')`;
+    const bottomGap = `(() => {
+      const e = document.querySelector('.messages');
+      return e.scrollHeight - e.scrollTop - e.clientHeight;
+    })()`;
+    await evaluate(`(() => {
+      const e = document.querySelector('.messages');
+      e.scrollTop = 0;
+      e.dispatchEvent(new Event('scroll'));
+    })()`);
     await until(() => evaluate(`Boolean(${latest})`));
-    assert.equal(await evaluate(`${latest}.textContent.trim()`), 'Latest');
-    assert.equal(await evaluate(`Boolean(${latest}.querySelector('.lucide-arrow-down'))`), true);
-    await evaluate(`(() => { const e = document.querySelector('.messages'); e.scrollTop = e.scrollHeight; })()`);
-    await until(() => evaluate(`!${latest} && document.querySelector('.messages').style.overflowAnchor === 'none'`));
+    await evaluate(`${latest}.click()`);
+    await until(() => evaluate(`${bottomGap} === 0 && !${latest}`));
+    await evaluate(`window.streamSamples = []; window.streamScroll = []; document.querySelector('.messages').addEventListener('scroll', () => window.streamScroll.push(document.querySelector('.messages').scrollTop)); window.streamObserver = new MutationObserver(() => {
+      const el = document.querySelector('.message-streaming');
+      window.streamSamples.push(el ? [...el.querySelectorAll('p')].map(p => p.textContent).join('|') : '');
+    }); window.streamObserver.observe(document.querySelector('.message-streaming'), { childList: true, subtree: true, characterData: true });`);
+    const burst = Array.from({ length: 16 }, (_, i) => `Paragraph ${i}: Words arrive together but should become readable in smaller groups.`).join('\n\n');
+    stream({ type: 'delta', text: burst });
+    await until(() => evaluate(`document.querySelectorAll('.message-streaming p').length === 16 && document.querySelector('.message-streaming p:last-of-type').textContent.endsWith('groups.')`));
+    assert.ok(await evaluate(`window.streamSamples.some(Boolean) && window.streamSamples.filter(Boolean).every(sample => ${JSON.stringify(burst.replaceAll('\n\n', '|'))}.startsWith(sample))`), 'streamed updates preserve received text without corrupting it');
+    await evaluate(`Promise.all(document.querySelector('.message-streaming p').getAnimations().map(animation => animation.finished))`);
+    await evaluate(`window.firstStreamParagraph = document.querySelector('.message-streaming p'); window.repeatedEntrances = 0; window.firstStreamParagraph.addEventListener('animationstart', () => window.repeatedEntrances++);`);
+    await until(() => evaluate(`(() => { const e = document.querySelector('.messages'); return e.scrollHeight-e.scrollTop-e.clientHeight < 2; })()`));
+    assert.ok(await evaluate(`new Set(window.streamScroll).size >= 3`), 'following new lines eases across multiple frames');
+    for (const input of [
+      "new WheelEvent('wheel', { deltaY: -2 })",
+      "new Event('touchstart')",
+      "new KeyboardEvent('keydown', { key: 'PageUp' })",
+    ]) {
+      await evaluate(`document.querySelector('.messages').dispatchEvent(${input})`);
+      await until(() => evaluate(`document.querySelector('.messages').style.overflowAnchor === 'auto'`));
+      assert.equal(await evaluate(`Boolean(${latest})`), false, 'intent to scroll does not show Latest near the bottom');
+      await evaluate(`(() => { const e = document.querySelector('.messages'); e.scrollTop -= 160; })()`);
+      await until(() => evaluate(`Boolean(${latest})`));
+      assert.equal(await evaluate(`${latest}.textContent.trim()`), '');
+      assert.equal(await evaluate(`${latest}.getAttribute('aria-label')`), 'Jump to latest');
+      assert.equal(await evaluate(`Boolean(${latest}.querySelector('.lucide-arrow-down'))`), true);
+      await evaluate(`(() => { const e = document.querySelector('.messages'); e.scrollTop = e.scrollHeight; })()`);
+      await until(() => evaluate(`!${latest} && document.querySelector('.messages').style.overflowAnchor === 'none'`));
+    }
+
+    // Extra trailing space must not make the arrow stick after resizing reveals the last message.
+    const beforeLatestResize = await evaluate(`(() => {
+      const e = document.querySelector('.messages');
+      const body = document.querySelector('.messages-body');
+      const padding = body.style.paddingBottom;
+      body.style.paddingBottom = parseFloat(padding) + 160 + 'px';
+      const end = document.querySelector('.messages-end').getBoundingClientRect().bottom;
+      const dock = document.querySelector('.chat-dock').getBoundingClientRect().top;
+      e.scrollTop += end - dock - 75;
+      return { padding, top: e.scrollTop };
+    })()`);
+    await until(() => evaluate(`Boolean(${latest})`));
+    const scrollSize = await evaluate(`({ width: innerWidth, height: innerHeight, scale: devicePixelRatio })`);
+    await call('Emulation.setDeviceMetricsOverride', {
+      width: scrollSize.width, height: scrollSize.height + 80, deviceScaleFactor: scrollSize.scale, mobile: false,
+    });
+    await until(() => evaluate(`${bottomGap} > 60 && !${latest} &&
+      document.querySelector('.messages-end').getBoundingClientRect().bottom <= document.querySelector('.chat-dock').getBoundingClientRect().top + 8`));
+    assert.ok(Math.abs(await evaluate(`document.querySelector('.messages').scrollTop`) - beforeLatestResize.top) < 1,
+      'revealing the latest message on resize hides the arrow without moving the reader');
+    assert.equal(await evaluate(`document.querySelector('.messages').style.overflowAnchor`), 'auto');
+    const nearLatestShot = await call('Page.captureScreenshot', { format: 'png' });
+    await writeFile(path.join(output, 'latest-near-bottom.png'), Buffer.from(nearLatestShot.data, 'base64'));
+    await call('Emulation.setDeviceMetricsOverride', {
+      width: scrollSize.width, height: scrollSize.height, deviceScaleFactor: scrollSize.scale, mobile: false,
+    });
+    await evaluate(`(() => {
+      document.querySelector('.messages-body').style.paddingBottom = ${JSON.stringify(beforeLatestResize.padding)};
+      const e = document.querySelector('.messages'); e.dispatchEvent(new WheelEvent('wheel', { deltaY: -200 })); e.scrollTop = 0;
+    })()`);
+    stream({ type: 'delta', text: '\n\nMore text while reading older history.' });
+    await until(() => evaluate(`document.querySelector('.message-streaming').textContent.includes('older history.')`));
+    assert.equal(await evaluate(`window.firstStreamParagraph === document.querySelector('.message-streaming p')`), true, 'new streamed text preserves already visible blocks');
+    assert.equal(await evaluate(`window.repeatedEntrances`), 0, 'existing blocks must not replay their entrance animation');
+    assert.equal(await evaluate(`document.querySelector('.messages').scrollTop`), 0, 'streaming must not pull the reader back down');
+    await until(() => evaluate(`Boolean(${latest})`));
+    const latestShot = await call('Page.captureScreenshot', { format: 'png' });
+    await writeFile(path.join(output, 'latest-history.png'), Buffer.from(latestShot.data, 'base64'));
+    await evaluate(`${latest}.click()`);
+    const afterJump = '\n\n' + Array.from({ length: 8 }, (_, i) => `Continued after jumping ${i}.`).join('\n\n');
+    stream({ type: 'delta', text: afterJump });
+    await until(() => evaluate(`document.querySelector('.message-streaming').textContent.includes('Continued after jumping 7.')`));
+    await until(() => evaluate(`${bottomGap} < 2 && !${latest}`));
+    const followedShot = await call('Page.captureScreenshot', { format: 'png' });
+    await writeFile(path.join(output, 'latest-following.png'), Buffer.from(followedShot.data, 'base64'));
+    await call('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'reduce' }] });
+    const final = burst + '\n\nMore text while reading older history.' + afterJump + '\n\nFinal **formatted** answer.';
+    stream({ type: 'delta', text: '\n\nFinal **formatted** answer.' });
+    await until(() => evaluate(`document.querySelector('.message-streaming strong')?.textContent === 'formatted'`));
+    assert.equal(await evaluate(`getComputedStyle(document.querySelector('.message-streaming p')).animationName`), 'none');
+    stream({ type: 'done', text: final });
+    await until(() => evaluate(`!document.querySelector('.message-streaming')`));
+    assert.equal(await evaluate(`[...document.querySelectorAll('.message.assistant')].at(-1).querySelector('strong').textContent`), 'formatted');
+    await evaluate(`window.streamObserver.disconnect()`);
+    console.log('PASS: Latest hides near the bottom, appears in history, and resumes following a streamed reply.');
+    console.log('PASS: streamed bursts reveal progressively, follow rendered growth, preserve manual scroll, settle complete Markdown and respect reduced motion.');
   }
 
-  // Resize the existing transcript without sending a scroll input.
-  await evaluate(`(() => {
-    const e = document.querySelector('.messages');
-    e.scrollTop -= 110;
-  })()`);
-  await until(() => evaluate(`Boolean(${latest})`));
-  const scrollSize = await evaluate(`({ width: innerWidth, height: innerHeight, scale: devicePixelRatio })`);
-  await call('Emulation.setDeviceMetricsOverride', {
-    width: scrollSize.width, height: scrollSize.height + 80, deviceScaleFactor: scrollSize.scale, mobile: false,
-  });
-  await until(() => evaluate(`${bottomGap} < 60 && !${latest}`));
-  await call('Emulation.setDeviceMetricsOverride', {
-    width: scrollSize.width, height: scrollSize.height, deviceScaleFactor: scrollSize.scale, mobile: false,
-  });
-  await evaluate(`(() => { const e = document.querySelector('.messages'); e.dispatchEvent(new WheelEvent('wheel', { deltaY: -200 })); e.scrollTop = 0; })()`);
-  stream({ type: 'delta', text: '\n\nMore text while reading older history.' });
-  await until(() => evaluate(`document.querySelector('.message-streaming').textContent.includes('older history.')`));
-  assert.equal(await evaluate(`window.firstStreamParagraph === document.querySelector('.message-streaming p')`), true, 'new streamed text preserves already visible blocks');
-  assert.equal(await evaluate(`window.repeatedEntrances`), 0, 'existing blocks must not replay their entrance animation');
-  assert.equal(await evaluate(`document.querySelector('.messages').scrollTop`), 0, 'streaming must not pull the reader back down');
-  await until(() => evaluate(`Boolean(${latest})`));
-  const latestShot = await call('Page.captureScreenshot', { format: 'png' });
-  await writeFile(path.join(output, 'latest-history.png'), Buffer.from(latestShot.data, 'base64'));
-  await evaluate(`${latest}.click()`);
-  const afterJump = '\n\n' + Array.from({ length: 8 }, (_, i) => `Continued after jumping ${i}.`).join('\n\n');
-  stream({ type: 'delta', text: afterJump });
-  await until(() => evaluate(`document.querySelector('.message-streaming').textContent.includes('Continued after jumping 7.')`));
-  await until(() => evaluate(`${bottomGap} < 2 && !${latest}`));
-  const followedShot = await call('Page.captureScreenshot', { format: 'png' });
-  await writeFile(path.join(output, 'latest-following.png'), Buffer.from(followedShot.data, 'base64'));
-  await call('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'reduce' }] });
-  const final = burst + '\n\nMore text while reading older history.' + afterJump + '\n\nFinal **formatted** answer.';
-  stream({ type: 'delta', text: '\n\nFinal **formatted** answer.' });
-  await until(() => evaluate(`document.querySelector('.message-streaming strong')?.textContent === 'formatted'`));
-  assert.equal(await evaluate(`getComputedStyle(document.querySelector('.message-streaming p')).animationName`), 'none');
-  stream({ type: 'done', text: final });
-  await until(() => evaluate(`!document.querySelector('.message-streaming')`));
-  assert.equal(await evaluate(`[...document.querySelectorAll('.message.assistant')].at(-1).querySelector('strong').textContent`), 'formatted');
-  await evaluate(`window.streamObserver.disconnect()`);
-  console.log('PASS: Latest hides near the bottom, appears in history, and resumes following a streamed reply.');
-  console.log('PASS: streamed bursts reveal progressively, follow rendered growth, preserve manual scroll, settle complete Markdown and respect reduced motion.');
   queuedRuns.push({ requestId: '01900000-0000-7000-8000-000000000099', prompt: 'Read this PDF', fileNames: ['Report.pdf'], terminated: true,
     frames: [{ seq: 1, type: 'done', text: 'Read the document.' }] });
   await workbench.refresh();

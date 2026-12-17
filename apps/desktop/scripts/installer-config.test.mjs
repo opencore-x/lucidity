@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { installerConfig, updateMetadataName, RELEASE_DOWNLOADS, WINDOWS_TESTER_DOWNLOADS, requireNotarizationCredentials } from './installer-config.mjs';
 import { verifyInstallerArchive, verifyInstallerContents } from './installer-archive.mjs';
+import { mainBuildOptions } from './main-build-options.mjs';
 import { DESKTOP_LINK_SCHEME } from '@lucidity/shared';
 const base = { desktop: '/desktop', application: '/stage', output: '/output', electronVersion: '42.5.0', platform: 'win32', arch: 'x64' };
 test('unsigned acceptance is explicit; signed distribution uses the fixed public feed', () => {
@@ -49,20 +50,27 @@ test('Mac distribution includes the updater ZIP and requires notarization; platf
   assert.equal(config.mac.notarize, true);
   assert.equal(config.forceCodeSigning, true);
   assert.equal(config.mac.executableName, 'Lucidity Build');
-  assert.deepEqual(config.mac.extendInfo, { CFBundleDisplayName: 'Lucidity Build' });
+  assert.equal(config.mac.extendInfo.CFBundleDisplayName, 'Lucidity Build');
+  assert.match(config.mac.extendInfo.NSLocalNetworkUsageDescription, /chat attachments.*paired computer/);
   assert.equal(config.productName, 'Lucidity');
   assert.equal(config.appId, 'com.opencore.lucidity.code');
+  assert.equal(config.mac.signIgnore, undefined, 'packed resources need no signing exclusion');
   const names = ['darwin', 'win32'].flatMap(platform => ['arm64', 'x64'].map(arch => updateMetadataName(platform, arch)));
   assert.equal(new Set(names).size, 4);
 });
 
-test('sealed daemon payload signatures are preserved without excluding other app code', () => {
-  const config = installerConfig({ ...base, platform: 'darwin', daemonSetup: true });
-  const excluded = new RegExp(config.mac.signIgnore[0]);
-  assert.ok(excluded.test('/build/Lucidity.app/Contents/Resources/daemon-setup/node'));
-  assert.equal(excluded.test('/build/Lucidity.app/Contents/Resources/daemon-setup-other/node'), false);
-  assert.equal(excluded.test('/build/Lucidity.app/Contents/MacOS/Lucidity'), false);
-  assert.equal(installerConfig({ ...base, platform: 'darwin' }).mac.signIgnore, undefined);
+test('main bundle pins both packed setup hashes supplied by the installer', () => {
+  const manifestSha256 = 'a'.repeat(64), archiveSha256 = 'b'.repeat(64);
+  const previous = process.env.LUCIDITY_DAEMON_SETUP_SEAL;
+  try {
+    process.env.LUCIDITY_DAEMON_SETUP_SEAL = manifestSha256 + ':' + archiveSha256;
+    assert.deepEqual(JSON.parse(mainBuildOptions().define.__LUCIDITY_DAEMON_SETUP_SEAL__), { manifestSha256, archiveSha256 });
+    process.env.LUCIDITY_DAEMON_SETUP_SEAL = 'invalid';
+    assert.throws(() => mainBuildOptions(), /archive seal/);
+  } finally {
+    if (previous === undefined) delete process.env.LUCIDITY_DAEMON_SETUP_SEAL;
+    else process.env.LUCIDITY_DAEMON_SETUP_SEAL = previous;
+  }
 });
 
 test('installer audit rejects unexpected assets and credential content without logging secrets', async () => {

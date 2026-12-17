@@ -7,6 +7,7 @@ import { DefaultModelSettings } from './DefaultModelSettings';
 import { LegacyDefaultModelSettings } from './LegacyDefaultModelSettings';
 import { SettingRow } from './settingsUi';
 import { Modal } from './ui';
+import { ComputerPairingSettings } from './ComputerPairingSettings';
 
 export type ComputerPage = 'accounts' | 'models' | 'voice' | 'schedule' | 'computer';
 const days = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
@@ -40,7 +41,8 @@ export function ComputerSettings({ page, onPendingChange }: { page: ComputerPage
   const state = useComputerSettings(page !== 'accounts');
   const { loaded, connection, loading, busy, dirty, error, notice, restarting, connected, writable } = state;
   const [confirm, setConfirm] = useState<'restart' | 'access' | 'reload' | null>(null);
-  useEffect(() => { onPendingChange(dirty, busy); }, [dirty, busy, onPendingChange]);
+  const [pairingBusy, setPairingBusy] = useState(false);
+  useEffect(() => { onPendingChange(dirty, busy || pairingBusy); }, [dirty, busy, pairingBusy, onPendingChange]);
   const config = loaded?.server.config, draft = loaded?.draft;
   const refresh = () => dirty ? setConfirm('reload') : void state.load(true);
   const label = connection?.presence?.computer?.name ?? connection?.presence?.machine ?? 'Paired computer';
@@ -70,6 +72,7 @@ export function ComputerSettings({ page, onPendingChange }: { page: ComputerPage
         : 'Shared with your iPhone and saved on your paired computer.'}</p>
       {computerStatus}
     </div> : computerStatus}
+    {page === 'computer' && <ComputerPairingSettings connection={connection} disabled={dirty || busy || restarting} onBusy={setPairingBusy} />}
     {connection && !connected && <p className="settings-message" role="status">{connection.message || 'Connect to your paired computer to read or change these settings.'}</p>}
     {connected && !connection?.presence?.automaticControl && connection?.presence?.readOnly && <p className="settings-message">These are the same settings shown on your iPhone. Use on this device to make changes.</p>}
     {loading && !loaded && <p role="status" className="settings-message">Reading computer settings…</p>}

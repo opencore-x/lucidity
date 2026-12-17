@@ -103,6 +103,12 @@ export const WorkerWorkspaceSchema = z.object({
 });
 export type WorkerWorkspace = z.infer<typeof WorkerWorkspaceSchema>;
 
+export const DESKTOP_NAVIGATION_REPO_LIMIT = 256;
+export const DesktopNavigationSchema = z.object({
+  computerId: z.string().min(1).max(128),
+  openRepos: z.array(z.string().min(1).max(300)).max(DESKTOP_NAVIGATION_REPO_LIMIT),
+});
+
 export const WorkspaceCommandSchema = z.object({
   action: z.enum(['list', 'create', 'rename', 'refresh-title', 'history', 'archive', 'restore', 'import', 'clear-history', 'inspect-run', 'continue-run',
     'settings', 'save-settings', 'setup', 'delete', 'overview', 'plan-update', 'overview-source', 'message-source', 'model-settings', 'save-model-settings', 'message-image', 'pasted-text', 'delivery-status']),
@@ -123,6 +129,8 @@ export const WorkspaceCommandSchema = z.object({
   brief: z.string().max(8000).optional(), before: z.string().optional(),
   /** History navigation only: remember an explicitly opened Main conversation. */
   open: z.boolean().optional(),
+  /** List navigation only: publish the desktop sidebar's open repositories. */
+  desktopNavigation: DesktopNavigationSchema.optional(),
   settings: RepoSettingsSchema.optional(),
   provider: z.enum(['claude', 'codex']).optional(),
   modelPreferences: WorkspaceModelPreferencesSchema.optional(),
@@ -206,6 +214,8 @@ export const WorkspaceSnapshotSchema = z.object({
   scope: z.object({ repoIds: z.array(z.string()), revision: z.number().int().nonnegative() }).optional(),
   /** Main conversations opened on a client or containing saved work. List replies only. */
   openedCheckouts: z.array(z.string()).optional(),
+  /** Last published desktop sidebar for this paired computer. Full lists only. */
+  desktopOpenRepos: DesktopNavigationSchema.shape.openRepos.optional(),
   operations: z.array(WorktreeOperationSchema).optional(),
   modelPreferences: WorkspaceModelPreferencesSchema.nullable().optional(),
   workers: z.array(WorkerWorkspaceSchema),

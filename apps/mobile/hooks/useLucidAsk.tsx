@@ -273,6 +273,7 @@ function useLucidAskState() {
   // independent of whether they've chatted in them yet — so you can stack several repos
   // as tabs before coding in any. Persisted so the strip survives a relaunch.
   const [openRepos, setOpenRepos] = React.useState<string[]>([]);
+  const [closedDesktopRepos, setClosedDesktopRepos] = React.useState<Record<string, string[]>>({});
   const openReposRef = React.useRef(openRepos);
   openReposRef.current = openRepos;
   // The session the user is *currently looking at* (set by whichever screen is focused):
@@ -494,14 +495,13 @@ function useLucidAskState() {
         setActiveRepo(data.activeRepo ?? null);
         // Restore the open-tab strip; if an older save predates it, seed from any repo
         // sessions that still have history so past coding tabs reappear as tabs.
-        const seeded = data.openRepos?.length
-          ? data.openRepos
-          : Object.keys(healed).filter((k) => k !== CHAT_SESSION && healed[k]!.length);
+        const seeded = data.openRepos ?? Object.keys(healed).filter((k) => k !== CHAT_SESSION && healed[k]!.length);
         const withActive =
           data.activeRepo && !seeded.includes(data.activeRepo)
             ? [...seeded, data.activeRepo]
             : seeded;
         setOpenRepos(withActive);
+        setClosedDesktopRepos(data.closedDesktopRepos ?? {});
         setModes(data.modes ?? {});
         setTurnBranches(data.turnBranches ?? {});
         setCheckoutContexts(data.checkoutContexts ?? {});
@@ -519,10 +519,10 @@ function useLucidAskState() {
   React.useLayoutEffect(() => {
     persistRef.current = async (contexts) => {
       if (hydratedRef.current)
-        await saveSessions({ sessions: sessionsRef.current, sessionIds: sessionIdsRef.current, activeRepo, openRepos, modes, turnBranches,
+        await saveSessions({ sessions: sessionsRef.current, sessionIds: sessionIdsRef.current, activeRepo, openRepos, closedDesktopRepos, modes, turnBranches,
           checkoutContexts: contexts ?? checkoutContextsRef.current }, accountId ?? '');
     };
-  }, [sessions, sessionIds, activeRepo, openRepos, modes, turnBranches, checkoutContexts, accountId]);
+  }, [sessions, sessionIds, activeRepo, openRepos, closedDesktopRepos, modes, turnBranches, checkoutContexts, accountId]);
   const receiptKey = perf.time('receiptKey', () =>
     Object.values(sessions)
       .flatMap((messages) =>
@@ -540,11 +540,11 @@ function useLucidAskState() {
   React.useEffect(() => {
     if (!hydratedRef.current) return;
     const t = setTimeout(
-      () => void saveSessions({ sessions, sessionIds, activeRepo, openRepos, modes, turnBranches, checkoutContexts }, accountId ?? ''),
+      () => void saveSessions({ sessions, sessionIds, activeRepo, openRepos, closedDesktopRepos, modes, turnBranches, checkoutContexts }, accountId ?? ''),
       600
     );
     return () => clearTimeout(t);
-  }, [sessions, sessionIds, activeRepo, openRepos, modes, turnBranches, checkoutContexts, accountId]);
+  }, [sessions, sessionIds, activeRepo, openRepos, closedDesktopRepos, modes, turnBranches, checkoutContexts, accountId]);
 
   // Mark a session as the one being viewed (or null when nothing specific is). Opening
   // a session clears its attention dot. Called by each screen on focus / view change.
@@ -564,10 +564,16 @@ function useLucidAskState() {
   // wheel picker and by a fresh clone — both should stack a tab, not replace one.
   const openRepo = React.useCallback((id: string) => {
     if (!id) return;
+    const computer = useComputerStore.getState();
+    const computerId = computer.presence?.computer?.id;
+    if (computerId && computer.account === accountId) setClosedDesktopRepos(previous => {
+      if (!previous[computerId]?.includes(id)) return previous;
+      return { ...previous, [computerId]: previous[computerId].filter(repoId => repoId !== id) };
+    });
     setOpenRepos((prev) => (prev.includes(id) ? prev : [...prev, id]));
     setActiveRepo(id);
     setFocusNonce((n) => n + 1); // signal the Code tab to close the wheel and show this chat
-  }, []);
+  }, [accountId]);
 
   /**
    * Where `repoId`'s turns actually run: its own setting, else the global default (#121).
@@ -1269,6 +1275,11 @@ function useLucidAskState() {
   // on screen, fall back to another open coding session; if none remain, go to null so
   // the repo wheel takes over. The in-flight turn, if any, finishes on the Mac untouched.
   const closeSession = React.useCallback((key: string) => {
+    const computer = useComputerStore.getState();
+    const computerId = computer.presence?.computer?.id;
+    if (computerId && computer.account === accountId) setClosedDesktopRepos(previous => ({
+      ...previous, [computerId]: [...new Set([...(previous[computerId] ?? []), key])],
+    }));
     setActiveRepo((cur) => {
       if (cur !== key) return cur;
       // Fall back to the neighbouring open tab; null (→ wheel) when it was the last.
@@ -1294,7 +1305,7 @@ function useLucidAskState() {
       next.delete(key);
       return next;
     });
-  }, []);
+  }, [accountId]);
 
   // A fresh thread drops local continuity. Already accepted work keeps its daemon-owned
   // dependencies and finishes before later work in the same checkout.
@@ -1660,6 +1671,7 @@ function useLucidAskState() {
       setActiveRepo,
       focusNonce,
       openRepos,
+      closedDesktopRepos: historyComputer ? closedDesktopRepos[historyComputer] : undefined,
       openRepo,
       needsAttention,
       hydrated,
@@ -1706,6 +1718,8 @@ function useLucidAskState() {
       activeRepo,
       focusNonce,
       openRepos,
+      closedDesktopRepos,
+      historyComputer,
       openRepo,
       needsAttention,
       hydrated,

@@ -34,6 +34,7 @@ async function fixture() {
     assert.equal(options?.redirect, 'error');
     if (route.endsWith('/begin')) {
       begins++;
+      assert.equal(body.desktop, true);
       hashes = body;
       assert.equal(body.key, undefined);
       assert.equal(body.secret, undefined);
@@ -61,10 +62,10 @@ async function fixture() {
   };
   const clients: DesktopAuth[] = [];
   let approvals = 0;
-  const make = (crypto = encryption, companion?: () => Promise<string | undefined>, apiUrl = 'https://api.example.com') => {
+  const make = (crypto = encryption, apiUrl = 'https://api.example.com') => {
     const auth = new DesktopAuth({ directory, apiUrl, webUrl: 'https://example.com',
       name: 'Lucidity Build on fixture', encryption: crypto, openBrowser: async (url) => { browser.push(url); },
-      changed() {}, approved() { approvals++; }, companion, fetch: request, pollMs: 60_000 });
+      changed() {}, approved() { approvals++; }, fetch: request, pollMs: 60_000 });
     clients.push(auth); return auth;
   };
   return { directory, browser, make, encryption, accountId,
@@ -109,18 +110,18 @@ test('browser approval survives restart, encrypts credentials, and revokes on si
 test('a sign-in saved under the old hosted API name moves to the new one', async () => {
   const f = await fixture();
   try {
-    const old = f.make(undefined, undefined, 'https://api.lucidity.my'); await old.load();
+    const old = f.make(undefined, 'https://api.lucidity.my'); await old.load();
     await old.begin(); f.approve(); await old.checkApproval();
     const credential = old.credential;
     assert.ok(credential);
     old.close();
-    const upgraded = f.make(undefined, undefined, 'https://api.lucidity.build'); await upgraded.load();
+    const upgraded = f.make(undefined, 'https://api.lucidity.build'); await upgraded.load();
     assert.equal(upgraded.view.status, 'signed-in');
     assert.equal(upgraded.credential, credential);
     const saved = JSON.parse(await f.encryption.decrypt(await readFile(path.join(f.directory, 'desktop-account.enc'))));
     assert.equal(saved.apiUrl, 'https://api.lucidity.build');
     upgraded.close();
-    await assert.rejects(f.make(undefined, undefined, 'https://api.example.com').load(), /saved sign-in/);
+    await assert.rejects(f.make(undefined, 'https://api.example.com').load(), /saved sign-in/);
   } finally { await f.close(); }
 });
 
@@ -227,12 +228,10 @@ test('confirmed remote revocation clears only the matching saved sign-in', async
   } finally { await f.close(); }
 });
 
-test('the sign-in link carries this computer\'s agent code when setup started one', async () => {
+test('desktop sign-in never requests a daemon pairing before choosing a computer', async () => {
   const f = await fixture();
   try {
-    const auth = f.make(undefined, async () => 'C0FFEE00C0FFEE00C0FFEE00'); await auth.load(); await auth.begin();
-    assert.equal(new URL(f.browser[0]!).hash, `#code=${'A'.repeat(24)}&from=desktop&computer=C0FFEE00C0FFEE00C0FFEE00`);
-    const plain = f.make(undefined, async () => { throw Error('Setup unavailable'); }); await plain.load(); await plain.begin();
-    assert.equal(new URL(f.browser[1]!).hash, `#code=${'A'.repeat(24)}&from=desktop`);
+    const auth = f.make(); await auth.load(); await auth.begin();
+    assert.equal(new URL(f.browser[0]!).hash, `#code=${'A'.repeat(24)}&from=desktop`);
   } finally { await f.close(); }
 });

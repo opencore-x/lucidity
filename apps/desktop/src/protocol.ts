@@ -21,6 +21,16 @@ export interface ConnectionView {
   message?: string;
   device?: import('@lucidity/shared').ControlDeviceProfile & { id: string };
 }
+export interface ComputerSetupInfo {
+  localName: string;
+  platform: string;
+  sharedCredential?: boolean;
+  activeWork?: boolean;
+  status: 'idle' | 'preparing' | 'checking' | 'failed' | 'connected' | 'disconnected' | 'changed';
+  message?: string;
+  computerId?: string;
+  verifiedLocal?: boolean;
+}
 export type Provider = 'claude' | 'codex';
 export interface SubscriptionUsage {
   scope: number;
@@ -152,6 +162,9 @@ export interface Snapshot {
   version: 1;
   revision?: number;
   workReady?: boolean;
+  attachmentReconnect?: number;
+  restoringWorkspaces?: boolean;
+  desktopNavigation?: { accountId: string; computerId: string; connection: number };
   usage?: SubscriptionUsage;
   workspaces: Workspace[];
   activeId?: string;
@@ -200,6 +213,7 @@ export type RepositoryFolderScan = {
   folders: { name: string; path: string }[];
 } & ({ status: 'scanning' } | { status: 'complete'; count: number } | { status: 'failed'; message: string });
 export interface Requests extends ChatRequests, TaskRequests, NotesRequests, ComputerSettingsRequests, PeopleRequests, RepositoryRequestMethods {
+  publishDesktopNavigation: { input: NonNullable<Snapshot['desktopNavigation']> & { openRepos: string[] }; output: void };
   automationJobs: { input: void; output: import('./automations.js').AutomationJobRow[] };
   webhookAutomations: { input: void; output: import('./automations.js').WebhookRow[] };
   automationChatSend: { input: { scope: string; id: string; text: string; resume?: string; model?: import('@lucidity/shared').WorkspaceModelPreferences; webhook?: import('./automations.js').WebhookChatContext }; output: void };
@@ -207,6 +221,7 @@ export interface Requests extends ChatRequests, TaskRequests, NotesRequests, Com
   automationChatApprove: { input: { scope: string; id: string; approvalId: string; allow: boolean }; output: void };
   automationChatStop: { input: { scope: string; id: string }; output: void };
   prepareChatAttachment: { input: { workspaceId: string; requestId: string; attachment: import('@lucidity/shared').ChatAttachment }; output: string };
+  loadChatImage: { input: Requests['prepareChatAttachment']['input']; output: import('./chatImageDownload.js').ChatImageDownload };
   saveChatAttachment: { input: { workspaceId: string; requestId: string; attachment: import('@lucidity/shared').ChatAttachment }; output: void };
   readChatAttachment: { input: { workspaceId: string; command: import('@lucidity/shared').AttachmentReadCommand }; output: import('@lucidity/shared').AttachmentReadResult };
   addRepositoryFolders: { input: void; output: { id: string; path: string }[] | null };
@@ -235,6 +250,9 @@ export interface Requests extends ChatRequests, TaskRequests, NotesRequests, Com
   takeControl: { input: void; output: ConnectionView };
   daemonSetupState: { input: void; output: import('./daemonSetup.js').DaemonSetupState };
   startDaemonSetup: { input: void; output: import('./daemonSetup.js').DaemonSetupState };
+  computerSetupInfo: { input: void; output: ComputerSetupInfo };
+  switchComputer: { input: { expectedComputerId: string; expectedPairedAt: string }; output: ComputerSetupInfo };
+  disconnectComputer: { input: { expectedComputerId: string; expectedPairedAt: string }; output: ComputerSetupInfo };
   deviceActivity: { input: { state: import('@lucidity/shared').DeviceActivity }; output: void };
   listDevices: { input: void; output: import('@lucidity/shared').DeviceList };
   renameAccountDevice: { input: { id: string; name: string }; output: void };
@@ -306,6 +324,7 @@ export interface Requests extends ChatRequests, TaskRequests, NotesRequests, Com
   };
   changes: { input: { workspaceId: string }; output: Changes };
   diff: { input: { workspaceId: string; path: string; committed?: boolean }; output: FileDiff };
+  workspaceSettings: { input: { workspaceId: string }; output: Workspace };
   settings: {
     input: {
       workspaceId: string;

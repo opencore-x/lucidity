@@ -21,8 +21,8 @@ const config = {
   agentMode: 'off', apiUrl: 'http://fixture', chatPort: 4849, shellCwd: '/fixture', vaultPath: '/fixture', notesPath: null,
   workspaceRoot: null, repos: [{ id: 'repo', path: '/fixture/repo' }], repoRoots: [], hasOauthToken: false,
 };
-async function until(condition: () => boolean) {
-  for (let i = 0; i < 300; i++) { if (condition()) return; await new Promise((r) => setTimeout(r, 10)); }
+async function until(condition: () => boolean, attempts = 300) {
+  for (let i = 0; i < attempts; i++) { if (condition()) return; await new Promise((r) => setTimeout(r, 10)); }
   assert.fail('The fixture did not reach the expected state.');
 }
 async function fixture(navigation = false, imagePreviews = false, resume = 'canonical-phone-session', shellSupport = false, deliverySupport = false, settings = config) {
@@ -70,7 +70,7 @@ async function fixture(navigation = false, imagePreviews = false, resume = 'cano
   let holdSteer: ((finish: (accepted: boolean) => void) => void) | undefined;
   let muteQueuePush = false;
   const presence = (readOnly = true) => ({ type: 'presence' as const, readOnly, daemonConnected: true,
-    runtime: { protocol: 1, features: ['code', ...(repliesAvailable ? ['message-replies'] : []), 'file-attachments', ...(imageUploadsAvailable ? ['file-upload', 'image-uploads'] : []), 'models', ...(usageCheck ? ['usage'] : []), 'workspace-io', 'clone-repository', 'queue-control', 'queue-status', 'queue-batch', ...(queuePauseAvailable ? ['queue-pause'] : []), ...(deliverySupport ? ['durable-delivery'] : []), ...(shellSupport ? ['shell-commands', 'shell-receipts'] : []), ...(draftsAvailable ? ['queue-draft'] : []), ...(steeringAvailable ? ['steer', 'steer-unavailable-receipt'] : []), ...(imageSteeringAvailable ? ['steer-images'] : []), ...(imagePreviews ? ['image-preview'] : [])], permissions: ['coding'], defaults: { chat: 'claude' as const, code: 'claude' as const }, providers },
+    runtime: { protocol: 1, features: ['code', ...(navigation ? ['desktop-navigation'] : []), ...(repliesAvailable ? ['message-replies'] : []), 'file-attachments', ...(imageUploadsAvailable ? ['file-upload', 'image-uploads'] : []), 'models', ...(usageCheck ? ['usage'] : []), 'workspace-io', 'clone-repository', 'queue-control', 'queue-status', 'queue-batch', ...(queuePauseAvailable ? ['queue-pause'] : []), ...(deliverySupport ? ['durable-delivery'] : []), ...(shellSupport ? ['shell-commands', 'shell-receipts'] : []), ...(draftsAvailable ? ['queue-draft'] : []), ...(steeringAvailable ? ['steer', 'steer-unavailable-receipt'] : []), ...(imageSteeringAvailable ? ['steer-images'] : []), ...(imagePreviews ? ['image-preview'] : [])], permissions: ['coding'], defaults: { chat: 'claude' as const, code: 'claude' as const }, providers },
     computer: { id: computer, name: 'Fixture host', pairedAt: new Date().toISOString(), lastSeenAt: new Date().toISOString() } });
   const broadcast = (frame: RoomFrame) => { for (const socket of wss.clients) if (socket.readyState === 1) socket.send(JSON.stringify(frame)); };
   const append = (id: string, event: RoomFrame) => {
@@ -925,6 +925,32 @@ test('navigation separates saved work from the repository catalog, including old
       assert.equal(f.requests.some(r => r.kind === 'code'), false, 'navigation never executes a prompt');
     } finally { await f.close(); }
   }
+});
+
+test('sidebar publishing is passive and rejects snapshots from a former connection or account', async () => {
+  const f = await fixture(true);
+  try {
+    const d = f.desktop();
+    await until(() => !!d.workbench.snapshot.desktopNavigation && !d.current().historyLoading);
+    f.yieldControl();
+    await until(() => d.client.presence?.readOnly === true);
+    const scope = d.workbench.snapshot.desktopNavigation!;
+    const publishes = () => f.requests.filter(request => request.kind === 'workspaces' && (request.command as any)?.desktopNavigation);
+    await d.workbench.call('publishDesktopNavigation', { ...scope, openRepos: ['repo'] });
+    assert.deepEqual(publishes().map(req => req.command), [{ action: 'list', desktopNavigation: { computerId: scope.computerId, openRepos: ['repo'] } }]);
+    d.setWorkReady(false);
+    await d.workbench.call('publishDesktopNavigation', { ...scope, openRepos: [] });
+    d.setWorkReady(true);
+    await until(() => !!d.workbench.snapshot.desktopNavigation);
+    await d.workbench.call('publishDesktopNavigation', { ...scope, openRepos: [] });
+    assert.equal(publishes().length, 1);
+    await d.workbench.call('publishDesktopNavigation', { ...d.workbench.snapshot.desktopNavigation, openRepos: [] });
+    assert.equal(publishes().length, 2);
+    d.setAccount('another');
+    await d.workbench.call('publishDesktopNavigation', { ...scope, openRepos: [] });
+    assert.equal(publishes().length, 2);
+    assert.equal(f.requests.some(req => req.kind === 'code' || req.type === 'client_command'), false);
+  } finally { await f.close(); }
 });
 
 test('an automatic desktop creates on the first click while another device has attention', async () => {
@@ -2966,7 +2992,8 @@ test('one submission crosses signed capability recovery and lost acknowledgement
     assert.equal((await store.list(JSON.stringify(['owner', 'host-one']))).length, 1);
     finish!(); finish = undefined;
     await Promise.all(repairs);
-    await until(() => d.current().messages.some(message => message.shell?.state === 'done'));
+    // Allow for a cold PowerShell startup and the next receipt poll on Windows CI.
+    await until(() => d.current().messages.some(message => message.shell?.state === 'done'), process.platform === 'win32' ? 1500 : 300);
     assert.equal(await readFile(join(root, 'once.txt'), 'utf8'), 'x');
     assert.equal(activations, 1);
     assert.equal(service.doctorStates()[0]?.phase, 'ready');
@@ -3356,6 +3383,55 @@ test('plan updates use the selected workspace, require control and receive pushe
 });
 
 
+test('restoring repositories settles on errors, disconnect and an empty listing without clearing cached rows early', async () => {
+  const f = await fixture(true);
+  try {
+    const d = f.desktop();
+    await until(() => !!d.current() && !d.workbench.snapshot.restoringWorkspaces);
+    const active = d.workbench.snapshot.activeId;
+    const originalScope = d.workbench.snapshot.desktopNavigation;
+    assert.ok(originalScope);
+    const request = d.client.request.bind(d.client);
+    let delayed: { error: boolean; gate: Promise<void> } | undefined;
+    d.client.request = async input => {
+      if (input.kind !== 'repos' || !delayed) return request(input);
+      const response = delayed;
+      await response.gate;
+      if (response.error) throw Error('Fixture listing failed.');
+      return { kind: 'repos', requestId: input.id, repos: [] };
+    };
+    const holdList = async (error = false) => {
+      f.daemonOffline(); await until(() => d.workbench.snapshot.workReady === false);
+      let release!: () => void;
+      delayed = { error, gate: new Promise<void>(resolve => { release = resolve; }) };
+      f.daemonOnline(); await until(() => d.workbench.snapshot.restoringWorkspaces === true);
+      assert.equal(d.workbench.snapshot.activeId, active);
+      assert.equal(d.workbench.snapshot.desktopNavigation, undefined);
+      return release;
+    };
+    (await holdList(true))();
+    await until(() => !d.workbench.snapshot.restoringWorkspaces);
+    assert.equal(d.workbench.snapshot.activeId, active);
+    assert.equal(d.workbench.snapshot.desktopNavigation, undefined, 'a failed list must not publish cached navigation');
+
+    const finishOldList = await holdList();
+    f.daemonOffline();
+    await until(() => d.workbench.snapshot.workReady === false);
+    assert.equal(d.workbench.snapshot.restoringWorkspaces, false);
+    finishOldList();
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(d.workbench.snapshot.activeId, active);
+    assert.equal(d.workbench.snapshot.desktopNavigation, undefined, 'a list from the lost connection must not enable publishing');
+
+    (await holdList())();
+    await until(() => !d.workbench.snapshot.restoringWorkspaces && d.workbench.snapshot.workspaces.length === 0);
+    assert.equal(d.workbench.snapshot.activeId, undefined);
+    await until(() => d.events.some(event => event.type === 'snapshot' && !event.snapshot.restoringWorkspaces &&
+      event.snapshot.workspaces.length === 0 && !!event.snapshot.desktopNavigation &&
+      event.snapshot.desktopNavigation.connection !== originalScope.connection));
+  } finally { await f.close(); }
+});
+
 test('attachment reads prefer local bytes, fall back through the relay and reject a changed computer', async () => {
   const f = await fixture(true);
   try {
@@ -3379,6 +3455,12 @@ test('attachment reads prefer local bytes, fall back through the relay and rejec
     assert.equal(remote, 0);
     mode = 'relay'; assert.deepEqual(await d.workbench.call('readChatAttachment', input), result);
     assert.equal(remote, 1);
+    const beforeOffline = d.workbench.snapshot.attachmentReconnect ?? 0;
+    f.daemonOffline(); await until(() => !d.workbench.snapshot.workReady);
+    assert.equal(d.client.connected, true, 'the relay remains connected while the computer is offline');
+    await assert.rejects(d.workbench.call('readChatAttachment', input), /connection to your computer was interrupted/);
+    f.daemonOnline(); await until(() => d.workbench.snapshot.workReady === true);
+    assert.equal(d.workbench.snapshot.attachmentReconnect, beforeOffline + 1);
     mode = 'delay'; const changed = assert.rejects(d.workbench.call('readChatAttachment', input), /connection changed/);
     await until(() => !!release); f.switchComputer(); await until(() => d.client.presence?.computer?.id === 'host-two');
     release!(); await changed; assert.equal(remote, 1);

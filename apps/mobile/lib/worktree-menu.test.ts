@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { workspaceMenuGroups, type WorkspaceMenuProps } from './worktree-menu';
+import { desktopWorkspaceRepos, workspaceMenuGroups, worktreeDisplayName, type WorkspaceMenuProps } from './worktree-menu';
 import type { WorkerLane } from '../hooks/useWorktrees';
 const lane = (workerId: string, repoId: string): WorkerLane => ({
   workerId,
@@ -21,6 +21,13 @@ test('renamed worktrees show their title without repeating the generated worktre
     selectedWorker: 'doctor', repos: [], attention: [], onWorker() {},
     onMain() {}, onNewWorker() {}, onRepo() {}, onChooseRepo() {} });
   assert.equal(groups[1]!.items[1]!.title, 'Lucidity Doctor');
+});
+test('the workspace label follows renames and falls back when a title is missing', () => {
+  const lane = { title: 'Audit sign-in notices', shortName: 'Worktree 90' };
+  assert.equal(worktreeDisplayName(lane), 'Audit sign-in notices');
+  assert.equal(worktreeDisplayName({ ...lane, title: '  Workspace continuity  ' }), 'Workspace continuity');
+  assert.equal(worktreeDisplayName({ ...lane, title: ' ' }), 'Worktree 90');
+  assert.equal(worktreeDisplayName(), 'Worktree');
 });
 test('worktree labels keep their full name while the overview title evolves', () => {
   const worker = { ...lane('one', 'lucidity'), title: 'Worktree 12', overview: {
@@ -100,4 +107,33 @@ test('archived worktrees are not listed in the menu', () => {
   const groups = workspaceMenuGroups(props);
   assert.deepEqual(groups.map((group) => group.title), ['New', 'Worktrees - jaquar', 'Repositories']);
   assert.deepEqual(groups[1]!.items.map((item) => item.title), ['Main']);
+});
+
+test('paired desktop repositories respect phone closes and complete empty lists', () => {
+  const open = { computerId: 'mini', openRepos: ['repo', 'main-only'] };
+  assert.deepEqual(desktopWorkspaceRepos(open, 'mini'), ['repo', 'main-only']);
+  assert.deepEqual(desktopWorkspaceRepos(open, 'mini', ['repo']), ['main-only']);
+  assert.deepEqual(desktopWorkspaceRepos(open, 'macbook'), []);
+  assert.deepEqual(desktopWorkspaceRepos(open, undefined), []);
+  assert.deepEqual(desktopWorkspaceRepos({ ...open, openRepos: [] }, 'mini'), []);
+});
+
+test('a fresh Code menu can select a desktop worktree directly or open a Main-only repo', () => {
+  const calls: unknown[] = [];
+  const props: WorkspaceMenuProps = {
+    workers: [], attention: [], repos: [
+      { id: 'lucidity', label: 'lucidity', desktopWorktrees: [workers.chicago, { ...lane('archived', 'lucidity'), archived: true }, workers.delhi] },
+      { id: 'main-only', label: 'main-only' },
+    ],
+    onMain() {}, onWorker() {}, onNewWorker() {}, onChooseRepo() {},
+    onRepo: id => calls.push(id), onRepoWorkspace: (repo, worker) => calls.push([repo, worker]),
+  };
+  const groups = workspaceMenuGroups(props);
+  assert.equal(groups.length, 1);
+  const [lucidity, mainOnly] = groups[0]!.items;
+  assert.deepEqual(lucidity!.children?.map(item => item.title), ['Main', 'chicago']);
+  lucidity!.children?.[1]?.action();
+  mainOnly!.action();
+  assert.deepEqual(calls, [['lucidity', 'chicago'], 'main-only']);
+  assert.equal(workspaceMenuGroups({ ...props, repoId: 'lucidity', repoLabel: 'lucidity' })[2]?.items[0]?.children, undefined);
 });

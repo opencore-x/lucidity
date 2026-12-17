@@ -1,22 +1,23 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { execFile } from 'node:child_process';
 import { homedir } from 'node:os';
-import { ClaudeAgentExecutor, CodexRpc, initializeCodex, claudeLoginBinary, isolatedClaudeEnv } from '@lucidity/runtime';
+import { ClaudeAgentExecutor, CodexRpc, initializeCodex, claudeLoginBinary, isolatedClaudeEnv, bundledCodexEntrypoint, codexSubscriptionEnv } from '@lucidity/runtime';
 import { ProviderAccountCommandSchema, TOKEN_IDENTITY_LABEL, type ProviderAccountCommand, type ProviderAccountsView, type ProviderAccount } from '@lucidity/shared';
 import { ProviderAccountStore, AccountPolicyError } from './store.js';
-import { spawnLoginPty, firstUrl, tail, stripTerminalCodes, type LoginSpawn } from './loginPty.js';
+import { spawnLoginPty, signInUrl, tail, stripTerminalCodes, type LoginSpawn } from './loginPty.js';
 import { findToken, redactTokens, isPastedToken } from './claudeToken.js';
 import { discoverProfiles } from './discover.js';
 
 type Provider = ProviderAccount['provider'];
 type Login = ProviderAccountsView['logins'][number];
+type LoginMethod = NonNullable<Login['method']>;
 type AccountIdentity = { key: string; label: string; plan?: string };
 class AccountSignInRequired extends AccountPolicyError {}
 /** Lets a driver receive keystrokes for an interactive sign-in, such as a pasted browser code. */
 export interface LoginIO {
   onInput(write: (data: string) => void): void;
   /** `token` runs `claude setup-token` and hands the result to `saveToken` instead of signing the terminal in. */
-  mode?: 'signin' | 'token';
+  mode?: LoginMethod;
   saveToken?(token: string): Promise<void>;
 }
 /** Where the long-lived token lives. The service never sees it outside the sign-in that produced it. */
@@ -26,6 +27,7 @@ export interface TokenVault {
   info(id: string): { savedAt: number; expiresAt?: number } | undefined; get(id: string): string | undefined;
 }
 export interface AccountDriver {
+  codexCliLogin?: true;
   check(provider: Provider, directory: string, current: boolean, token?: string): Promise<AccountIdentity | null>;
   login(provider: Provider, directory: string, update: (patch: Partial<Login>) => void, signal: AbortSignal, current: boolean, io?: LoginIO): Promise<void>;
 }
@@ -35,6 +37,7 @@ export class ProviderAccountService {
   private logins = new Map<string, { view: Login; abort: AbortController; write?: (data: string) => void }>();
   private inspected = new Map<Provider, AccountIdentity | null | undefined>();
   private inspecting = new Map<Provider, Promise<void>>();
+  private codexCliActive = false;
   constructor(readonly store: ProviderAccountStore, private driver: AccountDriver,
     private reset: (provider: Provider, id: string) => Promise<void> = async () => {}, private tokens?: TokenVault) {}
   signingIn(provider: Provider, id: string) { return [...this.logins.values()].some(l => l.view.provider === provider && l.view.accountId === id && l.view.state === 'waiting'); }
@@ -56,7 +59,8 @@ export class ProviderAccountService {
     });
     const profiles = (['claude', 'codex'] as const).flatMap(provider => discoverProfiles(provider,
       view.accounts.filter(a => a.provider === provider).map(a => this.store.directory(provider, a.id))).map(profile => ({ provider, ...profile })));
-    return { ...view, accounts, profiles, ...(this.tokens ? { tokenSupported: true } : {}), logins: [...this.logins.values()].map(l => ({ ...l.view })) };
+    return { ...view, accounts, profiles, ...(this.tokens ? { tokenSupported: true } : {}),
+      codexCliLogin: this.driver.codexCliLogin, logins: [...this.logins.values()].map(l => ({ ...l.view })) };
   }
   private inspectCurrent(provider: Provider): Promise<void> {
     if (this.signingIn(provider, 'current')) return Promise.resolve();
@@ -133,26 +137,34 @@ export class ProviderAccountService {
       else {
         if (this.signingIn(provider, accountId)) throw new Error('This account already has a sign-in in progress.');
         if (command.action === 'remove') { await this.reset(provider, accountId); this.store.remove(provider, accountId); if (provider === 'claude') await this.tokens?.clear(accountId).catch(() => {}); }
-        else await this.start(provider, accountId, command.method === 'token');
+        else await this.start(provider, accountId, command.action === 'loginCli' ? 'cli' : command.method ?? 'signin');
       }
     }
     return this.view();
   }
-  private async start(provider: Provider, accountId: string, token = false) {
+  private async start(provider: Provider, accountId: string, method: LoginMethod) {
     const current = accountId === 'current';
+    const token = method === 'token', cli = method === 'cli';
     if (token && (provider !== 'claude' || !this.tokens)) throw new Error('A one-year sign-in is only available for Claude accounts.');
-    if (current && provider !== 'claude') throw new Error('Use Add account for a separate sign-in. The current terminal account stays unchanged.');
+    if (cli && !this.driver.codexCliLogin) throw new Error('Update Lucidity on your computer to run Codex CLI sign-in.');
+    if (cli && this.codexCliActive) throw new Error('Finish or cancel the other Codex CLI sign-in first.');
+    if (!cli && current && provider === 'codex') throw new Error('Choose a separate profile for ChatGPT device sign-in.');
     const id = randomUUID(), abort = new AbortController();
-    const view: Login = { id, provider, accountId, state: 'waiting', message: 'Starting provider sign-in…', expiresAt: Date.now() + 600_000 };
+    if (cli) this.codexCliActive = true;
+    const view: Login = { id, provider, accountId, method, state: 'waiting', message: 'Starting provider sign-in…', expiresAt: Date.now() + 600_000 };
     const entry: { view: Login; abort: AbortController; write?: (data: string) => void } = { view, abort };
     this.logins.set(id, entry);
     try { await this.reset(provider, accountId); }
-    catch (error) { this.logins.delete(id); throw error; }
+    catch (error) { this.logins.delete(id); if (cli) this.codexCliActive = false; throw error; }
     const timer = setTimeout(() => { view.state = 'expired'; view.message = 'Sign-in expired. Try again.'; abort.abort(); }, 600_000);
     timer.unref();
     void (async () => {
       try {
-        await this.driver.login(provider, this.store.directory(provider, accountId), patch => { if (view.state === 'waiting') Object.assign(view, patch); }, abort.signal, current, { onInput: write => { entry.write = write; }, mode: token ? 'token' : 'signin', saveToken: token ? value => this.tokens!.save(accountId, value) : undefined });
+        const directory = this.store.directory(provider, accountId);
+        const existing = cli ? await this.driver.check(provider, directory, current) : null;
+        abort.signal.throwIfAborted();
+        if (!existing) await this.driver.login(provider, directory, patch => { if (view.state === 'waiting') Object.assign(view, patch); }, abort.signal, current,
+          { onInput: write => { entry.write = write; }, mode: method, saveToken: token ? value => this.tokens!.save(accountId, value) : undefined });
         if (abort.signal.aborted) return;
         if (token) await this.reset(provider, accountId).catch(() => {});
         await this.verify(provider, accountId, abort.signal);
@@ -161,6 +173,7 @@ export class ProviderAccountService {
       } catch {
         if (view.state === 'waiting') { view.state = 'failed'; view.message = 'Sign-in could not be completed. Check the provider on your computer, then try again.'; }
       } finally {
+        if (cli) this.codexCliActive = false;
         clearTimeout(timer); delete view.url; delete view.code; delete view.output; delete entry.write;
         const cleanup = setTimeout(() => this.logins.delete(id), 60_000); cleanup.unref();
       }
@@ -211,6 +224,7 @@ function providerPlan(value: unknown) {
 /** Replaceable for tests: the Claude binary the checks run, and the executor that reads the account. */
 export interface DriverSeams {
   binary?: () => string;
+  codexEntrypoint?: () => string;
   executor?: (options: ConstructorParameters<typeof ClaudeAgentExecutor>[0]) => ClaudeAgentExecutor;
 }
 
@@ -218,6 +232,7 @@ export function nativeAccountDriver(oauthToken?: string | (() => string | undefi
   const currentToken = () => typeof oauthToken === 'function' ? oauthToken() : oauthToken;
   const binaryPath = seams.binary ?? claudeLoginBinary;
   return {
+    codexCliLogin: true,
     async check(provider, directory, current, token) {
       if (provider === 'claude') {
         const options = current ? { oauthToken: token ?? currentToken() } : { configDirectory: directory, ...(token ? { oauthToken: token } : {}) };
@@ -261,15 +276,15 @@ export function nativeAccountDriver(oauthToken?: string | (() => string | undefi
           let output = '', idle: ReturnType<typeof setTimeout> | undefined;
           const pty = await spawnLoginPty(binary, ['setup-token'], { env, cwd: homedir(), spawn: spawnPty }, chunk => {
             output = tail(output + chunk);
-            const url = firstUrl(output);
-            update({ output: redactTokens(output), ...(url ? { url } : {}) });
+            update(claudeLoginProgress(output));
             // The screen can stay open after printing the token. Once it has been still for a moment, we have it all.
             clearTimeout(idle);
             if (findToken(stripTerminalCodes(output))) idle = setTimeout(() => pty.kill(), 2000);
           });
-          io.onInput(data => pty.write(data));
+          io.onInput(data => writeClaudeCode(pty.write, output, data));
           const stop = () => pty.kill();
           signal.addEventListener('abort', stop, { once: true });
+          if (signal.aborted) stop();
           try { await pty.exited; } finally { clearTimeout(idle); signal.removeEventListener('abort', stop); pty.kill(); }
           signal.throwIfAborted();
           const token = findToken(stripTerminalCodes(output));
@@ -282,14 +297,35 @@ export function nativeAccountDriver(oauthToken?: string | (() => string | undefi
         let output = '';
         const pty = await spawnLoginPty(binary, ['auth', 'login', '--claudeai'], { env, cwd: homedir(), spawn: spawnPty }, chunk => {
           output = tail(output + chunk);
-          const url = firstUrl(output);
-          update({ output, ...(url ? { url } : {}) });
+          update(claudeLoginProgress(output));
         });
-        io?.onInput(data => pty.write(data));
+        io?.onInput(data => writeClaudeCode(pty.write, output, data));
         const stop = () => pty.kill();
         signal.addEventListener('abort', stop, { once: true });
+        if (signal.aborted) stop();
         try {
           if (await pty.exited !== 0) throw new Error('Claude sign-in failed.');
+        } finally { signal.removeEventListener('abort', stop); pty.kill(); }
+        return;
+      }
+      if (io?.mode === 'cli') {
+        signal.throwIfAborted();
+        const env = codexSubscriptionEnv();
+        for (const key of ['CODEX_ACCESS_TOKEN', 'OPENAI_ACCESS_TOKEN', 'CODEX_AUTH_JSON']) delete env[key];
+        if (!current) { env.CODEX_HOME = directory; delete env.CODEX_SQLITE_HOME; }
+        update({ message: 'Finish the Codex CLI sign-in in the browser on your paired computer.' });
+        let output = '';
+        const pty = await spawnLoginPty(process.execPath, [(seams.codexEntrypoint ?? bundledCodexEntrypoint)(), 'login'],
+          { env, cwd: homedir(), spawn: spawnPty }, chunk => {
+            output = tail(output + chunk);
+            const url = signInUrl(output, 'codex');
+            if (url) update({ url });
+          });
+        const stop = () => pty.kill();
+        signal.addEventListener('abort', stop, { once: true });
+        if (signal.aborted) stop();
+        try {
+          if (await pty.exited !== 0) throw new Error('Codex CLI sign-in failed.');
         } finally { signal.removeEventListener('abort', stop); pty.kill(); }
         return;
       }
@@ -315,4 +351,19 @@ export function nativeAccountDriver(oauthToken?: string | (() => string | undefi
       } finally { signal.removeEventListener('abort', cancel); await rpc.close(); }
     },
   };
+}
+
+function claudeLoginProgress(output: string): Partial<Login> {
+  const url = signInUrl(output, 'claude');
+  return { ...(url ? { url } : {}), ...(waitingForClaudeCode(output) ? { output: 'Paste the authorization code.' } : {}) };
+}
+
+function waitingForClaudeCode(output: string): boolean {
+  return /\b(?:paste|enter)\b[^\n]{0,65}\bcode\b/i.test(stripTerminalCodes(output));
+}
+
+function writeClaudeCode(write: (value: string) => void, output: string, data: string): void {
+  if (!waitingForClaudeCode(output) || !/^[\x21-\x7e]{1,3999}\r$/.test(data))
+    throw new Error('Enter the authorization code shown by Claude.');
+  write(data);
 }

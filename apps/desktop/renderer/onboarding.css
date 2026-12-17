@@ -1,39 +1,52 @@
 .onboarding { position: fixed; inset: 0; min-height: 0; display: grid; grid-template-columns: minmax(250px, 32%) 1fr; background: var(--bg, #151515); color: var(--text); overflow: auto; }
-.onboarding-story { display: flex; flex-direction: column; padding: 50px 40px 38px; background: #202020; border-right: 1px solid #ffffff0d; }
+.onboarding-story { display: flex; flex-direction: column; padding: 50px 40px 38px; background: var(--surface); border-right: 1px solid var(--line); }
 .onboarding-brand { display: flex; align-items: center; gap: 12px; font-size: 18px; font-weight: 600; }
-.onboarding-promise { margin: auto 0; padding: 50px 0; }
-.onboarding-eyebrow { color: #b7a9dc; font-size: 11px; letter-spacing: .12em; text-transform: uppercase; font-weight: 600; }
-.onboarding-promise h1 { font-size: clamp(28px, 3.4vw, 48px); letter-spacing: -.05em; line-height: 1.1; font-weight: 550; margin: 18px 0; }
-.onboarding-promise p { color: var(--muted); font-size: 14px; line-height: 1.7; }
-.onboarding-progress { list-style: none; padding: 0; margin: 0; display: grid; gap: 16px; font-size: 12px; color: var(--muted); }
-.onboarding-progress li { display: flex; align-items: center; gap: 10px; }
-.onboarding-progress li > span { border: 1px solid #ffffff26; border-radius: 50%; width: 23px; height: 23px; display: grid; place-items: center; font-size: 11px; }
-.onboarding-progress [aria-current] { color: var(--text); }
-.onboarding-progress [aria-current] > span { color: #d7c7ff; background: #a78bfa20; border-color: #a78bfa60; }
 .onboarding-panel { display: flex; flex-direction: column; min-width: 0; padding: 36px clamp(24px, 5vw, 76px); }
-.onboarding-panel > header { display: flex; align-items: center; justify-content: space-between; gap: 16px; color: var(--muted); font-size: 12px; min-height: 28px; }
-.onboarding-panel > header > span { margin-left: auto; }
 .onboarding-content { margin: auto 0; padding: 42px 0; width: 100%; max-width: 600px; align-self: center; }
 .onboarding-content h2 { font-size: 30px; font-weight: 550; letter-spacing: -.035em; line-height: 1.2; margin: 16px 0; outline: none; }
 .onboarding-lead { color: var(--muted); font-size: 14px; line-height: 1.65; margin-bottom: 28px; }
 .onboarding-options { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; }
 .onboarding-recommendation { display: block; color: #c9b5ff; font-size: 11px; margin-bottom: 8px; }
-.onboarding-later { display: block; margin: 24px auto 0; padding: 8px; border: none; background: none; color: var(--muted); font-size: 12px; }
 .onboarding-connection { display: flex; align-items: center; gap: 16px; padding: 22px 0; border-top: 1px solid #ffffff18; border-bottom: 1px solid #ffffff18; }
 .onboarding-connection > div { flex: 1; min-width: 0; }
 .onboarding-connection strong, .onboarding-connection span { display: block; overflow-wrap: anywhere; }
 .onboarding-connection strong { font-size: 15px; margin-bottom: 6px; }
 .onboarding-connection span { font-size: 12px; color: var(--muted); }
-.onboarding-connection > svg:last-child { color: #86b59a; }
-.onboarding-explanation { color: var(--muted); font-size: 12px; line-height: 1.65; margin: 20px 0; }
 .onboarding-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 16px; margin-top: 30px; }
-.onboarding-actions button, .onboarding-panel header button { display: inline-flex; align-items: center; gap: 8px; min-height: 36px; }
+.onboarding-actions button { display: inline-flex; align-items: center; gap: 8px; min-height: 36px; }
 .onboarding button:focus-visible { outline: 2px solid #b7a9dc; outline-offset: 4px; }
 .onboarding button:disabled { opacity: .5; cursor: default; }
-.onboarding .repository-folder-add { border-top: none; padding: 0; }
-.onboarding .repository-folder-add > button { min-height: 44px; padding-inline: 14px; font-size: 14px; }
-@media (max-width: 800px) { .onboarding { grid-template-columns: 1fr; } .onboarding-story { padding: 24px; border: none; } .onboarding-promise { display: none; } .onboarding-progress { display: flex; flex-wrap: wrap; gap: 12px; margin-top: 24px; } .onboarding-panel { padding: 20px 24px; } .onboarding-content { padding: 26px 0; } }
+@media (max-width: 800px) { .onboarding { grid-template-columns: 1fr; } .onboarding-story { padding: 24px; border: none; } .onboarding-panel { padding: 20px 24px; } .onboarding-content { padding: 26px 0; } }
 @media (max-width: 480px) { .onboarding-options { grid-template-columns: 1fr; max-width: 300px; margin-inline: auto; } }
 
-.onboarding-brand, .onboarding-panel > header { -webkit-app-region: drag; }
+.onboarding-brand { -webkit-app-region: drag; }
 .onboarding button { -webkit-app-region: no-drag; }
+
+.onboarding-content h2 svg { color: #eabd91; vertical-align: -.12em; margin-right: 4px; }
+.onboarding-content > p { color: var(--muted); line-height: 1.55; }
+.onboarding-content > p[role=alert] { color: #eabd91; }
+.onboarding-connection { padding: 12px 14px; margin: 8px 0; border: 1px solid var(--line); border-radius: 8px; background: var(--surface-raised); }
+.onboarding-connection[data-will=disconnect] { border-color: #89614a; background: color-mix(in srgb, #aa744e 12%, var(--bg)); }
+.onboarding-connection[data-will=disconnect] svg,
+.onboarding-connection[data-will=disconnect] .computer-pairing-effect,
+.onboarding-disconnect { color: #eabd91; }
+.onboarding-connection[data-will=connect] :is(svg, .computer-pairing-effect) { color: var(--accent); }
+.onboarding-options .onboarding-disconnect, .onboarding-content .onboarding-disconnect, .computer-setup-status { display: flex; align-items: center; gap: 7px; }
+.onboarding-content .onboarding-disconnect { color: #eabd91; }
+.computer-pairing-warning { display: flex; align-items: flex-start; gap: 10px; padding: 10px 12px; border: 1px solid #89614a; border-radius: 7px; color: #eabd91; }
+.computer-pairing-warning[data-blocked=false] { border-color: var(--line); color: var(--muted); }
+.computer-pairing-warning svg { flex: 0 0 auto; }
+.computer-pairing-warning p { margin: 0; }
+.computer-pairing-warning p + p { margin-top: 6px; }
+.onboarding-actions:has(.danger-button) { justify-content: flex-end; }
+.onboarding-actions .danger-button, .computer-disconnect footer .danger-button {
+  border: 1px solid #be865f;
+  border-radius: 6px;
+  background: #754326;
+  color: #fff1e7;
+  padding: 7px 12px;
+}
+.onboarding-actions .danger-button:hover:not(:disabled), .computer-disconnect footer .danger-button:hover:not(:disabled) { background: #8a5030; }
+.computer-setup-status svg { width: 16px; height: 16px; animation: spin 1s linear infinite; }
+@media (prefers-reduced-motion: reduce) { .computer-setup-status svg { animation: none; } }
+.onboarding-existing-option { margin-top: 12px; padding-top: 8px; border-top: 1px solid var(--line); color: var(--muted); }

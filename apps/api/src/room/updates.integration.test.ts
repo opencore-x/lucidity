@@ -9,6 +9,7 @@ import { WebSocket } from 'ws';
 import { createUpdateHandler, closeUpdateConnections, closeUpdateAccountConnections } from './updates.js';
 import { createRoomHandler } from './index.js';
 import { disconnectCredential } from './credentialSockets.js';
+import { reserveComputerSetup } from './computerSetupGate.js';
 
 let server: ServerType, port: number;
 before(async () => {
@@ -18,9 +19,16 @@ before(async () => {
     const id = c.req.query('account');
     if (id === 'revoke-during-auth') disconnectCredential(createHash('sha256').update('luc_pc_race').digest('hex'));
     if (id === 'delete-during-auth') closeUpdateAccountConnections(id);
+    if (id === 'other-account-switch') {
+      reserveComputerSetup('separate-account')?.(true);
+      disconnectCredential(createHash('sha256').update('luc_pc_separate_account').digest('hex'));
+    }
     return id && c.req.header('Authorization') ? { id } : null;
   };
-  const computers = { get: async () => ({ id: 'computer', name: 'Mac', pairedAt: '', lastSeenAt: '' }),
+  const computers = { get: async (account: string) => {
+    if (account === 'switch-during-host-check') reserveComputerSetup(account)?.(true);
+    return { id: 'computer', name: 'Mac', pairedAt: '', lastSeenAt: '' };
+  },
     observe: async () => ({ id: 'computer', name: 'Mac', pairedAt: '', lastSeenAt: '' }) };
   app.get('/api/computer-updates', createUpdateHandler(upgradeWebSocket, auth, computers));
   app.get('/api/room', createRoomHandler(upgradeWebSocket, auth, computers));
@@ -102,6 +110,18 @@ test('rejects missing auth, wrong roles, unpaired computers and raced credential
     await peer.open; assert.equal((await peer.closed)[0], 4401);
     assert.equal(peer.inbox.length, 0);
   }
+});
+
+test('another account’s switch and credential revocation leave connecting hosts alone', async t => {
+  const account = 'other-account-switch';
+  const daemon = connect(t, 'daemon', account, 'computer', 'luc_pc_unchanged', '/api/room');
+  const reader = connect(t, 'phone', account, 'desktop', 'phone-jwt', '/api/room');
+  const supervisor = connect(t, 'supervisor', account, 'computer', 'luc_pc_unchanged');
+  await until(() => reader.inbox.some(frame => frame.type === 'presence' && frame.daemonConnected) &&
+    supervisor.inbox.some(frame => frame.type === 'update_connected'));
+  assert.equal(daemon.socket.readyState, WebSocket.OPEN);
+  const stale = connect(t, 'supervisor', 'switch-during-host-check');
+  assert.equal((await stale.closed)[0], 4401);
 });
 
 test('phones cannot forge status, select a download or spoof another device, even in binary frames', async (t) => {
