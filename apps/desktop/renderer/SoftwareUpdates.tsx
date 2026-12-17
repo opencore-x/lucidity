@@ -127,7 +127,7 @@ export function SoftwareUpdateSetting() {
     description={<span role="status">{statusText(update)}</span>}>
     <button className={ready ? 'primary-button' : 'quiet-button'} type="button"
       disabled={!kind || kind === 'unavailable' || kind === 'checking' || kind === 'downloading'} onClick={ready ? restart : check}>
-      {ready ? 'Restart to update' : updateFailed(kind) ? 'Retry' : 'Check for Updates…'}
+      {ready ? 'Restart to update' : updateFailed(kind) ? 'Retry' : 'Check for Updates'}
     </button>
   </SettingRow>;
 }

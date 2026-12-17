@@ -298,7 +298,7 @@ runFixture: try {
   await textIs(rowStatus, 'Updates come with the installed app.');
   assert.equal(await evaluate(`document.querySelector(${JSON.stringify(updateRow)}).querySelector('button').disabled`), true);
   publishUpdate({ kind: 'idle' });
-  await button('Check for Updates…');
+  await button('Check for Updates');
   await textIs(rowStatus, 'Checking for updates…'); assert.equal(updateChecks, 1);
   publishUpdate({ kind: 'failed' });
   await textIs(rowStatus, "Couldn't check for or download an update.");
