@@ -673,12 +673,17 @@ export class RemoteWorkbench {
       return availability === 'available';
     };
     if (!tagAvailable(item)) { this.scheduleDelivery(item); return; }
-    if (!this.connection.view.presence?.runtime?.features.includes('durable-delivery')) {
-      this.failDelivery(item, 'Update Lucidity on your computer to finish sending this saved message.'); return;
-    }
-    if (item.request.uploadedImages?.length && !this.connection.view.presence?.runtime?.features.includes('image-uploads')) {
-      this.failDelivery(item, 'Update Lucidity on your computer to finish sending these prepared images.'); return;
-    }
+    const supported = (delivery: Delivery) => {
+      const features = this.connection.view.presence?.runtime?.features;
+      if (!features?.includes('durable-delivery')) {
+        this.failDelivery(delivery, 'Update Lucidity on your computer to finish sending this saved message.'); return false;
+      }
+      if ((delivery.needsImageUpload || delivery.request.uploadedImages?.length) && !features.includes('image-uploads')) {
+        this.failDelivery(delivery, 'Update Lucidity on your computer to finish sending these prepared images.'); return false;
+      }
+      return true;
+    };
+    if (!supported(item)) return;
     this.deliveryBusy.add(id);
     let latest = item;
     let uploading = false, retryDelay: number | undefined;
@@ -729,7 +734,7 @@ export class RemoteWorkbench {
         uploading = true;
         const ready = await this.prepareSaved(item);
         uploading = false;
-        if (!current() || !this.ready || connection !== this.attachmentReconnect) return;
+        if (!current() || !this.ready || connection !== this.attachmentReconnect || !supported(item)) return;
         // Once the wire payload is being committed, removal must wait for a receipt.
         this.savingDeliveries.add(id);
         try { await this.deliveryStore.put(ready); }
@@ -741,7 +746,7 @@ export class RemoteWorkbench {
         this.deliveryChecks.set(id, 1);
         this.requireControl(entry);
       }
-      if (!tagAvailable(latest)) {
+      if (!supported(latest) || !tagAvailable(latest)) {
         if (current()) this.deliveryChecks.set(id, checks - 1);
         return;
       }
@@ -782,7 +787,7 @@ export class RemoteWorkbench {
       this.scheduleDelivery(next);
     }
   }
-  /** Upload the photos of a message saved while the computer was away. */
+  /** Join any upload started in the composer. Keep the originals until acceptance. */
   private async prepareSaved(item: Delivery): Promise<Delivery> {
     const { images } = item.request;
     const features = this.connection.view.presence?.runtime?.features ?? [];
@@ -790,7 +795,7 @@ export class RemoteWorkbench {
     await this.imageUploads.prepare(images);
     const uploadedImages = this.imageUploads.ready(images);
     if (!uploadedImages) throw new Error('The images did not finish uploading.');
-    return { ...item, unsent: undefined, previewImages: images,
+    return { ...item, unsent: undefined, needsImageUpload: undefined, previewImages: images,
       request: CodeRequestSchema.parse({ ...item.request, images: undefined, uploadedImages }) };
   }
   private provider(entry: Conversation, fallback?: Provider): Provider {
@@ -1420,7 +1425,8 @@ export class RemoteWorkbench {
     const transcript = view.messages.map((m) => `${m.role}:\n${m.text}`).join('\n\n').slice(-100_000);
     const handoff = provider && provider !== from && transcript ? { from, transcript } : undefined;
     if (handoff && previous) throw new Error('Wait for the current queue to finish before switching providers.');
-    if (!queue && images?.length && supports('chat-attachments')) {
+    const durableImages = !!images && supports('durable-delivery') && supports('image-uploads');
+    if (!queue && !durableImages && images?.length && supports('chat-attachments')) {
       await this.imageUploads.prepare(images);
       this.requireControl(entry);
       if (!this.imageUploads.ready(images)) throw new Error('Wait for the images to finish uploading.');
@@ -1446,7 +1452,7 @@ export class RemoteWorkbench {
     if (supports('durable-delivery')) {
       const delivery: Delivery = { identity: this.identity!, workspaceId: entry.workspace.id, revision: entry.revision ?? '0',
         request: CodeRequestSchema.parse(request), submittedWhileIdle, uploadedDocuments, ...(uploadedImages ? { previewImages: images } : {}),
-        ...(queue ? { unsent: true } : {}) };
+        ...(queue || (durableImages && !uploadedImages) ? { unsent: true, needsImageUpload: durableImages } : {}) };
       this.savingDeliveries.add(id); this.deliveries.set(id, delivery); if (!recovery) this.firstSends.add(id); this.publish();
       try { await this.deliveryStore.put(delivery); }
       catch {

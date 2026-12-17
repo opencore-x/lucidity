@@ -72,7 +72,7 @@ async function fixture(navigation = false, imagePreviews = false, resume = 'cano
   let holdSteer: ((finish: (accepted: boolean) => void) => void) | undefined;
   let muteQueuePush = false;
   const presence = (readOnly = true) => ({ type: 'presence' as const, readOnly, daemonConnected: true,
-    runtime: { protocol: 1, features: ['code', ...(navigation ? ['desktop-navigation'] : []), ...(repliesAvailable ? ['message-replies'] : []), 'file-attachments', ...(imageUploadsAvailable ? ['file-upload', 'image-uploads'] : []), 'models', ...(usageCheck ? ['usage'] : []), 'workspace-io', 'clone-repository', 'queue-control', 'queue-status', 'queue-batch', ...(queuePauseAvailable ? ['queue-pause'] : []), ...(deliverySupport ? ['durable-delivery'] : []), ...(shellSupport ? ['shell-commands', 'shell-receipts'] : []), ...(draftsAvailable ? ['queue-draft'] : []), ...(steeringAvailable ? ['steer', 'steer-unavailable-receipt'] : []), ...(imageSteeringAvailable ? ['steer-images'] : []), ...(imagePreviews ? ['image-preview'] : [])], permissions: ['coding'], defaults: { chat: 'claude' as const, code: 'claude' as const }, providers },
+    runtime: { protocol: 1, features: ['code', ...(navigation ? ['desktop-navigation'] : []), ...(repliesAvailable ? ['message-replies'] : []), 'file-attachments', ...(imageUploadsAvailable ? ['file-upload', 'image-uploads', 'chat-attachments'] : []), 'models', ...(usageCheck ? ['usage'] : []), 'workspace-io', 'clone-repository', 'queue-control', 'queue-status', 'queue-batch', ...(queuePauseAvailable ? ['queue-pause'] : []), ...(deliverySupport ? ['durable-delivery'] : []), ...(shellSupport ? ['shell-commands', 'shell-receipts'] : []), ...(draftsAvailable ? ['queue-draft'] : []), ...(steeringAvailable ? ['steer', 'steer-unavailable-receipt'] : []), ...(imageSteeringAvailable ? ['steer-images'] : []), ...(imagePreviews ? ['image-preview'] : [])], permissions: ['coding'], defaults: { chat: 'claude' as const, code: 'claude' as const }, providers },
     computer: { id: computer, name: 'Fixture host', pairedAt: new Date().toISOString(), lastSeenAt: new Date().toISOString() } });
   const broadcast = (frame: RoomFrame) => { for (const socket of wss.clients) if (socket.readyState === 1) socket.send(JSON.stringify(frame)); };
   const append = (id: string, event: RoomFrame) => {
@@ -2492,6 +2492,87 @@ test('durable follow-ups stay in the queue through delivery, reopen and predeces
     await until(() => reopened.current().messages.some(m => m.text === queued.text));
     assert.equal(reopened.current().queue.some(q => q.id === queued.id), false);
     assert.equal(reopened.current().messages.filter(m => m.text === queued.text).length, 1);
+  } finally { await f.close(); }
+});
+
+for (const interruption of ['finish', 'computer', 'account', 'rejection', 'remove'] as const)
+test(`online image persists before upload and survives ${interruption}`, async () => {
+  const f = await fixture(true, false, 'canonical-phone-session', false, true);
+  const store = new MemoryDeliveryStore();
+  const identity = JSON.stringify(['owner', 'host-one']);
+  const images = [{ name: 'Screenshot.png', mediaType: 'image/png', dataBase64: 'aGVsbG8=' }];
+  try {
+    const d = f.desktop('owner', undefined, undefined, store);
+    await until(() => !!d.current() && !d.current().historyLoading);
+    d.client.takeControl(); await until(() => !!d.current().canSend);
+    f.setImageUploadsAvailable(); await until(() => !!d.client.presence?.runtime?.features.includes('chat-attachments'));
+    const request = d.client.request.bind(d.client);
+    let release: (() => void) | undefined;
+    let stored = 0;
+    const sends = () => f.requests.filter(r => r.kind === 'code');
+    d.client.request = async input => {
+      if (input.kind !== 'file-upload') return request(input);
+      const { command } = input;
+      if (command.action === 'chunk') stored += Buffer.from(command.base64, 'base64').length;
+      if (command.action === 'finish' && !release) {
+        await new Promise<void>(resolve => { release = resolve; });
+        if (interruption === 'finish') throw Error('Connection interrupted.');
+        if (interruption === 'rejection') throw Error('Image rejected.');
+      }
+      return { requestId: input.id, kind: 'file-upload',
+        receipt: { fileId: command.fileId, offset: stored, ready: command.action === 'finish' } };
+    };
+    const workspaceId = d.current().id;
+    const sending = d.workbench.call('send', { workspaceId, text: 'Look at this', images });
+    await until(() => !!release);
+    const [saved] = await store.list(identity);
+    assert.ok(saved && 'unsent' in saved && saved.unsent);
+    assert.deepEqual(saved.request.images, images);
+    const id = saved.request.id;
+    await sending;
+    const echo = () => d.current().messages.filter(m => m.text === 'Look at this');
+    assert.equal(echo()[0]?.delivery?.id, id);
+    assert.equal(echo()[0]?.images?.[0].dataUrl, 'data:image/png;base64,aGVsbG8=');
+    assert.equal(sends().length, 0);
+    if (interruption === 'finish') {
+      f.daemonOffline(); await until(() => !!d.current().canQueue);
+      f.holdAcceptance();
+      let checked = false;
+      f.onDeliveryCheck(finish => { checked = true; finish('accepted'); });
+      release!();
+      f.daemonOnline();
+      await until(() => checked && !echo().some(m => m.delivery));
+      assert.equal(echo().length, 1);
+      assert.deepEqual(sends().map(r => r.id), [id]);
+      assert.equal(sends()[0]?.images, undefined);
+      assert.equal((sends()[0]?.uploadedImages as string[]).length, 1);
+      assert.deepEqual(await store.list(identity), []);
+    } else if (interruption === 'remove') {
+      assert.equal(echo()[0]?.delivery?.removable, true);
+      await d.workbench.call('discardDelivery', { workspaceId, id });
+      release!();
+      await new Promise(resolve => setTimeout(resolve, 100));
+      assert.equal(echo().length, 0);
+      assert.equal(sends().length, 0);
+      assert.deepEqual(await store.list(identity), []);
+    } else if (interruption === 'rejection') {
+      release!();
+      await until(() => !!echo()[0]?.delivery?.retryable);
+      assert.match(echo()[0]!.delivery!.label, /Image rejected/);
+      assert.equal(sends().length, 0);
+      await d.workbench.call('retryDelivery', { workspaceId, id });
+      await until(() => sends().length === 1);
+      assert.equal(sends()[0]?.id, id);
+    } else {
+      if (interruption === 'computer') {
+        f.switchComputer(); await until(() => d.client.presence?.computer?.id === 'host-two');
+      } else d.setAccount('another');
+      release!();
+      await new Promise(resolve => setTimeout(resolve, 100));
+      assert.equal(sends().length, 0);
+      assert.deepEqual(await store.list(identity), [saved]);
+      assert.equal(d.current()?.messages.some(m => m.delivery?.id === id) ?? false, false);
+    }
   } finally { await f.close(); }
 });
 
