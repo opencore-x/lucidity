@@ -21,6 +21,16 @@ export interface ConnectionView {
   message?: string;
   device?: import('@lucidity/shared').ControlDeviceProfile & { id: string };
 }
+export interface ComputerSetupInfo {
+  localName: string;
+  platform: string;
+  sharedCredential?: boolean;
+  activeWork?: boolean;
+  status: 'idle' | 'preparing' | 'checking' | 'failed' | 'connected' | 'disconnected' | 'changed';
+  message?: string;
+  computerId?: string;
+  verifiedLocal?: boolean;
+}
 export type Provider = 'claude' | 'codex';
 export interface SubscriptionUsage {
   scope: number;
@@ -240,6 +250,9 @@ export interface Requests extends ChatRequests, TaskRequests, NotesRequests, Com
   takeControl: { input: void; output: ConnectionView };
   daemonSetupState: { input: void; output: import('./daemonSetup.js').DaemonSetupState };
   startDaemonSetup: { input: void; output: import('./daemonSetup.js').DaemonSetupState };
+  computerSetupInfo: { input: void; output: ComputerSetupInfo };
+  switchComputer: { input: { expectedComputerId: string }; output: ComputerSetupInfo };
+  disconnectComputer: { input: { expectedComputerId: string }; output: ComputerSetupInfo };
   deviceActivity: { input: { state: import('@lucidity/shared').DeviceActivity }; output: void };
   listDevices: { input: void; output: import('@lucidity/shared').DeviceList };
   renameAccountDevice: { input: { id: string; name: string }; output: void };

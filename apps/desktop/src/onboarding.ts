@@ -1,23 +1,47 @@
-import type { ConnectionView } from './protocol.js';
-export type ComputerChoice = 'local' | 'remote';
-export function onboardingChoice(view: ConnectionView): ComputerChoice | 'unpaired' | undefined {
-  const computer = view.presence?.computer;
-  if (!view.connected || computer === undefined) return;
-  if (computer === null) return 'unpaired';
-  return onboardingComputer(view, 'local').local ? 'local' : 'remote';
+import type { ComputerSetupInfo, ConnectionView } from './protocol.js';
+
+export const pairingKey = (accountId: string) => `desktop-computer-pairing:${accountId}`;
+
+export function readPairing(accountId: string, storage: Pick<Storage, 'getItem'>): string | undefined {
+  try { return storage.getItem(pairingKey(accountId)) || undefined; }
+  catch { return undefined; }
 }
-export function onboardingComputer(view: ConnectionView, choice: ComputerChoice) {
-  const computer = view.presence?.computer;
-  const local = !!view.localComputerId && view.localComputerId === computer?.id;
-  const matches = !!computer && (choice === 'local' ? local : !local);
-  const online = matches && view.connected && !!view.presence?.daemonConnected;
-  const ready = online && view.workReady !== false;
-  return { local, matches, online, ready, name: computer?.name ?? view.presence?.machine ?? 'Your computer',
-    writable: ready && view.presence?.readOnly === false };
+
+export function verifiedLocalComputer(view: ConnectionView, setup?: ComputerSetupInfo) {
+  const id = view.presence?.computer?.id;
+  return !!id && setup?.computerId === id && setup.verifiedLocal === true;
 }
-export function needsOnboarding(accountId: string, storage: Pick<Storage, 'getItem'>) {
+
+export function readyComputer(view: ConnectionView): string | undefined {
+  return view.connected && view.presence?.daemonConnected && view.workReady !== false
+    ? view.presence.computer?.id : undefined;
+}
+
+export function keepsDesktopOpen(view: ConnectionView, confirmedId?: string) {
+  const current = view.presence?.computer;
+  return !!confirmedId && (!view.connected || current === undefined || current?.id === confirmedId);
+}
+
+export function migrateDesktopPairing(view: ConnectionView, accountId: string, storage: Pick<Storage, 'getItem'>) {
+  const id = readyComputer(view);
+  if (!id) return;
   try {
-    return storage.getItem(`desktop-onboarding:${accountId}`) !== 'done'
-      && !storage.getItem(`desktop-mode:${accountId}`) && !storage.getItem(`handle-offered:${accountId}`);
-  } catch { return true; }
+    if (storage.getItem(pairingKey(accountId)) !== null) return;
+    if (storage.getItem(`desktop-onboarding:${accountId}`) === 'done' ||
+        storage.getItem(`desktop-mode:${accountId}`) || storage.getItem(`handle-offered:${accountId}`)) return id;
+  } catch { /* setup can continue without browser storage */ }
+}
+
+export function canChangePairing(view: ConnectionView, info: ComputerSetupInfo | undefined, expected: string) {
+  return view.connected && view.presence?.computer?.id === expected && info?.computerId === expected &&
+    (info.status === 'idle' || info.status === 'failed' || info.status === 'connected');
+}
+
+export function computerPlatform(platform: string) {
+  const names: Record<string, string> = { win32: 'Windows', darwin: 'macOS', linux: 'Linux' };
+  return names[platform] ?? platform;
+}
+
+export function sameComputerName(local: string, paired: string) {
+  return local.trim().length > 0 && local.trim().toLowerCase() === paired.trim().toLowerCase();
 }

@@ -1,137 +1,216 @@
-import { useEffect, useRef, useState, type ReactNode } from 'react';
-import { ArrowLeft, ArrowRight, Check, Laptop, Monitor, Network } from 'lucide-react';
+import { useEffect, useRef, useState } from 'react';
+import { ArrowLeft, ArrowRight, Laptop, LoaderCircle, Monitor, TriangleAlert } from 'lucide-react';
 import type { ConnectionView } from '../src/protocol';
 import type { DaemonSetupState } from '../src/daemonSetup';
-import { needsOnboarding, onboardingChoice, onboardingComputer, type ComputerChoice } from '../src/onboarding';
+import { canChangePairing, computerPlatform, keepsDesktopOpen, migrateDesktopPairing, pairingKey, readPairing, readyComputer, sameComputerName, verifiedLocalComputer } from '../src/onboarding';
 import { DesktopShell } from './DesktopShell';
 import { BrandMark } from './BrandMark';
-import { RepositoryFoldersButton } from './RepositoryFoldersButton';
-import { api, errorText } from './api';
+import { ComputerRow, PairingSignIn, PairingWarnings, ReturnToComputerSetup, pairingNeedsSignIn, useComputerPairing } from './ComputerPairing';
+import { SoftwareUpdateSetting } from './SoftwareUpdates';
+import { api } from './api';
 import './onboarding.css';
 
 export function DesktopEntry({ connection }: { connection: ConnectionView }) {
-  const account = connection.account!;
-  const [setup, setSetup] = useState(() => needsOnboarding(account.id, localStorage));
-  const finish = () => {
-    try { localStorage.setItem(`desktop-onboarding:${account.id}`, 'done'); } catch { /* current session can continue */ }
-    setSetup(false);
+  const accountId = connection.account!.id;
+  const [confirmed, setConfirmed] = useState(() => readPairing(accountId, localStorage));
+  const [disconnected, setDisconnected] = useState<string>();
+  const [madeChoice, setMadeChoice] = useState(false);
+  const leaveSetup = (id: string) => {
+    try { localStorage.setItem(pairingKey(accountId), id); } catch { /* retain the current session */ }
+    setConfirmed(id);
   };
-  return setup ? <Onboarding connection={connection} onFinish={finish} />
-    : <DesktopShell accountId={account.id} />;
+  const requireSetup = () => {
+    try { localStorage.setItem(pairingKey(accountId), ''); } catch { /* retain the current session */ }
+    setConfirmed(undefined);
+  };
+  const established = confirmed && readyComputer(connection);
+  const migrating = !confirmed && !disconnected && !madeChoice ? migrateDesktopPairing(connection, accountId, localStorage) : undefined;
+  const pairingId = established ?? confirmed ?? migrating;
+  const opened = keepsDesktopOpen(connection, pairingId);
+  useEffect(() => {
+    if (confirmed && !opened) requireSetup();
+    if (pairingId && opened && pairingId !== confirmed) leaveSetup(pairingId);
+  }, [confirmed, opened, pairingId]);
+  return opened ? <ReturnToComputerSetup.Provider value={id => { setDisconnected(id); requireSetup(); }}>
+    <DesktopShell accountId={accountId} />
+  </ReturnToComputerSetup.Provider> : disconnected && connection.presence?.computer?.id === disconnected ? <main className="onboarding"><section className="onboarding-panel"><p className="computer-setup-status" role="status"><LoaderCircle aria-hidden="true" /> Checking for a paired computer…</p></section></main>
+    : <Onboarding connection={connection} onChoose={() => setMadeChoice(true)} onFinish={leaveSetup} />;
 }
 
-export function Onboarding({ connection, onFinish }: { connection: ConnectionView; onFinish: () => void }) {
-  const [step, setStep] = useState(0), [chosenComputer, setChosenComputer] = useState<ComputerChoice>('local');
-  const [error, setError] = useState(''), [busy, setBusy] = useState(false);
-  const [selectedComputer, setSelectedComputer] = useState<string>();
-  const [setup, setSetup] = useState<DaemonSetupState>();
-  const heading = useRef<HTMLHeadingElement>(null), alive = useRef(true);
-  const available = onboardingChoice(connection);
-  const pairedHere = available === 'local';
-  const needsSetup = available === 'unpaired';
-  const choice = pairedHere ? 'local' : chosenComputer;
-  const computer = onboardingComputer(connection, choice);
-  const needsControl = computer.ready && !computer.writable;
-  const canSetUpHere = needsSetup || computer.local;
-  const pairedOnline = connection.presence?.daemonConnected;
-  const pairedStatus = pairedOnline ? 'Connected · Agent already running' : 'Paired · Waiting for connection';
-  const repositoriesReady = computer.ready && connection.presence?.computer?.id === selectedComputer;
-  useEffect(() => { heading.current?.focus(); }, [step]);
+export function Onboarding({ connection, onChoose, onFinish }: { connection: ConnectionView; onChoose: () => void; onFinish: (id: string) => void }) {
+  const paired = connection.presence?.computer;
+  const [selected, setSelected] = useState<string>();
+  const [confirm, setConfirm] = useState<string>();
+  const [switched, setSwitched] = useState<string>();
+  const [local, setLocal] = useState<DaemonSetupState>();
+  const [restoring, setRestoring] = useState(false);
+  const [showRestore, setShowRestore] = useState(false);
+  const [starting, setStarting] = useState(false);
+  const [setupError, setSetupError] = useState(false);
+  const [reviewChanged, setReviewChanged] = useState(false);
+  const [differentComputer, setDifferentComputer] = useState(false);
+  const automaticallyStarted = useRef<string | undefined>(undefined);
+  const startLock = useRef(false);
+  const active = useRef(true);
+  const heading = useRef<HTMLHeadingElement>(null);
+  const current = useRef(connection); current.current = connection;
+  const pairing = useComputerPairing(connection.connected, `${paired?.id ?? ''}:${connection.presence?.daemonConnected}`, result => {
+    if (result.status === 'connected' && result.computerId && result.computerId !== confirm && result.verifiedLocal) {
+      setSwitched(result.computerId); setConfirm(undefined);
+    }
+    if (result.status === 'changed') { setConfirm(undefined); setReviewChanged(true); }
+  });
+  const { info, sending, checking } = pairing;
+  const currentInfo = useRef(info); currentInfo.current = info;
+  const ready = readyComputer(connection);
+  const verified = verifiedLocalComputer(connection, info);
   useEffect(() => {
-    // Signing in already started this computer's setup, so open on its progress.
-    let active = true;
+    if (!verified || ready) { setShowRestore(false); return; }
+    const timer = setTimeout(() => setShowRestore(true), 500);
+    return () => clearTimeout(timer);
+  }, [verified, ready]);
+  const localName = info?.localName || 'This computer';
+  const os = computerPlatform(info?.platform || api.platform || '');
+  const matchingName = !!paired && !verified && (!connection.localComputerId || connection.localComputerId === paired.id) && sameComputerName(info?.localName ?? '', paired.name);
+  const willWait = !!selected && selected === paired?.id;
+  const changing = sending || checking;
+  useEffect(() => {
+    if (ready && !changing && (verified || ready === selected || ready === switched)) onFinish(ready);
+  }, [ready, changing, verified, selected, switched, onFinish]);
+  const start = async (expectedLocalId?: string) => {
+    const view = current.current;
+    if (startLock.current || !view.connected ||
+        (expectedLocalId ? view.presence?.computer?.id !== expectedLocalId || !verifiedLocalComputer(view, currentInfo.current) : view.presence?.computer !== null)) return;
+    startLock.current = true; setStarting(true); setRestoring(!!expectedLocalId); setSetupError(false);
+    try { const result = await api.request('startDaemonSetup', undefined); if (active.current) setLocal(result); }
+    catch { if (active.current) setSetupError(true); }
+    finally { startLock.current = false; if (active.current) setStarting(false); }
+  };
+  useEffect(() => {
+    if (!verified || !paired || ready || !connection.connected || connection.presence?.daemonConnected ||
+        !info || info.status !== 'idle' || automaticallyStarted.current === paired.id) return;
+    automaticallyStarted.current = paired.id;
+    // The installed app may already be restoring on sign-in. Do not launch a second attempt.
     void api.request('daemonSetupState', undefined).then(state => {
-      if (!active || !state.running) return;
-      setSetup(state); setChosenComputer('local'); setStep(current => current === 0 ? 1 : current);
+      if (!active.current) return;
+      if (state.running) { setRestoring(true); setLocal(state); }
+      else void start(paired.id);
+    }).catch(() => { if (active.current) setSetupError(true); });
+  }, [verified, paired?.id, ready, connection.connected, connection.presence?.daemonConnected, info?.status]);
+  useEffect(() => {
+    if (!connection.connected || paired !== null) return;
+    let current = true;
+    void api.request('daemonSetupState', undefined).then(result => {
+      if (current && result.running) setLocal(result);
     }).catch(() => {});
-    return () => { active = false; };
-  }, []);
+    return () => { current = false; };
+  }, [connection.connected, paired === null]);
   useEffect(() => {
-    if (step !== 1 || choice !== 'local' || computer.online) return;
-    let active = true, timer: ReturnType<typeof setTimeout>;
-    const refresh = async () => {
-      try { const state = await api.request('daemonSetupState', undefined); if (active) setSetup(state); }
-      catch { if (active) setSetup({ available: false, running: false, message: 'Could not check computer setup. Go back and try again.' }); }
-      if (active) timer = setTimeout(() => void refresh(), 1500);
-    };
-    void refresh();
-    return () => { active = false; clearTimeout(timer); };
-  }, [step, choice, computer.online]);
+    if (!local?.running) return;
+    let polling = false;
+    const timer = setInterval(async () => {
+      if (polling) return;
+      polling = true;
+      try {
+        const state = await api.request('daemonSetupState', undefined);
+        if (active.current) setLocal(state);
+      } catch { /* status is still unknown */ }
+      finally { polling = false; }
+    }, 1500);
+    return () => clearInterval(timer);
+  }, [local?.running]);
   useEffect(() => {
-    alive.current = true;
+    active.current = true;
     const unsubscribe = api.subscribe(event => { if (event.type === 'prepareClose') void api.request('confirmClose', { saved: true }); });
-    return () => { alive.current = false; unsubscribe(); };
+    return () => { active.current = false; unsubscribe(); };
   }, []);
-  const control = async () => {
-    setBusy(true); setError('');
-    try { await api.request('takeControl', undefined); }
-    catch (cause) { if (alive.current) setError(errorText(cause)); }
-    finally { if (alive.current) setBusy(false); }
+  const stale = !!confirm && connection.connected && paired !== undefined && paired?.id !== confirm;
+  const launch = () => {
+    if (!connection.connected || !info) return;
+    onChoose();
+    setReviewChanged(false);
+    if (paired) { if (canChangePairing(connection, info, paired.id)) setConfirm(paired.id); }
+    else if (paired === null) void start();
   };
-  const next = () => { setSelectedComputer(connection.presence?.computer?.id); setStep(2); };
-  const startSetup = async () => {
-    setBusy(true); setError('');
-    try { const state = await api.request('startDaemonSetup', undefined); if (alive.current) setSetup(state); }
-    catch (cause) { if (alive.current) setError(errorText(cause)); }
-    finally { if (alive.current) setBusy(false); }
-  };
-  const actions = (primary: ReactNode, showSkip = true) => <div className="onboarding-actions">{primary}{showSkip && <button className="quiet-button" disabled={busy} onClick={onFinish}>Set up later</button>}</div>;
-  return <main className="onboarding" aria-label="Welcome to Lucidity">
-    <aside className="onboarding-story">
-      <div className="onboarding-brand"><BrandMark size={32} /><span>Lucidity</span></div>
-      <div className="onboarding-promise"><span className="onboarding-eyebrow">A place for your work</span><h1>Pick up<br />where you left off.</h1><p>Your ideas, conversations and code.<br />Connected across your devices.</p></div>
-      <ol className="onboarding-progress" aria-label="Setup progress">{['Choose your computer', 'Connect your workspace', 'Bring your repositories'].map((label, index) => <li key={label} aria-current={step === index ? 'step' : undefined}><span>{index < step ? <Check size={13} /> : index + 1}</span>{label}</li>)}</ol>
-    </aside>
+  const oldConnection = !!paired && paired.id === confirm ? paired : undefined;
+  const incompatible = !!connection.presence?.daemonConnected && connection.workReady === false && (verified || willWait || !!switched);
+  const needsSignIn = pairingNeedsSignIn(info);
+  const failedLocal = setupError || (!!local && !local.running && (!local.available || !!local.message));
+  const setupFailure = local?.message?.replace(' You can explore Lucidity and finish setup after updating the app.', '');
+  const showingSetup = verified || starting || !!local || !!switched || !!info && (info.status === 'preparing' || info.status === 'checking');
+  const title = changing ? (sending || info?.status === 'preparing' ? 'Preparing this computer' : 'Checking the switch')
+    : stale || reviewChanged ? 'The paired computer changed'
+    : oldConnection ? (matchingName ? 'Disconnect previous connection?' : `Disconnect ${oldConnection.name}?`)
+    : incompatible ? 'Update Lucidity to continue'
+    : willWait ? `Connecting to ${paired?.name}`
+    : failedLocal ? 'Couldn’t finish setup'
+    : showingSetup ? (verified || restoring ? showRestore ? 'Restoring your connection' : 'Checking your computer' : 'Getting this computer ready')
+    : !connection.connected ? 'This computer is offline'
+    : paired && !matchingName ? 'Choose a computer' : 'Set up this computer';
+  useEffect(() => { heading.current?.focus(); }, [title]);
+  const recent = paired?.lastSeenAt ? new Date(paired.lastSeenAt) : undefined;
+  const lastOnline = recent && Number.isFinite(recent.getTime()) ? `Last online ${recent.toLocaleString()}` : undefined;
+  const canChooseLocal = !!info && !needsSignIn && connection.connected && (paired === null || (!!paired && canChangePairing(connection, info, paired.id)));
+  const clearChoice = () => { setConfirm(undefined); setSelected(undefined); setReviewChanged(false); setDifferentComputer(false); };
+  const keepPaired = (id: string) => { onChoose(); setReviewChanged(false); setSelected(id); };
+  return <main className="onboarding" aria-label="Computer setup">
+    <aside className="onboarding-story"><div className="onboarding-brand"><BrandMark size={32} /><span>Lucidity</span></div></aside>
     <section className="onboarding-panel">
-      <header>{step > 0 && <button className="quiet-button" disabled={busy} onClick={() => { setError(''); setStep(step - 1); }}><ArrowLeft size={15} /> Back</button>}<span>{connection.account?.name}</span></header>
       <div className="onboarding-content">
-        <span className="onboarding-eyebrow">{step + 1} / 3</span>
-        <h2 tabIndex={-1} ref={heading}>{step === 0 ? 'Where will you work?' : step === 1 ? pairedHere ? 'Use this computer.' : choice === 'local' ? 'Make this computer yours.' : 'Your work is already there.' : 'Repositories'}</h2>
-        {step === 0 && <>
-          <p className="onboarding-lead">Choose the computer that holds your code and runs your agents.</p>
-          <div className="onboarding-options">
-            <button className={needsSetup ? 'option-card option-card-emphasis' : 'option-card'} disabled={!needsSetup && !pairedHere} onClick={() => { setChosenComputer('local'); setStep(1); }}>
-              <span className="option-card-icon" aria-hidden="true"><Laptop size={38} strokeWidth={1.5} /><ArrowRight size={18} /></span>
-              <span>
-                {needsSetup && <span className="onboarding-recommendation">Recommended</span>}
-                <strong>{pairedHere ? `${pairedOnline ? 'Continue with' : 'Connect to'} ${computer.name}` : 'Set up this computer'}</strong>
-                <small>{pairedHere ? pairedStatus : needsSetup ? 'Set up the background agent to work with your local repositories.' : available === 'remote' ? `Your account is paired with ${computer.name}.` : 'Checking your account before setup…'}</small>
-              </span>
-            </button>
-            <button className="option-card" disabled={available !== 'remote'} onClick={() => { setChosenComputer('remote'); setStep(1); }}>
-              <span className="option-card-icon" aria-hidden="true"><Network size={38} strokeWidth={1.5} /><ArrowRight size={18} /></span>
-              <span>
-                <strong>{available === 'remote' ? `Connect to ${computer.name}` : 'Connect to a different computer'}</strong>
-                <small>{available === 'remote' ? pairedStatus : available ? 'No other computer is paired.' : 'Checking for your paired computer…'}</small>
-              </span>
-            </button>
-          </div>
-          <button className="onboarding-later" onClick={onFinish}>Explore first, set up later</button>
-        </>}
-        {step === 1 && <>
-          <p className="onboarding-lead">{pairedHere ? 'Your repositories and agents are already paired with this computer.' : choice === 'local' ? 'Lucidity uses a separate background agent, so closing the desktop app won’t interrupt work on a configured computer.' : 'Sign in with the same account on both devices. Your repositories and agents stay on the paired computer.'}</p>
-          <div className="onboarding-connection"><Monitor size={24} /><div><strong>{computer.matches ? computer.name : choice === 'local' ? 'This computer' : 'Paired computer'}</strong><span>{computer.online ? 'Connected' : computer.matches ? 'Waiting for connection' : choice === 'local' ? 'Background agent not connected here' : 'No remote computer connected'}</span></div>{computer.ready && <Check size={20} />}</div>
-          {!computer.ready && <p className="onboarding-explanation" role="status">{computer.online ? connection.message || 'This computer needs a compatible Lucidity update.' : choice === 'local'
-            ? !canSetUpHere ? available === 'remote'
-              ? `Your account is paired with ${computer.name}. Go back to connect to it.`
-              : 'Checking your account before setting up this computer…'
-              : setup?.message ?? (setup?.available ? 'Open guided setup to connect your account and enable background startup. Continue here once this computer connects.' : 'Checking computer setup…')
-            : 'Open Lucidity’s agent on your paired computer and keep it online. It will appear here when connected.'}</p>}
-          {needsControl && <p className="onboarding-explanation">Another device currently controls this computer. Use it here to choose repositories.</p>}
-          {actions(choice === 'local' && !computer.online
-            ? <button className="primary-button" disabled={busy || !canSetUpHere || !setup?.available || setup.running} onClick={() => void startSetup()}>{setup?.running ? 'Setup in progress…' : busy ? 'Opening setup…' : 'Set up background agent'}</button>
-            : needsControl
-            ? <button className="primary-button" disabled={busy} onClick={() => void control()}>{busy ? 'Connecting…' : 'Use on this device'}</button>
-            : <button className="primary-button" disabled={!computer.writable} onClick={next}>Continue <ArrowRight size={16} /></button>)}
-        </>}
-        {step === 2 && <>
-          {repositoriesReady ? <>
-            <p className="onboarding-lead">Repositories already configured on {computer.name} will be available when you open Lucidity.</p>
-            {computer.local ? <RepositoryFoldersButton /> : <p className="onboarding-explanation">To add repositories later, open Lucidity on {computer.name} and choose Add folder.</p>}
-          </> : <p className="onboarding-explanation" role="status">The computer connection changed. Go back to check it before adding repositories.</p>}
-          {actions(<button className="primary-button" disabled={!repositoriesReady} onClick={onFinish}>Open Lucidity <ArrowRight size={16} /></button>, !repositoriesReady)}
-        </>}
-        {error && <p className="form-error" role="alert">{error}</p>}
+        <h2 ref={heading} tabIndex={-1}>{oldConnection && !changing && !stale && <TriangleAlert aria-hidden="true" />} {title}</h2>
+        {changing ? <p className="computer-setup-status" role="status"><LoaderCircle aria-hidden="true" />{sending || info?.status === 'preparing' ? 'Checking the new connection before disconnecting your paired computer.' : 'Checking which computer is paired. Lucidity will retry this check automatically.'}</p>
+          : stale || reviewChanged ? <><p className="onboarding-lead">Review the current pairing before deciding what to disconnect.</p><button className="primary-button" onClick={clearChoice}>Review connection</button></>
+          : oldConnection ? <>
+            <ComputerRow name={oldConnection.name} detail={matchingName ? 'Previous connection' : 'Paired computer'} will="disconnect" />
+            <ComputerRow name={localName} detail={['This computer', os].filter(Boolean).join(' · ')} will="connect" />
+            {matchingName && <p>Lucidity couldn’t verify that the previous connection belongs to this PC.</p>}
+            <p>Lucidity will lose remote access {matchingName ? 'through that pairing' : `to ${oldConnection.name}`}. Files and repositories stay on their current computer.</p>
+            <PairingWarnings info={info?.computerId === confirm ? info : undefined} />
+            {info?.status === 'failed' && <p role="alert">{info.message || 'Couldn’t verify the new connection. Check your internet connection and try again.'}</p>}
+            <div className="onboarding-actions"><button autoFocus className="quiet-button" onClick={clearChoice}>Cancel</button>
+              <button className="danger-button" disabled={needsSignIn || !canChangePairing(connection, info, oldConnection.id)}
+                onClick={() => void pairing.change('switchComputer', oldConnection.id)}>{info?.status === 'failed' ? 'Try again' : 'Disconnect and switch'}</button></div>
+          </> : incompatible ? <><p className="onboarding-lead">{connection.message || 'An update is required to connect.'}</p><SoftwareUpdateSetting /></>
+          : willWait ? <><ComputerRow name={paired!.name} detail={lastOnline} />
+            <p role="status">Lucidity will reconnect automatically when this computer is back online.</p>
+            <button className="quiet-button" onClick={clearChoice}><ArrowLeft size={14} /> Back</button></>
+          : failedLocal ? <><p role="alert">{setupError ? 'Check your internet connection and try again.' : setupFailure || 'Computer setup is unavailable.'}</p>
+            <button className="primary-button" disabled={!connection.connected || (paired !== null && !verified)} onClick={() => void start(verified ? paired?.id : undefined)}>Try again</button>
+            {local?.available === false && <SoftwareUpdateSetting />}</>
+          : showingSetup ? <><ComputerRow name={localName} detail={['This computer', os].filter(Boolean).join(' · ')} />
+            {(!(verified || restoring) || showRestore) && <p className="computer-setup-status" role="status"><LoaderCircle aria-hidden="true" />{verified || restoring ? 'Restoring your connection on this computer…' : 'Code opens when the connection is ready.'}</p>}</>
+          : !connection.connected ? <p role="status">Connect to the internet to finish setting up Lucidity. It will retry automatically.</p>
+          : !info || paired === undefined ? <p role="status">Checking your computer…</p>
+          : paired && !matchingName ? <>
+            <p className="onboarding-lead">Choose where Lucidity will run.</p>
+            <div className="onboarding-options">
+              <button className="option-card" disabled={!canChooseLocal} onClick={launch}>
+                <span className="option-card-icon" aria-hidden="true"><Laptop size={34} /><ArrowRight size={16} /></span>
+                <span><strong>Use this computer</strong><small>{[localName, os].filter(Boolean).join(' · ')}</small>
+                  <small className="onboarding-disconnect"><TriangleAlert size={14} aria-hidden="true" /> Disconnects {paired.name}</small></span>
+              </button>
+              <button className="option-card option-card-emphasis" onClick={() => keepPaired(paired.id)}>
+                <span className="option-card-icon" aria-hidden="true"><Monitor size={34} /><ArrowRight size={16} /></span>
+                <span><span className="onboarding-recommendation">Recommended</span><strong>Use {paired.name}</strong>
+                  <small>{connection.presence?.daemonConnected ? 'Online' : 'Offline'}{!connection.presence?.daemonConnected && lastOnline ? ` · ${lastOnline}` : ''}</small></span>
+              </button>
+            </div>
+            <p>Lucidity reconnects automatically to the computer you keep paired. You’ll confirm before switching.</p>
+          </> : <>
+            {matchingName ? <p>Your account already has a computer with this name. It may be this PC.</p> : <p>Connect this computer to finish setting up Lucidity.</p>}
+            <ComputerRow name={localName} detail={['This computer', os].filter(Boolean).join(' · ')} />
+            {matchingName && <p className="onboarding-disconnect"><TriangleAlert size={15} aria-hidden="true" /> Disconnects the earlier connection{lastOnline ? ` · ${lastOnline}` : ''}</p>}
+            <div className="onboarding-actions">
+              <button className="primary-button" disabled={!canChooseLocal} onClick={launch}>Use this computer</button>
+              {matchingName && <button className="quiet-button" aria-expanded={differentComputer} onClick={() => setDifferentComputer(value => !value)}>These are different computers</button>}
+            </div>
+            {matchingName && differentComputer && <div className="onboarding-existing-option">
+              <p>If the saved connection belongs to another computer, you can keep using it. Lucidity will reconnect when it’s available.</p>
+              <button className="quiet-button" onClick={() => keepPaired(paired!.id)}>Use existing connection</button>
+            </div>}
+          </>}
+        {pairing.error && <p className="form-error" role="alert">{pairing.error}{!changing && <> <button className="quiet-button" onClick={() => void pairing.read()}>Try again</button></>}</p>}
+        {needsSignIn && !changing && <div className="onboarding-actions"><PairingSignIn /></div>}
       </div>
     </section>
   </main>;

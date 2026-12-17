@@ -32,26 +32,16 @@ const openUpdateDialog = () => {
   updateChecks++;
   publishUpdate({ kind: 'checking' });
 };
-let rejectSend = false, folderCalls = 0, finishFolderScan, folderScan = null;
-const daemonSetup = { state: { available: false, running: false, message: 'This build does not include computer setup yet.' }, starts: 0 };
-const publishFolderScan = scan => {
-  folderScan = scan;
-  for (const response of clients) response.write(`data: ${JSON.stringify({ type: 'repositoryFolderScan', scan })}\n\n`);
-};
-function scanFixtureFolders() {
-  folderCalls++;
-  const selection = { accountId: 'fixture', computerId: 'fixture-computer', folders: [{ name: 'Projects', path: '/fixture/Projects' }] };
-  publishFolderScan({ ...selection, status: 'scanning' });
-  return new Promise(resolve => {
-    finishFolderScan = () => {
-      publishFolderScan({ ...selection, status: 'complete', count: 2 });
-      resolve([{ id: 'one/app', path: '/one/app' }, { id: 'two/app', path: '/two/app' }]);
-    };
-  });
+let rejectSend = false;
+const daemonSetup = { state: { available: true, running: false }, starts: 0 };
+const pairing = { platform: 'darwin', verifiedLocal: false, switches: [], switchResult: 'idle' };
+function computerSetupInfo() {
+  return { localName: 'NORTH-LAPTOP', platform: pairing.platform, activeWork: true, sharedCredential: true,
+    status: pairing.switchResult, verifiedLocal: pairing.verifiedLocal, computerId: connection.view.presence?.computer?.id };
 }
 const sent = [];
 const connection = { view: { auth: 'signed-in', account: { id: 'fixture', name: 'Fixture', email: 'fixture@example.test' },
-  connected: true, presence: { daemonConnected: true, readOnly: false, computer: { id: 'fixture-computer' } } },
+  connected: true, presence: { daemonConnected: false, readOnly: false, computer: null } },
   subscribe(listener) { receive = listener; return () => {}; },
 };
 let hold = false, release, historyReads = 0, showWorkspace = false;
@@ -143,13 +133,19 @@ const server = createServer(async (request, response) => {
         publishUpdate({ kind: 'checking' });
       }
       if (method === 'restartForAppUpdate') updateRestarts++;
+      if (method === 'switchComputer' && pairing.interruptSwitch) {
+        pairing.interruptSwitch = false;
+        pairing.switches.push(input.expectedComputerId);
+        throw Error('Synthetic lost IPC response');
+      }
       const result = method === 'appUpdateState' ? appUpdateState
         : ['checkAppUpdate', 'restartForAppUpdate'].includes(method) ? null
+        : method === 'computerSetupInfo' ? computerSetupInfo()
+        : method === 'switchComputer' ? (pairing.switches.push(input.expectedComputerId), computerSetupInfo())
         : method === 'daemonSetupState' ? daemonSetup.state : method === 'startDaemonSetup'
         ? (daemonSetup.starts++, daemonSetup.state = { available: true, running: daemonSetup.starts > 1,
           message: daemonSetup.starts === 1 ? 'Setup could not finish. Your saved pairing is kept. Try again.' : 'Finish setup in your browser.' })
-        : method === 'addRepositoryFolders' ? await scanFixtureFolders()
-        : method === 'repositoryFolderScan' ? folderScan : method === 'connection' ? connection.view : method === 'takeControl' ? settings.takeControl()
+        : method === 'repositoryFolderScan' ? null : method === 'connection' ? connection.view : method === 'takeControl' ? settings.takeControl()
         : settings.methods.has(method) ? await settings.service.call(method, input)
         : method.startsWith('chat') ? await chat.service.call(method, input)
         : method.startsWith('task') ? await taskService.call(method, input) : method.startsWith('note') ? await noteService.call(method, input) : await workbench.call(method, input);
@@ -193,11 +189,14 @@ try {
     await until(() => evaluate(`(() => { const button = ${match}; if (!button) return false; button.click(); return true; })()`));
   };
   const mode = label => evaluate(`([...document.querySelectorAll('.mode-switcher button')].find(b=>b.textContent===${JSON.stringify(label)})).click()`);
-  const waitFor = selector => until(() => evaluate(`Boolean(document.querySelector(${JSON.stringify(selector)}))`));
+  const waitFor = async selector => {
+    try { await until(() => evaluate(`Boolean(document.querySelector(${JSON.stringify(selector)}))`)); }
+    catch (error) { throw new Error(`Missing ${selector}. Visible text: ${await evaluate('document.body?.innerText.slice(0, 500)')}`, { cause: error }); }
+  };
   const screenshot = async name => { const result = await call('Page.captureScreenshot'); await writeFile(path.join(output, `${name}.png`), Buffer.from(result.data, 'base64')); };
   await call('Emulation.setDeviceMetricsOverride', { width: 1480, height: 960, deviceScaleFactor: 1, mobile: false });
   await call('Page.navigate', { url: origin });
-  await checkOnboarding({ call, evaluate, click, button, waitFor, until, screenshot, connection, settings, daemonSetup, folderCalls: () => folderCalls, finishFolderScan: () => finishFolderScan() });
+  await checkOnboarding({ call, evaluate, click, button, waitFor, until, screenshot, connection, settings, daemonSetup, pairing });
   await waitFor('.welcome');
   const leftToggle = '.editor-toolbar-actions [aria-label^="Toggle worktrees"]';
   const rightToggle = '.editor-toolbar-actions [aria-label^="Toggle files"]';
@@ -211,6 +210,7 @@ try {
   assert.deepEqual(await evaluate(`[...document.querySelectorAll('.mode-switcher button')].map(button => button.querySelector('span').textContent)`), ['Code', 'Tasks', 'Chat']);
   assert.equal(await evaluate(`!!document.querySelector('.titlebar .brand')`), false);
   await mode('Tasks'); await waitFor('.task-row');
+  await button('New task');
   failCreate = true; await text('[aria-label="New task"]', 'Plan the first release'); await button('Add');
   await until(() => evaluate(`document.querySelector('.personal-error')?.textContent.includes('Offline fixture')`));
   assert.equal(await evaluate(`document.querySelector('[aria-label="New task"]').value`), 'Plan the first release');
