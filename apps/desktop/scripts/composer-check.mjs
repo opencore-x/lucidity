@@ -307,6 +307,36 @@ try {
     assert.equal(await evaluate(`document.querySelector('.composer-editor').dataset.draft`), 'Next draft');
     assert.equal(sent.length, 0);
     console.log('PASS: offline follow-up sits beside agent replies and keyboard removal preserves the draft.');
+
+    let finishUpload;
+    connection.uploadLocalAttachment = async (_, command) => {
+      if (command.action === 'finish') await new Promise(resolve => { finishUpload = resolve; });
+      return uploadedFiles.command(command);
+    };
+    connection.view.presence.runtime.features.push('chat-attachments', 'image-uploads', 'file-upload');
+    connection.view.connected = true;
+    workbench.reconcile();
+    await workbench.refresh();
+    await replaceDraft('Check this screenshot');
+    const png = (await call('Page.captureScreenshot', { clip: { x: 10, y: 10, width: 240, height: 140, scale: 1 } })).data;
+    await evaluate(`(() => {
+      const clipboard = new DataTransfer();
+      const bytes = Uint8Array.from(atob(${JSON.stringify(png)}), char => char.charCodeAt(0));
+      clipboard.items.add(new File([bytes], 'Screenshot.png', { type: 'image/png' }));
+      document.querySelector('.composer-editor').dispatchEvent(new ClipboardEvent('paste', { bubbles: true, cancelable: true, clipboardData: clipboard }));
+    })()`);
+    await until(() => finishUpload && evaluate(`!!document.querySelector('.composer-image') && !document.querySelector('.send-button').disabled`));
+    await evaluate(`document.querySelector('.send-button').click()`);
+    await until(() => evaluate(`!!document.querySelector('.queue-message [aria-label="1 image"]') && !document.querySelector('.composer-image')`));
+    assert.equal(sent.length, 0);
+    assert.equal(await evaluate(`document.querySelector('.queue-heading-status').textContent`), 'Up next · 3');
+    await captureQueue('queue-uploading');
+    finishUpload();
+    await until(() => sent.length === 1);
+    assert.equal(sent[0].prompt.trimEnd(), 'Check this screenshot');
+    assert.equal(sent[0].uploadedImages.length, 1);
+    assert.equal(sent[0].afterRequestId, linked[1].requestId);
+    console.log('PASS: image follow-up stays visible during upload and follows the linked replies.');
     break fixture;
   }
   const eraseDraft = async () => {
