@@ -45,6 +45,9 @@ const connection = { view: { auth: 'signed-in', account: { id: 'fixture', name: 
   subscribe(listener) { receive = listener; return () => {}; },
 };
 let hold = false, release, historyReads = 0, showWorkspace = false;
+let coldCode = false;
+const emptyCode = { version: 1, workReady: false, workspaces: [], approvals: [] };
+const savedConversation = ['Saved conversation.', ...Array.from({ length: 36 }, (_, index) => `Saved update ${index + 1}.`)].join('\n\n');
 const settings = settingsFixture(connection, event => {
   for (const response of clients) response.write(`data: ${JSON.stringify(event)}\n\n`);
   workbench.reconcile();
@@ -63,7 +66,7 @@ connection.client = { watchTurn() {}, unwatchTurn() {}, send(request) {
       if (hold) await new Promise(resolve => { release = resolve; });
       return { kind: 'workspaces', snapshot: { workers: [], checkout: { revision: '0' }, runs: [
         { requestId: '01900000-0000-7000-8000-000000000001', prompt: 'Earlier message', terminated: true,
-          frames: [{ seq: 1, type: 'done', text: 'Saved conversation.' }] },
+          frames: [{ seq: 1, type: 'done', text: savedConversation }] },
       ] } };
     }
     return { kind: 'workspaces', snapshot: { workers: [], openedCheckouts: ['fixture/repo'] } };
@@ -71,6 +74,7 @@ connection.client = { watchTurn() {}, unwatchTurn() {}, send(request) {
   throw Error(`Unexpected fixture request: ${request.kind}`);
 } };
 const workbench = new RemoteWorkbench(connection, event => {
+  if (coldCode && event.type === 'snapshot') return;
   for (const response of clients) response.write(`data: ${JSON.stringify(event)}\n\n`);
 });
 const owner = uuidv7(), projectId = uuidv7(), milestoneId = uuidv7();
@@ -140,6 +144,7 @@ const server = createServer(async (request, response) => {
       }
       const result = method === 'appUpdateState' ? appUpdateState
         : ['checkAppUpdate', 'restartForAppUpdate'].includes(method) ? null
+        : method === 'snapshot' && coldCode ? emptyCode
         : method === 'computerSetupInfo' ? computerSetupInfo()
         : method === 'switchComputer' ? (pairing.switches.push(input.expectedComputerId), computerSetupInfo())
         : method === 'disconnectComputer' ? (pairing.disconnects.push(input.expectedComputerId),
@@ -224,6 +229,30 @@ runFixture: try {
   await click(leftToggle); await waitFor('.sidebar');
   showWorkspace = true; await workbench.refresh(); await waitFor('.composer-editor');
   await text('.composer-editor', 'Keep this Code draft');
+  await until(() => evaluate(`document.body.innerText.includes('Saved conversation.') &&
+    localStorage.getItem('desktop-code-cache:["fixture","fixture-computer"]')?.includes('Saved conversation.')`));
+  await evaluate(`document.querySelector('.chat-panel .messages').scrollTop = 260`);
+  await until(() => evaluate(`document.querySelector('.chat-jump') &&
+    JSON.parse(localStorage.getItem('desktop-code-cache:["fixture","fixture-computer"]:scroll'))?.top === 260`));
+  connection.view.connected = false; settings.update({ daemonConnected: false });
+  assert.equal(await evaluate(`document.querySelector('.computer-reconnecting').textContent`), '', 'brief interruptions stay quiet');
+  await until(() => evaluate(`document.querySelector('.computer-reconnecting')?.textContent === 'Reconnecting…'`));
+  assert.equal(await evaluate(`document.querySelector('.composer-editor').getAttribute('data-draft')`), 'Keep this Code draft');
+  assert.equal(await evaluate(`document.body.innerText.includes('Saved conversation.')`), true);
+  assert.ok(await evaluate(`Math.abs(document.querySelector('.chat-panel .messages').scrollTop - 260) < 3`));
+  await screenshot('code-interrupted');
+  coldCode = true;
+  await call('Page.reload'); await waitFor('.composer-editor');
+  await until(() => evaluate(`document.querySelector('.computer-reconnecting')?.textContent === 'Reconnecting…'`));
+  assert.equal(await evaluate(`document.querySelector('.composer-editor').getAttribute('data-draft')`), 'Keep this Code draft');
+  assert.equal(await evaluate(`document.body.innerText.includes('Saved conversation.')`), true);
+  assert.equal(await evaluate(`document.querySelector('.send-button')?.disabled`), true);
+  assert.ok(await evaluate(`Math.abs(document.querySelector('.chat-panel .messages').scrollTop - 260) < 3`));
+  await screenshot('code-offline-launch');
+  coldCode = false;
+  connection.view.connected = true; settings.update({ daemonConnected: true });
+  await until(() => evaluate(`!document.querySelector('.computer-reconnecting')?.textContent`));
+  assert.equal(sent.length, 0, 'reconnection does not send a saved draft');
   if (process.argv.includes('--computer-setup-only')) {
     await checkDisconnect();
     console.log(`Computer setup acceptance passed: ${output}`);

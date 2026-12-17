@@ -32,7 +32,7 @@ export function DesktopEntry({ connection }: { connection: ConnectionView }) {
     if (pairingId && opened && pairingId !== confirmed) leaveSetup(pairingId);
   }, [confirmed, opened, pairingId]);
   return opened ? <ReturnToComputerSetup.Provider value={id => { setDisconnected(id); requireSetup(); }}>
-    <DesktopShell accountId={accountId} />
+    <DesktopShell accountId={accountId} computerId={pairingId!} connection={connection} />
   </ReturnToComputerSetup.Provider> : disconnected && connection.presence?.computer?.id === disconnected ? <main className="onboarding"><section className="onboarding-panel"><p className="computer-setup-status" role="status"><LoaderCircle aria-hidden="true" /> Checking for a paired computer…</p></section></main>
     : <Onboarding connection={connection} onChoose={() => setMadeChoice(true)} onFinish={leaveSetup} />;
 }
