@@ -505,15 +505,22 @@ try {
     // Electron zoom reduces the CSS viewport; body zoom instead stretches 100dvh below the window.
     await call('Emulation.setDeviceMetricsOverride', { width: Math.round(width / zoom), height: Math.round(height / zoom), deviceScaleFactor: zoom, mobile: false });
     await evaluate(`new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))`);
-    await evaluate(`document.querySelectorAll('.markdown-table')[1].scrollLeft = 0; document.querySelectorAll('.markdown-table')[1].focus()`);
+    // The next viewport resets scrollLeft. Let Chrome finish this key's smooth scroll first.
+    await evaluate(`(() => {
+      const table = document.querySelectorAll('.markdown-table')[1];
+      table.scrollLeft = 0;
+      table.focus();
+      window.tableScrollEnded = false;
+      table.addEventListener('scrollend', () => { window.tableScrollEnded = true; }, { once: true });
+    })()`);
     assert.equal(await evaluate(`(() => {
       const table = document.querySelectorAll('.markdown-table')[1], messages = document.querySelector('.messages');
-      return table.scrollWidth > table.clientWidth && messages.scrollWidth <= messages.clientWidth + 1
+      return document.activeElement === table && table.scrollLeft === 0 && table.scrollWidth > table.clientWidth
+        && messages.scrollWidth <= messages.clientWidth + 1
         && document.documentElement.scrollWidth <= document.documentElement.clientWidth;
     })()`), true, 'wide tables scroll within the message without widening the chat');
-    await call('Input.dispatchKeyEvent', { type: 'keyDown', key: 'ArrowRight', code: 'ArrowRight', windowsVirtualKeyCode: 39 });
-    await call('Input.dispatchKeyEvent', { type: 'keyUp', key: 'ArrowRight', code: 'ArrowRight', windowsVirtualKeyCode: 39 });
-    await until(() => evaluate(`document.querySelectorAll('.markdown-table')[1].scrollLeft > 0`));
+    await quickOpenKey('ArrowRight', 'ArrowRight', 39);
+    await until(() => evaluate(`window.tableScrollEnded && document.querySelectorAll('.markdown-table')[1].scrollLeft > 0`));
     await evaluate(`document.querySelector('.messages').scrollTop = 0; document.querySelector('.composer-editor').focus()`);
     if (zoom === 1) {
       const capture = await call('Page.captureScreenshot', { format: 'png' });
@@ -2005,12 +2012,13 @@ try {
   assert.equal(await evaluate(`document.activeElement === ${usageDialog}`), true);
   await usageShot('ready');
   await call('Emulation.setDeviceMetricsOverride', { width: 620, height: 461, deviceScaleFactor: 1.3, mobile: false });
-  await until(() => evaluate(`innerWidth === 620`));
-  assert.equal(await evaluate(`(() => {
+  // The viewport can change before the popover's resize listener has committed its new position.
+  await until(() => evaluate(`(() => {
     const panel = ${usageDialog}.getBoundingClientRect();
     const button = ${usageButton}.getBoundingClientRect();
-    return panel.x >= 12 && panel.right <= innerWidth - 12 && panel.y >= 12 && panel.bottom < button.top;
-  })()`), true, 'Usage fits above its trigger at narrow width and 130% zoom');
+    return innerWidth === 620 && panel.x >= 12 && panel.right <= innerWidth - 12
+      && panel.y >= 12 && panel.bottom < button.top;
+  })()`));
   await usageShot('narrow');
   await quickOpenKey('Tab', 'Tab', 9);
   assert.equal(await evaluate(`document.activeElement.getAttribute('aria-label')`), 'Refresh usage');
