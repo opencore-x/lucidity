@@ -44,10 +44,11 @@ export function createUpdateHandler(upgrade: UpgradeWebSocket<WebSocket>, authen
   limits: RelayLimits = relayLimits) {
   return upgrade(async (context) => {
     const deviceGeneration = deviceEpoch();
-    const epoch = credentialEpoch(), deletionEpoch = accountEpoch, setupEpoch = computerSetupEpoch();
+    const key = context.req.header('Authorization')?.replace(/^Bearer /, '');
+    const epoch = credentialEpoch(key), deletionEpoch = accountEpoch;
     limits.admitNetwork(context);
     const user = await authenticate(context);
-    const key = context.req.header('Authorization')?.replace(/^Bearer /, '');
+    const setupEpoch = user ? computerSetupEpoch(user.id) : 0;
     const role = context.req.query('role'), deviceId = context.req.query('device');
     if (user) limits.admitAccount(user.id, `updates:${role === 'supervisor' || role === 'phone' ? role : null}`);
     const doctor = context.req.query('doctor') === '1';
@@ -74,7 +75,7 @@ export function createUpdateHandler(upgrade: UpgradeWebSocket<WebSocket>, authen
     return {
       onOpen(_event, socket) {
         if (deviceGeneration !== deviceEpoch() || !valid || (role === 'supervisor' &&
-            (!paired || computerSetupChanging(user.id) || setupEpoch !== computerSetupEpoch())) || epoch !== credentialEpoch() || deletionEpoch !== accountEpoch) {
+            (!paired || computerSetupChanging(user.id) || setupEpoch !== computerSetupEpoch(user.id))) || epoch !== credentialEpoch(key) || deletionEpoch !== accountEpoch) {
           refuseSocket(socket, 4401, 'Update connection not authorized'); return;
         }
         room = rooms.get(user.id) ?? { phones: new Set() };

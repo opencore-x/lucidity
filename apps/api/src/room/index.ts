@@ -274,12 +274,13 @@ export function createRoomHandler(
   }
   return upgradeWebSocket(async (c) => {
     const deviceGeneration = deviceEpoch();
-    const epoch = credentialEpoch();
+    const credential = c.req.header('Authorization')?.slice(7);
+    const epoch = credentialEpoch(credential);
     const deletionEpoch = accountEpoch;
-    const setupEpoch = computerSetupEpoch();
     limits.admitNetwork(c);
     const user = await authenticate(c);
     const userId = user?.id ?? null; // null → closed in onOpen with a policy code
+    const setupEpoch = userId ? computerSetupEpoch(userId) : 0;
     const role = roleFromQuery(c.req.query('role'));
     if (userId) limits.admitAccount(userId, `room:${role}`);
     // The daemon advertises its machine name (e.g. "Mac Mini") so the phone's
@@ -361,7 +362,7 @@ export function createRoomHandler(
           refuseSocket(ws, 4401, 'unauthorized');
           return;
         }
-        if (!hostAllowed || (role === 'daemon' && (computerSetupChanging(userId) || setupEpoch !== computerSetupEpoch()))) {
+        if (!hostAllowed || (role === 'daemon' && (computerSetupChanging(userId) || setupEpoch !== computerSetupEpoch(userId)))) {
           refuseSocket(ws, 4401, 'Computer connection not authorized');
           return;
         }
@@ -369,12 +370,11 @@ export function createRoomHandler(
           refuseSocket(ws, 4400, 'role query must be "phone" or "daemon"');
           return;
         }
-        const credential = c.req.header('Authorization')?.slice(7);
         if (credential?.startsWith('luc_pc_')) {
           trackCredential(credential, ws.raw);
           // A revocation during authentication requires a fresh handshake. Keep
           // onOpen synchronous so the daemon's immediate hello is never dropped.
-          if (epoch !== credentialEpoch()) {
+          if (epoch !== credentialEpoch(credential)) {
             refuseSocket(ws, 4401, 'Computer disconnected');
             return;
           }
