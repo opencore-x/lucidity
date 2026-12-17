@@ -1,6 +1,6 @@
 import { CodeReplyDraftPreview, SentCodeReplyReference } from '@/components/code/CodeReplyReference';
 import { codeReplyMessageId, quoteCodeSelection, type CodeReplyDraft } from '@/lib/codeMessageReply';
-import { CodeSelectableText, CodeSelectionContext, codeTextSelectionPrototype } from './CodeSelectableText';
+import { CodeSelectableText, CodeSelectionContext, shouldSelectCodeText } from './CodeSelectableText';
 import type { ConversationSource } from '@lucidity/shared';
 import type { CodeMessageReply } from '@/hooks/useCodeMessageReply';
 import { formatProviderErrorDetail, providerErrorHint } from '@lucidity/shared';
@@ -1183,7 +1183,7 @@ export function ChatSurface({
   const wideRef = React.useRef(wide);
   wideRef.current = wide;
   const [hideComposer, setComposerHidden] = React.useState(false);
-  const directSelection = codeTextSelectionPrototype && feature === 'code' && !readOnly;
+  const directSelection = shouldSelectCodeText(feature, readOnly);
   const composerHidden = !directSelection && !wide && hideComposer;
   const showComposer = React.useCallback(() => setComposerHidden(false), []);
   // The session fabs slide fully off the right edge while the transcript is being actively

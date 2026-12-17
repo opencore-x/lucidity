@@ -13,9 +13,20 @@ globalThis.IS_REACT_ACT_ENVIRONMENT = true;
 // Keep the real Markdown parser and both production renderers; replace only native
 // view/module boundaries so these regressions can run without a simulator.
 const stubs = {
-  'react-native': `export const Text='Text', View='View', ScrollView='ScrollView', Platform={OS:'ios'};
+  'react-native': `export const Text='Text', View='View', ScrollView='ScrollView', Platform=globalThis.fixturePlatform;
     export const StyleSheet={create:s=>s,hairlineWidth:1}, Linking={openURL:async()=>{}};`,
-  'expo': `export const requireNativeView=()=> 'SelectableText';`,
+  'expo': `export const requireOptionalNativeModule = name => {
+      if (name !== 'ComposerKeyboard') throw Error('Unexpected native module');
+      return globalThis.fixtureKeyboard;
+    };
+    export const requireNativeView = (module, view) => {
+      if (module !== 'ComposerKeyboard' || view !== 'CodeSelectableTextView' ||
+          globalThis.fixturePlatform.OS !== 'ios' || globalThis.fixturePlatform.isPad ||
+          globalThis.fixtureKeyboard?.supportsCodeTextSelection !== true) {
+        throw Error('A native view was requested on an unsupported binary');
+      }
+      return 'SelectableText';
+    };`,
   '@expo/ui/swift-ui': `export const Text='Text', VStack='VStack', HStack='HStack', Divider='Divider', ScrollView='ScrollView';`,
   '@/lib/ui/modifiers': ['font', 'foregroundStyle', 'background', 'cornerRadius', 'padding', 'frame', 'fixedSize', 'multilineTextAlignment']
     .map(name => `export const ${name}=value=>({name:'${name}',value});`).join('\n'),
@@ -24,10 +35,11 @@ const stubs = {
   '@/lib/theme': `export const COLORS={dark:{foreground:'#eee',mutedForeground:'#aaa'},light:{foreground:'#111',mutedForeground:'#666'}};`,
   '@/lib/androidTheme': `export const ANDROID_ACCENT={dark:'#fff',light:'#000'};`,
 };
-async function renderer(platform) {
+async function renderer(platform, { isPad = false, keyboard = { supportsCodeTextSelection: true } } = {}) {
   const file = `../components/native/MarkdownView${platform === 'android' ? '.android' : ''}.tsx`;
   const result = await build({
     stdin: { contents: `export { MarkdownView } from '${file}';
+      export { shouldSelectCodeText } from '../components/native/CodeSelectableText';
       ${platform === 'ios' ? "export { CodeSelectionContext } from '../components/native/CodeSelectableText';" : ''}`,
       resolveDir: fileURLToPath(new URL('.', import.meta.url)) },
     bundle: true, write: false,
@@ -39,7 +51,7 @@ async function renderer(platform) {
   });
   const module = { exports: {} };
   runInNewContext(result.outputFiles[0].text, { module, exports: module.exports, require, console, URL,
-    process: { env: { EXPO_PUBLIC_CODE_TEXT_SELECTION: '1' } } });
+    fixturePlatform: { OS: platform, isPad }, fixtureKeyboard: keyboard });
   return module.exports;
 }
 function text(node) {
@@ -47,6 +59,22 @@ function text(node) {
   if (Array.isArray(node)) return node.map(text).join(' ');
   return node?.children?.map(text).join(' ') ?? '';
 }
+test('native text selection is scoped to supported writable iPhone Code chats', async () => {
+  const iPhone = await renderer('ios');
+  assert.equal(iPhone.shouldSelectCodeText('code', false), true);
+  assert.equal(iPhone.shouldSelectCodeText('code', true), false);
+  assert.equal(iPhone.shouldSelectCodeText('ask', false), false);
+  assert.equal(iPhone.shouldSelectCodeText(undefined, false), false);
+  for (const [platform, configuration] of [
+    ['ios', { keyboard: null }],
+    ['ios', { keyboard: {} }],
+    ['ios', { isPad: true }],
+    ['android', {}],
+  ]) {
+    const { shouldSelectCodeText } = await renderer(platform, configuration);
+    assert.equal(shouldSelectCodeText('code', false), false);
+  }
+});
 for (const platform of ['ios', 'android']) {
   const { MarkdownView, CodeSelectionContext } = await renderer(platform);
   async function mount(t, value, dark = false) {

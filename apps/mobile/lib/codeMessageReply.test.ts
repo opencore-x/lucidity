@@ -15,7 +15,7 @@ const source: ConversationSource = {
 };
 const tag: CodeReplyDraft = { scope, source, messageId: 'old:reply', role: 'assistant', excerpt: 'An earlier answer' };
 
-test('the prototype quotes only the selected text without duplicating a restored quote', () => {
+test('selected-text Reply quotes only the selection without duplicating a restored quote', () => {
   assert.equal(quoteCodeSelection('Keep my draft'), 'Keep my draft');
   const selection = 'retry once\n  git status 🧪';
   const payload = '> retry once\n>   git status 🧪\n\nKeep my draft';
