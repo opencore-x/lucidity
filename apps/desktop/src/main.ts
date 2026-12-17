@@ -536,7 +536,7 @@ app.whenReady().then(async () => {
     Menu.setApplicationMenu(Menu.buildFromTemplate(applicationMenu(process.platform,
       command => broadcast({ type: 'command', command }),
       desktopUpdates && (() => {
-        broadcast({ type: 'showAppUpdates' });
+        broadcast({ type: 'appUpdateCheckRequested', state: appUpdateState() });
         checkAppUpdate();
       }),
     )));

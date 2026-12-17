@@ -27,10 +27,10 @@ const publishUpdate = status => {
   appUpdateState = { ...appUpdateState, status };
   for (const response of clients) response.write(`data: ${JSON.stringify({ type: 'appUpdate', state: appUpdateState })}\n\n`);
 };
-const openUpdateDialog = () => {
-  for (const response of clients) response.write(`data: ${JSON.stringify({ type: 'showAppUpdates' })}\n\n`);
+const checkFromUpdateMenu = () => {
+  for (const response of clients) response.write(`data: ${JSON.stringify({ type: 'appUpdateCheckRequested', state: appUpdateState })}\n\n`);
   updateChecks++;
-  publishUpdate({ kind: 'checking' });
+  if (!['ready', 'downloading'].includes(appUpdateState.status.kind)) publishUpdate({ kind: 'checking' });
 };
 let rejectSend = false;
 const daemonSetup = { state: { available: true, running: false }, starts: 0 };
@@ -289,6 +289,8 @@ runFixture: try {
   await until(() => rows.some(t => t.title === 'Plan the desktop release' && t.status === 'completed'));
   await click('[aria-label="Close task"]');
   await checkSettings({ fixture: settings, evaluate, click, text, button, waitFor, until, screenshot, call });
+  await call('Emulation.setDeviceMetricsOverride', { width: 1480, height: 960, deviceScaleFactor: 1, mobile: false });
+  await evaluate(`document.body.style.zoom = ''`);
   await click('.mode-more .popover-trigger'); await button('Settings'); await button('Computer');
   const updateRow = '.setting-row:has(button:is(.quiet-button,.primary-button))';
   const rowStatus = `${updateRow} [role=status]`;
@@ -299,21 +301,65 @@ runFixture: try {
   await button('Check for Updates…');
   await textIs(rowStatus, 'Checking for updates…'); assert.equal(updateChecks, 1);
   publishUpdate({ kind: 'failed' });
-  await textIs(rowStatus, "Couldn't check for updates. Try again later.");
-  await button('Check for Updates…'); await textIs(rowStatus, 'Checking for updates…');
-  publishUpdate({ kind: 'downloading', version: '0.6.0' }); await textIs(rowStatus, 'Downloading version 0.6.0…');
+  await textIs(rowStatus, "Couldn't check for or download an update.");
+  await button('Retry'); await textIs(rowStatus, 'Checking for updates…');
+  publishUpdate({ kind: 'downloading', version: '0.6.0' }); await textIs(rowStatus, 'Downloading version 0.6.0 in the background.');
+  assert.equal(await evaluate("document.querySelector('.app-update-ready, .app-update-status')"), null);
   publishUpdate({ kind: 'ready', version: '0.6.0' }); await textIs(rowStatus, 'Version 0.6.0 is ready. Restart to install.');
+  await waitFor('.settings-page .app-update-ready');
   await screenshot('software-update-settings');
-  await button('Restart to Update'); await until(() => updateRestarts === 1);
   await click('.settings-back'); await until(() => evaluate("!document.querySelector('.settings-page')"));
 
-  openUpdateDialog();
-  const dialogStatus = '.software-update-dialog[open] [role=status]';
-  await textIs(dialogStatus, 'Checking for updates…');
-  publishUpdate({ kind: 'current' }); await textIs(dialogStatus, "You're up to date (0.5.0).");
-  await screenshot('software-update-dialog');
-  await click('.software-update-dialog footer button');
-  await until(() => evaluate("!document.querySelector('.software-update-dialog')"));
+  await mode('Code');
+  if (!await evaluate("Boolean(document.querySelector('.explorer-sidebar'))")) await click(rightToggle);
+  const readyNotice = '.notification-stack-in-sidebar .app-update-ready';
+  await waitFor(readyNotice);
+  assert.match(await evaluate(`document.querySelector('${readyNotice}').innerText`), /Update ready\s+Version 0\.6\.0/);
+  await screenshot('software-update-ready-sidebar');
+  await button('Later');
+  publishUpdate({ kind: 'ready', version: '0.6.0' });
+  await mode('Tasks'); await mode('Code');
+  assert.equal(await evaluate("document.querySelector('.app-update-ready, .app-update-status, .software-update-dialog')"), null);
+  assert.equal(updateRestarts, 0);
+  checkFromUpdateMenu(); await waitFor(readyNotice);
+  await button('Later');
+  publishUpdate({ kind: 'downloading', version: '0.7.0' });
+  checkFromUpdateMenu();
+  const manualStatus = '.app-update-status .inline-notice-text';
+  await textIs(manualStatus, 'Downloading version 0.7.0 in the background.');
+  await screenshot('software-update-manual-download');
+  assert.equal(await evaluate("document.querySelector('dialog[open], .app-update-ready')"), null);
+  publishUpdate({ kind: 'failed' });
+  await textIs(manualStatus, "Couldn't check for or download an update.");
+  await screenshot('software-update-retry');
+  const checksBeforeRetry = updateChecks;
+  await button('Retry'); await textIs(manualStatus, 'Checking for updates…');
+  assert.equal(updateChecks, checksBeforeRetry + 1);
+  publishUpdate({ kind: 'current' }); await textIs(manualStatus, "You're up to date (0.5.0).");
+  await click('[aria-label="Dismiss update status"]');
+  await until(() => evaluate("!document.querySelector('.app-update-status')"));
+  // A narrower layout viewport models native page zoom without scaling the workbench past its viewport height.
+  await call('Emulation.setDeviceMetricsOverride', { width: 770, height: 500, deviceScaleFactor: 1.3, mobile: false });
+  await evaluate(`document.querySelector('.composer-editor').focus()`);
+  publishUpdate({ kind: 'ready', version: '0.7.0' });
+  await waitFor(readyNotice);
+  assert.equal(await evaluate(`document.activeElement.matches('.composer-editor')`), true);
+  await screenshot('software-update-ready-sidebar-narrow');
+  const noticeLayout = await evaluate(`(() => {
+    const notice = document.querySelector('${readyNotice}'), bounds = notice.getBoundingClientRect();
+    return { viewport: [innerWidth, innerHeight], bounds: bounds.toJSON(),
+      actions: [...notice.querySelectorAll('button')].map(button => button.getBoundingClientRect().toJSON()) };
+  })()`);
+  const { bounds, viewport, actions } = noticeLayout;
+  assert.ok(bounds.right <= viewport[0] && bounds.bottom <= viewport[1] &&
+    actions.every(action => action.left >= bounds.left && action.right <= bounds.right && action.bottom <= bounds.bottom),
+  `Ready notice and actions fit at higher zoom: ${JSON.stringify(noticeLayout)}`);
+  await button('Restart to update'); await until(() => updateRestarts === 1);
+  publishUpdate({ kind: 'install-failed' });
+  await textIs(manualStatus, "Couldn't restart to update.");
+  await click('[aria-label="Dismiss update status"]');
+  publishUpdate({ kind: 'current' });
+  assert.equal(await evaluate(`document.querySelector('.composer-editor').getAttribute('data-draft')`), 'Keep this Code draft');
 
   for (const [width, height, zoom] of [[1480, 960, 1], [1000, 650, 1.3]]) {
     await call('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: false }); await evaluate(`document.body.style.zoom = ${zoom}`);
