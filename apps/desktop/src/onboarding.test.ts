@@ -1,42 +1,48 @@
-import test from 'node:test';
 import assert from 'node:assert/strict';
-import { needsOnboarding, onboardingChoice, onboardingComputer } from './onboarding.js';
-import type { ConnectionView } from './protocol.js';
+import { test } from 'node:test';
+import type { ComputerSetupInfo, ConnectionView } from './protocol.js';
+import { canChangePairing, keepsDesktopOpen, migrateDesktopPairing, readPairing, readyComputer, sameComputerName, verifiedLocalComputer } from './onboarding.js';
 
-test('onboarding completion and migration stay scoped to the signed-in account', () => {
-  const values = new Map<string, string>();
-  const storage = { getItem: (key: string) => values.get(key) ?? null };
-  assert.equal(needsOnboarding('new', storage), true);
-  for (const key of ['desktop-onboarding', 'desktop-mode', 'handle-offered']) {
-    values.clear(); values.set(`${key}:existing`, key === 'desktop-onboarding' ? 'done' : 'code');
-    assert.equal(needsOnboarding('existing', storage), false);
-    assert.equal(needsOnboarding('new', storage), true);
-  }
-  assert.equal(needsOnboarding('new', { getItem() { throw Error('storage unavailable'); } }), true);
+const computer = { id: 'paired-computer', name: 'Example PC', pairedAt: '2026-12-17T10:00:00Z', lastSeenAt: '2026-12-17T12:00:00Z' };
+const online = { auth: 'signed-in', connected: true, workReady: true,
+  presence: { daemonConnected: true, computer } } as ConnectionView;
+const info: ComputerSetupInfo = { computerId: computer.id, localName: 'Example PC', platform: 'win32', status: 'idle' };
+const storage = (values: Record<string, string> = {}) => ({ getItem: (key: string) => values[key] ?? null });
+
+test('a legacy completion or skip upgrades only once the real pairing is healthy', () => {
+  const previous = storage({ 'desktop-onboarding:owner': 'done', 'desktop-mode:owner': 'code' });
+  assert.equal(readPairing('owner', previous), undefined);
+  assert.equal(migrateDesktopPairing(online, 'owner', previous), computer.id);
+  assert.equal(migrateDesktopPairing({ ...online, connected: false }, 'owner', previous), undefined);
+  assert.equal(migrateDesktopPairing({ ...online, presence: { ...online.presence!, computer: null } }, 'owner', previous), undefined);
+  assert.equal(migrateDesktopPairing(online, 'different-account', previous), undefined);
+  assert.equal(migrateDesktopPairing(online, 'owner', storage({ 'desktop-onboarding:owner': 'done', 'desktop-computer-pairing:owner': '' })), undefined);
 });
 
-test('setup only advances for the chosen host with a live compatible connection', () => {
-  const view = { auth: 'signed-in', connected: true, localComputerId: 'local', presence: { computer: { id: 'remote', name: 'Studio PC' }, daemonConnected: true, readOnly: false } } as ConnectionView;
-  assert.equal(onboardingComputer(view, 'local').ready, false);
-  assert.equal(onboardingComputer(view, 'remote').writable, true);
-  for (const patch of [{ connected: false }, { workReady: false }, { presence: null }]) {
-    assert.equal(onboardingComputer({ ...view, ...patch }, 'remote').ready, false);
-  }
-  assert.equal(onboardingComputer({ ...view, presence: { ...view.presence!, readOnly: true } }, 'remote').writable, false);
-  assert.equal(onboardingComputer({ ...view, presence: { ...view.presence!, daemonConnected: false } }, 'remote').ready, false);
-  assert.equal(onboardingComputer({ ...view, workReady: false }, 'remote').online, true);
-  assert.equal(onboardingComputer({ ...view, localComputerId: 'remote' }, 'local').writable, true);
-  assert.equal(onboardingComputer({ ...view, localComputerId: 'remote' }, 'remote').ready, false);
+test('a previous verified pairing survives offline launch and unknown presence', () => {
+  const saved = readPairing('owner', storage({ 'desktop-computer-pairing:owner': computer.id }));
+  assert.equal(keepsDesktopOpen({ ...online, connected: false, presence: null }, saved), true);
+  assert.equal(keepsDesktopOpen({ ...online, presence: null }, saved), true);
+  assert.equal(keepsDesktopOpen({ ...online, presence: { ...online.presence!, computer: null } }, saved), false);
+  assert.equal(keepsDesktopOpen({ ...online, presence: { ...online.presence!, computer: { ...computer, id: 'new' } } }, saved), false);
 });
 
-test('each confirmed pairing state offers one action; an offline paired host remains selectable', () => {
-  const view: ConnectionView = { auth: 'signed-in', connected: true, presence: { type: 'presence' as const, daemonConnected: false, computer: null } };
-  assert.equal(onboardingChoice(view), 'unpaired');
-  for (const patch of [{ connected: false }, { presence: null }, { presence: { type: 'presence' as const, daemonConnected: false } }]) {
-    assert.equal(onboardingChoice({ ...view, ...patch }), undefined);
-  }
-  const paired = { ...view, presence: { type: 'presence' as const, daemonConnected: false, computer: { id: 'remote', name: 'Studio PC', pairedAt: new Date().toISOString(), lastSeenAt: new Date().toISOString() } } };
-  assert.equal(onboardingChoice(paired), 'remote');
-  const local = { ...paired, localComputerId: paired.presence.computer.id };
-  assert.equal(onboardingChoice(local), 'local');
+test('a matching name or editor endpoint never verifies local identity', () => {
+  assert.equal(sameComputerName('example PC', computer.name), true);
+  const stale = { ...online, localComputerId: computer.id };
+  assert.equal(verifiedLocalComputer(stale, { ...info, verifiedLocal: false }), false);
+  assert.equal(verifiedLocalComputer(stale), false);
+  assert.equal(verifiedLocalComputer(online, { ...info, verifiedLocal: true }), true);
+  assert.equal(verifiedLocalComputer(online, { ...info, computerId: 'new', verifiedLocal: true }), false);
+});
+
+test('destructive actions require the current exact pairing and an idle or settled operation', () => {
+  assert.equal(canChangePairing(online, info, computer.id), true);
+  assert.equal(canChangePairing(online, { ...info, status: 'checking' }, computer.id), false);
+  assert.equal(canChangePairing(online, info, 'different'), false);
+  const changed = { ...online, presence: { ...online.presence!, computer: { ...computer, id: 'new' } } };
+  assert.equal(canChangePairing(changed, { ...info, status: 'changed', computerId: 'new' }, computer.id), false);
+  assert.equal(canChangePairing(changed, { ...info, status: 'changed', computerId: 'new' }, 'new'), true);
+  assert.equal(canChangePairing({ ...online, connected: false }, info, computer.id), false);
+  assert.equal(readyComputer({ ...online, workReady: false }), undefined);
 });

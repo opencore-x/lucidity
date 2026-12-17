@@ -1,0 +1,176 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { ComputerSetup } from './computerSetup.js';
+import type { ConnectionView } from './protocol.js';
+import type { LocalIdentity } from './localPairing.js';
+
+const first = '2026-12-16T10:00:00.000Z', next = '2026-12-17T10:00:00.000Z';
+const code = 'B'.repeat(24);
+function fixture(initial: string | null = 'old') {
+  const host = (id: string | null, pairedAt = first) => id ? { id, name: 'PC', pairedAt, lastSeenAt: pairedAt } : null;
+  const view: ConnectionView = { auth: 'signed-in', connected: true, account: { id: 'a', name: 'A', email: 'a@example.com' },
+    presence: { type: 'presence', daemonConnected: false, computer: host(initial) } };
+  const state = {
+    credential: 'desktop', remote: host(initial), local: {} as LocalIdentity,
+    activeWork: false, drop: false, approved: false, owner: 'a', prepared: true, target: 'new',
+    afterBegin: () => {}, afterApproval: () => {}, attempt: 0, offline: false,
+  };
+  const events: string[] = [];
+  const controller = new ComputerSetup({
+    readyTimeoutMs: 0, apiUrl: 'https://api.example.com', credential: () => state.credential, view: () => view,
+    local: { identity: async () => state.local, pendingOwner: async c => c === code && state.approved ? state.owner : undefined,
+      approvedPending: async (user, id) => state.approved && user === state.owner && id === state.target ? code : undefined },
+    refresh: async () => { events.push('refresh'); },
+    setup: { state: async () => ({ available: true, running: false }),
+      async withSession(work) {
+        events.push('prepare');
+        if (!state.prepared) throw Error('corrupt archive');
+        return work(async (route, body) => {
+          events.push(route);
+          if (route === 'begin') {
+            assert.deepEqual(body, { accountId: 'a', replaceConfigHash: state.local.configHash });
+            state.afterBegin();
+            return { code };
+          }
+          if (route === 'poll') return { status: state.approved ? 'approved' : 'pending' };
+          if (route === 'finish') state.local = { id: state.target, owner: state.owner };
+          if (route === 'start-background') {
+            view.presence!.computer = state.remote;
+            view.presence!.daemonConnected = !state.offline;
+          }
+          return { ok: true };
+        });
+      } },
+    fetch: async (url, options) => {
+      const path = new URL(String(url)).pathname;
+      assert.equal(new Headers(options?.headers).get('Authorization'), 'Bearer desktop');
+      assert.equal(options?.redirect, 'error');
+      if (options?.method === 'POST') {
+        const action = path.split('/').at(-1)!;
+        events.push(action);
+        state.attempt++;
+        const input = JSON.parse(String(options.body));
+        assert.deepEqual(input, { expectedComputerId: initial, ...(initial ? { expectedPairedAt: first } : {}),
+          ...(action === 'switch' ? { code } : {}) });
+        state.remote = action === 'switch' ? host(state.target, next) : null;
+        state.approved = action === 'switch';
+        state.afterApproval();
+        if (state.drop) throw Error('no response');
+      }
+      return Response.json(state.remote ? { computerId: state.remote.id, pairedAt: state.remote.pairedAt,
+        activeWork: state.activeWork, sharedCredential: true } : {});
+    },
+  });
+  const change = (disconnect = false) => controller.change(disconnect ? 'disconnectComputer' : 'switchComputer', { expectedComputerId: initial, expectedPairedAt: first });
+  return { controller, view, state, events, change };
+}
+
+test('reading the chooser keeps the payload packed, confirms the exact host and prepares before replacing', async () => {
+  const { controller, state, events, change } = fixture();
+  assert.equal((await change()).status, 'changed');
+  assert.equal((await controller.info()).sharedCredential, true);
+  assert.deepEqual(events, []);
+  state.local = { owner: 'a', configHash: 'hash' };
+  const [result] = await Promise.all([change(), change()]);
+  assert.equal(result.status, 'connected');
+  assert.equal(result.computerId, 'new');
+  assert.deepEqual(events, ['prepare', 'begin', 'poll', 'switch', 'finish', 'start-background', 'refresh']);
+  assert.equal(state.attempt, 1);
+});
+
+test('account changes, stale pairings, busy hosts and damaged payloads leave the original host alone', async () => {
+  for (const reason of ['stale', 'account', 'busy', 'damaged', 'foreign', 'unknown']) {
+    const { controller, state, change } = fixture();
+    await controller.info();
+    if (reason === 'stale') state.remote!.pairedAt = next;
+    if (reason === 'account') state.afterBegin = () => { state.credential = 'other'; };
+    if (reason === 'busy') state.activeWork = true;
+    if (reason === 'damaged') state.prepared = false;
+    if (reason === 'foreign') state.local = { configHash: 'hash', owner: 'b' };
+    if (reason === 'unknown') state.local = { configHash: 'hash' };
+    assert.match((await change()).status, /failed|changed/);
+    assert.equal(state.attempt, 0, reason);
+  }
+});
+
+test('a lost switch response is reconciled via the exact approval without a second mutation', async () => {
+  const { controller, state, change } = fixture();
+  await controller.info();
+  state.drop = true;
+  assert.equal((await change()).status, 'connected');
+  assert.equal(state.attempt, 1);
+});
+
+test('a pending credential for another user can never finish local setup', async () => {
+  const { controller, state, events, change } = fixture();
+  await controller.info();
+  state.afterApproval = () => { state.owner = 'b'; };
+  assert.equal((await change()).status, 'changed');
+  assert.equal(events.includes('finish'), false);
+});
+
+test('disconnect only removes the confirmed pairing and checks uncertain results', async () => {
+  const { controller, state, change, events } = fixture();
+  await controller.info();
+  state.drop = true;
+  assert.equal((await change(true)).status, 'checking');
+  assert.equal((await controller.info()).status, 'disconnected');
+  assert.deepEqual(events, ['disconnect']);
+});
+
+test('first setup pairs locally, verified repair reuses credentials and unverified repair fails closed', async () => {
+  const fresh = fixture(null);
+  await fresh.controller.start();
+  assert.equal(fresh.state.attempt, 1);
+  const existing = fixture();
+  await assert.rejects(existing.controller.start());
+  existing.state.local = { id: 'old', owner: 'a' };
+  await existing.controller.start();
+  assert.deepEqual(existing.events, ['prepare', 'start-background', 'refresh']);
+});
+
+test('remote use and offline events never start a local installer, verified migration runs once', async () => {
+  const { controller, state, view, events } = fixture();
+  view.connected = false;
+  controller.onConnection();
+  view.connected = true;
+  state.local = { id: 'old', owner: 'a' };
+  controller.onConnection();
+  controller.onConnection();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(events, ['prepare', 'start-background', 'refresh']);
+  const other = fixture();
+  other.controller.onConnection();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(other.events, []);
+});
+
+test('a restart finishes an approved local pairing without switching a second time', async () => {
+  const { state, controller, events } = fixture('new');
+  state.local = { id: 'new' };
+  state.approved = true;
+  await controller.start();
+  assert.deepEqual(events, ['prepare', 'finish', 'start-background', 'refresh']);
+});
+
+test('service registration alone does not mark a switch connected', async () => {
+  const { state, controller, change } = fixture();
+  state.offline = true;
+  await controller.info();
+  const result = await change();
+  assert.equal(result.status, 'failed');
+  assert.match(result.message ?? '', /not connected/);
+  assert.equal(state.attempt, 1);
+});
+
+test('a refreshed status cannot authorize a confirmation opened before a same-ID re-pair', async () => {
+  for (const disconnect of [true, false]) {
+    const { controller, change, state, view } = fixture();
+    await controller.info();
+    state.remote!.pairedAt = next;
+    view.presence!.computer!.pairedAt = next;
+    await controller.info();
+    assert.equal((await change(disconnect)).status, 'changed');
+    assert.equal(state.attempt, 0);
+  }
+});

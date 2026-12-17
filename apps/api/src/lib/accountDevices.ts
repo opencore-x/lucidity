@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { accountDevices, users, computerCredentials, apiKeys, quickCaptureCredentials, watchCaptureCredentials, codingActivities, reminderDevices, eq, and, isNull, sql } from '@lucidity/db';
+import { accountDevices, users, computerCredentials, computers, apiKeys, quickCaptureCredentials, watchCaptureCredentials, codingActivities, reminderDevices, eq, and, isNull, sql } from '@lucidity/db';
 import { uuidv7 } from 'uuidv7';
 import {
   availableDeviceName, DEVICE_INSTALLATION_PROOF_HEADER, DEVICE_LOCAL_COMPUTER_PROOF_HEADER,
@@ -11,6 +11,7 @@ import { type DevicePrincipal } from './devicePrincipal.js';
 import { notFoundError, createError } from './errors.js';
 import { disconnectDevice } from '../room/deviceSockets.js';
 import { disconnectCredential } from '../room/credentialSockets.js';
+import { boundComputer, readComputerRecord } from './computerHostAuth.js';
 
 type DeviceRow = typeof accountDevices.$inferSelect;
 type Proofs = { installation?: string; localComputer?: string };
@@ -165,6 +166,13 @@ export async function removeAccountDevice(userId: string, id: string) {
     }
     if (row.authKind === 'credential') await db.delete(computerCredentials).where(and(eq(computerCredentials.userId, userId), eq(computerCredentials.keyHash, row.principal)));
     if (row.authKind === 'api-key') await db.delete(apiKeys).where(and(eq(apiKeys.userId, userId), eq(apiKeys.keyHash, row.principal)));
+    if (row.role === 'computer') {
+      const current = await readComputerRecord(userId);
+      if (current?.id && (current.keyHash === row.principal ||
+          (!current.keyHash && current.id === row.installationId && !await boundComputer(current)))) {
+        await db.update(computers).set({ setupManaged: true, keyHash: null }).where(eq(computers.userId, userId));
+      }
+    }
   });
   disconnectDevice(row.principal);
   if (row.authKind === 'credential') disconnectCredential(row.principal);

@@ -1,13 +1,14 @@
 import { useEffect, useRef, useState } from 'react';
-import { Monitor, Smartphone, Tablet, Pencil, LogIn, Settings, ChevronsUpDown, LogOut } from 'lucide-react';
+import { LoaderCircle, Monitor, Smartphone, Tablet, Pencil, LogIn, Settings, ChevronsUpDown, LogOut } from 'lucide-react';
 import type { ConnectionView } from '../src/protocol';
 import { api, errorText } from './api';
 import { Popover } from './Popover';
 
 const initial: ConnectionView = { auth: 'signed-out', connected: false, presence: null };
-export function ConnectionBar({ compact = false, profile, onSettings }: {
+export function ConnectionBar({ compact = false, profile, reconnecting, onSettings }: {
   compact?: boolean;
   profile?: boolean;
+  reconnecting?: boolean;
   onSettings?: () => void;
 }) {
   const [view, setView] = useState(initial);
@@ -95,7 +96,7 @@ export function ConnectionBar({ compact = false, profile, onSettings }: {
     </>}</Popover>;
   }
   if (!compact) return controls;
-  const attention = !!message || !view.connected || !view.presence?.daemonConnected || view.presence.readOnly;
+  const attention = view.connected && !!view.presence?.daemonConnected && (!!message || view.presence.readOnly);
   const devices = view.presence?.devices ?? [];
   const ownId = view.device?.id ?? view.presence?.deviceId;
   const roster = view.device && !devices.some(device => device.id === ownId)
@@ -115,7 +116,8 @@ export function ConnectionBar({ compact = false, profile, onSettings }: {
     finally { setBusy(false); }
   };
   return <Popover label="Connected computer" className={`computer-badge${attention ? ' connection-attention' : ''}${moved ? ' control-moved' : ''}`}
-    trigger={<><span className="computer-badge-icon"><ActiveIcon size={15} aria-hidden="true" /></span><span className="computer-badge-name">{activeName ?? computer}</span>
+    trigger={<><span className="computer-badge-icon">{reconnecting ? <LoaderCircle className="computer-reconnecting-icon" size={15} aria-hidden="true" /> : <ActiveIcon size={15} aria-hidden="true" />}</span><span className="computer-badge-name">{activeName ?? computer}</span>
+      <span className="computer-reconnecting" role="status">{reconnecting ? 'Reconnecting…' : ''}</span>
       <span className="sr-only" role="status">{moved ? 'Control moved here' : remoteControl ? `${view.presence?.automaticControl ? 'Active on' : 'Controlled from'} ${controller?.name ?? 'another device'}` : ''}</span></>}>
     {close => <div className="computer-devices" aria-label={title} ref={deviceMenu}>
       <div className="device-menu-heading"><span>Devices</span>

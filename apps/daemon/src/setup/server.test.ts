@@ -1,5 +1,6 @@
 import { it } from 'node:test';
 import assert from 'node:assert/strict';
+import { createHash, randomUUID } from 'node:crypto';
 import {
   mkdtempSync,
   readFileSync,
@@ -17,6 +18,101 @@ import {
   writeNewSetupConfig,
 } from './server.js';
 import { setupScript } from './page.js';
+
+it('desktop re-pair binds an account and computer and only replaces the verified credential', async t => {
+  const directory = mkdtempSync(join(tmpdir(), 'lucidity-setup-reconnect-'));
+  const path = join(directory, 'config.json');
+  const pendingPath = join(directory, 'setup-pending.json');
+  const apiUrl = 'https://setup.example';
+  const accountId = randomUUID();
+  const installedId = randomUUID();
+  const original = { apiUrl, apiKey: 'luc_original', machineName: 'Office PC',
+    chatProvider: 'codex', scheduledWork: true, repos: [{ id: 'private', path: '/test' }], unknown: null };
+  const raw = JSON.stringify(original) + '\n';
+  const hash = createHash('sha256').update(raw).digest('hex');
+  writeFileSync(path, raw);
+  writeFileSync(join(directory, 'computer-id'), installedId);
+  let beginCount = 0;
+  let poll: 'approved' | 'pending' | 'offline' = 'pending';
+  let serviceStarts = 0;
+  const options = {
+    directory, apiUrl, app: true, background: { install: async () => { serviceStarts++; } },
+    providers: async () => { assert.fail('Re-pair should skip provider inspection'); },
+    fetch: async (_input: unknown, init?: RequestInit) => {
+      if (String(_input).endsWith('/begin')) {
+        beginCount++;
+        const body = JSON.parse(String(init?.body));
+        assert.deepEqual(body.setup, { accountId, computerId: installedId });
+        assert.equal(body.name, original.machineName);
+        assert.match(body.secretHash, /^[a-f0-9]{64}$/);
+        assert.match(body.keyHash, /^[a-f0-9]{64}$/);
+        return Response.json({ id: randomUUID(), code: 'ABCDEF012345ABCDEF012345',
+          expiresAt: new Date(Date.now() + 60_000).toISOString() });
+      }
+      assert.ok(String(_input).endsWith('/poll'));
+      if (poll === 'offline') throw new Error('Fixture network unavailable');
+      return Response.json({ status: poll });
+    },
+  };
+  let setup = await createSetupServer({ ...options, app: false });
+  const close = async () => {
+    setup.server.closeAllConnections();
+    await new Promise<void>(resolve => setup.server.close(() => resolve()));
+  };
+  t.after(async () => { await close(); rmSync(directory, { recursive: true, force: true }); });
+  const call = (action: string, body: unknown = {}) => fetch(`${setup.origin}/api/${action}`, {
+    method: 'POST', headers: { Origin: setup.origin, 'Content-Type': 'application/json',
+      'X-Setup-Token': setup.token }, body: JSON.stringify(body),
+  });
+  const request = { replaceConfigHash: hash, accountId };
+  assert.equal((await call('begin', request)).status, 400);
+  assert.equal(beginCount, 0);
+  await close();
+
+  setup = await createSetupServer(options);
+  assert.equal((await call('begin', { accountId })).status, 400);
+  assert.equal((await call('begin', { replaceConfigHash: hash })).status, 400);
+  assert.equal((await call('begin', { ...request, replaceConfigHash: '0'.repeat(64) })).status, 400);
+  assert.equal((await call('begin', request)).status, 200);
+  assert.equal((await call('finish')).status, 400);
+  assert.equal((await call('start-background')).status, 400);
+  assert.equal(serviceStarts, 0);
+  assert.equal(readFileSync(path, 'utf8'), raw);
+  await close();
+
+  setup = await createSetupServer(options);
+  const recovered = await (await call('state')).json();
+  assert.equal(recovered.accountId, accountId);
+  assert.equal(recovered.code, 'ABCDEF012345ABCDEF012345');
+  assert.equal((await call('begin', { ...request, accountId: randomUUID(), restart: true })).status, 400);
+  assert.equal((await call('begin', request)).status, 200);
+  assert.equal(beginCount, 1);
+  poll = 'offline';
+  assert.equal((await call('finish')).status, 400);
+  assert.ok(existsSync(pendingPath));
+  poll = 'approved';
+  writeFileSync(path, raw.trim());
+  assert.equal((await call('finish')).status, 400);
+  assert.equal(readFileSync(path, 'utf8'), raw.trim());
+  assert.ok(existsSync(pendingPath));
+  writeFileSync(path, raw);
+  const receipt = readFileSync(pendingPath);
+  const finish = await call('finish', { provider: 'claude', tasks: false, clients: ['codex'] });
+  assert.deepEqual(await finish.json(), { ok: true, clients: [], backgroundPending: true });
+  const { apiKey, ...settings } = JSON.parse(readFileSync(path, 'utf8'));
+  assert.match(apiKey, /^luc_pc_[a-f0-9]{64}$/);
+  const { apiKey: _old, ...expected } = original;
+  assert.deepEqual(settings, expected);
+  assert.equal(readFileSync(join(directory, 'computer-id'), 'utf8'), installedId);
+  assert.equal(existsSync(pendingPath), false);
+  await close();
+  writeFileSync(pendingPath, receipt);
+  setup = await createSetupServer(options);
+  assert.equal((await (await call('state')).json()).code, undefined);
+  assert.equal(existsSync(pendingPath), false);
+  assert.equal((await call('start-background')).status, 200);
+  assert.equal(serviceStarts, 1);
+});
 
 it('accepts only HTTPS or explicit loopback API origins', () => {
   assert.equal(
@@ -419,4 +515,36 @@ it('switches everything on by default and adds Lucidity to every app found', asy
     await new Promise<void>(resolve => setup.server.close(() => resolve()));
     rmSync(dir, { recursive: true, force: true });
   }
+});
+
+it('recovers an approved switch after expiry without cancelling it or trusting a foreign account', async t => {
+  const directory = mkdtempSync(join(tmpdir(), 'lucidity-expired-switch-'));
+  const apiUrl = 'https://api.lucidity.build';
+  const accountId = randomUUID(), computerId = randomUUID();
+  const raw = JSON.stringify({ apiUrl: 'https://api.lucidity.my', apiKey: 'luc_old', repos: ['existing'] });
+  const replaceConfigHash = createHash('sha256').update(raw).digest('hex');
+  const receipt = { id: randomUUID(), code: 'A'.repeat(24), secret: 'b'.repeat(64), key: 'luc_pc_' + 'c'.repeat(64),
+    name: 'My PC', apiUrl, expiresAt: new Date(0).toISOString(), setup: { accountId, computerId }, replaceConfigHash };
+  writeFileSync(join(directory, 'computer-id'), computerId);
+  writeFileSync(join(directory, 'config.json'), raw);
+  writeFileSync(join(directory, 'setup-pending.json'), JSON.stringify(receipt));
+  let owner = randomUUID();
+  const calls: string[] = [];
+  const setup = await createSetupServer({ directory, app: true, apiUrl, fetch: async (url, options) => {
+    calls.push(String(url));
+    assert.equal(new Headers(options?.headers).get('Authorization'), 'Bearer ' + receipt.key);
+    return Response.json({ id: owner });
+  } });
+  t.after(() => { setup.server.closeAllConnections(); setup.server.close(); rmSync(directory, { recursive: true, force: true }); });
+  const call = (action: string, body: unknown = {}) => fetch(setup.origin + '/api/' + action, {
+    method: 'POST', headers: { Origin: setup.origin, 'Content-Type': 'application/json', 'X-Setup-Token': setup.token },
+    body: JSON.stringify(body),
+  });
+  assert.equal((await call('begin', { accountId, replaceConfigHash })).status, 400);
+  assert.equal((await call('finish')).status, 400);
+  assert.equal(readFileSync(join(directory, 'config.json'), 'utf8'), raw);
+  owner = accountId;
+  assert.equal((await call('finish')).status, 200);
+  assert.deepEqual(JSON.parse(readFileSync(join(directory, 'config.json'), 'utf8')), { ...JSON.parse(raw), apiKey: receipt.key });
+  assert.deepEqual(calls, Array(3).fill(apiUrl + '/api/users/me'));
 });

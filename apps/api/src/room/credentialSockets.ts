@@ -1,9 +1,11 @@
 import { createHash } from 'node:crypto';
 import type { WebSocket } from 'ws';
 
-let epoch = 0;
-export function credentialEpoch() {
-  return epoch;
+const epochs = new Map<string, number>();
+export function credentialEpoch(rawKey: string | undefined) {
+  return rawKey?.startsWith('luc_pc_')
+    ? epochs.get(createHash('sha256').update(rawKey).digest('hex')) ?? 0
+    : 0;
 }
 
 const sockets = new Map<string, Set<WebSocket>>();
@@ -22,7 +24,7 @@ export function trackCredential(
   });
 }
 export function disconnectCredential(hash: string) {
-  epoch++;
+  epochs.set(hash, (epochs.get(hash) ?? 0) + 1);
   for (const socket of sockets.get(hash) ?? [])
     socket.close(4401, 'Computer disconnected');
   sockets.delete(hash);

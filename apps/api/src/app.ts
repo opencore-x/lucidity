@@ -32,6 +32,7 @@ import projectMemberRouter from './routes/projectMembers.js';
 import milestoneRouter from './routes/milestones.js';
 import apiKeyRouter from './routes/apiKey.js';
 import { createComputerPairingRouter } from './routes/computerPairing.js';
+import { computerSetupRouter } from './routes/computerSetup.js';
 import computerApprovalRouter from './routes/computerApproval.js';
 import publicInformationRouter from './routes/publicInformation.js';
 import commentRouter from './routes/comments.js';
@@ -128,6 +129,7 @@ export function createApp(options: { commandClient?: DecisionClient; planningCli
   app.route('/api/auth/api-key', apiKeyRouter);
   app.route('/api/sync', syncRouter);
   app.route('/api/auth/computers', createComputerPairingRouter());
+  app.route('/api/computer-setup', computerSetupRouter);
   app.route('/connect-computer', computerApprovalRouter);
   app.route('/early-preview', createEarlyPreviewRouter());
   app.route('/api/tasks', commentRouter); // :taskId/comments/* must be before /:id
