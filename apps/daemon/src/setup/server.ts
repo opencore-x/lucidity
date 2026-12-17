@@ -88,6 +88,9 @@ export function writeNewSetupConfig(
   }
 }
 
+const sameServer = (a: string, b: string) =>
+  a === b || (isHostedApiUrl(a) && isHostedApiUrl(b));
+
 function readPairingConfig(path: string, apiUrl: string) {
   if (!lstatSync(path).isFile()) throw new Error('Expected a regular computer configuration file.');
   const raw = readFileSync(path);
@@ -95,7 +98,7 @@ function readPairingConfig(path: string, apiUrl: string) {
     apiKey: z.string().startsWith('luc_'),
     apiUrl: z.string().optional(),
   }).parse(JSON.parse(raw.toString('utf8')));
-  if (setupApiUrl(config.apiUrl || 'http://localhost:3001') !== apiUrl)
+  if (!sameServer(setupApiUrl(config.apiUrl || 'http://localhost:3001'), apiUrl))
     throw new Error('This computer is configured for a different Lucidity server.');
   return { hash: sha(raw), config };
 }
@@ -225,7 +228,7 @@ export async function createSetupServer(options: SetupOptions = {}) {
       throw new Error(
         'Saved setup is invalid. Your existing configuration has not been changed.',
       );
-    if (parsed.data.apiUrl !== apiUrl)
+    if (!sameServer(parsed.data.apiUrl, apiUrl))
       throw new Error(
         'A connection is pending for a different Lucidity server. Finish or cancel it using that server before starting again.',
       );
@@ -260,6 +263,17 @@ export async function createSetupServer(options: SetupOptions = {}) {
             : 'Lucidity could not be reached. Check your connection and try again.',
       );
     return value;
+  };
+  // A desktop switch may have committed before the short-lived approval
+  // expired. Never cancel a credential on the strength of a local timestamp.
+  const receiptOwner = async (receipt: Pending) => {
+    const response = await (options.fetch ?? fetch)(apiUrl + '/api/users/me', {
+      headers: { Authorization: 'Bearer ' + receipt.key }, redirect: 'error',
+      signal: AbortSignal.timeout(15000),
+    });
+    if (response.status === 401) return;
+    if (!response.ok) throw new Error('Could not verify the saved computer connection.');
+    return z.object({ id: z.uuid() }).parse(await response.json()).id;
   };
   const approvalOrigin = isHostedApiUrl(apiUrl)
     ? PAIRING_WEB_ORIGIN
@@ -395,6 +409,11 @@ export async function createSetupServer(options: SetupOptions = {}) {
             if (saved.hash !== replaceConfigHash)
               throw new Error('Computer configuration changed. Verify it again before reconnecting.');
           }
+          if (options.app && pending && Date.parse(pending.expiresAt) <= Date.now()) {
+            if (await receiptOwner(pending))
+              throw new Error('Finish the approved connection before starting a new one.');
+            removePending();
+          }
           if (pending?.replaceConfigHash && pending.replaceConfigHash !== replaceConfigHash)
             throw new Error('A reconnection is pending for another configuration. Finish or cancel it before starting again.');
           const setup = options.app && accountId
@@ -455,11 +474,10 @@ export async function createSetupServer(options: SetupOptions = {}) {
           if (options.app && (!pending.setup ||
               pending.setup.computerId !== computerId(join(dir, 'computer-id'))))
             throw new Error('This connection does not match the desktop computer. Cancel it before starting again.');
-          const approved = await api('poll', {
-            id: pending.id,
-            secret: pending.secret,
-          });
-          if (approved.status !== 'approved')
+          const approved = options.app && pending.setup && Date.parse(pending.expiresAt) <= Date.now()
+            ? (await receiptOwner(pending)) === pending.setup.accountId
+            : (await api('poll', { id: pending.id, secret: pending.secret })).status === 'approved';
+          if (!approved)
             throw new Error(
               'Approve this computer in your Lucidity account first.',
             );

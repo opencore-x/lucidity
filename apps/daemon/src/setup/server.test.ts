@@ -516,3 +516,35 @@ it('switches everything on by default and adds Lucidity to every app found', asy
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+it('recovers an approved switch after expiry without cancelling it or trusting a foreign account', async t => {
+  const directory = mkdtempSync(join(tmpdir(), 'lucidity-expired-switch-'));
+  const apiUrl = 'https://api.lucidity.build';
+  const accountId = randomUUID(), computerId = randomUUID();
+  const raw = JSON.stringify({ apiUrl: 'https://api.lucidity.my', apiKey: 'luc_old', repos: ['existing'] });
+  const replaceConfigHash = createHash('sha256').update(raw).digest('hex');
+  const receipt = { id: randomUUID(), code: 'A'.repeat(24), secret: 'b'.repeat(64), key: 'luc_pc_' + 'c'.repeat(64),
+    name: 'My PC', apiUrl, expiresAt: new Date(0).toISOString(), setup: { accountId, computerId }, replaceConfigHash };
+  writeFileSync(join(directory, 'computer-id'), computerId);
+  writeFileSync(join(directory, 'config.json'), raw);
+  writeFileSync(join(directory, 'setup-pending.json'), JSON.stringify(receipt));
+  let owner = randomUUID();
+  const calls: string[] = [];
+  const setup = await createSetupServer({ directory, app: true, apiUrl, fetch: async (url, options) => {
+    calls.push(String(url));
+    assert.equal(new Headers(options?.headers).get('Authorization'), 'Bearer ' + receipt.key);
+    return Response.json({ id: owner });
+  } });
+  t.after(() => { setup.server.closeAllConnections(); setup.server.close(); rmSync(directory, { recursive: true, force: true }); });
+  const call = (action: string, body: unknown = {}) => fetch(setup.origin + '/api/' + action, {
+    method: 'POST', headers: { Origin: setup.origin, 'Content-Type': 'application/json', 'X-Setup-Token': setup.token },
+    body: JSON.stringify(body),
+  });
+  assert.equal((await call('begin', { accountId, replaceConfigHash })).status, 400);
+  assert.equal((await call('finish')).status, 400);
+  assert.equal(readFileSync(join(directory, 'config.json'), 'utf8'), raw);
+  owner = accountId;
+  assert.equal((await call('finish')).status, 200);
+  assert.deepEqual(JSON.parse(readFileSync(join(directory, 'config.json'), 'utf8')), { ...JSON.parse(raw), apiKey: receipt.key });
+  assert.deepEqual(calls, Array(3).fill(apiUrl + '/api/users/me'));
+});
