@@ -1,5 +1,29 @@
+import { lstatSync, readFileSync, unwatchFile, watchFile } from 'node:fs';
 import { WorkAdmission } from './admission.js';
 import { attachUpdateControl } from './processControl.js';
+
+/** Managed workers bind account-scoped stores and sockets at boot. A successful
+ * re-pair drains the worker before its supervisor boots it with the new key. */
+export function watchManagedPairing(path: string, credentials: { apiKey: string; apiUrl: string },
+  reconnect: () => void, interval = 1000): () => void {
+  const dispose = () => unwatchFile(path, check);
+  function check() {
+    let next: { apiKey?: unknown; apiUrl?: unknown };
+    try {
+      if (!lstatSync(path).isFile()) return;
+      next = JSON.parse(readFileSync(path, 'utf8'));
+      if (!next || typeof next !== 'object') return;
+    } catch { return; }
+    if (typeof next.apiKey === 'string' && /^luc_pc_[a-f0-9]{64}$/.test(next.apiKey) &&
+        next.apiKey !== credentials.apiKey && (next.apiUrl || 'http://localhost:3001') === credentials.apiUrl) {
+      dispose();
+      reconnect();
+    }
+  }
+  watchFile(path, { interval, persistent: false }, check);
+  check();
+  return dispose;
+}
 
 /** Owns the interval between boot, relay authentication, draining and store closure. */
 export class ManagedDaemonLifecycle {
