@@ -2704,6 +2704,29 @@ test('a first send goes out without asking the computer for a receipt', async ()
   } finally { await f.close(); }
 });
 
+test('a missing receipt from before a reconnect cannot replay a turn accepted in the meantime', async () => {
+  const f = await fixture(true, false, 'canonical-phone-session', false, true);
+  const store = new MemoryDeliveryStore();
+  try {
+    const d = f.desktop('owner', undefined, undefined, store);
+    await until(() => !!d.current() && !d.current().historyLoading);
+    d.client.takeControl(); await until(() => !!d.current().canSend);
+    let stale: (() => void) | undefined;
+    f.holdAcceptance();
+    f.onDeliveryCheck(finish => { stale = () => finish('missing'); });
+    await d.workbench.call('send', { workspaceId: d.current().id, text: 'Check before retrying' });
+    await until(() => !!stale);
+    f.daemonOffline(); await until(() => !!d.current().canQueue);
+    let checked = false;
+    f.onDeliveryCheck(finish => { checked = true; finish('accepted'); });
+    f.daemonOnline(); await until(() => !!d.workbench.snapshot.workReady);
+    stale!();
+    await until(() => checked && !d.current().messages.some(message => message.delivery));
+    assert.equal(f.requests.filter(request => request.kind === 'code').length, 1);
+    assert.deepEqual(await store.list(JSON.stringify(['owner', 'host-one'])), []);
+  } finally { await f.close(); }
+});
+
 test('messages written while the computer is away are saved in order and upload photos at delivery', async () => {
   const f = await fixture(true, false, 'canonical-phone-session', false, true);
   const store = new MemoryDeliveryStore();
@@ -2721,6 +2744,9 @@ test('messages written while the computer is away are saved in order and upload 
     const identity = JSON.stringify(['owner', 'host-one']);
     const saved = await store.list(identity) as any[];
     assert.deepEqual(saved.map(item => item.unsent), [true, true, true]);
+    assert.deepEqual(d.current().queue.map(row => row.id), saved.map(item => item.request.id));
+    assert.equal(d.current().queue[0]?.imageCount, 1);
+    assert.equal(d.current().messages.some(message => message.delivery), false);
     assert.equal(f.requests.some(r => r.kind === 'code' || r.kind === 'file-upload'), false);
     const removed = d.current().queue.find(prompt => prompt.text === 'Removed before it left')!;
     assert.equal(removed.delivery?.removable, true);

@@ -282,6 +282,31 @@ try {
     await until(() => evaluate(`!!document.querySelector('.queued-agent-message[open]')`));
     assert.equal(await evaluate(`document.querySelector('.queued-agent-message-text').textContent`), linked[0].agentHandoff.message);
     console.log('PASS: linked continuations occupy two lines and keyboard expansion shows the full message.');
+    await call('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 });
+    await until(() => evaluate(`!document.querySelector('.queued-agent-message[open]')`));
+    connection.view.presence.runtime = { protocol: 1, features: ['code', 'durable-delivery'],
+      permissions: ['coding'], defaults: { chat: 'claude', code: 'claude' }, providers: {
+        claude: { auth: 'authenticated', allowance: 'unknown' }, codex: { auth: 'authenticated', allowance: 'unknown' },
+      } };
+    workbench.reconcile();
+    connection.view.connected = false;
+    workbench.reconcile();
+    await replaceDraft('Please review the latest changes');
+    await until(() => evaluate(`!document.querySelector('.send-button').disabled`));
+    await evaluate(`document.querySelector('.send-button').click()`);
+    const remove = `document.querySelector('[aria-label="Remove saved message"]')`;
+    await until(() => evaluate(`!!${remove}`));
+    assert.equal(await evaluate(`document.querySelector('.queue-heading-status').textContent`), 'Up next · 3');
+    assert.equal(await evaluate(`document.querySelector('.queue').textContent.includes('reconnect') || !!document.querySelector('.queue .message-delivery')`), false);
+    await replaceDraft('Next draft');
+    await evaluate(`${remove}.focus()`);
+    await captureQueue('queue-offline');
+    await call('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13, text: '\r' });
+    await call('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13 });
+    await until(() => evaluate(`document.querySelectorAll('.queue-message').length === 2`));
+    assert.equal(await evaluate(`document.querySelector('.composer-editor').dataset.draft`), 'Next draft');
+    assert.equal(sent.length, 0);
+    console.log('PASS: offline follow-up sits beside agent replies and keyboard removal preserves the draft.');
     break fixture;
   }
   const eraseDraft = async () => {

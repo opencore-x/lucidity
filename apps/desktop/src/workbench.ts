@@ -331,7 +331,7 @@ export class RemoteWorkbench {
         this.usageReadings.set(provider, { data: reading.data });
     }
     if (ready && view.presence?.runtime) this.knownFeatures = view.presence.runtime.features;
-    for (const delivery of this.deliveries.values()) this.scheduleDelivery(delivery);
+    for (const delivery of this.deliveries.values()) this.scheduleDelivery(delivery, cameOnline && !isShellDelivery(delivery));
     this.publish();
     if (cameOnline) {
       for (const read of this.historyRecovery.values()) read.resume();
@@ -622,15 +622,19 @@ export class RemoteWorkbench {
     }
     this.publish();
   }
-  private scheduleDelivery(item: StoredDelivery) {
+  private scheduleDelivery(item: StoredDelivery, immediate = false) {
     const id = item.request.id;
-    if (this.closed || item.error || this.deliveryTimers.has(id) || item.identity !== this.identity) return;
+    if (this.closed || item.error || item.identity !== this.identity) return;
+    if (this.deliveryTimers.has(id)) {
+      if (!immediate) return;
+      clearTimeout(this.deliveryTimers.get(id));
+    }
     const timer = setTimeout(() => {
       this.deliveryTimers.delete(id);
       // The saved message may have been rewritten since this was scheduled.
       const latest = this.deliveries.get(id);
       if (latest) void this.deliver(latest);
-    }, this.deliveryOptions.retryMs ?? 5000);
+    }, immediate ? 0 : this.deliveryOptions.retryMs ?? 5000);
     timer.unref?.(); this.deliveryTimers.set(id, timer);
   }
   private confirmDelivery(id: string, verified = false) {
@@ -677,6 +681,7 @@ export class RemoteWorkbench {
     this.deliveryBusy.add(id);
     let latest = item;
     const current = () => !this.closed && epoch === this.epoch && this.deliveries.get(id) === latest && this.entries.get(item.workspaceId) === entry;
+    const connection = this.attachmentReconnect;
     const checks = (this.deliveryChecks.get(id) ?? 0) + 1;
     this.deliveryChecks.set(id, checks);
     // Check once more after the last dispatch so a lost acknowledgement can settle the outbox.
@@ -688,7 +693,7 @@ export class RemoteWorkbench {
     try {
       if (!first) {
         const saved = await this.command({ action: 'delivery-status', ...this.scope(entry), requestId: id });
-        if (!current()) return;
+        if (!current() || !this.ready || connection !== this.attachmentReconnect) return;
         const receipt = saved.delivery;
         if (!receipt || receipt.requestId !== id) throw new Error('Missing delivery status');
         if (receipt.state === 'accepted') {
@@ -708,7 +713,11 @@ export class RemoteWorkbench {
         if (receipt.revision !== item.revision) { this.failDelivery(item, 'This conversation changed before the message arrived. Open the current conversation to continue.'); return; }
       }
       if (!this.ready) return;
-      if (this.connection.view.presence?.readOnly !== false || !entry.workspace.writable || this.archiving.has(entry)) {
+      if (this.connection.view.presence?.readOnly !== false) {
+        this.deliveryChecks.set(id, checks - 1);
+        return;
+      }
+      if (!entry.workspace.writable || this.archiving.has(entry)) {
         if (lastCheck) this.failDelivery(item, 'This conversation can’t send right now. Your message is saved here.');
         return;
       }
@@ -733,11 +742,14 @@ export class RemoteWorkbench {
       this.connection.client!.watchTurn(id, 0, false); this.watches.add(id);
       this.connection.client!.send(latest.request);
     } catch (error) {
-      if (current() && this.ready && lastCheck)
+      if (current() && this.ready && connection === this.attachmentReconnect && lastCheck)
         this.failDelivery(latest, item.unsent && error instanceof Error ? `${error.message} Your message is saved here.` : unconfirmed);
     } finally {
       this.deliveryBusy.delete(id);
-      if (current()) this.scheduleDelivery(latest);
+      if (current()) {
+        if (!this.ready || connection !== this.attachmentReconnect) this.deliveryChecks.delete(id);
+        this.scheduleDelivery(latest, this.ready && connection !== this.attachmentReconnect);
+      }
       this.publish();
     }
   }
@@ -1412,7 +1424,7 @@ export class RemoteWorkbench {
       ...(supports('durable-delivery') ? { expectedConversationRevision: entry.revision ?? '0' } : {}),
       afterRequestId: recovery ? undefined : previous?.requestId, ...(provider ? { provider, handoff } : {}),
       ...(recovery ? { recoveryOf: interrupted, recoveryReviewId: recovery.reviewId } : {}) };
-    const submittedWhileIdle = !!recovery || (!previous && view.queue.length === 0 && !view.queuePaused);
+    const submittedWhileIdle = !queue && (!!recovery || (!previous && view.queue.length === 0 && !view.queuePaused));
     entry.runs.set(id, { requestId: id, prompt: text, replyTo, images, imageCount: images?.length, imageOnly, frames: [], terminated: false, submittedWhileIdle, localDraft: true,
       ...(hasFiles ? { files, uploadedDocuments, fileNames: [...(files?.map(file => file.name) ?? []), ...(uploadedDocuments?.map(file => file.name) ?? [])] } : {}),
       ...(handoff && provider ? { handoff: { from, to: provider } } : {}) });

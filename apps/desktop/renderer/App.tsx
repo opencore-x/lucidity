@@ -443,7 +443,7 @@ export function App({ accountId, computerId, connection, active = true, modeSwit
   const selectedWorkspace = cached ? ui.activeWorkspace ?? savedSnapshot?.activeId : snapshot?.activeId;
   const ws = sidebarWorkspaces.find(w => w.id === selectedWorkspace) || sidebarWorkspaces.find(w => w.opened !== false);
   const wsId = ws?.id;
-  const canCompose = (!away && !!ws?.canSend) || (connection?.connected !== false && !!ws?.canQueue);
+  const canCompose = (!away && !!ws?.canSend) || (!cached && !!ws?.canQueue);
   const desktopNavigation = ready && snapshot?.desktopNavigation?.accountId === accountId
     ? JSON.stringify({ ...snapshot.desktopNavigation, openRepos: orderedIds([...new Set(sidebarWorkspaces
       .filter(item => item.repoId && (item.opened !== false || item.id === wsId))
