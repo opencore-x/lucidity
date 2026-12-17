@@ -21,6 +21,6 @@
 }
 @media (max-width:550px) {
   .titlebar-sidebar:has(.mode-switcher) { padding-right:4px; }
-  .titlebar:has(.mode-switcher) .window-actions { gap:4px; padding-right:6px; }
+  .titlebar:has(.mode-switcher) .window-actions { gap:3px; padding-right:6px; }
   .mode-switcher button { gap:4px; padding-inline:5px; }
 }
