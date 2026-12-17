@@ -40,7 +40,8 @@ export function DesktopEntry({ connection }: { connection: ConnectionView }) {
 export function Onboarding({ connection, onChoose, onFinish }: { connection: ConnectionView; onChoose: () => void; onFinish: (id: string) => void }) {
   const paired = connection.presence?.computer;
   const [selected, setSelected] = useState<string>();
-  const [confirm, setConfirm] = useState<string>();
+  const [target, setConfirm] = useState<{ id: string; pairedAt: string }>();
+  const confirm = target?.id;
   const [switched, setSwitched] = useState<string>();
   const [local, setLocal] = useState<DaemonSetupState>();
   const [restoring, setRestoring] = useState(false);
@@ -54,7 +55,7 @@ export function Onboarding({ connection, onChoose, onFinish }: { connection: Con
   const active = useRef(true);
   const heading = useRef<HTMLHeadingElement>(null);
   const current = useRef(connection); current.current = connection;
-  const pairing = useComputerPairing(connection.connected, `${paired?.id ?? ''}:${connection.presence?.daemonConnected}`, result => {
+  const pairing = useComputerPairing(connection.connected, `${paired?.id ?? ''}:${paired?.pairedAt ?? ''}:${connection.presence?.daemonConnected}`, result => {
     if (result.status === 'connected' && result.computerId && result.computerId !== confirm && result.verifiedLocal) {
       setSwitched(result.computerId); setConfirm(undefined);
     }
@@ -124,12 +125,12 @@ export function Onboarding({ connection, onChoose, onFinish }: { connection: Con
     const unsubscribe = api.subscribe(event => { if (event.type === 'prepareClose') void api.request('confirmClose', { saved: true }); });
     return () => { active.current = false; unsubscribe(); };
   }, []);
-  const stale = !!confirm && connection.connected && paired !== undefined && paired?.id !== confirm;
+  const stale = !!confirm && connection.connected && paired !== undefined && (paired?.id !== confirm || paired?.pairedAt !== target?.pairedAt);
   const launch = () => {
     if (!connection.connected || !info) return;
     onChoose();
     setReviewChanged(false);
-    if (paired) { if (canChangePairing(connection, info, paired.id)) setConfirm(paired.id); }
+    if (paired) { if (canChangePairing(connection, info, paired.id)) setConfirm(paired); }
     else if (paired === null) void start();
   };
   const oldConnection = !!paired && paired.id === confirm ? paired : undefined;
@@ -173,7 +174,7 @@ export function Onboarding({ connection, onChoose, onFinish }: { connection: Con
             {info?.status === 'failed' && <p role="alert">{info.message || 'Couldn’t verify the new connection. Check your internet connection and try again.'}</p>}
             <div className="onboarding-actions"><button autoFocus className="quiet-button" onClick={clearChoice}>Cancel</button>
               <button className="danger-button" disabled={needsSignIn || info?.activeWork || !canChangePairing(connection, info, oldConnection.id)}
-                onClick={() => void pairing.change('switchComputer', oldConnection.id)}>{info?.status === 'failed' ? 'Try again' : 'Disconnect and switch'}</button></div>
+                onClick={() => void pairing.change('switchComputer', oldConnection.id, oldConnection.pairedAt)}>{info?.status === 'failed' ? 'Try again' : 'Disconnect and switch'}</button></div>
           </> : incompatible ? <><p className="onboarding-lead">{connection.message || 'An update is required to connect.'}</p><SoftwareUpdateSetting /></>
           : willWait ? <><ComputerRow name={paired!.name} detail={lastOnline} />
             <p role="status">Lucidity will reconnect automatically when this computer is back online.</p>

@@ -4,8 +4,8 @@ import assert from 'node:assert/strict';
 export async function checkOnboarding({ call, evaluate, button, waitFor, until, screenshot, connection, settings, daemonSetup, pairing }) {
   const heading = label => until(() => evaluate(`document.querySelector('.onboarding-content h2')?.textContent.trim() === ${JSON.stringify(label)}`));
   const hasText = text => until(() => evaluate(`document.body.innerText.includes(${JSON.stringify(text)})`));
-  const studio = { id: 'fixture-computer', name: 'Studio Mac', lastSeenAt: '2026-12-02T12:00:00Z' };
-  const laptop = { id: 'fixture-laptop', name: 'NORTH-LAPTOP' };
+  const studio = { pairedAt: '2026-12-02T12:00:00.000Z', id: 'fixture-computer', name: 'Studio Mac', lastSeenAt: '2026-12-02T12:00:00Z' };
+  const laptop = { pairedAt: '2026-12-01T12:00:00.000Z', id: 'fixture-laptop', name: 'NORTH-LAPTOP' };
   await waitFor('.onboarding');
   await heading('Set up this computer');
   assert.equal(await evaluate(`!!document.querySelector('.handle-dialog')`), false);
@@ -42,6 +42,14 @@ export async function checkOnboarding({ call, evaluate, button, waitFor, until, 
   assert.notEqual(await evaluate(`getComputedStyle(document.querySelector('.onboarding-actions .danger-button')).backgroundColor`), 'rgba(0, 0, 0, 0)');
   await screenshot('onboarding-switch-confirmation');
   await button('Cancel');
+  assert.deepEqual(pairing.switches, []);
+
+  await heading('Choose a computer');
+  await evaluate(`document.querySelector('.onboarding-options button:first-child').click()`);
+  await heading('Disconnect Studio Mac?');
+  settings.update({ computer: { ...studio, pairedAt: '2026-12-12T12:00:00.000Z' } });
+  await heading('The paired computer changed');
+  await button('Review connection');
   assert.deepEqual(pairing.switches, []);
 
   // A stale editor endpoint and matching name are insufficient to restore the old Windows pairing.

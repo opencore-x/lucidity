@@ -127,13 +127,13 @@ test('Desktop, loopback daemon and PostgreSQL API recover a lost switch response
   await a.start();
   const initial = await b.info();
   assert.equal(initial.verifiedLocal, false);
-  const switched = await b.change('switchComputer', { expectedComputerId: initial.computerId });
+  const switched = await b.change('switchComputer', { expectedComputerId: initial.computerId, expectedPairedAt: initial.pairedAt });
   assert.equal(switched.status, 'connected', switched.message);
   assert.equal(switches, 2);
   const current = await b.info();
   assert.equal(current.verifiedLocal, true);
   assert.notEqual(current.computerId, initial.computerId);
-  const result = await b.change('disconnectComputer', { expectedComputerId: current.computerId });
+  const result = await b.change('disconnectComputer', { expectedComputerId: current.computerId, expectedPairedAt: current.pairedAt });
   assert.equal(result.status, 'disconnected');
   assert.deepEqual(await pairing(), {});
   view.presence = { computer: null, daemonConnected: false };

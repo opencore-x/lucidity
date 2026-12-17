@@ -61,7 +61,7 @@ function fixture(initial: string | null = 'old') {
         activeWork: state.activeWork, sharedCredential: true } : {});
     },
   });
-  const change = (disconnect = false) => controller.change(disconnect ? 'disconnectComputer' : 'switchComputer', { expectedComputerId: initial });
+  const change = (disconnect = false) => controller.change(disconnect ? 'disconnectComputer' : 'switchComputer', { expectedComputerId: initial, expectedPairedAt: first });
   return { controller, view, state, events, change };
 }
 
@@ -161,4 +161,16 @@ test('service registration alone does not mark a switch connected', async () => 
   assert.equal(result.status, 'failed');
   assert.match(result.message ?? '', /not connected/);
   assert.equal(state.attempt, 1);
+});
+
+test('a refreshed status cannot authorize a confirmation opened before a same-ID re-pair', async () => {
+  for (const disconnect of [true, false]) {
+    const { controller, change, state, view } = fixture();
+    await controller.info();
+    state.remote!.pairedAt = next;
+    view.presence!.computer!.pairedAt = next;
+    await controller.info();
+    assert.equal((await change(disconnect)).status, 'changed');
+    assert.equal(state.attempt, 0);
+  }
 });

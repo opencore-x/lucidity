@@ -251,8 +251,8 @@ export interface Requests extends ChatRequests, TaskRequests, NotesRequests, Com
   daemonSetupState: { input: void; output: import('./daemonSetup.js').DaemonSetupState };
   startDaemonSetup: { input: void; output: import('./daemonSetup.js').DaemonSetupState };
   computerSetupInfo: { input: void; output: ComputerSetupInfo };
-  switchComputer: { input: { expectedComputerId: string }; output: ComputerSetupInfo };
-  disconnectComputer: { input: { expectedComputerId: string }; output: ComputerSetupInfo };
+  switchComputer: { input: { expectedComputerId: string; expectedPairedAt: string }; output: ComputerSetupInfo };
+  disconnectComputer: { input: { expectedComputerId: string; expectedPairedAt: string }; output: ComputerSetupInfo };
   deviceActivity: { input: { state: import('@lucidity/shared').DeviceActivity }; output: void };
   listDevices: { input: void; output: import('@lucidity/shared').DeviceList };
   renameAccountDevice: { input: { id: string; name: string }; output: void };

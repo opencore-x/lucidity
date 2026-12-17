@@ -13,10 +13,10 @@ export function ComputerPairingSettings({ connection, disabled, onBusy }: {
 }) {
   const leave = useContext(ReturnToComputerSetup);
   const computer = connection?.presence?.computer;
-  const [target, setTarget] = useState<{ id: string; name: string }>();
+  const [target, setTarget] = useState<{ id: string; name: string; pairedAt: string }>();
   const [changed, setChanged] = useState(false);
   const cancel = useRef<HTMLButtonElement>(null);
-  const pairing = useComputerPairing(!!leave && !!connection?.connected, computer?.id ?? '', result => {
+  const pairing = useComputerPairing(!!leave && !!connection?.connected, JSON.stringify([computer?.id, computer?.pairedAt]), result => {
     if (!target) return;
     if (result.status === 'disconnected' && (!result.computerId || result.computerId === target.id)) leave?.(target.id);
     if (result.status === 'changed') { setTarget(undefined); setChanged(true); }
@@ -28,7 +28,7 @@ export function ComputerPairingSettings({ connection, disabled, onBusy }: {
   const signIn = pairingNeedsSignIn(info);
   const allowed = !!connection && !!computer && !disabled && !signIn && !sending && !checking && canChangePairing(connection, info, computer.id);
   const close = () => { if (!pending) setTarget(undefined); };
-  const stale = !!target && connection?.connected && computer !== undefined && computer?.id !== target.id;
+  const stale = !!target && connection?.connected && computer !== undefined && (computer?.id !== target.id || computer?.pairedAt !== target.pairedAt);
   const confirmedInfo = info?.computerId === target?.id ? info : undefined;
 
   return <section className="settings-section" aria-label="Computer pairing">
@@ -53,7 +53,7 @@ export function ComputerPairingSettings({ connection, disabled, onBusy }: {
       <footer>
         <button ref={cancel} disabled={pending} onClick={close}>Cancel</button>
         <button className="danger-button" disabled={!allowed || stale || confirmedInfo?.activeWork || computer?.id !== target.id}
-          onClick={() => void pairing.change('disconnectComputer', target.id)}>Disconnect computer</button>
+          onClick={() => void pairing.change('disconnectComputer', target.id, target.pairedAt)}>Disconnect computer</button>
       </footer>
     </Modal>}
   </section>;

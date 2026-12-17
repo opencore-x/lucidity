@@ -79,12 +79,12 @@ export function useComputerPairing(enabled: boolean, connectionKey: string, onRe
     void refresh();
     return () => { active = false; clearTimeout(timer); };
   }, [enabled, connectionKey, checking, sending]);
-  const change = async (method: 'switchComputer' | 'disconnectComputer', expectedComputerId: string) => {
+  const change = async (method: 'switchComputer' | 'disconnectComputer', expectedComputerId: string, expectedPairedAt: string) => {
     if (lock.current || checking) return;
     lock.current = true; request.current++;
     setSending(true); setError('');
     try {
-      const result = await api.request(method, { expectedComputerId });
+      const result = await api.request(method, { expectedComputerId, expectedPairedAt });
       if (active.current) {
         setChecking(true);
         receive(result, true);

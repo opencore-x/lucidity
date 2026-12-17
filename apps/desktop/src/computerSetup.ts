@@ -145,7 +145,10 @@ export class ComputerSetup {
   }
 
   async change(method: 'switchComputer' | 'disconnectComputer', input: unknown) {
-    const { expectedComputerId } = z.object({ expectedComputerId: z.string().min(1).max(128) }).strict().parse(input);
+    const { expectedComputerId, expectedPairedAt } = z.object({
+      expectedComputerId: z.string().min(1).max(128), expectedPairedAt: z.string().datetime(),
+    }).strict().parse(input);
+    if (this.reviewed?.pairing.pairedAt !== expectedPairedAt) return this.result(new Changed());
     return this.run(method === 'switchComputer' ? 'switch' : 'disconnect', expectedComputerId);
   }
 
