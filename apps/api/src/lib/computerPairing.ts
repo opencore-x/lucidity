@@ -8,12 +8,17 @@ import {
   sql,
   computerPairings,
   computerCredentials,
+  computers,
   users,
 } from '@lucidity/db';
-import { db } from './db.js';
+import { db, withDatabaseTransaction } from './db.js';
 import { hashApiKey } from './apiKeyAuth.js';
 import { createError } from './errors.js';
 import { disconnectCredential } from '../room/credentialSockets.js';
+import { boundComputer, lockComputerAccount, readComputerRecord, retireComputerCredential, revokedComputerKey } from './computerHostAuth.js';
+import { reserveComputerSetup } from '../room/computerSetupGate.js';
+import { liveComputerSetupState } from '../room/index.js';
+import { updateSupervisorBusy } from '../room/updates.js';
 
 export const PAIRING_LIFETIME_MS = 10 * 60 * 1000;
 export const unavailablePairing = () =>
@@ -79,16 +84,43 @@ export async function inspectPairing(code: string) {
 }
 
 export async function approvePairing(code: string, userId: string) {
-  // Claim and credential issuance are atomic on both Neon HTTP and node-postgres.
-  const result = await db.execute(sql`
-    WITH claimed AS (
-      UPDATE computer_pairings SET status = 'approved', user_id = ${userId}::uuid
-      WHERE code = ${code} AND status = 'pending' AND expires_at > now() AND setup_account_id IS NULL
-      RETURNING id, name, key_hash, user_id, desktop
-    ) INSERT INTO computer_credentials (id, user_id, name, key_hash, desktop)
-      SELECT id, user_id, name, key_hash, desktop FROM claimed RETURNING id
-  `);
-  if (!result.rows.length) throw unavailablePairing();
+  let release: ReturnType<typeof reserveComputerSetup>;
+  let committed = false;
+  try {
+    const retired = await withDatabaseTransaction(async () => {
+      await lockComputerAccount(userId);
+      const [claimed] = await db.update(computerPairings).set({ status: 'approved', userId })
+        .where(and(eq(computerPairings.code, code), eq(computerPairings.status, 'pending'),
+          isNull(computerPairings.setupAccountId), sql`${computerPairings.expiresAt} > now()`))
+        .returning();
+      if (!claimed || await revokedComputerKey(userId, claimed.keyHash)) throw unavailablePairing();
+      const record = claimed.desktop ? undefined : await readComputerRecord(userId);
+      const bound = await boundComputer(record);
+      if (record?.setupManaged && bound)
+        throw createError('COMPUTER_CHANGED', 'Use Computer Setup to switch from your paired computer.', 409);
+      if (record && !bound) {
+        release = reserveComputerSetup(userId);
+        if (!release || liveComputerSetupState(userId).computerId || updateSupervisorBusy(userId))
+          throw createError('COMPUTER_BUSY', 'The paired computer is still connected or changing. Try again shortly.', 409);
+        if (record.keyHash === claimed.keyHash) throw unavailablePairing();
+      }
+      const [issued] = await db.insert(computerCredentials).values({
+        id: claimed.id, userId, name: claimed.name, keyHash: claimed.keyHash, desktop: claimed.desktop,
+      }).onConflictDoNothing().returning({ id: computerCredentials.id });
+      if (!issued) throw unavailablePairing();
+      if (record && !bound) {
+        // Standalone setup has no installation ID in its browser request. Reserve
+        // the exact newly approved credential until its first authenticated hello.
+        await db.update(computers).set({ id: '', setupManaged: true, keyHash: claimed.keyHash })
+          .where(eq(computers.userId, userId));
+        return retireComputerCredential(record, new Date());
+      }
+    });
+    committed = true;
+    if (retired) disconnectCredential(retired);
+  } finally {
+    release?.(committed);
+  }
 }
 
 export async function rejectPairing(code: string) {

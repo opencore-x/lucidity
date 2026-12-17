@@ -1,11 +1,11 @@
 import { Hono, type Context } from 'hono';
 import { bodyLimit } from 'hono/body-limit';
 import { z } from 'zod';
-import { accountDevices, and, computerCredentials, computerPairings, computers, eq, gt, isNull } from '@lucidity/db';
+import { and, computerCredentials, computerPairings, computers, eq, gt, isNull } from '@lucidity/db';
 import { db, withDatabaseTransaction } from '../lib/db.js';
 import { getCurrentUser } from '../lib/auth.js';
 import { hashApiKey } from '../lib/apiKeyAuth.js';
-import { lockComputerAccount } from '../lib/computerHostAuth.js';
+import { boundComputer, lockComputerAccount, readComputerRecord, retireComputerCredential, revokedComputerKey } from '../lib/computerHostAuth.js';
 import { unavailablePairing } from '../lib/computerPairing.js';
 import { createError, unauthorizedError } from '../lib/errors.js';
 import { disconnectCredential } from '../room/credentialSockets.js';
@@ -42,15 +42,6 @@ function activeWork(userId: string) {
   return liveComputerSetupState(userId).activeWork || updateSupervisorBusy(userId);
 }
 
-async function computerRecord(userId: string) {
-  const [record] = await db.select().from(computers).where(eq(computers.userId, userId));
-  return record;
-}
-
-function boundComputer(record: Awaited<ReturnType<typeof computerRecord>>) {
-  return record && (!record.setupManaged || record.keyHash) ? record : undefined;
-}
-
 async function dedicatedCredential(userId: string, keyHash: string) {
   const [row] = await db.select({ id: computerCredentials.id }).from(computerCredentials).where(and(
     eq(computerCredentials.userId, userId), eq(computerCredentials.keyHash, keyHash), eq(computerCredentials.desktop, false)));
@@ -58,7 +49,7 @@ async function dedicatedCredential(userId: string, keyHash: string) {
 }
 
 async function status(userId: string) {
-  const computer = boundComputer(await computerRecord(userId));
+  const computer = await boundComputer(await readComputerRecord(userId));
   if (!computer) return {};
   const dedicated = computer.keyHash && await dedicatedCredential(userId, computer.keyHash);
   return { computerId: computer.id, pairedAt: computer.pairedAt.toISOString(),
@@ -76,8 +67,8 @@ async function change(session: Awaited<ReturnType<typeof desktopSession>>, expec
     const result = await withDatabaseTransaction(async () => {
       await lockComputerAccount(userId);
       await desktopCredential(userId, keyHash, true);
-      const record = await computerRecord(userId);
-      const current = boundComputer(record);
+      const record = await readComputerRecord(userId);
+      const current = await boundComputer(record);
       const live = liveComputerSetupState(userId).computerId;
       if ((current?.id ?? null) !== expected.expectedComputerId ||
           (current && current.pairedAt.toISOString() !== expected.expectedPairedAt) ||
@@ -93,7 +84,7 @@ async function change(session: Awaited<ReturnType<typeof desktopSession>>, expec
           .returning();
         if (!claimed?.setupComputerId) throw unavailablePairing();
 
-        if (claimed.keyHash === current?.keyHash) throw changed();
+        if (claimed.keyHash === record?.keyHash || await revokedComputerKey(userId, claimed.keyHash)) throw unavailablePairing();
         const [issued] = await db.insert(computerCredentials)
           .values({ id: claimed.id, userId, name: claimed.name, keyHash: claimed.keyHash }).onConflictDoNothing()
           .returning({ id: computerCredentials.id });
@@ -106,17 +97,7 @@ async function change(session: Awaited<ReturnType<typeof desktopSession>>, expec
         await db.update(computers).set({ setupManaged: true, keyHash: null }).where(eq(computers.userId, userId));
       }
 
-      let revoked: string | undefined;
-      if (current?.keyHash) {
-        const oldKey = current.keyHash;
-        const [removed] = await db.delete(computerCredentials).where(and(eq(computerCredentials.userId, userId),
-          eq(computerCredentials.keyHash, oldKey), eq(computerCredentials.desktop, false))).returning({ hash: computerCredentials.keyHash });
-        revoked = removed?.hash;
-        const row = and(eq(accountDevices.userId, userId), eq(accountDevices.role, 'computer'),
-          eq(accountDevices.installationId, current.id), eq(accountDevices.principal, oldKey));
-        if (revoked) await db.update(accountDevices).set({ revokedAt: now }).where(and(row, isNull(accountDevices.revokedAt)));
-        else await db.delete(accountDevices).where(and(row, eq(accountDevices.authKind, 'api-key'), isNull(accountDevices.revokedAt)));
-      }
+      const revoked = await retireComputerCredential(record, now);
       return { replacement, revoked };
     });
     committed = true;

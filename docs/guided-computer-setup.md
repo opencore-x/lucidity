@@ -116,10 +116,17 @@ offline host’s local jobs. Expired, consumed or account-mismatched codes retur
 Switch and disconnect close the old AI and updater host sockets. A previously
 observed dedicated host key is revoked. Shared API keys remain usable by
 integrations, while managed relay hosts must present the current installation ID
-and the dedicated key issued for that pairing. A disconnected account must
-start a fresh desktop setup to admit another host. Older offline records can
+and the dedicated key issued for that pairing. A disconnected account needs
+a fresh approval to admit another host. Older offline records can
 lack a credential binding. Unlinking those records blocks their return as a
 relay host and leaves any unverified historical sign-ins available for review.
+
+After disconnecting or removing a host in Devices, standalone npm setup can
+also recover through a newly approved browser code. The API reserves that exact
+new credential until the daemon first connects with its installation ID.
+Pairing status and room presence both report the account as unpaired until
+that connection. Browser approval cannot replace a managed host that is still
+paired, or authorize a previously revoked credential.
 
 Deploy migration `0096_computer_setup_binding` with the updated API before
 shipping desktop and daemon clients that use this contract.

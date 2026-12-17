@@ -9,14 +9,9 @@ export interface ComputerStore {
 /** Lazy imports keep socket tests independent of database credentials. */
 export const computerStore: ComputerStore = {
   async get(userId) {
-    const { db } = await import('../lib/db.js');
-    const { computers } = await import('@lucidity/db');
-    const { eq } = await import('@lucidity/db');
-    const [row] = await db
-      .select()
-      .from(computers)
-      .where(eq(computers.userId, userId));
-    return row && (!row.setupManaged || row.keyHash)
+    const { boundComputer, readComputerRecord } = await import('../lib/computerHostAuth.js');
+    const row = await boundComputer(await readComputerRecord(userId));
+    return row
       ? {
           id: row.id,
           name: row.name,

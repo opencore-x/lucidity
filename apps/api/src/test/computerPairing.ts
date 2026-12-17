@@ -6,7 +6,7 @@ import { serve } from '@hono/node-server';
 import { createNodeWebSocket } from '@hono/node-ws';
 import { once } from 'node:events';
 import WebSocket from 'ws';
-import { hasDb, setTestEnv, resetDatabase, ALICE, BOB } from './harness.js';
+import { hasDb, setTestEnv, resetDatabase, ALICE, BOB, CAROL } from './harness.js';
 
 /** Register in the existing DB suite file so its schema reset cannot race ours. */
 export function registerComputerPairingTests() {
@@ -24,6 +24,7 @@ export function registerComputerPairingTests() {
       for (const [user, id] of [
         [ALICE, 'clerk_alice'],
         [BOB, 'clerk_bob'],
+        [CAROL, 'clerk_carol'],
       ] as const)
         await db.execute(
           `UPDATE users SET clerk_id = '${id}' WHERE id = '${user.id}'`,
@@ -51,6 +52,7 @@ export function registerComputerPairingTests() {
       const { createRoomHandler } = await import('../room/index.js');
       const { createUpdateHandler } = await import('../room/updates.js');
       app.route('/api/computer-setup', computerSetupRouter);
+      app.route('/api/devices', (await import('../routes/accountDevices.js')).default);
       app.get('/api/room', createRoomHandler(sockets.upgradeWebSocket));
       app.get('/api/computer-updates', createUpdateHandler(sockets.upgradeWebSocket));
     });
@@ -75,9 +77,9 @@ export function registerComputerPairingTests() {
         body: r.status === 204 ? null : ((await r.json()) as any),
       };
     };
-    const begin = async (intent?: { desktop: true } | { setup: { accountId: string; computerId: string } }) => {
+    const begin = async (intent?: { desktop: true } | { setup: { accountId: string; computerId: string } }, priorKey?: string) => {
       const secret = randomBytes(32).toString('hex'),
-        key = 'luc_pc_' + randomBytes(32).toString('hex');
+        key = priorKey ?? 'luc_pc_' + randomBytes(32).toString('hex');
       const sha = (s: string) => createHash('sha256').update(s).digest('hex');
       const r = await call('/begin', {
         name: 'Windows computer',
@@ -306,6 +308,43 @@ export function registerComputerPairingTests() {
       await setup('/disconnect', key, old);
     });
 
+    it('repairs an offline revoked device consistently and reserves fresh standalone approval for its new key', async () => {
+      const desktop = await desktopSignIn('clerk_carol');
+      const old = await startLocal(CAROL.id, 'replacement-host');
+      const connected = await setup('/switch', desktop, { expectedComputerId: null, code: old.code });
+      const { computerStore } = await import('../room/computers.js');
+      const { hashApiKey } = await import('../lib/apiKeyAuth.js');
+      const { assertComputerHost } = await import('../lib/computerHostAuth.js');
+      const { registerDevice } = await import('../lib/accountDevices.js');
+      const principal = hashApiKey(old.key);
+      const roster = await registerDevice(CAROL.id, { principal, authKind: 'credential', legacy: false },
+        { installationId: 'replacement-host', name: 'Fixture', kind: 'desktop' }, 'computer');
+      const removed = await app.request('/api/devices/' + roster.id, { method: 'DELETE',
+        headers: { Authorization: 'Bearer ' + desktop } });
+      assert.equal(removed.status, 204);
+      assert.deepEqual((await setup('', desktop)).body, {});
+      assert.equal(await computerStore.get(CAROL.id), null);
+      assert.equal(await getUser(old.key), null);
+      assert.equal((await setup('/disconnect', desktop, checkpoint(connected.body))).status, 409);
+
+      const replay = await begin(undefined, old.key);
+      assert.equal((await call('/approve', { code: replay.code }, 'clerk_carol')).status, 410);
+      const fresh = await begin();
+      assert.equal((await call('/approve', { code: fresh.code }, 'clerk_carol')).status, 200);
+      assert.equal((await call('/poll', { id: fresh.id, secret: fresh.secret })).body.status, 'approved');
+      assert.equal(await computerStore.get(CAROL.id), null);
+      await assert.rejects(assertComputerHost(CAROL.id, 'replacement-host', { hash: principal, kind: 'credential' }));
+      await assert.rejects(assertComputerHost(CAROL.id, 'replacement-host', { hash: hashApiKey(CAROL.key), kind: 'api-key' }));
+      const host = { hash: hashApiKey(fresh.key), kind: 'credential' as const };
+      const registered = await computerStore.observe(CAROL.id, 'replacement-host', 'Fixture', host);
+      assert.equal((await setup('', desktop)).body.pairedAt, registered.pairedAt);
+      assert.notEqual(registered.pairedAt, connected.body.pairedAt);
+      const later = await begin();
+      assert.equal((await call('/approve', { code: later.code }, 'clerk_carol')).body.code, 'COMPUTER_CHANGED');
+      assert.equal(await getUser(later.key), null);
+      assert.equal((await setup('/disconnect', desktop, { expectedComputerId: registered.id, expectedPairedAt: registered.pairedAt })).status, 200);
+    });
+
     it('blocks active turns and disconnects a live legacy room and updater without revoking the shared API key', async t => {
       const key = await desktopSignIn('clerk_bob');
       const { computerStore } = await import('../room/computers.js');
@@ -372,6 +411,22 @@ export function registerComputerPairingTests() {
       await until(() => phone.frames.some(f => f.type === 'presence' && f.daemonConnected === true &&
         f.computer?.pairedAt === installed.body.pairedAt));
       assert.equal(connected.socket.readyState, WebSocket.OPEN);
+      const { registerDevice } = await import('../lib/accountDevices.js');
+      const device = await registerDevice(BOB.id, { principal: hashApiKey(replacement.key), authKind: 'credential', legacy: false },
+        { installationId: 'shared-host', name: 'Fixture', kind: 'desktop' }, 'computer');
+      const removal = await app.request('/api/devices/' + device.id, { method: 'DELETE',
+        headers: { Authorization: 'Bearer ' + key } });
+      assert.equal(removal.status, 204);
+      await until(() => phone.frames.at(-1)?.type === 'presence' && !phone.frames.at(-1).daemonConnected && phone.frames.at(-1).computer === null);
+      assert.deepEqual((await setup('', key)).body, {});
+      const standalone = await begin();
+      assert.equal((await call('/approve', { code: standalone.code }, 'clerk_bob')).status, 200);
+      assert.deepEqual((await setup('', key)).body, {});
+      const recovered = receive(roomPath, standalone.key);
+      await until(() => phone.frames.at(-1)?.type === 'presence' && phone.frames.at(-1).daemonConnected &&
+        phone.frames.at(-1).computer?.id === 'shared-host' &&
+        phone.frames.at(-1).computer?.pairedAt !== installed.body.pairedAt);
+      assert.equal(recovered.socket.readyState, WebSocket.OPEN);
     });
   });
 }

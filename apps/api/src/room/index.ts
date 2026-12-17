@@ -77,7 +77,7 @@ export const disconnectRoomComputer = (userId: string) => removeLiveComputer?.(u
 export const liveComputerSetupState = (userId: string) => ({
   computerId: liveComputerIdentity?.(userId),
   activeWork: registry.computerHasActiveTurns(userId) ||
-    ((codingActivityRelay.current(userId)?.state.running ?? 0) > 0 && !!registry.peer(userId, 'daemon')),
+    ((codingActivityRelay.current(userId)?.state.running ?? 0) > 0 && registry.presence(userId).daemonConnected),
 });
 export const accountControlPrincipal = (userId: string) => registry.controllerPrincipal(userId);
 const codingAlerts = new CodingProgressAlerts(async (alert) => {
@@ -224,7 +224,6 @@ export function createRoomHandler(
         const hosts = active.filter(isHost);
         const host = hosts.find(row => deviceConnected(row.principal)) ?? hosts.at(-1);
         if (host && computer) computer = { ...computer, name: host.name };
-        else if (computer && rows.some(row => isHost(row) && row.revokedAt)) computer = null;
         // Several sign-ins can share an installation. Prefer the connected sign-in,
         // then the most recently seen one, instead of depending on database row order.
         const access = new Map<string, { id: string; name: string; kind: string; connected: boolean }>();
@@ -263,7 +262,7 @@ export function createRoomHandler(
   };
   if (authenticate === defaultAuthenticate) {
     refreshPresence = pushPresence;
-    liveComputerIdentity = userId => registry.peer(userId, 'daemon')
+    liveComputerIdentity = userId => registry.presence(userId).daemonConnected
       ? runtimeComputers.get(userId) ?? registry.device(userId, 'daemon') ?? 'legacy' : undefined;
     removeLiveComputer = userId => {
       const daemon = registry.detachComputer(userId);
@@ -387,7 +386,7 @@ export function createRoomHandler(
             machine,
             deviceId,
             principal: user?.principal,
-            takeover,
+            takeover: takeover && (role === 'phone' || authenticate !== defaultAuthenticate),
             observe: observeOnly,
             explicitControl,
             automaticControl,

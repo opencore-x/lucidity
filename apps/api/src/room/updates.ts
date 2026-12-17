@@ -164,7 +164,7 @@ export function disconnectUpdateSupervisor(userId: string) {
 }
 export function updateSupervisorBusy(userId: string): boolean {
   const room = rooms.get(userId);
-  return !!room?.supervisor && ['waiting_for_work', 'restarting', 'verifying'].includes(room.status?.status.phase ?? '');
+  return room?.supervisor?.readyState === 1 && ['waiting_for_work', 'restarting', 'verifying'].includes(room.status?.status.phase ?? '');
 }
 export function closeUpdateConnections(force: boolean) {
   for (const socket of live.keys()) { if (force) socket.terminate(); else socket.close(1012, 'Service restarting'); }

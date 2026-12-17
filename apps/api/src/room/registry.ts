@@ -31,6 +31,7 @@ export type Role = 'phone' | 'daemon';
 
 /** The minimal socket surface the registry needs — satisfied by Hono's WSContext. */
 export interface PeerSocket {
+  readonly readyState?: number;
   send(data: string | ArrayBuffer | Uint8Array): void;
   close(code?: number, reason?: string): void;
 }
@@ -228,7 +229,7 @@ export class RoomRegistry {
   }
 
   computerHasActiveTurns(userId: string): boolean {
-    return this.peer(userId, 'daemon') !== undefined &&
+    return this.presence(userId).daemonConnected &&
       [...(this.turns.get(userId)?.values() ?? [])].some(turn => !turn.terminated && this.now() - turn.createdAt <= this.ttlMs);
   }
 
@@ -444,7 +445,8 @@ export class RoomRegistry {
   /** Daemon presence + machine name for a user's phone to render. */
   presence(userId: string): Presence {
     const r = this.rooms.get(userId);
-    return { daemonConnected: !!r?.daemon, machine: r?.daemonMachine ?? null };
+    const daemonConnected = !!r?.daemon && (r.daemon.readyState === undefined || r.daemon.readyState === 1);
+    return { daemonConnected, machine: daemonConnected ? r?.daemonMachine ?? null : null };
   }
 
   /**
