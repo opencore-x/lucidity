@@ -44,6 +44,26 @@ test('loaded legacy and live daemon leases cannot be replaced or interpreted as 
   assert.equal(f.counts().installs, 0);
 });
 
+test('desktop migration verifies preparation before draining and awaits standalone exit', async t => {
+  const f = await fixture(t);
+  f.legacy(true);
+  const events: string[] = [];
+  const options = { ...f.options,
+    prepare: async (): Promise<void> => { events.push('prepare'); throw new Error('Catalog unavailable'); },
+    drainLegacy: async () => { events.push('drain'); },
+  };
+  await assert.rejects(migrateStandalone(options), /Catalog unavailable/);
+  assert.deepEqual(events, ['prepare']);
+  options.prepare = async () => { events.push('prepare'); };
+  await assert.rejects(migrateStandalone(options), /Service ownership changed/);
+  assert.equal(await readFile(f.options.legacyPath, 'utf8'), 'original service');
+  assert.equal(f.counts().installs, 0);
+  options.drainLegacy = async () => { events.push('drain'); f.legacy(false); };
+  assert.equal(await migrateStandalone(options), 'registered');
+  assert.deepEqual(events, ['prepare', 'prepare', 'drain', 'prepare', 'drain']);
+  assert.equal(f.counts().installs, 1);
+});
+
 test('untrusted preparation leaves standalone ownership intact; failed registration restores it', async t => {
   const f = await fixture(t);
   f.options.prepare = async () => { throw new Error('untrusted catalog'); };
