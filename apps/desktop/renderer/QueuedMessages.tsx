@@ -124,6 +124,7 @@ export function QueuedMessages({ workspace, workspaces, onOpenWorkspace, onActio
     </div>
     <div className="queue-messages" id={queueContentId} hidden={!expanded}>
     {workspace.queue.map(prompt => <div className={`queue-message${prompt.agentHandoff ? ' agent-handoff' : ''}`} aria-busy={(prompt.pending && !prompt.delivery?.retryable) || pending?.id === prompt.id}
+      data-linked={prompt.agentHandoff?.continuationOf ? true : undefined}
       data-pending={pending?.id === prompt.id || undefined} key={prompt.id}>
       <div className="queue-message-content">{prompt.agentHandoff && <AgentMessageLabel at={prompt.at} handoff={prompt.agentHandoff} workspaces={workspaces} onOpenWorkspace={onOpenWorkspace} />}
         {(prompt.delivery?.retryable || prompt.delivery?.removable) && <InlineNotice className="message-delivery" text={prompt.delivery.label}
