@@ -3,7 +3,10 @@ import { uuidv7 } from 'uuidv7';
 import { AttachmentConnectionError, uploadAttachment } from './attachmentUpload.js';
 import { type HarnessImage, type FileUploadCommand, type FileUploadReceipt } from '@lucidity/shared';
 
-type ImageUpload = { id: string; ready: boolean; touched: number; promise?: Promise<void> };
+type ImageUpload = {
+  id: string; ready: boolean; touched: number; promise?: Promise<void>;
+  recovery: { interrupted: boolean };
+};
 type UploadScope = { identity: string; cache: Map<string, ImageUpload> };
 const READY_MS = 60 * 60_000;
 // The daemon keeps unfinished uploads and unreferenced photos for a day.
@@ -43,7 +46,7 @@ export class ImageUploads {
       const key = this.key(image);
       const item = this.entry(scope.cache, key);
       if (item.ready) continue;
-      item.promise ??= this.upload(image, item.id, assertActive)
+      item.promise ??= this.upload(image, item, assertActive)
         .then(() => { item.ready = true; })
         .catch(error => {
           if (!(error instanceof AttachmentConnectionError)) scope.cache.delete(key);
@@ -64,16 +67,17 @@ export class ImageUploads {
       if (!idle) throw new Error('Too many images are being prepared. Try again after an upload finishes.');
       cache.delete(idle[0]);
     }
-    const item = { id: uuidv7(), ready: false, touched: now };
+    const item = { id: uuidv7(), ready: false, touched: now, recovery: { interrupted: false } };
     cache.set(key, item);
     return item;
   }
 
-  private async upload(image: HarnessImage, fileId: string, assertActive: () => void) {
+  private async upload(image: HarnessImage, item: ImageUpload, assertActive: () => void) {
     const bytes = Buffer.from(image.dataBase64, 'base64');
     const extension = image.mediaType.split('/')[1];
-    await uploadAttachment({ fileId, name: image.name?.replace(/[\\/\u0000-\u001f]/g, '_').slice(0, 180) || `Image.${extension}`,
+    await uploadAttachment({ fileId: item.id, name: image.name?.replace(/[\\/\u0000-\u001f]/g, '_').slice(0, 180) || `Image.${extension}`,
       mediaType: image.mediaType, size: bytes.length, md5: createHash('md5').update(bytes).digest('hex') },
-      { request: this.request, assertActive, read: (offset, length) => bytes.subarray(offset, offset + length) });
+      { request: this.request, assertActive, recovery: item.recovery,
+        read: (offset, length) => bytes.subarray(offset, offset + length) });
   }
 }
