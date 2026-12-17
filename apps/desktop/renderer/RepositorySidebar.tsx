@@ -25,7 +25,7 @@ function sidebarStatus(workspace: Workspace) {
   return workspace.providerTurnFailed ? 'Provider error stopped the turn' : workspaceStatusLabel[workspace.status];
 }
 
-export function RepositorySidebar({ workspaces, restoring, selected, collapsed, repositoryOrder, worktreeOrder, reviewedWorktreeRuns = {}, onReorder, creatingRepository, archiving, onToggle, onSelect, onNew, onBrowse, onAnnounce, onRequests, requestCounts, onClose, onArchive, onSettings }: {
+export function RepositorySidebar({ workspaces, restoring, offline, selected, collapsed, repositoryOrder, worktreeOrder, reviewedWorktreeRuns = {}, onReorder, creatingRepository, archiving, onToggle, onSelect, onNew, onBrowse, onAnnounce, onRequests, requestCounts, onClose, onArchive, onSettings }: {
   workspaces: Workspace[]; restoring?: boolean; selected?: string; collapsed: Record<string, boolean>;
   repositoryOrder: string[]; worktreeOrder: Record<string, string[]>;
   reviewedWorktreeRuns?: Record<string, string>;
@@ -33,6 +33,7 @@ export function RepositorySidebar({ workspaces, restoring, selected, collapsed, 
   creatingRepository?: string;
   archiving: ReadonlySet<string>;
   onToggle: (repo: string) => void; onSelect: (workspace: Workspace) => void;
+  offline?: boolean;
   onNew: (workspace: Workspace) => void; onBrowse: () => void; onAnnounce?: () => void;
   onRequests?: (repoId: string) => void;
   requestCounts?: RepositoryPendingCount;
@@ -93,7 +94,7 @@ export function RepositorySidebar({ workspaces, restoring, selected, collapsed, 
       </>}</span>
     </span>
       {onAnnounce && <IconButton label="Announce to agents" onClick={onAnnounce}><Megaphone size={16} /></IconButton>}
-      <IconButton label="Open repository" onClick={onBrowse}><FolderOpen size={16} /></IconButton>
+      <IconButton label="Open repository" disabled={offline} onClick={onBrowse}><FolderOpen size={16} /></IconButton>
     </div>
     <nav className="workspace-list" aria-label="Repositories and worktrees">
       {groups.map(([id, items]) => {
@@ -122,7 +123,7 @@ export function RepositorySidebar({ workspaces, restoring, selected, collapsed, 
             </button>
             <div className="sidebar-row-actions">
               <IconButton label={`Close ${name}`} title={`Close ${name} in this sidebar. Saved work is kept.`} disabled={pending} onClick={() => onClose(main)}><X size={15} /></IconButton>
-              <IconButton label={`New worktree in ${name}`} disabled={!!creatingRepository || pending} onClick={() => onNew(main)}>
+              <IconButton label={`New worktree in ${name}`} disabled={offline || !!creatingRepository || pending} onClick={() => onNew(main)}>
                 {creatingRepository === id ? <LoaderCircle size={15} className="worktree-spinner" role="status" aria-label="Creating worktree…" /> : <Plus size={15} />}
               </IconButton>
             </div>

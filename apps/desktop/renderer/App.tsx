@@ -75,7 +75,8 @@ import {
   X,
 } from 'lucide-react';
 import { SettingsModal } from './SettingsModal';
-import type { FileDiff, Snapshot, Workspace } from '../src/protocol';
+import type { ConnectionView, FileDiff, Snapshot, Workspace } from '../src/protocol';
+import { codeComposerNotice, computerIsAway, computerOwnsWorkspace, offlineCodeKey, readCodeSnapshot, savedCodeSnapshot } from '../src/offlineCode';
 import { sameSnapshotContent } from './snapshotContent';
 import { ResizeHandle } from './ResizeHandle';
 import { ComposerEditor, type ComposerEditorHandle } from './ComposerEditor';
@@ -286,7 +287,7 @@ function FileTree({
   );
 }
 
-export function App({ accountId, active = true, modeSwitcher, personalContent, onActivateCode, onOpenTask }: { accountId: string; active?: boolean; modeSwitcher?: (openSettings: () => void) => ReactNode; personalContent?: ReactNode; onActivateCode?: () => void; onOpenTask?: (taskId: string) => void }) {
+export function App({ accountId, computerId, connection, active = true, modeSwitcher, personalContent, onActivateCode, onOpenTask }: { accountId: string; computerId?: string; connection?: ConnectionView; active?: boolean; modeSwitcher?: (openSettings: () => void) => ReactNode; personalContent?: ReactNode; onActivateCode?: () => void; onOpenTask?: (taskId: string) => void }) {
   useEffect(() => {
     let lastInput = -Infinity;
     const report = (state: 'input' | 'foreground' | 'background') => {
@@ -310,7 +311,29 @@ export function App({ accountId, active = true, modeSwitcher, personalContent, o
     };
   }, []);
   const activateCode = useRef(onActivateCode); activateCode.current = onActivateCode;
+  const cacheKey = computerId && offlineCodeKey(accountId, computerId);
+  const [savedSnapshot] = useState(() => cacheKey ? readCodeSnapshot(cacheKey, localStorage) : undefined);
+  const initialCacheKey = useRef(cacheKey);
   const [snapshot, commitSnapshot] = useState<Snapshot>();
+  const loadedLiveWorkspaces = useRef(false);
+  const cached = cacheKey === initialCacheKey.current && !loadedLiveWorkspaces.current && !!savedSnapshot?.workspaces.length && (!snapshot || !snapshot.workspaces.length);
+  const away = !!connection && computerIsAway(connection);
+  const [reconnecting, setReconnecting] = useState(false);
+  useEffect(() => {
+    if (!away) { setReconnecting(false); return; }
+    const timer = setTimeout(() => setReconnecting(true), 1000);
+    return () => clearTimeout(timer);
+  }, [away]);
+  useEffect(() => {
+    if (!cacheKey || !snapshot || away || connection?.presence?.computer?.id !== computerId) return;
+    if (snapshot.workspaces.some(item => item.historyLoading || !computerOwnsWorkspace(item.id, accountId, computerId)) || (!snapshot.workspaces.length && !snapshot.desktopNavigation)) return;
+    const timer = setTimeout(() => {
+      const serialized = savedCodeSnapshot(snapshot);
+      if (!serialized) return;
+      try { localStorage.setItem(cacheKey, serialized); } catch { /* keep the usable copy, if any */ }
+    }, 350);
+    return () => clearTimeout(timer);
+  }, [accountId, away, cacheKey, computerId, connection?.presence?.computer?.id, snapshot]);
   const [requestRepository, setRequestRepository] = useState<string>();
   const [requestCounts, setRequestCounts] = useState<RepositoryPendingCount>();
   // An unchanged snapshot keeps the older object on screen, so order by the newest revision seen.
@@ -318,6 +341,7 @@ export function App({ accountId, active = true, modeSwitcher, personalContent, o
   const setSnapshot = (next: Snapshot) => {
     if ((next.revision || 0) < newestSnapshot.current) return;
     newestSnapshot.current = next.revision || 0;
+    if (next.workspaces.length || next.workReady && !next.restoringWorkspaces) loadedLiveWorkspaces.current = true;
     commitSnapshot(current => current && sameSnapshotContent(current, next) ? current : next);
   };
   const [ready, setReady] = useState(false);
@@ -408,12 +432,15 @@ export function App({ accountId, active = true, modeSwitcher, personalContent, o
   const activeWorkspace = useRef<string | undefined>(undefined);
   const diffRequest = useRef(0);
   const sidebarWorkspaces = useMemo(() => {
-    const closed = new Set((snapshot?.workspaces || []).filter(item => ui.closedRepositories.includes(item.id)).map(repositoryId));
-    return (snapshot?.workspaces || []).filter(item => !closed.has(repositoryId(item)))
+    const workspaces = ((cached ? savedSnapshot : snapshot)?.workspaces ?? []).filter(item => !computerId || computerOwnsWorkspace(item.id, accountId, computerId));
+    const closed = new Set(workspaces.filter(item => ui.closedRepositories.includes(item.id)).map(repositoryId));
+    return workspaces.filter(item => !closed.has(repositoryId(item)))
       .map(item => ui.opened.includes(item.id) ? { ...item, opened: true } : item);
-  }, [snapshot, ui.closedRepositories, ui.opened]);
-  const ws = sidebarWorkspaces.find(w => w.id === snapshot?.activeId) || sidebarWorkspaces.find(w => w.opened !== false);
+  }, [accountId, cached, computerId, savedSnapshot, snapshot, ui.closedRepositories, ui.opened]);
+  const selectedWorkspace = cached ? ui.activeWorkspace ?? savedSnapshot?.activeId : snapshot?.activeId;
+  const ws = sidebarWorkspaces.find(w => w.id === selectedWorkspace) || sidebarWorkspaces.find(w => w.opened !== false);
   const wsId = ws?.id;
+  const canCompose = (!away && !!ws?.canSend) || (connection?.connected !== false && !!ws?.canQueue);
   const desktopNavigation = ready && snapshot?.desktopNavigation?.accountId === accountId
     ? JSON.stringify({ ...snapshot.desktopNavigation, openRepos: orderedIds([...new Set(sidebarWorkspaces
       .filter(item => item.repoId && (item.opened !== false || item.id === wsId))
@@ -429,7 +456,9 @@ export function App({ accountId, active = true, modeSwitcher, personalContent, o
   const { view, setView, activityReady, watchActivity, automaticActivity } = useExplorerView(activityKey, ui.right && active);
   const shellDraft = !!wsId && (ui.drafts[wsId] || '').trimStart().startsWith('!');
   const worktreeActivity = ws && (archiving.has(ws.id) ? 'Archiving worktree…' : ws.lifecycle?.state === 'running' ? ws.lifecycle.message : ws.preparing ? 'Preparing worktree…' : undefined);
-  const unavailableTools = ws?.preparing ? 'Files will be available when worktree setup finishes.' : 'Update Lucidity on your paired computer to use files, Git and terminals.';
+  const unavailableTools = away ? (reconnecting ? 'Connect to your computer to use files, Git and terminals.' : '')
+    : ws?.preparing ? 'Files will be available when worktree setup finishes.'
+    : 'Update Lucidity on your paired computer to use files, Git and terminals.';
   const { files, directories, addFolder, setFiles, truncated, changes, fileStatus, fileError, gitStatus, gitError, refreshing, refresh } = useWorkspaceFiles(wsId, !!ws?.toolsAvailable, ui.right || quick);
   activeWorkspace.current = wsId;
   const problems = useProblems(wsId);
@@ -458,7 +487,7 @@ export function App({ accountId, active = true, modeSwitcher, personalContent, o
     startedAt={liveActivity.message.startedAt} compacting={liveActivity.message.compacting}
     retrying={liveActivity.message.retrying} tools={liveActivity.message.tools || []}
     hasText={!!liveActivity.message.text} paused={ws?.status === 'needs-approval'} />;
-  const chatScroll = useChatScroll(wsId, active && content === 'conversation', followChat, chatDock);
+  const chatScroll = useChatScroll(wsId, active && content === 'conversation', followChat, chatDock, cacheKey);
   const buffer =
     wsId && selected ? getBuffer(bufferKey(wsId, selected)) : undefined;
   const tabs = wsId ? ui.tabs[wsId] || [] : [];
@@ -739,11 +768,13 @@ export function App({ accountId, active = true, modeSwitcher, personalContent, o
     });
   }
   async function openRepo() {
+    if (away) return;
     setModal('repositories');
     const state = await act(() => api.request('chooseRepository', undefined));
     if (state) setSnapshot(state);
   }
   async function activateWorkspace(item: Workspace) {
+    if (cached) { setUI(current => ({ ...current, activeWorkspace: item.id })); return true; }
     const state = await act(() => api.request('activate', { workspaceId: item.id }));
     if (!state) return false;
     setSnapshot(state);
@@ -795,6 +826,7 @@ export function App({ accountId, active = true, modeSwitcher, personalContent, o
     }
   }
   async function createWorktree(item: Workspace) {
+    if (away) return;
     if (creatingWorktree.current) return;
     creatingWorktree.current = true;
     setCreatingRepository(repositoryId(item));
@@ -877,7 +909,7 @@ export function App({ accountId, active = true, modeSwitcher, personalContent, o
     }
   }
   async function send(steer = false) {
-    if (!wsId || busy || sending.current || editingQueue.current === wsId || preparing.current.has(wsId) || !(ws?.canSend || ws?.canQueue)) return;
+    if (!wsId || busy || sending.current || editingQueue.current === wsId || preparing.current.has(wsId) || !canCompose) return;
     const id = wsId;
     const draft = ui.drafts[id] || '';
     const tag = ui.messageTags[id];
@@ -1027,7 +1059,7 @@ export function App({ accountId, active = true, modeSwitcher, personalContent, o
           <AutomationsIndicator />
           <RepositoryRequests workspaces={snapshot?.workspaces ?? []} repository={requestRepository} clearRepository={() => setRequestRepository(undefined)} onPendingChange={setRequestCounts} />
           <DeviceNotifications key={accountId} accountId={accountId} onReview={() => setModal('devices')} />
-          <ConnectionBar compact onSettings={() => setModal('devices')} />
+          <ConnectionBar compact reconnecting={away && reconnecting} onSettings={() => setModal('devices')} />
           {!active && <IconButton label="Appearance settings" onClick={() => setModal('appearance')}><Settings2 size={16} /></IconButton>}
         </div>
       </header>
@@ -1037,6 +1069,7 @@ export function App({ accountId, active = true, modeSwitcher, personalContent, o
           <aside className="sidebar">
             <RepositorySidebar
               workspaces={sidebarWorkspaces}
+              offline={away}
               restoring={snapshot?.restoringWorkspaces}
               selected={wsId} collapsed={ui.collapsedRepos}
               reviewedWorktreeRuns={ui.reviewedWorktreeRuns}
@@ -1636,7 +1669,7 @@ export function App({ accountId, active = true, modeSwitcher, personalContent, o
                   </div>
                   {decisions.set && decisions.deck && <DecisionDock key={`${ws.id}:${decisions.set.id}`} set={decisions.set} deck={decisions.deck}
                     store={decisions.store} active={active && content === 'conversation'} asking={decisions.asking}
-                    blocked={!(ws.canSend || ws.canQueue)} onDeck={decisions.change} onClose={decisions.close}
+                    blocked={!canCompose} onDeck={decisions.change} onClose={decisions.close}
                     onDismiss={() => { decisions.change(undefined); textarea.current?.focus(); }}
                     onSend={() => void sendDecisions()} onOpenTask={onOpenTask} />}
                   {chatScroll.showLatest && ws.messages.length > 0 && <div className="chat-jump-anchor">
@@ -1646,7 +1679,7 @@ export function App({ accountId, active = true, modeSwitcher, personalContent, o
                   </div>}
                   <ComposerFrame className={dropTarget === ws.id ? 'composer-drop-target' : ''}
                     announceFootnote footnote={<><BatchChip workspace={ws} instructions={snapshot?.batchInstructions} />
-                      <span>{preparingImages[ws.id] ? 'Preparing attachments…' : ws.composerNotice ?? ''}</span></>}
+                      <span>{preparingImages[ws.id] ? 'Preparing attachments…' : codeComposerNotice(ws.composerNotice, away, reconnecting, ws.canQueue)}</span></>}
                     onDragOver={event => {
                       if (!event.dataTransfer.types.includes('Files')) return;
                       event.preventDefault();
@@ -1734,7 +1767,7 @@ export function App({ accountId, active = true, modeSwitcher, personalContent, o
                           aria-label={
                             shellDraft ? 'Run command' : working ? 'Queue follow-up' : 'Send message'
                           }
-                          disabled={busy || editingQueueWorkspace === ws.id || preparingImages[ws.id] || !(ws.canSend || ws.canQueue) || (!!ui.messageTags[ws.id] && (!ui.messageTags[ws.id]?.source || ws.messageReplyAvailability !== 'available')) || (!(ui.drafts[ws.id] || '').trim() && !images[ws.id]?.length)}
+                          disabled={busy || editingQueueWorkspace === ws.id || preparingImages[ws.id] || !canCompose || (!!ui.messageTags[ws.id] && (!ui.messageTags[ws.id]?.source || ws.messageReplyAvailability !== 'available')) || (!(ui.drafts[ws.id] || '').trim() && !images[ws.id]?.length)}
                           onClick={() => void send()}
                         >
                           <ArrowUp size={17} />
