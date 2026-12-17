@@ -31,40 +31,46 @@ and respects reduced-motion preferences.
    didn't. From npm, the main action is **Download Lucidity Build**, with the same
    link for people who already have it.
 
-### From Lucidity Build: one browser trip
+### Computer setup in Lucidity Build
 
-An installer user signs in to the app and connects this computer's background
-agent with a single approval page. While the app is signed out it starts the
-bundled setup with `lucidity updates setup CONFIG --app`, which runs the same local
-server but hands its origin and session token to the app on stdout instead of
-opening the page. Clicking Sign in starts this computer's pairing through that
-server and adds its code to the app's approval link as `computer=`, next to the
-app's own `code=` and `from=desktop`. The approval page shows both, and one click
-approves both with the same signed-in session and the existing approve route, so
-the Clerk-only rule above still holds. Once the app's sign-in is approved, the app
-waits for its account connection, cancels the computer's request (revoking its
-credential) if the account already has another paired computer, waits for the
-approval, then calls finish and start-background itself, exactly as the page
-would. Onboarding opens on the setup progress.
+Sign in to the desktop app in the browser. This step only approves the desktop
+session. Choosing an existing remote computer leaves the bundled runtime packed.
+A new account must connect one computer before using Code. An established
+workspace can stay open through temporary connection losses.
 
-Every gap falls back to the two-step path. Without a payload, with an existing
-configuration, or when setup isn't ready within 30 seconds, the link carries no
-second code. An approval page that predates this ignores `computer=`. When the
-agent's approval never arrives, or a step fails, the setup button opens that same
-session's local page in the browser, which resumes the pending pairing.
+Choose **Use this computer** to set up locally. If a different computer is
+already paired, review the two rows marked **Will disconnect** and **Will
+connect**. **Cancel** keeps the current pairing. **Disconnect and switch**
+changes remote access without moving files or repositories. The app checks
+the previous computer ID and pairing time again before switching. If another
+device changed the pairing or work is still running, review the current state
+and retry once it is safe.
 
-The first implementation is the browser-based connection and configuration slice,
-including credential management and diagnostics. Phone-native QR approval, signed
-installers, OS credential-vault migration, guided provider browser login, Windows
-background installation and updates are subsequent increments. The existing
-Electron auth spike will eventually host this experience; it must adopt the same
-service rather than start another scheduler. API activation and package publication
-are separate steps; the current deployment status is recorded below.
+After a reinstall, a matching computer name alone still requires confirmation.
+Lucidity can restore a verified local installation using its persistent
+computer ID and a local credential belonging to the signed-in account. A
+different account's configuration is never adopted. A previously verified
+configuration can be reconnected after revocation if its recorded owner and
+file digest still match.
+
+The desktop main process starts the bundled `updates setup CONFIG --app`
+only for local setup or verified local recovery. The child supplies a private
+loopback session on stdout. It prepares the runtime before the desktop submits
+a local pairing code, then finishes configuration and starts the service.
+If the switch response is lost, the app checks approval and pairing state
+before retrying. Setup waits for the paired daemon to connect. Closing the
+desktop leaves the installed service running.
+
+**Settings → Computer → Disconnect computer** removes the pairing without
+choosing a replacement. Connect a computer before using Code again. A desktop
+session issued before computer management was available may require signing
+in again to authorize changes.
 
 ## Connection contract
 
-Provider authentication and Lucidity account authorization are separate. Pairing
-approval requires a Clerk-authenticated human, never an existing MCP/API key.
+Provider authentication and Lucidity account authorization are separate. Standalone pairing
+approval requires a Clerk-authenticated human. Desktop-driven setup uses the
+separately approved desktop session. An MCP key cannot approve a pairing.
 The computer creates random credentials locally; only their hashes reach the
 server. A short-lived pairing has an independent secret for polling and a public
 verification code. The browser never receives the computer credential. Approval
@@ -79,8 +85,9 @@ credentials do not promise simultaneous execution on multiple computers.
 
 The local setup server binds only to loopback, validates Host and Origin, requires
 a random session token on every operation, sets no-store and a restrictive CSP,
-limits request bodies, and never puts credentials in logs or the UI. New setup
-must not overwrite an existing configuration. Pending credentials are stored with
+limits request bodies, and never puts credentials in logs or the UI. Standalone setup
+must not overwrite an existing configuration. Desktop reconnection checks the
+configuration hash before replacing credentials and retains existing preferences. Pending credentials are stored with
 restricted permissions so a lost browser response can be recovered. Setup expires
 and can be cancelled. Production URLs require HTTPS; explicit loopback URLs are
 allowed for development.

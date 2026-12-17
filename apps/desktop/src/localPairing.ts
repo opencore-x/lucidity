@@ -1,12 +1,12 @@
-import { createHash } from 'node:crypto';
-import { lstat, readFile } from 'node:fs/promises';
+import { createHash, randomUUID } from 'node:crypto';
+import { lstat, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { isHostedApiUrl } from '@lucidity/shared';
 import { z } from 'zod';
 
 const credentials = z.object({ apiKey: z.string().regex(/^luc_[A-Za-z0-9_-]+$/), apiUrl: z.string().url() });
 const pending = z.object({ key: credentials.shape.apiKey, apiUrl: credentials.shape.apiUrl,
-  code: z.string().regex(/^[A-F0-9]{24}$/) });
+  code: z.string().regex(/^[A-F0-9]{24}$/), setup: z.object({ accountId: z.string(), computerId: z.string() }).optional() });
 
 async function optionalFile(path: string) {
   try {
@@ -23,6 +23,7 @@ export interface LocalIdentity {
   id?: string;
   configHash?: string;
   owner?: string;
+  previousOwner?: string;
 }
 
 /** Read only in the main process. A hostname (or a stale editor endpoint) isn't proof of ownership. */
@@ -46,8 +47,31 @@ export class LocalPairing {
     const identity = { id: id === undefined ? undefined : z.string().uuid().parse(id.trim()) };
     if (raw === undefined) return identity;
     const config = credentials.parse(JSON.parse(raw));
-    return { ...identity, configHash: createHash('sha256').update(raw).digest('hex'),
-      owner: await this.owner(config.apiUrl, config.apiKey) };
+    const configHash = createHash('sha256').update(raw).digest('hex');
+    const owner = await this.owner(config.apiUrl, config.apiKey);
+    // Keep only a hash binding. A revoked key must not transfer another
+    // account's settings to whoever signs into the desktop next.
+    const proof = join(this.directory, 'desktop-pairing-owner.json');
+    if (owner) {
+      const record = JSON.stringify({ configHash, owner });
+      if (await optionalFile(proof) !== record) {
+        const tmp = proof + '.' + randomUUID();
+        await writeFile(tmp, record, { flag: 'wx', mode: 0o600 });
+        try { await rename(tmp, proof); }
+        finally { await rm(tmp, { force: true }); }
+      }
+      return { ...identity, configHash, owner };
+    }
+    const previous = JSON.parse(await optionalFile(proof) ?? '{}');
+    return { ...identity, configHash, previousOwner: previous.configHash === configHash ? previous.owner : undefined };
+  }
+
+  async approvedPending(accountId: string, computerId: string) {
+    const raw = await optionalFile(join(this.directory, 'setup-pending.json'));
+    if (!raw) return;
+    const record = pending.parse(JSON.parse(raw));
+    if (record.setup?.computerId === computerId && record.setup.accountId === accountId &&
+        await this.owner(record.apiUrl, record.key) === accountId) return record.code;
   }
 
   // An approval can succeed even when its response never arrives. Never finish

@@ -52,3 +52,12 @@ test('recovery verifies the exact pending approval against the account', async t
   assert.equal(f.requests.length, 0);
   assert.equal(await f.local().pendingOwner(code), 'owner');
 });
+
+test('a revoked key retains owner evidence only for an unchanged config', async t => {
+  const f = await fixture(t);
+  await f.put('config.json', f.config);
+  await f.local().identity();
+  assert.equal((await f.local(401).identity()).previousOwner, 'owner');
+  await f.put('config.json', f.config + ' ');
+  assert.equal((await f.local(401).identity()).previousOwner, undefined);
+});
