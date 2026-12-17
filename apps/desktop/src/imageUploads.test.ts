@@ -1,6 +1,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { mkdtemp, readFile, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { AttachmentStore } from '../../daemon/src/attachments/store.js';
 import { ImageUploads } from './imageUploads';
+import { AttachmentConnectionError } from './attachmentUpload';
 import { FILE_UPLOAD_CHUNK_BYTES, type FileUploadCommand } from '@lucidity/shared';
 
 const image = { name: 'Screenshot.png', mediaType: 'image/png' as const, dataBase64: Buffer.alloc(FILE_UPLOAD_CHUNK_BYTES + 7, 7).toString('base64') };
@@ -36,4 +41,63 @@ test('late upload receipts cannot cross accounts or computers, and failed prepar
   await assert.rejects(retry.prepare([image]), /Disconnected/);
   await retry.prepare([image]);
   assert.equal(retry.ready([image])?.length, 1);
+});
+
+for (const lostReceipt of ['chunk', 'finish'] as const) {
+  test(`a new prepare resumes after a long outage when the ${lostReceipt} receipt was lost`, async t => {
+    const root = await mkdtemp(join(tmpdir(), 'desktop-image-outage-'));
+    t.after(() => rm(root, { recursive: true, force: true }));
+    t.mock.timers.enable({ apis: ['Date'], now: Date.now() });
+    const store = new AttachmentStore(root, { previews: false });
+    const calls: FileUploadCommand[] = [];
+    let offline = false;
+    let interrupted = false;
+    const uploads = new ImageUploads(() => 'account:computer', async command => {
+      calls.push(command);
+      if (offline) throw new AttachmentConnectionError();
+      const receipt = await store.command(command);
+      if (command.action === lostReceipt && !interrupted) {
+        interrupted = offline = true;
+        throw new AttachmentConnectionError(undefined, lostReceipt === 'finish');
+      }
+      return { ...receipt, chunkBytes: FILE_UPLOAD_CHUNK_BYTES, inFlight: 1 };
+    });
+
+    await assert.rejects(uploads.prepare([image]), AttachmentConnectionError);
+    assert.equal(uploads.ready([image]), undefined);
+    assert.equal(calls.filter(call => call.action === 'start').length, 3);
+    const fileId = calls[0]!.fileId;
+    const beforeResume = calls.length;
+
+    t.mock.timers.tick(3 * 60 * 60_000);
+    offline = false;
+    await Promise.all([uploads.prepare([image]), uploads.prepare([image])]);
+    const resumed = calls.slice(beforeResume);
+    assert.deepEqual(resumed.map(call => call.action),
+      lostReceipt === 'chunk' ? ['start', 'chunk', 'finish'] : ['start']);
+    assert.equal(resumed.find(call => call.action === 'chunk')?.offset,
+      lostReceipt === 'chunk' ? FILE_UPLOAD_CHUNK_BYTES : undefined);
+    assert.ok(calls.every(call => call.fileId === fileId));
+    assert.deepEqual(uploads.ready([image]), [fileId]);
+    assert.deepEqual(await readFile(join(root, fileId, 'content.png')), Buffer.from(image.dataBase64, 'base64'));
+  });
+}
+
+test('changing account or computer discards the old scope even when switching back', async () => {
+  let scope: string | undefined = 'account:computer';
+  const starts: string[] = [];
+  const uploads = new ImageUploads(() => scope, async command => {
+    assert.equal(command.action, 'start');
+    starts.push(command.fileId);
+    return { fileId: command.fileId, offset: Buffer.from(image.dataBase64, 'base64').length, ready: true };
+  });
+  await uploads.prepare([image]);
+  scope = 'account:other-computer';
+  await uploads.prepare([image]);
+  scope = 'other-account:computer';
+  await uploads.prepare([image]);
+  scope = 'account:computer';
+  assert.equal(uploads.ready([image]), undefined);
+  await uploads.prepare([image]);
+  assert.equal(new Set(starts).size, 4);
 });
