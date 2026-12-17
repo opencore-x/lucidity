@@ -100,6 +100,11 @@ function readPairingConfig(path: string, apiUrl: string) {
   return { hash: sha(raw), config };
 }
 
+function savedCredentialMatches(path: string, pending: Pending) {
+  try { return readPairingConfig(path, pending.apiUrl).config.apiKey === pending.key; }
+  catch { return false; }
+}
+
 function replaceSetupCredential(path: string, pending: Pending) {
   const { hash, config } = readPairingConfig(path, pending.apiUrl);
   // Recover an interrupted finish after the atomic write already committed.
@@ -226,6 +231,11 @@ export async function createSetupServer(options: SetupOptions = {}) {
       );
     if (parsed.data.replaceConfigHash && !parsed.data.setup)
       throw new Error('Saved reconnection is missing its desktop account.');
+    if (options.app && existing && savedCredentialMatches(configPath, parsed.data)) {
+      // The previous finish saved the credential before it could clear its receipt.
+      unlinkSync(pendingPath);
+      return;
+    }
     if (options.app || (!existing && !parsed.data.setup)) pending = parsed.data;
     else throw new Error('Resume the pending connection in the desktop app.');
   };
@@ -348,6 +358,8 @@ export async function createSetupServer(options: SetupOptions = {}) {
           z.object({}).strict().parse(input);
           if (!options.background) throw new Error('This setup does not include a background installer.');
           if (!existsSync(configPath)) throw new Error('Finish connecting your account first.');
+          if (pending?.replaceConfigHash && !savedCredentialMatches(configPath, pending))
+            throw new Error('Finish reconnecting this computer before starting its background service.');
           await options.background.install();
           finished = true;
           send(res, 200, { ok: true });
@@ -530,6 +542,8 @@ export async function createSetupServer(options: SetupOptions = {}) {
           return;
         }
         if (req.url === '/api/cancel') {
+          if (options.app && pending && savedCredentialMatches(configPath, pending))
+            throw new Error('This connection has already been saved.');
           if (pending)
             await api('cancel', { id: pending.id, secret: pending.secret });
           removePending();

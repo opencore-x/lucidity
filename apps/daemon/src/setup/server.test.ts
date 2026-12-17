@@ -75,6 +75,8 @@ it('desktop re-pair binds an account and computer and only replaces the verified
   assert.equal((await call('begin', { ...request, replaceConfigHash: '0'.repeat(64) })).status, 400);
   assert.equal((await call('begin', request)).status, 200);
   assert.equal((await call('finish')).status, 400);
+  assert.equal((await call('start-background')).status, 400);
+  assert.equal(serviceStarts, 0);
   assert.equal(readFileSync(path, 'utf8'), raw);
   await close();
 
@@ -94,6 +96,7 @@ it('desktop re-pair binds an account and computer and only replaces the verified
   assert.equal(readFileSync(path, 'utf8'), raw.trim());
   assert.ok(existsSync(pendingPath));
   writeFileSync(path, raw);
+  const receipt = readFileSync(pendingPath);
   const finish = await call('finish', { provider: 'claude', tasks: false, clients: ['codex'] });
   assert.deepEqual(await finish.json(), { ok: true, clients: [], backgroundPending: true });
   const { apiKey, ...settings } = JSON.parse(readFileSync(path, 'utf8'));
@@ -101,6 +104,11 @@ it('desktop re-pair binds an account and computer and only replaces the verified
   const { apiKey: _old, ...expected } = original;
   assert.deepEqual(settings, expected);
   assert.equal(readFileSync(join(directory, 'computer-id'), 'utf8'), installedId);
+  assert.equal(existsSync(pendingPath), false);
+  await close();
+  writeFileSync(pendingPath, receipt);
+  setup = await createSetupServer(options);
+  assert.equal((await (await call('state')).json()).code, undefined);
   assert.equal(existsSync(pendingPath), false);
   assert.equal((await call('start-background')).status, 200);
   assert.equal(serviceStarts, 1);
