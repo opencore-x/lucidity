@@ -248,6 +248,42 @@ try {
     await evaluate(`document.querySelector('.composer-editor').focus(); window.getSelection().selectAllChildren(document.querySelector('.composer-editor'))`);
     await call('Input.insertText', { text });
   };
+  if (process.argv.includes('--queue-only')) {
+    const linked = ['Default models redesign with a long title for a narrow window', 'Worktree 95'].map((sender, i) => {
+      const at = (Date.now() - (8 - 4 * i) * 60_000).toString(16).padStart(12, '0');
+      const requestId = `${at.slice(0, 8)}-${at.slice(8)}-7000-8000-00000000000${i + 2}`;
+      return { requestId, prompt: 'Private execution instructions', terminated: false,
+        agentHandoff: { sender, continuationOf: requestId, message: `Another agent replied: "${sender}", request ${requestId}.` },
+        frames: [{ seq: 1, type: 'queue_state', state: 'queued' }] };
+    });
+    queuedRuns.push(...linked);
+    await workbench.refresh();
+    await until(() => evaluate(`document.querySelectorAll('.queue-message').length === 2`));
+    const captureQueue = async name => {
+      const clip = await evaluate(`(() => {
+        const { x, y, width, height } = document.querySelector('.queue').getBoundingClientRect();
+        return { x, y, width, height, scale: 1 };
+      })()`);
+      await writeFile(path.join(output, name + '.png'), Buffer.from((await call('Page.captureScreenshot', { clip })).data, 'base64'));
+    };
+    for (const width of [1040, 640]) {
+      await call('Emulation.setDeviceMetricsOverride', { width, height: 740, deviceScaleFactor: 1, mobile: false });
+      await captureQueue('queue-linked-' + width);
+      const heights = await evaluate(`[...document.querySelectorAll('.queue-message')].map(row =>
+        ['.agent-handoff-label', '.queue-message-preview'].map(selector => {
+          const element = row.querySelector(selector);
+          return Math.round(element.offsetHeight / parseFloat(getComputedStyle(element).lineHeight));
+        }))`);
+      assert.deepEqual(heights, [[1, 1], [1, 1]]);
+    }
+    await evaluate(`document.querySelector('[aria-label="View full agent message"]').focus()`);
+    await call('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13, text: '\r' });
+    await call('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13 });
+    await until(() => evaluate(`!!document.querySelector('.queued-agent-message[open]')`));
+    assert.equal(await evaluate(`document.querySelector('.queued-agent-message-text').textContent`), linked[0].agentHandoff.message);
+    console.log('PASS: linked continuations occupy two lines and keyboard expansion shows the full message.');
+    break fixture;
+  }
   const eraseDraft = async () => {
     await evaluate(`window.getSelection().selectAllChildren(document.querySelector('.composer-editor'))`);
     await call('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Backspace', code: 'Backspace', windowsVirtualKeyCode: 8 });

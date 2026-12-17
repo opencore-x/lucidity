@@ -40,3 +40,17 @@
 .agent-handoff-identity { display: flex; flex-direction: column; align-items: flex-start; gap: 6px; min-width: 0; }
 .agent-handoff-origin { min-width: 0; }
 .agent-message-time { white-space: nowrap; }
+
+.queue-message[data-linked] .agent-handoff-identity {
+  flex-direction: row;
+  align-items: center;
+}
+.queue-message[data-linked] .person-button { max-width: 40%; }
+.queue-message[data-linked] .person-button > span:last-child,
+.queue-message[data-linked] .agent-handoff-origin > span,
+.queue-message[data-linked] .queue-message-preview {
+  display: block;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
