@@ -453,8 +453,7 @@ app.whenReady().then(async () => {
       name: `Lucidity Build on ${hostname()}`.slice(0, 120),
       encryption,
       openBrowser: openExternal,
-      approved: () => { bringToFront(true); daemonSetup?.afterSignIn(); },
-      companion: () => daemonSetup?.companionCode() ?? Promise.resolve(undefined),
+      approved: () => bringToFront(true),
       emit: (event) => { broadcast(event); if (event.type === 'connection') workbench?.reconcile(); },
     });
     const localRepositories = new LocalWorkspaceReader();
@@ -489,8 +488,6 @@ app.whenReady().then(async () => {
       },
     });
     await connection.start();
-    // Get the bundled setup ready before the first sign-in, so one browser trip connects both.
-    if (connection.view.auth === 'signed-out') void daemonSetup.prepare();
     repositoryRequests = new RepositoryRequestService({
       apiUrl: API_URL,
       session: () => {
