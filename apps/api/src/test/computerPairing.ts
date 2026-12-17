@@ -2,6 +2,10 @@ import { describe, it, before } from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash, randomBytes } from 'node:crypto';
 import { Hono } from 'hono';
+import { serve } from '@hono/node-server';
+import { createNodeWebSocket } from '@hono/node-ws';
+import { once } from 'node:events';
+import WebSocket from 'ws';
 import { hasDb, setTestEnv, resetDatabase, ALICE, BOB } from './harness.js';
 
 /** Register in the existing DB suite file so its schema reset cannot race ours. */
@@ -10,6 +14,7 @@ export function registerComputerPairingTests() {
     let app: Hono;
     let db: typeof import('../lib/db.js').db;
     let getUser: typeof import('../lib/apiKeyAuth.js').getUserByApiKey;
+    let injectWebSocket: ReturnType<typeof createNodeWebSocket>['injectWebSocket'];
     before(async () => {
       setTestEnv();
       db = (await import('../lib/db.js')).db;
@@ -28,6 +33,8 @@ export function registerComputerPairingTests() {
         await import('../routes/computerPairing.js');
       const { isAppError } = await import('../lib/errors.js');
       app = new Hono();
+      const sockets = createNodeWebSocket({ app });
+      injectWebSocket = sockets.injectWebSocket;
       app.use('*', async (c, next) => {
         c.set('clerkAuth', (() => ({
           userId: c.req.header('x-test-user') || null,
@@ -36,10 +43,16 @@ export function registerComputerPairingTests() {
       });
       app.onError((e, c) =>
         isAppError(e)
-          ? c.json({ error: e.message }, e.statusCode)
+          ? c.json({ error: e.message, code: e.code }, e.statusCode)
           : c.json({ error: e.message }, 500),
       );
       app.route('/computers', createComputerPairingRouter());
+      const { computerSetupRouter } = await import('../routes/computerSetup.js');
+      const { createRoomHandler } = await import('../room/index.js');
+      const { createUpdateHandler } = await import('../room/updates.js');
+      app.route('/api/computer-setup', computerSetupRouter);
+      app.get('/api/room', createRoomHandler(sockets.upgradeWebSocket));
+      app.get('/api/computer-updates', createUpdateHandler(sockets.upgradeWebSocket));
     });
     const call = async (
       path: string,
@@ -62,7 +75,7 @@ export function registerComputerPairingTests() {
         body: r.status === 204 ? null : ((await r.json()) as any),
       };
     };
-    const begin = async () => {
+    const begin = async (intent?: { desktop: true } | { setup: { accountId: string; computerId: string } }) => {
       const secret = randomBytes(32).toString('hex'),
         key = 'luc_pc_' + randomBytes(32).toString('hex');
       const sha = (s: string) => createHash('sha256').update(s).digest('hex');
@@ -70,12 +83,31 @@ export function registerComputerPairingTests() {
         name: 'Windows computer',
         secretHash: sha(secret),
         keyHash: sha(key),
+        ...intent,
       });
       assert.equal(r.status, 201, JSON.stringify(r.body));
       assert.equal(JSON.stringify(r.body).includes(secret), false);
       assert.equal(JSON.stringify(r.body).includes(key), false);
       return { ...r.body, secret, key };
     };
+    const setup = async (path: string, key?: string, body?: unknown) => {
+      const response = await app.request('/api/computer-setup' + path, {
+        method: body === undefined ? 'GET' : 'POST',
+        headers: { 'Content-Type': 'application/json', ...(key && { Authorization: 'Bearer ' + key }) },
+        ...(body !== undefined && { body: JSON.stringify(body) }),
+      });
+      assert.equal(response.headers.get('Cache-Control'), 'private, no-store');
+      return { status: response.status, body: await response.json() as any };
+    };
+    const desktopSignIn = async (issuer = 'clerk_alice') => {
+      const requested = await begin({ desktop: true });
+      assert.equal((await call('/approve', { code: requested.code }, issuer)).status, 200);
+      return requested.key as string;
+    };
+    const startLocal = (accountId: string, computerId: string) => begin({ setup: { accountId, computerId } });
+    const checkpoint = (body: { computerId: string; pairedAt: string }) => ({
+      expectedComputerId: body.computerId, expectedPairedAt: body.pairedAt,
+    });
     it('a desktop revokes only its own key after the pairing proof has been pruned', async () => {
       const alice = await begin(), bob = await begin();
       await call('/approve', { code: alice.code }, 'clerk_alice');
@@ -215,6 +247,131 @@ export function registerComputerPairingTests() {
       await call('/cancel', { id: p.id, secret: p.secret });
       assert.equal(await getUser(p.key), null);
       assert.equal((await getUser(ALICE.key))?.id, ALICE.id);
+    });
+    it('requires explicitly approved desktop credentials and a pending pairing scoped to the same account', async () => {
+      const [alice, bob, local, old] = await Promise.all([
+        desktopSignIn(), desktopSignIn('clerk_bob'), startLocal(ALICE.id, 'local-mini'), begin(),
+      ]);
+      await call('/approve', { code: old.code }, 'clerk_alice');
+      assert.equal((await setup('', undefined)).status, 401);
+      assert.equal((await setup('', ALICE.key)).status, 401);
+      assert.equal((await setup('', old.key)).body.code, 'DESKTOP_SIGN_IN_REQUIRED');
+      const input = { expectedComputerId: null, code: local.code };
+      assert.equal((await setup('/switch', old.key, input)).status, 403);
+      assert.equal((await setup('/switch', bob, input)).status, 410);
+      assert.equal((await call('/approve', { code: local.code }, 'clerk_alice')).status, 410);
+      assert.equal((await call('/deny', { code: local.code }, 'clerk_bob')).status, 410);
+      assert.equal((await call('/poll', { id: local.id, secret: local.secret })).body.status, 'pending');
+      const connected = await setup('/switch', alice, input);
+      assert.equal(connected.status, 200, JSON.stringify(connected.body));
+      assert.equal(connected.body.computerId, 'local-mini');
+      assert.equal((await getUser(local.key))?.id, ALICE.id);
+      assert.deepEqual((await setup('', bob)).body, {});
+      assert.equal((await setup('/switch', alice, input)).status, 409);
+      assert.equal((await setup('/disconnect', alice, checkpoint(connected.body))).status, 200);
+      assert.equal(await getUser(local.key), null);
+    });
+
+    it('serializes competing same-ID replacements and refuses stale versions and replays', async () => {
+      const key = await desktopSignIn();
+      const first = await startLocal(ALICE.id, 'recovered-windows');
+      const result = await setup('/switch', key, { expectedComputerId: null, code: first.code });
+      assert.equal(result.status, 200);
+      const before = checkpoint(result.body);
+      const racers = await Promise.all([startLocal(ALICE.id, before.expectedComputerId), startLocal(ALICE.id, before.expectedComputerId)]);
+      const outcomes = await Promise.all(racers.map(row => setup('/switch', key, { ...before, code: row.code })));
+      assert.deepEqual(outcomes.map(row => row.status).sort(), [200, 409]);
+      const winner = outcomes.find(row => row.status === 200)!;
+      const next = checkpoint(winner.body);
+      assert.equal(next.expectedComputerId, before.expectedComputerId);
+      assert.notEqual(next.expectedPairedAt, before.expectedPairedAt);
+      assert.equal((await setup('/disconnect', key, before)).status, 409);
+      assert.equal((await setup('/disconnect', key, { expectedComputerId: next.expectedComputerId })).status, 400);
+      assert.equal((await setup('/switch', key, { ...next, code: racers[outcomes.indexOf(winner)]!.code })).status, 410);
+      assert.equal(await getUser(first.key), null);
+      assert.deepEqual((await setup('/disconnect', key, next)).body, {});
+      assert.equal((await getUser(key))?.id, ALICE.id);
+    });
+
+    it('does not claim an expired setup code or mutate the currently paired computer', async () => {
+      const key = await desktopSignIn();
+      const first = await startLocal(ALICE.id, 'old-offline');
+      const result = await setup('/switch', key, { expectedComputerId: null, code: first.code });
+      const old = checkpoint(result.body);
+      const expired = await startLocal(ALICE.id, 'expired');
+      await db.execute(`UPDATE computer_pairings SET expires_at = now() - interval '1 second' WHERE id = '${expired.id}'`);
+      assert.equal((await setup('/switch', key, { ...old, code: expired.code })).status, 410);
+      assert.deepEqual(checkpoint((await setup('', key)).body), old);
+      assert.equal((await getUser(first.key))?.id, ALICE.id);
+      await setup('/disconnect', key, old);
+    });
+
+    it('blocks active turns and disconnects a live legacy room and updater without revoking the shared API key', async t => {
+      const key = await desktopSignIn('clerk_bob');
+      const { computerStore } = await import('../room/computers.js');
+      const { computers, eq } = await import('@lucidity/db');
+      // This case models an existing account before its first managed connection.
+      await db.delete(computers).where(eq(computers.userId, BOB.id));
+      const { hashApiKey } = await import('../lib/apiKeyAuth.js');
+      const host = { kind: 'api-key' as const, hash: hashApiKey(BOB.key) };
+      const computer = await computerStore.observe(BOB.id, 'shared-host', 'Fixture computer', host);
+      const expected = { expectedComputerId: computer.id, expectedPairedAt: computer.pairedAt };
+      const server = serve({ fetch: app.fetch, hostname: '127.0.0.1', port: 0 });
+      injectWebSocket(server);
+      t.after(() => { server.close(); });
+      if (!server.listening) await once(server, 'listening');
+      const address = server.address();
+      assert.ok(address && typeof address !== 'string');
+      const receive = (path: string, token: string) => {
+        const socket = new WebSocket(`ws://127.0.0.1:${address.port}${path}`, { headers: { Authorization: 'Bearer ' + token } });
+        const frames: any[] = [];
+        socket.on('message', data => frames.push(JSON.parse(data.toString())));
+        t.after(() => { socket.terminate(); });
+        return { socket, frames };
+      };
+      const until = async (check: () => boolean) => {
+        for (let i = 0; i < 200 && !check(); i++) await new Promise(resolve => setTimeout(resolve, 10));
+        assert.ok(check(), 'expected fixture WebSocket frame');
+      };
+      const roomPath = '/api/room?role=daemon&device=shared-host';
+      const desktopAsHost = receive(roomPath, key);
+      assert.equal((await once(desktopAsHost.socket, 'close'))[0], 4401);
+      const room = receive(roomPath, BOB.key);
+      const updates = receive('/api/computer-updates?role=supervisor&device=shared-host&protocol=1', BOB.key);
+      const phone = receive('/api/room?role=phone&device=desktop', key);
+      await until(() => phone.frames.some(f => f.type === 'presence' && f.daemonConnected && f.computer?.id === 'shared-host'));
+      await until(() => updates.frames.some(f => f.type === 'update_connected'));
+      assert.equal((await setup('', key)).body.sharedCredential, true);
+      phone.socket.send(JSON.stringify({ kind: 'code', id: 'fixture-live-turn' }));
+      await until(() => room.frames.some(f => f.id === 'fixture-live-turn'));
+      assert.equal((await setup('', key)).body.activeWork, true);
+      assert.equal((await setup('/disconnect', key, expected)).body.code, 'COMPUTER_BUSY');
+      room.socket.send(JSON.stringify({ type: 'done', requestId: 'fixture-live-turn' }));
+      await until(() => phone.frames.some(f => f.type === 'done'));
+      const roomClosed = once(room.socket, 'close'), updatesClosed = once(updates.socket, 'close');
+      assert.deepEqual((await setup('/disconnect', key, expected)).body, {});
+      assert.equal((await roomClosed)[0], 4401);
+      assert.equal((await updatesClosed)[0], 4401);
+      await until(() => phone.frames.some(f => f.type === 'presence' && f.daemonConnected === false && f.computer === null));
+      assert.equal(phone.socket.readyState, WebSocket.OPEN);
+      assert.equal((await getUser(BOB.key))?.id, BOB.id);
+      const blocked = receive(roomPath, BOB.key);
+      assert.equal((await once(blocked.socket, 'close'))[0], 4401);
+      const blockedClient = receive('/api/room?role=phone&device=retired-host', BOB.key);
+      assert.equal((await once(blockedClient.socket, 'close'))[0], 4401);
+      assert.equal(await computerStore.get(BOB.id), null);
+
+      const replacement = await startLocal(BOB.id, 'shared-host');
+      const installed = await setup('/switch', key, { expectedComputerId: null, code: replacement.code });
+      assert.equal(installed.status, 200);
+      await until(() => phone.frames.some(f => f.type === 'presence' && f.daemonConnected === false &&
+        f.computer?.pairedAt === installed.body.pairedAt));
+      const wrongId = receive('/api/room?role=daemon&device=other-host', replacement.key);
+      assert.equal((await once(wrongId.socket, 'close'))[0], 4401);
+      const connected = receive(roomPath, replacement.key);
+      await until(() => phone.frames.some(f => f.type === 'presence' && f.daemonConnected === true &&
+        f.computer?.pairedAt === installed.body.pairedAt));
+      assert.equal(connected.socket.readyState, WebSocket.OPEN);
     });
   });
 }
