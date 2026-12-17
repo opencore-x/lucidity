@@ -1,11 +1,15 @@
 import { spawn, type ChildProcess } from 'node:child_process';
 import { createHash, createPublicKey } from 'node:crypto';
-import { access, mkdir, readFile, realpath, stat, writeFile } from 'node:fs/promises';
+import { access, lstat, mkdir, mkdtemp, readdir, readFile, realpath, rename, rm, writeFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import path from 'node:path';
 import { z } from 'zod';
 import { DaemonReleaseSchema, DaemonUpdateChannelSchema } from '@lucidity/shared';
 import type { ConnectionView } from './protocol.js';
+import { extractSetupArchive, maxSetupBytes, readSetupArchive, setupArchiveName, setupFile, sha256File, type SetupArchiveSeal } from './daemonSetupArchive.js';
+
+declare const __LUCIDITY_DAEMON_SETUP_SEAL__: SetupArchiveSeal | null;
+const setupSeal = typeof __LUCIDITY_DAEMON_SETUP_SEAL__ === 'undefined' ? undefined : __LUCIDITY_DAEMON_SETUP_SEAL__;
 
 export interface DaemonSetupState { available: boolean; running: boolean; message?: string }
 const https = z.string().url().refine(value => {
@@ -25,6 +29,39 @@ export const DaemonSetupManifestSchema = z.object({
     }), release: DaemonReleaseSchema,
   }).strict(),
 }).strict();
+
+async function verifyManagedPackage(root: string) {
+  const { file, info } = await setupFile(root, 'lucidity/package.json');
+  if (info.size > 4 * 1024 * 1024) throw Error('Invalid setup package metadata.');
+  const pkg = JSON.parse(await readFile(file, 'utf8'));
+  if (pkg.name !== '@opencorelabs/lucidity' || pkg.lucidityUpdate?.protocol !== 1) throw Error('Setup requires a managed release.');
+}
+
+async function verifySetupFiles(root: string, files: Record<string, string>) {
+  let bytes = 0;
+  for (const [relative, hash] of Object.entries(files)) {
+    const { file, info } = await setupFile(root, relative);
+    if ((bytes += info.size) > maxSetupBytes || await sha256File(file) !== hash) throw Error('Setup payload verification failed.');
+  }
+  await verifyManagedPackage(root);
+}
+
+async function verifyRetainedInventory(root: string, files: Record<string, string>) {
+  const directories = new Set<string>();
+  for (const relative of Object.keys(files)) {
+    const parts = relative.split('/');
+    for (let i = 1; i < parts.length; i++) directories.add(parts.slice(0, i).join('/'));
+  }
+  const visit = async (prefix: string) => {
+    for (const entry of await readdir(path.join(root, prefix), { withFileTypes: true })) {
+      const name = prefix + entry.name;
+      if (entry.isDirectory() && directories.has(name)) await visit(name + '/');
+      else if (!entry.isFile() || !Object.hasOwn(files, name) && name !== 'manifest.json' && name !== 'bootstrap.json')
+        throw Error('Unexpected retained setup file.');
+    }
+  };
+  await visit('');
+}
 
 /** The bundled setup's private session, handed over on its stdout pipe by `updates setup CONFIG --app`. */
 const HandoffSchema = z.object({ lucidityBuildSetup: z.literal(1),
@@ -57,31 +94,43 @@ export class DesktopDaemonSetup {
     this.timing = { handoffMs: 30_000, accountMs: 60_000, approvalMs: 60_000, pollMs: 1_500, ...options.timing };
   }
 
-  private async payload() {
-    const file = path.join(this.options.payload, 'manifest.json');
-    if ((await stat(file)).size > 4 * 1024 * 1024) throw Error('Invalid setup payload.');
+  private async payload(format: 'archive' | 'directory' = 'archive') {
+    const root = await realpath(this.options.payload);
+    const { file, info } = await setupFile(root, 'manifest.json');
+    if (info.size > 4 * 1024 * 1024) throw Error('Invalid setup payload.');
     const raw = await readFile(file, 'utf8');
+    const id = createHash('sha256').update(raw).digest('hex');
+    if (format === 'archive' && (setupSeal === null || (setupSeal && setupSeal.manifestSha256 !== id)))
+      throw Error('Setup inventory differs from this app.');
     const manifest = DaemonSetupManifestSchema.parse(JSON.parse(raw));
     if (manifest.platform !== (this.options.target ?? `${process.platform}-${process.arch}`) || manifest.apiUrl !== this.options.apiUrl
       || !manifest.bootstrap.release.platforms.some(value => value === manifest.platform)) throw Error('Setup payload does not match this app.');
     const node = manifest.platform.startsWith('win32-') ? 'node.exe' : 'node';
     for (const required of [node, 'lucidity/dist/index.js', 'lucidity/package.json', 'npm/bin/npm-cli.js'])
-      if (!manifest.files[required]) throw Error('Setup payload is incomplete.');
-    return { manifest, node, raw, id: createHash('sha256').update(raw).digest('hex') };
+      if (!Object.hasOwn(manifest.files, required)) throw Error('Setup payload is incomplete.');
+    const names = new Set<string>();
+    for (const relative of Object.keys(manifest.files)) {
+      const name = relative.toLowerCase();
+      if (names.has(name) || ![node, 'node-LICENSE'].includes(relative) && !relative.startsWith('lucidity/') && !relative.startsWith('npm/'))
+        throw Error('Unexpected or colliding setup file.');
+      if (name.split('/').some(part => /^(?:\.git|\.npmrc|\.env.*)$/.test(part) || /[. ]$/.test(part)
+        || /^(?:con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\.|$)/.test(part)) || /\.(p8|p12|key)$/.test(name))
+        throw Error('Unsafe setup file.');
+      names.add(name);
+    }
+    if (format === 'archive') await setupFile(root, setupArchiveName);
+    return { manifest, node, raw, id, root };
   }
 
-  async verifyPayload() {
-    const value = await this.payload();
-    const root = await realpath(this.options.payload);
-    for (const [relative, hash] of Object.entries(value.manifest.files)) {
-      if (![value.node, 'node-LICENSE'].includes(relative) && !relative.startsWith('lucidity/') && !relative.startsWith('npm/')) throw Error('Unexpected setup file.');
-      if (relative.split('/').some(part => part === '.git' || part.startsWith('.env')) || /\.(p8|p12|key)$/i.test(relative)) throw Error('Private setup file.');
-      const file = path.join(root, relative);
-      if (await realpath(file) !== file || !(await stat(file)).isFile()
-        || createHash('sha256').update(await readFile(file)).digest('hex') !== hash) throw Error('Setup payload verification failed.');
+  /** Build inputs are signed and finalized as a tree. Installed resources use the archive format. */
+  async verifyPayload(format: 'archive' | 'directory' = 'directory', seal?: SetupArchiveSeal) {
+    const value = await this.payload(format);
+    if (format === 'archive') {
+      if (seal && seal.manifestSha256 !== value.id) throw Error('Setup inventory verification failed.');
+      const archive = await readSetupArchive(value.root, value.manifest.files, seal?.archiveSha256);
+      return { ...value, ...archive };
     }
-    const pkg = JSON.parse(await readFile(path.join(root, 'lucidity/package.json'), 'utf8'));
-    if (pkg.name !== '@opencorelabs/lucidity' || pkg.lucidityUpdate?.protocol !== 1) throw Error('Setup requires a managed release.');
+    await verifySetupFiles(value.root, value.manifest.files);
     return value;
   }
 
@@ -140,38 +189,45 @@ export class DesktopDaemonSetup {
   }
 
   private async retain() {
-    const { manifest, node, raw, id } = await this.verifyPayload();
-    const root = await realpath(this.options.payload);
+    const { manifest, node, raw, id, root } = await this.payload();
     await mkdir(this.options.retained, { recursive: true, mode: 0o700 });
-    const retained = path.join(await realpath(this.options.retained), id);
-    // Retain Node/npm outside the desktop bundle so app upgrades cannot remove the supervisor runtime.
-    for (const [relative, hash] of Object.entries(manifest.files)) {
-      const source = path.join(root, relative);
-      const info = await stat(source);
-      if (await realpath(source) !== source || !info.isFile()) throw Error('Setup files must be regular files.');
-      const bytes = await readFile(source);
-      if (createHash('sha256').update(bytes).digest('hex') !== hash) throw Error('Setup payload verification failed.');
-      const target = path.join(retained, relative);
-      await mkdir(path.dirname(target), { recursive: true, mode: 0o700 });
-      if (await realpath(path.dirname(target)) !== path.dirname(target)) throw Error('Retained setup directory changed.');
-      try { await writeFile(target, bytes, { flag: 'wx', mode: relative === node || (info.mode & 0o111) ? 0o700 : 0o600 }); }
-      catch (error) { if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error; }
-      if (await realpath(target) !== target || createHash('sha256').update(await readFile(target)).digest('hex') !== hash)
-        throw Error('Retained setup files changed.');
-    }
-    const pkg = JSON.parse(await readFile(path.join(retained, 'lucidity/package.json'), 'utf8'));
-    if (pkg.name !== '@opencorelabs/lucidity' || pkg.lucidityUpdate?.protocol !== 1) throw Error('Setup requires a managed release.');
-    const seed = path.join(retained, 'bootstrap.json');
-    const inventory = path.join(retained, 'manifest.json');
-    try { await writeFile(inventory, raw, { flag: 'wx', mode: 0o600 }); }
-    catch (error) { if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error; }
-    if (await realpath(inventory) !== inventory || createHash('sha256').update(await readFile(inventory)).digest('hex') !== id)
-      throw Error('Retained setup inventory changed.');
+    const store = await realpath(this.options.retained);
+    const retained = path.join(store, id);
+    const inventory = 'manifest.json', config = 'bootstrap.json';
+    const seed = path.join(retained, config);
     const contents = JSON.stringify({ schema: 1, ...manifest.bootstrap, directory: this.options.managed,
       npmCli: path.join(retained, 'npm/bin/npm-cli.js'), bundledRuntime: { directory: retained, manifestSha256: id } });
-    try { await writeFile(seed, contents, { flag: 'wx', mode: 0o600 }); }
-    catch (error) { if ((error as NodeJS.ErrnoException).code !== 'EEXIST' || await readFile(seed, 'utf8') !== contents) throw error; }
-    if (await realpath(seed) !== seed) throw Error('Retained setup configuration changed.');
+    const verifyRetained = async () => {
+      if (await realpath(retained) !== retained) throw Error('Retained setup directory changed.');
+      await verifyRetainedInventory(retained, manifest.files);
+      await verifySetupFiles(retained, manifest.files);
+      for (const [name, expected] of [[inventory, raw], [config, contents]] as const) {
+        const { file, info } = await setupFile(retained, name);
+        if (info.size !== Buffer.byteLength(expected) || await readFile(file, 'utf8') !== expected)
+          throw Error('Retained setup metadata changed.');
+      }
+    };
+    if (await lstat(retained).then(() => true, error => {
+      if (error.code !== 'ENOENT') throw error;
+      return false;
+    })) {
+      await verifyRetained();
+    } else {
+      const staging = await mkdtemp(path.join(store, '.setup-'));
+      try {
+        await extractSetupArchive(root, manifest.files, node, staging, setupSeal?.archiveSha256);
+        await verifyManagedPackage(staging);
+        await writeFile(path.join(staging, inventory), raw, { flag: 'wx', mode: 0o600 });
+        await writeFile(path.join(staging, config), contents, { flag: 'wx', mode: 0o600 });
+        try { await rename(staging, retained); }
+        catch (error) {
+          if (!['EEXIST', 'ENOTEMPTY', 'EPERM'].includes((error as NodeJS.ErrnoException).code ?? '')) throw error;
+          // Another setup may have promoted a complete slot while we were expanding.
+          if (!await lstat(retained).then(() => true, () => false)) throw error;
+          await verifyRetained();
+        }
+      } finally { await rm(staging, { recursive: true, force: true }); }
+    }
     return { executable: path.join(retained, node), args: [path.join(retained, 'lucidity/dist/index.js'), 'updates', 'setup', seed] };
   }
 
