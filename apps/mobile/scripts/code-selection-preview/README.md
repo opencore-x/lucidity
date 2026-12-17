@@ -1,6 +1,6 @@
-# iPhone Code text selection prototype
+# iPhone Code text selection fixture
 
-Set `EXPO_PUBLIC_CODE_TEXT_SELECTION=1` in a development bundle with the prototype native view compiled in. The switch applies only to iPhone Code conversation text. Dragging a selection can span adjacent paragraphs. Headings, code blocks, list items, quote cards, and table cells keep their formatting and use separate selection areas. Long-press just below a message for whole-message actions. The composer stays visible while scrolling in the prototype.
+Lucidity Code enables direct selection on iPhone when the installed native build advertises the selectable text view. Older native hosts keep the regular transcript renderer and long-press actions. Dragging a selection can span adjacent paragraphs. Headings, code blocks, list items, quote cards, and table cells use separate selection areas. Long-press just below a message for whole-message actions. The composer stays visible so a selection can become a reply while reading earlier messages.
 
 The fixture tests the production `CodeSelectableTextBody` inside a synthetic SwiftUI transcript. It exercises UIKit and SwiftUI selection without starting Lucidity, pairing a computer, or sending a message. It uses a mock link handler and a local draft. The JSX and room tests cover the rendering boundary and existing canonical reply contract separately.
 

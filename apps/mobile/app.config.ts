@@ -157,8 +157,8 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
   ios: {
     // App-owned collection declarations survive clean prebuilds. SDK reason APIs still merge in.
     privacyManifests,
-    // The app-owned privacy manifest requires a new native iOS build.
-    runtimeVersion: `${iCloudVaultEnabled ? '13-icloud-live-activity' : '13-live-activity'}${runtimeDomainSuffix}`,
+    // The Code transcript's selectable text view requires a new native iOS build.
+    runtimeVersion: `${iCloudVaultEnabled ? '14-icloud-code-text-selection' : '14-code-text-selection'}${runtimeDomainSuffix}`,
     supportsTablet: true,
     bundleIdentifier: bundleId,
     buildNumber: iosBuildNumber,

@@ -1,9 +1,14 @@
 import * as React from 'react';
-import { requireNativeView } from 'expo';
+import { requireNativeView, requireOptionalNativeModule } from 'expo';
 import { Platform } from 'react-native';
 
-export const codeTextSelectionPrototype = Platform.OS === 'ios' && !Platform.isPad &&
-  process.env.EXPO_PUBLIC_CODE_TEXT_SELECTION === '1';
+// The keyboard module also exists in builds that predate the selectable view.
+const supportsSelection = Platform.OS === 'ios' && !Platform.isPad &&
+  requireOptionalNativeModule<{ supportsCodeTextSelection?: boolean }>('ComposerKeyboard')?.supportsCodeTextSelection === true;
+
+export function shouldSelectCodeText(feature: 'ask' | 'code' | undefined, readOnly: boolean) {
+  return supportsSelection && feature === 'code' && !readOnly;
+}
 
 export const CodeSelectionContext = React.createContext<{ onReply?: (text: string) => void } | null>(null);
 
@@ -17,7 +22,7 @@ type Props = {
   alignment?: string;
 };
 
-const NativeText = codeTextSelectionPrototype ? requireNativeView<Props & {
+const NativeText = supportsSelection ? requireNativeView<Props & {
   allowsReply: boolean;
   onSelectionReply: (event: { nativeEvent: { text: string } }) => void;
 }>('ComposerKeyboard', 'CodeSelectableTextView') : null;
