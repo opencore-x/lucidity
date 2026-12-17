@@ -331,6 +331,9 @@ try {
     assert.equal(sent.length, 0);
     assert.equal(await evaluate(`document.querySelector('.queue-heading-status').textContent`), 'Up next · 3');
     await captureQueue('queue-uploading');
+    await until(() => evaluate(`document.querySelector('.queue-heading-status').textContent === 'Sending to Mac mini… · 3'`));
+    assert.equal(await evaluate(`document.querySelectorAll('.queue-message').length`), 3);
+    await captureQueue('queue-uploading-delayed');
     finishUpload();
     await until(() => sent.length === 1);
     assert.equal(sent[0].prompt.trimEnd(), 'Check this screenshot');
@@ -1053,7 +1056,7 @@ try {
   const receivedBefore = workbench.snapshot.workspaces.find(w => w.id === workbench.snapshot.activeId).queue.length;
   await enter(); await until(() => confirmSend);
   await until(() => evaluate(`[...document.querySelectorAll('.queue-message')].some(node => node.textContent.includes('Queued screenshot message'))`));
-  await until(() => evaluate(`document.querySelector('.queue-heading-status').textContent === ${JSON.stringify(`Sending to Mac mini…${receivedBefore ? ` · ${receivedBefore}` : ''}`)}`));
+  await until(() => evaluate(`document.querySelector('.queue-heading-status').textContent === 'Sending to Mac mini… · ${receivedBefore + 1}'`));
   assert.equal(await evaluate(`document.querySelectorAll('.queue-message .message-delivery').length`), 0, 'sending status appears once in the queue header');
   await writeFile(path.join(output, 'queue-sending.png'), Buffer.from((await call('Page.captureScreenshot', { format: 'png' })).data, 'base64'));
   assert.equal(await evaluate(`(() => {

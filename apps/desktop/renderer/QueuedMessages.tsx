@@ -86,13 +86,13 @@ export function QueuedMessages({ workspace, workspaces, onOpenWorkspace, onActio
   if (!workspace.queue.length && !viewed) return null;
   const failedDelivery = workspace.queue.some(prompt => prompt.delivery?.retryable);
   const sending = workspace.queue.find(prompt => prompt.delivery?.transient)?.delivery;
-  const received = workspace.queue.filter(prompt => !prompt.pending && !prompt.delivery).length;
   const idle = workspace.queueChecking ? 'Updating queue…' : workspace.queuePaused ? 'Paused queue' : 'Up next';
 
-  const heading = `${failedDelivery ? 'Saved message needs attention' : idle} · ${workspace.queue.length}`;
+  const heading = (label: string) => `${label} · ${workspace.queue.length}`;
   return <>{workspace.queue.length > 0 && <div className="queue" data-collapsed={!expanded || undefined} aria-busy={workspace.queueChecking || !!pending || changingBatch || changingPause}>
     <div className="queue-heading"><span className="queue-heading-status" role="status">
-      {sending && !failedDelivery ? <HeldNotice fallback={heading}>{sending.label}{received > 0 && ` · ${received}`}</HeldNotice> : heading}
+      {failedDelivery ? heading('Saved message needs attention')
+        : sending ? <HeldNotice fallback={heading(idle)}>{heading(sending.label)}</HeldNotice> : heading(idle)}
     </span>
       <div className="queue-header-controls">
         <QueueButton label="Batch mode" title={batchHint} className="queue-batch-button" role="switch" aria-checked={batchMode}
