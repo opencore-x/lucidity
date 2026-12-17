@@ -31,9 +31,15 @@ export async function runUpdateCli(args: string[]) {
   }
   const config = readUpdateBootstrap(path);
   if (command === 'setup') {
-    const prepared = await prepareUpdateBootstrap(config);
     const { runSetup } = await import('./setup/server.js');
-    await runSetup({ app, background: { install: async () => { await installUpdateService(prepared.configPath); } } });
+    if (app) {
+      const { prepareDesktopUpdateService } = await import('./updates/desktopSetupService.js');
+      const install = await prepareDesktopUpdateService(config);
+      await runSetup({ app, background: { install } });
+    } else {
+      const prepared = await prepareUpdateBootstrap(config);
+      await runSetup({ background: { install: async () => { await installUpdateService(prepared.configPath); } } });
+    }
   } else if (command === 'prepare') {
     const prepared = await prepareUpdateBootstrap(config);
     console.log(`Prepared ${config.release.version}. No service was started.\nConfiguration: ${prepared.configPath}`);
