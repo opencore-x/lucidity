@@ -20,7 +20,7 @@
   font-size: 11px;
   font-variant-numeric: tabular-nums;
 }
-@media (max-width: 650px) { .titlebar:has(.mode-switcher) .automations-indicator .titlebar-pill-extra { display: none; } }
+@media (max-width: 850px) { .titlebar:has(.mode-switcher) .automations-indicator .titlebar-pill-extra { display: none; } }
 .automations-indicator .popover-trigger[aria-expanded='true'] { color: var(--accent); }
 .automations-indicator .popover-content {
   display: flex;
