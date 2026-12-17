@@ -227,7 +227,8 @@ const until = async (check, tries = 200) => { for (let n = 0; n < tries; n++) { 
 try {
   fixture: {
   workbench.reconcile(); await workbench.refresh();
-  child = spawn(chrome, ['--headless=new', '--no-first-run', '--no-default-browser-check', '--remote-debugging-port=0', `--user-data-dir=${profile}`, 'about:blank'], { stdio: 'ignore' });
+  // Keep keyboard scrolls deterministic when Chrome changes the viewport between zoom checks.
+  child = spawn(chrome, ['--headless=new', '--disable-smooth-scrolling', '--no-first-run', '--no-default-browser-check', '--remote-debugging-port=0', `--user-data-dir=${profile}`, 'about:blank'], { stdio: 'ignore' });
   child.on('error', error => { console.error(error); });
   const port = await until(async () => { try { return (await readFile(path.join(profile, 'DevToolsActivePort'), 'utf8')).split('\n')[0]; } catch { return null; } });
   const page = (await (await fetch(`http://127.0.0.1:${port}/json/list`)).json()).find(page => page.type === 'page');
@@ -505,14 +506,7 @@ try {
     // Electron zoom reduces the CSS viewport; body zoom instead stretches 100dvh below the window.
     await call('Emulation.setDeviceMetricsOverride', { width: Math.round(width / zoom), height: Math.round(height / zoom), deviceScaleFactor: zoom, mobile: false });
     await evaluate(`new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))`);
-    // The next viewport resets scrollLeft. Let Chrome finish this key's smooth scroll first.
-    await evaluate(`(() => {
-      const table = document.querySelectorAll('.markdown-table')[1];
-      table.scrollLeft = 0;
-      table.focus();
-      window.tableScrollEnded = false;
-      table.addEventListener('scrollend', () => { window.tableScrollEnded = true; }, { once: true });
-    })()`);
+    await evaluate(`document.querySelectorAll('.markdown-table')[1].scrollLeft = 0; document.querySelectorAll('.markdown-table')[1].focus()`);
     assert.equal(await evaluate(`(() => {
       const table = document.querySelectorAll('.markdown-table')[1], messages = document.querySelector('.messages');
       return document.activeElement === table && table.scrollLeft === 0 && table.scrollWidth > table.clientWidth
@@ -520,7 +514,7 @@ try {
         && document.documentElement.scrollWidth <= document.documentElement.clientWidth;
     })()`), true, 'wide tables scroll within the message without widening the chat');
     await quickOpenKey('ArrowRight', 'ArrowRight', 39);
-    await until(() => evaluate(`window.tableScrollEnded && document.querySelectorAll('.markdown-table')[1].scrollLeft > 0`));
+    await until(() => evaluate(`document.querySelectorAll('.markdown-table')[1].scrollLeft > 0`));
     await evaluate(`document.querySelector('.messages').scrollTop = 0; document.querySelector('.composer-editor').focus()`);
     if (zoom === 1) {
       const capture = await call('Page.captureScreenshot', { format: 'png' });
