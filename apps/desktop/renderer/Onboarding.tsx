@@ -135,10 +135,12 @@ export function Onboarding({ connection, onChoose, onFinish }: { connection: Con
   const oldConnection = !!paired && paired.id === confirm ? paired : undefined;
   const incompatible = !!connection.presence?.daemonConnected && connection.workReady === false && (verified || willWait || !!switched);
   const needsSignIn = pairingNeedsSignIn(info);
-  const failedLocal = setupError || (!!local && !local.running && (!local.available || !!local.message));
-  const setupFailure = local?.message?.replace(' You can explore Lucidity and finish setup after updating the app.', '');
+  const failedRestore = verified && !ready && info?.status === 'failed';
+  const failedLocal = !starting && !local?.running && (setupError || failedRestore || (!!local && (!local.available || !!local.message)));
+  const setupFailure = (local?.message || (failedRestore ? info?.message : undefined))?.replace(' You can explore Lucidity and finish setup after updating the app.', '');
   const showingSetup = verified || starting || !!local || !!switched || !!info && (info.status === 'preparing' || info.status === 'checking');
-  const title = changing ? (sending || info?.status === 'preparing' ? 'Preparing this computer' : 'Checking the switch')
+  const preparing = sending || info?.status === 'preparing';
+  const title = changing ? (preparing ? 'Preparing this computer' : confirm ? 'Checking the switch' : 'Checking your computer')
     : stale || reviewChanged ? 'The paired computer changed'
     : oldConnection ? (matchingName ? 'Disconnect previous connection?' : `Disconnect ${oldConnection.name}?`)
     : incompatible ? 'Update Lucidity to continue'
@@ -158,24 +160,27 @@ export function Onboarding({ connection, onChoose, onFinish }: { connection: Con
     <section className="onboarding-panel">
       <div className="onboarding-content">
         <h2 ref={heading} tabIndex={-1}>{oldConnection && !changing && !stale && <TriangleAlert aria-hidden="true" />} {title}</h2>
-        {changing ? <p className="computer-setup-status" role="status"><LoaderCircle aria-hidden="true" />{sending || info?.status === 'preparing' ? 'Checking the new connection before disconnecting your paired computer.' : 'Checking which computer is paired. Lucidity will retry this check automatically.'}</p>
-          : stale || reviewChanged ? <><p className="onboarding-lead">Review the current pairing before deciding what to disconnect.</p><button className="primary-button" onClick={clearChoice}>Review connection</button></>
+        {changing ? <p className="computer-setup-status" role="status"><LoaderCircle aria-hidden="true" />{preparing && confirm
+          ? 'Checking the new connection before disconnecting your paired computer.'
+          : 'Checking which computer is paired. Lucidity will retry this check automatically.'}</p>
+          : stale || reviewChanged ? <><p className="onboarding-lead">Review the current pairing before deciding what to disconnect.</p><button className="primary-button" onClick={() => { clearChoice(); void pairing.read(); }}>Review connection</button></>
           : oldConnection ? <>
             <ComputerRow name={oldConnection.name} detail={matchingName ? 'Previous connection' : 'Paired computer'} will="disconnect" />
             <ComputerRow name={localName} detail={['This computer', os].filter(Boolean).join(' · ')} will="connect" />
             {matchingName && <p>Lucidity couldn’t verify that the previous connection belongs to this PC.</p>}
             <p>Lucidity will lose remote access {matchingName ? 'through that pairing' : `to ${oldConnection.name}`}. Files and repositories stay on their current computer.</p>
-            <PairingWarnings info={info?.computerId === confirm ? info : undefined} />
+            <PairingWarnings info={info?.computerId === confirm ? info : undefined} refresh={() => void pairing.read()} />
             {info?.status === 'failed' && <p role="alert">{info.message || 'Couldn’t verify the new connection. Check your internet connection and try again.'}</p>}
             <div className="onboarding-actions"><button autoFocus className="quiet-button" onClick={clearChoice}>Cancel</button>
-              <button className="danger-button" disabled={needsSignIn || !canChangePairing(connection, info, oldConnection.id)}
+              <button className="danger-button" disabled={needsSignIn || info?.activeWork || !canChangePairing(connection, info, oldConnection.id)}
                 onClick={() => void pairing.change('switchComputer', oldConnection.id)}>{info?.status === 'failed' ? 'Try again' : 'Disconnect and switch'}</button></div>
           </> : incompatible ? <><p className="onboarding-lead">{connection.message || 'An update is required to connect.'}</p><SoftwareUpdateSetting /></>
           : willWait ? <><ComputerRow name={paired!.name} detail={lastOnline} />
             <p role="status">Lucidity will reconnect automatically when this computer is back online.</p>
             <button className="quiet-button" onClick={clearChoice}><ArrowLeft size={14} /> Back</button></>
           : failedLocal ? <><p role="alert">{setupError ? 'Check your internet connection and try again.' : setupFailure || 'Computer setup is unavailable.'}</p>
-            <button className="primary-button" disabled={!connection.connected || (paired !== null && !verified)} onClick={() => void start(verified ? paired?.id : undefined)}>Try again</button>
+            {paired && !verified ? <button className="primary-button" onClick={() => { setLocal(undefined); setSetupError(false); void pairing.read(); }}>Review connection</button>
+              : <button className="primary-button" disabled={needsSignIn || !connection.connected || (paired !== null && !verified)} onClick={() => void start(verified ? paired?.id : undefined)}>Try again</button>}
             {local?.available === false && <SoftwareUpdateSetting />}</>
           : showingSetup ? <><ComputerRow name={localName} detail={['This computer', os].filter(Boolean).join(' · ')} />
             {(!(verified || restoring) || showRestore) && <p className="computer-setup-status" role="status"><LoaderCircle aria-hidden="true" />{verified || restoring ? 'Restoring your connection on this computer…' : 'Code opens when the connection is ready.'}</p>}</>

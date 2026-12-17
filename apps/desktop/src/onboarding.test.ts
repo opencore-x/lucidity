@@ -40,6 +40,9 @@ test('destructive actions require the current exact pairing and an idle or settl
   assert.equal(canChangePairing(online, info, computer.id), true);
   assert.equal(canChangePairing(online, { ...info, status: 'checking' }, computer.id), false);
   assert.equal(canChangePairing(online, info, 'different'), false);
+  const changed = { ...online, presence: { ...online.presence!, computer: { ...computer, id: 'new' } } };
+  assert.equal(canChangePairing(changed, { ...info, status: 'changed', computerId: 'new' }, computer.id), false);
+  assert.equal(canChangePairing(changed, { ...info, status: 'changed', computerId: 'new' }, 'new'), true);
   assert.equal(canChangePairing({ ...online, connected: false }, info, computer.id), false);
   assert.equal(readyComputer({ ...online, workReady: false }), undefined);
 });

@@ -34,10 +34,10 @@ const openUpdateDialog = () => {
 };
 let rejectSend = false;
 const daemonSetup = { state: { available: true, running: false }, starts: 0 };
-const pairing = { platform: 'darwin', verifiedLocal: false, switches: [], switchResult: 'idle' };
+const pairing = { platform: 'darwin', verifiedLocal: false, activeWork: true, switches: [], disconnects: [], switchResult: 'idle' };
 function computerSetupInfo() {
-  return { localName: 'NORTH-LAPTOP', platform: pairing.platform, activeWork: true, sharedCredential: true,
-    status: pairing.switchResult, verifiedLocal: pairing.verifiedLocal, computerId: connection.view.presence?.computer?.id };
+  return { localName: 'NORTH-LAPTOP', platform: pairing.platform, activeWork: pairing.activeWork, sharedCredential: true,
+    status: pairing.switchResult, message: pairing.message, verifiedLocal: pairing.verifiedLocal, computerId: connection.view.presence?.computer?.id };
 }
 const sent = [];
 const connection = { view: { auth: 'signed-in', account: { id: 'fixture', name: 'Fixture', email: 'fixture@example.test' },
@@ -142,6 +142,9 @@ const server = createServer(async (request, response) => {
         : ['checkAppUpdate', 'restartForAppUpdate'].includes(method) ? null
         : method === 'computerSetupInfo' ? computerSetupInfo()
         : method === 'switchComputer' ? (pairing.switches.push(input.expectedComputerId), computerSetupInfo())
+        : method === 'disconnectComputer' ? (pairing.disconnects.push(input.expectedComputerId),
+          setTimeout(() => settings.update({ computer: null, daemonConnected: false }), 200),
+          { ...computerSetupInfo(), status: 'disconnected' })
         : method === 'daemonSetupState' ? daemonSetup.state : method === 'startDaemonSetup'
         ? (daemonSetup.starts++, daemonSetup.state = { available: true, running: daemonSetup.starts > 1,
           message: daemonSetup.starts === 1 ? 'Setup could not finish. Your saved pairing is kept. Try again.' : 'Finish setup in your browser.' })
@@ -164,7 +167,7 @@ const origin = `http://127.0.0.1:${server.address().port}`;
 let child, socket;
 const pending = new Map(); let next = 0;
 const until = async check => { for (let n = 0; n < 400; n++) { const value = await check(); if (value) return value; await new Promise(r => setTimeout(r, 50)); } throw Error('Fixture timed out'); };
-try {
+runFixture: try {
   workbench.reconcile(); await workbench.refresh();
   child = spawn(chrome, ['--headless=new', '--no-first-run', '--no-default-browser-check', '--remote-debugging-port=0', `--user-data-dir=${profile}`, 'about:blank'], { stdio: 'ignore' });
   child.on('error', error => console.error(error));
@@ -194,6 +197,23 @@ try {
     catch (error) { throw new Error(`Missing ${selector}. Visible text: ${await evaluate('document.body?.innerText.slice(0, 500)')}`, { cause: error }); }
   };
   const screenshot = async name => { const result = await call('Page.captureScreenshot'); await writeFile(path.join(output, `${name}.png`), Buffer.from(result.data, 'base64')); };
+  const checkDisconnect = async () => {
+    pairing.activeWork = true;
+    await click('.mode-more .popover-trigger'); await button('Settings'); await button('Computer');
+    await button('Disconnect computer'); await waitFor('.computer-disconnect[open]');
+    assert.match(await evaluate(`document.querySelector('.computer-disconnect').innerText`), /Disconnect Studio Mac[\s\S]*active work[\s\S]*integrations using this shared API key keep access/);
+    assert.equal(await evaluate(`document.querySelector('.computer-disconnect footer .danger-button').disabled`), true);
+    await screenshot('settings-computer-disconnect-blocked');
+    await button('Cancel'); assert.deepEqual(pairing.disconnects, []);
+    await button('Disconnect computer'); await waitFor('.computer-disconnect[open]');
+    pairing.activeWork = false;
+    await button('Refresh status');
+    await until(() => evaluate(`!document.querySelector('.computer-disconnect footer .danger-button')?.disabled`));
+    await screenshot('settings-computer-disconnect');
+    await click('.computer-disconnect footer .danger-button');
+    await until(() => evaluate(`document.querySelector('.onboarding-content h2')?.textContent.trim() === 'Set up this computer'`));
+    assert.deepEqual(pairing.disconnects, ['fixture-computer']);
+  };
   await call('Emulation.setDeviceMetricsOverride', { width: 1480, height: 960, deviceScaleFactor: 1, mobile: false });
   await call('Page.navigate', { url: origin });
   await checkOnboarding({ call, evaluate, click, button, waitFor, until, screenshot, connection, settings, daemonSetup, pairing });
@@ -204,6 +224,12 @@ try {
   await click(leftToggle); await waitFor('.sidebar');
   showWorkspace = true; await workbench.refresh(); await waitFor('.composer-editor');
   await text('.composer-editor', 'Keep this Code draft');
+  if (process.argv.includes('--computer-setup-only')) {
+    await checkDisconnect();
+    console.log(`Computer setup acceptance passed: ${output}`);
+    break runFixture;
+  }
+
   await click('.mode-more .popover-trigger');
   assert.deepEqual(await evaluate(`[...document.querySelectorAll('.mode-menu-item')].map(item => item.textContent.trim())`), ['Settings']);
   await click('.mode-more .popover-trigger');
@@ -343,6 +369,7 @@ try {
   await click('.mode-menu-item'); await waitFor('.settings-page[open]');
   assert.deepEqual(await evaluate(`[...document.querySelectorAll('[id^="aurora-"][role="switch"]')].map(input => input.checked)`), [true, false, false], 'aurora choices survive a renderer restart');
   await click('.settings-back');
+  await checkDisconnect();
   await writeFile(path.join(output, 'result.json'), JSON.stringify({ passed: true, modes: 2, taskCreates: rows.length - 2, comments: comments.length, hiddenNotesFallback: true }, null, 2));
   console.log(`Personal workspace acceptance passed: ${output}`);
 } finally {

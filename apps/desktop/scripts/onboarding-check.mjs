@@ -36,7 +36,9 @@ export async function checkOnboarding({ call, evaluate, button, waitFor, until, 
   await screenshot('onboarding-chooser-offline');
   await evaluate(`document.querySelector('.onboarding-options button:first-child').click()`);
   await heading('Disconnect Studio Mac?');
-  await hasText('integrations using this shared API key');
+  await hasText('integrations using this shared API key keep access');
+  await hasText('Wait for the active work to finish');
+  assert.equal(await evaluate(`document.querySelector('.onboarding-actions .danger-button').disabled`), true);
   assert.notEqual(await evaluate(`getComputedStyle(document.querySelector('.onboarding-actions .danger-button')).backgroundColor`), 'rgba(0, 0, 0, 0)');
   await screenshot('onboarding-switch-confirmation');
   await button('Cancel');
@@ -59,6 +61,9 @@ export async function checkOnboarding({ call, evaluate, button, waitFor, until, 
   await screenshot('onboarding-same-name-narrow');
   await call('Emulation.setDeviceMetricsOverride', { width: 1480, height: 960, deviceScaleFactor: 1, mobile: false });
 
+  pairing.activeWork = false;
+  await button('Refresh status');
+  await until(() => evaluate(`document.querySelector('.onboarding-actions .danger-button')?.matches(':enabled')`));
   pairing.switchResult = 'checking';
   pairing.interruptSwitch = true;
   await button('Disconnect and switch');
@@ -88,6 +93,22 @@ export async function checkOnboarding({ call, evaluate, button, waitFor, until, 
   await heading('Restoring your connection');
   assert.equal(daemonSetup.starts, 3);
   await screenshot('onboarding-verified-restore');
+  daemonSetup.state = { available: true, running: false };
+  settings.update({ computer: studio, daemonConnected: true });
+  await waitFor('.mode-switcher');
+  // A verified local restoration failure must have an actionable manual retry.
+  await evaluate(`localStorage.removeItem('desktop-computer-pairing:fixture')`);
+  pairing.switchResult = 'failed';
+  pairing.message = 'Couldn’t restore the connection.';
+  settings.update({ computer: studio, daemonConnected: false });
+  await call('Page.reload');
+  await heading('Couldn’t finish setup');
+  assert.equal(daemonSetup.starts, 3);
+  await screenshot('onboarding-restore-retry');
+  await button('Try again');
+  await until(() => daemonSetup.starts === 4);
+  pairing.switchResult = 'idle';
+  pairing.message = undefined;
   daemonSetup.state = { available: true, running: false };
   settings.update({ computer: studio, daemonConnected: true });
   await waitFor('.mode-switcher');

@@ -34,7 +34,7 @@ export function migrateDesktopPairing(view: ConnectionView, accountId: string, s
 
 export function canChangePairing(view: ConnectionView, info: ComputerSetupInfo | undefined, expected: string) {
   return view.connected && view.presence?.computer?.id === expected && info?.computerId === expected &&
-    (info.status === 'idle' || info.status === 'failed' || info.status === 'connected');
+    (info.status === 'idle' || info.status === 'failed' || info.status === 'connected' || info.status === 'changed');
 }
 
 export function computerPlatform(platform: string) {

@@ -1,5 +1,5 @@
 import { createContext, useEffect, useRef, useState } from 'react';
-import { Laptop, TriangleAlert } from 'lucide-react';
+import { Info, Laptop, TriangleAlert } from 'lucide-react';
 import type { ComputerSetupInfo } from '../src/protocol';
 import { api } from './api';
 
@@ -28,12 +28,12 @@ export function ComputerRow({ name, detail, will }: { name: string; detail?: str
   </div>;
 }
 
-export function PairingWarnings({ info }: { info?: ComputerSetupInfo }) {
+export function PairingWarnings({ info, refresh }: { info?: ComputerSetupInfo; refresh: () => void }) {
   if (!info?.activeWork && !info?.sharedCredential) return null;
-  return <div className="computer-pairing-warning">
-    <TriangleAlert size={16} aria-hidden="true" />
-    <div>{info.activeWork && <p>Disconnecting may interrupt the active run.</p>}
-      {info.sharedCredential && <p>Other computers and integrations using this shared API key will also lose access if the key is revoked.</p>}</div>
+  return <div className="computer-pairing-warning" data-blocked={!!info.activeWork}>
+    {info.activeWork ? <TriangleAlert size={16} aria-hidden="true" /> : <Info size={16} aria-hidden="true" />}
+    <div>{info.activeWork && <p>Wait for the active work to finish before disconnecting this computer. <button className="settings-link" onClick={refresh}>Refresh status</button></p>}
+      {info.sharedCredential && <p>Other computers and integrations using this shared API key keep access.</p>}</div>
   </div>;
 }
 

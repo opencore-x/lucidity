@@ -34,18 +34,19 @@
 .onboarding-options .onboarding-disconnect, .onboarding-content .onboarding-disconnect, .computer-setup-status { display: flex; align-items: center; gap: 7px; }
 .onboarding-content .onboarding-disconnect { color: #eabd91; }
 .computer-pairing-warning { display: flex; align-items: flex-start; gap: 10px; padding: 10px 12px; border: 1px solid #89614a; border-radius: 7px; color: #eabd91; }
+.computer-pairing-warning[data-blocked=false] { border-color: var(--line); color: var(--muted); }
 .computer-pairing-warning svg { flex: 0 0 auto; }
 .computer-pairing-warning p { margin: 0; }
 .computer-pairing-warning p + p { margin-top: 6px; }
 .onboarding-actions:has(.danger-button) { justify-content: flex-end; }
-.onboarding-actions .danger-button {
+.onboarding-actions .danger-button, .computer-disconnect footer .danger-button {
   border: 1px solid #be865f;
   border-radius: 6px;
   background: #754326;
   color: #fff1e7;
   padding: 7px 12px;
 }
-.onboarding-actions .danger-button:hover:not(:disabled) { background: #8a5030; }
+.onboarding-actions .danger-button:hover:not(:disabled), .computer-disconnect footer .danger-button:hover:not(:disabled) { background: #8a5030; }
 .computer-setup-status svg { width: 16px; height: 16px; animation: spin 1s linear infinite; }
 @media (prefers-reduced-motion: reduce) { .computer-setup-status svg { animation: none; } }
 .onboarding-existing-option { margin-top: 12px; padding-top: 8px; border-top: 1px solid var(--line); color: var(--muted); }
