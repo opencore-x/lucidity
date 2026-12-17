@@ -1,7 +1,6 @@
 import { spawn, type ChildProcess } from 'node:child_process';
 import { createHash, createPublicKey } from 'node:crypto';
-import { access, mkdir, readFile, realpath, stat, writeFile } from 'node:fs/promises';
-import { homedir } from 'node:os';
+import { mkdir, readFile, realpath, stat, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { z } from 'zod';
 import { DaemonReleaseSchema, DaemonUpdateChannelSchema } from '@lucidity/shared';
@@ -29,17 +28,16 @@ export const DaemonSetupManifestSchema = z.object({
 /** The bundled setup's private session, handed over on its stdout pipe by `updates setup CONFIG --app`. */
 const HandoffSchema = z.object({ lucidityBuildSetup: z.literal(1),
   origin: z.string().regex(/^http:\/\/127\.0\.0\.1:\d{1,5}$/), token: z.string().regex(/^[a-f0-9]{64}$/) }).strict();
-interface AppSession { child: ChildProcess; origin: string; token: string; exited: Promise<number | null>; closed: boolean; code?: string }
-const delay = (ms: number) => new Promise<void>(resolve => setTimeout(resolve, ms));
+interface AppSession { child: ChildProcess; origin: string; token: string; exited: Promise<number | null>; closed: boolean }
+export type SetupCall = (route: 'state' | 'begin' | 'finish' | 'poll' | 'start-background', body?: unknown) => Promise<Record<string, unknown>>;
 
 /** Only the signed app's payload supplies executable paths and release trust. */
 export class DesktopDaemonSetup {
   private running?: Promise<void>;
-  private finishing?: Promise<void>;
-  private preparing?: Promise<AppSession | undefined>;
+  private local = false;
   private session?: AppSession;
   private message?: string;
-  private readonly timing: { handoffMs: number; accountMs: number; approvalMs: number; pollMs: number };
+
   constructor(private readonly options: {
     payload: string; retained: string; managed: string; apiUrl: string;
     target?: string;
@@ -47,15 +45,9 @@ export class DesktopDaemonSetup {
     launch?: (executable: string, args: string[], apiUrl: string, app: boolean) => ChildProcess;
     /** Called when setup closes cleanly, so the app can come back to the front. */
     finished?: () => void;
-    /** Opens the bundled setup's own page when the app can't finish setup by itself. */
-    openBrowser?: (url: string) => Promise<void>;
-    /** Whether this computer already has an agent configuration. */
-    configured?: () => Promise<boolean>;
     fetch?: typeof fetch;
-    timing?: Partial<DesktopDaemonSetup['timing']>;
-  }) {
-    this.timing = { handoffMs: 30_000, accountMs: 60_000, approvalMs: 60_000, pollMs: 1_500, ...options.timing };
-  }
+    handoffMs?: number;
+  }) {}
 
   private async payload() {
     const file = path.join(this.options.payload, 'manifest.json');
@@ -86,21 +78,14 @@ export class DesktopDaemonSetup {
   }
 
   async state(): Promise<DaemonSetupState> {
-    const running = !!this.running || !!this.finishing;
+    const running = !!this.running || this.local;
     try { await this.payload(); return { available: true, running, message: this.message }; }
-    catch { return { available: false, running, message: 'This build does not include computer setup yet. You can explore Lucidity and finish setup after updating the app.' }; }
+    catch { return { available: false, running, message: 'Update Lucidity to set up this computer.' }; }
   }
 
   async start(): Promise<DaemonSetupState> {
-    if (this.running || this.finishing) return this.state();
+    if (this.running || this.local) return this.state();
     this.assertAccount();
-    const session = this.session;
-    if (session && !session.closed && this.options.openBrowser) {
-      // The setup started at sign-in is still waiting; finish it on its own page.
-      await this.options.openBrowser(`${session.origin}/#session=${session.token}`);
-      this.message = 'Finish connecting this computer in the browser. This window continues when it connects.';
-      return this.state();
-    }
     this.message = 'Preparing setup. Finish connecting your account in the browser when it opens.';
     this.running = this.run().catch(() => {
       this.message = 'Computer setup could not finish. Your saved pairing is kept. Try again, or return to the setup browser for details.';
@@ -175,14 +160,21 @@ export class DesktopDaemonSetup {
     return { executable: path.join(retained, node), args: [path.join(retained, 'lucidity/dist/index.js'), 'updates', 'setup', seed] };
   }
 
-  /** Starts the bundled setup in the background, ready for the next sign-in. */
-  prepare(): Promise<AppSession | undefined> {
-    if (this.session && !this.session.closed) return Promise.resolve(this.session);
-    return this.preparing ??= this.spawnSession().catch(() => undefined).finally(() => { this.preparing = undefined; });
+  /** Keep the handoff token in main. Never open a second pairing page or
+   * cancel a pending credential when setup loses its network connection. */
+  async withSession<T>(work: (call: SetupCall) => Promise<T>): Promise<T> {
+    if (this.local || this.running) throw Error('Computer setup is already running.');
+    this.local = true;
+    try {
+      const session = await this.spawnSession();
+      return await work((route, body) => this.call(session, route, body));
+    } finally {
+      this.dispose();
+      this.local = false;
+    }
   }
 
   private async spawnSession(): Promise<AppSession> {
-    if (await this.isConfigured()) throw Error('This computer is already set up.');
     const { executable, args } = await this.retain();
     const child = this.launch(executable, [...args, '--app'], true);
     const exited = new Promise<number | null>(resolve => {
@@ -192,7 +184,7 @@ export class DesktopDaemonSetup {
     try {
       const handoff = await new Promise<z.infer<typeof HandoffSchema>>((resolve, reject) => {
         let buffer = '';
-        const timer = setTimeout(() => reject(Error('Setup did not start.')), this.timing.handoffMs);
+        const timer = setTimeout(() => reject(Error('Setup did not start.')), this.options.handoffMs ?? 300_000);
         child.stdout?.setEncoding('utf8');
         child.stdout?.on('data', (chunk: string) => {
           buffer += chunk;
@@ -221,82 +213,22 @@ export class DesktopDaemonSetup {
     }
   }
 
-  private async isConfigured() {
-    if (this.options.configured) return this.options.configured();
-    return access(path.join(homedir(), '.lucidity', 'config.json')).then(() => true, () => false);
-  }
-
   private async call(session: AppSession, route: string, body: unknown = {}) {
+    if (session.closed) throw Error('Setup closed.');
     const response = await (this.options.fetch ?? fetch)(`${session.origin}/api/${route}`, {
       method: 'POST', redirect: 'error', signal: AbortSignal.timeout(60_000), body: JSON.stringify(body),
       headers: { Origin: session.origin, 'X-Setup-Token': session.token, 'Content-Type': 'application/json' },
     });
     const value = await response.json().catch(() => ({})) as Record<string, unknown>;
     if (!response.ok) throw Error(typeof value.error === 'string' ? value.error : 'Setup could not continue.');
+    if (route === 'start-background') {
+      // Service startup was accepted. Allow normal lock cleanup on exit.
+      if (this.session === session) this.session = undefined;
+    }
     return value;
   }
 
-  /** Starts this computer's pairing for the app's sign-in, so one browser approval covers both.
-   * Returns nothing when the computer is set up already or setup isn't ready; sign-in then
-   * continues alone and the older setup button stays available. */
-  async companionCode(): Promise<string | undefined> {
-    if (this.running || this.finishing) return;
-    try {
-      await this.payload();
-      const session = await Promise.race([this.prepare(), delay(this.timing.handoffMs).then(() => undefined)]);
-      if (!session || session.closed) return;
-      const state = await this.call(session, 'state');
-      if (state.existing === true) { session.child.kill(); return; }
-      const code = z.string().regex(/^[A-F0-9]{24}$/).parse((await this.call(session, 'begin')).code);
-      session.code = code;
-      return code;
-    } catch { return; }
-  }
-
-  /** After the app's sign-in is approved, finish the computer it paired alongside. */
-  afterSignIn(): void {
-    const session = this.session;
-    if (!session?.code || session.closed || this.finishing || this.running) return;
-    this.finishing = this.finishSession(session).catch(() => {
-      this.message = 'Computer setup needs another step. Open setup to finish it.';
-    }).finally(() => { this.finishing = undefined; });
-  }
-
-  private async finishSession(session: AppSession) {
-    this.message = 'Connecting this computer…';
-    let view = this.options.view();
-    for (const deadline = Date.now() + this.timing.accountMs; !(view.auth === 'signed-in' && view.connected && view.presence?.computer !== undefined);) {
-      if (Date.now() > deadline || session.closed) throw Error('Account not ready.');
-      await delay(this.timing.pollMs);
-      view = this.options.view();
-    }
-    const other = view.presence?.computer;
-    if (other && other.id !== view.localComputerId) {
-      // One paired computer per account. Revoke this request rather than replace it.
-      await this.call(session, 'cancel').catch(() => session.child.kill());
-      this.message = 'Your account already has another paired computer. Use that connection; setup will not replace it.';
-      return;
-    }
-    for (const deadline = Date.now() + this.timing.approvalMs;;) {
-      const status = (await this.call(session, 'poll')).status;
-      if (status === 'approved') break;
-      if (status === 'denied') {
-        await this.call(session, 'cancel').catch(() => session.child.kill());
-        this.message = 'This computer wasn’t connected. Set it up again when you’re ready.';
-        return;
-      }
-      if (Date.now() > deadline || session.closed) throw Error('Not approved.');
-      await delay(this.timing.pollMs);
-    }
-    this.message = 'Switching everything on…';
-    await this.call(session, 'finish');
-    this.message = 'Starting the background agent…';
-    await this.call(session, 'start-background');
-    await Promise.race([session.exited, delay(15_000)]);
-  }
-
-  /** The setup server closes itself after 30 minutes; quitting the app closes it sooner. */
   dispose() {
-    if (!this.finishing && this.session && !this.session.closed) this.session.child.kill();
+    if (this.session && !this.session.closed) this.session.child.kill();
   }
 }

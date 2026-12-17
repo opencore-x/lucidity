@@ -464,7 +464,7 @@ app.whenReady().then(async () => {
     daemonSetup = new DesktopDaemonSetup({ payload: path.join(process.resourcesPath, 'daemon-setup'),
       retained: path.join(homedir(), '.lucidity', 'desktop-bootstrap'), managed: path.join(homedir(), '.lucidity', 'managed'),
       apiUrl: API_URL, view: () => connection.view,
-      finished: () => bringToFront(true), openBrowser: openExternal });
+      finished: () => bringToFront(true) });
     workbench = new RemoteWorkbench(connection, broadcast,
       () => !!window && !window.isDestroyed() && window.isVisible() && !window.isMinimized(),
       { store: new FileDeliveryStore(app.getPath('userData'), encryption) });

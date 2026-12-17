@@ -128,16 +128,15 @@ test('payload rejects traversal, credentials and symbolic links', async t => {
   await assert.rejects(f.setup.verifyPayload(), /verification failed/);
 });
 
-async function appFixture(t: TestContext, options: { configured?: boolean; handoff?: string; poll?: string[] } = {}) {
+async function appFixture(t: TestContext, options: { handoff?: string } = {}) {
   const f = await fixture(t);
   const origin = 'http://127.0.0.1:45678', token = 'a'.repeat(64);
   const calls: string[] = [], children: { args: string[]; child: EventEmitter & { stdout: PassThrough; killed: number } }[] = [];
-  const opened: string[] = [], finished: number[] = [];
-  const polls = [...(options.poll ?? ['pending', 'approved'])];
+  const finished: number[] = [];
   let view: ConnectionView = { auth: 'signed-out', connected: false, presence: null };
   const setup = new DesktopDaemonSetup({ payload: f.payload, retained: f.retained, managed: f.managed, apiUrl: f.manifest.apiUrl,
-    view: () => view, configured: async () => !!options.configured, finished: () => { finished.push(Date.now()); },
-    openBrowser: async url => { opened.push(url); }, timing: { handoffMs: 2_000, accountMs: 2_000, approvalMs: 2_000, pollMs: 5 },
+    view: () => view, finished: () => { finished.push(Date.now()); },
+    handoffMs: 2_000,
     launch: (_, args, __, app) => {
       assert.equal(app, true);
       const child = Object.assign(new EventEmitter(), { stdout: new PassThrough(), killed: 0, kill() { child.killed++; child.emit('exit', null); return true; } });
@@ -153,65 +152,33 @@ async function appFixture(t: TestContext, options: { configured?: boolean; hando
       calls.push(route);
       if (route === 'state') return Response.json({ existing: false });
       if (route === 'begin') return Response.json({ code: 'C0FFEE00C0FFEE00C0FFEE00' });
-      if (route === 'poll') return Response.json({ status: polls.shift() ?? 'approved' });
       if (route === 'start-background') setTimeout(() => children.at(-1)!.child.emit('exit', 0), 5);
       return Response.json({ ok: true });
     } });
-  const signedIn = (computer: ComputerPresence['computer'] = null) => {
-    view = { auth: 'signed-in', account: { id: 'account', name: 'Test', email: 'test@fixture.test' }, connected: true,
-      presence: { type: 'presence', daemonConnected: false, computer } };
-  };
-  return { ...f, setup, calls, children, opened, finished, signedIn };
+  return { ...f, setup, calls, children, finished };
 }
 
-test('sign-in pairs this computer too, then the app finishes setup without a browser', async t => {
+test('local setup uses a private session only when requested, and releases it on error', async t => {
   const f = await appFixture(t);
-  assert.equal(await f.setup.companionCode(), 'C0FFEE00C0FFEE00C0FFEE00');
-  assert.equal(f.children.length, 1);
-  assert.deepEqual(f.children[0]!.args.slice(-3, -1), ['setup', f.children[0]!.args.at(-2)]);
-  assert.equal(f.children[0]!.args.at(-1), '--app');
-  assert.deepEqual(f.calls, ['state', 'begin']);
-  assert.equal(await f.setup.companionCode(), 'C0FFEE00C0FFEE00C0FFEE00', 'a repeated sign-in reuses the same setup');
-  assert.equal(f.children.length, 1);
-  f.setup.afterSignIn();
-  assert.equal((await f.setup.state()).running, true);
-  await new Promise(resolve => setTimeout(resolve, 30));
-  f.signedIn();
+  await f.setup.state();
+  assert.equal(f.children.length, 0);
+  await assert.rejects(f.setup.withSession(async call => {
+    assert.equal(f.children[0]!.args.at(-1), '--app');
+    assert.equal((await f.setup.state()).running, true);
+    await assert.rejects(f.setup.withSession(async () => {}), /already running/);
+    await call('state');
+    throw Error('lost network');
+  }), /lost network/);
+  assert.equal(f.children[0]!.child.killed, 1);
+  assert.deepEqual(f.calls, ['state']);
+  await f.setup.withSession(call => call('start-background'));
   await f.wait(() => f.finished.length === 1);
-  assert.deepEqual(f.calls.slice(4), ['poll', 'poll', 'finish', 'start-background']);
-  assert.deepEqual(f.opened, []);
-  await f.wait(async () => !(await f.setup.state()).running);
-  assert.match((await f.setup.state()).message ?? '', /Waiting for this computer to connect/);
+  assert.equal(f.children[1]!.child.killed, 0);
 });
 
-test('sign-in setup revokes its request instead of replacing another paired computer', async t => {
-  const f = await appFixture(t);
-  await f.setup.companionCode();
-  f.signedIn({ id: 'other-host', name: 'Other', pairedAt: new Date().toISOString(), lastSeenAt: new Date().toISOString() });
-  f.setup.afterSignIn();
-  await f.wait(async () => !(await f.setup.state()).running);
-  assert.deepEqual(f.calls.slice(2), ['cancel']);
-  assert.match((await f.setup.state()).message ?? '', /another paired computer/);
-});
-
-test('sign-in setup falls back to the setup page when the agent is never approved', async t => {
-  const f = await appFixture(t, { poll: Array(1000).fill('pending') });
-  await f.setup.companionCode();
-  f.signedIn();
-  f.setup.afterSignIn();
-  await f.wait(async () => /Open setup/.test((await f.setup.state()).message ?? ''));
-  assert.equal(f.calls.includes('finish'), false);
-  await f.setup.start();
-  assert.deepEqual(f.opened, [`http://127.0.0.1:45678/#session=${'a'.repeat(64)}`]);
-  assert.equal(f.children.length, 1, 'the waiting setup is reused, not launched twice');
-});
-
-test('sign-in skips the computer when it is set up already or setup sends a bad session', async t => {
-  const configured = await appFixture(t, { configured: true });
-  assert.equal(await configured.setup.companionCode(), undefined);
-  assert.equal(configured.children.length, 0);
-  const forged = await appFixture(t, { handoff: JSON.stringify({ lucidityBuildSetup: 1, origin: 'https://evil.example', token: 'a'.repeat(64) }) + '\n' });
-  assert.equal(await forged.setup.companionCode(), undefined);
-  assert.equal(forged.children[0]!.child.killed, 1);
-  assert.deepEqual(forged.calls, []);
+test('setup rejects a forged handoff before any request', async t => {
+  const f = await appFixture(t, { handoff: JSON.stringify({ lucidityBuildSetup: 1, origin: 'https://evil.example', token: 'a'.repeat(64) }) + '\n' });
+  await assert.rejects(f.setup.withSession(call => call('state')));
+  assert.equal(f.children[0]!.child.killed, 1);
+  assert.deepEqual(f.calls, []);
 });
