@@ -331,7 +331,7 @@ export class RemoteWorkbench {
         this.usageReadings.set(provider, { data: reading.data });
     }
     if (ready && view.presence?.runtime) this.knownFeatures = view.presence.runtime.features;
-    for (const delivery of this.deliveries.values()) this.scheduleDelivery(delivery, cameOnline && !isShellDelivery(delivery));
+    for (const delivery of this.deliveries.values()) this.scheduleDelivery(delivery, cameOnline && !isShellDelivery(delivery) ? 0 : undefined);
     this.publish();
     if (cameOnline) {
       for (const read of this.historyRecovery.values()) read.resume();
@@ -462,7 +462,8 @@ export class RemoteWorkbench {
         files: request.files, images: previewImages, imageOnly: request.imageOnly, fileNames: [...(request.files?.map(file => file.name) ?? []), ...(item.uploadedDocuments?.map(file => file.name) ?? [])],
         frames: [], terminated: false, submittedWhileIdle: item.submittedWhileIdle ?? !request.afterRequestId }], [], entry.workspace.provider);
       const connected = this.online && this.ready && this.connection.view.presence?.readOnly === false;
-      const delivery = { id: request.id, retryable: !!item.error, removable: !!item.unsent, ...(connected && !item.error ? { transient: true } : {}),
+      const removable = !!item.unsent && !this.savingDeliveries.has(request.id);
+      const delivery = { id: request.id, retryable: !!item.error, removable, ...(connected && !item.error ? { transient: true } : {}),
         label: item.error || (!this.online ? `Waiting for ${computer} to reconnect` : !this.ready ? 'Waiting for your computer to be ready'
           : !connected ? 'Waiting for the computer connection…' : `Sending to ${computer}…`) };
       overlays.push(...projected.messages.map(message => ({ ...message, delivery })));
@@ -622,11 +623,11 @@ export class RemoteWorkbench {
     }
     this.publish();
   }
-  private scheduleDelivery(item: StoredDelivery, immediate = false) {
+  private scheduleDelivery(item: StoredDelivery, delay?: number) {
     const id = item.request.id;
     if (this.closed || item.error || item.identity !== this.identity) return;
     if (this.deliveryTimers.has(id)) {
-      if (!immediate) return;
+      if (delay === undefined) return;
       clearTimeout(this.deliveryTimers.get(id));
     }
     const timer = setTimeout(() => {
@@ -634,7 +635,7 @@ export class RemoteWorkbench {
       // The saved message may have been rewritten since this was scheduled.
       const latest = this.deliveries.get(id);
       if (latest) void this.deliver(latest);
-    }, immediate ? 0 : this.deliveryOptions.retryMs ?? 5000);
+    }, delay ?? this.deliveryOptions.retryMs ?? 5000);
     timer.unref?.(); this.deliveryTimers.set(id, timer);
   }
   private confirmDelivery(id: string, verified = false) {
@@ -680,7 +681,8 @@ export class RemoteWorkbench {
     }
     this.deliveryBusy.add(id);
     let latest = item;
-    const current = () => !this.closed && epoch === this.epoch && this.deliveries.get(id) === latest && this.entries.get(item.workspaceId) === entry;
+    let uploading = false, retryDelay: number | undefined;
+    const current = () => !this.savingDeliveries.has(id) && !this.closed && epoch === this.epoch && this.deliveries.get(id) === latest && this.entries.get(item.workspaceId) === entry;
     const connection = this.attachmentReconnect;
     const checks = (this.deliveryChecks.get(id) ?? 0) + 1;
     this.deliveryChecks.set(id, checks);
@@ -724,12 +726,17 @@ export class RemoteWorkbench {
       // A message that never left gets its upload attempt, so a failure shows its own reason.
       if (lastCheck && !item.unsent) { this.failDelivery(item, unconfirmed); return; }
       if (item.unsent) {
+        uploading = true;
         const ready = await this.prepareSaved(item);
-        if (!current()) return;
-        // Saved before dispatch, so a restart resends exactly these upload IDs.
-        await this.deliveryStore.put(ready);
+        uploading = false;
+        if (!current() || !this.ready || connection !== this.attachmentReconnect) return;
+        // Once the wire payload is being committed, removal must wait for a receipt.
+        this.savingDeliveries.add(id);
+        try { await this.deliveryStore.put(ready); }
+        finally { this.savingDeliveries.delete(id); }
         if (!current()) return;
         latest = ready; this.deliveries.set(id, ready);
+        if (!this.ready || connection !== this.attachmentReconnect) return;
         // Receipt checks count from this first dispatch.
         this.deliveryChecks.set(id, 1);
         this.requireControl(entry);
@@ -742,13 +749,19 @@ export class RemoteWorkbench {
       this.connection.client!.watchTurn(id, 0, false); this.watches.add(id);
       this.connection.client!.send(latest.request);
     } catch (error) {
-      if (current() && this.ready && connection === this.attachmentReconnect && lastCheck)
-        this.failDelivery(latest, item.unsent && error instanceof Error ? `${error.message} Your message is saved here.` : unconfirmed);
+      if (!current() || !this.ready || connection !== this.attachmentReconnect || this.connection.view.presence?.readOnly !== false) return;
+      if (uploading && error instanceof AttachmentConnectionError) {
+        // No code was dispatched. Retry the saved bytes without spending the receipt retry budget.
+        const base = this.deliveryOptions.retryMs ?? 5000;
+        retryDelay = Math.min(30_000, base * 2 ** Math.min(checks - 1, 3));
+      } else if (uploading || lastCheck) {
+        this.failDelivery(latest, latest.unsent && error instanceof Error ? `${error.message} Your message is saved here.` : unconfirmed);
+      }
     } finally {
       this.deliveryBusy.delete(id);
       if (current()) {
         if (!this.ready || connection !== this.attachmentReconnect) this.deliveryChecks.delete(id);
-        this.scheduleDelivery(latest, this.ready && connection !== this.attachmentReconnect);
+        this.scheduleDelivery(latest, this.ready && connection !== this.attachmentReconnect ? 0 : retryDelay);
       }
       this.publish();
     }
@@ -764,6 +777,7 @@ export class RemoteWorkbench {
       if (isShellDelivery(other) || !other.unsent || other.request.afterRequestId !== removed.request.id) continue;
       const next = { ...other, request: { ...other.request, afterRequestId: removed.request.afterRequestId } };
       await this.deliveryStore.put(next);
+      if (this.deliveries.get(next.request.id) !== other) return;
       this.deliveries.set(next.request.id, next);
       this.scheduleDelivery(next);
     }
@@ -1572,19 +1586,25 @@ export class RemoteWorkbench {
     else if (method === 'discardDelivery' || method === 'retryDelivery') {
       const id = String(args.id), delivery = this.deliveries.get(id);
       const unsent = method === 'discardDelivery' && !!delivery && !isShellDelivery(delivery) && !!delivery.unsent;
-      if (!delivery || (!delivery.error && !unsent) || delivery.workspaceId !== entry.workspace.id || this.deliveryBusy.has(id))
+      if (!delivery || (!delivery.error && !unsent) || delivery.workspaceId !== entry.workspace.id ||
+        this.savingDeliveries.has(id) || (!unsent && this.deliveryBusy.has(id)))
         throw new Error('This saved message is no longer waiting for attention.');
       const retry = method === 'retryDelivery' ? { ...delivery, error: undefined } : undefined;
       if (retry) this.requireControl(entry);
-      this.deliveryBusy.add(id);
+      // Invalidate an in-flight upload before waiting on disk. It cannot dispatch a removed message.
+      this.savingDeliveries.add(id);
       try {
         if (retry) await this.deliveryStore.put(retry);
-        else await this.deliveryStore.remove(delivery.identity, id);
+        else {
+          if (!isShellDelivery(delivery)) await this.relink(delivery);
+          await this.deliveryStore.remove(delivery.identity, id);
+        }
         if (this.closed || this.deliveries.get(id) !== delivery) return this.snapshot;
         if (retry) this.deliveries.set(id, retry);
         else {
           this.deliveries.delete(id); this.firstSends.delete(id);
-          if (!isShellDelivery(delivery)) await this.relink(delivery);
+          this.deliveryChecks.delete(id);
+          clearTimeout(this.deliveryTimers.get(id)); this.deliveryTimers.delete(id);
           if (!entry.runs.get(id)?.frames.length) {
             entry.runs.delete(id); this.runOwners.delete(id);
             this.connection.client?.unwatchTurn(id); this.watches.delete(id);
@@ -1592,7 +1612,10 @@ export class RemoteWorkbench {
           if (!isShellDelivery(delivery) && this.ready) this.scheduleHistory(entry);
         }
         this.publish();
-      } finally { this.deliveryBusy.delete(id); }
+      } finally {
+        this.savingDeliveries.delete(id);
+        if (this.deliveries.get(id) === delivery) this.scheduleDelivery(delivery);
+      }
       if (retry) await this.deliver(retry);
     }
     else if (method === 'shellStart') await this.startShell(entry, args.command);

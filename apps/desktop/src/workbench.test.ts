@@ -11,6 +11,8 @@ import { CodeRequestSchema, computerAvailability, type AiUsage, type ProviderHea
 import { workspaceAurora } from '../renderer/workspaceStatus';
 import { requestBatchMode } from '../renderer/batchMode';
 import { FileDeliveryStore, MemoryDeliveryStore, type DeliveryStore } from './deliveryStore.js';
+import { ImageUploads } from './imageUploads.js';
+import { AttachmentConnectionError } from './attachmentUpload.js';
 import { RemoteWorkbench, type WorkbenchConnection } from './workbench.js';
 import type { Snapshot, HostEvent } from './protocol.js';
 
@@ -2490,6 +2492,43 @@ test('durable follow-ups stay in the queue through delivery, reopen and predeces
     await until(() => reopened.current().messages.some(m => m.text === queued.text));
     assert.equal(reopened.current().queue.some(q => q.id === queued.id), false);
     assert.equal(reopened.current().messages.filter(m => m.text === queued.text).length, 1);
+  } finally { await f.close(); }
+});
+
+test('sustained image timeouts back off without asking for a second Send or letting a follow-up overtake', async t => {
+  const f = await fixture(true, false, 'canonical-phone-session', false, true);
+  const store = new MemoryDeliveryStore();
+  const images = [{ mediaType: 'image/png', dataBase64: 'eA==' }];
+  const attempts: number[] = [];
+  const prepare = ImageUploads.prototype.prepare;
+  t.mock.method(ImageUploads.prototype, 'prepare', async function(this: ImageUploads, photos: Parameters<typeof prepare>[0]) {
+    attempts.push(Date.now());
+    if (attempts.length <= 6) throw new AttachmentConnectionError(undefined, true);
+    return prepare.call(this, photos);
+  });
+  try {
+    const d = f.desktop('owner', undefined, undefined, store);
+    await until(() => !!d.current() && !d.current().historyLoading);
+    d.client.takeControl(); await until(() => !!d.current().canSend);
+    f.setImageUploadsAvailable(); await until(() => !!d.client.presence?.runtime?.features.includes('image-uploads'));
+    const workspaceId = d.current().id;
+    f.daemonOffline(); await until(() => !!d.current().canQueue);
+    await d.workbench.call('send', { workspaceId, text: 'Photo', images });
+    await d.workbench.call('send', { workspaceId, text: 'Follow-up' });
+    const ids = d.current().queue.map(row => row.id);
+    f.daemonOnline();
+    await until(() => attempts.length >= 6);
+    const pending = d.current().queue[0]?.delivery;
+    assert.equal(pending?.id, ids[0]);
+    assert.equal(pending?.retryable, false);
+    assert.equal(pending?.removable, true);
+    assert.doesNotMatch(pending!.label, /try send|not sent/i);
+    assert.ok(attempts[5]! - attempts[4]! >= 150, 'retries back off beyond the 30ms base');
+    const sent = () => f.requests.filter(request => request.kind === 'code');
+    assert.equal(sent().length, 0);
+    await until(() => sent().length === 2);
+    assert.deepEqual(sent().map(request => request.id), ids);
+    assert.equal(sent()[1]?.afterRequestId, ids[0]);
   } finally { await f.close(); }
 });
 
