@@ -42,6 +42,8 @@ import { applicationIdentity, desktopDisplayName } from './applicationIdentity.j
 import { popupApplicationMenu, windowChrome } from './windowsChrome.js';
 import { RepositoryFolders } from './repositoryFolders.js';
 import { LocalWorkspaceReader } from './localWorkspace.js';
+import { ComputerSetup } from './computerSetup.js';
+import { LocalPairing } from './localPairing.js';
 import { DesktopDaemonSetup } from './daemonSetup.js';
 
 declare const __LUCIDITY_CODE_RELEASE_ID__: string | null;
@@ -83,6 +85,7 @@ let repositoryRequests: RepositoryRequestService;
 let notes: NotesService;
 let computerSettings: ComputerSettingsService;
 let daemonSetup: DesktopDaemonSetup;
+let computerSetup: ComputerSetup;
 let desktopUpdates: ReturnType<typeof startDesktopAppUpdates>;
 let restartForUpdate = false;
 let quitting = false;
@@ -351,7 +354,9 @@ app.whenReady().then(async () => {
       if (method === 'signOut') return connection.signOut();
       if (method === 'takeControl') return connection.takeControl();
       if (method === 'daemonSetupState') { await connection.refreshLocalComputer(); return daemonSetup.state(); }
-      if (method === 'startDaemonSetup') return daemonSetup.start();
+      if (method === 'computerSetupInfo') return computerSetup.info();
+      if (method === 'switchComputer' || method === 'disconnectComputer') return computerSetup.change(method, input);
+      if (method === 'startDaemonSetup') return computerSetup.start();
       if (method === 'deviceActivity') {
         const state = (input as { state?: string })?.state;
         if (state === 'input' || state === 'foreground' || state === 'background') connection.activity(state);
@@ -453,9 +458,14 @@ app.whenReady().then(async () => {
       name: `Lucidity Build on ${hostname()}`.slice(0, 120),
       encryption,
       openBrowser: openExternal,
-      approved: () => { bringToFront(true); daemonSetup?.afterSignIn(); },
-      companion: () => daemonSetup?.companionCode() ?? Promise.resolve(undefined),
-      emit: (event) => { broadcast(event); if (event.type === 'connection') workbench?.reconcile(); },
+      approved: () => bringToFront(true),
+      emit: (event) => {
+        broadcast(event);
+        if (event.type === 'connection') {
+          workbench?.reconcile();
+          if (app.isPackaged) computerSetup?.onConnection();
+        }
+      },
     });
     const localRepositories = new LocalWorkspaceReader();
     repositoryFolders = new RepositoryFolders({ view: () => connection.view,
@@ -465,7 +475,12 @@ app.whenReady().then(async () => {
     daemonSetup = new DesktopDaemonSetup({ payload: path.join(process.resourcesPath, 'daemon-setup'),
       retained: path.join(homedir(), '.lucidity', 'desktop-bootstrap'), managed: path.join(homedir(), '.lucidity', 'managed'),
       apiUrl: API_URL, view: () => connection.view,
-      finished: () => bringToFront(true), openBrowser: openExternal });
+      finished: () => bringToFront(true) });
+    computerSetup = new ComputerSetup({
+      setup: daemonSetup, apiUrl: API_URL, view: () => connection.view,
+      local: new LocalPairing(path.join(homedir(), '.lucidity'), API_URL),
+      credential: () => connection.auth.credential, refresh: () => connection.refreshLocalComputer(),
+    });
     workbench = new RemoteWorkbench(connection, broadcast,
       () => !!window && !window.isDestroyed() && window.isVisible() && !window.isMinimized(),
       { store: new FileDeliveryStore(app.getPath('userData'), encryption) });
@@ -489,8 +504,6 @@ app.whenReady().then(async () => {
       },
     });
     await connection.start();
-    // Get the bundled setup ready before the first sign-in, so one browser trip connects both.
-    if (connection.view.auth === 'signed-out') void daemonSetup.prepare();
     repositoryRequests = new RepositoryRequestService({
       apiUrl: API_URL,
       session: () => {

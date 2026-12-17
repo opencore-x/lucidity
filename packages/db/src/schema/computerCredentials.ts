@@ -1,4 +1,4 @@
-import { pgTable, uuid, varchar, timestamp, index } from 'drizzle-orm/pg-core';
+import { pgTable, uuid, varchar, timestamp, index, boolean } from 'drizzle-orm/pg-core';
 import { users } from './users.js';
 
 /** Personal credentials. Never organization-owned; independent of the legacy API key. */
@@ -11,6 +11,7 @@ export const computerCredentials = pgTable(
       .references(() => users.id, { onDelete: 'cascade' }),
     name: varchar('name', { length: 120 }).notNull(),
     keyHash: varchar('key_hash', { length: 64 }).notNull().unique(),
+    desktop: boolean('desktop').notNull().default(false),
     createdAt: timestamp('created_at', { withTimezone: true })
       .notNull()
       .defaultNow(),
@@ -29,6 +30,9 @@ export const computerPairings = pgTable(
     keyHash: varchar('key_hash', { length: 64 }).notNull(),
     name: varchar('name', { length: 120 }).notNull(),
     userId: uuid('user_id').references(() => users.id, { onDelete: 'cascade' }),
+    desktop: boolean('desktop').notNull().default(false),
+    setupComputerId: varchar('setup_computer_id', { length: 128 }),
+    setupAccountId: uuid('setup_account_id'),
     status: varchar('status', { length: 12 }).notNull().default('pending'),
     createdAt: timestamp('created_at', { withTimezone: true })
       .notNull()

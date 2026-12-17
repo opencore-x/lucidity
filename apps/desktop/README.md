@@ -13,6 +13,18 @@ what completed before acting. No manual review dialog is required; held follow-u
 remain paused until explicitly edited or removed. Editor buffers and
 unsent chat drafts stay in the desktop profile; save files before changing devices.
 
+First-time desktop setup requires one paired computer. Installed local setup can
+resume automatically after its identity is verified. Switching and disconnecting
+send the expected pairing ID to the main process. If the response is interrupted,
+the renderer reads the operation status before enabling another attempt. Keeping
+the paired computer in the chooser makes it possible to continue on that computer
+as soon as it reconnects.
+
+A desktop with an acknowledged pairing can reopen Code offline. Its previous
+repositories, read-only text history and scroll position are kept in a bounded
+local cache scoped to the signed-in account and paired computer. Pending sends,
+attachments and live actions stay with the existing workbench and delivery logic.
+
 Use the mobile Code vocabulary in the UI: **Repositories**, **Main**, **Worktrees**
 and **New worktree**. A chat is a **conversation**. “Workspace” remains an internal
 protocol/storage term, not a separate desktop concept.

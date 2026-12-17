@@ -100,6 +100,10 @@ Codex also consumes subscription allowance. `"reflect": false` reduces scheduled
 
 ## Setup
 
+The bundled desktop setup uses `lucidity updates setup CONFIG --app` and a private loopback session. Its `/api/begin` takes the signed-in `accountId` and binds approval to that account and the saved computer ID. `/api/state` includes the saved approval code and account ID when resuming. After a verified disconnect, desktop can also send `replaceConfigHash`, the SHA-256 of the current raw `config.json` bytes. Finish rechecks those bytes and replaces only `apiKey`. The pending approval stays on disk if polling or saving fails, and background start remains a separate step.
+
+Desktop verifies the bundled or retained bootstrap before opening that session. After it verifies the existing computer, `/api/start-background` can start or repair the known updater registration. On macOS it can also migrate an npm LaunchAgent after the authenticated local daemon confirms it has drained. An older LaunchAgent without drain support needs to be stopped after its work finishes. Linux and Windows managed registration use the user systemd unit and scheduled task respectively. Custom standalone registrations and conflicting definitions require manual review.
+
 Create `~/.lucidity/config.json` (chmod 600 — it holds your key):
 
 ```jsonc

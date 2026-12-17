@@ -31,6 +31,7 @@ export type Role = 'phone' | 'daemon';
 
 /** The minimal socket surface the registry needs — satisfied by Hono's WSContext. */
 export interface PeerSocket {
+  readonly readyState?: number;
   send(data: string | ArrayBuffer | Uint8Array): void;
   close(code?: number, reason?: string): void;
 }
@@ -125,6 +126,16 @@ const DEFAULT_MAX_BYTES_PER_TURN = 512 * 1024;
 /** Frame `type`s that terminate a turn — once one is *delivered* to a live phone
  *  (or replayed on rejoin) the turn's buffer is dropped. */
 const TERMINAL_TYPES = new Set(['done', 'error', 'cancelled']);
+const TURN_REQUEST_KINDS = new Set(['ask', 'briefing', 'clone', 'code']);
+
+function startedTurn(data: string | ArrayBuffer | Uint8Array): string | undefined {
+  if (typeof data !== 'string' || data.length > 128 * 1024) return;
+  try {
+    const { kind, id } = JSON.parse(data) as { kind?: unknown; id?: unknown };
+    if (typeof kind === 'string' && TURN_REQUEST_KINDS.has(kind) &&
+        typeof id === 'string' && id.length <= 128) return id;
+  } catch { /* Other frames pass through unchanged. */ }
+}
 
 /** The routing header of a daemon→phone frame — everything the relay is allowed to
  *  read to buffer/evict it, and nothing else. */
@@ -215,6 +226,19 @@ export class RoomRegistry {
     this.observers.delete(userId);
     this.turns.delete(userId);
     for (const peer of peers) peer?.close(4401, 'Account deleted');
+  }
+
+  computerHasActiveTurns(userId: string): boolean {
+    return this.presence(userId).daemonConnected &&
+      [...(this.turns.get(userId)?.values() ?? [])].some(turn => !turn.terminated && this.now() - turn.createdAt <= this.ttlMs);
+  }
+
+  detachComputer(userId: string): PeerSocket | undefined {
+    const daemon = this.peer(userId, 'daemon');
+    if (daemon) this.leave(userId, 'daemon', daemon);
+    this.turns.delete(userId);
+    daemon?.close(4401, 'Computer disconnected');
+    return daemon;
   }
 
   private readonly rooms = new Map<string, RoomPeers>();
@@ -421,7 +445,8 @@ export class RoomRegistry {
   /** Daemon presence + machine name for a user's phone to render. */
   presence(userId: string): Presence {
     const r = this.rooms.get(userId);
-    return { daemonConnected: !!r?.daemon, machine: r?.daemonMachine ?? null };
+    const daemonConnected = !!r?.daemon && (r.daemon.readyState === undefined || r.daemon.readyState === 1);
+    return { daemonConnected, machine: daemonConnected ? r?.daemonMachine ?? null : null };
   }
 
   /**
@@ -442,11 +467,13 @@ export class RoomRegistry {
     const r = this.rooms.get(userId);
     const other = from === 'phone' ? r?.daemon : r?.phone;
 
-    // Phone→daemon: nothing to buffer (the daemon's request handling isn't the
-    // side that drops on a phone blip) — pure passthrough, as before.
+    // Hold only a turn ID before the first daemon receipt so setup cannot race
+    // a newly forwarded turn. The relay never retains the prompt.
     if (from === 'phone') {
       if (!other) return false;
       other.send(data);
+      const requestId = startedTurn(data);
+      if (requestId) this.buffer(userId, { requestId, terminal: false });
       return true;
     }
 
@@ -510,7 +537,7 @@ export class RoomRegistry {
   }
 
   /** Append the daemon's frame (verbatim) to the turn's buffer (bounded). */
-  private buffer(userId: string, routing: Routing, data: string): void {
+  private buffer(userId: string, routing: Routing, data?: string): void {
     let userTurns = this.turns.get(userId);
     if (!userTurns) {
       userTurns = new Map();
@@ -534,7 +561,7 @@ export class RoomRegistry {
       routing.terminal ||
       (turn.frames.length < this.maxFramesPerTurn &&
         turn.bytes < this.maxBytesPerTurn);
-    if (store) {
+    if (store && data !== undefined) {
       turn.frames.push(data);
       turn.bytes += data.length;
     }

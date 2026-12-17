@@ -40,27 +40,28 @@ const releaseId = `${target === 'darwin' ? 'macos' : 'windows'}-${arch}-${manife
 const output = path.join(desktop, 'release', `${releaseId}-installer${windowsTester ? '-windows-tester' : unsignedTest ? '-unsigned-test' : ''}`);
 await fs.access(output).then(() => { throw Error(`Artifact already exists: ${output}`); }, error => { if (error.code !== 'ENOENT') throw error; });
 const config = installerConfig({ desktop, output, electronVersion,
-  platform: target, arch, unsignedTest, windowsTester, daemonSetup: !!setupPayload,
+  platform: target, arch, unsignedTest, windowsTester,
   ...(process.env.LUCIDITY_DESKTOP_TEST_FEED ? { feed: process.env.LUCIDITY_DESKTOP_TEST_FEED } : {}),
   publisher: process.env.LUCIDITY_WINDOWS_PUBLISHER });
 const pnpm = process.env.npm_execpath;
 if (!pnpm) throw Error('Run this script through corepack pnpm.');
-execFileSync(process.execPath, [pnpm, 'build'], { cwd: desktop, stdio: 'inherit',
-  env: { ...process.env, LUCIDITY_CODE_RELEASE_ID: releaseId } });
 await fs.mkdir(path.dirname(output), { recursive: true });
 const staging = await fs.mkdtemp(path.join(desktop, 'release', '.installer-'));
 try {
-  let setupResources;
+  let setupResources, setupSeal;
   if (setupPayload) {
     const stagedPayload = path.join(staging, 'daemon-setup');
-    execFileSync(process.execPath, ['--import', 'tsx', path.join(desktop, 'scripts/stage-daemon-setup.ts'),
-      path.resolve(setupPayload), stagedPayload, `${target}-${arch}`], { cwd: desktop, stdio: 'inherit' });
-    if (createHash('sha256').update(await fs.readFile(path.join(stagedPayload, 'manifest.json'))).digest('hex') !== setupDigest)
+    const { manifestSha256, archiveSha256, archiveBytes, unpackedBytes, files } = JSON.parse(execFileSync(process.execPath,
+      ['--import', 'tsx', path.join(desktop, 'scripts/stage-daemon-setup.ts'), path.resolve(setupPayload), stagedPayload,
+        `${target}-${arch}`, ...(setupTeam ? ['--mac-team', setupTeam] : [])], { cwd: desktop, encoding: 'utf8' }));
+    if (manifestSha256 !== setupDigest || !/^[a-f0-9]{64}$/.test(archiveSha256 ?? ''))
       throw Error('Setup payload changed during packaging.');
-    if (setupTeam) execFileSync(process.execPath, ['--import', 'tsx', path.join(desktop, 'scripts/stage-daemon-setup.ts'),
-      stagedPayload, stagedPayload, `${target}-${arch}`, '--verify-only', setupTeam], { cwd: desktop, stdio: 'inherit' });
-    setupResources = [{ from: stagedPayload, to: 'daemon-setup' }];
+    setupSeal = `${manifestSha256}:${archiveSha256}`;
+    setupResources = [{ from: stagedPayload, to: 'daemon-setup', filter: ['manifest.json', 'runtime.tgz'] }];
+    console.log(`Packed setup runtime: ${files} files / ${unpackedBytes} bytes → ${archiveBytes} archive bytes.`);
   }
+  execFileSync(process.execPath, [pnpm, 'build'], { cwd: desktop, stdio: 'inherit',
+    env: { ...process.env, LUCIDITY_CODE_RELEASE_ID: releaseId, LUCIDITY_DAEMON_SETUP_SEAL: setupSeal ?? '' } });
   for (const folder of ['dist', 'dist-main', 'assets'])
     await fs.cp(path.join(desktop, folder), path.join(staging, folder), { recursive: true });
   await fs.copyFile(path.join(desktop, 'LICENSE'), path.join(staging, 'LICENSE'));
@@ -80,9 +81,9 @@ try {
     afterSign: async context => {
       if (!setupResources) return;
       const installedPayload = path.join(context.packager.getResourcesDir(context.appOutDir), 'daemon-setup');
-      // Native signing must not silently invalidate the runtime's sealed inventory.
+      // The archive preserves its nested signatures byte for byte.
       execFileSync(process.execPath, ['--import', 'tsx', path.join(desktop, 'scripts/stage-daemon-setup.ts'),
-        installedPayload, installedPayload, `${target}-${arch}`, '--verify-only', ...(setupTeam ? [setupTeam] : [])], { cwd: desktop, stdio: 'inherit' });
+        installedPayload, installedPayload, `${target}-${arch}`, '--verify-only', setupSeal], { cwd: desktop, stdio: 'inherit' });
     } },
     targets: (target === 'darwin' ? Platform.MAC : Platform.WINDOWS).createTarget(target === 'darwin' ? ['dmg', 'zip'] : ['nsis'], arch === 'x64' ? Arch.x64 : Arch.arm64), publish: 'never' });
   const files = [];

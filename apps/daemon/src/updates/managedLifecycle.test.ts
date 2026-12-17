@@ -1,6 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { ManagedDaemonLifecycle } from './managedLifecycle.js';
+import { mkdtemp, rename, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { ManagedDaemonLifecycle, watchManagedPairing } from './managedLifecycle.js';
 import type { attachUpdateControl } from './processControl.js';
 
 function fixture() {
@@ -84,4 +87,35 @@ test('cleanup failure stays visible and does not repeat cleanup or reopen admiss
   await assert.rejects(lifecycle.shutdown(), /store close failed/);
   assert.equal(attempts, 1);
   assert.throws(() => commands.resume(), /readiness/);
+});
+
+test('managed re-pair closes admission when the saved key changes and waits for active work', async t => {
+  const directory = await mkdtemp(join(tmpdir(), 'lucidity-managed-repair-'));
+  const path = join(directory, 'config.json');
+  const replacement = join(directory, 'next.json');
+  const { lifecycle, commands } = fixture();
+  const workDone = deferred();
+  const reconnect = deferred();
+  const credentials = { apiKey: 'luc_old', apiUrl: 'https://setup.example' };
+  await writeFile(path, JSON.stringify({ ...credentials, scheduledWork: true }));
+  let cleaned = false;
+  lifecycle.initialize(async () => { cleaned = true; });
+  lifecycle.relayChanged(true);
+  commands.resume();
+  const work = lifecycle.admission.run(() => workDone.promise);
+  const dispose = watchManagedPairing(path, credentials, () => {
+    void lifecycle.shutdown();
+    reconnect.resolve();
+  }, 10);
+  t.after(async () => { dispose(); await rm(directory, { recursive: true, force: true }); });
+  assert.equal(lifecycle.admission.accepting, true);
+  await writeFile(replacement, JSON.stringify({ ...credentials, apiKey: `luc_pc_${'1'.repeat(64)}` }));
+  await rename(replacement, path);
+  const timeout = setTimeout(reconnect.resolve, 2000);
+  try { await reconnect.promise; } finally { clearTimeout(timeout); }
+  assert.equal(lifecycle.admission.accepting, false);
+  assert.equal(cleaned, false);
+  workDone.resolve();
+  await Promise.all([work, lifecycle.shutdown()]);
+  assert.equal(cleaned, true);
 });

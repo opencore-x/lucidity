@@ -36,8 +36,6 @@ interface Options {
   changed(view: AuthView): void;
   /** Runs once when a browser approval is saved, so the app can come back to the front. */
   approved?(): void;
-  /** A pairing code for this computer's background agent, approved on the same page. */
-  companion?(): Promise<string | undefined>;
   fetch?: typeof fetch;
   pollMs?: number;
 }
@@ -137,7 +135,7 @@ export class DesktopAuth {
       if (!this.saved) {
         const secret = randomBytes(32).toString('hex'), key = `luc_pc_${randomBytes(32).toString('hex')}`;
         const hash = (value: string) => createHash('sha256').update(value).digest('hex');
-        const pairing = PairingSchema.parse(await this.api('begin', { name: this.options.name, secretHash: hash(secret), keyHash: hash(key) }));
+        const pairing = PairingSchema.parse(await this.api('begin', { name: this.options.name, desktop: true, secretHash: hash(secret), keyHash: hash(key) }));
         const saved = { ...pairing, secret, key, apiUrl: this.options.apiUrl };
         try { await this.persist(saved); }
         catch (error) { await this.api('cancel', { id: saved.id, secret }).catch(() => {}); throw error; }
@@ -147,8 +145,7 @@ export class DesktopAuth {
       this.publish();
       this.schedule();
       const url = new URL('/connect-computer', this.options.webUrl);
-      const computer = await this.options.companion?.().catch(() => undefined);
-      url.hash = new URLSearchParams({ code: this.saved.code, from: 'desktop', ...(computer ? { computer } : {}) }).toString();
+      url.hash = new URLSearchParams({ code: this.saved.code, from: 'desktop' }).toString();
       await this.options.openBrowser(url.toString());
     });
   }

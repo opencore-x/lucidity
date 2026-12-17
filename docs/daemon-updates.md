@@ -1425,12 +1425,41 @@ finalize the installer payload. Signing after finalization is refused because it
 would invalidate the archive declaration.
 
 Set `LUCIDITY_MAC_TEAM_ID` (or `APPLE_TEAM_ID`) when packaging a distribution
-installer with `LUCIDITY_DAEMON_SETUP_PAYLOAD`. The packager checks every native
-payload signature before building and after app signing, and excludes only the
-already sealed `Contents/Resources/daemon-setup` subtree from re-signing. The app
-and its other nested code retain normal signing and notarization requirements.
+installer with `LUCIDITY_DAEMON_SETUP_PAYLOAD`. The packager verifies every native
+payload signature in the finalized tree before compression. The existing
+Developer ID and upstream Claude signatures stay in the original executable
+bytes inside the archive. The app seals the archive and manifest hashes in its
+integrity-checked main bundle. Packaging verifies the included archive against
+those original hashes and its file inventory after app signing. The app keeps
+its normal signing and notarization requirements.
 This follows Apple's [nested code signing order](https://developer.apple.com/documentation/xcode/using-the-latest-code-signature-format)
 and [distribution signing guidance](https://developer.apple.com/documentation/xcode/creating-distribution-signed-code-for-the-mac/).
+
+### Pack the desktop installer resource
+
+The finalized Windows or Mac installer carries `daemon-setup/manifest.json`
+and `daemon-setup/runtime.tgz`. The platform-neutral format also supports
+Linux runtime inputs once a Linux installer ships. The build logs compare the
+original file count and total file bytes with the archive bytes. Compare the
+final DMG, ZIP or NSIS size separately since those formats already compress
+their contents.
+
+An isolated Intel Mac fixture with Node, npm and a synthetic daemon measured
+2,418 runtime files and 126,927,024 loose bytes. The compressed archive was
+41,852,288 bytes before counting the small manifest. The extracted Node and
+synthetic executable ran, and the synthetic executable retained its ad-hoc
+signature. These figures describe the runtime resource, not a complete signed
+installer.
+
+Desktop setup status reads the small inventory without opening the archive.
+Explicit local setup verifies and expands the bytes into a private staging
+directory on the retained filesystem. It promotes the slot only after all
+entries and bootstrap metadata are ready. Retrying reuses a complete verified
+slot. The retained Node/npm and daemon inventory keep their existing layout
+and seed contract so desktop upgrades do not invalidate a managed installation.
+The bundled first setup needs no separate daemon download. The managed service
+and its later update archives keep their existing lifecycle, and standalone
+npm installation is unchanged.
 
 Local acceptance on 25 November signed all 36 Mach-O files in a copy of the
 retained Apple Silicon payload. Developer ID/team, hardened-runtime/timestamp

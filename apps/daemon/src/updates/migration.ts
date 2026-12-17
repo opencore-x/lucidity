@@ -18,6 +18,9 @@ export async function migrateStandalone(options: {
   legacyLoaded(): Promise<boolean>; managedLoaded(): Promise<boolean>;
   managedDefinitionExists(): Promise<boolean>;
   prepare(): Promise<void>; install(): Promise<string>;
+  drainLegacy?: () => Promise<void>;
+  validateLegacy?: (contents: Buffer) => Promise<void>;
+  verifyManaged?: () => Promise<unknown>;
 }): Promise<string> {
   await mkdir(options.directory, { recursive: true, mode: 0o700 });
   const owner = new DaemonLease(join(options.directory, 'migration-owner'));
@@ -32,10 +35,13 @@ export async function migrateStandalone(options: {
     catch (error) { if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error; }
     if (state && (state.configPath !== options.configPath || state.legacyPath !== options.legacyPath))
       throw new Error('Standalone migration belongs to another installation');
-    if (await options.legacyLoaded())
+    const legacyLoaded = await options.legacyLoaded();
+    if (legacyLoaded && !options.drainLegacy)
       throw new Error('The standalone daemon cannot prove a safe drain boundary. Finish active work and stop its service, then retry migration. No service was stopped.');
     if (await options.managedLoaded()) {
+      if (legacyLoaded) throw new Error('Both standalone and managed services are registered');
       if (state?.phase === 'installing' || state?.phase === 'registered') {
+        await options.verifyManaged?.();
         await save({ ...state, phase: 'registered' });
         return 'Managed service is registered. Check its live readiness before running saved commands.';
       }
@@ -45,6 +51,10 @@ export async function migrateStandalone(options: {
       throw new Error('An unrelated managed service definition exists; inspect it before migrating');
     // Verify published metadata and stage through the existing bootstrap, before detaching anything.
     await options.prepare();
+    if (await options.legacyLoaded()) {
+      if (!options.drainLegacy) throw new Error('Standalone service started during preparation');
+      await options.drainLegacy();
+    }
     // A completed migration may need registration retried after an unload. Keep
     // that durable boundary: a failed retry must not resurrect the old service.
     const registered = state?.phase === 'registered';
@@ -58,6 +68,7 @@ export async function migrateStandalone(options: {
       if (legacy && (!legacy.isFile() || legacy.isSymbolicLink())) throw new Error('Expected a regular standalone service definition');
       if (legacy && registered) throw new Error('Standalone definition reappeared after completed migration; inspect it before retrying');
       const contents = await readFile(legacy ? options.legacyPath : backup);
+      if (legacy) await options.validateLegacy?.(contents);
       const digest = createHash('sha256').update(contents).digest('hex');
       if (state && state.digest !== digest) throw new Error('Standalone service changed during migration');
       state ??= { schema: 1, configPath: options.configPath, legacyPath: options.legacyPath, digest, phase: 'saved' };

@@ -58,7 +58,7 @@ import {
 import { LaneQueue } from './queue.js';
 import { WorkAdmission } from './updates/admission.js';
 import { DevelopmentAdmission, developmentStartupNonce } from './updates/developmentAdmission.js';
-import { ManagedDaemonLifecycle } from './updates/managedLifecycle.js';
+import { ManagedDaemonLifecycle, watchManagedPairing } from './updates/managedLifecycle.js';
 import { readFileSync } from 'node:fs';
 import { once } from 'node:events';
 import { LucidRepositoryWorker } from './coding/lucidRouting.js';
@@ -877,9 +877,11 @@ async function main(): Promise<void> {
   );
 
   let cleaningUp: Promise<void> | undefined;
+  let stopWatchingPairing: (() => void) | undefined;
   const cleanup = (): Promise<void> => {
     if (cleaningUp) return cleaningUp;
     console.error('[daemon] shutting down.');
+    stopWatchingPairing?.();
     development?.dispose();
     const drained = admission.pause();
     speech.dispose();
@@ -924,6 +926,7 @@ async function main(): Promise<void> {
   process.on('SIGTERM', shutdown);
   await chatListening;
   managed?.initialize(cleanup);
+  if (managed) stopWatchingPairing = watchManagedPairing(CONFIG_PATH, config, () => { void shutdown(); });
   development?.initialize();
 }
 
