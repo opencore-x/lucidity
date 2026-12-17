@@ -1048,6 +1048,7 @@ try {
   connection.view.presence.readOnly = true; workbench.reconcile();
   await until(() => evaluate(`document.querySelector('[aria-label="Archive Worktree 2"]').disabled`));
   await click(action('More actions for Worktree 2'));
+  await until(() => evaluate(`!!document.querySelector('${settingsMenuItem}')`));
   assert.deepEqual(await evaluate(`Array.from(document.querySelectorAll('.worktree-context-menu button'), button => button.getAttribute('aria-disabled'))`), ['true', 'true', null]);
   await click(settingsMenuItem);
   await until(() => evaluate(`document.querySelector('dialog.worktree-settings .primary-button')?.disabled === true`));
