@@ -12,7 +12,8 @@ import {
   existsSync,
   unlinkSync,
   linkSync,
-  chmodSync,
+  lstatSync,
+  renameSync,
 } from 'node:fs';
 import { join } from 'node:path';
 import { spawn } from 'node:child_process';
@@ -24,6 +25,7 @@ import {
   providerFailure,
 } from '@lucidity/runtime';
 import { CONFIG_DIR } from '../config.js';
+import { computerId } from '../room/computer.js';
 import { localSetupPage } from './page.js';
 import {
   createClientSetup,
@@ -33,7 +35,8 @@ import {
 
 const clientChoices = z.array(z.enum(CLIENT_IDS)).max(2).default([]);
 
-const sha = (s: string) => createHash('sha256').update(s).digest('hex');
+const sha = (s: string | Buffer) => createHash('sha256').update(s).digest('hex');
+const configHash = z.string().regex(/^[a-f0-9]{64}$/);
 const pendingSchema = z.object({
   id: z.string().uuid(),
   code: z.string().regex(/^[A-F0-9]{24}$/),
@@ -42,6 +45,8 @@ const pendingSchema = z.object({
   key: z.string().regex(/^luc_pc_[a-f0-9]{64}$/),
   apiUrl: z.string().url(),
   name: z.string().min(1).max(120),
+  replaceConfigHash: configHash.optional(),
+  setup: z.object({ accountId: z.uuid(), computerId: z.uuid() }).optional(),
 });
 type Pending = z.infer<typeof pendingSchema>;
 export function setupApiUrl(value: string) {
@@ -80,6 +85,43 @@ export function writeNewSetupConfig(
     linkSync(temporary, join(dir, 'config.json'));
   } finally {
     unlinkSync(temporary);
+  }
+}
+
+function readPairingConfig(path: string, apiUrl: string) {
+  if (!lstatSync(path).isFile()) throw new Error('Expected a regular computer configuration file.');
+  const raw = readFileSync(path);
+  const config = z.looseObject({
+    apiKey: z.string().startsWith('luc_'),
+    apiUrl: z.string().optional(),
+  }).parse(JSON.parse(raw.toString('utf8')));
+  if (setupApiUrl(config.apiUrl || 'http://localhost:3001') !== apiUrl)
+    throw new Error('This computer is configured for a different Lucidity server.');
+  return { hash: sha(raw), config };
+}
+
+function replaceSetupCredential(path: string, pending: Pending) {
+  const { hash, config } = readPairingConfig(path, pending.apiUrl);
+  // Recover an interrupted finish after the atomic write already committed.
+  if (config.apiKey === pending.key) return;
+  if (hash !== pending.replaceConfigHash)
+    throw new Error('Computer configuration changed. Verify it again before reconnecting.');
+  writeSetupFile(path, { ...config, apiKey: pending.key }, () => {
+    if (readPairingConfig(path, pending.apiUrl).hash !== hash)
+      throw new Error('Computer configuration changed. Verify it again before reconnecting.');
+  });
+}
+
+function writeSetupFile(path: string, value: unknown, beforeReplace?: () => void) {
+  const temporary = `${path}.${randomBytes(8).toString('hex')}.tmp`;
+  writeFileSync(temporary, JSON.stringify(value, null, 2) + '\n', {
+    flag: 'wx', mode: 0o600, flush: true,
+  });
+  try {
+    beforeReplace?.();
+    renameSync(temporary, path);
+  } finally {
+    if (existsSync(temporary)) unlinkSync(temporary);
   }
 }
 function acquireSetupLock(dir: string) {
@@ -150,6 +192,8 @@ export interface SetupOptions {
   clients?: ReturnType<typeof createClientSetup>;
   /** Supplied by the packaged bootstrap, never by a browser request. */
   background?: { install: () => Promise<void> };
+  /** Private token handoff to the desktop that verified the existing pairing. */
+  app?: boolean;
   onFinish?: (start: boolean) => void;
 }
 export async function createSetupServer(options: SetupOptions = {}) {
@@ -166,7 +210,9 @@ export async function createSetupServer(options: SetupOptions = {}) {
   let finished = false;
   let mutation = false;
   let providerCheck: ReturnType<typeof checkSetupProviders> | undefined;
-  if (!existsSync(configPath) && existsSync(pendingPath)) {
+  const loadPending = () => {
+    const existing = existsSync(configPath);
+    if ((existing && !options.app) || !existsSync(pendingPath)) return;
     const parsed = pendingSchema.safeParse(
       JSON.parse(readFileSync(pendingPath, 'utf8')),
     );
@@ -178,8 +224,11 @@ export async function createSetupServer(options: SetupOptions = {}) {
       throw new Error(
         'A connection is pending for a different Lucidity server. Finish or cancel it using that server before starting again.',
       );
-    pending = parsed.data;
-  }
+    if (parsed.data.replaceConfigHash && !parsed.data.setup)
+      throw new Error('Saved reconnection is missing its desktop account.');
+    if (options.app || (!existing && !parsed.data.setup)) pending = parsed.data;
+    else throw new Error('Resume the pending connection in the desktop app.');
+  };
   const api = async (path: string, body: unknown) => {
     const response = await (options.fetch ?? fetch)(
       apiUrl + '/api/auth/computers/' + path,
@@ -211,12 +260,13 @@ export async function createSetupServer(options: SetupOptions = {}) {
       ? {
           name: pending.name,
           code: pending.code,
+          ...(options.app && pending.setup ? { accountId: pending.setup.accountId } : {}),
           approvalUrl: `${approvalOrigin}/connect-computer#code=${pending.code}${options.background ? '&from=setup' : ''}`,
         }
       : {}),
   });
   const removePending = () => {
-    if (existsSync(pendingPath)) unlinkSync(pendingPath);
+    if (pending && existsSync(pendingPath)) unlinkSync(pendingPath);
     pending = undefined;
   };
   async function body(req: IncomingMessage) {
@@ -235,6 +285,8 @@ export async function createSetupServer(options: SetupOptions = {}) {
   };
   let origin = '';
   const releaseLock = acquireSetupLock(dir);
+  try { loadPending(); }
+  catch (error) { releaseLock(); throw error; }
   const server = createServer(async (req, res) => {
     res.setHeader('Cache-Control', 'no-store');
     res.setHeader('Referrer-Policy', 'no-referrer');
@@ -315,13 +367,30 @@ export async function createSetupServer(options: SetupOptions = {}) {
           return send(res, 200, { clients: await clients.configure(selected) });
         }
         if (req.url === '/api/begin') {
-          if (existsSync(configPath))
+          const { restart, replaceConfigHash, accountId } = z
+            .object({ restart: z.boolean().optional(), replaceConfigHash: configHash.optional(), accountId: z.uuid().optional() })
+            .parse(input);
+          if (replaceConfigHash && !options.app)
+            throw new Error('Reconnecting an existing computer requires the desktop app.');
+          if (options.app && !accountId) throw new Error('Sign in to the desktop app before connecting this computer.');
+          if (existsSync(configPath) && !replaceConfigHash)
             throw new Error(
               'This computer is already configured. Your settings have been kept.',
             );
-          const restart = z
-            .object({ restart: z.boolean().optional() })
-            .parse(input).restart;
+          let saved;
+          if (replaceConfigHash) {
+            saved = readPairingConfig(configPath, apiUrl);
+            if (saved.hash !== replaceConfigHash)
+              throw new Error('Computer configuration changed. Verify it again before reconnecting.');
+          }
+          if (pending?.replaceConfigHash && pending.replaceConfigHash !== replaceConfigHash)
+            throw new Error('A reconnection is pending for another configuration. Finish or cancel it before starting again.');
+          const setup = options.app && accountId
+            ? { accountId, computerId: z.uuid().parse(computerId(join(dir, 'computer-id'))) }
+            : undefined;
+          if (pending && options.app &&
+              (pending.setup?.accountId !== setup?.accountId || pending.setup?.computerId !== setup?.computerId))
+            throw new Error('A connection is pending for another account or computer. Cancel it before starting again.');
           if (
             pending &&
             !restart &&
@@ -334,22 +403,25 @@ export async function createSetupServer(options: SetupOptions = {}) {
           }
           const secret = randomBytes(32).toString('hex');
           const key = 'luc_pc_' + randomBytes(32).toString('hex');
-          const name = hostname().slice(0, 120) || 'My computer';
+          const name = (typeof saved?.config.machineName === 'string' && saved.config.machineName.trim() ||
+            hostname()).slice(0, 120) || 'My computer';
           const created = await api('begin', {
             name,
             secretHash: sha(secret),
             keyHash: sha(key),
+            ...(setup ? { setup } : {}),
           });
-          pending = pendingSchema.parse({
+          const next = pendingSchema.parse({
             ...created,
             secret,
             key,
             apiUrl,
             name,
+            replaceConfigHash,
+            setup,
           });
-          mkdirSync(dir, { recursive: true, mode: 0o700 });
-          writeFileSync(pendingPath, JSON.stringify(pending), { mode: 0o600 });
-          chmodSync(pendingPath, 0o600);
+          writeSetupFile(pendingPath, next);
+          pending = next;
           return send(res, 200, publicState());
         }
         if (req.url === '/api/finish') {
@@ -368,6 +440,9 @@ export async function createSetupServer(options: SetupOptions = {}) {
             })
             .parse(input);
           if (!pending) throw new Error('Connect your account first.');
+          if (options.app && (!pending.setup ||
+              pending.setup.computerId !== computerId(join(dir, 'computer-id'))))
+            throw new Error('This connection does not match the desktop computer. Cancel it before starting again.');
           const approved = await api('poll', {
             id: pending.id,
             secret: pending.secret,
@@ -376,6 +451,11 @@ export async function createSetupServer(options: SetupOptions = {}) {
             throw new Error(
               'Approve this computer in your Lucidity account first.',
             );
+          if (pending.replaceConfigHash) {
+            replaceSetupCredential(configPath, pending);
+            removePending();
+            return send(res, 200, { ok: true, clients: [], backgroundPending: !!options.background });
+          }
           let provider = preferences.provider;
           let providerReady = false;
           let providers: Awaited<ReturnType<typeof checkSetupProviders>> = [];
@@ -503,10 +583,10 @@ export async function createSetupServer(options: SetupOptions = {}) {
 /** Hands the private session to Lucidity Build, which runs the same steps as the
  * page. The token goes only to the parent process's pipe, never to a browser. */
 export const APP_SETUP_HANDOFF = 'lucidityBuildSetup';
-export async function runSetup(options: Pick<SetupOptions, 'background'> & { app?: boolean } = {}): Promise<boolean> {
+export async function runSetup(options: Pick<SetupOptions, 'background' | 'app'> = {}): Promise<boolean> {
   const { app, ...setup } = options;
   return new Promise<boolean>((resolve, reject) => {
-    void createSetupServer({ ...setup, onFinish: resolve }).then(({ url, origin, token }) => {
+    void createSetupServer({ ...setup, app, onFinish: resolve }).then(({ url, origin, token }) => {
       if (app) {
         process.stdout.write(JSON.stringify({ [APP_SETUP_HANDOFF]: 1, origin, token }) + '\n');
         return;

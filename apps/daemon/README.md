@@ -100,6 +100,8 @@ Codex also consumes subscription allowance. `"reflect": false` reduces scheduled
 
 ## Setup
 
+The bundled desktop setup uses `lucidity updates setup CONFIG --app` and a private loopback session. Its `/api/begin` takes the signed-in `accountId` and binds approval to that account and the saved computer ID. `/api/state` includes the saved approval code and account ID when resuming. After a verified disconnect, desktop can also send `replaceConfigHash`, the SHA-256 of the current raw `config.json` bytes. Finish rechecks those bytes and replaces only `apiKey`. The pending approval stays on disk if polling or saving fails, and background start remains a separate step.
+
 Create `~/.lucidity/config.json` (chmod 600 — it holds your key):
 
 ```jsonc
