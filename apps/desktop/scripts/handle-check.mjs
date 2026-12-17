@@ -110,7 +110,7 @@ export async function checkHandles({ window, chat, connection, root, evaluate, u
   window.webContents.send('code:event', { type: 'connection', connection });
   await until(`!!document.querySelector('.onboarding')`);
   assert.equal(await evaluate(`!!document.querySelector('.handle-dialog')`), false, 'computer setup and handle setup stay separate');
-  await click('.onboarding-later');
+  await click('.onboarding-options .option-card-emphasis');
   await until(`!!document.querySelector('.handle-dialog[open]')`);
   await until(`document.querySelector('.handle-identity strong')?.textContent === 'Sam Rivera'`);
   // Claiming on the phone also dismisses an already-open offer.
