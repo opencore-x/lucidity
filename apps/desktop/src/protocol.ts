@@ -401,7 +401,7 @@ export type HostEvent =
   | { type: 'memoryActivity'; checking: boolean }
   | { type: 'windowState'; fullscreen: boolean }
   | { type: 'appUpdate'; state: import('./appUpdates.js').AppUpdateState }
-  | { type: 'showAppUpdates' }
+  | { type: 'appUpdateCheckRequested'; state: import('./appUpdates.js').AppUpdateState }
   | { type: 'command'; command: DesktopCommand }
   | { type: 'connection'; connection: ConnectionView }
   | { type: 'repositoryFolderScan'; scan: RepositoryFolderScan }

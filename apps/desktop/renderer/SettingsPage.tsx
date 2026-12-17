@@ -10,7 +10,7 @@ import { NotificationHealth } from './NotificationHealth';
 import type { NoticeDiagnostics } from '../src/noticeDiagnostics';
 import wordmark from '../../../packages/shared/assets/brand/lucidity-wordmark-chalk.svg';
 import './settings.css';
-import { SoftwareUpdateSetting } from './SoftwareUpdates';
+import { SoftwareUpdateSetting, useSoftwareUpdates } from './SoftwareUpdates';
 import { WindowsTitlebar } from './WindowsTitlebar';
 
 const pages = [
@@ -21,6 +21,7 @@ type Page = typeof pages[number][0];
 
 export function SettingsPage({ onClose, initialPage = 'appearance', diagnostics }: { onClose: () => void; initialPage?: Page; diagnostics: NoticeDiagnostics }) {
   const dialogRef = useRef<HTMLDialogElement>(null);
+  const setUpdateTarget = useSoftwareUpdates()?.setSettingsTarget;
   const scrollRef = useRef<HTMLDivElement>(null), headingRef = useRef<HTMLHeadingElement>(null);
   const [page, setPage] = useState<Page>(initialPage);
   const [computerPage, setComputerPage] = useState<ComputerPage>('models');
@@ -87,6 +88,7 @@ export function SettingsPage({ onClose, initialPage = 'appearance', diagnostics 
         {visitedComputer && <div hidden={page === 'profile' || page === 'appearance' || page === 'devices' || page === 'health'}><ComputerSettings page={computerPage} onPendingChange={onPendingChange} /></div>}
       </section></div>
     </main>
+    <aside ref={setUpdateTarget} className="notification-stack app-update-stack" aria-label="Software updates" />
     {confirmClose && <Modal title="Discard unsaved computer settings?" className="settings-confirm" onClose={() => setConfirmClose(false)}>
       <div className="settings-confirm-body"><p>Your Appearance choices are saved. The unsaved changes to your computer settings will be discarded.</p></div>
       <footer><button onClick={() => setConfirmClose(false)}>Keep editing</button><button className="primary-button" onClick={onClose}>Discard changes</button></footer>

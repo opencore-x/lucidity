@@ -24,6 +24,7 @@ import { ExpandableMessage } from './ExpandableMessage';
 import { INLINE_TEXT_LIMIT, LONG_MESSAGE, pastedTextFile, isPastedTextName } from './pastedText';
 import { AnnouncementDialog } from './AnnouncementDialog';
 import { InlineNotice } from './InlineNotice';
+import { useSoftwareUpdates } from './SoftwareUpdates';
 import { GitStatusFooter } from './GitStatusFooter';
 import { useChatScroll } from './useChatScroll';
 import { MessageReference, type MessageTag } from './MessageTag';
@@ -350,15 +351,17 @@ export function App({ accountId, computerId, connection, active = true, modeSwit
   const [chatColumn, setChatColumn] = useChatColumn();
   const [errors, setError, updateErrorConnection, updateErrorSnapshot, dismissError, notices] = useWorkbenchError(checkNotificationHealth);
   const [notificationTarget, setNotificationTarget] = useState<HTMLElement | null>(null);
+  const setUpdateTarget = useSoftwareUpdates()?.setWorkbenchTarget;
   useLayoutEffect(() => {
     if (!notificationTarget) return;
+    setUpdateTarget?.(notificationTarget);
     const host = notificationTarget.parentElement;
     const measure = () => host?.style.setProperty('--notification-height', `${notificationTarget.getBoundingClientRect().height + 24}px`);
     const observer = new ResizeObserver(measure);
     observer.observe(notificationTarget);
     measure();
-    return () => { observer.disconnect(); host?.style.removeProperty('--notification-height'); };
-  }, [notificationTarget]);
+    return () => { setUpdateTarget?.(null); observer.disconnect(); host?.style.removeProperty('--notification-height'); };
+  }, [notificationTarget, setUpdateTarget]);
   useEffect(() => { if (snapshot) updateErrorSnapshot(snapshot); }, [snapshot, updateErrorSnapshot]);
   const [openError, setOpenError] = useState<{ key: string; message: string }>();
   const [editorView, setEditorView] = useState<'files' | 'changes'>('files');
