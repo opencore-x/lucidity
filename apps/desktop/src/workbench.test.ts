@@ -7,7 +7,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createHash, generateKeyPairSync, sign } from 'node:crypto';
 import { RoomClient, RoomRequestError, RoomRequestTimeoutError, type RoomFrame } from '@lucidity/shared/room-client';
-import { CodeRequestSchema, computerAvailability, type AiUsage, type ProviderHealth, type WorkspaceRun, type WorkspaceModelPreferences, type WorkerWorkspace, type WorkspaceSnapshot, type WorktreeOperation, type ShellCommand, WORKTREE_UNAVAILABLE_CODE } from '@lucidity/shared';
+import { HarnessRequestSchema, CodeRequestSchema, computerAvailability, type AiUsage, type ProviderHealth, type WorkspaceRun, type WorkspaceModelPreferences, type WorkerWorkspace, type WorkspaceSnapshot, type WorktreeOperation, type ShellCommand, WORKTREE_UNAVAILABLE_CODE } from '@lucidity/shared';
 import { workspaceAurora } from '../renderer/workspaceStatus';
 import { requestBatchMode } from '../renderer/batchMode';
 import { FileDeliveryStore, MemoryDeliveryStore, type DeliveryStore } from './deliveryStore.js';
@@ -275,6 +275,10 @@ async function fixture(navigation = false, imagePreviews = false, resume = 'cano
               const running = run.frames.some(frame => frame.type === 'queue_state' && frame.state === 'running');
               append(run.requestId, { type: 'queue_state', state: running ? 'running' : 'queued', paused: request.action === 'pause' });
             }
+          } else if (accepted && request.action === 'reorder') {
+            const rest = request.expectedOrder.filter((id: string) => id !== request.targetId);
+            rest.splice(request.beforeId ? rest.indexOf(request.beforeId) : rest.length, 0, request.targetId);
+            rest.forEach((id: string, queuePosition: number) => append(id, { type: 'queue_state', state: 'queued', queuePosition }));
           } else if (accepted && request.action.startsWith('batch-')) {
             const mode = request.action.slice('batch-'.length);
             for (const run of runs.values()) if (!run.terminated) {
@@ -305,6 +309,11 @@ async function fixture(navigation = false, imagePreviews = false, resume = 'cano
     setGitBranch: (branch: string) => { gitBranch = branch; },
     automaticControl: () => broadcast({ ...presence(false), automaticControl: 1, controlRevision: 1, deviceId: 'desktop', controllerId: 'phone' }),
     onCancel: (handler: typeof cancelHandler) => { cancelHandler = handler; },
+    advertiseReorder() {
+      const frame = presence(false);
+      frame.runtime.features.push('queue-reorder');
+      broadcast(frame);
+    },
     setQueuePauseAvailable(value: boolean) { queuePauseAvailable = value; broadcast(presence(false)); },
     setRepliesAvailable(value: boolean) { repliesAvailable = value; broadcast(presence(false)); },
     omitRuntime() { broadcast({ ...presence(false), runtime: null }); },
@@ -3452,6 +3461,67 @@ for (const outcome of ['done', 'offline', 'computer'] as const) test(`pending St
     await settled;
     assert.equal(d.current()?.stopping ?? false, false);
     if (outcome === 'done') assert.equal(d.current().messages.at(-1)?.text, 'Finished before Stop');
+  } finally { await f.close(); }
+});
+
+test('queue reorder waits for authoritative positions, rejects stale moves and sends after the new tail', async () => {
+  const f = await fixture();
+  try {
+    const d = f.desktop(); await until(() => !!d.current() && !d.current().historyLoading);
+    d.client.takeControl(); await until(() => !!d.current().canSend);
+    const workspaceId = d.current().id;
+    const send = (text: string) => d.workbench.call('send', { workspaceId, text });
+    await send('Current work'); await send('First'); await send('Second');
+    const ids = () => d.current().queue.map(row => row.id);
+    const [a, b] = ids();
+    const args = { workspaceId, expectedOrder: [a, b], targetId: a };
+    const move = () => d.workbench.call('reorderQueued', args);
+    const controls = () => f.requests.filter(r => r.kind === 'queue-control');
+    await assert.rejects(move(), /updated computer/);
+    f.advertiseReorder();
+    f.append(a, { type: 'queue_state', state: 'queued', queuePosition: 0 });
+    await until(() => d.current().queue[0]?.queuePosition === 0);
+    assert.equal(d.current().canReorderQueue, false);
+    f.append(b, { type: 'queue_state', state: 'queued', queuePosition: 1 });
+    await until(() => !!d.current().canReorderQueue);
+    await assert.rejects(d.workbench.call('reorderQueued', { ...args, expectedOrder: [b, a] }), /changed/);
+    assert.equal(controls().length, 0);
+    // Older desktop protocol builds must never send a downgraded control.
+    if (!HarnessRequestSchema.safeParse({ id: uuidv7(), kind: 'queue-control', action: 'reorder',
+      expectedOrder: [a, b], targetId: a }).success) {
+      await assert.rejects(move(), /Update Lucidity/);
+      assert.equal(controls().length, 0);
+      return;
+    }
+    let finish!: (accepted: boolean, message?: string) => void;
+    f.holdQueueControl(release => { finish = release; });
+    const rejected = move();
+    await until(() => !!finish);
+    assert.deepEqual(ids(), [a, b]);
+    assert.equal(d.current().canReorderQueue, false);
+    await assert.rejects(send('Race'), /still being sent/);
+    finish(false, 'Queue changed');
+    await assert.rejects(rejected, /Queue changed/);
+    assert.deepEqual(ids(), [a, b]);
+    f.muteQueuePush();
+    const original = d.client.request.bind(d.client);
+    let apply = false;
+    d.client.request = async input => {
+      if (input.kind !== 'queue-control') return original(input);
+      if (apply) await original(input);
+      throw new RoomRequestTimeoutError(input);
+    };
+    await assert.rejects(move(), /Could not confirm/);
+    assert.deepEqual(ids(), [a, b]);
+    apply = true;
+    await move();
+    assert.equal(controls().length, 2, 'one rejection and one confirmed write, no replay');
+    assert.deepEqual(controls()[1].expectedOrder, [a, b]);
+    assert.equal('beforeId' in controls()[1], false);
+    assert.deepEqual(ids(), [b, a]);
+    assert.equal(d.current().hasActiveTurn, true);
+    await send('Third');
+    assert.equal(f.requests.find(r => r.prompt === 'Third')?.afterRequestId, a);
   } finally { await f.close(); }
 });
 

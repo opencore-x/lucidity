@@ -2,10 +2,11 @@ import { AccountRoutes, type RouteTarget } from './exclusiveAccount.js';
 import { messageReplyNotice, type MessageReplyAvailability } from './messageReplyAvailability.js';
 import { AttachmentReadCommandSchema, AttachmentReadResultSchema, type AttachmentReadCommand, type AttachmentReadResult, type FileUploadCommand, type FileUploadReceipt, WORKTREE_UNAVAILABLE_CODE } from '@lucidity/shared';
 import { computerIssue } from './workbenchNotices.js';
+import { confirmedOrder, sameOrder, validateMove } from './queueOrder.js';
 import { settleLostReply } from './lostReply.js';
 import { CONTROL_UNAVAILABLE_MESSAGE } from './errorText.js';
 import { uuidv7 } from 'uuidv7';
-import { AccountUsageQuerySchema, AccountUsageResultSchema, DesktopNavigationSchema, parseAgentCommand } from '@lucidity/shared';
+import { HarnessRequestSchema, AccountUsageQuerySchema, AccountUsageResultSchema, DesktopNavigationSchema, parseAgentCommand } from '@lucidity/shared';
 import { createHash } from 'node:crypto';
 import { computerAvailability, sessionProvider, sessionPreferences, CodeRequestSchema, ControlResponseSchema, WorkspaceModelPreferencesSchema, WorkspaceSnapshotSchema, WorkspaceIOCommandSchema, WORKSPACE_IO_READ_ACTIONS, ShellCommandSchema, ShellReceiptSchema, DOCTOR_SHELL_FEATURES, type DoctorRequest, type DoctorProgress,
   type HarnessRequestInput, type HarnessResponse, type WorkspaceCommand,
@@ -246,6 +247,7 @@ export class RemoteWorkbench {
         conversationRevision: entry.revision,
         queue: view.queue.map(prompt => ({ ...prompt, pending: this.receipts.has(prompt.id) || this.deliveries.has(prompt.id) })),
         queueChecking: this.queueRecovery.has(entry),
+        canReorderQueue: allowed && this.canReorderQueue(entry, view),
         toolsAvailable: !entry.workspace.preparing && !this.archiving.has(entry) && (this.connection.view.presence?.runtime?.features.includes('workspace-io') ?? false),
         messageReplyAvailability: this.messageReplyAvailability,
         imagePreviewsAvailable: this.connection.view.presence?.runtime?.features.includes('image-preview') ?? false,
@@ -1239,6 +1241,45 @@ export class RemoteWorkbench {
       }
     } finally { this.publish(); }
   }
+  private canReorderQueue(entry: Conversation, view: ReturnType<typeof conversationView>) {
+    const { presence } = this.connection.view;
+    const features = presence?.runtime?.features;
+    return !!(this.ready && this.online && presence?.readOnly === false && features?.includes('queue-control') &&
+      features.includes('queue-reorder') && entry.workspace.writable && !entry.workspace.preparing && !entry.changingMode &&
+      entry.loaded && !entry.loading && entry.historyGeneration === this.historyGeneration &&
+      !this.historyRecovery.has(entry) && !this.archiving.has(entry) && !this.sending.has(entry) &&
+      !this.queueControls.has(entry) && !this.queueRecovery.has(entry) && !view.reviewRequestId && !view.queueBlocked &&
+      view.queue.length > 1 && !this.hasDelivery(entry) && !view.queue.some(row => this.receipts.has(row.id)) && confirmedOrder(view.queue));
+  }
+  private async reorderQueued(entry: Conversation, args: Record<string, unknown>) {
+    this.requireAccount(entry);
+    this.requireControl(entry);
+    const view = this.project(entry);
+    if (!this.canReorderQueue(entry, view)) throw new Error('Reconnect to an updated computer and wait for the queue to finish updating.');
+    const { move, result } = validateMove(view.queue, args);
+    const request = HarnessRequestSchema.safeParse({ id: uuidv7(), kind: 'queue-control', action: 'reorder', ...move });
+    if (!request.success) throw new Error('Update Lucidity to reorder these messages.');
+    // Do not append behind the old tail while a move is being confirmed.
+    this.queueControls.add(entry);
+    this.sending.add(entry);
+    this.publish();
+    try {
+      const response = await this.request(request.data);
+      await this.refreshHistory(entry);
+      if (response.kind !== 'control' || !response.accepted)
+        throw new Error(response.kind === 'control' && response.message || 'The computer did not accept the new queue order.');
+    } catch (error) {
+      await this.settle(error, async () => {
+        await this.history(entry);
+        return this.ready && this.entries.get(entry.workspace.id) === entry &&
+          sameOrder(confirmedOrder(this.project(entry).queue), result);
+      }, 'Could not confirm the new queue order. Check the queue before trying again.');
+    } finally {
+      this.queueControls.delete(entry);
+      this.sending.delete(entry);
+      this.publish();
+    }
+  }
   private async queueControl(entry: Conversation, input: Extract<HarnessRequestInput, { kind: 'queue-control' }>): Promise<HarnessResponse> {
     const epoch = this.epoch;
     try { return await this.request(input); }
@@ -1579,7 +1620,8 @@ export class RemoteWorkbench {
       if (text.trim().startsWith('/')) throw new Error('Send a normal message to resume after the interruption, then use commands.');
     }
     const id = recovery?.continuationId ?? uuidv7();
-    const previous = [...entry.runs.values()].filter((run) => !run.terminated &&
+    const tail = !view.queueBlocked && confirmedOrder(view.queue)?.at(-1);
+    const previous = tail ? entry.runs.get(tail) : [...entry.runs.values()].filter((run) => !run.terminated &&
       typeof run.frames.slice().reverse().find(frame => frame.type === 'queue_state')?.blockedBy !== 'string').sort(compareConversationRuns).at(-1);
     const from = this.provider(entry);
     const lock = this.requireAccount(entry);
@@ -2131,6 +2173,8 @@ export class RemoteWorkbench {
       }
       if (response.kind !== 'control' || !response.accepted) throw new Error(response.kind === 'control' ? response.message ?? 'The computer did not accept this action.' : 'Unexpected control response.');
       await this.history(entry);
+    } else if (method === 'reorderQueued') {
+      await this.reorderQueued(entry, args);
     } else if (method === 'setQueuePaused') {
       if (args.paused === false) this.requireAccount(entry);
       this.requireControl(entry);
