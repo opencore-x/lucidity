@@ -4,6 +4,7 @@ Start here when a brief includes a saved pin, screenshot or small UI detail. [De
 
 | Reference | Useful for | Status |
 | --- | --- | --- |
+| [Desktop mint review](desktop-mint.md) | Desktop navigation, selection, action and focus colors | Synthetic browser and Electron comparisons from 18 December 2026. Owner review pending. |
 | [Editorial About section and cards](pinterest-about-cards.md) | Section composition, card groups, typography and small accents | Reference supplied 3 December 2026. The preferred details and target surface are still to be discussed. |
 | [Early-access website](early-access.md) | Shared public signup, responsive form hierarchy and brand placement | Local implementation captures from 3 December 2026; see recorded verification limits. |
 | [Lucidity native captures](lucidity-ui.md) | Existing app composition and capture requirements | Implementation evidence; check each capture's date and coverage. |
