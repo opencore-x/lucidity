@@ -9,20 +9,30 @@ import { create } from 'zustand';
  * finger (or coasting) and clears it the moment the scroll settles, so reading history gets the
  * whole page and the bar comes back without being asked for.
  *
- * Deliberately only a `boolean` — the motion itself lives in `LucidTabBar`, which is the only
- * reader. Writers must be able to un-hide from anywhere, which is why the reveal is also wired to
- * navigation there: a scroll that ends in a push never reports its final `idle`.
+ * The motion lives in `LucidTabBar`. Navigation can always clear the request, including when a
+ * scroll ends in a push and never reports its final `idle`.
  */
 interface TabBarState {
   hidden: boolean;
-  setHidden: (hidden: boolean) => void;
+  /** Compact selectable Code lets Stop travel with the rest of the bar during a drag. */
+  hideWhileStopping: boolean;
+  setHidden: (hidden: boolean, hideWhileStopping?: boolean) => void;
+}
+
+export function tabBarHiddenDuringScroll(state: TabBarState, stopping: boolean): boolean {
+  return state.hidden && (!stopping || state.hideWhileStopping);
 }
 
 export const useTabBarStore = create<TabBarState>((set, get) => ({
   hidden: false,
+  hideWhileStopping: false,
   // Guarded: the scroll callback fires per frame, and an unconditional `set` would wake every
   // subscriber (the whole bar) on each one.
-  setHidden: (hidden) => {
-    if (get().hidden !== hidden) set({ hidden });
+  setHidden: (hidden, hideWhileStopping = false) => {
+    const current = get();
+    const hideStop = hidden && hideWhileStopping;
+    if (current.hidden !== hidden || current.hideWhileStopping !== hideStop) {
+      set({ hidden, hideWhileStopping: hideStop });
+    }
   },
 }));

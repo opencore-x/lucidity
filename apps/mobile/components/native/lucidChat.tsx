@@ -58,6 +58,8 @@ import {
   Spacer,
   Text as UIText,
   useNativeState,
+  type ScrollGeometry,
+  type ScrollPhase,
 } from '@expo/ui/swift-ui';
 import {
   frame,
@@ -88,6 +90,7 @@ import {
   resizable,
   aspectRatio,
   accessibilityElement,
+  accessibilityHidden,
   accessibilityLabel,
   accessibilityIdentifier,
 } from '@/lib/ui/modifiers';
@@ -1166,22 +1169,6 @@ export function ChatSurface({
     () => readyToSend(feature ?? (composerRole === 'chat' ? 'ask' : 'code'), provider),
     [feature, composerRole, provider]
   );
-  const { editing, edit } = useQueuedMessageEditing({
-    messages,
-    draftKey: draftKey ?? (composerRole === 'chat' ? 'chat' : 'code'),
-    cancel: onDropQueued,
-    focus: () => composerRef.current?.focus({ atEnd: true }),
-    voiceOpen: voice?.open,
-  });
-  const queue = useOutboxQueue({
-    draftKey: draftKey ?? (composerRole === 'chat' ? 'chat' : 'code'),
-    messages,
-    drop: onDropQueued,
-    edit,
-    focus: () => composerRef.current?.focus({ atEnd: true }),
-    voiceOpen: voice?.open,
-  });
-
   // On compact screens, scrolling up through history slides the composer away so the transcript
   // gets the full page. It returns at the latest message or when the user asks to type.
   const wide = useIsLargeScreen();
@@ -1191,11 +1178,7 @@ export function ChatSurface({
   const directSelection = shouldSelectCodeText(feature, readOnly);
   const showAgentCards = feature === 'code' && Platform.OS === 'ios' && !Platform.isPad;
   const composerHidden = !wide && hideComposer && !(directSelection && voice?.open);
-  const draggedTranscript = React.useRef(false);
-  const showComposer = React.useCallback(() => {
-    draggedTranscript.current = false;
-    setComposerHidden(false);
-  }, []);
+  const showComposer = React.useCallback(() => setComposerHidden(false), []);
   // The session fabs slide fully off the right edge while the transcript is being actively
   // scrolled, and snap back the instant it settles. Unlike `composerHidden` this is keyed purely
   // on scroll PHASE, not on being near the bottom — so it can never get stuck hidden: any idle
@@ -1203,7 +1186,9 @@ export function ChatSurface({
   // never fades it, because opacity/scaleEffect on a SwiftUI Menu breaks its tap target.
   const [hideFabs, setFabHidden] = React.useState(false);
   // A decision card sits where the floating buttons are, so they leave while one is open.
-  const fabHidden = (!wide && hideFabs) || decisions.cardOpen;
+  const scrolling = !wide && hideFabs;
+  const fabHidden = scrolling || decisions.cardOpen;
+  const accessoryHidden = directSelection && scrolling;
   React.useEffect(() => {
     if (wide) {
       setComposerHidden(false);
@@ -1216,13 +1201,15 @@ export function ChatSurface({
   // the Ask pod floats one fab, the Code tab three, and the interrupt column comes and goes
   // mid-conversation — and since user bubbles are right-aligned they land squarely under the fabs.
   //
-  // Measured as two parts, not one, because the composer collapses to nothing while hidden. Summing
-  // a latched composer height keeps the reserve constant through a hide/show, instead of resizing
-  // the transcript's content underneath an in-progress scroll. No feedback loop either way: the
-  // reserve lives in the ScrollView's content and these views are its siblings in the ZStack.
+  // The composer and accessories can disappear independently. Latch their measured heights so
+  // hiding either doesn't resize the transcript underneath an in-progress scroll. The reserve is
+  // inside the ScrollView and the measured views are its siblings in the ZStack.
   const [fabStackHeight, setFabStackHeight] = React.useState(FAB_DIAMETER);
   const [sessionFabsWidth, setSessionFabsWidth] = React.useState(FAB_DIAMETER);
   const [composerHeight, setComposerHeight] = React.useState(BOTTOM_RESERVE_MIN - FAB_DIAMETER);
+  const [accessoryHeight, setAccessoryHeight] = React.useState(0);
+  const aboveComposerHeight = directSelection ? accessoryHeight : 0;
+  const { width: windowWidth } = useWindowDimensions();
 
   const keyboardUp = useDockedKeyboard(bottomInset);
   // A horizontal row keeps both menus below the header when the keyboard,
@@ -1250,38 +1237,58 @@ export function ChatSurface({
     ? BOTTOM_RESERVE_GAP
     : Math.max(
         BOTTOM_RESERVE_MIN,
-        fabClearance + composerHeight + BOTTOM_RESERVE_GAP
+        fabClearance + composerHeight + aboveComposerHeight + BOTTOM_RESERVE_GAP
       ) + bottomInset;
   // Focusing the composer straight from a reveal action races its own re-render: the
   // field still carries `disabled(true)` at that instant, and SwiftUI drops a focus on a disabled
   // TextField — which is why the keyboard only came up on some taps. Instead the tap records
   // intent, and we focus once the un-disabled props have actually reached the native view.
-  const focusOnReveal = React.useRef(false);
-  const revealComposerAndFocus = React.useCallback(() => {
-    focusOnReveal.current = true;
+  const [focusOnReveal, setFocusOnReveal] = React.useState<{ atEnd?: boolean }>();
+  const revealComposerAndFocus = React.useCallback((atEnd?: boolean) => {
+    setFocusOnReveal({ atEnd });
     showComposer();
   }, [showComposer]);
+  const focusQueuedDraft = () => {
+    if (directSelection) revealComposerAndFocus(true);
+    else composerRef.current?.focus({ atEnd: true });
+  };
+  const { editing, edit } = useQueuedMessageEditing({
+    messages,
+    draftKey: conversationKey,
+    cancel: onDropQueued,
+    focus: focusQueuedDraft,
+    voiceOpen: voice?.open,
+  });
+  const queue = useOutboxQueue({
+    draftKey: conversationKey,
+    messages,
+    drop: onDropQueued,
+    edit,
+    focus: focusQueuedDraft,
+    voiceOpen: voice?.open,
+  });
   const replyId = (message: AskMessage) =>
     !readOnly && !editing && codeReply?.canSelect ? codeReplyMessageId(message, messages) : undefined;
-  const replyUI = React.useRef({ codeReply, editing, composerHidden, directSelection, voice });
-  React.useLayoutEffect(() => { replyUI.current = { codeReply, editing, composerHidden, directSelection, voice }; });
+  const replyUI = React.useRef({ codeReply, editing, directSelection, voice });
+  React.useLayoutEffect(() => { replyUI.current = { codeReply, editing, directSelection, voice }; });
   const replyToMessage = React.useCallback((message: AskMessage, id: string, selection?: string) => {
     const current = replyUI.current;
     if (current.editing || current.codeReply?.scopeKey !== codeReply?.scopeKey || !current.codeReply?.select(message, id, selection)) return;
     if (current.voice?.open) current.voice.onClose();
-    if (current.composerHidden || current.voice?.open) revealComposerAndFocus();
-    else requestAnimationFrame(() => composerRef.current?.focus());
-  }, [codeReply?.scopeKey, composerRef, revealComposerAndFocus]);
+    revealComposerAndFocus();
+  }, [codeReply?.scopeKey, revealComposerAndFocus]);
   const openReplySource = React.useCallback((source: ConversationSource) => {
     if (replyUI.current.codeReply?.scopeKey === codeReply?.scopeKey) replyUI.current.codeReply?.open(source);
   }, [codeReply?.scopeKey]);
 
   React.useEffect(() => {
-    if (composerHidden || voice?.open || !focusOnReveal.current) return;
-    focusOnReveal.current = false;
-    const raf = requestAnimationFrame(() => composerRef?.current?.focus());
+    if (composerHidden || editing || voice?.open || !focusOnReveal) return;
+    const raf = requestAnimationFrame(() => {
+      composerRef.current?.focus(focusOnReveal);
+      setFocusOnReveal(undefined);
+    });
     return () => cancelAnimationFrame(raf);
-  }, [composerHidden, composerRef, voice?.open]);
+  }, [composerHidden, composerRef, editing, focusOnReveal, voice?.open]);
 
   // Drives the jump-to-newest fab: is the tail of the transcript on screen? Deliberately NOT
   // `composerHidden`, which a transcript tap clears while the user is still scrolled far up — the
@@ -1297,6 +1304,8 @@ export function ChatSurface({
   // halves in a single tick would coalesce into one no-op. What makes the change real is TOP_ID —
   // without a second scroll target the binding never holds anything but BOTTOM_ID. See #116.
   const scrollToBottom = React.useCallback(() => {
+    // A binding jump can reach the newest message without a scroll phase transition.
+    if (directSelection) showComposer();
     scheduleOnUI(() => {
       'worklet';
       scrollTarget.value = null;
@@ -1307,7 +1316,7 @@ export function ChatSurface({
         scrollTarget.value = BOTTOM_ID;
       });
     });
-  }, [scrollTarget]);
+  }, [directSelection, scrollTarget, showComposer]);
 
   // Only the newest `limit` messages are rendered; scrolling near the top grows the window.
   // Everything is already in memory, so growing it is instant — no spinner, no fetch.
@@ -1372,32 +1381,30 @@ export function ChatSurface({
 
   const onScroll = React.useCallback(
     (
-      phase: 'idle' | 'tracking' | 'interacting' | 'animating' | 'decelerating',
-      geo: { contentOffsetY: number; contentHeight: number; containerHeight: number }
+      phase: ScrollPhase,
+      geo: ScrollGeometry,
     ) => {
       // The fabs hide on any *user-driven* scroll motion and return on `idle`. `animating` is a
       // programmatic scroll (e.g. the bottom anchor pinning a new message), so it must NOT hide
       // them — otherwise every incoming reply would flick them away.
-      const scrolling = phase === 'tracking' || phase === 'interacting' || phase === 'decelerating';
+      const { directSelection, voice } = replyUI.current;
+      // The native phase marks the beginning of a drag even when its geometry still samples the
+      // bottom. A tracking touch alone can be the start of a text selection.
+      const dragging = phase === 'interacting' || phase === 'decelerating';
+      const scrolling = dragging || (!directSelection && phase === 'tracking');
       perf.scrolling(scrolling);
       setFabHidden(!wideRef.current && scrolling);
       // The tab bar goes with them, the way iOS 26 minimizes a native one under a moving scroll
       // view. Only from a surface actually docked under the bar (`bottomInset`) — the read-only
       // transcript sheet is presented over it and has no business moving it.
-      if (barDockedRef.current) useTabBarStore.getState().setHidden(!wideRef.current && scrolling);
+      if (barDockedRef.current) useTabBarStore.getState().setHidden(!wideRef.current && scrolling, directSelection);
 
       const remaining = geo.contentHeight - geo.containerHeight - geo.contentOffsetY;
       // The composer returns only right at the end, and only on a settled scroll.
       const nearBottom = remaining <= 48;
-      const { directSelection, voice } = replyUI.current;
-      // A finger down can be the start of text selection. Wait for actual scrolling, and also
-      // catch a slow drag that crosses the bottom threshold and goes straight to idle.
-      const dragging = phase === 'interacting' || phase === 'decelerating';
-      const endedDrag = phase === 'idle' && draggedTranscript.current;
-      draggedTranscript.current = directSelection && !voice?.open && phase !== 'idle' && (dragging || draggedTranscript.current);
       if (wideRef.current || (directSelection && voice?.open) || (phase === 'idle' && nearBottom)) {
         setComposerHidden(false);
-      } else if (!nearBottom && (directSelection ? dragging || endedDrag : phase !== 'idle')) {
+      } else if (directSelection ? dragging : !nearBottom && phase !== 'idle') {
         setComposerHidden(true);
       }
 
@@ -1430,6 +1437,18 @@ export function ChatSurface({
   // useIsLargeScreen() is false), so this is a no-op there. The board's pile reads the same hook
   // for the column width it has to draw itself into.
   const { gutter } = useCodeColumn();
+  const aboveComposer = <>
+    {transcriptOverride ? null : <DecisionDock scheme={scheme} keyboardUp={keyboardUp} />}
+    <QueueStrip
+      messages={queue.messages}
+      scheme={scheme}
+      onDrop={queue.onDrop}
+      onEdit={queue.onEdit}
+      onRetry={queue.onRetry}
+      onSteer={onSteerQueued}
+      maxHeight={keyboardUp ? 100 : 180}
+    />
+  </>;
 
   return (
     <Host style={{ flex: 1 }} colorScheme={scheme}>
@@ -1595,7 +1614,7 @@ export function ChatSurface({
         </React.Profiler>
         {messages.length === 0 && !showShell && !transcriptOverride && emptyTip && !keyboardUp ? (
           <CodeEmptyState tip={emptyTip} scheme={scheme} topInset={topInset} gutter={gutter}
-            bottomInset={readOnly ? 24 : composerHeight + liftInset + 24 + fabClearance} />
+            bottomInset={readOnly ? 24 : composerHeight + aboveComposerHeight + liftInset + 24 + fabClearance} />
         ) : null}
         {/* The floating controls and composer lift together above the keyboard. Keep the
             composer mounted when it slides away so the draft and attachments survive. */}
@@ -1613,6 +1632,19 @@ export function ChatSurface({
               {/* This reserve must compress before the input. A fixed height plus a queue,
                   attachment and multiline draft can exceed the keyboard-safe proposal. */}
               <Spacer minLength={0} modifiers={[frame({ maxHeight: fabClearance })]} />
+              {directSelection ? <VStack spacing={0} modifiers={[
+                padding({ horizontal: gutter }),
+                frame({ maxWidth: Infinity, height: accessoryHidden ? 0 : undefined }),
+                // A translated native Menu keeps the right tap target. Retain the strip's
+                // disclosure state while hidden and latch its height for the transcript reserve.
+                offset({ x: accessoryHidden ? windowWidth + 16 : 0 }),
+                disabled(accessoryHidden),
+                accessibilityHidden(accessoryHidden),
+                animation(Animation.easeInOut({ duration: 0.22 }), accessoryHidden),
+                onGeometryChange(({ height }) => {
+                  if (!accessoryHidden) setAccessoryHeight(previous => Math.abs(previous - height) > 1 ? height : previous);
+                }),
+              ]}>{aboveComposer}</VStack> : null}
               <VStack
                 spacing={0}
                 modifiers={[
@@ -1630,17 +1662,7 @@ export function ChatSurface({
                     setComposerHeight((h) => (Math.abs(h - height) > 1 ? height : h));
                   }),
                 ]}>
-                {readOnly || transcriptOverride ? null : <DecisionDock scheme={scheme} keyboardUp={keyboardUp} />}
-                {/* Keep Stop reachable when the keyboard covers navigation or no navbar exists. */}
-                <QueueStrip
-                  messages={queue.messages}
-                  scheme={scheme}
-                  onDrop={queue.onDrop}
-                  onEdit={queue.onEdit}
-                  onRetry={queue.onRetry}
-                  onSteer={onSteerQueued}
-                  maxHeight={keyboardUp ? 100 : 180}
-                />
+                {directSelection ? null : aboveComposer}
                 {codeReply?.draft ? <RNHostView matchContents><CodeReplyDraftPreview reply={codeReply} /></RNHostView> : null}
                 <LucidComposer
                   ref={composerRef}
@@ -1676,7 +1698,7 @@ export function ChatSurface({
               modifiers={[
                 frame({ maxWidth: Infinity }),
                 padding({ horizontal: wide ? 0 : gutter }),
-                offset({ y: wide ? 0 : -(composerHidden ? 12 : composerHeight + 12) }),
+                offset({ y: wide ? 0 : -(aboveComposerHeight + (composerHidden ? 0 : composerHeight) + 12) }),
                 animation(Animation.easeInOut({ duration: 0.25 }), composerHidden),
                 accessibilityElement('contain'),
                 accessibilityIdentifier('chat-floating-controls'),
@@ -1705,7 +1727,7 @@ export function ChatSurface({
                     <Image systemName="xmark" size={FAB_ICON_SIZE} color={ACCENT} modifiers={fabGlass()} />
                   </Button>
                 ) : directSelection && composerHidden ? (
-                  <Button onPress={revealComposerAndFocus}
+                  <Button onPress={() => revealComposerAndFocus()}
                     modifiers={[buttonStyle('plain'), accessibilityLabel('Show composer')]}>
                     <Image systemName="pencil" size={FAB_ICON_SIZE} color={ACCENT} modifiers={fabGlass()} />
                   </Button>
@@ -1725,7 +1747,7 @@ export function ChatSurface({
                   padding({ trailing: 16 + (wide ? gutter : 0) }),
                   offset({
                     x: fabHidden ? sessionFabsWidth + 16 : 0,
-                    y: wide ? -(composerHeight + BOTTOM_STACK_SPACING) : 0,
+                    y: wide ? -(composerHeight + aboveComposerHeight + BOTTOM_STACK_SPACING) : 0,
                   }),
                   disabled(fabHidden),
                   animation(Animation.easeInOut({ duration: 0.22 }), fabHidden),

@@ -1016,3 +1016,11 @@ draft stays intact and that tapping an attachment or link does not reveal the
 composer. Keep transcript modifier lists stable when opening and closing voice
 mode so hosted attachments, artifact cards, and linked replies keep their views.
 
+Start a drag at the latest message with a running turn and a queued draft.
+Expo delivers the phase and one geometry sample for that transition. The sample
+can still be at the bottom when the drag starts. During the drag and coast, the
+queue, floating controls, and tab bar including Stop slide away. In history, Stop
+and the queue return at rest and the composer stays tucked away. Verify this using
+Expo's modifier event envelope and then repeat it with native touch. A long press
+that only enters tracking should leave the controls in place.
+
