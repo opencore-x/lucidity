@@ -176,6 +176,7 @@ try {
   await until(() => contains('Saved account'));
   assert.equal(await evaluate(`document.querySelector('.provider-saved-accounts .provider-account-status').textContent`), 'Signed out');
   assert.equal(await evaluate(`!!document.querySelector('.provider-saved-accounts .provider-account-default')`), true);
+  assert.equal(await contains('Assigned work paused'), false, 'an unassigned signed-out account has no paused work');
   await capture('claude-saved-signed-out');
   await evaluate('window.claudeConnected=true');
   await button('Refresh accounts');
@@ -282,6 +283,7 @@ try {
   assert.equal(await evaluate(`document.querySelector('.provider-pending-signin [aria-pressed="true"]').textContent`), 'ChatGPT device code');
   assert.equal(await contains('TEST-CODE'), false);
   await capture('codex-timed-out-draft');
+  assert.equal(await contains('Assigned work paused'), false, 'an expired draft has no assigned work');
   await button('Get device code');
   await until(() => contains('TEST-CODE'));
   assert.equal(await evaluate('window.writes.at(-1).accountId'), pendingProfile);
@@ -296,6 +298,30 @@ try {
   await capture('ordinary-assignment');
 
   await button('Back to AI accounts');
+  const beforeWorkRecovery = await evaluate('window.writes.length');
+  const savedRouting = await evaluate('window.accountView.routing');
+  await evaluate(`window.accountView.logins=[]; window.accountView.accounts.find(account=>account.id===${JSON.stringify(pendingProfile)}).status='unknown'`);
+  await button('Refresh accounts');
+  await until(() => contains('Status unavailable'));
+  assert.equal(await contains('Assigned work paused'), false, 'an assigned account with unknown status has no confirmed interruption');
+  await evaluate(`window.accountView.accounts.find(account=>account.id===${JSON.stringify(pendingProfile)}).status='sign-in-needed'`);
+  await button('Refresh accounts');
+  await until(() => contains('Signed out · Assigned work paused'));
+  assert.equal(await evaluate(`document.querySelector('.provider-account-group-heading h3').textContent`), 'Accounts');
+  assert.deepEqual(await evaluate(`[...document.querySelectorAll('.provider-saved-accounts .provider-account-open')].map(card=>[
+    card.querySelector('strong').textContent, card.querySelector('[role="status"]').textContent,
+  ])`), [['Personal', 'Signed in'], ['Work', 'Signed out · Assigned work paused']]);
+  await button('CLI');
+  assert.equal(await evaluate('window.writes.length'), beforeWorkRecovery, 'display and refresh never change assignments');
+  await capture('codex-work-assigned-signed-out');
+  await button('Run codex login for Work');
+  await until(() => contains('Open Codex sign-in'));
+  assert.equal(await contains('Assigned work paused'), false, 'an in-progress sign-in has its own status');
+  assert.deepEqual(await evaluate(`window.writes.slice(${beforeWorkRecovery})`),
+    [{ action: 'loginCli', provider: 'codex', accountId: pendingProfile }]);
+  assert.deepEqual(await evaluate('window.accountView.routing'), savedRouting, 'retry never reassigns Work’s repositories');
+  await complete('work@example.test');
+  await until(() => evaluate(`document.querySelector('.provider-account-group-heading h3').textContent==='Connected accounts'`));
   await button('Claude Code');
   await evaluate(`window.accountView.accounts.push({id:crypto.randomUUID(),provider:'claude',label:'Another Claude',source:'managed',status:'signed-in',identity:'other@example.test'})`);
   await button('Refresh accounts');

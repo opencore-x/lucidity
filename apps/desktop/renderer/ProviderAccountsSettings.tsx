@@ -176,11 +176,13 @@ export function ProviderAccountsSettings({ active: pageActive, computerId, compu
     setDrafts(old => ({ ...old, [provider]: undefined }));
     setMethods(old => ({ ...old, [provider + ':draft']: preferredMethod }));
   }, [draftComplete, provider, preferredMethod]);
+  const hasAssignment = (account: ProviderAccount) => view?.routing.rules.some(rule =>
+    rule.provider === account.provider && rule.accountId === account.id);
   const configured = accounts.filter(account => account.source === 'current' || !!account.identity || account.status === 'signed-in' ||
-    active?.id === account.id || view?.routing.rules.some(rule => rule.provider === provider && rule.accountId === account.id));
+    active?.id === account.id || hasAssignment(account));
   const shown = active ? [active, ...configured.filter(account => account.id !== active.id)] : configured;
   const firstUse = shown.length === 1 && shown[0].source === 'current' && !shown[0].identity && !hasToken(shown[0]) &&
-    shown[0].status !== 'signed-in' && !view?.routing.rules.some(rule => rule.provider === provider && rule.accountId === shown[0].id)
+    shown[0].status !== 'signed-in' && !hasAssignment(shown[0])
     ? shown[0] : undefined;
   const pending = draft && !draftComplete ? draft.id ?
     accounts.find(account => account.id === draft.id) : { provider, id: 'draft', label: draft.name, source: 'managed' as const, status: 'sign-in-needed' as const } : undefined;
@@ -188,9 +190,10 @@ export function ProviderAccountsSettings({ active: pageActive, computerId, compu
   const nextName = shown.length === 1 && accountLabel(shown[0]) !== 'Work' ? 'Work' : `${providerNames[provider]} account ${accounts.length + 1}`;
   const dialogAccount = dialog?.kind === 'account' ? accounts.find(account => account.id === dialog.id) : undefined;
   const hasSignedIn = accounts.some(account => account.status === 'signed-in' || !!account.identity);
-  const savedHeading = shown.some(account => hasUsableSignIn(account, now))
-    ? shown.length === 1 ? 'Connected account' : 'Connected accounts'
-    : shown.length === 1 ? 'Saved account' : 'Saved accounts';
+  const usableCount = shown.filter(account => hasUsableSignIn(account, now)).length;
+  const savedHeading = usableCount > 0 && usableCount < shown.length ? 'Accounts'
+    : usableCount ? shown.length === 1 ? 'Connected account' : 'Connected accounts'
+      : shown.length === 1 ? 'Saved account' : 'Saved accounts';
   const renderAccount = (account: ProviderAccount, temporary = false, entry = false) => {
     const login = logins.find(item => item.accountId === account.id);
     const guided = login?.state === 'waiting';
@@ -198,17 +201,19 @@ export function ProviderAccountsSettings({ active: pageActive, computerId, compu
     const recovered = failed && hasUsableSignIn(account, now);
     const state = signInState(account, signingIn(account.id), now);
     const signedOut = (failed && !recovered) || (temporary && !guided);
+    const assignedWorkPaused = !temporary && !guided && account.status === 'sign-in-needed' && hasAssignment(account);
     const isDefault = account.id === active?.id;
     const label = accountLabel(account);
     const methodKey = `${provider}:${temporary ? 'draft' : account.id}`;
     const method = methods[methodKey] ?? (login ? loginMethod(login, lastMethod.current[`${provider}:${account.id}`]) : preferredMethod);
     const editingDraft = temporary && !draft?.id;
     const showPrimary = !guided && (!entry || !draft) && (temporary || failed || (state.tone !== 'ok' && state.tone !== 'warn'));
-    const status = signedOut ? 'Signed out' : state.title;
+    const status = signedOut && state.tone !== 'needed' ? 'Signed out' : state.title;
+    const commandLabel = method === 'device' ? 'Get device code' : `Run ${signInCommand[method]}`;
     const timedOut = login?.state === 'expired';
     const avatar = <span className="provider-account-avatar" aria-hidden="true">{Array.from(label.trim())[0]?.toLocaleUpperCase() || 'A'}</span>;
     const statusBadge = <span className="provider-account-status" data-status={signedOut ? 'sign-in-needed' : statusAttr(state)}
-      role="status">{status}</span>;
+      role="status">{status}{assignedWorkPaused && ' · Assigned work paused'}</span>;
     const methodName = hasToken(account) ? 'Token' : account.source === 'existing' ? 'Linked profile'
       : login?.state === 'complete' && loginMethod(login) === 'device' ? 'ChatGPT device code'
       : account.source === 'current' || login?.state === 'complete' ? 'CLI' : undefined;
@@ -220,6 +225,7 @@ export function ProviderAccountsSettings({ active: pageActive, computerId, compu
             aria-pressed={method === value} onClick={() => setMethods(old => ({ ...old, [methodKey]: value }))}>{name}</button>)}
       </div>}
       <button className="run-command-button" type="button" disabled={runDisabled}
+        aria-label={assignedWorkPaused ? `${commandLabel} for ${label}` : undefined}
         onClick={() => void startLogin(temporary ? 'draft' : account.id, method)}>
         <Play size={13} aria-hidden="true" /><span>{method === 'device' ? 'Get device code' : <>Run <code>{signInCommand[method]}</code></>}</span></button>
       {temporary && <button className="quiet-button provider-draft-cancel" type="button" disabled={busy || (!!draft?.id && disabled)}
@@ -241,7 +247,8 @@ export function ProviderAccountsSettings({ active: pageActive, computerId, compu
         {loginControls}
       </form>
     </li>;
-    return <li key={account.id} className={`provider-inline-account${entry ? ' provider-first-use' : ''}`} data-draft={temporary || undefined}>
+    return <li key={account.id} className={`provider-inline-account${entry ? ' provider-first-use' : ''}`} data-draft={temporary || undefined}
+      data-assigned-work-paused={assignedWorkPaused || undefined}>
       {!entry && <div className="provider-inline-identity">
         {temporary ? <>{avatar}<div className="provider-account-copy"><strong>{label}</strong>
           {failed && <span className="provider-account-status" data-status="sign-in-needed" role="status">
@@ -252,12 +259,12 @@ export function ProviderAccountsSettings({ active: pageActive, computerId, compu
             {avatar}
             <span className="provider-account-copy">
               <span className="provider-account-id"><strong>{label}</strong>{isDefault && <span className="provider-account-default">Default</span>}</span>
-              <span className="provider-account-details">
+              {assignedWorkPaused ? statusBadge : <span className="provider-account-details">
                 {(account.identity || methodName) && <span>{[account.identity && maskEmails(account.identity), methodName].filter(Boolean).join(' · ')}</span>}
                 {account.status === 'signed-in' && account.plan && <span>{account.plan}</span>}
-              </span>
+              </span>}
             </span>
-            {statusBadge}
+            {!assignedWorkPaused && statusBadge}
             <ChevronRight className="provider-account-chevron" size={14} aria-hidden="true" />
           </button>}
         {temporary && !failed && statusBadge}
