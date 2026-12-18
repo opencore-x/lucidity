@@ -1028,3 +1028,7 @@ the composer, queue, and keyboard visible. Reserve the measured height of the
 whole control column so the newest message clears both buttons. When a control
 is disabled for this layout, omit its view so it takes up no space or hit area.
 
+Measure the ideal width of short selectable user messages independently of the
+full-width transcript and message-actions target. Keep UIKit responsible for
+wrapping and height. Check short text, long lines, explicit newlines, emoji, and
+large text, including selection handles and Reply on the same visible text view.

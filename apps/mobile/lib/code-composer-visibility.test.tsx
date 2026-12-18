@@ -68,7 +68,8 @@ async function mount(t: TestContext, { nativeSelection = true, wide = false, key
     './CodeSelectableText': {
       shouldSelectCodeText: (feature: string, readOnly: boolean) => nativeSelection && !isPad && feature === 'code' && !readOnly,
       CodeSelectionContext: selectable,
-      CodeSelectableText: () => React.createElement('Selection', { onReply: React.useContext(selectable)?.onReply }),
+      CodeSelectableText: ({ fitUserMessageWidth }: { fitUserMessageWidth?: boolean }) =>
+        React.createElement('Selection', { fitUserMessageWidth, onReply: React.useContext(selectable)?.onReply }),
     },
     '@/lib/codeMessageReply': { codeReplyMessageId },
     '@/lib/agentMessagePresentation': { agentCardContent, distinctAgentReports },
@@ -302,6 +303,10 @@ test('selected Reply reveals the draft and voice does not modify the transcript 
   assert.ok(!modifiers.includes('onTapGesture'));
   const attachment = f.view.root.find(isHost('ChatAttachments'));
   const reference = f.view.root.find(isHost('SentCodeReplyReference'));
+  assert.equal(f.view.root.find(isHost('Selection')).props.fitUserMessageWidth, true);
+  const actions = f.view.root.find(node => isHost('Rectangle')(node) && f.modifiers(node).some(modifier =>
+    modifier.name === 'accessibilityLabel' && modifier.value === 'Message actions'));
+  assert.deepEqual(f.modifiers(actions).find(modifier => modifier.name === 'frame')?.value, { maxWidth: Infinity, height: 12 });
   const reply = () => act(() => f.view.root.find(isHost('Selection')).props.onReply('One paragraph\n\nTwo'));
   await f.scroll('interacting', 500);
   await reply();

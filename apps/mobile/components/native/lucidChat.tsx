@@ -556,7 +556,7 @@ const UserBubble = React.memo(function UserBubble({
           ]}>
             {handoff || attachmentMessage?.linkedAgentReply ? <ExpandableAgentMessage key={attachmentMessage?.id} text={text} color={BUBBLE_FG[scheme]} />
               : selectText ? <CodeSelectionContext.Provider value={{ onReply: onSelectionReply }}>
-                <CodeSelectableText text={text} color={BUBBLE_FG[scheme]} />
+                <CodeSelectableText text={text} color={BUBBLE_FG[scheme]} fitUserMessageWidth />
               </CodeSelectionContext.Provider> : <UIText modifiers={[foregroundStyle(BUBBLE_FG[scheme]), font({ size: 16 })]}>{text || 'Attachments'}</UIText>}
           </VStack>}
         </CopyContextMenu>
