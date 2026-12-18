@@ -7,6 +7,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { AgentExecutor, ExecutorRunInput } from '@lucidity/runtime';
 import type { InvocationRouting, LucidInvocation, LucidInvocationContext } from '@lucidity/shared';
+import { ProviderAccountStore } from '../providerAccounts/store.js';
+import { RepositoryPolicy } from './repositoryPolicy.js';
 import { RuntimeStore } from '../runtimeStore.js';
 import { LaneQueue } from '../queue.js';
 import { WorkAdmission } from '../updates/admission.js';
@@ -45,7 +47,7 @@ async function fixture(admission?: WorkAdmission) {
     async *runStream(input) { streamCount++; await code(input); yield { type: 'done', text: 'Private code result' }; } };
   const client = { pending: async () => [invocation], act: async () => ({ invocation: { ...invocation }, context, routing: structuredClone(routing) }) };
   const input = (): RoutingInput => ({ account, client, id: invocation.id, claimToken: randomUUID(), claimed: { invocation, context, routing: structuredClone(routing) }, current: () => current && !controller.signal.aborted });
-  const worker = () => new LucidRepositoryWorker({ admission, store, workspaces, repos: () => repos, computerId: routing.computerId, executor, queue: new LaneQueue(), signal: controller.signal, heartbeatMs: 5,
+  const worker = (policy?: RepositoryPolicy) => new LucidRepositoryWorker({ policy, admission, store, workspaces, repos: () => repos, computerId: routing.computerId, executor, queue: new LaneQueue(), signal: controller.signal, heartbeatMs: 5,
     request: async (_account, _id, action, value) => {
       const body = value as Record<string, any>;
       if (action === 'progress') {
@@ -200,4 +202,24 @@ test('detached repository work remains in the update drain after routing returns
     assert.equal(f.invocation.status, 'completed');
     assert.deepEqual(f.stages, ['verifying', 'working', 'completed']);
   } finally { finish(); await worker.drain(); f.close(); }
+});
+
+test('exclusive routing omits other repositories and rejects a repointed checkout before editing', async () => {
+  const f = await fixture();
+  try {
+    const policy = new RepositoryPolicy(new ProviderAccountStore(join(f.root, 'accounts')));
+    let origin = 'github.com/work/app';
+    policy.active = () => true;
+    policy.origin = () => origin;
+    f.verify = async input => {
+      origin = 'github.com/other/app';
+      return { text: JSON.stringify({ verdict: 'match', repositoryId: 'repo', evidence: [{ path: 'README.md', quote: 'synthetic widget tests' }] }) };
+    };
+    const worker = f.worker(policy);
+    await worker.handle(f.input());
+    await worker.drain();
+    assert.deepEqual(JSON.parse(f.inputs[0]!.userPrompt).alternatives, []);
+    assert.equal(f.streamCount, 0);
+    assert.equal(f.stages.at(-1), 'failed');
+  } finally { f.close(); }
 });

@@ -551,3 +551,15 @@ test('a monthly schedule runs on its day, and on the first by default', () => {
   );
   assert.equal(nextOccurrence(schedule, new Date('2026-11-02T00:00:00Z')), '2026-12-01T04:30:00.000Z');
 });
+
+test('schedule edits cannot silently rebind a saved automation to a changed origin', async t => {
+  const f = fixture(t);
+  let origin = 'github.com/work/app';
+  f.deps.repositoryOrigin = () => origin;
+  const { jobId } = await f.service.command({ action: 'save', input: input() });
+  origin = 'github.com/other/app';
+  await f.service.command({ action: 'enable', jobId: jobId!, enabled: false });
+  assert.equal(f.store.runtime.get('automation-job-origin', jobId!), 'github.com/work/app');
+  await f.service.command({ action: 'save', jobId, input: input() });
+  assert.equal(f.store.runtime.get('automation-job-origin', jobId!), origin);
+});

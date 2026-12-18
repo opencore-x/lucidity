@@ -53,6 +53,7 @@ async function fixture(navigation = false, imagePreviews = false, resume = 'cano
     claude: { auth: 'authenticated', allowance: 'unknown' }, codex: { auth: 'authenticated', allowance: 'unknown' },
   };
   let modelCheck: ((provider: 'claude' | 'codex', finish: (error?: string, publish?: boolean, responseProvider?: 'claude' | 'codex') => void) => void) | undefined;
+  let accountUsageCheck: ((query: unknown, finish: (result: unknown) => void) => void) | undefined;
   let usageCheck: ((provider: AiUsage['provider'], finish: (usage: AiUsage) => void) => void) | undefined;
   let computer = 'host-one', holdAcceptance = false;
   let fileText = 'Shared source', runCommand = '', gitBranch = 'main';
@@ -73,7 +74,7 @@ async function fixture(navigation = false, imagePreviews = false, resume = 'cano
   let holdSteer: ((finish: (accepted: boolean) => void) => void) | undefined;
   let muteQueuePush = false;
   const presence = (readOnly = true) => ({ type: 'presence' as const, readOnly, daemonConnected: true,
-    runtime: { protocol: 1, features: ['code', ...(navigation ? ['desktop-navigation'] : []), ...(repliesAvailable ? ['message-replies'] : []), 'file-attachments', ...(imageUploadsAvailable ? ['file-upload', 'image-uploads', 'chat-attachments'] : []), 'models', ...(usageCheck ? ['usage'] : []), 'workspace-io', 'clone-repository', 'queue-control', 'queue-status', 'queue-batch', ...(queuePauseAvailable ? ['queue-pause'] : []), ...(deliverySupport ? ['durable-delivery'] : []), ...(shellSupport ? ['shell-commands', 'shell-receipts'] : []), ...(draftsAvailable ? ['queue-draft'] : []), ...(steeringAvailable ? ['steer', 'steer-unavailable-receipt'] : []), ...(imageSteeringAvailable ? ['steer-images'] : []), ...(imagePreviews ? ['image-preview'] : [])], permissions: ['coding'], defaults: { chat: 'claude' as const, code: 'claude' as const }, providers },
+    runtime: { protocol: 1, features: ['code', ...(navigation ? ['desktop-navigation'] : []), ...(repliesAvailable ? ['message-replies'] : []), 'file-attachments', ...(imageUploadsAvailable ? ['file-upload', 'image-uploads', 'chat-attachments'] : []), 'models', ...(usageCheck ? ['usage'] : []), ...(accountUsageCheck ? ['account-usage'] : []), 'workspace-io', 'clone-repository', 'queue-control', 'queue-status', 'queue-batch', ...(queuePauseAvailable ? ['queue-pause'] : []), ...(deliverySupport ? ['durable-delivery'] : []), ...(shellSupport ? ['shell-commands', 'shell-receipts'] : []), ...(draftsAvailable ? ['queue-draft'] : []), ...(steeringAvailable ? ['steer', 'steer-unavailable-receipt'] : []), ...(imageSteeringAvailable ? ['steer-images'] : []), ...(imagePreviews ? ['image-preview'] : [])], permissions: ['coding'], defaults: { chat: 'claude' as const, code: 'claude' as const }, providers },
     computer: { id: computer, name: 'Fixture host', pairedAt: new Date().toISOString(), lastSeenAt: new Date().toISOString() } });
   const broadcast = (frame: RoomFrame) => { for (const socket of wss.clients) if (socket.readyState === 1) socket.send(JSON.stringify(frame)); };
   const append = (id: string, event: RoomFrame) => {
@@ -119,6 +120,10 @@ async function fixture(navigation = false, imagePreviews = false, resume = 'cano
           uploadedMetadata.set(command.fileId, metadata);
         }
         reply({ kind: 'file-upload', receipt: { fileId: command.fileId, offset: uploadedSizes.get(command.fileId), ready: true } });
+        return;
+      }
+      if (request.kind === 'account-usage') {
+        accountUsageCheck?.(request.query, result => reply({ kind: 'account-usage', result }));
         return;
       }
       if (request.kind === 'usage') {
@@ -310,6 +315,7 @@ async function fixture(navigation = false, imagePreviews = false, resume = 'cano
     repositoriesChanged: () => broadcast({ kind: 'repos', repos: [] }),
     setProviderHealth: (provider: 'claude' | 'codex', health: ProviderHealth) => { providers[provider] = health; broadcast(presence(false)); },
     onModelCheck: (check: typeof modelCheck) => { modelCheck = check; },
+    onAccountUsage: (check: typeof accountUsageCheck) => { accountUsageCheck = check; broadcast(presence()); },
     onUsageCheck: (check: typeof usageCheck) => { usageCheck = check; broadcast(presence()); },
     holdModelPreferences: (hold: typeof holdModelPreferences) => { holdModelPreferences = hold; },
     yieldControl: () => broadcast(presence(true)),
@@ -3857,5 +3863,33 @@ test('subscription usage keeps readings and pending replies within the paired id
     f.switchComputer();
     await until(() => d.client.presence?.computer?.id === 'host-two');
     assert.ok(usage().sections.every(s => !s.data));
+  } finally { await f.close(); }
+});
+
+test('account usage binds to the open checkout and rejects late replies after changing identity', async () => {
+  const f = await fixture(true);
+  try {
+    const reads: { query: unknown; finish: (result: unknown) => void }[] = [];
+    f.onAccountUsage((query, finish) => reads.push({ query, finish }));
+    const d = f.desktop();
+    const scope = () => d.workbench.snapshot.usage?.accountScope;
+    await until(() => !!scope());
+    const current = scope();
+    const inspect = { provider: 'codex', id: 'current' };
+    const read = () => d.workbench.call('readAccountUsage', { scope: current, inspect });
+    const result = { active: { ...inspect, label: 'Work', isDefault: false }, others: [], required: true,
+      reading: { ...inspect, state: 'signed-out' } };
+    const first = read();
+    await until(() => reads.length === 1);
+    assert.deepEqual(reads[0].query, { repoId: 'repo', provider: 'claude', inspect });
+    reads[0].finish(result);
+    assert.deepEqual(await first, result);
+    const late = assert.rejects(read());
+    await until(() => reads.length === 2);
+    d.setAccount('other');
+    reads[1].finish(result);
+    await late;
+    await assert.rejects(read());
+    assert.equal(reads.length, 2);
   } finally { await f.close(); }
 });

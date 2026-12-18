@@ -1,0 +1,36 @@
+.account-usage { font-variant-numeric: tabular-nums; }
+.account-usage :is(button, strong, span) { min-width: 0; overflow-wrap: anywhere; }
+.account-usage button:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.account-usage svg { flex: none; }
+.usage-scroll { overflow-y: auto; padding-bottom: 8px; }
+.usage-header, .usage-other-header { display: flex; gap: 7px; align-items: center; }
+.usage-header { padding: 9px 10px 4px 14px; overflow-wrap: anywhere; }
+.usage-header > svg { color: var(--accent); }
+.usage-header strong { font-weight: 550; }
+.usage-header small { flex: none; background: var(--accent-soft); color: var(--accent); border-radius: 4px; padding: 2px 5px; }
+.account-usage .icon-button { flex: none; margin-left: auto; }
+.account-usage .icon-button[aria-disabled=true] { cursor: default; color: var(--muted); }
+.usage-window { padding: 5px 14px; }
+.usage-window > div { display: flex; justify-content: space-between; flex-wrap: wrap; gap: 2px 8px; font-size: 12px; }
+.usage-window span + span { color: var(--muted); }
+.usage-window .usage-high { color: #eabd91; }
+.usage-window progress { display: block; appearance: none; border: none; height: 4px; width: 100%; margin-top: 5px; }
+.usage-window progress::-webkit-progress-bar { background: #ffffff20; border-radius: 4px; }
+.usage-window progress::-webkit-progress-value { background: var(--accent); border-radius: 4px; }
+.usage-status { color: var(--muted); font-size: 12px; line-height: 1.5; padding: 5px 14px; overflow-wrap: anywhere; }
+.usage-status .quiet-button { display: block; height: auto; padding: 6px 10px; margin-top: 8px; white-space: normal; color: var(--text); }
+.usage-others { margin-top: 7px; border-top: 1px solid var(--overlay-border); padding: 4px 6px 0; }
+.usage-others > button, .usage-other-header > button:first-child {
+  display: flex; flex: 1; justify-content: space-between; align-items: center; gap: 6px;
+  width: 100%; padding: 8px; border-radius: 5px; text-align: left;
+}
+.usage-other-header { padding-right: 4px; }
+.usage-other + .usage-other { margin-top: 3px; }
+.usage-others button:hover { background: var(--accent-soft); }
+.usage-other-header small { display: block; color: var(--muted); margin-top: 2px; font-size: 12px; }
+.usage-other:has([aria-expanded=true]) { background: var(--accent-soft); padding-bottom: 5px; border-radius: 6px; }
+.usage-other :is(.usage-window, .usage-status) { padding-inline: 8px; }
+@media (prefers-contrast: more), (prefers-reduced-transparency: reduce) {
+  .usage-other:has([aria-expanded=true]), .usage-header small { background: var(--selection); }
+  .usage-window progress::-webkit-progress-bar { background: #636363; }
+}

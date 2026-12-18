@@ -1763,7 +1763,7 @@ export function App({ accountId, computerId, connection, active = true, modeSwit
                           ? <AccountPin account={ws.exclusiveAccount} onModels={() => setModal({ workspaceId: ws.id, refresh: false })} />
                           : <ComposerModel workspace={ws} onClick={() => setModal({ workspaceId: ws.id, refresh: false })} />}
                         {active && <ComposerMcp key={`${ws.id}:${ws.provider}`} workspaceId={ws.id} provider={ws.provider} scope={ws.mcpScope} inventory={ws.mcp} />}
-                        {active && snapshot?.usage && <ComposerUsage key={`${ws.id}:${snapshot.usage.scope}`} usage={snapshot.usage} />}
+                        {active && snapshot?.usage && <ComposerUsage key={`${ws.id}:${snapshot.usage.scope}`} usage={snapshot.usage} settings={() => setModal('accounts')} />}
                         <div className="spacer" />
                         <div className="composer-send-actions">
                           {ws.hasActiveTurn && (

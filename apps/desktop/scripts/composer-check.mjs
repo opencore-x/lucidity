@@ -23,7 +23,7 @@ let holdStartup = false, startSend;
 const sent = [], attempted = [];
 const savedPastes = new Map();
 const modelRequests = [], modelPreferences = new Map();
-const mcpRequests = [], usageRequests = [];
+const mcpRequests = [], usageRequests = [], accountReads = [];
 let fileReads = 0;
 const openedLinks = [], citationReads = [];
 const fixtureFolders = [], createdFolders = [];
@@ -93,6 +93,9 @@ connection.client = { watchTurn() {}, unwatchTurn() {}, send(request) {
     if (rejectUpload) throw Error('Connection interrupted.');
     return { kind: 'file-upload', receipt: await uploadedFiles.command(request.command) };
   }
+  if (request.kind === 'account-usage') return new Promise(resolve => accountReads.push({
+    query: request.query, finish: result => resolve({ kind: 'account-usage', result }),
+  }));
   if (request.kind === 'usage') return new Promise((resolve, reject) => usageRequests.push({
     provider: request.provider, reject, resolve: windows => resolve({ kind: 'usage', usage: {
       provider: request.provider, status: 'available', sampledAt: new Date().toISOString(), windows,
@@ -249,6 +252,11 @@ try {
     await evaluate(`document.querySelector('.composer-editor').focus(); window.getSelection().selectAllChildren(document.querySelector('.composer-editor'))`);
     await call('Input.insertText', { text });
   };
+  if (process.argv.includes('--account-usage-only')) {
+    const { checkAccountUsage } = await import('./account-usage-check.mjs');
+    await checkAccountUsage({ connection, workbench, accountReads, call, evaluate, replaceDraft, until, output });
+    break fixture;
+  }
   if (process.argv.includes('--queue-only')) {
     const linked = ['Default models redesign with a long title for a narrow window', 'Worktree 95'].map((sender, i) => {
       const at = (Date.now() - (8 - 4 * i) * 60_000).toString(16).padStart(12, '0');

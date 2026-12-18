@@ -1,6 +1,6 @@
 import { AttachmentPeers } from '../attachments/peers.js';
 import { DEVICE_INSTALLATION_PROOF_HEADER, withSpokenReplyNudge } from '@lucidity/shared';
-import type { ProviderAccountCommand, ProviderAccountsView } from '@lucidity/shared';
+import type { AccountUsageQuery, AccountUsageResult, ProviderAccountCommand, ProviderAccountsView } from '@lucidity/shared';
 import { diskFailure } from '../diskSpace.js';
 import type { AttachmentStore } from '../attachments/store.js';
 import type { AttachmentSessions } from '../attachments/sessions.js';
@@ -180,6 +180,7 @@ export interface DispatchDeps {
   controls?: AgentControls;
   providerAccounts?: (command: ProviderAccountCommand) => Promise<ProviderAccountsView>;
   models?: (provider: AgentProvider, context?: AgentCommandContext, sessionId?: string) => Promise<ExecutorModel[]>;
+  accountUsage?: (query: AccountUsageQuery) => Promise<AccountUsageResult>;
   usage?: (provider: AgentProvider) => Promise<import('@lucidity/shared').AiUsage>;
   commands?: (provider: AgentProvider, context?: AgentCommandContext) => Promise<AgentCommandOption[]>;
   mcpStatus?: (provider: AgentProvider, context?: AgentCommandContext) => Promise<import('@lucidity/shared').AgentMcpServer[]>;
@@ -686,6 +687,15 @@ async function dispatchParsedRequest(req: HarnessRequest, deps: DispatchDeps): P
     }
     return;
   }
+  if (req.kind === 'account-usage') {
+    try {
+      if (!deps.accountUsage) throw new Error('Account usage unavailable');
+      send({ kind: 'account-usage', requestId: req.id, result: await deps.accountUsage(req.query) });
+    } catch {
+      send({ type: 'error', requestId: req.id, message: 'Could not verify usage for this workspace.' });
+    }
+    return;
+  }
   if (req.kind === 'usage') {
     try {
       if (!deps.usage) throw new Error('Usage is unavailable.');
@@ -1156,6 +1166,7 @@ async function dispatchParsedRequest(req: HarnessRequest, deps: DispatchDeps): P
 }
 
 export interface RoomClientOptions {
+  codeOrigin?: (request: import('@lucidity/shared').CodeRequest) => string | undefined;
   modelLoadouts?: boolean;
   workspaceIO?: (command: WorkspaceIOCommand) => Promise<unknown>;
   memoryContext?: (query?: string) => Promise<string | undefined>;
@@ -1184,6 +1195,7 @@ export interface RoomClientOptions {
   controls?: AgentControls;
   providerAccounts?: (command: ProviderAccountCommand) => Promise<ProviderAccountsView>;
   models?: (provider: AgentProvider, context?: AgentCommandContext, sessionId?: string) => Promise<ExecutorModel[]>;
+  accountUsage?: (query: AccountUsageQuery) => Promise<AccountUsageResult>;
   usage?: (provider: AgentProvider) => Promise<import('@lucidity/shared').AiUsage>;
   commands?: (provider: AgentProvider, context?: AgentCommandContext) => Promise<AgentCommandOption[]>;
   mcpStatus?: (provider: AgentProvider, context?: AgentCommandContext) => Promise<import('@lucidity/shared').AgentMcpServer[]>;
@@ -1514,6 +1526,7 @@ export function startRoomClient(opts: RoomClientOptions): RoomClientHandle {
       progressChecks: opts.progressChecks,
       models: opts.models,
       providerAccounts: opts.providerAccounts,
+      accountUsage: opts.accountUsage,
       usage: opts.usage,
       commands: opts.commands,
       mcpStatus: opts.mcpStatus,
@@ -1572,6 +1585,7 @@ export function startRoomClient(opts: RoomClientOptions): RoomClientHandle {
     return pending;
   };
   durableQueue = new DurableTurnQueue({
+    codeOrigin: opts.codeOrigin,
     admission: opts.admission,
     dir: turnLogs.queueDirectory(),
     logs: turnLogs,

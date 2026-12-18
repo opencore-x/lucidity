@@ -7,6 +7,7 @@ import {
   unlinkSync,
   renameSync,
 } from 'node:fs';
+import { createHash } from 'node:crypto';
 import { join } from 'node:path';
 import {
   DesignResultSchema,
@@ -24,6 +25,8 @@ import {
 import type { DaemonConfig } from '../config.js';
 import { resolveRepo, isPathInside } from '../coding/repos.js';
 import { listAllowlist } from '../coding/discover.js';
+import { automationScope } from './routing.js';
+import type { RepositoryPolicy } from '../coding/repositoryPolicy.js';
 import { runCodeTurn } from '../coding/runCodeTurn.js';
 import { designConnections } from './connections.js';
 import { readPinterest } from './pinterest.js';
@@ -60,6 +63,7 @@ export function createDeckDesigner(deps: {
   config: DaemonConfig;
   directory: string;
   store: AutomationStore;
+  policy?: RepositoryPolicy;
   providers: Record<'claude' | 'codex', AgentExecutor>;
   references?: typeof readPinterest;
   worktreeBaseDir?: string;
@@ -109,6 +113,11 @@ export function createDeckDesigner(deps: {
         return 'Saved the taste and design guidance with this automation. Future runs will use it.';
       }
       const root = repo(run.input.repoId).root;
+      // A job can be saved again for another origin while this draft awaits review.
+      if (deps.policy?.active()) {
+        const origin = deps.store.runtime.get<string>('automation-run-origin', run.id);
+        deps.policy.check(root, origin, { provider: run.input.provider });
+      }
       if (JSON.stringify(readGuidance(root)) !== JSON.stringify(run.guidance))
         throw new Error(
           'The repo guidance changed since this draft. Run the taste review again to incorporate those edits.',
@@ -162,6 +171,7 @@ export function createDeckDesigner(deps: {
         ? repo(input.repoId).root
         : join(deps.directory, 'automations', 'workspace');
       if (!input.repoId) mkdirSync(root, { recursive: true, mode: 0o700 });
+      const scope = automationScope(deps.store, run, input.repoId ? root : undefined, deps.policy);
       const guidance = input.repoId
         ? readGuidance(root)
         : (input.guidance ?? { taste: '', design: '' });
@@ -224,6 +234,7 @@ export function createDeckDesigner(deps: {
             {
               repos: listAllowlist(deps.config),
               baseDir: deps.worktreeBaseDir,
+              checkWorkspace: scope.checkWorkspace,
               executor,
               signal: budgetSignal,
               mcp: wiring,
@@ -312,11 +323,15 @@ export function createDeckDesigner(deps: {
                 ? 'Comparing designs with the references…'
                 : 'Creating and checking design proposals…';
           deps.store.saveRun(run);
+          const isolatedStudy = phase === 'study' && !!scope.origin;
+          const cwd = phase === 'study' && !isolatedStudy ? scratch : root;
+          scope.checkWorkspace(cwd);
           for await (const event of executor.runStream({
             requestId,
             userPrompt: prompt + budget,
             images,
-            cwd: phase === 'study' ? scratch : root,
+            cwd,
+            ...(isolatedStudy ? { noTools: true, isolateContext: true } : {}),
             readTools: [],
             effort: phase === 'study' ? 'medium' : undefined,
             allowedTools:
@@ -391,7 +406,9 @@ export function createDeckDesigner(deps: {
         if (input.pinterestUrl && references?.visualReferences) {
           run.referenceStudy = await learnReferences({
             directory: deps.directory,
-            jobId: run.jobId,
+            jobId: deps.policy?.active()
+              ? createHash('sha256').update(JSON.stringify([run.jobId, scope.origin])).digest('hex')
+              : run.jobId,
             board: input.pinterestUrl,
             references,
             signal: budgetSignal,
@@ -411,7 +428,7 @@ export function createDeckDesigner(deps: {
         const images = chosen?.map((ref) => ref.image) ?? references?.images;
         const previous = deps.store
           .runs()
-          .filter((row) => row.jobId === run.jobId && row.id !== run.id)
+          .filter((row) => row.jobId === run.jobId && row.id !== run.id && scope.matches(row.id))
           .slice(0, 5)
           .map((row) => ({
             id: row.id,

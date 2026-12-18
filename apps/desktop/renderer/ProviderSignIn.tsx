@@ -25,17 +25,16 @@ function signInLink(login: Login) {
   } catch { /* A malformed link is not actionable. */ }
 }
 
-export function ProviderSignIn({ login, method, profile, computerName, disabled, onInput, onCancel, onRetry, onAlternate }: {
+export function ProviderSignIn({ login, method, profile, computerName, disabled, onInput, onCancel }: {
   login: Login; method?: SignInMethod; profile: string; computerName: string; disabled: boolean;
-  onInput: (data: string) => Promise<boolean>; onCancel: () => void; onRetry: () => void; onAlternate?: () => void;
+  onInput: (data: string) => Promise<boolean>; onCancel: () => void;
 }) {
   const [code, setCode] = useState('');
   const [submitted, setSubmitted] = useState(false);
-  const waiting = login.state === 'waiting';
   const claude = login.provider === 'claude';
   const selectedMethod = loginMethod(login, method);
   const command = signInCommand[selectedMethod];
-  const url = waiting ? signInLink(login) : undefined;
+  const url = signInLink(login);
   // Terminal text can include echoed authorization codes or credentials. Only
   // project recognized prompts to the display, never interpolate their output.
   const output = login.output?.replace(/\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)|\x1b\[[0-?]*[ -/]*[@-~]/g, '').replace(/\r/g, ' ');
@@ -46,27 +45,22 @@ export function ProviderSignIn({ login, method, profile, computerName, disabled,
   return <section className="provider-account-login" aria-label={`Sign-in for ${profile}`} data-state={login.state}>
     <header><Terminal size={15} aria-hidden="true" /><strong><code>{command}</code></strong></header>
     <p>{profile} · {computerName}</p>
-    <div role="status">{waiting && selectedMethod === 'cli'
+    <div role="status">{selectedMethod === 'cli'
       ? `Finish in a browser on ${computerName}. Codex sends the browser back to the computer running the command.` : login.message}</div>
-    {waiting ? <>
-      {progress && <div className="provider-sign-in-output" role="log">{progress}</div>}
-      <div className="provider-account-actions">
-        {!claude && login.code && /^[A-Z0-9-]{1,40}$/i.test(login.code) && <span>Code <code>{login.code}</code></span>}
-        {url && <a className="settings-link" href={url} target="_blank" rel="noreferrer">Open {claude ? 'Claude' : selectedMethod === 'cli' ? 'Codex' : 'ChatGPT'} sign-in</a>}
-        <button className="quiet-button" type="button" disabled={disabled} onClick={onCancel}>Cancel sign-in</button>
-      </div>
-      {asksForCode && <form className="provider-inline-form" onSubmit={async event => {
-        event.preventDefault();
-        if (!code.trim() || disabled) return;
-        if (await onInput(code.trim() + '\r')) { setCode(''); setSubmitted(true); }
-      }}>
-        <label>Authorization code<input type="password" value={code} onChange={event => setCode(event.target.value)}
-          autoComplete="off" spellCheck={false} disabled={disabled} maxLength={3999} required /></label>
-        <button className="quiet-button" disabled={disabled || !code.trim()}>Send code</button>
-      </form>}
-    </> : <div className="provider-account-actions">
-      <button className="quiet-button" type="button" disabled={disabled} onClick={onRetry}>Try sign-in again</button>
-      {onAlternate && <button className="quiet-button" type="button" disabled={disabled} onClick={onAlternate}>Choose another method</button>}
-    </div>}
+    {progress && <div className="provider-sign-in-output" role="log">{progress}</div>}
+    <div className="provider-account-actions">
+      {!claude && login.code && /^[A-Z0-9-]{1,40}$/i.test(login.code) && <span>Code <code>{login.code}</code></span>}
+      {url && <a className="settings-link" href={url} target="_blank" rel="noreferrer">Open {claude ? 'Claude' : selectedMethod === 'cli' ? 'Codex' : 'ChatGPT'} sign-in</a>}
+      <button className="quiet-button" type="button" disabled={disabled} onClick={onCancel}>Cancel sign-in</button>
+    </div>
+    {asksForCode && <form className="provider-inline-form" onSubmit={async event => {
+      event.preventDefault();
+      if (!code.trim() || disabled) return;
+      if (await onInput(code.trim() + '\r')) { setCode(''); setSubmitted(true); }
+    }}>
+      <label>Authorization code<input type="password" value={code} onChange={event => setCode(event.target.value)}
+        autoComplete="off" spellCheck={false} disabled={disabled} maxLength={3999} required /></label>
+      <button className="quiet-button" disabled={disabled || !code.trim()}>Send code</button>
+    </form>}
   </section>;
 }

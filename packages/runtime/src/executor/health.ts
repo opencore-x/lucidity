@@ -1,10 +1,11 @@
 import type { ProviderHealth } from '@lucidity/shared';
-import type { AgentExecutor, ExecutorRunInput, ProviderRunRef, ProviderInspection } from './types.js';
+import type { ExecutionGuards, AgentExecutor, ExecutorRunInput, ProviderRunRef, ProviderInspection } from './types.js';
 import { ProviderError } from './providerError.js';
 
 export function providerFailure(
   error: unknown,
 ): Pick<ProviderHealth, 'auth' | 'allowance' | 'problem'> | undefined {
+  if (error instanceof Error && error.name === 'AccountPolicyError') return undefined;
   if (error instanceof ProviderError && error.kind) {
     if (error.kind === 'usage_limit') return { auth: 'authenticated', allowance: 'exhausted', problem: 'allowance' };
     if (error.kind === 'sign_in') return { auth: 'login_required', allowance: 'unknown', problem: 'login' };
@@ -45,7 +46,7 @@ export class HealthAwareExecutor implements AgentExecutor {
     return this.executor.name;
   }
   get recoveryCapability() { return this.executor.recoveryCapability; }
-  inspect(ref: ProviderRunRef, options?: { cwd?: string; timeoutMs?: number }): Promise<ProviderInspection> {
+  inspect(ref: ProviderRunRef, options?: ExecutionGuards & { cwd?: string; timeoutMs?: number }): Promise<ProviderInspection> {
     return this.executor.inspect?.(ref, options) ?? Promise.resolve({ status: 'unsupported', reason: 'Provider history inspection is unavailable.' });
   }
   health(): ProviderHealth {
@@ -98,12 +99,14 @@ export class HealthAwareExecutor implements AgentExecutor {
   async commands(input?: Pick<ExecutorRunInput, 'cwd' | 'permissionMode' | 'mcp'>) {
     return (await this.executor.commands?.(input)) ?? [];
   }
-  async usage() {
+  async usage(options?: import('./usage.js').UsageOptions) {
     if (!this.executor.usage) throw new Error('Usage is unavailable.');
-    return this.executor.usage();
+    return this.executor.usage(options);
   }
-  async mcpStatus(input?: Pick<ExecutorRunInput, 'cwd' | 'permissionMode' | 'mcp'>) {
+  async mcpStatus(input?: ExecutionGuards & Pick<ExecutorRunInput, 'cwd' | 'permissionMode' | 'mcp'>) {
     if (!this.executor.mcpStatus) throw new Error('MCP status is unavailable for this provider.');
+    // A second caller may have a different policy even with identical JSON.
+    if (input?.assertCodexIdentity || input?.assertRoute) return this.executor.mcpStatus(input);
     const key = JSON.stringify(input ?? {});
     const pending = this.mcpChecks.get(key);
     if (pending) return pending;

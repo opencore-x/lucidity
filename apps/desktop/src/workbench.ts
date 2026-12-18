@@ -5,7 +5,7 @@ import { computerIssue } from './workbenchNotices.js';
 import { settleLostReply } from './lostReply.js';
 import { CONTROL_UNAVAILABLE_MESSAGE } from './errorText.js';
 import { uuidv7 } from 'uuidv7';
-import { DesktopNavigationSchema } from '@lucidity/shared';
+import { AccountUsageQuerySchema, AccountUsageResultSchema, DesktopNavigationSchema } from '@lucidity/shared';
 import { createHash } from 'node:crypto';
 import { computerAvailability, sessionProvider, sessionPreferences, CodeRequestSchema, ControlResponseSchema, WorkspaceModelPreferencesSchema, WorkspaceSnapshotSchema, WorkspaceIOCommandSchema, WORKSPACE_IO_READ_ACTIONS, ShellCommandSchema, ShellReceiptSchema, DOCTOR_SHELL_FEATURES, type DoctorRequest, type DoctorProgress,
   type HarnessRequestInput, type HarnessResponse, type WorkspaceCommand,
@@ -395,10 +395,43 @@ export class RemoteWorkbench {
   private get usageAvailability() {
     return computerAvailability(this.connection.view.presence, this.online ? 'online' : 'offline', 'usage');
   }
+  private usageRevision = 0;
+  private get accountUsageContext() {
+    const entry = this.activeId && this.entries.get(this.activeId);
+    const presence = this.connection.view.presence;
+    if (!entry || !entry.loaded || !entry.workspace.repoId || !this.ready || !this.attachmentIdentity ||
+        !computerAvailability(presence, this.online ? 'online' : 'offline', 'account-usage').canSend) return;
+    const { repoId, workerId } = entry.workspace;
+    const provider = entry.providerChoice ?? this.provider(entry);
+    // Do not forward session handles or allow the renderer to choose a repository.
+    const scope = createHash('sha256').update(JSON.stringify([this.epoch, this.attachmentReconnect,
+      this.usageRevision, this.activeId, entry.resume, provider, presence?.runtime?.providers])).digest('hex');
+    return { scope, repoId, workerId, provider };
+  }
+  private async readAccountUsage({ scope, inspect }: Requests['readAccountUsage']['input']) {
+    const context = this.accountUsageContext;
+    if (!context || context.scope !== scope) throw Error('Usage context changed');
+    const { repoId, workerId, provider } = context;
+    const query = AccountUsageQuerySchema.parse({ repoId, workerId, provider, inspect });
+    const response = await this.request({ id: uuidv7(), kind: 'account-usage', query });
+    if (response.kind !== 'account-usage' || this.accountUsageContext?.scope !== scope) throw Error('Usage context changed');
+    const result = AccountUsageResultSchema.parse(response.result);
+    const expected = inspect ?? result.active;
+    if (result.reading.provider !== expected.provider || result.reading.id !== expected.id) throw Error('Usage account changed');
+    return result;
+  }
   private get subscriptionUsage(): SubscriptionUsage {
     const scope = this.epoch;
     const sections: SubscriptionUsage['sections'] = [];
     const presence = this.connection.view.presence;
+    const accountScope = this.accountUsageContext?.scope;
+    if (accountScope) return { scope, sections, accountScope };
+    // Never present a provider default as the owner of a routed conversation.
+    const features = presence?.runtime?.features ?? this.knownFeatures;
+    if (features?.some(f => f === 'provider-accounts' || f === 'account-usage') ||
+        USAGE_PROVIDERS.some(p => presence?.runtime?.providers[p].accountScoped))
+      return { scope, sections, notice: !this.ready ? 'Computer offline' : features?.includes('account-usage')
+        ? 'Open a workspace to check usage.' : 'Update Lucidity on your computer to check account usage.' };
     const availability = this.usageAvailability;
     const offline = !this.online ? 'Computer offline'
       : availability.state === 'update' ? 'Update Lucidity on your computer' : undefined;
@@ -968,7 +1001,7 @@ export class RemoteWorkbench {
       this.scheduleRoutes();
     this.publish();
   }
-  invalidateModelCatalogs(): void { this.modelCatalogs.clear(); void this.refreshAccounts(); }
+  invalidateModelCatalogs(): void { this.modelCatalogs.clear(); this.usageRevision++; void this.refreshAccounts(); this.publish(); }
   async refresh(): Promise<void> {
     if (!this.ready) return;
     if (this.listing) return this.listing;
@@ -1583,6 +1616,7 @@ export class RemoteWorkbench {
       await this.connection.client?.request({ id: uuidv7(), kind: 'workspaces', command: { action: 'list', desktopNavigation } });
       return;
     }
+    if (method === 'readAccountUsage') return this.readAccountUsage(input as Requests['readAccountUsage']['input']);
     if (method === 'readUsage') return this.readUsage(input as Requests['readUsage']['input']);
     if (method === 'automationJobs') {
       const presence = this.connection.view.presence;
