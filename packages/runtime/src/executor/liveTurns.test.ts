@@ -90,14 +90,16 @@ for (const finish of ['ready', 'abort', 'close'] as const) test(`starting correc
   assert.equal(turns.state('starting'), 'not_running');
 });
 
-test('a separate message cannot steer into a Fast turn even before readiness', async () => {
+test('direct corrections stay on the targeted Fast turn', async () => {
   const turns = new LiveTurns();
+  const messages: string[] = [];
   const turn = turns.open({ requestId: 'fast', userPrompt: 'go', fastMode: { provider: 'codex', model: 'a' } },
-    async () => assert.fail('unexpected steer'), { waitForReady: true });
+    async text => { messages.push(text); }, { waitForReady: true });
   try {
-    await assert.rejects(turns.steer('fast', 'more'), /Fast turn/);
+    const pending = turns.steer('fast', 'first');
     turn.ready();
-    await assert.rejects(turns.steer('fast', 'more'), /Fast turn/);
-    assert.ok(turns.interrupt('fast'));
+    await pending;
+    await turns.steer('fast', 'second');
+    assert.deepEqual(messages, ['first', 'second']);
   } finally { turn.close(); }
 });
