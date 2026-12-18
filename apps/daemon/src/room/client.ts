@@ -1165,6 +1165,9 @@ async function dispatchParsedRequest(req: HarnessRequest, deps: DispatchDeps): P
   }
 }
 
+export type RelayStatus = 'initializing' | 'connecting' | 'registering' | 'ready'
+  | 'authentication' | 'compatibility' | 'registration_failed' | 'network' | 'stopped';
+
 export interface RoomClientOptions {
   codeOrigin?: (request: import('@lucidity/shared').CodeRequest) => string | undefined;
   modelLoadouts?: boolean;
@@ -1173,6 +1176,7 @@ export interface RoomClientOptions {
   recallService?: RecallBackend;
   recall?: (query: string) => Promise<string | undefined>;
   updateReadiness?: {
+    status?: (state: RelayStatus) => void;
     /** Development refreshes probe readiness without managed client admission. */
     managed: boolean;
     version: string;
@@ -1377,7 +1381,7 @@ export function startRoomClient(opts: RoomClientOptions): RoomClientHandle {
   const identity = opts.computerId ?? computerId();
   const url =
     roomUrl(config.apiUrl, config.machineName) +
-    `&device=${encodeURIComponent(identity)}`;
+    `&device=${encodeURIComponent(identity)}` + (opts.updateReadiness ? '&registration=routed' : '');
   const askContext = (query?: string) => loadAskContext(config, vault, query, opts.recall, opts.memoryContext);
   const briefingContext = () => loadBriefingContext(config, vault, opts.memoryContext);
   const turnLogs = opts.turnLogs ?? new TurnLogStore();
@@ -1697,15 +1701,30 @@ export function startRoomClient(opts: RoomClientOptions): RoomClientHandle {
     socket = ws;
     const attachmentPeers = new AttachmentPeers(identity);
     const readinessNonce = randomUUID();
+    const readiness = opts.updateReadiness;
+    let registrationTimer: ReturnType<typeof setTimeout> | undefined;
+    let registrationTimedOut = false;
+    let registered = false;
+    readiness?.status?.('connecting');
     opts.updateReadiness?.changed(false);
     const heartbeat = createHeartbeat(ws);
     let heartbeatTimer: ReturnType<typeof setInterval> | null = null;
 
     ws.on('open', () => {
       if (stopped || socket !== ws) { ws.terminate(); return; }
-      attempt = 0;
+      if (!readiness) attempt = 0;
       telemetry.record('open', url);
-      log(`connected to ${url}`);
+      if (readiness) {
+        readiness.status?.('registering');
+        registrationTimer = setTimeout(() => {
+          if (stopped || socket !== ws || registered) return;
+          registrationTimedOut = true;
+          telemetry.record('error', 'registration timeout');
+          log('Relay did not confirm computer registration within 20s. Retrying.');
+          ws.terminate();
+        }, 20_000);
+        registrationTimer.unref();
+      }
       publishComputer();
       codingActivity.publish();
       if (opts.updateReadiness) ws.send(JSON.stringify({
@@ -1732,8 +1751,25 @@ export function startRoomClient(opts: RoomClientOptions): RoomClientHandle {
       if (opts.updateReadiness && socket === ws && raw.length < 32_768) {
         try {
           const ready = DaemonUpdateReadySchema.safeParse(JSON.parse(raw));
-          if (ready.success && ready.data.nonce === readinessNonce && ready.data.version === opts.updateReadiness.version) {
+          if (ready.success) {
+            if (registered || registrationTimedOut || ready.data.nonce !== readinessNonce ||
+                ready.data.version !== opts.updateReadiness.version) return;
+            if (!ready.data.computerId) {
+              // A pre-registration relay can echo probes even when hello failed.
+              // Preserve the connection for existing work, without claiming readiness.
+              clearTimeout(registrationTimer);
+              opts.updateReadiness.status?.('compatibility');
+              telemetry.record('error', 'relay lacks registered routing');
+              log('Relay cannot confirm computer registration. Update the relay before setup.');
+              return;
+            }
+            if (ready.data.computerId !== identity) return;
+            registered = true;
+            clearTimeout(registrationTimer);
+            attempt = 0;
+            opts.updateReadiness.status?.('ready');
             opts.updateReadiness.changed(true, { computerId: identity, features: computerRuntime(opts).features });
+            log('Computer registered and routing verified.');
             return;
           }
         } catch { /* ordinary request */ }
@@ -1745,6 +1781,7 @@ export function startRoomClient(opts: RoomClientOptions): RoomClientHandle {
       });
     });
     ws.on('close', (code: number, reason: Buffer) => {
+      clearTimeout(registrationTimer);
       attachmentPeers.close();
       if (heartbeatTimer) {
         clearInterval(heartbeatTimer);
@@ -1753,6 +1790,8 @@ export function startRoomClient(opts: RoomClientOptions): RoomClientHandle {
       if (stopped || socket !== ws) return;
       socket = null;
       opts.updateReadiness?.changed(false);
+      readiness?.status?.(code === 4401 || code === 4403 ? 'authentication' :
+        code === 4400 ? 'compatibility' : code === 1011 || registrationTimedOut ? 'registration_failed' : 'network');
       const why = reason?.length
         ? `${code} ${reason.toString()}`
         : String(code);
@@ -1762,6 +1801,8 @@ export function startRoomClient(opts: RoomClientOptions): RoomClientHandle {
     });
     ws.on('error', (err: Error) => {
       if (stopped || socket !== ws) return;
+      clearTimeout(registrationTimer);
+      readiness?.status?.(/server response: (401|403)\b/i.test(err.message) ? 'authentication' : 'network');
       telemetry.record('error', err.message);
       log(`socket error: ${err.message}`);
       // 'close' USUALLY follows and drives reconnection — but a Wi-Fi switch produced an
@@ -1793,6 +1834,7 @@ export function startRoomClient(opts: RoomClientOptions): RoomClientHandle {
   function stop(): void {
     if (stopped) return;
     stopped = true;
+    opts.updateReadiness?.status?.('stopped');
     opts.updateReadiness?.changed(false);
     captures?.stop();
     durableQueue?.stop();

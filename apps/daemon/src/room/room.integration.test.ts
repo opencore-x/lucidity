@@ -13,7 +13,7 @@ import type { ExecutorStreamEvent, LucidHarness } from '@lucidity/runtime';
 import { encodeSession } from '@lucidity/runtime';
 import type { DaemonConfig } from '../config.js';
 import type { Vault } from '../vault.js';
-import { startRoomClient } from './client.js';
+import { startRoomClient, type RelayStatus } from './client.js';
 import { TurnLogStore } from '../turnLog.js';
 import { WorkAdmission } from '../updates/admission.js';
 import { SpeechService } from '../speech/service.js';
@@ -1130,12 +1130,26 @@ for (const managed of [false, true]) test(`${managed ? 'managed' : 'development'
   const { server, wss, port } = await startTestServer();
   const states: boolean[] = [], probes: Record<string, unknown>[] = [];
   const advertisedModes: unknown[] = [];
+  const config = baseConfig(port);
+  let relay: RelayStatus = 'initializing';
+  const health = createChatServer({ config, token: 'test', relayStatus: () => relay,
+    executor: { name: 'unused', run: async () => { throw new Error('No inference'); } } });
+  await new Promise<void>(resolve => health.listen(0, '127.0.0.1', resolve));
+  const check = async (expected: RelayStatus, path = '/health') => {
+    const port = (health.address() as import('node:net').AddressInfo).port;
+    const response = await fetch(`http://127.0.0.1:${port}${path}`);
+    const ok = expected === 'ready' || path === '/live';
+    assert.equal(response.status, ok ? 200 : 503);
+    assert.deepEqual(await response.json(), { ok, relay: expected });
+  };
+  await check('initializing');
   let first!: WebSocket, second!: WebSocket;
   const until = async (check: () => boolean) => {
     for (let i = 0; i < 500 && !check(); i++) await new Promise((resolve) => setTimeout(resolve, 5));
     assert.ok(check());
   };
-  wss.on('connection', (ws) => {
+  wss.on('connection', (ws, req) => {
+    assert.equal(new URL(req.url!, 'http://test').searchParams.get('registration'), 'routed');
     if (!first) first = ws; else second = ws;
     ws.on('message', (data) => {
       const frame = JSON.parse(data.toString());
@@ -1146,32 +1160,44 @@ for (const managed of [false, true]) test(`${managed ? 'managed' : 'development'
   const client = startRoomClient({
     computerId: 'readiness-fixture', config: baseConfig(port), harness: fakeHarness,
     vault: fakeVault, turnLogs: tmpTurnStore(), logger: () => {},
-    updateReadiness: { managed, version: '0.10.0', changed: (ready) => states.push(ready) },
+    updateReadiness: { managed, version: '0.10.0', status: state => { relay = state; }, changed: (ready) => states.push(ready) },
   });
   try {
     await until(() => probes.length === 1);
     assert.ok(advertisedModes.length > 0);
     assert.equal(advertisedModes[0], managed ? 1 : undefined, 'readiness must not make a development daemon advertise managed updates');
     assert.equal(states.includes(true), false, 'open is not authenticated readiness');
-    first.send(JSON.stringify({ ...probes[0], type: 'daemon_update_ready', version: '0.9.0' }));
-    first.send(JSON.stringify({ ...probes[0], type: 'daemon_update_ready', nonce: randomUUID() }));
+    await check('registering');
+    await check('registering', '/live');
+    first.send(JSON.stringify({ ...probes[0], type: 'daemon_update_ready' }));
+    await until(() => relay === 'compatibility');
+    await check('compatibility');
+    const ack = { type: 'daemon_update_ready', computerId: 'readiness-fixture' };
+    first.send(JSON.stringify({ ...probes[0], ...ack, computerId: 'another-installation' }));
+    first.send(JSON.stringify({ ...probes[0], ...ack, version: '0.9.0' }));
+    first.send(JSON.stringify({ ...probes[0], ...ack, nonce: randomUUID() }));
     await new Promise((resolve) => setTimeout(resolve, 20));
     assert.equal(states.includes(true), false);
-    first.send(JSON.stringify({ ...probes[0], type: 'daemon_update_ready' }));
+    first.send(JSON.stringify({ ...probes[0], ...ack }));
     await until(() => states.at(-1) === true);
-    first.terminate();
+    await check('ready');
+    first.close(4401, 'unauthorized');
+    await until(() => relay === 'authentication');
+    await check('authentication');
     await until(() => probes.length === 2);
     assert.equal(states.at(-1), false);
     assert.notEqual(probes[0]!.nonce, probes[1]!.nonce);
-    second.send(JSON.stringify({ ...probes[0], type: 'daemon_update_ready' }));
+    second.send(JSON.stringify({ ...probes[0], ...ack }));
     await new Promise((resolve) => setTimeout(resolve, 20));
     assert.equal(states.at(-1), false, 'old connection cannot acknowledge the new one');
-    second.send(JSON.stringify({ ...probes[1], type: 'daemon_update_ready' }));
+    second.send(JSON.stringify({ ...probes[1], ...ack }));
     await until(() => states.at(-1) === true);
     assert.ok(advertisedModes.every(value => value === (managed ? 1 : undefined)), 'reconnect and presence refresh preserve the launch mode');
     client.stop();
     assert.equal(states.at(-1), false);
   } finally {
+    health.closeAllConnections();
+    health.close();
     client.stop(); await client.drain(); wss.close();
     await new Promise<void>((resolve) => server.close(() => resolve()));
   }
