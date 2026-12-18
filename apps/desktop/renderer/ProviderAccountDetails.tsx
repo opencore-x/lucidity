@@ -25,8 +25,7 @@ export function ProviderAccountDetails({ account, view, computerName, blocked, b
   const label = accountLabel(account);
   const disabled = blocked || busy || signingIn;
   const state = signInState(account, signingIn, now);
-  const multiple = view.accounts.filter(item => item.provider === provider && (item.source === 'current' || item.identity || item.status === 'signed-in' ||
-    item.id === view.routing.defaults[provider] || view.routing.rules.some(rule => rule.provider === provider && rule.accountId === item.id))).length > 1;
+  const canAdd = !!account.identity || account.status === 'signed-in';
   const isDefault = view.routing.defaults[provider] === accountId;
   const assignments = view.routing.rules.filter(rule => rule.provider === provider && rule.accountId === accountId);
   const exclusive = assignments.some(rule => rule.exclusive);
@@ -62,8 +61,8 @@ export function ProviderAccountDetails({ account, view, computerName, blocked, b
     {error && <p role="alert" className="settings-error">{error}</p>}
     {busy && activity && <ActivityLine text={activity} />}
     {page === 'details' && <>
-      {(multiple || assignments.length > 0) && <ProviderAccountAssignments {...{ account, view, disabled, exclusiveReady, send, onError }}
-        onDepth={setAssigning} canAdd={multiple} />}
+      {(assigning || canAdd || assignments.length > 0) && <ProviderAccountAssignments {...{ account, view, disabled, exclusiveReady, send, onError }}
+        onDepth={setAssigning} canAdd={canAdd} />}
     </>}
     {page === 'rename' && <form className="provider-inline-form" onSubmit={event => {
       event.preventDefault();
