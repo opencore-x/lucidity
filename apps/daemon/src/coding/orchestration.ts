@@ -2,7 +2,8 @@ import type { CodeRequest, WorkerWorkspace, WorkspaceOrchestration } from '@luci
 import { conversationKey, type RuntimeStore } from '../runtimeStore.js';
 
 type Scope = { repoId: string; workerId?: string };
-type Role = { mode: 'direct' | 'orchestrator' } | { mode: 'worker'; parent: string; parentWorkerId?: string };
+type Role = { mode: 'direct' | 'orchestrator' } |
+  { mode: 'worker'; parent: string; parentRevision: string; parentWorkerId?: string };
 const roles = 'code-orchestration';
 const started = 'code-orchestration-started';
 const key = (scope: Scope) => conversationKey({ kind: 'code', repoId: scope.repoId, workerId: scope.workerId, mode: 'in-place' });
@@ -18,9 +19,11 @@ export class CodeOrchestration {
       : { ...scope, mode: 'orchestrator', pending: true };
     if (role.mode !== 'worker') return { ...scope, mode: role.mode };
     const parent = this.store.get<Role>(roles, role.parent);
-    if (parent?.mode !== 'orchestrator' || (role.parentWorkerId &&
-        this.store.get<WorkerWorkspace>('workers', role.parentWorkerId)?.state !== 'ready'))
-      return { ...scope, mode: 'direct' };
+    // Clearing Main keeps its workspace ID but starts a different agent conversation.
+    const available = role.parentWorkerId
+      ? this.store.get<WorkerWorkspace>('workers', role.parentWorkerId)?.state === 'ready'
+      : role.parentRevision === (this.store.get<{ revision: string }>('checkout-conversations', role.parent)?.revision ?? '0');
+    if (parent?.mode !== 'orchestrator' || !available) return { ...scope, mode: 'direct' };
     return { ...scope, mode: 'worker', parentWorkerId: role.parentWorkerId };
   }
 
@@ -53,7 +56,8 @@ export class CodeOrchestration {
           source.scope?.repoId !== repoId || source.conversationId !== key(source.scope) ||
           this.store.get<Role>(roles, source.conversationId)?.mode !== 'orchestrator' ||
           this.store.lastCommand(id)) return false;
-      this.store.set(roles, id, { mode: 'worker', parent: source.conversationId, parentWorkerId: source.scope.workerId });
+      this.store.set(roles, id, { mode: 'worker', parent: source.conversationId,
+        parentRevision: source.revision, parentWorkerId: source.scope.workerId });
       return true;
     }
     if (request.senderKind === 'agent') return false;

@@ -994,6 +994,7 @@ export class WorkspaceRegistry {
     }
     const saved = () => this.store.get<SavedCheckout>('checkout-conversations', conversationId) ?? { revision: '0' };
     if (command.action !== 'history') {
+      let cleared = false;
       this.store.transaction(() => {
         const receipt = commandId && this.store.get<{ input: string }>('workspace-commands', commandId);
         if (receipt) {
@@ -1010,6 +1011,8 @@ export class WorkspaceRegistry {
             revision: commandId ?? `${Date.now()}:${checkout.revision}`,
             clearedThrough: this.store.lastCommand(conversationId),
           } satisfies SavedCheckout);
+          this.bumpRevision();
+          cleared = true;
         } else {
           const messages = new Map((checkout.legacyMessages ?? []).map((message) => [message.id, message]));
           for (const message of command.legacy?.messages ?? []) if (!messages.has(message.id)) messages.set(message.id, message);
@@ -1019,6 +1022,7 @@ export class WorkspaceRegistry {
         }
         if (commandId) this.store.set('workspace-commands', commandId, { input: JSON.stringify(command) });
       });
+      if (cleared) this.publish();
     }
     const checkout = saved();
     const page = this.store.commands(conversationId, { before: command.before, after: checkout.clearedThrough, limit: 10 });

@@ -1148,4 +1148,12 @@ test('only a first local handoff from the same repository groups a worker', asyn
   assert.equal(role(remote.workerId).mode, 'direct');
   await f.registry.command({ action: 'set-orchestration-mode', repoId: 'one/app', checkout: true, orchestrationMode: 'direct', revision: '0' });
   assert.equal(role(child.workerId).mode, 'direct');
+  await f.registry.command({ action: 'set-orchestration-mode', repoId: 'one/app', checkout: true, orchestrationMode: 'orchestrator', revision: '0' });
+  assert.equal(role(child.workerId).mode, 'worker');
+  const updates: string[] = [];
+  f.registry.subscribe(() => updates.push(role(child.workerId).mode));
+  const clear = { action: 'clear-history' as const, repoId: 'one/app', checkout: true, revision: '0' };
+  await f.registry.command(clear, 'clear-main');
+  await f.registry.command(clear, 'clear-main');
+  assert.deepEqual(updates, ['direct'], 'a fresh Main conversation must not inherit the old agent’s workers');
 });
