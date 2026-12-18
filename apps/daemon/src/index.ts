@@ -3,6 +3,7 @@ import { homedir } from 'node:os';
 import { DiskWatch, diskFailure, formatSpace, freeDiskBytes, onDiskFailure } from './diskSpace.js';
 import { decodeSession } from '@lucidity/runtime';
 import { ProviderAccountStore } from './providerAccounts/store.js';
+import { workspaceAccountRoutes } from './providerAccounts/workspaceRoutes.js';
 import { ProviderAccountService, nativeAccountDriver } from './providerAccounts/service.js';
 import { ClaudeTokenVault } from './providerAccounts/claudeToken.js';
 import { createSecretStore } from './providerAccounts/secretStore.js';
@@ -688,7 +689,8 @@ async function main(): Promise<void> {
         name: 'review', description: 'Read-only review without a workspace checkpoint', argumentHint: '[instructions]', acceptsArguments: true, startsConversation: true,
       }] : commands;
     },
-    providerAccounts: command => accountService.command(command),
+    providerAccounts: command => accountService.command(command, scopes =>
+      workspaceAccountRoutes(scopes, accountStore, workspaces, listAllowlist(config))),
     providerHealth: () => ({
       claude: providers.claude.health(),
       codex: providers.codex.health(),

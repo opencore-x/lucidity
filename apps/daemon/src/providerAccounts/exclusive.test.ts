@@ -4,9 +4,14 @@ import { execFileSync } from 'node:child_process';
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { uuidv7 } from 'uuidv7';
+import { encodeSession } from '@lucidity/runtime';
 import type { ProviderAccountsRouting } from '@lucidity/shared';
+import { WorkspaceRegistry } from '../coding/workspaceRegistry.js';
+import { conversationKey, RuntimeStore } from '../runtimeStore.js';
 import { ProviderAccountStore } from './store.js';
 import { ProviderAccountService } from './service.js';
+import { workspaceAccountRoutes } from './workspaceRoutes.js';
 
 function fixture(t: TestContext) {
   const root = mkdtempSync(join(tmpdir(), 'exclusive-'));
@@ -32,6 +37,7 @@ test('exclusive Codex organization rules work both ways, survive sign-out and re
   assert.equal(reopened.selection('codex', repo).restricted, true);
   assert.throws(() => reopened.selection('claude', repo), /exclusive/);
   assert.throws(() => reopened.selection('codex', repo, 'current'), /new conversation/);
+  assert.throws(() => reopened.selection('codex', repo, ''), /new conversation/);
   for (const other of [undefined, 'github.com/flowbix/test', 'gitlab.com/flowbi/test']) {
     assert.throws(() => reopened.selection('codex', other, work.id), /only run/);
     assert.equal(reopened.selection('codex', other).account.id, 'current');
@@ -45,6 +51,60 @@ test('exclusive Codex organization rules work both ways, survive sign-out and re
   reopened.route(revision, ordinary, new Map());
   assert.deepEqual(new ProviderAccountStore(root).view().routing, ordinary);
   assert.equal(reopened.selection('codex', undefined, work.id).account.id, work.id);
+});
+
+test('Code resolves each registered checkout and its saved pin without exposing the remote or session', async t => {
+  const { root, store, work, apply } = fixture(t);
+  const repo = join(root, 'main'), linked = join(root, 'linked');
+  const git = (...args: string[]) => execFileSync('git', args, { cwd: root, stdio: 'pipe' });
+  git('init', repo);
+  git('-C', repo, '-c', 'user.email=test@example.test', '-c', 'user.name=Test', 'commit', '--no-gpg-sign', '--allow-empty', '-m', 'test');
+  git('-C', repo, 'config', 'extensions.worktreeConfig', 'true');
+  git('-C', repo, 'worktree', 'add', '--detach', linked);
+  git('-C', repo, 'config', '--worktree', 'remote.origin.url', 'https://git.example.test/personal/app');
+  git('-C', linked, 'config', '--worktree', 'remote.origin.url', 'git@github.com:FlowBI/app.git');
+  const runtime = new RuntimeStore(join(root, 'runtime.sqlite'));
+  const repoId = 'local-alias', workerId = uuidv7();
+  const allowlist = [{ id: repoId, path: repo }];
+  const registry = new WorkspaceRegistry(runtime, () => allowlist);
+  const service = new ProviderAccountService(store, {
+    async check() { return assert.fail('passive list must not contact a provider'); }, async login() { assert.fail(); },
+  });
+  t.after(() => { service.dispose(); runtime.close(); });
+  const main = { repoId }, worker = { repoId, workerId }, missing = { repoId, workerId: uuidv7() };
+  const checkout = conversationKey({ kind: 'code', repoId, mode: 'in-place' });
+  const workerRecord = { ...worker, path: linked, state: 'ready', conversationId: conversationKey({ ...worker, kind: 'code' }) };
+  runtime.set('workers', workerId, workerRecord);
+  const read = async () => (await service.command({ action: 'list', workspaces: [main, worker, missing] },
+    scopes => workspaceAccountRoutes(scopes, store, registry, allowlist))).workspaceRoutes;
+  assert.equal(await read(), undefined);
+  apply();
+  const required = { ...worker, revision: '0', state: 'exclusive', accountId: work.id };
+  assert.deepEqual(await read(), [{ ...main, revision: '0', state: 'ordinary' }, required, { ...missing, state: 'unknown' }]);
+  const resume = encodeSession({ provider: 'codex', accountId: work.id, id: 'private' });
+  runtime.set('checkout-conversations', checkout, { revision: '2', resume });
+  runtime.set('workers', workerId, { ...workerRecord, resume: 'legacy-claude' });
+  assert.deepEqual(await read(), [
+    { ...main, revision: '2', state: 'conflict', accountId: undefined },
+    { ...required, state: 'conflict' }, { ...missing, state: 'unknown' },
+  ]);
+  runtime.set('workers', workerId, { ...workerRecord, resume: encodeSession({ provider: 'codex', id: 'old' }) });
+  assert.equal((await read())?.[1]?.state, 'conflict');
+  runtime.set('workers', workerId, { ...workerRecord, resume });
+  assert.deepEqual((await read())?.[1], required);
+  git('-C', linked, 'config', '--worktree', '--unset', 'remote.origin.url');
+  assert.deepEqual((await read())?.[1], { ...worker, state: 'unknown' });
+});
+
+test('an account edit while checking a sidebar cannot mix two routing revisions', async t => {
+  const { store, work, apply } = fixture(t);
+  apply();
+  const service = new ProviderAccountService(store, { async check() { return null; }, async login() {} });
+  t.after(() => service.dispose());
+  await assert.rejects(service.command({ action: 'list', workspaces: [{ repoId: 'app' }] }, async () => {
+    store.rename('codex', work.id, 'Different');
+    return [{ repoId: 'app', revision: '0', state: 'ordinary' }];
+  }), /Accounts changed/);
 });
 
 test('conflicts and aliases fail atomically, including defaults and rules from another provider', t => {

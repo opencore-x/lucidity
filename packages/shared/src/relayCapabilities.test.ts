@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { ComputerPresenceSchema } from './computer.js';
-import { HarnessRequestSchema } from './schemas/harness.js';
+import { HarnessRequestSchema, HarnessResponseSchema } from './schemas/harness.js';
 import {
   describeRelayCapabilities, relayAcceptsKind, relayHandlesTokens, relayKeepsProviderAction,
 } from './relayCapabilities.js';
@@ -13,9 +13,27 @@ test('the relay describes what its own schemas accept', () => {
   assert.deepEqual(relay.providerAccounts.saveToken, ['accountId', 'token', 'createdAt']);
   assert.ok(relay.providerAccounts.login!.includes('method'));
   assert.deepEqual(relay.providerAccounts.loginCli, ['provider', 'accountId']);
-  assert.deepEqual(relay.providerAccounts.list, ['inspectCurrent']);
+  assert.deepEqual(relay.providerAccounts.list, ['inspectCurrent', 'workspaces']);
   assert.equal(relayHandlesTokens(relay), true);
   assert.ok(relay.configFields?.includes('modelLoadouts'));
+});
+
+test('account lists carry bounded workspace scopes and only public routing decisions', () => {
+  const id = '0190bd5e-6c3f-7abc-8def-000000000001';
+  const scope = { repoId: 'repo', workerId: id };
+  const request = { id, kind: 'provider-accounts', command: { action: 'list', workspaces: [scope] } };
+  assert.deepEqual(HarnessRequestSchema.parse(request), { ...request, senderKind: 'human' });
+  assert.equal(HarnessRequestSchema.safeParse({ ...request, command: { action: 'list', workspaces: Array(33).fill(scope) } }).success, false);
+  const route = { ...scope, revision: '0', state: 'exclusive', accountId: 'current' };
+  const response = { requestId: id, kind: 'provider-accounts', accounts: {
+    revision: 1, accounts: [], logins: [], routing: { defaults: { claude: 'current', codex: 'current' }, rules: [] },
+    workspaceRoutes: [{ ...route, path: 'private', resume: 'private' }],
+  } };
+  const parsed = HarnessResponseSchema.parse(response);
+  assert.ok(parsed.kind === 'provider-accounts');
+  assert.deepEqual(parsed.accounts.workspaceRoutes, [route]);
+  assert.equal(HarnessResponseSchema.safeParse({ ...response, accounts: { ...response.accounts,
+    workspaceRoutes: [{ ...route, accountId: undefined }] } }).success, false);
 });
 
 test('exclusive routing has a distinct relay action and cannot target a repository or Claude', () => {
@@ -52,7 +70,8 @@ test('what is not listed is not accepted, and an unlisted field is dropped witho
   // The reason fields are listed too: the relay forwards what it parsed, so an unknown field vanishes.
   const request = { id: '0190bd5e-6c3f-7abc-8def-000000000001', kind: 'provider-accounts',
     command: { action: 'login', provider: 'claude', accountId: 'current', method: 'token', later: 'field' } };
-  const parsed = HarnessRequestSchema.parse(request) as typeof request;
+  const parsed = HarnessRequestSchema.parse(request);
+  assert.ok(parsed.kind === 'provider-accounts' && parsed.command.action === 'login');
   assert.equal(parsed.command.method, 'token');
   assert.equal('later' in parsed.command, false);
 });

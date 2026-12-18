@@ -32,8 +32,19 @@ export const ProviderAccountsRoutingSchema = z.object({
   rules: z.array(ProviderAccountRuleSchema).max(200),
 });
 export type ProviderAccountsRouting = z.infer<typeof ProviderAccountsRoutingSchema>;
+const WorkspaceScope = z.object({ repoId: z.string().min(1).max(300), workerId: z.uuidv7().optional() });
+export type AccountWorkspace = z.infer<typeof WorkspaceScope>;
+const knownWorkspace = WorkspaceScope.extend({ revision: z.string().min(1) });
+// Only the computer sees the checkout path, Git remote and saved provider session.
+const WorkspaceRoute = z.discriminatedUnion('state', [
+  WorkspaceScope.extend({ state: z.literal('unknown') }),
+  knownWorkspace.extend({ state: z.literal('ordinary') }),
+  knownWorkspace.extend({ state: z.literal('exclusive'), accountId: ProviderAccountIdSchema }),
+  knownWorkspace.extend({ state: z.literal('conflict'), accountId: ProviderAccountIdSchema.optional() }),
+]);
+export type AccountWorkspaceRoute = z.infer<typeof WorkspaceRoute>;
 export const ProviderAccountCommandSchema = z.discriminatedUnion('action', [
-  z.object({ action: z.literal('list'), inspectCurrent: z.boolean().optional() }),
+  z.object({ action: z.literal('list'), inspectCurrent: z.boolean().optional(), workspaces: z.array(WorkspaceScope).max(32).optional() }),
   z.object({ action: z.literal('add'), provider, label, directory: z.string().min(1).max(2000).optional() }),
   z.object({ action: z.literal('rename'), provider, accountId: ProviderAccountIdSchema, label }),
   z.object({ action: z.literal('remove'), provider, accountId: ProviderAccountIdSchema }),
@@ -57,6 +68,7 @@ export const ProviderAccountsViewSchema = z.object({
   tokenSupported: z.boolean().optional(),
   codexCliLogin: z.literal(true).optional(),
   exclusiveSupported: z.literal(true).optional(),
+  workspaceRoutes: z.array(WorkspaceRoute).max(32).optional(),
   /** Profile folders on the computer that look signed in and are not linked yet. */
   profiles: z.array(z.object({ provider, directory: z.string().max(2000), name: z.string().max(200) })).optional(),
   logins: z.array(z.object({
