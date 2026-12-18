@@ -5,10 +5,12 @@ import { CodingProgressAlerts } from './codingProgressAlerts.js';
 import type { Context } from 'hono';
 import type { WSContext, UpgradeWebSocket } from 'hono/ws';
 import type { WebSocket as NodeWebSocket } from 'ws';
+import { z } from 'zod';
 import { RoomRegistry, type Role, type RoomStats } from './registry.js';
 import { observerMaySend } from './observerRequests.js';
 import {
   ComputerHelloSchema,
+  ComputerRuntimeSchema,
   DeviceActivitySchema,
   HarnessRequestSchema,
   ControlDeviceProfileSchema,
@@ -25,6 +27,21 @@ import { refuseSocket, relayLimits, type RelayLimits } from './limits.js';
 import { closeUpdateAccountConnections, closeUpdateConnections, sweepUpdateConnections, updateWorkState } from './updates.js';
 import { computerSetupChanging, computerSetupEpoch } from './computerSetupGate.js';
 import type { HostPrincipal } from '../lib/computerHostAuth.js';
+
+// Published clients reject a presence with more than 64 features. Accept the
+// larger daemon announcement and retain the pre-0.16 capabilities first.
+const RelayComputerHelloSchema = ComputerHelloSchema.extend({
+  runtime: ComputerRuntimeSchema.extend({ features: z.array(z.string().max(80)).max(128) }),
+});
+const legacyFeatureLimit = 64;
+const recentFeatures = new Set(['account-usage', 'attachment-peer', 'desktop-navigation']);
+
+function clientRuntime(runtime: ComputerRuntime): ComputerRuntime {
+  if (runtime.features.length <= legacyFeatureLimit) return runtime;
+  const existing = runtime.features.filter(feature => !recentFeatures.has(feature));
+  const recent = runtime.features.filter(feature => recentFeatures.has(feature));
+  return { ...runtime, features: [...existing, ...recent].slice(0, legacyFeatureLimit) };
+}
 
 /**
  * Resolves a handshake to a userId (or null to reject). The default uses the
@@ -520,14 +537,14 @@ export function createRoomHandler(
           data.length < 32_768
         ) {
           try {
-            const hello = ComputerHelloSchema.safeParse(JSON.parse(data));
+            const hello = RelayComputerHelloSchema.safeParse(JSON.parse(data));
             if (hello.success) {
               if (host && deviceId && hello.data.id !== deviceId) {
                 refuseSocket(ws, 4401, 'Computer identity changed');
                 return;
               }
               identity = { id: hello.data.id, name: hello.data.name };
-              runtimes.set(userId, hello.data.runtime);
+              runtimes.set(userId, clientRuntime(hello.data.runtime));
               runtimeComputers.set(userId, hello.data.id);
               observe(true);
               void pushPresence(userId);
