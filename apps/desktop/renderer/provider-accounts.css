@@ -113,3 +113,30 @@
 .provider-name-first p { margin: 0; }
 .provider-draft-name { width: 100%; }
 .provider-draft-cancel { margin-inline-start: auto; }
+.provider-detail-nav { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 6px 12px; }
+.provider-detail-actions .popover-trigger { border: 1px solid var(--line); }
+.provider-pending-badge { color: #e6ba87; background: var(--surface-raised); border-radius: 4px; padding: 3px 6px; font-size: 11px; }
+.provider-confirmation-panel { display: grid; gap: 7px; padding: 11px 12px; border: 1px solid var(--line); border-radius: 7px; background: var(--surface); }
+.provider-detail-section > .provider-account-actions { justify-content: flex-end; }
+.provider-assignment-form > .provider-account-actions { justify-content: flex-end; }
+.provider-field-caption, .provider-token-action strong { color: var(--text); font-size: 13px; font-weight: 550; }
+.provider-token-action > div { flex: 1 1 190px; }
+.provider-detail-section .provider-assignment-override { padding: 7px 0; border-block-start: 1px solid var(--line); }
+.provider-pending-signin[data-retry="true"] { background: transparent; border: 0; padding: 0; }
+.provider-pending-signin[data-retry="true"] .provider-inline-identity {
+  padding: 8px 10px;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 7px;
+}
+.provider-pending-signin[data-retry="true"] .provider-draft-cancel { margin-inline-start: 0; }
+.provider-pending-signin .provider-account-login { padding: 0; border: 0; background: transparent; }
+.provider-account-login .provider-login-context { margin: 0; color: var(--muted); font-size: 12px; }
+.provider-account-login > header {
+  margin-block: 8px;
+  padding: 8px 10px;
+  background: var(--canvas);
+  border: 1px solid var(--line);
+  border-radius: 5px;
+}
+.provider-account-login .provider-open-signin { display: inline-flex; align-items: center; gap: 5px; text-decoration: none; }

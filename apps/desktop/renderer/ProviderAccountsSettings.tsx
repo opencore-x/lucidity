@@ -188,6 +188,9 @@ export function ProviderAccountsSettings({ active: pageActive, computerId, compu
   const nextName = shown.length === 1 && accountLabel(shown[0]) !== 'Work' ? 'Work' : `${providerNames[provider]} account ${accounts.length + 1}`;
   const dialogAccount = dialog?.kind === 'account' ? accounts.find(account => account.id === dialog.id) : undefined;
   const hasSignedIn = accounts.some(account => account.status === 'signed-in' || !!account.identity);
+  const savedHeading = shown.some(account => hasUsableSignIn(account, now))
+    ? shown.length === 1 ? 'Connected account' : 'Connected accounts'
+    : shown.length === 1 ? 'Saved account' : 'Saved accounts';
   const renderAccount = (account: ProviderAccount, temporary = false, entry = false) => {
     const login = logins.find(item => item.accountId === account.id);
     const guided = login?.state === 'waiting';
@@ -202,6 +205,8 @@ export function ProviderAccountsSettings({ active: pageActive, computerId, compu
     const editingDraft = temporary && !draft?.id;
     const showPrimary = !guided && (!entry || !draft) && (temporary || failed || (state.tone !== 'ok' && state.tone !== 'warn'));
     const status = signedOut ? 'Signed out' : state.title;
+    const timedOut = login?.state === 'expired';
+    const avatar = <span className="provider-account-avatar" aria-hidden="true">{Array.from(label.trim())[0]?.toLocaleUpperCase() || 'A'}</span>;
     const statusBadge = <span className="provider-account-status" data-status={signedOut ? 'sign-in-needed' : statusAttr(state)}
       role="status">{status}</span>;
     const methodName = hasToken(account) ? 'Token' : account.source === 'existing' ? 'Linked profile'
@@ -238,10 +243,13 @@ export function ProviderAccountsSettings({ active: pageActive, computerId, compu
     </li>;
     return <li key={account.id} className={`provider-inline-account${entry ? ' provider-first-use' : ''}`} data-draft={temporary || undefined}>
       {!entry && <div className="provider-inline-identity">
-        {temporary ? <strong className="provider-account-copy">{label}</strong> :
+        {temporary ? <>{avatar}<div className="provider-account-copy"><strong>{label}</strong>
+          {failed && <span className="provider-account-status" data-status="sign-in-needed" role="status">
+            Signed out{timedOut && ' · Sign-in timed out.'}
+          </span>}</div></> :
           <button className="provider-account-open" aria-label={`Open ${label} details`}
             onClick={() => openError({ kind: 'account', id: account.id })}>
-            <span className="provider-account-avatar" aria-hidden="true">{Array.from(label.trim())[0]?.toLocaleUpperCase() || 'A'}</span>
+            {avatar}
             <span className="provider-account-copy">
               <span className="provider-account-id"><strong>{label}</strong>{isDefault && <span className="provider-account-default">Default</span>}</span>
               <span className="provider-account-details">
@@ -252,7 +260,7 @@ export function ProviderAccountsSettings({ active: pageActive, computerId, compu
             {statusBadge}
             <ChevronRight className="provider-account-chevron" size={14} aria-hidden="true" />
           </button>}
-        {temporary && statusBadge}
+        {temporary && !failed && statusBadge}
         {!temporary && <Popover className="provider-account-more" label={`More options for ${label}`} trigger={<MoreHorizontal size={18} aria-hidden="true" />}>
           {close => <div className="provider-account-more-options">
             {claude && !showPrimary && <button type="button" disabled={disabled || signingIn(account.id)}
@@ -268,7 +276,7 @@ export function ProviderAccountsSettings({ active: pageActive, computerId, compu
       </div>}
       {entry && !guided && !failed && !draft && <p className="provider-entry-instruction">Run the {method === 'device' ? 'ChatGPT sign-in' : method === 'token' ? 'token setup' : 'CLI sign-in'} on {computerName}.</p>}
       {state.detail && state.tone !== 'ok' && <p className="provider-account-sub">{state.detail}</p>}
-      {failed && <p className="provider-account-sub" role="status">{login.state === 'expired' ? 'Sign-in timed out.' : maskEmails(login.message)}
+      {failed && (!temporary || !timedOut) && <p className="provider-account-sub" role="status">{timedOut ? 'Sign-in timed out.' : maskEmails(login.message)}
         {recovered && ' The existing sign-in is still active.'}</p>}
       {failed && !recovered && !temporary && account.identity && <p className="provider-account-sub">Sign in with the original account. Its assignments stay in place.</p>}
       {showPrimary && loginControls}
@@ -314,7 +322,7 @@ export function ProviderAccountsSettings({ active: pageActive, computerId, compu
     {!view && connected && (error || relayBlocked) && <button className="quiet-button" disabled={busy} onClick={() => void load()}>Retry</button>}
     {view && <section className="provider-account-group" aria-label={`${providerTitles[provider]} accounts`}>
       <div className="provider-account-group-heading">
-        <h3>{firstUse ? `Sign in to ${providerTitles[provider]}` : shown.length === 1 ? 'Connected account' : 'Connected accounts'}</h3>
+        <h3>{firstUse ? `Sign in to ${providerTitles[provider]}` : savedHeading}</h3>
         <button className="quiet-button provider-refresh" type="button" aria-label="Refresh accounts" disabled={!connected || busy || refreshing}
           onClick={() => void refreshSignIns(true)}>{refreshing ? 'Refreshing…' : 'Refresh'}</button>
       </div>
@@ -331,7 +339,8 @@ export function ProviderAccountsSettings({ active: pageActive, computerId, compu
         <button className="quiet-button provider-add-trigger" type="button" disabled={disabled}
           onClick={() => beginDraft()}><Plus size={14} aria-hidden="true" />Add another account</button>
       </div>}
-      {pending && <section className="provider-pending-signin" aria-label="New account sign-in">
+      {pending && <section className="provider-pending-signin" aria-label="New account sign-in" data-retry={
+        pending.id !== 'draft' && !signingIn(pending.id) || undefined}>
         <h3>{pending.id !== 'draft' && !signingIn(pending.id) ? 'Sign-in attempt' : 'Add another account'}</h3>
         <ul>{renderAccount(pending, true)}</ul>
       </section>}

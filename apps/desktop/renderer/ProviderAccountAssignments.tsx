@@ -5,11 +5,12 @@ import { errorText } from './api';
 import { accountLabel, isVerifiedUsableAccount, providerTitles } from './providerAccountParts';
 import { assignmentLock, exclusivityConflicts, organizationOf, ruleKey, sameAccount, type AccountRule, type AccountView, type SendAccountCommand } from './ProviderAccountRouting';
 
+export type AssignmentDepth = 'nested' | 'exclusive';
 type Step = 'list' | 'add' | 'replace' | 'remove' | 'exclusiveReview' | 'exclusiveConfirm' | 'unlock';
 
 export function ProviderAccountAssignments({ account, view, disabled, exclusiveReady, canAdd, now, send, onError, onDepth }: {
   account: ProviderAccount; view: AccountView; disabled: boolean; exclusiveReady: boolean; canAdd: boolean; now: number;
-  send: SendAccountCommand; onError: (message: string) => void; onDepth: (nested: boolean) => void;
+  send: SendAccountCommand; onError: (message: string) => void; onDepth: (depth?: AssignmentDepth) => void;
 }) {
   const [step, setStep] = useState<Step>('list');
   const [scope, setScope] = useState<AccountRule['scope']>('organization');
@@ -27,7 +28,7 @@ export function ProviderAccountAssignments({ account, view, disabled, exclusiveR
     return row ? accountLabel(row) : 'Assigned account';
   };
   const display = (rule: AccountRule) => labelFor(rule.provider, rule.accountId) + ' · ' + providerTitles[rule.provider];
-  const change = (next: Step) => { setStep(next); onDepth(next !== 'list'); onError(''); };
+  const change = (next: Step) => { setStep(next); onDepth(next === 'list' ? undefined : next === 'exclusiveReview' || next === 'exclusiveConfirm' ? 'exclusive' : 'nested'); onError(''); };
   const begin = (next: Step, rule?: AccountRule) => {
     select(rule); setCleared([]); setNextDefault(''); setRevision(view.revision); change(next);
   };
@@ -67,8 +68,12 @@ export function ProviderAccountAssignments({ account, view, disabled, exclusiveR
     step === 'exclusiveConfirm' && (conflicts.length > 0 || wasDefault) ? 'exclusiveReview' : step === 'replace' ? 'add' : 'list')}>
     <ChevronLeft size={15} aria-hidden="true" />{step === 'exclusiveConfirm' && (conflicts.length > 0 || wasDefault) ? 'Assignment review' : step === 'replace' ? 'Add assignment' : 'Assignments'}</button>;
   const consequence = (rule: AccountRule) => <>
-    <p>Inside {rule.target}, only {display(rule)} can run. This covers current and future repositories and their worktrees.</p>
-    <p>{display(rule)} is blocked everywhere else. There are no repository exceptions or fallback accounts.</p>
+    <div className="provider-confirmation-panel">
+      <strong>Inside {rule.target}</strong>
+      <p>Only {display(rule)} can run. This covers current and future repositories and their worktrees.</p>
+      <strong>Outside {rule.target}</strong>
+      <p>{display(rule)} is blocked everywhere else. There are no repository exceptions or fallback accounts.</p>
+    </div>
   </>;
   const inheritedBy = (rule: AccountRule) => rules.find(item => item.scope === 'organization' &&
     item.provider === rule.provider && item.target === organizationOf(rule));
@@ -83,7 +88,8 @@ export function ProviderAccountAssignments({ account, view, disabled, exclusiveR
         <strong>{rule.target}</strong>
         <p>{rule.exclusive ? 'Organization assignment' : rule.scope === 'organization' ? 'Current and future repositories inherit this assignment.' : inheritedBy(rule)
           ? 'Overrides ' + labelFor(rule.provider, inheritedBy(rule)!.accountId) + ' from ' + organizationOf(rule) : 'Repository assignment'}</p>
-      </div>{rule.exclusive && <span className="provider-exclusive-badge"><Lock size={13} aria-hidden="true" />Exclusive</span>}</div>
+      </div>{rule.exclusive ? <span className="provider-exclusive-badge"><Lock size={13} aria-hidden="true" />Exclusive</span>
+        : <span className="provider-account-default">{rule.scope === 'organization' ? 'Organization' : inheritedBy(rule) ? 'Override' : 'Repository'}</span>}</div>
       {rule.exclusive ? <><p>Only {display(rule)} can run in this organization. It can’t run anywhere else.</p>
         <p>Applies to current and future repositories and worktrees, with no exceptions.</p>
         <button className="quiet-button" disabled={disabled || !exclusiveReady} onClick={() => begin('unlock', rule)}>Remove exclusivity</button>
@@ -96,7 +102,10 @@ export function ProviderAccountAssignments({ account, view, disabled, exclusiveR
       </div>}
       {!rule.exclusive && rule.scope === 'organization' && rules.filter(item => item.provider === rule.provider &&
         item.scope === 'repository' && organizationOf(item) === rule.target).map(item =>
-        <p key={ruleKey(item)} className="provider-assignment-override">{item.target} · Override · {labelFor(item.provider, item.accountId)}</p>)}
+        <div key={ruleKey(item)} className="provider-detail-heading provider-assignment-override">
+          <div><strong>{item.target}</strong><p>Repository override · {labelFor(item.provider, item.accountId)}</p></div>
+          <button className="quiet-button" disabled={disabled} onClick={() => begin('remove', item)}>Review</button>
+        </div>)}
     </div>)}
     {assigned.some(rule => !rule.exclusive) && <p className="provider-account-sub">Assigned work pauses if its account is unavailable. To use Claude in a repository already assigned to Codex, add a Claude assignment there too.</p>}
   </section>;
@@ -157,16 +166,21 @@ export function ProviderAccountAssignments({ account, view, disabled, exclusiveR
     </>}
     {step === 'exclusiveConfirm' && selected && <>
       <h3>Make {selected.target} exclusive?</h3>
+      {(cleared.length > 0 || chosenDefault) && <div className="provider-confirmation-panel">
+        <strong>Reviewed changes</strong>
+        {conflicts.filter(rule => cleared.includes(ruleKey(rule))).map(rule => <p key={ruleKey(rule)}>Remove {display(rule)} from {rule.target}.</p>)}
+        {chosenDefault && <p>{accountLabel(chosenDefault)} becomes the Codex default.</p>}
+      </div>}
       {consequence(selected)}
-      {cleared.length > 0 && <p>{cleared.length} conflicting {cleared.length === 1 ? 'assignment will' : 'assignments will'} be removed.</p>}
-      {chosenDefault && <p>{accountLabel(chosenDefault)} becomes the Codex default.</p>}
       <p>Pinned conversations that conflict with the new rule pause. The computer verifies {accountLabel(account)} before saving.</p>
       <div className="provider-account-actions">{cancel}<button className="primary-button" disabled={!canConfirm} onClick={confirmExclusive}>Make exclusive</button></div>
     </>}
     {step === 'unlock' && selected && <>
       <h3>Remove exclusivity for {selected.target}?</h3>
-      <p>{display(selected)} stays assigned to this organization. You can add other provider assignments and repository overrides again.</p>
-      <p>{display(selected)} can be assigned outside this organization. The default remains {labelFor('codex', defaults.codex)}.</p>
+      <div className="provider-confirmation-panel">
+        <strong>Inside {selected.target}</strong><p>{display(selected)} stays assigned to this organization. You can add other provider assignments and repository overrides again.</p>
+        <strong>Outside {selected.target}</strong><p>{display(selected)} can be assigned outside this organization. The default remains {labelFor('codex', defaults.codex)}.</p>
+      </div>
       <div className="provider-account-actions">{cancel}<button className="run-command-button" data-danger="true" disabled={locked || !exclusiveReady}
         onClick={() => void publish(rules.map(({ exclusive, ...rule }) => ruleKey(rule) === ruleKey(selected) ? rule : { ...rule, ...(exclusive ? { exclusive } : {}) }), true)}>Remove exclusivity</button></div>
     </>}
