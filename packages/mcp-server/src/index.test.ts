@@ -40,6 +40,7 @@ async function connect(
     turn?: { title?: string; summary?: string; taskSchedule?: string };
     taskRunContext?: { repoId: string; computerId: string; workerId?: string };
     agentSourceId?: string;
+    orchestrationMode?: string;
     clientName?: string;
   } = {},
 ) {
@@ -80,6 +81,7 @@ async function connect(
       LUCIDITY_TITLE_TOOLS: options.titleTools ? '1' : '',
       LUCIDITY_SUMMARY_TOOLS: options.summaryTools ? '1' : '',
       LUCIDITY_AGENT_SOURCE_ID: options.agentSourceId ?? '',
+      LUCIDITY_ORCHESTRATION_MODE: options.orchestrationMode ?? '',
       // Never let a test save note versions under the real ~/.lucidity.
       LUCIDITY_NOTE_HISTORY_DIR: join(root, '.note-history'),
     },
@@ -262,6 +264,13 @@ test('agent tools expose bounded inputs and one payload through real MCP stdio',
   assert.equal(bodies.at(-1).action, 'await');
   assert.equal(bodies.at(-1).timeoutMs, 50);
   assert.equal((await client.callTool({ name: 'await_agent_message', arguments: { request_id: requestId, timeout_ms: 50001 } })).isError, true);
+  assert.ok(!tools.some(tool => tool.name === 'checkpoint_worker'));
+  const coordinator = await connect(t, { daemonConfig: config, agentSourceId: sourceId, orchestrationMode: 'orchestrator' });
+  const checkpoint = { worker_id: requestId, repo_id: 'repo', task_id: explicit.request_id, context: 'Finish tests on feature.' };
+  assert.equal((await coordinator.client.callTool({ name: 'checkpoint_worker', arguments: { ...checkpoint, context: ' ' } })).isError, true);
+  assert.equal((await coordinator.client.callTool({ name: 'checkpoint_worker', arguments: checkpoint })).isError, undefined);
+  assert.deepEqual(bodies.at(-1), { action: 'checkpoint', sourceId, workerId: requestId, repoId: 'repo',
+    taskId: explicit.request_id, context: checkpoint.context });
   const changed = await client.callTool({ name: 'read_agent_message', arguments: { request_id: requestId, offset: 42 } });
   assert.equal(changed.isError, true); assert.doesNotMatch((changed.content as any)[0].text, /Review result/);
   const count = bodies.length;
