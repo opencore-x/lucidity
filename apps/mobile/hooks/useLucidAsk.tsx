@@ -68,8 +68,9 @@ export interface AskMessage {
   replySourceId?: string;
   /** A queue row for a message still saved on this phone. */
   outbox?: { failed?: boolean; unconfirmed?: boolean };
-  /** Legacy linked replies have no trusted sender identity in their saved payload. */
+  /** A report saved in the sender's transcript independently of the continuation turn. */
   linkedAgentReply?: boolean;
+  linkedAgentHandoffId?: string;
   agentHandoff?: import('@lucidity/shared').AgentHandoff;
   progress?: import('@lucidity/shared').CodingProgress;
   artifacts?: Artifact[];

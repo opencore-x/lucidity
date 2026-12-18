@@ -9,6 +9,7 @@ import ts from 'typescript';
 import type { ChatSurface as NativeChatSurface } from '@/components/native/lucidChat';
 import type { LucidComposerHandle } from '@/components/native/LucidComposer';
 import { codeReplyMessageId } from './codeMessageReply';
+import { agentCardContent, distinctAgentReports } from './agentMessagePresentation';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -32,7 +33,7 @@ async function mount(t: TestContext) {
     react: React,
     'react/jsx-runtime': jsx,
     'react-native': { View: 'View', Text: 'Text', Pressable: 'Pressable', Modal: 'Modal', TextInput: 'TextInput', ScrollView: 'RNScrollView',
-      useWindowDimensions: () => ({ width: 390 }) },
+      Platform: { OS: 'ios', isPad: false }, useWindowDimensions: () => ({ width: 390 }) },
     'expo-clipboard': { setStringAsync: noOp },
     '@expo/ui/swift-ui': new Proxy({
       ContextMenu: Object.assign(({ children }: React.PropsWithChildren) => children, { Items: 'MenuItems', Trigger: 'MenuTrigger' }),
@@ -47,6 +48,7 @@ async function mount(t: TestContext) {
       CodeSelectableText: () => React.createElement('Selection', { onReply: React.useContext(selectable)?.onReply }),
     },
     '@/lib/codeMessageReply': { codeReplyMessageId },
+    '@/lib/agentMessagePresentation': { agentCardContent, distinctAgentReports },
     '@/components/code/chat-attachments': { ChatAttachments: 'ChatAttachments' },
     '@/components/code/CodeReplyReference': { SentCodeReplyReference: 'SentCodeReplyReference' },
     './lucidChatShared': { FAB_DIAMETER: 48, TRANSCRIPT_INSET: 16, useCodeColumn: () => ({ gutter: 0 }) },
