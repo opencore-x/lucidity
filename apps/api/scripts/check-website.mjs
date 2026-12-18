@@ -233,15 +233,23 @@ return Response.json(scenario==='empty'?[]:[{id:'demo',name:'Studio Mac',created
         false,
       );
       await ev(
-        'document.querySelector("#email").value="preview@example.com";document.querySelector("#preview-form").requestSubmit()',
+        'document.querySelector("#email").checkValidity()',
+      );
+      assert.equal(await ev('document.querySelector("#email").getAttribute("aria-invalid")'), 'true');
+      await ev(
+        'document.querySelector("#email").value="preview@example.com";document.querySelector("#email").dispatchEvent(new Event("input"));document.querySelector("#preview-form").requestSubmit()',
       );
       assert.equal(
-        await ev('document.querySelector("#form-status").textContent'),
+        await ev('document.querySelector("legend").textContent'),
         'Choose at least one device to preview.',
       );
+      if (name === 'early-access') {
+        assert.equal(await ev('document.querySelector("fieldset").getAttribute("aria-invalid")'), 'true');
+        await shot('public-preview-validation');
+      }
       failSignup = true;
       await ev(
-        'document.querySelector("input[name=willingToTest]").checked=true;document.querySelector("input[value=iOS]").checked=true;document.querySelector("input[value=Android]").checked=true;document.querySelector("#preview-form").requestSubmit()',
+        'document.querySelector("input[name=willingToTest]").checked=true;document.querySelector("input[value=iOS]").click();document.querySelector("input[value=Android]").click();document.querySelector("#preview-form").requestSubmit()',
       );
       assert.equal(
         await ev('document.querySelector("#preview-form button").disabled'),
@@ -258,6 +266,11 @@ return Response.json(scenario==='empty'?[]:[{id:'demo',name:'Studio Mac',created
         await ev('document.querySelector("#email").value'),
         'preview@example.com',
       );
+      assert.equal(await ev('document.querySelector("#preview-form button").textContent'), 'Try again');
+      if (name === 'early-access') {
+        assert.equal(await ev('document.querySelector("#confirmation").hidden'), true);
+        await shot('public-preview-retry');
+      }
       failSignup = false;
       await ev('document.querySelector("#preview-form").requestSubmit()');
       await until(() =>
@@ -275,10 +288,17 @@ return Response.json(scenario==='empty'?[]:[{id:'demo',name:'Studio Mac',created
         willingToTest: true,
       });
       assert.equal(await ev('document.querySelector("#email").value'), '');
+      if (name === 'early-access') {
+        assert.equal(await ev('document.activeElement.textContent'), 'You’re on the list.');
+        assert.equal(await ev('document.querySelector("#confirmed-devices").textContent'), 'iPhone and Android');
+        assert.equal(await ev('document.querySelector("#confirmed-email").textContent'), 'preview@example.com');
+        assert.equal(await ev('document.querySelector("#signup").hidden'), true);
+        await shot('public-preview-confirmation');
+      }
       assert.deepEqual(await ev('__violations'), [], 'Signup CSP');
     }
     if (name === 'about') {
-      assert.equal(await ev('document.querySelector("header a.button").textContent'), 'Join Mobile Preview');
+      assert.equal(await ev('document.querySelector("header a.button").textContent.trim()'), 'Join Mobile Preview');
       assert.equal(await ev('document.querySelector("header a.button").getAttribute("href")'), '/early-access');
       for (const width of [320, 390, 768, 1440]) {
         await call('Emulation.setDeviceMetricsOverride', {
@@ -287,6 +307,21 @@ return Response.json(scenario==='empty'?[]:[{id:'demo',name:'Studio Mac',created
           deviceScaleFactor: 1,
           mobile: false,
         });
+        await ev('document.querySelector(".tour input:checked").focus({preventScroll:true})');
+        await call('Input.dispatchKeyEvent', { type: 'keyDown', key: 'ArrowRight', code: 'ArrowRight', windowsVirtualKeyCode: 39 });
+        await call('Input.dispatchKeyEvent', { type: 'keyUp', key: 'ArrowRight', code: 'ArrowRight', windowsVirtualKeyCode: 39 });
+        assert.equal(await ev('document.activeElement.value'), 'build');
+        const tourHeight = await ev('document.querySelector(".tour").offsetHeight');
+        for (const step of ['build', 'review', 'plan']) {
+          await ev(`document.querySelector('.tour input[value="${step}"]').click()`);
+          assert.deepEqual(
+            await ev('[...document.querySelectorAll(".tour article")].filter(a => getComputedStyle(a).visibility === "visible").map(a => a.id)'),
+            [step],
+          );
+          assert.equal(await ev('document.querySelector(".tour").scrollWidth <= document.querySelector(".tour").clientWidth'), true, `${step} overflow at ${width}`);
+          assert.equal(await ev('document.querySelector(".tour").offsetHeight'), tourHeight);
+          if (width === 390 && step !== 'plan') await shot('public-tour-' + step);
+        }
         assert.equal(
           await ev(
             'document.querySelector(".product-capture img").getBoundingClientRect().right <= innerWidth',
