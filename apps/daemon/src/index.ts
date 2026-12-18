@@ -65,6 +65,7 @@ import { once } from 'node:events';
 import { LucidRepositoryWorker } from './coding/lucidRouting.js';
 import { computerId } from './room/computer.js';
 import { startLucidInvocations } from './lucidInvocations.js';
+import { repositoryId } from './automations/routing.js';
 import { AutomationStore } from './automations/store.js';
 import { AutomationService } from './automations/service.js';
 import { SavedWorkflow } from './automations/workflow.js';
@@ -377,12 +378,14 @@ async function main(): Promise<void> {
   turnLogs.prune();
   const automationStore = new AutomationStore(join(CONFIG_DIR, 'automations'), turnLogs.runtime);
   const designer = createDeckDesigner({
+    policy: repositoryPolicy,
     config,
     directory: CONFIG_DIR,
     store: automationStore,
     providers,
   });
   const agentAutomation = createAgentAutomation({
+    policy: repositoryPolicy,
     config,
     directory: CONFIG_DIR,
     store: automationStore,
@@ -405,6 +408,10 @@ async function main(): Promise<void> {
     store: automationStore,
     resumable: (job) => job.id === 'builtin:briefing',
     validateRepo: designer.validateRepo,
+    repositoryOrigin: input => {
+      const id = repositoryId(input);
+      return id ? repositoryPolicy.origin(resolveRepo(id, listAllowlist(config))?.root) : undefined;
+    },
     saveGuidance: designer.saveGuidance,
     connections: designer.connections,
     scheduledWork: () => config.scheduledWork !== false,

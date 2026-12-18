@@ -49,6 +49,7 @@ export interface AutomationServiceDeps {
     signal: AbortSignal,
   ) => Promise<Partial<AutomationRun>>;
   validateRepo: (id: string) => void;
+  repositoryOrigin?: (input: AutomationInput) => string | undefined;
   saveGuidance: (run: AutomationRun) => Promise<string | void>;
   validateInput?: (input: AutomationInput) => void;
   computerName?: string;
@@ -191,8 +192,16 @@ export class AutomationService {
     if (!job) throw new Error('Automation not found');
     return job;
   }
-  private saveJob(job: AutomationJob) {
-    this.deps.store.saveJob({ ...job, updatedAt: this.now().toISOString() });
+  private saveJob(job: AutomationJob, bindRepository = false) {
+    const store = this.deps.store;
+    const origin = bindRepository && job.input ? this.deps.repositoryOrigin?.(job.input) : undefined;
+    store.runtime.transaction(() => {
+      store.saveJob({ ...job, updatedAt: this.now().toISOString() });
+      if (bindRepository) {
+        if (origin) store.runtime.set('automation-job-origin', job.id, origin);
+        else store.runtime.delete('automation-job-origin', job.id);
+      }
+    });
     this.deps.changed?.();
   }
   private assertIdle(jobId: string) {
@@ -251,7 +260,7 @@ export class AutomationService {
         ),
         createdAt: previous?.createdAt ?? now,
         updatedAt: now,
-      });
+      }, true);
     } else if (command.action === 'enable' || command.action === 'schedule') {
       const job = this.job(command.jobId);
       if (command.action === 'schedule') {

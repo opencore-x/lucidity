@@ -47,11 +47,11 @@ export function summarizeIssues(issues: GhIssue[]): string {
  * The daemon reads issues itself, so an automation gets them without its sandbox gaining the
  * network or GitHub credentials. A failure stops the run rather than reading as "no issues".
  */
-export async function readGitHubIssues(root: string, signal?: AbortSignal): Promise<string> {
+export async function readGitHubIssues(root: string, signal?: AbortSignal, origin?: string): Promise<string> {
   try {
     const { stdout } = await exec(
       'gh',
-      ['issue', 'list', '--state', 'open', '--limit', String(MAX_ISSUES), '--json', 'number,title,body,url,updatedAt,labels,comments'],
+      ['issue', 'list', ...(origin ? ['--repo', origin] : []), '--state', 'open', '--limit', String(MAX_ISSUES), '--json', 'number,title,body,url,updatedAt,labels,comments'],
       { cwd: root, env: { ...process.env, PATH: GH_PATH }, maxBuffer: 32 * 1024 * 1024, timeout: 60_000, signal },
     );
     return summarizeIssues(JSON.parse(stdout) as GhIssue[]);
