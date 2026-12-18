@@ -12,6 +12,7 @@ export function ComposerToolButton({ hint, ...props }: Props) {
   const hide = () => setAnchor(undefined);
   const visible = !!anchor && !props['aria-expanded'] && !props['aria-busy'];
   const below = anchor && anchor.top < 88;
+  const margin = Math.min(132, window.innerWidth / 2);
   return <>
     <button {...props} type="button" aria-describedby={visible ? id : undefined}
       onMouseEnter={event => show(event.currentTarget)} onMouseLeave={hide}
@@ -20,7 +21,8 @@ export function ComposerToolButton({ hint, ...props }: Props) {
       onClick={event => { hide(); props.onClick?.(event); }} />
     {visible && createPortal(
       <div id={id} role="tooltip" className="queue-control-tooltip" data-below={below || undefined}
-        style={{ left: Math.max(8, Math.min(window.innerWidth - 256, anchor.left)), top: below ? anchor.bottom + 8 : anchor.top - 8 }}>
+        style={{ left: Math.max(margin, Math.min(window.innerWidth - margin, anchor.left + anchor.width / 2)),
+          translate: '-50% 0', top: below ? anchor.bottom + 8 : anchor.top - 8 }}>
         {hint ?? props['aria-label']}
       </div>, document.body)}
   </>;

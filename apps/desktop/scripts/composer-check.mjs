@@ -382,6 +382,11 @@ try {
     await checkStopControl();
     break fixture;
   }
+  if (process.argv.includes('--fast-mode-only')) {
+    const { checkFastMode } = await import('./fast-mode-check.mjs');
+    await checkFastMode({ connection, workbench, modelRequests, sent, call, evaluate, replaceDraft, until, output });
+    break fixture;
+  }
   if (process.argv.includes('--account-usage-only')) {
     const { checkAccountUsage } = await import('./account-usage-check.mjs');
     await checkAccountUsage({ connection, workbench, accountReads, call, evaluate, replaceDraft, until, output });

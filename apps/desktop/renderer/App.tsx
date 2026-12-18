@@ -86,6 +86,7 @@ import { ChatColumnInput } from './ChatColumnInput';
 import { chatColumnWidth } from '../src/chatColumn';
 import { ComposerFrame } from './ComposerFrame';
 import { useChatColumn } from './useChatColumn';
+import { ComposerFast, useComposerFast } from './ComposerFast';
 import { ComposerModel } from './ComposerModel';
 import { ComposerMcp } from './ComposerMcp';
 import { ComposerOrchestration } from './ComposerOrchestration';
@@ -446,6 +447,7 @@ export function App({ accountId, computerId, connection, active = true, modeSwit
   const selectedWorkspace = cached ? ui.activeWorkspace ?? savedSnapshot?.activeId : snapshot?.activeId;
   const ws = sidebarWorkspaces.find(w => w.id === selectedWorkspace) || sidebarWorkspaces.find(w => w.opened !== false);
   const wsId = ws?.id;
+  const fast = useComposerFast(active && !cached ? ws : undefined, sidebarWorkspaces);
   const accountBlocked = !!ws?.exclusiveAccount && ws.exclusiveAccount.state !== 'ready';
   const canCompose = !accountBlocked && ((!away && !!ws?.canSend) || (!cached && !!ws?.canQueue));
   const desktopNavigation = ready && snapshot?.desktopNavigation?.accountId === accountId
@@ -983,7 +985,7 @@ export function App({ accountId, computerId, connection, active = true, modeSwit
           attachedItems = attachedItems.map(item => item.id === ready.id ? ready : item);
         } else if (isUploadedDocument(file)) uploadedFiles.push(file);
       }
-      const input = { workspaceId: id, text: sentText, replyTo: tag?.source,
+      const input = { workspaceId: id, text: sentText, replyTo: tag?.source, ...fast.input,
         files: sentFiles.filter(isInlineDocument).map(({ name, mediaType, dataBase64 }) => ({ name, mediaType, dataBase64 })),
         uploadedFiles,
         images: attachedImages.map(({ name, mediaType, dataBase64 }) => ({ name, mediaType, dataBase64 })) };
@@ -1764,6 +1766,7 @@ export function App({ accountId, computerId, connection, active = true, modeSwit
                           ? <AccountPin account={ws.exclusiveAccount} onModels={() => setModal({ workspaceId: ws.id, refresh: false })} />
                           : <ComposerModel workspace={ws} onClick={() => setModal({ workspaceId: ws.id, refresh: false })} />}
                         {active && <ComposerMcp key={`${ws.id}:${ws.provider}`} workspaceId={ws.id} provider={ws.provider} scope={ws.mcpScope} inventory={ws.mcp} />}
+                        {fast.option && <ComposerFast provider={fast.option.provider} enabled={!!fast.input.fastMode} toggle={fast.toggle} />}
                         {active && snapshot?.usage && <ComposerUsage key={`${ws.id}:${snapshot.usage.scope}`} usage={snapshot.usage} settings={() => setModal('accounts')} />}
                         <div className="spacer" />
                         <div className="composer-send-actions">

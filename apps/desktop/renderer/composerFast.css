@@ -1,0 +1,13 @@
+.composer-actions:has(.composer-fast-trigger) {
+  flex-wrap: wrap;
+  column-gap: 6px;
+  row-gap: 4px;
+}
+.composer-actions:has(.composer-fast-trigger) > .mode-button { flex-shrink: 1; }
+.composer-actions .composer-fast-trigger { flex: none; }
+.composer-actions .composer-fast-trigger[aria-pressed="true"] {
+  background: #459aff1f;
+  color: #78baff;
+}
+.composer-actions .composer-fast-trigger[aria-pressed="true"]:hover { background: #459aff33; }
+.composer-actions .composer-fast-trigger:focus-visible { outline: 2px solid var(--text); outline-offset: 1px; }

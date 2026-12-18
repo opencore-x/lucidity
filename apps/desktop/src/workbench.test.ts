@@ -52,6 +52,7 @@ async function fixture(navigation = false, imagePreviews = false, resume = 'cano
   const providers: Record<'claude' | 'codex', ProviderHealth> = {
     claude: { auth: 'authenticated', allowance: 'unknown' }, codex: { auth: 'authenticated', allowance: 'unknown' },
   };
+  let fastSupported: boolean | undefined;
   let modelCheck: ((provider: 'claude' | 'codex', finish: (error?: string, publish?: boolean, responseProvider?: 'claude' | 'codex') => void) => void) | undefined;
   let accountUsageCheck: ((query: unknown, finish: (result: unknown) => void) => void) | undefined;
   let usageCheck: ((provider: AiUsage['provider'], finish: (usage: AiUsage) => void) => void) | undefined;
@@ -135,7 +136,8 @@ async function fixture(navigation = false, imagePreviews = false, resume = 'cano
           if (error) { reply({ type: 'error', message: error }); return; }
           providers[request.provider as 'claude' | 'codex'] = { auth: 'authenticated', allowance: 'unknown' };
           if (publish) broadcast(presence(false));
-          reply({ kind: 'models', provider: responseProvider, models: [{ id: responseProvider === 'claude' ? 'opus' : 'gpt-fixture', label: 'Fixture model', efforts: ['high'], isDefault: true, defaultEffort: 'high' }] });
+          reply({ kind: 'models', provider: responseProvider, models: [{ ...(fastSupported !== undefined && { supportsFastMode: fastSupported, resolvedId: 'opus-concrete' }),
+            id: responseProvider === 'claude' ? 'opus' : 'gpt-fixture', label: 'Fixture model', efforts: ['high'], isDefault: true, defaultEffort: 'high' }] });
         };
         if (modelCheck) modelCheck(request.provider, finish); else finish();
       }
@@ -314,6 +316,7 @@ async function fixture(navigation = false, imagePreviews = false, resume = 'cano
     workspaceUpdate: (snapshot: WorkspaceSnapshot) => broadcast({ kind: 'workspace-update', computerId: computer, snapshot }),
     repositoriesChanged: () => broadcast({ kind: 'repos', repos: [] }),
     setProviderHealth: (provider: 'claude' | 'codex', health: ProviderHealth) => { providers[provider] = health; broadcast(presence(false)); },
+    supportFast: (value: boolean) => { fastSupported = value; },
     onModelCheck: (check: typeof modelCheck) => { modelCheck = check; },
     onAccountUsage: (check: typeof accountUsageCheck) => { accountUsageCheck = check; broadcast(presence()); },
     onUsageCheck: (check: typeof usageCheck) => { usageCheck = check; broadcast(presence()); },
@@ -1553,6 +1556,63 @@ test('model discovery rejects catalogs from a different provider', async () => {
     f.onModelCheck(undefined);
     const models = await d.workbench.call('providerModels', input) as { id: string }[];
     assert.deepEqual(models.map(model => model.id), ['gpt-fixture']);
+  } finally { await f.close(); }
+});
+
+for (const durable of [false, true]) test(`Fast mode checks the catalog and binds only the selected turn (durable=${durable})`, async () => {
+  const f = await fixture(true, false, 'canonical-phone-session', false, durable);
+  const store = new MemoryDeliveryStore();
+  try {
+    const d = f.desktop('owner', undefined, undefined, store);
+    await until(() => !!d.current() && d.current().model === 'opus');
+    d.client.takeControl(); await until(() => !!d.current().canSend);
+    const workspaceId = d.current().id;
+    const discover = () => d.workbench.call('providerModels', { workspaceId, provider: 'claude', refresh: true });
+    const send = (fastMode?: unknown) => d.workbench.call('send', { workspaceId, text: 'Follow up', fastMode });
+    const sends = () => f.requests.filter(r => r.kind === 'code');
+    await discover();
+    assert.equal(d.current().fastOption, undefined);
+    f.supportFast(false);
+    await discover();
+    assert.equal(d.current().fastOption, undefined);
+    f.supportFast(true);
+    await discover();
+    const exact = { provider: 'claude', model: 'opus-concrete' };
+    await assert.rejects(send({ ...exact, scope: 'stale' }), /Fast mode changed/);
+    await send();
+    await until(() => !!d.current().hasActiveTurn && !!d.current().canSend);
+    assert.equal('fastMode' in sends()[0]!, false);
+    if (!('fastMode' in CodeRequestSchema.shape)) {
+      assert.equal(d.current().fastOption, undefined, 'older desktop protocol must not offer Fast');
+      return;
+    }
+    const first = d.current().fastOption;
+    assert.ok(first);
+    await assert.rejects(send({ ...first, model: 'opus' }), /Fast mode changed/);
+    await assert.rejects(send({ ...first, provider: 'codex' }), /Fast mode changed/);
+    d.workbench.invalidateModelCatalogs();
+    await discover();
+    await assert.rejects(send(first), /Fast mode changed/);
+    if (durable) f.holdAcceptance();
+    await send(d.current().fastOption);
+    await until(() => sends().length >= 2);
+    const queued = sends()[1]!;
+    assert.deepEqual(queued.fastMode, exact);
+    assert.equal(queued.queue, true);
+    if (!durable) return;
+    const saved = await store.list(JSON.stringify(['owner', 'host-one']));
+    const persisted = saved.find(item => item.request.id === queued.id)?.request;
+    assert.ok(persisted && 'fastMode' in persisted);
+    assert.deepEqual(persisted.fastMode, exact);
+    d.workbench.close(); d.client.close();
+    f.supportFast(false);
+    const reopened = f.desktop('owner', undefined, undefined, store);
+    await until(() => !!reopened.current()?.queue.some(q => q.id === queued.id));
+    assert.equal(reopened.current().fastOption, undefined);
+    f.resumeAcceptance(); reopened.client.takeControl();
+    await until(() => f.runs.has(String(queued.id)));
+    assert.equal(sends().at(-1)?.id, queued.id);
+    assert.deepEqual(sends().at(-1)?.fastMode, exact);
   } finally { await f.close(); }
 });
 
@@ -3707,6 +3767,28 @@ test('an archiving worktree is not polled and its refusals never become notices'
     await archive;
     assert.equal(reads, 0, 'no editor reads while the archive runs');
     assert.deepEqual(d.events.filter(event => event.type === 'hostError'), []);
+  } finally { await f.close(); }
+});
+
+test('Fast mode cannot cross from Main into a worktree with the same model', async () => {
+  const f = await fixture(true);
+  try {
+    const d = f.desktop();
+    await until(() => d.current()?.model === 'opus');
+    d.client.takeControl(); await until(() => !!d.current().canSend);
+    const workspaceId = d.current().id;
+    f.supportFast(true);
+    await d.workbench.call('providerModels', { workspaceId, provider: 'claude' });
+    const fastMode = d.current().fastOption;
+    if (!('fastMode' in CodeRequestSchema.shape)) return assert.equal(fastMode, undefined);
+    assert.ok(fastMode);
+    const { activeId } = await d.workbench.call('newTask', { workspaceId }) as Snapshot;
+    await d.workbench.call('providerModels', { workspaceId: activeId, provider: 'claude' });
+    const worker = d.workbench.snapshot.workspaces.find(ws => ws.id === activeId);
+    assert.ok(worker?.fastOption);
+    assert.notEqual(worker.fastOption.scope, fastMode.scope);
+    await assert.rejects(d.workbench.call('send', { workspaceId: activeId, text: 'Follow up', fastMode }), /Fast mode changed/);
+    assert.equal(f.requests.some(r => r.kind === 'code'), false);
   } finally { await f.close(); }
 });
 

@@ -91,7 +91,13 @@ export interface QueuedPrompt {
   text: string;
   pending?: boolean;
 }
+/** The scope binds a composer choice to the current account and workspace. It never leaves desktop. */
+export interface FastChoice { provider: Provider; model: string; scope: string }
+
 export interface Workspace {
+  modelScope?: string;
+  selectedModel?: AgentModelOption;
+  fastOption?: FastChoice;
   planRevision?: number;
   id: string;
   orchestrationMode?: 'orchestrator' | 'direct' | 'worker';
@@ -351,8 +357,8 @@ export interface Requests extends ChatRequests, TaskRequests, NotesRequests, Com
   };
   pastedText: { input: { workspaceId: string; requestId: string; index: number; offset?: number; limit?: number }; output: { text: string; nextOffset?: number } };
   messageImage: { input: { workspaceId: string; requestId: string; steeringId?: string; index: number }; output: string };
-  send: { input: { workspaceId: string; text: string; replyTo?: ConversationSource; images?: HarnessImage[]; files?: HarnessFile[]; uploadedFiles?: import('./documentTypes.js').UploadedDocument[] }; output: Snapshot };
-  steer: { input: { workspaceId: string; text: string; images?: HarnessImage[]; files?: HarnessFile[]; uploadedFiles?: import('./documentTypes.js').UploadedDocument[]; queueIfUnavailable?: boolean }; output: Snapshot };
+  send: { input: { workspaceId: string; text: string; fastMode?: FastChoice; replyTo?: ConversationSource; images?: HarnessImage[]; files?: HarnessFile[]; uploadedFiles?: import('./documentTypes.js').UploadedDocument[] }; output: Snapshot };
+  steer: { input: { workspaceId: string; text: string; fastMode?: FastChoice; images?: HarnessImage[]; files?: HarnessFile[]; uploadedFiles?: import('./documentTypes.js').UploadedDocument[]; queueIfUnavailable?: boolean }; output: Snapshot };
   stop: { input: { workspaceId: string }; output: Snapshot };
   approve: {
     input: { workspaceId: string; approvalId: string; allow: boolean };
