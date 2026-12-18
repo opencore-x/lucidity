@@ -27,6 +27,28 @@ export function insertConversationOverlays(messages: Message[], overlays: Messag
   return result.concat(ordered.slice(next));
 }
 
+/** Remember daemon admission order across overlapping head and older pages. */
+export function mergeHistoryOrder(known: readonly string[], page: readonly string[], before?: string): readonly string[] {
+  const positions = new Map(page.map((id, index) => [id, index]));
+  const merged: string[] = [];
+  let next = 0;
+  for (const id of known) {
+    const index = positions.get(id);
+    if (index !== undefined) {
+      if (index >= next) merged.push(...page.slice(next, index + 1));
+      next = Math.max(next, index + 1);
+    } else {
+      if (id === before) {
+        merged.push(...page.slice(next));
+        next = page.length;
+      }
+      merged.push(id);
+    }
+  }
+  merged.push(...page.slice(next));
+  return merged.length === known.length && merged.every((id, index) => id === known[index]) ? known : merged;
+}
+
 /** The status belongs to the running reply, but must sit after any newer transcript entries. */
 export function liveTranscriptActivity(messages: readonly Message[]) {
   for (let index = messages.length - 1; index >= 0; index--) {
@@ -40,11 +62,11 @@ export function liveTranscriptActivity(messages: readonly Message[]) {
  * on every snapshot. The caller may append local delivery/shell messages. */
 export function createConversationProjector(workspaceId: string) {
   let previous: { runs: ConversationRun[]; legacy: WorkspaceSnapshot['legacyMessages']; fallback: Provider;
-    view: ReturnType<typeof conversationView> } | undefined;
-  return (runs: ConversationRun[], legacy: WorkspaceSnapshot['legacyMessages'], fallback: Provider) => {
-    if (!previous || previous.legacy !== legacy || previous.fallback !== fallback ||
+    historyOrder?: readonly string[]; view: ReturnType<typeof conversationView> } | undefined;
+  return (runs: ConversationRun[], legacy: WorkspaceSnapshot['legacyMessages'], fallback: Provider, historyOrder?: readonly string[]) => {
+    if (!previous || previous.legacy !== legacy || previous.fallback !== fallback || previous.historyOrder !== historyOrder ||
       previous.runs.length !== runs.length || runs.some((run, i) => run !== previous!.runs[i])) {
-      previous = { runs, legacy, fallback, view: conversationView(workspaceId, runs, legacy, fallback) };
+      previous = { runs, legacy, fallback, historyOrder, view: conversationView(workspaceId, runs, legacy, fallback, historyOrder) };
     }
     const view = previous.view;
     return { ...view, messages: [...view.messages], queue: [...view.queue], approvals: [...view.approvals] };
@@ -58,7 +80,7 @@ export function mergeRun(previous: ConversationRun | undefined, incoming: Conver
     const old = frames.get(Number(frame.seq));
     const tombstone = old?.type === 'attachment' ? ChatAttachmentSchema.safeParse(old.attachment) : undefined;
     if (tombstone?.success && tombstone.data.deleted && frame.type === 'attachment') continue;
-    frames.set(Number(frame.seq), frame);
+    frames.set(Number(frame.seq), old && frame.at === undefined && typeof old.at === 'number' ? { ...frame, at: old.at } : frame);
   }
   const ordered = [...frames.entries()].sort(([a], [b]) => a - b).map(([, frame]) => frame);
   const instructions = new Map((previous?.steering ?? []).map(item => [item.id, item]));
@@ -97,16 +119,21 @@ function timestamp(id: string): number | undefined {
 }
 
 // An agent can reserve a request ID well before sending its message.
+function receiptTime(run: ConversationRun): number | undefined {
+  const accepted = run.frames.find(frame => frame.type === 'accepted');
+  return typeof accepted?.at === 'number' && Number.isSafeInteger(accepted.at) ? accepted.at : undefined;
+}
+
 function admittedAt(run: ConversationRun): number | undefined {
-  const first = run.frames[0];
-  if (first?.type === 'accepted' && typeof first.at === 'number' && Number.isSafeInteger(first.at)) return first.at;
-  return timestamp(run.requestId);
+  return receiptTime(run) ?? timestamp(run.requestId);
+}
+
+function queuedSteeringReceipt(run: ConversationRun | undefined) {
+  return run?.frames.find(frame => frame.type === 'cancelled' && frame.queueAction === 'steer');
 }
 
 export function compareConversationRuns(a: ConversationRun, b: ConversationRun): number {
-  const left = admittedAt(a), right = admittedAt(b);
-  if (left !== undefined && right !== undefined && left !== right) return left - right;
-  return a.requestId.localeCompare(b.requestId);
+  return (admittedAt(a) ?? 0) - (admittedAt(b) ?? 0) || a.requestId.localeCompare(b.requestId);
 }
 
 function lineChanges(value: unknown): Message['changes'] {
@@ -119,7 +146,8 @@ function lineChanges(value: unknown): Message['changes'] {
 
 /** Render durable history and live events identically. The daemon owns the
  * conversation; this projection contains no executor or executable queue. */
-export function conversationView(workspaceId: string, runs: ConversationRun[], legacy: WorkspaceSnapshot['legacyMessages'] = [], fallback: Provider = 'claude') {
+export function conversationView(workspaceId: string, runs: ConversationRun[], legacy: WorkspaceSnapshot['legacyMessages'] = [], fallback: Provider = 'claude',
+  historyOrder: readonly string[] = []) {
   const messages: Message[] = legacy.map((message) => ({ id: message.id,
     role: message.role === 'lucid' ? 'assistant' : message.role, text: message.text, canReply: message.role !== 'notice' && !!message.text.trim(),
     changes: message.role === 'lucid' ? lineChanges(message.changes) : undefined,
@@ -127,6 +155,9 @@ export function conversationView(workspaceId: string, runs: ConversationRun[], l
     at: typeof message.at === 'number' ? message.at : undefined }));
   const queue: QueuedPrompt[] = [], approvals: Approval[] = [];
   const linkedCompletions: Message[] = [];
+  const transcript: { id: string; at?: number; pending: boolean; messages: Message[] }[] = [];
+  const ranks = new Map(historyOrder.map((id, index) => [id, index]));
+  const comparePosition = (a: string, b: string) => (ranks.get(a) ?? Infinity) - (ranks.get(b) ?? Infinity) || a.localeCompare(b);
   let status: TurnStatus = 'idle', error: string | undefined, activity: string | undefined;
   let providerTurnFailed = false;
   let completedTurnId: string | undefined, hasWaitingTurn = false;
@@ -134,7 +165,7 @@ export function conversationView(workspaceId: string, runs: ConversationRun[], l
   let batch: BatchView | undefined;
   const anchored = new Set(runs.flatMap(run => (run.steering ?? []).map(item => item.id)));
   const runsById = new Map(runs.map(run => [run.requestId, run]));
-  for (const run of [...runs].sort(compareConversationRuns)) {
+  for (const run of [...runs].sort((a, b) => (admittedAt(a) ?? 0) - (admittedAt(b) ?? 0) || comparePosition(a.requestId, b.requestId))) {
     const at = admittedAt(run);
     if (run.linkedCompletion) {
       const text = run.frames.at(-1)?.text;
@@ -148,11 +179,15 @@ export function conversationView(workspaceId: string, runs: ConversationRun[], l
       }
       continue;
     }
+    // The parent owns the transcript entry as soon as its steering appears.
+    // A stale queue page may still show the original turn waiting for work.
+    if (anchored.has(run.requestId)) continue;
     let text = '', state: 'queued' | 'running' | 'done' | 'failed' | 'cancelled' = 'queued';
     let failure: string | undefined, progress: string | undefined, blocked = false, paused = false, runBatch: BatchView | undefined;
     let failureInfo: Message['failure'];
     let providerError = false;
     let timing: import('@lucidity/shared').TurnTiming = {};
+    let firstStartedAt: number | undefined;
     let compacting = false;
     let retry: ProviderRetry | undefined;
     let changes: Message['changes'];
@@ -171,11 +206,13 @@ export function conversationView(workspaceId: string, runs: ConversationRun[], l
       while (nextInstruction < instructions.length && (instructions[nextInstruction].afterSeq ?? fallbackSeq) < seq) {
         const instruction = instructions[nextInstruction++];
         const agentHandoff = instruction.agentHandoff ?? runsById.get(instruction.id)?.agentHandoff;
+        const queuedAt = queuedSteeringReceipt(runsById.get(instruction.id))?.at;
         if (text || tools.length || attachments.length || decisions.length) segments.push({ id: `${run.requestId}:before:${instruction.id}`, role: 'assistant',
           text, tools, ...(attachments.length ? { attachments, attachmentRequestId: run.requestId } : {}), ...(decisions.length ? { decisions } : {}), provider, at, live: false, canReply: run.terminated && !!text.trim() });
         segments.push({ id: `${instruction.id}:user`, role: 'user', canReply: run.terminated,
           ...userContent(instruction, run.requestId, instruction.id),
-          ...(agentHandoff ? { text: agentHandoff.message, agentHandoff, steered: true } : {}), at: timestamp(instruction.id) });
+          ...(agentHandoff ? { text: agentHandoff.message, agentHandoff, steered: true } : {}),
+          at: typeof queuedAt === 'number' && Number.isSafeInteger(queuedAt) ? queuedAt : timestamp(instruction.id) });
         text = ''; tools = []; attachments = []; decisions = [];
       }
     };
@@ -186,6 +223,7 @@ export function conversationView(workspaceId: string, runs: ConversationRun[], l
         provider = sessionProvider(resume) ?? provider;
       }
       timing = applyTurnTiming(timing, frame);
+      firstStartedAt ??= timing.startedAt;
       // The provider is retrying until something else happens. Bookkeeping frames don't end it.
       if (frame.type === 'retry') retry = providerRetryFromFrame(frame);
       else if (!['queue_state', 'coding_progress', 'accepted', 'session'].includes(String(frame.type))) retry = undefined;
@@ -243,27 +281,36 @@ export function conversationView(workspaceId: string, runs: ConversationRun[], l
     if (run.terminated && (state === 'queued' || state === 'running')) {
       state = 'failed'; failure = 'This turn ended without a saved result. Review its work before continuing.';
     }
-    if (queueAction === 'cancel' || (queueAction === 'steer' && anchored.has(run.requestId))) continue;
-    if (run.handoff) messages.push({ id: `${run.requestId}:handoff`, role: 'notice', text: `Continuing with ${run.handoff.to === 'claude' ? 'Claude' : 'Codex'}.`, at });
+    if (queueAction === 'cancel') continue;
     const waiting = state === 'queued' && !run.terminated;
     hasWaitingTurn ||= waiting;
     if (waiting) activity = progress ?? 'Waiting for computer…';
+    // A turn waiting in the queue wasn't visible in the transcript at admission.
+    const steeredAt = queueAction === 'steer' ? queuedSteeringReceipt(run)?.at : undefined;
+    const turnAt = typeof steeredAt === 'number' && Number.isSafeInteger(steeredAt) ? steeredAt : firstStartedAt ?? at;
+    const turnMessages: Message[] = [];
+    if (run.handoff) turnMessages.push({ id: `${run.requestId}:handoff`, role: 'notice', text: `Continuing with ${run.handoff.to === 'claude' ? 'Claude' : 'Codex'}.`, at: turnAt });
     if (waiting && (!run.submittedWhileIdle || blocked || paused)) {
       if (run.prompt) queue.push({ id: run.requestId, at, replyTo: run.replyTo, text: run.agentHandoff?.message ?? userContent(run, run.requestId).text, agentHandoff: run.agentHandoff, fileNames: run.fileNames, ...((run.imageCount ?? run.images?.length) ? { imageCount: run.imageCount ?? run.images?.length } : {}) });
       queuePaused ||= blocked || paused;
       queueManuallyPaused ||= paused;
       queueBlocked ||= blocked;
     } else {
-      if (run.prompt) messages.push({ id: `${run.requestId}:user`, role: 'user', canReply: run.terminated, replyTo: run.replyTo, ...userContent({ ...run, attachments: userAttachments }, run.requestId), ...(run.agentHandoff ? { text: run.agentHandoff.message, agentHandoff: run.agentHandoff } : {}), at });
-      messages.push(...segments);
+      if (run.prompt) turnMessages.push({ id: `${run.requestId}:user`, role: 'user', canReply: run.terminated, replyTo: run.replyTo, ...userContent({ ...run, attachments: userAttachments }, run.requestId), ...(run.agentHandoff ? { text: run.agentHandoff.message, agentHandoff: run.agentHandoff } : {}), at: turnAt });
+      let segmentAt = turnAt;
+      for (const segment of segments) {
+        if (segment.role === 'user' && segment.at !== undefined && (segmentAt === undefined || segment.at > segmentAt)) segmentAt = segment.at;
+        turnMessages.push({ ...segment, at: segmentAt });
+      }
       const nothingProduced = !text && !attachments.length && !decisions.length && !tools.length && !changes;
-      if (!waiting && queueAction !== 'steer' && !(state === 'failed' && failure && nothingProduced)) messages.push({ id: `${run.requestId}:reply`, role: 'assistant', text, ...(attachments.length ? { attachments, attachmentRequestId: run.requestId } : {}), ...(decisions.length ? { decisions } : {}), provider, at, ...timing, canReply: run.terminated && !!text.trim(),
+      if (!waiting && queueAction !== 'steer' && !(state === 'failed' && failure && nothingProduced)) turnMessages.push({ id: `${run.requestId}:reply`, role: 'assistant', text, ...(attachments.length ? { attachments, attachmentRequestId: run.requestId } : {}), ...(decisions.length ? { decisions } : {}), provider, at: segmentAt, ...timing, canReply: run.terminated && !!text.trim(),
         compacting: !run.terminated && state === 'running' && compacting,
         ...(retry && !run.terminated && state === 'running' ? { retrying: retry } : {}),
         live: !run.terminated && state === 'running', stopped: state === 'cancelled', tools, changes });
-      if (failure) messages.push({ id: `${run.requestId}:error`, role: 'notice', text: failure, at, ...(failureInfo ? { failure: failureInfo, provider } : {}) });
-      if (freshStart) messages.push({ id: `${run.requestId}:fresh`, role: 'notice', text: 'The provider started a new conversation without its previous session memory.', at });
+      if (failure) turnMessages.push({ id: `${run.requestId}:error`, role: 'notice', text: failure, at: segmentAt, ...(failureInfo ? { failure: failureInfo, provider } : {}) });
+      if (freshStart) turnMessages.push({ id: `${run.requestId}:fresh`, role: 'notice', text: 'The provider started a new conversation without its previous session memory.', at: segmentAt });
     }
+    if (turnMessages.length) transcript.push({ id: run.requestId, at: turnAt, pending: !!run.localDraft && !run.frames.length, messages: turnMessages });
     if (!run.terminated && state !== 'failed' && state !== 'cancelled' && state !== 'done') {
       if (runBatch) batch = runBatch;
       if (state === 'running') { activeId = run.requestId; activity = progress; status = pending.size ? 'needs-approval' : 'running'; }
@@ -276,7 +323,12 @@ export function conversationView(workspaceId: string, runs: ConversationRun[], l
     }
   }
   if (queue.length && !activeId && !queuePaused) status = 'running';
-  return { messages: linkedCompletions.length ? insertConversationOverlays(messages, linkedCompletions) : messages,
+  const pendingMessages: Message[] = [];
+  for (const turn of transcript.sort((a, b) => (a.at ?? 0) - (b.at ?? 0) || comparePosition(a.id, b.id))) {
+    (turn.pending ? pendingMessages : messages).push(...turn.messages);
+  }
+  const ordered = linkedCompletions.length ? insertConversationOverlays(messages, linkedCompletions) : messages;
+  return { messages: ordered.concat(pendingMessages),
     queue, approvals, status, error, activity, resume, activeId, reviewRequestId, queuePaused, queueManuallyPaused, queueBlocked,
     completedTurnId: status === 'idle' && !hasWaitingTurn ? completedTurnId : undefined,
     ...(batch ? { batch } : {}),

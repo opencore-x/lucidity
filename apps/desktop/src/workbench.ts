@@ -12,7 +12,7 @@ import { computerAvailability, sessionProvider, sessionPreferences, CodeRequestS
   type WorkspaceRun, type WorkspaceSnapshot as SavedWorkspace, type WorkerWorkspace, type WorkspaceIOOperation, type WorkspaceIOCommand, type ShellCommand } from '@lucidity/shared';
 import { RoomRequestError, RoomRequestTimeoutError, type RoomClient, type RoomClientEvent, type RoomFrame } from '@lucidity/shared/room-client';
 import { MemoryDeliveryStore, type DeliveryStore, type Delivery, type StoredDelivery, type ShellDelivery, isShellDelivery } from './deliveryStore.js';
-import { compareConversationRuns, conversationView, createConversationProjector, insertConversationOverlays, mergeRun, type ConversationRun } from './conversation.js';
+import { compareConversationRuns, conversationView, createConversationProjector, insertConversationOverlays, mergeHistoryOrder, mergeRun, type ConversationRun } from './conversation.js';
 import { ArchiveDoctor } from './archiveDoctor.js';
 import { RecoveryRead } from './recoveryRead.js';
 import { ImageUploads } from './imageUploads.js';
@@ -47,6 +47,7 @@ interface Conversation {
   orchestration?: import('@lucidity/shared').WorkspaceOrchestration;
   changingMode?: boolean;
   runs: Map<string, ConversationRun>;
+  historyOrder?: readonly string[];
   legacy: SavedWorkspace['legacyMessages'];
   revision?: string;
   resume?: string;
@@ -499,12 +500,13 @@ export class RemoteWorkbench {
     const steering = entry.pendingSteering;
     const view = entry.project([...entry.runs.values()].filter(run => !this.deliveries.has(run.requestId)).map(run =>
       steering?.targetId === run.requestId && !run.steering?.some(item => item.id === steering.instruction.id)
-        ? mergeRun(run, { ...run, steering: [steering.instruction] }) : run), entry.legacy, entry.workspace.provider);
+        ? mergeRun(run, { ...run, steering: [steering.instruction] }) : run), entry.legacy, entry.workspace.provider, entry.historyOrder);
     const computer = this.connection.view.presence?.computer?.name || 'your computer';
     if (steering) view.messages = view.messages.map(message => message.id === `${steering.instruction.id}:user`
       ? { ...message, delivery: { id: steering.instruction.id, retryable: false, transient: true,
         label: steering.confirming ? `Checking that ${computer} received this…` : `Sending to ${computer}…` } } : message);
     const overlays: typeof view.messages = [];
+    const pendingPrompts: typeof view.messages = [];
     for (const item of pending) {
       if (isShellDelivery(item)) {
         const progress = this.connection.doctorProgress?.(item.request.id);
@@ -527,13 +529,16 @@ export class RemoteWorkbench {
       const delivery = { id: request.id, retryable: !!item.error, removable, ...(connected && !item.error ? { transient: true } : {}),
         label: item.error || (!this.online ? `Waiting for ${computer} to reconnect` : !this.ready ? 'Waiting for your computer to be ready'
           : !connected ? 'Waiting for the computer connection…' : `Sending to ${computer}…`) };
-      overlays.push(...projected.messages.map(message => ({ ...message, delivery })));
+      // Request UUIDs are generated on this device. Pending prompts follow the
+      // retained transcript until a daemon event gives them a comparable time.
+      pendingPrompts.push(...projected.messages.map(message => ({ ...message, delivery })));
       view.queue.push(...projected.queue.map(prompt => ({ ...prompt, delivery })));
     }
     if (entry.shell?.length) overlays.push(...entry.shell.map(shell => ({
       id: `shell:${shell.id}`, role: 'notice' as const, text: '', at: shell.startedAt, shell,
     })));
     if (overlays.length) view.messages = insertConversationOverlays(view.messages, overlays);
+    view.messages.push(...pendingPrompts);
     return view;
   }
   private get shellAvailable() { return this.connection.view.presence?.runtime?.features.includes('shell-commands') ?? false; }
@@ -1310,7 +1315,7 @@ export class RemoteWorkbench {
     if (!current()) return;
     if (saved.checkout && entry.revision !== undefined && saved.checkout.revision !== entry.revision) {
       for (const id of entry.runs.keys()) { this.runOwners.delete(id); this.connection.client?.unwatchTurn(id); this.watches.delete(id); }
-      entry.runs.clear(); entry.legacy = []; entry.shell = []; entry.resume = undefined;
+      entry.runs.clear(); entry.historyOrder = undefined; entry.legacy = []; entry.shell = []; entry.resume = undefined;
       entry.loaded = false; entry.workspace.nextBefore = undefined;
     }
     entry.revision = saved.checkout?.revision;
@@ -1318,6 +1323,10 @@ export class RemoteWorkbench {
     if (!older) entry.resume = saved.checkout?.resume ?? saved.workers.find((w) => w.workerId === entry.workspace.workerId)?.resume ?? entry.resume;
     if (this.exclusive(entry)?.state === 'checking') this.scheduleRoutes();
     if (!older) entry.legacy = saved.legacyMessages ?? [];
+    if (saved.runs?.length) {
+      const ids = saved.runs.filter(run => !run.linkedCompletion).map(run => run.requestId);
+      entry.historyOrder = mergeHistoryOrder(entry.historyOrder ?? [], ids, before);
+    }
     for (const run of saved.runs ?? []) {
       entry.runs.set(run.requestId, mergeRun(entry.runs.get(run.requestId), run)); this.runOwners.set(run.requestId, entry);
       if (run.frames.some(frame => Number(frame.seq) > 0)) {

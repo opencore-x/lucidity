@@ -271,6 +271,57 @@ try {
     await evaluate(`document.querySelector('.composer-editor').focus(); window.getSelection().selectAllChildren(document.querySelector('.composer-editor'))`);
     await call('Input.insertText', { text });
   };
+  if (process.argv.includes('--turn-order-only')) {
+    await call('Emulation.setDeviceMetricsOverride', { width: 920, height: 760, deviceScaleFactor: 1, mobile: false });
+    const clock = Number.parseInt('019000000000', 16);
+    const activeId = '01900000-0000-7000-8000-000000000041';
+    const incomingId = '01900000-0000-7000-8000-000000000042';
+    const reportId = '01900000-0010-7000-8000-000000000043';
+    const active = { requestId: activeId, prompt: 'Review the latest changes.', terminated: false, frames: [
+      { seq: 1, type: 'queue_state', state: 'running', at: clock + 2 },
+      { seq: 2, type: 'delta', text: 'I’ll start with the existing behavior.' },
+    ] };
+    const incoming = { requestId: incomingId, prompt: 'Please include the archive state.', terminated: false,
+      frames: [{ seq: 1, type: 'queue_state', state: 'queued', at: clock + 4 }] };
+    const report = { requestId: reportId, prompt: '', terminated: true, linkedCompletion: { handoffId: incomingId },
+      frames: [{ seq: 1, type: 'done', text: 'Fixture worker · Reply received\n\nThe sidebar fixture passed.' }] };
+    queuedRuns = [active, incoming, report];
+    await workbench.refresh();
+    const ids = () => evaluate(`[...document.querySelectorAll('[data-message-id]')].map(node => node.dataset.messageId)
+      .filter(id => ${JSON.stringify([activeId, incomingId, reportId])}.some(prefix => id.startsWith(prefix)))`);
+    await until(() => evaluate(`!!document.querySelector('.queue-message')`));
+    assert.deepEqual(await ids(), [`${activeId}:user`, `${activeId}:reply`, `${reportId}:handoff-completion`]);
+
+    hold = true;
+    const stale = workbench.refresh();
+    await until(() => !!release);
+    const steer = { requestId: incomingId, seq: 2, type: 'cancelled', queueAction: 'steer', at: clock + 32 };
+    const delta = { requestId: activeId, seq: 3, type: 'delta', text: 'I’ll verify the archive state too.', at: clock + 33 };
+    receive({ type: 'frame', frame: steer });
+    receive({ type: 'frame', frame: delta });
+    hold = false;
+    release(); await stale;
+    const steered = { ...active, steering: [{ id: incomingId, prompt: incoming.prompt, afterSeq: 2 }], frames: [...active.frames, delta] };
+    queuedRuns = [steered, { ...incoming, frames: [...incoming.frames, steer], terminated: true }, report];
+    await workbench.refresh();
+    const ordered = [`${activeId}:user`, `${activeId}:before:${incomingId}`, `${reportId}:handoff-completion`, `${incomingId}:user`, `${activeId}:reply`];
+    await until(async () => (await ids()).length === ordered.length);
+    assert.deepEqual(await ids(), ordered, 'the correction and continuing reply follow the earlier linked report');
+    assert.equal(await evaluate(`!!document.querySelector('.queue-message')`), false);
+    const done = { requestId: activeId, seq: 4, type: 'done', text: 'The archive state is verified.', at: clock + 40 };
+    queuedRuns[0] = { ...steered, frames: [...steered.frames, done], terminated: true };
+    receive({ type: 'frame', frame: done });
+    connection.view.presence.daemonConnected = false; workbench.reconcile();
+    await until(() => !workbench.snapshot.workReady);
+    connection.view.presence.daemonConnected = true; workbench.reconcile();
+    await workbench.refresh();
+    await until(() => evaluate(`document.querySelector('[data-message-id="${activeId}:reply"]')?.textContent.includes('The archive state is verified.')`));
+    assert.deepEqual(await ids(), ordered, 'reconnect keeps each message ID and its position exactly once');
+    await evaluate(`document.querySelector('[data-message-id="${incomingId}:user"]').scrollIntoView({ block: 'center' })`);
+    await writeFile(path.join(output, 'desktop-turn-order.png'), Buffer.from((await call('Page.captureScreenshot')).data, 'base64'));
+    console.log('PASS: queued steering stays below the linked report through late history, stream, completion and reconnect.');
+    break fixture;
+  }
   if (process.argv.includes('--prompt-whitespace-only')) {
     await call('Emulation.setDeviceMetricsOverride', { width: 680, height: 720, deviceScaleFactor: 1, mobile: false });
     const first = '    some desktop prompts are displayed as a code block whenever the first paragraph starts with spaces';
