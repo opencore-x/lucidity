@@ -1,3 +1,4 @@
+import { AccountUsage } from './AccountUsage';
 import { useCallback, useEffect, useState } from 'react';
 import { ChartNoAxesColumn, RefreshCw } from 'lucide-react';
 import { usageRows } from '@lucidity/shared';
@@ -5,7 +6,12 @@ import type { SubscriptionUsage } from '../src/protocol';
 import { api } from './api';
 import { ComposerPopover } from './ComposerPopover';
 
-export function ComposerUsage({ usage }: { usage: SubscriptionUsage }) {
+export function ComposerUsage({ usage, settings }: { usage: SubscriptionUsage; settings: () => void }) {
+  if (usage.accountScope) return <AccountUsage scope={usage.accountScope} settings={settings} />;
+  return <ProviderUsage usage={usage} />;
+}
+
+function ProviderUsage({ usage }: { usage: SubscriptionUsage }) {
   const [open, setOpen] = useState(false);
   const [now, setNow] = useState(Date.now);
   const { scope, sections, notice } = usage;

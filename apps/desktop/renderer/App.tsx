@@ -375,7 +375,7 @@ export function App({ accountId, computerId, connection, active = true, modeSwit
   const [quickQuery, setQuickQuery] = useState('');
   const quickInput = useRef<HTMLInputElement>(null);
   const [modal, setModal] = useState<
-    { workspaceId: string; refresh: boolean } | 'appearance' | 'devices' | 'repositories' | null
+    { workspaceId: string; refresh: boolean } | 'appearance' | 'devices' | 'accounts' | 'repositories' | null
   >(null);
   const [busy, setBusy] = useState(false);
   const [changingOrchestration, setChangingOrchestration] = useState<string>();
@@ -1756,7 +1756,7 @@ export function App({ accountId, computerId, connection, active = true, modeSwit
                       <div className={`composer-actions${ws.orchestrationMode ? ' has-orchestration' : ''}`}>
                         <ComposerModel workspace={ws} onClick={() => setModal({ workspaceId: ws.id, refresh: false })} />
                         {active && <ComposerMcp key={`${ws.id}:${ws.provider}`} workspaceId={ws.id} provider={ws.provider} scope={ws.mcpScope} inventory={ws.mcp} />}
-                        {active && snapshot?.usage && <ComposerUsage key={`${ws.id}:${snapshot.usage.scope}`} usage={snapshot.usage} />}
+                        {active && snapshot?.usage && <ComposerUsage key={`${ws.id}:${snapshot.usage.scope}`} usage={snapshot.usage} settings={() => setModal('accounts')} />}
                         <div className="spacer" />
                         <div className="composer-send-actions">
                           {ws.hasActiveTurn && (
@@ -2078,7 +2078,7 @@ export function App({ accountId, computerId, connection, active = true, modeSwit
           <footer>Enter to open the first match · Escape to close</footer>
         </Modal>
       )}
-      {(modal === 'appearance' || modal === 'devices') && <SettingsPage diagnostics={notices.diagnostics} initialPage={modal} onClose={() => setModal(null)} />}
+      {(modal === 'appearance' || modal === 'devices' || modal === 'accounts') && <SettingsPage diagnostics={notices.diagnostics} initialPage={modal} onClose={() => setModal(null)} />}
       {active && settingsTarget && settingsWorkspace && (
         <SettingsModal
           key={settingsWorkspace.id}
