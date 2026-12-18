@@ -41,6 +41,7 @@ export function ProviderAccountAssignments({ account, view, disabled, exclusiveR
     }
   };
   const saveAssignment = async (rule: AccountRule) => {
+    if (!canAdd || locked) return;
     if (assignmentLock(rules, rule)) { onError('An exclusive assignment protects this organization or account. Review the exclusive assignment before making changes.'); return; }
     const previous = rules.find(item => ruleKey(item) === ruleKey(rule));
     if (previous && previous.accountId !== rule.accountId && step !== 'replace') { select(rule); change('replace'); return; }
@@ -103,7 +104,7 @@ export function ProviderAccountAssignments({ account, view, disabled, exclusiveR
     {stale && <p role="status">Accounts changed. Go back and review the current assignments before saving.</p>}
     {step === 'add' && <form className="provider-assignment-form" onSubmit={event => {
       event.preventDefault();
-      if (locked) return;
+      if (locked || !canAdd) return;
       try { void saveAssignment({ scope, target: providerAccountTarget(target, scope), provider, accountId }); }
       catch (cause) { onError(errorText(cause)); }
     }}>
@@ -116,12 +117,12 @@ export function ProviderAccountAssignments({ account, view, disabled, exclusiveR
         <input autoFocus value={target} maxLength={300} onChange={event => setTarget(event.target.value)}
           placeholder={scope === 'organization' ? 'github.com/acme' : 'github.com/acme/app'} required disabled={locked} /></label>
       <p>{scope === 'organization' ? 'The rule includes new repositories. Existing repository overrides keep their assignments.' : 'This repository uses this account instead of its inherited or default account.'}</p>
-      <div className="provider-account-actions">{cancel}<button className="primary-button" disabled={locked || !target.trim()}>Save assignment</button></div>
+      <div className="provider-account-actions">{cancel}<button className="primary-button" disabled={locked || !canAdd || !target.trim()}>Save assignment</button></div>
     </form>}
     {step === 'replace' && selected && <>
       <h3>Change the assignment for {selected.target}?</h3>
       <p>{display(selected)} replaces the existing {providerTitles[provider]} assignment for this {selected.scope}. Pinned conversations that conflict with the new assignment pause and require a new conversation.</p>
-      <div className="provider-account-actions">{cancel}<button className="primary-button" disabled={locked} onClick={() => void saveAssignment(selected)}>Change assignment</button></div>
+      <div className="provider-account-actions">{cancel}<button className="primary-button" disabled={locked || !canAdd} onClick={() => void saveAssignment(selected)}>Change assignment</button></div>
     </>}
     {step === 'remove' && selected && <>
       <h3>Remove the assignment for {selected.target}?</h3>

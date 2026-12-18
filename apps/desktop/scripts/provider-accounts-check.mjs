@@ -40,6 +40,9 @@ window.lucidityCode = { platform:'darwin', subscribe(listener){ window.connectio
     window.inspectionStarted=true;
     await new Promise(resolve => { window.releaseInspection = resolve; });
   }
+  if(c.inspectCurrent && window.pauseInspection){
+    await new Promise(resolve => { window.finishPausedInspection = resolve; });
+  }
   if(c.action==='list' && c.inspectCurrent)for(const current of v.accounts.filter(a=>a.id==='current')){
     if(current.provider==='codex' ? window.codexConnected : window.claudeConnected)Object.assign(current,{status:'signed-in',identity:current.provider+'@example.test',plan:current.provider==='claude'?'Claude Max':undefined});
     else current.status='sign-in-needed';
@@ -219,6 +222,34 @@ try {
   await capture('ordinary-assignment');
 
   await button('Back to AI accounts');
+  await button('Claude Code');
+  await evaluate(`window.accountView.accounts.push({id:crypto.randomUUID(),provider:'claude',label:'Another Claude',source:'managed',status:'signed-in',identity:'other@example.test'})`);
+  await button('Refresh accounts');
+  await until(() => contains('Another Claude'));
+  await evaluate(`window.pauseInspection=true`);
+  await button('Refresh accounts');
+  await until(() => evaluate(`!!window.finishPausedInspection`));
+  await button('Open Personal details');
+  await button('Add assignment');
+  await evaluate(`
+    window.accountView.accounts=window.accountView.accounts.filter(account=>account.label!=='Another Claude');
+    window.accountView.revision++;
+    window.pauseInspection=false;
+    window.finishPausedInspection();
+  `);
+  await until(() => contains('Accounts changed. Go back'));
+  await button('Assignments');
+  await button('Add assignment');
+  await button('Repository');
+  await field('.provider-assignment-form input', 'github.com/fixture/notes');
+  await capture('single-claude-assignment');
+  await button('Save assignment');
+  await until(() => evaluate(`window.accountView.routing.rules.some(rule=>rule.provider==='claude'&&rule.target==='github.com/fixture/notes')`));
+  await button('Remove assignment');
+  await button('Remove assignment');
+  await until(() => evaluate(`!window.accountView.routing.rules.some(rule=>rule.provider==='claude')`));
+  await button('Back to AI accounts');
+  await button('Codex');
   await button('Open Personal details');
   await button('Add assignment');
   await button('Repository');
