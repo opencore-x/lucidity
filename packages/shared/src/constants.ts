@@ -406,7 +406,7 @@ export function normalizeBio(input: string): string | null {
 export const HARNESS_REQUEST_KINDS = [
   'file-upload',
   'video-upload',
-  'usage',
+  'usage', 'account-usage',
   'workspaces',
   'workspace-io',
   'recall',
