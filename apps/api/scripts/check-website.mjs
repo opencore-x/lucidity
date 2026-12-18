@@ -233,15 +233,23 @@ return Response.json(scenario==='empty'?[]:[{id:'demo',name:'Studio Mac',created
         false,
       );
       await ev(
-        'document.querySelector("#email").value="preview@example.com";document.querySelector("#preview-form").requestSubmit()',
+        'document.querySelector("#email").checkValidity()',
+      );
+      assert.equal(await ev('document.querySelector("#email").getAttribute("aria-invalid")'), 'true');
+      await ev(
+        'document.querySelector("#email").value="preview@example.com";document.querySelector("#email").dispatchEvent(new Event("input"));document.querySelector("#preview-form").requestSubmit()',
       );
       assert.equal(
-        await ev('document.querySelector("#form-status").textContent'),
+        await ev('document.querySelector("legend").textContent'),
         'Choose at least one device to preview.',
       );
+      if (name === 'early-access') {
+        assert.equal(await ev('document.querySelector("fieldset").getAttribute("aria-invalid")'), 'true');
+        await shot('public-preview-validation');
+      }
       failSignup = true;
       await ev(
-        'document.querySelector("input[name=willingToTest]").checked=true;document.querySelector("input[value=iOS]").checked=true;document.querySelector("input[value=Android]").checked=true;document.querySelector("#preview-form").requestSubmit()',
+        'document.querySelector("input[name=willingToTest]").checked=true;document.querySelector("input[value=iOS]").click();document.querySelector("input[value=Android]").click();document.querySelector("#preview-form").requestSubmit()',
       );
       assert.equal(
         await ev('document.querySelector("#preview-form button").disabled'),
@@ -258,6 +266,11 @@ return Response.json(scenario==='empty'?[]:[{id:'demo',name:'Studio Mac',created
         await ev('document.querySelector("#email").value'),
         'preview@example.com',
       );
+      assert.equal(await ev('document.querySelector("#preview-form button").textContent'), 'Try again');
+      if (name === 'early-access') {
+        assert.equal(await ev('document.querySelector("#confirmation").hidden'), true);
+        await shot('public-preview-retry');
+      }
       failSignup = false;
       await ev('document.querySelector("#preview-form").requestSubmit()');
       await until(() =>
@@ -275,6 +288,13 @@ return Response.json(scenario==='empty'?[]:[{id:'demo',name:'Studio Mac',created
         willingToTest: true,
       });
       assert.equal(await ev('document.querySelector("#email").value'), '');
+      if (name === 'early-access') {
+        assert.equal(await ev('document.activeElement.textContent'), 'You’re on the list.');
+        assert.equal(await ev('document.querySelector("#confirmed-devices").textContent'), 'iPhone and Android');
+        assert.equal(await ev('document.querySelector("#confirmed-email").textContent'), 'preview@example.com');
+        assert.equal(await ev('document.querySelector("#signup").hidden'), true);
+        await shot('public-preview-confirmation');
+      }
       assert.deepEqual(await ev('__violations'), [], 'Signup CSP');
     }
     if (name === 'about') {
