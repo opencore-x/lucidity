@@ -95,8 +95,9 @@ export const ProviderHandoffSchema = z.object({
 });
 export type ProviderHandoff = z.infer<typeof ProviderHandoffSchema>;
 
+export const AgentProviderSchema = z.enum(['claude', 'codex']);
 /** Start a new session on this provider instead of the configured default. Ignored with `resume`. */
-const providerField = z.enum(['claude', 'codex']).optional();
+const providerField = AgentProviderSchema.optional();
 
 // One-shot question to Lucid ("Ask Lucid"). The only kind that carries free text.
 export const AskRequestSchema = HarnessRequestBase.extend({
@@ -156,6 +157,11 @@ export const CodeRequestSchema = HarnessRequestBase.extend({
   recoveryOf: z.uuidv7().optional(),
   recoveryReviewId: z.uuidv7().optional(),
   kind: z.literal('code'),
+  /** Explicit opt-in for this turn only, bound to the selected provider and model. */
+  fastMode: z.strictObject({
+    provider: AgentProviderSchema,
+    model: z.string().min(1).max(256).regex(/^\S+$/),
+  }).optional(),
   files: z.array(HarnessFileSchema).max(FILE_MAX_COUNT).optional(),
   uploadedFiles: z.array(FileUploadIdSchema).max(FILE_MAX_COUNT).optional(),
   /** Prepared vision inputs uploaded before Send, resolved and retained on acceptance. */
@@ -497,7 +503,6 @@ export const DaemonConfigPatchSchema = z
   })
   .partial();
 
-export const AgentProviderSchema = z.enum(['claude', 'codex']);
 export const SteerRequestSchema = HarnessRequestBase.extend({
   kind: z.literal('steer'),
   targetId: z.uuidv7(),
@@ -886,6 +891,7 @@ export const AgentModelOptionSchema = z.object({
   /** Set on the default model: 'saved' when Settings chose it, 'latest' when it was computed from the catalog. */
   defaultSource: z.enum(['saved', 'latest']).optional(),
   upgrade: z.string().optional(),
+  supportsFastMode: z.boolean().optional(),
 });
 export type AgentModelOption = z.infer<typeof AgentModelOptionSchema>;
 
