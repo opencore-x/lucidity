@@ -84,7 +84,9 @@ export class ProcessRuntimeHost implements RuntimeHost {
       this.launchId = id;
     }
     this.state = 'starting';
-    const ready = this.wait('ready', this.options.startupTimeoutMs ?? 60_000);
+    // Allow a cold boot and a relay retry within desktop's two-minute setup
+    // window. Leave the last 15 seconds for compatibility and client presence.
+    const ready = this.wait('ready', this.options.startupTimeoutMs ?? 105_000);
     // Attach the rejection handler before forking; synchronous fork failure also settles ready.
     void ready.catch(() => {});
     let child: ChildProcess;

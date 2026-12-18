@@ -86,6 +86,21 @@ test('a timed-out drain resumes the same process without killing active work', (
   await host.stop();
 }, { TEST_WORK_MS: '150' }, { drainTimeoutMs: 40 }));
 
+test('a slow cold start can finish registering after the first minute', { timeout: 15_000 }, t =>
+  fixture(async (host, trace) => {
+    t.mock.timers.enable({ apis: ['setTimeout'] });
+    const starting = host.start('0.16.0');
+    await new Promise(resolve => setImmediate(resolve));
+    assert.ok(host.hasProcess);
+    t.mock.timers.tick(80_000);
+    assert.equal(host.ready, false);
+    await starting;
+    t.mock.timers.reset();
+    assert.equal(host.ready, true);
+    assert.deepEqual(trace().map(item => item.event), ['started_paused', 'initialized']);
+    await host.stop();
+  }, { TEST_MANAGED_STARTUP: '1' }, { startupTimeoutMs: undefined }));
+
 test('startup and relay failures never open admission', async () => {
   for (const mode of ['fail_start', 'fail_relay', 'wrong_version']) await fixture(async (host, trace) => {
     await assert.rejects(host.start('0.10.0'), /exited|timed out/);
