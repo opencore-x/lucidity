@@ -38,7 +38,7 @@ function request(afterRequestId?: string): CodeRequest {
     afterRequestId,
   };
 }
-function fixture(admission?: WorkAdmission, lanes?: LaneQueue) {
+function fixture(admission?: WorkAdmission, lanes?: LaneQueue, codeOrigin?: (request: CodeRequest) => string | undefined) {
   const dir = mkdtempSync(join(tmpdir(), 'lucid-durable-queue-'));
   const logs = new TurnLogStore({ dir });
   const calls: CodeRequest[] = [];
@@ -54,7 +54,7 @@ function fixture(admission?: WorkAdmission, lanes?: LaneQueue) {
       dir: logs.queueDirectory(),
       logs,
       lanes: lanes ?? new LaneQueue(),
-      admission,
+      admission, codeOrigin,
       steer,
       sendRaw: (frame) => {
         if (phoneConnected) received.push(frame);
@@ -867,4 +867,23 @@ test('a scheduled task can be cancelled while queued and keeps its saved assignm
     await until(() => f.logs.read(running.id).terminated);
     assert.equal(f.calls.length, 1);
   } finally { gate.resolve(); f.close(); }
+});
+
+test('restarting with a changed origin or a new lock keeps the saved prompt out of the provider', async t => {
+  for (let origin of ['github.com/work/app', undefined]) {
+    const admission = new WorkAdmission();
+    const f = fixture(admission, undefined, () => origin);
+    t.after(f.close);
+    const q = f.create();
+    const turn = request();
+    q.enqueue(turn);
+    q.stop();
+    origin = 'github.com/other/app';
+    f.create();
+    admission.resume();
+    await until(() => f.logs.read(turn.id).terminated);
+    assert.match(String(f.logs.read(turn.id).frames.at(-1)?.message), /Git origin/);
+    assert.equal((f.logs.runtime.command(turn.id) as CodeRequest).prompt, turn.prompt);
+    assert.equal(f.calls.length, 0);
+  }
 });

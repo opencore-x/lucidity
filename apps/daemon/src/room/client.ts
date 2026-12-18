@@ -1156,6 +1156,7 @@ async function dispatchParsedRequest(req: HarnessRequest, deps: DispatchDeps): P
 }
 
 export interface RoomClientOptions {
+  codeOrigin?: (request: import('@lucidity/shared').CodeRequest) => string | undefined;
   modelLoadouts?: boolean;
   workspaceIO?: (command: WorkspaceIOCommand) => Promise<unknown>;
   memoryContext?: (query?: string) => Promise<string | undefined>;
@@ -1572,6 +1573,7 @@ export function startRoomClient(opts: RoomClientOptions): RoomClientHandle {
     return pending;
   };
   durableQueue = new DurableTurnQueue({
+    codeOrigin: opts.codeOrigin,
     admission: opts.admission,
     dir: turnLogs.queueDirectory(),
     logs: turnLogs,

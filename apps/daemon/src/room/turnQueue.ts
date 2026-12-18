@@ -15,6 +15,7 @@ import type { WorkAdmission } from '../updates/admission.js';
 type Request = Extract<HarnessRequest, { kind: 'ask' | 'code' }>;
 type Entry = {
   request: Request;
+  origin?: string;
   state: 'queued' | 'held' | 'running' | 'steering' | 'done' | 'failed' | 'skipped';
   blockedBy?: string;
   action?: 'cancel' | 'steer';
@@ -55,6 +56,7 @@ export class DurableTurnQueue {
       sendRaw: (frame: unknown) => void;
       /** Keep accepted work queued and cancellable while startup prerequisites settle. */
       ready?: (request: Request) => boolean;
+      codeOrigin?: (request: Extract<Request, { kind: 'code' }>) => string | undefined;
       execute: (request: Request) => Promise<void>;
       steer?: (targetId: string, prompt: string, images?: Request['images']) => Promise<void>;
     },
@@ -283,13 +285,21 @@ export class DurableTurnQueue {
           'The preceding turn does not belong to this conversation. Refresh it before sending again.',
         );
     }
-    const entry: Entry = { request, state: 'queued' };
+    const origin = request.kind === 'code' ? this.deps.codeOrigin?.(request) : undefined;
+    const entry: Entry = { request, state: 'queued', origin };
     const accepted = this.deps.logs.runtime.accept(request, entry, uploadedImages, uploadedFiles, attachments);
     this.entries.set(request.id, entry);
     for (const frame of accepted.frames) this.deps.sendRaw(frame);
     if (this.paused(request)) this.confirm(request.id);
     this.noteBatch(turnLane(request));
     this.wake();
+  }
+
+  private checkOrigin(entry: Entry, resume = entry.request.resume) {
+    if (entry.request.kind !== 'code') return;
+    const origin = this.deps.codeOrigin?.({ ...entry.request, resume });
+    if (origin && origin !== entry.origin)
+      throw new Error('The queued repository changed or could not be verified. Review the Git origin before resending.');
   }
 
   /** Skipped queue entries inherit their predecessor, so removing B from A→B→C
@@ -380,6 +390,7 @@ export class DurableTurnQueue {
                 const previous = this.predecessor(current);
                 if (!previous.ready) return;
                 if (this.deps.ready?.({ ...current.request, resume: previous.resume }) === false) return;
+                this.checkOrigin(current, previous.resume);
                 this.save({ ...current, state: 'running' });
                 this.publish(id, { type: 'queue_state', state: 'running',
                   ...(current.request.kind === 'code' ? { batch: this.batchView(turnLane(current.request)) } : {}) });
@@ -521,6 +532,7 @@ export class DurableTurnQueue {
         throw new Error(
           'The active turn does not belong to this conversation.',
         );
+      this.checkOrigin(entry);
       this.save({ ...entry, state: 'steering' });
       try {
         await this.deps.steer(activeId, entry.request.prompt, this.deps.logs.runtime.images(entry.request));
