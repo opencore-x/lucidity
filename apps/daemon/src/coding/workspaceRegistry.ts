@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import { PlanUpdateSchema, WORKTREE_UNAVAILABLE_CODE } from '@lucidity/shared';
 import { WorktreePlans } from './worktreePlan.js';
+import { CodeOrchestration } from './orchestration.js';
 import { existsSync, realpathSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { realpath } from 'node:fs/promises';
@@ -78,6 +79,7 @@ type SavedCheckout = { revision: string; clearedThrough?: string; legacyMessages
 
 /** Workspace lifetime is independent of runs, provider sessions, PRs, and phone storage. */
 export class WorkspaceRegistry {
+  readonly orchestration: CodeOrchestration;
   private agentCompletions?: AgentMessages['completions'];
   private plans: WorktreePlans;
   private lanes = new LaneQueue();
@@ -90,6 +92,12 @@ export class WorkspaceRegistry {
     private readonly overviews?: WorkspaceOverviews,
     private readonly desktopNavigation?: { computerId: string; accountKey: string }) {
     this.plans = new WorktreePlans(store);
+    this.orchestration = new CodeOrchestration(store);
+    store.onCodeAdmission = request => {
+      if (!this.orchestration.admit(request)) return;
+      this.bumpRevision();
+      return () => this.publish();
+    };
     // Preserve existing numbered labels first; custom titles receive a stable unused number.
     const workers = this.store.list<SavedWorker>('workers');
     for (const worker of workers) {
@@ -136,7 +144,13 @@ export class WorkspaceRegistry {
     return runs;
   }
   private changed(): void {
+    this.bumpRevision();
+    this.publish();
+  }
+  private bumpRevision(): void {
     this.store.set('workspace-revision', 'current', this.revision() + 1);
+  }
+  private publish(): void {
     for (const listener of this.listeners) { try { listener(); } catch { /* Reconnect repairs a missed push. */ } }
   }
   private revision(): number { return this.store.get<number>('workspace-revision', 'current') ?? 0; }
@@ -148,13 +162,15 @@ export class WorkspaceRegistry {
     const repoIds = this.repos().map(r => r.id).filter(id => !repoId || id === repoId);
     const desktopKey = !repoId && this.desktopNavigationKey;
     const desktopOpenRepos = desktopKey ? this.store.get<string[]>('desktop-open-repos', desktopKey) : undefined;
+    const workers = this.list(repoId);
     const scopes = [...repoIds.map(repoId => ({ repoId, workerId: undefined as string | undefined })),
-      ...this.list(repoId).map(w => ({ repoId: w.repoId, workerId: w.workerId }))];
+      ...workers.map(w => ({ repoId: w.repoId, workerId: w.workerId }))];
     const planRevisions = scopes.flatMap(scope => {
       try { const plan = this.plans.read(this.planKey(scope)); return plan ? [{ ...scope, revision: plan.revision }] : []; }
       catch { return []; }
     });
-    return { planRevisions, workers: this.list(repoId), scope: { repoIds, revision: this.revision() },
+    return { planRevisions, workers, scope: { repoIds, revision: this.revision() },
+      orchestration: scopes.map(scope => this.orchestration.view(scope)),
       desktopOpenRepos: desktopOpenRepos?.filter(id => repoIds.includes(id)),
       openedCheckouts: repoIds.filter(id => {
         const conversation = conversationKey({ kind: 'code', repoId: id, mode: 'in-place' });
@@ -753,6 +769,7 @@ export class WorkspaceRegistry {
       this.store.transaction(() => {
         this.store.set('deleted-workers', workerId, { repoId, deletedAt: new Date().toISOString() });
         this.store.delete('workers', workerId);
+        this.orchestration.forget(worker.conversationId);
         this.store.delete('workspaces', worker.conversationId);
       });
       this.changed();
@@ -1128,6 +1145,20 @@ export class WorkspaceRegistry {
     if (command.action === 'message-source') return this.messageSource(command);
     if (command.action === 'overview-source') return this.overviewSource(command);
     if (command.action === 'overview') return this.overview(command);
+    if (command.action === 'set-orchestration-mode') {
+      const { repoId, workerId, orchestrationMode } = command;
+      if (!repoId || !orchestrationMode || Boolean(workerId) === Boolean(command.checkout))
+        throw new Error('Select one conversation and a mode.');
+      const workspace = this.editorWorkspace({ repoId, workerId, checkout: command.checkout });
+      if (workspace.status !== 'idle') throw new Error('Finish active and queued messages before changing mode.');
+      if (command.revision !== workspace.revision) throw new Error('This conversation changed. Refresh before changing mode.');
+      this.store.transaction(() => {
+        this.orchestration.select({ repoId, workerId }, orchestrationMode);
+        this.bumpRevision();
+      });
+      this.publish();
+      return this.snapshot(repoId);
+    }
     if (command.action === 'plan-update') {
       const key = this.planKey(command, true);
       if (!this.plans.read(key)) throw new Error('Ask your agent to create a plan first.');
