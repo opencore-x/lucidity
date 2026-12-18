@@ -107,6 +107,14 @@
   font-size: 13px;
 }
 .provider-account-open .provider-account-copy { flex: 1; }
+.provider-saved-accounts .provider-inline-account[data-assigned-work-paused] { background: transparent; border: 0; padding: 0; }
+.provider-saved-accounts [data-assigned-work-paused] .provider-inline-identity {
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  padding: 4px 9px;
+}
+.provider-saved-accounts [data-assigned-work-paused] .provider-account-status::before { display: none; }
 .provider-detail-identity > div:first-child { flex: 1; min-width: 140px; }
 .provider-detail-identity > .provider-detail-actions { flex: 0 0 auto; min-width: 0; }
 .provider-inline-form.provider-name-first { display: grid; width: 100%; gap: 9px; }
