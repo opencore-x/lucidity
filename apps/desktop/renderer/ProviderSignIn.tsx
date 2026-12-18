@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Terminal } from 'lucide-react';
+import { ArrowUpRight, Terminal } from 'lucide-react';
 import type { ProviderAccountsView } from '@lucidity/shared';
 import { providerNames } from './providerAccountParts';
 
@@ -43,14 +43,16 @@ export function ProviderSignIn({ login, method, profile, computerName, disabled,
     : url ? (selectedMethod === 'device' ? 'ChatGPT returned a device code.' : 'Waiting for browser confirmation…')
     : 'Waiting for the sign-in prompt…';
   return <section className="provider-account-login" aria-label={`Sign-in for ${profile}`} data-state={login.state}>
-    <header><Terminal size={15} aria-hidden="true" /><strong><code>{command}</code></strong></header>
-    <p>{profile} · {computerName}</p>
+    <p className="provider-login-context">{profile} · {computerName}</p>
+    <header><Terminal size={15} aria-hidden="true" /><code>{command}</code></header>
     <div role="status">{selectedMethod === 'cli'
       ? `Finish in a browser on ${computerName}. Codex sends the browser back to the computer running the command.` : login.message}</div>
     {progress && <div className="provider-sign-in-output" role="log">{progress}</div>}
     <div className="provider-account-actions">
       {!claude && login.code && /^[A-Z0-9-]{1,40}$/i.test(login.code) && <span>Code <code>{login.code}</code></span>}
-      {url && <a className="settings-link" href={url} target="_blank" rel="noreferrer">Open {claude ? 'Claude' : selectedMethod === 'cli' ? 'Codex' : 'ChatGPT'} sign-in</a>}
+      {url && <a className="primary-button provider-open-signin" href={url} target="_blank" rel="noreferrer">
+        Open {claude ? 'Claude' : selectedMethod === 'cli' ? 'Codex' : 'ChatGPT'} sign-in<ArrowUpRight size={13} aria-hidden="true" />
+      </a>}
       <button className="quiet-button" type="button" disabled={disabled} onClick={onCancel}>Cancel sign-in</button>
     </div>
     {asksForCode && <form className="provider-inline-form" onSubmit={async event => {
