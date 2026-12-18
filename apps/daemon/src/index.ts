@@ -584,6 +584,7 @@ async function main(): Promise<void> {
     attachments: { store: attachments, computerId: computerId(), roots: attachmentRoots, retained: retainedRequest,
       account: accountHash, sessions: attachmentSessions },
     agents,
+    checkpoint: { store: turnLogs.runtime, editor },
     memoryContext: query => recall.memoryContext(query),
     recall,
     recallContext: query => recallContext(recall, query),
