@@ -24,7 +24,16 @@ import { CaptureBridge } from './captureBridge.js';
 import { refuseSocket, relayLimits, type RelayLimits } from './limits.js';
 import { closeUpdateAccountConnections, closeUpdateConnections, sweepUpdateConnections, updateWorkState } from './updates.js';
 import { computerSetupChanging, computerSetupEpoch } from './computerSetupGate.js';
+import { isAppError } from '../lib/errors.js';
 import type { HostPrincipal } from '../lib/computerHostAuth.js';
+
+function registrationRefusal(error: unknown): [number, string] {
+  if (isAppError(error) && (error.statusCode === 401 || error.statusCode === 403))
+    return [4401, 'Computer access expired. Sign in and reconnect this computer.'];
+  if (isAppError(error) && error.code === 'DEVICE_LIMIT')
+    return [1011, 'Device limit reached. Remove an unused device and retry.'];
+  return [1011, 'Computer registration failed. Retry when the service is available.'];
+}
 
 // LUCI-622: freeze the pre-0.16 set so new flags, even when prepended,
 // cannot evict a feature used by a supported desktop or mobile build.
@@ -330,7 +339,8 @@ export function createRoomHandler(
       name: machine?.trim().slice(0, 120) || 'Your computer',
     };
     let host: HostPrincipal | undefined;
-    let hostAllowed = authenticate !== defaultAuthenticate || role !== 'daemon';
+    let hostRefusal: [number, string] | undefined = authenticate === defaultAuthenticate && role === 'daemon'
+      ? [4401, 'Computer connection not authorized'] : undefined;
     if (userId && role === 'daemon' && authenticate === defaultAuthenticate && user?.principal) {
       const key = c.req.header('Authorization')?.slice(7);
       if (key?.startsWith('luc_')) {
@@ -338,8 +348,8 @@ export function createRoomHandler(
         try {
           const { assertComputerHost } = await import('../lib/computerHostAuth.js');
           await assertComputerHost(userId, identity.id, host);
-          hostAllowed = true;
-        } catch { /* Fail closed. */ }
+          hostRefusal = undefined;
+        } catch (error) { hostRefusal = registrationRefusal(error); }
       }
     }
     let lastActivityRevision = -1;
@@ -380,12 +390,13 @@ export function createRoomHandler(
           // Reading the roster is independent of acknowledging registration.
           void pushPresence(userId);
         })
-        .catch(() => {
+        .catch(error => {
           lastObserved = 0;
-          if (runtime && joined && registry.peer(userId, 'daemon') === joined) {
+          const refusal = registrationRefusal(error);
+          if ((runtime || refusal[0] === 4401) && joined && registry.peer(userId, 'daemon') === joined) {
             runtimes.delete(userId);
             runtimeComputers.delete(userId);
-            refuseSocket(joined, 1011, 'Computer registration failed');
+            refuseSocket(joined, ...refusal);
           }
         });
     };
@@ -400,7 +411,11 @@ export function createRoomHandler(
           refuseSocket(ws, 4401, 'unauthorized');
           return;
         }
-        if (!hostAllowed || (role === 'daemon' && (computerSetupChanging(userId) || setupEpoch !== computerSetupEpoch(userId)))) {
+        if (hostRefusal) {
+          refuseSocket(ws, ...hostRefusal);
+          return;
+        }
+        if (role === 'daemon' && (computerSetupChanging(userId) || setupEpoch !== computerSetupEpoch(userId))) {
           refuseSocket(ws, 4401, 'Computer connection not authorized');
           return;
         }

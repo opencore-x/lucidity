@@ -4,6 +4,7 @@ import { serve, type ServerType } from '@hono/node-server';
 import { createNodeWebSocket } from '@hono/node-ws';
 import { Hono } from 'hono';
 import { WebSocket } from 'ws';
+import { createError } from '../lib/errors.js';
 import { createRoomHandler } from './index.js';
 import { disconnectCredential } from './credentialSockets.js';
 import { createHash, randomUUID } from 'node:crypto';
@@ -861,18 +862,25 @@ test('registration must commit before the relay routes a probe or an automatic c
 
 test('failed or incompatible registrations cannot announce readiness', async t => {
   const observe = computers.observe;
-  for (const [id, code] of [['write', 1011], ['invalid', 4400], ['other', 4401]] as const) {
+  for (const [id, code] of [['write', 1011], ['invalid', 4400], ['other', 4401], ['revoked', 4401], ['limit', 1011]] as const) {
     const user = randomUUID();
     const daemon = connect('daemon', user, { id: 'fresh', routed: true });
     t.after(() => daemon.ws.terminate());
     t.mock.method(computers, 'observe', async (uid: string, key: string, name: string) => {
+      if (uid === user && id === 'revoked') throw createError('DEVICE_REVOKED', 'secret', 401);
+      if (uid === user && id === 'limit') throw createError('DEVICE_LIMIT', 'secret', 409);
       if (uid === user) throw new Error('database unavailable');
       return observe(uid, key, name);
     });
+    let reason = '';
+    daemon.ws.once('close', (_, raw) => { reason = raw.toString(); });
     await daemon.open;
     daemon.ws.send(JSON.stringify(registration(id === 'other' ? id : 'fresh', id === 'invalid' ? ['x'.repeat(81)] : ['ask'])));
     daemon.ws.send(JSON.stringify({ type: 'daemon_update_probe', protocol: 1, version: '0.10.0', nonce: randomUUID() }));
     assert.equal(await daemon.closed, code);
+    assert.doesNotMatch(reason, /secret|database/);
+    if (id === 'revoked') assert.match(reason, /Sign in/);
+    if (id === 'limit') assert.match(reason, /Remove an unused device/);
     assert.deepEqual(daemon.inbox, []);
   }
 });
