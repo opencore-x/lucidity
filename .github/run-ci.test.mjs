@@ -62,3 +62,13 @@ test('prerelease packages the API once while standalone verification keeps its t
   assert.match(packaging, /pnpm --filter @lucidity\/api --if-present lint/);
   assert.match(packaging, /pnpm --filter @lucidity\/api test/);
 });
+
+test('combined releases exercise a fresh installation and registered routing even with separate API packaging', () => {
+  const packages = ['@lucidity/desktop', '@lucidity/daemon', '@lucidity/api'];
+  for (const split of [true, false]) {
+    assert.match(plan(packages, false, '', split), /@lucidity\/daemon exec node .*relay-registration.test.mjs/);
+  }
+  for (const omitted of packages) {
+    assert.doesNotMatch(plan(packages.filter(pkg => pkg !== omitted), false), /relay-registration/);
+  }
+});
