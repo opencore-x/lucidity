@@ -775,6 +775,8 @@ The 19 November repository-request review found the yellow inbox badge floating 
 
 The 20 November Main branch-label check caught a new label wrapper dropping the shared worktree-title class, which also carries approval, failure and interruption emphasis. Preserve the existing state hooks when changing label markup. Verify the live state matrix as well as alignment, truncation and keyboard actions; a correct resting screenshot alone misses this regression.
 
+The 18 December Orchestrator glyph overlapped Archive on hover. Give the inline role glyph and the trailing actions their own space so that only the title text needs to truncate. Check pointer hit targets and glyph position with short and truncated titles and with Main's Close action.
+
 ## Keep task actions reachable without changing navigation
 
 The 20 November Tasks review found Save/Reset and completion below the fold in

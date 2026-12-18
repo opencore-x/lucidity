@@ -170,6 +170,7 @@ let child, socket;
 const pending = new Map(); let next = 0;
 const until = async (check) => { for (let n = 0; n < 200; n++) { const value = await check(); if (value) return value; await new Promise(r => setTimeout(r, 25)); } throw Error('Fixture timed out'); };
 try {
+  fixture: {
   const finishInitialList = delayWorkspaceList();
   workbench.reconcile();
   child = spawn(chrome, ['--headless=new', '--no-first-run', '--no-default-browser-check', '--remote-debugging-port=0', `--user-data-dir=${profile}`, 'about:blank'], { stdio: 'ignore' });
@@ -339,29 +340,79 @@ try {
     return { ...sourceWorkspace, id, name, ...fields };
   };
   const manual = fixtureRow('Manual worktree');
-  const coordinator = fixtureRow('Preference persistence', { orchestrationMode: 'orchestrator' });
+  const coordinator = fixtureRow('Orchestrator', { orchestrationMode: 'orchestrator' });
+  const longCoordinator = fixtureRow('Review the compiler and build system across every supported platform', {
+    repoId: repos[1], orchestrationMode: 'orchestrator',
+  });
   const delegated = fixtureRow('iPhone preference check', { orchestrationMode: 'worker', orchestratorWorkspaceId: coordinator.id });
   const orphan = fixtureRow('Previous worker', { orchestrationMode: 'worker', orchestratorWorkspaceId: 'missing' });
   const other = fixtureRow('Other repository worker', { repoId: repos[1], orchestrationMode: 'worker', orchestratorWorkspaceId: coordinator.id });
-  orchestrationRows = [manual, delegated, orphan, coordinator, other];
+  orchestrationRows = [manual, delegated, orphan, coordinator, other, longCoordinator];
   orchestration[originalWorkspace] = { orchestrationMode: 'orchestrator', canChangeOrchestration: false };
   await workbench.refresh();
   const rows = `[...document.querySelectorAll('.repository-group:first-child .workspace-motion')]`;
   await until(() => evaluate(`${rows}.length === 6`));
   assert.deepEqual(await evaluate(`${rows}.slice(2).map(row => [row.querySelector('.worktree-title').textContent, row.classList.contains('workspace-delegated')])`),
-    [['Manual worktree', false], ['Previous worker', false], ['Preference persistence', false], ['iPhone preference check', true]]);
+    [['Manual worktree', false], ['Previous worker', false], ['Orchestrator', false], ['iPhone preference check', true]]);
   assert.equal(await evaluate(`document.querySelector('.repository-group:last-child .workspace-delegated') === null`), true, 'a parent in another repository cannot group a worker');
-  assert.equal(await evaluate(`document.querySelectorAll('.workspace-orchestrator-icon').length`), 2, 'assigned Main and worktree have the icon');
+  assert.equal(await evaluate(`document.querySelectorAll('.workspace-orchestrator-icon').length`), 3, 'assigned Main and both worktrees have the icon');
   assert.match(await evaluate(`document.querySelector('.workspace-row.selected .workspace-select').getAttribute('aria-label')`), /Worker for Main/);
   await until(() => evaluate(`!document.querySelector('.workspace-enter')`));
   await captureRestore('orchestration-sidebar.png');
   await checkAlignment('orchestration-sidebar');
-  await evaluate(`document.querySelector('[aria-label^="Preference persistence,"]').focus()`);
+  for (const [width, height, scale] of [[1280, 800, 1], [620, 650, 1.3]]) {
+    await call('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: scale, mobile: false });
+    for (const [title, long] of [['Main', false], [coordinator.name, false], [longCoordinator.name, true]]) {
+      const selector = `.workspace-select[aria-label^="${title},"]`;
+      const controls = `${selector} + .sidebar-row-actions`;
+      const layout = () => evaluate(`(() => {
+        const button = document.querySelector(${JSON.stringify(selector)});
+        const label = button.querySelector(${JSON.stringify(title === 'Main' ? '.worktree-descriptive-name' : '.worktree-title')});
+        const icon = button.querySelector('.workspace-orchestrator-icon');
+        const actions = button.nextElementSibling;
+        const bounds = icon.getBoundingClientRect();
+        return { gap: bounds.left - label.getBoundingClientRect().right, iconX: bounds.left, iconWidth: bounds.width,
+          truncated: label.scrollWidth > label.clientWidth, clearance: actions.getBoundingClientRect().left - bounds.right,
+          mask: getComputedStyle(button.querySelector('.worktree-title')).maskImage };
+      })()`);
+      await hover('.composer-editor');
+      const rest = await layout();
+      const action = `${controls} button:last-child`;
+      await hover(action);
+      await until(() => evaluate(`getComputedStyle(document.querySelector(${JSON.stringify(controls)})).opacity === '1'`));
+      assert.deepEqual(await layout(), rest, 'hover keeps the label and glyph in place');
+      assert.ok(rest.gap > 0 && rest.gap <= 7 && rest.clearance >= 0, `${title} glyph sits between the label and actions`);
+      assert.equal(rest.iconWidth, 13);
+      assert.equal(rest.mask, 'none');
+      if (long || title === 'Main' || width === 1280) assert.equal(rest.truncated, long, title);
+      assert.equal(await evaluate(`(() => {
+        const button = document.querySelector(${JSON.stringify(action)});
+        const {x, y, width, height} = button.getBoundingClientRect();
+        return !button.disabled && document.elementFromPoint(x + width / 2, y + height / 2)?.closest('button') === button;
+      })()`), true, `${title} row action is independently clickable`);
+      if (title !== 'Main') await captureRestore(`orchestration-${long ? 'long' : 'short'}-hover-${width}.png`);
+    }
+  }
+  await call('Emulation.setDeviceMetricsOverride', { width: 1280, height: 800, deviceScaleFactor: 1, mobile: false });
+  await evaluate(`document.querySelector('[aria-label^="Orchestrator,"]').focus()`);
   await call('Input.dispatchKeyEvent', { type: 'keyDown', key: 'ArrowUp', code: 'ArrowUp', modifiers: 1 });
   await call('Input.dispatchKeyEvent', { type: 'keyUp', key: 'ArrowUp', code: 'ArrowUp', modifiers: 1 });
   await until(() => evaluate(`${rows}.at(-1).querySelector('.worktree-title').textContent === 'Previous worker'`));
   assert.deepEqual(await evaluate(`${rows}.slice(3, 5).map(row => row.querySelector('.worktree-title').textContent)`),
-    ['Preference persistence', 'iPhone preference check'], 'moving the parent keeps the worker beneath it');
+    ['Orchestrator', 'iPhone preference check'], 'moving the parent keeps the worker beneath it');
+  const otherMainWorkspace = workbench.snapshot.workspaces.find(workspace => workspace.repoId === repos[1] && !workspace.isolated);
+  orchestration[otherMainWorkspace.id] = { orchestrationMode: 'orchestrator' };
+  orchestrationRows = orchestrationRows.filter(workspace => workspace.repoId !== repos[1]);
+  await workbench.refresh();
+  const closeMain = `[aria-label="Close Main in ${longRepoName}"]`;
+  await until(() => evaluate(`!!document.querySelector(${JSON.stringify(closeMain)}) && !document.querySelector('.workspace-exit')`));
+  await hover(closeMain);
+  assert.equal(await evaluate(`(() => {
+    const close = document.querySelector(${JSON.stringify(closeMain)});
+    const icon = close.closest('.workspace-row').querySelector('.workspace-orchestrator-icon');
+    const {x, y, width, height} = close.getBoundingClientRect();
+    return icon.getBoundingClientRect().right < x && document.elementFromPoint(x + width / 2, y + height / 2)?.closest('button') === close;
+  })()`), true, 'Main can show its role and an independently clickable Close');
   await click('.repository-group:first-child .workspace-select');
   await until(() => workbench.snapshot.activeId === originalWorkspace);
   await until(() => evaluate(`document.querySelector('span.composer-orchestration-label')?.textContent === 'Orchestrator'`));
@@ -370,6 +421,8 @@ try {
   await workbench.refresh();
   await until(() => evaluate(`!document.querySelector('.composer-orchestration-label')`));
   console.log('PASS: orchestration options, keyboard focus, pending send guard, retained draft, and nonselectable worker label.');
+  console.log('PASS: short and truncated titles and Main keep the role glyph beside the label, Archive and Close remain reachable, and worker indent stays 12px.');
+  if (process.argv.includes('--orchestration-only')) break fixture;
   for (const state of ['running', 'queued']) {
     handoffState = state;
     await workbench.refresh();
@@ -1225,6 +1278,7 @@ try {
   await until(() => evaluate(`Boolean(document.querySelector('.repository-group:first-child .repository-avatar svg'))`));
   assert.equal(await evaluate(`document.querySelector('.repository-avatar').getBoundingClientRect().width`), 18, 'failed avatar keeps its space');
   console.log('PASS: remote owner avatars and offline/local fallbacks, whole-row hover, stable narrow layout, keyboard actions, Main close policy, persistent close/reopen with drafts, archive pending/failure/success and offline/observer guards.');
+  }
 } finally {
   finishOrchestration?.(); finishArchive?.(); workbench.close(); socket?.close();
   if (child && child.exitCode === null && child.signalCode === null) {

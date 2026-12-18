@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { Archive, ChevronDown, ChevronRight, FolderOpen, Folders, Inbox, LoaderCircle, LockKeyhole, Megaphone, MoreHorizontal, Pencil, Plus, RefreshCw, Search, Settings2, Workflow, X } from 'lucide-react';
+import { Archive, ChevronDown, ChevronRight, FolderOpen, Folders, Inbox, LoaderCircle, LockKeyhole, Megaphone, MoreHorizontal, Pencil, Plus, RefreshCw, Search, Settings2, X } from 'lucide-react';
 import type { Workspace } from '../src/protocol';
 import type { RepositoryPendingCount } from '@lucidity/shared';
 import { IconButton, Modal } from './ui';
@@ -206,9 +206,8 @@ export function RepositorySidebar({ workspaces, restoring, offline, selected, co
                   }}
                   onClick={() => onSelect(item)}>
                   <WorkspaceLabel name={worktreeName(item)} isolated={!!item.isolated} branch={item.branch}
-                    working={workspaceIsWorking(item)} failed={item.providerTurnFailed} readyForReview={readyForReview} />
+                    working={workspaceIsWorking(item)} failed={item.providerTurnFailed} readyForReview={readyForReview} orchestrator={orchestrator} />
                   {rowLock && <LockKeyhole className="workspace-account-lock" size={12} aria-hidden="true" />}
-                  {orchestrator && <Workflow className="workspace-orchestrator-icon" size={13} aria-hidden="true" />}
                 </button>
                 <div className="sidebar-row-actions">
                   <IconButton label={`More actions for ${item.isolated ? worktreeName(item) : `Main in ${name}`}`} title="More actions" popup="menu"
