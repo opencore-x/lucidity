@@ -278,7 +278,7 @@ return Response.json(scenario==='empty'?[]:[{id:'demo',name:'Studio Mac',created
       assert.deepEqual(await ev('__violations'), [], 'Signup CSP');
     }
     if (name === 'about') {
-      assert.equal(await ev('document.querySelector("header a.button").textContent'), 'Join Mobile Preview');
+      assert.equal(await ev('document.querySelector("header a.button").textContent.trim()'), 'Join Mobile Preview');
       assert.equal(await ev('document.querySelector("header a.button").getAttribute("href")'), '/early-access');
       for (const width of [320, 390, 768, 1440]) {
         await call('Emulation.setDeviceMetricsOverride', {
@@ -287,6 +287,21 @@ return Response.json(scenario==='empty'?[]:[{id:'demo',name:'Studio Mac',created
           deviceScaleFactor: 1,
           mobile: false,
         });
+        await ev('document.querySelector(".tour input:checked").focus({preventScroll:true})');
+        await call('Input.dispatchKeyEvent', { type: 'keyDown', key: 'ArrowRight', code: 'ArrowRight', windowsVirtualKeyCode: 39 });
+        await call('Input.dispatchKeyEvent', { type: 'keyUp', key: 'ArrowRight', code: 'ArrowRight', windowsVirtualKeyCode: 39 });
+        assert.equal(await ev('document.activeElement.value'), 'build');
+        const tourHeight = await ev('document.querySelector(".tour").offsetHeight');
+        for (const step of ['build', 'review', 'plan']) {
+          await ev(`document.querySelector('.tour input[value="${step}"]').click()`);
+          assert.deepEqual(
+            await ev('[...document.querySelectorAll(".tour article")].filter(a => getComputedStyle(a).visibility === "visible").map(a => a.id)'),
+            [step],
+          );
+          assert.equal(await ev('document.querySelector(".tour").scrollWidth <= document.querySelector(".tour").clientWidth'), true, `${step} overflow at ${width}`);
+          assert.equal(await ev('document.querySelector(".tour").offsetHeight'), tourHeight);
+          if (width === 390 && step !== 'plan') await shot('public-tour-' + step);
+        }
         assert.equal(
           await ev(
             'document.querySelector(".product-capture img").getBoundingClientRect().right <= innerWidth',
