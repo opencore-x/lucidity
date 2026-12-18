@@ -623,9 +623,7 @@ export default function CodeScreen() {
             }
             fab={
               activeRepo ? (
-                // ChatSurface places these side by side above the visible composer, or stacks
-                // them while it is tucked away. Keep them unwrapped so both layouts can arrange
-                // the individual menus.
+                // Keep the menus unwrapped so ChatSurface can arrange them in this order.
                 <>
                   <WorkspaceMenu {...workspaceMenu} />
                   <SessionActionsMenu

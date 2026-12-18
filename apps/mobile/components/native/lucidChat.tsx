@@ -160,6 +160,8 @@ const LOAD_EARLIER_THRESHOLD = 600;
  *  A translate (never an opacity/scale fade) is deliberate: opacity/scaleEffect on a SwiftUI Menu
  *  misaligns its tap region, which is what dropped taps through in the reverted first attempt. */
 const FAB_HIDE_OFFSET = FAB_DIAMETER + 64;
+// The compact iPhone Code jump control is paused while its scrolling behavior is reviewed.
+const SHOW_COMPACT_IPHONE_CODE_JUMP = false;
 /** How much of the transcript's tail counts as "the end is in view" for the jump-to-newest fab.
  *  Deliberately far wider than the 48pt edge the composer returns on: the arrow only means "take me
  *  back to the newest message", so once the last section is on screen it has nothing left to offer,
@@ -1134,8 +1136,7 @@ export function ChatSurface({
   scheme: 'dark' | 'light';
   dark: boolean;
   suggestions?: Suggestion[];
-  /** SwiftUI `Menu`s (no Host) on the right: a row above the visible composer, or a column
-   *  while the composer is tucked away. */
+  /** SwiftUI `Menu`s (no Host) in display order. Compact iPhone Code stacks these above the composer. */
   fab?: React.ReactNode;
   /** SwiftUI @expo/ui content ONLY (renders inside this surface's Host, like `fab` and the
    *  suggestion pills — no RN nodes, no inner Host). When set it REPLACES the messages/suggestions
@@ -1176,7 +1177,9 @@ export function ChatSurface({
   wideRef.current = wide;
   const [hideLegacyComposer, setLegacyComposerHidden] = React.useState(false);
   const directSelection = shouldSelectCodeText(feature, readOnly);
-  const showAgentCards = feature === 'code' && Platform.OS === 'ios' && !Platform.isPad;
+  const iPhoneCode = feature === 'code' && Platform.OS === 'ios' && !Platform.isPad;
+  const compactIPhoneCode = iPhoneCode && !wide;
+  const showJumpToNewest = !transcriptOverride && (!compactIPhoneCode || SHOW_COMPACT_IPHONE_CODE_JUMP);
   const showComposer = React.useCallback(() => setLegacyComposerHidden(false), []);
   // The session fabs slide fully off the right edge while the transcript is being actively
   // scrolled, and return where the scroll settles. Translate and disable the column because
@@ -1195,9 +1198,8 @@ export function ChatSurface({
     }
   }, [wide]);
   // The floating bottom stack, measured rather than assumed, so the transcript can reserve exactly
-  // what it covers and the newest message always clears the fab column. A fixed guess can't work:
-  // the Ask pod floats one fab, the Code tab three, and the interrupt column comes and goes
-  // mid-conversation — and since user bubbles are right-aligned they land squarely under the fabs.
+  // what it covers and the newest message always clears the fab column. Voice controls can come
+  // and go mid-conversation, and right-aligned user bubbles land squarely under the fabs.
   //
   // The composer and accessories can disappear independently. Latch their measured heights so
   // hiding either doesn't resize the transcript underneath an in-progress scroll. The reserve is
@@ -1210,11 +1212,10 @@ export function ChatSurface({
   const { width: windowWidth } = useWindowDimensions();
 
   const keyboardUp = useDockedKeyboard(bottomInset);
-  // A horizontal row keeps both menus below the header when the keyboard,
-  // queue and image draft share a phone's remaining height. Only the menu
-  // containers change layout; the composer keeps its native field and focus.
+  // Voice controls can share a row when the keyboard narrows vertical space. The compact
+  // iPhone Code session menus keep their order in a column across scroll and keyboard changes.
   const FabStack = keyboardUp && !wide ? HStack : VStack;
-  const SessionFabStack = !directSelection && composerHidden ? VStack : HStack;
+  const SessionFabStack = compactIPhoneCode || (!directSelection && composerHidden) ? VStack : HStack;
   // Wide layouts keep the left controls in the margin. The right menus need their own
   // clearance above the composer now that they form a row instead of a narrow side column.
   const fabClearance = wide
@@ -1337,8 +1338,8 @@ export function ChatSurface({
 
   const transcript = React.useMemo(() => perf.time('transcript.build', () => {
     const rows = transcriptMessages(messages);
-    return showAgentCards ? distinctAgentReports(rows) : rows;
-  }), [messages, showAgentCards]);
+    return iPhoneCode ? distinctAgentReports(rows) : rows;
+  }), [messages, iPhoneCode]);
   // The stutter meter (#504): what this chat holds, how often it redraws, and JS frame time
   // while it is on screen.
   React.useEffect(() => {
@@ -1580,7 +1581,7 @@ export function ChatSurface({
                   <NoticeRow key={m.id} text={m.text} />
                 ) : m.role === 'user' || m.linkedAgentReply ? (
                   <UserBubble attachmentMessage={m} key={m.id} text={m.text} images={m.images} scheme={scheme} handoff={m.agentHandoff}
-                    directSelection={directSelection} showAgentCards={showAgentCards} replyId={replyId(m)} replyToMessage={replyToMessage}
+                    directSelection={directSelection} showAgentCards={iPhoneCode} replyId={replyId(m)} replyToMessage={replyToMessage}
                     openReplySource={codeReply ? openReplySource : undefined} />
                 ) : (
                   <VStack key={m.id} alignment="leading" spacing={12} modifiers={[fullWidthLeading]}>
@@ -1722,12 +1723,7 @@ export function ChatSurface({
                     <Image systemName="xmark" size={FAB_ICON_SIZE} color={ACCENT} modifiers={fabGlass()} />
                   </Button>
                 ) : null}
-                {/* Chat only. The board is top-anchored and has no "newest" to jump to, and this
-                    is where that gate belongs — it used to live on the ScrollView's modifier list,
-                    which is exactly the thing that must not change shape (see the note there). */}
-                {transcriptOverride ? null : (
-                  <JumpToNewestFab endInView={endInView} onPress={scrollToBottom} />
-                )}
+                {showJumpToNewest ? <JumpToNewestFab endInView={endInView} onPress={scrollToBottom} /> : null}
               </FabStack>
               <Spacer />
               <SessionFabStack
@@ -1750,10 +1746,6 @@ export function ChatSurface({
             </HStack>
           </ZStack>
         )}
-        {/* The jump-to-newest arrow used to float here, on its own in the middle of the ZStack. It
-            now rides in the left fab column (see <JumpToNewestFab>): floated separately it sat over
-            the composer whenever the keyboard was up — the composer rises with the keys, this
-            didn't — and it kept its own copy of the bar-lift geometry to do it. */}
         {readOnly ? null : <DecisionDetails scheme={scheme} />}
       </ZStack>
       </DecisionProvider>

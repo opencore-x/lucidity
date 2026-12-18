@@ -1023,3 +1023,8 @@ history, they return together at rest. Verify this using Expo's modifier event
 envelope and then repeat it with native touch. A long press
 that only enters tracking should leave the controls in place.
 
+In compact iPhone Code, keep the workspace switcher above the session menu with
+the composer, queue, and keyboard visible. Reserve the measured height of the
+whole control column so the newest message clears both buttons. When a control
+is disabled for this layout, omit its view so it takes up no space or hit area.
+

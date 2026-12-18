@@ -43,7 +43,7 @@ type Modifier = { name: string; value: unknown };
 type Props = React.ComponentProps<typeof NativeChatSurface>;
 const isHost = (name: string) => (node: ReactTestInstance) => String(node.type) === name;
 
-async function mount(t: TestContext, { nativeSelection = true, wide = false, keyboardUp = false } = {}) {
+async function mount(t: TestContext, { nativeSelection = true, wide = false, keyboardUp = false, isPad = false } = {}) {
   const frames = new Map<number, () => void>();
   let frame = 0;
   const selectable = React.createContext<{ onReply?: (text: string) => void } | null>(null);
@@ -55,7 +55,7 @@ async function mount(t: TestContext, { nativeSelection = true, wide = false, key
     react: React,
     'react/jsx-runtime': jsx,
     'react-native': { View: 'View', Text: 'Text', Pressable: 'Pressable', Modal: 'Modal', TextInput: 'TextInput', ScrollView: 'RNScrollView',
-      Platform: { OS: 'ios', isPad: false }, useWindowDimensions: () => ({ width: 390 }) },
+      Platform: { OS: 'ios', isPad }, useWindowDimensions: () => ({ width: 390 }) },
     'expo-clipboard': { setStringAsync: noOp },
     'react-native-worklets': { scheduleOnUI: (callback: () => void) => callback() },
     '@expo/ui/swift-ui': new Proxy({
@@ -66,7 +66,7 @@ async function mount(t: TestContext, { nativeSelection = true, wide = false, key
       Animation: { easeInOut: noOp }, shapes: { rectangle: noOp }, onScrollPhaseChange,
     }, { get: (values, name) => Reflect.get(values, name) ?? ((value: unknown) => ({ name, value })) }),
     './CodeSelectableText': {
-      shouldSelectCodeText: (feature: string, readOnly: boolean) => nativeSelection && feature === 'code' && !readOnly,
+      shouldSelectCodeText: (feature: string, readOnly: boolean) => nativeSelection && !isPad && feature === 'code' && !readOnly,
       CodeSelectionContext: selectable,
       CodeSelectableText: () => React.createElement('Selection', { onReply: React.useContext(selectable)?.onReply }),
     },
@@ -110,6 +110,7 @@ async function mount(t: TestContext, { nativeSelection = true, wide = false, key
   );
   const props: Props = {
     feature: 'code', emptyHint: '', scheme: 'dark', dark: true, sending: true, bottomInset: 44,
+    fab: <>{React.createElement('WorkspaceMenu')}{React.createElement('SessionActionsMenu')}</>,
     messages: [{ id: 'original', role: 'user', text: 'One paragraph\n\nTwo paragraphs',
       attachments: [{ id: 'sample', name: 'sample.txt', mediaType: 'text/plain', size: 1, sha256: 'a'.repeat(64), origin: 'upload' }],
       replyTo: { version: 1, conversationId: 'fixture', kind: 'reply', messageId: 'earlier', revision: 'a'.repeat(64) },
@@ -145,12 +146,15 @@ async function mount(t: TestContext, { nativeSelection = true, wide = false, key
     const target = scrollView().findAll(isHost('HStack')).find(node => modifiers(node)?.some(item => item.name === 'id' && item.value === 'transcript-bottom'))!;
     return (modifiers(target).find(item => item.name === 'frame')!.value as { height: number }).height;
   };
-  const controlsHidden = () => {
-    const controls = view.root.findAll(isHost('HStack')).find(node => modifiers(node)?.some(item =>
-      item.name === 'accessibilityIdentifier' && item.value === 'chat-floating-controls'))!;
-    return controls.findAll(node => modifiers(node)?.some(item => item.name === 'disabled') ?? false)
-      .map(node => modifiers(node).find(item => item.name === 'disabled')?.value);
-  };
+  const controls = () => view.root.find(node => isHost('HStack')(node) && !!modifiers(node)?.some(item =>
+    item.name === 'accessibilityIdentifier' && item.value === 'chat-floating-controls'));
+  const controlsHidden = () => controls().findAll(node => modifiers(node)?.some(item => item.name === 'disabled') ?? false)
+    .map(node => modifiers(node).find(item => item.name === 'disabled')?.value);
+  const measureFabs = (height: number) => act(() => {
+    const measure = modifiers(controls()).find(item => item.name === 'onGeometryChange')!.value as (size: { height: number }) => void;
+    measure({ height });
+  });
+  const sessionControls = () => view.root.find(isHost('WorkspaceMenu')).parent!;
   const scroll = (phase: ScrollPhase, remaining: number) => act(() => {
     const bridge = createViewModifierEventListener(modifiers(scrollView()));
     bridge.onGlobalEvent({ nativeEvent: { onScrollPhaseChange: { phase,
@@ -160,14 +164,14 @@ async function mount(t: TestContext, { nativeSelection = true, wide = false, key
   });
   const press = (label: string) => act(() => view.root.findAll(isHost('Button'))
     .find(node => modifiers(node)?.some(item => item.name === 'accessibilityLabel' && item.value === label))!.props.onPress());
-  const jumpToNewest = () => act(() => view.root.findAll(isHost('Button'))
-    .find(node => node.findAll(isHost('Image')).some(image => image.props.systemName === 'arrow.down'))!.props.onPress());
+  const jumpButton = () => view.root.findAll(isHost('Button'))
+    .find(node => node.findAll(isHost('Image')).some(image => image.props.systemName === 'arrow.down'));
   const flushFocus = () => act(() => {
     for (const [id, callback] of frames) { frames.delete(id); callback(); }
   });
   const setVoice = (open: boolean) => act(() => view.update(<exports.ChatSurface {...props} voice={{ ...voice, open }} />));
   return { view, modifiers, transcript, draft, queue, hidden, controlsHidden, measureQueue, bottomReserve,
-    scroll, press, jumpToNewest, flushFocus, setVoice, select, focus, closeVoice, unmount };
+    scroll, press, jumpButton, measureFabs, sessionControls, flushFocus, setVoice, select, focus, closeVoice, unmount };
 }
 
 test('iPhone Code restores the same draft when a scroll settles anywhere without focusing it', async t => {
@@ -190,12 +194,50 @@ test('iPhone Code restores the same draft when a scroll settles anywhere without
   assert.equal(f.hidden(), true);
   await f.scroll('idle', 10);
   assert.equal(f.hidden(), false, 'settling at the newest message restores the composer');
-  await f.scroll('interacting', 500);
-  await f.scroll('idle', 500);
-  await f.jumpToNewest();
-  assert.equal(f.hidden(), false, 'a jump can reach the end without reporting a phase');
-  await f.flushFocus();
-  assert.equal(f.focus.mock.callCount(), 0, 'jumping does not focus the keyboard');
+});
+
+test('compact iPhone Code stacks the workspace switcher above session actions and reserves the measured height', async t => {
+  for (const keyboardUp of [false, true]) {
+    const f = await mount(t, { keyboardUp });
+    const stack = f.sessionControls();
+    assert.equal(stack.type, 'VStack');
+    assert.equal(stack.props.spacing, 12);
+    assert.deepEqual(stack.children.map(child => typeof child === 'string' ? child : child.type), ['WorkspaceMenu', 'SessionActionsMenu']);
+    const shownComposer = f.draft();
+    await f.measureQueue(60);
+    const withOneFabHeight = f.bottomReserve();
+    await f.measureFabs(48 * 2 + stack.props.spacing);
+    const withBothMenus = f.bottomReserve();
+    assert.equal(withBothMenus - withOneFabHeight, 48 + stack.props.spacing);
+
+    await f.scroll('interacting', 500);
+    assert.equal(f.jumpButton(), undefined, 'the hidden arrow has no mounted control');
+    assert.equal(f.bottomReserve(), withBothMenus);
+    await f.scroll('idle', 500);
+    assert.equal(f.jumpButton(), undefined);
+    assert.equal(f.sessionControls(), stack);
+    assert.equal(f.bottomReserve(), withBothMenus);
+    assert.equal(f.draft(), shownComposer);
+    assert.equal(f.hidden(), false);
+    assert.equal(f.hidden(f.queue()), false);
+    await f.unmount();
+  }
+});
+
+test('iPad Code keeps its existing menu arrangements and jump-to-newest control', async t => {
+  for (const wide of [false, true]) {
+    const f = await mount(t, { isPad: true, wide });
+    assert.equal(f.sessionControls().type, 'HStack');
+    await f.scroll('interacting', 500);
+    await f.scroll('idle', 500);
+    assert.equal(f.sessionControls().type, wide ? 'HStack' : 'VStack');
+    const jump = f.jumpButton();
+    assert.ok(jump);
+    await act(() => jump.props.onPress());
+    await f.flushFocus();
+    assert.equal(f.focus.mock.callCount(), 0, 'jumping does not open the keyboard');
+    await f.unmount();
+  }
 });
 
 test('the queue, floating controls, and running Stop hide during a drag and return at rest', async t => {
@@ -275,6 +317,8 @@ test('selected Reply reveals the draft and voice does not modify the transcript 
   await f.setVoice(true);
   await f.scroll('interacting', 500);
   assert.equal(f.hidden(), false);
+  assert.ok(f.view.root.findAll(isHost('Image')).some(node => node.props.systemName === 'speaker.slash.fill'));
+  assert.equal(f.jumpButton(), undefined);
   assert.deepEqual(f.modifiers(f.transcript()).map(item => item.name), modifiers);
   assert.equal(f.view.root.find(isHost('ChatAttachments')), attachment);
   assert.equal(f.view.root.find(isHost('SentCodeReplyReference')), reference);
