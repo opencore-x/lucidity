@@ -41,48 +41,45 @@ export function desktopWorkspaceRepos(
 
 export function workspaceMenuGroups(
   props: WorkspaceMenuProps,
+  { nestCurrentRepo = false }: { nestCurrentRepo?: boolean } = {},
 ): { title: string; items: WorkspaceMenuItem[] }[] {
-  const workers = props.workers.filter((lane) => lane.repoId === props.repoId);
-  const current = props.repoId ? [
-    {
-      title: 'New',
-      items: [
-        {
-          id: 'new-worktree',
-          title: 'New worktree',
-          action: props.onNewWorker,
-        },
-        { id: 'choose-repo', title: 'Choose repo', action: props.onChooseRepo },
-      ],
-    },
-    {
-      title: `Worktrees - ${props.repoLabel}`,
-      items: [
-        {
-          id: 'main',
-          title: 'Main',
-          selected: !props.selectedWorker,
-          attention: props.attention.includes(props.repoId),
-          action: props.onMain,
-        },
-        ...workers
-          .filter((lane) => !lane.archived)
-          .map((lane) => ({
-            id: lane.workerId,
-            title: worktreeDisplayName(lane),
-            selected: lane.workerId === props.selectedWorker,
-            attention: workerNeedsAttention(lane, props.selectedWorker),
-            action: () => props.onWorker(lane.workerId),
-          })),
-      ],
-    },
-    ] : [];
-  return [...current, {
+  const currentWorkspaces = props.repoId ? [
+    { id: 'main', title: 'Main', selected: !props.selectedWorker,
+      attention: props.attention.includes(props.repoId), action: props.onMain },
+    ...props.workers.filter(lane => lane.repoId === props.repoId && !lane.archived).map(lane => ({
+      id: lane.workerId,
+      title: worktreeDisplayName(lane),
+      selected: lane.workerId === props.selectedWorker,
+      attention: workerNeedsAttention(lane, props.selectedWorker),
+      action: () => props.onWorker(lane.workerId),
+    })),
+  ] : [];
+  const groups: { title: string; items: WorkspaceMenuItem[] }[] = [];
+  if (props.repoId) {
+    groups.push({ title: 'New', items: [
+      { id: 'new-worktree', title: 'New worktree', action: props.onNewWorker },
+      { id: 'choose-repo', title: 'Choose repo', action: props.onChooseRepo },
+    ] });
+    if (!nestCurrentRepo) groups.push({ title: `Worktrees - ${props.repoLabel}`, items: currentWorkspaces });
+  }
+  const repos: WorkspaceMenuProps['repos'] = nestCurrentRepo && props.repoId && !props.repos.some(repo => repo.id === props.repoId)
+    ? [{ id: props.repoId, label: props.repoLabel || props.repoId }, ...props.repos]
+    : props.repos;
+  groups.push({
     title: 'Repositories',
-    items: props.repos.map(repo => {
+    items: repos.map(repo => {
+      const selected = repo.id === props.repoId;
+      if (selected && nestCurrentRepo) return {
+        id: `repo:${repo.id}`,
+        title: repo.label,
+        selected,
+        attention: currentWorkspaces.some(item => item.attention && !item.selected),
+        action: () => props.onRepo(repo.id),
+        children: currentWorkspaces,
+      };
       const open = props.onRepoWorkspace;
       const workers = repo.desktopWorktrees?.filter(lane => !lane.archived && lane.repoId === repo.id) ?? [];
-      const children: WorkspaceMenuItem[] | undefined = repo.id !== props.repoId && open && workers.length ? [
+      const children: WorkspaceMenuItem[] | undefined = !selected && open && workers.length ? [
         { id: `repo-main:${repo.id}`, title: 'Main', action: () => open(repo.id, null) },
         ...workers.map(lane => ({ id: lane.workerId, title: worktreeDisplayName(lane),
           attention: workerNeedsAttention(lane), action: () => open(repo.id, lane.workerId) })),
@@ -90,11 +87,12 @@ export function workspaceMenuGroups(
       return {
         id: `repo:${repo.id}`,
         title: repo.label,
-        selected: repo.id === props.repoId,
+        selected,
         attention: props.attention.includes(repo.id) || children?.some(item => item.attention),
         action: () => props.onRepo(repo.id),
         children,
       };
     }),
-  }];
+  });
+  return groups;
 }
