@@ -22,10 +22,15 @@ test('automatic attention keeps reads, live turns and outstanding requests on th
     socket: url => { connections++; assert.equal(new URL(url).searchParams.get('control'), 'automatic'); return socket; }, requestId: () => id });
   t.after(() => client.close());
   client.activity('background'); client.start(); socket.onopen?.({});
+  const features = [...Array.from({ length: 256 }, (_, i) => `future-${i}`), 'repos', 'code'];
+  const provider = { auth: 'authenticated', allowance: 'available' };
   const presence = { type: 'presence', daemonConnected: true, readOnly: false, automaticControl: 1,
+    runtime: { protocol: 1, features, permissions: ['coding'], defaults: { chat: 'claude', code: 'codex' },
+      providers: { claude: provider, codex: provider } },
     controlRevision: 2, deviceId: 'mac', controllerId: 'phone',
     computer: { id: 'computer', name: 'Mac', pairedAt: '2026-11-19T00:00:00.000Z', lastSeenAt: '2026-11-19T00:00:00.000Z' } };
   socket.onmessage?.({ data: JSON.stringify(presence) });
+  assert.deepEqual(client.presence?.runtime?.features, features);
   assert.deepEqual(JSON.parse(socket.sent.at(-1)!), { type: 'client_activity', state: 'background' });
   const pending = client.request({ id, kind: 'repos' });
   assert.equal(JSON.parse(socket.sent.at(-1)!).kind, 'repos');

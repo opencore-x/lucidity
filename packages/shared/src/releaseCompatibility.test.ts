@@ -104,8 +104,11 @@ test('desktop releases use catalog compatibility without changing older mobile d
 });
 
 test('capability recovery selects the lowest compatible published release without bypassing gates', () => {
-  const capable = { ...catalog, daemons: catalog.daemons.map((entry, i) => ({ ...entry, features: i ? ['ask', 'shell-commands', 'shell-receipts'] : ['ask'] })) };
   const features = ['shell-commands', 'shell-receipts'];
+  const expanded = ['ask', ...Array.from({ length: 256 }, (_, i) => `future-${i}`), ...features];
+  const capable = ReleaseCatalogSchema.parse({ ...catalog,
+    daemons: catalog.daemons.map((entry, i) => i ? { ...entry, features: expanded } : entry) });
+  assert.deepEqual(capable.daemons[1]?.features, expanded);
   const choose = (policy = capable, machine = installed) => selectDaemonRelease(policy, machine, [ipad], features);
   assert.equal(choose().target?.version, '0.10.0');
   assert.equal(choose(capable, { ...installed, version: '0.10.0' }).action, 'none');
