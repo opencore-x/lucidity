@@ -334,7 +334,15 @@ const connection = {
   presence: {
     daemonConnected: true,
     readOnly: false,
-    computer: { id: 'fixture' },
+    computer: { id: 'fixture', name: 'Paired Mac' },
+    runtime: {
+      protocol: 1, features: [], permissions: [],
+      defaults: { chat: 'claude', code: 'codex' },
+      providers: {
+        claude: { auth: 'authenticated', allowance: 'unknown' },
+        codex: { auth: 'authenticated', allowance: 'unknown' },
+      },
+    },
   },
 };
 const chat = chatFixture(owner, (event) =>
