@@ -1616,6 +1616,28 @@ for (const durable of [false, true]) test(`Fast mode checks the catalog and bind
   } finally { await f.close(); }
 });
 
+test('Fast mode skips slash commands and keeps filesystem paths as prompts', async () => {
+  const f = await fixture(true);
+  try {
+    const d = f.desktop();
+    await until(() => d.current()?.model === 'opus');
+    d.client.takeControl(); await until(() => !!d.current().canSend);
+    const workspaceId = d.current().id;
+    f.supportFast(true);
+    await d.workbench.call('providerModels', { workspaceId, provider: 'claude' });
+    const fastMode = d.current().fastOption;
+    const send = (text: string) => d.workbench.call('send', { workspaceId, text, fastMode });
+    await send('/compact keep recent changes');
+    await until(() => !!d.current().canSend);
+    await send('/tmp/fixture.ts');
+    const requests = f.requests.filter(r => r.kind === 'code');
+    assert.equal(requests.length, 2);
+    assert.equal('fastMode' in requests[0]!, false);
+    assert.deepEqual(requests[1]?.fastMode, 'fastMode' in CodeRequestSchema.shape
+      ? { provider: 'claude', model: 'opus-concrete' } : undefined);
+  } finally { await f.close(); }
+});
+
 test('model discovery shares recent worktree reads, reloads on request and expires on disconnect', async () => {
   const f = await fixture();
   try {
