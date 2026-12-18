@@ -5,6 +5,10 @@ import type { ConnectionView } from './protocol.js';
 import type { LocalIdentity } from './localPairing.js';
 
 const first = '2026-12-16T10:00:00.000Z', next = '2026-12-17T10:00:00.000Z';
+const runtime: NonNullable<ConnectionView['presence']>['runtime'] = { protocol: 1, managedUpdates: 1, features: [], permissions: [],
+  defaults: { chat: 'claude', code: 'codex' }, providers: {
+    claude: { auth: 'authenticated', allowance: 'unknown' }, codex: { auth: 'authenticated', allowance: 'unknown' },
+  } };
 const code = 'B'.repeat(24);
 function fixture(initial: string | null = 'old', slow = false) {
   const host = (id: string | null, pairedAt = first) => id ? { id, name: 'PC', pairedAt, lastSeenAt: pairedAt } : null;
@@ -41,6 +45,7 @@ function fixture(initial: string | null = 'old', slow = false) {
             view.presence!.computer = state.remote;
             if (state.startFailed) throw Error('private installer path');
             view.presence!.daemonConnected = !state.offline;
+            view.presence!.runtime = state.offline ? null : runtime;
           }
           return { ok: true };
         });
@@ -196,6 +201,9 @@ test('fresh account waits past 51s for managed startup and the matching compatib
   };
   await advance(51_000);
   view.presence!.daemonConnected = true;
+  view.workReady = true;
+  await advance(2_000);
+  view.presence!.runtime = runtime;
   view.workReady = false;
   view.compatibility = 'checking';
   await advance(5_000);
@@ -245,4 +253,18 @@ test('setup distinguishes sign-in, initialization, compatibility and network fai
   assert.match((await fresh.controller.start()).message!, /Sign in again/);
   assert.equal(fresh.state.attempt, 1);
   assert.equal(fresh.events.includes('refresh'), false);
+  assert.equal(fresh.events.filter(event => event === 'start-background').length, 2, 'compatibility retries reuse the running service');
+});
+
+test('socket open alone neither starts a migration nor completes a verified restore', async () => {
+  const { view, state, controller, events } = fixture();
+  state.local = { id: 'old', owner: 'a' };
+  view.presence!.daemonConnected = true;
+  controller.onConnection();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(events, []);
+  view.presence!.daemonConnected = false;
+  controller.onConnection();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal((await controller.info()).status, 'connected');
 });

@@ -19,7 +19,10 @@ export async function checkOnboarding({ call, evaluate, button, waitFor, until, 
   await screenshot('onboarding-preparing');
   daemonSetup.state = { available: true, running: false };
   pairing.verifiedLocal = true;
-  settings.update({ computer: studio, daemonConnected: true });
+  settings.update({ computer: studio, daemonConnected: true, runtime: { protocol: 1, managedUpdates: 1, features: [], permissions: [],
+    defaults: { chat: 'claude', code: 'codex' }, providers: {
+      claude: { auth: 'authenticated', allowance: 'unknown' }, codex: { auth: 'authenticated', allowance: 'unknown' },
+    } } });
   await waitFor('.mode-switcher');
 
   // Start a fresh desktop against a healthy remote pairing. Recommendation should survive its absence.

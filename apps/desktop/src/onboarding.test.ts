@@ -44,5 +44,8 @@ test('destructive actions require the current exact pairing and an idle or settl
   assert.equal(canChangePairing(changed, { ...info, status: 'changed', computerId: 'new' }, computer.id), false);
   assert.equal(canChangePairing(changed, { ...info, status: 'changed', computerId: 'new' }, 'new'), true);
   assert.equal(canChangePairing({ ...online, connected: false }, info, computer.id), false);
-  assert.equal(readyComputer({ ...online, workReady: false }), undefined);
+  assert.equal(readyComputer(online), undefined, 'a socket without a runtime cannot finish setup');
+  const registered = { ...online, presence: { ...online.presence!, runtime: { protocol: 1 } } } as ConnectionView;
+  assert.equal(readyComputer(registered), computer.id);
+  assert.equal(readyComputer({ ...registered, workReady: false }), undefined);
 });

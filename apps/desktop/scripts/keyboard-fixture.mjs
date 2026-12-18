@@ -14,7 +14,10 @@ const [root, directory] = process.argv.slice(2);
 app.setPath('userData', path.join(directory, 'profile'));
 app.setName('Lucidity keyboard check');
 const connection = { auth: 'signed-in', account: { id: uuidv7(), name: 'Fixture' }, connected: true,
-  presence: { daemonConnected: true, readOnly: false, computer: { id: 'fixture', name: 'Paired Mac' } } };
+  presence: { daemonConnected: true, readOnly: false, runtime: { protocol: 1, features: [], permissions: [],
+    defaults: { chat: 'claude', code: 'codex' }, providers: {
+      claude: { auth: 'authenticated', allowance: 'unknown' }, codex: { auth: 'authenticated', allowance: 'unknown' },
+    } }, computer: { id: 'fixture', name: 'Paired Mac' } } };
 const identity = JSON.stringify([connection.account.id, connection.presence.computer.id]);
 const workspaceId = `remote:${Buffer.from(JSON.stringify([identity, 'fixture/repo', 'checkout'])).toString('base64url')}`;
 const workspace = { id: workspaceId, name: 'Fixture', path: '/fixture', repoPath: '/fixture', repoId: 'fixture/repo',
