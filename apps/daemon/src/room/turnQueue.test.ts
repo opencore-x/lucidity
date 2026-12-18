@@ -891,6 +891,57 @@ test('restarting with a changed origin or a new lock keeps the saved prompt out 
   }
 });
 
+test('enabling routing during an unbound turn reports pending work without exposing or adopting its image draft', async () => {
+  let origin: string | undefined;
+  const f = fixture(undefined, undefined, () => origin);
+  const gate = deferred();
+  const workerId = uuidv7();
+  const active = { ...request(), workerId };
+  const next = { ...request(), workerId, uploadedImages: [uuidv7()], prompt: 'Private change' };
+  const images = [{ mediaType: 'image/png' as const, dataBase64: 'aGVsbG8=' }];
+  try {
+    f.gates.set(active.id, gate);
+    const q = f.create(async () => assert.fail('must not steer'));
+    q.enqueue(active);
+    await until(() => f.calls.length === 1);
+    origin = 'github.com/work/app';
+    q.enqueue(next, images);
+    const scope = { repoId: next.repoId, workerId };
+    const view = q.waitingIn(scope);
+    assert.equal(view.withheldCount, 1);
+    assert.deepEqual(view.requests, []);
+    assert.equal(f.logs.runtime.get<{ origin?: string }>('queue', active.id)?.origin, undefined);
+    await assert.rejects(q.control(next.id, 'steer', active.id), /Git origin/);
+    await assert.rejects(q.control(next.id, 'steer', workerId), /Git origin/);
+    assert.deepEqual(q.draft(next.id), { text: next.prompt, images });
+    origin = 'github.com/other/app';
+    assert.throws(() => q.waitingIn(scope), /Git origin/);
+    origin = 'github.com/work/app';
+    gate.resolve();
+    await until(() => f.logs.read(next.id).terminated);
+    assert.deepEqual(f.calls.map(call => call.id), [active.id, next.id]);
+    assert.deepEqual(f.logs.runtime.images(next), images);
+  } finally { gate.resolve(); f.close(); }
+});
+
+test('queue reads and steering distinguish the main checkout from an unnamed worktree in the same lane', async () => {
+  const f = fixture(undefined, undefined, () => 'github.com/work/app');
+  const gate = deferred();
+  const active = { ...request(), mode: 'in-place' as const }, next = request();
+  try {
+    f.gates.set(active.id, gate);
+    const q = f.create(async () => assert.fail('must not steer'));
+    q.enqueue(active);
+    await until(() => f.calls.length === 1);
+    q.enqueue(next);
+    assert.deepEqual(q.waitingIn({ repoId: active.repoId, mode: active.mode }).requests, []);
+    await assert.rejects(q.control(next.id, 'steer', active.id), /conversation/);
+    await q.control(next.id, 'cancel');
+    gate.resolve();
+    await until(() => f.logs.read(active.id).terminated);
+  } finally { gate.resolve(); f.close(); }
+});
+
 test('a queued draft cannot be read or steered into a turn started before an origin change', async () => {
   let origin = 'github.com/work/app';
   const f = fixture(undefined, undefined, () => origin);
@@ -906,8 +957,9 @@ test('a queued draft cannot be read or steered into a turn started before an ori
     assert.throws(() => q.waitingIn({ repoId: next.repoId }), /Git origin/);
     await assert.rejects(q.control(next.id, 'steer', active.id), /Git origin/);
     assert.equal(q.draft(next.id).text, next.prompt);
-    await q.control(next.id, 'cancel');
     gate.resolve();
-    await until(() => f.logs.read(active.id).terminated);
+    await until(() => f.logs.read(next.id).terminated);
+    assert.equal(f.calls.length, 1, 'the previous session cannot cross repositories after the active turn finishes');
+    assert.equal(q.draft(next.id).text, next.prompt);
   } finally { gate.resolve(); f.close(); }
 });

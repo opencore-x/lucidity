@@ -1248,7 +1248,7 @@ export interface RoomClientHandle {
   /** Start batch mode in a queued agent message's conversation. */
   batchQueued(id: string): void;
   /** Read-only view of what waits in a Code conversation's queue. */
-  waitingIn(scope: { repoId: string; workerId?: string }): ReturnType<DurableTurnQueue['waitingIn']>;
+  waitingIn(scope: Parameters<DurableTurnQueue['waitingIn']>[0]): ReturnType<DurableTurnQueue['waitingIn']>;
   stop(): void;
   drain(): Promise<void>;
   /**
