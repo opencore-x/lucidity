@@ -23,7 +23,9 @@ export const ProviderAccountRuleSchema = z.object({
   scope: z.enum(['organization', 'repository']),
   target: z.string().trim().min(1).max(300),
   provider, accountId: ProviderAccountIdSchema,
-});
+  exclusive: z.literal(true).optional(),
+}).refine(rule => !rule.exclusive || (rule.scope === 'organization' && rule.provider === 'codex'),
+  'Only a Codex organization assignment can be exclusive.');
 export type ProviderAccountRule = z.infer<typeof ProviderAccountRuleSchema>;
 export const ProviderAccountsRoutingSchema = z.object({
   defaults: z.object({ claude: ProviderAccountIdSchema, codex: ProviderAccountIdSchema }),
@@ -70,6 +72,8 @@ export type ProviderAccountsView = z.infer<typeof ProviderAccountsViewSchema>;
 export function assignProviderAccount(view: ProviderAccountsView, input: ProviderAccountRule): ProviderAccountCommand {
   const rule = ProviderAccountRuleSchema.parse(input);
   rule.target = providerAccountTarget(rule.target, rule.scope);
+  if (rule.exclusive || view.routing.rules.some(old => old.exclusive && old.target === rule.target))
+    throw new Error('Manage exclusive assignments in account details.');
   return { action: 'route', revision: view.revision, routing: { ...view.routing,
     rules: [...view.routing.rules.filter(old => old.provider !== rule.provider || old.scope !== rule.scope || old.target !== rule.target), rule] } };
 }
