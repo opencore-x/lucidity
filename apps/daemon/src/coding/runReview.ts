@@ -73,7 +73,7 @@ export function continuationRequest(store: RuntimeStore, command: WorkspaceComma
   if (review.continuedAt && review.instruction !== command.instruction) throw new Error('A continuation was already accepted. Open it in the conversation.');
   if (!review.workspace || !existsSync(review.workspace)) throw new Error('The original workspace is unavailable. Restore its files before continuing.');
   const saved = store.get<SavedProviderRun>('provider-runs', source.id);
-  const resume = saved?.sessionId ? encodeSession({ provider: saved.provider, id: saved.sessionId, model: saved.model, effort: saved.effort }) : source.resume;
+  const resume = saved?.sessionId ? encodeSession({ provider: saved.provider, accountId: saved.accountId, id: saved.sessionId, model: saved.model, effort: saved.effort }) : source.resume;
   return {
     id: review.continuationId, kind: 'code', senderKind: 'human', stream: true, queue: true,
     repoId: source.repoId, workerId: source.workerId, mode: source.mode,

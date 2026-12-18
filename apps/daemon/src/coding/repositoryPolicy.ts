@@ -47,7 +47,7 @@ export class RepositoryPolicy {
     return (path: string) => this.check(path, expected, route);
   }
 
-  check(path: string, expected: string | undefined, route: Route = {}) {
+  check(path: string | undefined, expected: string | undefined, route: Route = {}) {
     const origin = this.origin(path, route);
     if (!origin) return;
     if (origin !== expected)
