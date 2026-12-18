@@ -5,7 +5,8 @@ import { mkdtempSync, readFileSync, existsSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { fileURLToPath } from 'node:url';
-import { type DaemonReleaseManifest, type DaemonUpdateStatus } from '@lucidity/shared';
+import { ComputerHelloSchema, ComputerPresenceSchema, type DaemonReleaseManifest, type DaemonUpdateStatus } from '@lucidity/shared';
+import { fullRuntime } from './__fixtures__/fullRuntime.js';
 import { DaemonLease } from '../daemonLease.js';
 import { UpdateJournal } from './journal.js';
 import { ProcessRuntimeHost, type RuntimeHost } from './processHost.js';
@@ -38,7 +39,8 @@ async function fixture(run: (context: {
   const trace = () => existsSync(tracePath) ? readFileSync(tracePath, 'utf8').trim().split('\n').filter(Boolean).map((line) => JSON.parse(line)) : [];
   const host = new ProcessRuntimeHost({
     resolveRuntime: async (version) => ({ entry: fileURLToPath(new URL('./__fixtures__/managedDaemon.ts', import.meta.url)), cwd: directory,
-      env: { TEST_TRACE: tracePath, TEST_CONFIG: join(directory, 'config'), TEST_VERSION: version, TEST_MODE: modes[version] ?? '', TEST_WORK_MS: workMs } }),
+      env: { TEST_TRACE: tracePath, TEST_CONFIG: join(directory, 'config'), TEST_VERSION: version, TEST_MODE: modes[version] ?? '', TEST_WORK_MS: workMs,
+        TEST_CAPABILITIES: modes[version] === 'full_features' ? JSON.stringify(fullRuntime.features) : '' } }),
     assertStopped: () => { const lease = new DaemonLease(join(directory, 'config')); lease.close(); },
     execArgv: ['--import', import.meta.resolve('tsx')], startupTimeoutMs: 30_000, commandTimeoutMs: 500, drainTimeoutMs: 2_000,
   });
@@ -56,10 +58,19 @@ async function fixture(run: (context: {
   }
 }
 
-test('supervisor drains real work, activates a paused candidate, verifies it and opens admission', () => fixture(async ({ supervisor, journal, trace, statuses, stage }) => {
+test('the fully equipped daemon announces every feature through hello and presence', () => {
+  const hello = ComputerHelloSchema.parse({ type: 'computer_hello', id: 'fixture-computer', name: 'Mac', runtime: fullRuntime });
+  const presence = ComputerPresenceSchema.parse({ type: 'presence', daemonConnected: true, runtime: hello.runtime });
+  assert.ok(fullRuntime.features.length > 64);
+  assert.deepEqual(presence.runtime?.features, fullRuntime.features);
+});
+
+test('supervisor drains real work, activates a paused candidate, verifies it and opens admission', () => fixture(async ({ supervisor, journal, host, trace, statuses, stage }) => {
   assert.equal(await supervisor.boot(), 'started');
+  assert.equal(host.capabilities, undefined);
   stage();
   assert.equal(await supervisor.activateStaged(), 'updated');
+  assert.deepEqual(host.capabilities, { computerId: 'fixture-computer', features: fullRuntime.features });
   const events = trace();
   assert.ok(events.findIndex((event) => event.event === 'work_finished') < events.findIndex((event) => event.event === 'shutdown'));
   assert.ok(events.findIndex((event) => event.event === 'shutdown') < events.findIndex((event) => event.version === '0.10.0'));
@@ -69,18 +80,19 @@ test('supervisor drains real work, activates a paused candidate, verifies it and
   assert.equal(journal.recoveryAction(), 'none');
   assert.ok(statuses.some((status) => status.phase === 'waiting_for_work'));
   assert.equal(statuses.at(-1)?.phase, 'current');
-}, {}, '150'));
+}, { '0.10.0': 'full_features' }, '150'));
 
-test('failed candidate rolls back to a real fallback process and keeps unsupported work paused', () => fixture(async ({ supervisor, journal, trace, stage }) => {
+test('failed candidate rolls back to a real fallback process and keeps unsupported work paused', () => fixture(async ({ supervisor, journal, host, trace, stage }) => {
   await supervisor.boot();
   stage();
   assert.equal(await supervisor.activateStaged(), 'rolled_back');
+  assert.deepEqual(host.capabilities, { computerId: 'fixture-computer', features: fullRuntime.features });
   assert.equal(journal.read().current.version, '0.9.5');
   assert.deepEqual(journal.read().failedVersions, ['0.10.0']);
   assert.equal(journal.allowNewWork(), false);
   const fallbackPid = trace().at(-1)!.pid;
   assert.deepEqual(trace().filter((event) => event.pid === fallbackPid).map((event) => event.event), ['started_paused', 'relay_ready']);
-}, { '0.10.0': 'fail_relay' }));
+}, { '0.9.5': 'full_features', '0.10.0': 'fail_relay' }));
 
 test('unconfirmed old-process death prevents selecting or starting the replacement', () => fixture(async ({ supervisor, journal, trace, stage }) => {
   await supervisor.boot();

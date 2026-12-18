@@ -1,5 +1,6 @@
 /** Exercise the built renderer with the real workbench and an isolated sidebar fixture. */
 import assert from 'node:assert/strict';
+import { checkExclusiveAccount } from './exclusive-account-check.mjs';
 import { checkWorktreeActivity } from './worktree-activity-check.mjs';
 import { createServer } from 'node:http';
 import { spawn } from 'node:child_process';
@@ -34,6 +35,11 @@ let rejectNameRefresh = false;
 let interceptedDrag;
 let handoffState;
 let holdWorkspaceList;
+let providerAccounts;
+let orchestration;
+let orchestrationRows = [];
+let finishOrchestration;
+const orchestrationRequests = [];
 function delayWorkspaceList() {
   let release;
   holdWorkspaceList = new Promise(resolve => { release = resolve; });
@@ -108,7 +114,14 @@ connection.client = { watchTurn() {}, unwatchTurn() {}, async request(request) {
   }
   throw Error(`Unexpected fixture request: ${request.kind}`);
 } };
+function withOrchestration(snapshot) {
+  if (!orchestration) return snapshot;
+  return { ...snapshot, workspaces: [...snapshot.workspaces, ...orchestrationRows].map(workspace => ({
+    ...workspace, ...orchestration[workspace.id],
+  })) };
+}
 const workbench = new RemoteWorkbench(connection, event => {
+  if (event.type === 'snapshot') event = { ...event, snapshot: withOrchestration(event.snapshot) };
   for (const response of clients) response.write(`data: ${JSON.stringify(event)}\n\n`);
 });
 // These fixtures exercise an existing account; onboarding has its own acceptance check.
@@ -128,9 +141,19 @@ const server = createServer(async (request, response) => {
       const { method, input } = JSON.parse(body);
       if (method === 'renameDevice') connection.view.device.name = input.name.trim();
       if (method === 'takeControl') { connection.view.presence.readOnly = false; connection.view.presence.controllerId = connection.view.device.id; }
+      if (method === 'setOrchestrationMode') {
+        orchestrationRequests.push(input);
+        await new Promise(resolve => { finishOrchestration = resolve; });
+        orchestration[input.workspaceId].orchestrationMode = input.mode;
+      }
       const result = method === 'listDevices' ? { devices: [], newDevices: [] }
-        : ['connection', 'renameDevice', 'takeControl'].includes(method) ? connection.view : await workbench.call(method, input);
-      response.setHeader('Content-Type', 'application/json'); response.end(JSON.stringify(result)); return;
+        : ['connection', 'renameDevice', 'takeControl'].includes(method) ? connection.view
+        : method === 'providerAccounts' && providerAccounts ? await providerAccounts(input)
+        : method === 'setOrchestrationMode' ? workbench.snapshot
+        : await workbench.call(method, input);
+      // Activation can finish after the snapshot event. Both paths must carry the same roles.
+      const answer = Array.isArray(result?.workspaces) ? withOrchestration(result) : result;
+      response.setHeader('Content-Type', 'application/json'); response.end(JSON.stringify(answer)); return;
     }
     if (request.url === '/fixture.js') { response.setHeader('Content-Type', 'text/javascript'); response.end(bridge); return; }
     const file = path.resolve(dist, `.${request.url === '/' ? '/index.html' : request.url}`);
@@ -147,6 +170,7 @@ let child, socket;
 const pending = new Map(); let next = 0;
 const until = async (check) => { for (let n = 0; n < 200; n++) { const value = await check(); if (value) return value; await new Promise(r => setTimeout(r, 25)); } throw Error('Fixture timed out'); };
 try {
+  fixture: {
   const finishInitialList = delayWorkspaceList();
   workbench.reconcile();
   child = spawn(chrome, ['--headless=new', '--no-first-run', '--no-default-browser-check', '--remote-debugging-port=0', `--user-data-dir=${profile}`, 'about:blank'], { stdio: 'ignore' });
@@ -217,6 +241,230 @@ try {
   };
   const originalWorkspace = workbench.snapshot.activeId;
   const sourceWorkspace = workbench.snapshot.workspaces.find(workspace => workspace.workerId === workers[0].workerId);
+  const agentMode = 'button.composer-orchestration-label';
+  const draft = 'Keep this draft when the mode changes.';
+  const key = async (key, code, vk) => {
+    await call('Input.dispatchKeyEvent', { type: 'keyDown', key, code, windowsVirtualKeyCode: vk, ...(key === 'Enter' ? { text: '\r' } : {}) });
+    await call('Input.dispatchKeyEvent', { type: 'keyUp', key, code, windowsVirtualKeyCode: vk });
+  };
+  assert.equal(await evaluate(`!!document.querySelector('.composer-orchestration-label')`), false, 'missing mode stays hidden');
+  orchestration = {
+    [originalWorkspace]: { orchestrationMode: 'orchestrator', canChangeOrchestration: true },
+    [sourceWorkspace.id]: { orchestrationMode: 'worker', orchestratorWorkspaceId: originalWorkspace },
+  };
+  const checkAlignment = async name => {
+    for (const [width, height, touch] of [[1280, 800, false], [800, 700, false], [800, 700, true]]) {
+      await call('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: false });
+      await call('Emulation.setTouchEmulationEnabled', { enabled: touch });
+      await call('Input.dispatchMouseEvent', { type: 'mouseMoved', x: 450, y: 350 });
+      await until(() => evaluate(`matchMedia('(hover: none)').matches === ${touch} && !document.querySelector('.workspace-enter,.workspace-exit')`));
+      const rows = await evaluate(`[...document.querySelectorAll('.repository-group')].flatMap(group => {
+        const center = el => { const rect = el.getBoundingClientRect(); return rect.x + rect.width / 2; };
+        const avatar = center(group.querySelector('.repository-avatar'));
+        return [...group.querySelectorAll('.workspace-select')].map(button => ({
+          name: button.getAttribute('aria-label'), delegated: !!button.closest('.workspace-delegated'),
+          offset: center(button.querySelector('.workspace-icon')) - avatar, height: button.getBoundingClientRect().height,
+        }));
+      })`);
+      assert.ok(rows.some(row => row.delegated) && rows.some(row => !row.delegated));
+      for (const row of rows) {
+        assert.equal(row.offset, row.delegated ? 12 : 0, row.name);
+        assert.ok(row.height >= 36, row.name);
+      }
+      assert.ok(await evaluate(`[...document.querySelectorAll('.main-worktree-label')].every(label =>
+        label.clientWidth >= label.querySelector('.worktree-descriptive-name').offsetWidth)`), 'Main remains readable');
+      if (width === 800) await captureRestore(`${name}-${touch ? 'touch' : 'narrow'}.png`);
+    }
+    await call('Emulation.setTouchEmulationEnabled', { enabled: false });
+    await call('Emulation.setDeviceMetricsOverride', { width: 1280, height: 800, deviceScaleFactor: 1, mobile: false });
+  };
+  await checkExclusiveAccount({ workbench, connection, call, evaluate, until, captureRestore, click, key, checkAlignment,
+    bridge: handler => { providerAccounts = handler; } });
+  orchestration = undefined;
+  await workbench.refresh();
+  await until(() => evaluate("!document.querySelector('.composer-orchestration-label')"));
+  orchestration = {
+    [originalWorkspace]: { orchestrationMode: 'orchestrator', orchestrationPending: true, canChangeOrchestration: true },
+    [sourceWorkspace.id]: { orchestrationMode: 'worker', orchestratorWorkspaceId: originalWorkspace, canChangeOrchestration: true },
+  };
+  await workbench.refresh();
+  await until(() => evaluate(`document.querySelector('${agentMode}')?.textContent === 'Orchestrator'`));
+  assert.equal(await evaluate(`!!document.querySelector('.workspace-orchestrator-icon')`), false, 'predicted mode has no sidebar icon');
+  await evaluate(`document.querySelector('.composer-editor').focus()`);
+  await call('Input.insertText', { text: draft });
+  await until(() => evaluate(`document.querySelector('.composer-editor')?.textContent === ${JSON.stringify(draft)}`));
+  await captureRestore('orchestration-wide.png');
+  await evaluate(`document.querySelector('${agentMode}').focus()`);
+  await key('ArrowDown', 'ArrowDown', 40);
+  const menu = '.composer-orchestration-menu';
+  assert.deepEqual(await evaluate(`[...document.querySelectorAll('${menu} button')].map(button => [button.textContent, button.getAttribute('aria-checked')])`), [['Orchestrator', 'true'], ['Direct Agent', 'false']]);
+  assert.equal(await evaluate(`document.activeElement.textContent`), 'Orchestrator');
+  await key('ArrowDown', 'ArrowDown', 40);
+  assert.equal(await evaluate(`document.activeElement.textContent`), 'Direct Agent');
+  await captureRestore('orchestration-menu.png');
+  await key('Escape', 'Escape', 27);
+  assert.equal(await evaluate(`document.activeElement.matches('${agentMode}') && !document.querySelector('${menu}')`), true);
+  await key('ArrowUp', 'ArrowUp', 38);
+  await key('Enter', 'Enter', 13);
+  await until(() => orchestrationRequests.length === 1);
+  assert.deepEqual(orchestrationRequests[0], { workspaceId: originalWorkspace, mode: 'direct' });
+  assert.equal(await evaluate(`document.querySelector('.send-button').disabled`), true, 'send waits for confirmation');
+  await evaluate(`document.querySelector('.composer-editor').focus()`);
+  await key('Enter', 'Enter', 13);
+  assert.equal(await evaluate(`document.querySelector('.composer-editor').textContent`), draft);
+  finishOrchestration();
+  await until(() => evaluate(`document.querySelector('${agentMode}')?.textContent === 'Direct Agent'`));
+  assert.equal(await evaluate(`document.querySelector('.composer-editor').textContent`), draft);
+  await call('Emulation.setDeviceMetricsOverride', { width: 620, height: 650, deviceScaleFactor: 1, mobile: false });
+  await click(agentMode);
+  assert.ok(await evaluate(`(() => {
+    const actions = document.querySelector('.composer-actions').getBoundingClientRect();
+    const send = document.querySelector('.send-button').getBoundingClientRect();
+    const mode = document.querySelector('${agentMode}').getBoundingClientRect();
+    const panel = document.querySelector('${menu}').getBoundingClientRect();
+    return mode.right <= send.left && send.right < actions.right && panel.x >= 0 && panel.right <= window.innerWidth;
+  })()`), 'narrow composer and menu stay within the viewport');
+  await captureRestore('orchestration-narrow.png');
+  await key('Escape', 'Escape', 27);
+  await call('Emulation.setDeviceMetricsOverride', { width: 1280, height: 800, deviceScaleFactor: 1, mobile: false });
+  await evaluate(`document.querySelector('.composer-editor').focus()`);
+  await call('Input.dispatchKeyEvent', { type: 'keyDown', commands: ['selectAll'] });
+  await key('Backspace', 'Backspace', 8);
+  await until(() => evaluate(`!document.querySelector('.composer-editor').textContent`));
+  await click('.repository-group:first-child .workspace-motion:nth-child(2) .workspace-select');
+  await until(() => evaluate(`document.querySelector('span.composer-orchestration-label')?.textContent === 'Worker'`));
+  assert.equal(await evaluate(`!!document.querySelector('${agentMode}')`), false, 'workers cannot change mode');
+  const fixtureRow = (name, fields = {}) => {
+    const payload = JSON.parse(Buffer.from(sourceWorkspace.id.slice('remote:'.length), 'base64url').toString());
+    const id = 'remote:' + Buffer.from(JSON.stringify([...payload, name])).toString('base64url');
+    return { ...sourceWorkspace, id, name, ...fields };
+  };
+  const manual = fixtureRow('Manual worktree');
+  const coordinator = fixtureRow('Orchestrator', { orchestrationMode: 'orchestrator' });
+  const longCoordinator = fixtureRow('Review the compiler and build system across every supported platform', {
+    repoId: repos[1], orchestrationMode: 'orchestrator',
+  });
+  const delegated = fixtureRow('iPhone preference check', { orchestrationMode: 'worker', orchestratorWorkspaceId: coordinator.id });
+  const orphan = fixtureRow('Previous worker', { orchestrationMode: 'worker', orchestratorWorkspaceId: 'missing' });
+  const other = fixtureRow('Other repository worker', { repoId: repos[1], orchestrationMode: 'worker', orchestratorWorkspaceId: coordinator.id });
+  orchestrationRows = [manual, delegated, orphan, coordinator, other, longCoordinator];
+  orchestration[originalWorkspace] = { orchestrationMode: 'orchestrator', canChangeOrchestration: false };
+  await workbench.refresh();
+  const rows = `[...document.querySelectorAll('.repository-group:first-child .workspace-motion')]`;
+  await until(() => evaluate(`${rows}.length === 6`));
+  assert.deepEqual(await evaluate(`${rows}.slice(2).map(row => [row.querySelector('.worktree-title').textContent, row.classList.contains('workspace-delegated')])`),
+    [['Manual worktree', false], ['Previous worker', false], ['Orchestrator', false], ['iPhone preference check', true]]);
+  assert.equal(await evaluate(`document.querySelector('.repository-group:last-child .workspace-delegated') === null`), true, 'a parent in another repository cannot group a worker');
+  assert.equal(await evaluate(`document.querySelectorAll('.workspace-orchestrator-icon').length`), 3, 'assigned Main and both worktrees have the icon');
+  assert.match(await evaluate(`document.querySelector('.workspace-row.selected .workspace-select').getAttribute('aria-label')`), /Worker for Main/);
+  await until(() => evaluate(`!document.querySelector('.workspace-enter')`));
+  await captureRestore('orchestration-sidebar.png');
+  await checkAlignment('orchestration-sidebar');
+  const orchestrationViewports = [[1280, 800, 1], [620, 650, 1.3]];
+  for (const [width, height, scale] of orchestrationViewports) {
+    await call('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: scale, mobile: false });
+    for (const [title, long] of [['Main', false], [coordinator.name, false], [longCoordinator.name, true]]) {
+      const selector = `.workspace-select[aria-label^="${title},"]`;
+      const controls = `${selector} + .sidebar-row-actions`;
+      const layout = () => evaluate(`(() => {
+        const button = document.querySelector(${JSON.stringify(selector)});
+        const label = button.querySelector(${JSON.stringify(title === 'Main' ? '.worktree-descriptive-name' : '.worktree-title')});
+        const icon = button.querySelector('.workspace-orchestrator-icon');
+        const actions = button.nextElementSibling;
+        const bounds = icon.getBoundingClientRect();
+        const text = label.getBoundingClientRect();
+        return { gap: bounds.left - text.right, iconX: bounds.left, iconWidth: bounds.width,
+          labelX: text.left, rowHeight: button.getBoundingClientRect().height,
+          truncated: label.scrollWidth > label.clientWidth, clearance: actions.getBoundingClientRect().left - bounds.right,
+          opacity: getComputedStyle(actions).opacity, mask: getComputedStyle(button.querySelector('.worktree-title')).maskImage };
+      })()`);
+      const assertInlineGlyph = placement => {
+        assert.ok(placement.gap > 0 && placement.gap <= 7, `${title} glyph sits beside the visible text`);
+        assert.equal(placement.iconWidth, 13);
+        assert.equal(placement.mask, 'none');
+      };
+      await hover('.composer-editor');
+      const rest = await layout();
+      assert.equal(rest.opacity, '0');
+      assert.equal(rest.truncated, long, `${title} uses the full row while actions are hidden`);
+      assertInlineGlyph(rest);
+      if (title === coordinator.name) {
+        await until(() => evaluate(`[...document.querySelectorAll('.workspace-row > .sidebar-row-actions')]
+          .every(actions => getComputedStyle(actions).opacity === '0')`));
+        await captureRestore(`orchestration-short-idle-${width}.png`);
+      }
+      const action = `${controls} button:last-child`;
+      await hover(action);
+      await until(() => evaluate(`getComputedStyle(document.querySelector(${JSON.stringify(controls)})).opacity === '1'`));
+      const hovered = await layout();
+      assertInlineGlyph(hovered);
+      assert.ok(hovered.clearance >= 0, `${title} glyph is clear of visible actions`);
+      assert.equal(hovered.labelX, rest.labelX);
+      assert.equal(hovered.rowHeight, rest.rowHeight);
+      if (!hovered.truncated) assert.equal(hovered.iconX, rest.iconX, 'hover keeps a fitting title and glyph in place');
+      if (width === 1280 || title === 'Main') assert.equal(hovered.truncated, long, title);
+      assert.equal(await evaluate(`(() => {
+        const button = document.querySelector(${JSON.stringify(action)});
+        const {x, y, width, height} = button.getBoundingClientRect();
+        return !button.disabled && document.elementFromPoint(x + width / 2, y + height / 2)?.closest('button') === button;
+      })()`), true, `${title} row action is independently clickable`);
+      if (title !== 'Main') await captureRestore(`orchestration-${long ? 'long' : 'short'}-hover-${width}.png`);
+      await hover('.composer-editor');
+      assert.deepEqual(await layout(), rest, 'leaving the row restores its idle title width');
+      await key('Tab', 'Tab', 9);
+      await evaluate(`document.querySelector(${JSON.stringify(selector)}).focus()`);
+      assert.deepEqual(await layout(), hovered, 'keyboard focus reserves the same space as hover');
+      await click('.composer-editor');
+      if (title === coordinator.name) {
+        const row = `document.querySelector(${JSON.stringify(selector)}).closest('.workspace-row')`;
+        await evaluate(`${row}.classList.add('is-archiving')`);
+        assert.deepEqual(await layout(), hovered, 'pending archive keeps the actions clear of the title after the pointer leaves');
+        await evaluate(`${row}.classList.remove('is-archiving')`);
+      }
+      await call('Emulation.setTouchEmulationEnabled', { enabled: true });
+      await until(() => evaluate(`matchMedia('(hover: none)').matches &&
+        getComputedStyle(document.querySelector(${JSON.stringify(controls)})).opacity === '1'`));
+      const touch = await layout();
+      assertInlineGlyph(touch);
+      assert.ok(touch.clearance >= 0, `${title} glyph is clear of persistent touch actions`);
+      await call('Emulation.setTouchEmulationEnabled', { enabled: false });
+      await until(() => evaluate(`matchMedia('(hover: hover)').matches`));
+    }
+  }
+  await call('Emulation.setDeviceMetricsOverride', { width: 1280, height: 800, deviceScaleFactor: 1, mobile: false });
+  await evaluate(`document.querySelector('[aria-label^="Orchestrator,"]').focus()`);
+  await call('Input.dispatchKeyEvent', { type: 'keyDown', key: 'ArrowUp', code: 'ArrowUp', modifiers: 1 });
+  await call('Input.dispatchKeyEvent', { type: 'keyUp', key: 'ArrowUp', code: 'ArrowUp', modifiers: 1 });
+  await until(() => evaluate(`${rows}.at(-1).querySelector('.worktree-title').textContent === 'Previous worker'`));
+  assert.deepEqual(await evaluate(`${rows}.slice(3, 5).map(row => row.querySelector('.worktree-title').textContent)`),
+    ['Orchestrator', 'iPhone preference check'], 'moving the parent keeps the worker beneath it');
+  const otherMainWorkspace = workbench.snapshot.workspaces.find(workspace => workspace.repoId === repos[1] && !workspace.isolated);
+  orchestration[otherMainWorkspace.id] = { orchestrationMode: 'orchestrator' };
+  orchestrationRows = orchestrationRows.filter(workspace => workspace.repoId !== repos[1]);
+  await workbench.refresh();
+  const closeMain = `[aria-label="Close Main in ${longRepoName}"]`;
+  await until(() => evaluate(`!!document.querySelector(${JSON.stringify(closeMain)}) && !document.querySelector('.workspace-exit')`));
+  for (const [width, height, scale] of orchestrationViewports) {
+    await call('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: scale, mobile: false });
+    await hover(closeMain);
+    assert.equal(await evaluate(`(() => {
+      const close = document.querySelector(${JSON.stringify(closeMain)});
+      const icon = close.closest('.workspace-row').querySelector('.workspace-orchestrator-icon');
+      const {x, y, width, height} = close.getBoundingClientRect();
+      return icon.getBoundingClientRect().right < x && document.elementFromPoint(x + width / 2, y + height / 2)?.closest('button') === close;
+    })()`), true, 'Main can show its role and an independently clickable Close');
+  }
+  await call('Emulation.setDeviceMetricsOverride', { width: 1280, height: 800, deviceScaleFactor: 1, mobile: false });
+  await click('.repository-group:first-child .workspace-select');
+  await until(() => workbench.snapshot.activeId === originalWorkspace);
+  await until(() => evaluate(`document.querySelector('span.composer-orchestration-label')?.textContent === 'Orchestrator'`));
+  orchestration = undefined;
+  orchestrationRows = [];
+  await workbench.refresh();
+  await until(() => evaluate(`!document.querySelector('.composer-orchestration-label')`));
+  console.log('PASS: orchestration options, keyboard focus, pending send guard, retained draft, and nonselectable worker label.');
+  console.log('PASS: short and truncated titles and Main keep the role glyph beside the label, Archive and Close remain reachable, and worker indent stays 12px.');
+  if (process.argv.includes('--orchestration-only')) break fixture;
   for (const state of ['running', 'queued']) {
     handoffState = state;
     await workbench.refresh();
@@ -1028,6 +1276,15 @@ try {
   await writeFile(path.join(output, 'notification-health-expanded.png'), Buffer.from((await call('Page.captureScreenshot')).data, 'base64'));
 
   await evaluate(`window.healthPanel = document.querySelector('.notification-health textarea'); Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { async writeText(text) { window.copiedHealthReport = text; } } })`);
+  // The diagnostics panel stays mounted when the new computer has registered its runtime.
+  connection.view.presence.runtime = {
+    protocol: 1, features: ['code'], permissions: ['coding'],
+    defaults: { chat: 'claude', code: 'claude' },
+    providers: {
+      claude: { auth: 'authenticated', allowance: 'unknown' },
+      codex: { auth: 'authenticated', allowance: 'unknown' },
+    },
+  };
   connection.view.presence.computer.id = 'fixture-other-computer'; publishConnection();
   await until(() => evaluate(`JSON.parse(document.querySelector('.notification-health textarea').value).incidents.length === 0`));
   assert.equal(await evaluate(`window.healthPanel === document.querySelector('.notification-health textarea')`), true, 'computer switching resets the report while the panel stays mounted');
@@ -1043,11 +1300,22 @@ try {
   assert.equal(await evaluate(`JSON.parse(document.querySelector('.notification-health textarea').value).incidents.length`), 0);
   connection.view.presence.computer.id = 'fixture-computer'; publishConnection();
   await click('.settings-back');
+  await until(() => evaluate(`!document.querySelector('.settings-page[open]')`));
   console.log('PASS: bounded notification health report excludes payloads, clears on request and resets displayed/copied incidents across a mounted computer switch.');
 
   connection.view.presence.readOnly = true; workbench.reconcile();
-  await until(() => evaluate(`document.querySelector('[aria-label="Archive Worktree 2"]').disabled`));
-  await click(action('More actions for Worktree 2'));
+  await workbench.refresh();
+  // A computer switch can briefly leave an inert copy of the old row in the sidebar.
+  await until(() => evaluate(`!document.querySelector('.workspace-enter, .workspace-exit') &&
+    document.querySelector('[aria-label="Archive Worktree 2"]')?.disabled`));
+  await hover(moreActions);
+  await until(() => evaluate(`(() => {
+    const button = document.querySelector('${moreActions}');
+    const { x, y, width, height } = button.getBoundingClientRect();
+    return button.contains(document.elementFromPoint(x + width / 2, y + height / 2));
+  })()`));
+  await click(moreActions);
+  await until(() => evaluate(`!!document.querySelector('${settingsMenuItem}')`));
   assert.deepEqual(await evaluate(`Array.from(document.querySelectorAll('.worktree-context-menu button'), button => button.getAttribute('aria-disabled'))`), ['true', 'true', null]);
   await click(settingsMenuItem);
   await until(() => evaluate(`document.querySelector('dialog.worktree-settings .primary-button')?.disabled === true`));
@@ -1061,8 +1329,9 @@ try {
   await until(() => evaluate(`Boolean(document.querySelector('.repository-group:first-child .repository-avatar svg'))`));
   assert.equal(await evaluate(`document.querySelector('.repository-avatar').getBoundingClientRect().width`), 18, 'failed avatar keeps its space');
   console.log('PASS: remote owner avatars and offline/local fallbacks, whole-row hover, stable narrow layout, keyboard actions, Main close policy, persistent close/reopen with drafts, archive pending/failure/success and offline/observer guards.');
+  }
 } finally {
-  finishArchive?.(); workbench.close(); socket?.close();
+  finishOrchestration?.(); finishArchive?.(); workbench.close(); socket?.close();
   if (child && child.exitCode === null && child.signalCode === null) {
     const exited = new Promise(resolve => child.once('exit', resolve));
     child.kill(); await exited;

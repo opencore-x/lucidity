@@ -13,6 +13,7 @@ import type { LaneQueue } from '../queue.js';
 import type { InvocationAccount, InvocationApi, InvocationReply } from '../lucidInvocations.js';
 import { isPathInside, resolveRepo } from './repos.js';
 import type { WorkspaceRegistry } from './workspaceRegistry.js';
+import type { RepositoryPolicy } from './repositoryPolicy.js';
 import { runCodeTurn, type CodeTurnRequest } from './runCodeTurn.js';
 
 const exec = promisify(execFile);
@@ -64,6 +65,7 @@ export class LucidRepositoryWorker implements InvocationCoding {
     executor: AgentExecutor; queue: LaneQueue; signal: AbortSignal;
     mcp?: ExecutorRunInput['mcp']; model?: string; effort?: string;
     onApproval?: (id: string, approval: Parameters<NonNullable<ExecutorRunInput['onApproval']>>[0], signal: AbortSignal, send: (frame: unknown) => void) => Promise<boolean>;
+    policy?: RepositoryPolicy;
     heartbeatMs?: number;
     admission?: WorkAdmission;
     request?: (account: InvocationAccount, id: string, action: string, body?: unknown) => Promise<{ routing: InvocationRouting }>;
@@ -142,10 +144,14 @@ export class LucidRepositoryWorker implements InvocationCoding {
     }, this.options.heartbeatMs ?? 3000);
     try {
       await live();
+      const selected = resolveRepo(run.repositoryId, this.options.repos());
+      if (!selected) throw new Error('Repository unavailable');
+      const checkWorkspace = this.options.policy?.guard(selected.root);
       await progress('verifying');
       const workspace = await workspaces.prepare(request, { deferSetup: true });
       await live();
-      const alternatives = await Promise.all(routing.candidates.filter((repo) => repo.id !== run.repositoryId).map(async (candidate) => {
+      // The verification prompt must not collect README excerpts from unrelated accounts.
+      const alternatives = this.options.policy?.active() ? [] : await Promise.all(routing.candidates.filter((repo) => repo.id !== run.repositoryId).map(async (candidate) => {
         const repo = resolveRepo(candidate.id, this.options.repos());
         if (!repo) return { id: candidate.id };
         const root = await realpath(repo.root);
@@ -159,6 +165,7 @@ export class LucidRepositoryWorker implements InvocationCoding {
         }
         return { id: candidate.id };
       }));
+      checkWorkspace?.(workspace.path);
       const answer = await executor.run({ requestId: `${run.runId}:verify`, cwd: workspace.path, permissionMode: 'plan',
         readTools: ['Read', 'Glob', 'Grep'], signal: controller.signal, timeoutMs: 120_000,
         model: this.options.model, effort: this.options.effort, outputSchema: z.toJSONSchema(VerdictSchema, { target: 'draft-7' }),
@@ -168,7 +175,8 @@ export class LucidRepositoryWorker implements InvocationCoding {
       await live();
       const verdict = VerdictSchema.parse(JSON.parse(answer.text));
       const target = verdict.verdict === 'match' ? run.repositoryId : verdict.repositoryId;
-      const targetRoot = target === run.repositoryId ? workspace.path : target && resolveRepo(target, this.options.repos())?.root;
+      const targetRoot = target === run.repositoryId ? workspace.path
+        : target && alternatives.some(repo => repo.id === target) && resolveRepo(target, this.options.repos())?.root;
       const evidence = targetRoot ? await checkedEvidence(targetRoot, verdict) : [];
       if (verdict.verdict !== 'match' || !evidence.length || verdict.repositoryId !== run.repositoryId) {
         const destination = verdict.verdict === 'mismatch' && evidence.length && target && target !== run.repositoryId &&
@@ -187,7 +195,7 @@ export class LucidRepositoryWorker implements InvocationCoding {
         if (accepted.duplicate) throw new Error('This code attempt already exists');
         persist({ phase: 'editing', request });
         const send = (frame: unknown) => store.append(request.id, frame as Record<string, unknown>);
-        await runCodeTurn(request, { repos: this.options.repos(), executor, mcp: this.options.mcp,
+        await runCodeTurn(request, { checkWorkspace, repos: this.options.repos(), executor, mcp: this.options.mcp,
           prepareWorkspace: async (req) => { await live(); const ws = await workspaces.prepare(req, { signal: controller.signal }); await live(); return ws; },
           send, signal: controller.signal, model: this.options.model, effort: this.options.effort,
           onApproval: this.options.onApproval ? (approval) => this.options.onApproval!(request.id, approval, controller.signal, send) : undefined,

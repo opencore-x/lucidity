@@ -72,6 +72,7 @@ export function computerRuntime(opts: RoomClientOptions): ComputerRuntime {
       ...(opts.speech ? ['voice-capture', 'voice-capture-status'] : []),
       ...(opts.models ? ['models'] : []),
       ...(opts.providerAccounts ? ['provider-accounts'] : []),
+      ...(opts.accountUsage ? ['account-usage'] : []),
       ...(opts.usage ? ['usage'] : []),
       ...(opts.commands ? ['commands'] : []),
       ...(opts.mcpStatus ? ['mcp-status'] : []),

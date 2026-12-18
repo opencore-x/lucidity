@@ -19,7 +19,7 @@
 .notes-preview { font-size:15px; line-height:1.8; overflow-wrap:anywhere; padding:20px 0; }
 .notes-preview h1 { font-size:28px; }.notes-preview h2 { font-size:22px; }
 .notes-preview pre, .note-conflict pre { padding:15px; background:#181818; white-space:pre-wrap; font:12px/1.7 'Geist Mono',monospace; overflow-wrap:anywhere; }
-.notes-preview .note-link { display:inline-flex; padding:0 2px; color:#c4b5fd; text-decoration:underline; vertical-align:baseline; }
+.notes-preview .note-link { display:inline-flex; padding:0 2px; color:var(--accent); text-decoration:underline; vertical-align:baseline; }
 .notes-status { display:flex; justify-content:space-between; gap:12px; font-size:11px; color:#999; padding:12px 0; border-top:1px solid #ffffff0a; }
 .note-conflict { padding:12px; border:1px solid #b98a4444; background:#b98a440c; border-radius:6px; font-size:13px; max-height:45%; overflow:auto; }
 @media(max-width:900px) { .notes-browser { flex-basis:235px; padding:14px 10px 0; } .notes-document { padding:14px 16px 0; } .notes-document > .personal-toolbar { flex-wrap:wrap; } }

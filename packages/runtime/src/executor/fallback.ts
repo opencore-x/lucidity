@@ -8,6 +8,14 @@ export interface ProviderMove {
   reason: 'login' | 'allowance';
 }
 
+export function fallbackGuard(executor: Pick<AgentExecutor, 'allowsAutomaticFallback'>, source: ExecutorRunInput) {
+  return () => {
+    source.assertRoute?.();
+    if (executor.allowsAutomaticFallback?.(source) === false)
+      throw new Error('Account routing changed before fallback. Retry the request.');
+  };
+}
+
 function unavailable(health: ProviderHealth) {
   return health.auth === 'login_required' || health.allowance === 'exhausted';
 }
@@ -32,19 +40,20 @@ export class ProviderFallback {
   ) {}
 
   async run(job: string, input: ExecutorRunInput) {
-    const fallbackAllowed = this.deps.executor.allowsAutomaticFallback?.(input) !== false;
+    const from = input.provider ?? this.deps.provider();
+    const source = { ...input, provider: from };
+    const fallbackAllowed = this.deps.executor.allowsAutomaticFallback?.(source) !== false;
     try {
       const result = await this.deps.executor.run({ ...input, automaticFallback: false });
       this.deps.onRun?.(job, null);
       return result;
     } catch (error) {
       const reason = providerFailure(error)?.problem;
-      const from = input.provider ?? this.deps.provider();
       const to = from === 'claude' ? 'codex' : 'claude';
       if (
         !this.deps.enabled() ||
         !fallbackAllowed ||
-        this.deps.executor.allowsAutomaticFallback?.(input) === false ||
+        this.deps.executor.allowsAutomaticFallback?.(source) === false ||
         input.resume ||
         input.signal?.aborted ||
         (reason !== 'login' && reason !== 'allowance') ||
@@ -56,6 +65,8 @@ export class ProviderFallback {
         ...input,
         automaticFallback: false,
         provider: to,
+        accountId: undefined,
+        assertRoute: fallbackGuard(this.deps.executor, source),
         model: undefined,
         effort: undefined,
       });

@@ -30,11 +30,20 @@ interface UploadIO {
   request(command: FileUploadCommand): Promise<FileUploadReceipt>;
   read(offset: number, length: number): Buffer;
   assertActive(): void;
+  /** Opt in to one chunk at a time after a transport failure, including on a later resume. */
+  recovery?: { interrupted: boolean };
 }
 
 /** Resume from the stored offset after the last batch's pending requests drain. */
 export function uploadAttachment(metadata: FileUploadMetadata, io: UploadIO): Promise<void> {
-  return retryAttachmentTransfer(() => uploadFromStoredOffset(metadata, io));
+  return retryAttachmentTransfer(async () => {
+    try {
+      await uploadFromStoredOffset(metadata, io);
+    } catch (error) {
+      if (io.recovery && error instanceof AttachmentConnectionError) io.recovery.interrupted = true;
+      throw error;
+    }
+  });
 }
 
 async function uploadFromStoredOffset(metadata: FileUploadMetadata, io: UploadIO): Promise<void> {
@@ -52,7 +61,8 @@ async function uploadFromStoredOffset(metadata: FileUploadMetadata, io: UploadIO
   };
   let receipt = await request({ action: 'start', ...metadata });
   const chunkBytes = receipt.chunkBytes ?? FILE_UPLOAD_CHUNK_BYTES;
-  const depth = Math.min(receipt.inFlight ?? 1, 4);
+  const recovering = io.recovery?.interrupted === true;
+  const depth = recovering ? 1 : Math.min(receipt.inFlight ?? 1, 4);
   while (!receipt.ready && receipt.offset < metadata.size) {
     const batch: Promise<FileUploadReceipt>[] = [];
     let offset = receipt.offset;
@@ -69,7 +79,8 @@ async function uploadFromStoredOffset(metadata: FileUploadMetadata, io: UploadIO
           offset: start,
           base64: bytes.toString('base64'),
         }).then((result) => {
-          if (result.offset !== start + length || result.ready)
+          // A previously timed-out batch may commit after the resume receipt.
+          if (result.offset < start + length || (!recovering && (result.offset !== start + length || result.ready)))
             throw new Error('File upload position changed.');
           return result;
         });
@@ -79,7 +90,14 @@ async function uploadFromStoredOffset(metadata: FileUploadMetadata, io: UploadIO
       }
       receipt = (await Promise.all(batch)).at(-1)!;
     } catch (error) {
-      await Promise.allSettled(batch);
+      const results = await Promise.allSettled(batch);
+      if (io.recovery) {
+        io.assertActive();
+        // A later chunk can report a gap before the missing request times out.
+        for (const result of results)
+          if (result.status === 'rejected' && result.reason instanceof AttachmentConnectionError)
+            throw result.reason;
+      }
       throw error;
     }
   }

@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { DaemonVersionSchema } from '@lucidity/shared';
+import { ComputerFeaturesSchema, DaemonVersionSchema, DOCTOR_SHELL_FEATURES } from '@lucidity/shared';
 
 // Local inherited IPC only. Do not expose this contract as a remote command API.
 export const ControlCommandSchema = z.object({
@@ -11,7 +11,7 @@ export const ControlReplySchema = z.object({
   id: z.string().uuid().optional(),
   event: z.enum(['ready', 'quiescent', 'resumed', 'error']),
   message: z.string().max(500).optional(),
-  computerId: z.string().max(128).optional(), features: z.array(z.string().max(80)).max(64).optional(),
+  computerId: z.string().max(128).optional(), features: ComputerFeaturesSchema.optional(),
 }).strict();
 export type ControlReply = z.infer<typeof ControlReplySchema>;
 
@@ -37,8 +37,20 @@ export function attachUpdateControl(options: {
   let stopping: Promise<void> | undefined;
   const shutdown = () => stopping ??= Promise.resolve().then(options.shutdown);
   const fatal = options.fatal ?? ((error: unknown) => { console.error('[update-control]', error); process.exit(1); });
+  const readyCapabilities = () => {
+    if (process.env['LUCIDITY_SUPERVISOR_CAPABILITIES'] !== '1') return;
+    const live = options.capabilities?.();
+    if (!live) return;
+    const features = ComputerFeaturesSchema.parse(live.features);
+    // LUCI-622: older supervisors reject the entire reply above 64 names.
+    // Their only capability check is Doctor. Report exactly the evidence it uses.
+    if (process.env['LUCIDITY_SUPERVISOR_EXPANDED_FEATURES'] !== '1' && features.length > 64)
+      return { computerId: live.computerId, features: DOCTOR_SHELL_FEATURES.filter(name => features.includes(name)) };
+    return { computerId: live.computerId, features };
+  };
   const send = (event: ControlReply['event'], id?: string, message?: string) => {
-    if (process.connected) process.send!({ protocol: 1, token, version, event, ...(event === 'ready' && process.env['LUCIDITY_SUPERVISOR_CAPABILITIES'] === '1' ? options.capabilities?.() : {}), ...(id ? { id } : {}), ...(message ? { message } : {}) },
+    if (process.connected) process.send!({ protocol: 1, token, version, event,
+      ...(event === 'ready' ? readyCapabilities() : {}), ...(id ? { id } : {}), ...(message ? { message } : {}) },
       (error: Error | null) => { if (error && process.connected) fatal(error); });
   };
   const handle = async (raw: unknown) => {

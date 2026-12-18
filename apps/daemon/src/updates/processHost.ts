@@ -84,7 +84,9 @@ export class ProcessRuntimeHost implements RuntimeHost {
       this.launchId = id;
     }
     this.state = 'starting';
-    const ready = this.wait('ready', this.options.startupTimeoutMs ?? 60_000);
+    // Allow a cold boot and a relay retry within desktop's two-minute setup
+    // window. Leave the last 15 seconds for compatibility and client presence.
+    const ready = this.wait('ready', this.options.startupTimeoutMs ?? 105_000);
     // Attach the rejection handler before forking; synchronous fork failure also settles ready.
     void ready.catch(() => {});
     let child: ChildProcess;
@@ -95,7 +97,9 @@ export class ProcessRuntimeHost implements RuntimeHost {
         // Windows otherwise kills the child when its Node parent exits. Retain
         // inherited IPC so parent loss closes admission and drains active work.
         detached: process.platform === 'win32', windowsHide: true,
-        env: { ...process.env, ...runtime.env, LUCIDITY_SUPERVISOR_TOKEN: this.token, LUCIDITY_SUPERVISOR_CAPABILITIES: '1' } };
+        // Keep the original opt-in for daemons restored during rollback.
+        env: { ...process.env, ...runtime.env, LUCIDITY_SUPERVISOR_TOKEN: this.token,
+          LUCIDITY_SUPERVISOR_CAPABILITIES: '1', LUCIDITY_SUPERVISOR_EXPANDED_FEATURES: '1' } };
       child = fork(runtime.entry, [], options);
     } catch (error) {
       this.state = 'stopped';

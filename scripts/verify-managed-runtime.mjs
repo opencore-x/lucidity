@@ -92,14 +92,23 @@ try {
   relay.on('connection', (socket, request) => {
     assert.equal(request.headers.authorization, `Bearer ${key}`);
     connection = socket;
+    const query = new URL(request.url, 'http://localhost').searchParams;
+    let registered;
     socket.on('message', (raw) => {
       const frame = JSON.parse(String(raw));
       if (frame.requestId) { replies.set(frame.requestId, frame);
         if (activeAi) { const list = events.get(frame.requestId) ?? []; list.push(frame); events.set(frame.requestId, list); }
       }
+      if (frame.type === 'computer_hello') {
+        assert.equal(frame.id, query.get('device'));
+        assert.ok(frame.runtime.features.includes('ask'));
+        registered = frame.id;
+      }
       if (frame.type === 'daemon_update_probe') {
+        assert.ok(registered, 'computer hello must precede readiness');
         acknowledgements.push(frame.version);
-        socket.send(JSON.stringify({ ...frame, type: 'daemon_update_ready' }));
+        socket.send(JSON.stringify({ ...frame, type: 'daemon_update_ready',
+          ...(query.get('registration') === 'routed' ? { computerId: registered } : {}) }));
       } else if (frame.t === 'ka') socket.send('{"t":"kb"}');
     });
   });

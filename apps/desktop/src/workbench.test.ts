@@ -11,6 +11,8 @@ import { CodeRequestSchema, computerAvailability, type AiUsage, type ProviderHea
 import { workspaceAurora } from '../renderer/workspaceStatus';
 import { requestBatchMode } from '../renderer/batchMode';
 import { FileDeliveryStore, MemoryDeliveryStore, type DeliveryStore } from './deliveryStore.js';
+import { ImageUploads } from './imageUploads.js';
+import { AttachmentConnectionError } from './attachmentUpload.js';
 import { RemoteWorkbench, type WorkbenchConnection } from './workbench.js';
 import type { Snapshot, HostEvent } from './protocol.js';
 
@@ -38,6 +40,7 @@ async function fixture(navigation = false, imagePreviews = false, resume = 'cano
   const openedCheckouts = new Set(['repo']);
   const workers: WorkerWorkspace[] = [];
   let workspaceRevision = 0;
+  let orchestration: WorkspaceSnapshot['orchestration'];
   const workspaceScope = (repoIds = ['repo', 'unused']) => ({ repoIds, revision: workspaceRevision });
   let archiveError: string | undefined;
   let inspectError: string | undefined;
@@ -50,6 +53,7 @@ async function fixture(navigation = false, imagePreviews = false, resume = 'cano
     claude: { auth: 'authenticated', allowance: 'unknown' }, codex: { auth: 'authenticated', allowance: 'unknown' },
   };
   let modelCheck: ((provider: 'claude' | 'codex', finish: (error?: string, publish?: boolean, responseProvider?: 'claude' | 'codex') => void) => void) | undefined;
+  let accountUsageCheck: ((query: unknown, finish: (result: unknown) => void) => void) | undefined;
   let usageCheck: ((provider: AiUsage['provider'], finish: (usage: AiUsage) => void) => void) | undefined;
   let computer = 'host-one', holdAcceptance = false;
   let fileText = 'Shared source', runCommand = '', gitBranch = 'main';
@@ -70,7 +74,7 @@ async function fixture(navigation = false, imagePreviews = false, resume = 'cano
   let holdSteer: ((finish: (accepted: boolean) => void) => void) | undefined;
   let muteQueuePush = false;
   const presence = (readOnly = true) => ({ type: 'presence' as const, readOnly, daemonConnected: true,
-    runtime: { protocol: 1, features: ['code', ...(navigation ? ['desktop-navigation'] : []), ...(repliesAvailable ? ['message-replies'] : []), 'file-attachments', ...(imageUploadsAvailable ? ['file-upload', 'image-uploads'] : []), 'models', ...(usageCheck ? ['usage'] : []), 'workspace-io', 'clone-repository', 'queue-control', 'queue-status', 'queue-batch', ...(queuePauseAvailable ? ['queue-pause'] : []), ...(deliverySupport ? ['durable-delivery'] : []), ...(shellSupport ? ['shell-commands', 'shell-receipts'] : []), ...(draftsAvailable ? ['queue-draft'] : []), ...(steeringAvailable ? ['steer', 'steer-unavailable-receipt'] : []), ...(imageSteeringAvailable ? ['steer-images'] : []), ...(imagePreviews ? ['image-preview'] : [])], permissions: ['coding'], defaults: { chat: 'claude' as const, code: 'claude' as const }, providers },
+    runtime: { protocol: 1, features: ['code', ...(navigation ? ['desktop-navigation'] : []), ...(repliesAvailable ? ['message-replies'] : []), 'file-attachments', ...(imageUploadsAvailable ? ['file-upload', 'image-uploads', 'chat-attachments'] : []), 'models', ...(usageCheck ? ['usage'] : []), ...(accountUsageCheck ? ['account-usage'] : []), 'workspace-io', 'clone-repository', 'queue-control', 'queue-status', 'queue-batch', ...(queuePauseAvailable ? ['queue-pause'] : []), ...(deliverySupport ? ['durable-delivery'] : []), ...(shellSupport ? ['shell-commands', 'shell-receipts'] : []), ...(draftsAvailable ? ['queue-draft'] : []), ...(steeringAvailable ? ['steer', 'steer-unavailable-receipt'] : []), ...(imageSteeringAvailable ? ['steer-images'] : []), ...(imagePreviews ? ['image-preview'] : [])], permissions: ['coding'], defaults: { chat: 'claude' as const, code: 'claude' as const }, providers },
     computer: { id: computer, name: 'Fixture host', pairedAt: new Date().toISOString(), lastSeenAt: new Date().toISOString() } });
   const broadcast = (frame: RoomFrame) => { for (const socket of wss.clients) if (socket.readyState === 1) socket.send(JSON.stringify(frame)); };
   const append = (id: string, event: RoomFrame) => {
@@ -116,6 +120,10 @@ async function fixture(navigation = false, imagePreviews = false, resume = 'cano
           uploadedMetadata.set(command.fileId, metadata);
         }
         reply({ kind: 'file-upload', receipt: { fileId: command.fileId, offset: uploadedSizes.get(command.fileId), ready: true } });
+        return;
+      }
+      if (request.kind === 'account-usage') {
+        accountUsageCheck?.(request.query, result => reply({ kind: 'account-usage', result }));
         return;
       }
       if (request.kind === 'usage') {
@@ -186,7 +194,12 @@ async function fixture(navigation = false, imagePreviews = false, resume = 'cano
           const worker = workers.find(worker => worker.workerId === command.workerId && worker.repoId === command.repoId)!;
           worker.title = command.title.trim(); workspaceRevision++;
           reply({ kind: 'workspaces', snapshot: { workers, scope: workspaceScope() } });
-        } else if (command.action === 'list') reply({ kind: 'workspaces', snapshot: { workers, scope: workspaceScope(), ...(navigation ? { openedCheckouts: [...openedCheckouts] } : {}) } });
+        } else if (command.action === 'set-orchestration-mode') {
+          workspaceRevision++;
+          orchestration = orchestration?.map(item => item.repoId === command.repoId && item.workerId === command.workerId
+            ? { ...item, mode: command.orchestrationMode, pending: false } : item);
+          reply({ kind: 'workspaces', snapshot: { workers, scope: workspaceScope(), orchestration } });
+        } else if (command.action === 'list') reply({ kind: 'workspaces', snapshot: { workers, scope: workspaceScope(), orchestration, ...(navigation ? { openedCheckouts: [...openedCheckouts] } : {}) } });
         else if (command.action === 'model-settings' || command.action === 'save-model-settings') {
           if (command.modelPreferences) preferences.set(command.provider, command.modelPreferences);
           const snapshot = structuredClone({ workers: [], modelPreferences: preferences.get(command.provider) ?? null });
@@ -286,6 +299,7 @@ async function fixture(navigation = false, imagePreviews = false, resume = 'cano
     return { client, workbench, events, connection: connection as WorkbenchConnection, setAccount(value: string) { account = value; workbench.reconcile(); }, setWorkReady(value: boolean) { workReady = value; workbench.reconcile(); }, current: () => workbench.snapshot.workspaces[0]! };
   }
   return { desktop, requests, runs, append, accept, initial, workers, shellCommands,
+    setRoles(value: WorkspaceSnapshot['orchestration']) { orchestration = value; },
     setGitBranch: (branch: string) => { gitBranch = branch; },
     automaticControl: () => broadcast({ ...presence(false), automaticControl: 1, controlRevision: 1, deviceId: 'desktop', controllerId: 'phone' }),
     onCancel: (handler: typeof cancelHandler) => { cancelHandler = handler; },
@@ -301,6 +315,7 @@ async function fixture(navigation = false, imagePreviews = false, resume = 'cano
     repositoriesChanged: () => broadcast({ kind: 'repos', repos: [] }),
     setProviderHealth: (provider: 'claude' | 'codex', health: ProviderHealth) => { providers[provider] = health; broadcast(presence(false)); },
     onModelCheck: (check: typeof modelCheck) => { modelCheck = check; },
+    onAccountUsage: (check: typeof accountUsageCheck) => { accountUsageCheck = check; broadcast(presence()); },
     onUsageCheck: (check: typeof usageCheck) => { usageCheck = check; broadcast(presence()); },
     holdModelPreferences: (hold: typeof holdModelPreferences) => { holdModelPreferences = hold; },
     yieldControl: () => broadcast(presence(true)),
@@ -333,6 +348,40 @@ async function fixture(navigation = false, imagePreviews = false, resume = 'cano
     async close() { for (const workbench of workbenches) workbench.close(); for (const client of clients) client.close(); for (const socket of wss.clients) socket.terminate(); await new Promise<void>((resolve) => wss.close(() => resolve())); },
   };
 }
+
+test('orchestration keeps Main and worker names, binds children to this computer and confirms role changes', async () => {
+  const f = await fixture(true);
+  try {
+    const repoId = 'repo', workerId = uuidv7(), now = new Date().toISOString();
+    f.workers.push({ repoId, workerId, workspaceId: workerId, conversationId: workerId,
+      title: 'Fix uploads', state: 'ready', brief: '', createdAt: now, updatedAt: now });
+    f.setRoles([{ repoId, mode: 'orchestrator' }, { repoId, workerId, mode: 'worker' }]);
+    const d = f.desktop();
+    const view = () => d.workbench.snapshot.workspaces as (Snapshot['workspaces'][number] & {
+      orchestrationMode?: string; canChangeOrchestration?: boolean; orchestratorWorkspaceId?: string;
+    })[];
+    await until(() => !!d.current() && !d.current().historyLoading);
+    const main = d.current().id;
+    assert.equal(view()[0]?.name, 'Main');
+    const worker = view().find(item => item.workerId === workerId)!;
+    assert.equal(worker.name, 'Fix uploads');
+    assert.equal(worker.orchestratorWorkspaceId, main);
+    const change = (workspaceId: string, mode: string) => d.workbench.call('setOrchestrationMode', { workspaceId, mode });
+    await assert.rejects(change(main, 'direct'), /action was not sent/);
+    d.client.takeControl();
+    await until(() => !!view()[0]?.canChangeOrchestration);
+    await assert.rejects(change(worker.id, 'direct'), /idle/);
+    await assert.rejects(change(main, 'worker'), /Select Orchestrator/);
+    await change(main, 'direct');
+    assert.equal(view()[0]?.orchestrationMode, 'direct');
+    assert.deepEqual(f.requests.filter(r => (r.command as { action?: string })?.action === 'set-orchestration-mode').map(r => r.command),
+      [{ action: 'set-orchestration-mode', repoId, checkout: true, revision: '0', orchestrationMode: 'direct' }]);
+    f.workspaceUpdate({ workers: f.workers, scope: { repoIds: [repoId], revision: 2 },
+      orchestration: [{ repoId, mode: 'direct' }, { repoId, workerId, mode: 'direct' }] });
+    await until(() => view().find(item => item.workerId === workerId)?.orchestrationMode === 'direct');
+    assert.equal(view().find(item => item.workerId === workerId)?.orchestratorWorkspaceId, undefined);
+  } finally { await f.close(); }
+});
 
 test('a repository catalog push refreshes the desktop list', async () => {
   const f = await fixture(true);
@@ -2493,6 +2542,124 @@ test('durable follow-ups stay in the queue through delivery, reopen and predeces
   } finally { await f.close(); }
 });
 
+for (const interruption of ['finish', 'computer', 'account', 'rejection', 'remove'] as const)
+test(`online image persists before upload and survives ${interruption}`, async () => {
+  const f = await fixture(true, false, 'canonical-phone-session', false, true);
+  const store = new MemoryDeliveryStore();
+  const identity = JSON.stringify(['owner', 'host-one']);
+  const images = [{ name: 'Screenshot.png', mediaType: 'image/png', dataBase64: 'aGVsbG8=' }];
+  try {
+    const d = f.desktop('owner', undefined, undefined, store);
+    await until(() => !!d.current() && !d.current().historyLoading);
+    d.client.takeControl(); await until(() => !!d.current().canSend);
+    f.setImageUploadsAvailable(); await until(() => !!d.client.presence?.runtime?.features.includes('chat-attachments'));
+    const request = d.client.request.bind(d.client);
+    let release: (() => void) | undefined;
+    let stored = 0;
+    const sends = () => f.requests.filter(r => r.kind === 'code');
+    d.client.request = async input => {
+      if (input.kind !== 'file-upload') return request(input);
+      const { command } = input;
+      if (command.action === 'chunk') stored += Buffer.from(command.base64, 'base64').length;
+      if (command.action === 'finish' && !release) {
+        await new Promise<void>(resolve => { release = resolve; });
+        if (interruption === 'finish') throw Error('Connection interrupted.');
+        if (interruption === 'rejection') throw Error('Image rejected.');
+      }
+      return { requestId: input.id, kind: 'file-upload',
+        receipt: { fileId: command.fileId, offset: stored, ready: command.action === 'finish' } };
+    };
+    const workspaceId = d.current().id;
+    const sending = d.workbench.call('send', { workspaceId, text: 'Look at this', images });
+    await until(() => !!release);
+    const [saved] = await store.list(identity);
+    assert.ok(saved && 'unsent' in saved && saved.unsent);
+    assert.deepEqual(saved.request.images, images);
+    const id = saved.request.id;
+    await sending;
+    const echo = () => d.current().messages.filter(m => m.text === 'Look at this');
+    assert.equal(echo()[0]?.delivery?.id, id);
+    assert.equal(echo()[0]?.images?.[0].dataUrl, 'data:image/png;base64,aGVsbG8=');
+    assert.equal(sends().length, 0);
+    if (interruption === 'finish') {
+      f.daemonOffline(); await until(() => !!d.current().canQueue);
+      f.holdAcceptance();
+      let checked = false;
+      f.onDeliveryCheck(finish => { checked = true; finish('accepted'); });
+      release!();
+      f.daemonOnline();
+      await until(() => checked && !echo().some(m => m.delivery));
+      assert.equal(echo().length, 1);
+      assert.deepEqual(sends().map(r => r.id), [id]);
+      assert.equal(sends()[0]?.images, undefined);
+      assert.equal((sends()[0]?.uploadedImages as string[]).length, 1);
+      assert.deepEqual(await store.list(identity), []);
+    } else if (interruption === 'remove') {
+      assert.equal(echo()[0]?.delivery?.removable, true);
+      await d.workbench.call('discardDelivery', { workspaceId, id });
+      release!();
+      await new Promise(resolve => setTimeout(resolve, 100));
+      assert.equal(echo().length, 0);
+      assert.equal(sends().length, 0);
+      assert.deepEqual(await store.list(identity), []);
+    } else if (interruption === 'rejection') {
+      release!();
+      await until(() => !!echo()[0]?.delivery?.retryable);
+      assert.match(echo()[0]!.delivery!.label, /Image rejected/);
+      assert.equal(sends().length, 0);
+      await d.workbench.call('retryDelivery', { workspaceId, id });
+      await until(() => sends().length === 1);
+      assert.equal(sends()[0]?.id, id);
+    } else {
+      if (interruption === 'computer') {
+        f.switchComputer(); await until(() => d.client.presence?.computer?.id === 'host-two');
+      } else d.setAccount('another');
+      release!();
+      await new Promise(resolve => setTimeout(resolve, 100));
+      assert.equal(sends().length, 0);
+      assert.deepEqual(await store.list(identity), [saved]);
+      assert.equal(d.current()?.messages.some(m => m.delivery?.id === id) ?? false, false);
+    }
+  } finally { await f.close(); }
+});
+
+test('sustained image timeouts back off without asking for a second Send or letting a follow-up overtake', async t => {
+  const f = await fixture(true, false, 'canonical-phone-session', false, true);
+  const store = new MemoryDeliveryStore();
+  const images = [{ mediaType: 'image/png', dataBase64: 'eA==' }];
+  const attempts: number[] = [];
+  const prepare = ImageUploads.prototype.prepare;
+  t.mock.method(ImageUploads.prototype, 'prepare', async function(this: ImageUploads, photos: Parameters<typeof prepare>[0]) {
+    attempts.push(Date.now());
+    if (attempts.length <= 6) throw new AttachmentConnectionError(undefined, true);
+    return prepare.call(this, photos);
+  });
+  try {
+    const d = f.desktop('owner', undefined, undefined, store);
+    await until(() => !!d.current() && !d.current().historyLoading);
+    d.client.takeControl(); await until(() => !!d.current().canSend);
+    f.setImageUploadsAvailable(); await until(() => !!d.client.presence?.runtime?.features.includes('image-uploads'));
+    const workspaceId = d.current().id;
+    f.daemonOffline(); await until(() => !!d.current().canQueue);
+    await d.workbench.call('send', { workspaceId, text: 'Photo', images });
+    await d.workbench.call('send', { workspaceId, text: 'Follow-up' });
+    const ids = d.current().queue.map(row => row.id);
+    f.daemonOnline();
+    await until(() => attempts.length >= 6);
+    const pending = d.current().queue[0]?.delivery;
+    assert.equal(pending?.id, ids[0]);
+    assert.equal(pending?.retryable, false);
+    assert.equal(pending?.removable, true);
+    assert.doesNotMatch(pending!.label, /try send|not sent/i);
+    assert.ok(attempts[5]! - attempts[4]! >= 150, 'retries back off beyond the 30ms base');
+    const sent = () => f.requests.filter(request => request.kind === 'code');
+    assert.equal(sent().length, 0);
+    await until(() => sent().length === 2);
+    assert.deepEqual(sent().map(request => request.id), ids);
+    assert.equal(sent()[1]?.afterRequestId, ids[0]);
+  } finally { await f.close(); }
+});
+
 test('prepared images use small wire references while the durable outbox and local echo retain original bytes', async () => {
   const f = await fixture(true, false, 'canonical-phone-session', false, true);
   const store = new MemoryDeliveryStore();
@@ -2704,6 +2871,29 @@ test('a first send goes out without asking the computer for a receipt', async ()
   } finally { await f.close(); }
 });
 
+test('a missing receipt from before a reconnect cannot replay a turn accepted in the meantime', async () => {
+  const f = await fixture(true, false, 'canonical-phone-session', false, true);
+  const store = new MemoryDeliveryStore();
+  try {
+    const d = f.desktop('owner', undefined, undefined, store);
+    await until(() => !!d.current() && !d.current().historyLoading);
+    d.client.takeControl(); await until(() => !!d.current().canSend);
+    let stale: (() => void) | undefined;
+    f.holdAcceptance();
+    f.onDeliveryCheck(finish => { stale = () => finish('missing'); });
+    await d.workbench.call('send', { workspaceId: d.current().id, text: 'Check before retrying' });
+    await until(() => !!stale);
+    f.daemonOffline(); await until(() => !!d.current().canQueue);
+    let checked = false;
+    f.onDeliveryCheck(finish => { checked = true; finish('accepted'); });
+    f.daemonOnline(); await until(() => !!d.workbench.snapshot.workReady);
+    stale!();
+    await until(() => checked && !d.current().messages.some(message => message.delivery));
+    assert.equal(f.requests.filter(request => request.kind === 'code').length, 1);
+    assert.deepEqual(await store.list(JSON.stringify(['owner', 'host-one'])), []);
+  } finally { await f.close(); }
+});
+
 test('messages written while the computer is away are saved in order and upload photos at delivery', async () => {
   const f = await fixture(true, false, 'canonical-phone-session', false, true);
   const store = new MemoryDeliveryStore();
@@ -2721,6 +2911,9 @@ test('messages written while the computer is away are saved in order and upload 
     const identity = JSON.stringify(['owner', 'host-one']);
     const saved = await store.list(identity) as any[];
     assert.deepEqual(saved.map(item => item.unsent), [true, true, true]);
+    assert.deepEqual(d.current().queue.map(row => row.id), saved.map(item => item.request.id));
+    assert.equal(d.current().queue[0]?.imageCount, 1);
+    assert.equal(d.current().messages.some(message => message.delivery), false);
     assert.equal(f.requests.some(r => r.kind === 'code' || r.kind === 'file-upload'), false);
     const removed = d.current().queue.find(prompt => prompt.text === 'Removed before it left')!;
     assert.equal(removed.delivery?.removable, true);
@@ -3670,5 +3863,33 @@ test('subscription usage keeps readings and pending replies within the paired id
     f.switchComputer();
     await until(() => d.client.presence?.computer?.id === 'host-two');
     assert.ok(usage().sections.every(s => !s.data));
+  } finally { await f.close(); }
+});
+
+test('account usage binds to the open checkout and rejects late replies after changing identity', async () => {
+  const f = await fixture(true);
+  try {
+    const reads: { query: unknown; finish: (result: unknown) => void }[] = [];
+    f.onAccountUsage((query, finish) => reads.push({ query, finish }));
+    const d = f.desktop();
+    const scope = () => d.workbench.snapshot.usage?.accountScope;
+    await until(() => !!scope());
+    const current = scope();
+    const inspect = { provider: 'codex', id: 'current' };
+    const read = () => d.workbench.call('readAccountUsage', { scope: current, inspect });
+    const result = { active: { ...inspect, label: 'Work', isDefault: false }, others: [], required: true,
+      reading: { ...inspect, state: 'signed-out' } };
+    const first = read();
+    await until(() => reads.length === 1);
+    assert.deepEqual(reads[0].query, { repoId: 'repo', provider: 'claude', inspect });
+    reads[0].finish(result);
+    assert.deepEqual(await first, result);
+    const late = assert.rejects(read());
+    await until(() => reads.length === 2);
+    d.setAccount('other');
+    reads[1].finish(result);
+    await late;
+    await assert.rejects(read());
+    assert.equal(reads.length, 2);
   } finally { await f.close(); }
 });

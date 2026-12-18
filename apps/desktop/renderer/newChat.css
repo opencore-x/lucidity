@@ -32,7 +32,8 @@
 .new-chat-connection > span { padding:7px 8px; }
 .new-chat-secondary, .new-chat-submit { flex:none; border-radius:6px; padding:6px 9px; font-size:12px; white-space:nowrap; }
 .new-chat-secondary { color:var(--muted); }
-.new-chat-submit { background:var(--accent-primary); color:var(--accent-foreground); font-weight:650; }
+.new-chat-submit { font-weight:650; }
+.new-chat-dialog .new-chat-submit:focus-visible { outline-color:var(--accent-foreground); outline-offset:-4px; }
 .new-chat-submit:disabled, .new-chat-connection button:disabled, .new-chat-row:disabled { opacity:.5; cursor:default; }
 .new-chat-group-name { flex:none; margin:0 4px 10px; }
 .new-chat-dialog .new-chat-group-name label { display:block; margin:0; font-size:12px; font-weight:550; }

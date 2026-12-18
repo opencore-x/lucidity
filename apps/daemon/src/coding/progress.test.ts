@@ -91,3 +91,27 @@ test('recent activity and actual approvals need no AI inference', async (t) => {
   run.close();
   await assert.rejects(checks.check(target.id), /ended/);
 });
+
+test('quiet checks use the verified workspace and stop before generation when its origin changes', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  let now = 0;
+  const calls: ExecutorRunInput[] = [];
+  const checks = new CodingProgressChecks(async input => {
+    calls.push(input);
+    return { text: '{"summary":"still running"}' };
+  }, () => now);
+  let changed = false;
+  const run = checks.start(target, () => {}, () => {
+    if (changed) throw Error('Git origin changed');
+    return '/linked/tree';
+  });
+  now += PROGRESS_QUIET_MS;
+  await checks.check(target.id);
+  assert.equal(calls[0]?.cwd, '/linked/tree');
+  assert.equal(calls[0]?.isolateContext, true);
+  changed = true;
+  now += PROGRESS_QUIET_MS;
+  await checks.check(target.id);
+  assert.equal(calls.length, 1);
+  run.close();
+});

@@ -1,6 +1,6 @@
 import { AttachmentPeers } from '../attachments/peers.js';
 import { DEVICE_INSTALLATION_PROOF_HEADER, withSpokenReplyNudge } from '@lucidity/shared';
-import type { ProviderAccountCommand, ProviderAccountsView } from '@lucidity/shared';
+import type { AccountUsageQuery, AccountUsageResult, ProviderAccountCommand, ProviderAccountsView } from '@lucidity/shared';
 import { diskFailure } from '../diskSpace.js';
 import type { AttachmentStore } from '../attachments/store.js';
 import type { AttachmentSessions } from '../attachments/sessions.js';
@@ -180,6 +180,7 @@ export interface DispatchDeps {
   controls?: AgentControls;
   providerAccounts?: (command: ProviderAccountCommand) => Promise<ProviderAccountsView>;
   models?: (provider: AgentProvider, context?: AgentCommandContext, sessionId?: string) => Promise<ExecutorModel[]>;
+  accountUsage?: (query: AccountUsageQuery) => Promise<AccountUsageResult>;
   usage?: (provider: AgentProvider) => Promise<import('@lucidity/shared').AiUsage>;
   commands?: (provider: AgentProvider, context?: AgentCommandContext) => Promise<AgentCommandOption[]>;
   mcpStatus?: (provider: AgentProvider, context?: AgentCommandContext) => Promise<import('@lucidity/shared').AgentMcpServer[]>;
@@ -686,6 +687,15 @@ async function dispatchParsedRequest(req: HarnessRequest, deps: DispatchDeps): P
     }
     return;
   }
+  if (req.kind === 'account-usage') {
+    try {
+      if (!deps.accountUsage) throw new Error('Account usage unavailable');
+      send({ kind: 'account-usage', requestId: req.id, result: await deps.accountUsage(req.query) });
+    } catch {
+      send({ type: 'error', requestId: req.id, message: 'Could not verify usage for this workspace.' });
+    }
+    return;
+  }
   if (req.kind === 'usage') {
     try {
       if (!deps.usage) throw new Error('Usage is unavailable.');
@@ -1007,6 +1017,8 @@ async function dispatchParsedRequest(req: HarnessRequest, deps: DispatchDeps): P
       send({ requestId: req.id, kind: 'workspace-io', result: await deps.workspaceIO(req.command) });
     } else if (req.kind === 'workspaces') {
       if (!deps.workspaces) throw new Error('Update Lucidity on the computer to use persistent workers.');
+      if (req.command.action === 'set-orchestration-mode' && req.senderKind !== 'human')
+        throw new Error('Only a person can change the conversation mode.');
       if (req.command.action === 'continue-run') {
         if (!deps.turnQueue) throw new Error('The computer queue is unavailable.');
         deps.turnQueue.enqueue(deps.workspaces.continuation(req.command));
@@ -1153,13 +1165,18 @@ async function dispatchParsedRequest(req: HarnessRequest, deps: DispatchDeps): P
   }
 }
 
+export type RelayStatus = 'initializing' | 'connecting' | 'registering' | 'ready'
+  | 'authentication' | 'compatibility' | 'registration_failed' | 'network' | 'stopped';
+
 export interface RoomClientOptions {
+  codeOrigin?: (request: import('@lucidity/shared').CodeRequest) => string | undefined;
   modelLoadouts?: boolean;
   workspaceIO?: (command: WorkspaceIOCommand) => Promise<unknown>;
   memoryContext?: (query?: string) => Promise<string | undefined>;
   recallService?: RecallBackend;
   recall?: (query: string) => Promise<string | undefined>;
   updateReadiness?: {
+    status?: (state: RelayStatus) => void;
     /** Development refreshes probe readiness without managed client admission. */
     managed: boolean;
     version: string;
@@ -1182,6 +1199,7 @@ export interface RoomClientOptions {
   controls?: AgentControls;
   providerAccounts?: (command: ProviderAccountCommand) => Promise<ProviderAccountsView>;
   models?: (provider: AgentProvider, context?: AgentCommandContext, sessionId?: string) => Promise<ExecutorModel[]>;
+  accountUsage?: (query: AccountUsageQuery) => Promise<AccountUsageResult>;
   usage?: (provider: AgentProvider) => Promise<import('@lucidity/shared').AiUsage>;
   commands?: (provider: AgentProvider, context?: AgentCommandContext) => Promise<AgentCommandOption[]>;
   mcpStatus?: (provider: AgentProvider, context?: AgentCommandContext) => Promise<import('@lucidity/shared').AgentMcpServer[]>;
@@ -1363,7 +1381,7 @@ export function startRoomClient(opts: RoomClientOptions): RoomClientHandle {
   const identity = opts.computerId ?? computerId();
   const url =
     roomUrl(config.apiUrl, config.machineName) +
-    `&device=${encodeURIComponent(identity)}`;
+    `&device=${encodeURIComponent(identity)}` + (opts.updateReadiness ? '&registration=routed' : '');
   const askContext = (query?: string) => loadAskContext(config, vault, query, opts.recall, opts.memoryContext);
   const briefingContext = () => loadBriefingContext(config, vault, opts.memoryContext);
   const turnLogs = opts.turnLogs ?? new TurnLogStore();
@@ -1512,6 +1530,7 @@ export function startRoomClient(opts: RoomClientOptions): RoomClientHandle {
       progressChecks: opts.progressChecks,
       models: opts.models,
       providerAccounts: opts.providerAccounts,
+      accountUsage: opts.accountUsage,
       usage: opts.usage,
       commands: opts.commands,
       mcpStatus: opts.mcpStatus,
@@ -1570,6 +1589,7 @@ export function startRoomClient(opts: RoomClientOptions): RoomClientHandle {
     return pending;
   };
   durableQueue = new DurableTurnQueue({
+    codeOrigin: opts.codeOrigin,
     admission: opts.admission,
     dir: turnLogs.queueDirectory(),
     logs: turnLogs,
@@ -1681,15 +1701,30 @@ export function startRoomClient(opts: RoomClientOptions): RoomClientHandle {
     socket = ws;
     const attachmentPeers = new AttachmentPeers(identity);
     const readinessNonce = randomUUID();
+    const readiness = opts.updateReadiness;
+    let registrationTimer: ReturnType<typeof setTimeout> | undefined;
+    let registrationTimedOut = false;
+    let registered = false;
+    readiness?.status?.('connecting');
     opts.updateReadiness?.changed(false);
     const heartbeat = createHeartbeat(ws);
     let heartbeatTimer: ReturnType<typeof setInterval> | null = null;
 
     ws.on('open', () => {
       if (stopped || socket !== ws) { ws.terminate(); return; }
-      attempt = 0;
+      if (!readiness) attempt = 0;
       telemetry.record('open', url);
-      log(`connected to ${url}`);
+      if (readiness) {
+        readiness.status?.('registering');
+        registrationTimer = setTimeout(() => {
+          if (stopped || socket !== ws || registered) return;
+          registrationTimedOut = true;
+          telemetry.record('error', 'registration timeout');
+          log('Relay did not confirm computer registration within 20s. Retrying.');
+          ws.terminate();
+        }, 20_000);
+        registrationTimer.unref();
+      }
       publishComputer();
       codingActivity.publish();
       if (opts.updateReadiness) ws.send(JSON.stringify({
@@ -1716,8 +1751,25 @@ export function startRoomClient(opts: RoomClientOptions): RoomClientHandle {
       if (opts.updateReadiness && socket === ws && raw.length < 32_768) {
         try {
           const ready = DaemonUpdateReadySchema.safeParse(JSON.parse(raw));
-          if (ready.success && ready.data.nonce === readinessNonce && ready.data.version === opts.updateReadiness.version) {
+          if (ready.success) {
+            if (registered || registrationTimedOut || ready.data.nonce !== readinessNonce ||
+                ready.data.version !== opts.updateReadiness.version) return;
+            if (!ready.data.computerId) {
+              // A pre-registration relay can echo probes even when hello failed.
+              // Preserve the connection for existing work, without claiming readiness.
+              clearTimeout(registrationTimer);
+              opts.updateReadiness.status?.('compatibility');
+              telemetry.record('error', 'relay lacks registered routing');
+              log('Relay cannot confirm computer registration. Update the relay before setup.');
+              return;
+            }
+            if (ready.data.computerId !== identity) return;
+            registered = true;
+            clearTimeout(registrationTimer);
+            attempt = 0;
+            opts.updateReadiness.status?.('ready');
             opts.updateReadiness.changed(true, { computerId: identity, features: computerRuntime(opts).features });
+            log('Computer registered and routing verified.');
             return;
           }
         } catch { /* ordinary request */ }
@@ -1729,6 +1781,7 @@ export function startRoomClient(opts: RoomClientOptions): RoomClientHandle {
       });
     });
     ws.on('close', (code: number, reason: Buffer) => {
+      clearTimeout(registrationTimer);
       attachmentPeers.close();
       if (heartbeatTimer) {
         clearInterval(heartbeatTimer);
@@ -1737,6 +1790,8 @@ export function startRoomClient(opts: RoomClientOptions): RoomClientHandle {
       if (stopped || socket !== ws) return;
       socket = null;
       opts.updateReadiness?.changed(false);
+      readiness?.status?.(code === 4401 || code === 4403 ? 'authentication' :
+        code === 4400 ? 'compatibility' : code === 1011 || registrationTimedOut ? 'registration_failed' : 'network');
       const why = reason?.length
         ? `${code} ${reason.toString()}`
         : String(code);
@@ -1746,6 +1801,8 @@ export function startRoomClient(opts: RoomClientOptions): RoomClientHandle {
     });
     ws.on('error', (err: Error) => {
       if (stopped || socket !== ws) return;
+      clearTimeout(registrationTimer);
+      readiness?.status?.(/server response: (401|403)\b/i.test(err.message) ? 'authentication' : 'network');
       telemetry.record('error', err.message);
       log(`socket error: ${err.message}`);
       // 'close' USUALLY follows and drives reconnection — but a Wi-Fi switch produced an
@@ -1777,6 +1834,7 @@ export function startRoomClient(opts: RoomClientOptions): RoomClientHandle {
   function stop(): void {
     if (stopped) return;
     stopped = true;
+    opts.updateReadiness?.status?.('stopped');
     opts.updateReadiness?.changed(false);
     captures?.stop();
     durableQueue?.stop();

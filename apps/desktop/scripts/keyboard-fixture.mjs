@@ -14,8 +14,13 @@ const [root, directory] = process.argv.slice(2);
 app.setPath('userData', path.join(directory, 'profile'));
 app.setName('Lucidity keyboard check');
 const connection = { auth: 'signed-in', account: { id: uuidv7(), name: 'Fixture' }, connected: true,
-  presence: { daemonConnected: true, readOnly: false, computer: { id: 'fixture' } } };
-const workspace = { id: 'fixture-main', name: 'Fixture', path: '/fixture', repoPath: '/fixture', repoId: 'fixture/repo',
+  presence: { daemonConnected: true, readOnly: false, runtime: { protocol: 1, features: [], permissions: [],
+    defaults: { chat: 'claude', code: 'codex' }, providers: {
+      claude: { auth: 'authenticated', allowance: 'unknown' }, codex: { auth: 'authenticated', allowance: 'unknown' },
+    } }, computer: { id: 'fixture', name: 'Paired Mac' } } };
+const identity = JSON.stringify([connection.account.id, connection.presence.computer.id]);
+const workspaceId = `remote:${Buffer.from(JSON.stringify([identity, 'fixture/repo', 'checkout'])).toString('base64url')}`;
+const workspace = { id: workspaceId, name: 'Fixture', path: '/fixture', repoPath: '/fixture', repoId: 'fixture/repo',
   branch: 'main', baseBranch: 'main', baseSha: '', isolated: false, provider: 'codex', permissionMode: 'auto', model: 'Fixture',
   runCommand: '', sessions: {}, messages: [], queue: [], queuePaused: false, status: 'idle', mode: 'in-place',
   toolsAvailable: true, opened: true, writable: true, canSend: true };
@@ -120,11 +125,14 @@ async function run() {
       if (method.startsWith('chat')) return chat.service.call(method, input);
       switch (method) {
         case 'deviceActivity': return;
+        case 'repositoryInbox': return { requests: [], destinations: [], projects: [] };
         case 'repositoryPendingCount': return { pending: 0 };
         case 'conversationOverview': return { status: 'empty' };
         case 'windowState': return { fullscreen: false };
         case 'applicationMenu': return popupApplicationMenu(window, Menu.getApplicationMenu(), input);
         case 'connection': return connection;
+        case 'computerSetupInfo': return { status: 'connected', computerId: connection.presence.computer.id, verifiedLocal: false, localName: 'Fixture', platform: process.platform };
+        case 'appUpdateState': return { version: '0.5.0', status: { kind: 'unavailable' } };
         case 'snapshot': return snapshot;
         case 'files': return { paths: [...files.keys()], truncated: false };
         case 'changes': return { branch: 'main', head: 'fixture', files: [{ path: 'a.txt', status: 'M' }] };
@@ -159,8 +167,8 @@ async function run() {
     })));
     if (process.platform === 'win32') window.setMenuBarVisibility(false);
     await window.loadURL(`http://127.0.0.1:${server.address().port}`);
-    await until(`!!document.querySelector('.onboarding')`);
-    await click('.onboarding-later');
+    await until(`!!document.querySelector('.onboarding-options .option-card-emphasis')`);
+    await click('.onboarding-options .option-card-emphasis');
     await until(`!!document.querySelector('.composer-editor')`);
     if (process.env.LUCIDITY_WINDOWS_CHROME_ONLY) { await checkWindowsChrome({ window, root, evaluate, until, click, key, menu: Menu.getApplicationMenu() }); return; }
     if (process.env.LUCIDITY_HANDLES_ONLY) { await checkHandles({ window, chat, connection, root, evaluate, until, click, key, primary }); return; }

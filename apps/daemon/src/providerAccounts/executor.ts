@@ -27,7 +27,7 @@ export class AccountExecutor implements AgentExecutor {
     return { ...input, accountId: selected.account.id };
   }
   allowsAutomaticFallback(input: ExecutorRunInput) {
-    const selected = this.store.selection(this.provider, this.store.repository(input.cwd), input.accountId);
+    const selected = this.store.selection(this.provider, this.store.repository(input.cwd), input.accountId ?? this.context.getStore());
     return !selected.restricted && selected.account.id === 'current' && !input.resume;
   }
   private entry(id: string) {
@@ -54,14 +54,40 @@ export class AccountExecutor implements AgentExecutor {
       if (!this.signingIn(id)) this.catalog.cache.warm(ModelCatalog.key(this.provider, id), () => this.fetchModels({ userPrompt: '', accountId: id }));
     } catch { /* No usable default account yet. */ }
   }
+  private guards(input: ExecutorRunInput, id: string) {
+    const assertRoute = () => {
+      input.assertRoute?.();
+      this.store.selection(this.provider, this.store.repository(input.cwd), id);
+      if (this.signingIn(id)) throw new AccountPolicyError('Finish this account’s sign-in before starting work.');
+    };
+    if (this.provider !== 'codex') return { assertRoute };
+    return { assertRoute, assertCodexIdentity: (workspaceId: string | undefined) => {
+      assertRoute();
+      const store: ProviderAccountStore & {
+        assertCodexIdentity?: (id: string, workspaceId: string | undefined) => void;
+      } = this.store;
+      try {
+        if (store.assertCodexIdentity) store.assertCodexIdentity(id, workspaceId);
+        else if (store.view().routing.rules.some(rule => 'exclusive' in rule && rule.exclusive))
+          throw new AccountPolicyError('Cannot verify the exclusive Codex workspace.');
+      } catch (error) {
+        if (error instanceof AccountPolicyError) error.name = 'AccountPolicyError';
+        throw error;
+      }
+    } };
+  }
   private async acquire(input: ExecutorRunInput) {
-    const bound = this.bindInput(input), id = bound.accountId;
+    const { account, restricted } = this.store.selection(this.provider, this.store.repository(input.cwd), input.accountId ?? this.context.getStore());
+    const id = account.id;
     if (this.signingIn(id)) throw new AccountPolicyError('Finish this account’s sign-in before starting work.');
     this.active.set(id, (this.active.get(id) ?? 0) + 1);
     const release = () => this.active.set(id, (this.active.get(id) ?? 1) - 1);
-    try { if (id !== 'current' || this.store.get(this.provider, id).identity || this.store.selection(this.provider, this.store.repository(input.cwd), id).restricted) await this.verify(id); }
-    catch (error) { release(); throw error; }
-    return { bound, entry: this.entry(id), release };
+    try {
+      const guards = this.guards(input, id);
+      if (id !== 'current' || account.identity || restricted) await this.verify(id);
+      guards.assertRoute();
+      return { bound: { ...input, accountId: id, ...guards }, entry: this.entry(id), release };
+    } catch (error) { release(); throw error; }
   }
   async models(input: ExecutorRunInput = { userPrompt: '' }) {
     if (!this.catalog) return this.fetchModels(input);
@@ -83,7 +109,10 @@ export class AccountExecutor implements AgentExecutor {
   }
   async withOwnership<T>(input: ExecutorRunInput, action: () => Promise<T>) {
     const bound = this.bindInput(input);
-    return this.context.run(bound.accountId, () => this.entry(bound.accountId).withOwnership(bound, action));
+    return this.context.run(bound.accountId, () => this.entry(bound.accountId).withOwnership(bound, () => {
+      this.guards(input, bound.accountId).assertRoute();
+      return action();
+    }));
   }
   health() {
     const view = this.store.view();
@@ -92,17 +121,29 @@ export class AccountExecutor implements AgentExecutor {
       accountScoped: view.accounts.filter(a => a.provider === this.provider).length > 1 || view.routing.rules.length > 0 };
   }
   subscribe(listener: () => void) { this.listeners.add(listener); return () => { this.listeners.delete(listener); }; }
-  async usage() { return this.entry(this.store.view().routing.defaults[this.provider]).usage(); }
+  async usage({ accountId: id, verifyCodex }: import('@lucidity/runtime').UsageOptions = {}) {
+    if (id && this.provider === 'codex' && !verifyCodex) throw new AccountPolicyError('Cannot verify usage.');
+    const { routing } = this.store.view();
+    if (!id && routing.rules.some(rule => 'exclusive' in rule && rule.exclusive))
+      throw new AccountPolicyError('Update Lucidity to check usage for this workspace.');
+    return this.entry(id ?? routing.defaults[this.provider]).usage({ verifyCodex });
+  }
   async commands(input?: Pick<ExecutorRunInput, 'cwd' | 'permissionMode' | 'mcp'>) {
     const selected = await this.acquire({ userPrompt: '', ...input });
     try { return await selected.entry.commands(input); } finally { selected.release(); }
   }
   async mcpStatus(input?: Pick<ExecutorRunInput, 'cwd' | 'permissionMode' | 'mcp'>) {
     const selected = await this.acquire({ userPrompt: '', ...input });
-    try { return await selected.entry.mcpStatus(input); } finally { selected.release(); }
+    try { return await selected.entry.mcpStatus(selected.bound); } finally { selected.release(); }
   }
-  inspect(ref: ProviderRunRef, options?: { cwd?: string; timeoutMs?: number }) {
-    return this.entry(ref.accountId ?? 'current').inspect(ref, options);
+  async inspect(ref: ProviderRunRef, options?: { cwd?: string; timeoutMs?: number }) {
+    const selected = await this.acquire({ userPrompt: '', cwd: options?.cwd, accountId: ref.accountId ?? 'current' });
+    try {
+      const { assertRoute, assertCodexIdentity } = selected.bound;
+      const result = await selected.entry.inspect(ref, { ...options, assertRoute, assertCodexIdentity });
+      assertRoute();
+      return result;
+    } finally { selected.release(); }
   }
   private running(id: string) { return [...this.entries.values()].find(entry => ['active', 'starting'].includes(entry.steeringState(id))); }
   steeringState(id: string) { return this.running(id)?.steeringState(id) ?? 'not_running' as const; }

@@ -1885,3 +1885,11 @@ test('an ask passes its model and effort to the chat harness', async () => {
   await dispatchRequest(JSON.stringify({ id: rid(902), kind: 'ask', prompt: 'hi', stream: true }), deps);
   assert.deepEqual(seen, [modelPreferences, undefined]);
 });
+
+test('account usage travels through the authenticated request handler and redacts failures', async () => {
+  const { deps, sent } = harness({});
+  const query = { repoId: 'demo', provider: 'codex' } as const;
+  deps.accountUsage = async input => { assert.deepEqual(input, query); throw Error('private profile path'); };
+  await dispatchRequest(JSON.stringify({ id: rid(992), kind: 'account-usage', query }), deps);
+  assert.deepEqual(sent, [{ type: 'error', requestId: rid(992), message: 'Could not verify usage for this workspace.' }]);
+});

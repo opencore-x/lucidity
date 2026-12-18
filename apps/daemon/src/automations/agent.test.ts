@@ -1,6 +1,6 @@
 import test, { type TestContext } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, readFileSync, existsSync, rmSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, existsSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import {
@@ -13,6 +13,8 @@ import type {
   ExecutorStreamEvent,
 } from '@lucidity/runtime';
 import type { DaemonConfig } from '../config.js';
+import { ProviderAccountStore } from '../providerAccounts/store.js';
+import { RepositoryPolicy } from '../coding/repositoryPolicy.js';
 import { AutomationStore } from './store.js';
 import { createAgentAutomation } from './agent.js';
 import { installAutomationSkill } from './skill.js';
@@ -153,4 +155,53 @@ test('portable skill installs for both clients in a chosen project and preserves
   for (const path of paths)
     assert.match(readFileSync(path, 'utf8'), /name: lucidity-automations/);
   assert.deepEqual(installAutomationSkill('both', directory), paths);
+});
+
+test('GitHub-only work stays isolated in the verified repository and rejects changed origins without fallback', async t => {
+  const directory = mkdtempSync(join(tmpdir(), 'automation-origin-'));
+  t.after(() => rmSync(directory, { recursive: true, force: true }));
+  const root = join(directory, 'repo');
+  mkdirSync(join(root, '.git'), { recursive: true });
+  const store = new AutomationStore(join(directory, 'jobs'));
+  const accounts = new ProviderAccountStore(join(directory, 'profiles'));
+  const view = accounts.view();
+  const rule = { scope: 'organization', provider: 'codex', target: 'github.com/team', accountId: 'work', exclusive: true };
+  t.mock.method(accounts, 'view', () => ({ ...view, routing: { ...view.routing, rules: [rule] } }));
+  let origin = 'github.com/team/app', change = false;
+  t.mock.method(accounts, 'repository', (path: string) => path === root ? origin : undefined);
+  let calls = 0;
+  const provider: AgentExecutor = {
+    name: 'fixture',
+    async run() { throw Error('stream only'); },
+    async *runStream(input) {
+      calls++;
+      assert.equal(input.cwd, root);
+      assert.equal(input.noTools, true);
+      assert.equal(input.isolateContext, true);
+      assert.deepEqual(input.readTools, []);
+      assert.ok(!input.userPrompt.includes('Unverified history'));
+      yield { type: 'done', text: '{"outcome":"ready","summary":"Reviewed"}' };
+    },
+  };
+  const runner = createAgentAutomation({
+    directory, store, policy: new RepositoryPolicy(accounts),
+    config: { repos: [{ id: 'app', path: root }], repoRoots: [] } as unknown as DaemonConfig,
+    providers: { claude: provider, codex: provider },
+    issues: async (_root, _signal, expected) => {
+      assert.equal(expected, origin);
+      if (change) origin = 'github.com/other/app';
+      return '[]';
+    },
+  });
+  const { run } = fixture(t, provider.runStream!);
+  run.input = AgentAutomationInputSchema.parse({ ...run.input, provider: 'codex', sources: ['github'], repoId: 'app' });
+  store.saveRun({ ...run, id: 'old', summary: 'Unverified history' });
+  const execute = () => runner.execute(run, new AbortController().signal);
+  await assert.rejects(execute(), /save this automation/);
+  store.runtime.set('automation-job-origin', run.jobId, origin);
+  await execute();
+  change = true;
+  await assert.rejects(execute(), /repository changed/);
+  await assert.rejects(execute(), /save this automation/);
+  assert.equal(calls, 1);
 });

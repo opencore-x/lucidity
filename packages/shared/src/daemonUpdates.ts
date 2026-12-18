@@ -12,6 +12,8 @@ export const DaemonUpdateProbeSchema = z.object({
 }).strict();
 export const DaemonUpdateReadySchema = DaemonUpdateProbeSchema.extend({
   type: z.literal('daemon_update_ready'),
+  // Only returned to daemons requesting a registered route. Old readers are strict.
+  computerId: z.string().min(1).max(128).optional(),
 });
 export const DaemonUpdateChannelSchema = z.enum(['internal', 'beta', 'stable']);
 export type DaemonUpdateChannel = z.infer<typeof DaemonUpdateChannelSchema>;

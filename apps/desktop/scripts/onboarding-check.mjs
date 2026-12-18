@@ -11,16 +11,73 @@ export async function checkOnboarding({ call, evaluate, button, waitFor, until, 
   assert.equal(await evaluate(`!!document.querySelector('.handle-dialog')`), false);
   assert.equal(await evaluate(`/Set up later|Explore first/.test(document.body.innerText)`), false);
   await screenshot('onboarding-first-computer');
+  connection.view.connected = false;
+  settings.update({});
+  await heading('This computer is offline');
+  await screenshot('onboarding-network');
+  connection.view.signInRequired = true;
+  settings.update({});
+  await heading('Sign in again');
+  assert.equal(await evaluate("document.querySelector('.onboarding-actions button:enabled')?.innerText"), 'Sign in again');
+  await screenshot('onboarding-auth');
+  connection.view.connected = true;
+  connection.view.signInRequired = false;
+  settings.update({});
+  await heading('Set up this computer');
   await button('Use this computer');
   await heading('Couldn’t finish setup');
+  await hasText('Its pairing is saved');
+  await screenshot('onboarding-install-retry');
+  // Exercise the passive timeout without delaying the fixture by two minutes.
+  await evaluate(`(() => {
+    const schedule = window.setTimeout;
+    window.setTimeout = (fn, ms, ...args) => {
+      if (ms === 120000) window.expireSetup = () => { window.setTimeout = schedule; fn(); };
+      return schedule(fn, ms, ...args);
+    };
+  })()`);
   await button('Try again');
   await heading('Getting this computer ready');
   assert.equal(daemonSetup.starts, 2);
   await screenshot('onboarding-preparing');
   daemonSetup.state = { available: true, running: false };
   pairing.verifiedLocal = true;
-  settings.update({ computer: studio, daemonConnected: true });
+  connection.view.workReady = true;
+  settings.update({ computer: studio, daemonConnected: true, runtime: null });
+  await heading('Starting the background service');
+  assert.equal(await evaluate("localStorage.getItem('desktop-computer-pairing:fixture')"), null);
+  await screenshot('onboarding-registration');
+  connection.view.workReady = false;
+  connection.view.compatibility = 'checking';
+  settings.update({ runtime: { protocol: 1, managedUpdates: 1, features: [], permissions: [],
+    defaults: { chat: 'claude', code: 'codex' }, providers: {
+      claude: { auth: 'authenticated', allowance: 'unknown' }, codex: { auth: 'authenticated', allowance: 'unknown' },
+    } } });
+  await heading('Checking compatibility');
+  assert.equal(await evaluate("!!document.querySelector('.mode-switcher')"), false);
+  await screenshot('onboarding-compatibility');
+  await evaluate('window.expireSetup()');
+  await heading('Connection not confirmed');
+  await screenshot('onboarding-check-again');
+  await button('Check again');
+  await heading('Checking compatibility');
+  assert.equal(daemonSetup.starts, 2);
+  assert.deepEqual(pairing.switches, []);
+  await call('Emulation.setDeviceMetricsOverride', { width: 760, height: 600, deviceScaleFactor: 1, mobile: false });
+  connection.view.compatibility = 'blocked';
+  connection.view.message = 'Update Lucidity Build on this device to continue.';
+  settings.update({});
+  await heading('Update Lucidity to continue');
+  await hasText('Check for Updates');
+  assert.equal(await evaluate("document.querySelector('.onboarding').scrollWidth <= innerWidth"), true);
+  await screenshot('onboarding-update-narrow');
+  await call('Emulation.setDeviceMetricsOverride', { width: 1480, height: 960, deviceScaleFactor: 1, mobile: false });
+  connection.view.workReady = true;
+  delete connection.view.compatibility;
+  delete connection.view.message;
+  settings.update({});
   await waitFor('.mode-switcher');
+  assert.equal(daemonSetup.starts, 2);
 
   // Start a fresh desktop against a healthy remote pairing. Recommendation should survive its absence.
   await evaluate(`localStorage.removeItem('desktop-computer-pairing:fixture')`);

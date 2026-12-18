@@ -158,7 +158,7 @@ export function Tasks({ accountId, active, projectRequest, taskRequest }: { proj
       {([['inbox', 'Inbox', Inbox], ['today', 'Today', CalendarDays], ['all', 'All tasks', ListTodo]] as const).map(([key, name, Icon]) =>
         <button key={key} className={view === key ? 'selected' : ''} onClick={() => navigate(key)}><Icon size={16} />{name}</button>)}
       <div className="personal-section-label">Projects<button aria-label="New project" onClick={() => startGroup('project')}><Plus size={14} /></button></div>
-      {projects.map(item => <button key={item.id} className={view === item.id ? 'selected' : ''} onClick={() => navigate(item.id)}><span className="project-color" style={{ background: item.color ?? '#a78bfa' }} /><span>{item.name}</span></button>)}
+      {projects.map(item => <button key={item.id} className={view === item.id ? 'selected' : ''} onClick={() => navigate(item.id)}><span className="project-color" style={{ background: item.color ?? undefined }} /><span>{item.name}</span></button>)}
     </aside>
     {!focused && <ResizeHandle direction="horizontal" label="Resize task navigation" value={panes.navigation} min={minNavigation} max={panes.navigationMax} onChange={panes.setNavigation} />}
     <main className="personal-main task-list-panel" hidden={!showList} style={selected ? { flexBasis: panes.list } : undefined}>
@@ -237,7 +237,7 @@ export function Tasks({ accountId, active, projectRequest, taskRequest }: { proj
           <button className="task-row-body" aria-current={selected === task.id ? 'true' : undefined} onClick={e => { opener.current = e.currentTarget; setSelected(task.id); }}>
             <span className={`tasks-row-title ${task.status === 'completed' ? 'task-completed' : ''}`}>{task.title}</span>
             <span className="tasks-row-context">
-              {taskProject && !project && <span className="tasks-row-project"><span className="project-color" style={{ background: taskProject.color ?? '#a78bfa' }} />{taskProject.name}</span>}
+              {taskProject && !project && <span className="tasks-row-project"><span className="project-color" style={{ background: taskProject.color ?? undefined }} />{taskProject.name}</span>}
               {task.taskNumber != null && <span>{taskIdentifier(taskProject?.key, task.taskNumber) ?? `#${task.taskNumber}`}</span>}
               {task.status !== 'pending' && <span className="tasks-row-status" data-status={task.status}>{statusLabel(task.status)}</span>}
               {dueDate && <time dateTime={dueDate.toISOString()} title={`Due ${dueDate.toLocaleDateString()}`}><CalendarDays size={12} aria-hidden="true" /><span className="tasks-sr-only">Due </span>{dueDate.toLocaleDateString(undefined, { month: 'short', day: 'numeric' })}</time>}
@@ -273,7 +273,7 @@ export function TaskDetail({ accountId, id, projects, onClose, onChange, onSelec
   const project = (projects ?? loadedProjects)?.find(item => item.id === task?.projectId);
   const identifier = taskIdentifier(project?.key, task?.taskNumber) ?? (task?.taskNumber ? `Task #${task.taskNumber}` : 'Task');
   return <aside className="personal-layout task-detail tasks-detail-panel" aria-label="Task details">
-    <div className="personal-toolbar tasks-detail-header"><span className="tasks-detail-identity">{workspace && project && <><span className="project-color" style={{ background: project.color ?? '#a78bfa' }} /><span>{project.name}</span><ChevronRight size={12} aria-hidden="true" /></>}{workspace ? identifier : task?.taskNumber ? `Task #${task.taskNumber}` : 'Task'}</span><div className="tasks-detail-tools">
+    <div className="personal-toolbar tasks-detail-header"><span className="tasks-detail-identity">{workspace && project && <><span className="project-color" style={{ background: project.color ?? undefined }} /><span>{project.name}</span><ChevronRight size={12} aria-hidden="true" /></>}{workspace ? identifier : task?.taskNumber ? `Task #${task.taskNumber}` : 'Task'}</span><div className="tasks-detail-tools">
       {workspace && <button type="button" aria-label="Task focus mode" aria-pressed={workspace.focused} title={workspace.focused ? 'Exit focus mode' : 'Focus task'} onClick={workspace.toggleFocus}>{workspace.focused ? <Minimize2 size={16} /> : <Maximize2 size={16} />}</button>}
       <button ref={closeButton} aria-label="Close task" title="Close task" onClick={onClose}><X size={16} /></button>
     </div></div>

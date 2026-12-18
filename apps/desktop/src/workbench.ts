@@ -1,10 +1,11 @@
+import { AccountRoutes, type RouteTarget } from './exclusiveAccount.js';
 import { messageReplyNotice, type MessageReplyAvailability } from './messageReplyAvailability.js';
 import { AttachmentReadCommandSchema, AttachmentReadResultSchema, type AttachmentReadCommand, type AttachmentReadResult, type FileUploadCommand, type FileUploadReceipt, WORKTREE_UNAVAILABLE_CODE } from '@lucidity/shared';
 import { computerIssue } from './workbenchNotices.js';
 import { settleLostReply } from './lostReply.js';
 import { CONTROL_UNAVAILABLE_MESSAGE } from './errorText.js';
 import { uuidv7 } from 'uuidv7';
-import { DesktopNavigationSchema } from '@lucidity/shared';
+import { AccountUsageQuerySchema, AccountUsageResultSchema, DesktopNavigationSchema } from '@lucidity/shared';
 import { createHash } from 'node:crypto';
 import { computerAvailability, sessionProvider, sessionPreferences, CodeRequestSchema, ControlResponseSchema, WorkspaceModelPreferencesSchema, WorkspaceSnapshotSchema, WorkspaceIOCommandSchema, WORKSPACE_IO_READ_ACTIONS, ShellCommandSchema, ShellReceiptSchema, DOCTOR_SHELL_FEATURES, type DoctorRequest, type DoctorProgress,
   type HarnessRequestInput, type HarnessResponse, type WorkspaceCommand,
@@ -43,6 +44,8 @@ export interface WorkbenchConnection {
 }
 interface Conversation {
   workspace: Workspace;
+  orchestration?: import('@lucidity/shared').WorkspaceOrchestration;
+  changingMode?: boolean;
   runs: Map<string, ConversationRun>;
   legacy: SavedWorkspace['legacyMessages'];
   revision?: string;
@@ -68,6 +71,8 @@ type Repo = Extract<HarnessResponse, { kind: 'repos' }>['repos'][number];
 export class RemoteWorkbench {
   private identity?: string;
   private navigationGeneration = -1;
+  private accountRoutes = new AccountRoutes();
+  private routeTimer?: ReturnType<typeof setTimeout>;
   /** What the computer last said it supports, for messages saved while it is away. */
   private knownFeatures?: string[];
   private documentUploads = new DocumentUploads(() => this.attachmentIdentity,
@@ -160,6 +165,7 @@ export class RemoteWorkbench {
     this.unsubscribe = connection.subscribe((event) => this.receive(event));
     this.poll = setInterval(() => {
       if (!visible() || !this.online || !this.ready || !this.activeId) return;
+      void this.refreshAccounts('poll');
       const entry = this.entry(this.activeId);
       if ([...entry.runs.values()].some(run => !run.terminated)) this.background(this.refreshHistory(entry), entry);
     }, 60_000);
@@ -180,6 +186,8 @@ export class RemoteWorkbench {
   close(): void {
     this.documentUploads.clear();
     this.closed = true;
+    clearTimeout(this.routeTimer);
+    this.accountRoutes.disconnect();
     this.clearRecovery();
     this.historyPreloadQueue = [];
     this.mcp.clear();
@@ -205,6 +213,12 @@ export class RemoteWorkbench {
     if (!runs.has(requestId) && ![...runs.values()].some(run => run.steering?.some(item => item.id === requestId)))
       throw new Error('Open the attachment from its original conversation.');
   }
+  private canChangeOrchestration(entry: Conversation, view = this.project(entry), hasDelivery = this.hasDelivery(entry)) {
+    return !!entry.orchestration && entry.orchestration.mode !== 'worker' && this.ready && this.online &&
+      this.connection.view.presence?.readOnly === false && !!entry.workspace.writable && entry.loaded &&
+      !entry.changingMode && !this.sending.has(entry) && !this.archiving.has(entry) &&
+      !hasDelivery && !view.activeId && !view.queue.length;
+  }
   get snapshot(): Snapshot {
     const approvals: Snapshot['approvals'] = [];
     const connection = this.connection.view;
@@ -212,12 +226,19 @@ export class RemoteWorkbench {
     const workspaces = [...this.entries.values()].map((entry) => {
       const view = this.project(entry);
       approvals.push(...view.approvals);
-      const provider = entry.providerChoice ?? this.provider(entry);
+      const account = this.exclusive(entry);
+      const allowed = !account || account.state === 'ready';
+      const provider = this.selectedProvider(entry);
       const archiveDoctor = this.archiveAttempts.get(entry)?.doctor;
       const failedMessage = view.messages.some(message => message.role === 'user' && message.delivery?.retryable);
       const failedFollowUp = view.queue.some(prompt => prompt.delivery?.retryable);
       const hasDelivery = this.hasDelivery(entry);
-      return { ...entry.workspace, ...view, provider,
+      const role = entry.orchestration;
+      return { ...entry.workspace, ...view, provider, exclusiveAccount: account,
+        ...(account?.id && entry.workspace.provider !== provider ? { model: '', effort: 'auto' } : {}),
+        orchestrationMode: role?.mode, orchestrationPending: role?.pending,
+        orchestratorWorkspaceId: role?.mode === 'worker' ? this.workspaceId(role.repoId, role.parentWorkerId) : undefined,
+        canChangeOrchestration: this.canChangeOrchestration(entry, view, hasDelivery),
         completedTurnId: hasDelivery || this.sending.has(entry) ? undefined : view.completedTurnId,
         mcpScope: this.mcpKey(entry), mcp: this.mcp.get(this.mcpKey(entry)),
         conversationRevision: entry.revision,
@@ -231,7 +252,7 @@ export class RemoteWorkbench {
         queueStatusAvailable: this.connection.view.presence?.runtime?.features.includes('queue-status') ?? false,
         sessions: entry.resume ? { [sessionProvider(entry.resume) ?? provider]: entry.resume } : {},
         writable: control && entry.workspace.writable && !this.archiving.has(entry),
-        canSend: this.ready && control && entry.workspace.writable && !this.archiving.has(entry) && entry.loaded && !this.sending.has(entry) && !this.sendBlocked(entry),
+        canSend: allowed && this.ready && control && entry.workspace.writable && !this.archiving.has(entry) && entry.loaded && !entry.changingMode && !this.sending.has(entry) && !this.sendBlocked(entry),
         canQueue: this.canQueue(entry, view),
         canArchive: this.ready && control && entry.workspace.isolated && !this.archiving.has(entry) && !hasDelivery,
         hasActiveTurn: !!view.activeId,
@@ -242,7 +263,7 @@ export class RemoteWorkbench {
           connection.presence?.runtime?.features.includes('queue-batch')),
         canEditQueued: !!(this.ready && control && entry.workspace.writable &&
           connection.presence?.runtime?.features.includes('queue-draft')),
-        canSteerQueued: !!(this.ready && control && entry.workspace.writable && this.steeringAvailable &&
+        canSteerQueued: !!(allowed && this.ready && control && entry.workspace.writable && this.steeringAvailable &&
           view.activeId && !view.queueBlocked && !view.reviewRequestId),
         composerNotice: this.canQueue(entry, view)
           ? 'Your computer is away. Messages send when it is back.'
@@ -292,6 +313,8 @@ export class RemoteWorkbench {
       for (const timer of this.deliveryTimers.values()) clearTimeout(timer);
       this.deliveryTimers.clear(); this.deliveryChecks.clear(); this.firstSends.clear(); this.deliveries.clear(); this.deliveriesLoaded = undefined;
       for (const stop of this.stops.values()) stop.finish(new Error('The signed-in account or paired computer changed.'));
+      this.accountRoutes.disconnect();
+      this.accountRoutes = new AccountRoutes();
       this.epoch++; this.identity = identity; this.knownFeatures = undefined; this.documentUploads.clear(); this.entries.clear(); this.runOwners.clear();
       this.navigationGeneration = -1;
       this.historyPreloadQueue = [];
@@ -330,8 +353,12 @@ export class RemoteWorkbench {
       else if (reading && (!this.usageAvailability.canSend || view.presence?.runtime?.providers[provider].auth !== 'authenticated'))
         this.usageReadings.set(provider, { data: reading.data });
     }
+    const hadAccounts = this.knownFeatures?.includes('provider-accounts');
     if (ready && view.presence?.runtime) this.knownFeatures = view.presence.runtime.features;
-    for (const delivery of this.deliveries.values()) this.scheduleDelivery(delivery);
+    if (!ready || (hadAccounts && !this.knownFeatures?.includes('provider-accounts')))
+      this.accountRoutes.disconnect(ready);
+    else if (restoreWorkspaces || !hadAccounts) void this.refreshAccounts();
+    for (const delivery of this.deliveries.values()) this.scheduleDelivery(delivery, cameOnline && !isShellDelivery(delivery) ? 0 : undefined);
     this.publish();
     if (cameOnline) {
       for (const read of this.historyRecovery.values()) read.resume();
@@ -368,10 +395,43 @@ export class RemoteWorkbench {
   private get usageAvailability() {
     return computerAvailability(this.connection.view.presence, this.online ? 'online' : 'offline', 'usage');
   }
+  private usageRevision = 0;
+  private get accountUsageContext() {
+    const entry = this.activeId && this.entries.get(this.activeId);
+    const presence = this.connection.view.presence;
+    if (!entry || !entry.loaded || !entry.workspace.repoId || !this.ready || !this.attachmentIdentity ||
+        !computerAvailability(presence, this.online ? 'online' : 'offline', 'account-usage').canSend) return;
+    const { repoId, workerId } = entry.workspace;
+    const provider = entry.providerChoice ?? this.provider(entry);
+    // Do not forward session handles or allow the renderer to choose a repository.
+    const scope = createHash('sha256').update(JSON.stringify([this.epoch, this.attachmentReconnect,
+      this.usageRevision, this.activeId, entry.resume, provider, presence?.runtime?.providers])).digest('hex');
+    return { scope, repoId, workerId, provider };
+  }
+  private async readAccountUsage({ scope, inspect }: Requests['readAccountUsage']['input']) {
+    const context = this.accountUsageContext;
+    if (!context || context.scope !== scope) throw Error('Usage context changed');
+    const { repoId, workerId, provider } = context;
+    const query = AccountUsageQuerySchema.parse({ repoId, workerId, provider, inspect });
+    const response = await this.request({ id: uuidv7(), kind: 'account-usage', query });
+    if (response.kind !== 'account-usage' || this.accountUsageContext?.scope !== scope) throw Error('Usage context changed');
+    const result = AccountUsageResultSchema.parse(response.result);
+    const expected = inspect ?? result.active;
+    if (result.reading.provider !== expected.provider || result.reading.id !== expected.id) throw Error('Usage account changed');
+    return result;
+  }
   private get subscriptionUsage(): SubscriptionUsage {
     const scope = this.epoch;
     const sections: SubscriptionUsage['sections'] = [];
     const presence = this.connection.view.presence;
+    const accountScope = this.accountUsageContext?.scope;
+    if (accountScope) return { scope, sections, accountScope };
+    // Never present a provider default as the owner of a routed conversation.
+    const features = presence?.runtime?.features ?? this.knownFeatures;
+    if (features?.some(f => f === 'provider-accounts' || f === 'account-usage') ||
+        USAGE_PROVIDERS.some(p => presence?.runtime?.providers[p].accountScoped))
+      return { scope, sections, notice: !this.ready ? 'Computer offline' : features?.includes('account-usage')
+        ? 'Open a workspace to check usage.' : 'Update Lucidity on your computer to check account usage.' };
     const availability = this.usageAvailability;
     const offline = !this.online ? 'Computer offline'
       : availability.state === 'update' ? 'Update Lucidity on your computer' : undefined;
@@ -462,7 +522,8 @@ export class RemoteWorkbench {
         files: request.files, images: previewImages, imageOnly: request.imageOnly, fileNames: [...(request.files?.map(file => file.name) ?? []), ...(item.uploadedDocuments?.map(file => file.name) ?? [])],
         frames: [], terminated: false, submittedWhileIdle: item.submittedWhileIdle ?? !request.afterRequestId }], [], entry.workspace.provider);
       const connected = this.online && this.ready && this.connection.view.presence?.readOnly === false;
-      const delivery = { id: request.id, retryable: !!item.error, removable: !!item.unsent, ...(connected && !item.error ? { transient: true } : {}),
+      const removable = !!item.unsent && !this.savingDeliveries.has(request.id);
+      const delivery = { id: request.id, retryable: !!item.error, removable, ...(connected && !item.error ? { transient: true } : {}),
         label: item.error || (!this.online ? `Waiting for ${computer} to reconnect` : !this.ready ? 'Waiting for your computer to be ready'
           : !connected ? 'Waiting for the computer connection…' : `Sending to ${computer}…`) };
       overlays.push(...projected.messages.map(message => ({ ...message, delivery })));
@@ -622,15 +683,19 @@ export class RemoteWorkbench {
     }
     this.publish();
   }
-  private scheduleDelivery(item: StoredDelivery) {
+  private scheduleDelivery(item: StoredDelivery, delay?: number) {
     const id = item.request.id;
-    if (this.closed || item.error || this.deliveryTimers.has(id) || item.identity !== this.identity) return;
+    if (this.closed || item.error || item.identity !== this.identity) return;
+    if (this.deliveryTimers.has(id)) {
+      if (delay === undefined) return;
+      clearTimeout(this.deliveryTimers.get(id));
+    }
     const timer = setTimeout(() => {
       this.deliveryTimers.delete(id);
       // The saved message may have been rewritten since this was scheduled.
       const latest = this.deliveries.get(id);
       if (latest) void this.deliver(latest);
-    }, this.deliveryOptions.retryMs ?? 5000);
+    }, delay ?? this.deliveryOptions.retryMs ?? 5000);
     timer.unref?.(); this.deliveryTimers.set(id, timer);
   }
   private confirmDelivery(id: string, verified = false) {
@@ -668,15 +733,22 @@ export class RemoteWorkbench {
       return availability === 'available';
     };
     if (!tagAvailable(item)) { this.scheduleDelivery(item); return; }
-    if (!this.connection.view.presence?.runtime?.features.includes('durable-delivery')) {
-      this.failDelivery(item, 'Update Lucidity on your computer to finish sending this saved message.'); return;
-    }
-    if (item.request.uploadedImages?.length && !this.connection.view.presence?.runtime?.features.includes('image-uploads')) {
-      this.failDelivery(item, 'Update Lucidity on your computer to finish sending these prepared images.'); return;
-    }
+    const supported = (delivery: Delivery) => {
+      const features = this.connection.view.presence?.runtime?.features;
+      if (!features?.includes('durable-delivery')) {
+        this.failDelivery(delivery, 'Update Lucidity on your computer to finish sending this saved message.'); return false;
+      }
+      if ((delivery.needsImageUpload || delivery.request.uploadedImages?.length) && !features.includes('image-uploads')) {
+        this.failDelivery(delivery, 'Update Lucidity on your computer to finish sending these prepared images.'); return false;
+      }
+      return true;
+    };
+    if (!supported(item)) return;
     this.deliveryBusy.add(id);
     let latest = item;
-    const current = () => !this.closed && epoch === this.epoch && this.deliveries.get(id) === latest && this.entries.get(item.workspaceId) === entry;
+    let uploading = false, retryDelay: number | undefined;
+    const current = () => !this.savingDeliveries.has(id) && !this.closed && epoch === this.epoch && this.deliveries.get(id) === latest && this.entries.get(item.workspaceId) === entry;
+    const connection = this.attachmentReconnect;
     const checks = (this.deliveryChecks.get(id) ?? 0) + 1;
     this.deliveryChecks.set(id, checks);
     // Check once more after the last dispatch so a lost acknowledgement can settle the outbox.
@@ -688,7 +760,7 @@ export class RemoteWorkbench {
     try {
       if (!first) {
         const saved = await this.command({ action: 'delivery-status', ...this.scope(entry), requestId: id });
-        if (!current()) return;
+        if (!current() || !this.ready || connection !== this.attachmentReconnect) return;
         const receipt = saved.delivery;
         if (!receipt || receipt.requestId !== id) throw new Error('Missing delivery status');
         if (receipt.state === 'accepted') {
@@ -708,36 +780,60 @@ export class RemoteWorkbench {
         if (receipt.revision !== item.revision) { this.failDelivery(item, 'This conversation changed before the message arrived. Open the current conversation to continue.'); return; }
       }
       if (!this.ready) return;
-      if (this.connection.view.presence?.readOnly !== false || !entry.workspace.writable || this.archiving.has(entry)) {
+      if (this.connection.view.presence?.readOnly !== false) {
+        this.deliveryChecks.set(id, checks - 1);
+        return;
+      }
+      if (!entry.workspace.writable || this.archiving.has(entry)) {
         if (lastCheck) this.failDelivery(item, 'This conversation can’t send right now. Your message is saved here.');
         return;
       }
       // A message that never left gets its upload attempt, so a failure shows its own reason.
       if (lastCheck && !item.unsent) { this.failDelivery(item, unconfirmed); return; }
       if (item.unsent) {
+        uploading = true;
         const ready = await this.prepareSaved(item);
-        if (!current()) return;
-        // Saved before dispatch, so a restart resends exactly these upload IDs.
-        await this.deliveryStore.put(ready);
+        uploading = false;
+        if (!current() || !this.ready || connection !== this.attachmentReconnect || !supported(item)) return;
+        // Once the wire payload is being committed, removal must wait for a receipt.
+        this.savingDeliveries.add(id);
+        try { await this.deliveryStore.put(ready); }
+        finally { this.savingDeliveries.delete(id); }
         if (!current()) return;
         latest = ready; this.deliveries.set(id, ready);
+        if (!this.ready || connection !== this.attachmentReconnect) return;
         // Receipt checks count from this first dispatch.
         this.deliveryChecks.set(id, 1);
         this.requireControl(entry);
       }
-      if (!tagAvailable(latest)) {
+      if (!supported(latest) || !tagAvailable(latest)) {
         if (current()) this.deliveryChecks.set(id, checks - 1);
+        return;
+      }
+      const lock = this.exclusive(entry);
+      if (lock && (lock.state !== 'ready' || latest.request.provider !== 'codex')) {
+        if (lock.state === 'checking') this.deliveryChecks.set(id, checks - 1);
+        else this.failDelivery(latest, 'Check the required Codex account before sending. Your message is saved here.');
         return;
       }
       this.firstSends.delete(id);
       this.connection.client!.watchTurn(id, 0, false); this.watches.add(id);
       this.connection.client!.send(latest.request);
     } catch (error) {
-      if (current() && this.ready && lastCheck)
-        this.failDelivery(latest, item.unsent && error instanceof Error ? `${error.message} Your message is saved here.` : unconfirmed);
+      if (!current() || !this.ready || connection !== this.attachmentReconnect || this.connection.view.presence?.readOnly !== false) return;
+      if (uploading && error instanceof AttachmentConnectionError) {
+        // No code was dispatched. Retry the saved bytes without spending the receipt retry budget.
+        const base = this.deliveryOptions.retryMs ?? 5000;
+        retryDelay = Math.min(30_000, base * 2 ** Math.min(checks - 1, 3));
+      } else if (uploading || lastCheck) {
+        this.failDelivery(latest, latest.unsent && error instanceof Error ? `${error.message} Your message is saved here.` : unconfirmed);
+      }
     } finally {
       this.deliveryBusy.delete(id);
-      if (current()) this.scheduleDelivery(latest);
+      if (current()) {
+        if (!this.ready || connection !== this.attachmentReconnect) this.deliveryChecks.delete(id);
+        this.scheduleDelivery(latest, this.ready && connection !== this.attachmentReconnect ? 0 : retryDelay);
+      }
       this.publish();
     }
   }
@@ -752,11 +848,12 @@ export class RemoteWorkbench {
       if (isShellDelivery(other) || !other.unsent || other.request.afterRequestId !== removed.request.id) continue;
       const next = { ...other, request: { ...other.request, afterRequestId: removed.request.afterRequestId } };
       await this.deliveryStore.put(next);
+      if (this.deliveries.get(next.request.id) !== other) return;
       this.deliveries.set(next.request.id, next);
       this.scheduleDelivery(next);
     }
   }
-  /** Upload the photos of a message saved while the computer was away. */
+  /** Join any upload started in the composer. Keep the originals until acceptance. */
   private async prepareSaved(item: Delivery): Promise<Delivery> {
     const { images } = item.request;
     const features = this.connection.view.presence?.runtime?.features ?? [];
@@ -764,8 +861,11 @@ export class RemoteWorkbench {
     await this.imageUploads.prepare(images);
     const uploadedImages = this.imageUploads.ready(images);
     if (!uploadedImages) throw new Error('The images did not finish uploading.');
-    return { ...item, unsent: undefined, previewImages: images,
+    return { ...item, unsent: undefined, needsImageUpload: undefined, previewImages: images,
       request: CodeRequestSchema.parse({ ...item.request, images: undefined, uploadedImages }) };
+  }
+  private selectedProvider(entry: Conversation, fallback?: Provider): Provider {
+    return this.exclusive(entry)?.id ? 'codex' : entry.providerChoice ?? this.provider(entry, fallback);
   }
   private provider(entry: Conversation, fallback?: Provider): Provider {
     // A newly accepted handoff precedes its first provider session ID. The
@@ -839,7 +939,7 @@ export class RemoteWorkbench {
   /** Whether a message can be saved now and delivered when the computer returns. Only a
    *  conversation already on screen qualifies, and nothing that needs an answer first. */
   private canQueue(entry: Conversation, view = this.project(entry)): boolean {
-    return !this.ready && !this.closed && !!this.identity && this.connection.view.auth === 'signed-in' &&
+    return !this.ready && !this.exclusive(entry) && !this.closed && !!this.identity && this.connection.view.auth === 'signed-in' &&
       !!this.knownFeatures?.includes('durable-delivery') && entry.loaded && !!entry.workspace.writable &&
       !entry.workspace.preparing && !this.archiving.has(entry) && !this.sending.has(entry) &&
       !entry.providerChoice && !view.reviewRequestId;
@@ -859,9 +959,49 @@ export class RemoteWorkbench {
     return !!(features?.includes('queue-control') && features.includes('steer'));
   }
   private mcpKey(entry: Conversation): string {
-    return JSON.stringify([this.epoch, this.mcp.revision, entry.workspace.id, this.provider(entry), entry.resume, entry.revision]);
+    return JSON.stringify([this.epoch, this.mcp.revision, entry.workspace.id, this.exclusive(entry)?.id ? 'codex' : this.provider(entry), entry.resume, entry.revision]);
   }
-  invalidateModelCatalogs(): void { this.modelCatalogs.clear(); }
+  private routeTarget(entry: Conversation): RouteTarget {
+    const { id, repoId, workerId } = entry.workspace;
+    return { id, repoId: repoId!, workerId, revision: workerId ? '0' : entry.revision, session: entry.resume };
+  }
+  private exclusive(entry: Conversation) {
+    return this.accountRoutes.get(this.routeTarget(entry));
+  }
+  private requireAccount(entry: Conversation) {
+    const lock = this.exclusive(entry);
+    if (lock?.state === 'conflict') throw new Error('This conversation cannot use the required account. Start a new conversation in a new worktree.');
+    if (lock && (lock.state !== 'ready' || !this.ready))
+      throw new Error('Verify the required account before sending. Your draft is kept.');
+    return lock;
+  }
+  // Coalesce newly opened worktrees and history preloads. Never poll once per row.
+  private scheduleRoutes() {
+    if (!this.accountRoutes.locked || this.routeTimer || this.closed || !this.ready) return;
+    this.routeTimer = setTimeout(() => {
+      this.routeTimer = undefined;
+      void this.refreshAccounts('changed');
+    }, 32);
+  }
+  private async refreshAccounts(mode: 'reset' | 'poll' | 'changed' = 'reset') {
+    if (this.closed || !this.ready || !this.knownFeatures?.includes('provider-accounts')) return;
+    clearTimeout(this.routeTimer);
+    this.routeTimer = undefined;
+    const routes = this.accountRoutes;
+    const targets = [...this.entries.values()].map(entry => this.routeTarget(entry));
+    const reading = routes.refresh(targets, async command => {
+      const result = await this.request({ id: uuidv7(), kind: 'provider-accounts', command });
+      if (result.kind !== 'provider-accounts') throw Error('Could not read account routes.');
+      return result.accounts;
+    }, mode);
+    if (mode === 'reset') this.publish();
+    await reading;
+    if (this.closed || !this.ready || routes !== this.accountRoutes) return;
+    if (routes.locked && [...this.entries.values()].some(entry => this.exclusive(entry)?.state === 'checking'))
+      this.scheduleRoutes();
+    this.publish();
+  }
+  invalidateModelCatalogs(): void { this.modelCatalogs.clear(); this.usageRevision++; void this.refreshAccounts(); this.publish(); }
   async refresh(): Promise<void> {
     if (!this.ready) return;
     if (this.listing) return this.listing;
@@ -956,6 +1096,7 @@ export class RemoteWorkbench {
       }
     }
     const retained = new Set<string>();
+    const roles = new Map(saved.orchestration?.map(role => [this.workspaceId(role.repoId, role.workerId), role]));
     const operations = new Map((saved.operations ?? []).map(operation => [operation.workerId, operation]));
     const add = (repo: Repo, worker?: WorkerWorkspace) => {
       const id = this.workspaceId(repo.id, worker?.workerId); retained.add(id);
@@ -983,6 +1124,7 @@ export class RemoteWorkbench {
       const prepared = old?.workspace.preparing && !workspace.preparing && workspace.writable;
       if (old) { old.workspace = workspace; if (worker?.resume) old.resume = worker.resume; }
       else this.entries.set(id, { workspace, runs: new Map(), legacy: [], loaded: false, resume: worker?.resume });
+      if (saved.scope?.repoIds.includes(repo.id) || roles.has(id)) this.entry(id).orchestration = roles.get(id);
       if (worker && this.creatingWorker?.workerId === worker.workerId && this.activeId === this.creatingWorker.from) this.activeId = id;
       if (old && prepared && this.activeId === id) this.scheduleHistory(old);
     };
@@ -1015,6 +1157,8 @@ export class RemoteWorkbench {
         this.background(this.refreshHistory(fallback), fallback);
       }
     }
+    if (this.activeId && previous?.id !== this.activeId) this.accountRoutes.invalidate(this.activeId);
+    this.scheduleRoutes();
     if (generation !== undefined) this.navigationGeneration = generation;
     this.publish();
   }
@@ -1137,6 +1281,7 @@ export class RemoteWorkbench {
     entry.revision = saved.checkout?.revision;
     // An older page describes an older provider session, never the current one.
     if (!older) entry.resume = saved.checkout?.resume ?? saved.workers.find((w) => w.workerId === entry.workspace.workerId)?.resume ?? entry.resume;
+    if (this.exclusive(entry)?.state === 'checking') this.scheduleRoutes();
     if (!older) entry.legacy = saved.legacyMessages ?? [];
     for (const run of saved.runs ?? []) {
       entry.runs.set(run.requestId, mergeRun(entry.runs.get(run.requestId), run)); this.runOwners.set(run.requestId, entry);
@@ -1155,10 +1300,10 @@ export class RemoteWorkbench {
       if (!current()) return;
       entry.workspace.path = info.path; entry.workspace.runCommand = info.runCommand;
     }
-    const provider = entry.providerChoice ?? this.provider(entry, saved.continuationProvider);
+    const provider = this.selectedProvider(entry, saved.continuationProvider);
     const preferences = await this.command({ action: 'model-settings', ...this.scope(entry), provider });
     if (!current()) return;
-    if (preferencesRevision === entry.preferencesRevision && provider === (entry.providerChoice ?? this.provider(entry, saved.continuationProvider))) {
+    if (preferencesRevision === entry.preferencesRevision && provider === this.selectedProvider(entry, saved.continuationProvider)) {
       entry.workspace.provider = provider;
       if (preferences.modelPreferences) {
         entry.workspace.model = preferences.modelPreferences.model; entry.workspace.effort = preferences.modelPreferences.effort;
@@ -1249,7 +1394,10 @@ export class RemoteWorkbench {
     if (!entry || !Number.isSafeInteger(frame.seq) || Number(frame.seq) < 1) return;
     const run = mergeRun(entry.runs.get(id), { requestId: id, prompt: '', frames: [frame], terminated: false });
     entry.runs.set(id, run);
-    if (typeof frame.sessionId === 'string') entry.resume = frame.sessionId;
+    if (typeof frame.sessionId === 'string' && entry.resume !== frame.sessionId) {
+      entry.resume = frame.sessionId;
+      this.scheduleRoutes();
+    }
     if (run.terminated) {
       this.stops.get(id)?.finish();
       this.connection.client?.unwatchTurn(id); this.watches.delete(id); this.scheduleHistory(entry);
@@ -1311,6 +1459,8 @@ export class RemoteWorkbench {
     }
   }
   private async send(entry: Conversation, text: string, imageInput?: unknown, fileInput?: unknown, replyInput?: unknown, uploadedInput?: unknown): Promise<string> {
+    this.requireAccount(entry);
+    if (entry.changingMode) throw new Error('Wait for the mode change before sending.');
     const queue = this.canQueue(entry);
     // Online, one message waits for its receipt at a time. Away, they stack up in order.
     if (this.sending.has(entry) || (!queue && this.sendBlocked(entry))) throw new Error('This message is still being sent.');
@@ -1365,7 +1515,7 @@ export class RemoteWorkbench {
         throw new Error('The connection changed. Reopen the conversation.');
     }
     if (!queue) {
-      await this.prepareProvider(entry);
+      if (!this.requireAccount(entry)) await this.prepareProvider(entry);
       this.requireControl(entry);
       if (!this.ready || !entry.loaded || this.entries.get(entry.workspace.id) !== entry)
         throw new Error('The connection changed. Reopen the conversation.');
@@ -1388,13 +1538,15 @@ export class RemoteWorkbench {
     const previous = [...entry.runs.values()].filter((run) => !run.terminated &&
       typeof run.frames.slice().reverse().find(frame => frame.type === 'queue_state')?.blockedBy !== 'string').sort(compareConversationRuns).at(-1);
     const from = this.provider(entry);
-    const provider = entry.providerChoice;
+    const lock = this.requireAccount(entry);
+    const provider = lock ? 'codex' : entry.providerChoice;
     // Switching providers is explicit. Normal continuation leaves session selection
     // to the daemon, including messages queued from another device.
     const transcript = view.messages.map((m) => `${m.role}:\n${m.text}`).join('\n\n').slice(-100_000);
-    const handoff = provider && provider !== from && transcript ? { from, transcript } : undefined;
+    const handoff = !lock && provider && provider !== from && transcript ? { from, transcript } : undefined;
     if (handoff && previous) throw new Error('Wait for the current queue to finish before switching providers.');
-    if (!queue && images?.length && supports('chat-attachments')) {
+    const durableImages = !!images && supports('durable-delivery') && supports('image-uploads');
+    if (!queue && !durableImages && images?.length && supports('chat-attachments')) {
       await this.imageUploads.prepare(images);
       this.requireControl(entry);
       if (!this.imageUploads.ready(images)) throw new Error('Wait for the images to finish uploading.');
@@ -1405,6 +1557,7 @@ export class RemoteWorkbench {
       if (this.entries.get(entry.workspace.id) !== entry) throw new Error('The connection changed. Reopen the conversation.');
     }
     const uploadedImages = !queue && images && supports('image-uploads') ? this.imageUploads.ready(images) : undefined;
+    if (this.requireAccount(entry)?.id !== lock?.id) throw new Error('The required account changed. Check it before sending.');
     const request: HarnessRequestInput = { id, kind: 'code', stream: true, repoId: entry.workspace.repoId!,
       workerId: entry.workspace.workerId, mode: entry.workspace.mode, prompt: text, images: uploadedImages ? undefined : images, uploadedImages, files,
       uploadedFiles: uploadedDocuments?.map(file => file.fileId), imageOnly, replyTo, queue: true,
@@ -1412,7 +1565,7 @@ export class RemoteWorkbench {
       ...(supports('durable-delivery') ? { expectedConversationRevision: entry.revision ?? '0' } : {}),
       afterRequestId: recovery ? undefined : previous?.requestId, ...(provider ? { provider, handoff } : {}),
       ...(recovery ? { recoveryOf: interrupted, recoveryReviewId: recovery.reviewId } : {}) };
-    const submittedWhileIdle = !!recovery || (!previous && view.queue.length === 0 && !view.queuePaused);
+    const submittedWhileIdle = !queue && (!!recovery || (!previous && view.queue.length === 0 && !view.queuePaused));
     entry.runs.set(id, { requestId: id, prompt: text, replyTo, images, imageCount: images?.length, imageOnly, frames: [], terminated: false, submittedWhileIdle, localDraft: true,
       ...(hasFiles ? { files, uploadedDocuments, fileNames: [...(files?.map(file => file.name) ?? []), ...(uploadedDocuments?.map(file => file.name) ?? [])] } : {}),
       ...(handoff && provider ? { handoff: { from, to: provider } } : {}) });
@@ -1420,7 +1573,7 @@ export class RemoteWorkbench {
     if (supports('durable-delivery')) {
       const delivery: Delivery = { identity: this.identity!, workspaceId: entry.workspace.id, revision: entry.revision ?? '0',
         request: CodeRequestSchema.parse(request), submittedWhileIdle, uploadedDocuments, ...(uploadedImages ? { previewImages: images } : {}),
-        ...(queue ? { unsent: true } : {}) };
+        ...(queue || (durableImages && !uploadedImages) ? { unsent: true, needsImageUpload: durableImages } : {}) };
       this.savingDeliveries.add(id); this.deliveries.set(id, delivery); if (!recovery) this.firstSends.add(id); this.publish();
       try { await this.deliveryStore.put(delivery); }
       catch {
@@ -1463,6 +1616,7 @@ export class RemoteWorkbench {
       await this.connection.client?.request({ id: uuidv7(), kind: 'workspaces', command: { action: 'list', desktopNavigation } });
       return;
     }
+    if (method === 'readAccountUsage') return this.readAccountUsage(input as Requests['readAccountUsage']['input']);
     if (method === 'readUsage') return this.readUsage(input as Requests['readUsage']['input']);
     if (method === 'automationJobs') {
       const presence = this.connection.view.presence;
@@ -1486,7 +1640,7 @@ export class RemoteWorkbench {
       }
     }
     if (method === 'snapshot') return this.snapshot;
-    if (method === 'chooseRepository') { await this.refresh(); return this.snapshot; }
+    if (method === 'chooseRepository') { await Promise.all([this.refresh(), this.refreshAccounts()]); return this.snapshot; }
     const args = (input ?? {}) as Record<string, unknown>;
     if (method === 'cloneRepository') {
       if (!this.ready) throw new Error('Wait for your computer to reconnect.');
@@ -1544,7 +1698,14 @@ export class RemoteWorkbench {
       const requestId = await this.send(entry, args.text.trim());
       return { requestId };
     }
-    if (method === 'activate') { this.creatingWorker = undefined; this.activeId = entry.workspace.id; entry.workspace.opened = true; this.watchActive(); this.publish(); await this.refreshHistory(entry, true); }
+    if (method === 'activate') {
+      if (this.activeId !== entry.workspace.id) {
+        this.accountRoutes.invalidate(entry.workspace.id);
+        this.scheduleRoutes();
+      }
+      this.creatingWorker = undefined; this.activeId = entry.workspace.id; entry.workspace.opened = true;
+      this.watchActive(); this.publish(); await this.refreshHistory(entry, true);
+    }
     else if (method === 'prepareImages') {
       if (this.ready && this.connection.view.presence?.readOnly === false && this.connection.view.presence.runtime?.features.includes('image-uploads'))
         await this.imageUploads.prepare(CodeRequestSchema.shape.images.parse(args.images) ?? []);
@@ -1560,19 +1721,26 @@ export class RemoteWorkbench {
     else if (method === 'discardDelivery' || method === 'retryDelivery') {
       const id = String(args.id), delivery = this.deliveries.get(id);
       const unsent = method === 'discardDelivery' && !!delivery && !isShellDelivery(delivery) && !!delivery.unsent;
-      if (!delivery || (!delivery.error && !unsent) || delivery.workspaceId !== entry.workspace.id || this.deliveryBusy.has(id))
+      if (!delivery || (!delivery.error && !unsent) || delivery.workspaceId !== entry.workspace.id ||
+        this.savingDeliveries.has(id) || (!unsent && this.deliveryBusy.has(id)))
         throw new Error('This saved message is no longer waiting for attention.');
       const retry = method === 'retryDelivery' ? { ...delivery, error: undefined } : undefined;
       if (retry) this.requireControl(entry);
-      this.deliveryBusy.add(id);
+      if (retry && !isShellDelivery(delivery)) this.requireAccount(entry);
+      // Invalidate an in-flight upload before waiting on disk. It cannot dispatch a removed message.
+      this.savingDeliveries.add(id);
       try {
         if (retry) await this.deliveryStore.put(retry);
-        else await this.deliveryStore.remove(delivery.identity, id);
+        else {
+          if (!isShellDelivery(delivery)) await this.relink(delivery);
+          await this.deliveryStore.remove(delivery.identity, id);
+        }
         if (this.closed || this.deliveries.get(id) !== delivery) return this.snapshot;
         if (retry) this.deliveries.set(id, retry);
         else {
           this.deliveries.delete(id); this.firstSends.delete(id);
-          if (!isShellDelivery(delivery)) await this.relink(delivery);
+          this.deliveryChecks.delete(id);
+          clearTimeout(this.deliveryTimers.get(id)); this.deliveryTimers.delete(id);
           if (!entry.runs.get(id)?.frames.length) {
             entry.runs.delete(id); this.runOwners.delete(id);
             this.connection.client?.unwatchTurn(id); this.watches.delete(id);
@@ -1580,7 +1748,10 @@ export class RemoteWorkbench {
           if (!isShellDelivery(delivery) && this.ready) this.scheduleHistory(entry);
         }
         this.publish();
-      } finally { this.deliveryBusy.delete(id); }
+      } finally {
+        this.savingDeliveries.delete(id);
+        if (this.deliveries.get(id) === delivery) this.scheduleDelivery(delivery);
+      }
       if (retry) await this.deliver(retry);
     }
     else if (method === 'shellStart') await this.startShell(entry, args.command);
@@ -1744,7 +1915,7 @@ export class RemoteWorkbench {
         if (this.activeId === id) await this.history(this.entry(id));
       } finally { if (this.creatingWorker?.workerId === workerId) this.creatingWorker = undefined; }
     } else if (method === 'providerMcpStatus') {
-      const provider = this.provider(entry);
+      const provider = this.exclusive(entry)?.id ? 'codex' : this.provider(entry);
       return this.mcp.load(this.mcpKey(entry), async () => {
         if (!this.ready) throw new Error('Reconnect to your computer to check MCP connections.');
         if (!this.connection.view.presence?.runtime?.features.includes('mcp-status'))
@@ -1755,7 +1926,10 @@ export class RemoteWorkbench {
         return response.servers;
       }, args.refresh === true);
     } else if (method === 'providerModels') {
-      const provider = args.provider as Provider, sessionId = entry.resume;
+      const provider = args.provider as Provider;
+      const lock = this.exclusive(entry);
+      if (lock && provider !== 'codex') throw new Error('This repository requires Codex.');
+      const sessionId = lock && sessionProvider(entry.resume) !== provider ? undefined : entry.resume;
       const key = JSON.stringify([entry.workspace.id, provider, sessionId]);
       return this.modelCatalogs.load(key, async () => {
         const response = await this.request({ id: uuidv7(), kind: 'models', provider, context: this.commandContext(entry), sessionId });
@@ -1769,11 +1943,38 @@ export class RemoteWorkbench {
       const workspace = this.snapshot.workspaces.find(item => item.id === entry.workspace.id);
       if (!workspace || this.epoch !== epoch) throw new Error('This workspace changed. Reopen its settings.');
       return workspace;
+    } else if (method === 'setOrchestrationMode') {
+      this.requireControl(entry);
+      const mode = args.mode;
+      if (mode !== 'direct' && mode !== 'orchestrator') throw new Error('Select Orchestrator or Direct Agent.');
+      if (!this.canChangeOrchestration(entry))
+        throw new Error('Mode changes require an idle, connected conversation.');
+      const epoch = this.epoch;
+      entry.changingMode = true;
+      this.publish();
+      try {
+        const scope = this.scope(entry);
+        const apply = (saved: SavedWorkspace) => {
+          if (epoch !== this.epoch || this.entries.get(entry.workspace.id) !== entry) return false;
+          this.applyList(saved);
+          return entry.orchestration?.mode === mode && !entry.orchestration.pending;
+        };
+        let saved: SavedWorkspace | undefined;
+        try {
+          saved = await this.command({ action: 'set-orchestration-mode', ...scope,
+            revision: entry.revision ?? '0', orchestrationMode: mode });
+        } catch (error) {
+          await this.settle(error, async () => apply(await this.command({ action: 'list', repoId: scope.repoId })),
+            'Could not confirm the conversation mode. Refresh before trying again.');
+        }
+        if (saved && !apply(saved)) throw new Error('The conversation changed. Check its mode before sending.');
+      } finally { entry.changingMode = false; this.publish(); }
     } else if (method === 'settings') {
       this.requireControl(entry);
       const values = args as unknown as Requests['settings']['input'];
       if (values.permissionMode !== 'auto') throw new Error('The paired computer uses automatic approval review.');
       const preferences = WorkspaceModelPreferencesSchema.parse({ provider: values.provider, model: values.model, effort: values.effort });
+      if (this.exclusive(entry) && preferences.provider !== 'codex') throw new Error('This repository requires Codex.');
       try { await this.command({ action: 'save-model-settings', ...this.scope(entry), provider: preferences.provider, modelPreferences: preferences }); }
       catch (error) {
         await this.settle(error, async () => {
@@ -1791,7 +1992,7 @@ export class RemoteWorkbench {
       }
     } else if (method === 'steer') {
       this.requireControl(entry);
-      const queueIfUnavailable = args.queueIfUnavailable === true;
+      const queueIfUnavailable = !this.requireAccount(entry) && args.queueIfUnavailable === true;
       if ((args.files !== undefined && (!Array.isArray(args.files) || args.files.length)) || (args.uploadedFiles !== undefined && (!Array.isArray(args.uploadedFiles) || args.uploadedFiles.length)))
         throw new Error('Documents cannot be sent into a running turn. Press Enter to queue this message with its files.');
       const view = this.project(entry);
@@ -1823,6 +2024,7 @@ export class RemoteWorkbench {
         }
       }
       if (this.queueControls.has(entry)) throw new Error('Wait for the current message action to finish.');
+      this.requireAccount(entry);
       const confirmsUnavailable = this.connection.view.presence?.runtime?.features.includes('steer-unavailable-receipt');
       const id = uuidv7(), targetId = view.activeId;
       const instruction = { id, prompt: text, images, imageCount: images?.length, imageOnly,
@@ -1879,6 +2081,7 @@ export class RemoteWorkbench {
       if (response.kind !== 'control' || !response.accepted) throw new Error(response.kind === 'control' ? response.message ?? 'The computer did not accept this action.' : 'Unexpected control response.');
       await this.history(entry);
     } else if (method === 'setQueuePaused') {
+      if (args.paused === false) this.requireAccount(entry);
       this.requireControl(entry);
       if (!this.ready || !this.connection.view.presence?.runtime?.features.includes('queue-pause'))
         throw new Error('Update Lucidity on your computer to pause queued messages.');
@@ -1915,6 +2118,7 @@ export class RemoteWorkbench {
       if (!view.queue.some((q) => q.id === args.promptId)) throw new Error('This message is no longer queued.');
       if (this.receipts.has(String(args.promptId)) || this.deliveries.has(String(args.promptId))) throw new Error('Waiting for the computer to receive this message.');
       if (method === 'steerQueued') {
+        this.requireAccount(entry);
         if (!this.ready || !this.steeringAvailable) throw new Error('Steering is unavailable on your paired computer.');
         if (view.queueBlocked || view.reviewRequestId) throw new Error('Review the interrupted turn before using this follow-up.');
         if (!view.activeId) throw new Error('This conversation has no running turn. The message is still queued.');

@@ -19,7 +19,7 @@ async function fixture(t: TestContext) {
     assert.equal(new Headers(init?.headers).get('Authorization'), 'Bearer ' + apiKey);
     return Response.json({ id: 'owner' }, { status });
   });
-  return { local, put, requests, config, apiKey, apiUrl };
+  return { local, put, requests, config, apiKey, apiUrl, dir };
 }
 
 test('local identity needs a stable id and authenticated credentials, never the editor name', async t => {
@@ -60,4 +60,14 @@ test('a revoked key retains owner evidence only for an unchanged config', async 
   assert.equal((await f.local(401).identity()).previousOwner, 'owner');
   await f.put('config.json', f.config + ' ');
   assert.equal((await f.local(401).identity()).previousOwner, undefined);
+});
+
+test('identity verification distinguishes remote failures from damaged local files', async t => {
+  const f = await fixture(t);
+  await f.put('config.json', f.config);
+  await assert.rejects(f.local(503).identity(), { reason: 'server' });
+  const offline = new LocalPairing(f.dir, f.apiUrl, async () => { throw Error('private request'); });
+  await assert.rejects(offline.identity(), { reason: 'network' });
+  const malformed = new LocalPairing(f.dir, f.apiUrl, async () => Response.json({ error: 'private response' }));
+  await assert.rejects(malformed.identity(), { reason: 'server' });
 });

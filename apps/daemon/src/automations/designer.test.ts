@@ -17,7 +17,10 @@ import {
 } from '@lucidity/shared';
 import type { AgentExecutor, ExecutorRunInput } from '@lucidity/runtime';
 import type { DaemonConfig } from '../config.js';
-import { createDeckDesigner, parseDesignResult } from './designer.js';
+import { RepositoryPolicy } from '../coding/repositoryPolicy.js';
+import { ProviderAccountStore } from '../providerAccounts/store.js';
+import { createDeckDesigner, parseDesignResult, readGuidance } from './designer.js';
+import { automationScope } from './routing.js';
 import { AutomationStore } from './store.js';
 import { AutomationService } from './service.js';
 import { parsePinterestFeed, pinterestFeedUrl } from './pinterest.js';
@@ -328,6 +331,62 @@ test('designer supplies real reference images and saved guidance, scopes tools, 
     readFileSync(join(root, 'docs', 'taste.md'), 'utf8'),
     'Proposed taste\n',
   );
+});
+
+test('guidance saves require the original run origin even after the job is saved again', async t => {
+  const directory = mkdtempSync(join(tmpdir(), 'designer-origin-'));
+  const store = new AutomationStore(join(directory, 'jobs'));
+  t.after(() => {
+    store.runtime.close();
+    rmSync(directory, { recursive: true, force: true });
+  });
+  const root = join(directory, 'app');
+  mkdirSync(join(root, 'docs'), { recursive: true });
+  const git = (...args: string[]) => execFileSync('git', args, { cwd: root, stdio: 'pipe' });
+  git('init');
+  const work = 'github.com/work/app', personal = 'github.com/personal/app';
+  git('remote', 'add', 'origin', 'https://' + work);
+  writeFileSync(join(root, 'docs', 'taste.md'), 'Original taste');
+  writeFileSync(join(root, 'docs', 'design.md'), 'Original design');
+  const accounts = new ProviderAccountStore(join(directory, 'profiles'));
+  const account = accounts.add('codex', 'Work');
+  const rule = { scope: 'organization', provider: 'codex', target: 'github.com/work', accountId: account.id } as const;
+  accounts.route(accounts.view().revision, { ...accounts.view().routing, rules: [rule] });
+  const view = accounts.view();
+  t.mock.method(accounts, 'view', () => ({ ...view, routing: { ...view.routing, rules: [{ ...rule, exclusive: true }] } }));
+  const policy = new RepositoryPolicy(accounts);
+  const provider = { name: 'unused', async run() { throw Error('No inference'); } };
+  const designer = createDeckDesigner({
+    directory, store, policy, providers: { claude: provider, codex: provider },
+    config: { repos: [{ id: 'app', path: root }], repoRoots: [] } as unknown as DaemonConfig,
+  });
+  const run: AutomationRun = {
+    id: 'run', jobId: 'job', jobName: 'Designer', stage: 'taste', trigger: 'manual',
+    status: 'needs_review', startedAt: new Date().toISOString(), summary: '', directions: [], feedback: [],
+    input: DeckDesignerInputSchema.parse({
+      repoId: 'app', provider: 'codex', brief: 'Study guidance',
+      figmaUrl: 'https://www.figma.com/design/abc/Deck', schedule: { timezone: 'UTC' },
+    }),
+    guidance: readGuidance(root), tasteDraft: 'Work taste', designDraft: 'Work design',
+  };
+  store.runtime.set('automation-job-origin', run.jobId, work);
+  automationScope(store, run, root, policy);
+  git('remote', 'set-url', 'origin', 'https://' + personal);
+  store.runtime.set('automation-job-origin', run.jobId, personal);
+  await assert.rejects(designer.saveGuidance(run), /repository changed/);
+  assert.equal(store.runtime.get('automation-run-origin', run.id), work);
+  assert.deepEqual(readGuidance(root), run.guidance);
+
+  git('remote', 'remove', 'origin');
+  await assert.rejects(designer.saveGuidance(run));
+  assert.deepEqual(readGuidance(root), run.guidance);
+  git('remote', 'add', 'origin', 'git@github.com:work/app.git');
+  await assert.rejects(designer.saveGuidance({ ...run, id: 'unverified' }), /could not be verified/);
+  assert.equal(store.runtime.get('automation-run-origin', 'unverified'), undefined);
+  assert.deepEqual(readGuidance(root), run.guidance);
+
+  await designer.saveGuidance(run);
+  assert.deepEqual(readGuidance(root), { taste: 'Work taste\n', design: 'Work design\n' });
 });
 
 test('UI designer works without a repository or Pinterest and keeps accepted guidance with the job', async (t) => {

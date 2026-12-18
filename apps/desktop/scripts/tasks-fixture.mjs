@@ -398,8 +398,14 @@ async function run() {
       if (method.startsWith('task')) return taskService.call(method, input);
       if (method.startsWith('chat')) return chat.service.call(method, input);
       if (method === 'connection') return connection;
+      if (method === 'computerSetupInfo')
+        return { status: 'connected', computerId: connection.presence.computer.id, verifiedLocal: true, localName: 'Fixture', platform: process.platform };
+      if (method === 'appUpdateState')
+        return { version: '0.5.0', status: { kind: 'unavailable' } };
       if (method === 'snapshot')
         return { version: 1, revision: 1, workspaces: [], approvals: [] };
+      if (method === 'repositoryInbox') return { requests: [], destinations: [], projects: [] };
+      if (method === 'automationJobs' || method === 'webhookAutomations') return [];
       if (method === 'repositoryPendingCount') return { pending: 0 };
       if (method === 'conversationOverview') return { status: 'empty' };
       if (method === 'windowState') return { fullscreen: false };
@@ -449,8 +455,6 @@ async function run() {
       ),
     );
     await window.loadURL(`http://127.0.0.1:${server.address().port}`);
-    await until(`!!document.querySelector('.onboarding')`);
-    await click('.onboarding-later');
     await until(`!!document.querySelector('.mode-switcher')`);
     assert.equal(await evaluate(`document.querySelector('.mode-switcher [aria-pressed="true"] span')?.textContent`), 'Code');
     await mode('Tasks');
@@ -460,6 +464,11 @@ async function run() {
     );
     await button('Studio');
     await until(`document.querySelectorAll('.task-row').length===8`);
+    assert.equal(
+      await evaluate("getComputedStyle(document.querySelector('.personal-sidebar .selected .project-color')).backgroundColor"),
+      'rgb(167, 139, 250)',
+      'the selected project keeps its own color',
+    );
     await click('.task-row-body');
     await until(`!!document.querySelector('[aria-label="Task title"]')`);
     for (const [width, height, zoom] of [

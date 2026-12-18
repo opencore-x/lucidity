@@ -48,6 +48,33 @@ test('managed profiles do not cross-provider fallback, including scheduled jobs'
   assert.equal(account.health().accountScoped, true);
 });
 
+test('an inconclusive account check blocks fallback while a confirmed sign-out allows it on an unrestricted route', async t => {
+  const store = fixture(t);
+  store.verified('codex', 'current', 'personal', 'Personal');
+  let offline = true;
+  const service = new ProviderAccountService(store, {
+    async check() {
+      if (offline) throw new Error('Disconnected');
+      return null;
+    },
+    async login() {},
+  });
+  const codex = new AccountExecutor('codex', store, () => assert.fail('unverified account'),
+    id => service.verify('codex', id), () => false);
+  t.after(() => service.dispose());
+  t.after(() => codex.dispose());
+  const prompts: string[] = [];
+  const router = new ProviderRouter({ codex, claude: {
+    name: 'alternate',
+    async run(input) { prompts.push(input.userPrompt); return { text: 'done' }; },
+  } }, () => ({ provider: 'codex' }));
+  await assert.rejects(router.run({ userPrompt: 'private', noTools: true }), { name: 'AccountPolicyError' });
+  assert.equal(store.get('codex', 'current').status, 'unknown');
+  offline = false;
+  await router.run({ userPrompt: 'allowed', noTools: true });
+  assert.deepEqual(prompts, ['allowed']);
+});
+
 test('login challenges are cancellable, profiles stay isolated and failed verification is not success', async t => {
   const store = fixture(t), seen: string[] = [];
   let wrong = false;

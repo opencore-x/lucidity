@@ -4,6 +4,7 @@ import { serve, type ServerType } from '@hono/node-server';
 import { createNodeWebSocket } from '@hono/node-ws';
 import { Hono } from 'hono';
 import { WebSocket } from 'ws';
+import { createError } from '../lib/errors.js';
 import { createRoomHandler } from './index.js';
 import { disconnectCredential } from './credentialSockets.js';
 import { createHash, randomUUID } from 'node:crypto';
@@ -74,11 +75,11 @@ after(() => {
 function connect(
   role: 'phone' | 'daemon',
   userId: string,
-  device?: { id: string; takeover?: boolean; observe?: boolean; explicitControl?: boolean; automaticControl?: boolean; name?: string; kind?: string; localComputerId?: string },
+  device?: { id: string; takeover?: boolean; observe?: boolean; explicitControl?: boolean; automaticControl?: boolean; routed?: boolean; expanded?: boolean; name?: string; kind?: string; localComputerId?: string },
   key?: string,
 ) {
   const q = device
-    ? `&device=${device.id}${device.takeover ? '&takeover=1' : ''}${device.observe ? '&observe=1' : ''}${device.explicitControl ? '&control=explicit' : ''}${device.automaticControl ? '&control=automatic' : ''}${device.name ? `&deviceName=${encodeURIComponent(device.name)}&deviceKind=${device.kind}` : ''}`
+    ? `&device=${device.id}${device.routed ? '&registration=routed' : ''}${device.expanded ? '&features=expanded' : ''}${device.takeover ? '&takeover=1' : ''}${device.observe ? '&observe=1' : ''}${device.explicitControl ? '&control=explicit' : ''}${device.automaticControl ? '&control=automatic' : ''}${device.name ? `&deviceName=${encodeURIComponent(device.name)}&deviceKind=${device.kind}` : ''}`
     : '';
   const ws = new WebSocket(
     `ws://127.0.0.1:${port}/api/room?role=${role}&userId=${userId}${q}${device?.localComputerId ? `&localComputerId=${encodeURIComponent(device.localComputerId)}` : ''}`,
@@ -191,20 +192,26 @@ test('oversized daemon announcements keep legacy presence valid and automatic co
   const phone = connect('phone', user, { id: 'phone', automaticControl: true });
   t.after(() => { daemon.ws.terminate(); phone.ws.terminate(); });
   await Promise.all([daemon.open, phone.open]);
-  const olderFeatures = Array.from({ length: 64 }, (_, index) => `feature-${index}`);
-  const health = { auth: 'authenticated', allowance: 'unknown' };
-  daemon.ws.send(JSON.stringify({ type: 'computer_hello', id: 'computer', name: 'Mac', runtime: {
-    protocol: 1, features: ['account-usage', ...olderFeatures, 'attachment-peer', 'desktop-navigation'],
-    permissions: ['coding'], providers: { claude: health, codex: health },
-    defaults: { chat: 'claude', code: 'claude' },
-  } }));
-  const presence = () => phone.inbox.map(raw => JSON.parse(raw)).filter(frame => frame.type === 'presence').at(-1);
-  await waitFor(() => presence()?.computer?.id === 'computer' && !!presence()?.runtime);
-  const parsed = ComputerPresenceSchema.parse(presence());
-  assert.deepEqual(parsed.runtime?.features, olderFeatures);
-  const request = { id: uuidv7(), kind: 'workspaces', command: { action: 'list' } };
-  phone.ws.send(JSON.stringify({ type: 'client_command', computerId: 'computer', request }));
-  await waitFor(() => daemon.inbox.some(raw => JSON.parse(raw).id === request.id));
+  const modern = connect('phone', user, { id: 'desktop', automaticControl: true, expanded: true });
+  t.after(() => modern.ws.terminate());
+  await modern.open;
+  const presence = (peer: typeof phone) => peer.inbox.map(raw => JSON.parse(raw)).filter(frame => frame.type === 'presence').at(-1);
+  // Escaped names also cross the old 32 KiB control-frame parsing threshold.
+  const future = Array.from({ length: 256 }, (_, i) => 'future-' + i + '\u0001'.repeat(24));
+  const olderFeatures = ['ask', 'code', 'workspaces', 'setConfig'];
+  const features = ['account-usage', ...future, ...olderFeatures, 'attachment-peer', 'desktop-navigation'];
+  for (const advertised of [olderFeatures, features, olderFeatures]) {
+    daemon.ws.send(JSON.stringify(registration('computer', advertised)));
+    await waitFor(() => presence(modern)?.runtime?.features.length === advertised.length &&
+      presence(phone)?.computer?.id === 'computer' && !!presence(phone)?.runtime);
+    assert.deepEqual(ComputerPresenceSchema.parse(presence(modern)).runtime?.features, advertised);
+    assert.deepEqual(ComputerPresenceSchema.parse(presence(phone)).runtime?.features, olderFeatures);
+    for (const peer of [phone, modern]) {
+      const request = { id: uuidv7(), kind: 'workspaces', command: { action: 'list' } };
+      peer.ws.send(JSON.stringify({ type: 'client_command', computerId: 'computer', request }));
+      await waitFor(() => daemon.inbox.some(raw => JSON.parse(raw).id === request.id));
+    }
+  }
 });
 
 test('automatic clients share live output and act on the first click without reconnecting', async t => {
@@ -812,6 +819,72 @@ test('offline pull errors correlate with the original turn and defer only output
 });
 
 
+function registration(id: string, features = ['ask']) {
+  const health = { auth: 'authenticated', allowance: 'unknown' };
+  return { type: 'computer_hello', id, name: 'Fresh installation', runtime: {
+    protocol: 1, appVersion: '0.10.0', features, permissions: [],
+    providers: { claude: health, codex: health }, defaults: { chat: 'claude', code: 'codex' },
+  } };
+}
+
+test('registration must commit before the relay routes a probe or an automatic command', async t => {
+  const user = randomUUID();
+  const daemon = connect('daemon', user, { id: 'fresh', routed: true });
+  const phone = connect('phone', user, { id: 'mobile', automaticControl: true });
+  let finish!: () => void;
+  const hold = new Promise<void>(resolve => { finish = resolve; });
+  t.after(() => { finish(); daemon.ws.terminate(); phone.ws.terminate(); });
+  const observe = computers.observe;
+  t.mock.method(computers, 'observe', async (uid: string, id: string, name: string) => {
+    if (uid === user) await hold;
+    return observe(uid, id, name);
+  });
+  await Promise.all([daemon.open, phone.open]);
+  const probe = { type: 'daemon_update_probe', protocol: 1, version: '0.10.0', nonce: randomUUID() };
+  daemon.ws.send(JSON.stringify(registration('fresh')));
+  daemon.ws.send(JSON.stringify({ ...probe, version: '0.9.0' }));
+  daemon.ws.send(JSON.stringify(probe));
+  daemon.ws.send('{"t":"ka"}');
+  await waitFor(() => daemon.inbox.includes('{"t":"kb"}'));
+  for (const computerId of [undefined, 'fresh']) {
+    const request = { id: uuidv7(), kind: 'workspaces', command: { action: 'list' } };
+    phone.ws.send(JSON.stringify({ type: 'client_command', computerId, request }));
+    await waitFor(() => phone.inbox.some(raw => JSON.parse(raw).requestId === request.id));
+  }
+  assert.deepEqual(daemon.inbox, ['{"t":"kb"}']);
+  finish();
+  await waitFor(() => daemon.inbox.length > 1);
+  assert.deepEqual(daemon.inbox.slice(1).map(raw => JSON.parse(raw)), [
+    { ...probe, type: 'daemon_update_ready', computerId: 'fresh' },
+  ]);
+  assert.equal(savedComputers.get(user)?.id, 'fresh');
+});
+
+test('failed or incompatible registrations cannot announce readiness', async t => {
+  const observe = computers.observe;
+  for (const [id, code] of [['write', 1011], ['invalid', 4400], ['other', 4401], ['revoked', 4401], ['limit', 1011]] as const) {
+    const user = randomUUID();
+    const daemon = connect('daemon', user, { id: 'fresh', routed: true });
+    t.after(() => daemon.ws.terminate());
+    t.mock.method(computers, 'observe', async (uid: string, key: string, name: string) => {
+      if (uid === user && id === 'revoked') throw createError('DEVICE_REVOKED', 'secret', 401);
+      if (uid === user && id === 'limit') throw createError('DEVICE_LIMIT', 'secret', 409);
+      if (uid === user) throw new Error('database unavailable');
+      return observe(uid, key, name);
+    });
+    let reason = '';
+    daemon.ws.once('close', (_, raw) => { reason = raw.toString(); });
+    await daemon.open;
+    daemon.ws.send(JSON.stringify(registration(id === 'other' ? id : 'fresh', id === 'invalid' ? ['x'.repeat(81)] : ['ask'])));
+    daemon.ws.send(JSON.stringify({ type: 'daemon_update_probe', protocol: 1, version: '0.10.0', nonce: randomUUID() }));
+    assert.equal(await daemon.closed, code);
+    assert.doesNotMatch(reason, /secret|database/);
+    if (id === 'revoked') assert.match(reason, /Sign in/);
+    if (id === 'limit') assert.match(reason, /Remove an unused device/);
+    assert.deepEqual(daemon.inbox, []);
+  }
+});
+
 test('only an authenticated joined daemon receives update readiness, and phones cannot forge it', async () => {
   const daemon = connect('daemon', 'update-readiness'), phone = connect('phone', 'update-readiness');
   const probe = { type: 'daemon_update_probe', protocol: 1, version: '0.10.0', nonce: randomUUID() };
@@ -825,6 +898,11 @@ test('only an authenticated joined daemon receives update readiness, and phones 
     await waitFor(() => daemon.inbox.includes('after-forgery'));
     assert.equal(daemon.inbox.some((frame) => frame.includes(probe.nonce)), false);
     assert.equal(phone.inbox.some((frame) => frame.includes(probe.nonce)), false);
+    daemon.ws.send(JSON.stringify(probe));
+    daemon.ws.send('{"t":"ka"}');
+    await waitFor(() => daemon.inbox.includes('{"t":"kb"}'));
+    assert.equal(daemon.inbox.some(frame => frame.includes(probe.nonce)), false);
+    daemon.ws.send(JSON.stringify(registration('legacy')));
     daemon.ws.send(JSON.stringify(probe));
     await waitFor(() => daemon.inbox.some((frame) => frame.includes(probe.nonce)));
     assert.deepEqual(JSON.parse(daemon.inbox.find((frame) => frame.includes(probe.nonce))!), { ...probe, type: 'daemon_update_ready' });

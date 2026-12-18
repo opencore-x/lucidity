@@ -11,6 +11,7 @@ function requestContext(input: HarnessRequestInput): { operation: string; readOn
   if (input.kind === 'getConfig') return { operation: 'computer settings', readOnly: true };
   if (input.kind === 'provider-accounts' && input.command.action === 'list') return { operation: 'AI accounts', readOnly: true };
   if (input.kind === 'models') return { operation: 'provider model list', readOnly: true };
+  if (input.kind === 'account-usage') return { operation: 'Account usage', readOnly: true };
   if (input.kind === 'mcp-status') return { operation: 'MCP status', readOnly: true };
   if (input.kind === 'workspace-io') {
     const action = input.command.operation.action;
@@ -251,6 +252,7 @@ export class RoomClient {
     if (this.options.deviceProfile?.localComputerId)
       url.searchParams.set('localComputerId', this.options.deviceProfile.localComputerId);
     url.searchParams.set('observe', '1');
+    url.searchParams.set('features', 'expanded');
     if (this.options.explicitControl) url.searchParams.set('control', 'explicit');
     if (this.options.automaticControl) url.searchParams.set('control', 'automatic');
     url.searchParams.delete('takeover');

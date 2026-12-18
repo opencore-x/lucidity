@@ -176,6 +176,7 @@ test('the AI handshake carries the same immutable release identity used by updat
   assert.equal(url.protocol, 'wss:');
   assert.equal(url.searchParams.get('device'), 'iphone');
   assert.equal(url.searchParams.get('control'), 'automatic');
+  assert.equal(url.searchParams.get('features'), 'expanded');
   assert.equal(url.searchParams.get('release'), 'ios-build-42');
   assert.equal(new URL(roomWsUrl('https://example.com', 'dev', null)).searchParams.has('release'), false);
 });
@@ -184,8 +185,11 @@ test('automatic activity preserves the socket, refreshes passively and sends the
   const yields: unknown[] = [];
   const { client, socket, sockets } = await makeClient({ onYield: value => yields.push(value) });
   t.after(() => client.close()); socket().open();
-  const current = client.getComputerPresence()!;
+  const initial = client.getComputerPresence()!;
+  const features = [...Array.from({ length: 256 }, (_, i) => `future-${i}`), ...initial.runtime!.features];
+  const current = { ...initial, runtime: { ...initial.runtime!, features } };
   socket().message({ ...current, automaticControl: 1, controlRevision: 2, deviceId: 'phone', controllerId: 'mac', readOnly: false });
+  assert.deepEqual(client.getComputerPresence()?.runtime?.features, features);
   assert.deepEqual(JSON.parse(socket().sent.at(-1)!), { type: 'client_activity', state: 'foreground' });
   const list = client.workspaces({ action: 'list' });
   const read = JSON.parse(socket().sent.at(-1)!);

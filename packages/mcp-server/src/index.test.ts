@@ -40,6 +40,7 @@ async function connect(
     turn?: { title?: string; summary?: string; taskSchedule?: string };
     taskRunContext?: { repoId: string; computerId: string; workerId?: string };
     agentSourceId?: string;
+    orchestrationMode?: string;
     clientName?: string;
   } = {},
 ) {
@@ -80,6 +81,7 @@ async function connect(
       LUCIDITY_TITLE_TOOLS: options.titleTools ? '1' : '',
       LUCIDITY_SUMMARY_TOOLS: options.summaryTools ? '1' : '',
       LUCIDITY_AGENT_SOURCE_ID: options.agentSourceId ?? '',
+      LUCIDITY_ORCHESTRATION_MODE: options.orchestrationMode ?? '',
       // Never let a test save note versions under the real ~/.lucidity.
       LUCIDITY_NOTE_HISTORY_DIR: join(root, '.note-history'),
     },
@@ -156,6 +158,27 @@ test('agent webhook setup uses the hosted API and keeps signing secrets out of t
     { method: 'POST', path: '/api/webhook-automations', body: input },
     ...Array(3).fill({ method: 'GET', path: '/api/webhook-automations', body: null }),
   ]);
+});
+
+test('orchestration mode scopes automatic delegation and leaves explicit lifecycle controls alone', hangGuard, async t => {
+  for (const orchestrationMode of ['orchestrator', 'direct', 'worker']) {
+    const { client } = await connect(t, { daemonConfig: 'fixture', worktrees: true, agentSourceId: 'a'.repeat(64), orchestrationMode });
+    const tools = (await client.listTools()).tools;
+    const tool = (name: string) => tools.find(item => item.name === name);
+    for (const name of ['list_agents', 'list_queued_messages', 'read_agent_message']) assert.ok(tool(name));
+    assert.match(tool('manage_worktree')!.description!, /Only when the user explicitly asks/);
+    assert.equal(!!tool('checkpoint_worker'), orchestrationMode === 'orchestrator');
+    assert.equal(!!tool('send_agent_message'), orchestrationMode !== 'direct');
+    if (orchestrationMode === 'direct') assert.doesNotMatch(tool('create_worktree')!.description!, /send_agent_message/);
+    for (const name of ['create_worktree', 'send_agent_message']) {
+      if (name === 'send_agent_message' && orchestrationMode === 'direct') continue;
+      const description = tool(name)!.description!;
+      if (orchestrationMode === 'orchestrator') {
+        assert.match(description, /automatically .*independent, authorized work in the same repository/);
+        assert.match(description, /owner overrides and normal safeguards/);
+      } else assert.match(description, /the user asks/);
+    }
+  }
 });
 
 test('agent tools expose bounded inputs and one payload through real MCP stdio', hangGuard, async t => {
@@ -262,6 +285,13 @@ test('agent tools expose bounded inputs and one payload through real MCP stdio',
   assert.equal(bodies.at(-1).action, 'await');
   assert.equal(bodies.at(-1).timeoutMs, 50);
   assert.equal((await client.callTool({ name: 'await_agent_message', arguments: { request_id: requestId, timeout_ms: 50001 } })).isError, true);
+  assert.ok(!tools.some(tool => tool.name === 'checkpoint_worker'));
+  const coordinator = await connect(t, { daemonConfig: config, agentSourceId: sourceId, orchestrationMode: 'orchestrator' });
+  const checkpoint = { worker_id: requestId, repo_id: 'repo', task_id: explicit.request_id, context: 'Finish tests on feature.' };
+  assert.equal((await coordinator.client.callTool({ name: 'checkpoint_worker', arguments: { ...checkpoint, context: ' ' } })).isError, true);
+  assert.equal((await coordinator.client.callTool({ name: 'checkpoint_worker', arguments: checkpoint })).isError, undefined);
+  assert.deepEqual(bodies.at(-1), { action: 'checkpoint', sourceId, workerId: requestId, repoId: 'repo',
+    taskId: explicit.request_id, context: checkpoint.context });
   const changed = await client.callTool({ name: 'read_agent_message', arguments: { request_id: requestId, offset: 42 } });
   assert.equal(changed.isError, true); assert.doesNotMatch((changed.content as any)[0].text, /Review result/);
   const count = bodies.length;

@@ -154,6 +154,14 @@ Keep tip copy to one line where space allows, with a small leading icon like the
 
 ## Desktop branding, 8 November 2026
 
+**18 December 2026 desktop update.** The desktop redesign brief relays Ankit's
+preference for the green accents and subtle gradients on lucidity.build.
+This supersedes the older violet accent guidance for the desktop interface
+throughout this document. Keep the charcoal hierarchy, Lucidity mark and
+existing navigation. See the [desktop review](design-references/desktop-mint.md)
+for the implementation choices and outstanding checks. This change is scoped
+to desktop and leaves the Deck and mobile direction intact.
+
 Use Lucidity's original head-and-star mark in the desktop app and its violet palette in place of the tan accent. Give the desktop app icon rounded corners. This is explicit feedback for Lucidity Code, separate from the earlier Deck concept review.
 
 On 29 November 2026, the owner confirmed **Lucidity Build** as the desktop product name. Use it for desktop display labels.

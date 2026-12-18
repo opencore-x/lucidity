@@ -28,7 +28,7 @@
 .person-button:hover { background: var(--surface-raised); }
 .person-button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .person-button > span:last-child { overflow-wrap: anywhere; }
-.person-avatar { width: 24px; height: 24px; flex: none; border-radius: 50%; overflow: hidden; display: inline-flex; align-items: center; justify-content: center; background: var(--accent-soft, #5d507d); color: var(--text); font-size: 10px; font-weight: 600; }
+.person-avatar { width: 24px; height: 24px; flex: none; border-radius: 50%; overflow: hidden; display: inline-flex; align-items: center; justify-content: center; background: var(--accent-soft); color: var(--text); font-size: 10px; font-weight: 600; }
 .person-avatar img { width: 100%; height: 100%; object-fit: cover; }
 .person-avatar.large { width: 64px; height: 64px; font-size: 24px; }
 .person-profile { width: min(440px, calc(100vw - 32px)); }
@@ -40,3 +40,17 @@
 .agent-handoff-identity { display: flex; flex-direction: column; align-items: flex-start; gap: 6px; min-width: 0; }
 .agent-handoff-origin { min-width: 0; }
 .agent-message-time { white-space: nowrap; }
+
+.queue-message[data-linked] .agent-handoff-identity {
+  flex-direction: row;
+  align-items: center;
+}
+.queue-message[data-linked] .person-button { max-width: 40%; }
+.queue-message[data-linked] .person-button > span:last-child,
+.queue-message[data-linked] .agent-handoff-origin > span,
+.queue-message[data-linked] .queue-message-preview {
+  display: block;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}

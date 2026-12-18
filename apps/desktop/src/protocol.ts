@@ -16,6 +16,8 @@ export interface ConnectionView {
   approvalCode?: string;
   connected: boolean;
   workReady?: boolean;
+  compatibility?: 'checking' | 'updating' | 'blocked';
+  signInRequired?: boolean;
   presence: ComputerPresence | null;
   localComputerId?: string;
   message?: string;
@@ -33,6 +35,7 @@ export interface ComputerSetupInfo {
 }
 export type Provider = 'claude' | 'codex';
 export interface SubscriptionUsage {
+  accountScope?: string;
   scope: number;
   sections: (import('@lucidity/shared').UsageSection & { provider: Provider; canRead: boolean; checked: boolean })[];
   notice?: string;
@@ -91,6 +94,10 @@ export interface QueuedPrompt {
 export interface Workspace {
   planRevision?: number;
   id: string;
+  orchestrationMode?: 'orchestrator' | 'direct' | 'worker';
+  orchestrationPending?: boolean;
+  orchestratorWorkspaceId?: string;
+  canChangeOrchestration?: boolean;
   mcpScope?: string;
   mcp?: import('./mcpInventory.js').McpInventoryState;
   conversationRevision?: string;
@@ -121,6 +128,7 @@ export interface Workspace {
   error?: string;
   repoId?: string;
   repoHtmlUrl?: string;
+  exclusiveAccount?: import('./exclusiveAccount.js').ExclusiveAccount;
   workerId?: string;
   mode?: 'in-place' | 'worktree';
   effort?: string;
@@ -229,6 +237,10 @@ export interface Requests extends ChatRequests, TaskRequests, NotesRequests, Com
   stageDocument: { input: { workspaceId: string; command: import('./documentTypes.js').DocumentStageCommand }; output: { fileId: string; document?: import('./documentTypes.js').UploadedDocument } };
   prepareImages: { input: { workspaceId: string; images: HarnessImage[] }; output: void };
   providerMcpStatus: { input: { workspaceId: string; refresh?: boolean }; output: import('@lucidity/shared').AgentMcpServer[] };
+  readAccountUsage: {
+    input: { scope: string; inspect?: import('@lucidity/shared').UsageAccountKey };
+    output: import('@lucidity/shared').AccountUsageResult;
+  };
   readUsage: { input: { scope: number; refresh?: boolean }; output: void };
   notificationHealth: { input: void; output: { available: boolean; issue?: 'daemon_updating' } };
   updateWorktreePlan: { input: { workspaceId: string; update: import('@lucidity/shared').PlanUpdate }; output: import('@lucidity/shared').WorktreePlan };
@@ -314,6 +326,7 @@ export interface Requests extends ChatRequests, TaskRequests, NotesRequests, Com
   newTask: { input: { workspaceId: string }; output: Snapshot };
   archiveWorkspace: { input: { workspaceId: string }; output: Snapshot };
   renameWorkspace: { input: { workspaceId: string; title: string }; output: Snapshot };
+  setOrchestrationMode: { input: { workspaceId: string; mode: 'direct' | 'orchestrator' }; output: Snapshot };
   refreshWorkspaceName: { input: { workspaceId: string }; output: Snapshot };
   files: { input: { workspaceId: string }; output: FileIndex };
   read: { input: { workspaceId: string; path: string }; output: FileContent };
@@ -401,7 +414,7 @@ export type HostEvent =
   | { type: 'memoryActivity'; checking: boolean }
   | { type: 'windowState'; fullscreen: boolean }
   | { type: 'appUpdate'; state: import('./appUpdates.js').AppUpdateState }
-  | { type: 'showAppUpdates' }
+  | { type: 'appUpdateCheckRequested'; state: import('./appUpdates.js').AppUpdateState }
   | { type: 'command'; command: DesktopCommand }
   | { type: 'connection'; connection: ConnectionView }
   | { type: 'repositoryFolderScan'; scan: RepositoryFolderScan }

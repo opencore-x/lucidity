@@ -1,6 +1,6 @@
 # Conductor desktop reference
 
-The owner explicitly chose Conductor's minimal UI as the reference for simplifying Lucidity Code on 8 November 2026. Start with these real app screens before changing the desktop layout. Keep Lucidity's head mark, violet accents, mandatory sign-in and mobile wording: Repositories, Main, Worktrees and New worktree. The reference does not approve every Conductor interaction or turn its terminology into Lucidity terminology.
+The owner explicitly chose Conductor's minimal UI as the reference for simplifying Lucidity Code on 8 November 2026. Start with these real app screens before changing the desktop layout. Keep Lucidity's head mark, mandatory sign-in and mobile wording including Repositories, Main, Worktrees and New worktree. Follow the [18 December desktop accent update](../taste.md#desktop-branding-8-november-2026) for color. The reference does not approve every Conductor interaction or turn its terminology into Lucidity terminology.
 
 The captures show Conductor 0.93.0 (build 0.93.0) on macOS 26.5.2 (25F84), in a 1871 × 1050 window, dark theme, 130% app zoom, low-contrast mode off and Dracula code theme. These are the existing user's settings, not product defaults. Compare information hierarchy and relationships before comparing pixel sizes with Lucidity. The images are original window captures from the running app, not mockups or reconstructed screens.
 

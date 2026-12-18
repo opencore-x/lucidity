@@ -137,6 +137,7 @@ export function buildInvocationMcpConfig(config: DaemonConfig, directory: string
 
 /** Which per-turn tool families a conversation's MCP server registers. */
 export interface CodingToolScope {
+  orchestrationMode?: import('@lucidity/shared').WorkspaceOrchestration['mode'];
   /** Identifies the conversation, so concurrent conversations never share a turn-ids file. */
   conversation: string;
   title?: boolean;
@@ -164,6 +165,7 @@ export function scopeCodingMcpConfig<T extends { configPath: string }>(wiring: T
   if (lucidity.env.LUCIDITY_RECALL_CONFIG_PATH) {
     lucidity.env.LUCIDITY_RECALL_REPO_ID = repoId;
     lucidity.env.LUCIDITY_AGENT_SOURCE_ID = agentSourceId ?? '';
+    lucidity.env.LUCIDITY_ORCHESTRATION_MODE = agentSourceId ? tools?.orchestrationMode ?? '' : '';
   }
   if (tools?.taskSchedule) {
     lucidity.env.LUCIDITY_TASK_RUN_CONTEXT = JSON.stringify({ repoId, ...tools.taskSchedule });

@@ -66,8 +66,22 @@ export function registerAgentTools(server: McpServer) {
       limit: z.number().int().min(1).max(20).optional().describe('Results per page: integer 1-20 (default 10).'),
       offset: z.number().int().min(0).max(10000).optional().describe('Pagination offset: integer 0-10000; use nextOffset.') },
     readOnly, ({ repo_id, ...page }) => result({ action: 'list', repoId: repo_id, ...page }));
-  server.tool('send_agent_message',
-    'Only when the user asks to contact or delegate to another agent, queue an attributed request in the selected Code conversation or start the first conversation in a ready worktree. ' +
+  const mode = process.env.LUCIDITY_ORCHESTRATION_MODE;
+  if (mode === 'orchestrator') server.tool('checkpoint_worker',
+    'Park your own idle delegated worker in this repository when unfinished work belongs on an existing open Lucidity task. ' +
+    'The latest assignment must include context.taskId and, for a project task, context.projectId. ' +
+    'Provide only context appropriate for the task readers, including branch, outstanding work and how to resume. ' +
+    'The daemon verifies the saved comment before requesting a non-force archive. Waiting is not completion. ' +
+    'After a timeout inspect get_worktrees and retry with identical input. Never substitute deletion.',
+    { worker_id: z.string().uuid(), repo_id: z.string().min(1).max(300), task_id: z.string().uuid(),
+      context: z.string().trim().min(1).max(2000) },
+    { readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: true },
+    ({ worker_id, repo_id, task_id, context }) => result({ action: 'checkpoint', workerId: worker_id, repoId: repo_id, taskId: task_id, context }));
+  if (mode !== 'direct') server.tool('send_agent_message',
+    (mode === 'orchestrator'
+      ? 'You may automatically delegate independent, authorized work in the same repository. Respect owner overrides and normal safeguards. Other contact requires an explicit request. Queue'
+      : 'Only when the user asks to contact or delegate to another agent, queue') +
+    ' an attributed request in the selected Code conversation or start the first conversation in a ready worktree. ' +
     'Name the recipient with exactly one of target_id (from list_agents) or worker_id (the worktree UUID from get_worktrees); an unknown or ambiguous worker_id is an error. Use nextRequestId from list_agents. Reuse request_id and identical message, context, images and initial_settings after timeout; never retry with a new ID. ' +
     'For screenshot-dependent work, use list_agent_images and include selected images with captions. The daemon forwards original image bytes to the receiving agent; a text description or local path alone is not an image transfer. ' +
     'Optional initial_settings selects provider/model/effort only for a new worktree conversation (started=false); read list_agent_models first. ' +

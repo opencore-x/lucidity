@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
@@ -11,6 +11,8 @@ import {
 import type { AgentExecutor } from '@lucidity/runtime';
 import type { DaemonConfig } from '../config.js';
 import { createDeckDesigner } from './designer.js';
+import { ProviderAccountStore } from '../providerAccounts/store.js';
+import { RepositoryPolicy } from '../coding/repositoryPolicy.js';
 import { AutomationStore } from './store.js';
 
 const pin = 'https://www.pinterest.com/pin/1/';
@@ -40,7 +42,8 @@ const design = {
   ],
 };
 
-test('learns automatically before designing, independently critiques and repairs, then reuses visual memory', async (t) => {
+for (const locked of [false, true])
+test(`learns before designing, critiques and repairs, then reuses visual memory (exclusive = ${locked})`, async (t) => {
   const directory = mkdtempSync(join(tmpdir(), 'lucid-design-loop-'));
   t.after(() => rmSync(directory, { recursive: true, force: true }));
   writeFileSync(
@@ -65,6 +68,11 @@ test('learns automatically before designing, independently critiques and repairs
       let text: unknown;
       if (input.userPrompt.startsWith('VISUAL_REFERENCE_STUDY')) {
         studies++;
+        if (locked) {
+          assert.equal(input.cwd, directory);
+          assert.equal(input.noTools, true);
+          assert.equal(input.isolateContext, true);
+        }
         assert.equal(input.mcp, undefined);
         assert.deepEqual(input.readTools, []);
         assert.equal(input.images?.length, 1);
@@ -141,10 +149,20 @@ test('learns automatically before designing, independently critiques and repairs
       yield { type: 'done', text: JSON.stringify(text) };
     },
   };
+  const accounts = new ProviderAccountStore(join(directory, 'profiles'));
+  if (locked) {
+    mkdirSync(join(directory, '.git'));
+    const view = accounts.view();
+    const rule = { scope: 'organization', provider: 'codex', target: 'github.com/team', accountId: 'work', exclusive: true };
+    t.mock.method(accounts, 'view', () => ({ ...view, routing: { ...view.routing, rules: [rule] } }));
+    t.mock.method(accounts, 'repository', (path: string) => path === directory ? 'github.com/team/app' : undefined);
+    store.runtime.set('automation-job-origin', 'designer', 'github.com/team/app');
+  }
   const designer = createDeckDesigner({
+    policy: new RepositoryPolicy(accounts),
     directory,
     store,
-    config: { repos: [], repoRoots: [] } as unknown as DaemonConfig,
+    config: { repos: [{ id: 'app', path: directory }], repoRoots: [] } as unknown as DaemonConfig,
     providers: { claude: provider, codex: provider },
     references: async () => ({
       pins: [
@@ -162,6 +180,7 @@ test('learns automatically before designing, independently critiques and repairs
     }),
   });
   const input = DeckDesignerInputSchema.parse({
+    repoId: locked ? 'app' : undefined,
     brief: 'Product brief: explore a timer',
     pinterestUrl: 'https://www.pinterest.com/me/cards/',
     figmaUrl: 'https://www.figma.com/design/abc/Card',

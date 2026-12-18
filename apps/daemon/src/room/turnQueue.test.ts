@@ -38,7 +38,7 @@ function request(afterRequestId?: string): CodeRequest {
     afterRequestId,
   };
 }
-function fixture(admission?: WorkAdmission, lanes?: LaneQueue) {
+function fixture(admission?: WorkAdmission, lanes?: LaneQueue, codeOrigin?: (request: CodeRequest) => string | undefined) {
   const dir = mkdtempSync(join(tmpdir(), 'lucid-durable-queue-'));
   const logs = new TurnLogStore({ dir });
   const calls: CodeRequest[] = [];
@@ -54,7 +54,7 @@ function fixture(admission?: WorkAdmission, lanes?: LaneQueue) {
       dir: logs.queueDirectory(),
       logs,
       lanes: lanes ?? new LaneQueue(),
-      admission,
+      admission, codeOrigin,
       steer,
       sendRaw: (frame) => {
         if (phoneConnected) received.push(frame);
@@ -866,5 +866,48 @@ test('a scheduled task can be cancelled while queued and keeps its saved assignm
     gate.resolve();
     await until(() => f.logs.read(running.id).terminated);
     assert.equal(f.calls.length, 1);
+  } finally { gate.resolve(); f.close(); }
+});
+
+test('restarting with a changed origin or a new lock keeps the saved prompt out of the provider', async t => {
+  for (let origin of ['github.com/work/app', undefined]) {
+    const admission = new WorkAdmission();
+    const f = fixture(admission, undefined, () => origin);
+    t.after(f.close);
+    const q = f.create();
+    const turn = request();
+    q.enqueue(turn);
+    q.stop();
+    origin = 'github.com/other/app';
+    const restarted = f.create();
+    assert.throws(() => restarted.waitingIn({ repoId: turn.repoId }), /Git origin/);
+    admission.resume();
+    await until(() => f.logs.read(turn.id).terminated);
+    assert.match(String(f.logs.read(turn.id).frames.at(-1)?.message), /Git origin/);
+    assert.equal((f.logs.runtime.command(turn.id) as CodeRequest).prompt, turn.prompt);
+    assert.equal(restarted.draft(turn.id).text, turn.prompt);
+    assert.equal(await restarted.cancelUnstarted(turn.id), false);
+    assert.equal(f.calls.length, 0);
+  }
+});
+
+test('a queued draft cannot be read or steered into a turn started before an origin change', async () => {
+  let origin = 'github.com/work/app';
+  const f = fixture(undefined, undefined, () => origin);
+  const gate = deferred();
+  const active = request(), next = request(active.id);
+  try {
+    f.gates.set(active.id, gate);
+    const q = f.create(async () => assert.fail('must not steer'));
+    q.enqueue(active);
+    await until(() => f.calls.length === 1);
+    origin = 'github.com/personal/app';
+    q.enqueue(next);
+    assert.throws(() => q.waitingIn({ repoId: next.repoId }), /Git origin/);
+    await assert.rejects(q.control(next.id, 'steer', active.id), /Git origin/);
+    assert.equal(q.draft(next.id).text, next.prompt);
+    await q.control(next.id, 'cancel');
+    gate.resolve();
+    await until(() => f.logs.read(active.id).terminated);
   } finally { gate.resolve(); f.close(); }
 });

@@ -12,9 +12,14 @@ export function verifiedLocalComputer(view: ConnectionView, setup?: ComputerSetu
   return !!id && setup?.computerId === id && setup.verifiedLocal === true;
 }
 
-export function readyComputer(view: ConnectionView): string | undefined {
+function connectedComputer(view: ConnectionView): string | undefined {
   return view.connected && view.presence?.daemonConnected && view.workReady !== false
     ? view.presence.computer?.id : undefined;
+}
+
+export function readyComputer(view: ConnectionView): string | undefined {
+  // Only an already acknowledged desktop may open before runtime registration.
+  return view.presence?.runtime && !view.signInRequired ? connectedComputer(view) : undefined;
 }
 
 export function keepsDesktopOpen(view: ConnectionView, confirmedId?: string) {
@@ -23,7 +28,7 @@ export function keepsDesktopOpen(view: ConnectionView, confirmedId?: string) {
 }
 
 export function migrateDesktopPairing(view: ConnectionView, accountId: string, storage: Pick<Storage, 'getItem'>) {
-  const id = readyComputer(view);
+  const id = connectedComputer(view);
   if (!id) return;
   try {
     if (storage.getItem(pairingKey(accountId)) !== null) return;

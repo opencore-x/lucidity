@@ -5,12 +5,25 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { execFileSync } from 'node:child_process';
-import { VideoStore } from './store.js';
+import { VideoStore, videoToolsAvailable } from './store.js';
 import { AttachmentStore } from '../attachments/store.js';
 import { attachmentInUse } from '../attachments/cleanup.js';
 import { RuntimeStore } from '../runtimeStore.js';
 import { uuidv7 } from 'uuidv7';
 import { VideoUploadCommandSchema, CodeRequestSchema } from '@lucidity/shared';
+
+test('video startup probes run concurrently and both tools must succeed', async () => {
+  const pending = new Map<string, () => void>();
+  const available = videoToolsAvailable(binary => new Promise<void>(resolve => pending.set(binary, resolve)));
+  assert.deepEqual([...pending.keys()], ['ffmpeg', 'ffprobe']);
+  for (const resolve of pending.values()) resolve();
+  assert.equal(await available, true);
+  for (const missing of ['ffmpeg', 'ffprobe']) {
+    assert.equal(await videoToolsAvailable(async binary => {
+      if (binary === missing) throw new Error('Unavailable');
+    }), false);
+  }
+});
 
 const DAY = 86400_000;
 async function cachedVideo(root: string, created: number, ready = true) {
@@ -26,7 +39,7 @@ test('periodic video cleanup expires staging and frames, preserving the retained
   const root = await mkdtemp(join(tmpdir(), 'lucid-video-cleanup-'));
   t.after(() => rm(root, { recursive: true, force: true }));
   let clock = Date.now();
-  const videos = new VideoStore(join(root, 'videos'), { now: () => clock });
+  const videos = new VideoStore(join(root, 'videos'), { available: true, now: () => clock });
   const attachments = new AttachmentStore(join(root, 'attachments'), { now: () => clock, previews: false });
   const completed = await cachedVideo(videos.root, clock);
   const partial = await cachedVideo(videos.root, clock, false);
@@ -49,7 +62,7 @@ test('video cleanup uses persisted activity for resumed uploads and recently rea
   const root = await mkdtemp(join(tmpdir(), 'lucid-video-activity-'));
   t.after(() => rm(root, { recursive: true, force: true }));
   let clock = Date.now();
-  const options = { now: () => clock };
+  const options = { available: true, now: () => clock };
   const store = new VideoStore(root, options);
   const partial = await cachedVideo(root, clock, false);
   const completed = await cachedVideo(root, clock);
@@ -74,7 +87,7 @@ test('queued and active requests protect video caches until every referencing tu
   let clock = Date.now();
   const runtime = new RuntimeStore(join(root, 'runtime.sqlite'));
   t.after(async () => { runtime.close(); await rm(root, { recursive: true, force: true }); });
-  const store = new VideoStore(join(root, 'videos'), { now: () => clock, inUse: id => attachmentInUse(runtime, id) });
+  const store = new VideoStore(join(root, 'videos'), { available: true, now: () => clock, inUse: id => attachmentInUse(runtime, id) });
   const videoId = await cachedVideo(store.root, clock);
   const attachment = { id: videoId, name: 'clip.mp4', size: 3, mediaType: 'video/mp4', sha256: 'a'.repeat(64), origin: 'upload' };
   const requests = [uuidv7(), uuidv7()];
@@ -96,7 +109,7 @@ test('cleanup leaves malformed records and symlinks alone, and expires only idle
   const root = await mkdtemp(join(tmpdir(), 'lucid-video-unknown-'));
   t.after(() => rm(root, { recursive: true, force: true }));
   let clock = Date.now();
-  const store = new VideoStore(join(root, 'videos'), { now: () => clock });
+  const store = new VideoStore(join(root, 'videos'), { available: true, now: () => clock });
   const malformed = await cachedVideo(store.root, clock);
   await writeFile(join(store.root, malformed, 'manifest.json'), '{}');
   const fresh = join(store.root, randomUUID());
@@ -122,7 +135,7 @@ test('a crash during upload creation does not block later uploads', async () => 
     await mkdir(dir);
     await writeFile(join(dir, 'upload.part'), '');
     await writeFile(join(dir, 'manifest.tmp'), '{');
-    const store = new VideoStore(root);
+    const store = new VideoStore(root, { available: true });
     assert.equal(
       (
         await store.command({
@@ -167,7 +180,7 @@ test('video upload resumes after restart, accepts identical retries, validates m
     ]);
     const bytes = await readFile(input),
       videoId = randomUUID();
-    const store = new VideoStore(join(root, 'uploads'));
+    const store = new VideoStore(join(root, 'uploads'), { available: true });
     const start = {
       action: 'start' as const,
       videoId,
@@ -193,7 +206,7 @@ test('video upload resumes after restart, accepts identical retries, validates m
       store.command({ action: 'finish', videoId }),
       /incomplete/,
     );
-    const restarted = new VideoStore(join(root, 'uploads'));
+    const restarted = new VideoStore(join(root, 'uploads'), { available: true });
     assert.equal((await restarted.command(start)).offset, 100);
     await restarted.command({
       ...chunk,
@@ -257,7 +270,7 @@ test('untrusted metadata and oversized chunks cannot select filesystem paths', (
 test('a file with a video extension is not sufficient for completion', async () => {
   const root = await mkdtemp(join(tmpdir(), 'lucid-video-'));
   try {
-    const store = new VideoStore(root),
+    const store = new VideoStore(root, { available: true }),
       videoId = randomUUID();
     await store.command({ action: 'start', videoId, name: 'bad.mp4', size: 3 });
     await store.command({
@@ -279,7 +292,7 @@ test('completed publication recovers after a crash before manifest update and co
   const root = await mkdtemp(join(tmpdir(), 'lucid-video-'));
   try {
     const videoId = randomUUID(),
-      store = new VideoStore(root);
+      store = new VideoStore(root, { available: true });
     const input = join(root, 'input.mp4');
     execFileSync('ffmpeg', [
       '-v',
@@ -315,7 +328,7 @@ test('completed publication recovers after a crash before manifest update and co
         ready: false,
       }),
     );
-    assert.equal((await new VideoStore(root).command(start)).ready, true);
+    assert.equal((await new VideoStore(root, { available: true }).command(start)).ready, true);
     const text = await videoContext(store, [videoId]);
     assert.match(text, /no audio track/);
     const frames = text.split('\n').filter((line) => /^\d+\.\d+s: /.test(line));

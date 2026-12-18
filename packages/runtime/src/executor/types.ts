@@ -34,7 +34,14 @@ export interface ExecutionSettingsReport {
   evidence?: string;
 }
 
-export interface ExecutorRunInput {
+export interface ExecutionGuards {
+  /** Re-evaluate host policy after waiting for ownership or provider setup. */
+  assertRoute?: () => void;
+  /** Check the workspace reported by the Codex connection about to receive work. */
+  assertCodexIdentity?: (workspaceId: string | undefined) => void;
+}
+
+export interface ExecutorRunInput extends ExecutionGuards {
   /** Internal host profile identity; never an OAuth token. */
   accountId?: string;
   /** Durable execution receipt. Report only observed provider fields as runtime-confirmed. */
@@ -139,7 +146,7 @@ export interface AgentExecutor {
   /** Strict providers report resume failures instead of silently starting memoryless. */
   readonly strictResume?: boolean;
   readonly recoveryCapability?: 'native-turn' | 'completion-receipt';
-  inspect?(ref: ProviderRunRef, options?: { cwd?: string; timeoutMs?: number }): Promise<ProviderInspection>;
+  inspect?(ref: ProviderRunRef, options?: ExecutionGuards & { cwd?: string; timeoutMs?: number }): Promise<ProviderInspection>;
   /** Resolves once input is accepted by the provider transport. */
   steer?(requestId: string, text: string, images?: ExecutorImage[]): Promise<void>;
   /** Local lifecycle snapshot for diagnostics; never probes the provider. */
@@ -147,8 +154,8 @@ export interface AgentExecutor {
   /** Interrupt a turn owned by this adapter, including conductor workers. */
   interrupt?(requestId: string): Promise<boolean>;
   models?(input?: ExecutorRunInput): Promise<ExecutorModel[]>;
-  mcpStatus?(input?: Pick<ExecutorRunInput, 'cwd' | 'permissionMode' | 'mcp'>): Promise<import('@lucidity/shared').AgentMcpServer[]>;
-  usage?(): Promise<import('@lucidity/shared').AiUsage>;
+  mcpStatus?(input?: ExecutionGuards & Pick<ExecutorRunInput, 'cwd' | 'permissionMode' | 'mcp'>): Promise<import('@lucidity/shared').AgentMcpServer[]>;
+  usage?(options?: import('./usage.js').UsageOptions): Promise<import('@lucidity/shared').AiUsage>;
   /** Commands implemented by this adapter and available in the provider runtime. */
   commands?(input?: Pick<ExecutorRunInput, 'cwd' | 'permissionMode' | 'mcp'>): Promise<import('@lucidity/shared').AgentCommandOption[]>;
   dispose?(): Promise<void>;

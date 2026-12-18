@@ -126,6 +126,7 @@ const rendererMethods = new Set([
   'pullRequest',
   'providerModels',
   'providerMcpStatus',
+  'readAccountUsage',
   'readUsage',
   'cloneRepository',
   'createFile',
@@ -143,6 +144,7 @@ const rendererMethods = new Set([
   'newTask',
   'archiveWorkspace',
   'renameWorkspace',
+  'setOrchestrationMode',
   'refreshWorkspaceName',
   'conversationOverview',
   'updateWorktreePlan',
@@ -477,7 +479,7 @@ app.whenReady().then(async () => {
       apiUrl: API_URL, view: () => connection.view,
       finished: () => bringToFront(true) });
     computerSetup = new ComputerSetup({
-      setup: daemonSetup, apiUrl: API_URL, view: () => connection.view,
+      setup: daemonSetup, diagnostic, apiUrl: API_URL, view: () => connection.view,
       local: new LocalPairing(path.join(homedir(), '.lucidity'), API_URL),
       credential: () => connection.auth.credential, refresh: () => connection.refreshLocalComputer(),
     });
@@ -536,7 +538,7 @@ app.whenReady().then(async () => {
     Menu.setApplicationMenu(Menu.buildFromTemplate(applicationMenu(process.platform,
       command => broadcast({ type: 'command', command }),
       desktopUpdates && (() => {
-        broadcast({ type: 'showAppUpdates' });
+        broadcast({ type: 'appUpdateCheckRequested', state: appUpdateState() });
         checkAppUpdate();
       }),
     )));

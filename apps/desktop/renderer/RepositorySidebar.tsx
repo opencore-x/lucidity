@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { Archive, ChevronDown, ChevronRight, FolderOpen, Folders, Inbox, LoaderCircle, Megaphone, MoreHorizontal, Pencil, Plus, RefreshCw, Search, Settings2, X } from 'lucide-react';
+import { Archive, ChevronDown, ChevronRight, FolderOpen, Folders, Inbox, LoaderCircle, LockKeyhole, Megaphone, MoreHorizontal, Pencil, Plus, RefreshCw, Search, Settings2, X } from 'lucide-react';
 import type { Workspace } from '../src/protocol';
 import type { RepositoryPendingCount } from '@lucidity/shared';
 import { IconButton, Modal } from './ui';
@@ -40,7 +40,6 @@ export function RepositorySidebar({ workspaces, restoring, offline, selected, co
   onClose: (workspace: Workspace) => void; onArchive: (workspace: Workspace) => void;
   onSettings: (workspace: Workspace) => void;
 }) {
-  const reorder = useSidebarReorder(onReorder);
   const [showRestoring, setShowRestoring] = useState(false);
   useEffect(() => {
     if (!restoring) { setShowRestoring(false); return; }
@@ -62,6 +61,17 @@ export function RepositorySidebar({ workspaces, restoring, offline, selected, co
   };
   const rows = useWorkspaceMotion(workspaces);
   const motion = new Map(rows.map(row => [row.workspace.id, row.phase]));
+  const reorder = useSidebarReorder((scope, ids) => {
+    if (scope === undefined) return onReorder(undefined, ids);
+    const first = rows.find(({ workspace }) => workspace.id === ids[0]);
+    if (!first) return;
+    const repo = repositoryId(first.workspace);
+    const repoItems = rows.filter(({ workspace }) => repositoryId(workspace) === repo).map(({ workspace }) => workspace);
+    const saved = orderedIds(repoItems.sort((a, b) => Number(a.isolated) - Number(b.isolated)).map(item => item.id), worktreeOrder[repo]);
+    const changed = new Set(ids);
+    const next = ids.values();
+    onReorder(repo, saved.map(id => changed.has(id) ? next.next().value! : id));
+  });
   const known = useRef<Set<string> | null>(workspaces.length ? new Set(workspaces.map(workspace => workspace.id)) : null);
   useEffect(() => {
     if (!known.current) {
@@ -105,10 +115,33 @@ export function RepositorySidebar({ workspaces, restoring, offline, selected, co
         const hasWorktrees = items.some(item => item.isolated && motion.get(item.id) !== 'exit');
         const pending = creatingRepository === id || items.some(item => archiving.has(item.id));
         const expanded = !collapsed[id];
-        const itemIds = reorder.order(id, orderedIds([...items].sort((a, b) => Number(a.isolated) - Number(b.isolated)).map(item => item.id), worktreeOrder[id]));
+        const byId = new Map(items.map(item => [item.id, item]));
+        const rootIds: string[] = [];
+        const children = new Map<string, string[]>();
+        for (const itemId of orderedIds([...items].sort((a, b) => Number(a.isolated) - Number(b.isolated)).map(item => item.id), worktreeOrder[id])) {
+          const item = byId.get(itemId)!;
+          const parent = item.orchestratorWorkspaceId && byId.get(item.orchestratorWorkspaceId);
+          if (item.isolated && item.orchestrationMode === 'worker' && parent &&
+            parent.id !== itemId && parent.orchestrationMode !== 'worker' && motion.get(parent.id) !== 'exit') {
+            children.set(parent.id, [...(children.get(parent.id) ?? []), itemId]);
+          } else rootIds.push(itemId);
+        }
+        const roots = reorder.order(id, rootIds);
+        const displayRows = roots.flatMap(rootId => {
+          const scope = JSON.stringify([id, rootId]);
+          const workers = reorder.order(scope, children.get(rootId) ?? []);
+          return [{ itemId: rootId, scope: id, siblings: roots, delegated: false },
+            ...workers.map(itemId => ({ itemId, scope, siblings: workers, delegated: true }))];
+        });
         const statusSummary = !expanded ? items.filter(item => item.status !== 'idle')
           .map(item => `${worktreeName(item)}: ${sidebarStatus(item)}`).join('; ') : '';
-        return <section className="repository-group" key={id} {...reorder.containerProps(undefined, id, groupIds)}>
+        const lock = main.exclusiveAccount;
+        const uniform = lock?.id && items.every(item => item.exclusiveAccount?.id === lock.id);
+        const mixed = !uniform && items.some(item => item.exclusiveAccount?.id ||
+          item.exclusiveAccount?.state === 'conflict' || item.exclusiveAccount?.state === 'unverified');
+        const restriction = uniform ? `${lock.label} · Codex only` : mixed ? 'Account restrictions' : undefined;
+        return <section className={`repository-group${restriction ? ' is-exclusive' : ''}`} key={id}
+          aria-label={restriction && `${name}, ${restriction}`} {...reorder.containerProps(undefined, id, groupIds)}>
           <div className={`repository-row ${creatingRepository === id ? 'is-creating' : ''}`} aria-busy={creatingRepository === id}>
             <button className={`repository-toggle ${!expanded && items.some(workspaceNeedsAttention) ? 'has-status' : ''}`}
               {...reorder.props(undefined, id, groupIds, name)}
@@ -132,13 +165,23 @@ export function RepositorySidebar({ workspaces, restoring, offline, selected, co
               aria-label={`Requests for ${name}${requestCount > 0 ? `, ${requestCount} awaiting approval` : ''}`}
               onClick={() => onRequests(main.repoId!)}><Inbox size={15} />{requestCount > 0 && <span aria-hidden="true">{requestCount > 99 ? '99+' : requestCount}</span>}</button>}
           </div>
+          {restriction && <div className="repository-lock" title={restriction}>
+            <LockKeyhole size={12} aria-hidden /><span>{restriction}</span>
+          </div>}
           {expanded && <div className="repository-worktrees">
-            {itemIds.map(itemId => items.find(item => item.id === itemId)!).map(item => {
+            {displayRows.map(({ itemId, scope, siblings, delegated }) => {
+              const item = byId.get(itemId)!;
               const receipt = workspaceReviewReceipt(item);
               const readyForReview = !!receipt && receipt !== reviewedWorktreeRuns[item.id] && !archiving.has(item.id);
               const status = readyForReview ? 'Ready to review' : sidebarStatus(item);
-              return <div key={item.id} className={`workspace-motion ${motion.get(item.id) ? `workspace-${motion.get(item.id)}` : ''}`}
-                {...reorder.containerProps(id, item.id, itemIds)}
+              const orchestrator = item.orchestrationMode === 'orchestrator' && !item.orchestrationPending;
+              const role = orchestrator ? 'Orchestrator' : delegated ? `Worker for ${worktreeName(byId.get(item.orchestratorWorkspaceId!)!)}` : '';
+              const account = item.exclusiveAccount;
+              const rowLock = mixed && account && (account.label ? `${account.label} · Codex only`
+                : account.state === 'conflict' ? 'Account conflict' : 'Account verification required');
+              const orderProps = reorder.props(scope, item.id, siblings, worktreeName(item));
+              return <div key={item.id} className={`workspace-motion ${motion.get(item.id) ? `workspace-${motion.get(item.id)}` : ''}${delegated ? ' workspace-delegated' : ''}`}
+                {...reorder.containerProps(scope, item.id, siblings)}
                 inert={motion.get(item.id) === 'exit'} aria-hidden={motion.get(item.id) === 'exit' ? true : undefined}>
               <div className={`workspace-row ${item.id === selected ? 'selected' : ''} ${workspaceNeedsAttention(item) ? 'has-status' : ''} ${archiving.has(item.id) ? 'is-archiving' : ''}`} aria-busy={archiving.has(item.id)}
                 onContextMenu={event => {
@@ -148,13 +191,13 @@ export function RepositorySidebar({ workspaces, restoring, offline, selected, co
                   setMenu({ workspace: item, x: event.clientX || bounds.left, y: event.clientY || bounds.bottom, opener });
                 }}>
                 <button className="workspace-select"
-                  {...reorder.props(id, item.id, itemIds, worktreeName(item))}
-                  title={[item.isolated ? worktreeName(item) : item.branch, (item.status !== 'idle' || readyForReview) && status].filter(Boolean).join(' · ')}
-                  aria-label={`${worktreeName(item)}, ${status}${!item.isolated && item.branch ? `, branch ${item.branch}` : ''}`}
+                  {...orderProps}
+                  title={[item.isolated ? worktreeName(item) : item.branch, role, rowLock, (item.status !== 'idle' || readyForReview) && status].filter(Boolean).join(' · ')}
+                  aria-label={`${worktreeName(item)}, ${status}${!item.isolated && item.branch ? `, branch ${item.branch}` : ''}${role ? `, ${role}` : ''}${rowLock ? `, ${rowLock}` : ''}`}
                   aria-current={item.id === selected ? 'page' : undefined}
                   aria-haspopup="menu"
                   onKeyDown={event => {
-                    reorder.props(id, item.id, itemIds, worktreeName(item)).onKeyDown(event);
+                    orderProps.onKeyDown(event);
                     if (event.key === 'ContextMenu' || (event.shiftKey && event.key === 'F10')) {
                       event.preventDefault();
                       const bounds = event.currentTarget.getBoundingClientRect();
@@ -163,7 +206,8 @@ export function RepositorySidebar({ workspaces, restoring, offline, selected, co
                   }}
                   onClick={() => onSelect(item)}>
                   <WorkspaceLabel name={worktreeName(item)} isolated={!!item.isolated} branch={item.branch}
-                    working={workspaceIsWorking(item)} failed={item.providerTurnFailed} readyForReview={readyForReview} />
+                    working={workspaceIsWorking(item)} failed={item.providerTurnFailed} readyForReview={readyForReview} orchestrator={orchestrator} />
+                  {rowLock && <LockKeyhole className="workspace-account-lock" size={12} aria-hidden="true" />}
                 </button>
                 <div className="sidebar-row-actions">
                   <IconButton label={`More actions for ${item.isolated ? worktreeName(item) : `Main in ${name}`}`} title="More actions" popup="menu"

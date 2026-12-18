@@ -5,6 +5,7 @@ import { mkdtempSync, mkdirSync, readFileSync, writeFileSync, rmSync } from 'nod
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { uuidv7 } from 'uuidv7';
+import { decodeSession } from '@lucidity/runtime';
 import type { RunReview } from '@lucidity/shared';
 import { RuntimeStore, conversationKey } from '../runtimeStore.js';
 import { inspectRun, continuationRequest } from './runReview.js';
@@ -20,7 +21,7 @@ function fixture(t: test.TestContext) {
   let store = new RuntimeStore(db);
   const request = { id: uuidv7(), kind: 'code' as const, repoId: 'repo', senderKind: 'human' as const, mode: 'in-place' as const, prompt: 'Edit and publish', stream: true };
   store.accept(request);
-  store.set('provider-runs', request.id, { version: 1, provider: 'codex', requestId: request.id, ownerPid: 0, cwd: repo, sessionId: 'native', turnId: 'turn' });
+  store.set('provider-runs', request.id, { version: 1, provider: 'codex', accountId: 'work', requestId: request.id, ownerPid: 0, cwd: repo, sessionId: 'native', turnId: 'turn' });
   const command = { action: 'inspect-run' as const, repoId: 'repo', checkout: true, requestId: request.id };
   t.after(() => { store.close(); rmSync(dir, { recursive: true, force: true }); });
   return { dir, repo, db, request, command, get store() { return store; }, reopen() { store.close(); store = new RuntimeStore(db); } };
@@ -74,6 +75,7 @@ test('review and one continuation survive restart and duplicate submission atomi
   const request = continuationRequest(f.store, command);
   assert.notEqual(request.id, f.request.id);
   assert.equal(request.recoveryOf, f.request.id);
+  assert.equal(decodeSession(request.resume!).accountId, 'work');
   assert.equal(request.afterRequestId, undefined);
   assert.equal(request.images, undefined);
   const badQueue: any = {}; badQueue.cycle = badQueue;

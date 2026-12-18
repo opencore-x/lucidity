@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { act, create, type ReactTestRenderer } from 'react-test-renderer';
+import { HeldNotice, NOTICE_DELAY_MS } from '../renderer/HeldNotice';
 import type { Workspace } from './protocol';
 
 let QueuedMessages: typeof import('../renderer/QueuedMessages')['QueuedMessages'];
@@ -103,29 +104,48 @@ test('queued actions serialize before rerender, retain messages until confirmed 
   } finally { await act(async () => renderer?.unmount()); }
 });
 
-test('pending queue deliveries show their status and keep recovery actions reachable', () => {
-  const render = (retryable: boolean) => renderToStaticMarkup(createElement(QueuedMessages, {
-    workspace: { writable: true, canEditQueued: true, queue: [{ id: 'pending', text: 'Next instruction', pending: true,
-      delivery: { id: 'pending', label: retryable ? 'Delivery needs attention' : 'Sending to Mac mini…', retryable } }] } as Workspace,
+test('offline saved rows stay quiet and removable while failures keep recovery actions', () => {
+  const render = (delivery: Workspace['queue'][number]['delivery'], writable: boolean) => renderToStaticMarkup(createElement(QueuedMessages, {
+    workspace: { writable, canEditQueued: writable, queue: [{ id: 'pending', text: 'Next instruction', pending: true, delivery }] } as Workspace,
     onAction: async () => {}, onQueuePaused: async () => {}, batchMode: false, onBatchMode: async () => {},
   }));
-  const pending = render(false);
-  assert.match(pending, /Sending to Mac mini/);
+  const offline = render({ id: 'pending', label: 'Waiting for Mac mini to reconnect', retryable: false, removable: true }, false);
+  assert.match(offline, /Up next · 1/);
+  assert.match(offline, /Next instruction/);
+  assert.match(offline, /<button(?![^>]*disabled)[^>]*aria-label="Remove saved message"/);
+  assert.doesNotMatch(offline, /Waiting for Mac mini|message-delivery|>Remove<|>Try again</);
+  const pending = render({ id: 'pending', label: 'Sending to Mac mini…', retryable: false, transient: true }, true);
   assert.match(pending, /<button(?=[^>]*aria-label="Edit queued message")(?=[^>]*disabled)[^>]*>/);
-  assert.doesNotMatch(pending, />Try again</);
-  const held = renderToStaticMarkup(createElement(QueuedMessages, {
-    workspace: { writable: true, canEditQueued: true, queue: [{ id: 'pending', text: 'Next instruction', pending: true,
-      delivery: { id: 'pending', label: 'Sending to Mac mini…', retryable: false, transient: true } }] } as Workspace,
-    onAction: async () => {}, onQueuePaused: async () => {}, batchMode: false, onBatchMode: async () => {},
-  }));
-  assert.doesNotMatch(held, /Sending to Mac mini/, 'a plain send shows the normal heading until it has taken a few seconds');
-  assert.match(held, /Up next/);
-  const failed = render(true);
+  assert.doesNotMatch(pending, /Sending to Mac mini|>Try again</);
+  assert.match(pending, /Up next · 1/);
+  const failed = render({ id: 'pending', label: 'Delivery needs attention', retryable: true }, true);
+  assert.match(failed, /Saved message needs attention · 1/);
   assert.match(failed, /Delivery needs attention/);
   assert.match(failed, />Try again</);
   assert.match(failed, />Remove</);
 });
 
+test('a pending photo stays counted when the delayed sending heading appears', async t => {
+  (globalThis as any).IS_REACT_ACT_ENVIRONMENT = true;
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const workspace = { id: 'one', writable: true, queue: [
+    { id: 'first', text: 'First reply' }, { id: 'second', text: 'Second reply' },
+    { id: 'photo', text: 'Check this screenshot', imageCount: 1, pending: true,
+      delivery: { id: 'photo', label: 'Sending to Mac mini…', retryable: false, transient: true, removable: true } },
+  ] } as Workspace;
+  let renderer!: ReactTestRenderer;
+  const heading = () => renderer.root.findByType(HeldNotice).children.join('');
+  try {
+    await act(async () => { renderer = create(createElement(QueuedMessages, {
+      workspace, onAction: async () => {}, onQueuePaused: async () => {}, batchMode: false, onBatchMode: async () => {},
+    })); });
+    await act(async () => { t.mock.timers.tick(NOTICE_DELAY_MS - 1); });
+    assert.equal(heading(), 'Up next · 3');
+    await act(async () => { t.mock.timers.tick(1); });
+    assert.equal(heading(), 'Sending to Mac mini… · 3');
+    assert.equal(renderer.root.findAllByProps({ className: 'queue-message' }).length, 3);
+  } finally { await act(async () => renderer?.unmount()); }
+});
 
 test('batch toggle is off by default, serializes changes and waits for acknowledgement', async () => {
   (globalThis as any).IS_REACT_ACT_ENVIRONMENT = true;

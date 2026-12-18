@@ -19,6 +19,8 @@ import {
   type AutomationRun,
   type AutomationSource,
 } from '@lucidity/shared';
+import { automationScope, repositoryId } from './routing.js';
+import type { RepositoryPolicy } from '../coding/repositoryPolicy.js';
 import { readGitHubIssues } from './githubIssues.js';
 import type { DaemonConfig } from '../config.js';
 import { listAllowlist } from '../coding/discover.js';
@@ -50,6 +52,8 @@ export function createAgentAutomation(deps: {
   config: DaemonConfig;
   directory: string;
   store: AutomationStore;
+  policy?: RepositoryPolicy;
+  issues?: typeof readGitHubIssues;
   providers: Record<'claude' | 'codex', AgentExecutor>;
 }) {
   const supportedSources = (): AutomationSource[] => [
@@ -89,9 +93,13 @@ export function createAgentAutomation(deps: {
       const scratch = join(deps.directory, 'automations', 'workspace');
       mkdirSync(directory, { recursive: true, mode: 0o700 });
       mkdirSync(scratch, { recursive: true, mode: 0o700 });
-      const root = input.sources.includes('repository')
-        ? resolveRepo(input.repoId!, listAllowlist(deps.config))!.root
-        : undefined;
+      const id = repositoryId(input);
+      const repository = id ? resolveRepo(id, listAllowlist(deps.config))!.root : undefined;
+      const scope = automationScope(deps.store, run, repository, deps.policy);
+      const root = input.sources.includes('repository') ? repository : undefined;
+      const issuesOnly = !!scope.origin && !root;
+      if (issuesOnly && input.sources.includes('web'))
+        throw new Error('GitHub issues and web search cannot share an isolated repository context. Run them separately.');
       const context: Record<string, string> = {};
       if (root)
         for (const name of [
@@ -109,10 +117,7 @@ export function createAgentAutomation(deps: {
           }
         }
       if (input.sources.includes('github'))
-        context['Open GitHub issues'] = await readGitHubIssues(
-          resolveRepo(input.repoId!, listAllowlist(deps.config))!.root,
-          signal,
-        );
+        context['Open GitHub issues'] = await (deps.issues ?? readGitHubIssues)(repository!, signal, scope.origin);
       const allowedTools = [
         ...new Set(
           input.sources.flatMap((source) => SOURCE_TOOLS[source] ?? []),
@@ -156,7 +161,7 @@ export function createAgentAutomation(deps: {
       }));
       const previous = deps.store
         .runs()
-        .filter((entry) => entry.jobId === run.jobId && entry.id !== run.id)
+        .filter((entry) => entry.jobId === run.jobId && entry.id !== run.id && scope.matches(entry.id))
         .slice(0, 3)
         .map((entry) => ({
           summary: entry.summary.slice(0, 4000),
@@ -179,10 +184,13 @@ Feedback for this run: ${JSON.stringify(run.feedback)}`;
           calls = 0;
         if (!executor.runStream)
           throw new Error('This provider cannot run automations');
+        const cwd = issuesOnly ? repository! : root ?? scratch;
+        scope.checkWorkspace(cwd);
         for await (const event of executor.runStream({
           requestId: run.id,
           userPrompt: prompt,
-          cwd: root ?? scratch,
+          cwd,
+          ...(issuesOnly ? { isolateContext: true, noTools: !mcp } : {}),
           permissionMode: root ? 'plan' : undefined,
           readTools: [
             ...(root ? (['Read', 'Glob', 'Grep'] as const) : []),

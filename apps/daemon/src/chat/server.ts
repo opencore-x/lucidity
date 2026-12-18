@@ -6,6 +6,7 @@ import {
 } from 'node:http';
 import { createHash, randomUUID } from 'node:crypto';
 import {
+  createApiClient,
   buildChatSystemPrompt,
   buildChatToolsNote,
   type AgentExecutor,
@@ -25,12 +26,17 @@ import { loadAskContext } from '../room/context.js';
 import type { McpWiring } from '../mcp/config.js';
 import type { AutomationService } from '../automations/service.js';
 import { recallCommand, type RecallBackend } from '../recall/command.js';
+import { checkpointWorker, type CheckpointRuntime } from '../coding/checkpointWorker.js';
 import type { AgentMessages } from '../coding/agentMessages.js';
 import { worktreeListAnswer, worktreeQuerySchema, worktreeReceiptAnswer } from '../coding/worktreeToolAnswer.js';
 
+import type { RelayStatus } from '../room/client.js';
+
 export interface ChatServerDeps {
+  relayStatus?: () => RelayStatus;
   developmentMaintenance?: { command(input: unknown): unknown };
-  agents?: Pick<AgentMessages, 'command'>;
+  agents?: Pick<AgentMessages, 'command'> & Partial<Pick<AgentMessages, 'sourceFor'>>;
+  checkpoint?: CheckpointRuntime;
   memoryContext?: (query?: string) => Promise<string | undefined>;
   recallContext?: (query: string) => Promise<string | undefined>;
   recall?: RecallBackend;
@@ -99,9 +105,11 @@ export function createChatServer(deps: ChatServerDeps): Server {
       res.end('Lucidity is restarting. Reconnect before sending.');
       return;
     }
-    if (req.method === 'GET' && req.url === '/health') {
-      res.writeHead(200, { 'Content-Type': 'application/json' });
-      res.end(JSON.stringify({ ok: true }));
+    if (req.method === 'GET' && (req.url === '/health' || req.url === '/live')) {
+      const relay = deps.relayStatus?.() ?? 'initializing';
+      const ok = req.url === '/live' || relay === 'ready';
+      res.writeHead(ok ? 200 : 503, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
+      res.end(JSON.stringify({ ok, relay }));
       return;
     }
     if (
@@ -164,11 +172,23 @@ export function createChatServer(deps: ChatServerDeps): Server {
         const input = JSON.parse(await readBody(req));
         const controller = new AbortController();
         res.once('close', () => controller.abort());
-        const execute = () => {
+        const checkAccount = () => {
           if (owner !== account()) throw new Error('The account changed. Reconnect before sending.');
+        };
+        const execute = async () => {
+          checkAccount();
+          if (input.action === 'checkpoint') {
+            if (!deps.checkpoint || !deps.workspaces || !deps.agents?.sourceFor)
+              throw Error('Worker checkpointing is unavailable on this computer.');
+            return checkpointWorker(input, {
+              ...deps.checkpoint, workspaces: deps.workspaces, agents: { sourceFor: deps.agents.sourceFor.bind(deps.agents) },
+              checkAccount, api: createApiClient(config),
+              signal: AbortSignal.any([controller.signal, AbortSignal.timeout(14_000), ...(deps.signal ? [deps.signal] : [])]),
+            });
+          }
           return deps.agents!.command(input, controller.signal);
         };
-        const result = deps.admission && input.action === 'send' ? await deps.admission.run(execute) : await execute();
+        const result = deps.admission && (input.action === 'send' || input.action === 'checkpoint') ? await deps.admission.run(execute) : await execute();
         if (owner !== account()) throw new Error('The account changed. Reconnect before reading the reply.');
         res.writeHead(200); res.end(JSON.stringify(result));
       } catch (error) {

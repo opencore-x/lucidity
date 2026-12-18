@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  ComputerFeaturesSchema,
   ComputerHelloSchema,
   computerAvailability,
   sessionProvider,
@@ -150,6 +151,16 @@ test('provider health does not change provider affinity or prevent config/model 
     );
   }
 });
+test('feature lists preserve unknown names and order while bounding raw input before deduplication', () => {
+  const future = Array.from({ length: 512 }, (_, i) => `future-${i}`);
+  assert.deepEqual(ComputerFeaturesSchema.parse([...future, 'ask', 'ask', 'code']), [...future, 'ask', 'code']);
+  assert.deepEqual(ComputerFeaturesSchema.parse([]), []);
+  assert.deepEqual(ComputerFeaturesSchema.parse(['a'.repeat(80)]), ['a'.repeat(80)]);
+  for (const invalid of [null, 'ask', [''], [' '], [42], ['a'.repeat(81)], Array(256).fill('a'.repeat(80))]) {
+    assert.equal(ComputerFeaturesSchema.safeParse(invalid).success, false);
+  }
+});
+
 test('hello is bounded and strips unknown metadata rather than storing it', () => {
   const hello = {
     type: 'computer_hello',

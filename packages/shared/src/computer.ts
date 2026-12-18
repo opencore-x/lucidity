@@ -32,11 +32,26 @@ export const ProviderHealthSchema = z.object({
 });
 export type ProviderHealth = z.infer<typeof ProviderHealthSchema>;
 export type ComputerProvider = 'claude' | 'codex';
+
+// Bound the whole list in UTF-16 code units, including repeated names, before
+// allocating a set. New capabilities must survive even when a client doesn't
+// know them yet. Never truncate a list used to decide whether work can start.
+export const ComputerFeaturesSchema = z.custom<string[]>((value) => {
+  if (!Array.isArray(value)) return false;
+  let remaining = 16 * 1024;
+  for (const name of value) {
+    if (typeof name !== 'string' || name.length > 80 || !name.trim()) return false;
+    remaining -= name.length;
+    if (remaining < 0) return false;
+  }
+  return true;
+}, 'Invalid or oversized computer feature list').transform(names => [...new Set(names)]);
+
 export const ComputerRuntimeSchema = z.object({
   appVersion: z.string().trim().min(1).max(120).optional(),
   protocol: z.number().int().positive(),
   managedUpdates: z.literal(1).optional(),
-  features: z.array(z.string().max(80)).max(64),
+  features: ComputerFeaturesSchema,
   permissions: z.array(z.string().max(80)).max(64),
   providers: z.object({
     claude: ProviderHealthSchema,
@@ -127,6 +142,7 @@ export type ComputerFeature =
   | 'provider-accounts'
   | 'models'
   | 'usage'
+  | 'account-usage'
   | 'commands'
   | 'mcp-status'
   | 'steer'
@@ -218,7 +234,7 @@ export function computerAvailability(
       'getConfig',
       'getAutomations',
       'models',
-      'usage',
+      'usage', 'account-usage',
       'commands',
       'mcp-status',
       'repos',

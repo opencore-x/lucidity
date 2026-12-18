@@ -15,6 +15,7 @@ import type { WorkAdmission } from '../updates/admission.js';
 type Request = Extract<HarnessRequest, { kind: 'ask' | 'code' }>;
 type Entry = {
   request: Request;
+  origin?: string;
   state: 'queued' | 'held' | 'running' | 'steering' | 'done' | 'failed' | 'skipped';
   blockedBy?: string;
   action?: 'cancel' | 'steer';
@@ -32,6 +33,7 @@ export const AUTO_BATCH_QUEUED = 2;
 export const QUEUE_EMPTY_MARKER = 'Queue empty, run full checks and push.';
 /** Marks a turn that never ran because the one before it failed. */
 const PREVIOUS_FAILED = 'previous_failed';
+const ACCOUNT_POLICY = 'account_policy';
 export function turnLane(req: Request): string {
   return req.kind === 'ask'
     ? 'room:ask'
@@ -55,6 +57,7 @@ export class DurableTurnQueue {
       sendRaw: (frame: unknown) => void;
       /** Keep accepted work queued and cancellable while startup prerequisites settle. */
       ready?: (request: Request) => boolean;
+      codeOrigin?: (request: Extract<Request, { kind: 'code' }>) => string | undefined;
       execute: (request: Request) => Promise<void>;
       steer?: (targetId: string, prompt: string, images?: Request['images']) => Promise<void>;
     },
@@ -283,13 +286,21 @@ export class DurableTurnQueue {
           'The preceding turn does not belong to this conversation. Refresh it before sending again.',
         );
     }
-    const entry: Entry = { request, state: 'queued' };
+    const origin = request.kind === 'code' ? this.deps.codeOrigin?.(request) : undefined;
+    const entry: Entry = { request, state: 'queued', origin };
     const accepted = this.deps.logs.runtime.accept(request, entry, uploadedImages, uploadedFiles, attachments);
     this.entries.set(request.id, entry);
     for (const frame of accepted.frames) this.deps.sendRaw(frame);
     if (this.paused(request)) this.confirm(request.id);
     this.noteBatch(turnLane(request));
     this.wake();
+  }
+
+  private checkOrigin(entry: Entry, resume = entry.request.resume) {
+    if (entry.request.kind !== 'code') return;
+    const origin = this.deps.codeOrigin?.({ ...entry.request, resume });
+    if (origin && origin !== entry.origin)
+      throw new Error('The queued repository changed or could not be verified. Review the Git origin before resending.');
   }
 
   /** Skipped queue entries inherit their predecessor, so removing B from A→B→C
@@ -380,6 +391,12 @@ export class DurableTurnQueue {
                 const previous = this.predecessor(current);
                 if (!previous.ready) return;
                 if (this.deps.ready?.({ ...current.request, resume: previous.resume }) === false) return;
+                try {
+                  this.checkOrigin(current, previous.resume);
+                } catch (error) {
+                  this.fail(current, (error as Error).message, ACCOUNT_POLICY);
+                  return;
+                }
                 this.save({ ...current, state: 'running' });
                 this.publish(id, { type: 'queue_state', state: 'running',
                   ...(current.request.kind === 'code' ? { batch: this.batchView(turnLane(current.request)) } : {}) });
@@ -418,10 +435,17 @@ export class DurableTurnQueue {
   /** Messages still waiting in a Code conversation, oldest first, with its batch state. */
   waitingIn(scope: { repoId: string; workerId?: string }): { requests: { request: Request; state: 'queued' | 'held' }[]; batch: { on: boolean; mode: BatchMode } } {
     const lane = turnLane({ kind: 'code', ...scope } as Request);
-    const requests = [...this.entries.values()].filter(entry => turnLane(entry.request) === lane &&
-      (entry.state === 'queued' || entry.state === 'held'))
+    const entries = [...this.entries.values()].filter(entry => turnLane(entry.request) === lane);
+    const running = entries.find(entry => entry.state === 'running');
+    if (running) this.checkOrigin(running);
+    const requests = entries.filter(entry => entry.state === 'queued' || entry.state === 'held')
       .sort((a, b) => a.request.id.localeCompare(b.request.id))
       .map(entry => ({ request: entry.request, state: entry.state as 'queued' | 'held' }));
+    // All entries share one repository. Resolve it once for the queue preview.
+    const first = requests[0]?.request;
+    const origin = first?.kind === 'code' && this.deps.codeOrigin?.(first);
+    if (origin && requests.some(({ request }) => this.entries.get(request.id)?.origin !== origin))
+      throw new Error('A queued repository changed. Review its Git origin before reading the queue.');
     return { requests, batch: this.batchView(lane) };
   }
   /** The turn running in this message's conversation, if any. */
@@ -446,7 +470,8 @@ export class DurableTurnQueue {
       throw new Error('Approved teammate requests cannot be edited. Cancel it and ask for a new request.');
     if (entry?.request.kind === 'code' && entry.request.agentContinuationOf)
       throw new Error('Linked continuations cannot be edited. Cancel it and send a new message.');
-    if (!entry || (entry.state !== 'queued' && entry.state !== 'held'))
+    const rejected = entry?.state === 'failed' && entry.failure?.code === ACCOUNT_POLICY && entry.request.senderKind === 'human';
+    if (!entry || (!rejected && entry.state !== 'queued' && entry.state !== 'held'))
       throw new Error('This message has already started or left the queue.');
     if (entry.request.kind === 'code' && entry.request.replyTo)
       throw new Error('This reply keeps a reference to an earlier message. Cancel it and reply again to edit it.');
@@ -521,6 +546,8 @@ export class DurableTurnQueue {
         throw new Error(
           'The active turn does not belong to this conversation.',
         );
+      if (active) this.checkOrigin(active);
+      this.checkOrigin(entry);
       this.save({ ...entry, state: 'steering' });
       try {
         await this.deps.steer(activeId, entry.request.prompt, this.deps.logs.runtime.images(entry.request));

@@ -3,6 +3,7 @@ import { lstat, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { isHostedApiUrl } from '@lucidity/shared';
 import { z } from 'zod';
+import { setupRequest, SetupRequestError, setupResponse } from './setupRequest.js';
 
 const credentials = z.object({ apiKey: z.string().regex(/^luc_[A-Za-z0-9_-]+$/), apiUrl: z.string().url() });
 const pending = z.object({ key: credentials.shape.apiKey, apiUrl: credentials.shape.apiUrl,
@@ -34,12 +35,14 @@ export class LocalPairing {
   private async owner(apiUrl: string, key: string) {
     if (new URL(apiUrl).origin !== new URL(this.apiUrl).origin && !(isHostedApiUrl(apiUrl) && isHostedApiUrl(this.apiUrl)))
       throw Error('This computer is configured for another server.');
-    const response = await this.request(new URL('/api/users/me', this.apiUrl), {
+    const response = await setupRequest(this.request, new URL('/api/users/me', this.apiUrl), {
       headers: { Authorization: 'Bearer ' + key }, redirect: 'error', signal: AbortSignal.timeout(10_000),
     });
     if (response.status === 401) return;
-    if (!response.ok) throw Error('Could not verify local setup.');
-    return z.object({ id: z.string().min(1) }).parse(await response.json()).id;
+    if (!response.ok) throw new SetupRequestError('server');
+    const owner = z.object({ id: z.string().min(1) }).safeParse(await setupResponse(response));
+    if (!owner.success) throw new SetupRequestError('server');
+    return owner.data.id;
   }
 
   async identity(): Promise<LocalIdentity> {

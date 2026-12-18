@@ -1115,3 +1115,49 @@ test('steering attachments live in the steering entry and follow deletions of th
     assert.equal(after.runs!.find(run => run.requestId === request.id)!.steering![0]!.attachments![0]!.deleted, true);
   } finally { f.close(); }
 });
+
+test('first accepted message owns the default even across queued delivery, retries and restart', async () => {
+  const f = fixture();
+  try {
+    const workerId = uuidv7(), repoId = 'repo';
+    const worker = await f.registry.create(repoId, workerId);
+    const main = { repoId, checkout: true };
+    await f.registry.command({ action: 'history', ...main, open: true });
+    assert.ok(f.registry.snapshot().orchestration?.every(item => item.pending));
+    const first = CodeRequestSchema.parse({ id: uuidv7(), kind: 'code', repoId, workerId, prompt: 'hello', queue: true });
+    const revisions: number[] = [];
+    f.registry.subscribe(() => revisions.push(f.registry.snapshot().scope!.revision));
+    f.store.accept(first, { request: first, state: 'queued' });
+    assert.equal(f.store.accept(first).duplicate, true);
+    assert.equal(revisions.length, 1);
+    const snapshot = WorkspaceSnapshotSchema.parse(f.registry.snapshot());
+    assert.deepEqual(snapshot.orchestration?.map(row => row.mode), ['direct', 'orchestrator']);
+    const change = { action: 'set-orchestration-mode' as const, repoId, workerId, orchestrationMode: 'direct' as const, revision: '0' };
+    await assert.rejects(f.registry.command(change), /queued/);
+    f.store.append(first.id, { type: 'done', text: 'ok' });
+    await assert.rejects(f.registry.command({ ...change, revision: 'wrong' }), /changed/);
+    await assert.rejects(f.registry.command({ ...change, checkout: true }), /one conversation/);
+    await f.registry.command(change);
+    const restored = new WorkspaceRegistry(f.store, f.repos, f.base);
+    assert.equal(restored.orchestration.view(worker).mode, 'direct');
+    assert.equal(restored.orchestration.view(main).mode, 'direct');
+    assert.equal(restored.orchestration.view({ repoId: 'other' }).pending, true);
+  } finally { f.close(); }
+});
+
+test('an explicit direct first chat stays direct and synthetic messages never take the default', async () => {
+  const f = fixture();
+  try {
+    const repoId = 'repo', mode = 'in-place';
+    const first = CodeRequestSchema.parse({ kind: 'code', id: uuidv7(), repoId, mode, prompt: 'hello' });
+    f.store.accept({ ...first, id: uuidv7(), senderKind: 'agent', scheduledTaskId: uuidv7() });
+    assert.equal(f.registry.orchestration.view(first).pending, true);
+    await assert.rejects(f.registry.command({ action: 'set-orchestration-mode', repoId, checkout: true, revision: '0' }), /one conversation/);
+    const scheduled = f.store.lastCommand(JSON.stringify(['code', repoId, mode]))!;
+    f.store.append(scheduled, { type: 'done', text: 'ok' });
+    await f.registry.command({ action: 'set-orchestration-mode', checkout: true, repoId, revision: '0', orchestrationMode: 'direct' });
+    f.store.accept(first);
+    assert.equal(f.registry.orchestration.view(first).mode, 'direct');
+    assert.equal(f.registry.orchestration.view({ repoId, workerId: uuidv7() }).mode, 'direct');
+  } finally { f.close(); }
+});

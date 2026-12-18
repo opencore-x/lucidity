@@ -24,6 +24,7 @@ import { ExpandableMessage } from './ExpandableMessage';
 import { INLINE_TEXT_LIMIT, LONG_MESSAGE, pastedTextFile, isPastedTextName } from './pastedText';
 import { AnnouncementDialog } from './AnnouncementDialog';
 import { InlineNotice } from './InlineNotice';
+import { useSoftwareUpdates } from './SoftwareUpdates';
 import { GitStatusFooter } from './GitStatusFooter';
 import { useChatScroll } from './useChatScroll';
 import { MessageReference, type MessageTag } from './MessageTag';
@@ -33,6 +34,7 @@ import { clearFileResources, imageKey, imagePreviews } from './fileResources';
 import { activityOverviews } from './activityResources';
 import { useWorkspaceFiles } from './useWorkspaceFiles';
 import { ConversationActivity } from './ConversationActivity';
+import { AccountPin, AccountRecovery } from './ExclusiveAccount';
 import { MessageDelivery } from './MessageDelivery';
 import { useWorkbenchError } from './useWorkbenchError';
 import { MAX_COMPOSER_IMAGES, prepareComposerImage, type ComposerImage } from './composerImages';
@@ -86,6 +88,7 @@ import { ComposerFrame } from './ComposerFrame';
 import { useChatColumn } from './useChatColumn';
 import { ComposerModel } from './ComposerModel';
 import { ComposerMcp } from './ComposerMcp';
+import { ComposerOrchestration } from './ComposerOrchestration';
 import { ComposerUsage } from './ComposerUsage';
 import { Problems, useProblems } from './Problems';
 import { IconButton, Modal } from './ui';
@@ -350,15 +353,17 @@ export function App({ accountId, computerId, connection, active = true, modeSwit
   const [chatColumn, setChatColumn] = useChatColumn();
   const [errors, setError, updateErrorConnection, updateErrorSnapshot, dismissError, notices] = useWorkbenchError(checkNotificationHealth);
   const [notificationTarget, setNotificationTarget] = useState<HTMLElement | null>(null);
+  const setUpdateTarget = useSoftwareUpdates()?.setWorkbenchTarget;
   useLayoutEffect(() => {
     if (!notificationTarget) return;
+    setUpdateTarget?.(notificationTarget);
     const host = notificationTarget.parentElement;
     const measure = () => host?.style.setProperty('--notification-height', `${notificationTarget.getBoundingClientRect().height + 24}px`);
     const observer = new ResizeObserver(measure);
     observer.observe(notificationTarget);
     measure();
-    return () => { observer.disconnect(); host?.style.removeProperty('--notification-height'); };
-  }, [notificationTarget]);
+    return () => { setUpdateTarget?.(null); observer.disconnect(); host?.style.removeProperty('--notification-height'); };
+  }, [notificationTarget, setUpdateTarget]);
   useEffect(() => { if (snapshot) updateErrorSnapshot(snapshot); }, [snapshot, updateErrorSnapshot]);
   const [openError, setOpenError] = useState<{ key: string; message: string }>();
   const [editorView, setEditorView] = useState<'files' | 'changes'>('files');
@@ -371,9 +376,10 @@ export function App({ accountId, computerId, connection, active = true, modeSwit
   const [quickQuery, setQuickQuery] = useState('');
   const quickInput = useRef<HTMLInputElement>(null);
   const [modal, setModal] = useState<
-    { workspaceId: string; refresh: boolean } | 'appearance' | 'devices' | 'repositories' | null
+    { workspaceId: string; refresh: boolean } | 'appearance' | 'devices' | 'accounts' | 'repositories' | null
   >(null);
   const [busy, setBusy] = useState(false);
+  const [changingOrchestration, setChangingOrchestration] = useState<string>();
   const [creatingRepository, setCreatingRepository] = useState<string>();
   const creatingWorktree = useRef(false);
   const archivingWorktrees = useRef(new Set<string>());
@@ -440,7 +446,8 @@ export function App({ accountId, computerId, connection, active = true, modeSwit
   const selectedWorkspace = cached ? ui.activeWorkspace ?? savedSnapshot?.activeId : snapshot?.activeId;
   const ws = sidebarWorkspaces.find(w => w.id === selectedWorkspace) || sidebarWorkspaces.find(w => w.opened !== false);
   const wsId = ws?.id;
-  const canCompose = (!away && !!ws?.canSend) || (connection?.connected !== false && !!ws?.canQueue);
+  const accountBlocked = !!ws?.exclusiveAccount && ws.exclusiveAccount.state !== 'ready';
+  const canCompose = !accountBlocked && ((!away && !!ws?.canSend) || (!cached && !!ws?.canQueue));
   const desktopNavigation = ready && snapshot?.desktopNavigation?.accountId === accountId
     ? JSON.stringify({ ...snapshot.desktopNavigation, openRepos: orderedIds([...new Set(sidebarWorkspaces
       .filter(item => item.repoId && (item.opened !== false || item.id === wsId))
@@ -908,8 +915,17 @@ export function App({ accountId, computerId, connection, active = true, modeSwit
       setPreparingImages(current => ({ ...current, [id]: false }));
     }
   }
+  async function changeOrchestrationMode(mode: 'direct' | 'orchestrator') {
+    if (!wsId || away || cached || busy || changingOrchestration || !ws.canChangeOrchestration) return;
+    setChangingOrchestration(wsId);
+    try {
+      await act(async () => setSnapshot(await api.request('setOrchestrationMode', { workspaceId: wsId, mode })));
+    } finally {
+      setChangingOrchestration(undefined);
+    }
+  }
   async function send(steer = false) {
-    if (!wsId || busy || sending.current || editingQueue.current === wsId || preparing.current.has(wsId) || !canCompose) return;
+    if (!wsId || busy || sending.current || changingOrchestration === wsId || editingQueue.current === wsId || preparing.current.has(wsId) || !canCompose) return;
     const id = wsId;
     const draft = ui.drafts[id] || '';
     const tag = ui.messageTags[id];
@@ -972,7 +988,7 @@ export function App({ accountId, computerId, connection, active = true, modeSwit
         uploadedFiles,
         images: attachedImages.map(({ name, mediaType, dataBase64 }) => ({ name, mediaType, dataBase64 })) };
       // A computer that is away has no turn to steer.
-      return steer && !tag && ws.canSend ? api.request('steer', { ...input, queueIfUnavailable: true }) : api.request('send', input);
+      return steer && !tag && ws.canSend ? api.request('steer', { ...input, queueIfUnavailable: !ws.exclusiveAccount }) : api.request('send', input);
     });
     if (state) {
       setSnapshot(state);
@@ -1009,7 +1025,7 @@ export function App({ accountId, computerId, connection, active = true, modeSwit
   }
   async function sendDecisions() {
     const set = decisions.set, id = wsId;
-    if (!set || !id) return;
+    if (!set || !id || !canCompose) return;
     if (!await decisions.store.send(set, report => deliverDecisions(id, report))) return;
     decisions.sent(id, set.id);
     // The pressed button leaves with the card.
@@ -1562,7 +1578,7 @@ export function App({ accountId, computerId, connection, active = true, modeSwit
                           <span className="message-lines-removed" aria-label={`${message.changes.removed} lines removed`}>−{message.changes.removed}</span>
                         </div>}
                       </article>,
-                      message.delivery && <MessageDelivery key={`${ws.id}:${message.id}:delivery`} delivery={message.delivery}
+                      message.delivery && <MessageDelivery key={`${ws.id}:${message.id}:delivery`} delivery={message.delivery} blocked={accountBlocked}
                         onRetry={() => void act(async () => {
                           setSnapshot(await api.request('retryDelivery', { workspaceId: ws.id, id: message.delivery!.id }));
                         })}
@@ -1677,6 +1693,9 @@ export function App({ accountId, computerId, connection, active = true, modeSwit
                       <ArrowDown size={14} aria-hidden="true" />
                     </button>
                   </div>}
+                  {ws.exclusiveAccount && <AccountRecovery key={JSON.stringify([ws.id, ws.exclusiveAccount.id, ws.exclusiveAccount.state])}
+                    account={ws.exclusiveAccount} creating={!!creatingRepository} onNew={() => void createWorktree(ws)}
+                    computerId={computerId} offline={away || cached} onAccounts={() => setModal('accounts')} />}
                   <ComposerFrame className={dropTarget === ws.id ? 'composer-drop-target' : ''}
                     announceFootnote footnote={<><BatchChip workspace={ws} instructions={snapshot?.batchInstructions} />
                       <span>{preparingImages[ws.id] ? 'Preparing attachments…' : codeComposerNotice(ws.composerNotice, away, reconnecting, ws.canQueue)}</span></>}
@@ -1739,39 +1758,47 @@ export function App({ accountId, computerId, connection, active = true, modeSwit
                         }}
                         onSend={steer => void send(steer && !!ws.hasActiveTurn)} onError={setError}
                       />
-                      <div className="composer-actions">
-                        <ComposerModel workspace={ws} onClick={() => setModal({ workspaceId: ws.id, refresh: false })} />
+                      <div className={`composer-actions${ws.orchestrationMode ? ' has-orchestration' : ''}`}>
+                        {ws.exclusiveAccount
+                          ? <AccountPin account={ws.exclusiveAccount} onModels={() => setModal({ workspaceId: ws.id, refresh: false })} />
+                          : <ComposerModel workspace={ws} onClick={() => setModal({ workspaceId: ws.id, refresh: false })} />}
                         {active && <ComposerMcp key={`${ws.id}:${ws.provider}`} workspaceId={ws.id} provider={ws.provider} scope={ws.mcpScope} inventory={ws.mcp} />}
-                        {active && snapshot?.usage && <ComposerUsage key={`${ws.id}:${snapshot.usage.scope}`} usage={snapshot.usage} />}
+                        {active && snapshot?.usage && <ComposerUsage key={`${ws.id}:${snapshot.usage.scope}`} usage={snapshot.usage} settings={() => setModal('accounts')} />}
                         <div className="spacer" />
-                        {ws.hasActiveTurn && (
-                          <IconButton
-                            label={ws.stopping ? 'Stopping…' : 'Stop agent'}
-                            disabled={!ws.writable || ws.stopping}
-                            onClick={() =>
-                              void act(async () =>
-                                setSnapshot(
-                                  await api.request('stop', {
-                                    workspaceId: ws.id,
-                                  }),
-                                ),
-                              )
+                        <div className="composer-send-actions">
+                          {ws.orchestrationMode && <ComposerOrchestration key={ws.id}
+                            mode={ws.orchestrationMode} canChange={ws.canChangeOrchestration}
+                            disabled={away || cached || busy || !!changingOrchestration} saving={changingOrchestration === ws.id}
+                            onChange={mode => void changeOrchestrationMode(mode)} />}
+                          {ws.hasActiveTurn && (
+                            <IconButton
+                              label={ws.stopping ? 'Stopping…' : 'Stop agent'}
+                              disabled={!ws.writable || ws.stopping}
+                              onClick={() =>
+                                void act(async () =>
+                                  setSnapshot(
+                                    await api.request('stop', {
+                                      workspaceId: ws.id,
+                                    }),
+                                  ),
+                                )
+                              }
+                            >
+                              <Square size={14} />
+                            </IconButton>
+                          )}
+                          <button
+                            className="send-button"
+                            title={accountBlocked ? 'Verify the required account before sending' : shellDraft ? 'Run command · Enter' : working ? `Queue follow-up · Enter${ws.hasActiveTurn && !ui.messageTags[ws.id] ? ` · ${api.platform === 'darwin' ? '⌘' : 'Ctrl+'}Enter to steer` : ''}` : 'Send message · Enter'}
+                            aria-label={
+                              shellDraft ? 'Run command' : working ? 'Queue follow-up' : 'Send message'
                             }
+                            disabled={busy || changingOrchestration === ws.id || editingQueueWorkspace === ws.id || preparingImages[ws.id] || !canCompose || (!!ui.messageTags[ws.id] && (!ui.messageTags[ws.id]?.source || ws.messageReplyAvailability !== 'available')) || (!(ui.drafts[ws.id] || '').trim() && !images[ws.id]?.length)}
+                            onClick={() => void send()}
                           >
-                            <Square size={14} />
-                          </IconButton>
-                        )}
-                        <button
-                          className="send-button"
-                          title={shellDraft ? 'Run command · Enter' : working ? `Queue follow-up · Enter${ws.hasActiveTurn && !ui.messageTags[ws.id] ? ` · ${api.platform === 'darwin' ? '⌘' : 'Ctrl+'}Enter to steer` : ''}` : 'Send message · Enter'}
-                          aria-label={
-                            shellDraft ? 'Run command' : working ? 'Queue follow-up' : 'Send message'
-                          }
-                          disabled={busy || editingQueueWorkspace === ws.id || preparingImages[ws.id] || !canCompose || (!!ui.messageTags[ws.id] && (!ui.messageTags[ws.id]?.source || ws.messageReplyAvailability !== 'available')) || (!(ui.drafts[ws.id] || '').trim() && !images[ws.id]?.length)}
-                          onClick={() => void send()}
-                        >
-                          <ArrowUp size={17} />
-                        </button>
+                            <ArrowUp size={17} />
+                          </button>
+                        </div>
                       </div>
                   </ComposerFrame>
                 </div>
@@ -2058,7 +2085,7 @@ export function App({ accountId, computerId, connection, active = true, modeSwit
           <footer>Enter to open the first match · Escape to close</footer>
         </Modal>
       )}
-      {(modal === 'appearance' || modal === 'devices') && <SettingsPage diagnostics={notices.diagnostics} initialPage={modal} onClose={() => setModal(null)} />}
+      {(modal === 'appearance' || modal === 'devices' || modal === 'accounts') && <SettingsPage diagnostics={notices.diagnostics} initialPage={modal} onClose={() => setModal(null)} />}
       {active && settingsTarget && settingsWorkspace && (
         <SettingsModal
           key={settingsWorkspace.id}

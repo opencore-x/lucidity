@@ -1,8 +1,10 @@
 #!/usr/bin/env node
+import { accountUsage } from './providerAccounts/usage.js';
 import { homedir } from 'node:os';
 import { DiskWatch, diskFailure, formatSpace, freeDiskBytes, onDiskFailure } from './diskSpace.js';
 import { decodeSession } from '@lucidity/runtime';
 import { ProviderAccountStore } from './providerAccounts/store.js';
+import { workspaceAccountRoutes } from './providerAccounts/workspaceRoutes.js';
 import { ProviderAccountService, nativeAccountDriver } from './providerAccounts/service.js';
 import { ClaudeTokenVault } from './providerAccounts/claudeToken.js';
 import { createSecretStore } from './providerAccounts/secretStore.js';
@@ -15,11 +17,12 @@ import { COMPUTER_INSTALLATION_PROOF_FILE, loadOrCreateDeviceProof } from '@luci
 import { AttachmentStore } from './attachments/store.js';
 import { attachmentInUse, startAttachmentCleanup } from './attachments/cleanup.js';
 import { AttachmentSessions } from './attachments/sessions.js';
+import { RepositoryPolicy } from './coding/repositoryPolicy.js';
 import { AgentMessages } from './coding/agentMessages.js';
 import { RepositoryRequestWorker } from './coding/repositoryRequests.js';
 import { TaskAgentRunner } from './coding/taskAgentRuns.js';
 import { CodingProgressChecks } from './coding/progress.js';
-import { VideoStore } from './video/store.js';
+import { VideoStore, videoToolsAvailable } from './video/store.js';
 import { videoContext } from './video/context.js';
 import { createHash as videoAccountHash } from 'node:crypto';
 import { HealthAwareExecutor, ExecutionOwnership, OwnedExecutor, type AgentExecutor } from '@lucidity/runtime';
@@ -64,34 +67,22 @@ import { once } from 'node:events';
 import { LucidRepositoryWorker } from './coding/lucidRouting.js';
 import { computerId } from './room/computer.js';
 import { startLucidInvocations } from './lucidInvocations.js';
+import { repositoryId } from './automations/routing.js';
 import { AutomationStore } from './automations/store.js';
 import { AutomationService } from './automations/service.js';
-import { SavedWorkflow } from './automations/workflow.js';
 import { createDeckDesigner } from './automations/designer.js';
 import { createAgentAutomation } from './automations/agent.js';
-import { runAutomationsCli } from './automations/cli.js';
-import { runSkillsCli } from './skills/install.js';
 import { importJobHistory } from './automations/history.js';
-import { setupDesign } from './automations/setup.js';
 import { runJob } from './jobs/runner.js';
-import { runBriefing } from './jobs/briefing.js';
-import { runGoalTracking } from './jobs/goals.js';
-import { createGoalNotes } from './goals/notes.js';
-import { runWeeklyReview } from './jobs/weeklyReview.js';
-import { runExtraction } from './jobs/extraction.js';
 import { providerRoles, type MovedJobs } from './providerRoles.js';
-import { fileState, runVoiceReview } from './jobs/voiceReview.js';
-import { fileState as fastModeReviewState, runFastModeReview } from './jobs/fastModeReview.js';
 import { createDeliverer, isDeliveryChannel } from './delivery/index.js';
 import { createAttentionPublisher } from './attention.js';
-import { installAgent, uninstallAgent, agentStatus } from './install.js';
 import { createChatServer } from './chat/server.js';
 import { addRepositories, scanRepositoryFolders } from './coding/addRepositories.js';
 import { ensureChatToken } from './chat/token.js';
-import { runChatCli } from './chat/client.js';
 import { createVault } from './vault.js';
 import { buildLucidityMcpConfig, buildCodingMcpConfig, buildInvocationMcpConfig } from './mcp/config.js';
-import { startRoomClient } from './room/client.js';
+import { startRoomClient, type RelayStatus } from './room/client.js';
 import { SpeechService } from './speech/service.js';
 import { FluidAudioEngine } from './speech/fluidAudio.js';
 import { createSessionJournalSource } from './room/journalSource.js';
@@ -101,16 +92,11 @@ import { RecoveryExecutor, recoverProviderRuns } from './providerRecovery.js';
 import { commandContext } from './coding/commandContext.js';
 import { runCodeTurn } from './coding/runCodeTurn.js';
 import { cloneRepo, cloneRepository } from './coding/cloneRepo.js';
-import { runRepoFoldersCli } from './coding/lucidityFolder.js';
 import { listAllowlist } from './coding/discover.js';
 import { resolveRepo } from './coding/repos.js';
 import { watchBranches } from './coding/branchWatch.js';
 import { mergedPrHead } from './coding/listPrs.js';
-import { sweepStaleRequests } from './sweepStale.js';
 import { stampLogs } from './logTimestamps.js';
-import { runSetup } from './setup/server.js';
-import { runClientSetup } from './mcp/clients.js';
-import { runDecisionsCli } from './decisions/cli.js';
 
 const KNOWN_JOBS = ['briefing', 'weekly-review', 'extraction'] as const;
 
@@ -160,22 +146,27 @@ async function main(): Promise<void> {
     : undefined;
   const managed = managedLaunch ? new ManagedDaemonLifecycle(managedVersion!) : undefined;
   if (args.command === 'decisions') {
+    const { runDecisionsCli } = await import('./decisions/cli.js');
     process.exitCode = await runDecisionsCli(process.argv.slice(3));
     return;
   }
   if (args.command === 'setup-design') {
+    const { setupDesign } = await import('./automations/setup.js');
     await setupDesign(process.argv.slice(3));
     return;
   }
   if (args.command === 'setup-mcp') {
+    const { runClientSetup } = await import('./mcp/clients.js');
     await runClientSetup(process.argv.slice(3));
     return;
   }
   if (args.command === 'skills') {
+    const { runSkillsCli } = await import('./skills/install.js');
     runSkillsCli(process.argv.slice(3));
     return;
   }
   if (args.command === 'setup') {
+    const { runSetup } = await import('./setup/server.js');
     if (!(await runSetup())) return;
     args.command = undefined;
   }
@@ -184,28 +175,31 @@ async function main(): Promise<void> {
   // so `status`/`uninstall` work even without a valid config).
   switch (args.command) {
     case 'install':
-      installAgent();
+      (await import('./install.js')).installAgent();
       return;
     case 'uninstall':
-      uninstallAgent();
+      (await import('./install.js')).uninstallAgent();
       return;
     case 'status':
-      agentStatus();
+      (await import('./install.js')).agentStatus();
       return;
   }
 
   const config = loadConfig();
   if (args.command === 'automations') {
+    const { runAutomationsCli } = await import('./automations/cli.js');
     await runAutomationsCli(config, process.argv.slice(3));
     return;
   }
   if (args.command === 'repo-folders') {
+    const { runRepoFoldersCli } = await import('./coding/lucidityFolder.js');
     process.exitCode = await runRepoFoldersCli(config);
     return;
   }
 
   // Interactive chat: a thin CLI client of the running daemon's chat server.
   if (args.command === 'chat') {
+    const { runChatCli } = await import('./chat/client.js');
     await runChatCli(config);
     return;
   }
@@ -225,6 +219,8 @@ async function main(): Promise<void> {
   // which want depth, not speed. So nothing ever silently falls back to the fast model.
   const lease = args.runNow === undefined ? new DaemonLease(CONFIG_DIR) : undefined;
   process.once('exit', () => lease?.close());
+  // Run both version checks alongside store and account initialization.
+  const videoSupport = lease ? videoToolsAvailable() : false;
   const ownership = new ExecutionOwnership();
   const turnLogs = args.runNow === undefined ? new TurnLogStore() : undefined;
   const sessionOptions = (provider: 'claude' | 'codex') => ({
@@ -316,14 +312,17 @@ async function main(): Promise<void> {
     try {
       const jobName = args.runNow;
       if (jobName === 'briefing') {
+        const { runBriefing } = await import('./jobs/briefing.js');
         await runJob('briefing', queue, () =>
           runBriefing(config, executor, deliverer, attention, undefined, () => recall.memoryContext(), query => recallContext(recall, query)),
         );
       } else if (jobName === 'weekly-review') {
+        const { runWeeklyReview } = await import('./jobs/weeklyReview.js');
         await runJob('weekly-review', queue, () =>
           runWeeklyReview(config, executor, deliverer, () => recall.memoryContext()),
         );
       } else if (jobName === 'extraction') {
+        const { runExtraction } = await import('./jobs/extraction.js');
         await runJob('extraction', queue, () => runExtraction(config, executor));
       } else {
         console.error(
@@ -356,23 +355,39 @@ async function main(): Promise<void> {
   await recoverProviderRuns(turnLogs, providers);
   turnLogs.runtime.set('supervisor', 'current', lease!.owner);
   const roomController = new AbortController();
+  const repositoryPolicy = new RepositoryPolicy(accountStore);
   const progressChecks = new CodingProgressChecks((input) => admission.run(() => chatExecutor.run(input)));
   const accountHash = videoAccountHash('sha256').update(config.apiUrl + '\n' + config.apiKey).digest('hex');
   const pairedComputerId = computerId();
   const workspaces = new WorkspaceRegistry(turnLogs.runtime, () => listAllowlist(config), undefined,
     new WorkspaceOverviews(turnLogs.runtime), { computerId: pairedComputerId, accountKey: accountHash });
+  const codeOrigin = (request: import('@lucidity/shared').CodeRequest) => {
+    if (!repositoryPolicy.active()) return undefined;
+    const root = resolveRepo(request.repoId, listAllowlist(config))?.root;
+    const resume = workspaces.resume(request);
+    const previous = request.handoff ? workspaces.resume({ ...request, handoff: undefined, provider: undefined }) : undefined;
+    const provider = request.provider ?? (resume ? undefined : effectiveModelLoadouts(config).code[0]!.provider);
+    const route = { provider, resume: previous ?? resume, handoff: request.handoff };
+    if (request.recoveryOf) {
+      const expected = turnLogs.runtime.get<string>('code-run-origin', request.recoveryOf);
+      return repositoryPolicy.check(root, expected, route);
+    }
+    return repositoryPolicy.origin(root, route);
+  };
   const recall = createPrivateRecall(config, turnLogs.runtime, workspaces, computerId());
   const editor = new WorkspaceEditor({ directory: join(CONFIG_DIR, 'editor'), registry: workspaces,
     store: turnLogs.runtime, lanes: queue, admission, allowInPlace: () => config.allowInPlace });
   turnLogs.prune();
   const automationStore = new AutomationStore(join(CONFIG_DIR, 'automations'), turnLogs.runtime);
   const designer = createDeckDesigner({
+    policy: repositoryPolicy,
     config,
     directory: CONFIG_DIR,
     store: automationStore,
     providers,
   });
   const agentAutomation = createAgentAutomation({
+    policy: repositoryPolicy,
     config,
     directory: CONFIG_DIR,
     store: automationStore,
@@ -395,6 +410,10 @@ async function main(): Promise<void> {
     store: automationStore,
     resumable: (job) => job.id === 'builtin:briefing',
     validateRepo: designer.validateRepo,
+    repositoryOrigin: input => {
+      const id = repositoryId(input);
+      return id ? repositoryPolicy.origin(resolveRepo(id, listAllowlist(config))?.root) : undefined;
+    },
     saveGuidance: designer.saveGuidance,
     connections: designer.connections,
     scheduledWork: () => config.scheduledWork !== false,
@@ -410,12 +429,17 @@ async function main(): Promise<void> {
       const bounded = jobExecutor(job.id.replace('builtin:', ''), signal);
       let result: import('./jobs/runner.js').JobResult | undefined;
       await runJob(job.id.replace('builtin:', ''), queue, async () => {
-        if (job.id === 'builtin:briefing')
+        if (job.id === 'builtin:briefing') {
+          const { runBriefing } = await import('./jobs/briefing.js');
+          const { SavedWorkflow } = await import('./automations/workflow.js');
           result = await runBriefing(config, bounded, deliverer, attention, new SavedWorkflow(automationStore, run.id, signal),
             () => recall.memoryContext(), query => recallContext(recall, query));
-        else if (job.id === 'builtin:weekly-review')
+        } else if (job.id === 'builtin:weekly-review') {
+          const { runWeeklyReview } = await import('./jobs/weeklyReview.js');
           result = await runWeeklyReview(config, bounded, deliverer, () => recall.memoryContext());
-        else if (job.id === 'builtin:goals')
+        } else if (job.id === 'builtin:goals') {
+          const { runGoalTracking } = await import('./jobs/goals.js');
+          const { createGoalNotes } = await import('./goals/notes.js');
           // Goals composes this run's signal with each draft's cancellation signal.
           result = await runGoalTracking({
             api: createApiClient({ apiUrl: config.apiUrl, apiKey: config.apiKey }),
@@ -423,27 +447,31 @@ async function main(): Promise<void> {
             notes: createGoalNotes(config.notesPath),
             signal,
           });
-        else if (job.id === 'builtin:extraction')
+        } else if (job.id === 'builtin:extraction') {
+          const { runExtraction } = await import('./jobs/extraction.js');
           result = await runExtraction(config, bounded);
-        else if (job.id === 'builtin:voice-review')
+        } else if (job.id === 'builtin:voice-review') {
+          const { fileState, runVoiceReview } = await import('./jobs/voiceReview.js');
           result = await runVoiceReview({
             api: createApiClient({ apiUrl: config.apiUrl, apiKey: config.apiKey }),
             executor: bounded,
             state: fileState(join(CONFIG_DIR, 'voice-review.json')),
           });
-        else if (job.id === 'builtin:fastmode-review')
+        } else if (job.id === 'builtin:fastmode-review') {
+          const { fileState, runFastModeReview } = await import('./jobs/fastModeReview.js');
           result = await runFastModeReview({
             api: createApiClient({ apiUrl: config.apiUrl, apiKey: config.apiKey }),
             executor: bounded,
             // Read to make each proposal exact; the review never writes to it.
             repoRoot: resolveRepo(LUCIDITY_REPO, listAllowlist(config))?.root ?? null,
-            state: fastModeReviewState(join(CONFIG_DIR, 'fastmode-review.json')),
+            state: fileState(join(CONFIG_DIR, 'fastmode-review.json')),
             computerId: computerId(),
           });
-        else if (job.id === 'builtin:prune') {
+        } else if (job.id === 'builtin:prune') {
           turnLogs.prune();
           result = { text: 'Expired conversation recovery logs removed.' };
         } else if (job.id === 'builtin:procurement') {
+          const { sweepStaleRequests } = await import('./sweepStale.js');
           await sweepStaleRequests(config.apiKey);
           result = { text: 'Checked procurement requests for stale activity.' };
         } else throw new Error('Unknown built-in automation');
@@ -513,6 +541,10 @@ async function main(): Promise<void> {
     daily('09:30'),
   );
   importJobHistory(automationStore, join(CONFIG_DIR, 'runs'));
+  const videos = new VideoStore(join(CONFIG_DIR, 'videos', accountHash), {
+    available: await videoSupport,
+    inUse: id => attachmentInUse(turnLogs.runtime, id),
+  });
   if (!managed && !development?.startupPaused) admission.resume();
   automations.start();
 
@@ -522,7 +554,7 @@ async function main(): Promise<void> {
     account: () => ({ apiUrl: config.apiUrl, apiKey: config.apiKey }),
     mcp: (account, directory) => buildInvocationMcpConfig({ ...config, ...account }, directory),
     executor: chatExecutor, store: turnLogs.runtime, signal: roomController.signal,
-    coding: new LucidRepositoryWorker({ admission, store: turnLogs.runtime, workspaces, repos: () => listAllowlist(config),
+    coding: new LucidRepositoryWorker({ policy: repositoryPolicy, admission, store: turnLogs.runtime, workspaces, repos: () => listAllowlist(config),
       computerId: computerId(), executor, queue, signal: roomController.signal, mcp: buildCodingMcpConfig(config, CONFIG_DIR, false),
       onApproval: (id, approval, signal, send) => controls.request(id, approval, signal, send),
     }),
@@ -537,20 +569,32 @@ async function main(): Promise<void> {
     batch: id => roomClient.batchQueued(id),
     waiting: scope => roomClient.waitingIn(scope),
     cancel: id => roomClient.cancelQueued(id),
-    models: async provider => {
-      const models = await providers[provider].models();
+    routing: {
+      active: () => repositoryPolicy.active(),
+      transfer: (source, target, initial) => {
+        if (!repositoryPolicy.active()) return undefined;
+        const from = workspaces.resume({ ...source, id: '', prompt: '' });
+        const to = workspaces.resume({ ...target, id: '', prompt: '' });
+        return repositoryPolicy.transfer({ path: source.path, resume: from },
+          { path: target.path, resume: to, provider: initial?.provider });
+      },
+    },
+    models: async (provider, cwd) => {
+      const models = await providers[provider].models({ userPrompt: '', cwd });
       const health = providers[provider].health();
-      if (health.auth === 'login_required' || health.allowance === 'exhausted')
+      if (!health.accountScoped && (health.auth === 'login_required' || health.allowance === 'exhausted'))
         throw new Error(`The ${provider} provider is unavailable. Check its sign-in and usage allowance.`);
       return models;
     },
     executionSettings: (target, initial) => {
       const request = { ...target, id: '', prompt: '', provider: initial?.provider };
       const resume = workspaces.resume(request);
-      const settings = executor.executionSettings({ userPrompt: '', resume, provider: initial?.provider,
+      const settings = executor.executionSettings({ userPrompt: '', cwd: target.path, resume, provider: initial?.provider,
         modelPreferences: workspaces.modelPreferences({ ...request, resume }, effectiveModelLoadouts(config).code[0]!.provider) });
       // "default" and "auto" mean the user's default, so a dispatch record names what they resolve to.
-      const cached = modelCatalog.snapshot(ModelCatalog.key(settings.provider, accountStore.view().routing.defaults[settings.provider]));
+      const session = resume ? decodeSession(resume) : undefined;
+      const selected = accountStore.selection(settings.provider, accountStore.repository(target.path), session && (session.accountId ?? 'current'));
+      const cached = modelCatalog.snapshot(ModelCatalog.key(settings.provider, selected.account.id));
       const first = effectiveModelLoadouts(config).code[0]!;
       if (!resume && !initial?.provider && settings.provenance.model === 'role-default' && first.selection === 'family') {
         const model = cached && latestInFamily(cached.models, first.model);
@@ -579,11 +623,15 @@ async function main(): Promise<void> {
   // Rebinding must succeed before either incoming uploads or the timer can sweep.
   await attachments.reconcile(turnLogs.runtime.attachmentBindings());
   const attachmentRoots = [...config.repos.map((repo) => repo.path), ...config.repoRoots, join(CONFIG_DIR, 'worktrees')];
+  let initialized = false;
+  let relayStatus: RelayStatus = 'initializing';
   const chatServer = createChatServer({
+    relayStatus: () => initialized ? relayStatus : 'initializing',
     developmentMaintenance: development,
     attachments: { store: attachments, computerId: computerId(), roots: attachmentRoots, retained: retainedRequest,
       account: accountHash, sessions: attachmentSessions },
     agents,
+    checkpoint: { store: turnLogs.runtime, editor },
     memoryContext: query => recall.memoryContext(query),
     recall,
     recallContext: query => recallContext(recall, query),
@@ -644,9 +692,6 @@ async function main(): Promise<void> {
     providerRoles: providerRoles(effectiveModelLoadouts(config), movedJobs),
     speech: speech.view(),
   });
-  const videos = new VideoStore(join(CONFIG_DIR, 'videos', accountHash), {
-    inUse: id => attachmentInUse(turnLogs.runtime, id),
-  });
   const attachmentCleanup = startAttachmentCleanup({ attachments, videos });
   const roomClient = startRoomClient({
     computerId: pairedComputerId,
@@ -658,6 +703,7 @@ async function main(): Promise<void> {
     recall: query => recallContext(recall, query),
     admission,
     updateReadiness: { managed: !!managed,
+      status: state => { relayStatus = state; },
       version: managedVersion ?? JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')).version,
       changed: (ready, capabilities) => { managed?.relayChanged(ready, capabilities); development?.relayChanged(ready); } },
     videos,
@@ -676,6 +722,12 @@ async function main(): Promise<void> {
         ...(session?.provider === provider ? { accountId: session.accountId ?? 'current' } : {}) });
     },
     usage: (provider) => providers[provider].usage(),
+    accountUsage: query => accountUsage({
+      store: accountStore, workspaces, driver: nativeAccountDriver(),
+      signingIn: (provider, id) => accountService.signingIn(provider, id),
+      tokenOnly: id => !!(id === 'current' ? config.oauthToken : claudeToken.get(id)),
+      read: (provider, accountId, verifyCodex) => providers[provider].usage({ accountId, verifyCodex }),
+    }, query),
     mcpStatus: (provider, context) => providers[provider].mcpStatus({
       ...commandContext(context, config), mcp: context ? codingMcp : mcp,
     }),
@@ -687,7 +739,8 @@ async function main(): Promise<void> {
         name: 'review', description: 'Read-only review without a workspace checkpoint', argumentHint: '[instructions]', acceptsArguments: true, startsConversation: true,
       }] : commands;
     },
-    providerAccounts: command => accountService.command(command),
+    providerAccounts: command => accountService.command(command, scopes =>
+      workspaceAccountRoutes(scopes, accountStore, workspaces, listAllowlist(config))),
     providerHealth: () => ({
       claude: providers.claude.health(),
       codex: providers.codex.health(),
@@ -708,12 +761,25 @@ async function main(): Promise<void> {
     queue,
     // Evaluate repository setup per turn so a first folder scan can enable coding live.
     progressChecks,
+    codeOrigin: request => {
+      agents.checkRouting(request);
+      return codeOrigin(request);
+    },
     codeHandler: async (request, ctx) => {
       if (!config.repos.length && !config.repoRoots.length) {
         ctx.send({ type: 'error', requestId: request.id, message: 'Coding is not enabled on this daemon yet.' });
         return;
       }
-      await repositoryRequests.validate({ ...request, kind: 'code' });
+      const code = { ...request, kind: 'code' as const };
+      const origin = codeOrigin(code);
+      const queued = turnLogs.runtime.get<{ origin?: string }>('queue', request.id);
+      if (origin && (!queued || queued.origin === origin))
+        turnLogs.runtime.set('code-run-origin', request.id, origin);
+      const checkWorkspace = (path: string) => {
+        agents.checkRouting(code);
+        return repositoryPolicy.check(path, queued ? queued.origin : origin, request);
+      };
+      await repositoryRequests.validate(code);
       await taskAgentRunner.begin(request);
       const initial = await agents.prepareExecution({ ...request, kind: 'code' });
       if (initial) workspaces.initializeAgentSettings(request, initial);
@@ -721,12 +787,15 @@ async function main(): Promise<void> {
       const linkedReply = agents.isReply({ ...request, kind: 'code' });
       const followUpsLeft = agents.followUpsLeft({ ...request, kind: 'code' });
       return runCodeTurn({ ...request, linkedResult, linkedReply, followUpsLeft }, {
+        orchestrationMode: !request.scheduledTaskId && !request.teamRequest && (request.workerId || request.mode === 'in-place')
+          ? workspaces.orchestration.view(request).mode : undefined,
         taskRunsComputer: computerId(),
         agentSourceId: () => agents.sourceFor(request),
         onExecutionSettings: request.agentMessage ? report => agents.recordExecution({ ...request, kind: 'code' }, report) : undefined,
         recall: (query, repoId) => recallContext(recall, query, repoId ? codeRecallRepository(query, repoId) : undefined),
         memoryContext: query => recall.memoryContext(query),
         progress: progressChecks,
+        checkWorkspace,
         uploadedFileContext: ids => attachments.context(ids),
         onAttachment: async attachment => { await attachments.bind([attachment.id], request.id); },
         videoContext: (ids, signal) => videoContext(videos, ids, speech, signal),
@@ -928,6 +997,7 @@ async function main(): Promise<void> {
   managed?.initialize(cleanup);
   if (managed) stopWatchingPairing = watchManagedPairing(CONFIG_PATH, config, () => { void shutdown(); });
   development?.initialize();
+  initialized = true;
 }
 
 main().catch((err) => {
