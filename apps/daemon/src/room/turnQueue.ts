@@ -9,6 +9,7 @@ import { join } from 'node:path';
 import { uuidv7 } from 'uuidv7';
 import { HarnessRequestSchema, type ChatAttachment, type FileUploadMetadata, type HarnessRequest } from '@lucidity/shared';
 import type { TurnLogStore } from '../turnLog.js';
+import type { CodeOrigin } from '../coding/codeOrigin.js';
 import { LaneQueue } from '../queue.js';
 import type { WorkAdmission } from '../updates/admission.js';
 
@@ -65,7 +66,7 @@ export class DurableTurnQueue {
       sendRaw: (frame: unknown) => void;
       /** Keep accepted work queued and cancellable while startup prerequisites settle. */
       ready?: (request: Request) => boolean;
-      codeOrigin?: (request: Extract<Request, { kind: 'code' }>) => string | undefined;
+      codeOrigin?: CodeOrigin;
       execute: (request: Request) => Promise<void>;
       steer?: (targetId: string, prompt: string, images?: Request['images']) => Promise<void>;
     },
@@ -294,7 +295,7 @@ export class DurableTurnQueue {
           'The preceding turn does not belong to this conversation. Refresh it before sending again.',
         );
     }
-    const origin = request.kind === 'code' ? this.deps.codeOrigin?.(request) : undefined;
+    const origin = request.kind === 'code' ? this.deps.codeOrigin?.(request, 'enqueue') : undefined;
     const entry: Entry = { request, state: 'queued', origin };
     const accepted = this.deps.logs.runtime.accept(request, entry, uploadedImages, uploadedFiles, attachments);
     this.entries.set(request.id, entry);
@@ -306,7 +307,7 @@ export class DurableTurnQueue {
 
   private checkOrigin(entry: Entry, resume = entry.request.resume) {
     if (entry.request.kind !== 'code') return;
-    const origin = this.deps.codeOrigin?.({ ...entry.request, resume });
+    const origin = this.deps.codeOrigin?.({ ...entry.request, resume }, entry.state === 'running' ? 'running' : undefined);
     if (origin && origin !== entry.origin)
       throw new Error('The queued repository changed or could not be verified. Review the Git origin before resending.');
     return origin;

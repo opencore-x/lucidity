@@ -13,6 +13,7 @@ import { publishDurably } from './durablePublish.js';
 import { CodingActivityTracker } from './codingActivity.js';
 import { computerId, computerRuntime } from './computer.js';
 import { DurableTurnQueue } from './turnQueue.js';
+import type { CodeOrigin } from '../coding/codeOrigin.js';
 import { WorkPausedError, type WorkAdmission } from '../updates/admission.js';
 import { STEER_UNAVAILABLE, type AgentControls } from '../agentControls.js';
 import type { AgentProvider, ExecutorModel } from '@lucidity/runtime';
@@ -1169,7 +1170,7 @@ export type RelayStatus = 'initializing' | 'connecting' | 'registering' | 'ready
   | 'authentication' | 'compatibility' | 'registration_failed' | 'network' | 'stopped';
 
 export interface RoomClientOptions {
-  codeOrigin?: (request: import('@lucidity/shared').CodeRequest) => string | undefined;
+  codeOrigin?: CodeOrigin;
   modelLoadouts?: boolean;
   workspaceIO?: (command: WorkspaceIOCommand) => Promise<unknown>;
   memoryContext?: (query?: string) => Promise<string | undefined>;

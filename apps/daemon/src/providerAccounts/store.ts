@@ -175,8 +175,8 @@ export class ProviderAccountStore {
       throw new AccountPolicyError('This account can only run in its exclusive organization.');
     return { account: this.get(provider, id), restricted: rules.length > 0 };
   }
-  repository(cwd?: string) {
-    if (!cwd || !this.data.routing.rules.length) return undefined;
+  repository(cwd?: string, options?: { requireRemote: true }) {
+    if (!cwd || (!options?.requireRemote && !this.data.routing.rules.length)) return undefined;
     let root: string;
     try { root = execFileSync('git', ['-C', cwd, 'rev-parse', '--show-toplevel'], { encoding: 'utf8', timeout: 3000, stdio: ['ignore', 'pipe', 'pipe'] }).trim(); }
     catch (error) {
@@ -184,7 +184,7 @@ export class ProviderAccountStore {
       throw new AccountPolicyError('Cannot identify this working directory for account routing. Choose a repository with a configured Git remote.'); }
     try {
       const remote = execFileSync('git', ['-C', root, 'remote', 'get-url', '--all', 'origin'], { encoding: 'utf8', timeout: 3000, stdio: ['ignore', 'pipe', 'ignore'] }).trim();
-      return repositoryFromOrigin(remote, this.data.routing.rules.some(rule => rule.exclusive));
+      return repositoryFromOrigin(remote, options?.requireRemote || this.data.routing.rules.some(rule => rule.exclusive));
     } catch { throw new AccountPolicyError('Cannot identify this repository’s origin for account routing. Configure its Git remote before continuing.'); }
   }
   private patch(provider: Provider, id: string, patch: Partial<AccountRecord>) {

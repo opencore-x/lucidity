@@ -18,6 +18,7 @@ import { AttachmentStore } from './attachments/store.js';
 import { attachmentInUse, startAttachmentCleanup } from './attachments/cleanup.js';
 import { AttachmentSessions } from './attachments/sessions.js';
 import { RepositoryPolicy } from './coding/repositoryPolicy.js';
+import { createCodeOrigin } from './coding/codeOrigin.js';
 import { AgentMessages } from './coding/agentMessages.js';
 import { RepositoryRequestWorker } from './coding/repositoryRequests.js';
 import { TaskAgentRunner } from './coding/taskAgentRuns.js';
@@ -361,19 +362,9 @@ async function main(): Promise<void> {
   const pairedComputerId = computerId();
   const workspaces = new WorkspaceRegistry(turnLogs.runtime, () => listAllowlist(config), undefined,
     new WorkspaceOverviews(turnLogs.runtime), { computerId: pairedComputerId, accountKey: accountHash });
-  const codeOrigin = (request: import('@lucidity/shared').CodeRequest) => {
-    if (!repositoryPolicy.active()) return undefined;
-    const root = resolveRepo(request.repoId, listAllowlist(config))?.root;
-    const resume = workspaces.resume(request);
-    const previous = request.handoff ? workspaces.resume({ ...request, handoff: undefined, provider: undefined }) : undefined;
-    const provider = request.provider ?? (resume ? undefined : effectiveModelLoadouts(config).code[0]!.provider);
-    const route = { provider, resume: previous ?? resume, handoff: request.handoff };
-    if (request.recoveryOf) {
-      const expected = turnLogs.runtime.get<string>('code-run-origin', request.recoveryOf);
-      return repositoryPolicy.check(root, expected, route);
-    }
-    return repositoryPolicy.origin(root, route);
-  };
+  const codeOrigin = createCodeOrigin({ accounts: accountStore, policy: repositoryPolicy,
+    workspaces, runtime: turnLogs.runtime, repos: () => listAllowlist(config),
+    defaultProvider: () => effectiveModelLoadouts(config).code[0]!.provider });
   const recall = createPrivateRecall(config, turnLogs.runtime, workspaces, computerId());
   const editor = new WorkspaceEditor({ directory: join(CONFIG_DIR, 'editor'), registry: workspaces,
     store: turnLogs.runtime, lanes: queue, admission, allowInPlace: () => config.allowInPlace });
@@ -761,9 +752,9 @@ async function main(): Promise<void> {
     queue,
     // Evaluate repository setup per turn so a first folder scan can enable coding live.
     progressChecks,
-    codeOrigin: request => {
+    codeOrigin: (request, phase) => {
       agents.checkRouting(request);
-      return codeOrigin(request);
+      return codeOrigin(request, phase);
     },
     codeHandler: async (request, ctx) => {
       if (!config.repos.length && !config.repoRoots.length) {
