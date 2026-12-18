@@ -554,6 +554,32 @@ test('steering attachments read with the owning parent turn', () => {
   assert.equal(correction?.attachmentRequestId, first);
 });
 
+test('queued steering keeps its file bound to the original queued request', () => {
+  const attachment = { id: '01900000-0000-7000-8000-000000000088', name: 'screen.jpg', mediaType: 'image/jpeg', size: 5, sha256: 'a'.repeat(64), origin: 'upload' as const };
+  const target = run([{ seq: 1, type: 'delta', text: 'Reviewing' }]);
+  const queued = { ...run([
+    { seq: 1, type: 'accepted', attachments: [attachment] },
+    { seq: 2, type: 'queue_state', state: 'queued' },
+  ]), requestId: second };
+  const correction = { id: second, prompt: 'Use this screenshot', afterSeq: 1 };
+  const promoted = mergeRun(queued, { ...queued, frames: [{ seq: 3, type: 'cancelled', queueAction: 'steer' }], terminated: true });
+  const versions: [ConversationRun, NonNullable<ConversationRun['steering']>[number]][] = [
+    [queued, { ...correction, fromQueue: true as const }],
+    [promoted, { ...correction, attachments: [attachment] }],
+    [mergeRun(promoted, queued), { ...correction, attachments: [{ ...attachment, deleted: true as const }] }],
+  ];
+  for (const [source, instruction] of versions) {
+    const view = conversationView('work', [{ ...target, steering: [instruction] }, source]);
+    const message = view.messages.find(item => item.id === `${second}:user`)!;
+    assert.equal(message.attachmentRequestId, second);
+    assert.deepEqual(message.attachments?.[0], instruction.attachments?.[0] ?? attachment);
+    assert.equal(view.messages.filter(item => item.id === message.id).length, 1);
+  }
+  const partial = conversationView('work', [{ ...target, steering: [{ ...correction, attachments: [attachment] }] }]);
+  assert.equal(partial.messages.find(item => item.id === `${second}:user`)?.attachmentRequestId, first,
+    'without queue evidence the client does not guess a different owner');
+});
+
 test('stale snapshots cannot resurrect incoming, generated or steering attachment tombstones', () => {
   const attachment = { id: '01900000-0000-7000-8000-000000000088', name: 'file.txt', mediaType: 'text/plain', size: 3, sha256: 'a'.repeat(64), origin: 'upload' as const };
   const old = { requestId: first, prompt: 'Look', attachments: [attachment], terminated: true,
