@@ -119,7 +119,8 @@ and keep the sender, outcome, and time above the disclosure. Compact a generated
 continuation only when its saved provenance and envelope agree. Keep a person's
 actual next action visible. When a receipt is replayed, fold it in the transcript
 only if its handoff ID and payload match. Independent requests can return identical
-text.
+text. On iPhone, place the avatar, name, and robot attribution above the bordered
+body. An attribution-only continuation needs no bordered container.
 
 ## Match parsed Markdown blocks to native renderers
 
