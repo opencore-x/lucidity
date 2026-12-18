@@ -396,7 +396,7 @@ export class AgentMessages {
         ...(code?.files?.length || code?.uploadedFiles?.length ? { hasFiles: true } : {}) };
     });
     return { conversationId: source.conversationId, count: requests.length, batch, messages,
-      coverage: 'Messages waiting behind your running turn in this conversation only, oldest first, up to 20, each up to 4000 characters. ' +
+      coverage: 'Messages waiting behind your running turn in this conversation only, in queue order, up to 20, each up to 4000 characters. ' +
         'Messages that already ran or were steered into a turn are not listed. Queued messages run as their own turns; reading them does not start, steer or remove anything.' };
   }
 

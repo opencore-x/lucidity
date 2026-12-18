@@ -131,6 +131,7 @@ export type ComputerFeature =
   | 'repository-requests'
   | 'repository-request-images'
   | 'queue-control'
+  | 'queue-reorder'
   | 'queue-draft'
   | 'day-plan'
   | 'ask'

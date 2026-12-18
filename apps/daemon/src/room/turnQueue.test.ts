@@ -1104,3 +1104,172 @@ test('promotion checks the receipt of a worker started outside the queue', async
     assert.ok(q.owns(b.id));
   } finally { f.close(); }
 });
+
+test('reorder rewires execution behind the active turn without mutating Fast retries or drafts', async () => {
+  const f = fixture(), gate = deferred();
+  try {
+    const q = f.create(async () => assert.fail('Fast mismatch'));
+    const a = request(), b = request(a.id), c = request(b.id), d = request(c.id);
+    d.fastMode = { provider: 'claude', model: 'fixture' };
+    d.images = [{ mediaType: 'image/png', dataBase64: 'aGVsbG8=' }];
+    f.gates.set(a.id, gate);
+    for (const turn of [a, b, c, d]) q.enqueue(turn);
+    await until(() => f.calls.length === 1);
+    await q.control(b.id, 'pause');
+    q.reorder(d.id, [b.id, c.id, d.id], b.id);
+    assert.equal(q.runningBeside(d.id), a.id);
+    assert.deepEqual(q.waitingIn(a).requests.map(item => item.request.id), [d.id, b.id, c.id]);
+    assert.deepEqual(q.draft(d.id), { text: d.prompt, images: d.images });
+    assert.equal(f.logs.read(d.id).frames.at(-1)?.paused, true);
+    assert.deepEqual(q.batchFor(d.id), { on: true, mode: 'auto' });
+    q.enqueue(d);
+    assert.throws(() => q.enqueue({ ...d, fastMode: undefined }), /another message/);
+    await assert.rejects(q.control(d.id, 'steer', a.id), /different Fast/);
+    await q.control(b.id, 'cancel');
+    gate.resolve();
+    await until(() => f.logs.read(a.id).terminated);
+    assert.equal(f.calls.length, 1);
+    await q.control(c.id, 'resume');
+    await until(() => f.markers.length === 1);
+    assert.deepEqual(f.calls.map(item => item.id), [a.id, d.id, c.id]);
+    assert.deepEqual(f.calls[1]?.fastMode, d.fastMode);
+    assert.deepEqual(f.calls[1]?.images, d.images);
+    assert.deepEqual([...f.calls, ...f.markers].map(item => item.resume),
+      [undefined, `session-${a.id}`, `session-${d.id}`, `session-${c.id}`]);
+  } finally { gate.resolve(); f.close(); }
+});
+
+test('repeated moves survive restart, preserve the original session and leave other lanes alone', async () => {
+  const admission = new WorkAdmission(), f = fixture(admission);
+  try {
+    const q = f.create(), a = request(), b = request(a.id), c = request(b.id);
+    a.resume = 'original';
+    const other = { ...request(), workerId: uuidv7() };
+    q.enqueue(a);
+    await q.control(a.id, 'batch-off');
+    for (const turn of [other, b, c]) q.enqueue(turn);
+    q.reorder(a.id, [a.id, b.id, c.id]);
+    q.reorder(c.id, [b.id, c.id, a.id], b.id);
+    q.stop();
+    const restored = f.create();
+    restored.enqueue(a);
+    assert.deepEqual(restored.waitingIn(a).requests.map(item => item.request.id), [c.id, b.id, a.id]);
+    assert.deepEqual(restored.waitingIn(other).requests.map(item => item.request.id), [other.id]);
+    const key = JSON.stringify(['code', 'repo', 'worktree']);
+    assert.equal(f.logs.runtime.lastCommand(key), a.id);
+    assert.deepEqual(f.logs.runtime.commands(key).map(item => item.request.id), [c.id, b.id, a.id]);
+    assert.deepEqual(restored.batchFor(a.id), { on: false, mode: 'off' });
+    admission.resume();
+    await until(() => f.logs.read(a.id).terminated && f.logs.read(other.id).terminated);
+    const turns = f.calls.filter(item => !item.workerId);
+    assert.deepEqual(turns.map(item => item.id), [c.id, b.id, a.id]);
+    assert.deepEqual(turns.map(item => item.resume), ['original', `session-${c.id}`, `session-${b.id}`]);
+    assert.equal(f.logs.runtime.latestSession(key), `session-${a.id}`);
+  } finally { f.close(); }
+});
+
+test('reorder supersedes an already scheduled lane callback and rejects stale or cross-lane commands', async () => {
+  const lanes = new LaneQueue(), gate = deferred();
+  const occupied = lanes.run('room:code:repo', () => gate.promise);
+  const f = fixture(undefined, lanes);
+  try {
+    const q = f.create(), a = request(), b = request(), c = { ...request(), workerId: uuidv7() };
+    for (const turn of [a, b, c]) q.enqueue(turn);
+    await new Promise(resolve => setImmediate(resolve));
+    for (const ids of [[a.id], [b.id, a.id], [a.id, c.id], [a.id, a.id], [a.id, b.id, c.id]])
+      assert.throws(() => q.reorder(a.id, ids));
+    assert.throws(() => q.reorder(a.id, [a.id, b.id], c.id));
+    assert.throws(() => q.reorder(a.id, [a.id, b.id], a.id));
+    assert.throws(() => q.reorder(c.id, [a.id, b.id]));
+    q.reorder(a.id, [a.id, b.id]);
+    assert.throws(() => q.reorder(a.id, [a.id, b.id]));
+    gate.resolve();
+    await occupied;
+    await until(() => f.logs.read(a.id).terminated);
+    assert.deepEqual(f.calls.filter(item => !item.workerId).map(item => item.id), [b.id, a.id]);
+  } finally { gate.resolve(); f.close(); }
+});
+
+test('a changed origin, denied account or in-flight steer leaves every queue slot untouched', async () => {
+  let origin = 'github.com/example/app', denied = '';
+  const gate = deferred(), steering = deferred();
+  const f = fixture(undefined, undefined, turn => {
+    if (turn.id === denied) throw new Error('Account mismatch');
+    return origin;
+  });
+  try {
+    const q = f.create(() => steering.promise), a = request(), b = request(a.id), c = request(b.id);
+    f.gates.set(a.id, gate);
+    for (const turn of [a, b, c]) q.enqueue(turn);
+    await until(() => f.calls.length === 1);
+    const move = () => q.reorder(b.id, [b.id, c.id]);
+    const seq = f.logs.read(c.id).maxSeq;
+    assert.throws(() => q.reorder(a.id, [a.id, b.id, c.id]));
+    origin = 'github.com/another/app';
+    assert.throws(move, /repository changed/);
+    origin = 'github.com/example/app';
+    for (denied of [a.id, b.id, c.id]) assert.throws(move, /Account mismatch/);
+    denied = '';
+    const pending = q.control(b.id, 'steer', a.id);
+    assert.throws(move);
+    assert.equal(f.logs.read(c.id).maxSeq, seq);
+    steering.resolve();
+    await pending;
+    gate.resolve();
+    await until(() => f.logs.read(c.id).terminated);
+  } finally { gate.resolve(); steering.resolve(); f.close(); }
+});
+
+test('interrupted dependencies block moves before and after recovery places them on hold', async () => {
+  const f = fixture();
+  try {
+    const a = request(), b = request(a.id), c = request(b.id);
+    f.logs.runtime.accept(a, { request: a, state: 'running' });
+    const q = f.create();
+    q.enqueue(b); q.enqueue(c);
+    const move = () => q.reorder(b.id, [b.id, c.id]);
+    assert.throws(move, /preceding turn/);
+    await until(() => f.logs.read(c.id).frames.at(-1)?.blockedBy === a.id);
+    assert.throws(move);
+    assert.deepEqual(q.waitingIn(a).requests.map(item => item.state), ['held', 'held']);
+    assert.equal(f.calls.length, 0);
+  } finally { f.close(); }
+});
+
+test('reorder never swaps independent sessions or crosses checkout modes on a shared lane', () => {
+  const f = fixture(new WorkAdmission());
+  try {
+    const q = f.create(), a = request(), b = request();
+    q.enqueue({ ...a, resume: 'first' });
+    q.enqueue({ ...b, resume: 'other' });
+    assert.throws(() => q.reorder(a.id, [a.id, b.id]), /different sessions/);
+    q.enqueue({ ...request(), mode: 'in-place' });
+    assert.throws(() => q.reorder(a.id, [a.id, b.id]), /cannot be reordered/);
+  } finally { f.close(); }
+});
+
+test('a failed commit rolls back links, positions, history, and notifications together', t => {
+  const f = fixture(new WorkAdmission());
+  try {
+    const q = f.create(), a = request(), b = request(a.id), runtime = f.logs.runtime;
+    q.enqueue(a); q.enqueue(b);
+    const before = runtime.commands(JSON.stringify(['code', 'repo', 'worktree']));
+    const records = runtime.list('queue');
+    const notified: string[] = [];
+    runtime.subscribe(b.id, () => notified.push(b.id));
+    const transaction = runtime.transaction.bind(runtime);
+    t.mock.method(runtime, 'transaction', (action: () => unknown) => transaction(() => {
+      action();
+      throw new Error('commit failed');
+    }), { times: 1 });
+    f.received.length = 0;
+    assert.throws(() => q.reorder(a.id, [a.id, b.id]), /commit failed/);
+    assert.deepEqual(q.waitingIn(a).requests.map(item => item.request.id), [a.id, b.id]);
+    assert.deepEqual(runtime.commands(JSON.stringify(['code', 'repo', 'worktree'])), before);
+    assert.deepEqual(runtime.list('queue'), records);
+    assert.deepEqual(notified, []);
+    assert.deepEqual(f.received, []);
+    q.reorder(a.id, [a.id, b.id]);
+    assert.deepEqual(notified, [b.id]);
+  } finally { f.close(); }
+});

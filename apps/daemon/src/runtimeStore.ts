@@ -239,6 +239,44 @@ export class RuntimeStore {
     return receipt;
   }
 
+  /** Reassign only the waiting slots. Queue reconstruction reads records in row order,
+   * while history, the next follow-up and session recovery use the corresponding runs.
+   * Keep the original command and all attachments keyed by ID for exact retries. */
+  reorderQueue(conversation: string, expected: string[],
+    moves: { id: string; entry: unknown; event: Record<string, unknown> }[], onCommit: () => void) {
+    const frames = this.transaction(() => {
+      const slots: { id: string; runSlot: number; queueSlot: number }[] = this.db.prepare(`
+        SELECT r.id, r.rowid AS runSlot, q.rowid AS queueSlot FROM runs r
+        JOIN records q ON q.bucket='queue' AND q.id=r.id
+        WHERE r.conversation=? AND r.terminal IS NULL AND r.state='queued'
+        ORDER BY q.rowid`).all(conversation);
+      const ids = new Set(moves.map(move => move.id));
+      if (slots.length !== expected.length || moves.length !== slots.length || ids.size !== slots.length ||
+          slots.some((slot, index) => slot.id !== expected[index] || !ids.has(slot.id)))
+        throw new Error('The waiting queue changed. Refresh it before reordering.');
+
+      // SQLite assigns positive rowids. Park the selected rows at negative IDs
+      // within this transaction so no permutation can collide with an occupied slot.
+      const parkRun = this.db.prepare('UPDATE runs SET rowid=-rowid WHERE id=?');
+      const parkEntry = this.db.prepare("UPDATE records SET rowid=-rowid WHERE bucket='queue' AND id=?");
+      for (const id of expected) {
+        parkRun.run(id);
+        parkEntry.run(id);
+      }
+      const placeRun = this.db.prepare('UPDATE runs SET rowid=? WHERE id=?');
+      const placeEntry = this.db.prepare("UPDATE records SET rowid=?,value=? WHERE bucket='queue' AND id=?");
+      return moves.map(({ id, entry, event }, index) => {
+        const slot = slots[index]!;
+        placeRun.run(slot.runSlot, id);
+        placeEntry.run(slot.queueSlot, JSON.stringify(entry), id);
+        return this.appendInside(id, { ...event, requestId: id });
+      });
+    });
+    onCommit();
+    for (const { id } of moves) this.changes.emit(id);
+    return frames;
+  }
+
   private appendInside(id: string, event: Record<string, unknown>): TurnFrame {
     this.db.prepare('INSERT OR IGNORE INTO runs (id,updated) VALUES (?,?)').run(id, Date.now());
     const run = this.db.prepare('SELECT cursor, terminal FROM runs WHERE id=?').get(id);
