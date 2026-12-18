@@ -11,7 +11,10 @@ import { discoverProfiles } from './discover.js';
 type Provider = ProviderAccount['provider'];
 type Login = ProviderAccountsView['logins'][number];
 type LoginMethod = NonNullable<Login['method']>;
-class AccountSignInRequired extends AccountPolicyError {}
+// Confirmed sign-out can still use fallback when the account route allows it.
+class AccountSignInRequired extends AccountPolicyError {
+  override name = 'AccountSignInRequired';
+}
 /** Lets a driver receive keystrokes for an interactive sign-in, such as a pasted browser code. */
 export interface LoginIO {
   onInput(write: (data: string) => void): void;
@@ -88,7 +91,7 @@ export class ProviderAccountService {
       signal?.throwIfAborted();
       this.store.unavailable(provider, id, error instanceof AccountPolicyError ? 'sign-in-needed' : 'unknown');
       if (error instanceof AccountPolicyError) throw error;
-      throw new AccountPolicyError('Could not verify this account. Check sign-in in AI providers before continuing.');
+      throw new AccountPolicyError('Could not verify this account. Retry verification in AI providers.');
     } finally {
       if (id === 'current') {
         this.inspected.delete(provider);

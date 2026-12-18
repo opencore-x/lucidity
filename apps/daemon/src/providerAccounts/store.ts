@@ -27,7 +27,10 @@ export function matchesIdentity(account: AccountRecord, identity: VerifiedIdenti
   return !account.identityKey || account.identityKey === identity.key ||
     (!account.workspaceId && account.identityKey === identity.displayKey);
 }
-export class AccountPolicyError extends Error {}
+// The runtime recognizes policy failures by name without importing the daemon.
+export class AccountPolicyError extends Error {
+  override name = 'AccountPolicyError';
+}
 
 export class ProviderAccountStore {
   private listeners = new Set<() => void>();
