@@ -477,3 +477,47 @@ test('policy changes during alternate catalog discovery block legacy and loadout
     await assert.rejects(router.run({ userPrompt: 'private', noTools: true }), /routing changed/);
   }
 });
+
+test('Fast must match a supported resolved model on the actual provider, including resume', async () => {
+  const calls: ExecutorRunInput[] = [];
+  let supported: boolean | undefined = true;
+  const executor: AgentExecutor = { name: 'fixture',
+    models: async () => [{ id: 'alias', resolvedId: 'concrete', supportsFastMode: supported, label: 'Model', efforts: [] }],
+    async run(input) { calls.push(input); return { text: 'ok', sessionId: 'native' }; },
+  };
+  const router = new ProviderRouter({ codex: executor, claude: executor }, () => ({ provider: 'claude', model: 'alias' }),
+    { loadout: () => [{ provider: 'claude', selection: 'model', model: 'alias', effort: 'auto' }] });
+  const fastMode = { provider: 'claude', model: 'concrete' } as const;
+  const input = { userPrompt: 'go', fastMode, noTools: true };
+  const { sessionId } = await router.run(input);
+  assert.equal(calls[0]?.model, 'concrete');
+  assert.deepEqual(calls[0]?.fastMode, fastMode);
+  await router.run({ ...input, resume: sessionId });
+  await router.run({ ...input, resume: sessionId, fastMode: undefined });
+  assert.deepEqual(calls[1]?.fastMode, fastMode);
+  assert.equal(calls[2]?.fastMode, undefined);
+  await assert.rejects(router.run({ ...input, resume: encodeSession({ provider: 'codex', model: 'concrete', id: 'x' }) }), /Fast mode/);
+  await assert.rejects(router.run({ ...input, resume: encodeSession({ provider: 'claude', id: 'x' }) }), /Fast mode/);
+  await assert.rejects(router.run({ ...input, fastMode: { ...fastMode, model: 'alias' } }), /Fast mode/);
+  for (supported of [false, undefined]) await assert.rejects(router.run(input), /Fast mode/);
+  delete executor.models;
+  await assert.rejects(router.run(input), /Fast mode/);
+  assert.equal(calls.length, 3);
+});
+
+test('Fast does not retry a failed turn on another model or provider', async () => {
+  const calls: string[] = [];
+  const executor: AgentExecutor = { name: 'fixture',
+    models: async () => ['a', 'b'].map(id => ({ id, label: id, efforts: [], supportsFastMode: true })),
+    async run(input) { calls.push(input.model!); throw new Error('ECONNRESET'); },
+  };
+  for (const loadout of [undefined, (): ModelSlot[] => [
+    { provider: 'codex', model: 'a', selection: 'model', effort: 'auto' },
+    { provider: 'codex', model: 'b', selection: 'model', effort: 'auto' },
+    { provider: 'claude', model: 'a', selection: 'model', effort: 'auto' },
+  ]]) {
+    const router = new ProviderRouter({ codex: executor, claude: executor }, () => ({ provider: 'codex', model: 'a' }), { loadout });
+    await assert.rejects(router.run({ userPrompt: 'go', noTools: true, fastMode: { provider: 'codex', model: 'a' } }), /ECONNRESET/);
+  }
+  assert.deepEqual(calls, ['a', 'a']);
+});

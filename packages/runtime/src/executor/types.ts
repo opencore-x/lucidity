@@ -69,6 +69,8 @@ export interface ExecutorRunInput extends ExecutionGuards {
   outputSchema?: Record<string, unknown>;
   /** Model alias or full id (`--model`). Falls back to the executor default. */
   model?: string;
+  /** Explicit consent for this turn only, bound to the resolved provider and model. */
+  fastMode?: import('@lucidity/shared').CodeRequest['fastMode'];
   /** Reasoning-effort level (`--effort`): `low | medium | high | xhigh | max`.
    *  Falls back to the executor default; unset leaves the CLI's own default. */
   effort?: string;

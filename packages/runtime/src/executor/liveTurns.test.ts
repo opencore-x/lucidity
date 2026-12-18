@@ -89,3 +89,15 @@ for (const finish of ['ready', 'abort', 'close'] as const) test(`starting correc
   } finally { turn.close(); }
   assert.equal(turns.state('starting'), 'not_running');
 });
+
+test('a separate message cannot steer into a Fast turn even before readiness', async () => {
+  const turns = new LiveTurns();
+  const turn = turns.open({ requestId: 'fast', userPrompt: 'go', fastMode: { provider: 'codex', model: 'a' } },
+    async () => assert.fail('unexpected steer'), { waitForReady: true });
+  try {
+    await assert.rejects(turns.steer('fast', 'more'), /Fast turn/);
+    turn.ready();
+    await assert.rejects(turns.steer('fast', 'more'), /Fast turn/);
+    assert.ok(turns.interrupt('fast'));
+  } finally { turn.close(); }
+});
