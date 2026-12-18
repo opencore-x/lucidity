@@ -172,6 +172,8 @@ export class ProviderAccountStore {
       throw new AccountPolicyError('Cannot identify this working directory for account routing. Choose a repository with a configured Git remote.'); }
     try {
       const remote = execFileSync('git', ['-C', root, 'remote', 'get-url', '--all', 'origin'], { encoding: 'utf8', timeout: 3000, stdio: ['ignore', 'pipe', 'ignore'] }).trim();
+      if (this.data.routing.rules.some(rule => rule.exclusive) && !/^(?:https?:\/\/|ssh:\/\/git@|git@[^:]+:)/.test(remote))
+        throw new AccountPolicyError('An exclusive assignment requires a remote Git origin.');
       return providerAccountTarget(remote, 'repository');
     } catch { throw new AccountPolicyError('Cannot identify this repository’s origin for account routing. Configure its Git remote before continuing.'); }
   }

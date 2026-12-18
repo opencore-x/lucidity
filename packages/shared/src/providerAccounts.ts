@@ -85,9 +85,11 @@ export function assignProviderAccount(view: ProviderAccountsView, input: Provide
 export function providerAccountTarget(value: string, scope: ProviderAccountRule['scope']): string {
   const raw = value.trim().replace(/^git@([^:]+):/, '$1/').replace(/^ssh:\/\/git@/, '').replace(/^https?:\/\//, '').replace(/\/$/, '').replace(/\.git$/, '');
   const parts = raw.split('/');
+  // A fully qualified DNS name with a trailing dot addresses the same Git host.
+  parts[0] = parts[0]!.replace(/\.$/, '');
   if (parts.length !== (scope === 'organization' ? 2 : 3) ||
-    !/^[a-z0-9.-]+\.[a-z0-9.-]+$/i.test(parts[0]!) ||
+    !parts[0].includes('.') || parts[0].split('.').some(segment => !/^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$/i.test(segment)) ||
     parts.some(part => !/^[a-z0-9_.-]+$/i.test(part) || part === '.' || part === '..'))
     throw new Error(scope === 'organization' ? 'Use a Git host and organization, such as github.com/acme.' : 'Use a Git host, organization and repository, such as github.com/acme/app.');
-  return raw.toLowerCase();
+  return parts.join('/').toLowerCase();
 }

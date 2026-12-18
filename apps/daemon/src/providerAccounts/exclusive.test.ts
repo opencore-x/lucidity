@@ -82,6 +82,10 @@ test('linked worktrees follow the actual origin and reject ambiguous or missing 
   git('-C', repo, 'worktree', 'add', '--detach', linked);
   git('-C', repo, 'remote', 'add', 'origin', 'git@github.com:FlowBI/new.git');
   assert.equal(store.selection('codex', store.repository(linked)).account.id, work.id);
+  git('-C', repo, 'remote', 'set-url', 'origin', 'https://github.com./FlowBI/new.git');
+  assert.throws(() => store.selection('claude', store.repository(linked)), /exclusive/);
+  git('-C', repo, 'remote', 'set-url', 'origin', 'github.com/FlowBI/new.git');
+  assert.throws(() => store.repository(linked), /origin/);
   git('-C', repo, 'remote', 'set-url', 'origin', 'https://github.com/other/app');
   assert.throws(() => store.selection('codex', store.repository(linked), work.id), /only run/);
   git('-C', repo, 'remote', 'set-url', '--add', 'origin', 'https://github.com/flowbi/app');
