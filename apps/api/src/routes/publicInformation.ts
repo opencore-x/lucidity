@@ -52,6 +52,18 @@ const pages = {
 const router = new Hono();
 // Explicit filenames keep internal templates, scripts and source maps private.
 const websiteAssets = {
+  'ScanSearch.svg': 'image/svg+xml',
+  'PanelLeft.svg': 'image/svg+xml',
+  'PanelRight.svg': 'image/svg+xml',
+  'Bot.svg': 'image/svg+xml',
+  'Hammer.svg': 'image/svg+xml',
+  'Pause.svg': 'image/svg+xml',
+  'ChevronDown.svg': 'image/svg+xml',
+  'ChevronDown1.svg': 'image/svg+xml',
+  'ChartNoAxesColumn.svg': 'image/svg+xml',
+  'Plug.svg': 'image/svg+xml',
+  'Square.svg': 'image/svg+xml',
+  'ArrowUp.svg': 'image/svg+xml',
   'desktop-app.png': 'image/png',
   'lucidity-mark-chalk.svg': 'image/svg+xml',
   'lucidity-wordmark-chalk.svg': 'image/svg+xml',

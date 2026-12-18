@@ -107,6 +107,9 @@ test('production homepage serves the approved assets and a real signup without p
   const response = await router.request('https://lucidity.build/about');
   const html = await response.text();
   assert.match(html, /Plan the work\./);
+  assert.match(html, /Lead a team of agents\./);
+  assert.match(html, /ENTERPRISE[^<]*UPCOMING<\/p>\s*<h2>Account Lock<\/h2>/);
+  assert.doesNotMatch(html, /Steer or queue/i);
   assert.match(html, /Build with context\./);
   assert.match(html, /fetch\('\/early-preview'/);
   assert.match(html, /rel="canonical" href="https:\/\/lucidity.build\/"/);
