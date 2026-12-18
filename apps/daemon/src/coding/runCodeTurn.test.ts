@@ -1401,6 +1401,7 @@ test('the active role follows a resumed session without adding a turn ID to its 
     const first = await turn('orchestrator');
     assert.match(first.prompt, /"do it here" overrides delegation/);
     assert.match(first.prompt, /checkpoint_worker/);
+    assert.match(first.prompt, /taskId and projectId in send_agent_message\.context/);
     const direct = await turn('direct');
     assert.match(direct.prompt, /Direct Agent mode/);
     assert.doesNotMatch(direct.prompt, /Delegate UI|checkpoint_worker/);
