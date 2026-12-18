@@ -234,7 +234,7 @@ test('agent requests offer a read-only viewer even without queue editing permiss
   }
 });
 
-test('the grip precedes Edit and requires a controllable, fully confirmed queue', () => {
+test('the grip follows Send and requires a controllable, fully confirmed queue', () => {
   const queue = [0, 1].map(queuePosition => ({ id: '01900000-0000-7000-8000-00000000000' + queuePosition, text: 'Next', queuePosition }));
   const render = (changes: Partial<Workspace>) => renderToStaticMarkup(createElement(QueuedMessages, {
     workspace: { id: 'fixture', name: 'Main', path: '', repoPath: '', branch: 'dev', baseBranch: '', baseSha: '',
@@ -245,7 +245,7 @@ test('the grip precedes Edit and requires a controllable, fully confirmed queue'
   const enabled = render({});
   const disabled = /<button(?=[^>]*aria-label="Reorder queued message")(?=[^>]*disabled)[^>]*>/;
   assert.match(enabled, /aria-label="Reorder queued message"/);
-  assert.ok(enabled.indexOf('Reorder queued message') < enabled.indexOf('Edit queued message'));
+  assert.ok(enabled.indexOf('Send to current turn') < enabled.indexOf('Reorder queued message'));
   assert.doesNotMatch(enabled, disabled);
   for (const state of [{ writable: false }, { queueBlocked: true }, { queueChecking: true }, { reviewRequestId: 'review' },
     { canReorderQueue: false }, { queue: queue.slice(1) }, { queue: [queue[0], { ...queue[1], pending: true }] },
