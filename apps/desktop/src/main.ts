@@ -167,6 +167,7 @@ const rendererMethods = new Set([
   'steer',
   'stop',
   'approve',
+  'reorderQueued',
   'setQueuePaused',
   'setBatchMode',
   'dropQueued',

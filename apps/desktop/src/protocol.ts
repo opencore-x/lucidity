@@ -80,7 +80,13 @@ export interface Message {
   /** A failed provider turn's meaning and original text, for its hint and Details. */
   failure?: { kind?: import('@lucidity/shared').ProviderErrorKind; detail?: string };
 }
+export interface QueueMove {
+  targetId: string;
+  expectedOrder: string[];
+  beforeId?: string;
+}
 export interface QueuedPrompt {
+  queuePosition?: number;
   at?: number;
   delivery?: Message['delivery'];
   replyTo?: ConversationSource;
@@ -126,6 +132,7 @@ export interface Workspace {
   queueManuallyPaused?: boolean;
   queueBlocked?: boolean;
   queueChecking?: boolean;
+  canReorderQueue?: boolean;
   canPauseQueue?: boolean;
   status: TurnStatus;
   completedTurnId?: string;
@@ -364,6 +371,7 @@ export interface Requests extends ChatRequests, TaskRequests, NotesRequests, Com
     input: { workspaceId: string; approvalId: string; allow: boolean };
     output: Snapshot;
   };
+  reorderQueued: { input: { workspaceId: string } & QueueMove; output: Snapshot };
   setQueuePaused: { input: { workspaceId: string; paused: boolean }; output: Snapshot };
   setBatchMode: { input: { workspaceId: string; mode: 'auto' | 'on' | 'off' }; output: Snapshot };
   dropQueued: {

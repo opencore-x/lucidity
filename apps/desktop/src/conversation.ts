@@ -1,6 +1,7 @@
 import { ChatAttachmentSchema, withAttachment, applyTurnTiming, PROVIDER_ERROR_KINDS, DecisionSetSchema, withDecisions, providerRetryFromFrame, type ChatAttachment, type DecisionSet, type ProviderRetry } from '@lucidity/shared';
 import { sessionProvider, type HarnessImage, type WorkspaceRun, type WorkspaceSnapshot } from '@lucidity/shared';
 import type { ToolMark } from '@lucidity/shared/chat-activity';
+import { sortWaitingQueue } from './queueOrder.js';
 import type { Approval, Message, Provider, QueuedPrompt, TurnStatus } from './protocol.js';
 
 export interface ConversationRun extends WorkspaceRun {
@@ -197,6 +198,7 @@ export function conversationView(workspaceId: string, runs: ConversationRun[], l
     let compacting = false;
     let retry: ProviderRetry | undefined;
     let changes: Message['changes'];
+    let queuePosition: number | undefined;
     let queueAction: unknown, freshStart = false, interrupted = false;
     const pending = new Map<string, Approval>();
     let tools: ToolMark[] = [];
@@ -253,6 +255,8 @@ export function conversationView(workspaceId: string, runs: ConversationRun[], l
       if (frame.type === 'compaction') compacting = frame.phase === 'start';
       if (frame.type === 'queue_state') {
         state = frame.state === 'running' ? 'running' : 'queued';
+        queuePosition = frame.state === 'queued' && typeof frame.queuePosition === 'number' &&
+          Number.isSafeInteger(frame.queuePosition) && frame.queuePosition >= 0 ? frame.queuePosition : undefined;
         blocked = typeof frame.blockedBy === 'string';
         paused = frame.paused === true;
         runBatch = batchView(frame.batch) ?? runBatch;
@@ -301,7 +305,9 @@ export function conversationView(workspaceId: string, runs: ConversationRun[], l
     const turnMessages: Message[] = [];
     if (run.handoff) turnMessages.push({ id: `${run.requestId}:handoff`, role: 'notice', text: `Continuing with ${run.handoff.to === 'claude' ? 'Claude' : 'Codex'}.`, at: turnAt });
     if (waiting && (!run.submittedWhileIdle || blocked || paused)) {
-      if (run.prompt) queue.push({ id: run.requestId, at, replyTo: run.replyTo, text: run.agentHandoff?.message ?? userContent(run, run.requestId).text, agentHandoff: run.agentHandoff, fileNames: run.fileNames, ...((run.imageCount ?? run.images?.length) ? { imageCount: run.imageCount ?? run.images?.length } : {}) });
+      if (run.prompt) queue.push({ id: run.requestId, at, replyTo: run.replyTo,
+        ...(queuePosition === undefined ? {} : { queuePosition }),
+        text: run.agentHandoff?.message ?? userContent(run, run.requestId).text, agentHandoff: run.agentHandoff, fileNames: run.fileNames, ...((run.imageCount ?? run.images?.length) ? { imageCount: run.imageCount ?? run.images?.length } : {}) });
       queuePaused ||= blocked || paused;
       queueManuallyPaused ||= paused;
       queueBlocked ||= blocked;
@@ -332,6 +338,7 @@ export function conversationView(workspaceId: string, runs: ConversationRun[], l
       providerTurnFailed = providerError;
     }
   }
+  sortWaitingQueue(queue);
   if (queue.length && !activeId && !queuePaused) status = 'running';
   const pendingMessages: Message[] = [];
   for (const turn of transcript.sort((a, b) => (a.at ?? 0) - (b.at ?? 0) || comparePosition(a.id, b.id))) {
