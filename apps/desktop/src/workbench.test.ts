@@ -40,6 +40,7 @@ async function fixture(navigation = false, imagePreviews = false, resume = 'cano
   const openedCheckouts = new Set(['repo']);
   const workers: WorkerWorkspace[] = [];
   let workspaceRevision = 0;
+  let orchestration: WorkspaceSnapshot['orchestration'];
   const workspaceScope = (repoIds = ['repo', 'unused']) => ({ repoIds, revision: workspaceRevision });
   let archiveError: string | undefined;
   let inspectError: string | undefined;
@@ -188,7 +189,12 @@ async function fixture(navigation = false, imagePreviews = false, resume = 'cano
           const worker = workers.find(worker => worker.workerId === command.workerId && worker.repoId === command.repoId)!;
           worker.title = command.title.trim(); workspaceRevision++;
           reply({ kind: 'workspaces', snapshot: { workers, scope: workspaceScope() } });
-        } else if (command.action === 'list') reply({ kind: 'workspaces', snapshot: { workers, scope: workspaceScope(), ...(navigation ? { openedCheckouts: [...openedCheckouts] } : {}) } });
+        } else if (command.action === 'set-orchestration-mode') {
+          workspaceRevision++;
+          orchestration = orchestration?.map(item => item.repoId === command.repoId && item.workerId === command.workerId
+            ? { ...item, mode: command.orchestrationMode, pending: false } : item);
+          reply({ kind: 'workspaces', snapshot: { workers, scope: workspaceScope(), orchestration } });
+        } else if (command.action === 'list') reply({ kind: 'workspaces', snapshot: { workers, scope: workspaceScope(), orchestration, ...(navigation ? { openedCheckouts: [...openedCheckouts] } : {}) } });
         else if (command.action === 'model-settings' || command.action === 'save-model-settings') {
           if (command.modelPreferences) preferences.set(command.provider, command.modelPreferences);
           const snapshot = structuredClone({ workers: [], modelPreferences: preferences.get(command.provider) ?? null });
@@ -288,6 +294,7 @@ async function fixture(navigation = false, imagePreviews = false, resume = 'cano
     return { client, workbench, events, connection: connection as WorkbenchConnection, setAccount(value: string) { account = value; workbench.reconcile(); }, setWorkReady(value: boolean) { workReady = value; workbench.reconcile(); }, current: () => workbench.snapshot.workspaces[0]! };
   }
   return { desktop, requests, runs, append, accept, initial, workers, shellCommands,
+    setRoles(value: WorkspaceSnapshot['orchestration']) { orchestration = value; },
     setGitBranch: (branch: string) => { gitBranch = branch; },
     automaticControl: () => broadcast({ ...presence(false), automaticControl: 1, controlRevision: 1, deviceId: 'desktop', controllerId: 'phone' }),
     onCancel: (handler: typeof cancelHandler) => { cancelHandler = handler; },
@@ -335,6 +342,40 @@ async function fixture(navigation = false, imagePreviews = false, resume = 'cano
     async close() { for (const workbench of workbenches) workbench.close(); for (const client of clients) client.close(); for (const socket of wss.clients) socket.terminate(); await new Promise<void>((resolve) => wss.close(() => resolve())); },
   };
 }
+
+test('orchestration keeps Main and worker names, binds children to this computer and confirms role changes', async () => {
+  const f = await fixture(true);
+  try {
+    const repoId = 'repo', workerId = uuidv7(), now = new Date().toISOString();
+    f.workers.push({ repoId, workerId, workspaceId: workerId, conversationId: workerId,
+      title: 'Fix uploads', state: 'ready', brief: '', createdAt: now, updatedAt: now });
+    f.setRoles([{ repoId, mode: 'orchestrator' }, { repoId, workerId, mode: 'worker' }]);
+    const d = f.desktop();
+    const view = () => d.workbench.snapshot.workspaces as (Snapshot['workspaces'][number] & {
+      orchestrationMode?: string; canChangeOrchestration?: boolean; orchestratorWorkspaceId?: string;
+    })[];
+    await until(() => !!d.current() && !d.current().historyLoading);
+    const main = d.current().id;
+    assert.equal(view()[0]?.name, 'Main');
+    const worker = view().find(item => item.workerId === workerId)!;
+    assert.equal(worker.name, 'Fix uploads');
+    assert.equal(worker.orchestratorWorkspaceId, main);
+    const change = (workspaceId: string, mode: string) => d.workbench.call('setOrchestrationMode', { workspaceId, mode });
+    await assert.rejects(change(main, 'direct'), /action was not sent/);
+    d.client.takeControl();
+    await until(() => !!view()[0]?.canChangeOrchestration);
+    await assert.rejects(change(worker.id, 'direct'), /idle/);
+    await assert.rejects(change(main, 'worker'), /Select Orchestrator/);
+    await change(main, 'direct');
+    assert.equal(view()[0]?.orchestrationMode, 'direct');
+    assert.deepEqual(f.requests.filter(r => (r.command as { action?: string })?.action === 'set-orchestration-mode').map(r => r.command),
+      [{ action: 'set-orchestration-mode', repoId, checkout: true, revision: '0', orchestrationMode: 'direct' }]);
+    f.workspaceUpdate({ workers: f.workers, scope: { repoIds: [repoId], revision: 2 },
+      orchestration: [{ repoId, mode: 'direct' }, { repoId, workerId, mode: 'direct' }] });
+    await until(() => view().find(item => item.workerId === workerId)?.orchestrationMode === 'direct');
+    assert.equal(view().find(item => item.workerId === workerId)?.orchestratorWorkspaceId, undefined);
+  } finally { await f.close(); }
+});
 
 test('a repository catalog push refreshes the desktop list', async () => {
   const f = await fixture(true);

@@ -43,6 +43,8 @@ export interface WorkbenchConnection {
 }
 interface Conversation {
   workspace: Workspace;
+  orchestration?: import('@lucidity/shared').WorkspaceOrchestration;
+  changingMode?: boolean;
   runs: Map<string, ConversationRun>;
   legacy: SavedWorkspace['legacyMessages'];
   revision?: string;
@@ -205,6 +207,12 @@ export class RemoteWorkbench {
     if (!runs.has(requestId) && ![...runs.values()].some(run => run.steering?.some(item => item.id === requestId)))
       throw new Error('Open the attachment from its original conversation.');
   }
+  private canChangeOrchestration(entry: Conversation, view = this.project(entry), hasDelivery = this.hasDelivery(entry)) {
+    return !!entry.orchestration && entry.orchestration.mode !== 'worker' && this.ready && this.online &&
+      this.connection.view.presence?.readOnly === false && !!entry.workspace.writable && entry.loaded &&
+      !entry.changingMode && !this.sending.has(entry) && !this.archiving.has(entry) &&
+      !hasDelivery && !view.activeId && !view.queue.length;
+  }
   get snapshot(): Snapshot {
     const approvals: Snapshot['approvals'] = [];
     const connection = this.connection.view;
@@ -217,7 +225,11 @@ export class RemoteWorkbench {
       const failedMessage = view.messages.some(message => message.role === 'user' && message.delivery?.retryable);
       const failedFollowUp = view.queue.some(prompt => prompt.delivery?.retryable);
       const hasDelivery = this.hasDelivery(entry);
+      const role = entry.orchestration;
       return { ...entry.workspace, ...view, provider,
+        orchestrationMode: role?.mode, orchestrationPending: role?.pending,
+        orchestratorWorkspaceId: role?.mode === 'worker' ? this.workspaceId(role.repoId, role.parentWorkerId) : undefined,
+        canChangeOrchestration: this.canChangeOrchestration(entry, view, hasDelivery),
         completedTurnId: hasDelivery || this.sending.has(entry) ? undefined : view.completedTurnId,
         mcpScope: this.mcpKey(entry), mcp: this.mcp.get(this.mcpKey(entry)),
         conversationRevision: entry.revision,
@@ -231,7 +243,7 @@ export class RemoteWorkbench {
         queueStatusAvailable: this.connection.view.presence?.runtime?.features.includes('queue-status') ?? false,
         sessions: entry.resume ? { [sessionProvider(entry.resume) ?? provider]: entry.resume } : {},
         writable: control && entry.workspace.writable && !this.archiving.has(entry),
-        canSend: this.ready && control && entry.workspace.writable && !this.archiving.has(entry) && entry.loaded && !this.sending.has(entry) && !this.sendBlocked(entry),
+        canSend: this.ready && control && entry.workspace.writable && !this.archiving.has(entry) && entry.loaded && !entry.changingMode && !this.sending.has(entry) && !this.sendBlocked(entry),
         canQueue: this.canQueue(entry, view),
         canArchive: this.ready && control && entry.workspace.isolated && !this.archiving.has(entry) && !hasDelivery,
         hasActiveTurn: !!view.activeId,
@@ -987,6 +999,7 @@ export class RemoteWorkbench {
       }
     }
     const retained = new Set<string>();
+    const roles = new Map(saved.orchestration?.map(role => [this.workspaceId(role.repoId, role.workerId), role]));
     const operations = new Map((saved.operations ?? []).map(operation => [operation.workerId, operation]));
     const add = (repo: Repo, worker?: WorkerWorkspace) => {
       const id = this.workspaceId(repo.id, worker?.workerId); retained.add(id);
@@ -1014,6 +1027,7 @@ export class RemoteWorkbench {
       const prepared = old?.workspace.preparing && !workspace.preparing && workspace.writable;
       if (old) { old.workspace = workspace; if (worker?.resume) old.resume = worker.resume; }
       else this.entries.set(id, { workspace, runs: new Map(), legacy: [], loaded: false, resume: worker?.resume });
+      if (saved.scope?.repoIds.includes(repo.id) || roles.has(id)) this.entry(id).orchestration = roles.get(id);
       if (worker && this.creatingWorker?.workerId === worker.workerId && this.activeId === this.creatingWorker.from) this.activeId = id;
       if (old && prepared && this.activeId === id) this.scheduleHistory(old);
     };
@@ -1342,6 +1356,7 @@ export class RemoteWorkbench {
     }
   }
   private async send(entry: Conversation, text: string, imageInput?: unknown, fileInput?: unknown, replyInput?: unknown, uploadedInput?: unknown): Promise<string> {
+    if (entry.changingMode) throw new Error('Wait for the mode change before sending.');
     const queue = this.canQueue(entry);
     // Online, one message waits for its receipt at a time. Away, they stack up in order.
     if (this.sending.has(entry) || (!queue && this.sendBlocked(entry))) throw new Error('This message is still being sent.');
@@ -1810,6 +1825,32 @@ export class RemoteWorkbench {
       const workspace = this.snapshot.workspaces.find(item => item.id === entry.workspace.id);
       if (!workspace || this.epoch !== epoch) throw new Error('This workspace changed. Reopen its settings.');
       return workspace;
+    } else if (method === 'setOrchestrationMode') {
+      this.requireControl(entry);
+      const mode = args.mode;
+      if (mode !== 'direct' && mode !== 'orchestrator') throw new Error('Select Orchestrator or Direct Agent.');
+      if (!this.canChangeOrchestration(entry))
+        throw new Error('Mode changes require an idle, connected conversation.');
+      const epoch = this.epoch;
+      entry.changingMode = true;
+      this.publish();
+      try {
+        const scope = this.scope(entry);
+        const apply = (saved: SavedWorkspace) => {
+          if (epoch !== this.epoch || this.entries.get(entry.workspace.id) !== entry) return false;
+          this.applyList(saved);
+          return entry.orchestration?.mode === mode && !entry.orchestration.pending;
+        };
+        let saved: SavedWorkspace | undefined;
+        try {
+          saved = await this.command({ action: 'set-orchestration-mode', ...scope,
+            revision: entry.revision ?? '0', orchestrationMode: mode });
+        } catch (error) {
+          await this.settle(error, async () => apply(await this.command({ action: 'list', repoId: scope.repoId })),
+            'Could not confirm the conversation mode. Refresh before trying again.');
+        }
+        if (saved && !apply(saved)) throw new Error('The conversation changed. Check its mode before sending.');
+      } finally { entry.changingMode = false; this.publish(); }
     } else if (method === 'settings') {
       this.requireControl(entry);
       const values = args as unknown as Requests['settings']['input'];
