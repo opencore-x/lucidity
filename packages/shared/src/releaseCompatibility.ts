@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { ComputerFeaturesSchema } from './computer.js';
 import {
   DaemonReleaseSchema, DaemonReleaseManifestSchema, DaemonUpdateChannelSchema, DaemonVersionSchema,
   compareDaemonVersions, decideDaemonUpdate, type DaemonInstallation, type DaemonRelease, type DaemonUpdateDecision,
@@ -27,7 +28,7 @@ export const CompatibleDaemonSchema = z.object({
   artifact: DaemonReleaseSchema,
   clientProtocols: ProtocolsSchema,
   serverProtocols: ProtocolsSchema,
-  features: z.array(z.string().min(1).max(80)).max(64),
+  features: ComputerFeaturesSchema,
 }).strict();
 export type CompatibleDaemon = z.infer<typeof CompatibleDaemonSchema>;
 
