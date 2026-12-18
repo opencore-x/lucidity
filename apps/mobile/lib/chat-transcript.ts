@@ -1,4 +1,21 @@
 import type { AskMessage } from '@/hooks/useLucidAsk';
+import { applyTurnTiming, type TurnTimingFrame } from '@lucidity/shared';
+
+export function transcriptTime(at: unknown): number | undefined {
+  return typeof at === 'number' && Number.isSafeInteger(at) && at >= 0 ? at : undefined;
+}
+
+export function requestTime(id: string | undefined): number | undefined {
+  return id && /^[\da-f]{8}-[\da-f]{4}-7[\da-f]{3}-[89ab][\da-f]{3}-[\da-f]{12}$/i.test(id)
+    ? Number.parseInt(id.replaceAll('-', '').slice(0, 12), 16) : undefined;
+}
+
+export function applyTranscriptTiming(message: AskMessage, frame: TurnTimingFrame): AskMessage {
+  const timed = applyTurnTiming(message, frame);
+  const at = frame.type === 'queue_state' && frame.state === 'running' ? transcriptTime(frame.at)
+    : message.startedAt === undefined ? timed.startedAt : undefined;
+  return at !== undefined && at !== timed.transcriptAt ? { ...timed, transcriptAt: at } : timed;
+}
 
 /** A history snapshot can arrive before the UI flushes its buffered live tokens. */
 export function appendTurnDeltas(message: AskMessage, chunks: { text: string; seq?: number }[], prepare = (value: AskMessage) => value): AskMessage {
@@ -60,14 +77,21 @@ export function anchorSteering(user: AskMessage, active: AskMessage): AskMessage
 }
 
 /** Remove a queued reply after acknowledgement, anchoring its prompt inside the active turn. */
-export function settleQueuedMessage(messages: AskMessage[], replyId: string, action: 'cancel' | 'steer'): AskMessage[] {
+export function settleQueuedMessage(messages: AskMessage[], replyId: string, action: 'cancel' | 'steer', receiptAt?: number): AskMessage[] {
   const at = messages.findIndex((message) => message.id === replyId);
   if (at < 0) return messages;
+  const queuedRequestId = messages[at]?.requestId;
   const user = messages[at - 1]?.role === 'user' ? messages[at - 1] : undefined;
   const active = stoppableTurn(messages);
   return messages.flatMap((message, index) => {
     if (index === at || (action === 'cancel' && message === user)) return [];
-    if (action === 'steer' && message === user && active?.requestId) return [anchorSteering(message, active)];
+    if (action === 'steer' && message === user && active?.requestId) {
+      const at = transcriptTime(receiptAt);
+      return [anchorSteering({ ...message,
+        ...(at !== undefined ? { transcriptAt: at } : {}),
+        ...(message.attachments?.length && queuedRequestId ? { attachmentRequestId: queuedRequestId } : {}),
+      }, active)];
+    }
     return [message];
   });
 }
@@ -76,10 +100,12 @@ export function settleQueuedMessage(messages: AskMessage[], replyId: string, act
  * Filter before windowing so a long queue cannot push the active response out of view.
  * A steered prompt has no reply placeholder after acknowledgement, so it becomes visible. */
 export function transcriptMessages(messages: AskMessage[]): AskMessage[] {
-  const visible = messages.filter(
-    (message, index) =>
-      !isQueuedTurn(message) && !(message.role === 'user' && isQueuedTurn(messages[index + 1]))
-  );
+  const visible = messages.filter((message, index) => {
+    if (isQueuedTurn(message)) return false;
+    const next = messages[index + 1];
+    return !(message.role === 'user' && !message.steering && isQueuedTurn(next) &&
+      (!message.requestId || message.requestId === next?.requestId));
+  });
   const targets = new Set(visible.filter(m => m.role === 'lucid').map(m => m.requestId));
   const corrections = new Map<string, AskMessage[]>();
   for (const message of visible) {
@@ -88,13 +114,14 @@ export function transcriptMessages(messages: AskMessage[]): AskMessage[] {
     list.push(message);
     corrections.set(message.steering.targetId, list);
   }
-  return visible.flatMap((message) => {
+  const rows = visible.flatMap((message) => {
     if (message.steering && targets.has(message.steering.targetId)) return [];
     const inputs = message.role === 'lucid' && message.requestId ? corrections.get(message.requestId) : undefined;
     if (!inputs?.length) return [message];
     const result: AskMessage[] = [];
     let previousText = '';
     let previousTools = 0;
+    let segmentAt = message.transcriptAt ?? message.startedAt ?? requestTime(message.requestId);
     for (const input of inputs) {
       const snapshot = input.steering!;
       const offset = snapshot.beforeText.startsWith(previousText) ? previousText.length : 0;
@@ -102,10 +129,13 @@ export function transcriptMessages(messages: AskMessage[]): AskMessage[] {
       const tools = snapshot.beforeTools.slice(previousTools).map(tool => ({ ...tool, afterChars: Math.max(0, tool.afterChars - offset) }));
       if (text || tools.length) result.push({
         id: `${message.id}:before:${input.id}`, role: 'lucid', text, tools, state: 'done',
+        ...(segmentAt !== undefined ? { transcriptAt: segmentAt } : {}),
         replySourceId: message.requestId && input.requestId && ['done', 'error', 'cancelled'].includes(message.state ?? '')
           ? `${message.requestId}:before:${input.requestId}` : '',
       });
       result.push(input);
+      const at = input.transcriptAt ?? requestTime(input.requestId);
+      if (at !== undefined) segmentAt = Math.max(segmentAt ?? at, at);
       previousText = snapshot.beforeText;
       previousTools = snapshot.beforeTools.length;
     }
@@ -114,12 +144,52 @@ export function transcriptMessages(messages: AskMessage[]): AskMessage[] {
     const finalAnswer = message.state === 'done';
     const offset = !finalAnswer && message.text.startsWith(previousText) ? previousText.length : 0;
     result.push({ ...message,
+      ...(segmentAt !== undefined ? { transcriptAt: segmentAt } : {}),
       text: message.text.slice(offset),
       log: message.log?.startsWith(previousText) ? message.log.slice(previousText.length) : message.log,
       tools: message.tools?.slice(previousTools).map(tool => ({ ...tool, afterChars: Math.max(0, tool.afterChars - previousText.length) })),
     });
     return result;
   });
+  return insertLinkedReports(rows, visible);
+}
+
+function insertLinkedReports(rows: AskMessage[], visible: AskMessage[]): AskMessage[] {
+  const reports = rows.flatMap(message => {
+    if (!message.linkedAgentReply) return [];
+    const at = message.transcriptAt ?? requestTime(message.requestId);
+    return at === undefined ? [] : [{ message, at }];
+  }).sort((a, b) => a.at - b.at);
+  if (!reports.length) return rows;
+  // Merge reports into the rendered turn segments. Keep prompt/reply adjacency in the
+  // underlying message list for queue controls, recovery, and attachment lookup.
+  const moved = new Set(reports.map(report => report.message));
+  const turnTimes = new Map(visible.flatMap(message => {
+    if (message.role !== 'lucid' || message.linkedAgentReply || !message.requestId) return [];
+    const at = message.transcriptAt ?? message.startedAt ?? (message.state === 'sending' ? Infinity : requestTime(message.requestId));
+    return at === undefined ? [] : [[message.requestId, at] as const];
+  }));
+  const result: AskMessage[] = [];
+  let nextReport = 0;
+  for (const [index, message] of rows.entries()) {
+    if (moved.has(message)) continue;
+    const next = rows[index + 1];
+    const pairedId = message.role === 'user' && !message.steering && next?.role === 'lucid' && !next.linkedAgentReply
+      ? next.requestId : message.handoff ? next?.requestId : undefined;
+    const requestId = message.requestId ?? pairedId;
+    const at = message.transcriptAt ?? (requestId && !message.steering ? turnTimes.get(requestId) : undefined) ?? requestTime(requestId);
+    if (at !== undefined) {
+      while (nextReport < reports.length && reports[nextReport]!.at < at) result.push(reports[nextReport++]!.message);
+    }
+    result.push(message);
+  }
+  return result.concat(reports.slice(nextReport).map(report => report.message));
+}
+
+/** Keep the running status visible below a linked report without moving the response body. */
+export function activityAfterLinkedReports(rows: AskMessage[]): AskMessage | undefined {
+  const active = rows.findLastIndex(isActiveTurn);
+  return active >= 0 && rows.slice(active + 1).some(message => message.linkedAgentReply) ? rows[active] : undefined;
 }
 
 /** Reconnecting does not turn waiting work into an already-started conversation. */

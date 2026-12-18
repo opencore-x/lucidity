@@ -618,13 +618,13 @@ test('queued controls identify the saved message and are acknowledged separately
   try {
     socket().open();
     const active = client.ask('first', NOOP);
-    let action: string | undefined;
+    let cancellation: unknown[] | undefined;
     const queued = client.ask(
       'second',
       {
         ...NOOP,
-        onCancelled: (value) => {
-          action = value;
+        onCancelled: (action, seq, at) => {
+          cancellation = [action, seq, at];
         },
       },
       undefined,
@@ -635,10 +635,10 @@ test('queued controls identify the saved message and are acknowledged separately
     const wire = JSON.parse(socket().sent.at(-1)!);
     assert.equal(wire.targetId, queued);
     assert.equal(wire.activeId, active);
-    socket().message({ type: 'cancelled', requestId: queued, queueAction: 'steer', seq: 2 });
+    socket().message({ type: 'cancelled', requestId: queued, queueAction: 'steer', seq: 2, at: 25 });
     socket().message({ kind: 'control', requestId: wire.id, accepted: true });
     await control;
-    assert.equal(action, 'steer');
+    assert.deepEqual(cancellation, ['steer', 2, 25]);
   } finally {
     client.close();
   }

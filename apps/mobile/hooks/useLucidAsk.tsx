@@ -8,7 +8,7 @@ import { withArtifact, type Artifact } from '@lucidity/shared';
 import { compactDiff, compactDiffs, type DiffChanges } from '@/lib/diffChanges';
 import { perf } from '@/lib/perfMeter';
 import { observeChatTurn } from '@/lib/observedTurn';
-import { anchorSteering, settleQueuedMessage, appendTurnDeltas, canResendTurn, createSendingTurn, interruptTurn, stoppableTurn } from '@/lib/chat-transcript';
+import { anchorSteering, applyTranscriptTiming, settleQueuedMessage, appendTurnDeltas, canResendTurn, createSendingTurn, interruptTurn, stoppableTurn } from '@/lib/chat-transcript';
 import { ProjectCaptureProvider } from '@/hooks/useProjectCapture';
 import { workingLogText } from '@/lib/workingLog';
 import { useComputerStore, useComputerAvailability } from '@/stores/computerStore';
@@ -99,6 +99,8 @@ export interface AskMessage {
   retrying?: RetryNotice;
   startedAt?: number;
   finishedAt?: number;
+  /** Daemon time at which this turn or accepted correction entered the transcript. */
+  transcriptAt?: number;
   /** App context carried with a Fast AI request, retained for retries and provider switches. */
   handoffContext?: string;
   /** Accepted live correction, anchored to the response as it looked when picked up. */
@@ -657,9 +659,9 @@ function useLucidAskState() {
       return {
         onTiming: frame => {
           const next = applyTurnTiming(timing, frame);
-          if (next === timing) return;
+          if (next === timing && !(frame.type === 'queue_state' && frame.state === 'running')) return;
           timing = next;
-          patch(m => applyTurnTiming(m, frame));
+          patch(m => applyTranscriptTiming(m, frame));
         },
         onCompaction: (phase, seq) => {
           flush();
@@ -799,14 +801,14 @@ function useLucidAskState() {
             approvals: m.approvals?.filter((a) => a.id !== id),
           }));
         },
-        onCancelled: (queueAction, seq) => {
+        onCancelled: (queueAction, seq, at) => {
           flush();
           if (queueAction) {
             setSessions((previous) => {
               const messages = previous[session] ?? [];
               return {
                 ...previous,
-                [session]: settleQueuedMessage(messages, lucidId, queueAction),
+                [session]: settleQueuedMessage(messages, lucidId, queueAction, at),
               };
             });
           } else patch((m) => ({ ...prep(m), state: 'cancelled', lastSeq: seq ?? m.lastSeq, approvals: undefined }));

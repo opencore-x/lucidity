@@ -25,7 +25,7 @@ import { watchFrames } from '@/lib/perfMonitor';
 import { useDockedKeyboard } from '@/hooks/useDockedKeyboard';
 import { useQueuedMessageEditing } from '@/hooks/useQueuedMessageEditing';
 import { useOutboxQueue } from '@/hooks/useOutboxQueue';
-import { canResendTurn, isActiveTurn, isPendingTurn, isQueuedTurn, transcriptMessages } from '@/lib/chat-transcript';
+import { activityAfterLinkedReports, canResendTurn, isActiveTurn, isPendingTurn, isQueuedTurn, transcriptMessages } from '@/lib/chat-transcript';
 import { QueueStrip } from '@/components/native/queued-messages';
 import { DecisionDetails, DecisionDock, DecisionProvider, DecisionSummary, useDecisionComposer } from '@/components/native/decisions';
 import { readyToSend } from '@/lib/readyToSend';
@@ -796,6 +796,7 @@ const LucidBubble = React.memo(function LucidBubble({
   replyId,
   directSelection,
   replyToMessage,
+  activity = 'inline',
 }: {
   msg: AskMessage;
   dark: boolean;
@@ -804,6 +805,7 @@ const LucidBubble = React.memo(function LucidBubble({
   directSelection?: boolean;
   replyToMessage?: (message: AskMessage, id: string, selection?: string) => void;
   onReview?: (requestId: string) => void;
+  activity?: 'inline' | 'detached' | 'only';
 }) {
   const hasTools = !!msg.tools && msg.tools.length > 0;
   const hasBody = !!msg.text || hasTools || !!msg.approvals?.length || !!msg.artifacts?.length || !!msg.attachments?.length || !!msg.decisions?.length;
@@ -835,13 +837,34 @@ const LucidBubble = React.memo(function LucidBubble({
   const onSelectionReply = replyId && replyToMessage ? (selection: string) => replyToMessage(msg, replyId, selection) : undefined;
   // The provider retrying a failed request; the elapsed counter below re-renders this each second.
   const retrying = working ? retryLine(msg) : undefined;
-  const thinkingWord = useThinkingWord(working && !hasBody && !msg.compacting && !retrying);
+  const thinkingWord = useThinkingWord(activity !== 'detached' && working && !hasBody && !msg.compacting && !retrying);
   // Seconds this turn has been processing — shown beside the thinking word and the live tool line.
-  const elapsed = useElapsedSeconds(isActiveTurn(msg), msg);
+  const elapsed = useElapsedSeconds(activity !== 'detached' && isActiveTurn(msg), msg);
   // Reveal the reply smoothly while it streams; settled bubbles show their full text at once.
-  const revealed = useRevealedText(msg.text, working);
+  const revealed = useRevealedText(activity === 'only' ? '' : msg.text, activity !== 'only' && working);
   const workingLog = workingLogText(msg.log, msg.text);
   const showConnectionNotice = useTurnConnectionNotice(msg);
+  const connectionStatus = showConnectionNotice
+    ? <TurnStatus state={msg.state} note={msg.note} hasBody={hasBody} elapsed={elapsed} failure={msg.failure} dark={dark} />
+    : <WorkingGlyph />;
+  const liveStatus = !hasBody ? (
+    <HStack spacing={7} modifiers={[fullWidthLeading]}>
+      <WorkingGlyph size={20} state={orbStateForTurn(msg.tools, false)} />
+      <UIText modifiers={[foregroundStyle(MUTED), font({ size: 15 })]}>{msg.compacting ? 'Compacting context…' : retrying ?? `${thinkingWord}…`}</UIText>
+      <Spacer />
+      <ElapsedLabel secs={elapsed} />
+    </HStack>
+  ) : <>
+    {!hasTools ? <HStack modifiers={[fullWidthLeading]}><WorkingGlyph size={20} state="shaping" /></HStack> : null}
+    {msg.compacting || retrying ? <HStack spacing={7} modifiers={[fullWidthLeading]}>
+      <UIText modifiers={[foregroundStyle(MUTED), font({ size: 13 })]}>{msg.compacting ? 'Compacting context…' : retrying}</UIText>
+      <Spacer /><ElapsedLabel secs={elapsed} />
+    </HStack> : <ToolLine tools={msg.tools ?? []} working elapsed={elapsed} />}
+  </>;
+
+  const turnActivity = working ? liveStatus : abnormal ? connectionStatus : null;
+  if (activity === 'only') return turnActivity;
+  if (activity === 'detached' && !hasBody) return null;
 
   if (isQueuedTurn(msg)) return null;
   if (isPendingTurn(msg)) {
@@ -863,26 +886,12 @@ const LucidBubble = React.memo(function LucidBubble({
   if (abnormal && !hasBody) {
     return (
       <VStack alignment="leading" spacing={2} modifiers={[fullWidthLeading]}>
-        {showConnectionNotice
-          ? <TurnStatus state={msg.state} note={msg.note} hasBody={false} elapsed={elapsed} failure={msg.failure} dark={dark} />
-          : <WorkingGlyph />}
+        {connectionStatus}
         {resendButton}
       </VStack>
     );
   }
-  if (working && !hasBody) {
-    // Real animated icon: a native SF Symbol that shimmers via `variableColor`,
-    // inline with the rotating word — no floating overlay to mis-align over the text.
-    return (
-      <HStack spacing={7} modifiers={[fullWidthLeading]}>
-        <WorkingGlyph size={20} state={orbStateForTurn(msg.tools, false)} />
-        <UIText
-          modifiers={[foregroundStyle(MUTED), font({ size: 15 })]}>{msg.compacting ? 'Compacting context…' : retrying ?? `${thinkingWord}…`}</UIText>
-        <Spacer />
-        <ElapsedLabel secs={elapsed} />
-      </HStack>
-    );
-  }
+  if (working && !hasBody) return liveStatus;
 
   return (
     <CopyContextMenu onReply={replyId && replyToMessage ? () => replyToMessage(msg, replyId) : undefined} separate={selectText} text={copyText} speakText={msg.text || undefined} dark={dark}>
@@ -928,18 +937,7 @@ const LucidBubble = React.memo(function LucidBubble({
           </>
         ) : null}
         {workingLog ? <WorkingLog log={workingLog} dark={dark} /> : null}
-        {/* Keep live activity after all output, including expanded progress and diffs. */}
-        {/* A plain reply (no tools) still streaming reads as `shaping` — a small orb so a talking
-            turn keeps a heartbeat while the prose fills in, gone the instant it settles. */}
-        {working && !hasTools ? (
-          <HStack modifiers={[fullWidthLeading]}>
-            <WorkingGlyph size={20} state="shaping" />
-          </HStack>
-        ) : null}
-        {working ? msg.compacting || retrying ? <HStack spacing={7} modifiers={[fullWidthLeading]}><UIText modifiers={[foregroundStyle(MUTED), font({ size: 13 })]}>{msg.compacting ? 'Compacting context…' : retrying}</UIText><Spacer /><ElapsedLabel secs={elapsed} /></HStack> : <ToolLine tools={msg.tools ?? []} working elapsed={elapsed} /> : null}
-        {abnormal ? showConnectionNotice
-          ? <TurnStatus state={msg.state} note={msg.note} hasBody elapsed={elapsed} failure={msg.failure} dark={dark} />
-          : <WorkingGlyph /> : null}
+        {activity === 'inline' ? turnActivity : null}
         {resendButton}
         {msg.state === 'cancelled' ? (
           <UIText modifiers={[foregroundStyle(MUTED), font({ size: 12 }), fullWidthLeading]}>
@@ -1349,6 +1347,7 @@ export function ChatSurface({
   React.useEffect(noteChatRender);
   React.useEffect(() => watchFrames(), []);
   const shown = transcript.length > limit ? transcript.slice(-limit) : transcript;
+  const trailingActivity = iPhoneCode ? activityAfterLinkedReports(transcript) : undefined;
   const showShell = !!shell && !!(shell.records.length || shell.pending || shell.unresolved || shell.notice);
 
   // The native scroll callback must stay identity-stable, so it reads live values off refs
@@ -1585,13 +1584,17 @@ export function ChatSurface({
                     openReplySource={codeReply ? openReplySource : undefined} />
                 ) : (
                   <VStack key={m.id} alignment="leading" spacing={12} modifiers={[fullWidthLeading]}>
-                    <LucidBubble msg={m} dark={dark} onResend={onResend} onReview={onReview} directSelection={directSelection} replyId={replyId(m)} replyToMessage={replyToMessage} />
+                    <LucidBubble msg={m} dark={dark} onResend={onResend} onReview={onReview} directSelection={directSelection} replyId={replyId(m)} replyToMessage={replyToMessage}
+                      activity={trailingActivity?.id === m.id ? 'detached' : 'inline'} />
                     {m.progress && m.requestId ? <ProgressNotice progress={m.progress} requestId={m.requestId}
                       active={isActiveTurn(m)} readOnly={readOnly} dark={dark} /> : null}
                   </VStack>
                 )
               )
             )}
+            {trailingActivity ? <VStack alignment="leading" spacing={6} modifiers={[fullWidthLeading, padding({ vertical: 3 })]}>
+              <LucidBubble key={trailingActivity.id} msg={trailingActivity} dark={dark} activity="only" />
+            </VStack> : null}
             {showShell && !transcriptOverride && <ShellCommandResults shell={shell} />}
             {/* Reserves the room the composer + fabs float over — their measured height, so the
                 newest message clears the fab column instead of hiding behind it. Doubles as the

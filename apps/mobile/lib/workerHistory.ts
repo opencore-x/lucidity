@@ -5,31 +5,37 @@ import type { WorkspaceRun, WorkspaceSnapshot } from '@lucidity/shared';
 import type { AskMessage } from '@/hooks/useLucidAsk';
 import { PROVIDER_NAMES } from './providerHandoff';
 import { workingLogText } from './workingLog';
-import { anchorSteering } from './chat-transcript';
+import { anchorSteering, requestTime, transcriptTime } from './chat-transcript';
 
 /** Rebuild a turn from the same sequenced events used for live delivery. */
 export function workerRunMessages(
   run: WorkspaceRun,
   cached: AskMessage[] = [],
+  runsById: ReadonlyMap<string, WorkspaceRun> = new Map(),
 ): AskMessage[] {
   if (run.linkedCompletion) {
     const text = run.frames.at(-1)?.text;
+    const at = transcriptTime(run.frames.at(-1)?.at);
     return typeof text === 'string' ? [{ id: `${run.requestId}:handoff-completion`, role: 'lucid', requestId: run.requestId,
-      linkedAgentReply: true, linkedAgentHandoffId: run.linkedCompletion.handoffId, text, state: 'done' }] : [];
+      linkedAgentReply: true, linkedAgentHandoffId: run.linkedCompletion.handoffId, text, state: 'done',
+      ...(at !== undefined ? { transcriptAt: at } : {}) }] : [];
   }
-  const at = cached.findIndex(
+  const replyIndex = cached.findIndex(
     (m) => m.role === 'lucid' && m.requestId === run.requestId,
   );
-  const previous = cached[at];
+  const previous = cached[replyIndex];
   let question = cached.find((m) => m.role === 'user' && m.requestId === run.requestId) ??
-    (at > 0 && cached[at - 1]?.role === 'user' ? cached[at - 1] : undefined) ??
+    (replyIndex > 0 && cached[replyIndex - 1]?.role === 'user' ? cached[replyIndex - 1] : undefined) ??
     { id: `${run.requestId}:user`, requestId: run.requestId, role: 'user' as const, text: run.prompt };
   if (run.replyTo) question = { ...question, replyTo: run.replyTo };
   if (run.agentHandoff) question = { ...question, requestId: run.requestId, text: run.agentHandoff.message, agentHandoff: run.agentHandoff };
   if (run.attachments) question = { ...question, attachments: run.attachments.reduce(withAttachment, question.attachments ?? []), images: undefined };
   const terminal = run.frames.at(-1);
   if (terminal?.type === 'cancelled' && terminal.queueAction === 'cancel') return [];
-  if (terminal?.type === 'cancelled' && terminal.queueAction === 'steer') return [question];
+  if (terminal?.type === 'cancelled' && terminal.queueAction === 'steer') {
+    const at = transcriptTime(terminal.at);
+    return [{ ...question, ...(at !== undefined ? { transcriptAt: at } : {}) }];
+  }
   question = { ...question, replySourceId: run.terminated ? `${run.requestId}:user` : '' };
   let message: AskMessage = {
     id: previous?.id ?? `${run.requestId}:reply`,
@@ -47,25 +53,36 @@ export function workerRunMessages(
   const corrections: AskMessage[] = [];
   const matched = new Set<string>();
   let nextInstruction = 0;
-  const captureSteering = (seq: number) => {
+  let boundaryAt: number | undefined;
+  const captureSteering = (seq: number, nextAt?: number) => {
     while (nextInstruction < instructions.length && (instructions[nextInstruction].afterSeq ?? fallbackSeq) < seq) {
       const instruction = instructions[nextInstruction++];
       const local = cached.find(item => item.role === 'user' && item.requestId === instruction.id) ??
         cached.find(item => !item.requestId && !matched.has(item.id) && item.steering?.targetId === run.requestId &&
           item.text === instruction.prompt && item.steering.beforeText === message.text);
       if (local) matched.add(local.id);
+      const queued = runsById.get(instruction.id);
+      const receipt = queued?.frames.find(frame => frame.type === 'cancelled' && frame.queueAction === 'steer');
+      const idAt = requestTime(instruction.id);
+      // An overlapping page can have the parent's anchor before the queued receipt.
+      // The next parent frame bounds acceptance until that receipt arrives.
+      const at = transcriptTime(receipt?.at) ?? local?.transcriptAt ??
+        (queued ? nextAt ?? boundaryAt : idAt !== undefined ? Math.max(idAt, boundaryAt ?? idAt) : boundaryAt);
       corrections.push(anchorSteering({ ...local, id: local?.id ?? `${instruction.id}:user`, requestId: instruction.id,
         role: 'user', text: instruction.agentHandoff?.message ?? instruction.prompt,
         replySourceId: run.terminated ? `${instruction.id}:user` : '',
         ...(instruction.agentHandoff ? { agentHandoff: instruction.agentHandoff } : {}),
-        ...(instruction.attachments ? { attachments: instruction.attachments.reduce(withAttachment, local?.attachments ?? []), attachmentRequestId: run.requestId, images: undefined } : {}),
+        ...(at !== undefined ? { transcriptAt: at } : {}),
+        ...(instruction.attachments ? { attachments: instruction.attachments.reduce(withAttachment, local?.attachments ?? []),
+          attachmentRequestId: queued ? instruction.id : local?.attachmentRequestId ?? run.requestId, images: undefined } : {}),
       }, message));
     }
   };
   for (const frame of run.frames) {
     const seq = typeof frame.seq === 'number' ? frame.seq : 0;
     if (seq <= (message.lastSeq ?? 0)) continue;
-    captureSteering(seq);
+    captureSteering(seq, transcriptTime(frame.at));
+    boundaryAt = transcriptTime(frame.at) ?? boundaryAt;
     message.lastSeq = seq;
     message = applyTurnTiming(message, frame);
     if (frame.type === 'compaction') message.compacting = frame.phase === 'start';
@@ -152,6 +169,11 @@ export function workerRunMessages(
   captureSteering(Infinity);
   if (previous && (previous.lastSeq ?? 0) > (message.lastSeq ?? 0))
     message = previous;
+  const startedAt = transcriptTime(run.frames.find(frame => frame.type === 'queue_state' && frame.state === 'running')?.at);
+  const acceptedAt = transcriptTime(run.frames.find(frame => frame.type === 'accepted')?.at);
+  const at = startedAt ?? (previous?.startedAt !== undefined ? previous.transcriptAt : undefined) ??
+    message.startedAt ?? previous?.transcriptAt ?? acceptedAt;
+  if (at !== undefined) message = { ...message, transcriptAt: at };
   if (run.agentHandoff) message = { ...message, agentHandoff: run.agentHandoff };
   return [
     ...(run.handoff ? [{ id: `${run.requestId}:handoff`, role: 'notice' as const, text: `Continuing with ${PROVIDER_NAMES[run.handoff.to]}.`, handoff: run.handoff }] : []),
@@ -165,15 +187,13 @@ export function workerRunMessages(
 function turnRequestId(messages: AskMessage[], index: number): string | undefined {
   const message = messages[index];
   if (message?.requestId) return message.requestId;
-  if (message?.role === 'user' && messages[index + 1]?.role === 'lucid')
-    return messages[index + 1]?.requestId;
+  const after = messages[index + 1];
+  if (message?.role === 'user' && !message.steering && after?.role === 'lucid' && !after.linkedAgentReply)
+    return after.requestId;
   if (message?.role === 'notice' && message.handoff)
-    return messages.slice(index + 1).find((next) => next.requestId)?.requestId;
+    return messages.slice(index + 1).find((next) => next.requestId && !next.linkedAgentReply)?.requestId;
   return undefined;
 }
-
-const timedRequestId = (id: string | undefined): id is string =>
-  !!id && /^[\da-f]{8}-[\da-f]{4}-7[\da-f]{3}-[89ab][\da-f]{3}-[\da-f]{12}$/i.test(id);
 
 export function workerHistory(
   snapshot: WorkspaceSnapshot,
@@ -181,35 +201,32 @@ export function workerHistory(
   computerId?: string,
 ): AskMessage[] {
   const runs = snapshot.runs ?? [];
+  const runsById = new Map(runs.map(run => [run.requestId, run]));
   const anchored = new Set(runs.flatMap(run => (run.steering ?? []).map(instruction => instruction.id)));
+  const localSteering = new Set(cached.flatMap(message => message.requestId && message.steering && !anchored.has(message.requestId)
+    ? [message.requestId] : []));
   const covered = new Set([...runs.map((run) => run.requestId), ...anchored]);
   const legacy: AskMessage[] = (snapshot.legacyMessages ?? []).map(message => ({ ...message, replySourceId: message.id }) as AskMessage);
-  const messages = legacy.filter(
-    (m, i) =>
-      !covered.has(m.requestId ?? '') &&
-      !(m.role === 'user' && legacy[i + 1]?.role === 'lucid' && covered.has(legacy[i + 1]?.requestId ?? '')),
-  );
-  messages.push(...runs.filter(run => !anchored.has(run.requestId)).flatMap((run) => workerRunMessages(run, cached)));
+  const messages = legacy.filter((m, i) => !covered.has((m.role === 'user' ? turnRequestId(legacy, i) : m.requestId) ?? ''));
+  messages.push(...runs.filter(run => !anchored.has(run.requestId) && !localSteering.has(run.requestId))
+    .flatMap(run => workerRunMessages(run, cached, runsById)));
   const known = new Set(messages.map((m) => m.id));
   for (let i = 0; i < cached.length; i++) {
     const m = cached[i]!;
-    const nextRequest = m.role === 'notice' && m.handoff ? cached.slice(i + 1).find((next) => next.requestId)?.requestId : undefined;
-    if ((nextRequest && covered.has(nextRequest)) ||
-      known.has(m.id) ||
-      covered.has(m.requestId ?? '') ||
-      (m.role === 'user' && cached[i + 1]?.role === 'lucid' && covered.has(cached[i + 1]?.requestId ?? ''))
-    )
-      continue;
+    const requestId = turnRequestId(cached, i);
+    if (known.has(m.id) || (requestId && covered.has(requestId) && !(m.steering && localSteering.has(requestId)))) continue;
     // Rejected sends have no daemon run. Appending them after all durable runs makes
     // an old offline warning look like a new failure on every history refresh.
     // UUIDv7 request IDs also repair caches already saved in that incorrect order.
     // Keep daemon ordering intact, and keep each prompt/notice with its reply.
-    const requestId = turnRequestId(cached, i);
-    let before = timedRequestId(requestId) ? messages.findIndex((_, index) => {
+    const at = requestTime(requestId);
+    let before = requestId && at !== undefined ? messages.findIndex((_, index) => {
       const candidate = turnRequestId(messages, index);
-      return timedRequestId(candidate) && candidate.toLowerCase() > requestId.toLowerCase();
+      const time = requestTime(candidate);
+      return candidate !== undefined && time !== undefined &&
+        (time > at || (time === at && candidate.toLowerCase() > requestId.toLowerCase()));
     }) : -1;
-    if (before < 0 && !timedRequestId(requestId)) {
+    if (before < 0 && at === undefined) {
       // Older message IDs do not encode time. Use their next surviving neighbor.
       const next = cached.slice(i + 1).find((message) => known.has(message.id));
       if (next) before = messages.findIndex((message) => message.id === next.id);
