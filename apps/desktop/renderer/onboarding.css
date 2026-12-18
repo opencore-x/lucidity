@@ -50,3 +50,4 @@
 .computer-setup-status svg { width: 16px; height: 16px; animation: spin 1s linear infinite; }
 @media (prefers-reduced-motion: reduce) { .computer-setup-status svg { animation: none; } }
 .onboarding-existing-option { margin-top: 12px; padding-top: 8px; border-top: 1px solid var(--line); color: var(--muted); }
+.onboarding-content > p[role=alert] + .primary-button { margin-top: 18px; }
