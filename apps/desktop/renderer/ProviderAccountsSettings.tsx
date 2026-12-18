@@ -34,7 +34,7 @@ export function ProviderAccountsSettings({ computerId, computerName, connected, 
   useEffect(() => { alive.current = true; return () => { alive.current = false; }; }, []);
   useEffect(() => { const timer = setInterval(() => setNow(Date.now()), 15_000); return () => clearInterval(timer); }, []);
   useEffect(() => { if (!notice) return; const timer = setTimeout(() => setNotice(''), 7000); return () => clearTimeout(timer); }, [notice]);
-  const send = useCallback<SendAccountCommand>(async command => {
+  const send = useCallback<SendAccountCommand>(async (command, { assignmentReview } = {}) => {
     if (working.current || !connected || !computerId) return null;
     requestVersion.current++;
     working.current = true; setBusy(true); setActivity(activityText(command) ?? '');
@@ -46,12 +46,20 @@ export function ProviderAccountsSettings({ computerId, computerName, connected, 
       else if (command.action === 'clearToken') setNotice('Token removed.');
       return result;
     } catch (cause) {
-      if ((command.action === 'check' || command.action === 'route' || command.action === 'routeExclusive') && alive.current) {
+      const message = errorText(cause);
+      const routing = command.action === 'route' || command.action === 'routeExclusive';
+      if ((command.action === 'check' || routing) && alive.current) {
         const latest = await api.request('providerAccounts', { computerId, command: { action: 'list' } }).catch(() => null);
-        if (latest && alive.current) setView(latest);
+        if (latest && alive.current) {
+          setView(latest);
+          if (assignmentReview && routing && latest.revision !== command.revision &&
+            message === 'Accounts changed on another device. Reload before saving.') {
+            setError('');
+            return null;
+          }
+        }
       }
       if (alive.current) {
-        const message = errorText(cause);
         if (message === 'This action is not supported by the connected relay.') {
           // The relay is older than this app. A token command it does not know leaves everything else working.
           if (command.action === 'saveToken') { setTokenRelayStale(true); setError(relayTokenMessage); }
