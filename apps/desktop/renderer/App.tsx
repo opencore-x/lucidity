@@ -34,6 +34,7 @@ import { clearFileResources, imageKey, imagePreviews } from './fileResources';
 import { activityOverviews } from './activityResources';
 import { useWorkspaceFiles } from './useWorkspaceFiles';
 import { ConversationActivity } from './ConversationActivity';
+import { AccountPin, AccountRecovery } from './ExclusiveAccount';
 import { MessageDelivery } from './MessageDelivery';
 import { useWorkbenchError } from './useWorkbenchError';
 import { MAX_COMPOSER_IMAGES, prepareComposerImage, type ComposerImage } from './composerImages';
@@ -445,7 +446,8 @@ export function App({ accountId, computerId, connection, active = true, modeSwit
   const selectedWorkspace = cached ? ui.activeWorkspace ?? savedSnapshot?.activeId : snapshot?.activeId;
   const ws = sidebarWorkspaces.find(w => w.id === selectedWorkspace) || sidebarWorkspaces.find(w => w.opened !== false);
   const wsId = ws?.id;
-  const canCompose = (!away && !!ws?.canSend) || (!cached && !!ws?.canQueue);
+  const accountBlocked = !!ws?.exclusiveAccount && ws.exclusiveAccount.state !== 'ready';
+  const canCompose = !accountBlocked && ((!away && !!ws?.canSend) || (!cached && !!ws?.canQueue));
   const desktopNavigation = ready && snapshot?.desktopNavigation?.accountId === accountId
     ? JSON.stringify({ ...snapshot.desktopNavigation, openRepos: orderedIds([...new Set(sidebarWorkspaces
       .filter(item => item.repoId && (item.opened !== false || item.id === wsId))
@@ -986,7 +988,7 @@ export function App({ accountId, computerId, connection, active = true, modeSwit
         uploadedFiles,
         images: attachedImages.map(({ name, mediaType, dataBase64 }) => ({ name, mediaType, dataBase64 })) };
       // A computer that is away has no turn to steer.
-      return steer && !tag && ws.canSend ? api.request('steer', { ...input, queueIfUnavailable: true }) : api.request('send', input);
+      return steer && !tag && ws.canSend ? api.request('steer', { ...input, queueIfUnavailable: !ws.exclusiveAccount }) : api.request('send', input);
     });
     if (state) {
       setSnapshot(state);
@@ -1023,7 +1025,7 @@ export function App({ accountId, computerId, connection, active = true, modeSwit
   }
   async function sendDecisions() {
     const set = decisions.set, id = wsId;
-    if (!set || !id) return;
+    if (!set || !id || !canCompose) return;
     if (!await decisions.store.send(set, report => deliverDecisions(id, report))) return;
     decisions.sent(id, set.id);
     // The pressed button leaves with the card.
@@ -1576,7 +1578,7 @@ export function App({ accountId, computerId, connection, active = true, modeSwit
                           <span className="message-lines-removed" aria-label={`${message.changes.removed} lines removed`}>−{message.changes.removed}</span>
                         </div>}
                       </article>,
-                      message.delivery && <MessageDelivery key={`${ws.id}:${message.id}:delivery`} delivery={message.delivery}
+                      message.delivery && <MessageDelivery key={`${ws.id}:${message.id}:delivery`} delivery={message.delivery} blocked={accountBlocked}
                         onRetry={() => void act(async () => {
                           setSnapshot(await api.request('retryDelivery', { workspaceId: ws.id, id: message.delivery!.id }));
                         })}
@@ -1691,6 +1693,9 @@ export function App({ accountId, computerId, connection, active = true, modeSwit
                       <ArrowDown size={14} aria-hidden="true" />
                     </button>
                   </div>}
+                  {ws.exclusiveAccount && <AccountRecovery key={JSON.stringify([ws.id, ws.exclusiveAccount.id, ws.exclusiveAccount.state])}
+                    account={ws.exclusiveAccount} creating={!!creatingRepository} onNew={() => void createWorktree(ws)}
+                    computerId={computerId} offline={away || cached} onAccounts={() => setModal('accounts')} />}
                   <ComposerFrame className={dropTarget === ws.id ? 'composer-drop-target' : ''}
                     announceFootnote footnote={<><BatchChip workspace={ws} instructions={snapshot?.batchInstructions} />
                       <span>{preparingImages[ws.id] ? 'Preparing attachments…' : codeComposerNotice(ws.composerNotice, away, reconnecting, ws.canQueue)}</span></>}
@@ -1754,7 +1759,9 @@ export function App({ accountId, computerId, connection, active = true, modeSwit
                         onSend={steer => void send(steer && !!ws.hasActiveTurn)} onError={setError}
                       />
                       <div className={`composer-actions${ws.orchestrationMode ? ' has-orchestration' : ''}`}>
-                        <ComposerModel workspace={ws} onClick={() => setModal({ workspaceId: ws.id, refresh: false })} />
+                        {ws.exclusiveAccount
+                          ? <AccountPin account={ws.exclusiveAccount} onModels={() => setModal({ workspaceId: ws.id, refresh: false })} />
+                          : <ComposerModel workspace={ws} onClick={() => setModal({ workspaceId: ws.id, refresh: false })} />}
                         {active && <ComposerMcp key={`${ws.id}:${ws.provider}`} workspaceId={ws.id} provider={ws.provider} scope={ws.mcpScope} inventory={ws.mcp} />}
                         {active && snapshot?.usage && <ComposerUsage key={`${ws.id}:${snapshot.usage.scope}`} usage={snapshot.usage} settings={() => setModal('accounts')} />}
                         <div className="spacer" />
@@ -1782,7 +1789,7 @@ export function App({ accountId, computerId, connection, active = true, modeSwit
                             onChange={mode => void changeOrchestrationMode(mode)} />}
                           <button
                             className="send-button"
-                            title={shellDraft ? 'Run command · Enter' : working ? `Queue follow-up · Enter${ws.hasActiveTurn && !ui.messageTags[ws.id] ? ` · ${api.platform === 'darwin' ? '⌘' : 'Ctrl+'}Enter to steer` : ''}` : 'Send message · Enter'}
+                            title={accountBlocked ? 'Verify the required account before sending' : shellDraft ? 'Run command · Enter' : working ? `Queue follow-up · Enter${ws.hasActiveTurn && !ui.messageTags[ws.id] ? ` · ${api.platform === 'darwin' ? '⌘' : 'Ctrl+'}Enter to steer` : ''}` : 'Send message · Enter'}
                             aria-label={
                               shellDraft ? 'Run command' : working ? 'Queue follow-up' : 'Send message'
                             }

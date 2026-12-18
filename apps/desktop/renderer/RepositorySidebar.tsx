@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { Archive, ChevronDown, ChevronRight, FolderOpen, Folders, Inbox, LoaderCircle, Megaphone, MoreHorizontal, Pencil, Plus, RefreshCw, Search, Settings2, Workflow, X } from 'lucide-react';
+import { Archive, ChevronDown, ChevronRight, FolderOpen, Folders, Inbox, LoaderCircle, LockKeyhole, Megaphone, MoreHorizontal, Pencil, Plus, RefreshCw, Search, Settings2, Workflow, X } from 'lucide-react';
 import type { Workspace } from '../src/protocol';
 import type { RepositoryPendingCount } from '@lucidity/shared';
 import { IconButton, Modal } from './ui';
@@ -135,7 +135,13 @@ export function RepositorySidebar({ workspaces, restoring, offline, selected, co
         });
         const statusSummary = !expanded ? items.filter(item => item.status !== 'idle')
           .map(item => `${worktreeName(item)}: ${sidebarStatus(item)}`).join('; ') : '';
-        return <section className="repository-group" key={id} {...reorder.containerProps(undefined, id, groupIds)}>
+        const lock = main.exclusiveAccount;
+        const uniform = lock?.id && items.every(item => item.exclusiveAccount?.id === lock.id);
+        const mixed = !uniform && items.some(item => item.exclusiveAccount?.id ||
+          item.exclusiveAccount?.state === 'conflict' || item.exclusiveAccount?.state === 'unverified');
+        const restriction = uniform ? `${lock.label} · Codex only` : mixed ? 'Account restrictions' : undefined;
+        return <section className={`repository-group${restriction ? ' is-exclusive' : ''}`} key={id}
+          aria-label={restriction && `${name}, ${restriction}`} {...reorder.containerProps(undefined, id, groupIds)}>
           <div className={`repository-row ${creatingRepository === id ? 'is-creating' : ''}`} aria-busy={creatingRepository === id}>
             <button className={`repository-toggle ${!expanded && items.some(workspaceNeedsAttention) ? 'has-status' : ''}`}
               {...reorder.props(undefined, id, groupIds, name)}
@@ -159,6 +165,9 @@ export function RepositorySidebar({ workspaces, restoring, offline, selected, co
               aria-label={`Requests for ${name}${requestCount > 0 ? `, ${requestCount} awaiting approval` : ''}`}
               onClick={() => onRequests(main.repoId!)}><Inbox size={15} />{requestCount > 0 && <span aria-hidden="true">{requestCount > 99 ? '99+' : requestCount}</span>}</button>}
           </div>
+          {restriction && <div className="repository-lock" title={restriction}>
+            <LockKeyhole size={12} aria-hidden /><span>{restriction}</span>
+          </div>}
           {expanded && <div className="repository-worktrees">
             {displayRows.map(({ itemId, scope, siblings, delegated }) => {
               const item = byId.get(itemId)!;
@@ -167,6 +176,9 @@ export function RepositorySidebar({ workspaces, restoring, offline, selected, co
               const status = readyForReview ? 'Ready to review' : sidebarStatus(item);
               const orchestrator = item.orchestrationMode === 'orchestrator' && !item.orchestrationPending;
               const role = orchestrator ? 'Orchestrator' : delegated ? `Worker for ${worktreeName(byId.get(item.orchestratorWorkspaceId!)!)}` : '';
+              const account = item.exclusiveAccount;
+              const rowLock = mixed && account && (account.label ? `${account.label} · Codex only`
+                : account.state === 'conflict' ? 'Account conflict' : 'Account verification required');
               const orderProps = reorder.props(scope, item.id, siblings, worktreeName(item));
               return <div key={item.id} className={`workspace-motion ${motion.get(item.id) ? `workspace-${motion.get(item.id)}` : ''}${delegated ? ' workspace-delegated' : ''}`}
                 {...reorder.containerProps(scope, item.id, siblings)}
@@ -180,8 +192,8 @@ export function RepositorySidebar({ workspaces, restoring, offline, selected, co
                 }}>
                 <button className="workspace-select"
                   {...orderProps}
-                  title={[item.isolated ? worktreeName(item) : item.branch, role, (item.status !== 'idle' || readyForReview) && status].filter(Boolean).join(' · ')}
-                  aria-label={`${worktreeName(item)}, ${status}${!item.isolated && item.branch ? `, branch ${item.branch}` : ''}${role ? `, ${role}` : ''}`}
+                  title={[item.isolated ? worktreeName(item) : item.branch, role, rowLock, (item.status !== 'idle' || readyForReview) && status].filter(Boolean).join(' · ')}
+                  aria-label={`${worktreeName(item)}, ${status}${!item.isolated && item.branch ? `, branch ${item.branch}` : ''}${role ? `, ${role}` : ''}${rowLock ? `, ${rowLock}` : ''}`}
                   aria-current={item.id === selected ? 'page' : undefined}
                   aria-haspopup="menu"
                   onKeyDown={event => {
@@ -195,6 +207,7 @@ export function RepositorySidebar({ workspaces, restoring, offline, selected, co
                   onClick={() => onSelect(item)}>
                   <WorkspaceLabel name={worktreeName(item)} isolated={!!item.isolated} branch={item.branch}
                     working={workspaceIsWorking(item)} failed={item.providerTurnFailed} readyForReview={readyForReview} />
+                  {rowLock && <LockKeyhole className="workspace-account-lock" size={12} aria-hidden="true" />}
                   {orchestrator && <Workflow className="workspace-orchestrator-icon" size={13} aria-hidden="true" />}
                 </button>
                 <div className="sidebar-row-actions">
