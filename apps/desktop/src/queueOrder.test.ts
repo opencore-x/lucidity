@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { uuidv7 } from 'uuidv7';
 import { conversationView, mergeRun } from './conversation.js';
-import { confirmedOrder, validateMove } from './queueOrder.js';
+import { confirmedOrder, movableOrder, validateMove } from './queueOrder.js';
 
 const [a, b, c] = [uuidv7(), uuidv7(), uuidv7()];
 const waiting = (requestId: string, queuePosition: unknown, seq = 1) => ({
@@ -41,4 +41,20 @@ test('only a complete, confirmed set of waiting ids can be moved', () => {
   assert.deepEqual(validateMove(queue, move), { move, result: [c, a, b] });
   assert.deepEqual(validateMove(queue, { targetId: a, expectedOrder: [a, b, c] }).result, [b, c, a]);
   assert.deepEqual(confirmedOrder(queue), [a, b, c]);
+});
+
+test('a linked reply can move around a human prompt without changing its identity or sender', () => {
+  const agentHandoff = { sender: 'Lucidity', message: 'Another agent replied', continuationOf: c };
+  const linked = { ...queue[0], agentHandoff };
+  const rows = [linked, queue[1]];
+  assert.deepEqual(movableOrder(rows), [a, b]);
+  assert.deepEqual(validateMove(rows, { expectedOrder: [a, b], targetId: a }).result, [b, a]);
+  assert.deepEqual(validateMove(rows, { expectedOrder: [a, b], targetId: b, beforeId: a }).result, [b, a]);
+  assert.throws(() => validateMove(rows, { expectedOrder: [a, b], targetId: c }));
+  assert.equal(rows[0], linked);
+  assert.equal(linked.agentHandoff, agentHandoff);
+  const team = [{ ...queue[0], agentHandoff: { sender: 'Reviewer', message: 'Check this', kind: 'team-request' as const } }, queue[1]];
+  assert.deepEqual(confirmedOrder(team), [a, b]);
+  assert.equal(movableOrder(team), undefined);
+  assert.throws(() => validateMove(team, { expectedOrder: [a, b], targetId: a }));
 });

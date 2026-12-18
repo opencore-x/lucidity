@@ -3474,6 +3474,12 @@ test('queue reorder waits for authoritative positions, rejects stale moves and s
     await send('Current work'); await send('First'); await send('Second');
     const ids = () => d.current().queue.map(row => row.id);
     const [a, b] = ids();
+    const agentHandoff = { sender: 'Lucidity', message: 'Another agent replied', continuationOf: uuidv7() };
+    f.runs.get(a)!.agentHandoff = agentHandoff;
+    await d.workbench.call('activate', { workspaceId });
+    assert.deepEqual(d.current().queue[0].agentHandoff, agentHandoff);
+    for (const method of ['editQueued', 'steerQueued'])
+      await assert.rejects(d.workbench.call(method, { workspaceId, promptId: a }), /separate turn/);
     const args = { workspaceId, expectedOrder: [a, b], targetId: a };
     const move = () => d.workbench.call('reorderQueued', args);
     const controls = () => f.requests.filter(r => r.kind === 'queue-control');
@@ -3483,16 +3489,18 @@ test('queue reorder waits for authoritative positions, rejects stale moves and s
     await until(() => d.current().queue[0]?.queuePosition === 0);
     assert.equal(d.current().canReorderQueue, false);
     f.append(b, { type: 'queue_state', state: 'queued', queuePosition: 1 });
-    await until(() => !!d.current().canReorderQueue);
-    await assert.rejects(d.workbench.call('reorderQueued', { ...args, expectedOrder: [b, a] }), /changed/);
-    assert.equal(controls().length, 0);
-    // Older desktop protocol builds must never send a downgraded control.
+    await until(() => d.current().queue[1]?.queuePosition === 1);
+    // Older desktop protocol builds must never offer or send a downgraded control.
     if (!HarnessRequestSchema.safeParse({ id: uuidv7(), kind: 'queue-control', action: 'reorder',
       expectedOrder: [a, b], targetId: a }).success) {
-      await assert.rejects(move(), /Update Lucidity/);
+      assert.equal(d.current().canReorderQueue, false);
+      await assert.rejects(move(), /updated computer/);
       assert.equal(controls().length, 0);
       return;
     }
+    await until(() => !!d.current().canReorderQueue);
+    await assert.rejects(d.workbench.call('reorderQueued', { ...args, expectedOrder: [b, a] }), /changed/);
+    assert.equal(controls().length, 0);
     let finish!: (accepted: boolean, message?: string) => void;
     f.holdQueueControl(release => { finish = release; });
     const rejected = move();
@@ -3519,6 +3527,9 @@ test('queue reorder waits for authoritative positions, rejects stale moves and s
     assert.deepEqual(controls()[1].expectedOrder, [a, b]);
     assert.equal('beforeId' in controls()[1], false);
     assert.deepEqual(ids(), [b, a]);
+    assert.deepEqual(d.current().queue[1].agentHandoff, agentHandoff);
+    assert.equal(controls()[1].targetId, a);
+    assert.equal(controls()[1].senderKind, 'human');
     assert.equal(d.current().hasActiveTurn, true);
     await send('Third');
     assert.equal(f.requests.find(r => r.prompt === 'Third')?.afterRequestId, a);

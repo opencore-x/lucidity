@@ -1,12 +1,12 @@
 import { AccountRoutes, type RouteTarget } from './exclusiveAccount.js';
 import { messageReplyNotice, type MessageReplyAvailability } from './messageReplyAvailability.js';
-import { AttachmentReadCommandSchema, AttachmentReadResultSchema, type AttachmentReadCommand, type AttachmentReadResult, type FileUploadCommand, type FileUploadReceipt, WORKTREE_UNAVAILABLE_CODE } from '@lucidity/shared';
+import { HarnessRequestSchema, AttachmentReadCommandSchema, AttachmentReadResultSchema, type AttachmentReadCommand, type AttachmentReadResult, type FileUploadCommand, type FileUploadReceipt, WORKTREE_UNAVAILABLE_CODE } from '@lucidity/shared';
 import { computerIssue } from './workbenchNotices.js';
-import { confirmedOrder, sameOrder, validateMove } from './queueOrder.js';
+import { confirmedOrder, movableOrder, sameOrder, validateMove } from './queueOrder.js';
 import { settleLostReply } from './lostReply.js';
 import { CONTROL_UNAVAILABLE_MESSAGE } from './errorText.js';
 import { uuidv7 } from 'uuidv7';
-import { HarnessRequestSchema, AccountUsageQuerySchema, AccountUsageResultSchema, DesktopNavigationSchema, parseAgentCommand } from '@lucidity/shared';
+import { AccountUsageQuerySchema, AccountUsageResultSchema, DesktopNavigationSchema, parseAgentCommand } from '@lucidity/shared';
 import { createHash } from 'node:crypto';
 import { computerAvailability, sessionProvider, sessionPreferences, CodeRequestSchema, ControlResponseSchema, WorkspaceModelPreferencesSchema, WorkspaceSnapshotSchema, WorkspaceIOCommandSchema, WORKSPACE_IO_READ_ACTIONS, ShellCommandSchema, ShellReceiptSchema, DOCTOR_SHELL_FEATURES, type DoctorRequest, type DoctorProgress,
   type HarnessRequestInput, type HarnessResponse, type WorkspaceCommand,
@@ -1244,12 +1244,18 @@ export class RemoteWorkbench {
   private canReorderQueue(entry: Conversation, view: ReturnType<typeof conversationView>) {
     const { presence } = this.connection.view;
     const features = presence?.runtime?.features;
-    return !!(this.ready && this.online && presence?.readOnly === false && features?.includes('queue-control') &&
-      features.includes('queue-reorder') && entry.workspace.writable && !entry.workspace.preparing && !entry.changingMode &&
-      entry.loaded && !entry.loading && entry.historyGeneration === this.historyGeneration &&
-      !this.historyRecovery.has(entry) && !this.archiving.has(entry) && !this.sending.has(entry) &&
-      !this.queueControls.has(entry) && !this.queueRecovery.has(entry) && !view.reviewRequestId && !view.queueBlocked &&
-      view.queue.length > 1 && !this.hasDelivery(entry) && !view.queue.some(row => this.receipts.has(row.id)) && confirmedOrder(view.queue));
+    if (!this.ready || !this.online || presence?.readOnly !== false || !features?.includes('queue-control') ||
+        !features.includes('queue-reorder') || !entry.workspace.writable || entry.workspace.preparing || entry.changingMode ||
+        !entry.loaded || entry.loading || entry.historyGeneration !== this.historyGeneration ||
+        this.historyRecovery.has(entry) || this.archiving.has(entry) || this.sending.has(entry) ||
+        this.queueControls.has(entry) || this.queueRecovery.has(entry) || view.reviewRequestId || view.queueBlocked ||
+        view.queue.length < 2 || this.hasDelivery(entry) ||
+        view.queue.some(row => this.receipts.has(row.id) || entry.runs.get(row.id)?.handoff)) return false;
+    const expectedOrder = movableOrder(view.queue);
+    // Probe a move to the end locally. This also checks the client's protocol
+    // version and list size limit, even when the connected daemon is newer.
+    return !!expectedOrder && HarnessRequestSchema.safeParse({ kind: 'queue-control', action: 'reorder',
+      id: expectedOrder[0], targetId: expectedOrder[0], expectedOrder }).success;
   }
   private async reorderQueued(entry: Conversation, args: Record<string, unknown>) {
     this.requireAccount(entry);
@@ -2210,7 +2216,10 @@ export class RemoteWorkbench {
       this.requireControl(entry);
       if (this.queueControls.has(entry)) throw new Error('Wait for the queued message action to finish.');
       const view = this.project(entry);
-      if (!view.queue.some((q) => q.id === args.promptId)) throw new Error('This message is no longer queued.');
+      const queued = view.queue.find(row => row.id === args.promptId);
+      if (!queued) throw new Error('This message is no longer queued.');
+      if (method !== 'dropQueued' && (queued.agentHandoff?.continuationOf || queued.agentHandoff?.kind === 'team-request'))
+        throw new Error('This linked or approved message must run as a separate turn.');
       if (this.receipts.has(String(args.promptId)) || this.deliveries.has(String(args.promptId))) throw new Error('Waiting for the computer to receive this message.');
       if (method === 'steerQueued') {
         this.requireAccount(entry);

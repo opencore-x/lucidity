@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type ComponentProps } from 'react';
 import type { QueueMove, Workspace } from '../src/protocol';
-import { confirmedOrder, sameOrder } from '../src/queueOrder';
+import { movableOrder, sameOrder } from '../src/queueOrder';
 
 interface Drag {
   order: string[];
@@ -14,9 +14,9 @@ export function useQueueReorder(workspace: Workspace, enabled: boolean, submit: 
   const point = useRef<{ x: number; y: number } | undefined>(undefined);
   const [drag, setDrag] = useState<Drag>();
   const [destination, setDestination] = useState<number>();
-  const order = enabled && workspace.canReorderQueue && workspace.writable && workspace.queue.length > 1 &&
+  const order = enabled && workspace.canReorderQueue && workspace.writable &&
     !workspace.queueChecking && !workspace.queueBlocked && !workspace.reviewRequestId
-    ? confirmedOrder(workspace.queue) : undefined;
+    ? movableOrder(workspace.queue) : undefined;
   const active = drag && drag.revision === workspace.conversationRevision && sameOrder(order, drag.order) ? drag : undefined;
 
   // Compare to the other rows' midpoints, so wrapped messages have natural drop zones.

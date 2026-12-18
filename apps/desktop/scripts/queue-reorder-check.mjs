@@ -14,15 +14,23 @@ const output = join(root, '../../.context/queue-reorder');
 const fixture = `
 import { createRoot } from 'react-dom/client';
 import './renderer/styles.css';
+import './renderer/agentHandoff.css';
 window.lucidityCode = { platform: 'darwin', subscribe: () => () => {}, request: async () => { throw Error('Unexpected IPC'); } };
 import('./renderer/QueuedMessages').then(({ QueuedMessages }) => {
   const root = createRoot(document.getElementById('root'));
   const items = ['Check the release notes against the latest changes and flag anything missing.',
     'Review the updated onboarding flow at narrow widths.', 'Run the desktop queue tests.'];
   window.moves = [];
-  window.renderQueue = (order = [1, 2, 3]) => {
+  window.renderQueue = (order = [1, 2, 3], mixed = false) => {
     const queue = order.map((n, queuePosition) => ({ id: '01900000-0000-7000-8000-' + String(n).padStart(12, '0'),
       text: items[n-1] ?? 'Follow-up ' + n, queuePosition, imageCount: n === 2 ? 2 : undefined }));
+    if (mixed) {
+      const continuationOf = '01900000-0000-7000-8000-000000000099';
+      queue[0].text = 'Another agent replied: "Review", request ' + continuationOf + '.';
+      queue[0].agentHandoff = { sender: 'Lucidity', message: queue[0].text, continuationOf };
+      queue[1].text = 'Check the release notes first.';
+      queue[1].imageCount = 0;
+    }
     const workspace = { id: 'fixture', writable: true, hasActiveTurn: true, queue, canPauseQueue: true,
       canReorderQueue: true, canBatch: true, canSteerQueued: true, canEditQueued: true };
     root.render(<QueuedMessages workspace={workspace} batchMode onBatchMode={async () => {}} onQueuePaused={async () => {}}
@@ -137,6 +145,25 @@ try {
     await mouse('mouseReleased', x, edge);
     assert.equal(await evaluate('moves.length'), 2, 'Escape cancels a captured drag after scrolling');
     await evaluate('document.querySelector(".queue").scrollTop = 0');
+    await evaluate('renderQueue([1,2], true); document.activeElement.blur(); moves.length = 0');
+    await until(() => evaluate('rows().length === 2 && rows()[0].hasAttribute("data-linked")'));
+    const [left, start, end] = await evaluate(`(() => {
+      const rect = grip().getBoundingClientRect();
+      return [rect.left + 13, rect.top + 13, rows()[1].getBoundingClientRect().bottom - 4];
+    })()`);
+    await mouse('mouseMoved', left - 20, start);
+    await shot(width + '-linked-hover');
+    assert.deepEqual(await evaluate('[...rows()[0].querySelectorAll("button")].map(b => [b.ariaLabel, b.disabled])'),
+      [['Reorder queued message', false], ['View full agent message', false], ['Remove queued message', false], ['Send to current turn', true]]);
+    await mouse('mouseMoved', left, start);
+    await mouse('mousePressed', left, start, 1);
+    await mouse('mouseMoved', left, end, 1);
+    await shot(width + '-linked-drag');
+    assert.equal(await evaluate('rows()[1].dataset.drop'), 'after');
+    await mouse('mouseReleased', left, end);
+    await until(() => evaluate('moves.length === 1'));
+    assert.deepEqual(await evaluate('moves[0]'), { targetId: '01900000-0000-7000-8000-000000000001',
+      expectedOrder: [1, 2].map(n => '01900000-0000-7000-8000-00000000000' + n) });
     console.log(width, 'passed', hits);
   }
 } finally {
