@@ -18,6 +18,24 @@ test('the relay describes what its own schemas accept', () => {
   assert.ok(relay.configFields?.includes('modelLoadouts'));
 });
 
+test('exclusive routing has a distinct relay action and cannot target a repository or Claude', () => {
+  const relay = describeRelayCapabilities();
+  const { routeExclusive, ...older } = relay.providerAccounts;
+  assert.deepEqual(routeExclusive, ['revision', 'routing']);
+  assert.equal(relayKeepsProviderAction({ ...relay, providerAccounts: older }, 'routeExclusive'), false);
+  const request = { id: '0190bd5e-6c3f-7abc-8def-000000000001', kind: 'provider-accounts',
+    command: { action: 'routeExclusive', revision: 8, routing: {
+      defaults: { codex: 'current', claude: 'current' },
+      rules: [{ provider: 'codex', accountId: '11111111-1111-4111-8111-111111111111', scope: 'organization', target: 'github.com/flowbi', exclusive: true }],
+    } } };
+  assert.deepEqual(HarnessRequestSchema.parse(request), { ...request, senderKind: 'human' });
+  for (const change of [{ scope: 'repository' }, { provider: 'claude' }, { exclusive: false }]) {
+    const invalid = structuredClone(request);
+    Object.assign(invalid.command.routing.rules[0]!, change);
+    assert.equal(HarnessRequestSchema.safeParse(invalid).success, false);
+  }
+});
+
 test('Codex CLI login has a distinct Codex-only action and cannot silently become device sign-in', () => {
   const request = { id: '0190bd5e-6c3f-7abc-8def-000000000001', kind: 'provider-accounts',
     command: { action: 'loginCli', provider: 'codex', accountId: 'current' } };

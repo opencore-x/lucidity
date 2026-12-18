@@ -2,8 +2,8 @@ import { createHash, randomUUID } from 'node:crypto';
 import { execFile } from 'node:child_process';
 import { homedir } from 'node:os';
 import { ClaudeAgentExecutor, CodexRpc, initializeCodex, claudeLoginBinary, isolatedClaudeEnv, bundledCodexEntrypoint, codexSubscriptionEnv } from '@lucidity/runtime';
-import { ProviderAccountCommandSchema, TOKEN_IDENTITY_LABEL, type ProviderAccountCommand, type ProviderAccountsView, type ProviderAccount } from '@lucidity/shared';
-import { ProviderAccountStore, AccountPolicyError } from './store.js';
+import { ProviderAccountCommandSchema, TOKEN_IDENTITY_LABEL, providerAccountTarget, type ProviderAccountCommand, type ProviderAccountsView, type ProviderAccount } from '@lucidity/shared';
+import { ProviderAccountStore, AccountPolicyError, matchesIdentity, type VerifiedIdentity as AccountIdentity } from './store.js';
 import { spawnLoginPty, signInUrl, tail, stripTerminalCodes, type LoginSpawn } from './loginPty.js';
 import { findToken, redactTokens, isPastedToken } from './claudeToken.js';
 import { discoverProfiles } from './discover.js';
@@ -11,7 +11,6 @@ import { discoverProfiles } from './discover.js';
 type Provider = ProviderAccount['provider'];
 type Login = ProviderAccountsView['logins'][number];
 type LoginMethod = NonNullable<Login['method']>;
-type AccountIdentity = { key: string; label: string; plan?: string };
 class AccountSignInRequired extends AccountPolicyError {}
 /** Lets a driver receive keystrokes for an interactive sign-in, such as a pasted browser code. */
 export interface LoginIO {
@@ -49,17 +48,21 @@ export class ProviderAccountService {
       if (held) account = { ...account, ...(held.expiresAt !== undefined ? { tokenExpiresAt: held.expiresAt } : {}), ...(held.savedAt ? { tokenSavedAt: held.savedAt } : {}), tokenStorage: this.tokens?.storage ?? 'file' };
       if (id !== 'current' || !this.inspected.has(provider) || this.signingIn(provider, id)) return account;
       const identity = this.inspected.get(provider);
-      const bound = this.store.get(provider, id).identityKey;
+      const bound = this.store.get(provider, id);
       if (identity === undefined) return { ...account, status: 'unknown' as const };
       const byToken = isTokenIdentity(identity);
       // A token cannot say whose it is, so it is not held to the account the computer was first signed in to.
-      if (!identity || (!byToken && bound && bound !== identity.key)) return { ...account, status: 'sign-in-needed' as const };
+      if (!identity || (!byToken && !matchesIdentity(bound, identity))) return { ...account, status: 'sign-in-needed' as const };
+      if (provider === 'codex') {
+        try { this.store.assertCodexIdentity(id, identity.workspaceId); }
+        catch { return { ...account, status: 'unknown' as const }; }
+      }
       // A token the computer is using but never stored lives in its config file.
       return { ...account, ...(byToken && !held ? { tokenStorage: 'config' as const } : {}), status: 'signed-in' as const, identity: identity.label, plan: identity.plan };
     });
     const profiles = (['claude', 'codex'] as const).flatMap(provider => discoverProfiles(provider,
       view.accounts.filter(a => a.provider === provider).map(a => this.store.directory(provider, a.id))).map(profile => ({ provider, ...profile })));
-    return { ...view, accounts, profiles, ...(this.tokens ? { tokenSupported: true } : {}),
+    return { ...view, accounts, profiles, exclusiveSupported: true, ...(this.tokens ? { tokenSupported: true } : {}),
       codexCliLogin: this.driver.codexCliLogin, logins: [...this.logins.values()].map(l => ({ ...l.view })) };
   }
   private inspectCurrent(provider: Provider): Promise<void> {
@@ -80,7 +83,7 @@ export class ProviderAccountService {
       const identity = await this.driver.check(provider, this.store.directory(provider, id), id === 'current', provider === 'claude' ? this.tokens?.get(id) : undefined);
       signal?.throwIfAborted();
       if (!identity) throw new AccountSignInRequired('Sign in to this account in AI providers before continuing.');
-      this.store.verified(provider, id, identity.key, identity.label, identity.plan);
+      this.store.verified(provider, id, identity.key, identity.label, identity.plan, identity.workspaceId, identity.displayKey);
     } catch (error) {
       signal?.throwIfAborted();
       this.store.unavailable(provider, id, error instanceof AccountPolicyError ? 'sign-in-needed' : 'unknown');
@@ -93,6 +96,31 @@ export class ProviderAccountService {
       }
     }
   }
+  private async routeExclusive({ revision, routing }: Extract<ProviderAccountCommand, { action: 'routeExclusive' }>) {
+    const current = this.store.view();
+    if (revision !== current.revision) throw new AccountPolicyError('Accounts changed on another device. Reload before saving.');
+    const verified = new Map<string, AccountIdentity>();
+    for (const rule of routing.rules) {
+      if (!rule.exclusive) continue;
+      const id = rule.accountId;
+      const target = providerAccountTarget(rule.target, 'organization');
+      if (current.routing.rules.some(old => old.exclusive && old.target === target && old.accountId === id)) continue;
+      if (this.signingIn('codex', id)) throw new AccountPolicyError('Finish signing in before making this assignment exclusive.');
+      const directory = this.store.directory('codex', id);
+      const identity = await this.driver.check('codex', directory, id === 'current').catch(() => undefined);
+      if (!identity?.workspaceId) throw new AccountPolicyError('Cannot verify the Codex workspace. Check sign-in and try again.');
+      verified.set(id, identity);
+    }
+    for (const id of verified.keys()) {
+      if (this.signingIn('codex', id)) throw new AccountPolicyError('Sign-in changed during verification. Try again.');
+    }
+    // The store checks the revision again after every asynchronous check has finished.
+    this.store.route(revision, routing, verified);
+    if (verified.has('current')) {
+      this.inspecting.delete('codex');
+      this.inspected.delete('codex');
+    }
+  }
   async command(raw: ProviderAccountCommand): Promise<ProviderAccountsView> {
     const command = ProviderAccountCommandSchema.parse(raw);
     if (command.action === 'list') {
@@ -100,6 +128,7 @@ export class ProviderAccountService {
       return this.view();
     }
     if (command.action === 'route') this.store.route(command.revision, command.routing);
+    else if (command.action === 'routeExclusive') await this.routeExclusive(command);
     else if (command.action === 'cancel') {
       const login = this.logins.get(command.loginId);
       if (login?.view.state === 'waiting') { login.view.state = 'cancelled'; login.view.message = 'Sign-in cancelled.'; login.abort.abort(); }
@@ -256,11 +285,18 @@ export function nativeAccountDriver(oauthToken?: string | (() => string | undefi
       }
       const rpc = new CodexRpc(undefined, undefined, current ? undefined : { CODEX_HOME: directory });
       try {
-        await initializeCodex(rpc);
+        // workspaceRouting is only returned to connections opting into the experimental protocol.
+        const initialize: (rpc: CodexRpc, requireLogin: boolean, experimentalApi: boolean) => Promise<void> = initializeCodex;
+        await initialize(rpc, false, true);
         const result = await rpc.request<{ account: { type: string; email?: string; workspaceName?: string; planType?: string } | null; workspaceRouting?: { chatgptAccountId?: string } }>('account/read', { refreshToken: false });
         if (result.account === null) return null;
         if (result.account?.type !== 'chatgpt' || !result.account.email) throw new Error('Provider did not identify this account.');
-        return { key: JSON.stringify([result.account.email.toLowerCase(), result.workspaceRouting?.chatgptAccountId ?? result.account.workspaceName ?? '']), label: [result.account.email, result.account.workspaceName].filter(Boolean).join(' · '), plan: providerPlan(result.account.planType) };
+        const raw = result.workspaceRouting?.chatgptAccountId;
+        const workspaceId = typeof raw === 'string' && raw.trim() ? raw : undefined;
+        const email = result.account.email.toLowerCase();
+        return { key: JSON.stringify([email, workspaceId ?? result.account.workspaceName ?? '']),
+          displayKey: JSON.stringify([email, result.account.workspaceName ?? '']), workspaceId,
+          label: [result.account.email, result.account.workspaceName].filter(Boolean).join(' · '), plan: providerPlan(result.account.planType) };
       } finally { await rpc.close(); }
     },
     async login(provider, directory, update, signal, current, io) {

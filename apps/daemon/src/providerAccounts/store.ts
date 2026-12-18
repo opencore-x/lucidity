@@ -20,7 +20,13 @@ const DiskSchema = z.union([
     .refine(data => data.protectedRouting.rules.some(rule => rule.exclusive))
     .transform(({ protectedRouting, ...data }) => ({ ...data, routing: protectedRouting })),
 ]);
-export type VerifiedIdentity = { key: string; label: string; plan?: string; workspaceId?: string };
+export type VerifiedIdentity = { key: string; label: string; plan?: string; workspaceId?: string; displayKey?: string };
+export function matchesIdentity(account: AccountRecord, identity: VerifiedIdentity) {
+  if (account.workspaceId && account.workspaceId !== identity.workspaceId) return false;
+  // A profile first checked without workspace routing has only email and workspace name.
+  return !account.identityKey || account.identityKey === identity.key ||
+    (!account.workspaceId && account.identityKey === identity.displayKey);
+}
 export class AccountPolicyError extends Error {}
 
 export class ProviderAccountStore {
@@ -76,9 +82,9 @@ export class ProviderAccountStore {
     // Disconnect only. Native credentials and history belong to the user.
     this.save({ ...this.data, accounts: this.data.accounts.filter(a => a.provider !== provider || a.id !== id) });
   }
-  verified(provider: Provider, id: string, identityKey: string, identity: string, plan?: string, workspaceId?: string) {
+  verified(provider: Provider, id: string, identityKey: string, identity: string, plan?: string, workspaceId?: string, displayKey?: string) {
     const old = this.get(provider, id);
-    if (old.identityKey && old.identityKey !== identityKey)
+    if (!matchesIdentity(old, { key: identityKey, label: identity, workspaceId, displayKey }))
       throw new AccountPolicyError('This profile is signed into a different account. Reconnect the original account or add a separate profile.');
     if (provider === 'codex') this.assertCodexIdentity(id, workspaceId);
     this.patch(provider, id, { identityKey, identity, plan, status: 'signed-in', ...(workspaceId && { workspaceId }) });
@@ -113,8 +119,7 @@ export class ProviderAccountStore {
     const accounts = this.data.accounts.map(account => {
       if (account.provider !== 'codex' || !added.some(rule => rule.accountId === account.id)) return account;
       const verified = verifiedLocks?.get(account.id);
-      if (!verified?.workspaceId?.trim() || (account.identityKey && account.identityKey !== verified.key) ||
-        (account.workspaceId && account.workspaceId !== verified.workspaceId))
+      if (!verified?.workspaceId?.trim() || !matchesIdentity(account, verified))
         throw new AccountPolicyError('Verify the original Codex workspace before making this assignment exclusive.');
       return { ...account, status: 'signed-in' as const, identityKey: verified.key, identity: verified.label,
         plan: verified.plan, workspaceId: verified.workspaceId };

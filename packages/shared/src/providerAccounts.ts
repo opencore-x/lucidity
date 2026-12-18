@@ -45,6 +45,8 @@ export const ProviderAccountCommandSchema = z.discriminatedUnion('action', [
   z.object({ action: z.literal('cancel'), loginId: z.string().uuid() }),
   z.object({ action: z.literal('input'), loginId: z.string().uuid(), data: z.string().min(1).max(4000) }),
   z.object({ action: z.literal('route'), revision: z.number().int().nonnegative(), routing: ProviderAccountsRoutingSchema }),
+  // Older relays must reject this entire operation instead of dropping an unknown rule field.
+  z.object({ action: z.literal('routeExclusive'), revision: z.number().int().nonnegative(), routing: ProviderAccountsRoutingSchema }),
 ]);
 export type ProviderAccountCommand = z.infer<typeof ProviderAccountCommandSchema>;
 export const ProviderAccountsViewSchema = z.object({
@@ -54,6 +56,7 @@ export const ProviderAccountsViewSchema = z.object({
   /** Set by computers that can create and store a long-lived sign-in token. Older ones omit it. */
   tokenSupported: z.boolean().optional(),
   codexCliLogin: z.literal(true).optional(),
+  exclusiveSupported: z.literal(true).optional(),
   /** Profile folders on the computer that look signed in and are not linked yet. */
   profiles: z.array(z.object({ provider, directory: z.string().max(2000), name: z.string().max(200) })).optional(),
   logins: z.array(z.object({
