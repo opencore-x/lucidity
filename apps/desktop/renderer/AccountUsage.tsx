@@ -9,13 +9,16 @@ type Reading = AccountUsageResult['reading'];
 const key = (a: UsageAccountKey) => a.provider + ':' + a.id;
 const providerName = (a: UsageAccount) => a.provider === 'codex' ? 'Codex' : 'Claude';
 
-// Apply the AI accounts naming rules before composing any visible or accessible text.
+// Use names only, including in titles, recovery actions and accessible labels.
 function displayAccount(account: UsageAccount): UsageAccount {
-  const label = account.id === 'current' && account.label === 'Current computer account'
-    ? 'Personal'
-    : account.label.replace(/[\p{L}\p{N}.!#$%&'*+/=?^_\x60{|}~+-]+@([\p{L}\p{N}-]+(?:\.[\p{L}\p{N}-]+)*)/gu,
-      (email, domain: string) => `${email[0]}•••@${domain}`);
-  return { ...account, label };
+  const name = account.label.includes('@')
+    ? account.label
+      .replace(/[^\s·|]*@[^\s·|]*/gu, '')
+      .replace(/^[\s·•|,:–—-]+|[\s·•|,:–—-]+$/gu, '')
+      .replace(/\s+/gu, ' ')
+    : account.label;
+  const personal = account.id === 'current' && (!name || name === 'Current computer account');
+  return { ...account, label: personal ? 'Personal' : name || 'Account' };
 }
 
 export function AccountUsage({ scope, settings }: { scope: string; settings: () => void }) {
