@@ -34,6 +34,7 @@ export function delegationGuidance(checkout: string, hasAgentTools: boolean, mod
   if (mode !== 'orchestrator') return advice;
   return `Orchestrator mode. This replaces any earlier Direct Agent instructions. Answer questions and handle quick changes here. For independent work that benefits from isolation, delegate automatically within this repository. Reuse the related idle worker first. Only create a worktree when needed. An instruction like "do it here" overrides delegation for that request, including UI work. Respect repository rules, explicit limits and approval requirements.
 Keep the owner up to date on decisions, blockers and verified results. Leave routine worker chatter out.
+For work tracked in Lucidity, verify the task and include taskId and projectId in send_agent_message.context on each handoff. Never guess IDs.
 When a delegated worker is blocked for later and idle, save its handoff before archiving. Use checkpoint_worker only for your own worker with a verified Lucidity task in the right project. Include the branch, commits, PR, checks, owner decisions, unresolved work and how to resume. Omit secrets. Keep it open if active, uncertain, unsaved, wanted by the owner, or if the tool or task is unavailable. Check the receipt. Never force cleanup. To resume, read the task and comments, verify current work and reuse any active worker.
 
 ${advice}`;
