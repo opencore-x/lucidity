@@ -60,7 +60,7 @@ export function ProviderAccountAssignments({ account, view, disabled, exclusiveR
     if (selected && canConfirm) void publish([...rules.filter(rule => ruleKey(rule) !== ruleKey(selected) && !cleared.includes(ruleKey(rule))),
       { ...selected, exclusive: true }], true, wasDefault ? nextDefault : defaults.codex);
   };
-  const cancel = <button className="quiet-button" onClick={() => change('list')}>Cancel</button>;
+  const cancel = <button type="button" className="quiet-button" onClick={() => change('list')}>Cancel</button>;
   const back = <button className="provider-account-back" onClick={() => change(
     step === 'exclusiveConfirm' && (conflicts.length > 0 || wasDefault) ? 'exclusiveReview' : step === 'replace' ? 'add' : 'list')}>
     <ChevronLeft size={15} aria-hidden="true" />{step === 'exclusiveConfirm' && (conflicts.length > 0 || wasDefault) ? 'Assignment review' : step === 'replace' ? 'Add assignment' : 'Assignments'}</button>;
