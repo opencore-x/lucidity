@@ -546,6 +546,14 @@ export class DurableTurnQueue {
         throw new Error(
           'The active turn does not belong to this conversation.',
         );
+      // A direct correction already targets a turn. Promoting an independent
+      // message must preserve its speed and exact Fast binding. A worker's
+      // initial turn can be running outside the queue, with only a receipt.
+      const target = active?.request ?? this.deps.logs.runtime.command(activeId);
+      const runningFast = target?.kind === 'code' ? target.fastMode : undefined;
+      const queuedFast = entry.request.kind === 'code' ? entry.request.fastMode : undefined;
+      if (runningFast?.provider !== queuedFast?.provider || runningFast?.model !== queuedFast?.model)
+        throw new Error('This message has a different Fast mode setting or model. Let it run as a separate turn.');
       if (active) this.checkOrigin(active);
       this.checkOrigin(entry);
       this.save({ ...entry, state: 'steering' });
