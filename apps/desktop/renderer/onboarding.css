@@ -1,12 +1,12 @@
 .onboarding { position: fixed; inset: 0; min-height: 0; display: grid; grid-template-columns: minmax(250px, 32%) 1fr; background: var(--bg, #151515); color: var(--text); overflow: auto; }
-.onboarding-story { display: flex; flex-direction: column; padding: 50px 40px 38px; background: var(--surface); border-right: 1px solid var(--line); }
+.onboarding-story { display: flex; flex-direction: column; padding: 50px 40px 38px; background: var(--entry-light), var(--surface); border-right: 1px solid var(--line); }
 .onboarding-brand { display: flex; align-items: center; gap: 12px; font-size: 18px; font-weight: 600; }
 .onboarding-panel { display: flex; flex-direction: column; min-width: 0; padding: 36px clamp(24px, 5vw, 76px); }
 .onboarding-content { margin: auto 0; padding: 42px 0; width: 100%; max-width: 600px; align-self: center; }
 .onboarding-content h2 { font-size: 30px; font-weight: 550; letter-spacing: -.035em; line-height: 1.2; margin: 16px 0; outline: none; }
 .onboarding-lead { color: var(--muted); font-size: 14px; line-height: 1.65; margin-bottom: 28px; }
 .onboarding-options { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; }
-.onboarding-recommendation { display: block; color: #c9b5ff; font-size: 11px; margin-bottom: 8px; }
+.onboarding-recommendation { display: block; color: var(--accent); font-size: 11px; margin-bottom: 8px; }
 .onboarding-connection { display: flex; align-items: center; gap: 16px; padding: 22px 0; border-top: 1px solid #ffffff18; border-bottom: 1px solid #ffffff18; }
 .onboarding-connection > div { flex: 1; min-width: 0; }
 .onboarding-connection strong, .onboarding-connection span { display: block; overflow-wrap: anywhere; }
@@ -14,7 +14,7 @@
 .onboarding-connection span { font-size: 12px; color: var(--muted); }
 .onboarding-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 16px; margin-top: 30px; }
 .onboarding-actions button { display: inline-flex; align-items: center; gap: 8px; min-height: 36px; }
-.onboarding button:focus-visible { outline: 2px solid #b7a9dc; outline-offset: 4px; }
+.onboarding button:focus-visible { outline: 2px solid var(--accent); outline-offset: 4px; }
 .onboarding button:disabled { opacity: .5; cursor: default; }
 @media (max-width: 800px) { .onboarding { grid-template-columns: 1fr; } .onboarding-story { padding: 24px; border: none; } .onboarding-panel { padding: 20px 24px; } .onboarding-content { padding: 26px 0; } }
 @media (max-width: 480px) { .onboarding-options { grid-template-columns: 1fr; max-width: 300px; margin-inline: auto; } }
