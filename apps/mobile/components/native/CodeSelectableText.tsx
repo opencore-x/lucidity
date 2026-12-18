@@ -3,11 +3,16 @@ import { requireNativeView, requireOptionalNativeModule } from 'expo';
 import { Platform, useWindowDimensions } from 'react-native';
 import { Overlay, Text, VStack } from '@expo/ui/swift-ui';
 import { font as systemFont } from '@expo/ui/swift-ui/modifiers';
+import { CODE_SELECTION_FONT_NAMES } from '@/lib/fonts';
 import { accessibilityHidden, fixedSize, frame, hidden, onGeometryChange } from '@/lib/ui/modifiers';
 
 // The keyboard module also exists in builds that predate the selectable view.
-const supportsSelection = Platform.OS === 'ios' && !Platform.isPad &&
-  requireOptionalNativeModule<{ supportsCodeTextSelection?: boolean }>('ComposerKeyboard')?.supportsCodeTextSelection === true;
+const keyboard = Platform.OS === 'ios' && !Platform.isPad ? requireOptionalNativeModule<{
+  supportsCodeTextSelection?: boolean;
+  supportsCodeTextSelectionTypography?: boolean;
+}>('ComposerKeyboard') : null;
+const supportsSelection = keyboard?.supportsCodeTextSelection === true;
+const supportsTypography = keyboard?.supportsCodeTextSelectionTypography === true;
 
 export function shouldSelectCodeText(feature: 'ask' | 'code' | undefined, readOnly: boolean) {
   return supportsSelection && feature === 'code' && !readOnly;
@@ -26,6 +31,8 @@ type Props = {
 };
 
 const NativeText = supportsSelection ? requireNativeView<Props & {
+  fontNames?: typeof CODE_SELECTION_FONT_NAMES;
+  fitUserMessageWidth?: boolean;
   allowsReply: boolean;
   onSelectionReply: (event: { nativeEvent: { text: string } }) => void;
 }>('ComposerKeyboard', 'CodeSelectableTextView') : null;
@@ -56,12 +63,13 @@ function FitUserMessageWidth({ text, fontSize, children }: { text: string; fontS
   </Overlay>;
 }
 
-export function CodeSelectableText({ fitUserMessageWidth, ...props }: Props & { fitUserMessageWidth?: boolean }) {
+export function CodeSelectableText({ fitUserMessageWidth = false, ...props }: Props & { fitUserMessageWidth?: boolean }) {
   const selection = React.useContext(CodeSelectionContext);
   if (!NativeText) return null;
-  const text = <NativeText {...props} allowsReply={!!selection?.onReply}
+  const typography = supportsTypography ? { fontNames: CODE_SELECTION_FONT_NAMES, fitUserMessageWidth } : {};
+  const text = <NativeText {...props} {...typography} allowsReply={!!selection?.onReply}
     onSelectionReply={({ nativeEvent }) => selection?.onReply?.(nativeEvent.text)} />;
-  return fitUserMessageWidth ? <FitUserMessageWidth text={props.text} fontSize={props.fontSize ?? 16}>
+  return fitUserMessageWidth && !supportsTypography ? <FitUserMessageWidth text={props.text} fontSize={props.fontSize ?? 16}>
     {text}
   </FitUserMessageWidth> : text;
 }

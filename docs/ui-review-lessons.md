@@ -1036,3 +1036,7 @@ Measure the ideal width of short selectable user messages independently of the
 full-width transcript and message-actions target. Keep UIKit responsible for
 wrapping and height. Check short text, long lines, explicit newlines, emoji, and
 large text, including selection handles and Reply on the same visible text view.
+
+Keep each bubble's width tied to the displayed font. New selectable Code views
+measure their attributed UIKit text, including Dynamic Type and missing-font
+fallbacks. The width probe for older builds uses their system body font.

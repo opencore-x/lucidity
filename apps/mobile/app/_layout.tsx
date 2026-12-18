@@ -17,12 +17,13 @@ import { DevBadge } from '@/components/DevBadge';
 import { BottomSheetModalProvider } from '@gorhom/bottom-sheet';
 import { Stack } from 'expo-router';
 import * as Font from 'expo-font';
-import { FONT_ASSETS } from '@/lib/fonts';
+import { CODE_SELECTION_ITALIC_ASSETS, FONT_ASSETS } from '@/lib/fonts';
 import { LARGE_TITLE_SCREEN_OPTIONS } from '@/lib/headerConfig';
 import * as SplashScreen from 'expo-splash-screen';
 import { StatusBar } from 'expo-status-bar';
 import { useColorScheme } from '@/hooks/useColorScheme';
 import * as React from 'react';
+import { Platform } from 'react-native';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import { useReminderLifecycle } from '@/hooks/useReminderLifecycle';
 import { useQuickActions } from '@/hooks/useQuickActions';
@@ -69,7 +70,10 @@ export default function RootLayout() {
       console.warn('[boot] font load timed out after 5s, rendering with the system font');
       settle();
     }, 5000);
-    Font.loadAsync(FONT_ASSETS)
+    const assets = Platform.OS === 'ios' && !Platform.isPad
+      ? { ...FONT_ASSETS, ...CODE_SELECTION_ITALIC_ASSETS }
+      : FONT_ASSETS;
+    Font.loadAsync(assets)
       .catch((err) => {
         console.warn('[boot] font load failed, falling back to the system font', err);
       })
