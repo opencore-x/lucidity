@@ -358,6 +358,39 @@ try {
   await clickAt('.provider-detail-nav .provider-account-back');
   await until(() => evaluate(`!!document.querySelector('.provider-account-tabs')`));
   await button('Open Work details');
+  const actionsTrigger = '.provider-detail-actions .popover-trigger';
+  const menuIsOpen = () => evaluate(`document.querySelector('${actionsTrigger}').getAttribute('aria-expanded') === 'true'`);
+  const writesBeforeMenu = await evaluate('window.writes.length');
+  await clickAt(actionsTrigger);
+  await until(menuIsOpen);
+  await capture('account-details-menu', async () => {
+    const layout = await evaluate(`(() => {
+      const button = document.querySelector('${actionsTrigger}');
+      const label = document.createRange();
+      label.selectNode([...button.childNodes].find(node => node.nodeType === Node.TEXT_NODE && node.textContent.includes('Account actions')));
+      const lines = [...label.getClientRects()];
+      const trigger = button.getBoundingClientRect();
+      const icon = button.querySelector('svg').getBoundingClientRect();
+      const status = document.querySelector('.provider-detail-identity .provider-account-status').getBoundingClientRect();
+      const menu = document.querySelector('.provider-detail-actions [role="dialog"]').getBoundingClientRect();
+      const insideTrigger = rect => rect.left >= trigger.left && rect.right <= trigger.right
+        && rect.top >= trigger.top && rect.bottom <= trigger.bottom;
+      return { lines: lines.length, fits: lines.every(insideTrigger) && insideTrigger(icon) && icon.width > 0,
+        aboveStatus: trigger.bottom <= status.top,
+        menuVisible: menu.width > 0 && menu.height > 0 && menu.left >= 0 && menu.right <= innerWidth
+          && menu.top >= 0 && menu.bottom <= innerHeight };
+    })()`);
+    assert.deepEqual(layout, { lines: 1, fits: true, aboveStatus: true, menuVisible: true },
+      'the full Account actions label and chevron fit above the sign-in status and the menu stays in view');
+    await clickAt('.provider-detail-actions .provider-account-more-options button:first-child');
+    await until(() => evaluate(`!!document.querySelector('.provider-account-detail input[maxlength="60"]')`));
+    await clickAt('.provider-detail-nav .provider-account-back');
+    await clickAt(actionsTrigger);
+    await until(menuIsOpen);
+  });
+  await clickAt(actionsTrigger);
+  await until(async () => !(await menuIsOpen()));
+  assert.equal(await evaluate('window.writes.length'), writesBeforeMenu, 'opening the menu and leaving Rename do not write');
   await button('Add assignment');
   await clickAt('.provider-assignment-step .provider-account-back');
   await until(() => contains('Assignments'));

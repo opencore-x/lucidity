@@ -329,7 +329,8 @@
 .provider-inline-identity { display: flex; align-items: center; gap: 10px; width: 100%; flex-wrap: wrap; }
 .provider-inline-identity .provider-account-copy { flex: 1 1 160px; min-width: 0; overflow-wrap: anywhere; }
 .provider-account-id { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; }
-.provider-account-more .popover-trigger { display: grid; place-items: center; width: 28px; height: 28px; padding: 0; border-radius: 5px; color: var(--muted); }
+.provider-account-more .popover-trigger { border-radius: 5px; color: var(--muted); }
+.provider-account-more:not(.provider-detail-actions) .popover-trigger { display: grid; place-items: center; width: 28px; height: 28px; padding: 0; }
 .provider-account-more .popover-trigger:is(:hover, :focus-visible) { color: var(--text); background: var(--surface-raised); }
 .provider-account-more .popover-content { width: max-content; max-width: min(230px, 54vw); padding: 4px; }
 .provider-account-more-options button { display: block; text-align: left; width: 100%; padding: 7px; border-radius: 4px; font-size: 12px; }
