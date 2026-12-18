@@ -1,0 +1,97 @@
+import assert from 'node:assert/strict';
+import { test, type TestContext } from 'node:test';
+import { execFileSync } from 'node:child_process';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { encodeSession } from '@lucidity/runtime';
+import { ProviderAccountStore } from './store.js';
+import { accountUsage } from './usage.js';
+
+const query = { repoId: 'untrusted-alias', provider: 'claude' } as const;
+function fixture(t: TestContext) {
+  const path = mkdtempSync(join(tmpdir(), 'account-usage-'));
+  t.after(() => rmSync(path, { recursive: true, force: true }));
+  const git = (...args: string[]) => execFileSync('git', ['-C', path, ...args], { stdio: 'ignore' });
+  git('init');
+  git('remote', 'add', 'origin', 'git@github.com:example/app.git');
+  const store = new ProviderAccountStore(path);
+  const work = store.add('codex', 'Work');
+  store.verified('codex', work.id, 'secret-key', 'private email');
+  const reads: string[] = [];
+  const deps: Parameters<typeof accountUsage>[0] = {
+    store, signingIn: () => false, tokenOnly: () => false,
+    workspaces: {
+      editorWorkspace: () => ({ path, branch: '', revision: '0', status: 'idle', baseRef: undefined, baseSha: undefined }),
+      resume: () => encodeSession({ provider: 'codex', id: 'private-session', accountId: work.id }),
+    },
+    driver: { check: async () => ({ key: 'secret-key', label: 'private email', workspaceId: 'private-workspace' }) },
+    read: async (provider, id) => {
+      reads.push(provider + ':' + id);
+      return { provider, sampledAt: new Date().toISOString(), status: 'available', windows: [] };
+    },
+  };
+  const protect = () => {
+    const view = store.view.bind(store);
+    const lock = { scope: 'organization', provider: 'codex', target: 'github.com/example', accountId: work.id, exclusive: true } as const;
+    store.view = () => ({ ...view(), routing: { ...view().routing, rules: [lock] } });
+    store.route(view().revision, { ...view().routing, rules: [{ scope: 'organization', provider: 'codex', target: lock.target, accountId: work.id }] });
+    Object.assign(store, { assertCodexIdentity: (id: string, workspace: string) => {
+      if (id !== work.id || workspace !== 'private-workspace') throw Error('identity mismatch');
+    } });
+  };
+  return { work, deps, protect, reads, git };
+}
+
+test('the saved conversation owns usage, inspecting another provider never changes it', async t => {
+  const { work, deps, reads } = fixture(t);
+  const before = deps.store.view();
+  const first = await accountUsage(deps, query);
+  assert.equal(first.active.id, work.id);
+  assert.equal(first.reading.state, 'available');
+  assert.doesNotMatch(JSON.stringify(first), /private|secret|directory|identity/);
+  const other = await accountUsage(deps, { ...query, inspect: { provider: 'claude', id: 'current' } });
+  assert.deepEqual(first.active, other.active);
+  assert.deepEqual(reads, ['codex:' + work.id, 'claude:current']);
+  assert.deepEqual(deps.store.view(), before);
+});
+
+test('protected origin limits the list and rejects inspection in either direction', async t => {
+  const { deps, work, protect, reads, git } = fixture(t);
+  protect();
+  deps.workspaces.resume = () => undefined;
+  const result = await accountUsage(deps, query);
+  assert.equal(result.required, true);
+  assert.equal(result.reading.state, 'available');
+  assert.deepEqual(result.others, []);
+  await assert.rejects(accountUsage(deps, { ...query, inspect: { provider: 'codex', id: 'current' } }));
+  git('remote', 'set-url', 'origin', 'git@github.com:example-other/app.git');
+  await assert.rejects(accountUsage(deps, { ...query, inspect: { provider: 'codex', id: work.id } }));
+  const alias = await accountUsage(deps, { ...query, provider: 'codex' });
+  assert.equal(alias.reading.state, 'unverified');
+  assert.deepEqual(reads, ['codex:' + work.id]);
+});
+
+test('no telemetry on sign-out, failed verification, changed identity or provider failure', async t => {
+  const { deps, reads } = fixture(t);
+  deps.driver.check = async () => null;
+  assert.equal((await accountUsage(deps, query)).reading.state, 'signed-out');
+  deps.driver.check = async () => { throw Error('private token'); };
+  assert.equal((await accountUsage(deps, query)).reading.state, 'unverified');
+  assert.equal(reads.length, 0);
+  let key = 'secret-key';
+  deps.driver.check = async () => ({ key, label: 'private' });
+  deps.read = async () => { throw Error('secret'); };
+  assert.equal((await accountUsage(deps, query)).reading.state, 'unavailable');
+  const read = async () => { key = 'changed'; return { provider: 'codex', status: 'available', sampledAt: new Date().toISOString(), windows: [] } as const; };
+  deps.read = async () => ({ ...await read(), windows: [] });
+  assert.equal((await accountUsage(deps, query)).reading.state, 'unverified');
+});
+
+test('changing origin while a protected read is in flight discards the result', async t => {
+  const { deps, protect, git } = fixture(t);
+  protect();
+  const read = deps.read;
+  deps.read = (...args) => { git('remote', 'remove', 'origin'); return read(...args); };
+  await assert.rejects(accountUsage(deps, query));
+});
