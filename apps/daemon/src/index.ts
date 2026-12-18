@@ -371,7 +371,12 @@ async function main(): Promise<void> {
     const resume = workspaces.resume(request);
     const previous = request.handoff ? workspaces.resume({ ...request, handoff: undefined, provider: undefined }) : undefined;
     const provider = request.provider ?? (resume ? undefined : effectiveModelLoadouts(config).code[0]!.provider);
-    return repositoryPolicy.origin(root, { provider, resume: previous ?? resume, handoff: request.handoff });
+    const route = { provider, resume: previous ?? resume, handoff: request.handoff };
+    if (request.recoveryOf) {
+      const expected = turnLogs.runtime.get<string>('code-run-origin', request.recoveryOf);
+      return repositoryPolicy.check(root, expected, route);
+    }
+    return repositoryPolicy.origin(root, route);
   };
   const recall = createPrivateRecall(config, turnLogs.runtime, workspaces, computerId());
   const editor = new WorkspaceEditor({ directory: join(CONFIG_DIR, 'editor'), registry: workspaces,
@@ -752,6 +757,8 @@ async function main(): Promise<void> {
       const code = { ...request, kind: 'code' as const };
       const origin = codeOrigin(code);
       const queued = turnLogs.runtime.get<{ origin?: string }>('queue', request.id);
+      if (origin && (!queued || queued.origin === origin))
+        turnLogs.runtime.set('code-run-origin', request.id, origin);
       const checkWorkspace = (path: string) => {
         agents.checkRouting(code);
         return repositoryPolicy.check(path, queued ? queued.origin : origin, request);

@@ -35,6 +35,7 @@ test('linked worktrees must match the captured origin and the account on both si
   const guard = policy.guard(root, { provider: 'codex' });
   assert.equal(guard(tree), 'github.com/work/app');
   assert.throws(() => policy.origin(dir));
+  assert.throws(() => policy.check(tree, undefined), /could not be verified/);
   assert.throws(() => policy.origin(tree, { provider: 'codex', handoff: { from: 'claude' } }));
   assert.throws(() => policy.origin(tree, { resume: encodeSession({ provider: 'codex', id: 'thread' }) }));
   git('-C', root, 'remote', 'set-url', 'origin', 'https://github.com/personal/app.git');
