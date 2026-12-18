@@ -1157,11 +1157,21 @@ try {
   assert.equal(await evaluate(`JSON.parse(document.querySelector('.notification-health textarea').value).incidents.length`), 0);
   connection.view.presence.computer.id = 'fixture-computer'; publishConnection();
   await click('.settings-back');
+  await until(() => evaluate(`!document.querySelector('.settings-page[open]')`));
   console.log('PASS: bounded notification health report excludes payloads, clears on request and resets displayed/copied incidents across a mounted computer switch.');
 
   connection.view.presence.readOnly = true; workbench.reconcile();
-  await until(() => evaluate(`document.querySelector('[aria-label="Archive Worktree 2"]').disabled`));
-  await click(action('More actions for Worktree 2'));
+  await workbench.refresh();
+  // A computer switch can briefly leave an inert copy of the old row in the sidebar.
+  await until(() => evaluate(`!document.querySelector('.workspace-enter, .workspace-exit') &&
+    document.querySelector('[aria-label="Archive Worktree 2"]')?.disabled`));
+  await hover(moreActions);
+  await until(() => evaluate(`(() => {
+    const button = document.querySelector('${moreActions}');
+    const { x, y, width, height } = button.getBoundingClientRect();
+    return button.contains(document.elementFromPoint(x + width / 2, y + height / 2));
+  })()`));
+  await click(moreActions);
   await until(() => evaluate(`!!document.querySelector('${settingsMenuItem}')`));
   assert.deepEqual(await evaluate(`Array.from(document.querySelectorAll('.worktree-context-menu button'), button => button.getAttribute('aria-disabled'))`), ['true', 'true', null]);
   await click(settingsMenuItem);
