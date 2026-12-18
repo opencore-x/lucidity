@@ -15,6 +15,7 @@ import { COMPUTER_INSTALLATION_PROOF_FILE, loadOrCreateDeviceProof } from '@luci
 import { AttachmentStore } from './attachments/store.js';
 import { attachmentInUse, startAttachmentCleanup } from './attachments/cleanup.js';
 import { AttachmentSessions } from './attachments/sessions.js';
+import { RepositoryPolicy } from './coding/repositoryPolicy.js';
 import { AgentMessages } from './coding/agentMessages.js';
 import { RepositoryRequestWorker } from './coding/repositoryRequests.js';
 import { TaskAgentRunner } from './coding/taskAgentRuns.js';
@@ -356,11 +357,20 @@ async function main(): Promise<void> {
   await recoverProviderRuns(turnLogs, providers);
   turnLogs.runtime.set('supervisor', 'current', lease!.owner);
   const roomController = new AbortController();
+  const repositoryPolicy = new RepositoryPolicy(accountStore);
   const progressChecks = new CodingProgressChecks((input) => admission.run(() => chatExecutor.run(input)));
   const accountHash = videoAccountHash('sha256').update(config.apiUrl + '\n' + config.apiKey).digest('hex');
   const pairedComputerId = computerId();
   const workspaces = new WorkspaceRegistry(turnLogs.runtime, () => listAllowlist(config), undefined,
     new WorkspaceOverviews(turnLogs.runtime), { computerId: pairedComputerId, accountKey: accountHash });
+  const codeOrigin = (request: import('@lucidity/shared').CodeRequest) => {
+    if (!repositoryPolicy.active()) return undefined;
+    const root = resolveRepo(request.repoId, listAllowlist(config))?.root;
+    const resume = workspaces.resume(request);
+    const previous = request.handoff ? workspaces.resume({ ...request, handoff: undefined, provider: undefined }) : undefined;
+    const provider = request.provider ?? (resume ? undefined : effectiveModelLoadouts(config).code[0]!.provider);
+    return repositoryPolicy.origin(root, { provider, resume: previous ?? resume, handoff: request.handoff });
+  };
   const recall = createPrivateRecall(config, turnLogs.runtime, workspaces, computerId());
   const editor = new WorkspaceEditor({ directory: join(CONFIG_DIR, 'editor'), registry: workspaces,
     store: turnLogs.runtime, lanes: queue, admission, allowInPlace: () => config.allowInPlace });
@@ -709,12 +719,17 @@ async function main(): Promise<void> {
     queue,
     // Evaluate repository setup per turn so a first folder scan can enable coding live.
     progressChecks,
+    codeOrigin,
     codeHandler: async (request, ctx) => {
       if (!config.repos.length && !config.repoRoots.length) {
         ctx.send({ type: 'error', requestId: request.id, message: 'Coding is not enabled on this daemon yet.' });
         return;
       }
-      await repositoryRequests.validate({ ...request, kind: 'code' });
+      const code = { ...request, kind: 'code' as const };
+      const origin = codeOrigin(code);
+      const queued = turnLogs.runtime.get<{ origin?: string }>('queue', request.id);
+      const checkWorkspace = (path: string) => repositoryPolicy.check(path, queued ? queued.origin : origin, request);
+      await repositoryRequests.validate(code);
       await taskAgentRunner.begin(request);
       const initial = await agents.prepareExecution({ ...request, kind: 'code' });
       if (initial) workspaces.initializeAgentSettings(request, initial);
@@ -730,6 +745,7 @@ async function main(): Promise<void> {
         recall: (query, repoId) => recallContext(recall, query, repoId ? codeRecallRepository(query, repoId) : undefined),
         memoryContext: query => recall.memoryContext(query),
         progress: progressChecks,
+        checkWorkspace,
         uploadedFileContext: ids => attachments.context(ids),
         onAttachment: async attachment => { await attachments.bind([attachment.id], request.id); },
         videoContext: (ids, signal) => videoContext(videos, ids, speech, signal),

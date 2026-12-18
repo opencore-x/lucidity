@@ -1,0 +1,40 @@
+import { decodeSession, type AgentProvider } from '@lucidity/runtime';
+import { AccountPolicyError, type ProviderAccountStore } from '../providerAccounts/store.js';
+
+type Accounts = Pick<ProviderAccountStore, 'view' | 'repository' | 'selection'>;
+type Route = { provider?: AgentProvider; resume?: string; handoff?: { from: AgentProvider } };
+
+/** Repository IDs are local labels. Only the live Git origin can identify a protected workspace. */
+export class RepositoryPolicy {
+  constructor(private accounts: Accounts) {}
+
+  private locks() {
+    return this.accounts.view().routing.rules.filter(rule => 'exclusive' in rule && rule.exclusive === true);
+  }
+
+  active() { return this.locks().length > 0; }
+
+  origin(path: string | undefined, route: Route = {}) {
+    if (!this.active()) return undefined;
+    const origin = path && this.accounts.repository(path);
+    if (!origin) throw new AccountPolicyError('Cannot verify the repository for exclusive AI account routing. Check its Git origin.');
+    const session = route.resume ? decodeSession(route.resume) : undefined;
+    if (session) this.accounts.selection(session.provider, origin, session.accountId ?? 'current');
+    if (route.provider) this.accounts.selection(route.provider, origin);
+    if (route.handoff) this.accounts.selection(route.handoff.from, origin);
+    return origin;
+  }
+
+  guard(root: string, route: Route = {}) {
+    const expected = this.origin(root);
+    return (path: string) => this.check(path, expected, route);
+  }
+
+  check(path: string, expected: string | undefined, route: Route = {}) {
+    const origin = this.origin(path, route);
+    if (!origin) return;
+    if (origin !== expected)
+      throw new AccountPolicyError('The repository changed or could not be verified. Review the Git origin before resending.');
+    return origin;
+  }
+}
