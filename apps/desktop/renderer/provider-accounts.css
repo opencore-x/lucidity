@@ -134,6 +134,11 @@
 .provider-confirmation-panel { display: grid; gap: 7px; padding: 11px 12px; border: 1px solid var(--line); border-radius: 7px; background: var(--surface); }
 .provider-detail-section > .provider-account-actions { justify-content: flex-end; }
 .provider-assignment-form > .provider-account-actions { justify-content: flex-end; }
+.provider-assignment-form .provider-assignment-submit { display: inline-grid; }
+.provider-assignment-submit[data-saving="true"]:disabled { opacity: 1; }
+.provider-assignment-submit > span { grid-area: 1 / 1; }
+.provider-assignment-submit[data-saving="true"] > span:first-child { visibility: hidden; }
+.provider-assignment-submit > span[aria-hidden] { display: inline-flex; align-items: center; justify-content: center; gap: 6px; }
 .provider-field-caption, .provider-token-action strong { color: var(--text); font-size: 13px; font-weight: 550; }
 .provider-token-action > div { flex: 1 1 190px; }
 .provider-detail-section .provider-assignment-override { padding: 7px 0; border-block-start: 1px solid var(--line); }

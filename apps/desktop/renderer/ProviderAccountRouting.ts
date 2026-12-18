@@ -5,7 +5,7 @@ export type AccountRule = ProviderAccountRule & { exclusive?: true };
 export type AccountRouting = Omit<ProviderAccountsView['routing'], 'rules'> & { rules: AccountRule[] };
 export type AccountView = Omit<ProviderAccountsView, 'routing'> & { routing: AccountRouting; exclusiveSupported?: true };
 export type AccountCommand = ProviderAccountCommand | { action: 'routeExclusive'; revision: number; routing: AccountRouting };
-export type SendAccountCommand = (command: AccountCommand, options?: { assignmentReview?: boolean }) => Promise<AccountView | null>;
+export type SendAccountCommand = (command: AccountCommand, options?: { assignmentReview?: boolean; progressInButton?: boolean }) => Promise<AccountView | null>;
 
 export const organizationOf = (rule: Pick<AccountRule, 'scope' | 'target'>) => rule.scope === 'organization'
   ? rule.target : rule.target.split('/').slice(0, 2).join('/');

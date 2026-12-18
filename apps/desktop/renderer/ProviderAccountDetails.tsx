@@ -13,9 +13,9 @@ export function AccountBack({ children, onClick }: { children: string; onClick: 
     onClick={onClick}><ChevronLeft size={15} aria-hidden="true" />{children}</button>;
 }
 
-export function ProviderAccountDetails({ account, view, computerName, blocked, busy, activity, signingIn, now, error, exclusiveReady, tokensAvailable, send, onError, onBack, onLogin }: {
+export function ProviderAccountDetails({ account, view, computerName, blocked, busy, activity, savingAssignment, signingIn, now, error, exclusiveReady, tokensAvailable, send, onError, onBack, onLogin }: {
   account: ProviderAccount; view: AccountView; computerName: string; blocked: boolean; busy: boolean; activity: string;
-  signingIn: boolean; now: number; error: string; exclusiveReady: boolean; tokensAvailable: boolean; send: SendAccountCommand;
+  savingAssignment: boolean; signingIn: boolean; now: number; error: string; exclusiveReady: boolean; tokensAvailable: boolean; send: SendAccountCommand;
   onError: (message: string) => void; onBack: () => void; onLogin: (method: SignInMethod) => void;
 }) {
   const [page, setPage] = useState<'details' | 'rename' | 'default' | 'disconnect' | 'token' | 'paste' | 'removeToken'>('details');
@@ -68,7 +68,7 @@ export function ProviderAccountDetails({ account, view, computerName, blocked, b
     {busy && activity && <ActivityLine text={activity} />}
     {page === 'details' && <>
       {(assigning || canAdd || assignments.length > 0) && <ProviderAccountAssignments {...{ account, view, disabled, exclusiveReady, now, send, onError }}
-        onDepth={setAssignmentDepth} canAdd={canAdd} />}
+        onDepth={setAssignmentDepth} canAdd={canAdd} saving={savingAssignment} />}
     </>}
     {page === 'rename' && <form className="provider-inline-form" onSubmit={event => {
       event.preventDefault();

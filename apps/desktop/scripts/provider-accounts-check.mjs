@@ -58,6 +58,12 @@ window.lucidityCode = { platform:'darwin', subscribe(listener){ window.connectio
   if(c.action==='check' && (window.failLinkedCheck || (c.provider==='claude' && !window.claudeConnected)))Object.assign(v.accounts.find(a=>a.provider===c.provider&&a.id===c.accountId),{status:'sign-in-needed'});
   else if(c.action==='check')Object.assign(v.accounts.find(a=>a.provider===c.provider&&a.id===c.accountId),{status:'signed-in',identity:'example@example.test'});
   if(c.action==='route' || c.action==='routeExclusive'){
+    if(window.delayRoute){
+      window.delayRoute=false;
+      const error=await new Promise(resolve => { window.finishRoute=resolve; });
+      window.finishRoute=undefined;
+      if(error)throw Error(error);
+    }
     if(c.revision!==v.revision)throw Error('Accounts changed on another device. Reload before saving.');
     v.routing=c.routing;v.revision++;
   }
@@ -396,7 +402,49 @@ try {
   await until(() => contains('Assignments'));
   await button('Add assignment');
   await field('.provider-assignment-form input', 'github.com/fixture');
-  await button('Save assignment');
+  const assignmentLayout = () => evaluate(`[innerWidth, ...[
+    '.provider-assignment-form h3', '.provider-assignment-form input',
+    '.provider-assignment-form .quiet-button', '.provider-assignment-form [type="submit"]',
+  ].map(selector => document.querySelector(selector).getBoundingClientRect().toJSON())]`);
+  const readyLayouts = new Map();
+  await capture('assignment-ready', async () => {
+    const [width, ...bounds] = await assignmentLayout();
+    readyLayouts.set(width, bounds);
+  });
+  const beforeAssignment = await evaluate('window.writes.length');
+  const delayAssignment = async () => {
+    await evaluate('window.delayRoute=true');
+    await button('Save assignment');
+    await until(() => evaluate('!!window.finishRoute'));
+  };
+  await delayAssignment();
+  await capture('assignment-saving', async () => {
+    assert.deepEqual(await evaluate(`(() => {
+      const form = document.querySelector('.provider-assignment-form');
+      const submit = form.querySelector('[type="submit"]');
+      return {
+        label: submit.querySelector('[aria-hidden="true"]')?.textContent,
+        status: form.querySelector('[role="status"]')?.textContent,
+        spinnerCount: form.closest('.provider-account-detail').querySelectorAll('.spin').length,
+        spinnerInButton: !!submit.querySelector('.spin'),
+        allControlsDisabled: [...form.elements].every(control => control.disabled)
+          && form.closest('.provider-assignment-step').querySelector('.provider-account-back').disabled,
+        sharedActivity: !!document.querySelector('.provider-account-activity'),
+      };
+    })()`), { label: 'Saving…', status: 'Saving assignment…', spinnerCount: 1, spinnerInButton: true,
+      allControlsDisabled: true, sharedActivity: false });
+    const [width, ...bounds] = await assignmentLayout();
+    assert.deepEqual(bounds, readyLayouts.get(width), 'the pending save keeps the form and both actions in place');
+  });
+  await evaluate(`document.querySelector('.provider-assignment-form').requestSubmit()`);
+  assert.equal(await evaluate('window.writes.length'), beforeAssignment + 1, 'another submit cannot write while saving');
+  await evaluate(`window.finishRoute('Fixture could not save this assignment.')`);
+  await until(() => contains('Fixture could not save this assignment.'));
+  assert.equal(await evaluate(`document.querySelector('.provider-assignment-form input').value`), 'github.com/fixture');
+  assert.equal(await evaluate(`document.querySelector('.provider-assignment-submit').disabled`), false);
+  await delayAssignment();
+  assert.equal(await evaluate('window.writes.length'), beforeAssignment + 2, 'retry sends exactly one new write');
+  await evaluate('window.finishRoute()');
   await until(() => contains('Current and future repositories inherit this assignment.'));
   await capture('ordinary-assignment');
 
@@ -529,7 +577,12 @@ try {
   await button('Clear rule');
   await choosePersonal();
   await button('Review changes');
+  await evaluate('window.delayRoute=true');
   await button('Make exclusive');
+  await until(() => evaluate('!!window.finishRoute'));
+  assert.equal(await evaluate(`document.querySelector('.provider-account-activity[role="status"]').textContent`),
+    'Saving exclusive assignment…', 'exclusivity keeps its existing progress message');
+  await evaluate('window.finishRoute()');
   await until(() => contains('Remove exclusivity'));
   assert.deepEqual(await evaluate(`window.accountView.routing.rules.map(rule=>[rule.target,rule.exclusive])`), [['github.com/fixture',true]]);
   assert.equal(await evaluate('window.writes.at(-1).action'), 'routeExclusive');
