@@ -29,6 +29,11 @@ if (process.env.TEST_DATABASE_URL && packages.includes('@lucidity/api') && packa
   commands.push(['--filter', '@lucidity/mobile', 'exec', 'tsx', '--test', '--test-force-exit',
     '../../spikes/mobile-sync/powersync/task-api.test.mts']);
 }
+// This loopback scenario needs the real desktop, room and daemon dependency trees.
+if (['@lucidity/daemon', '@lucidity/api', '@lucidity/desktop'].every(name => packages.includes(name))) {
+  commands.push(['--filter', '@lucidity/daemon', 'exec', 'node', '--import', 'tsx', '--test', '--test-force-exit',
+    '../../scripts/relay-registration.test.mjs']);
+}
 for (const args of commands) {
   console.log('pnpm', ...args);
   if (!process.argv.includes('--dry-run')) execFileSync('pnpm', args, { stdio: 'inherit' });
