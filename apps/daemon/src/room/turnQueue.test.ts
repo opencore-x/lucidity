@@ -1236,6 +1236,27 @@ test('interrupted dependencies block moves before and after recovery places them
   } finally { f.close(); }
 });
 
+test('reorder keeps teammate approvals and invalid linked senders protected', () => {
+  const f = fixture(new WorkAdmission());
+  try {
+    const q = f.create(), a = request(), b = request(a.id);
+    q.enqueue(a);
+    q.enqueue({ ...b, agentContinuationOf: uuidv7() });
+    assert.throws(() => q.reorder(a.id, [a.id, b.id]), /cannot be reordered/);
+
+    const workerId = uuidv7(), person = { id: uuidv7(), name: 'Owner', handle: null, avatarUrl: null };
+    const team = { ...request(), workerId }, human = { ...request(team.id), workerId };
+    q.enqueue({ ...team, senderKind: 'agent', teamRequest: {
+      id: team.id, destinationId: uuidv7(), prompt: team.prompt, digest: 'a'.repeat(64), status: 'queued',
+      sender: { ...person, id: uuidv7(), name: 'Teammate' }, recipient: person,
+      repoId: team.repoId, projectName: 'Project', computerId: 'mac', createdAt: new Date().toISOString(),
+      target: { workerId, mode: 'worktree', conversationRevision: '0', expectedBranch: 'feature' },
+    } });
+    q.enqueue(human);
+    assert.throws(() => q.reorder(human.id, [team.id, human.id], team.id), /cannot be reordered/);
+  } finally { f.close(); }
+});
+
 test('reorder never swaps independent sessions or crosses checkout modes on a shared lane', () => {
   const f = fixture(new WorkAdmission());
   try {
