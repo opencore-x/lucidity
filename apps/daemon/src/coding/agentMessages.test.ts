@@ -16,7 +16,7 @@ import { LaneQueue } from '../queue.js';
 import { WorkAdmission } from '../updates/admission.js';
 import { ConversationRecall } from '../recall/conversations.js';
 
-function fixture(t: TestContext) {
+function fixture(t: TestContext, routing?: ConstructorParameters<typeof AgentMessages>[0]['routing']) {
   const root = mkdtempSync(join(tmpdir(), 'lucidity-agent-messages-'));
   const repos = ['one/app', 'two/app', 'three/app'].map((id, index) => {
     const path = join(root, String(index)); mkdirSync(path);
@@ -50,7 +50,7 @@ function fixture(t: TestContext) {
   };
   const recall = new ConversationRecall(logs.runtime, registry, () => ({ apiUrl: 'https://fixture.invalid', apiKey: account }));
   let queue: DurableTurnQueue;
-  const service = new AgentMessages({ store: logs.runtime, workspaces: registry, account: () => recall.binding(),
+  const service = new AgentMessages({ routing, store: logs.runtime, workspaces: registry, account: () => recall.binding(),
     identity: () => identity(),
     executionSettings: (_target, initial) => ({ ...settings, provider: initial?.provider ?? settings.provider,
       model: initial?.provider === 'codex' ? 'gpt-fixture' : settings.model }),
@@ -1156,4 +1156,28 @@ test('only a first local handoff from the same repository groups a worker', asyn
   await f.registry.command(clear, 'clear-main');
   await f.registry.command(clear, 'clear-main');
   assert.deepEqual(updates, ['direct'], 'a fresh Main conversation must not inherit the old agent’s workers');
+});
+
+test('handoffs recheck the sender on queued execution and the recipient before automatic or explicit replies', async t => {
+  for (const phase of ['queued', 'reply', 'continuation']) {
+    let from = 'github.com/team/a', to = 'github.com/team/b';
+    const f = fixture(t, { active: () => true, transfer: () => ({ from, to }) });
+    if (phase === 'queued') await f.admission.pause();
+    await f.service.command({ ...f.send, ...(phase === 'continuation' ? { continuation: { nextAction: 'Review.' } } : {}) });
+    if (phase === 'queued') {
+      from = 'github.com/other/a';
+      f.admission.resume();
+      await until(() => f.logs.read(f.send.requestId).terminated);
+      assert.equal(f.calls.length, 0);
+      assert.match(String(f.logs.read(f.send.requestId).frames.at(-1)?.message), /handoff repositories/);
+    } else {
+      await until(() => f.logs.read(f.send.requestId).terminated);
+      to = 'github.com/other/b';
+      f.linkCompletions(() => {});
+      const history = await f.registry.command({ action: 'history', repoId: f.repos[0]!.id, checkout: true });
+      assert.match(String(history.runs?.find(run => run.linkedCompletion)?.frames[0]?.text), /AI account assignments/);
+      assert.equal(f.calls.length, 1);
+    }
+    await assert.rejects(f.service.command({ action: 'read', sourceId: f.send.sourceId, requestId: f.send.requestId }), /handoff repositories/);
+  }
 });

@@ -25,6 +25,17 @@ export class RepositoryPolicy {
     return origin;
   }
 
+  transfer(source: Route & { path: string }, target: Route & { path: string }) {
+    const from = this.origin(source.path, source);
+    const to = this.origin(target.path, target);
+    if (!from || !to) return undefined;
+    const locks = this.locks();
+    const account = (origin: string) => locks.find(rule => origin.startsWith(rule.target + '/'))?.accountId;
+    if (account(from) !== account(to))
+      throw new AccountPolicyError('Agent messages cannot cross an exclusive AI account assignment.');
+    return { from, to };
+  }
+
   guard(root: string, route: Route = {}) {
     const expected = this.origin(root);
     return (path: string) => this.check(path, expected, route);
