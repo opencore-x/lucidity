@@ -961,6 +961,15 @@ form > label {
   outline: 2px solid var(--mint);
   outline-offset: 3px;
 }
+.preview-section .email-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+}
+.preview-section #preview-help {
+  grid-column: 1/-1;
+  order: 1;
+  margin-top: 6px;
+}
 .email-row {
   display: flex;
   gap: 8px;
@@ -1071,8 +1080,8 @@ footer nav {
   .device-grid {
     gap: 40px;
   }
-  .email-row {
-    flex-direction: column;
+  .preview-section .email-row {
+    grid-template-columns: minmax(0, 1fr);
   }
 
   .phone {
@@ -1189,9 +1198,6 @@ footer nav {
   }
   .preview-section form {
     padding-top: 0;
-  }
-  .email-row {
-    flex-direction: column;
   }
   .email-row .button {
     min-height: 50px;

@@ -1,6 +1,6 @@
 <form id="preview-form">
   <fieldset>
-    <legend>Where would you like to try Lucidity?</legend>
+    <legend>Choose one or more devices.</legend>
     <div class="platforms">
       <label
         ><input type="checkbox" name="platform" value="iOS" /><span
@@ -40,14 +40,14 @@
       placeholder="you@example.com"
       required
       aria-describedby="preview-help form-status"
-    /><button class="button primary" type="submit" disabled>
+    />
+    <p id="preview-help" class="fine">
+      Use the email linked to your TestFlight or Google Play testing account.
+    </p>
+    <button class="button primary" type="submit" disabled>
       Join early preview
     </button>
   </div>
-  <p id="preview-help" class="fine">
-    Apple previews use TestFlight. Android previews use Google Play internal
-    testing. Use the email associated with your testing account.
-  </p>
   <p class="fine">
     By joining, you agree to receive preview invitations and related updates.
     <a href="/privacy">Privacy policy</a>
