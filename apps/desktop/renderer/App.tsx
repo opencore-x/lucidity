@@ -1766,6 +1766,10 @@ export function App({ accountId, computerId, connection, active = true, modeSwit
                         {active && snapshot?.usage && <ComposerUsage key={`${ws.id}:${snapshot.usage.scope}`} usage={snapshot.usage} settings={() => setModal('accounts')} />}
                         <div className="spacer" />
                         <div className="composer-send-actions">
+                          {ws.orchestrationMode && <ComposerOrchestration key={ws.id}
+                            mode={ws.orchestrationMode} canChange={ws.canChangeOrchestration}
+                            disabled={away || cached || busy || !!changingOrchestration} saving={changingOrchestration === ws.id}
+                            onChange={mode => void changeOrchestrationMode(mode)} />}
                           {ws.hasActiveTurn && (
                             <IconButton
                               label={ws.stopping ? 'Stopping…' : 'Stop agent'}
@@ -1783,10 +1787,6 @@ export function App({ accountId, computerId, connection, active = true, modeSwit
                               <Square size={14} />
                             </IconButton>
                           )}
-                          {ws.orchestrationMode && <ComposerOrchestration key={ws.id}
-                            mode={ws.orchestrationMode} canChange={ws.canChangeOrchestration}
-                            disabled={away || cached || busy || !!changingOrchestration} saving={changingOrchestration === ws.id}
-                            onChange={mode => void changeOrchestrationMode(mode)} />}
                           <button
                             className="send-button"
                             title={accountBlocked ? 'Verify the required account before sending' : shellDraft ? 'Run command · Enter' : working ? `Queue follow-up · Enter${ws.hasActiveTurn && !ui.messageTags[ws.id] ? ` · ${api.platform === 'darwin' ? '⌘' : 'Ctrl+'}Enter to steer` : ''}` : 'Send message · Enter'}
