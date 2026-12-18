@@ -277,12 +277,15 @@ try {
     const activeId = '01900000-0000-7000-8000-000000000041';
     const incomingId = '01900000-0000-7000-8000-000000000042';
     const reportId = '01900000-0010-7000-8000-000000000043';
+    const attachment = { id: '01900000-0000-7000-8000-000000000044', name: 'Archive evidence.txt',
+      mediaType: 'text/plain', size: 3, sha256: 'a'.repeat(64), origin: 'upload' };
     const active = { requestId: activeId, prompt: 'Review the latest changes.', terminated: false, frames: [
       { seq: 1, type: 'queue_state', state: 'running', at: clock + 2 },
       { seq: 2, type: 'delta', text: 'I’ll start with the existing behavior.' },
     ] };
     const incoming = { requestId: incomingId, prompt: 'Please include the archive state.', terminated: false,
-      frames: [{ seq: 1, type: 'queue_state', state: 'queued', at: clock + 4 }] };
+      frames: [{ seq: 1, type: 'accepted', attachments: [attachment], at: clock + 4 },
+        { seq: 2, type: 'queue_state', state: 'queued', at: clock + 4 }] };
     const report = { requestId: reportId, prompt: '', terminated: true, linkedCompletion: { handoffId: incomingId },
       frames: [{ seq: 1, type: 'done', text: 'Fixture worker · Reply received\n\nThe sidebar fixture passed.' }] };
     queuedRuns = [active, incoming, report];
@@ -295,13 +298,13 @@ try {
     hold = true;
     const stale = workbench.refresh();
     await until(() => !!release);
-    const steer = { requestId: incomingId, seq: 2, type: 'cancelled', queueAction: 'steer', at: clock + 32 };
+    const steer = { requestId: incomingId, seq: 3, type: 'cancelled', queueAction: 'steer', at: clock + 32 };
     const delta = { requestId: activeId, seq: 3, type: 'delta', text: 'I’ll verify the archive state too.', at: clock + 33 };
     receive({ type: 'frame', frame: steer });
     receive({ type: 'frame', frame: delta });
     hold = false;
     release(); await stale;
-    const steered = { ...active, steering: [{ id: incomingId, prompt: incoming.prompt, afterSeq: 2 }], frames: [...active.frames, delta] };
+    const steered = { ...active, steering: [{ id: incomingId, prompt: incoming.prompt, attachments: [attachment], afterSeq: 2 }], frames: [...active.frames, delta] };
     queuedRuns = [steered, { ...incoming, frames: [...incoming.frames, steer], terminated: true }, report];
     await workbench.refresh();
     const ordered = [`${activeId}:user`, `${activeId}:before:${incomingId}`, `${reportId}:handoff-completion`, `${incomingId}:user`, `${activeId}:reply`];
@@ -317,9 +320,24 @@ try {
     await workbench.refresh();
     await until(() => evaluate(`document.querySelector('[data-message-id="${activeId}:reply"]')?.textContent.includes('The archive state is verified.')`));
     assert.deepEqual(await ids(), ordered, 'reconnect keeps each message ID and its position exactly once');
+    const workspace = workbench.snapshot.workspaces[0];
+    const correction = workspace.messages.find(message => message.id === `${incomingId}:user`);
+    assert.equal(correction?.attachmentRequestId, incomingId);
+    assert.equal(await evaluate(`document.querySelector('[data-message-id="${incomingId}:user"] .message-image-name')?.textContent`), attachment.name);
+    connection.readLocalAttachment = async (computerId, command) => {
+      assert.equal(computerId, 'fixture-computer');
+      assert.equal(command.attachmentId, attachment.id);
+      if (command.requestId !== incomingId) throw Error('This attachment is not part of that conversation.');
+      return { attachment, offset: 0, base64: 'YWJj', eof: true };
+    };
+    const read = requestId => workbench.call('readChatAttachment', { workspaceId: workspace.id,
+      command: { requestId, attachmentId: attachment.id, offset: 0, length: 3 } });
+    assert.equal((await read(correction.attachmentRequestId)).base64, 'YWJj');
+    await assert.rejects(read(activeId), /not part of that conversation/);
+    await assert.rejects(read(attachment.id), /original conversation/);
     await evaluate(`document.querySelector('[data-message-id="${incomingId}:user"]').scrollIntoView({ block: 'center' })`);
     await writeFile(path.join(output, 'desktop-turn-order.png'), Buffer.from((await call('Page.captureScreenshot')).data, 'base64'));
-    console.log('PASS: queued steering stays below the linked report through late history, stream, completion and reconnect.');
+    console.log('PASS: queued steering stays below the linked report through late history, stream, completion and reconnect, with the file readable only under its queued request.');
     break fixture;
   }
   if (process.argv.includes('--prompt-whitespace-only')) {

@@ -2201,7 +2201,7 @@ export class RemoteWorkbench {
           const run = entry.runs.get(view.activeId);
           const prompt = entry.runs.get(String(args.promptId));
           if (run && prompt) entry.runs.set(view.activeId, mergeRun(run, { ...run, steering: [{ id: prompt.requestId, prompt: prompt.prompt,
-            agentHandoff: prompt.agentHandoff, images: prompt.images, imageCount: prompt.imageCount, imageOnly: prompt.imageOnly }] }));
+            agentHandoff: prompt.agentHandoff, images: prompt.images, imageCount: prompt.imageCount, imageOnly: prompt.imageOnly, fromQueue: true }] }));
         }
         if (draft) {
           // An accepted withdrawal must return its draft even if history is unavailable.

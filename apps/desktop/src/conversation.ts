@@ -1,4 +1,4 @@
-import { ChatAttachmentSchema, withAttachment, applyTurnTiming, PROVIDER_ERROR_KINDS, DecisionSetSchema, withDecisions, providerRetryFromFrame, type DecisionSet, type ProviderRetry } from '@lucidity/shared';
+import { ChatAttachmentSchema, withAttachment, applyTurnTiming, PROVIDER_ERROR_KINDS, DecisionSetSchema, withDecisions, providerRetryFromFrame, type ChatAttachment, type DecisionSet, type ProviderRetry } from '@lucidity/shared';
 import { sessionProvider, type HarnessImage, type WorkspaceRun, type WorkspaceSnapshot } from '@lucidity/shared';
 import type { ToolMark } from '@lucidity/shared/chat-activity';
 import type { Approval, Message, Provider, QueuedPrompt, TurnStatus } from './protocol.js';
@@ -7,7 +7,7 @@ export interface ConversationRun extends WorkspaceRun {
   files?: import('@lucidity/shared').HarnessFile[];
   uploadedDocuments?: import('./documentTypes.js').UploadedDocument[];
   images?: HarnessImage[];
-  steering?: (NonNullable<WorkspaceRun['steering']>[number] & { images?: HarnessImage[] })[];
+  steering?: (NonNullable<WorkspaceRun['steering']>[number] & { images?: HarnessImage[]; fromQueue?: true })[];
   submittedWhileIdle?: boolean;
   /** Full attachment bytes retained from a local send, not a metadata-only history read. */
   localDraft?: boolean;
@@ -104,14 +104,20 @@ function batchView(value: unknown): BatchView | undefined {
   return typeof on === 'boolean' && (mode === 'auto' || mode === 'on' || mode === 'off') ? { on, mode } : undefined;
 }
 
-function userContent(run: { attachments?: import('@lucidity/shared').ChatAttachment[]; prompt: string; fileNames?: string[]; imageOnly?: boolean; imageCount?: number; imageNames?: (string | null)[]; images?: HarnessImage[] }, requestId: string, steeringId?: string) {
-  if (run.attachments?.length) return { text: run.imageOnly ? '' : run.prompt, attachments: run.attachments, attachmentRequestId: requestId };
+function userContent(run: { attachments?: ChatAttachment[]; prompt: string; fileNames?: string[]; imageOnly?: boolean; imageCount?: number; imageNames?: (string | null)[]; images?: HarnessImage[] },
+  requestId: string, steeringId?: string, attachmentRequestId = requestId) {
+  if (run.attachments?.length) return { text: run.imageOnly ? '' : run.prompt, attachments: run.attachments, attachmentRequestId };
   const count = run.imageCount ?? run.images?.length ?? 0;
   return { text: count > 0 && (run.imageOnly || (run.imageOnly === undefined && run.prompt === 'Please look at the attached images.')) ? '' : run.prompt,
     ...(run.fileNames?.length ? { fileNames: run.fileNames } : {}),
     ...(count ? { images: Array.from({ length: count }, (_, index) => ({ requestId, steeringId, index,
       ...((run.imageNames?.[index] ?? run.images?.[index]?.name) ? { name: run.imageNames?.[index] ?? run.images?.[index]?.name } : {}),
       ...(run.images?.[index] ? { dataUrl: `data:${run.images[index].mediaType};base64,${run.images[index].dataBase64}` } : {}) })) } : {}) };
+}
+
+function acceptedAttachments(current: ChatAttachment[] | undefined, value: unknown) {
+  const refs = ChatAttachmentSchema.array().safeParse(value);
+  return refs.success ? refs.data.reduce(withAttachment, current ?? []) : current;
 }
 
 function timestamp(id: string): number | undefined {
@@ -205,12 +211,19 @@ export function conversationView(workspaceId: string, runs: ConversationRun[], l
     const splitBefore = (seq: number) => {
       while (nextInstruction < instructions.length && (instructions[nextInstruction].afterSeq ?? fallbackSeq) < seq) {
         const instruction = instructions[nextInstruction++];
-        const agentHandoff = instruction.agentHandoff ?? runsById.get(instruction.id)?.agentHandoff;
-        const queuedAt = queuedSteeringReceipt(runsById.get(instruction.id))?.at;
+        const source = runsById.get(instruction.id);
+        const agentHandoff = instruction.agentHandoff ?? source?.agentHandoff;
+        const queueReceipt = queuedSteeringReceipt(source);
+        const queued = source && (queueReceipt || instruction.fromQueue) ? source : undefined;
+        const queuedAt = queueReceipt?.at;
+        // The computer binds queued files to the queued request. Direct steering
+        // binds its attachments to the active turn, including after history replay.
+        const queuedRefs = queued && acceptedAttachments(queued.attachments, queued.frames.find(frame => frame.type === 'accepted')?.attachments);
+        const refs = queued ? (instruction.attachments ?? []).reduce(withAttachment, queuedRefs ?? []) : instruction.attachments;
         if (text || tools.length || attachments.length || decisions.length) segments.push({ id: `${run.requestId}:before:${instruction.id}`, role: 'assistant',
           text, tools, ...(attachments.length ? { attachments, attachmentRequestId: run.requestId } : {}), ...(decisions.length ? { decisions } : {}), provider, at, live: false, canReply: run.terminated && !!text.trim() });
         segments.push({ id: `${instruction.id}:user`, role: 'user', canReply: run.terminated,
-          ...userContent(instruction, run.requestId, instruction.id),
+          ...userContent({ ...instruction, attachments: refs }, run.requestId, instruction.id, queued?.requestId),
           ...(agentHandoff ? { text: agentHandoff.message, agentHandoff, steered: true } : {}),
           at: typeof queuedAt === 'number' && Number.isSafeInteger(queuedAt) ? queuedAt : timestamp(instruction.id) });
         text = ''; tools = []; attachments = []; decisions = [];
@@ -227,10 +240,7 @@ export function conversationView(workspaceId: string, runs: ConversationRun[], l
       // The provider is retrying until something else happens. Bookkeeping frames don't end it.
       if (frame.type === 'retry') retry = providerRetryFromFrame(frame);
       else if (!['queue_state', 'coding_progress', 'accepted', 'session'].includes(String(frame.type))) retry = undefined;
-      if (frame.type === 'accepted') {
-        const refs = ChatAttachmentSchema.array().safeParse(frame.attachments);
-        if (refs.success) userAttachments = refs.data.reduce((all, attachment) => withAttachment(all, attachment), userAttachments ?? []);
-      }
+      if (frame.type === 'accepted') userAttachments = acceptedAttachments(userAttachments, frame.attachments);
       if (frame.type === 'attachment') {
         const ref = ChatAttachmentSchema.safeParse(frame.attachment);
         if (ref.success) attachments = withAttachment(attachments, ref.data);
