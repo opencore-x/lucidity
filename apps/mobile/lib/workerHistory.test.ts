@@ -2,7 +2,79 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { workerHistory, workerRunMessages } from './workerHistory';
 import type { AskMessage } from '@/hooks/useLucidAsk';
-import { createSendingTurn, isQueuedTurn, transcriptMessages } from './chat-transcript';
+import { activityAfterLinkedReports, applyTranscriptTiming, createSendingTurn, interruptTurn, isQueuedTurn, settleQueuedMessage, transcriptMessages } from './chat-transcript';
+import { HistoryPages } from './historyPages';
+
+const clock = 0x019000000000;
+const request = (tick: number) => `01900000-${tick.toString(16).padStart(4, '0')}-7000-8000-000000000001`;
+const linkedReport = (tick: number) => ({ requestId: request(tick), prompt: '', terminated: true,
+  linkedCompletion: { handoffId: request(tick - 1) }, frames: [{ seq: 1, type: 'done', text: `Worker ${tick}` }] });
+
+test('reports delivered during a turn precede a promoted prompt and its answer before and after reconnect', () => {
+  const followup = { requestId: request(12), prompt: 'Correction', terminated: false, frames: [
+    { seq: 1, type: 'accepted', at: clock + 12 }, { seq: 2, type: 'queue_state', state: 'queued', at: clock + 12 },
+  ] };
+  const reports = [linkedReport(20), linkedReport(15)];
+  let cached = workerHistory({ workers: [], runs: [followup, ...reports] }, []);
+  assert.deepEqual(transcriptMessages(cached).map(m => m.text), ['Worker 15', 'Worker 20']);
+  const promoted = { seq: 3, type: 'queue_state', state: 'running', at: clock + 25 };
+  const live = cached.map(m => m.id === `${request(12)}:reply`
+    ? { ...applyTranscriptTiming(m, promoted), text: 'Reply', state: 'streaming' as const } : m);
+  assert.deepEqual(transcriptMessages(live).map(m => m.text), ['Worker 15', 'Worker 20', 'Correction', 'Reply']);
+  const running = { ...followup, frames: [...followup.frames,
+    promoted, { seq: 4, type: 'delta', text: 'Reply', at: clock + 28 },
+  ] };
+  for (const run of [running, { ...running, terminated: true, frames: [...running.frames, { seq: 5, type: 'done', text: 'Reply' }] }, followup]) {
+    cached = workerHistory({ workers: [], runs: [run, ...reports] }, JSON.parse(JSON.stringify(cached)));
+    const rows = transcriptMessages(cached);
+    assert.deepEqual(rows.map(m => m.text), ['Worker 15', 'Worker 20', 'Correction', 'Reply']);
+    assert.deepEqual(rows.slice(2).map(m => m.id), [`${request(12)}:user`, `${request(12)}:reply`]);
+  }
+});
+
+test('a delayed receipt and archive page keep linked reports before a steered correction', async () => {
+  const pages = new HistoryPages();
+  const upload = { id: request(50), name: 'Queued.png', mediaType: 'image/png', size: 5, sha256: 'a'.repeat(64), origin: 'upload' as const };
+  const parent = { requestId: request(5), prompt: 'Start', terminated: false, frames: [
+    { seq: 1, type: 'queue_state', state: 'running', at: clock + 5 },
+    { seq: 2, type: 'delta', text: 'Before', at: clock + 10 },
+  ] };
+  const queued = { requestId: request(12), prompt: 'Correction', terminated: false, attachments: [upload], frames: [
+    { seq: 1, type: 'queue_state', state: 'queued', at: clock + 12 },
+  ] };
+  const report = linkedReport(20);
+  let cached = workerHistory({ workers: [], runs: [parent, queued, report] }, [], 'mac');
+  assert.equal(activityAfterLinkedReports(transcriptMessages(cached))?.id, `${parent.requestId}:reply`);
+  cached = cached.map(m => m.requestId === parent.requestId && m.role === 'lucid' ? interruptTurn(m) : m);
+  assert.equal(activityAfterLinkedReports(transcriptMessages(cached))?.state, 'interrupted');
+  cached = settleQueuedMessage(cached, `${queued.requestId}:reply`, 'steer', clock + 25);
+  const anchored = { ...parent, steering: [{ id: queued.requestId, prompt: queued.prompt, attachments: [upload], afterSeq: 2 }],
+    frames: [...parent.frames, { seq: 3, type: 'delta', text: 'Reply', at: clock + 28 }] };
+  const receipt = { ...queued, terminated: true, frames: [...queued.frames,
+    { seq: 2, type: 'cancelled', queueAction: 'steer', at: clock + 25 },
+  ] };
+  const expected = ['Start', 'Before', 'Worker 15', 'Worker 20', 'Correction', 'Reply'];
+  let resolveOlder!: (snapshot: Parameters<typeof workerHistory>[0]) => void;
+  const older = new Promise<Parameters<typeof workerHistory>[0]>(resolve => { resolveOlder = resolve; });
+  const apply = (snapshot: Parameters<typeof workerHistory>[0]) => { cached = workerHistory(snapshot, cached, 'mac'); };
+  const command = { action: 'history' as const, repoId: 'repo', checkout: true };
+  // A head observed before the anchor must not resurrect the queued copy.
+  apply({ workers: [], runs: [parent, queued, report] });
+  assert.equal(transcriptMessages(cached).filter(m => m.text === 'Correction').length, 1);
+  pages.update('mac/main', { workers: [], runs: [anchored, report], nextBefore: parent.requestId }, () => older, command, apply, () => true);
+  resolveOlder({ workers: [], runs: [receipt, linkedReport(15), parent, report] });
+  await new Promise(resolve => setImmediate(resolve));
+  const rows = transcriptMessages(cached);
+  assert.deepEqual(rows.map(m => m.text), expected);
+  assert.equal(new Set(rows.map(m => m.id)).size, rows.length);
+  assert.equal(rows[4]?.attachmentRequestId, queued.requestId);
+  assert.equal(rows[4]?.attachmentComputerId, 'mac');
+  assert.equal(rows[4]?.id, `${queued.requestId}:user`);
+  assert.equal(activityAfterLinkedReports(rows), undefined, 'after the correction activity stays inline');
+  const provisional = workerHistory({ workers: [], runs: [anchored, queued, linkedReport(15), report] }, [], 'mac');
+  assert.deepEqual(transcriptMessages(provisional).map(m => m.text), expected, 'the anchor precedes the late receipt');
+  assert.deepEqual(transcriptMessages(workerHistory({ workers: [], runs: [anchored, receipt, linkedReport(15), report] }, [], 'mac')).map(m => m.text), expected);
+});
 
 test('linked completions survive history refresh as a single display-only reply', () => {
   const text = 'Worker · Reply received\n\nChecked.';

@@ -293,7 +293,7 @@ export interface AskCallbacks {
   /** A `clone` turn finished — the new repo's id, ready to pick (#78). */
   onCloneResult?: (repoId: string) => void;
   /** The user stopped this turn — daemon confirmed the run was aborted. */
-  onCancelled?: (queueAction?: 'cancel' | 'steer', seq?: number) => void;
+  onCancelled?: (queueAction?: 'cancel' | 'steer', seq?: number, at?: number) => void;
   /** The daemon ack'd an `incident` report (#314): whether it wrote the bundle, where, and
    *  the failure class it found in the join. */
   onIncident?: (ack: { written: boolean; path?: string; summary?: string }) => void;
@@ -1977,7 +1977,7 @@ export class LucidRoomClient {
       this.recorder.cancelled(ev.requestId, seq);
       this.reportRescue(ev.requestId);
       this.finish(ev.requestId);
-      cb.onCancelled?.(ev.queueAction, seq);
+      cb.onCancelled?.(ev.queueAction, seq, ev.at);
     } else if (ev.type === 'error') {
       const retryable = (ev as unknown as { retryable?: boolean }).retryable === true;
       const isPull = this.pulling.has(ev.requestId);

@@ -12,6 +12,7 @@ import type { LucidComposerHandle } from '@/components/native/LucidComposer';
 import { tabBarHiddenDuringScroll, useTabBarStore } from '@/stores/tabBarStore';
 import { codeReplyMessageId } from './codeMessageReply';
 import { agentCardContent, distinctAgentReports } from './agentMessagePresentation';
+import * as chatTranscript from './chat-transcript';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -43,7 +44,8 @@ type Modifier = { name: string; value: unknown };
 type Props = React.ComponentProps<typeof NativeChatSurface>;
 const isHost = (name: string) => (node: ReactTestInstance) => String(node.type) === name;
 
-async function mount(t: TestContext, { nativeSelection = true, wide = false, keyboardUp = false, isPad = false } = {}) {
+async function mount(t: TestContext, { nativeSelection = true, wide = false, keyboardUp = false, isPad = false,
+  messages }: { nativeSelection?: boolean; wide?: boolean; keyboardUp?: boolean; isPad?: boolean; messages?: Props['messages'] } = {}) {
   const frames = new Map<number, () => void>();
   let frame = 0;
   const selectable = React.createContext<{ onReply?: (text: string) => void } | null>(null);
@@ -71,18 +73,26 @@ async function mount(t: TestContext, { nativeSelection = true, wide = false, key
       CodeSelectableText: ({ fitUserMessageWidth }: { fitUserMessageWidth?: boolean }) =>
         React.createElement('Selection', { fitUserMessageWidth, onReply: React.useContext(selectable)?.onReply }),
     },
+    './CodeAgentCard': { CodeAgentCard: 'CodeAgentCard' },
+    '@/components/native/MarkdownView': { MarkdownView: 'MarkdownView' },
+    '@/components/native/thinking-orb': { ThinkingOrb: 'ThinkingOrb' },
+    '@/hooks/useRevealedText': { useRevealedText: (text: string) => text },
+    '@/hooks/useTurnConnectionNotice': { useTurnConnectionNotice: () => false },
+    '@/lib/retryStatus': { retryLine: noOp },
+    '@/lib/workingLog': { workingLogText: noOp },
     '@/lib/codeMessageReply': { codeReplyMessageId },
     '@/lib/agentMessagePresentation': { agentCardContent, distinctAgentReports },
     '@/components/code/chat-attachments': { ChatAttachments: 'ChatAttachments' },
     '@/components/code/CodeReplyReference': { SentCodeReplyReference: 'SentCodeReplyReference' },
-    './lucidChatShared': { FAB_DIAMETER: 48, TRANSCRIPT_INSET: 16, useCodeColumn: () => ({ gutter: 0 }) },
+    './lucidChatShared': { FAB_DIAMETER: 48, TRANSCRIPT_INSET: 16, useCodeColumn: () => ({ gutter: 0 }),
+      useThinkingWord: () => 'Thinking', useElapsedSeconds: () => 0, orbStateForTurn: () => 'working' },
     '@/lib/responsive': { useIsLargeScreen: () => wide },
     '@/stores/chatStopStore': { useChatStopStore: () => false },
     '@/stores/tabBarStore': { useTabBarStore },
     '@/lib/voice/tts/speaker': { useAloudSpeaking: () => false },
     '@/lib/perfMeter': { noteChatRender: noOp, perf: { add: noOp, set: noOp, scrolling: noOp, time: (_: string, callback: () => unknown) => callback() } },
     '@/lib/perfMonitor': { watchFrames: noOp },
-    '@/lib/chat-transcript': { transcriptMessages: (messages: unknown) => messages },
+    '@/lib/chat-transcript': chatTranscript,
     '@/hooks/useDockedKeyboard': { useDockedKeyboard: () => keyboardUp },
     '@/hooks/useQueuedMessageEditing': { useQueuedMessageEditing: () => ({}) },
     '@/hooks/useOutboxQueue': { useOutboxQueue: ({ focus }: { focus: () => void }) => ({ messages: [], onEdit: focus }) },
@@ -112,7 +122,7 @@ async function mount(t: TestContext, { nativeSelection = true, wide = false, key
   const props: Props = {
     feature: 'code', emptyHint: '', scheme: 'dark', dark: true, sending: true, bottomInset: 44,
     fab: <>{React.createElement('WorkspaceMenu')}{React.createElement('SessionActionsMenu')}</>,
-    messages: [{ id: 'original', role: 'user', text: 'One paragraph\n\nTwo paragraphs',
+    messages: messages ?? [{ id: 'original', role: 'user', text: 'One paragraph\n\nTwo paragraphs',
       attachments: [{ id: 'sample', name: 'sample.txt', mediaType: 'text/plain', size: 1, sha256: 'a'.repeat(64), origin: 'upload' }],
       replyTo: { version: 1, conversationId: 'fixture', kind: 'reply', messageId: 'earlier', revision: 'a'.repeat(64) },
     }],
@@ -174,6 +184,22 @@ async function mount(t: TestContext, { nativeSelection = true, wide = false, key
   return { view, modifiers, transcript, draft, queue, hidden, controlsHidden, measureQueue, bottomReserve,
     scroll, press, jumpButton, measureFabs, sessionControls, flushFocus, setVoice, select, focus, closeVoice, unmount };
 }
+
+test('linked report cards appear above the single live orb in selectable and ordinary iPhone Code', async t => {
+  const messages: Props['messages'] = [
+    { id: 'prompt', role: 'user', text: 'Inspect', requestId: 'run' },
+    { id: 'reply', role: 'lucid', text: 'Working', state: 'streaming', requestId: 'run', transcriptAt: 5 },
+    { id: 'report', role: 'lucid', text: 'Worker · Reply received\n\nChecked.', state: 'done', linkedAgentReply: true, transcriptAt: 20 },
+  ];
+  for (const nativeSelection of [true, false]) {
+    const f = await mount(t, { nativeSelection, messages });
+    const rows = f.transcript().findAll(node => ['MarkdownView', 'CodeAgentCard', 'ThinkingOrb'].includes(String(node.type)));
+    assert.deepEqual(rows.map(row => String(row.type)), ['MarkdownView', 'CodeAgentCard', 'ThinkingOrb']);
+    assert.equal(rows[0]?.props.content, 'Working');
+    assert.match(rows[1]?.props.content.body, /Checked\.$/);
+    await f.unmount();
+  }
+});
 
 test('iPhone Code restores the same draft when a scroll settles anywhere without focusing it', async t => {
   const f = await mount(t);
