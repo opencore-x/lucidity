@@ -9,7 +9,7 @@ import { disconnectCredential } from './credentialSockets.js';
 import { createHash, randomUUID } from 'node:crypto';
 import type { Computer } from '@lucidity/shared';
 import { RoomClient, type RoomFrame } from '@lucidity/shared/room-client';
-import { describeRelayCapabilities, relayHandlesTokens } from '@lucidity/shared';
+import { ComputerPresenceSchema, describeRelayCapabilities, relayHandlesTokens } from '@lucidity/shared';
 import { uuidv7 } from 'uuidv7';
 const savedComputers = new Map<string, Computer>();
 const computers = {
@@ -184,6 +184,28 @@ function waitFor(cond: () => boolean, ms = 3000, label = '') {
     }, 25);
   });
 }
+
+test('oversized daemon announcements keep legacy presence valid and automatic commands routable', async t => {
+  const user = 'expanded-computer-features';
+  const daemon = connect('daemon', user);
+  const phone = connect('phone', user, { id: 'phone', automaticControl: true });
+  t.after(() => { daemon.ws.terminate(); phone.ws.terminate(); });
+  await Promise.all([daemon.open, phone.open]);
+  const olderFeatures = Array.from({ length: 64 }, (_, index) => `feature-${index}`);
+  const health = { auth: 'authenticated', allowance: 'unknown' };
+  daemon.ws.send(JSON.stringify({ type: 'computer_hello', id: 'computer', name: 'Mac', runtime: {
+    protocol: 1, features: ['account-usage', ...olderFeatures, 'attachment-peer', 'desktop-navigation'],
+    permissions: ['coding'], providers: { claude: health, codex: health },
+    defaults: { chat: 'claude', code: 'claude' },
+  } }));
+  const presence = () => phone.inbox.map(raw => JSON.parse(raw)).filter(frame => frame.type === 'presence').at(-1);
+  await waitFor(() => presence()?.computer?.id === 'computer' && !!presence()?.runtime);
+  const parsed = ComputerPresenceSchema.parse(presence());
+  assert.deepEqual(parsed.runtime?.features, olderFeatures);
+  const request = { id: uuidv7(), kind: 'workspaces', command: { action: 'list' } };
+  phone.ws.send(JSON.stringify({ type: 'client_command', computerId: 'computer', request }));
+  await waitFor(() => daemon.inbox.some(raw => JSON.parse(raw).id === request.id));
+});
 
 test('automatic clients share live output and act on the first click without reconnecting', async t => {
   const user = 'automatic-interaction';
