@@ -1,4 +1,5 @@
 import test from 'node:test';
+import timers from 'node:timers/promises';
 import assert from 'node:assert/strict';
 import {
   ProviderRouter,
@@ -7,7 +8,95 @@ import {
 } from './providerRouter.js';
 import { DEFAULT_MODEL_LOADOUTS, type ModelSlot } from '@lucidity/shared';
 import { ProviderError } from './providerError.js';
+import { CodexRpcError } from './codexRpc.js';
 import type { AgentExecutor, ExecutorRunInput } from './types.js';
+
+const routingTimeout = (method: string) =>
+  new CodexRpcError('workspace routing discovery timed out', method, 'rejected');
+
+test('Codex retries a cold catalog and a failed resume under one budget without changing the account', async t => {
+  const wait = t.mock.method(timers, 'setTimeout', async () => {});
+  let reads = 0, starts = 0, sent = 0, reports = 0;
+  const codex: AgentExecutor = {
+    name: 'codex',
+    bindInput: input => ({ ...input, accountId: input.accountId ?? 'personal' }),
+    async run() { throw Error('expected streaming'); },
+    async models(input) {
+      assert.equal(input?.accountId, 'work');
+      if (++reads === 1) throw routingTimeout('model/list');
+      return [{ id: 'astra', label: 'Astra', efforts: ['high'] }];
+    },
+    async *runStream(input) {
+      assert.equal(input.accountId, 'work');
+      assert.equal(input.resume, 'native');
+      assert.equal(input.requestId, 'same');
+      assert.equal(input.model, 'astra');
+      input.onRecovery?.({ pid: 123 });
+      if (++starts === 1) throw routingTimeout('thread/resume');
+      sent++;
+      yield { type: 'done', text: 'ok', sessionId: 'native' };
+    },
+  };
+  const router = new ProviderRouter({ codex, claude: codex }, () => ({ provider: 'claude' }));
+  const resume = encodeSession({ provider: 'codex', accountId: 'work', id: 'native', model: 'astra', effort: 'high' });
+  const events = [];
+  for await (const ev of router.runStream({ userPrompt: 'work', requestId: 'same', resume,
+    onExecutionSettings: () => { reports++; } })) events.push(ev);
+  assert.deepEqual(events, [
+    { type: 'retry', provider: 'codex', kind: 'connection', attempt: 1, maxRetries: 2, retryInMs: 1000 },
+    { type: 'retry', provider: 'codex', kind: 'connection', attempt: 2, maxRetries: 2, retryInMs: 3000 },
+    { type: 'done', text: 'ok', sessionId: resume },
+  ]);
+  assert.deepEqual({ reads, starts, sent, reports }, { reads: 2, starts: 2, sent: 1, reports: 1 });
+  assert.deepEqual(wait.mock.calls.map(call => call.arguments[0]), [1000, 3000]);
+});
+
+test('a persistent routing failure ends with a connection error and never switches providers', async t => {
+  t.mock.method(timers, 'setTimeout', async () => {});
+  let attempts = 0;
+  const codex: AgentExecutor = { name: 'codex', async run() { throw Error('expected stream'); },
+    async *runStream() { attempts++; throw routingTimeout('account/read'); } };
+  const claude: AgentExecutor = { ...codex, async *runStream() { assert.fail('unexpected fallback'); } };
+  const router = new ProviderRouter({ codex, claude }, () => ({ provider: 'codex' }));
+  await assert.rejects(router.run({ userPrompt: 'work' }), {
+    kind: 'connection', provider: 'codex', detail: 'workspace routing discovery timed out',
+  });
+  assert.equal(attempts, 3);
+});
+
+test('cancelling a routing retry prevents a second attempt', async () => {
+  const controller = new AbortController();
+  let attempts = 0;
+  const codex: AgentExecutor = { name: 'codex', async run() { throw Error('expected stream'); },
+    async *runStream() { attempts++; throw routingTimeout('initialize'); } };
+  const router = new ProviderRouter({ codex, claude: codex }, () => ({ provider: 'codex' }));
+  await assert.rejects(async () => {
+    for await (const ev of router.runStream({ userPrompt: 'work', signal: controller.signal })) {
+      assert.equal(ev.type, 'retry');
+      setImmediate(() => controller.abort());
+    }
+  }, { name: 'AbortError' });
+  assert.equal(attempts, 1);
+});
+
+test('never replay an ambiguous send, accepted turn, output, sign-in error or plain message', async () => {
+  for (const scenario of ['turn/start', 'receipt', 'output', 'auth', 'plain']) {
+    const error = scenario === 'plain' ? Error('workspace routing discovery timed out')
+      : scenario === 'auth' ? new CodexRpcError('Invalid credentials', 'account/read', 'rejected')
+      : routingTimeout(scenario === 'turn/start' ? scenario : 'thread/start');
+    let calls = 0;
+    const codex: AgentExecutor = { name: 'codex', async run() { throw Error('expected stream'); },
+      async *runStream(input) {
+        calls++;
+        if (scenario === 'receipt') input.onRecovery?.({ turnId: 'native-turn' });
+        if (scenario === 'output') yield { type: 'delta', text: 'started' };
+        throw error;
+      } };
+    const router = new ProviderRouter({ codex, claude: codex }, () => ({ provider: 'codex' }));
+    await assert.rejects(router.run({ userPrompt: 'work' }), e => e === error);
+    assert.equal(calls, 1, scenario);
+  }
+});
 
 test('automatic selection follows catalog changes on resume without pinning the session', async () => {
   const calls: ExecutorRunInput[] = [];
