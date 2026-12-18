@@ -569,10 +569,10 @@ export class DurableTurnQueue {
         throw new Error(
           'The active turn does not belong to this conversation.',
         );
+      if (active) this.checkOrigin(active);
       const origin = this.checkOrigin(entry);
       if (origin && active?.origin !== origin)
         throw new Error('Cannot verify the active turn’s Git origin. The message will stay queued.');
-      if (active) this.checkOrigin(active);
       this.save({ ...entry, state: 'steering' });
       try {
         await this.deps.steer(activeId, entry.request.prompt, this.deps.logs.runtime.images(entry.request));
