@@ -21,14 +21,15 @@ export async function checkAccountUsage({ connection, workbench, accountReads, c
     const { nodes } = await call('Accessibility.getFullAXTree');
     const names = nodes.map(node => [node.name?.value, node.description?.value].join(' ')).join('\n');
     for (const text of [markup, names]) {
-      assert.doesNotMatch(text, /Current computer account|lee\+lab@|alex\.dev@/i);
+      assert.doesNotMatch(text, /Current computer account|lee\+lab|alex\.dev|example\.test|•••|@example/i);
     }
     if (name === 'inspect') {
       assert.match(names, /Refresh Personal · Codex/);
-      assert.match(names, /Research · l•••@example\.test/);
+      assert.match(names, /Research/);
     }
-    if (name === 'conflict') assert.match(names, /Refresh Work · a•••@example\.test · Codex/);
-    if (name === 'signed-out') assert.match(names, /Sign in to Work · a•••@example\.test/);
+    if (name === 'email-only') assert.match(names, /Refresh Account · Codex/);
+    if (name === 'conflict') assert.match(names, /Refresh Work · Codex/);
+    if (name === 'signed-out') assert.match(names, /Sign in to Work/);
     assert.ok(await evaluate(`(() => { const r=${panel}.getBoundingClientRect(); return r.left >= 0 && r.top >= 0 &&
       r.right <= innerWidth && r.bottom <= innerHeight && [...${panel}.querySelectorAll('button,.usage-scroll')].every(e => e.scrollWidth <= e.clientWidth+1); })()`), name);
     const clip = await evaluate(`(() => { const r=${panel}.getBoundingClientRect(); return {
@@ -105,7 +106,12 @@ export async function checkAccountUsage({ connection, workbench, accountReads, c
   assert.equal(await evaluate(`${panel}.innerText.includes('In use') || !!${panel}.querySelector('.usage-others')`), false);
   await shot('conflict');
   await close();
-  for (const [index, state, text] of [[6, 'available', '37% used'], [7, 'signed-out', 'Sign in to Work'], [8, 'unverified', 'Check account']]) {
+  await click(trigger);
+  await finish(6, 'available', [], true, { ...work, label: 'alex.dev@example.test' });
+  await shown('Account · Codex');
+  await shot('email-only');
+  await close();
+  for (const [index, state, text] of [[7, 'available', '37% used'], [8, 'signed-out', 'Sign in to Work'], [9, 'unverified', 'Check account']]) {
     await click(trigger);
     await finish(index, state, [], true, state === 'signed-out' ? { ...work, label: 'Work · alex.dev@example.test' } : work);
     await shown(text);
