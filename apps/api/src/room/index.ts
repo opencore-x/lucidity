@@ -214,6 +214,9 @@ export function createRoomHandler(
   // Runtime health is live only. Durable computer identity belongs to the authenticated account.
   const runtimes = new Map<string, ComputerRuntime>();
   const runtimeComputers = new Map<string, string>();
+  const canRoute = (userId: string, computerId: unknown) =>
+    typeof computerId === 'string' && computerId === runtimeComputers.get(userId) &&
+    !!registry.peer(userId, 'daemon') && !computerSetupChanging(userId);
   const presenceReads = new Map<string, symbol>();
   const pushPresence = async (userId: string) => {
     if (!registry.phones(userId).length || computerSetupChanging(userId)) return;
@@ -310,6 +313,7 @@ export function createRoomHandler(
     const takeover = c.req.query('takeover') === '1';
     const observeOnly = c.req.query('observe') === '1';
     const explicitControl = c.req.query('control') === 'explicit';
+    const routed = c.req.query('registration') === 'routed';
     const automaticControl = c.req.query('control') === 'automatic';
 
     // Captured so a late close from a superseded connection can't evict the live one.
@@ -334,7 +338,7 @@ export function createRoomHandler(
     let lastActivityRevision = -1;
     let lastObserved = 0;
     let writes = Promise.resolve();
-    const observe = (force = false) => {
+    const observe = (force = false, runtime?: ComputerRuntime) => {
       if (
         !userId ||
         role !== 'daemon' ||
@@ -357,14 +361,25 @@ export function createRoomHandler(
               await computers.observe(userId, current.id, current.name, host);
               // On a handshake without a device ID, wait for hello before binding a proof.
               if (auth && (current.id !== 'legacy' || !proofs.installation)) {
-                await registerDevice(userId, auth, { installationId: current.id, name: current.name, kind: 'desktop', appVersion: runtimes.get(userId)?.appVersion }, 'computer', proofs);
+                await registerDevice(userId, auth, { installationId: current.id, name: current.name, kind: 'desktop', appVersion: (runtime ?? runtimes.get(userId))?.appVersion }, 'computer', proofs);
               }
             });
           } else await computers.observe(userId, current.id, current.name);
-          await pushPresence(userId);
+          if (registry.peer(userId, 'daemon') !== joined) return;
+          if (runtime) {
+            runtimes.set(userId, clientRuntime(runtime));
+            runtimeComputers.set(userId, current.id);
+          }
+          // Reading the roster is independent of acknowledging registration.
+          void pushPresence(userId);
         })
         .catch(() => {
           lastObserved = 0;
+          if (runtime && joined && registry.peer(userId, 'daemon') === joined) {
+            runtimes.delete(userId);
+            runtimeComputers.delete(userId);
+            refuseSocket(joined, 1011, 'Computer registration failed');
+          }
         });
     };
 
@@ -417,7 +432,9 @@ export function createRoomHandler(
         if (role === 'daemon') {
           runtimes.delete(userId);
           runtimeComputers.delete(userId);
-          observe(true);
+          // Current daemons send hello immediately. Register once with their
+          // actual runtime rather than writing a partial record first.
+          if (!routed) observe(true);
         }
         // Buffer replay (#88): a (re)joining phone first receives any frames from
         // turns that ran while its socket was gone — including the terminal `done`
@@ -475,7 +492,7 @@ export function createRoomHandler(
               }
               const reject = (message: string) => ws.send(JSON.stringify({ type: 'error', requestId: request.data.id,
                 code: 'interaction_changed', retryable: false, message }));
-              if (!registry.peer(userId, 'daemon') || envelope.computerId !== runtimeComputers.get(userId)) {
+              if (!canRoute(userId, envelope.computerId)) {
                 reject('The connected computer changed or is offline. Your action was not sent.'); return;
               }
               // Terminal bytes from a former input session must never reach the shell.
@@ -518,10 +535,36 @@ export function createRoomHandler(
               if (role === 'daemon' && identity) void computerAlerts.receive(userId, identity, frame);
               return;
             }
+            if (frame?.type === 'computer_hello') {
+              if (role !== 'daemon') return;
+              const hello = RelayComputerHelloSchema.safeParse(frame);
+              if (!hello.success) {
+                refuseSocket(ws, 4400, 'Incompatible computer registration');
+                return;
+              }
+              if (deviceId && hello.data.id !== deviceId) {
+                refuseSocket(ws, 4401, 'Computer identity changed');
+                return;
+              }
+              identity = { id: hello.data.id, name: hello.data.name };
+              observe(true, hello.data.runtime);
+              return;
+            }
             if (frame?.type === 'daemon_update_probe' || frame?.type === 'daemon_update_ready') {
               const probe = DaemonUpdateProbeSchema.safeParse(frame);
-              if (role === 'daemon' && probe.success)
-                ws.send(JSON.stringify({ ...probe.data, type: 'daemon_update_ready' }));
+              if (role === 'daemon' && probe.success) {
+                const computerId = identity.id;
+                // Wait for this socket's hello write, then exercise the same
+                // identity gate and phone-to-daemon bridge as client commands.
+                void writes.then(() => {
+                  if (registry.peer(userId, 'daemon') !== ws || !canRoute(userId, computerId)) return;
+                  const version = runtimes.get(userId)?.appVersion;
+                  if (version && version !== probe.data.version) return;
+                  registry.forward(userId, 'phone', JSON.stringify({
+                    ...probe.data, type: 'daemon_update_ready', ...(routed ? { computerId } : {}),
+                  }));
+                }).catch(() => refuseSocket(ws, 1011, 'Computer routing failed'));
+              }
               return;
             }
           } catch { /* ordinary opaque frame */ }
@@ -530,30 +573,6 @@ export function createRoomHandler(
           try { void progressAlerts.receive(userId, identity.id, JSON.parse(controlText)); } catch { /* malformed frame */ }
         }
         if (role === 'daemon' && captureBridge.receive(userId, data)) return;
-        // Only the active authenticated daemon may publish computer metadata.
-        if (
-          role === 'daemon' &&
-          typeof data === 'string' &&
-          data.length < 32_768
-        ) {
-          try {
-            const hello = RelayComputerHelloSchema.safeParse(JSON.parse(data));
-            if (hello.success) {
-              if (host && deviceId && hello.data.id !== deviceId) {
-                refuseSocket(ws, 4401, 'Computer identity changed');
-                return;
-              }
-              identity = { id: hello.data.id, name: hello.data.name };
-              runtimes.set(userId, clientRuntime(hello.data.runtime));
-              runtimeComputers.set(userId, hello.data.id);
-              observe(true);
-              void pushPresence(userId);
-              return;
-            }
-          } catch {
-            /* ordinary opaque frame */
-          }
-        }
         // Keepalive control frame: already marked alive above; echo a pong so the SENDER
         // has proof of life (RN can't see protocol pongs). Never forwarded to the peer —
         // it's a routing/control header, not message content.
