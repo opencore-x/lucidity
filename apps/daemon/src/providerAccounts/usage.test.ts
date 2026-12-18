@@ -4,10 +4,15 @@ import { execFileSync } from 'node:child_process';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { encodeSession } from '@lucidity/runtime';
+import { CodexExecutor, ExecutionOwnership, HealthAwareExecutor, OwnedExecutor, encodeSession } from '@lucidity/runtime';
 import { ProviderAccountStore } from './store.js';
+import { RecoveryExecutor } from '../providerRecovery.js';
+import { AccountExecutor } from './executor.js';
 import { accountUsage } from './usage.js';
 
+const email = 'work@example.test';
+const workspaceId = 'private-workspace';
+const identityKey = JSON.stringify([email, workspaceId]);
 const query = { repoId: 'untrusted-alias', provider: 'claude' } as const;
 function fixture(t: TestContext) {
   const path = mkdtempSync(join(tmpdir(), 'account-usage-'));
@@ -17,7 +22,7 @@ function fixture(t: TestContext) {
   git('remote', 'add', 'origin', 'git@github.com:example/app.git');
   const store = new ProviderAccountStore(path);
   const work = store.add('codex', 'Work');
-  store.verified('codex', work.id, 'secret-key', 'private email');
+  store.verified('codex', work.id, identityKey, 'private email');
   const reads: string[] = [];
   const deps: Parameters<typeof accountUsage>[0] = {
     store, signingIn: () => false, tokenOnly: () => false,
@@ -25,8 +30,10 @@ function fixture(t: TestContext) {
       editorWorkspace: () => ({ path, branch: '', revision: '0', status: 'idle', baseRef: undefined, baseSha: undefined }),
       resume: () => encodeSession({ provider: 'codex', id: 'private-session', accountId: work.id }),
     },
-    driver: { check: async () => ({ key: 'secret-key', label: 'private email', workspaceId: 'private-workspace' }) },
-    read: async (provider, id) => {
+    driver: { check: async () => ({ key: identityKey, label: 'private email', workspaceId: 'private-workspace' }) },
+    read: async (provider, id, verify) => {
+      verify?.(workspaceId, email);
+      verify?.(workspaceId, email);
       reads.push(provider + ':' + id);
       return { provider, sampledAt: new Date().toISOString(), status: 'available', windows: [] };
     },
@@ -79,12 +86,12 @@ test('no telemetry on sign-out, failed verification, changed identity or provide
   deps.driver.check = async () => { throw Error('private token'); };
   assert.equal((await accountUsage(deps, query)).reading.state, 'unverified');
   assert.equal(reads.length, 0);
-  let key = 'secret-key';
-  deps.driver.check = async () => ({ key, label: 'private' });
+  let key = identityKey;
+  deps.driver.check = async () => ({ key, label: 'private', workspaceId });
+  const read = deps.read;
   deps.read = async () => { throw Error('secret'); };
   assert.equal((await accountUsage(deps, query)).reading.state, 'unavailable');
-  const read = async () => { key = 'changed'; return { provider: 'codex', status: 'available', sampledAt: new Date().toISOString(), windows: [] } as const; };
-  deps.read = async () => ({ ...await read(), windows: [] });
+  deps.read = (...args) => { key = 'changed'; return read(...args); };
   assert.equal((await accountUsage(deps, query)).reading.state, 'unverified');
 });
 
@@ -94,4 +101,54 @@ test('changing origin while a protected read is in flight discards the result', 
   const read = deps.read;
   deps.read = (...args) => { git('remote', 'remove', 'origin'); return read(...args); };
   await assert.rejects(accountUsage(deps, query));
+});
+
+test('the connection reading Codex limits must prove the same account before and after', async t => {
+  const { deps, protect, work } = fixture(t);
+  protect();
+  for (const [before, after, rpcEmail, expected] of [
+    [workspaceId, workspaceId, email, 11],
+    ['personal-id', 'personal-id', email, null],
+    [undefined, workspaceId, email, null],
+    [workspaceId, 'personal-id', email, null],
+    [workspaceId, undefined, email, null],
+    [workspaceId, workspaceId, 'personal@example.test', null],
+    [workspaceId, workspaceId, undefined, null],
+  ] as const) {
+    const ids = [before, after];
+    let reads = 0, closed = false;
+    const executor = new AccountExecutor('codex', deps.store, id => {
+      assert.equal(id, work.id);
+      const codex = new CodexExecutor({ connect: () => ({
+        events: (async function* () {})(), respond() {}, close() { closed = true; },
+        async request<T>(method: string, params: unknown): Promise<T> {
+          if (method === 'initialize') {
+            assert.deepEqual((params as { capabilities: unknown }).capabilities, { experimentalApi: true });
+            return {} as T;
+          }
+          if (method === 'account/read') return { account: { type: 'chatgpt', email: rpcEmail },
+            workspaceRouting: { chatgptAccountId: ids.shift() } } as T;
+          assert.equal(method, 'account/rateLimits/read');
+          reads++;
+          return { rateLimits: { primary: { usedPercent: expected ?? 97, windowDurationMins: 300 } } } as T;
+        },
+      }) });
+      return new HealthAwareExecutor(new OwnedExecutor(new RecoveryExecutor(codex, 'codex'), 'codex', new ExecutionOwnership()));
+    }, async () => {}, () => false);
+    deps.read = (_, accountId, verifyCodex) => executor.usage({ accountId, verifyCodex });
+    const { reading } = await accountUsage(deps, query);
+    assert.equal(reading.state, expected ? 'available' : 'unverified');
+    if (reading.state === 'available') assert.equal(reading.data.windows[0]?.usedPercent, expected);
+    else assert.ok(!('data' in reading));
+    assert.equal(reads, before === workspaceId && rpcEmail === email ? 1 : 0);
+    assert.ok(closed);
+    await executor.dispose();
+  }
+});
+
+test('dropping the transport check cannot produce a Codex reading', async t => {
+  const { deps } = fixture(t);
+  const read = deps.read;
+  deps.read = (provider, id) => read(provider, id);
+  assert.equal((await accountUsage(deps, query)).reading.state, 'unverified');
 });

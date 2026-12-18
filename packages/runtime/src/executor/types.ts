@@ -148,7 +148,7 @@ export interface AgentExecutor {
   interrupt?(requestId: string): Promise<boolean>;
   models?(input?: ExecutorRunInput): Promise<ExecutorModel[]>;
   mcpStatus?(input?: Pick<ExecutorRunInput, 'cwd' | 'permissionMode' | 'mcp'>): Promise<import('@lucidity/shared').AgentMcpServer[]>;
-  usage?(): Promise<import('@lucidity/shared').AiUsage>;
+  usage?(options?: import('./usage.js').UsageOptions): Promise<import('@lucidity/shared').AiUsage>;
   /** Commands implemented by this adapter and available in the provider runtime. */
   commands?(input?: Pick<ExecutorRunInput, 'cwd' | 'permissionMode' | 'mcp'>): Promise<import('@lucidity/shared').AgentCommandOption[]>;
   dispose?(): Promise<void>;

@@ -1,4 +1,4 @@
-import { decodeSession } from '@lucidity/runtime';
+import { decodeSession, type UsageOptions } from '@lucidity/runtime';
 import { AccountUsageResultSchema, type AccountUsageQuery, type AccountUsageResult,
   type AiUsage, type ProviderAccount, type UsageAccountKey } from '@lucidity/shared';
 import type { WorkspaceRegistry } from '../coding/workspaceRegistry.js';
@@ -12,7 +12,7 @@ type Dependencies = {
   driver: Pick<AccountDriver, 'check'>;
   signingIn(provider: Provider, id: string): boolean;
   tokenOnly(id: string): boolean;
-  read(provider: Provider, id: string): Promise<AiUsage>;
+  read(provider: Provider, id: string, verifyCodex?: UsageOptions['verifyCodex']): Promise<AiUsage>;
 };
 const same = (a: UsageAccountKey, b: UsageAccountKey) => a.id === b.id && a.provider === b.provider;
 
@@ -58,7 +58,9 @@ export async function accountUsage(deps: Dependencies, query: AccountUsageQuery)
           !('workspaceId' in identity) || typeof identity.workspaceId !== 'string') return;
       try { deps.store.assertCodexIdentity(id, identity.workspaceId); } catch { return; }
     }
-    return identity.key;
+    const workspaceId = 'workspaceId' in identity ? identity.workspaceId : undefined;
+    if (provider === 'codex' && (typeof workspaceId !== 'string' || !workspaceId.trim())) return;
+    return { key: identity.key, workspaceId };
   };
   const revalidate = () => {
     const { active, others, required, target } = resolve(deps, query);
@@ -68,13 +70,25 @@ export async function accountUsage(deps: Dependencies, query: AccountUsageQuery)
   };
   const finish = (reading: AccountUsageResult['reading']) =>
     AccountUsageResultSchema.parse({ ...revalidate(), reading });
-  const key = await check();
-  if (!key || deps.signingIn(provider, id))
-    return finish({ provider, id, state: key === null ? 'signed-out' : 'unverified' });
+  const identity = await check();
+  if (!identity || deps.signingIn(provider, id))
+    return finish({ provider, id, state: identity === null ? 'signed-out' : 'unverified' });
   revalidate();
-  const data = await deps.read(provider, id).catch(() => undefined);
+  // The driver's RPC and the limits RPC can be signed into different workspaces.
+  // Require both transport checks even if an executor drops the callback.
+  let checks = 0, mismatch = false;
+  const verifyCodex = (workspaceId: unknown, email: unknown) => {
+    if (identity.workspaceId !== workspaceId || typeof email !== 'string' || !email.trim() ||
+        JSON.stringify([email.toLowerCase(), workspaceId]) !== identity.key) {
+      mismatch = true;
+      throw new Error('Cannot verify usage.');
+    }
+    checks++;
+  };
+  const data = await deps.read(provider, id, provider === 'codex' ? verifyCodex : undefined).catch(() => undefined);
   const current = await check();
-  if (current !== key || deps.signingIn(provider, id))
+  if (current?.key !== identity.key || current.workspaceId !== identity.workspaceId || deps.signingIn(provider, id) ||
+      mismatch || (provider === 'codex' && data && checks !== 2))
     return finish({ provider, id, state: current === null ? 'signed-out' : 'unverified' });
   return finish(data?.status === 'available' && data.provider === provider
     ? { provider, id, state: 'available', data } : { provider, id, state: 'unavailable' });

@@ -255,14 +255,26 @@ export class CodexExecutor implements AgentExecutor {
     await Promise.all([this.turns.dispose(), this.sessions.dispose()]);
   }
 
-  async usage() {
+  async usage({ verifyCodex }: import('./usage.js').UsageOptions = {}) {
     const rpc = this.connect();
     let timer: ReturnType<typeof setTimeout> | undefined;
     try {
       return await Promise.race([
         (async () => {
-          await initializeCodex(rpc);
-          return codexUsage(await rpc.request('account/rateLimits/read', {}));
+          await initializeCodex(rpc, !verifyCodex, !!verifyCodex);
+          const verify = async () => {
+            if (!verifyCodex) return;
+            const auth = await rpc.request<{
+              account?: { type: string; email?: unknown } | null;
+              workspaceRouting?: { chatgptAccountId?: unknown };
+            }>('account/read', { refreshToken: false }).catch(() => undefined);
+            verifyCodex(auth?.workspaceRouting?.chatgptAccountId,
+              auth?.account?.type === 'chatgpt' ? auth.account.email : undefined);
+          };
+          await verify();
+          const limits = await rpc.request('account/rateLimits/read', {});
+          await verify();
+          return codexUsage(limits);
         })(),
         new Promise<never>((_, reject) => {
           timer = setTimeout(() => reject(new Error('Codex usage is unavailable.')), 15_000);

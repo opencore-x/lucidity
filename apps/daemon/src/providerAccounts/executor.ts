@@ -92,11 +92,12 @@ export class AccountExecutor implements AgentExecutor {
       accountScoped: view.accounts.filter(a => a.provider === this.provider).length > 1 || view.routing.rules.length > 0 };
   }
   subscribe(listener: () => void) { this.listeners.add(listener); return () => { this.listeners.delete(listener); }; }
-  async usage(id?: string) {
+  async usage({ accountId: id, verifyCodex }: import('@lucidity/runtime').UsageOptions = {}) {
+    if (id && this.provider === 'codex' && !verifyCodex) throw new AccountPolicyError('Cannot verify usage.');
     const { routing } = this.store.view();
     if (!id && routing.rules.some(rule => 'exclusive' in rule && rule.exclusive))
       throw new AccountPolicyError('Update Lucidity to check usage for this workspace.');
-    return this.entry(id ?? routing.defaults[this.provider]).usage();
+    return this.entry(id ?? routing.defaults[this.provider]).usage({ verifyCodex });
   }
   async commands(input?: Pick<ExecutorRunInput, 'cwd' | 'permissionMode' | 'mcp'>) {
     const selected = await this.acquire({ userPrompt: '', ...input });

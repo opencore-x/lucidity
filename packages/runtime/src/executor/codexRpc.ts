@@ -203,10 +203,10 @@ export class CodexRpc implements CodexConnection {
   }
 }
 
-export async function initializeCodex(rpc: CodexConnection, requireLogin = true): Promise<void> {
+export async function initializeCodex(rpc: CodexConnection, requireLogin = true, experimentalApi = false): Promise<void> {
   await rpc.request('initialize', {
     clientInfo: { name: 'lucidity', version: lucidityVersion },
-    capabilities: { experimentalApi: false },
+    capabilities: { experimentalApi },
   });
   if (rpc instanceof CodexRpc) rpc.notify('initialized');
   if (!requireLogin) return;

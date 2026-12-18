@@ -682,7 +682,7 @@ async function main(): Promise<void> {
       store: accountStore, workspaces, driver: nativeAccountDriver(),
       signingIn: (provider, id) => accountService.signingIn(provider, id),
       tokenOnly: id => !!(id === 'current' ? config.oauthToken : claudeToken.get(id)),
-      read: (provider, id) => providers[provider].usage(id),
+      read: (provider, accountId, verifyCodex) => providers[provider].usage({ accountId, verifyCodex }),
     }, query),
     mcpStatus: (provider, context) => providers[provider].mcpStatus({
       ...commandContext(context, config), mcp: context ? codingMcp : mcp,
