@@ -26,6 +26,12 @@ test('linked worktrees must match the captured origin and the account on both si
   const view = store.view();
   const exclusive = { ...rule, exclusive: true as const };
   t.mock.method(store, 'view', () => ({ ...view, routing: { ...view.routing, rules: [exclusive] } }));
+  const other = join(dir, 'other');
+  git('init', other);
+  git('-C', other, 'remote', 'add', 'origin', 'git@github.com:personal/app.git');
+  assert.throws(() => policy.transfer({ path: root }, { path: other }), /cannot cross/);
+  assert.throws(() => policy.transfer({ path: other }, { path: root }), /cannot cross/);
+  assert.ok(policy.transfer({ path: root }, { path: tree }));
   const guard = policy.guard(root, { provider: 'codex' });
   assert.equal(guard(tree), 'github.com/work/app');
   assert.throws(() => policy.origin(dir));

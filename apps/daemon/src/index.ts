@@ -547,20 +547,32 @@ async function main(): Promise<void> {
     batch: id => roomClient.batchQueued(id),
     waiting: scope => roomClient.waitingIn(scope),
     cancel: id => roomClient.cancelQueued(id),
-    models: async provider => {
-      const models = await providers[provider].models();
+    routing: {
+      active: () => repositoryPolicy.active(),
+      transfer: (source, target, initial) => {
+        if (!repositoryPolicy.active()) return undefined;
+        const from = workspaces.resume({ ...source, id: '', prompt: '' });
+        const to = workspaces.resume({ ...target, id: '', prompt: '' });
+        return repositoryPolicy.transfer({ path: source.path, resume: from },
+          { path: target.path, resume: to, provider: initial?.provider });
+      },
+    },
+    models: async (provider, cwd) => {
+      const models = await providers[provider].models({ userPrompt: '', cwd });
       const health = providers[provider].health();
-      if (health.auth === 'login_required' || health.allowance === 'exhausted')
+      if (!health.accountScoped && (health.auth === 'login_required' || health.allowance === 'exhausted'))
         throw new Error(`The ${provider} provider is unavailable. Check its sign-in and usage allowance.`);
       return models;
     },
     executionSettings: (target, initial) => {
       const request = { ...target, id: '', prompt: '', provider: initial?.provider };
       const resume = workspaces.resume(request);
-      const settings = executor.executionSettings({ userPrompt: '', resume, provider: initial?.provider,
+      const settings = executor.executionSettings({ userPrompt: '', cwd: target.path, resume, provider: initial?.provider,
         modelPreferences: workspaces.modelPreferences({ ...request, resume }, effectiveModelLoadouts(config).code[0]!.provider) });
       // "default" and "auto" mean the user's default, so a dispatch record names what they resolve to.
-      const cached = modelCatalog.snapshot(ModelCatalog.key(settings.provider, accountStore.view().routing.defaults[settings.provider]));
+      const session = resume ? decodeSession(resume) : undefined;
+      const selected = accountStore.selection(settings.provider, accountStore.repository(target.path), session && (session.accountId ?? 'current'));
+      const cached = modelCatalog.snapshot(ModelCatalog.key(settings.provider, selected.account.id));
       const first = effectiveModelLoadouts(config).code[0]!;
       if (!resume && !initial?.provider && settings.provenance.model === 'role-default' && first.selection === 'family') {
         const model = cached && latestInFamily(cached.models, first.model);
@@ -719,7 +731,10 @@ async function main(): Promise<void> {
     queue,
     // Evaluate repository setup per turn so a first folder scan can enable coding live.
     progressChecks,
-    codeOrigin,
+    codeOrigin: request => {
+      agents.checkRouting(request);
+      return codeOrigin(request);
+    },
     codeHandler: async (request, ctx) => {
       if (!config.repos.length && !config.repoRoots.length) {
         ctx.send({ type: 'error', requestId: request.id, message: 'Coding is not enabled on this daemon yet.' });
@@ -728,7 +743,10 @@ async function main(): Promise<void> {
       const code = { ...request, kind: 'code' as const };
       const origin = codeOrigin(code);
       const queued = turnLogs.runtime.get<{ origin?: string }>('queue', request.id);
-      const checkWorkspace = (path: string) => repositoryPolicy.check(path, queued ? queued.origin : origin, request);
+      const checkWorkspace = (path: string) => {
+        agents.checkRouting(code);
+        return repositoryPolicy.check(path, queued ? queued.origin : origin, request);
+      };
       await repositoryRequests.validate(code);
       await taskAgentRunner.begin(request);
       const initial = await agents.prepareExecution({ ...request, kind: 'code' });
