@@ -136,11 +136,12 @@ class FakeCodex implements CodexConnection {
   closed = false;
   onRequest?: (message: RpcMessage) => Promise<unknown>;
   accountType = 'chatgpt';
+  workspaceId?: unknown;
   async request<T>(method: string, params: any): Promise<T> {
     this.calls.push({ method, params });
     let result: unknown = {};
     if (method === 'account/read')
-      result = { account: { type: this.accountType } };
+      result = { account: { type: this.accountType, workspaceName: 'work' }, workspaceRouting: { chatgptAccountId: this.workspaceId } };
     if (method === 'config/read')
       result = {
         config: {
@@ -1305,4 +1306,73 @@ test('retained Codex connections do not promote an earlier thread snapshot to cu
     assert.equal(reports[1].settings.effort, null);
     assert.equal(reports[1].evidence, 'retained-connection-no-new-settings-response');
   } finally { await executor.dispose(); }
+});
+
+function assertCodexIdentity(id: string | undefined) {
+  if (id !== 'work') throw new Error('Wrong workspace');
+}
+
+test('guarded Codex execution opts into workspace routing once and rechecks the pooled connection', async t => {
+  const rpc = new RetainedCodex();
+  rpc.workspaceId = 'work';
+  const executor = new CodexExecutor({ connect: () => rpc });
+  t.after(() => executor.dispose());
+  const input = { userPrompt: 'start', assertCodexIdentity };
+  const { sessionId: resume } = await executor.run(input);
+  await executor.run({ ...input, resume });
+  const calls = rpc.calls;
+  assert.deepEqual(calls.filter(c => c.method === 'initialize').map(c => c.params.capabilities), [{ experimentalApi: true }]);
+  assert.equal(calls.filter(c => c.method === 'turn/start').length, 2);
+  for (const [i, call] of calls.entries()) {
+    if (call.method === 'turn/start' || call.method === 'thread/start')
+      assert.deepEqual(calls[i - 1], { method: 'account/read', params: { refreshToken: false } });
+  }
+  rpc.workspaceId = 'personal';
+  await assert.rejects(executor.run({ ...input, resume }), /Wrong workspace/);
+  assert.equal(calls.filter(c => c.method === 'turn/start').length, 2);
+  assert.equal(rpc.closed, true);
+});
+
+test('a replacement transport must prove its own identity before resume', async t => {
+  const first = new RetainedCodex(), replacement = new RetainedCodex();
+  first.workspaceId = 'work';
+  const executor = new CodexExecutor({ connect: () => first.closed ? replacement : first });
+  t.after(() => executor.dispose());
+  const input = { userPrompt: 'start', assertCodexIdentity };
+  const { sessionId: resume } = await executor.run(input);
+  await assert.rejects(executor.run({ ...input, resume, model: 'changed' }), /Wrong workspace/);
+  assert.deepEqual(replacement.calls.map(c => c.method), ['initialize', 'account/read']);
+  assert.equal(replacement.calls[0]?.params.capabilities.experimentalApi, true);
+});
+
+test('a changed workspace after session publication blocks prompts and commands', async () => {
+  for (const userPrompt of ['continue', '/compact', '/review', '/rename new']) {
+    const rpc = new RetainedCodex();
+    rpc.workspaceId = 'work';
+    const executor = new CodexExecutor({ connect: () => rpc });
+    await assert.rejects(async () => {
+      for await (const event of executor.runStream({ userPrompt, resume: 'thread', cwd: '/fixture', permissionMode: 'auto', assertCodexIdentity })) {
+        if (event.type === 'session') rpc.workspaceId = 'personal';
+      }
+    }, /Wrong workspace/);
+    assert.equal(rpc.calls.some(c => ['turn/start', 'thread/compact/start', 'review/start', 'thread/name/set'].includes(c.method)), false);
+  }
+});
+
+test('a workspace display name cannot authorize inspection, MCP startup or a live steer', async () => {
+  const rpc = new FakeCodex();
+  rpc.workspaceId = 'work';
+  const executor = new CodexExecutor({ connect: () => rpc });
+  for await (const event of executor.runStream({ userPrompt: 'go', requestId: 'live', assertCodexIdentity })) {
+    if (event.type !== 'delta') continue;
+    rpc.workspaceId = undefined;
+    await assert.rejects(executor.steer('live', 'secret'), /Wrong workspace/);
+    break;
+  }
+  assert.equal(rpc.calls.some(c => c.method === 'turn/steer'), false);
+  const missing = new FakeCodex();
+  const recovery = new CodexExecutor({ connect: () => missing });
+  assert.equal((await recovery.inspect({ sessionId: 's', turnId: 't' }, { assertCodexIdentity })).status, 'unknown');
+  await assert.rejects(recovery.mcpStatus({ assertCodexIdentity }), /Wrong workspace/);
+  assert.deepEqual(missing.calls.map(c => c.method), ['initialize', 'account/read', 'initialize', 'account/read']);
 });

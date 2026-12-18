@@ -207,3 +207,24 @@ test('an approval that resolves after completion cannot authorize the retained p
     assert.equal((await decision)?.behavior, 'deny');
   } finally { resolve(false); await executor.dispose(); }
 });
+
+test('Claude rechecks the route before a live correction and after yielding a retained session', async t => {
+  const { queries, factory } = fixture();
+  const executor = new ClaudeAgentExecutor({ query: factory });
+  t.after(() => executor.dispose());
+  let blocked = false;
+  const assertRoute = () => { if (blocked) throw Error('Route changed'); };
+  for await (const event of executor.runStream({ userPrompt: 'first', requestId: 'active', assertRoute })) {
+    if (event.type !== 'delta') continue;
+    blocked = true;
+    await assert.rejects(executor.steer('active', 'secret'), /Route changed/);
+  }
+  blocked = false;
+  await assert.rejects(async () => {
+    for await (const event of executor.runStream({ userPrompt: 'next', resume: 'session-1', assertRoute })) {
+      if (event.type === 'session') blocked = true;
+    }
+  }, /Route changed/);
+  assert.equal(queries.length, 1);
+  assert.equal(queries[0]!.prompts.length, 1);
+});
