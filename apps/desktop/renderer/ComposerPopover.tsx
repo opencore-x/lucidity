@@ -1,3 +1,4 @@
+import { ComposerToolButton } from './ComposerToolButton';
 import { useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { ThinkingOrb } from './ThinkingOrb';
@@ -59,11 +60,11 @@ export function ComposerPopover({ open, onOpenChange, loading, icon, label, load
   }, [open, onOpenChange]);
   useLayoutEffect(() => { if (showPanel) panel.current?.focus(); }, [showPanel]);
   return <>
-    <button type="button" ref={trigger} className={`icon-button ${triggerClassName} ${open ? 'active' : ''}`}
-      aria-label={label} title={loading ? loadingLabel : label} aria-busy={loading}
+    <ComposerToolButton ref={trigger} className={`icon-button ${triggerClassName} ${open ? 'active' : ''}`}
+      aria-label={label} aria-description={loading ? loadingLabel : undefined} aria-busy={loading}
       aria-expanded={showPanel} aria-controls={showPanel ? id : undefined} aria-haspopup="dialog" onClick={() => onOpenChange(!open)}>
       {loading ? <ThinkingOrb state="searching" size={20} /> : icon}
-    </button>
+    </ComposerToolButton>
     {showPanel && createPortal(
       <div ref={panel} id={id} className={['composer-popover', panelClassName].filter(Boolean).join(' ')}
         role="dialog" tabIndex={-1} aria-label={panelLabel} style={position}>{children}</div>,

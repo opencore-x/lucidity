@@ -64,10 +64,25 @@ export async function checkAccountUsage({ connection, workbench, accountReads, c
   await until(() => !!workbench.snapshot.usage.accountScope);
   await until(() => evaluate("!window.previousUsageButton.isConnected"));
   const before = workbench.snapshot.workspaces[0];
-  assert.equal(await evaluate(`document.querySelector('${trigger}').title`), 'Check usage');
+  const tip = "document.querySelector('.composer-actions button[aria-describedby]')";
+  for (const [selector, label] of [['.composer-mcp-trigger', 'MCP connections'], [trigger, 'Check usage']]) {
+    const button = `document.querySelector('${selector}')`;
+    const point = await evaluate(`(() => { const r=${button}.getBoundingClientRect(); return { x:r.x+8, y:r.y+8 }; })()`);
+    const checkTip = () => until(() => evaluate(`${tip} === ${button} && document.getElementById(${button}.getAttribute('aria-describedby'))?.textContent === '${label}'`));
+    await call('Input.dispatchMouseEvent', { type: 'mouseMoved', ...point });
+    await checkTip();
+    const clip = { x: point.x - 190, y: point.y - 100, width: 400, height: 142, scale: 2 };
+    await writeFile(join(output, selector.slice(1) + '.png'), Buffer.from((await call('Page.captureScreenshot', { clip })).data, 'base64'));
+    await call('Input.dispatchMouseEvent', { type: 'mouseMoved', x: 0, y: 0 });
+    await until(() => evaluate(`!${tip}`));
+    await evaluate(`${button}.focus()`);
+    await checkTip();
+    await call('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 });
+    await until(() => evaluate(`!${tip} && document.activeElement === ${button}`));
+  }
   const orb = async () => {
     await until(() => evaluate(`!!document.querySelector('${trigger}[aria-busy=true] canvas')`));
-    assert.ok(await evaluate(`!${panel} && document.querySelector('${trigger}').getAttribute('aria-expanded') === 'false' &&
+    assert.ok(await evaluate(`!${panel} && !${tip} && document.querySelector('${trigger}').getAttribute('aria-expanded') === 'false' &&
       document.querySelector('${trigger} canvas').getBoundingClientRect().width === 20 &&
       [...document.querySelectorAll('[role=status]')].some(el => el.textContent === 'Checking usage…')`));
   };
