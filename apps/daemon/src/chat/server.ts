@@ -30,7 +30,10 @@ import { checkpointWorker, type CheckpointRuntime } from '../coding/checkpointWo
 import type { AgentMessages } from '../coding/agentMessages.js';
 import { worktreeListAnswer, worktreeQuerySchema, worktreeReceiptAnswer } from '../coding/worktreeToolAnswer.js';
 
+import type { RelayStatus } from '../room/client.js';
+
 export interface ChatServerDeps {
+  relayStatus?: () => RelayStatus;
   developmentMaintenance?: { command(input: unknown): unknown };
   agents?: Pick<AgentMessages, 'command'> & Partial<Pick<AgentMessages, 'sourceFor'>>;
   checkpoint?: CheckpointRuntime;
@@ -102,9 +105,11 @@ export function createChatServer(deps: ChatServerDeps): Server {
       res.end('Lucidity is restarting. Reconnect before sending.');
       return;
     }
-    if (req.method === 'GET' && req.url === '/health') {
-      res.writeHead(200, { 'Content-Type': 'application/json' });
-      res.end(JSON.stringify({ ok: true }));
+    if (req.method === 'GET' && (req.url === '/health' || req.url === '/live')) {
+      const relay = deps.relayStatus?.() ?? 'initializing';
+      const ok = req.url === '/live' || relay === 'ready';
+      res.writeHead(ok ? 200 : 503, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
+      res.end(JSON.stringify({ ok, relay }));
       return;
     }
     if (

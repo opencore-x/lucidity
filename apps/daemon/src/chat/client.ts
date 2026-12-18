@@ -12,7 +12,8 @@ export async function runChatCli(config: DaemonConfig): Promise<void> {
 
   try {
     const health = await fetch(`${base}/health`);
-    if (!health.ok) throw new Error(`status ${health.status}`);
+    // The local CLI remains usable when only the hosted route is unavailable.
+    if (!health.ok && !(health.status === 503 && (await fetch(`${base}/live`)).ok)) throw new Error(`status ${health.status}`);
   } catch {
     console.error(
       `Could not reach Lucid at ${base}. Start the daemon first (run \`lucidity-daemon\`, ` +

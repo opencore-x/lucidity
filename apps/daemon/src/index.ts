@@ -95,7 +95,7 @@ import { ensureChatToken } from './chat/token.js';
 import { runChatCli } from './chat/client.js';
 import { createVault } from './vault.js';
 import { buildLucidityMcpConfig, buildCodingMcpConfig, buildInvocationMcpConfig } from './mcp/config.js';
-import { startRoomClient } from './room/client.js';
+import { startRoomClient, type RelayStatus } from './room/client.js';
 import { SpeechService } from './speech/service.js';
 import { FluidAudioEngine } from './speech/fluidAudio.js';
 import { createSessionJournalSource } from './room/journalSource.js';
@@ -615,7 +615,10 @@ async function main(): Promise<void> {
   // Rebinding must succeed before either incoming uploads or the timer can sweep.
   await attachments.reconcile(turnLogs.runtime.attachmentBindings());
   const attachmentRoots = [...config.repos.map((repo) => repo.path), ...config.repoRoots, join(CONFIG_DIR, 'worktrees')];
+  let initialized = false;
+  let relayStatus: RelayStatus = 'initializing';
   const chatServer = createChatServer({
+    relayStatus: () => initialized ? relayStatus : 'initializing',
     developmentMaintenance: development,
     attachments: { store: attachments, computerId: computerId(), roots: attachmentRoots, retained: retainedRequest,
       account: accountHash, sessions: attachmentSessions },
@@ -695,6 +698,7 @@ async function main(): Promise<void> {
     recall: query => recallContext(recall, query),
     admission,
     updateReadiness: { managed: !!managed,
+      status: state => { relayStatus = state; },
       version: managedVersion ?? JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')).version,
       changed: (ready, capabilities) => { managed?.relayChanged(ready, capabilities); development?.relayChanged(ready); } },
     videos,
@@ -988,6 +992,7 @@ async function main(): Promise<void> {
   managed?.initialize(cleanup);
   if (managed) stopWatchingPairing = watchManagedPairing(CONFIG_PATH, config, () => { void shutdown(); });
   development?.initialize();
+  initialized = true;
 }
 
 main().catch((err) => {
