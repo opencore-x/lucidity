@@ -126,6 +126,7 @@ const rendererMethods = new Set([
   'pullRequest',
   'providerModels',
   'providerMcpStatus',
+  'readAccountUsage',
   'readUsage',
   'cloneRepository',
   'createFile',
