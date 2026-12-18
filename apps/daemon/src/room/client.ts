@@ -130,6 +130,7 @@ export type CodeHandler = (
     videos?: string[];
     resume?: string;
     provider?: AgentProvider;
+    fastMode?: import('@lucidity/shared').CodeRequest['fastMode'];
     handoff?: ProviderHandoff;
     workerId?: string;
     mode?: WorkspaceMode;
@@ -1128,6 +1129,7 @@ async function dispatchParsedRequest(req: HarnessRequest, deps: DispatchDeps): P
             ...(req.videos?.length ? { videos: req.videos } : {}),
             resume: req.resume,
             provider: req.provider,
+            ...(req.fastMode ? { fastMode: req.fastMode } : {}),
             handoff: req.handoff,
             mode: req.mode,
             expectedBranch: req.expectedBranch,
