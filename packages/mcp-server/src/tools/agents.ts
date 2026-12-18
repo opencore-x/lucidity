@@ -69,6 +69,7 @@ export function registerAgentTools(server: McpServer) {
   const mode = process.env.LUCIDITY_ORCHESTRATION_MODE;
   if (mode === 'orchestrator') server.tool('checkpoint_worker',
     'Park your own idle delegated worker in this repository when unfinished work belongs on an existing open Lucidity task. ' +
+    'The latest assignment must include context.taskId and, for a project task, context.projectId. ' +
     'Provide only context appropriate for the task readers, including branch, outstanding work and how to resume. ' +
     'The daemon verifies the saved comment before requesting a non-force archive. Waiting is not completion. ' +
     'After a timeout inspect get_worktrees and retry with identical input. Never substitute deletion.',

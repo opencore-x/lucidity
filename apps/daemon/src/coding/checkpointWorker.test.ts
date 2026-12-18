@@ -39,10 +39,10 @@ function fixture(t: TestContext) {
   store.set('code-orchestration', parent, { mode: 'orchestrator' });
   store.set('code-orchestration', target, { mode: 'worker', parent });
   const sourceId = agents.sourceFor(turn)!;
-  const assign = (finish = true) => {
+  const assign = (finish = true, context: { taskId?: string; projectId?: string } = { taskId, projectId }) => {
     const id = uuidv7();
     store.accept(HarnessRequestSchema.parse({ kind: 'code', repoId, workerId, mode: 'worktree', id, prompt: 'Private prompt',
-      senderKind: 'agent', agentMessage: { sourceId, targetId: agents.sourceFor(worker)!, message: 'Work', context: { taskId, projectId } } }));
+      senderKind: 'agent', agentMessage: { sourceId, targetId: agents.sourceFor(worker)!, message: 'Work', context } }));
     if (finish) store.append(id, { type: 'done', text: 'Private reply' });
   };
   assign();
@@ -77,6 +77,7 @@ function fixture(t: TestContext) {
 
 test('only a verified comment precedes a non-force archive receipt, including lost-response retries', async t => {
   const f = fixture(t);
+  f.store.set('provider-runs', f.turn.id, { requestId: f.turn.id, provider: 'codex' });
   f.hooks.post = () => { throw Error('response lost'); };
   await assert.rejects(f.run(), /could not be confirmed/);
   assert.deepEqual(f.operations(), []);
@@ -84,12 +85,13 @@ test('only a verified comment precedes a non-force archive receipt, including lo
   const result = await f.run();
   assert.equal(f.comments.size, 1);
   assert.doesNotMatch(JSON.stringify([...f.comments.values()]), /Private/);
-  assert.equal(f.calls.at(-1), '/api/tasks/' + f.input.taskId + '/comments/' + result.commentId);
+  assert.equal((f.comments.get(result.commentId) as { agentProvider: string }).agentProvider, 'codex');
+  assert.equal(f.calls.at(-2), '/api/tasks/' + f.input.taskId + '/comments/' + result.commentId);
   assert.equal(result.operation.action, 'archive');
   assert.equal(result.operation.state, 'waiting');
   assert.equal(f.store.get<{ force: boolean }>('worktree-operations', result.operation.id)?.force, false);
   assert.equal((await f.run()).operation.id, result.operation.id);
-  assert.equal(f.calls.length, 5);
+  assert.equal(f.calls.length, 6);
   assert.equal(f.operations().length, 1);
 });
 
@@ -106,6 +108,8 @@ test('rejects mismatched identity, assignment, task, role, busy editor and queue
   f.hooks.busy = true;
   await assert.rejects(f.run());
   f.hooks.busy = false;
+  f.assign(true, {});
+  await assert.rejects(f.run(), /assignment/);
   f.assign(false);
   await assert.rejects(f.run());
   assert.deepEqual(f.calls, []);
@@ -114,6 +118,9 @@ test('rejects mismatched identity, assignment, task, role, busy editor and queue
 
 test('a closed or wrong-project task, or failed comment verification, keeps the worktree', async t => {
   const f = fixture(t);
+  f.assign(true, { taskId: f.input.taskId });
+  await assert.rejects(f.run(), /open task/);
+  f.assign();
   f.task.status = 'completed';
   await assert.rejects(f.run(), /open task/);
   f.task.status = 'pending';
@@ -130,11 +137,12 @@ test('a closed or wrong-project task, or failed comment verification, keeps the 
   assert.deepEqual(f.operations(), []);
 });
 
-for (const change of ['queued', 'finished', 'role', 'turn', 'branch', 'account']) {
+for (const change of ['queued', 'finished', 'role', 'turn', 'branch', 'account', 'project']) {
   test('no lifecycle request when read-back races a change to ' + change, async t => {
     const f = fixture(t);
     f.hooks.read = value => {
-      if (change === 'role') f.store.set('code-orchestration', f.target, { mode: 'direct' });
+      if (change === 'project') f.task.projectId = uuidv7();
+      else if (change === 'role') f.store.set('code-orchestration', f.target, { mode: 'direct' });
       else if (change === 'turn') f.store.append(f.turn.id, { type: 'done' });
       else if (change === 'branch') f.git('switch', '-qc', 'other');
       else if (change === 'account') f.deps.checkAccount = () => { throw Error('Changed account'); };

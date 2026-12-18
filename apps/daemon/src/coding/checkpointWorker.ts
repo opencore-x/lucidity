@@ -4,6 +4,7 @@ import { z } from 'zod';
 import type { ApiClient } from '@lucidity/runtime';
 import type { WorkerWorkspace, WorktreeOperation } from '@lucidity/shared';
 import { conversationKey, type RuntimeStore } from '../runtimeStore.js';
+import type { SavedProviderRun } from '../providerRecovery.js';
 import type { AgentMessages } from './agentMessages.js';
 import type { WorkspaceRegistry } from './workspaceRegistry.js';
 import { currentBranch, headSha } from './worktree.js';
@@ -66,9 +67,10 @@ export async function checkpointWorker(input: unknown, deps: CheckpointRuntime &
     }
     const lastRequestId = store.lastCommand(target);
     const last = lastRequestId && store.command(lastRequestId);
-    if (!lastRequestId || !last || last.kind !== 'code' || last.agentMessage?.sourceId !== sourceId ||
+    if (!lastRequestId || !last || last.kind !== 'code' || last.senderKind !== 'agent' ||
+        last.agentMessage?.sourceId !== sourceId || last.agentMessage.targetId !== agents.sourceFor(last) ||
         (last.expectedBranch && last.expectedBranch !== worker.branch) ||
-        (last.agentMessage.context?.taskId && last.agentMessage.context.taskId !== taskId))
+        last.agentMessage.context?.taskId !== taskId)
       throw Error('The latest worker assignment must match the parent and task.');
     if (store.unfinished(target)) throw Error('Worker has active or queued work.');
     const draft = saved ?? { id: uuidv7(), lastRequestId, updatedAt: worker.updatedAt };
@@ -99,20 +101,26 @@ export async function checkpointWorker(input: unknown, deps: CheckpointRuntime &
     };
     const details = z.object({ id: z.literal(taskId), projectId: z.uuid().nullable(),
       status: z.enum(['pending', 'in_progress', 'deferred', 'blocked']), deletedAt: z.null().optional() });
-    const live = details.safeParse(await request(task));
-    const project = last.agentMessage.context?.projectId;
-    if (!live.success || (project && live.data.projectId !== project))
-      throw Error('Select the open task in the delegated project.');
+    const project = last.agentMessage.context.projectId ?? null;
+    const checkTask = async () => {
+      const live = details.safeParse(await request(task));
+      if (!live.success || live.data.projectId !== project)
+        throw Error('Select the open task in the delegated project.');
+    };
+    await checkTask();
 
     const content = 'Worker checkpoint on ' + worker.branch + ' (' + head + ')\n\n' + context;
     const comment = z.object({ id: z.literal(draft.id), taskId: z.literal(taskId), content: z.literal(content),
       source: z.literal('claude'), userId: z.uuid() });
     // The task API uses the client UUID for idempotency, including a lost POST response.
     if (!saved) store.set('worker-checkpoints', key, draft);
-    const posted = comment.safeParse(await request(task + '/comments', { id: draft.id, content, source: 'claude' }));
+    const run = turnId ? store.get<SavedProviderRun>('provider-runs', turnId) : undefined;
+    const agentProvider = run && run.requestId === turnId ? run.provider : undefined;
+    const posted = comment.safeParse(await request(task + '/comments', { id: draft.id, content, source: 'claude', agentProvider }));
     if (!posted.success) throw Error('Unexpected task comment receipt.');
     const read = comment.safeParse(await request(task + '/comments/' + draft.id));
     if (!read.success || read.data.userId !== posted.data.userId) throw Error('Could not verify the task comment.');
+    await checkTask();
     if (await revision() !== head) throw Error('Worker HEAD changed during checkpoint.');
     idle();
     const operation = workspaces.requestLifecycle({ id: draft.id, action: 'archive', workerId, repoId, force: false });
