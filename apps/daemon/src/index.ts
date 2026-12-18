@@ -22,7 +22,7 @@ import { AgentMessages } from './coding/agentMessages.js';
 import { RepositoryRequestWorker } from './coding/repositoryRequests.js';
 import { TaskAgentRunner } from './coding/taskAgentRuns.js';
 import { CodingProgressChecks } from './coding/progress.js';
-import { VideoStore } from './video/store.js';
+import { VideoStore, videoToolsAvailable } from './video/store.js';
 import { videoContext } from './video/context.js';
 import { createHash as videoAccountHash } from 'node:crypto';
 import { HealthAwareExecutor, ExecutionOwnership, OwnedExecutor, type AgentExecutor } from '@lucidity/runtime';
@@ -229,6 +229,8 @@ async function main(): Promise<void> {
   // which want depth, not speed. So nothing ever silently falls back to the fast model.
   const lease = args.runNow === undefined ? new DaemonLease(CONFIG_DIR) : undefined;
   process.once('exit', () => lease?.close());
+  // Run both version checks alongside store and account initialization.
+  const videoSupport = lease ? videoToolsAvailable() : false;
   const ownership = new ExecutionOwnership();
   const turnLogs = args.runNow === undefined ? new TurnLogStore() : undefined;
   const sessionOptions = (provider: 'claude' | 'codex') => ({
@@ -537,6 +539,10 @@ async function main(): Promise<void> {
     daily('09:30'),
   );
   importJobHistory(automationStore, join(CONFIG_DIR, 'runs'));
+  const videos = new VideoStore(join(CONFIG_DIR, 'videos', accountHash), {
+    available: await videoSupport,
+    inUse: id => attachmentInUse(turnLogs.runtime, id),
+  });
   if (!managed && !development?.startupPaused) admission.resume();
   automations.start();
 
@@ -680,9 +686,6 @@ async function main(): Promise<void> {
     ...configView(config),
     providerRoles: providerRoles(effectiveModelLoadouts(config), movedJobs),
     speech: speech.view(),
-  });
-  const videos = new VideoStore(join(CONFIG_DIR, 'videos', accountHash), {
-    inUse: id => attachmentInUse(turnLogs.runtime, id),
   });
   const attachmentCleanup = startAttachmentCleanup({ attachments, videos });
   const roomClient = startRoomClient({
