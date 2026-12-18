@@ -36,7 +36,7 @@ export function ProviderAccountAssignments({ account, view, disabled, exclusiveR
   const publish = async (next: AccountRule[], exclusive = false, defaultAccount = defaults.codex) => {
     if (locked || (exclusive && !exclusiveReady)) return;
     const command = { revision, routing: { defaults: { ...defaults, codex: defaultAccount }, rules: next } };
-    if (await send(exclusive ? { action: 'routeExclusive', ...command } : { action: 'route', ...command })) {
+    if (await send(exclusive ? { action: 'routeExclusive', ...command } : { action: 'route', ...command }, { assignmentReview: true })) {
       setTarget(''); change('list');
     }
   };
@@ -61,7 +61,9 @@ export function ProviderAccountAssignments({ account, view, disabled, exclusiveR
       { ...selected, exclusive: true }], true, wasDefault ? nextDefault : defaults.codex);
   };
   const cancel = <button type="button" className="quiet-button" onClick={() => change('list')}>Cancel</button>;
-  const back = <button className="provider-account-back" onClick={() => change(
+  const back = stale ? <button type="button" className="provider-account-back" onClick={() => change('list')}>
+    <ChevronLeft size={15} aria-hidden="true" />Back to assignments</button>
+    : <button type="button" className="provider-account-back" onClick={() => change(
     step === 'exclusiveConfirm' && (conflicts.length > 0 || wasDefault) ? 'exclusiveReview' : step === 'replace' ? 'add' : 'list')}>
     <ChevronLeft size={15} aria-hidden="true" />{step === 'exclusiveConfirm' && (conflicts.length > 0 || wasDefault) ? 'Assignment review' : step === 'replace' ? 'Add assignment' : 'Assignments'}</button>;
   const consequence = (rule: AccountRule) => <>

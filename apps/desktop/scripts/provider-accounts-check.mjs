@@ -32,6 +32,10 @@ window.lucidityCode = { platform:'darwin', subscribe(listener){ window.connectio
  if(method==='providerAccounts'){
   if(window.failAccounts)throw Error('Fixture computer unavailable');
   const c=input.command, v=window.accountView;
+  if(c.action==='list' && window.failNextAccountList){
+    window.failNextAccountList=false;
+    throw Error('Fixture account reload failed');
+  }
   if(c.action!=='list'){
     if(window.blockWrites)throw Error('This action is not supported by the connected relay.');
     window.writes.push(c);
@@ -278,7 +282,7 @@ try {
     window.finishPausedInspection();
   `);
   await until(() => contains('Accounts changed. Go back'));
-  await button('Assignments');
+  await button('Back to assignments');
   await button('Add assignment');
   await button('Repository');
   await field('.provider-assignment-form input', 'github.com/fixture/notes');
@@ -335,14 +339,24 @@ try {
   await choosePersonal();
   await button('Review changes');
   await capture('exclusive-confirmation');
-  await evaluate('window.accountView.revision++');
+  await evaluate('window.accountView.revision++; window.failNextAccountList=true');
+  await button('Make exclusive');
+  const staleError = 'Accounts changed on another device. Reload before saving.';
+  await until(() => contains(staleError));
+  assert.equal(await contains('Accounts changed. Go back'), false, 'failed reload preserves the original error');
   await button('Make exclusive');
   await until(() => contains('Accounts changed. Go back'));
+  assert.equal(await contains(staleError), false, 'successful reload replaces the stale write error');
+  assert.deepEqual(await evaluate(`[...document.querySelectorAll('.provider-account-detail [role="status"], .provider-account-detail [role="alert"]')]
+    .map(node=>node.textContent.trim()).filter(text=>text.startsWith('Accounts changed'))`),
+  ['Accounts changed. Go back and review the current assignments before saving.']);
   assert.equal(await evaluate(`document.querySelector('.provider-assignment-step .primary-button').disabled`), true);
   assert.equal(await evaluate(`window.accountView.routing.rules.length===2 && !window.accountView.routing.rules.some(rule=>rule.exclusive)`), true,
     'a rejected stale revision leaves rules unchanged');
   await capture('stale-exclusive-review');
-  await button('Cancel');
+  const writesAfterStaleReview = await evaluate('window.writes.length');
+  await button('Back to assignments');
+  assert.equal(await evaluate('window.writes.length'), writesAfterStaleReview, 'returning to the updated assignments never writes');
   await button('Make exclusive');
   await button('Clear rule');
   await choosePersonal();
