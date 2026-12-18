@@ -18,18 +18,20 @@ export function CodeAgentCard({ message, content, scheme, selectable, onSelectio
   onSelectionReply?: (text: string) => void;
 }) {
   const dark = scheme === 'dark';
-  return <VStack spacing={8} alignment="leading" modifiers={[
-    padding({ horizontal: 14, vertical: 12 }), frame({ maxWidth: Infinity, alignment: 'leading' }),
-    background(dark ? '#C7A33E12' : '#8F741110'), cornerRadius(16),
-    strokeBorder({ color: dark ? '#C7A33E80' : '#8F741180', shape: 'roundedRectangle', cornerRadius: 16, style: { lineWidth: 1 } }),
-  ]}>
+  return <VStack spacing={8} alignment="leading" modifiers={[frame({ maxWidth: Infinity, alignment: 'leading' })]}>
     {content.label ? <AgentIdentity label={content.label} requestId={message.requestId} color={COLORS[scheme].mutedForeground} />
       : message.agentHandoff ? <AgentIdentity handoff={message.agentHandoff} requestId={message.requestId} robot /> : null}
-    {content.body ? <ExpandableAgentMessage text={content.body} color={COLORS[scheme].foreground} markdown={{
-      preview: recallMarkdown(content.body, Constants.expoConfig?.scheme),
-      renderFull: () => <CodeSelectionContext.Provider value={selectable ? { onReply: onSelectionReply } : null}>
-        <MarkdownView content={content.body} dark={dark} />
-      </CodeSelectionContext.Provider>,
-    }} /> : null}
+    {content.body ? <VStack alignment="leading" modifiers={[
+      padding({ horizontal: 14, vertical: 12 }), frame({ maxWidth: Infinity, alignment: 'leading' }),
+      background(dark ? '#C7A33E12' : '#8F741110'), cornerRadius(16),
+      strokeBorder({ color: dark ? '#C7A33E80' : '#8F741180', shape: 'roundedRectangle', cornerRadius: 16, style: { lineWidth: 1 } }),
+    ]}>
+      <ExpandableAgentMessage text={content.body} color={COLORS[scheme].foreground} markdown={{
+        preview: recallMarkdown(content.body, Constants.expoConfig?.scheme),
+        renderFull: () => <CodeSelectionContext.Provider value={selectable ? { onReply: onSelectionReply } : null}>
+          <MarkdownView content={content.body} dark={dark} />
+        </CodeSelectionContext.Provider>,
+      }} />
+    </VStack> : null}
   </VStack>;
 }
