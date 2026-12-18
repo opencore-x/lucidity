@@ -1234,6 +1234,15 @@ try {
   await writeFile(path.join(output, 'notification-health-expanded.png'), Buffer.from((await call('Page.captureScreenshot')).data, 'base64'));
 
   await evaluate(`window.healthPanel = document.querySelector('.notification-health textarea'); Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { async writeText(text) { window.copiedHealthReport = text; } } })`);
+  // The diagnostics panel stays mounted when the new computer has registered its runtime.
+  connection.view.presence.runtime = {
+    protocol: 1, features: ['code'], permissions: ['coding'],
+    defaults: { chat: 'claude', code: 'claude' },
+    providers: {
+      claude: { auth: 'authenticated', allowance: 'unknown' },
+      codex: { auth: 'authenticated', allowance: 'unknown' },
+    },
+  };
   connection.view.presence.computer.id = 'fixture-other-computer'; publishConnection();
   await until(() => evaluate(`JSON.parse(document.querySelector('.notification-health textarea').value).incidents.length === 0`));
   assert.equal(await evaluate(`window.healthPanel === document.querySelector('.notification-health textarea')`), true, 'computer switching resets the report while the panel stays mounted');
