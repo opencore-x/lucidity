@@ -9,6 +9,15 @@ type Reading = AccountUsageResult['reading'];
 const key = (a: UsageAccountKey) => a.provider + ':' + a.id;
 const providerName = (a: UsageAccount) => a.provider === 'codex' ? 'Codex' : 'Claude';
 
+// Apply the AI accounts naming rules before composing any visible or accessible text.
+function displayAccount(account: UsageAccount): UsageAccount {
+  const label = account.id === 'current' && account.label === 'Current computer account'
+    ? 'Personal'
+    : account.label.replace(/[\p{L}\p{N}.!#$%&'*+/=?^_\x60{|}~+-]+@([\p{L}\p{N}-]+(?:\.[\p{L}\p{N}-]+)*)/gu,
+      (email, domain: string) => `${email[0]}•••@${domain}`);
+  return { ...account, label };
+}
+
 export function AccountUsage({ scope, settings }: { scope: string; settings: () => void }) {
   const [open, setOpen] = useState(false);
   return <ComposerPopover open={open} onOpenChange={setOpen} loading={false} icon={<ChartNoAxesColumn size={16} />}
@@ -50,7 +59,8 @@ function UsagePanel({ scope, settings }: { scope: string; settings: () => void }
     {failed ? 'Couldn’t check usage for this workspace.' : 'Checking usage…'}
     {failed && <Refresh name="usage" loading={loading} read={read} />}
   </div>;
-  const { active, required, others, reading } = result;
+  const { required, others, reading } = result;
+  const active = displayAccount(result.active);
   const title = active.label + ' · ' + providerName(active);
   const blocked = reading.state === 'unverified' || reading.state === 'signed-out';
   return <div className="usage-scroll">
@@ -68,7 +78,7 @@ function UsagePanel({ scope, settings }: { scope: string; settings: () => void }
         {expanded ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
       </button>
       {expanded && others.map(account => <OtherAccount key={key(active) + '/' + key(account)} scope={scope}
-        account={account} active={active} now={now} settings={settings} reload={read} />)}
+        account={displayAccount(account)} active={active} now={now} settings={settings} reload={read} />)}
     </div>}
   </div>;
 }

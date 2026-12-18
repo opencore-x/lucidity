@@ -5,8 +5,8 @@ import { join } from 'node:path';
 
 export async function checkAccountUsage({ connection, workbench, accountReads, call, evaluate, replaceDraft, until, output }) {
   const work = { provider: 'codex', id: '019c1234-5678-789a-8bcd-123456789012', label: 'Work', isDefault: false };
-  const personal = { provider: 'codex', id: 'current', label: 'Personal', isDefault: true };
-  const research = { provider: 'claude', id: 'current', label: 'Research', isDefault: true };
+  const personal = { provider: 'codex', id: 'current', label: 'Current computer account', isDefault: true };
+  const research = { provider: 'claude', id: 'current', label: 'Research · lee+lab@example.test', isDefault: true };
   const trigger = '.composer-usage-trigger';
   const click = selector => evaluate(`document.querySelector('${selector}').click()`);
   const panel = "document.querySelector('.account-usage')";
@@ -17,6 +17,18 @@ export async function checkAccountUsage({ connection, workbench, accountReads, c
   };
   const shot = async name => {
     await evaluate('document.fonts.ready.then(() => true)');
+    const markup = await evaluate(`${panel}.outerHTML`);
+    const { nodes } = await call('Accessibility.getFullAXTree');
+    const names = nodes.map(node => [node.name?.value, node.description?.value].join(' ')).join('\n');
+    for (const text of [markup, names]) {
+      assert.doesNotMatch(text, /Current computer account|lee\+lab@|alex\.dev@/i);
+    }
+    if (name === 'inspect') {
+      assert.match(names, /Refresh Personal · Codex/);
+      assert.match(names, /Research · l•••@example\.test/);
+    }
+    if (name === 'conflict') assert.match(names, /Refresh Work · a•••@example\.test · Codex/);
+    if (name === 'signed-out') assert.match(names, /Sign in to Work · a•••@example\.test/);
     assert.ok(await evaluate(`(() => { const r=${panel}.getBoundingClientRect(); return r.left >= 0 && r.top >= 0 &&
       r.right <= innerWidth && r.bottom <= innerHeight && [...${panel}.querySelectorAll('button,.usage-scroll')].every(e => e.scrollWidth <= e.clientWidth+1); })()`), name);
     const clip = await evaluate(`(() => { const r=${panel}.getBoundingClientRect(); return {
@@ -87,7 +99,7 @@ export async function checkAccountUsage({ connection, workbench, accountReads, c
   await close();
   await size(1000, 700, 1);
   await click(trigger);
-  await finish(5, 'available', [], true, work, true);
+  await finish(5, 'available', [], true, { ...work, label: 'Work · alex.dev@example.test' }, true);
   await shown('Required');
   await shown('different account');
   assert.equal(await evaluate(`${panel}.innerText.includes('In use') || !!${panel}.querySelector('.usage-others')`), false);
@@ -95,7 +107,7 @@ export async function checkAccountUsage({ connection, workbench, accountReads, c
   await close();
   for (const [index, state, text] of [[6, 'available', '37% used'], [7, 'signed-out', 'Sign in to Work'], [8, 'unverified', 'Check account']]) {
     await click(trigger);
-    await finish(index, state, [], true);
+    await finish(index, state, [], true, state === 'signed-out' ? { ...work, label: 'Work · alex.dev@example.test' } : work);
     await shown(text);
     assert.equal(await evaluate(`!!${panel}.querySelector('.usage-others')`), false);
     await shown(state === 'available' ? 'In use' : 'Required');
