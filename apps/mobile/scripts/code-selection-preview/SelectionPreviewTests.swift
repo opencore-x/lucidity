@@ -8,6 +8,27 @@ final class SelectionPreviewTests: XCTestCase {
     add(attachment)
   }
 
+  func testDMSansBubbleFitsAndGrowsWithTextSize() {
+    let app = XCUIApplication()
+    app.launchArguments = ["--dm-sans"]
+    app.launch()
+    let message = app.textViews["short-user-text"]
+    let assistant = app.textViews["assistant-text"]
+    XCTAssertTrue(assistant.waitForExistence(timeout: 10))
+    let width = message.frame.width
+    XCTAssertGreaterThan(width, 0)
+    XCTAssertLessThan(width, assistant.frame.width)
+    capture("dm-sans-standard-text")
+
+    app.terminate()
+    app.launchArguments.append("--large-text")
+    app.launch()
+    XCTAssertTrue(message.waitForExistence(timeout: 10))
+    XCTAssertGreaterThan(message.frame.width, width)
+    XCTAssertLessThan(message.frame.width, app.scrollViews["transcript"].frame.width)
+    capture("dm-sans-large-text")
+  }
+
   func testNativeSelectionAndReply() {
     let app = XCUIApplication()
     app.launch()

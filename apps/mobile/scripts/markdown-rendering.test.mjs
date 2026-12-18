@@ -45,6 +45,11 @@ const stubs = {
   '@/lib/theme': `export const COLORS={dark:{foreground:'#eee',mutedForeground:'#aaa'},light:{foreground:'#111',mutedForeground:'#666'}};`,
   '@/lib/androidTheme': `export const ANDROID_ACCENT={dark:'#fff',light:'#000'};`,
 };
+for (const [pkg, prefix] of [['inter', 'Inter'], ['montserrat', 'Montserrat'], ['dm-sans', 'DMSans']]) {
+  const weights = ['400Regular', '500Medium', '600SemiBold', '700Bold', '800ExtraBold'];
+  if (pkg === 'dm-sans') weights.push('400Regular_Italic', '600SemiBold_Italic', '700Bold_Italic');
+  stubs[`@expo-google-fonts/${pkg}`] = weights.map(weight => `export const ${prefix}_${weight}=0;`).join('\n');
+}
 async function renderer(platform, { isPad = false, keyboard = { supportsCodeTextSelection: true }, fontScale = 1 } = {}) {
   const file = `../components/native/MarkdownView${platform === 'android' ? '.android' : ''}.tsx`;
   const result = await build({
@@ -104,6 +109,8 @@ test('iPhone user bubbles cap the selectable text width at its measured ideal si
   assert.equal(probe().props.children, 'which controls?');
   assert.deepEqual(Array.from(probe().props.modifiers, modifier => modifier.name), ['systemFont', 'fixedSize', 'hidden', 'accessibilityHidden', 'onGeometryChange']);
   assert.equal(probe().props.modifiers[0].value.size, 16);
+  assert.equal(native.props.fontNames, undefined, 'older selectable binaries receive only their original props');
+  assert.equal(native.props.fitUserMessageWidth, undefined);
   assert.equal(widthCap().maxWidth, undefined);
   await measure(113.4);
   assert.equal(widthCap().maxWidth, 114);
@@ -132,6 +139,26 @@ test('the user bubble width probe uses the scalable body font at an enlarged tex
   const text = root.root.findByType('Text');
   assert.equal(text.props.modifiers.find(modifier => modifier.name === 'systemFont').value.textStyle, 'body');
   assert.equal(root.root.findAllByType('SelectableText').length, 1);
+});
+
+test('the typography bridge gives UIKit the production faces and lets the visible user text measure itself', async t => {
+  const { CodeSelectableText, CodeSelectionContext } = await renderer('ios', {
+    keyboard: { supportsCodeTextSelection: true, supportsCodeTextSelectionTypography: true }, fontScale: 1.35,
+  });
+  let root;
+  let reply;
+  await act(() => { root = create(React.createElement(CodeSelectionContext.Provider, { value: { onReply: text => { reply = text; } } },
+    React.createElement(CodeSelectableText, { text: 'which controls? 👋', color: '#eee', fitUserMessageWidth: true }))); });
+  t.after(() => act(() => root.unmount()));
+  const message = root.root.findByType('SelectableText');
+  assert.deepEqual({ ...message.props.fontNames }, {
+    regular: 'DMSans-Regular', semibold: 'DMSans-SemiBold', bold: 'DMSans-Bold',
+    regularItalic: 'DMSans-Italic', semiboldItalic: 'DMSans-SemiBoldItalic', boldItalic: 'DMSans-BoldItalic',
+  });
+  assert.equal(message.props.fitUserMessageWidth, true);
+  assert.equal(root.root.findAllByType('Text').length, 0);
+  message.props.onSelectionReply({ nativeEvent: { text: 'controls?' } });
+  assert.equal(reply, 'controls?');
 });
 
 test('iPhone agent report card shows its robot, outcome, time and formatted collapsed and expanded content', async t => {
@@ -218,7 +245,9 @@ test('metadata-only iPhone continuation shows attribution without an empty bubbl
 });
 
 for (const platform of ['ios', 'android']) {
-  const { MarkdownView, CodeSelectionContext } = await renderer(platform);
+  const { MarkdownView, CodeSelectionContext } = await renderer(platform, {
+    keyboard: { supportsCodeTextSelection: true, supportsCodeTextSelectionTypography: true },
+  });
   async function mount(t, value, dark = false) {
     let root;
     await act(() => { root = create(React.createElement(MarkdownView, { content: value, dark })); });
@@ -277,6 +306,8 @@ for (const platform of ['ios', 'android']) {
     t.after(() => act(() => root.unmount()));
     const [prose, code, after] = root.root.findAllByType('SelectableText');
     assert.equal(prose.props.markdown, true);
+    assert.equal(prose.props.fontNames.regular, 'DMSans-Regular');
+    assert.equal(prose.props.fitUserMessageWidth, false);
     assert.equal(prose.props.text, '**Retry** the [build](https://example.test). Check the status.\n\nThen confirm.');
     assert.equal(code.props.monospaced, true);
     assert.equal(code.props.text, 'git status');

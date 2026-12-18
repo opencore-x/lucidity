@@ -8,11 +8,14 @@ struct CodeSelectableTextBody: UIViewRepresentable {
   var monospaced = false
   var bold = false
   var fontSize: CGFloat = 16
+  var fontNames: [String: String] = [:]
+  var fitUserMessageWidth = false
   var color: UIColor = .label
   var alignment: NSTextAlignment = .natural
   var identifier: String?
   var onReply: ((String) -> Void)?
   @Environment(\.openURL) private var openURL
+  @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
   func makeCoordinator() -> Coordinator { Coordinator() }
 
@@ -33,7 +36,8 @@ struct CodeSelectableTextBody: UIViewRepresentable {
     context.coordinator.onReply = onReply
     context.coordinator.openLink = { openURL($0) }
     view.accessibilityIdentifier = identifier
-    let attributed = styledText(for: view.traitCollection)
+    let traits = UITraitCollection(preferredContentSizeCategory: UIContentSizeCategory(dynamicTypeSize))
+    let attributed = styledText(for: traits)
     if view.attributedText != attributed {
       view.attributedText = attributed
       view.invalidateIntrinsicContentSize()
@@ -41,7 +45,14 @@ struct CodeSelectableTextBody: UIViewRepresentable {
   }
 
   func sizeThatFits(_ proposal: ProposedViewSize, uiView: UITextView, context: Context) -> CGSize? {
-    guard let width = proposal.width, width.isFinite, width > 0 else { return nil }
+    var width = proposal.width ?? .infinity
+    if fitUserMessageWidth, let text = uiView.attributedText {
+      // Measure the actual attributed text, including resolved fallback and scaled fonts.
+      let unconstrained = CGSize(width: CGFloat.greatestFiniteMagnitude, height: CGFloat.greatestFiniteMagnitude)
+      let idealWidth = text.boundingRect(with: unconstrained, options: .usesLineFragmentOrigin, context: nil).width
+      width = min(width, max(1, ceil(idealWidth)))
+    }
+    guard width.isFinite, width > 0 else { return nil }
     let fit = uiView.sizeThatFits(CGSize(width: width, height: CGFloat.greatestFiniteMagnitude))
     return CGSize(width: min(width, ceil(fit.width)), height: ceil(fit.height))
   }
@@ -51,15 +62,11 @@ struct CodeSelectableTextBody: UIViewRepresentable {
     paragraph.alignment = alignment
     let size = UIFontMetrics(forTextStyle: .body).scaledValue(for: fontSize, compatibleWith: traits)
     func attributes(_ intent: InlinePresentationIntent = []) -> [NSAttributedString.Key: Any] {
-      let weight: UIFont.Weight = intent.contains(.stronglyEmphasized) ? .bold : bold ? .semibold : .regular
-      let base = monospaced || intent.contains(.code)
-        ? UIFont.monospacedSystemFont(ofSize: size, weight: weight)
-        : UIFont.systemFont(ofSize: size, weight: weight)
-      let italic = intent.contains(.emphasized)
-        ? base.fontDescriptor.withSymbolicTraits(base.fontDescriptor.symbolicTraits.union(.traitItalic))
-        : nil
+      let (face, weight): (String, UIFont.Weight) = intent.contains(.stronglyEmphasized)
+        ? ("bold", .bold) : bold ? ("semibold", .semibold) : ("regular", .regular)
       var values: [NSAttributedString.Key: Any] = [
-        .font: italic.map { UIFont(descriptor: $0, size: size) } ?? base,
+        .font: resolvedFont(face: face, weight: weight, size: size,
+                            italic: intent.contains(.emphasized), mono: monospaced || intent.contains(.code)),
         .foregroundColor: color,
         .paragraphStyle: paragraph,
       ]
@@ -76,6 +83,16 @@ struct CodeSelectableTextBody: UIViewRepresentable {
       result.append(NSAttributedString(string: String(parsed[run.range].characters), attributes: values))
     }
     return result
+  }
+
+  private func resolvedFont(face: String, weight: UIFont.Weight, size: CGFloat, italic: Bool, mono: Bool) -> UIFont {
+    let key = italic ? face + "Italic" : face
+    if !mono, let name = fontNames[key], let font = UIFont(name: name, size: size) { return font }
+    let system = mono ? UIFont.monospacedSystemFont(ofSize: size, weight: weight) : UIFont.systemFont(ofSize: size, weight: weight)
+    guard italic, let descriptor = system.fontDescriptor.withSymbolicTraits(system.fontDescriptor.symbolicTraits.union(.traitItalic)) else {
+      return system
+    }
+    return UIFont(descriptor: descriptor, size: size)
   }
 
   final class Coordinator: NSObject, UITextViewDelegate {

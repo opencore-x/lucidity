@@ -1,3 +1,4 @@
+import CoreText
 import SwiftUI
 
 @main
@@ -5,6 +6,20 @@ struct SelectionPreview: App {
   @State private var draft = "Keep this draft"
   @State private var quote = ""
   @State private var openedLink = ""
+  private let fontNames: [String: String]
+  private let largeText = ProcessInfo.processInfo.arguments.contains("--large-text")
+
+  init() {
+    guard ProcessInfo.processInfo.arguments.contains("--dm-sans") else {
+      fontNames = [:]
+      return
+    }
+    for url in Bundle.main.urls(forResourcesWithExtension: "ttf", subdirectory: nil) ?? [] {
+      CTFontManagerRegisterFontsForURL(url as CFURL, .process, nil)
+    }
+    fontNames = ["regular": "DMSans-Regular", "semibold": "DMSans-SemiBold", "bold": "DMSans-Bold",
+                 "regularItalic": "DMSans-Italic", "semiboldItalic": "DMSans-SemiBoldItalic", "boldItalic": "DMSans-BoldItalic"]
+  }
 
   var body: some Scene {
     WindowGroup {
@@ -18,10 +33,16 @@ struct SelectionPreview: App {
         Divider()
         ScrollView {
           VStack(alignment: .leading, spacing: 18) {
+            if !fontNames.isEmpty {
+              CodeSelectableTextBody(content: "Which controls? 👋", fontNames: fontNames,
+                                     fitUserMessageWidth: true, identifier: "short-user-text")
+                .padding(12)
+                .background(.tertiary, in: RoundedRectangle(cornerRadius: 12))
+            }
             VStack(spacing: 0) {
               CodeSelectableTextBody(
-                content: "The build **retries once** after the connection returns. Review the `status` command before making another change.\n\nThe second paragraph has more details.",
-                markdown: true, identifier: "assistant-text"
+                content: "The build **retries once** after the connection returns. Review the `status` command before making another change.\n\nThe second paragraph has \(fontNames.isEmpty ? "more details" : "*more details*").",
+                markdown: true, fontNames: fontNames, identifier: "assistant-text"
               ) { quote = $0 }
               Rectangle().fill(.clear)
                 .frame(maxWidth: .infinity)
@@ -33,7 +54,7 @@ struct SelectionPreview: App {
             }
             CodeSelectableTextBody(
               content: "Read the [fixture documentation](https://example.test/selection) for the details.",
-              markdown: true, identifier: "linked-text"
+              markdown: true, fontNames: fontNames, identifier: "linked-text"
             ) { quote = $0 }
             .environment(\.openURL, OpenURLAction { _ in
               openedLink = "Fixture link opened"
@@ -68,6 +89,7 @@ struct SelectionPreview: App {
         }
         .padding()
       }
+      .environment(\.dynamicTypeSize, largeText ? .accessibility1 : .large)
       .preferredColorScheme(.light)
     }
   }
