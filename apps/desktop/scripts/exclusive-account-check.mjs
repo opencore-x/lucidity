@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 
 /** A paired computer with an organization lock and a different default provider. */
-export async function checkExclusiveAccount({ workbench, connection, call, evaluate, until, captureRestore, click, key, bridge }) {
+export async function checkExclusiveAccount({ workbench, connection, call, evaluate, until, captureRestore, click, key, checkAlignment, bridge }) {
   const { presence } = connection.view;
   const health = { auth: 'authenticated', allowance: 'unknown' };
   presence.runtime = { protocol: 1, features: ['provider-accounts', 'code', 'models', 'steer'], permissions: ['coding'],
@@ -59,6 +59,7 @@ export async function checkExclusiveAccount({ workbench, connection, call, evalu
   await call('Input.insertText', { text: draft });
   await until(() => evaluate(`!${disabled}`));
   await captureRestore('exclusive-ready.png');
+  await checkAlignment('exclusive');
 
   let release;
   const stale = response();

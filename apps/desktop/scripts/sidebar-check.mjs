@@ -251,7 +251,33 @@ try {
     [originalWorkspace]: { orchestrationMode: 'orchestrator', canChangeOrchestration: true },
     [sourceWorkspace.id]: { orchestrationMode: 'worker', orchestratorWorkspaceId: originalWorkspace },
   };
-  await checkExclusiveAccount({ workbench, connection, call, evaluate, until, captureRestore, click, key,
+  const checkAlignment = async name => {
+    for (const [width, height, touch] of [[1280, 800, false], [800, 700, false], [800, 700, true]]) {
+      await call('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: false });
+      await call('Emulation.setTouchEmulationEnabled', { enabled: touch });
+      await call('Input.dispatchMouseEvent', { type: 'mouseMoved', x: 450, y: 350 });
+      await until(() => evaluate(`matchMedia('(hover: none)').matches === ${touch} && !document.querySelector('.workspace-enter,.workspace-exit')`));
+      const rows = await evaluate(`[...document.querySelectorAll('.repository-group')].flatMap(group => {
+        const center = el => { const rect = el.getBoundingClientRect(); return rect.x + rect.width / 2; };
+        const avatar = center(group.querySelector('.repository-avatar'));
+        return [...group.querySelectorAll('.workspace-select')].map(button => ({
+          name: button.getAttribute('aria-label'), delegated: !!button.closest('.workspace-delegated'),
+          offset: center(button.querySelector('.workspace-icon')) - avatar, height: button.getBoundingClientRect().height,
+        }));
+      })`);
+      assert.ok(rows.some(row => row.delegated) && rows.some(row => !row.delegated));
+      for (const row of rows) {
+        assert.equal(row.offset, row.delegated ? 12 : 0, row.name);
+        assert.ok(row.height >= 36, row.name);
+      }
+      assert.ok(await evaluate(`[...document.querySelectorAll('.main-worktree-label')].every(label =>
+        label.clientWidth >= label.querySelector('.worktree-descriptive-name').offsetWidth)`), 'Main remains readable');
+      if (width === 800) await captureRestore(`${name}-${touch ? 'touch' : 'narrow'}.png`);
+    }
+    await call('Emulation.setTouchEmulationEnabled', { enabled: false });
+    await call('Emulation.setDeviceMetricsOverride', { width: 1280, height: 800, deviceScaleFactor: 1, mobile: false });
+  };
+  await checkExclusiveAccount({ workbench, connection, call, evaluate, until, captureRestore, click, key, checkAlignment,
     bridge: handler => { providerAccounts = handler; } });
   orchestration = undefined;
   await workbench.refresh();
@@ -329,6 +355,7 @@ try {
   assert.match(await evaluate(`document.querySelector('.workspace-row.selected .workspace-select').getAttribute('aria-label')`), /Worker for Main/);
   await until(() => evaluate(`!document.querySelector('.workspace-enter')`));
   await captureRestore('orchestration-sidebar.png');
+  await checkAlignment('orchestration-sidebar');
   await evaluate(`document.querySelector('[aria-label^="Preference persistence,"]').focus()`);
   await call('Input.dispatchKeyEvent', { type: 'keyDown', key: 'ArrowUp', code: 'ArrowUp', modifiers: 1 });
   await call('Input.dispatchKeyEvent', { type: 'keyUp', key: 'ArrowUp', code: 'ArrowUp', modifiers: 1 });
