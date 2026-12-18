@@ -187,6 +187,24 @@ export function codexRunConfig(
   return config;
 }
 
+// Only the bundled Fast tier is eligible. Never pass caller-provided tier IDs.
+const FAST_TIER = 'priority';
+
+async function codexModels(rpc: CodexConnection) {
+  const models: ModelListResponse['data'] = [];
+  let cursor: string | null = null;
+  do {
+    const page: ModelListResponse = await rpc.request('model/list', { cursor, limit: 100 });
+    models.push(...page.data);
+    cursor = page.nextCursor;
+  } while (cursor);
+  return models;
+}
+
+function supportsFast(model: ModelListResponse['data'][number]) {
+  return model.serviceTiers?.some(tier => tier.id === FAST_TIER);
+}
+
 export class CodexExecutor implements AgentExecutor {
   readonly name = 'codex-app-server';
   readonly strictResume = true;
@@ -293,29 +311,16 @@ export class CodexExecutor implements AgentExecutor {
     const rpc = this.connect();
     try {
       await initializeCodex(rpc);
-      const models: ExecutorModel[] = [];
-      let cursor: string | null = null;
-      do {
-        const page: ModelListResponse = await rpc.request('model/list', {
-          cursor,
-          limit: 100,
-        });
-        models.push(
-          ...page.data.map((model) => ({
-            id: model.model,
-            label: model.displayName,
-            description: model.description,
-            isDefault: model.isDefault,
-            defaultEffort: model.defaultReasoningEffort,
-            ...(model.upgrade ? { upgrade: model.upgrade } : {}),
-            efforts: model.supportedReasoningEfforts.map(
-              (effort) => effort.reasoningEffort,
-            ),
-          })),
-        );
-        cursor = page.nextCursor;
-      } while (cursor);
-      return models;
+      return (await codexModels(rpc)).map(model => ({
+        id: model.model,
+        label: model.displayName,
+        description: model.description,
+        isDefault: model.isDefault,
+        defaultEffort: model.defaultReasoningEffort,
+        ...(supportsFast(model) ? { supportsFastMode: true } : {}),
+        ...(model.upgrade ? { upgrade: model.upgrade } : {}),
+        efforts: model.supportedReasoningEfforts.map(effort => effort.reasoningEffort),
+      }));
     } finally {
       await rpc.close();
     }
@@ -420,6 +425,9 @@ export class CodexExecutor implements AgentExecutor {
   ): AsyncIterable<ExecutorStreamEvent> {
     if (input.signal?.aborted) throw abortError();
     let command = parseAgentCommand(input.userPrompt);
+    const fast = input.fastMode;
+    if (fast && (command || fast.provider !== 'codex' || !input.model || fast.model !== input.model))
+      throw new Error('Fast mode requires a regular turn on the selected Codex model.');
     if (command) {
       const supported = findAgentCommand(
         await this.commands(input),
@@ -694,7 +702,14 @@ export class CodexExecutor implements AgentExecutor {
         yield { type: 'done', text, sessionId };
         return;
       }
+      if (fast) {
+        // The router's catalog may be cached. Check this connection, including retained threads.
+        const model = (await codexModels(rpc)).find(entry => entry.model === fast.model);
+        if (!model || !supportsFast(model) || (reportedModel && reportedModel !== fast.model))
+          throw new Error('Fast mode is unavailable for this Codex model.');
+      }
       const start: TurnStartParams = {
+        ...(fast ? { serviceTierForTurn: FAST_TIER } : {}),
         threadId,
         input: userInput(input),
         model: input.model,
