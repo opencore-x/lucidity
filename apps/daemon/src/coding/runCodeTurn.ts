@@ -109,6 +109,7 @@ export interface CodeTurnRequest {
 }
 
 export interface RunCodeTurnDeps {
+  orchestrationMode?: import('@lucidity/shared').WorkspaceOrchestration['mode'];
   onExecutionSettings?: import('@lucidity/runtime').ExecutorRunInput['onExecutionSettings'];
   agentSourceId?: () => string | undefined;
   taskRunsComputer?: string;
@@ -258,7 +259,8 @@ export async function runCodeTurn(
   // decides whether this turn carries delegation advice. Looked up once: it scans every conversation.
   const agentSource = deps.mcp && !review && !(req.agentContinuationOf && !(req.linkedReply && req.followUpsLeft)) ? deps.agentSourceId?.() : undefined;
   const base = { title: Boolean(req.workerId && deps.mcp), summary: Boolean(deps.mcp && (req.workerId || mode === 'in-place')) };
-  const withDelegation = staticWorkflow({ ...base, delegation: delegationGuidance(ws.path, Boolean(deps.mcp)) });
+  const role = req.agentMessage ? 'worker' : deps.orchestrationMode;
+  const withDelegation = staticWorkflow({ ...base, delegation: delegationGuidance(ws.path, Boolean(deps.mcp), role) });
   const workflow = agentSource ? withDelegation : staticWorkflow(base);
   const resumed = req.resume ? workflowSessionKey(req.resume) : undefined;
   let knownWorkflow: string | undefined;
@@ -355,6 +357,7 @@ export async function runCodeTurn(
   const observation = deps.progress?.start(req, send);
   // Tool availability is fixed per conversation; the ids of this turn are published separately.
   const turnTools = { conversation: conversationKey({ kind: 'code', repoId: req.repoId, workerId: req.workerId, mode }),
+    orchestrationMode: agentSource ? role : undefined,
     title: Boolean(req.workerId), summary: Boolean(req.workerId || mode === 'in-place'),
     ...(deps.taskRunsComputer ? { taskSchedule: { computerId: deps.taskRunsComputer, workerId: req.workerId } } : {}),
   };

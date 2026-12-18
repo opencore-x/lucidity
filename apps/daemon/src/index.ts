@@ -721,6 +721,8 @@ async function main(): Promise<void> {
       const linkedReply = agents.isReply({ ...request, kind: 'code' });
       const followUpsLeft = agents.followUpsLeft({ ...request, kind: 'code' });
       return runCodeTurn({ ...request, linkedResult, linkedReply, followUpsLeft }, {
+        orchestrationMode: !request.scheduledTaskId && !request.teamRequest && (request.workerId || request.mode === 'in-place')
+          ? workspaces.orchestration.view(request).mode : undefined,
         taskRunsComputer: computerId(),
         agentSourceId: () => agents.sourceFor(request),
         onExecutionSettings: request.agentMessage ? report => agents.recordExecution({ ...request, kind: 'code' }, report) : undefined,

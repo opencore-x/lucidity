@@ -1,5 +1,6 @@
 import { existsSync } from 'node:fs';
 import { join } from 'node:path';
+import type { WorkspaceOrchestration } from '@lucidity/shared';
 
 /** Where a repository keeps its own rules for delegating to other agents. */
 export const REPOSITORY_DELEGATION_FILE = '.lucidity/orchestration.md';
@@ -25,7 +26,15 @@ export const DELEGATION_POINTER = `This repository has its own rules for working
 
 /** Nothing when the conversation has no agent tools, the pointer when the conversation's
  * checkout carries its own file, otherwise the default. */
-export function delegationGuidance(checkout: string, hasAgentTools: boolean): string | undefined {
+export function delegationGuidance(checkout: string, hasAgentTools: boolean, mode?: WorkspaceOrchestration['mode']): string | undefined {
+  if (mode === 'direct') return 'Direct Agent mode. Handle this conversation in this checkout. Do not create workers or delegate. This replaces any earlier orchestration instructions. Keep the current draft, files and conversation here.';
+  if (mode === 'worker') return 'Worker role. Stay in this worktree and do the assigned work here. Do not delegate further. Report material decisions, blockers, changed owner instructions and results concisely in the linked reply. Omit routine chat and private details. Do not send a duplicate update.';
   if (!hasAgentTools) return undefined;
-  return existsSync(join(checkout, REPOSITORY_DELEGATION_FILE)) ? DELEGATION_POINTER : DELEGATION_GUIDANCE;
+  const advice = existsSync(join(checkout, REPOSITORY_DELEGATION_FILE)) ? DELEGATION_POINTER : DELEGATION_GUIDANCE;
+  if (mode !== 'orchestrator') return advice;
+  return `Orchestrator mode. This replaces any earlier Direct Agent instructions. Answer questions and handle quick changes here. For independent work that benefits from isolation, delegate automatically within this repository. Reuse the related idle worker first. Only create a worktree when needed. An instruction like "do it here" overrides delegation for that request, including UI work. Respect repository rules, explicit limits and approval requirements.
+Keep the owner up to date on decisions, blockers and verified results. Leave routine worker chatter out.
+When a delegated worker is blocked for later and idle, save its handoff before archiving. Use checkpoint_worker only for your own worker with a verified Lucidity task in the right project. Include the branch, commits, PR, checks, owner decisions, unresolved work and how to resume. Omit secrets. Keep it open if active, uncertain, unsaved, wanted by the owner, or if the tool or task is unavailable. Check the receipt. Never force cleanup. To resume, read the task and comments, verify current work and reuse any active worker.
+
+${advice}`;
 }
