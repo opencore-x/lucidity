@@ -517,13 +517,21 @@ export const QueueControlRequestSchema = HarnessRequestBase.extend({
   kind: z.literal('queue-control'),
   targetId: z.uuidv7(),
   /** `batch-*` sets the owner's batch mode for this message's conversation until its queue empties. */
-  action: z.enum(['cancel', 'steer', 'draft', 'pause', 'resume', 'batch-on', 'batch-off', 'batch-auto']),
+  action: z.enum(['cancel', 'steer', 'draft', 'pause', 'resume', 'batch-on', 'batch-off', 'batch-auto', 'reorder']),
+  /** All waiting messages in current order. Omit beforeId to move the target to the end. */
+  expectedOrder: z.array(z.uuidv7()).min(2).max(100).optional(),
+  beforeId: z.uuidv7().optional(),
   /** Only return document bytes to clients that explicitly support restoring them. */
   includeFiles: z.boolean().optional(),
   /** Restore uploaded documents by verified metadata, without downloading their bytes. */
   includeUploadedFiles: z.boolean().optional(),
   activeId: z.uuidv7().optional(),
-});
+}).refine(({ action, expectedOrder, targetId, beforeId, senderKind, activeId, includeFiles, includeUploadedFiles }) => {
+  if (action !== 'reorder') return expectedOrder === undefined && beforeId === undefined;
+  return senderKind === 'human' && !activeId && includeFiles === undefined && includeUploadedFiles === undefined &&
+    !!expectedOrder && new Set(expectedOrder).size === expectedOrder.length && expectedOrder.includes(targetId) &&
+    (!beforeId || (beforeId !== targetId && expectedOrder.includes(beforeId)));
+}, 'Invalid queue reorder request');
 export const PermissionRequestSchema = HarnessRequestBase.extend({
   kind: z.literal('permission'),
   targetId: z.uuidv7(),

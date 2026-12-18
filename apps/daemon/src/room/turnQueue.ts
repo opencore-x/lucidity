@@ -10,6 +10,7 @@ import { uuidv7 } from 'uuidv7';
 import { HarnessRequestSchema, type ChatAttachment, type FileUploadMetadata, type HarnessRequest } from '@lucidity/shared';
 import type { TurnLogStore } from '../turnLog.js';
 import type { CodeOrigin } from '../coding/codeOrigin.js';
+import { conversationKey } from '../runtimeStore.js';
 import { LaneQueue } from '../queue.js';
 import type { WorkAdmission } from '../updates/admission.js';
 
@@ -29,6 +30,8 @@ function waitingSlot(entry: Entry) {
 }
 type Entry = {
   request: Request;
+  /** Execution continuity after a move. The submitted request stays immutable for retries. */
+  link?: Pick<Request, 'afterRequestId' | 'resume'>;
   origin?: string;
   state: 'queued' | 'held' | 'running' | 'steering' | 'done' | 'failed' | 'skipped';
   blockedBy?: string;
@@ -36,6 +39,9 @@ type Entry = {
   resume?: string;
   failure?: { message: string; code?: string };
 };
+function link(entry: Entry) {
+  return entry.link ?? entry.request;
+}
 /** A conversation's batch: on by itself at two queued messages, or when an agent asks for it, until
  * the queue empties. `override` is the owner's choice for the current batch. `active` means work was
  * deferred and the conversation still owes a full check when the queue empties. */
@@ -132,7 +138,7 @@ export class DurableTurnQueue {
       }
     }
     for (const entry of this.entries.values()) {
-      const previous = entry.request.afterRequestId;
+      const previous = link(entry).afterRequestId;
       if (
         entry.state === 'queued' &&
         previous &&
@@ -328,7 +334,7 @@ export class DurableTurnQueue {
     this.wake();
   }
 
-  private checkOrigin(entry: Entry, resume = entry.request.resume) {
+  private checkOrigin(entry: Entry, resume = link(entry).resume) {
     if (entry.request.kind !== 'code') return;
     const origin = this.deps.codeOrigin?.({ ...entry.request, resume }, entry.state === 'running' ? 'running' : undefined);
     if (origin && origin !== entry.origin)
@@ -339,8 +345,8 @@ export class DurableTurnQueue {
   /** Skipped queue entries inherit their predecessor, so removing B from A→B→C
    * never starts a new conversation or strands C. Failed executions stop dependants. */
   private predecessor(entry: Entry): { ready: boolean; resume?: string; sourceId?: string; blockedBy?: string } {
-    const id = entry.request.afterRequestId;
-    if (!id) return { ready: true, resume: entry.request.resume };
+    const { afterRequestId: id, resume: initial } = link(entry);
+    if (!id) return { ready: true, resume: initial };
     const previous = this.entries.get(id);
     if (previous) {
       if (previous.state === 'skipped') return this.predecessor(previous);
@@ -417,7 +423,8 @@ export class DurableTurnQueue {
         void this.deps.lanes
           .run(turnLane(entry.request), async () => {
             const current = this.entries.get(id)!;
-            if (this.stopped || this.deps.admission?.accepting === false || !this.deps.logs.runtime.writable || current.state !== 'queued') return;
+            // A move can replace this reservation while another task occupies the lane.
+            if (current !== entry || this.stopped || this.deps.admission?.accepting === false || !this.deps.logs.runtime.writable || current.state !== 'queued') return;
             const execute = async () => {
               if (this.paused(current.request)) return;
               try {
@@ -471,7 +478,7 @@ export class DurableTurnQueue {
       }
     });
   }
-  /** Messages still waiting in a Code conversation, oldest first, with its batch state. */
+  /** Messages still waiting in a Code conversation, in execution order, with its batch state. */
   waitingIn(scope: CodeScope): { requests: { request: Request; state: 'queued' | 'held' }[]; withheldCount?: number; batch: { on: boolean; mode: BatchMode } } {
     const lane = turnLane({ kind: 'code', ...scope } as Request);
     const conversation = { ...scope, kind: 'code' as const };
@@ -491,7 +498,6 @@ export class DurableTurnQueue {
     if (running?.origin && waiting.length && this.checkOrigin(running) !== origin)
       throw new Error('The running and queued turns have different Git origins.');
     const requests = waiting
-      .sort((a, b) => a.request.id.localeCompare(b.request.id))
       .map(entry => ({ request: entry.request, state: entry.state as 'queued' | 'held' }));
     return { requests, batch };
   }
@@ -534,6 +540,74 @@ export class DurableTurnQueue {
     await this.control(id, 'cancel');
     return true;
   }
+  /** Compare the complete owner view before changing anything, including scheduled callbacks. */
+  reorder(id: string, expected: string[], beforeId?: string): void {
+    const target = this.entries.get(id);
+    if (this.stopped || target?.request.kind !== 'code' || target.state !== 'queued')
+      throw new Error('This Code message has already started or left the queue.');
+    const scope = target.request, lane = turnLane(scope);
+    const waiting = this.waitingCode(scope);
+    if (expected.length < 2 || expected.length !== waiting.length ||
+        waiting.some((entry, index) => entry.request.id !== expected[index]))
+      throw new Error('The waiting queue changed. Refresh it before reordering.');
+    const order = waiting.filter(entry => entry !== target);
+    const at = beforeId === undefined ? order.length : order.findIndex(entry => entry.request.id === beforeId);
+    if (at < 0 || at === expected.indexOf(id)) throw new Error('Choose a different position in this conversation.');
+    order.splice(at, 0, target);
+
+    for (const entry of this.entries.values()) {
+      const req = entry.request;
+      if (!this.owns(req.id) || turnLane(req) !== lane) continue;
+      if (req.kind !== 'code' || !sameConversation(req, scope) || entry.blockedBy ||
+          (entry.state !== 'running' && (entry.state !== 'queued' || req.scheduledTaskId || req.agentMessage?.initialSettings ||
+            req.teamRequest || req.agentContinuationOf || req.recoveryOf || req.handoff || this.deps.logs.runtime.get('queue-markers', req.id))))
+        throw new Error('This queue contains work that cannot be reordered.');
+      if (this.checkOrigin(entry) !== target.origin || entry.origin !== target.origin)
+        throw new Error('The queued repository changed. Review the Git origin before reordering.');
+    }
+
+    // Follow cancelled links first. A dependency on another waiting slot follows
+    // that slot, so A (running) → B → C becomes A → C → B, never a cycle.
+    let root: Entry['link'];
+    const moves = order.map((item, index) => {
+      let source = waiting[index]!;
+      while (link(source).afterRequestId) {
+        const previous = this.entries.get(link(source).afterRequestId!);
+        if (previous?.state !== 'skipped') break;
+        if (!sameConversation(previous.request, scope) || previous.origin !== target.origin)
+          throw new Error('Review the skipped turn before reordering.');
+        source = previous;
+      }
+      const { afterRequestId, resume } = link(source);
+      const dependency = afterRequestId ? expected.indexOf(afterRequestId) : -1;
+      if (dependency >= index) throw new Error('Invalid queue dependency.');
+      if (dependency < 0) {
+        root ??= { afterRequestId, resume };
+        if (root.afterRequestId !== afterRequestId || (!afterRequestId && root.resume !== resume))
+          throw new Error('Cannot reorder messages that continue different sessions.');
+      }
+      if (afterRequestId && dependency < 0) {
+        const anchor = this.entries.get(afterRequestId);
+        const request = anchor?.request ?? this.deps.logs.runtime.command(afterRequestId);
+        const origin = anchor ? anchor.origin : this.deps.logs.runtime.get<string>('code-run-origin', afterRequestId);
+        if (request?.kind !== 'code' || !sameConversation(request, scope) || origin !== target.origin ||
+            (anchor?.state !== 'running' && !this.predecessor(source).ready))
+          throw new Error('Review the preceding turn before reordering.');
+      }
+      const entry = { ...item, link: { afterRequestId: order[dependency]?.request.id ?? afterRequestId, resume: afterRequestId ? undefined : resume } };
+      const previous = this.predecessor(entry);
+      if (previous.blockedBy) throw new Error('Review the interrupted turn before reordering.');
+      if (previous.ready) this.checkOrigin(entry, previous.resume);
+      return { id: item.request.id, entry, event: this.queueState(entry, index) };
+    });
+    const frames = this.deps.logs.runtime.reorderQueue(conversationKey(scope), expected, moves, () => {
+      for (const key of expected) this.entries.delete(key);
+      for (const move of moves) this.entries.set(move.id, move.entry);
+    });
+    for (const frame of frames) this.deps.sendRaw(frame);
+    this.wake();
+  }
+
   async control(
     id: string,
     action: 'cancel' | 'steer' | 'pause' | 'resume' | 'batch-on' | 'batch-off' | 'batch-auto',
@@ -615,7 +689,7 @@ export class DurableTurnQueue {
     }
     this.save({ ...entry, state: 'skipped', action });
     this.publish(id, { type: 'cancelled', queueAction: action });
-    this.settleBatch(turnLane(entry.request), entry.request.afterRequestId);
+    this.settleBatch(turnLane(entry.request), link(entry).afterRequestId);
     this.wake();
   }
   /** Called whenever a message leaves the lane. When a batch that deferred work ends after a
@@ -623,7 +697,7 @@ export class DurableTurnQueue {
   private settleBatch(lane: string, after?: string): void {
     if (this.stopped || !this.deps.logs.runtime.writable) return;
     const ended = this.endBatch(lane);
-    while (after && this.entries.get(after)?.state === 'skipped') after = this.entries.get(after)!.request.afterRequestId;
+    while (after && this.entries.get(after)?.state === 'skipped') after = link(this.entries.get(after)!).afterRequestId;
     const last = after ? this.entries.get(after)?.request : undefined;
     if (!ended?.active || last?.kind !== 'code' || this.terminal(after!)?.type !== 'done') return;
     const marker: Request = { id: uuidv7(), kind: 'code', senderKind: 'agent', repoId: last.repoId,

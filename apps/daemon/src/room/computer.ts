@@ -56,6 +56,7 @@ export function computerRuntime(opts: RoomClientOptions): ComputerRuntime {
       'turn-queue',
       'ask-models',
       'queue-control',
+      'queue-reorder',
       'queue-draft',
       'queue-status',
       'queue-pause',

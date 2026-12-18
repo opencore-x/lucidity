@@ -1127,6 +1127,9 @@ test('a worker can read what waits in its own queue without starting or removing
   ]);
   assert.equal(view.messages[0].from.title, 'Main checkout');
   assert.deepEqual(view.batch, { on: true, mode: 'auto' });
+  f.queue().reorder(person.id, [f.send.requestId, person.id], f.send.requestId);
+  const reordered = await f.service.command({ action: 'queue', sourceId: f.ids[1] }) as any;
+  assert.deepEqual(reordered.messages, view.messages.slice().reverse());
   assert.equal((await f.service.command({ action: 'queue', sourceId: f.ids[2] }) as any).count, 0, 'another conversation sees only its own queue');
   assert.equal(f.calls.length, 0, 'reading started nothing');
   assert.equal(f.queue().waitingIn({ repoId: f.repos[1]!.id, mode: 'in-place' }).requests.length, 2, 'reading removed nothing');

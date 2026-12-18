@@ -458,7 +458,10 @@ async function dispatchParsedRequest(req: HarnessRequest, deps: DispatchDeps): P
         send({ kind: 'control', requestId: req.id, accepted: true, queuedDraft: { ...draft, ...(uploadedFiles ? { uploadedFiles } : {}) } });
         return;
       }
-      await deps.turnQueue.control(req.targetId, req.action, req.activeId);
+      if (req.action === 'reorder') {
+        if (req.senderKind !== 'human' || !req.expectedOrder) throw new Error('Reordering requires the current human queue view.');
+        deps.turnQueue.reorder(req.targetId, req.expectedOrder, req.beforeId);
+      } else await deps.turnQueue.control(req.targetId, req.action, req.activeId);
       if (req.action === 'steer' && req.activeId)
         deps.workspaces?.recordQueuedSteering(req.activeId, req.targetId);
       send({ kind: 'control', requestId: req.id, accepted: true });
