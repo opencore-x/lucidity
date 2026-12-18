@@ -461,6 +461,7 @@ export class ClaudeAgentExecutor implements AgentExecutor {
       if (ended || !active || !ready)
         throw new Error('Claude has no active turn to steer.');
       const update = message({ userPrompt: text, images }, 'now');
+      input.assertRoute?.();
       pending.add(update.uuid!);
       session!.send(update);
     }, { waitForReady: !command });
@@ -479,6 +480,7 @@ export class ClaudeAgentExecutor implements AgentExecutor {
         session = undefined;
       }
       owner.check();
+      input.assertRoute?.();
       const reused = !!session;
       if (session) session.bind(input, owner.controller.signal, options.canUseTool);
       else session = new ClaudeSession(this.options.query ?? query, options, fingerprint, input, owner.controller.signal);
@@ -512,6 +514,7 @@ export class ClaudeAgentExecutor implements AgentExecutor {
         yield { type: 'tool_call', name: `/${commandName}`, phase: 'start' };
       }
       input.onRecovery?.({ turnId: initial.uuid, inspectionDisabled: !!command });
+      input.assertRoute?.();
       session.send(initial);
       ready = true;
       owner.ready();

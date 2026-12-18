@@ -203,18 +203,31 @@ export class CodexRpc implements CodexConnection {
   }
 }
 
-export async function initializeCodex(rpc: CodexConnection, requireLogin = true): Promise<void> {
+export async function initializeCodex(rpc: CodexConnection, requireLogin = true, experimentalApi = false): Promise<void> {
   await rpc.request('initialize', {
     clientInfo: { name: 'lucidity', version: lucidityVersion },
-    capabilities: { experimentalApi: false },
+    capabilities: { experimentalApi },
   });
   if (rpc instanceof CodexRpc) rpc.notify('initialized');
-  if (!requireLogin) return;
-  const auth = await rpc.request<{ account: { type: string } | null }>(
-    'account/read',
-    { refreshToken: false },
-  );
-  if (auth.account?.type !== 'chatgpt')
+  if (requireLogin) await checkCodexAccount(rpc);
+}
+
+export async function checkCodexAccount(rpc: CodexConnection, assertIdentity?: (workspaceId: string | undefined) => void) {
+  let auth;
+  try {
+    auth = await rpc.request<{
+      account: { type: string } | null;
+      workspaceRouting?: { chatgptAccountId?: unknown };
+    }>('account/read', { refreshToken: false });
+  } catch (error) {
+    // A failed read cannot turn a locked identity check into a retryable provider outage.
+    assertIdentity?.(undefined);
+    throw error;
+  }
+  const workspace = auth?.workspaceRouting?.chatgptAccountId;
+  const signedIn = auth?.account?.type === 'chatgpt';
+  assertIdentity?.(signedIn && typeof workspace === 'string' && workspace.trim() ? workspace : undefined);
+  if (!signedIn)
     throw new Error(
       'Codex needs ChatGPT subscription login. Run codex login on this computer.',
     );
