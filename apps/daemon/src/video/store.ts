@@ -11,7 +11,7 @@ import {
   utimes,
 } from 'node:fs/promises';
 import { join } from 'node:path';
-import { execFile, spawnSync } from 'node:child_process';
+import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { z } from 'zod';
 import {
@@ -32,17 +32,25 @@ const ManifestSchema = z.object({
 });
 type Manifest = z.infer<typeof ManifestSchema>;
 const DAY_MS = 86400_000;
+export async function videoToolsAvailable(
+  probe: (binary: string) => Promise<unknown> = binary => exec(binary, ['-version'], { timeout: 5000, killSignal: 'SIGKILL' }),
+): Promise<boolean> {
+  try {
+    await Promise.all([probe('ffmpeg'), probe('ffprobe')]);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 export class VideoStore {
   private tail: Promise<unknown> = Promise.resolve();
-  readonly available = ['ffmpeg', 'ffprobe'].every(
-    (binary) =>
-      spawnSync(binary, ['-version'], { timeout: 5000, stdio: 'ignore' })
-        .status === 0,
-  );
+  get available() { return this.options.available; }
   constructor(readonly root: string, private readonly options: {
+    available: boolean;
     now?: () => number;
     inUse?: (id: string) => boolean;
-  } = {}) {}
+  }) {}
 
   private now() { return this.options.now?.() ?? Date.now(); }
   private serial<T>(work: () => Promise<T>): Promise<T> {
