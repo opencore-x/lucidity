@@ -558,9 +558,12 @@ export class DurableTurnQueue {
     for (const entry of this.entries.values()) {
       const req = entry.request;
       if (!this.owns(req.id) || turnLane(req) !== lane) continue;
+      // A linked reply can change slots. Its original handoff and sender stay
+      // on the immutable request and are revalidated before execution.
       if (req.kind !== 'code' || !sameConversation(req, scope) || entry.blockedBy ||
           (entry.state !== 'running' && (entry.state !== 'queued' || req.scheduledTaskId || req.agentMessage?.initialSettings ||
-            req.teamRequest || req.agentContinuationOf || req.recoveryOf || req.handoff || this.deps.logs.runtime.get('queue-markers', req.id))))
+            (req.agentContinuationOf && (req.senderKind !== 'agent' || req.agentMessage)) ||
+            req.teamRequest || req.recoveryOf || req.handoff || this.deps.logs.runtime.get('queue-markers', req.id))))
         throw new Error('This queue contains work that cannot be reordered.');
       // An unlocked policy can return no live origin even for a bound turn.
       // Verify live policy independently of the saved conversation bindings.

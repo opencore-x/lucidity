@@ -806,6 +806,49 @@ const originKey = (f: ReturnType<typeof fixture>) => JSON.stringify(['code', f.r
 const delivered = (f: ReturnType<typeof fixture>) => f.logs.runtime.commands(originKey(f))
   .map(({ request }) => request as CodeRequest).filter(request => request.agentContinuationOf);
 
+for (const kind of ['reply', 'continuation'] as const) {
+  test(`reordering a linked ${kind} behind a human prompt preserves its original authorization`, async t => {
+    const f = fixture(t);
+    f.linkCompletions(() => {});
+    const active = { id: uuidv7(), kind: 'code', senderKind: 'human', repoId: f.repos[0]!.id,
+      mode: 'in-place', prompt: 'Request a review', stream: true, queue: true } satisfies CodeRequest;
+    let release!: () => void;
+    const running = new Promise<void>(resolve => { release = resolve; });
+    f.setExecute(async request => {
+      if (request.id === active.id) await running;
+      f.logs.append(request.id, { type: 'done', text: 'Review complete.', sessionId: `session-${request.id}` });
+    });
+    const queue = f.queue();
+    queue.enqueue(active);
+    try {
+      await until(() => f.calls.some(call => call.id === active.id));
+      await f.service.command(kind === 'reply' ? f.send : { ...f.send, continuation: { nextAction: 'Check the review locally.' } });
+      await until(() => delivered(f).length === 1);
+      const linked = delivered(f)[0]!;
+      const original = f.service.continuationContext(linked);
+      const human = { ...active, id: uuidv7(), prompt: 'Read this first.', afterRequestId: linked.id };
+      queue.enqueue(human);
+      queue.reorder(linked.id, [linked.id, human.id]);
+      assert.deepEqual(queue.waitingIn(active).requests.map(item => item.request.id), [human.id, linked.id]);
+      assert.deepEqual(f.logs.runtime.command(linked.id), linked);
+      assert.throws(() => queue.draft(linked.id), /cannot be edited/);
+      await assert.rejects(queue.control(linked.id, 'steer', active.id), /separate turn/);
+      release();
+      await until(() => f.logs.runtime.status(linked.id).terminated);
+      const turns = f.calls.filter(call => call.repoId === active.repoId);
+      assert.deepEqual(turns.map(call => [call.id, call.senderKind, call.resume]), [
+        [active.id, 'human', undefined], [human.id, 'human', `session-${active.id}`], [linked.id, 'agent', `session-${human.id}`],
+      ]);
+      const executed = turns[2]!;
+      assert.equal(executed.agentContinuationOf, f.send.requestId);
+      assert.equal(executed.prompt, linked.prompt);
+      assert.equal(f.service.isReply(executed), kind === 'reply');
+      assert.equal(f.service.continuationContext(executed), original);
+      assert.throws(() => f.service.continuationContext({ ...executed, prompt: 'Publish now.' }), /no longer matches/);
+    } finally { release(); }
+  });
+}
+
 test('a sender mid-turn gets the reply as one marked turn queued behind its current work', async t => {
   const f = fixture(t);
   f.linkCompletions(() => {});
