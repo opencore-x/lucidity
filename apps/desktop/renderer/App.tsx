@@ -1550,7 +1550,8 @@ export function App({ accountId, computerId, connection, active = true, modeSwit
                         {message.fileNames?.some(isPastedTextName) && ['Please read the attached files.', LONG_MESSAGE].includes(message.text) ? null :
                         message.text || (message.live && message.role === 'assistant') ? (
                           message.role === 'user' || message.agentHandoff ? <ExpandableMessage text={message.text || ''}>
-                            <MessageMarkdown text={message.text || ''} workspacePath={ws.path} onOpenFile={openMessageFile} onError={setError} />
+                            <MessageMarkdown text={message.text || ''} humanPrompt={message.role === 'user' && !message.agentHandoff && !message.agentReport}
+                              workspacePath={ws.path} onOpenFile={openMessageFile} onError={setError} />
                           </ExpandableMessage> : <MessageMarkdown text={message.agentReport?.body ?? message.text} live={message.live && message.role === 'assistant' && active && content === 'conversation'} workspacePath={ws.path} onOpenFile={openMessageFile} onError={setError} />
                         ) : !message.images?.length && !message.attachments?.length && !message.decisions?.length && !message.live && !message.tools?.length ? (
                           <span className="thinking">
