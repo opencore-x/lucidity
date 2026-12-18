@@ -8,7 +8,7 @@ import { ProviderAccountDetails } from './ProviderAccountDetails';
 import type { AccountView, SendAccountCommand } from './ProviderAccountRouting';
 import './provider-accounts.css';
 import { Popover } from './Popover';
-import { ActivityLine, accountLabel, accountSource, activityText, maskEmails, providerNames, providerTitles, relayTokenMessage, signInState, statusAttr, timeAgo, type Provider } from './providerAccountParts';
+import { ActivityLine, accountLabel, accountSource, activityText, hasUsableSignIn, maskEmails, providerNames, providerTitles, relayTokenMessage, signInState, statusAttr, timeAgo, type Provider } from './providerAccountParts';
 
 type Draft = { name: string; id?: string };
 
@@ -182,7 +182,9 @@ export function ProviderAccountsSettings({ computerId, computerName, connected, 
     const login = logins.find(item => item.accountId === account.id);
     const guided = login?.state === 'waiting';
     const failed = login?.state === 'failed' || login?.state === 'expired';
+    const recovered = failed && hasUsableSignIn(account, now);
     const state = signInState(account, signingIn(account.id), now);
+    const signedOut = (failed && !recovered) || (temporary && !guided);
     const isDefault = account.id === active?.id;
     const label = accountLabel(account);
     const methodKey = `${provider}:${temporary ? 'draft' : account.id}`;
@@ -201,8 +203,8 @@ export function ProviderAccountsSettings({ computerId, computerName, connected, 
             </span>
             <ChevronRight size={14} aria-hidden="true" />
           </button>}
-        <span className="provider-account-status" data-status={failed || temporary && !guided ? 'sign-in-needed' : statusAttr(state)}
-          role="status">{failed || temporary && !guided ? 'Signed out' : state.title}</span>
+        <span className="provider-account-status" data-status={signedOut ? 'sign-in-needed' : statusAttr(state)}
+          role="status">{signedOut ? 'Signed out' : state.title}</span>
         {temporary && !guided && <button className="quiet-button" disabled={busy || (!!draft?.id && disabled)}
           onClick={() => void dismissDraft()}>Dismiss</button>}
         {!temporary && <Popover className="provider-account-more" label={`More options for ${label}`} trigger={<MoreHorizontal size={18} aria-hidden="true" />}>
@@ -219,8 +221,9 @@ export function ProviderAccountsSettings({ computerId, computerName, connected, 
         </Popover>}
       </div>
       {state.detail && state.tone !== 'ok' && <p className="provider-account-sub">{state.detail}</p>}
-      {failed && <p className="provider-account-sub" role="status">{login.state === 'expired' ? 'Sign-in timed out.' : maskEmails(login.message)}</p>}
-      {failed && !temporary && account.identity && <p className="provider-account-sub">Sign in with the original account. Its assignments stay in place.</p>}
+      {failed && <p className="provider-account-sub" role="status">{login.state === 'expired' ? 'Sign-in timed out.' : maskEmails(login.message)}
+        {recovered && ' The existing sign-in is still active.'}</p>}
+      {failed && !recovered && !temporary && account.identity && <p className="provider-account-sub">Sign in with the original account. Its assignments stay in place.</p>}
       {showPrimary && <div className="provider-login-controls">
         {(!claude || (tokenSupported && !tokenBlocked)) && <div className="provider-login-methods" role="group" aria-label={`Sign-in method for ${label}`}>
           {([['CLI', preferredMethod], claude ? ['Token', 'token'] : ['ChatGPT device code', 'device']] as [string, SignInMethod][])

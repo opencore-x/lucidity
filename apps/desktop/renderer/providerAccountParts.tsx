@@ -46,6 +46,15 @@ export function signInState(account: ProviderAccount, signingIn: boolean, now = 
 }
 export const statusAttr = (state: SignInState) => ({ ok: 'signed-in', warn: 'expiring', needed: 'sign-in-needed', waiting: 'waiting', unknown: 'unknown' })[state.tone];
 
+export function hasUsableSignIn(account: ProviderAccount, now: number) {
+  const { tone } = signInState(account, false, now);
+  return tone === 'ok' || tone === 'warn';
+}
+
+export function isVerifiedUsableAccount(account: ProviderAccount, now: number) {
+  return !!account.identity && hasUsableSignIn(account, now);
+}
+
 /** Where the token is kept, in words for the person using it. */
 export function tokenStorageNote(account: ProviderAccount, computerName: string) {
   if (account.tokenStorage === 'keychain') return `Stored in the keychain on ${computerName}.`;

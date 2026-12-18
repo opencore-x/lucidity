@@ -2,13 +2,13 @@ import { useState } from 'react';
 import { ChevronLeft, Lock, Plus } from 'lucide-react';
 import { providerAccountTarget, type ProviderAccount } from '@lucidity/shared';
 import { errorText } from './api';
-import { accountLabel, providerTitles } from './providerAccountParts';
+import { accountLabel, isVerifiedUsableAccount, providerTitles } from './providerAccountParts';
 import { assignmentLock, exclusivityConflicts, organizationOf, ruleKey, sameAccount, type AccountRule, type AccountView, type SendAccountCommand } from './ProviderAccountRouting';
 
 type Step = 'list' | 'add' | 'replace' | 'remove' | 'exclusiveReview' | 'exclusiveConfirm' | 'unlock';
 
-export function ProviderAccountAssignments({ account, view, disabled, exclusiveReady, canAdd, send, onError, onDepth }: {
-  account: ProviderAccount; view: AccountView; disabled: boolean; exclusiveReady: boolean; canAdd: boolean;
+export function ProviderAccountAssignments({ account, view, disabled, exclusiveReady, canAdd, now, send, onError, onDepth }: {
+  account: ProviderAccount; view: AccountView; disabled: boolean; exclusiveReady: boolean; canAdd: boolean; now: number;
   send: SendAccountCommand; onError: (message: string) => void; onDepth: (nested: boolean) => void;
 }) {
   const [step, setStep] = useState<Step>('list');
@@ -51,10 +51,10 @@ export function ProviderAccountAssignments({ account, view, disabled, exclusiveR
   const lockedConflict = conflicts.some(rule => rule.exclusive);
   const wasDefault = provider === 'codex' && defaults.codex === accountId;
   const eligibleDefaults = view.accounts.filter(item => item.provider === 'codex' && item.id !== accountId &&
-    item.status === 'signed-in' && !rules.some(rule => rule.exclusive && sameAccount(rule, 'codex', item.id)));
+    isVerifiedUsableAccount(item, now) && !rules.some(rule => rule.exclusive && sameAccount(rule, 'codex', item.id)));
   const chosenDefault = eligibleDefaults.find(item => item.id === nextDefault);
   const remaining = conflicts.filter(rule => !cleared.includes(ruleKey(rule)));
-  const canConfirm = exclusiveReady && account.status === 'signed-in' && !!account.identity && !lockedConflict &&
+  const canConfirm = exclusiveReady && isVerifiedUsableAccount(account, now) && !lockedConflict &&
     !remaining.length && (!wasDefault || !!chosenDefault) && !locked;
   const confirmExclusive = () => {
     if (selected && canConfirm) void publish([...rules.filter(rule => ruleKey(rule) !== ruleKey(selected) && !cleared.includes(ruleKey(rule))),
@@ -88,7 +88,7 @@ export function ProviderAccountAssignments({ account, view, disabled, exclusiveR
         {!exclusiveReady && <p>Update the relay and paired computer to change this exclusive assignment.</p>}
       </> : <div className="provider-account-actions">
         {rule.provider === 'codex' && rule.scope === 'organization' && exclusiveReady && <button className="quiet-button"
-          disabled={disabled || account.status !== 'signed-in' || !account.identity} onClick={() => begin(
+          disabled={disabled || !isVerifiedUsableAccount(account, now)} onClick={() => begin(
             exclusivityConflicts(rules, rule).length || wasDefault ? 'exclusiveReview' : 'exclusiveConfirm', rule)}>Make exclusive</button>}
         <button className="quiet-button" disabled={disabled} onClick={() => begin('remove', rule)}>Remove assignment</button>
       </div>}
