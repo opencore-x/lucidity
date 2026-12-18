@@ -99,9 +99,9 @@ export class HealthAwareExecutor implements AgentExecutor {
   async commands(input?: Pick<ExecutorRunInput, 'cwd' | 'permissionMode' | 'mcp'>) {
     return (await this.executor.commands?.(input)) ?? [];
   }
-  async usage() {
+  async usage(options?: import('./usage.js').UsageOptions) {
     if (!this.executor.usage) throw new Error('Usage is unavailable.');
-    return this.executor.usage();
+    return this.executor.usage(options);
   }
   async mcpStatus(input?: ExecutionGuards & Pick<ExecutorRunInput, 'cwd' | 'permissionMode' | 'mcp'>) {
     if (!this.executor.mcpStatus) throw new Error('MCP status is unavailable for this provider.');

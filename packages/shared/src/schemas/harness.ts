@@ -14,6 +14,7 @@ import { ArtifactSchema } from '../artifacts.js';
 import { AttachmentDeleteCommandSchema, AttachmentReadCommandSchema, AttachmentReadResultSchema, ChatAttachmentSchema } from '../chatAttachments.js';
 import { DecisionSetSchema } from '../decisions.js';
 import { z } from 'zod';
+import { AccountUsageQuerySchema, AccountUsageResultSchema } from '../accountUsage.js';
 import { AiUsageSchema } from '../aiUsage.js';
 import { PROVIDER_ERROR_DETAIL_MAX, PROVIDER_ERROR_KINDS } from '../providerErrors.js';
 import { ConversationSourceSchema, WorkspaceCommandSchema, WorkspaceModelPreferencesSchema, WorkspaceSnapshotSchema } from '../workspaces.js';
@@ -641,6 +642,7 @@ export const HarnessRequestSchema = z.discriminatedUnion('kind', [
   PermissionRequestSchema,
   ProgressCheckRequestSchema,
   ModelsRequestSchema,
+  HarnessRequestBase.extend({ kind: z.literal('account-usage'), query: AccountUsageQuerySchema }),
   UsageRequestSchema,
   CommandsRequestSchema,
   McpStatusRequestSchema,
@@ -946,6 +948,7 @@ export const HarnessResponseSchema = z.discriminatedUnion('kind', [
   }),
   ControlResponseSchema,
   ModelsResponseSchema,
+  HarnessResponseBase.extend({ kind: z.literal('account-usage'), result: AccountUsageResultSchema }),
   UsageResponseSchema,
   CommandsResponseSchema,
   McpStatusResponseSchema,

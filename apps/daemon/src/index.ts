@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import { accountUsage } from './providerAccounts/usage.js';
 import { homedir } from 'node:os';
 import { DiskWatch, diskFailure, formatSpace, freeDiskBytes, onDiskFailure } from './diskSpace.js';
 import { decodeSession } from '@lucidity/runtime';
@@ -712,6 +713,12 @@ async function main(): Promise<void> {
         ...(session?.provider === provider ? { accountId: session.accountId ?? 'current' } : {}) });
     },
     usage: (provider) => providers[provider].usage(),
+    accountUsage: query => accountUsage({
+      store: accountStore, workspaces, driver: nativeAccountDriver(),
+      signingIn: (provider, id) => accountService.signingIn(provider, id),
+      tokenOnly: id => !!(id === 'current' ? config.oauthToken : claudeToken.get(id)),
+      read: (provider, accountId, verifyCodex) => providers[provider].usage({ accountId, verifyCodex }),
+    }, query),
     mcpStatus: (provider, context) => providers[provider].mcpStatus({
       ...commandContext(context, config), mcp: context ? codingMcp : mcp,
     }),

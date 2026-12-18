@@ -127,6 +127,7 @@ export type ComputerFeature =
   | 'provider-accounts'
   | 'models'
   | 'usage'
+  | 'account-usage'
   | 'commands'
   | 'mcp-status'
   | 'steer'
@@ -218,7 +219,7 @@ export function computerAvailability(
       'getConfig',
       'getAutomations',
       'models',
-      'usage',
+      'usage', 'account-usage',
       'commands',
       'mcp-status',
       'repos',

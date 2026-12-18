@@ -1,5 +1,11 @@
 import type { AiUsage, AiUsageWindow } from '@lucidity/shared';
 
+/** Internal only. Never serialize a profile's identity check in a room message. */
+export interface UsageOptions {
+  accountId?: string;
+  verifyCodex?: (workspaceId: unknown, email: unknown) => void;
+}
+
 type RecordValue = Record<string, unknown>;
 const record = (value: unknown): RecordValue =>
   value !== null && typeof value === 'object' && !Array.isArray(value) ? value as RecordValue : {};
