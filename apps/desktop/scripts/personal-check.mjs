@@ -152,7 +152,7 @@ const server = createServer(async (request, response) => {
           { ...computerSetupInfo(), status: 'disconnected' })
         : method === 'daemonSetupState' ? daemonSetup.state : method === 'startDaemonSetup'
         ? (daemonSetup.starts++, daemonSetup.state = { available: true, running: daemonSetup.starts > 1,
-          message: daemonSetup.starts === 1 ? 'Setup could not finish. Your saved pairing is kept. Try again.' : 'Finish setup in your browser.' })
+          message: daemonSetup.starts === 1 ? 'This computer has not connected yet. Its pairing is saved. Try again to start the background service.' : 'Finish setup in your browser.' })
         : method === 'repositoryFolderScan' ? null : method === 'connection' ? connection.view : method === 'takeControl' ? settings.takeControl()
         : settings.methods.has(method) ? await settings.service.call(method, input)
         : method.startsWith('chat') ? await chat.service.call(method, input)
@@ -222,6 +222,10 @@ runFixture: try {
   await call('Emulation.setDeviceMetricsOverride', { width: 1480, height: 960, deviceScaleFactor: 1, mobile: false });
   await call('Page.navigate', { url: origin });
   await checkOnboarding({ call, evaluate, click, button, waitFor, until, screenshot, connection, settings, daemonSetup, pairing });
+  if (process.argv.includes('--onboarding-only')) {
+    console.log(`Onboarding acceptance passed: ${output}`);
+    break runFixture;
+  }
   await waitFor('.welcome');
   const leftToggle = '.editor-toolbar-actions [aria-label^="Toggle worktrees"]';
   const rightToggle = '.editor-toolbar-actions [aria-label^="Toggle files"]';
