@@ -596,8 +596,15 @@ try {
   // Exercise the factory defaults against active work and worktree creation.
   const originalSnapshot = workbench.snapshot;
   const auroraSnapshot = structuredClone(originalSnapshot);
+  // These status changes exist only in the fixture. A background catalog read
+  // would republish the real, idle workbench over the simulated running turn.
+  for (const workspace of auroraSnapshot.workspaces) delete workspace.modelScope;
   const activeAuroraWorkspace = auroraSnapshot.workspaces.find(workspace => workspace.id === auroraSnapshot.activeId);
-  const publishAurora = snapshot => { for (const response of clients) response.write(`data: ${JSON.stringify({ type: 'snapshot', snapshot })}\n\n`); };
+  const publishAurora = snapshot => {
+    // Reloading Settings can advance the workbench revision during this scenario.
+    const current = { ...snapshot, revision: workbench.snapshot.revision };
+    for (const response of clients) response.write(`data: ${JSON.stringify({ type: 'snapshot', snapshot: current })}\n\n`);
+  };
   await checkWorktreeActivity({ call, evaluate, click, until, clients, snapshot: auroraSnapshot, publish: publishAurora, output });
   // Attention styling must not carry over into ordinary work or a queued follow-up.
   for (const status of ['failed', 'interrupted', 'needs-approval', 'running', 'idle']) {

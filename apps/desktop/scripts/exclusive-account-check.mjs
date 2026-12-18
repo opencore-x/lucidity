@@ -101,6 +101,8 @@ export async function checkExclusiveAccount({ workbench, connection, call, evalu
   await until(() => requested);
   assert.deepEqual(requested, { workspaceId });
   delete workbench.call;
+  // Wait for the renderer to apply the simulated creation response before switching.
+  await until(() => evaluate("document.querySelector('.is-exclusive .repository-row')?.ariaBusy === 'false'"));
   await click('.is-exclusive .workspace-delegated .workspace-select');
   await until(() => evaluate("!document.querySelector('.exclusive-pin') && !!document.querySelector('.workspace-delegated .selected')"));
   assert.ok(reads.at(-1).length === 1 && reads.at(-1)[0].workerId, 'activation rechecks only the changed scope');
