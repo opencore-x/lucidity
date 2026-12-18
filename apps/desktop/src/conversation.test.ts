@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import type { WorkspaceRun } from '@lucidity/shared';
-import { conversationView, createConversationProjector, insertConversationOverlays, liveTranscriptActivity, mergeRun, type ConversationRun } from './conversation.js';
+import { conversationView, createConversationProjector, insertConversationOverlays, liveTranscriptActivity, mergeHistoryOrder, mergeRun, type ConversationRun } from './conversation.js';
 import { orbStateForTurn, toolLineLabel } from '@lucidity/shared/chat-activity';
 
 test('a linked completion adds a single transcript reply without changing queue state', () => {
@@ -47,6 +47,84 @@ test('a reserved agent ID cannot move a later handoff above the human turn', () 
     assert.deepEqual(view.messages.map(message => message.text),
       ['Check the panel', 'Fixed', 'Handle the upgrade', followUp.terminated ? 'Verified' : 'Checking']);
     assert.deepEqual(view.messages.map(message => message.at), [1_000, 1_000, 1_587, 1_587]);
+  }
+});
+
+test('a promoted human turn appears after older linked reports and keeps its IDs through stream and history', () => {
+  const clock = Number.parseInt('019000000000', 16);
+  const reportId = '01900000-0010-7000-8000-000000000001';
+  const upload = { id: '01900000-0000-7000-8000-000000000068', name: 'Screenshot.png', mediaType: 'image/png',
+    size: 4, sha256: 'a'.repeat(64), origin: 'upload' as const };
+  const report: WorkspaceRun = { requestId: reportId, prompt: '', terminated: true,
+    linkedCompletion: { handoffId: second }, frames: [{ seq: 1, type: 'done', text: 'Worker · Reply received\n\nVerified.' }] };
+  const pending = { ...run([]), localDraft: true, submittedWhileIdle: true, prompt: 'Check the screenshot' };
+  const accepted = mergeRun(pending, { ...run([
+    { seq: 1, type: 'accepted', at: clock + 2, attachments: [upload] },
+    { seq: 2, type: 'queue_state', state: 'queued', at: clock + 3 },
+  ]), submittedWhileIdle: false });
+  assert.deepEqual(conversationView('workspace', [pending, report]).messages.map(m => m.id),
+    [`${reportId}:handoff-completion`, `${first}:user`], 'an unaccepted device ID does not backdate the prompt');
+  assert.equal(conversationView('workspace', [accepted, report]).queue[0]?.id, first);
+
+  const running = mergeRun(accepted, run([{ seq: 3, type: 'queue_state', state: 'running', at: clock + 32 }]));
+  const streamed = mergeRun(running, run([{ seq: 4, type: 'delta', text: 'Checking…', at: clock + 8 }]));
+  const done = mergeRun(streamed, run([{ seq: 5, type: 'done', text: 'Checked.', at: clock + 50 }], true));
+  const delayedHistory = mergeRun(done, { ...accepted, frames: [
+    { seq: 1, type: 'accepted', attachments: [upload] },
+    { seq: 2, type: 'queue_state', state: 'queued' },
+  ] });
+  const { localDraft, submittedWhileIdle, ...reopened } = delayedHistory;
+  for (const current of [running, streamed, done, delayedHistory, reopened]) {
+    const view = conversationView('workspace', [current, report]);
+    assert.deepEqual(view.messages.map(m => m.id), [`${reportId}:handoff-completion`, `${first}:user`, `${first}:reply`]);
+    assert.equal(view.messages[1].at, clock + 32);
+    assert.equal(view.messages[1].attachmentRequestId, first);
+    assert.deepEqual(view.messages[1].attachments, [upload]);
+    assert.deepEqual(view.queue, []);
+  }
+  assert.equal(delayedHistory.frames[0].at, clock + 2, 'late metadata without a timestamp cannot erase the receipt time');
+  assert.equal(conversationView('workspace', [reopened, report]).messages.at(-1)?.text, 'Checked.');
+});
+
+test('overlapping older pages and fresh heads keep daemon order for simultaneous turns', () => {
+  const third = '01900000-0010-7000-8000-000000000003';
+  const fourth = '01900000-0000-7000-8000-000000000004';
+  const head = mergeHistoryOrder([], [second, first]);
+  const older = mergeHistoryOrder(head, [third], second);
+  const order = mergeHistoryOrder(older, [second, first, fourth]);
+  assert.deepEqual(order, [third, second, first, fourth]);
+  assert.equal(mergeHistoryOrder(order, [second, first, fourth]), order);
+  const replay = createConversationProjector('workspace');
+  const runs = [first, second, third, fourth].map(requestId => ({ ...run([
+    { seq: 1, type: 'accepted', at: 1_000 }, { seq: 2, type: 'done', text: 'Done' },
+  ], true), requestId }));
+  assert.deepEqual(replay(runs, [], 'claude', order).messages.filter(m => m.role === 'user').map(m => m.id),
+    order.map(id => `${id}:user`));
+});
+
+test('a steered prompt and its continuing reply follow reports delivered before steering', () => {
+  const clock = Number.parseInt('019000000000', 16);
+  const reportId = '01900000-0010-7000-8000-000000000001';
+  const agentHandoff = { sender: 'Fixture worker', message: 'Use the new evidence.' };
+  const target = { ...run([
+    { seq: 1, type: 'queue_state', state: 'running', at: clock + 2 },
+    { seq: 2, type: 'delta', text: 'Before correction' },
+    { seq: 3, type: 'delta', text: 'Checking the evidence' },
+  ]), steering: [{ id: second, prompt: 'Canonical handoff text', agentHandoff, afterSeq: 2 }] };
+  const queued = { ...run([{ seq: 1, type: 'queue_state', state: 'queued', at: clock + 4 }]), requestId: second, agentHandoff };
+  const report = { requestId: reportId, prompt: '', terminated: true, linkedCompletion: { handoffId: second },
+    frames: [{ seq: 1, type: 'done', text: 'Linked worker report' }] };
+  const stale = conversationView('workspace', [target, queued, report]);
+  assert.equal(stale.messages.filter(m => m.id === `${second}:user`).length, 1);
+  assert.deepEqual(stale.queue, [], 'a stale queue copy cannot reappear beside the anchored instruction');
+  const accepted = mergeRun(queued, { ...queued, frames: [{ seq: 2, type: 'cancelled', queueAction: 'steer', at: clock + 32 }], terminated: true });
+  const finished = mergeRun(target, run([{ seq: 4, type: 'done', text: 'Evidence verified' }], true));
+  for (const active of [target, finished]) {
+    const view = conversationView('workspace', [mergeRun(accepted, queued), report, active]);
+    assert.deepEqual(view.messages.map(m => m.id), [`${first}:user`, `${first}:before:${second}`,
+      `${reportId}:handoff-completion`, `${second}:user`, `${first}:reply`]);
+    assert.deepEqual(view.messages.find(m => m.id === `${second}:user`)?.agentHandoff, agentHandoff);
+    assert.deepEqual(view.queue, []);
   }
 });
 
