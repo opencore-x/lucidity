@@ -79,6 +79,23 @@ test('protected origin limits the list and rejects inspection in either directio
   assert.deepEqual(reads, ['codex:' + work.id]);
 });
 
+test('an exclusive assignment never claims a conflicting saved conversation', async t => {
+  const { deps, protect, work } = fixture(t);
+  protect();
+  for (const [provider, accountId, conflict] of [
+    ['claude', 'current', true], ['codex', 'current', true], ['codex', undefined, true], ['codex', work.id, false],
+  ] as const) {
+    const resume = encodeSession({ provider, accountId, id: 'saved' });
+    deps.workspaces.resume = () => resume;
+    const result = await accountUsage(deps, query);
+    assert.equal(result.required, true);
+    assert.equal(result.active.id, work.id);
+    assert.equal(!!result.ownershipConflict, conflict);
+    assert.deepEqual(result.others, []);
+    assert.equal(result.reading.state, 'available');
+  }
+});
+
 test('no telemetry on sign-out, failed verification, changed identity or provider failure', async t => {
   const { deps, reads } = fixture(t);
   deps.driver.check = async () => null;

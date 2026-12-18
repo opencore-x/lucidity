@@ -57,9 +57,10 @@ function UsagePanel({ scope, settings }: { scope: string; settings: () => void }
     <div className="usage-header">
       {required && <LockKeyhole size={14} aria-label="Exclusive assignment" />}
       <strong title={title}>{title}</strong>
-      <small>{required && blocked ? 'Required' : 'In use'}</small>
+      <small>{required && (blocked || result.ownershipConflict) ? 'Required' : 'In use'}</small>
       <Refresh name={title} loading={loading} read={read} />
     </div>
+    {result.ownershipConflict && <div className="usage-status">This conversation uses a different account. Start a new conversation to use {active.label}.</div>}
     <Windows account={active} reading={reading} loading={loading} now={now} settings={settings} />
     {!!others.length && <div className="usage-others">
       <button aria-expanded={expanded} onClick={() => setExpanded(!expanded)}>

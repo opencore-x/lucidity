@@ -24,7 +24,7 @@ export async function checkAccountUsage({ connection, workbench, accountReads, c
     await writeFile(join(output, 'account-' + name + '.png'), Buffer.from((await call('Page.captureScreenshot', { clip })).data, 'base64'));
   };
   const size = (width, height, deviceScaleFactor) => call('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor, mobile: false });
-  const finish = async (index, state = 'available', others = [personal, research], required = false, active = work) => {
+  const finish = async (index, state = 'available', others = [personal, research], required = false, active = work, ownershipConflict) => {
     await until(() => accountReads.length > index);
     const req = accountReads[index];
     const { provider, id } = req.query.inspect ?? active;
@@ -32,7 +32,7 @@ export async function checkAccountUsage({ connection, workbench, accountReads, c
     if (state === 'available') reading.data = { provider, status: state, sampledAt: new Date().toISOString(),
       windows: [300, 10080].map((minutes, i) => ({ id: String(i), label: i ? 'Weekly' : '5 hours',
         usedPercent: id === 'current' ? 18 : i ? 37 : 88, windowMinutes: minutes, resetsAt: new Date(Date.now() + minutes * 30000).toISOString() })) };
-    req.finish({ active, others, required, reading });
+    req.finish({ active, others, required, reading, ownershipConflict });
   };
   await size(1240, 840, 1);
   await replaceDraft('Review the changes before committing.');
@@ -86,12 +86,20 @@ export async function checkAccountUsage({ connection, workbench, accountReads, c
   await shot('narrow');
   await close();
   await size(1000, 700, 1);
-  for (const [index, state, text] of [[5, 'available', '37% used'], [6, 'signed-out', 'Sign in to Work'], [7, 'unverified', 'Check account']]) {
+  await click(trigger);
+  await finish(5, 'available', [], true, work, true);
+  await shown('Required');
+  await shown('different account');
+  assert.equal(await evaluate(`${panel}.innerText.includes('In use') || !!${panel}.querySelector('.usage-others')`), false);
+  await shot('conflict');
+  await close();
+  for (const [index, state, text] of [[6, 'available', '37% used'], [7, 'signed-out', 'Sign in to Work'], [8, 'unverified', 'Check account']]) {
     await click(trigger);
     await finish(index, state, [], true);
     await shown(text);
     assert.equal(await evaluate(`!!${panel}.querySelector('.usage-others')`), false);
-    assert.equal(await evaluate(`${panel}.querySelectorAll('progress').length`), index === 5 ? 2 : 0);
+    await shown(state === 'available' ? 'In use' : 'Required');
+    assert.equal(await evaluate(`${panel}.querySelectorAll('progress').length`), state === 'available' ? 2 : 0);
     await shot(state);
     if (state === 'unverified') {
       await click('.usage-status button');

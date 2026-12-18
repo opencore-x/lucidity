@@ -34,10 +34,12 @@ function resolve({ store, workspaces }: Dependencies, query: AccountUsageQuery) 
   const describe = ({ id, provider, label }: ProviderAccount) =>
     ({ id, provider, label, isDefault: routing.defaults[provider] === id });
   const active = describe(selected);
+  const ownershipConflict = lock && session &&
+    (session.provider !== active.provider || (session.accountId ?? 'current') !== active.id);
   const others = lock ? [] : accounts.filter(a => !same(a, active) && !reserved(a)).map(describe);
   const target = query.inspect ?? active;
   if (![active, ...others].some(a => same(a, target))) throw new Error('Account unavailable');
-  return { active, others, required: !!lock, target: { provider: target.provider, id: target.id } };
+  return { active, others, required: !!lock, ownershipConflict, target: { provider: target.provider, id: target.id } };
 }
 
 // Never run a login or token validation prompt while inspecting usage. A fresh
@@ -63,10 +65,11 @@ export async function accountUsage(deps: Dependencies, query: AccountUsageQuery)
     return { key: identity.key, workspaceId };
   };
   const revalidate = () => {
-    const { active, others, required, target } = resolve(deps, query);
-    if (!same(initial.active, active) || !same(initial.target, target) || initial.required !== required)
+    const { active, others, required, target, ownershipConflict } = resolve(deps, query);
+    if (!same(initial.active, active) || !same(initial.target, target) || initial.required !== required ||
+        initial.ownershipConflict !== ownershipConflict)
       throw new Error('Account routing changed');
-    return { active, others, required };
+    return { active, others, required, ...(ownershipConflict && { ownershipConflict: true }) };
   };
   const finish = (reading: AccountUsageResult['reading']) =>
     AccountUsageResultSchema.parse({ ...revalidate(), reading });

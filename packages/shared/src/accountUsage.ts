@@ -20,11 +20,13 @@ export const AccountUsageResultSchema = z.object({
   active: summary,
   others: z.array(summary),
   required: z.boolean(),
+  ownershipConflict: z.literal(true).optional(),
   reading: z.discriminatedUnion('state', [
     key.extend({ state: z.literal('available'), data: AiUsageSchema }),
     key.extend({ state: z.enum(['signed-out', 'unverified', 'unavailable']) }),
   ]),
-}).strict().refine(({ active, others, required, reading }) =>
+}).strict().refine(({ active, others, required, ownershipConflict, reading }) =>
+  (!ownershipConflict || required) &&
   (!required || !others.length) &&
   [active, ...others].some(a => a.provider === reading.provider && a.id === reading.id) &&
   (reading.state !== 'available' || (reading.provider === reading.data.provider && reading.data.status === 'available')));

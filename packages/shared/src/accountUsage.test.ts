@@ -16,6 +16,8 @@ test('a required account cannot carry other profiles or signed-out readings', ()
   const active = { ...key, label: 'Work', isDefault: false };
   const result = { active, others: [], required: true, reading: { ...key, state: 'signed-out' } };
   assert.ok(AccountUsageResultSchema.safeParse(result).success);
+  assert.ok(AccountUsageResultSchema.safeParse({ ...result, ownershipConflict: true }).success);
+  assert.equal(AccountUsageResultSchema.safeParse({ ...result, required: false, ownershipConflict: true }).success, false);
   assert.equal(AccountUsageResultSchema.safeParse({ ...result, others: [active] }).success, false);
   assert.equal(AccountUsageResultSchema.safeParse({ ...result, reading: { ...result.reading, data: {} } }).success, false);
 });
