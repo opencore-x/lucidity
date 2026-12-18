@@ -1001,3 +1001,9 @@ two adjacent Markdown paragraphs and check that Reply preserves the paragraph
 break. Inspect the message before selecting to catch persistent action buttons
 that add space above every reply.
 
+With a writable iPhone Code transcript, scroll until the composer tucks away,
+then reveal it with its button and with a selected-text Reply. Check that the
+draft stays intact and that tapping an attachment or link does not reveal the
+composer. Keep transcript modifier lists stable when opening and closing voice
+mode so hosted attachments, artifact cards, and linked replies keep their views.
+

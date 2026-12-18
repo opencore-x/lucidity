@@ -1175,17 +1175,18 @@ export function ChatSurface({
   });
 
   // On compact screens, scrolling up through history slides the composer away so the transcript
-  // gets the full page. It can never get stuck hidden: tapping anywhere in the transcript brings
-  // it straight back (and opens the keyboard), and it also auto-returns whenever the
-  // bottom-anchored scroll settles back at the latest message. The session fabs stay visible at
-  // all times.
+  // gets the full page. It returns at the latest message or when the user asks to type.
   const wide = useIsLargeScreen();
   const wideRef = React.useRef(wide);
   wideRef.current = wide;
   const [hideComposer, setComposerHidden] = React.useState(false);
   const directSelection = shouldSelectCodeText(feature, readOnly);
-  const composerHidden = !directSelection && !wide && hideComposer;
-  const showComposer = React.useCallback(() => setComposerHidden(false), []);
+  const composerHidden = !wide && hideComposer && !(directSelection && voice?.open);
+  const draggedTranscript = React.useRef(false);
+  const showComposer = React.useCallback(() => {
+    draggedTranscript.current = false;
+    setComposerHidden(false);
+  }, []);
   // The session fabs slide fully off the right edge while the transcript is being actively
   // scrolled, and snap back the instant it settles. Unlike `composerHidden` this is keyed purely
   // on scroll PHASE, not on being near the bottom — so it can never get stuck hidden: any idle
@@ -1242,34 +1243,36 @@ export function ChatSurface({
         BOTTOM_RESERVE_MIN,
         fabClearance + composerHeight + BOTTOM_RESERVE_GAP
       ) + bottomInset;
-  // Focusing the composer straight from the transcript tap handler races its own re-render: the
+  // Focusing the composer straight from a reveal action races its own re-render: the
   // field still carries `disabled(true)` at that instant, and SwiftUI drops a focus on a disabled
   // TextField — which is why the keyboard only came up on some taps. Instead the tap records
   // intent, and we focus once the un-disabled props have actually reached the native view.
   const focusOnReveal = React.useRef(false);
+  const revealComposerAndFocus = React.useCallback(() => {
+    focusOnReveal.current = true;
+    showComposer();
+  }, [showComposer]);
   const replyId = (message: AskMessage) =>
     !readOnly && !editing && codeReply?.canSelect ? codeReplyMessageId(message, messages) : undefined;
-  const replyUI = React.useRef({ codeReply, editing, composerHidden, voice });
-  React.useLayoutEffect(() => { replyUI.current = { codeReply, editing, composerHidden, voice }; });
+  const replyUI = React.useRef({ codeReply, editing, composerHidden, directSelection, voice });
+  React.useLayoutEffect(() => { replyUI.current = { codeReply, editing, composerHidden, directSelection, voice }; });
   const replyToMessage = React.useCallback((message: AskMessage, id: string, selection?: string) => {
     const current = replyUI.current;
     if (current.editing || current.codeReply?.scopeKey !== codeReply?.scopeKey || !current.codeReply?.select(message, id, selection)) return;
     if (current.voice?.open) current.voice.onClose();
-    if (current.composerHidden) {
-      focusOnReveal.current = true;
-      setComposerHidden(false);
-    } else requestAnimationFrame(() => composerRef.current?.focus());
-  }, [codeReply?.scopeKey, composerRef]);
+    if (current.composerHidden || current.voice?.open) revealComposerAndFocus();
+    else requestAnimationFrame(() => composerRef.current?.focus());
+  }, [codeReply?.scopeKey, composerRef, revealComposerAndFocus]);
   const openReplySource = React.useCallback((source: ConversationSource) => {
     if (replyUI.current.codeReply?.scopeKey === codeReply?.scopeKey) replyUI.current.codeReply?.open(source);
   }, [codeReply?.scopeKey]);
 
   React.useEffect(() => {
-    if (composerHidden || !focusOnReveal.current) return;
+    if (composerHidden || voice?.open || !focusOnReveal.current) return;
     focusOnReveal.current = false;
     const raf = requestAnimationFrame(() => composerRef?.current?.focus());
     return () => cancelAnimationFrame(raf);
-  }, [composerHidden, composerRef]);
+  }, [composerHidden, composerRef, voice?.open]);
 
   // Drives the jump-to-newest fab: is the tail of the transcript on screen? Deliberately NOT
   // `composerHidden`, which a transcript tap clears while the user is still scrolled far up — the
@@ -1377,11 +1380,15 @@ export function ChatSurface({
       const remaining = geo.contentHeight - geo.containerHeight - geo.contentOffsetY;
       // The composer returns only right at the end, and only on a settled scroll.
       const nearBottom = remaining <= 48;
-      if (wideRef.current) {
+      const { directSelection, voice } = replyUI.current;
+      // A finger down can be the start of text selection. Wait for actual scrolling, and also
+      // catch a slow drag that crosses the bottom threshold and goes straight to idle.
+      const dragging = phase === 'interacting' || phase === 'decelerating';
+      const endedDrag = phase === 'idle' && draggedTranscript.current;
+      draggedTranscript.current = directSelection && !voice?.open && phase !== 'idle' && (dragging || draggedTranscript.current);
+      if (wideRef.current || (directSelection && voice?.open) || (phase === 'idle' && nearBottom)) {
         setComposerHidden(false);
-      } else if (phase === 'idle') {
-        if (nearBottom) setComposerHidden(false);
-      } else if (!nearBottom) {
+      } else if (!nearBottom && (directSelection ? dragging || endedDrag : phase !== 'idle')) {
         setComposerHidden(true);
       }
 
@@ -1452,12 +1459,10 @@ export function ChatSurface({
               padding({ horizontal: TRANSCRIPT_INSET + gutter, top: topInset + 16 }),
               scrollTargetLayout(),
               onGeometryChange(() => onReady?.()),
-              // Without this the tap only lands on the bubbles themselves — the gaps between them
-              // and the tall reserved band below the last message (what the composer floats over)
-              // are transparent and swallow the tap. A rectangle hit-shape makes the whole column
-              // tappable, so tapping *anywhere* in the transcript brings the composer back and
-              // opens the keyboard (deferred focus via `focusOnReveal`, see above).
-              ...(!directSelection || voice?.open ? [
+              // The legacy transcript accepts taps in its gaps. Keep the recognizer off the
+              // selectable transcript, including in voice mode, so text and hosted cards own
+              // their gestures and opening voice never changes this modifier list.
+              ...(!directSelection ? [
                 contentShape(shapes.rectangle()),
                 onTapGesture(() => {
                   // Voice sessions use taps outside the waveform to cancel (#316).
@@ -1465,8 +1470,7 @@ export function ChatSurface({
                     voice.onClose();
                     return;
                   }
-                  focusOnReveal.current = true;
-                  setComposerHidden(false);
+                  if (composerHidden) revealComposerAndFocus();
                 }),
               ] : []),
             ]}>
@@ -1583,10 +1587,8 @@ export function ChatSurface({
           <CodeEmptyState tip={emptyTip} scheme={scheme} topInset={topInset} gutter={gutter}
             bottomInset={readOnly ? 24 : composerHeight + liftInset + 24 + fabClearance} />
         ) : null}
-        {/* FAB row + composer, bottom-anchored so SwiftUI lifts them together above the keyboard.
-            While scrolling history the full composer slides down + fades; it's never fully gone and
-            can't get stuck hidden because tapping anywhere in the transcript brings it straight
-            back (see the `onTapGesture` above). */}
+        {/* The floating controls and composer lift together above the keyboard. Keep the
+            composer mounted when it slides away so the draft and attachments survive. */}
         {readOnly ? null : (
           <ZStack
             alignment="bottom"
@@ -1647,6 +1649,7 @@ export function ChatSurface({
                   onStop={sending && !stopInNavbar ? onStop : undefined}
                   onChangeText={onChangeText}
                   voice={voice}
+                  voiceDismissButton={directSelection}
                   role={composerRole}
                   feature={feature}
                   draftKey={draftKey}
@@ -1686,6 +1689,17 @@ export function ChatSurface({
                   animation(Animation.easeInOut({ duration: 0.22 }), fabHidden),
                 ]}>
                 <SilenceFab voiceOpen={!!voice?.open} />
+                {directSelection && voice?.open ? (
+                  <Button onPress={() => { showComposer(); voice.onClose(); }}
+                    modifiers={[buttonStyle('plain'), accessibilityLabel('Close voice mode')]}>
+                    <Image systemName="xmark" size={FAB_ICON_SIZE} color={ACCENT} modifiers={fabGlass()} />
+                  </Button>
+                ) : directSelection && composerHidden ? (
+                  <Button onPress={revealComposerAndFocus}
+                    modifiers={[buttonStyle('plain'), accessibilityLabel('Show composer')]}>
+                    <Image systemName="pencil" size={FAB_ICON_SIZE} color={ACCENT} modifiers={fabGlass()} />
+                  </Button>
+                ) : null}
                 {/* Chat only. The board is top-anchored and has no "newest" to jump to, and this
                     is where that gate belongs — it used to live on the ScrollView's modifier list,
                     which is exactly the thing that must not change shape (see the note there). */}
