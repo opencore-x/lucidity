@@ -55,6 +55,7 @@ export function QueuedMessages({ workspace, workspaces, onOpenWorkspace, onActio
   editBlocked?: boolean;
   onAction: (action: QueueAction, promptId: string) => Promise<void>;
 }) {
+  const accountBlocked = !!workspace.exclusiveAccount && workspace.exclusiveAccount.state !== 'ready';
   const queueContentId = useId();
   const [expanded, setExpanded] = useState(true);
   const [viewed, setViewed] = useState<QueuedPrompt>();
@@ -106,7 +107,7 @@ export function QueuedMessages({ workspace, workspaces, onOpenWorkspace, onActio
         <QueueButton label={workspace.queueManuallyPaused ? 'Resume queue' : 'Pause queue'}
           title={!workspace.canPauseQueue ? 'Connect to an updated computer to pause the queue.'
             : workspace.queueManuallyPaused ? 'Resume sending queued messages.' : 'Pause the queue after the current turn.'}
-          disabled={workspace.queueChecking || !workspace.canPauseQueue || !!pending || changingBatch || changingPause || workspace.queue.every(prompt => prompt.pending)}
+          disabled={workspace.queueChecking || !workspace.canPauseQueue || (accountBlocked && workspace.queueManuallyPaused) || !!pending || changingBatch || changingPause || workspace.queue.every(prompt => prompt.pending)}
           onClick={() => {
             if (busy.current) return;
             busy.current = true; setChangingPause(true);
@@ -129,7 +130,7 @@ export function QueuedMessages({ workspace, workspaces, onOpenWorkspace, onActio
       <div className="queue-message-content">{prompt.agentHandoff && <AgentMessageLabel at={prompt.at} handoff={prompt.agentHandoff} workspaces={workspaces} onOpenWorkspace={onOpenWorkspace} />}
         {prompt.delivery?.retryable && <InlineNotice className="message-delivery" text={prompt.delivery.label}
           actions={<>
-            <button disabled={!!pending || !workspace.writable} title="Retry sending this message." onClick={() => void run('retryDelivery', prompt.id)}>Try again</button>
+            <button disabled={accountBlocked || !!pending || !workspace.writable} title="Retry sending this message." onClick={() => void run('retryDelivery', prompt.id)}>Try again</button>
             <button disabled={!!pending} title="Remove this saved message from this device." onClick={() => void run('discardDelivery', prompt.id)}>Remove</button>
           </>} />}
         <div className="queue-message-preview"><QueueAttachments prompt={prompt} />
@@ -161,7 +162,7 @@ export function QueuedMessages({ workspace, workspaces, onOpenWorkspace, onActio
         </span>
         <span className="queue-send">
           <QueueButton label="Send to current turn" title={prompt.agentHandoff?.continuationOf ? 'Linked continuations run as a separate turn.' : prompt.agentHandoff?.kind === 'team-request' ? 'Approved requests run as a separate turn.' : prompt.replyTo ? 'This message will run as a separate turn with its tagged message.' : prompt.pending ? 'Waiting for the computer to receive this message.' : steerHint}
-            disabled={workspace.queueChecking || !!prompt.agentHandoff?.continuationOf || prompt.agentHandoff?.kind === 'team-request' || !!prompt.replyTo || prompt.pending || !!pending || changingBatch || changingPause || !workspace.writable || !workspace.canSteerQueued || !!workspace.reviewRequestId}
+            disabled={workspace.queueChecking || !!prompt.agentHandoff?.continuationOf || prompt.agentHandoff?.kind === 'team-request' || !!prompt.replyTo || prompt.pending || !!pending || changingBatch || changingPause || !workspace.writable || accountBlocked || !workspace.canSteerQueued || !!workspace.reviewRequestId}
             onClick={() => void run('steerQueued', prompt.id)}>
             {pending?.id === prompt.id && pending.action === 'steerQueued'
               ? <LoaderCircle size={14} className="queue-action-spinner" /> : <ArrowUp size={14} />}

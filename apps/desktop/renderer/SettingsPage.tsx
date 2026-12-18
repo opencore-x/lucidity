@@ -24,10 +24,10 @@ export function SettingsPage({ onClose, initialPage = 'appearance', diagnostics 
   const setUpdateTarget = useSoftwareUpdates()?.setSettingsTarget;
   const scrollRef = useRef<HTMLDivElement>(null), headingRef = useRef<HTMLHeadingElement>(null);
   const [page, setPage] = useState<Page>(initialPage);
-  const [computerPage, setComputerPage] = useState<ComputerPage>('models');
+  const [computerPage, setComputerPage] = useState<ComputerPage>(initialPage === 'accounts' ? 'accounts' : 'models');
   const [visitedProfile, setVisitedProfile] = useState(initialPage === 'profile');
   const [profileBusy, setProfileBusy] = useState(false);
-  const [visitedComputer, setVisitedComputer] = useState(false);
+  const [visitedComputer, setVisitedComputer] = useState(initialPage === 'accounts');
   const [pending, setPending] = useState({ dirty: false, busy: false });
   const [confirmClose, setConfirmClose] = useState(false);
   const onPendingChange = useCallback((dirty: boolean, busy: boolean) => setPending({ dirty, busy }), []);

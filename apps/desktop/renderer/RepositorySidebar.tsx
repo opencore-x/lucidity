@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { Archive, ChevronDown, ChevronRight, FolderOpen, Folders, Inbox, LoaderCircle, Megaphone, MoreHorizontal, Pencil, Plus, RefreshCw, Search, Settings2, Workflow, X } from 'lucide-react';
+import { Archive, ChevronDown, ChevronRight, FolderOpen, Folders, Inbox, LoaderCircle, LockKeyhole, Megaphone, MoreHorizontal, Pencil, Plus, RefreshCw, Search, Settings2, Workflow, X } from 'lucide-react';
 import type { Workspace } from '../src/protocol';
 import type { RepositoryPendingCount } from '@lucidity/shared';
 import { IconButton, Modal } from './ui';
@@ -135,7 +135,10 @@ export function RepositorySidebar({ workspaces, restoring, offline, selected, co
         });
         const statusSummary = !expanded ? items.filter(item => item.status !== 'idle')
           .map(item => `${worktreeName(item)}: ${sidebarStatus(item)}`).join('; ') : '';
-        return <section className="repository-group" key={id} {...reorder.containerProps(undefined, id, groupIds)}>
+        const lock = main.exclusiveAccount;
+        const restriction = lock?.label ? `${lock.label} · Codex only` : lock?.state === 'unverified' ? 'Codex account required' : undefined;
+        return <section className={`repository-group${restriction ? ' is-exclusive' : ''}`} key={id}
+          aria-label={restriction && `${name}, ${restriction}`} {...reorder.containerProps(undefined, id, groupIds)}>
           <div className={`repository-row ${creatingRepository === id ? 'is-creating' : ''}`} aria-busy={creatingRepository === id}>
             <button className={`repository-toggle ${!expanded && items.some(workspaceNeedsAttention) ? 'has-status' : ''}`}
               {...reorder.props(undefined, id, groupIds, name)}
@@ -159,6 +162,9 @@ export function RepositorySidebar({ workspaces, restoring, offline, selected, co
               aria-label={`Requests for ${name}${requestCount > 0 ? `, ${requestCount} awaiting approval` : ''}`}
               onClick={() => onRequests(main.repoId!)}><Inbox size={15} />{requestCount > 0 && <span aria-hidden="true">{requestCount > 99 ? '99+' : requestCount}</span>}</button>}
           </div>
+          {restriction && <div className="repository-lock" title={restriction}>
+            <LockKeyhole size={12} aria-hidden /><span>{restriction}</span>
+          </div>}
           {expanded && <div className="repository-worktrees">
             {displayRows.map(({ itemId, scope, siblings, delegated }) => {
               const item = byId.get(itemId)!;

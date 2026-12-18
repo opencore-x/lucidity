@@ -42,7 +42,7 @@ export function SettingsModal({ workspace, onClose, onSave, refresh = false, con
 
 function SettingsForm({ workspace, initial, onSave, onClose }: SettingsProps & { initial: Workspace }) {
   const [values, setValues] = useState({
-    provider: initial.provider,
+    provider: workspace.exclusiveAccount?.id ? 'codex' as const : initial.provider,
     permissionMode: initial.permissionMode,
     model: initial.model || 'default',
     runCommand: initial.runCommand,
@@ -106,7 +106,7 @@ function SettingsForm({ workspace, initial, onSave, onClose }: SettingsProps & {
             Agent
             <select
               value={values.provider}
-              disabled={busy}
+              disabled={busy || !!workspace.exclusiveAccount}
               onChange={(event) => {
                 const provider = event.target.value as Workspace['provider'];
                 setSelections(current => ({ ...current, [values.provider]: { model: values.model, effort: values.effort } }));

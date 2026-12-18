@@ -1,5 +1,6 @@
 /** Exercise the built renderer with the real workbench and an isolated sidebar fixture. */
 import assert from 'node:assert/strict';
+import { checkExclusiveAccount } from './exclusive-account-check.mjs';
 import { checkWorktreeActivity } from './worktree-activity-check.mjs';
 import { createServer } from 'node:http';
 import { spawn } from 'node:child_process';
@@ -34,6 +35,7 @@ let rejectNameRefresh = false;
 let interceptedDrag;
 let handoffState;
 let holdWorkspaceList;
+let providerAccounts;
 let orchestration;
 let orchestrationRows = [];
 let finishOrchestration;
@@ -146,6 +148,7 @@ const server = createServer(async (request, response) => {
       }
       const result = method === 'listDevices' ? { devices: [], newDevices: [] }
         : ['connection', 'renameDevice', 'takeControl'].includes(method) ? connection.view
+        : method === 'providerAccounts' && providerAccounts ? await providerAccounts(input)
         : method === 'setOrchestrationMode' ? workbench.snapshot
         : await workbench.call(method, input);
       // Activation can finish after the snapshot event. Both paths must carry the same roles.
@@ -244,6 +247,15 @@ try {
     await call('Input.dispatchKeyEvent', { type: 'keyUp', key, code, windowsVirtualKeyCode: vk });
   };
   assert.equal(await evaluate(`!!document.querySelector('.composer-orchestration-label')`), false, 'missing mode stays hidden');
+  orchestration = {
+    [originalWorkspace]: { orchestrationMode: 'orchestrator', canChangeOrchestration: true },
+    [sourceWorkspace.id]: { orchestrationMode: 'worker', orchestratorWorkspaceId: originalWorkspace },
+  };
+  await checkExclusiveAccount({ workbench, connection, call, evaluate, until, captureRestore, click, key,
+    bridge: handler => { providerAccounts = handler; } });
+  orchestration = undefined;
+  await workbench.refresh();
+  await until(() => evaluate("!document.querySelector('.composer-orchestration-label')"));
   orchestration = {
     [originalWorkspace]: { orchestrationMode: 'orchestrator', orchestrationPending: true, canChangeOrchestration: true },
     [sourceWorkspace.id]: { orchestrationMode: 'worker', orchestratorWorkspaceId: originalWorkspace, canChangeOrchestration: true },
