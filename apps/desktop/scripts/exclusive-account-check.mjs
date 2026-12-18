@@ -12,9 +12,25 @@ export async function checkExclusiveAccount({ workbench, connection, call, evalu
     routing: { defaults: { claude: 'current', codex: 'current' }, rules: [
       { provider: 'codex', accountId: work.id, scope: 'organization', target: 'github.com/example-owner', exclusive: true },
     ] } };
-  const response = () => ({ kind: 'provider-accounts', accounts: structuredClone(accounts) });
+  const workspaceId = workbench.snapshot.activeId;
+  const repoId = workbench.snapshot.workspaces.find(w => w.id === workspaceId).repoId;
+  let mainState = 'exclusive', workerState = 'exclusive';
+  const reads = [];
+  const response = (scopes = []) => ({ kind: 'provider-accounts', accounts: { ...structuredClone(accounts),
+    workspaceRoutes: scopes.map(scope => {
+      if (scope.repoId !== repoId) return { ...scope, state: 'unknown' };
+      const state = scope.workerId ? workerState : mainState;
+      return { ...scope, state, revision: '0', accountId: state === 'ordinary' ? undefined : work.id };
+    }),
+  } });
   let pending;
-  connection.client.request = input => input.kind === 'provider-accounts' ? pending ?? response() : request(input);
+  connection.client.request = input => {
+    if (input.kind !== 'provider-accounts') return request(input);
+    const scopes = input.command.workspaces;
+    assert.ok(scopes.length <= 32 && scopes.every(scope => Object.keys(scope).every(k => ['repoId', 'workerId'].includes(k))));
+    reads.push(scopes);
+    return pending ?? response(scopes);
+  };
   bridge(async ({ computerId, command }) => {
     assert.equal(computerId, presence.computer.id);
     if (command.action === 'list') return accounts;
@@ -26,7 +42,6 @@ export async function checkExclusiveAccount({ workbench, connection, call, evalu
   const pin = "document.querySelector('.exclusive-pin')?.textContent";
   const disabled = "document.querySelector('.send-button').disabled";
   const warning = "document.querySelector('.exclusive-warning')?.textContent";
-  const workspaceId = workbench.snapshot.activeId;
   const draft = 'Review the navigation changes.';
   const blocked = async () => {
     for (const method of ['send', 'steer', 'setQueuePaused']) {
@@ -61,8 +76,44 @@ export async function checkExclusiveAccount({ workbench, connection, call, evalu
   await captureRestore('exclusive-ready.png');
   await checkAlignment('exclusive');
 
+  // The same repo may have a linked worktree with a different origin and pin.
+  workerState = 'ordinary';
+  mainState = 'conflict';
+  work.status = 'sign-in-needed';
+  workbench.invalidateModelCatalogs();
+  await until(() => evaluate(`${warning}?.includes('Start a new conversation')`));
+  assert.equal(await evaluate(pin), 'Required: Work · Codex');
+  assert.equal(await evaluate("document.querySelector('.exclusive-warning button').textContent"), 'New worktree');
+  assert.equal(await evaluate("document.querySelector('.repository-lock').textContent"), 'Account restrictions');
+  assert.equal(await evaluate("document.querySelectorAll('.is-exclusive .workspace-account-lock').length"), 1);
+  assert.equal(workbench.snapshot.workspaces.find(w => w.repoId === repoId && w.isolated).exclusiveAccount, undefined);
+  await blocked();
+  await captureRestore('exclusive-conflict.png');
+  // Verify the recovery command without adding a worker to the shared sidebar fixture.
+  const originalCall = workbench.call.bind(workbench);
+  let requested;
+  workbench.call = (method, input) => {
+    if (method !== 'newTask') return originalCall(method, input);
+    requested = input;
+    return workbench.snapshot;
+  };
+  await click('.exclusive-warning button');
+  await until(() => requested);
+  assert.deepEqual(requested, { workspaceId });
+  delete workbench.call;
+  await click('.is-exclusive .workspace-delegated .workspace-select');
+  await until(() => evaluate("!document.querySelector('.exclusive-pin') && !!document.querySelector('.workspace-delegated .selected')"));
+  assert.ok(reads.at(-1).length === 1 && reads.at(-1)[0].workerId, 'activation rechecks only the changed scope');
+  mainState = 'exclusive';
+  workerState = 'exclusive';
+  work.status = 'signed-in';
+  await click('.is-exclusive .workspace-select');
+  await until(() => evaluate(`${pin} === 'Using Work · Codex'`));
+  assert.equal(await evaluate("document.querySelector('.composer-editor').textContent"), draft);
+  assert.deepEqual(reads.at(-1), [{ repoId }]);
+
   let release;
-  const stale = response();
+  const stale = response(reads[0]);
   pending = new Promise(resolve => { release = resolve; });
   workbench.invalidateModelCatalogs();
   assert.equal(workbench.snapshot.workspaces.find(w => w.id === workspaceId).canSend, false);
@@ -93,6 +144,11 @@ export async function checkExclusiveAccount({ workbench, connection, call, evalu
   await captureRestore('exclusive-unverified.png');
   await click('.exclusive-warning button');
   await until(() => evaluate(`${pin} === 'Using Work · Codex' && !${disabled}`));
+  mainState = 'conflict';
+  workbench.invalidateModelCatalogs();
+  await until(() => evaluate(`${warning}?.includes('Start a new conversation')`));
+  await blocked();
+  await captureRestore('exclusive-conflict-narrow.png');
   assert.equal(await evaluate("document.querySelector('.composer-editor').textContent"), draft);
   await call('Emulation.setDeviceMetricsOverride', { width: 1280, height: 800, deviceScaleFactor: 1, mobile: false });
   await click('.is-exclusive .repository-toggle');

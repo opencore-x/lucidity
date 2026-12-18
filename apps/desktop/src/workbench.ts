@@ -1,4 +1,4 @@
-import { accountLocks, exclusiveAccount, type AccountLocks } from './exclusiveAccount.js';
+import { AccountRoutes, type RouteTarget } from './exclusiveAccount.js';
 import { messageReplyNotice, type MessageReplyAvailability } from './messageReplyAvailability.js';
 import { AttachmentReadCommandSchema, AttachmentReadResultSchema, type AttachmentReadCommand, type AttachmentReadResult, type FileUploadCommand, type FileUploadReceipt, WORKTREE_UNAVAILABLE_CODE } from '@lucidity/shared';
 import { computerIssue } from './workbenchNotices.js';
@@ -71,8 +71,8 @@ type Repo = Extract<HarnessResponse, { kind: 'repos' }>['repos'][number];
 export class RemoteWorkbench {
   private identity?: string;
   private navigationGeneration = -1;
-  private locks: AccountLocks = new Map();
-  private accountRead = 0;
+  private accountRoutes = new AccountRoutes();
+  private routeTimer?: ReturnType<typeof setTimeout>;
   /** What the computer last said it supports, for messages saved while it is away. */
   private knownFeatures?: string[];
   private documentUploads = new DocumentUploads(() => this.attachmentIdentity,
@@ -165,7 +165,7 @@ export class RemoteWorkbench {
     this.unsubscribe = connection.subscribe((event) => this.receive(event));
     this.poll = setInterval(() => {
       if (!visible() || !this.online || !this.ready || !this.activeId) return;
-      void this.refreshAccounts(false);
+      void this.refreshAccounts('poll');
       const entry = this.entry(this.activeId);
       if ([...entry.runs.values()].some(run => !run.terminated)) this.background(this.refreshHistory(entry), entry);
     }, 60_000);
@@ -186,6 +186,8 @@ export class RemoteWorkbench {
   close(): void {
     this.documentUploads.clear();
     this.closed = true;
+    clearTimeout(this.routeTimer);
+    this.accountRoutes.disconnect();
     this.clearRecovery();
     this.historyPreloadQueue = [];
     this.mcp.clear();
@@ -311,7 +313,8 @@ export class RemoteWorkbench {
       for (const timer of this.deliveryTimers.values()) clearTimeout(timer);
       this.deliveryTimers.clear(); this.deliveryChecks.clear(); this.firstSends.clear(); this.deliveries.clear(); this.deliveriesLoaded = undefined;
       for (const stop of this.stops.values()) stop.finish(new Error('The signed-in account or paired computer changed.'));
-      this.accountRead++; this.locks = new Map();
+      this.accountRoutes.disconnect();
+      this.accountRoutes = new AccountRoutes();
       this.epoch++; this.identity = identity; this.knownFeatures = undefined; this.documentUploads.clear(); this.entries.clear(); this.runOwners.clear();
       this.navigationGeneration = -1;
       this.historyPreloadQueue = [];
@@ -352,11 +355,9 @@ export class RemoteWorkbench {
     }
     const hadAccounts = this.knownFeatures?.includes('provider-accounts');
     if (ready && view.presence?.runtime) this.knownFeatures = view.presence.runtime.features;
-    if (!ready) this.accountRead++;
-    else if (hadAccounts && !this.knownFeatures?.includes('provider-accounts')) {
-      this.accountRead++;
-      if (typeof this.locks === 'string' || this.locks.size) this.locks = 'unavailable';
-    } else if (restoreWorkspaces || !hadAccounts) void this.refreshAccounts();
+    if (!ready || (hadAccounts && !this.knownFeatures?.includes('provider-accounts')))
+      this.accountRoutes.disconnect(ready);
+    else if (restoreWorkspaces || !hadAccounts) void this.refreshAccounts();
     for (const delivery of this.deliveries.values()) this.scheduleDelivery(delivery, cameOnline && !isShellDelivery(delivery) ? 0 : undefined);
     this.publish();
     if (cameOnline) {
@@ -927,26 +928,44 @@ export class RemoteWorkbench {
   private mcpKey(entry: Conversation): string {
     return JSON.stringify([this.epoch, this.mcp.revision, entry.workspace.id, this.exclusive(entry)?.id ? 'codex' : this.provider(entry), entry.resume, entry.revision]);
   }
+  private routeTarget(entry: Conversation): RouteTarget {
+    const { id, repoId, workerId } = entry.workspace;
+    return { id, repoId: repoId!, workerId, revision: workerId ? '0' : entry.revision, session: entry.resume };
+  }
   private exclusive(entry: Conversation) {
-    return exclusiveAccount(this.locks, entry.workspace.repoHtmlUrl);
+    return this.accountRoutes.get(this.routeTarget(entry));
   }
   private requireAccount(entry: Conversation) {
     const lock = this.exclusive(entry);
+    if (lock?.state === 'conflict') throw new Error('This conversation cannot use the required account. Start a new conversation in a new worktree.');
     if (lock && (lock.state !== 'ready' || !this.ready))
       throw new Error('Verify the required account before sending. Your draft is kept.');
     return lock;
   }
-  private async refreshAccounts(invalidate = true) {
-    if (!this.ready || !this.knownFeatures?.includes('provider-accounts')) return;
-    const read = ++this.accountRead;
-    if (invalidate) { this.locks = 'checking'; this.publish(); }
-    let locks: AccountLocks;
-    try {
-      const result = await this.request({ id: uuidv7(), kind: 'provider-accounts', command: { action: 'list' } });
-      locks = result.kind === 'provider-accounts' ? accountLocks(result.accounts) : 'unavailable';
-    } catch { locks = 'unavailable'; }
-    if (read !== this.accountRead || this.closed) return;
-    this.locks = locks;
+  // Coalesce newly opened worktrees and history preloads. Never poll once per row.
+  private scheduleRoutes() {
+    if (!this.accountRoutes.locked || this.routeTimer || this.closed || !this.ready) return;
+    this.routeTimer = setTimeout(() => {
+      this.routeTimer = undefined;
+      void this.refreshAccounts('changed');
+    }, 32);
+  }
+  private async refreshAccounts(mode: 'reset' | 'poll' | 'changed' = 'reset') {
+    if (this.closed || !this.ready || !this.knownFeatures?.includes('provider-accounts')) return;
+    clearTimeout(this.routeTimer);
+    this.routeTimer = undefined;
+    const routes = this.accountRoutes;
+    const targets = [...this.entries.values()].map(entry => this.routeTarget(entry));
+    const reading = routes.refresh(targets, async command => {
+      const result = await this.request({ id: uuidv7(), kind: 'provider-accounts', command });
+      if (result.kind !== 'provider-accounts') throw Error('Could not read account routes.');
+      return result.accounts;
+    }, mode);
+    if (mode === 'reset') this.publish();
+    await reading;
+    if (this.closed || !this.ready || routes !== this.accountRoutes) return;
+    if (routes.locked && [...this.entries.values()].some(entry => this.exclusive(entry)?.state === 'checking'))
+      this.scheduleRoutes();
     this.publish();
   }
   invalidateModelCatalogs(): void { this.modelCatalogs.clear(); void this.refreshAccounts(); }
@@ -1105,6 +1124,8 @@ export class RemoteWorkbench {
         this.background(this.refreshHistory(fallback), fallback);
       }
     }
+    if (this.activeId && previous?.id !== this.activeId) this.accountRoutes.invalidate(this.activeId);
+    this.scheduleRoutes();
     if (generation !== undefined) this.navigationGeneration = generation;
     this.publish();
   }
@@ -1227,6 +1248,7 @@ export class RemoteWorkbench {
     entry.revision = saved.checkout?.revision;
     // An older page describes an older provider session, never the current one.
     if (!older) entry.resume = saved.checkout?.resume ?? saved.workers.find((w) => w.workerId === entry.workspace.workerId)?.resume ?? entry.resume;
+    if (this.exclusive(entry)?.state === 'checking') this.scheduleRoutes();
     if (!older) entry.legacy = saved.legacyMessages ?? [];
     for (const run of saved.runs ?? []) {
       entry.runs.set(run.requestId, mergeRun(entry.runs.get(run.requestId), run)); this.runOwners.set(run.requestId, entry);
@@ -1339,7 +1361,10 @@ export class RemoteWorkbench {
     if (!entry || !Number.isSafeInteger(frame.seq) || Number(frame.seq) < 1) return;
     const run = mergeRun(entry.runs.get(id), { requestId: id, prompt: '', frames: [frame], terminated: false });
     entry.runs.set(id, run);
-    if (typeof frame.sessionId === 'string') entry.resume = frame.sessionId;
+    if (typeof frame.sessionId === 'string' && entry.resume !== frame.sessionId) {
+      entry.resume = frame.sessionId;
+      this.scheduleRoutes();
+    }
     if (run.terminated) {
       this.stops.get(id)?.finish();
       this.connection.client?.unwatchTurn(id); this.watches.delete(id); this.scheduleHistory(entry);
@@ -1639,7 +1664,14 @@ export class RemoteWorkbench {
       const requestId = await this.send(entry, args.text.trim());
       return { requestId };
     }
-    if (method === 'activate') { this.creatingWorker = undefined; this.activeId = entry.workspace.id; entry.workspace.opened = true; this.watchActive(); this.publish(); await this.refreshHistory(entry, true); }
+    if (method === 'activate') {
+      if (this.activeId !== entry.workspace.id) {
+        this.accountRoutes.invalidate(entry.workspace.id);
+        this.scheduleRoutes();
+      }
+      this.creatingWorker = undefined; this.activeId = entry.workspace.id; entry.workspace.opened = true;
+      this.watchActive(); this.publish(); await this.refreshHistory(entry, true);
+    }
     else if (method === 'prepareImages') {
       if (this.ready && this.connection.view.presence?.readOnly === false && this.connection.view.presence.runtime?.features.includes('image-uploads'))
         await this.imageUploads.prepare(CodeRequestSchema.shape.images.parse(args.images) ?? []);

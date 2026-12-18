@@ -1693,7 +1693,8 @@ export function App({ accountId, computerId, connection, active = true, modeSwit
                       <ArrowDown size={14} aria-hidden="true" />
                     </button>
                   </div>}
-                  {ws.exclusiveAccount && <AccountRecovery key={ws.id} account={ws.exclusiveAccount}
+                  {ws.exclusiveAccount && <AccountRecovery key={JSON.stringify([ws.id, ws.exclusiveAccount.id, ws.exclusiveAccount.state])}
+                    account={ws.exclusiveAccount} creating={!!creatingRepository} onNew={() => void createWorktree(ws)}
                     computerId={computerId} offline={away || cached} onAccounts={() => setModal('accounts')} />}
                   <ComposerFrame className={dropTarget === ws.id ? 'composer-drop-target' : ''}
                     announceFootnote footnote={<><BatchChip workspace={ws} instructions={snapshot?.batchInstructions} />

@@ -1,42 +1,120 @@
-import { providerAccountTarget, type ProviderAccountRule, type ProviderAccountsView } from '@lucidity/shared';
+import type { ProviderAccountRule, ProviderAccountsView } from '@lucidity/shared';
 
 export interface ExclusiveAccount {
-  state: 'ready' | 'signed-out' | 'unverified' | 'repository-unknown' | 'checking' | 'unavailable';
+  state: 'ready' | 'signed-out' | 'unverified' | 'repository-unknown' | 'checking' | 'unavailable' | 'conflict';
   id?: string;
   label?: string;
 }
 
-// Keep login URLs, tokens, identity and other account metadata out of workspace snapshots.
-export type AccountLocks = Map<string, ExclusiveAccount> | 'checking' | 'unavailable';
+type Scope = { repoId: string; workerId?: string };
+type Route = Scope & {
+  revision?: string;
+  state: 'ordinary' | 'exclusive' | 'conflict' | 'unknown';
+  accountId?: string;
+};
+type View = Omit<ProviderAccountsView, 'workspaceRoutes'> & { exclusiveSupported?: true; workspaceRoutes?: Route[] };
 type Rule = ProviderAccountRule & { exclusive?: true };
+export type RouteTarget = Scope & { id: string; revision?: string; session?: string };
+type Reading = { target: RouteTarget; account?: ExclusiveAccount };
+type List = (command: { action: 'list'; workspaces?: Scope[] }) => Promise<View>;
 
-export function accountLocks(view: ProviderAccountsView & { exclusiveSupported?: true }): AccountLocks {
-  const locks = new Map<string, ExclusiveAccount>();
-  for (const rule of view.routing.rules as Rule[]) {
-    if (!rule.exclusive) continue;
-    if (!view.exclusiveSupported || rule.provider !== 'codex' || rule.scope !== 'organization') return 'unavailable';
-    const owner = providerAccountTarget(rule.target, 'organization');
-    if (locks.has(owner)) return 'unavailable';
-    const account = view.accounts.find(a => a.provider === 'codex' && a.id === rule.accountId);
-    const pending = view.logins.some(l => l.provider === 'codex' && l.accountId === rule.accountId && l.state === 'waiting');
-    locks.set(owner, {
-      id: account?.id, label: account?.label,
-      state: pending ? 'unverified' : account?.status === 'signed-in' ? 'ready'
-        : account?.status === 'sign-in-needed' ? 'signed-out' : 'unverified',
-    });
-  }
-  return locks;
+function matches(a: RouteTarget, b: RouteTarget) {
+  return a.revision === b.revision && a.session === b.session && a.repoId === b.repoId && a.workerId === b.workerId;
 }
 
-export function exclusiveAccount(locks: AccountLocks, url?: string): ExclusiveAccount | undefined {
-  if (typeof locks === 'string') return { state: locks };
-  if (!locks.size) return;
-  // Only use the computer's origin URL. A local folder name or repo ID is not an identity.
-  if (url?.startsWith('https://')) {
-    try {
-      const target = providerAccountTarget(url, 'repository');
-      return locks.get(target.slice(0, target.lastIndexOf('/')));
-    } catch { /* No usable origin. */ }
+function resolve(view: View, target: RouteTarget, rules: Rule[]): ExclusiveAccount | undefined {
+  const routes = view.workspaceRoutes?.filter(r => r.repoId === target.repoId && r.workerId === target.workerId);
+  const route = routes?.length === 1 ? routes[0] : undefined;
+  const unknown = { state: 'repository-unknown' } as const;
+  if (!route?.revision || route.revision !== (target.workerId ? '0' : target.revision)) return unknown;
+  if (route.state === 'ordinary' && !route.accountId) return;
+  if (route.state === 'conflict' && !route.accountId) return { state: 'conflict' };
+  if (route.state !== 'exclusive' && route.state !== 'conflict') return unknown;
+  if (!rules.some(rule => rule.accountId === route.accountId)) return unknown;
+  const account = view.accounts.find(a => a.provider === 'codex' && a.id === route.accountId);
+  if (!account) return { state: route.state === 'conflict' ? 'conflict' : 'unverified' };
+  // Match AI accounts before sending labels to the renderer or offline snapshots.
+  const label = account.source === 'current' && account.label === 'Current computer account' ? 'Personal'
+    : account.label.replace(/[\p{L}\p{N}.!#$%&'*+/=?^_\x60{|}~+-]+@([\p{L}\p{N}-]+(?:\.[\p{L}\p{N}-]+)*)/gu,
+      (email, domain: string) => `${email[0]}•••@${domain}`);
+  const pending = view.logins.some(l => l.provider === 'codex' && l.accountId === account.id && l.state === 'waiting');
+  return { id: account.id, label, state: route.state === 'conflict' ? 'conflict' : pending ? 'unverified'
+    : account.status === 'signed-in' ? 'ready' : account.status === 'sign-in-needed' ? 'signed-out' : 'unverified' };
+}
+
+/** Keep only the result for each conversation. Never send its session ID to the list endpoint. */
+export class AccountRoutes {
+  private revision = -1;
+  private generation = 0;
+  private routes?: Map<string, Reading>;
+  private paused?: 'checking' | 'unavailable';
+
+  get(target: RouteTarget): ExclusiveAccount | undefined {
+    if (this.paused) return { state: this.paused };
+    if (!this.routes) return;
+    const reading = this.routes.get(target.id);
+    return reading && matches(reading.target, target) ? reading.account : { state: 'checking' };
   }
-  return { state: 'repository-unknown' };
+
+  disconnect(unsupported = false) {
+    this.generation++;
+    if (unsupported && (this.routes || this.paused)) this.paused = 'unavailable';
+  }
+
+  get locked() { return !!this.routes && !this.paused; }
+
+  invalidate(id: string) {
+    if (this.locked && this.routes?.delete(id)) this.generation++;
+  }
+
+  async refresh(targets: RouteTarget[], list: List, mode: 'reset' | 'poll' | 'changed') {
+    const previous = this.routes;
+    let partial = mode === 'changed' && !!previous && !this.paused;
+    let todo = partial ? targets.filter(target => this.get(target)?.state === 'checking') : targets;
+    if (partial && !todo.length) return;
+    const generation = ++this.generation;
+    if (mode === 'reset') this.paused = 'checking';
+    try {
+      const next = new Map<string, Reading>();
+      let revision: number | undefined;
+      // Most computers have no locks. Their first reply covers all repositories.
+      do {
+        const batch = todo.slice(0, 32);
+        const view = await list({ action: 'list', ...(batch.length ? {
+          workspaces: batch.map(({ repoId, workerId }) => workerId ? { repoId, workerId } : { repoId }),
+        } : {}) });
+        if (generation !== this.generation) return;
+        if (view.revision < this.revision || (revision !== undefined && revision !== view.revision))
+          throw Error('Account rules changed during verification.');
+        revision = view.revision;
+        const rules = (view.routing.rules as Rule[]).filter(rule => rule.exclusive);
+        if (!rules.length) {
+          this.revision = revision;
+          this.routes = undefined;
+          this.paused = undefined;
+          return;
+        }
+        if (!view.exclusiveSupported || rules.some(r => r.provider !== 'codex' || r.scope !== 'organization'))
+          throw Error('Unsupported exclusive assignment.');
+        if (revision !== this.revision) this.paused = 'checking';
+        if (partial && revision !== this.revision) {
+          // A changed rule can affect even untouched conversations.
+          partial = false;
+          todo = targets;
+          continue;
+        }
+        for (const target of batch) next.set(target.id, { target, account: resolve(view, target, rules) });
+        todo = todo.slice(batch.length);
+      } while (todo.length);
+      if (partial) for (const target of targets) {
+        const cached = previous?.get(target.id);
+        if (!next.has(target.id) && cached && matches(cached.target, target)) next.set(target.id, cached);
+      }
+      this.revision = revision;
+      this.routes = next;
+      this.paused = undefined;
+    } catch {
+      if (generation === this.generation) this.paused = 'unavailable';
+    }
+  }
 }
