@@ -479,7 +479,7 @@ app.whenReady().then(async () => {
       apiUrl: API_URL, view: () => connection.view,
       finished: () => bringToFront(true) });
     computerSetup = new ComputerSetup({
-      setup: daemonSetup, apiUrl: API_URL, view: () => connection.view,
+      setup: daemonSetup, diagnostic, apiUrl: API_URL, view: () => connection.view,
       local: new LocalPairing(path.join(homedir(), '.lucidity'), API_URL),
       credential: () => connection.auth.credential, refresh: () => connection.refreshLocalComputer(),
     });
