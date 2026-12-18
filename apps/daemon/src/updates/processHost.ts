@@ -95,7 +95,9 @@ export class ProcessRuntimeHost implements RuntimeHost {
         // Windows otherwise kills the child when its Node parent exits. Retain
         // inherited IPC so parent loss closes admission and drains active work.
         detached: process.platform === 'win32', windowsHide: true,
-        env: { ...process.env, ...runtime.env, LUCIDITY_SUPERVISOR_TOKEN: this.token, LUCIDITY_SUPERVISOR_CAPABILITIES: '1' } };
+        // Keep the original opt-in for daemons restored during rollback.
+        env: { ...process.env, ...runtime.env, LUCIDITY_SUPERVISOR_TOKEN: this.token,
+          LUCIDITY_SUPERVISOR_CAPABILITIES: '1', LUCIDITY_SUPERVISOR_EXPANDED_FEATURES: '1' } };
       child = fork(runtime.entry, [], options);
     } catch (error) {
       this.state = 'stopped';

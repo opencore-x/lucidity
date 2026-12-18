@@ -5,7 +5,9 @@ import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { fileURLToPath } from 'node:url';
 import { fork, type ChildProcess } from 'node:child_process';
+import { randomUUID } from 'node:crypto';
 import { WorkAdmission } from './admission.js';
+import { ControlReplySchema } from './processControl.js';
 import { ProcessRuntimeHost } from './processHost.js';
 import { DaemonLease } from '../daemonLease.js';
 import { UpdateJournal } from './journal.js';
@@ -196,13 +198,31 @@ test('parent disconnect during managed startup waits for initialization and clos
   } finally { if (child.exitCode === null) child.kill('SIGKILL'); }
 }));
 
+test('the supervisor validates unnormalized readiness from earlier daemons without losing late features', () => {
+  const reply = { protocol: 1, token: randomUUID(), version: '0.16.0', event: 'ready', computerId: 'fixture-computer' };
+  const features = [...Array.from({ length: 256 }, (_, i) => `future-${i}`), 'shell-commands', 'shell-receipts'];
+  assert.deepEqual(ControlReplySchema.parse({ ...reply, features: ['future-0', ...features] }).features, features);
+  assert.equal(ControlReplySchema.safeParse({ ...reply, features: [...features, 'x'.repeat(81)] }).success, false);
+  assert.equal(ControlReplySchema.safeParse({ ...reply, features: Array(256).fill('x'.repeat(80)) }).success, false);
+});
+
 test('authenticated child readiness carries actual capability and computer identity only for the live process', () => fixture(async host => {
   assert.equal(host.capabilities, undefined);
   await host.start('0.10.0');
   assert.deepEqual(host.capabilities, { computerId: 'fixture-computer', features: ['shell-commands', 'shell-receipts'] });
   await host.stop();
   assert.equal(host.capabilities, undefined);
-}, { TEST_CAPABILITIES: '1' }));
+}, { TEST_CAPABILITIES: JSON.stringify(['shell-commands', 'shell-receipts']) }));
+
+for (const evidence of [['shell-commands'], ['shell-commands', 'shell-receipts']]) {
+  test(`legacy supervisor receives only verified Doctor evidence (${evidence.length} features)`, () => fixture(async host => {
+    await host.start('0.16.0');
+    assert.deepEqual(host.capabilities, { computerId: 'fixture-computer', features: evidence });
+    await host.stop();
+  }, { TEST_LEGACY_SUPERVISOR: '1', TEST_CAPABILITIES: JSON.stringify([
+    ...Array.from({ length: 256 }, (_, i) => `future-${i}`), ...evidence,
+  ]) }));
+}
 
 test('failed launch reservation never forks a daemon', () => fixture(async (host, trace, directory) => {
   const db = new DatabaseSync(join(directory, 'journal', 'updates.sqlite'));
