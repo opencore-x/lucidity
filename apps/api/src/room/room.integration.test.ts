@@ -74,11 +74,11 @@ after(() => {
 function connect(
   role: 'phone' | 'daemon',
   userId: string,
-  device?: { id: string; takeover?: boolean; observe?: boolean; explicitControl?: boolean; automaticControl?: boolean; routed?: boolean; name?: string; kind?: string; localComputerId?: string },
+  device?: { id: string; takeover?: boolean; observe?: boolean; explicitControl?: boolean; automaticControl?: boolean; routed?: boolean; expanded?: boolean; name?: string; kind?: string; localComputerId?: string },
   key?: string,
 ) {
   const q = device
-    ? `&device=${device.id}${device.routed ? "&registration=routed" : ""}${device.takeover ? '&takeover=1' : ''}${device.observe ? '&observe=1' : ''}${device.explicitControl ? '&control=explicit' : ''}${device.automaticControl ? '&control=automatic' : ''}${device.name ? `&deviceName=${encodeURIComponent(device.name)}&deviceKind=${device.kind}` : ''}`
+    ? `&device=${device.id}${device.routed ? '&registration=routed' : ''}${device.expanded ? '&features=expanded' : ''}${device.takeover ? '&takeover=1' : ''}${device.observe ? '&observe=1' : ''}${device.explicitControl ? '&control=explicit' : ''}${device.automaticControl ? '&control=automatic' : ''}${device.name ? `&deviceName=${encodeURIComponent(device.name)}&deviceKind=${device.kind}` : ''}`
     : '';
   const ws = new WebSocket(
     `ws://127.0.0.1:${port}/api/room?role=${role}&userId=${userId}${q}${device?.localComputerId ? `&localComputerId=${encodeURIComponent(device.localComputerId)}` : ''}`,
@@ -191,20 +191,26 @@ test('oversized daemon announcements keep legacy presence valid and automatic co
   const phone = connect('phone', user, { id: 'phone', automaticControl: true });
   t.after(() => { daemon.ws.terminate(); phone.ws.terminate(); });
   await Promise.all([daemon.open, phone.open]);
-  const olderFeatures = Array.from({ length: 64 }, (_, index) => `feature-${index}`);
-  const health = { auth: 'authenticated', allowance: 'unknown' };
-  daemon.ws.send(JSON.stringify({ type: 'computer_hello', id: 'computer', name: 'Mac', runtime: {
-    protocol: 1, features: ['account-usage', ...olderFeatures, 'attachment-peer', 'desktop-navigation'],
-    permissions: ['coding'], providers: { claude: health, codex: health },
-    defaults: { chat: 'claude', code: 'claude' },
-  } }));
-  const presence = () => phone.inbox.map(raw => JSON.parse(raw)).filter(frame => frame.type === 'presence').at(-1);
-  await waitFor(() => presence()?.computer?.id === 'computer' && !!presence()?.runtime);
-  const parsed = ComputerPresenceSchema.parse(presence());
-  assert.deepEqual(parsed.runtime?.features, olderFeatures);
-  const request = { id: uuidv7(), kind: 'workspaces', command: { action: 'list' } };
-  phone.ws.send(JSON.stringify({ type: 'client_command', computerId: 'computer', request }));
-  await waitFor(() => daemon.inbox.some(raw => JSON.parse(raw).id === request.id));
+  const modern = connect('phone', user, { id: 'desktop', automaticControl: true, expanded: true });
+  t.after(() => modern.ws.terminate());
+  await modern.open;
+  const presence = (peer: typeof phone) => peer.inbox.map(raw => JSON.parse(raw)).filter(frame => frame.type === 'presence').at(-1);
+  // Escaped names also cross the old 32 KiB control-frame parsing threshold.
+  const future = Array.from({ length: 256 }, (_, i) => 'future-' + i + '\u0001'.repeat(24));
+  const olderFeatures = ['ask', 'code', 'workspaces', 'setConfig'];
+  const features = ['account-usage', ...future, ...olderFeatures, 'attachment-peer', 'desktop-navigation'];
+  for (const advertised of [olderFeatures, features, olderFeatures]) {
+    daemon.ws.send(JSON.stringify(registration('computer', advertised)));
+    await waitFor(() => presence(modern)?.runtime?.features.length === advertised.length &&
+      presence(phone)?.computer?.id === 'computer' && !!presence(phone)?.runtime);
+    assert.deepEqual(ComputerPresenceSchema.parse(presence(modern)).runtime?.features, advertised);
+    assert.deepEqual(ComputerPresenceSchema.parse(presence(phone)).runtime?.features, olderFeatures);
+    for (const peer of [phone, modern]) {
+      const request = { id: uuidv7(), kind: 'workspaces', command: { action: 'list' } };
+      peer.ws.send(JSON.stringify({ type: 'client_command', computerId: 'computer', request }));
+      await waitFor(() => daemon.inbox.some(raw => JSON.parse(raw).id === request.id));
+    }
+  }
 });
 
 test('automatic clients share live output and act on the first click without reconnecting', async t => {

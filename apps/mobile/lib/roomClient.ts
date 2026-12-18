@@ -2324,7 +2324,7 @@ export class LucidRoomClient {
  *  in a loop — #221). Omit it and the relay falls back to plain last-writer-wins. */
 export function roomWsUrl(apiUrl: string, deviceId?: string, releaseId?: string | null, profile?: import('@lucidity/shared').ControlDeviceProfile): string {
   const base = apiUrl.replace(/\/+$/, '').replace(/^http/, 'ws');
-  return `${base}/api/room?role=phone&observe=1&control=automatic${deviceId ? `&device=${encodeURIComponent(deviceId)}` : ''}${releaseId ? `&release=${encodeURIComponent(releaseId)}` : ''}${profile ? `&deviceName=${encodeURIComponent(profile.name)}&deviceKind=${profile.kind}` : ''}`;
+  return `${base}/api/room?role=phone&observe=1&control=automatic&features=expanded${deviceId ? `&device=${encodeURIComponent(deviceId)}` : ''}${releaseId ? `&release=${encodeURIComponent(releaseId)}` : ''}${profile ? `&deviceName=${encodeURIComponent(profile.name)}&deviceKind=${profile.kind}` : ''}`;
 }
 
 // The live room client, published by LucidProvider so screens mounted OUTSIDE the
