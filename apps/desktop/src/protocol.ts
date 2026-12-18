@@ -91,6 +91,10 @@ export interface QueuedPrompt {
 export interface Workspace {
   planRevision?: number;
   id: string;
+  orchestrationMode?: 'orchestrator' | 'direct' | 'worker';
+  orchestrationPending?: boolean;
+  orchestratorWorkspaceId?: string;
+  canChangeOrchestration?: boolean;
   mcpScope?: string;
   mcp?: import('./mcpInventory.js').McpInventoryState;
   conversationRevision?: string;
@@ -314,6 +318,7 @@ export interface Requests extends ChatRequests, TaskRequests, NotesRequests, Com
   newTask: { input: { workspaceId: string }; output: Snapshot };
   archiveWorkspace: { input: { workspaceId: string }; output: Snapshot };
   renameWorkspace: { input: { workspaceId: string; title: string }; output: Snapshot };
+  setOrchestrationMode: { input: { workspaceId: string; mode: 'direct' | 'orchestrator' }; output: Snapshot };
   refreshWorkspaceName: { input: { workspaceId: string }; output: Snapshot };
   files: { input: { workspaceId: string }; output: FileIndex };
   read: { input: { workspaceId: string; path: string }; output: FileContent };

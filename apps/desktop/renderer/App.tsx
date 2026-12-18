@@ -87,6 +87,7 @@ import { ComposerFrame } from './ComposerFrame';
 import { useChatColumn } from './useChatColumn';
 import { ComposerModel } from './ComposerModel';
 import { ComposerMcp } from './ComposerMcp';
+import { ComposerOrchestration } from './ComposerOrchestration';
 import { ComposerUsage } from './ComposerUsage';
 import { Problems, useProblems } from './Problems';
 import { IconButton, Modal } from './ui';
@@ -377,6 +378,7 @@ export function App({ accountId, computerId, connection, active = true, modeSwit
     { workspaceId: string; refresh: boolean } | 'appearance' | 'devices' | 'repositories' | null
   >(null);
   const [busy, setBusy] = useState(false);
+  const [changingOrchestration, setChangingOrchestration] = useState<string>();
   const [creatingRepository, setCreatingRepository] = useState<string>();
   const creatingWorktree = useRef(false);
   const archivingWorktrees = useRef(new Set<string>());
@@ -911,8 +913,17 @@ export function App({ accountId, computerId, connection, active = true, modeSwit
       setPreparingImages(current => ({ ...current, [id]: false }));
     }
   }
+  async function changeOrchestrationMode(mode: 'direct' | 'orchestrator') {
+    if (!wsId || away || cached || busy || changingOrchestration || !ws.canChangeOrchestration) return;
+    setChangingOrchestration(wsId);
+    try {
+      await act(async () => setSnapshot(await api.request('setOrchestrationMode', { workspaceId: wsId, mode })));
+    } finally {
+      setChangingOrchestration(undefined);
+    }
+  }
   async function send(steer = false) {
-    if (!wsId || busy || sending.current || editingQueue.current === wsId || preparing.current.has(wsId) || !canCompose) return;
+    if (!wsId || busy || sending.current || changingOrchestration === wsId || editingQueue.current === wsId || preparing.current.has(wsId) || !canCompose) return;
     const id = wsId;
     const draft = ui.drafts[id] || '';
     const tag = ui.messageTags[id];
@@ -1742,39 +1753,45 @@ export function App({ accountId, computerId, connection, active = true, modeSwit
                         }}
                         onSend={steer => void send(steer && !!ws.hasActiveTurn)} onError={setError}
                       />
-                      <div className="composer-actions">
+                      <div className={`composer-actions${ws.orchestrationMode ? ' has-orchestration' : ''}`}>
                         <ComposerModel workspace={ws} onClick={() => setModal({ workspaceId: ws.id, refresh: false })} />
                         {active && <ComposerMcp key={`${ws.id}:${ws.provider}`} workspaceId={ws.id} provider={ws.provider} scope={ws.mcpScope} inventory={ws.mcp} />}
                         {active && snapshot?.usage && <ComposerUsage key={`${ws.id}:${snapshot.usage.scope}`} usage={snapshot.usage} />}
                         <div className="spacer" />
-                        {ws.hasActiveTurn && (
-                          <IconButton
-                            label={ws.stopping ? 'Stopping…' : 'Stop agent'}
-                            disabled={!ws.writable || ws.stopping}
-                            onClick={() =>
-                              void act(async () =>
-                                setSnapshot(
-                                  await api.request('stop', {
-                                    workspaceId: ws.id,
-                                  }),
-                                ),
-                              )
+                        <div className="composer-send-actions">
+                          {ws.hasActiveTurn && (
+                            <IconButton
+                              label={ws.stopping ? 'Stopping…' : 'Stop agent'}
+                              disabled={!ws.writable || ws.stopping}
+                              onClick={() =>
+                                void act(async () =>
+                                  setSnapshot(
+                                    await api.request('stop', {
+                                      workspaceId: ws.id,
+                                    }),
+                                  ),
+                                )
+                              }
+                            >
+                              <Square size={14} />
+                            </IconButton>
+                          )}
+                          {ws.orchestrationMode && <ComposerOrchestration key={ws.id}
+                            mode={ws.orchestrationMode} canChange={ws.canChangeOrchestration}
+                            disabled={away || cached || busy || !!changingOrchestration} saving={changingOrchestration === ws.id}
+                            onChange={mode => void changeOrchestrationMode(mode)} />}
+                          <button
+                            className="send-button"
+                            title={shellDraft ? 'Run command · Enter' : working ? `Queue follow-up · Enter${ws.hasActiveTurn && !ui.messageTags[ws.id] ? ` · ${api.platform === 'darwin' ? '⌘' : 'Ctrl+'}Enter to steer` : ''}` : 'Send message · Enter'}
+                            aria-label={
+                              shellDraft ? 'Run command' : working ? 'Queue follow-up' : 'Send message'
                             }
+                            disabled={busy || changingOrchestration === ws.id || editingQueueWorkspace === ws.id || preparingImages[ws.id] || !canCompose || (!!ui.messageTags[ws.id] && (!ui.messageTags[ws.id]?.source || ws.messageReplyAvailability !== 'available')) || (!(ui.drafts[ws.id] || '').trim() && !images[ws.id]?.length)}
+                            onClick={() => void send()}
                           >
-                            <Square size={14} />
-                          </IconButton>
-                        )}
-                        <button
-                          className="send-button"
-                          title={shellDraft ? 'Run command · Enter' : working ? `Queue follow-up · Enter${ws.hasActiveTurn && !ui.messageTags[ws.id] ? ` · ${api.platform === 'darwin' ? '⌘' : 'Ctrl+'}Enter to steer` : ''}` : 'Send message · Enter'}
-                          aria-label={
-                            shellDraft ? 'Run command' : working ? 'Queue follow-up' : 'Send message'
-                          }
-                          disabled={busy || editingQueueWorkspace === ws.id || preparingImages[ws.id] || !canCompose || (!!ui.messageTags[ws.id] && (!ui.messageTags[ws.id]?.source || ws.messageReplyAvailability !== 'available')) || (!(ui.drafts[ws.id] || '').trim() && !images[ws.id]?.length)}
-                          onClick={() => void send()}
-                        >
-                          <ArrowUp size={17} />
-                        </button>
+                            <ArrowUp size={17} />
+                          </button>
+                        </div>
                       </div>
                   </ComposerFrame>
                 </div>

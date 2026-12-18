@@ -143,6 +143,7 @@ const rendererMethods = new Set([
   'newTask',
   'archiveWorkspace',
   'renameWorkspace',
+  'setOrchestrationMode',
   'refreshWorkspaceName',
   'conversationOverview',
   'updateWorktreePlan',
