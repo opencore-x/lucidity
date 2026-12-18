@@ -12,7 +12,23 @@
   color: #a8dfbf;
   font-weight: 500;
 }
-.repository-lock { padding: 0 8px 5px; padding-inline-start: calc(var(--workspace-inset) + 1px); font-size: 11px; }
+.is-exclusive > .repository-row { container-type: inline-size; }
+.is-exclusive > .repository-row > .repository-toggle {
+  flex-wrap: wrap;
+  row-gap: 5px;
+}
+.is-exclusive > .repository-row > :is(.sidebar-row-actions, .repository-inbox-button) {
+  align-self: start;
+  margin-block-start: 2px;
+}
+/* A wrapped badge can use the space below the first-line action buttons. */
+.repository-lock { flex: none; max-width: calc(100cqi - 10px); font-size: 11px; }
+@media (hover: hover) {
+  .is-exclusive > .repository-row:is(:hover, :has(:focus-visible), .is-creating) > .repository-toggle {
+    grid-column-end: 2;
+  }
+  .is-exclusive > .repository-row:is(:hover, :has(:focus-visible), .is-creating)::after { content: none; }
+}
 .repository-lock > svg, .exclusive-pin > svg { flex: none; }
 .repository-lock > span, .exclusive-pin > span {
   overflow: hidden;

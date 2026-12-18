@@ -278,7 +278,7 @@ try {
     await call('Emulation.setTouchEmulationEnabled', { enabled: false });
     await call('Emulation.setDeviceMetricsOverride', { width: 1280, height: 800, deviceScaleFactor: 1, mobile: false });
   };
-  await checkExclusiveAccount({ workbench, connection, call, evaluate, until, captureRestore, click, key, checkAlignment,
+  await checkExclusiveAccount({ workbench, connection, call, evaluate, until, captureRestore, click, hover, key, checkAlignment,
     bridge: handler => { providerAccounts = handler; } });
   orchestration = undefined;
   await workbench.refresh();

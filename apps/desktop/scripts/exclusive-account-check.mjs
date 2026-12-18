@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 
 /** A paired computer with an organization lock and a different default provider. */
-export async function checkExclusiveAccount({ workbench, connection, call, evaluate, until, captureRestore, click, key, checkAlignment, bridge }) {
+export async function checkExclusiveAccount({ workbench, connection, call, evaluate, until, captureRestore, click, hover, key, checkAlignment, bridge }) {
   const { presence } = connection.view;
   const health = { auth: 'authenticated', allowance: 'unknown' };
   presence.runtime = { protocol: 1, features: ['provider-accounts', 'code', 'models', 'steer'], permissions: ['coding'],
@@ -74,6 +74,7 @@ export async function checkExclusiveAccount({ workbench, connection, call, evalu
   await call('Input.insertText', { text: draft });
   await until(() => evaluate(`!${disabled}`));
   await captureRestore('exclusive-ready.png');
+  await checkExclusiveHeader({ call, evaluate, until, captureRestore, click, hover, key });
   await checkAlignment('exclusive');
 
   // The same repo may have a linked worktree with a different origin and pin.
@@ -164,4 +165,76 @@ export async function checkExclusiveAccount({ workbench, connection, call, evalu
   connection.client.request = request;
   bridge(undefined);
   console.log('PASS: exclusive Main and worker group, collapsed label, stale reads, blocked drafts, account check and recovery.');
+}
+
+async function checkExclusiveHeader({ call, evaluate, until, captureRestore, click, hover, key }) {
+  const toggle = '.is-exclusive .repository-toggle';
+  const action = '.is-exclusive .repository-row [aria-label="New worktree in lucidity"]';
+  const layout = () => evaluate(`(() => {
+    const button = document.querySelector('${toggle}');
+    const name = button.querySelector('.repository-name');
+    const lock = button.querySelector('.repository-lock');
+    const text = lock.querySelector('span');
+    const icon = lock.querySelector('svg').getBoundingClientRect();
+    const [label, badge, bounds] = [name, lock, button].map(element => element.getBoundingClientRect());
+    const controls = button.nextElementSibling;
+    const actions = controls.getBoundingClientRect();
+    const style = getComputedStyle(button);
+    return { inline: Math.abs((label.top + label.bottom) - (badge.top + badge.bottom)) < 2,
+      after: badge.left - label.right, trailing: bounds.right - parseFloat(style.paddingRight) - badge.right,
+      leading: badge.left - bounds.left - parseFloat(style.paddingLeft),
+      iconGap: text.getBoundingClientRect().left - icon.right, textClipped: text.scrollWidth > text.clientWidth,
+      clearOfActions: badge.right <= actions.left || badge.top >= actions.bottom,
+      nameClipped: name.scrollWidth > name.clientWidth, controls: getComputedStyle(controls).opacity };
+  })()`);
+  for (const [width, height, scale] of [[1280, 800, 1], [620, 650, 1.3]]) {
+    await call('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: scale, mobile: false });
+    await hover('.composer-editor');
+    const idle = await layout();
+    assert.equal(idle.controls, '0');
+    assert.ok(idle.iconGap > 0 && !idle.textClipped);
+    assert.equal(idle.inline, width === 1280);
+    if (idle.inline) {
+      assert.ok(idle.after > 0, 'the label follows the repository name');
+      assert.ok(Math.abs(idle.trailing) < 1, 'the inline label reaches the trailing edge');
+    } else assert.ok(Math.abs(idle.leading) < 1, 'the wrapped label begins on the left');
+    await captureRestore(`exclusive-header-idle-${width}.png`);
+
+    await hover(action);
+    await until(async () => (await layout()).controls === '1');
+    const hovered = await layout();
+    assert.ok(hovered.iconGap > 0 && !hovered.textClipped && hovered.clearOfActions, JSON.stringify({ width, hovered }));
+    assert.ok(await evaluate(`(() => {
+      const button = document.querySelector(${JSON.stringify(action)});
+      const {x, y, width, height} = button.getBoundingClientRect();
+      return !button.disabled && document.elementFromPoint(x + width / 2, y + height / 2)?.closest('button') === button;
+    })()`), 'the repository action remains clickable on hover');
+    await captureRestore(`exclusive-header-hover-${width}.png`);
+    await hover('.composer-editor');
+    await key('Tab', 'Tab', 9);
+    await evaluate(`document.querySelector('${toggle}').focus()`);
+    assert.deepEqual(await layout(), hovered, 'keyboard focus reveals the same layout as hover');
+    await key('Tab', 'Tab', 9);
+    assert.equal(await evaluate("document.activeElement.getAttribute('aria-label')"), 'Close lucidity');
+    await click('.composer-editor');
+    await call('Emulation.setTouchEmulationEnabled', { enabled: true });
+    await until(() => evaluate("matchMedia('(hover: none)').matches"));
+    const touch = await layout();
+    assert.equal(touch.controls, '1');
+    assert.ok(touch.iconGap > 0 && !touch.textClipped && touch.clearOfActions, JSON.stringify({ width, touch }));
+    await call('Emulation.setTouchEmulationEnabled', { enabled: false });
+    await until(() => evaluate("matchMedia('(hover: hover)').matches"));
+  }
+  const originalName = await evaluate(`(() => {
+    const name = document.querySelector('${toggle} .repository-name');
+    const original = name.textContent;
+    name.firstChild.data = 'a-very-long-repository-name-without-any-breaks'.repeat(3);
+    return original;
+  })()`);
+  const long = await layout();
+  assert.ok(!long.inline && long.nameClipped && !long.textClipped, 'a very long name truncates above an intact lock label');
+  await evaluate(`document.querySelector('${toggle} .repository-name').firstChild.data = ${JSON.stringify(originalName)}`);
+  assert.equal(await evaluate("document.querySelector('.is-exclusive').getAttribute('aria-label')"), 'lucidity, Work · Codex only');
+  assert.equal(await evaluate("document.querySelector('.repository-lock').getAttribute('aria-hidden')"), 'true');
+  await call('Emulation.setDeviceMetricsOverride', { width: 1280, height: 800, deviceScaleFactor: 1, mobile: false });
 }
