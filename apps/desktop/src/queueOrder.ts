@@ -17,13 +17,20 @@ export function confirmedOrder(queue: readonly QueuedPrompt[]): string[] | undef
   if (new Set(ids).size === ids.length) return ids;
 }
 
+// Ordinary linked replies move by waiting ID like human prompts. An approved
+// team request must keep its position, so it blocks the whole permutation.
+export function movableOrder(queue: readonly QueuedPrompt[]) {
+  if (queue.length < 2 || queue.some(row => row.agentHandoff?.kind === 'team-request')) return;
+  return confirmedOrder(queue);
+}
+
 export function sameOrder(actual: readonly string[] | undefined, expected: unknown): boolean {
   return !!actual && Array.isArray(expected) && actual.length === expected.length &&
     actual.every((id, index) => id === expected[index]);
 }
 
 export function validateMove(queue: readonly QueuedPrompt[], input: Record<string, unknown>) {
-  const expectedOrder = confirmedOrder(queue);
+  const expectedOrder = movableOrder(queue);
   const { targetId, beforeId } = input;
   if (!expectedOrder || !sameOrder(expectedOrder, input.expectedOrder) ||
       typeof targetId !== 'string' || !expectedOrder.includes(targetId))
