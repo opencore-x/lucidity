@@ -160,6 +160,27 @@ test('agent webhook setup uses the hosted API and keeps signing secrets out of t
   ]);
 });
 
+test('orchestration mode scopes automatic delegation and leaves explicit lifecycle controls alone', hangGuard, async t => {
+  for (const orchestrationMode of ['orchestrator', 'direct', 'worker']) {
+    const { client } = await connect(t, { daemonConfig: 'fixture', worktrees: true, agentSourceId: 'a'.repeat(64), orchestrationMode });
+    const tools = (await client.listTools()).tools;
+    const tool = (name: string) => tools.find(item => item.name === name);
+    for (const name of ['list_agents', 'list_queued_messages', 'read_agent_message']) assert.ok(tool(name));
+    assert.match(tool('manage_worktree')!.description!, /Only when the user explicitly asks/);
+    assert.equal(!!tool('checkpoint_worker'), orchestrationMode === 'orchestrator');
+    assert.equal(!!tool('send_agent_message'), orchestrationMode !== 'direct');
+    if (orchestrationMode === 'direct') assert.doesNotMatch(tool('create_worktree')!.description!, /send_agent_message/);
+    for (const name of ['create_worktree', 'send_agent_message']) {
+      if (name === 'send_agent_message' && orchestrationMode === 'direct') continue;
+      const description = tool(name)!.description!;
+      if (orchestrationMode === 'orchestrator') {
+        assert.match(description, /automatically .*independent, authorized work in the same repository/);
+        assert.match(description, /owner overrides and normal safeguards/);
+      } else assert.match(description, /the user asks/);
+    }
+  }
+});
+
 test('agent tools expose bounded inputs and one payload through real MCP stdio', hangGuard, async t => {
   const root = mkdtempSync(join(tmpdir(), 'agent-stdio-'));
   const sourceId = 'a'.repeat(64), targetId = 'b'.repeat(64);

@@ -40,10 +40,13 @@ export function registerWorktreeTools(server: McpServer) {
       }
     });
   server.tool('create_worktree',
-    'When the user asks to create or delegate work in a new Lucidity worktree, create one in a configured repository using its normal base and setup. ' +
+    (process.env.LUCIDITY_ORCHESTRATION_MODE === 'orchestrator'
+      ? 'You may automatically create a worker for independent, authorized work in the same repository. Respect owner overrides and normal safeguards. Other creation requires an explicit request. '
+      : 'When the user asks to create or delegate work in a new Lucidity worktree, create one in a configured repository using its normal base and setup. ') +
     'Use nextWorkerId from get_worktrees as worker_id. Reuse that ID and identical input after a timeout, never create a replacement blindly. ' +
     'Omit title for the next automatic Worktree number. Creation and setup may still be running; inspect get_worktrees with this worker_id, and list_agents. ' +
-    'Once listed, send_agent_message can start its first conversation. This tool does not send a prompt, change repository settings or start an agent.',
+    (process.env.LUCIDITY_ORCHESTRATION_MODE === 'direct' ? '' : 'Once listed, send_agent_message can start its first conversation. ') +
+    'This tool does not send a prompt, change repository settings or start an agent.',
     { repo_id: z.string().min(1).max(300), worker_id: z.string().uuid().regex(/^[a-f0-9]{8}-[a-f0-9]{4}-7[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/i),
       title: z.string().trim().min(1).max(120).optional() },
     { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: true },
