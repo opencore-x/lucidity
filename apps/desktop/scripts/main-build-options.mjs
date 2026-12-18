@@ -8,6 +8,8 @@ export function mainBuildOptions() {
   const [manifestSha256, archiveSha256] = seal?.split(':') ?? [];
   return {
     absWorkingDir: fileURLToPath(new URL('..', import.meta.url)),
+    // Both the watched compiler and the production bundle follow shared source after a pull.
+    tsconfig: 'tsconfig.json',
     entryPoints: ['src/main.ts', 'src/preload.ts'],
     bundle: true,
     minify: Boolean(release),
