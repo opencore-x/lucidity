@@ -113,6 +113,11 @@ export function createDeckDesigner(deps: {
         return 'Saved the taste and design guidance with this automation. Future runs will use it.';
       }
       const root = repo(run.input.repoId).root;
+      // A job can be saved again for another origin while this draft awaits review.
+      if (deps.policy?.active()) {
+        const origin = deps.store.runtime.get<string>('automation-run-origin', run.id);
+        deps.policy.check(root, origin, { provider: run.input.provider });
+      }
       if (JSON.stringify(readGuidance(root)) !== JSON.stringify(run.guidance))
         throw new Error(
           'The repo guidance changed since this draft. Run the taste review again to incorporate those edits.',
