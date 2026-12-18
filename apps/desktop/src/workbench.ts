@@ -5,7 +5,7 @@ import { computerIssue } from './workbenchNotices.js';
 import { settleLostReply } from './lostReply.js';
 import { CONTROL_UNAVAILABLE_MESSAGE } from './errorText.js';
 import { uuidv7 } from 'uuidv7';
-import { AccountUsageQuerySchema, AccountUsageResultSchema, DesktopNavigationSchema } from '@lucidity/shared';
+import { AccountUsageQuerySchema, AccountUsageResultSchema, DesktopNavigationSchema, parseAgentCommand } from '@lucidity/shared';
 import { createHash } from 'node:crypto';
 import { computerAvailability, sessionProvider, sessionPreferences, CodeRequestSchema, ControlResponseSchema, WorkspaceModelPreferencesSchema, WorkspaceSnapshotSchema, WorkspaceIOCommandSchema, WORKSPACE_IO_READ_ACTIONS, ShellCommandSchema, ShellReceiptSchema, DOCTOR_SHELL_FEATURES, type DoctorRequest, type DoctorProgress,
   type HarnessRequestInput, type HarnessResponse, type WorkspaceCommand,
@@ -1593,7 +1593,7 @@ export class RemoteWorkbench {
     }
     const uploadedImages = !queue && images && supports('image-uploads') ? this.imageUploads.ready(images) : undefined;
     if (this.requireAccount(entry)?.id !== lock?.id) throw new Error('The required account changed. Check it before sending.');
-    const fastMode = this.checkedFastMode(entry, fastInput);
+    const fastMode = parseAgentCommand(text) ? undefined : this.checkedFastMode(entry, fastInput);
     const request: HarnessRequestInput = { id, kind: 'code', stream: true, repoId: entry.workspace.repoId!,
       ...(fastMode ? { fastMode } : {}),
       workerId: entry.workspace.workerId, mode: entry.workspace.mode, prompt: text, images: uploadedImages ? undefined : images, uploadedImages, files,
