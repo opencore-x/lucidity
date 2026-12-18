@@ -146,9 +146,11 @@ const server = createServer(async (request, response) => {
       }
       const result = method === 'listDevices' ? { devices: [], newDevices: [] }
         : ['connection', 'renameDevice', 'takeControl'].includes(method) ? connection.view
-        : method === 'setOrchestrationMode' ? withOrchestration(workbench.snapshot)
+        : method === 'setOrchestrationMode' ? workbench.snapshot
         : await workbench.call(method, input);
-      response.setHeader('Content-Type', 'application/json'); response.end(JSON.stringify(result)); return;
+      // Activation can finish after the snapshot event. Both paths must carry the same roles.
+      const answer = Array.isArray(result?.workspaces) ? withOrchestration(result) : result;
+      response.setHeader('Content-Type', 'application/json'); response.end(JSON.stringify(answer)); return;
     }
     if (request.url === '/fixture.js') { response.setHeader('Content-Type', 'text/javascript'); response.end(bridge); return; }
     const file = path.resolve(dist, `.${request.url === '/' ? '/index.html' : request.url}`);
