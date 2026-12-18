@@ -70,29 +70,16 @@ import { startLucidInvocations } from './lucidInvocations.js';
 import { repositoryId } from './automations/routing.js';
 import { AutomationStore } from './automations/store.js';
 import { AutomationService } from './automations/service.js';
-import { SavedWorkflow } from './automations/workflow.js';
 import { createDeckDesigner } from './automations/designer.js';
 import { createAgentAutomation } from './automations/agent.js';
-import { runAutomationsCli } from './automations/cli.js';
-import { runSkillsCli } from './skills/install.js';
 import { importJobHistory } from './automations/history.js';
-import { setupDesign } from './automations/setup.js';
 import { runJob } from './jobs/runner.js';
-import { runBriefing } from './jobs/briefing.js';
-import { runGoalTracking } from './jobs/goals.js';
-import { createGoalNotes } from './goals/notes.js';
-import { runWeeklyReview } from './jobs/weeklyReview.js';
-import { runExtraction } from './jobs/extraction.js';
 import { providerRoles, type MovedJobs } from './providerRoles.js';
-import { fileState, runVoiceReview } from './jobs/voiceReview.js';
-import { fileState as fastModeReviewState, runFastModeReview } from './jobs/fastModeReview.js';
 import { createDeliverer, isDeliveryChannel } from './delivery/index.js';
 import { createAttentionPublisher } from './attention.js';
-import { installAgent, uninstallAgent, agentStatus } from './install.js';
 import { createChatServer } from './chat/server.js';
 import { addRepositories, scanRepositoryFolders } from './coding/addRepositories.js';
 import { ensureChatToken } from './chat/token.js';
-import { runChatCli } from './chat/client.js';
 import { createVault } from './vault.js';
 import { buildLucidityMcpConfig, buildCodingMcpConfig, buildInvocationMcpConfig } from './mcp/config.js';
 import { startRoomClient } from './room/client.js';
@@ -105,16 +92,11 @@ import { RecoveryExecutor, recoverProviderRuns } from './providerRecovery.js';
 import { commandContext } from './coding/commandContext.js';
 import { runCodeTurn } from './coding/runCodeTurn.js';
 import { cloneRepo, cloneRepository } from './coding/cloneRepo.js';
-import { runRepoFoldersCli } from './coding/lucidityFolder.js';
 import { listAllowlist } from './coding/discover.js';
 import { resolveRepo } from './coding/repos.js';
 import { watchBranches } from './coding/branchWatch.js';
 import { mergedPrHead } from './coding/listPrs.js';
-import { sweepStaleRequests } from './sweepStale.js';
 import { stampLogs } from './logTimestamps.js';
-import { runSetup } from './setup/server.js';
-import { runClientSetup } from './mcp/clients.js';
-import { runDecisionsCli } from './decisions/cli.js';
 
 const KNOWN_JOBS = ['briefing', 'weekly-review', 'extraction'] as const;
 
@@ -164,22 +146,27 @@ async function main(): Promise<void> {
     : undefined;
   const managed = managedLaunch ? new ManagedDaemonLifecycle(managedVersion!) : undefined;
   if (args.command === 'decisions') {
+    const { runDecisionsCli } = await import('./decisions/cli.js');
     process.exitCode = await runDecisionsCli(process.argv.slice(3));
     return;
   }
   if (args.command === 'setup-design') {
+    const { setupDesign } = await import('./automations/setup.js');
     await setupDesign(process.argv.slice(3));
     return;
   }
   if (args.command === 'setup-mcp') {
+    const { runClientSetup } = await import('./mcp/clients.js');
     await runClientSetup(process.argv.slice(3));
     return;
   }
   if (args.command === 'skills') {
+    const { runSkillsCli } = await import('./skills/install.js');
     runSkillsCli(process.argv.slice(3));
     return;
   }
   if (args.command === 'setup') {
+    const { runSetup } = await import('./setup/server.js');
     if (!(await runSetup())) return;
     args.command = undefined;
   }
@@ -188,28 +175,31 @@ async function main(): Promise<void> {
   // so `status`/`uninstall` work even without a valid config).
   switch (args.command) {
     case 'install':
-      installAgent();
+      (await import('./install.js')).installAgent();
       return;
     case 'uninstall':
-      uninstallAgent();
+      (await import('./install.js')).uninstallAgent();
       return;
     case 'status':
-      agentStatus();
+      (await import('./install.js')).agentStatus();
       return;
   }
 
   const config = loadConfig();
   if (args.command === 'automations') {
+    const { runAutomationsCli } = await import('./automations/cli.js');
     await runAutomationsCli(config, process.argv.slice(3));
     return;
   }
   if (args.command === 'repo-folders') {
+    const { runRepoFoldersCli } = await import('./coding/lucidityFolder.js');
     process.exitCode = await runRepoFoldersCli(config);
     return;
   }
 
   // Interactive chat: a thin CLI client of the running daemon's chat server.
   if (args.command === 'chat') {
+    const { runChatCli } = await import('./chat/client.js');
     await runChatCli(config);
     return;
   }
@@ -322,14 +312,17 @@ async function main(): Promise<void> {
     try {
       const jobName = args.runNow;
       if (jobName === 'briefing') {
+        const { runBriefing } = await import('./jobs/briefing.js');
         await runJob('briefing', queue, () =>
           runBriefing(config, executor, deliverer, attention, undefined, () => recall.memoryContext(), query => recallContext(recall, query)),
         );
       } else if (jobName === 'weekly-review') {
+        const { runWeeklyReview } = await import('./jobs/weeklyReview.js');
         await runJob('weekly-review', queue, () =>
           runWeeklyReview(config, executor, deliverer, () => recall.memoryContext()),
         );
       } else if (jobName === 'extraction') {
+        const { runExtraction } = await import('./jobs/extraction.js');
         await runJob('extraction', queue, () => runExtraction(config, executor));
       } else {
         console.error(
@@ -436,12 +429,17 @@ async function main(): Promise<void> {
       const bounded = jobExecutor(job.id.replace('builtin:', ''), signal);
       let result: import('./jobs/runner.js').JobResult | undefined;
       await runJob(job.id.replace('builtin:', ''), queue, async () => {
-        if (job.id === 'builtin:briefing')
+        if (job.id === 'builtin:briefing') {
+          const { runBriefing } = await import('./jobs/briefing.js');
+          const { SavedWorkflow } = await import('./automations/workflow.js');
           result = await runBriefing(config, bounded, deliverer, attention, new SavedWorkflow(automationStore, run.id, signal),
             () => recall.memoryContext(), query => recallContext(recall, query));
-        else if (job.id === 'builtin:weekly-review')
+        } else if (job.id === 'builtin:weekly-review') {
+          const { runWeeklyReview } = await import('./jobs/weeklyReview.js');
           result = await runWeeklyReview(config, bounded, deliverer, () => recall.memoryContext());
-        else if (job.id === 'builtin:goals')
+        } else if (job.id === 'builtin:goals') {
+          const { runGoalTracking } = await import('./jobs/goals.js');
+          const { createGoalNotes } = await import('./goals/notes.js');
           // Goals composes this run's signal with each draft's cancellation signal.
           result = await runGoalTracking({
             api: createApiClient({ apiUrl: config.apiUrl, apiKey: config.apiKey }),
@@ -449,27 +447,31 @@ async function main(): Promise<void> {
             notes: createGoalNotes(config.notesPath),
             signal,
           });
-        else if (job.id === 'builtin:extraction')
+        } else if (job.id === 'builtin:extraction') {
+          const { runExtraction } = await import('./jobs/extraction.js');
           result = await runExtraction(config, bounded);
-        else if (job.id === 'builtin:voice-review')
+        } else if (job.id === 'builtin:voice-review') {
+          const { fileState, runVoiceReview } = await import('./jobs/voiceReview.js');
           result = await runVoiceReview({
             api: createApiClient({ apiUrl: config.apiUrl, apiKey: config.apiKey }),
             executor: bounded,
             state: fileState(join(CONFIG_DIR, 'voice-review.json')),
           });
-        else if (job.id === 'builtin:fastmode-review')
+        } else if (job.id === 'builtin:fastmode-review') {
+          const { fileState, runFastModeReview } = await import('./jobs/fastModeReview.js');
           result = await runFastModeReview({
             api: createApiClient({ apiUrl: config.apiUrl, apiKey: config.apiKey }),
             executor: bounded,
             // Read to make each proposal exact; the review never writes to it.
             repoRoot: resolveRepo(LUCIDITY_REPO, listAllowlist(config))?.root ?? null,
-            state: fastModeReviewState(join(CONFIG_DIR, 'fastmode-review.json')),
+            state: fileState(join(CONFIG_DIR, 'fastmode-review.json')),
             computerId: computerId(),
           });
-        else if (job.id === 'builtin:prune') {
+        } else if (job.id === 'builtin:prune') {
           turnLogs.prune();
           result = { text: 'Expired conversation recovery logs removed.' };
         } else if (job.id === 'builtin:procurement') {
+          const { sweepStaleRequests } = await import('./sweepStale.js');
           await sweepStaleRequests(config.apiKey);
           result = { text: 'Checked procurement requests for stale activity.' };
         } else throw new Error('Unknown built-in automation');
