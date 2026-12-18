@@ -544,7 +544,7 @@ async function main(): Promise<void> {
     account: () => ({ apiUrl: config.apiUrl, apiKey: config.apiKey }),
     mcp: (account, directory) => buildInvocationMcpConfig({ ...config, ...account }, directory),
     executor: chatExecutor, store: turnLogs.runtime, signal: roomController.signal,
-    coding: new LucidRepositoryWorker({ admission, store: turnLogs.runtime, workspaces, repos: () => listAllowlist(config),
+    coding: new LucidRepositoryWorker({ policy: repositoryPolicy, admission, store: turnLogs.runtime, workspaces, repos: () => listAllowlist(config),
       computerId: computerId(), executor, queue, signal: roomController.signal, mcp: buildCodingMcpConfig(config, CONFIG_DIR, false),
       onApproval: (id, approval, signal, send) => controls.request(id, approval, signal, send),
     }),
