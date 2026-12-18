@@ -170,7 +170,7 @@ async function mount(t: TestContext, { nativeSelection = true, wide = false, key
     scroll, press, jumpToNewest, flushFocus, setVoice, select, focus, closeVoice, unmount };
 }
 
-test('iPhone Code hides on a drag and the reveal button focuses the same draft', async t => {
+test('iPhone Code restores the same draft when a scroll settles anywhere without focusing it', async t => {
   const f = await mount(t);
   const draft = f.draft();
   await f.scroll('tracking', 500);
@@ -178,13 +178,12 @@ test('iPhone Code hides on a drag and the reveal button focuses the same draft',
   assert.equal(f.hidden(), false, 'touch-down and programmatic scrolling leave the composer alone');
   await f.scroll('interacting', 10);
   assert.equal(f.hidden(), true, 'a drag from the bottom hides the composer immediately');
+  assert.equal(f.draft(), draft, 'the composer stays mounted during the drag');
   await f.scroll('idle', 500);
-  assert.equal(f.hidden(), true, 'a slow drag can cross the threshold before reaching idle');
-  await f.press('Show composer');
-  assert.equal(f.hidden(), false);
-  assert.equal(f.focus.mock.callCount(), 0, 'focus waits for the visible composer to commit');
+  assert.equal(f.hidden(), false, 'the composer returns when the drag settles in history');
+  assert.equal(f.view.root.findAll(isHost('Image')).some(node => node.props.systemName === 'pencil'), false);
   await f.flushFocus();
-  assert.equal(f.focus.mock.callCount(), 1);
+  assert.equal(f.focus.mock.callCount(), 0, 'settling in history does not open the keyboard');
   assert.equal(f.draft(), draft);
   assert.equal(f.draft().props.text, 'Keep this draft');
   await f.scroll('interacting', 500);
@@ -196,7 +195,7 @@ test('iPhone Code hides on a drag and the reveal button focuses the same draft',
   await f.jumpToNewest();
   assert.equal(f.hidden(), false, 'a jump can reach the end without reporting a phase');
   await f.flushFocus();
-  assert.equal(f.focus.mock.callCount(), 1, 'jumping does not focus the keyboard');
+  assert.equal(f.focus.mock.callCount(), 0, 'jumping does not focus the keyboard');
 });
 
 test('the queue, floating controls, and running Stop hide during a drag and return at rest', async t => {
@@ -220,7 +219,7 @@ test('the queue, floating controls, and running Stop hide during a drag and retu
   await f.scroll('decelerating', 500);
   assert.equal(f.hidden(queue), true);
   await f.scroll('idle', 500);
-  assert.equal(f.hidden(), true);
+  assert.equal(f.hidden(), false);
   assert.equal(f.hidden(queue), false);
   assert.deepEqual(f.controlsHidden(), [false, false]);
   assert.equal(tabBarHiddenDuringScroll(useTabBarStore.getState(), true), false);
@@ -264,8 +263,12 @@ test('selected Reply reveals the draft and voice does not modify the transcript 
   const reply = () => act(() => f.view.root.find(isHost('Selection')).props.onReply('One paragraph\n\nTwo'));
   await f.scroll('interacting', 500);
   await reply();
-  assert.equal(f.hidden(), false);
+  assert.equal(f.hidden(), true, 'the explicit reply waits for the drag to end');
   assert.deepEqual(f.select.mock.calls[0].arguments.slice(1), ['original', 'One paragraph\n\nTwo']);
+  await f.flushFocus();
+  assert.equal(f.focus.mock.callCount(), 0);
+  await f.scroll('idle', 500);
+  assert.equal(f.hidden(), false);
   await f.flushFocus();
   assert.equal(f.focus.mock.callCount(), 1);
 

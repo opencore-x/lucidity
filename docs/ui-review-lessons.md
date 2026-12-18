@@ -1010,16 +1010,16 @@ break. Inspect the message before selecting to catch persistent action buttons
 that add space above every reply.
 
 With a writable iPhone Code transcript, scroll until the composer tucks away,
-then reveal it with its button and with a selected-text Reply. Check that the
-draft stays intact and that tapping an attachment or link does not reveal the
-composer. Keep transcript modifier lists stable when opening and closing voice
+then verify it returns at rest without focusing. Check that selected-text Reply
+focuses the existing draft and that tapping an attachment or link leaves keyboard
+focus alone. Keep transcript modifier lists stable when opening and closing voice
 mode so hosted attachments, artifact cards, and linked replies keep their views.
 
 Start a drag at the latest message with a running turn and a queued draft.
 Expo delivers the phase and one geometry sample for that transition. The sample
 can still be at the bottom when the drag starts. During the drag and coast, the
-queue, floating controls, and tab bar including Stop slide away. In history, Stop
-and the queue return at rest and the composer stays tucked away. Verify this using
-Expo's modifier event envelope and then repeat it with native touch. A long press
+composer, queue, floating controls, and tab bar including Stop slide away. In
+history, they return together at rest. Verify this using Expo's modifier event
+envelope and then repeat it with native touch. A long press
 that only enters tracking should leave the controls in place.
 

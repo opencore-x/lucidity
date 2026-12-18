@@ -1169,29 +1169,27 @@ export function ChatSurface({
     () => readyToSend(feature ?? (composerRole === 'chat' ? 'ask' : 'code'), provider),
     [feature, composerRole, provider]
   );
-  // On compact screens, scrolling up through history slides the composer away so the transcript
-  // gets the full page. It returns at the latest message or when the user asks to type.
+  // The selectable iPhone composer follows the same scroll phase as the queue and controls.
+  // The legacy transcript keeps its composer tucked away while reading history.
   const wide = useIsLargeScreen();
   const wideRef = React.useRef(wide);
   wideRef.current = wide;
-  const [hideComposer, setComposerHidden] = React.useState(false);
+  const [hideLegacyComposer, setLegacyComposerHidden] = React.useState(false);
   const directSelection = shouldSelectCodeText(feature, readOnly);
   const showAgentCards = feature === 'code' && Platform.OS === 'ios' && !Platform.isPad;
-  const composerHidden = !wide && hideComposer && !(directSelection && voice?.open);
-  const showComposer = React.useCallback(() => setComposerHidden(false), []);
+  const showComposer = React.useCallback(() => setLegacyComposerHidden(false), []);
   // The session fabs slide fully off the right edge while the transcript is being actively
-  // scrolled, and snap back the instant it settles. Unlike `composerHidden` this is keyed purely
-  // on scroll PHASE, not on being near the bottom — so it can never get stuck hidden: any idle
-  // settle (even scrolled far up) returns them. It only ever translates + `disabled`s the column,
-  // never fades it, because opacity/scaleEffect on a SwiftUI Menu breaks its tap target.
+  // scrolled, and return where the scroll settles. Translate and disable the column because
+  // opacity/scaleEffect on a SwiftUI Menu breaks its tap target.
   const [hideFabs, setFabHidden] = React.useState(false);
   // A decision card sits where the floating buttons are, so they leave while one is open.
   const scrolling = !wide && hideFabs;
   const fabHidden = scrolling || decisions.cardOpen;
   const accessoryHidden = directSelection && scrolling;
+  const composerHidden = directSelection ? scrolling && !voice?.open : !wide && hideLegacyComposer;
   React.useEffect(() => {
     if (wide) {
-      setComposerHidden(false);
+      setLegacyComposerHidden(false);
       setFabHidden(false);
       useTabBarStore.getState().setHidden(false);
     }
@@ -1216,7 +1214,7 @@ export function ChatSurface({
   // queue and image draft share a phone's remaining height. Only the menu
   // containers change layout; the composer keeps its native field and focus.
   const FabStack = keyboardUp && !wide ? HStack : VStack;
-  const SessionFabStack = composerHidden ? VStack : HStack;
+  const SessionFabStack = !directSelection && composerHidden ? VStack : HStack;
   // Wide layouts keep the left controls in the margin. The right menus need their own
   // clearance above the composer now that they form a row instead of a narrow side column.
   const fabClearance = wide
@@ -1304,8 +1302,6 @@ export function ChatSurface({
   // halves in a single tick would coalesce into one no-op. What makes the change real is TOP_ID —
   // without a second scroll target the binding never holds anything but BOTTOM_ID. See #116.
   const scrollToBottom = React.useCallback(() => {
-    // A binding jump can reach the newest message without a scroll phase transition.
-    if (directSelection) showComposer();
     scheduleOnUI(() => {
       'worklet';
       scrollTarget.value = null;
@@ -1316,7 +1312,7 @@ export function ChatSurface({
         scrollTarget.value = BOTTOM_ID;
       });
     });
-  }, [directSelection, scrollTarget, showComposer]);
+  }, [scrollTarget]);
 
   // Only the newest `limit` messages are rendered; scrolling near the top grows the window.
   // Everything is already in memory, so growing it is instant — no spinner, no fetch.
@@ -1387,7 +1383,7 @@ export function ChatSurface({
       // The fabs hide on any *user-driven* scroll motion and return on `idle`. `animating` is a
       // programmatic scroll (e.g. the bottom anchor pinning a new message), so it must NOT hide
       // them — otherwise every incoming reply would flick them away.
-      const { directSelection, voice } = replyUI.current;
+      const { directSelection } = replyUI.current;
       // The native phase marks the beginning of a drag even when its geometry still samples the
       // bottom. A tracking touch alone can be the start of a text selection.
       const dragging = phase === 'interacting' || phase === 'decelerating';
@@ -1400,12 +1396,11 @@ export function ChatSurface({
       if (barDockedRef.current) useTabBarStore.getState().setHidden(!wideRef.current && scrolling, directSelection);
 
       const remaining = geo.contentHeight - geo.containerHeight - geo.contentOffsetY;
-      // The composer returns only right at the end, and only on a settled scroll.
-      const nearBottom = remaining <= 48;
-      if (wideRef.current || (directSelection && voice?.open) || (phase === 'idle' && nearBottom)) {
-        setComposerHidden(false);
-      } else if (directSelection ? dragging : !nearBottom && phase !== 'idle') {
-        setComposerHidden(true);
+      if (!directSelection) {
+        // The legacy composer returns right at the end on a settled scroll.
+        const nearBottom = remaining <= 48;
+        if (wideRef.current || (phase === 'idle' && nearBottom)) setLegacyComposerHidden(false);
+        else if (!nearBottom && phase !== 'idle') setLegacyComposerHidden(true);
       }
 
       // The arrow's band is far wider (AT_END_SLACK) and it goes on ANY phase, so dragging into the
@@ -1725,11 +1720,6 @@ export function ChatSurface({
                   <Button onPress={() => { showComposer(); voice.onClose(); }}
                     modifiers={[buttonStyle('plain'), accessibilityLabel('Close voice mode')]}>
                     <Image systemName="xmark" size={FAB_ICON_SIZE} color={ACCENT} modifiers={fabGlass()} />
-                  </Button>
-                ) : directSelection && composerHidden ? (
-                  <Button onPress={() => revealComposerAndFocus()}
-                    modifiers={[buttonStyle('plain'), accessibilityLabel('Show composer')]}>
-                    <Image systemName="pencil" size={FAB_ICON_SIZE} color={ACCENT} modifiers={fabGlass()} />
                   </Button>
                 ) : null}
                 {/* Chat only. The board is top-anchored and has no "newest" to jump to, and this
