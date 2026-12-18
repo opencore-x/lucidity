@@ -35,6 +35,7 @@ let interceptedDrag;
 let handoffState;
 let holdWorkspaceList;
 let orchestration;
+let orchestrationRows = [];
 let finishOrchestration;
 const orchestrationRequests = [];
 function delayWorkspaceList() {
@@ -113,7 +114,7 @@ connection.client = { watchTurn() {}, unwatchTurn() {}, async request(request) {
 } };
 function withOrchestration(snapshot) {
   if (!orchestration) return snapshot;
-  return { ...snapshot, workspaces: snapshot.workspaces.map(workspace => ({
+  return { ...snapshot, workspaces: [...snapshot.workspaces, ...orchestrationRows].map(workspace => ({
     ...workspace, ...orchestration[workspace.id],
   })) };
 }
@@ -247,6 +248,7 @@ try {
   };
   await workbench.refresh();
   await until(() => evaluate(`document.querySelector('${agentMode}')?.textContent === 'Orchestrator'`));
+  assert.equal(await evaluate(`!!document.querySelector('.workspace-orchestrator-icon')`), false, 'predicted mode has no sidebar icon');
   await evaluate(`document.querySelector('.composer-editor').focus()`);
   await call('Input.insertText', { text: draft });
   await until(() => evaluate(`document.querySelector('.composer-editor')?.textContent === ${JSON.stringify(draft)}`));
@@ -291,9 +293,39 @@ try {
   await click('.repository-group:first-child .workspace-motion:nth-child(2) .workspace-select');
   await until(() => evaluate(`document.querySelector('span.composer-orchestration-label')?.textContent === 'Worker'`));
   assert.equal(await evaluate(`!!document.querySelector('${agentMode}')`), false, 'workers cannot change mode');
+  const fixtureRow = (name, fields = {}) => {
+    const payload = JSON.parse(Buffer.from(sourceWorkspace.id.slice('remote:'.length), 'base64url').toString());
+    const id = 'remote:' + Buffer.from(JSON.stringify([...payload, name])).toString('base64url');
+    return { ...sourceWorkspace, id, name, ...fields };
+  };
+  const manual = fixtureRow('Manual worktree');
+  const coordinator = fixtureRow('Preference persistence', { orchestrationMode: 'orchestrator' });
+  const delegated = fixtureRow('iPhone preference check', { orchestrationMode: 'worker', orchestratorWorkspaceId: coordinator.id });
+  const orphan = fixtureRow('Previous worker', { orchestrationMode: 'worker', orchestratorWorkspaceId: 'missing' });
+  const other = fixtureRow('Other repository worker', { repoId: repos[1], orchestrationMode: 'worker', orchestratorWorkspaceId: coordinator.id });
+  orchestrationRows = [manual, delegated, orphan, coordinator, other];
+  orchestration[originalWorkspace] = { orchestrationMode: 'orchestrator', canChangeOrchestration: false };
+  await workbench.refresh();
+  const rows = `[...document.querySelectorAll('.repository-group:first-child .workspace-motion')]`;
+  await until(() => evaluate(`${rows}.length === 6`));
+  assert.deepEqual(await evaluate(`${rows}.slice(2).map(row => [row.querySelector('.worktree-title').textContent, row.classList.contains('workspace-delegated')])`),
+    [['Manual worktree', false], ['Previous worker', false], ['Preference persistence', false], ['iPhone preference check', true]]);
+  assert.equal(await evaluate(`document.querySelector('.repository-group:last-child .workspace-delegated') === null`), true, 'a parent in another repository cannot group a worker');
+  assert.equal(await evaluate(`document.querySelectorAll('.workspace-orchestrator-icon').length`), 2, 'assigned Main and worktree have the icon');
+  assert.match(await evaluate(`document.querySelector('.workspace-row.selected .workspace-select').getAttribute('aria-label')`), /Worker for Main/);
+  await until(() => evaluate(`!document.querySelector('.workspace-enter')`));
+  await captureRestore('orchestration-sidebar.png');
+  await evaluate(`document.querySelector('[aria-label^="Preference persistence,"]').focus()`);
+  await call('Input.dispatchKeyEvent', { type: 'keyDown', key: 'ArrowUp', code: 'ArrowUp', modifiers: 1 });
+  await call('Input.dispatchKeyEvent', { type: 'keyUp', key: 'ArrowUp', code: 'ArrowUp', modifiers: 1 });
+  await until(() => evaluate(`${rows}.at(-1).querySelector('.worktree-title').textContent === 'Previous worker'`));
+  assert.deepEqual(await evaluate(`${rows}.slice(3, 5).map(row => row.querySelector('.worktree-title').textContent)`),
+    ['Preference persistence', 'iPhone preference check'], 'moving the parent keeps the worker beneath it');
   await click('.repository-group:first-child .workspace-select');
   await until(() => workbench.snapshot.activeId === originalWorkspace);
+  await until(() => evaluate(`document.querySelector('span.composer-orchestration-label')?.textContent === 'Orchestrator'`));
   orchestration = undefined;
+  orchestrationRows = [];
   await workbench.refresh();
   await until(() => evaluate(`!document.querySelector('.composer-orchestration-label')`));
   console.log('PASS: orchestration options, keyboard focus, pending send guard, retained draft, and nonselectable worker label.');

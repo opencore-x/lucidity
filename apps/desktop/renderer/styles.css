@@ -2287,6 +2287,8 @@ button.composer-orchestration-label[aria-disabled='true'] { cursor: default; }
 .worktree-title { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .workspace-label { display:flex; align-items:center; gap:10px; flex:1; min-width:0; }
 .workspace-icon { display:flex; align-items:center; justify-content:center; width:14px; height:20px; flex:0 0 14px; color:var(--muted); }
+.workspace-delegated .workspace-select { padding-inline-start: 38px; }
+.workspace-select > .workspace-orchestrator-icon { color: var(--muted); }
 .workspace-row.has-status .workspace-icon, .workspace-turn-warning, .workspace-icon-ready { color: #dfbf81; }
 .workspace-icon .thinking-orb { width:20px; height:20px; }
 .workspace-label-shimmer .worktree-descriptive-name {
