@@ -4,6 +4,7 @@ import { homedir } from 'node:os';
 import { DiskWatch, diskFailure, formatSpace, freeDiskBytes, onDiskFailure } from './diskSpace.js';
 import { decodeSession } from '@lucidity/runtime';
 import { ProviderAccountStore } from './providerAccounts/store.js';
+import { workspaceAccountRoutes } from './providerAccounts/workspaceRoutes.js';
 import { ProviderAccountService, nativeAccountDriver } from './providerAccounts/service.js';
 import { ClaudeTokenVault } from './providerAccounts/claudeToken.js';
 import { createSecretStore } from './providerAccounts/secretStore.js';
@@ -16,6 +17,7 @@ import { COMPUTER_INSTALLATION_PROOF_FILE, loadOrCreateDeviceProof } from '@luci
 import { AttachmentStore } from './attachments/store.js';
 import { attachmentInUse, startAttachmentCleanup } from './attachments/cleanup.js';
 import { AttachmentSessions } from './attachments/sessions.js';
+import { RepositoryPolicy } from './coding/repositoryPolicy.js';
 import { AgentMessages } from './coding/agentMessages.js';
 import { RepositoryRequestWorker } from './coding/repositoryRequests.js';
 import { TaskAgentRunner } from './coding/taskAgentRuns.js';
@@ -65,6 +67,7 @@ import { once } from 'node:events';
 import { LucidRepositoryWorker } from './coding/lucidRouting.js';
 import { computerId } from './room/computer.js';
 import { startLucidInvocations } from './lucidInvocations.js';
+import { repositoryId } from './automations/routing.js';
 import { AutomationStore } from './automations/store.js';
 import { AutomationService } from './automations/service.js';
 import { SavedWorkflow } from './automations/workflow.js';
@@ -357,23 +360,39 @@ async function main(): Promise<void> {
   await recoverProviderRuns(turnLogs, providers);
   turnLogs.runtime.set('supervisor', 'current', lease!.owner);
   const roomController = new AbortController();
+  const repositoryPolicy = new RepositoryPolicy(accountStore);
   const progressChecks = new CodingProgressChecks((input) => admission.run(() => chatExecutor.run(input)));
   const accountHash = videoAccountHash('sha256').update(config.apiUrl + '\n' + config.apiKey).digest('hex');
   const pairedComputerId = computerId();
   const workspaces = new WorkspaceRegistry(turnLogs.runtime, () => listAllowlist(config), undefined,
     new WorkspaceOverviews(turnLogs.runtime), { computerId: pairedComputerId, accountKey: accountHash });
+  const codeOrigin = (request: import('@lucidity/shared').CodeRequest) => {
+    if (!repositoryPolicy.active()) return undefined;
+    const root = resolveRepo(request.repoId, listAllowlist(config))?.root;
+    const resume = workspaces.resume(request);
+    const previous = request.handoff ? workspaces.resume({ ...request, handoff: undefined, provider: undefined }) : undefined;
+    const provider = request.provider ?? (resume ? undefined : effectiveModelLoadouts(config).code[0]!.provider);
+    const route = { provider, resume: previous ?? resume, handoff: request.handoff };
+    if (request.recoveryOf) {
+      const expected = turnLogs.runtime.get<string>('code-run-origin', request.recoveryOf);
+      return repositoryPolicy.check(root, expected, route);
+    }
+    return repositoryPolicy.origin(root, route);
+  };
   const recall = createPrivateRecall(config, turnLogs.runtime, workspaces, computerId());
   const editor = new WorkspaceEditor({ directory: join(CONFIG_DIR, 'editor'), registry: workspaces,
     store: turnLogs.runtime, lanes: queue, admission, allowInPlace: () => config.allowInPlace });
   turnLogs.prune();
   const automationStore = new AutomationStore(join(CONFIG_DIR, 'automations'), turnLogs.runtime);
   const designer = createDeckDesigner({
+    policy: repositoryPolicy,
     config,
     directory: CONFIG_DIR,
     store: automationStore,
     providers,
   });
   const agentAutomation = createAgentAutomation({
+    policy: repositoryPolicy,
     config,
     directory: CONFIG_DIR,
     store: automationStore,
@@ -396,6 +415,10 @@ async function main(): Promise<void> {
     store: automationStore,
     resumable: (job) => job.id === 'builtin:briefing',
     validateRepo: designer.validateRepo,
+    repositoryOrigin: input => {
+      const id = repositoryId(input);
+      return id ? repositoryPolicy.origin(resolveRepo(id, listAllowlist(config))?.root) : undefined;
+    },
     saveGuidance: designer.saveGuidance,
     connections: designer.connections,
     scheduledWork: () => config.scheduledWork !== false,
@@ -523,7 +546,7 @@ async function main(): Promise<void> {
     account: () => ({ apiUrl: config.apiUrl, apiKey: config.apiKey }),
     mcp: (account, directory) => buildInvocationMcpConfig({ ...config, ...account }, directory),
     executor: chatExecutor, store: turnLogs.runtime, signal: roomController.signal,
-    coding: new LucidRepositoryWorker({ admission, store: turnLogs.runtime, workspaces, repos: () => listAllowlist(config),
+    coding: new LucidRepositoryWorker({ policy: repositoryPolicy, admission, store: turnLogs.runtime, workspaces, repos: () => listAllowlist(config),
       computerId: computerId(), executor, queue, signal: roomController.signal, mcp: buildCodingMcpConfig(config, CONFIG_DIR, false),
       onApproval: (id, approval, signal, send) => controls.request(id, approval, signal, send),
     }),
@@ -538,20 +561,32 @@ async function main(): Promise<void> {
     batch: id => roomClient.batchQueued(id),
     waiting: scope => roomClient.waitingIn(scope),
     cancel: id => roomClient.cancelQueued(id),
-    models: async provider => {
-      const models = await providers[provider].models();
+    routing: {
+      active: () => repositoryPolicy.active(),
+      transfer: (source, target, initial) => {
+        if (!repositoryPolicy.active()) return undefined;
+        const from = workspaces.resume({ ...source, id: '', prompt: '' });
+        const to = workspaces.resume({ ...target, id: '', prompt: '' });
+        return repositoryPolicy.transfer({ path: source.path, resume: from },
+          { path: target.path, resume: to, provider: initial?.provider });
+      },
+    },
+    models: async (provider, cwd) => {
+      const models = await providers[provider].models({ userPrompt: '', cwd });
       const health = providers[provider].health();
-      if (health.auth === 'login_required' || health.allowance === 'exhausted')
+      if (!health.accountScoped && (health.auth === 'login_required' || health.allowance === 'exhausted'))
         throw new Error(`The ${provider} provider is unavailable. Check its sign-in and usage allowance.`);
       return models;
     },
     executionSettings: (target, initial) => {
       const request = { ...target, id: '', prompt: '', provider: initial?.provider };
       const resume = workspaces.resume(request);
-      const settings = executor.executionSettings({ userPrompt: '', resume, provider: initial?.provider,
+      const settings = executor.executionSettings({ userPrompt: '', cwd: target.path, resume, provider: initial?.provider,
         modelPreferences: workspaces.modelPreferences({ ...request, resume }, effectiveModelLoadouts(config).code[0]!.provider) });
       // "default" and "auto" mean the user's default, so a dispatch record names what they resolve to.
-      const cached = modelCatalog.snapshot(ModelCatalog.key(settings.provider, accountStore.view().routing.defaults[settings.provider]));
+      const session = resume ? decodeSession(resume) : undefined;
+      const selected = accountStore.selection(settings.provider, accountStore.repository(target.path), session && (session.accountId ?? 'current'));
+      const cached = modelCatalog.snapshot(ModelCatalog.key(settings.provider, selected.account.id));
       const first = effectiveModelLoadouts(config).code[0]!;
       if (!resume && !initial?.provider && settings.provenance.model === 'role-default' && first.selection === 'family') {
         const model = cached && latestInFamily(cached.models, first.model);
@@ -695,7 +730,8 @@ async function main(): Promise<void> {
         name: 'review', description: 'Read-only review without a workspace checkpoint', argumentHint: '[instructions]', acceptsArguments: true, startsConversation: true,
       }] : commands;
     },
-    providerAccounts: command => accountService.command(command),
+    providerAccounts: command => accountService.command(command, scopes =>
+      workspaceAccountRoutes(scopes, accountStore, workspaces, listAllowlist(config))),
     providerHealth: () => ({
       claude: providers.claude.health(),
       codex: providers.codex.health(),
@@ -716,12 +752,25 @@ async function main(): Promise<void> {
     queue,
     // Evaluate repository setup per turn so a first folder scan can enable coding live.
     progressChecks,
+    codeOrigin: request => {
+      agents.checkRouting(request);
+      return codeOrigin(request);
+    },
     codeHandler: async (request, ctx) => {
       if (!config.repos.length && !config.repoRoots.length) {
         ctx.send({ type: 'error', requestId: request.id, message: 'Coding is not enabled on this daemon yet.' });
         return;
       }
-      await repositoryRequests.validate({ ...request, kind: 'code' });
+      const code = { ...request, kind: 'code' as const };
+      const origin = codeOrigin(code);
+      const queued = turnLogs.runtime.get<{ origin?: string }>('queue', request.id);
+      if (origin && (!queued || queued.origin === origin))
+        turnLogs.runtime.set('code-run-origin', request.id, origin);
+      const checkWorkspace = (path: string) => {
+        agents.checkRouting(code);
+        return repositoryPolicy.check(path, queued ? queued.origin : origin, request);
+      };
+      await repositoryRequests.validate(code);
       await taskAgentRunner.begin(request);
       const initial = await agents.prepareExecution({ ...request, kind: 'code' });
       if (initial) workspaces.initializeAgentSettings(request, initial);
@@ -737,6 +786,7 @@ async function main(): Promise<void> {
         recall: (query, repoId) => recallContext(recall, query, repoId ? codeRecallRepository(query, repoId) : undefined),
         memoryContext: query => recall.memoryContext(query),
         progress: progressChecks,
+        checkWorkspace,
         uploadedFileContext: ids => attachments.context(ids),
         onAttachment: async attachment => { await attachments.bind([attachment.id], request.id); },
         videoContext: (ids, signal) => videoContext(videos, ids, speech, signal),

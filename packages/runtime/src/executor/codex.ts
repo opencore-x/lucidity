@@ -12,6 +12,7 @@ import { dirname } from 'node:path';
 import {
   CodexRpc,
   initializeCodex,
+  checkCodexAccount,
   type CodexConnection,
   type RpcMessage,
 } from './codexRpc.js';
@@ -24,6 +25,7 @@ import {
 } from './codexSessions.js';
 import type {
   AgentExecutor,
+  ExecutionGuards,
   ExecutorRunInput,
   ExecutorStreamEvent,
   ExecutorModel,
@@ -211,7 +213,7 @@ export class CodexExecutor implements AgentExecutor {
       this.options.connect?.(cwd, env) ?? new CodexRpc(this.options.command, cwd, env)
     );
   }
-  async inspect(ref: ProviderRunRef, options: { cwd?: string; timeoutMs?: number } = {}): Promise<ProviderInspection> {
+  async inspect(ref: ProviderRunRef, options: ExecutionGuards & { cwd?: string; timeoutMs?: number } = {}): Promise<ProviderInspection> {
     if (!ref.sessionId || !ref.turnId || ref.inspectionDisabled)
       return { status: 'unsupported', reason: 'No inspectable native Codex turn was recorded.' };
     const rpc = this.connect(options.cwd);
@@ -219,7 +221,8 @@ export class CodexExecutor implements AgentExecutor {
     try {
       return await Promise.race([
         (async (): Promise<ProviderInspection> => {
-          await initializeCodex(rpc);
+          await initializeCodex(rpc, false, !!options.assertCodexIdentity);
+          await checkCodexAccount(rpc, options.assertCodexIdentity);
           const { thread } = await rpc.request<ThreadReadResponse>('thread/read', {
             threadId: ref.sessionId!, includeTurns: true,
           } satisfies ThreadReadParams);
@@ -318,14 +321,16 @@ export class CodexExecutor implements AgentExecutor {
     }
   }
 
-  async mcpStatus(input: Pick<ExecutorRunInput, 'cwd' | 'permissionMode' | 'mcp'> = {}): Promise<import('@lucidity/shared').AgentMcpServer[]> {
+  async mcpStatus(input: ExecutionGuards & Pick<ExecutorRunInput, 'cwd' | 'permissionMode' | 'mcp'> = {}): Promise<import('@lucidity/shared').AgentMcpServer[]> {
     const rpc = this.connect(input.cwd);
     let timer: ReturnType<typeof setTimeout> | undefined;
     try {
       return await Promise.race([
         (async () => {
-          await initializeCodex(rpc);
+          await initializeCodex(rpc, false, !!input.assertCodexIdentity);
+          await checkCodexAccount(rpc, input.assertCodexIdentity);
           const inherited = await rpc.request<{ config: Record<string, unknown> }>('config/read', { includeLayers: false, cwd: input.cwd });
+          if (input.assertCodexIdentity) await checkCodexAccount(rpc, input.assertCodexIdentity);
           // An ephemeral thread loads the same integrations without sending a prompt or changing the user's session.
           const { thread } = await rpc.request<{ thread: { id: string } }>('thread/start', {
             ephemeral: true, cwd: input.cwd, approvalPolicy: 'never', sandbox: 'read-only',
@@ -478,6 +483,9 @@ export class CodexExecutor implements AgentExecutor {
         expectedTurnId: turnId,
         input: userInput({ userPrompt: text, images }),
       };
+      if (input.assertCodexIdentity) await checkCodexAccount(rpc, input.assertCodexIdentity);
+      owner.check();
+      if (ended) throw new Error('Codex has no active turn to steer.');
       await rpc.request('turn/steer', params);
     }, { waitForReady: !command });
     const abort = () => {
@@ -518,6 +526,8 @@ export class CodexExecutor implements AgentExecutor {
             toolInput: p,
             cwd: input.cwd,
           }));
+        if (allowed && rpc && !ended && input.assertCodexIdentity)
+          await checkCodexAccount(rpc, input.assertCodexIdentity);
         return {
           decision:
             allowed && !ended && !owner.controller.signal.aborted
@@ -542,17 +552,8 @@ export class CodexExecutor implements AgentExecutor {
       input.onRecovery?.({ pid: rpc.pid, inspectionDisabled: !!command });
       rpc.onRequest = onRequest;
       owner.check();
-      if (!pooled) await initializeCodex(rpc);
-      else {
-        const account = await rpc.request<{ account: { type: string } | null }>(
-          'account/read',
-          { refreshToken: false },
-        );
-        if (account.account?.type !== 'chatgpt')
-          throw new Error(
-            'Codex needs ChatGPT subscription login. Run codex login on this computer.',
-          );
-      }
+      if (!pooled) await initializeCodex(rpc, false, !!input.assertCodexIdentity);
+      await checkCodexAccount(rpc, input.assertCodexIdentity);
       const inherited = await rpc.request<{ config: Record<string, unknown> }>(
         'config/read',
         { includeLayers: false, cwd: input.cwd },
@@ -597,8 +598,11 @@ export class CodexExecutor implements AgentExecutor {
         rpc = this.connect(input.cwd, input.env);
         input.onRecovery?.({ pid: rpc.pid });
         rpc.onRequest = onRequest;
-        await initializeCodex(rpc);
+        await initializeCodex(rpc, false, !!input.assertCodexIdentity);
       }
+      if (pooled ? pooled.fingerprint !== fingerprint : input.assertCodexIdentity)
+        await checkCodexAccount(rpc, input.assertCodexIdentity);
+      owner.check();
       thread =
         pooled?.fingerprint === fingerprint
           ? pooled.thread
@@ -634,6 +638,8 @@ export class CodexExecutor implements AgentExecutor {
       // These controls finish with their RPC response and never start an inference turn.
       if (command && ['status', 'rename', 'skills'].includes(command.name)) {
         yield { type: 'tool_call', name: `/${command.name}`, phase: 'start' };
+        if (input.assertCodexIdentity) await checkCodexAccount(rpc, input.assertCodexIdentity);
+        owner.check();
         let text = '';
         if (command.name === 'rename') {
           await rpc.request('thread/name/set', {
@@ -695,15 +701,15 @@ export class CodexExecutor implements AgentExecutor {
         effort: input.effort as TurnStartParams['effort'],
         outputSchema: input.outputSchema as TurnStartParams['outputSchema'],
       };
+      if (command?.name === 'compact' || command?.name === 'review') {
+        yield { type: 'tool_call', name: command.name === 'compact' ? 'Compact conversation' : '/review', phase: 'start' };
+      }
+      // The consumer can pause at either yield before the prompt leaves this process.
+      if (input.assertCodexIdentity) await checkCodexAccount(rpc, input.assertCodexIdentity);
+      owner.check();
       if (command?.name === 'compact') {
-        yield {
-          type: 'tool_call',
-          name: 'Compact conversation',
-          phase: 'start',
-        };
         await rpc.request('thread/compact/start', { threadId });
       } else if (command?.name === 'review') {
-        yield { type: 'tool_call', name: '/review', phase: 'start' };
         const review = await rpc.request<{ turn: { id: string } }>(
           'review/start',
           {

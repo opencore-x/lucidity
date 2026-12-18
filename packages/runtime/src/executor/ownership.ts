@@ -1,7 +1,7 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { realpathSync } from 'node:fs';
 import { resolve } from 'node:path';
-import type { AgentExecutor, ExecutorRunInput, ProviderRunRef, ProviderInspection } from './types.js';
+import type { ExecutionGuards, AgentExecutor, ExecutorRunInput, ProviderRunRef, ProviderInspection } from './types.js';
 import { abortError } from './liveTurns.js';
 
 /** Shared across providers and callers, including scheduled and local chat work. */
@@ -48,11 +48,14 @@ export class OwnedExecutor implements AgentExecutor {
   get name() { return this.executor.name; }
   get strictResume() { return this.executor.strictResume; }
   get recoveryCapability() { return this.executor.recoveryCapability; }
-  inspect(ref: ProviderRunRef, options: { cwd?: string; timeoutMs?: number } = {}): Promise<ProviderInspection> {
+  inspect(ref: ProviderRunRef, options: ExecutionGuards & { cwd?: string; timeoutMs?: number } = {}): Promise<ProviderInspection> {
     return this.ownership.run([
       ...(ref.sessionId ? [`session:${this.provider}:${ref.sessionId}`] : []),
       ...(options.cwd ? [`workspace:${workspaceKey(options.cwd)}`] : []),
-    ], () => this.executor.inspect?.(ref, options) ?? Promise.resolve({ status: 'unsupported', reason: 'Provider history inspection is unavailable.' }));
+    ], () => {
+      options.assertRoute?.();
+      return this.executor.inspect?.(ref, options) ?? Promise.resolve({ status: 'unsupported', reason: 'Provider history inspection is unavailable.' });
+    });
   }
   private keys(input: ExecutorRunInput): string[] {
     const session = input.resume ?? input.sessionId;
@@ -66,11 +69,12 @@ export class OwnedExecutor implements AgentExecutor {
   }
   async run(input: ExecutorRunInput) {
     const release = await this.ownership.acquire(this.keys(input), input.signal);
-    try { return await this.executor.run(input); } finally { release(); }
+    try { input.assertRoute?.(); return await this.executor.run(input); } finally { release(); }
   }
   async *runStream(input: ExecutorRunInput) {
     const release = await this.ownership.acquire(this.keys(input), input.signal);
     try {
+      input.assertRoute?.();
       if (!this.executor.runStream) throw new Error('This provider cannot stream.');
       yield* this.executor.runStream(input);
     } finally { release(); }

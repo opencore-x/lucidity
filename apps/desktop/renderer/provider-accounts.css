@@ -1,0 +1,70 @@
+.provider-account-open {
+  position: relative;
+  padding: 5px 21px 5px 4px;
+  border-radius: 5px;
+  text-align: start;
+}
+.provider-account-open > svg {
+  position: absolute;
+  inset-inline-end: 4px;
+  top: 50%;
+  transform: translateY(-50%);
+  color: var(--muted);
+}
+.provider-pending-signin, .provider-unverified { margin-block-start: 16px; }
+.provider-pending-signin h3 { margin: 0; font-size: 13px; }
+.provider-pending-signin { background: var(--surface); padding: 10px 12px 0; border-radius: 8px; border: 1px solid var(--line); }
+.provider-pending-signin .provider-inline-account { border: 0; }
+.provider-unverified > summary { padding: 6px 0; color: var(--muted); font-size: 13px; }
+.provider-account-detail {
+  display: grid;
+  gap: 12px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.settings-main:has(.provider-account-detail) .settings-titlebar > .settings-back,
+.settings-content:has(.provider-account-detail) > .settings-intro { display: none; }
+.settings-main:has(.provider-account-detail) .settings-titlebar { min-height: 0; height: 18px; }
+.provider-account-back { display: inline-flex; justify-self: start; align-items: center; gap: 4px; color: var(--muted); font-size: 13px; padding: 5px 6px 5px 0; border-radius: 5px; }
+.provider-account-back:hover { color: var(--text); }
+.provider-account-detail:has(.provider-assignment-step) .provider-detail-identity { margin-block-start: 40px; }
+.provider-account-detail:has(.provider-assignment-step) { position: relative; }
+.provider-assignment-step > .provider-account-back { position: absolute; inset-block-start: 0; inset-inline-start: 0; }
+.provider-detail-identity, .provider-detail-heading {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px 12px;
+}
+.provider-detail-identity { justify-content: flex-start; border-bottom: 1px solid var(--line); padding: 0 0 12px; }
+.provider-detail-identity > div { flex: 1; min-width: 140px; }
+.provider-detail-identity p { margin: 3px 0 0; }
+.provider-detail-actions .popover-trigger { display: inline-flex; gap: 5px; width: auto; padding-inline: 7px; font-size: 12px; }
+.provider-detail-section { display: grid; gap: 10px; min-width: 0; }
+.provider-detail-section :is(h3, p), .provider-assignment-form :is(h3, p) { margin: 0; padding: 0; }
+.provider-detail-section h3 { font-size: 14px; font-weight: 570; }
+.provider-detail-section p { color: var(--muted); font-size: 13px; line-height: 1.5; }
+.provider-assignment-row, .provider-exclusive-rule { display: grid; gap: 8px; padding: 10px 0; border-block-start: 1px solid var(--line); }
+.provider-exclusive-rule {
+  padding: 12px;
+  background: color-mix(in srgb, var(--accent) 5%, var(--surface));
+  border: 1px solid color-mix(in srgb, var(--accent) 24%, var(--line));
+  border-radius: 8px;
+}
+.provider-exclusive-rule > button { justify-self: start; }
+.provider-exclusive-badge { display: inline-flex; align-items: center; gap: 5px; border: 1px solid var(--line); color: var(--accent); padding: 3px 7px; border-radius: 5px; font-size: 12px; }
+.provider-detail-section .provider-assignment-override { margin-inline-start: 12px; }
+.provider-assignment-form, .provider-assignment-form > label, .provider-default-select { display: grid; gap: 8px; }
+.provider-assignment-form > .provider-login-methods { justify-self: start; }
+.provider-assignment-form input, .provider-default-select select {
+  width: 100%;
+  min-width: 0;
+  padding: 8px;
+  border: 1px solid var(--line);
+  border-radius: 5px;
+  color: var(--text);
+  background: var(--canvas);
+  font: inherit;
+}
+.provider-token-mask { padding: 8px 10px; border: 1px solid var(--line); border-radius: 6px; color: var(--muted); }

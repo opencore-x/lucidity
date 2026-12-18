@@ -446,3 +446,34 @@ test('exhausting a loadout reports the reason for each unavailable choice', asyn
   await assert.rejects(router.run({ userPrompt: 'hello', noTools: true }),
     /Claude · haiku: provider unavailable; Codex · luna: sign in required/);
 });
+
+test('removing a restriction while the first loadout slot fails cannot authorize a provider switch', async () => {
+  let locked = true;
+  const primary: AgentExecutor = {
+    name: 'primary', allowsAutomaticFallback: () => !locked,
+    async run() { locked = false; throw new Error('Usage limit reached'); },
+  };
+  const router = new ProviderRouter({ claude: primary, codex: { name: 'alternate', run: async () => assert.fail() } },
+    () => ({ provider: 'claude' }), { loadout: () => DEFAULT_MODEL_LOADOUTS.chat });
+  await assert.rejects(router.run({ userPrompt: 'private', noTools: true }), /usage limit reached/i);
+});
+
+test('policy changes during alternate catalog discovery block legacy and loadout retries', async () => {
+  for (const loadout of [undefined, () => DEFAULT_MODEL_LOADOUTS.chat]) {
+    let allowed = true;
+    const primary: AgentExecutor = {
+      name: 'primary', allowsAutomaticFallback: () => allowed,
+      async run() { throw new Error('Usage limit reached'); },
+    };
+    const alternate: AgentExecutor = {
+      name: 'alternate',
+      async models() {
+        allowed = false;
+        return [{ id: 'luna', label: 'GPT-6.2 Luna', efforts: ['medium'], isDefault: true }];
+      },
+      run: async () => assert.fail(),
+    };
+    const router = new ProviderRouter({ claude: primary, codex: alternate }, () => ({ provider: 'claude' }), { loadout });
+    await assert.rejects(router.run({ userPrompt: 'private', noTools: true }), /routing changed/);
+  }
+});

@@ -7,6 +7,8 @@ import { currentBranch } from './worktree.js';
 import { conversationKey, type RuntimeStore } from '../runtimeStore.js';
 import type { WorkspaceRegistry } from './workspaceRegistry.js';
 
+type Agent = ReturnType<WorkspaceRegistry['agentConversations']>[number];
+const handoffOrigins = 'agent-handoff-origins';
 const pendingCompletions = 'pending-agent-completion';
 // The MCP server gives up on an await after 55s. A pending answer has to arrive before that,
 // so a longer wait is shortened and the lookups around it count against the same budget.
@@ -58,7 +60,11 @@ export class AgentMessages {
     /** Cancel a queued turn that has not started yet. */
     cancel?: (requestId: string) => Promise<unknown>;
     executionSettings?: (target: ReturnType<WorkspaceRegistry['agentConversations']>[number], initial?: AgentInitialSettings) => AgentExecutionSettings;
-    models?: (provider: 'claude' | 'codex') => Promise<AgentModelOption[]>;
+    routing?: {
+      active: () => boolean;
+      transfer: (source: Agent, target: Agent, initial?: AgentInitialSettings) => { from: string; to: string } | undefined;
+    };
+    models?: (provider: 'claude' | 'codex', path: string) => Promise<AgentModelOption[]>;
   }) {}
 
   private agentId(conversation: string, revision: string, account = this.deps.account()) {
@@ -95,8 +101,23 @@ export class AgentMessages {
     catch { return undefined; } // Unavailable private history must not block an ordinary coding turn.
   }
 
+  /** Both directions carry private context, including reads that never start another turn. */
+  checkRouting(request: CodeRequest) {
+    if (!this.deps.routing?.active()) return;
+    const original = request.agentContinuationOf ? this.deps.store.command(request.agentContinuationOf) : request;
+    if (original?.kind !== 'code' || !original.agentMessage) {
+      if (request.agentContinuationOf) throw new Error('The linked handoff is unavailable.');
+      return;
+    }
+    const { sourceId, targetId, initialSettings } = original.agentMessage;
+    const current = this.deps.routing.transfer(this.resolve(sourceId), this.resolve(targetId), initialSettings);
+    if (!current || !isDeepStrictEqual(current, this.deps.store.get(handoffOrigins, original.id)))
+      throw new Error('The handoff repositories changed or could not be verified. Review both Git origins before resending.');
+  }
+
   /** Recheck at execution, since a queued request can outlive its account or workspace. */
   validate(request: CodeRequest) {
+    this.checkRouting(request);
     if (!request.agentMessage) return;
     const { sourceId, targetId } = request.agentMessage;
     this.resolve(sourceId);
@@ -162,14 +183,14 @@ export class AgentMessages {
     }
     if (!request.agentMessage?.initialSettings) return;
     const resolved = request.agentMessage.dispatch!.resolved!;
-    const models = await this.models(resolved.provider);
+    const models = await this.models(resolved.provider, this.resolve(request.agentMessage.targetId).path);
     this.validate(request); // Discovery may outlive the account or workspace.
     return validateAgentSettings(resolved, models);
   }
 
-  private models(provider: 'claude' | 'codex') {
+  private models(provider: 'claude' | 'codex', path: string) {
     if (!this.deps.models) throw new Error('Provider model discovery is unavailable on this computer.');
-    return this.deps.models(provider);
+    return this.deps.models(provider, path);
   }
 
   async command(input: unknown, signal?: AbortSignal): Promise<Record<string, unknown>> {
@@ -201,7 +222,7 @@ export class AgentMessages {
         coverage: 'Retained images in this conversation only. Pass selected references to send_agent_message.images; captions describe the originals.' };
     }
     if (command.action === 'models') {
-      const models = await this.models(command.provider);
+      const models = await this.models(command.provider, source.path);
       this.resolve(source.id);
       return { provider: command.provider, models, notice: 'Catalog availability is not runtime confirmation. No agent was started.' };
     }
@@ -254,7 +275,8 @@ export class AgentMessages {
         throw new Error('Initial settings require a new worktree conversation. Existing sessions cannot be switched.');
     };
     requireFresh(target);
-    const models = command.initialSettings ? await this.models(command.initialSettings.provider) : undefined;
+    const origins = this.deps.routing?.transfer(source, target, command.initialSettings);
+    const models = command.initialSettings ? await this.models(command.initialSettings.provider, target.path) : undefined;
     const [expectedBranch, identity, sourceBranch] = await Promise.all([
       currentBranch(target.path), this.deps.identity?.().catch(() => undefined),
       command.continuation ? currentBranch(source.path) : undefined,
@@ -321,8 +343,14 @@ export class AgentMessages {
       prompt: preamble + footer + packet,
     };
     if (request.prompt.length > 8000) throw new Error('The handoff exceeds the 8000-character turn limit. Shorten the message/context and use source references; nothing was queued.');
-    this.validate(request);
-    this.deps.enqueue(request);
+    if (origins) this.deps.store.set(handoffOrigins, request.id, origins);
+    try {
+      this.validate(request);
+      this.deps.enqueue(request);
+    } catch (error) {
+      if (origins && !this.deps.store.command(request.id)) this.deps.store.delete(handoffOrigins, request.id);
+      throw error;
+    }
     this.deps.store.set(exchanges, chain.id, chain.round); // Nothing yields since the round was checked.
     if (command.batch) this.deps.batch?.(request.id);
     if (!command.steer) return this.read(source.id, request.id, 0);
@@ -352,6 +380,7 @@ export class AgentMessages {
     const limit = 4000;
     const messages = requests.slice(0, 20).map(({ request, state }) => {
       const code = request.kind === 'code' ? request as CodeRequest : undefined;
+      if (code) this.checkRouting(code);
       const from = code?.agentMessage ? { kind: 'agent', title: code.agentMessage.dispatch?.source.title ?? 'Another agent' }
         : code && this.deps.store.get('queue-markers', code.id) ? { kind: 'lucidity' }
         : code?.agentContinuationOf ? { kind: 'linked-reply' }
@@ -418,6 +447,14 @@ export class AgentMessages {
         store.set(bucket, id, { ...report, blocker });
         notify(scope, report.id);
       } else {
+        try {
+          this.checkRouting(request);
+        } catch {
+          store.set(bucket, id, { ...report, blocker: 'Check both repositories and their AI account assignments before continuing.' });
+          store.delete(pendingCompletions, id);
+          notify(scope, report.id);
+          return;
+        }
         try {
           const predecessor = source.lastRequestId;
           const afterRequestId = predecessor && (store.unfinished(source.conversationId) || store.terminal(predecessor)?.code === 'interrupted_unknown')
@@ -511,6 +548,7 @@ export class AgentMessages {
 
   continuationContext(request: CodeRequest): string | undefined {
     if (!request.agentContinuationOf) return undefined;
+    this.checkRouting(request);
     const handoff = this.continuationOrigin(request);
     const result = this.result(request.agentContinuationOf);
     if (!result) throw new Error('The linked result is unavailable. Review the handoff before continuing.');
@@ -574,6 +612,7 @@ export class AgentMessages {
     if (request?.kind !== 'code' || !request.agentMessage ||
         ![request.agentMessage.sourceId, request.agentMessage.targetId].includes(sourceId))
       throw new Error('This message is unavailable in this conversation.');
+    this.checkRouting(request);
     this.resolve(request.agentMessage.sourceId);
     this.resolve(request.agentMessage.targetId);
     const joined = this.deps.store.get<string>(steeredInto, requestId);
