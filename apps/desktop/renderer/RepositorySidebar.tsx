@@ -148,11 +148,16 @@ export function RepositorySidebar({ workspaces, restoring, offline, selected, co
               title={`${id}${statusSummary ? `\n${statusSummary}` : ''}`}
               aria-label={statusSummary ? `${name}, ${statusSummary}` : undefined}
               aria-expanded={expanded} onClick={() => onToggle(id)}>
-              <span className="repository-lead">
-                {expanded ? <ChevronDown size={14} className="repository-chevron" /> : <ChevronRight size={14} className="repository-chevron" />}
-                <RepositoryAvatar repoUrl={main.repoHtmlUrl} />
+              <span className="repository-label">
+                <span className="repository-lead">
+                  {expanded ? <ChevronDown size={14} className="repository-chevron" /> : <ChevronRight size={14} className="repository-chevron" />}
+                  <RepositoryAvatar repoUrl={main.repoHtmlUrl} />
+                </span>
+                <span className="repository-name">{name}{duplicate && <small>{id.slice(0, -(name.length + 1))}</small>}</span>
               </span>
-              <span className="repository-name">{name}{duplicate && <small>{id.slice(0, -(name.length + 1))}</small>}</span>
+              {restriction && <span className="repository-lock" title={restriction} aria-hidden="true">
+                <LockKeyhole size={12} /><span>{restriction}</span>
+              </span>}
             </button>
             <div className="sidebar-row-actions">
               <IconButton label={`Close ${name}`} title={`Close ${name} in this sidebar. Saved work is kept.`} disabled={pending} onClick={() => onClose(main)}><X size={15} /></IconButton>
@@ -165,9 +170,6 @@ export function RepositorySidebar({ workspaces, restoring, offline, selected, co
               aria-label={`Requests for ${name}${requestCount > 0 ? `, ${requestCount} awaiting approval` : ''}`}
               onClick={() => onRequests(main.repoId!)}><Inbox size={15} />{requestCount > 0 && <span aria-hidden="true">{requestCount > 99 ? '99+' : requestCount}</span>}</button>}
           </div>
-          {restriction && <div className="repository-lock" title={restriction}>
-            <LockKeyhole size={12} aria-hidden /><span>{restriction}</span>
-          </div>}
           {expanded && <div className="repository-worktrees">
             {displayRows.map(({ itemId, scope, siblings, delegated }) => {
               const item = byId.get(itemId)!;
