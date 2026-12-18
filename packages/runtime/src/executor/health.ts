@@ -5,6 +5,7 @@ import { ProviderError } from './providerError.js';
 export function providerFailure(
   error: unknown,
 ): Pick<ProviderHealth, 'auth' | 'allowance' | 'problem'> | undefined {
+  if (error instanceof Error && error.name === 'AccountPolicyError') return undefined;
   if (error instanceof ProviderError && error.kind) {
     if (error.kind === 'usage_limit') return { auth: 'authenticated', allowance: 'exhausted', problem: 'allowance' };
     if (error.kind === 'sign_in') return { auth: 'login_required', allowance: 'unknown', problem: 'login' };
