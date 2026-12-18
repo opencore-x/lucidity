@@ -5,7 +5,7 @@ import { Popover } from './Popover';
 import { PasteProviderToken } from './ProviderAccountForms';
 import { ProviderAccountAssignments } from './ProviderAccountAssignments';
 import type { AccountView, SendAccountCommand } from './ProviderAccountRouting';
-import { ActivityLine, accountLabel, accountSource, hasToken, isTokenIdentity, maskEmails, providerTitles, signInState, statusAttr, tokenStorageNote } from './providerAccountParts';
+import { ActivityLine, accountLabel, accountSource, hasToken, isTokenIdentity, isVerifiedUsableAccount, maskEmails, providerTitles, signInState, statusAttr, tokenStorageNote } from './providerAccountParts';
 import type { SignInMethod } from './ProviderSignIn';
 
 export function AccountBack({ children, onClick }: { children: string; onClick: () => void }) {
@@ -29,6 +29,7 @@ export function ProviderAccountDetails({ account, view, computerName, blocked, b
   const isDefault = view.routing.defaults[provider] === accountId;
   const assignments = view.routing.rules.filter(rule => rule.provider === provider && rule.accountId === accountId);
   const exclusive = assignments.some(rule => rule.exclusive);
+  const canMakeDefault = !disabled && !isDefault && !exclusive && isVerifiedUsableAccount(account, now);
   const hasManagedToken = hasToken(account);
   const change = (next: typeof page) => { setPage(next); onError(''); };
   const summary = <div className="provider-detail-identity">
@@ -41,7 +42,7 @@ export function ProviderAccountDetails({ account, view, computerName, blocked, b
       trigger={<>Account actions<ChevronDown size={13} aria-hidden="true" /></>}>
       {close => <div className="provider-account-more-options">
         <button onClick={() => { close(); change('rename'); }}>Rename</button>
-        {!isDefault && !exclusive && <button onClick={() => { close(); change('default'); }}>Make default</button>}
+        {!isDefault && !exclusive && <button disabled={!canMakeDefault} onClick={() => { close(); change('default'); }}>Make default</button>}
         {provider === 'claude' && (tokensAvailable || hasManagedToken) && <button onClick={() => { close(); change('token'); }}>Manage token</button>}
         <button disabled={disabled} onClick={() => { close(); void send({ action: 'check', provider, accountId }); }}>Check sign-in</button>
         {accountId !== 'current' && <button onClick={() => { close(); change('disconnect'); }}>Disconnect</button>}
@@ -61,7 +62,7 @@ export function ProviderAccountDetails({ account, view, computerName, blocked, b
     {error && <p role="alert" className="settings-error">{error}</p>}
     {busy && activity && <ActivityLine text={activity} />}
     {page === 'details' && <>
-      {(assigning || canAdd || assignments.length > 0) && <ProviderAccountAssignments {...{ account, view, disabled, exclusiveReady, send, onError }}
+      {(assigning || canAdd || assignments.length > 0) && <ProviderAccountAssignments {...{ account, view, disabled, exclusiveReady, now, send, onError }}
         onDepth={setAssigning} canAdd={canAdd} />}
     </>}
     {page === 'rename' && <form className="provider-inline-form" onSubmit={event => {
@@ -72,9 +73,14 @@ export function ProviderAccountDetails({ account, view, computerName, blocked, b
     {page === 'default' && <section className="provider-detail-section">
       <h3>Make {label} the {providerTitles[provider]} default?</h3>
       <p>New conversations in unassigned repositories use {label}. Existing assignments and pinned conversations keep their accounts.</p>
+      {!isVerifiedUsableAccount(account, now) && <p role="status">Check this account’s sign-in before making it the default.</p>}
       <div className="provider-account-actions"><button className="quiet-button" onClick={() => change('details')}>Cancel</button>
-        <button className="primary-button" disabled={disabled || exclusive} onClick={() => void save({ action: 'route', revision: view.revision,
-          routing: { ...view.routing, defaults: { ...view.routing.defaults, [provider]: accountId } } }, () => change('details'))}>Make default</button></div>
+        <button className="primary-button" disabled={!canMakeDefault} onClick={() => {
+          if (!canMakeDefault) return;
+          void save({ action: 'route', revision: view.revision, routing: {
+            ...view.routing, defaults: { ...view.routing.defaults, [provider]: accountId },
+          } }, () => change('details'));
+        }}>Make default</button></div>
     </section>}
     {page === 'disconnect' && <section className="provider-detail-section">
       <h3>Disconnect {label} from Lucidity?</h3>

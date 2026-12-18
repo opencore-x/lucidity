@@ -49,7 +49,7 @@ window.lucidityCode = { platform:'darwin', subscribe(listener){ window.connectio
   }
   if(c.action==='add')v.accounts.push({id:crypto.randomUUID(),provider:c.provider,label:c.label,source:c.directory?'existing':'managed',status:'unknown'});
   if(c.action==='rename')v.accounts.find(a=>a.provider===c.provider&&a.id===c.accountId).label=c.label;
-  if(c.action==='check' && c.provider==='claude' && !window.claudeConnected)Object.assign(v.accounts.find(a=>a.provider===c.provider&&a.id===c.accountId),{status:'sign-in-needed'});
+  if(c.action==='check' && (window.failLinkedCheck || (c.provider==='claude' && !window.claudeConnected)))Object.assign(v.accounts.find(a=>a.provider===c.provider&&a.id===c.accountId),{status:'sign-in-needed'});
   else if(c.action==='check')Object.assign(v.accounts.find(a=>a.provider===c.provider&&a.id===c.accountId),{status:'signed-in',identity:'example@example.test'});
   if(c.action==='route' || c.action==='routeExclusive'){
     if(c.revision!==v.revision)throw Error('Accounts changed on another device. Reload before saving.');
@@ -176,6 +176,46 @@ try {
   await button('Cancel sign-in');
   await until(() => evaluate(`!document.querySelector('.provider-account-login')`));
 
+  await evaluate('window.failLinkedCheck=true');
+  await button('More options for Personal');
+  await button('Link an existing profile');
+  await field('.provider-add-account input:first-child', 'Linked Claude');
+  await field('.provider-add-account label:nth-child(2) input', '/fixture/claude');
+  await button('Link profile');
+  await until(() => contains('Unverified profiles (1)'));
+  await evaluate(`document.querySelector('.provider-unverified summary').click()`);
+  await button('Open Linked Claude details');
+  await button('Account actions');
+  const defaultActionDisabled = () => evaluate(`[...document.querySelectorAll('.provider-account-detail button')]
+    .find(button=>button.checkVisibility()&&button.textContent.trim()==='Make default')?.disabled`);
+  assert.equal(await defaultActionDisabled(), true, 'a failed linked profile cannot become the default');
+  assert.equal(await contains('Add assignment'), false, 'an unverified profile cannot receive assignments');
+  await capture('unverified-account-actions');
+  await evaluate('window.failLinkedCheck=false');
+  await button('Check sign-in');
+  await until(() => contains('e•••@example.test'));
+  await button('Back to AI accounts');
+  await evaluate(`window.pauseInspection=true; window.finishPausedInspection=undefined`);
+  await button('Refresh accounts');
+  await until(() => evaluate(`!!window.finishPausedInspection`));
+  await button('Open Linked Claude details');
+  await button('Account actions');
+  assert.equal(await defaultActionDisabled(), false, 'verification makes the action available');
+  await button('Make default');
+  await evaluate(`
+    window.accountView.accounts.find(account=>account.label==='Linked Claude').status='sign-in-needed';
+    window.pauseInspection=false;
+    window.finishPausedInspection();
+  `);
+  await until(() => contains('Check this account’s sign-in before making it the default.'));
+  assert.equal(await defaultActionDisabled(), true, 'confirmation rechecks sign-in after refresh');
+  assert.equal(await evaluate('window.accountView.routing.defaults.claude'), 'current');
+  await button('Cancel');
+  await button('Account actions');
+  await button('Disconnect');
+  await button('Disconnect');
+  await until(() => evaluate(`!window.accountView.accounts.some(account=>account.label==='Linked Claude')`));
+
   await button('Codex');
   await until(() => contains('Run codex login'));
   assert.equal(await evaluate(`[...document.querySelectorAll('.provider-login-methods button')].find(b=>b.textContent==='CLI').getAttribute('aria-pressed')`), 'true');
@@ -226,7 +266,7 @@ try {
   await evaluate(`window.accountView.accounts.push({id:crypto.randomUUID(),provider:'claude',label:'Another Claude',source:'managed',status:'signed-in',identity:'other@example.test'})`);
   await button('Refresh accounts');
   await until(() => contains('Another Claude'));
-  await evaluate(`window.pauseInspection=true`);
+  await evaluate(`window.pauseInspection=true; window.finishPausedInspection=undefined`);
   await button('Refresh accounts');
   await until(() => evaluate(`!!window.finishPausedInspection`));
   await button('Open Personal details');
@@ -295,6 +335,18 @@ try {
   await choosePersonal();
   await button('Review changes');
   await capture('exclusive-confirmation');
+  await evaluate('window.accountView.revision++');
+  await button('Make exclusive');
+  await until(() => contains('Accounts changed. Go back'));
+  assert.equal(await evaluate(`document.querySelector('.provider-assignment-step .primary-button').disabled`), true);
+  assert.equal(await evaluate(`window.accountView.routing.rules.length===2 && !window.accountView.routing.rules.some(rule=>rule.exclusive)`), true,
+    'a rejected stale revision leaves rules unchanged');
+  await capture('stale-exclusive-review');
+  await button('Cancel');
+  await button('Make exclusive');
+  await button('Clear rule');
+  await choosePersonal();
+  await button('Review changes');
   await button('Make exclusive');
   await until(() => contains('Remove exclusivity'));
   assert.deepEqual(await evaluate(`window.accountView.routing.rules.map(rule=>[rule.target,rule.exclusive])`), [['github.com/fixture',true]]);
@@ -326,7 +378,10 @@ try {
   await button('Run claude setup-token');
   await until(() => contains('Claude is waiting for an authorization code.'));
   assert.equal(await evaluate(`window.writes.at(-1).method`), 'token');
-  await button('Cancel sign-in');
+  await evaluate(`window.accountView.logins[0].state='failed'; window.accountView.logins[0].message='Replacement did not complete.'`);
+  await until(() => contains('The existing sign-in is still active.'));
+  assert.equal(await evaluate(`document.querySelector('.provider-inline-account .provider-account-status').textContent`), 'Signed in');
+  await capture('failed-replacement-keeps-sign-in');
   await evaluate(`Object.assign(window.accountView.accounts.find(a=>a.provider==='claude'&&a.id==='current'),{tokenSavedAt:Date.now(),tokenStorage:'keychain'})`);
   await button('Refresh accounts');
   await button('Open Personal details');
