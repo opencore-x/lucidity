@@ -36,8 +36,8 @@ export function Terminal({
       theme: {
         background: '#151515',
         foreground: '#C8CFD2',
-        cursor: '#BDA7FF',
-        selectionBackground: '#7C3AED40',
+        cursor: '#C3E5CB',
+        selectionBackground: '#93D3AE45',
       },
       scrollback: 5000,
     });

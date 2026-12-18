@@ -228,6 +228,13 @@ runFixture: try {
   await click(leftToggle); await until(() => evaluate(`!document.querySelector('.sidebar')`));
   await click(leftToggle); await waitFor('.sidebar');
   showWorkspace = true; await workbench.refresh(); await waitFor('.composer-editor');
+  for (const [name, value] of [['prefers-contrast', 'more'], ['prefers-reduced-transparency', 'reduce']]) {
+    await call('Emulation.setEmulatedMedia', { features: [{ name, value }] });
+    assert.equal(await evaluate("getComputedStyle(document.querySelector('.composer-input')).backdropFilter"), 'none');
+    await screenshot('code-' + name);
+    assert.equal(await evaluate("getComputedStyle(document.querySelector('.composer-input')).backgroundImage"), 'none');
+  }
+  await call('Emulation.setEmulatedMedia', { features: [] });
   await text('.composer-editor', 'Keep this Code draft');
   await until(() => evaluate(`document.body.innerText.includes('Saved conversation.') &&
     localStorage.getItem('desktop-code-cache:["fixture","fixture-computer"]')?.includes('Saved conversation.')`));
