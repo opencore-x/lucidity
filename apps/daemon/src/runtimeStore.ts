@@ -26,6 +26,8 @@ export function conversationKey(request: { kind: string; repoId?: string; worker
 export class RuntimeStore {
   readonly recall: RecallIndex;
   private readonly changes = new EventEmitter().setMaxListeners(0);
+  /** Persist the role in the admission transaction. Publish only once the receipt is durable. */
+  onCodeAdmission?: (request: Extract<HarnessRequest, { kind: 'code' }>) => (() => void) | undefined;
 
   subscribe(id: string, listener: () => void): () => void {
     this.changes.on(id, listener);
@@ -184,7 +186,8 @@ export class RuntimeStore {
 
   /** The command, attachment data and first replayable receipt are one durable operation. */
   accept(request: HarnessRequest, queuedEntry?: unknown, uploadedImages?: HarnessImage[], uploadedFiles?: FileUploadMetadata[], attachments?: ChatAttachment[]): { duplicate: boolean; frames: TurnFrame[] } {
-    return this.transaction(() => {
+    let publish: (() => void) | undefined;
+    const receipt = this.transaction(() => {
       const payload = canonical(request);
       const old = this.db.prepare('SELECT command, cursor FROM runs WHERE id=?').get(request.id);
       if (old?.command && old.command !== payload)
@@ -213,6 +216,7 @@ export class RuntimeStore {
       }
       const references = attachments?.length ? ChatAttachmentSchema.array().max(12).parse(attachments) : undefined;
       if (references) this.set('request-attachments', request.id, references);
+      if (request.kind === 'code') publish = this.onCodeAdmission?.(request);
       this.db.prepare('INSERT INTO runs (id,command,conversation,updated) VALUES (?,?,?,?)')
         .run(request.id, payload, conversationKey(request), Date.now());
       if (request.kind === 'code' && request.agentMessage?.dispatch?.source.revision !== undefined)
@@ -230,6 +234,8 @@ export class RuntimeStore {
       }
       return { duplicate: false, frames };
     });
+    publish?.();
+    return receipt;
   }
 
   private appendInside(id: string, event: Record<string, unknown>): TurnFrame {

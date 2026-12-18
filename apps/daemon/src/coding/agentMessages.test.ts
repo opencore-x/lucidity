@@ -1131,3 +1131,21 @@ test('a worker can read what waits in its own queue without starting or removing
   assert.equal(f.calls.length, 0, 'reading started nothing');
   assert.equal(f.queue().waitingIn({ repoId: f.repos[1]!.id }).requests.length, 2, 'reading removed nothing');
 });
+
+test('only a first local handoff from the same repository groups a worker', async t => {
+  const f = fixture(t), child = freshTarget(f), manual = freshTarget(f), remote = freshTarget(f);
+  await f.admission.pause();
+  const role = (workerId?: string) => f.registry.orchestration.view({ repoId: 'one/app', workerId });
+  assert.equal(role().mode, 'orchestrator');
+  assert.equal(role(child.workerId).mode, 'direct');
+  await f.service.command({ ...f.send, targetId: child.targetId });
+  assert.equal(role(child.workerId).mode, 'worker');
+  assert.equal(role(child.workerId).parentWorkerId, undefined);
+  f.logs.runtime.accept(HarnessRequestSchema.parse({ ...f.requests[0], id: uuidv7(), workerId: manual.workerId, mode: 'worktree' }));
+  await f.service.command({ ...f.send, requestId: uuidv7(), targetId: manual.targetId });
+  assert.equal(role(manual.workerId).mode, 'direct');
+  await f.service.command({ ...f.send, requestId: uuidv7(), sourceId: f.ids[1], targetId: remote.targetId });
+  assert.equal(role(remote.workerId).mode, 'direct');
+  await f.registry.command({ action: 'set-orchestration-mode', repoId: 'one/app', checkout: true, orchestrationMode: 'direct', revision: '0' });
+  assert.equal(role(child.workerId).mode, 'direct');
+});

@@ -85,6 +85,17 @@ export const WorkspaceModelPreferencesSchema = z.object({
 });
 export type WorkspaceModelPreferences = z.infer<typeof WorkspaceModelPreferencesSchema>;
 
+const SelectableMode = z.enum(['orchestrator', 'direct']);
+export const WorkspaceOrchestrationSchema = z.object({
+  repoId: z.string().min(1), workerId: z.uuidv7().optional(),
+  mode: z.enum(['orchestrator', 'direct', 'worker']),
+  /** A worker without a parent worker ID belongs to Main. */
+  parentWorkerId: z.uuidv7().optional(),
+  /** The first human send in this repository will settle the default. */
+  pending: z.boolean().optional(),
+});
+export type WorkspaceOrchestration = z.infer<typeof WorkspaceOrchestrationSchema>;
+
 export const WorkerWorkspaceSchema = z.object({
   workerId: z.uuidv7(), repoId: z.string().min(1), title: z.string().min(1).max(200),
   /** Stable compact label, independent of the descriptive title. Older daemons omit it. */
@@ -110,7 +121,7 @@ export const DesktopNavigationSchema = z.object({
 });
 
 export const WorkspaceCommandSchema = z.object({
-  action: z.enum(['list', 'create', 'rename', 'refresh-title', 'history', 'archive', 'restore', 'import', 'clear-history', 'inspect-run', 'continue-run',
+  action: z.enum(['list', 'create', 'rename', 'refresh-title', 'history', 'archive', 'restore', 'import', 'clear-history', 'inspect-run', 'continue-run', 'set-orchestration-mode',
     'settings', 'save-settings', 'setup', 'delete', 'overview', 'plan-update', 'overview-source', 'message-source', 'model-settings', 'save-model-settings', 'message-image', 'pasted-text', 'delivery-status']),
   planUpdate: PlanUpdateSchema.optional(),
   source: ConversationSourceSchema.optional(),
@@ -134,6 +145,7 @@ export const WorkspaceCommandSchema = z.object({
   settings: RepoSettingsSchema.optional(),
   provider: z.enum(['claude', 'codex']).optional(),
   modelPreferences: WorkspaceModelPreferencesSchema.optional(),
+  orchestrationMode: SelectableMode.optional(),
   /** `delete` only: go ahead even though the worktree holds work that is not in the base branch. */
   force: z.boolean().optional(),
   legacy: z.object({
@@ -209,6 +221,7 @@ export const WorktreeLifecycleRequestSchema = z.discriminatedUnion('action', [
 export type WorktreeLifecycleRequest = z.infer<typeof WorktreeLifecycleRequestSchema>;
 
 export const WorkspaceSnapshotSchema = z.object({
+  orchestration: z.array(WorkspaceOrchestrationSchema).optional(),
   continuationProvider: z.enum(['claude', 'codex']).optional(),
   /** Present only for complete lists, never history or other partial replies. */
   scope: z.object({ repoIds: z.array(z.string()), revision: z.number().int().nonnegative() }).optional(),

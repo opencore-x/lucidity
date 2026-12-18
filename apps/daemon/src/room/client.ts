@@ -1007,6 +1007,8 @@ async function dispatchParsedRequest(req: HarnessRequest, deps: DispatchDeps): P
       send({ requestId: req.id, kind: 'workspace-io', result: await deps.workspaceIO(req.command) });
     } else if (req.kind === 'workspaces') {
       if (!deps.workspaces) throw new Error('Update Lucidity on the computer to use persistent workers.');
+      if (req.command.action === 'set-orchestration-mode' && req.senderKind !== 'human')
+        throw new Error('Only a person can change the conversation mode.');
       if (req.command.action === 'continue-run') {
         if (!deps.turnQueue) throw new Error('The computer queue is unavailable.');
         deps.turnQueue.enqueue(deps.workspaces.continuation(req.command));
