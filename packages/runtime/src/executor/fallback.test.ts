@@ -81,3 +81,21 @@ test('a job does not move to a provider that is known to be unavailable', async 
   assert.equal(calls.length, 1);
   assert.deepEqual(moves, []);
 });
+
+test('a scheduled retry rechecks both routes at dispatch', async () => {
+  let allowed = true;
+  const fallback = new ProviderFallback({
+    provider: () => 'codex', enabled: () => true,
+    health: () => ({ auth: 'authenticated', allowance: 'available' }),
+    executor: {
+      allowsAutomaticFallback: () => allowed,
+      async run(input) {
+        if (!input.provider) throw new Error(exhausted);
+        allowed = false;
+        input.assertRoute?.();
+        assert.fail('blocked prompt sent');
+      },
+    },
+  });
+  await assert.rejects(fallback.run('job', { userPrompt: 'private' }), /routing changed/);
+});
