@@ -360,7 +360,8 @@ try {
   await until(() => evaluate(`!document.querySelector('.workspace-enter')`));
   await captureRestore('orchestration-sidebar.png');
   await checkAlignment('orchestration-sidebar');
-  for (const [width, height, scale] of [[1280, 800, 1], [620, 650, 1.3]]) {
+  const orchestrationViewports = [[1280, 800, 1], [620, 650, 1.3]];
+  for (const [width, height, scale] of orchestrationViewports) {
     await call('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: scale, mobile: false });
     for (const [title, long] of [['Main', false], [coordinator.name, false], [longCoordinator.name, true]]) {
       const selector = `.workspace-select[aria-label^="${title},"]`;
@@ -371,26 +372,63 @@ try {
         const icon = button.querySelector('.workspace-orchestrator-icon');
         const actions = button.nextElementSibling;
         const bounds = icon.getBoundingClientRect();
-        return { gap: bounds.left - label.getBoundingClientRect().right, iconX: bounds.left, iconWidth: bounds.width,
+        const text = label.getBoundingClientRect();
+        return { gap: bounds.left - text.right, iconX: bounds.left, iconWidth: bounds.width,
+          labelX: text.left, rowHeight: button.getBoundingClientRect().height,
           truncated: label.scrollWidth > label.clientWidth, clearance: actions.getBoundingClientRect().left - bounds.right,
-          mask: getComputedStyle(button.querySelector('.worktree-title')).maskImage };
+          opacity: getComputedStyle(actions).opacity, mask: getComputedStyle(button.querySelector('.worktree-title')).maskImage };
       })()`);
+      const assertInlineGlyph = placement => {
+        assert.ok(placement.gap > 0 && placement.gap <= 7, `${title} glyph sits beside the visible text`);
+        assert.equal(placement.iconWidth, 13);
+        assert.equal(placement.mask, 'none');
+      };
       await hover('.composer-editor');
       const rest = await layout();
+      assert.equal(rest.opacity, '0');
+      assert.equal(rest.truncated, long, `${title} uses the full row while actions are hidden`);
+      assertInlineGlyph(rest);
+      if (title === coordinator.name) {
+        await until(() => evaluate(`[...document.querySelectorAll('.workspace-row > .sidebar-row-actions')]
+          .every(actions => getComputedStyle(actions).opacity === '0')`));
+        await captureRestore(`orchestration-short-idle-${width}.png`);
+      }
       const action = `${controls} button:last-child`;
       await hover(action);
       await until(() => evaluate(`getComputedStyle(document.querySelector(${JSON.stringify(controls)})).opacity === '1'`));
-      assert.deepEqual(await layout(), rest, 'hover keeps the label and glyph in place');
-      assert.ok(rest.gap > 0 && rest.gap <= 7 && rest.clearance >= 0, `${title} glyph sits between the label and actions`);
-      assert.equal(rest.iconWidth, 13);
-      assert.equal(rest.mask, 'none');
-      if (long || title === 'Main' || width === 1280) assert.equal(rest.truncated, long, title);
+      const hovered = await layout();
+      assertInlineGlyph(hovered);
+      assert.ok(hovered.clearance >= 0, `${title} glyph is clear of visible actions`);
+      assert.equal(hovered.labelX, rest.labelX);
+      assert.equal(hovered.rowHeight, rest.rowHeight);
+      if (!hovered.truncated) assert.equal(hovered.iconX, rest.iconX, 'hover keeps a fitting title and glyph in place');
+      if (width === 1280 || title === 'Main') assert.equal(hovered.truncated, long, title);
       assert.equal(await evaluate(`(() => {
         const button = document.querySelector(${JSON.stringify(action)});
         const {x, y, width, height} = button.getBoundingClientRect();
         return !button.disabled && document.elementFromPoint(x + width / 2, y + height / 2)?.closest('button') === button;
       })()`), true, `${title} row action is independently clickable`);
       if (title !== 'Main') await captureRestore(`orchestration-${long ? 'long' : 'short'}-hover-${width}.png`);
+      await hover('.composer-editor');
+      assert.deepEqual(await layout(), rest, 'leaving the row restores its idle title width');
+      await key('Tab', 'Tab', 9);
+      await evaluate(`document.querySelector(${JSON.stringify(selector)}).focus()`);
+      assert.deepEqual(await layout(), hovered, 'keyboard focus reserves the same space as hover');
+      await click('.composer-editor');
+      if (title === coordinator.name) {
+        const row = `document.querySelector(${JSON.stringify(selector)}).closest('.workspace-row')`;
+        await evaluate(`${row}.classList.add('is-archiving')`);
+        assert.deepEqual(await layout(), hovered, 'pending archive keeps the actions clear of the title after the pointer leaves');
+        await evaluate(`${row}.classList.remove('is-archiving')`);
+      }
+      await call('Emulation.setTouchEmulationEnabled', { enabled: true });
+      await until(() => evaluate(`matchMedia('(hover: none)').matches &&
+        getComputedStyle(document.querySelector(${JSON.stringify(controls)})).opacity === '1'`));
+      const touch = await layout();
+      assertInlineGlyph(touch);
+      assert.ok(touch.clearance >= 0, `${title} glyph is clear of persistent touch actions`);
+      await call('Emulation.setTouchEmulationEnabled', { enabled: false });
+      await until(() => evaluate(`matchMedia('(hover: hover)').matches`));
     }
   }
   await call('Emulation.setDeviceMetricsOverride', { width: 1280, height: 800, deviceScaleFactor: 1, mobile: false });
@@ -406,13 +444,17 @@ try {
   await workbench.refresh();
   const closeMain = `[aria-label="Close Main in ${longRepoName}"]`;
   await until(() => evaluate(`!!document.querySelector(${JSON.stringify(closeMain)}) && !document.querySelector('.workspace-exit')`));
-  await hover(closeMain);
-  assert.equal(await evaluate(`(() => {
-    const close = document.querySelector(${JSON.stringify(closeMain)});
-    const icon = close.closest('.workspace-row').querySelector('.workspace-orchestrator-icon');
-    const {x, y, width, height} = close.getBoundingClientRect();
-    return icon.getBoundingClientRect().right < x && document.elementFromPoint(x + width / 2, y + height / 2)?.closest('button') === close;
-  })()`), true, 'Main can show its role and an independently clickable Close');
+  for (const [width, height, scale] of orchestrationViewports) {
+    await call('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: scale, mobile: false });
+    await hover(closeMain);
+    assert.equal(await evaluate(`(() => {
+      const close = document.querySelector(${JSON.stringify(closeMain)});
+      const icon = close.closest('.workspace-row').querySelector('.workspace-orchestrator-icon');
+      const {x, y, width, height} = close.getBoundingClientRect();
+      return icon.getBoundingClientRect().right < x && document.elementFromPoint(x + width / 2, y + height / 2)?.closest('button') === close;
+    })()`), true, 'Main can show its role and an independently clickable Close');
+  }
+  await call('Emulation.setDeviceMetricsOverride', { width: 1280, height: 800, deviceScaleFactor: 1, mobile: false });
   await click('.repository-group:first-child .workspace-select');
   await until(() => workbench.snapshot.activeId === originalWorkspace);
   await until(() => evaluate(`document.querySelector('span.composer-orchestration-label')?.textContent === 'Orchestrator'`));
