@@ -34,6 +34,9 @@ let rejectNameRefresh = false;
 let interceptedDrag;
 let handoffState;
 let holdWorkspaceList;
+let orchestration;
+let finishOrchestration;
+const orchestrationRequests = [];
 function delayWorkspaceList() {
   let release;
   holdWorkspaceList = new Promise(resolve => { release = resolve; });
@@ -108,7 +111,14 @@ connection.client = { watchTurn() {}, unwatchTurn() {}, async request(request) {
   }
   throw Error(`Unexpected fixture request: ${request.kind}`);
 } };
+function withOrchestration(snapshot) {
+  if (!orchestration) return snapshot;
+  return { ...snapshot, workspaces: snapshot.workspaces.map(workspace => ({
+    ...workspace, ...orchestration[workspace.id],
+  })) };
+}
 const workbench = new RemoteWorkbench(connection, event => {
+  if (event.type === 'snapshot') event = { ...event, snapshot: withOrchestration(event.snapshot) };
   for (const response of clients) response.write(`data: ${JSON.stringify(event)}\n\n`);
 });
 // These fixtures exercise an existing account; onboarding has its own acceptance check.
@@ -128,8 +138,15 @@ const server = createServer(async (request, response) => {
       const { method, input } = JSON.parse(body);
       if (method === 'renameDevice') connection.view.device.name = input.name.trim();
       if (method === 'takeControl') { connection.view.presence.readOnly = false; connection.view.presence.controllerId = connection.view.device.id; }
+      if (method === 'setOrchestrationMode') {
+        orchestrationRequests.push(input);
+        await new Promise(resolve => { finishOrchestration = resolve; });
+        orchestration[input.workspaceId].orchestrationMode = input.mode;
+      }
       const result = method === 'listDevices' ? { devices: [], newDevices: [] }
-        : ['connection', 'renameDevice', 'takeControl'].includes(method) ? connection.view : await workbench.call(method, input);
+        : ['connection', 'renameDevice', 'takeControl'].includes(method) ? connection.view
+        : method === 'setOrchestrationMode' ? withOrchestration(workbench.snapshot)
+        : await workbench.call(method, input);
       response.setHeader('Content-Type', 'application/json'); response.end(JSON.stringify(result)); return;
     }
     if (request.url === '/fixture.js') { response.setHeader('Content-Type', 'text/javascript'); response.end(bridge); return; }
@@ -217,6 +234,69 @@ try {
   };
   const originalWorkspace = workbench.snapshot.activeId;
   const sourceWorkspace = workbench.snapshot.workspaces.find(workspace => workspace.workerId === workers[0].workerId);
+  const agentMode = 'button.composer-orchestration-label';
+  const draft = 'Keep this draft when the mode changes.';
+  const key = async (key, code, vk) => {
+    await call('Input.dispatchKeyEvent', { type: 'keyDown', key, code, windowsVirtualKeyCode: vk, ...(key === 'Enter' ? { text: '\r' } : {}) });
+    await call('Input.dispatchKeyEvent', { type: 'keyUp', key, code, windowsVirtualKeyCode: vk });
+  };
+  assert.equal(await evaluate(`!!document.querySelector('.composer-orchestration-label')`), false, 'missing mode stays hidden');
+  orchestration = {
+    [originalWorkspace]: { orchestrationMode: 'orchestrator', orchestrationPending: true, canChangeOrchestration: true },
+    [sourceWorkspace.id]: { orchestrationMode: 'worker', orchestratorWorkspaceId: originalWorkspace, canChangeOrchestration: true },
+  };
+  await workbench.refresh();
+  await until(() => evaluate(`document.querySelector('${agentMode}')?.textContent === 'Orchestrator'`));
+  await evaluate(`document.querySelector('.composer-editor').focus()`);
+  await call('Input.insertText', { text: draft });
+  await until(() => evaluate(`document.querySelector('.composer-editor')?.textContent === ${JSON.stringify(draft)}`));
+  await captureRestore('orchestration-wide.png');
+  await evaluate(`document.querySelector('${agentMode}').focus()`);
+  await key('ArrowDown', 'ArrowDown', 40);
+  const menu = '.composer-orchestration-menu';
+  assert.deepEqual(await evaluate(`[...document.querySelectorAll('${menu} button')].map(button => [button.textContent, button.getAttribute('aria-checked')])`), [['Orchestrator', 'true'], ['Direct Agent', 'false']]);
+  assert.equal(await evaluate(`document.activeElement.textContent`), 'Orchestrator');
+  await key('ArrowDown', 'ArrowDown', 40);
+  assert.equal(await evaluate(`document.activeElement.textContent`), 'Direct Agent');
+  await captureRestore('orchestration-menu.png');
+  await key('Escape', 'Escape', 27);
+  assert.equal(await evaluate(`document.activeElement.matches('${agentMode}') && !document.querySelector('${menu}')`), true);
+  await key('ArrowUp', 'ArrowUp', 38);
+  await key('Enter', 'Enter', 13);
+  await until(() => orchestrationRequests.length === 1);
+  assert.deepEqual(orchestrationRequests[0], { workspaceId: originalWorkspace, mode: 'direct' });
+  assert.equal(await evaluate(`document.querySelector('.send-button').disabled`), true, 'send waits for confirmation');
+  await evaluate(`document.querySelector('.composer-editor').focus()`);
+  await key('Enter', 'Enter', 13);
+  assert.equal(await evaluate(`document.querySelector('.composer-editor').textContent`), draft);
+  finishOrchestration();
+  await until(() => evaluate(`document.querySelector('${agentMode}')?.textContent === 'Direct Agent'`));
+  assert.equal(await evaluate(`document.querySelector('.composer-editor').textContent`), draft);
+  await call('Emulation.setDeviceMetricsOverride', { width: 620, height: 650, deviceScaleFactor: 1, mobile: false });
+  await click(agentMode);
+  assert.ok(await evaluate(`(() => {
+    const actions = document.querySelector('.composer-actions').getBoundingClientRect();
+    const send = document.querySelector('.send-button').getBoundingClientRect();
+    const mode = document.querySelector('${agentMode}').getBoundingClientRect();
+    const panel = document.querySelector('${menu}').getBoundingClientRect();
+    return mode.right <= send.left && send.right < actions.right && panel.x >= 0 && panel.right <= window.innerWidth;
+  })()`), 'narrow composer and menu stay within the viewport');
+  await captureRestore('orchestration-narrow.png');
+  await key('Escape', 'Escape', 27);
+  await call('Emulation.setDeviceMetricsOverride', { width: 1280, height: 800, deviceScaleFactor: 1, mobile: false });
+  await evaluate(`document.querySelector('.composer-editor').focus()`);
+  await call('Input.dispatchKeyEvent', { type: 'keyDown', commands: ['selectAll'] });
+  await key('Backspace', 'Backspace', 8);
+  await until(() => evaluate(`!document.querySelector('.composer-editor').textContent`));
+  await click('.repository-group:first-child .workspace-motion:nth-child(2) .workspace-select');
+  await until(() => evaluate(`document.querySelector('span.composer-orchestration-label')?.textContent === 'Worker'`));
+  assert.equal(await evaluate(`!!document.querySelector('${agentMode}')`), false, 'workers cannot change mode');
+  await click('.repository-group:first-child .workspace-select');
+  await until(() => workbench.snapshot.activeId === originalWorkspace);
+  orchestration = undefined;
+  await workbench.refresh();
+  await until(() => evaluate(`!document.querySelector('.composer-orchestration-label')`));
+  console.log('PASS: orchestration options, keyboard focus, pending send guard, retained draft, and nonselectable worker label.');
   for (const state of ['running', 'queued']) {
     handoffState = state;
     await workbench.refresh();
@@ -1063,7 +1143,7 @@ try {
   assert.equal(await evaluate(`document.querySelector('.repository-avatar').getBoundingClientRect().width`), 18, 'failed avatar keeps its space');
   console.log('PASS: remote owner avatars and offline/local fallbacks, whole-row hover, stable narrow layout, keyboard actions, Main close policy, persistent close/reopen with drafts, archive pending/failure/success and offline/observer guards.');
 } finally {
-  finishArchive?.(); workbench.close(); socket?.close();
+  finishOrchestration?.(); finishArchive?.(); workbench.close(); socket?.close();
   if (child && child.exitCode === null && child.signalCode === null) {
     const exited = new Promise(resolve => child.once('exit', resolve));
     child.kill(); await exited;
