@@ -68,7 +68,7 @@
 }
 .provider-token-mask { padding: 8px 10px; border: 1px solid var(--line); border-radius: 6px; color: var(--muted); }
 
-.provider-account-settings { margin-top: 0; gap: 12px; }
+.settings-section.provider-account-settings { margin-top: 0; gap: 12px; }
 .provider-page-heading { display: flex; align-items: baseline; justify-content: space-between; flex-wrap: wrap; gap: 4px 16px; }
 .provider-page-heading h2 { margin: 0; }
 .provider-computer-status { display: inline-flex; align-items: center; gap: 7px; color: var(--muted); font-size: 12px; overflow-wrap: anywhere; }
@@ -109,3 +109,7 @@
 .provider-account-open .provider-account-copy { flex: 1; }
 .provider-detail-identity > div:first-child { flex: 1; min-width: 140px; }
 .provider-detail-identity > .provider-detail-actions { flex: 0 0 auto; min-width: 0; }
+.provider-inline-form.provider-name-first { display: grid; width: 100%; gap: 9px; }
+.provider-name-first p { margin: 0; }
+.provider-draft-name { width: 100%; }
+.provider-draft-cancel { margin-inline-start: auto; }

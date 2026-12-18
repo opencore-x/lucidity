@@ -1,19 +1,19 @@
 import { useState } from 'react';
 
-export function AddProviderProfile({ computerName, suggestedName, profiles, linking, disabled, onSubmit, onCancel }: {
+export function AddProviderProfile({ computerName, suggestedName, profiles, disabled, onSubmit, onCancel }: {
   computerName: string; suggestedName: string; profiles: { directory: string; name: string }[];
-  linking: boolean; disabled: boolean; onSubmit: (label: string, directory?: string) => Promise<unknown>; onCancel: () => void;
+  disabled: boolean; onSubmit: (label: string, directory: string) => Promise<unknown>; onCancel: () => void;
 }) {
   const [label, setLabel] = useState(suggestedName);
   const [directory, setDirectory] = useState(profiles[0]?.directory ?? '');
   const [custom, setCustom] = useState(!profiles.length);
   return <form className="provider-inline-form provider-add-account" onSubmit={event => {
     event.preventDefault();
-    if (!disabled && label.trim() && (!linking || directory.trim())) void onSubmit(label.trim(), linking ? directory.trim() : undefined);
+    if (!disabled && label.trim() && directory.trim()) void onSubmit(label.trim(), directory.trim());
   }}>
     <label>Account name<input autoFocus required maxLength={60} value={label} disabled={disabled}
       onChange={event => setLabel(event.target.value)} /></label>
-    {linking && (custom ? <label>Profile folder on {computerName}<input required value={directory} disabled={disabled}
+    {custom ? <label>Profile folder on {computerName}<input required value={directory} disabled={disabled}
       onChange={event => setDirectory(event.target.value)} /></label> : <label>Profile on {computerName}
       <select value={directory} disabled={disabled} onChange={event => {
         setDirectory(event.target.value);
@@ -21,9 +21,9 @@ export function AddProviderProfile({ computerName, suggestedName, profiles, link
       }}>
         {profiles.map(profile => <option key={profile.directory} value={profile.directory}>{profile.name}</option>)}
         <option value="">Enter a different folder</option>
-      </select></label>)}
+      </select></label>}
     <button type="button" className="quiet-button" disabled={disabled} onClick={onCancel}>Cancel</button>
-    <button className="primary-button" disabled={disabled || !label.trim() || (linking && !directory.trim())}>{linking ? 'Link profile' : 'Continue'}</button>
+    <button className="primary-button" disabled={disabled || !label.trim() || !directory.trim()}>Link profile</button>
   </form>;
 }
 
