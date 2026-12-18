@@ -156,12 +156,6 @@ export function QueuedMessages({ workspace, workspaces, onOpenWorkspace, onActio
         {prompt.delivery?.removable && !prompt.delivery.retryable ?
           <QueueButton label="Remove saved message" title="Remove this message before it sends." disabled={!!pending}
             onClick={() => void run('discardDelivery', prompt.id)}><Trash2 size={14} /></QueueButton> : <>
-        <QueueButton {...reorder.grip(index)} label="Reorder queued message" className="queue-grip"
-          title={!workspace.canReorderQueue ? 'Reordering needs two waiting messages and an updated computer.'
-            : 'Drag to reorder or press Space, then use the arrow keys.'}>
-          {pending?.id === prompt.id && pending.action === 'reorderQueued'
-            ? <LoaderCircle size={14} className="queue-action-spinner" /> : <GripVertical size={15} aria-hidden="true" />}
-        </QueueButton>
         <span className="queue-edit">
           {prompt.agentHandoff ? <QueueButton label="View full agent message" title="Read the full agent message."
             onClick={() => setViewed(prompt)}><Maximize2 size={14} /></QueueButton> : <QueueButton label="Edit queued message"
@@ -188,6 +182,12 @@ export function QueuedMessages({ workspace, workspaces, onOpenWorkspace, onActio
               ? <LoaderCircle size={14} className="queue-action-spinner" /> : <ArrowUp size={14} />}
           </QueueButton>
         </span>
+        <QueueButton {...reorder.grip(index)} label="Reorder queued message" className="queue-grip"
+          title={!workspace.canReorderQueue ? 'Reordering needs two waiting messages and an updated computer.'
+            : 'Drag to reorder or press Space, then use the arrow keys.'}>
+          {pending?.id === prompt.id && pending.action === 'reorderQueued'
+            ? <LoaderCircle size={14} className="queue-action-spinner" /> : <GripVertical size={15} aria-hidden="true" />}
+        </QueueButton>
         </>}
       </div>
     </div>)}

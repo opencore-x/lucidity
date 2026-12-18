@@ -79,6 +79,13 @@ try {
     for (const type of ['keyDown', 'keyUp']) await call('Input.dispatchKeyEvent', { type, key });
   };
   const mouse = (type, x, y, buttons = 0) => call('Input.dispatchMouseEvent', { type, x, y, buttons, button: 'left', clickCount: 1 });
+  const checkGripPosition = async () => {
+    assert.ok(await evaluate(`rows().every(row => {
+      const grip = row.querySelector('.queue-grip').getBoundingClientRect();
+      return [...row.querySelectorAll('.queue-actions button:not(.queue-grip)')]
+        .every(button => button.getBoundingClientRect().right <= grip.left);
+    })`), 'the grip sits to the right of all other row actions');
+  };
   const shot = async name => {
     await delay(165);
     const clip = await evaluate('({x: 0, y: 0, width: innerWidth, height: Math.ceil(document.querySelector(".queue").getBoundingClientRect().bottom) + 16, scale: 1})');
@@ -102,15 +109,16 @@ try {
       const g = grip().getBoundingClientRect(), last = rows().at(-1).getBoundingClientRect();
       return [g.left + g.width/2, g.top + g.height/2, last.bottom - 4];
     })()`);
-    await mouse('mouseMoved', x - 18, y);
+    await mouse('mouseMoved', 60, y);
     await shot(width + '-hover');
+    await checkGripPosition();
     const hits = await evaluate(`[...rows()[0].querySelectorAll('button')].map(button => {
       const r = button.getBoundingClientRect();
       return [button.ariaLabel, r.width, r.height, [2, 13, 24].every(dx => [2, 13, 24].every(dy =>
         button.contains(document.elementFromPoint(r.left + dx, r.top + dy))))];
     })`);
-    assert.deepEqual(hits, ['Reorder queued message', 'Edit queued message', 'Remove queued message',
-      'Send to current turn'].map(label => [label, 26, 26, true]));
+    assert.deepEqual(hits, ['Edit queued message', 'Remove queued message',
+      'Send to current turn', 'Reorder queued message'].map(label => [label, 26, 26, true]));
     await mouse('mouseMoved', x, y);
     await mouse('mousePressed', x, y, 1);
     await mouse('mouseMoved', x - 80, bottom, 1);
@@ -151,10 +159,11 @@ try {
       const rect = grip().getBoundingClientRect();
       return [rect.left + 13, rect.top + 13, rows()[1].getBoundingClientRect().bottom - 4];
     })()`);
-    await mouse('mouseMoved', left - 20, start);
+    await mouse('mouseMoved', 60, start);
     await shot(width + '-linked-hover');
+    await checkGripPosition();
     assert.deepEqual(await evaluate('[...rows()[0].querySelectorAll("button")].map(b => [b.ariaLabel, b.disabled])'),
-      [['Reorder queued message', false], ['View full agent message', false], ['Remove queued message', false], ['Send to current turn', true]]);
+      [['View full agent message', false], ['Remove queued message', false], ['Send to current turn', true], ['Reorder queued message', false]]);
     await mouse('mouseMoved', left, start);
     await mouse('mousePressed', left, start, 1);
     await mouse('mouseMoved', left, end, 1);
