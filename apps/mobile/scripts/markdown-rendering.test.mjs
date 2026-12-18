@@ -14,6 +14,7 @@ globalThis.IS_REACT_ACT_ENVIRONMENT = true;
 // view/module boundaries so these regressions can run without a simulator.
 const stubs = {
   'react-native': `export const Text='Text', View='View', ScrollView='ScrollView', Platform=globalThis.fixturePlatform;
+    export const useWindowDimensions=()=>({fontScale:globalThis.fixtureFontScale});
     export const StyleSheet={create:s=>s,hairlineWidth:1}, Linking={openURL:async()=>{}};`,
   'expo': `export const requireOptionalNativeModule = name => {
       if (name !== 'ComposerKeyboard') throw Error('Unexpected native module');
@@ -28,9 +29,11 @@ const stubs = {
       return 'SelectableText';
     };`,
   '@expo/ui/swift-ui': `export const Text='Text', VStack='VStack', HStack='HStack', Divider='Divider', ScrollView='ScrollView',
-    Button='Button', RNHostView='RNHostView';`,
+    Button='Button', RNHostView='RNHostView';
+    export const Overlay=Object.assign(({children})=>children,{Content:'OverlayContent'});`,
+  '@expo/ui/swift-ui/modifiers': `export const font=value=>({name:'systemFont',value});`,
   '@/lib/ui/modifiers': ['font', 'foregroundStyle', 'background', 'cornerRadius', 'padding', 'frame', 'fixedSize', 'multilineTextAlignment',
-    'strokeBorder', 'accessibilityHidden', 'accessibilityValue', 'buttonStyle', 'disabled', 'contentShape', 'lineLimit', 'onGeometryChange', 'opacity']
+    'strokeBorder', 'accessibilityHidden', 'accessibilityValue', 'buttonStyle', 'disabled', 'contentShape', 'lineLimit', 'onGeometryChange', 'opacity', 'hidden']
     .map(name => `export const ${name}=value=>({name:'${name}',value});`).join('\n') + '\nexport const shapes={rectangle:()=>null};',
   'expo-router': `export const useRouter=()=>({push(){}});`,
   'lucide-react-native': `export const Bot='Bot';`,
@@ -42,12 +45,12 @@ const stubs = {
   '@/lib/theme': `export const COLORS={dark:{foreground:'#eee',mutedForeground:'#aaa'},light:{foreground:'#111',mutedForeground:'#666'}};`,
   '@/lib/androidTheme': `export const ANDROID_ACCENT={dark:'#fff',light:'#000'};`,
 };
-async function renderer(platform, { isPad = false, keyboard = { supportsCodeTextSelection: true } } = {}) {
+async function renderer(platform, { isPad = false, keyboard = { supportsCodeTextSelection: true }, fontScale = 1 } = {}) {
   const file = `../components/native/MarkdownView${platform === 'android' ? '.android' : ''}.tsx`;
   const result = await build({
     stdin: { contents: `export { MarkdownView } from '${file}';
       export { shouldSelectCodeText } from '../components/native/CodeSelectableText';
-      ${platform === 'ios' ? `export { CodeSelectionContext } from '../components/native/CodeSelectableText';
+      ${platform === 'ios' ? `export { CodeSelectionContext, CodeSelectableText } from '../components/native/CodeSelectableText';
         export { CodeAgentCard } from '../components/native/CodeAgentCard';` : ''}`,
       resolveDir: fileURLToPath(new URL('.', import.meta.url)) },
     bundle: true, write: false,
@@ -59,7 +62,7 @@ async function renderer(platform, { isPad = false, keyboard = { supportsCodeText
   });
   const module = { exports: {} };
   runInNewContext(result.outputFiles[0].text, { module, exports: module.exports, require, console, URL,
-    fixturePlatform: { OS: platform, isPad }, fixtureKeyboard: keyboard });
+    fixturePlatform: { OS: platform, isPad }, fixtureKeyboard: keyboard, fixtureFontScale: fontScale });
   return module.exports;
 }
 function text(node) {
@@ -86,6 +89,51 @@ test('native text selection is scoped to supported writable iPhone Code chats', 
     assert.equal(shouldSelectCodeText('code', false), false);
   }
 });
+test('iPhone user bubbles cap the selectable text width at its measured ideal size', async t => {
+  const { CodeSelectionContext, CodeSelectableText } = await renderer('ios');
+  const replies = [];
+  const row = text => React.createElement(CodeSelectionContext.Provider, { value: { onReply: value => replies.push(value) } },
+    React.createElement(CodeSelectableText, { text, color: '#eee', fitUserMessageWidth: true }));
+  let root;
+  await act(() => { root = create(row('which controls?')); });
+  t.after(() => act(() => root.unmount()));
+  const native = root.root.findByType('SelectableText');
+  const probe = () => root.root.findByType('Text');
+  const widthCap = () => root.root.findByType('VStack').props.modifiers.find(modifier => modifier.name === 'frame').value;
+  const measure = width => act(() => probe().props.modifiers.find(modifier => modifier.name === 'onGeometryChange').value({ width }));
+  assert.equal(probe().props.children, 'which controls?');
+  assert.deepEqual(Array.from(probe().props.modifiers, modifier => modifier.name), ['systemFont', 'fixedSize', 'hidden', 'accessibilityHidden', 'onGeometryChange']);
+  assert.equal(probe().props.modifiers[0].value.size, 16);
+  assert.equal(widthCap().maxWidth, undefined);
+  await measure(113.4);
+  assert.equal(widthCap().maxWidth, 114);
+  assert.equal(widthCap().width, undefined, 'a width cap lets the parent constrain a long message');
+  assert.equal(widthCap().height, undefined, 'UIKit still lays out the selectable text height');
+  assert.equal(root.root.findAllByType('Text').length, 0, 'the hidden measurement view is removed after measuring');
+  assert.equal(root.root.findByType('SelectableText'), native, 'measuring does not replace the selectable view');
+  await act(() => native.props.onSelectionReply({ nativeEvent: { text: 'controls' } }));
+  assert.deepEqual(replies, ['controls']);
+
+  const multiline = `👩🏽‍💻\n${'Keep wrapping long messages. '.repeat(30)}`;
+  await act(() => root.update(row(multiline)));
+  assert.equal(widthCap().maxWidth, undefined, 'a new value does not reuse an old message width');
+  assert.equal(probe().props.children, multiline);
+  await measure(1050);
+  assert.equal(widthCap().maxWidth, 1050);
+  assert.equal(widthCap().width, undefined);
+  assert.equal(native.props.text, multiline);
+});
+
+test('the user bubble width probe uses the scalable body font at an enlarged text size', async t => {
+  const { CodeSelectableText } = await renderer('ios', { fontScale: 1.35 });
+  let root;
+  await act(() => { root = create(React.createElement(CodeSelectableText, { text: '👋', color: '#eee', fitUserMessageWidth: true })); });
+  t.after(() => act(() => root.unmount()));
+  const text = root.root.findByType('Text');
+  assert.equal(text.props.modifiers.find(modifier => modifier.name === 'systemFont').value.textStyle, 'body');
+  assert.equal(root.root.findAllByType('SelectableText').length, 1);
+});
+
 test('iPhone agent report card shows its robot, outcome, time and formatted collapsed and expanded content', async t => {
   const { CodeAgentCard } = await renderer('ios');
   const first = '**Ready** for [PR #857](https://example.org/pull/857) at `abc123`.';
