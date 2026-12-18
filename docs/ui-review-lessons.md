@@ -139,6 +139,10 @@ keeps a short cell left-aligned even when its paragraph alignment is centered.
 
 The 8 November desktop review caught “Workspaces” and “New task” where mobile uses “Worktrees” and “New worktree”. Follow the [mobile Code menu](../apps/mobile/lib/worktree-menu.ts): Repositories, Main, Worktrees and New worktree. Use conversation for the chat and working folder for a filesystem path. Check Main and isolated worktrees separately, including settings, empty states, tooltips, dialogs and error messages. Internal protocol names do not determine product labels.
 
+In iPhone Code, open the current repository inside Repositories to find Main and
+live worktrees. Check the selected row and unread indicators inside that submenu,
+including during restoration before the repository list includes the active repo.
+
 ## Review the real host's unavailable states
 
 The 20 November desktop Chat failure came from a fixture adding conversation

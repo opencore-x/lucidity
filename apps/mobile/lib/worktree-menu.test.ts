@@ -109,6 +109,31 @@ test('archived worktrees are not listed in the menu', () => {
   assert.deepEqual(groups[1]!.items.map((item) => item.title), ['Main']);
 });
 
+test('the nested current repository uses live worktrees and the current workspace callbacks', () => {
+  const calls: unknown[] = [];
+  const props: WorkspaceMenuProps = {
+    repoId: 'lucidity', repoLabel: 'Lucidity', selectedWorker: 'chicago',
+    workers: [workers.chicago, workers.delhi, { ...lane('archived', 'lucidity'), archived: true }],
+    repos: [{ id: 'jaquar', label: 'Jaquar', desktopWorktrees: [workers.delhi] },
+      { id: 'lucidity', label: 'Lucidity', desktopWorktrees: [lane('stale', 'lucidity')] }],
+    attention: ['lucidity'],
+    onMain: () => calls.push('main'), onWorker: id => calls.push(id), onNewWorker: () => calls.push('new'),
+    onChooseRepo: () => calls.push('choose'), onRepo: id => calls.push(id),
+    onRepoWorkspace: (repo, worker) => calls.push([repo, worker]),
+  };
+  const groups = workspaceMenuGroups(props, { nestCurrentRepo: true });
+  assert.deepEqual(groups.map(group => group.title), ['New', 'Repositories']);
+  const [other, current] = groups[1]!.items;
+  assert.deepEqual(current?.children?.map(item => [item.id, item.selected]), [['main', false], ['chicago', true]]);
+  assert.equal(current?.children?.[0]?.attention, true);
+  assert.equal(current?.attention, true);
+  groups[0]!.items.forEach(item => item.action());
+  current?.children?.forEach(item => item.action());
+  other?.children?.[1]?.action();
+  assert.deepEqual(calls, ['new', 'choose', 'main', 'chicago', ['jaquar', 'delhi']]);
+  assert.equal(workspaceMenuGroups({ ...props, selectedWorker: null }, { nestCurrentRepo: true })[1]!.items[1]?.attention, false);
+});
+
 test('paired desktop repositories respect phone closes and complete empty lists', () => {
   const open = { computerId: 'mini', openRepos: ['repo', 'main-only'] };
   assert.deepEqual(desktopWorkspaceRepos(open, 'mini'), ['repo', 'main-only']);

@@ -1,4 +1,5 @@
 import { Host, Image, Menu, Section, Button, ScrollView, ProgressView, ZStack } from '@expo/ui/swift-ui';
+import { Platform } from 'react-native';
 import {
   accessibilityHidden,
   accessibilityLabel,
@@ -38,9 +39,9 @@ export function StandaloneWorkspaceMenu(props: WorkspaceMenuProps) {
 }
 
 export function WorkspaceMenu(props: WorkspaceMenuProps) {
-  const groups = workspaceMenuGroups(props);
+  const groups = workspaceMenuGroups(props, { nestCurrentRepo: Platform.OS === 'ios' && !Platform.isPad });
   const attention = groups.some((group) =>
-    group.items.some((item) => item.attention && !item.selected),
+    group.items.some((item) => item.attention && (!item.selected || !!item.children)),
   );
   return (
     // iOS keeps menus in scroll content in fixed order. Expo UI has no menuOrder modifier yet.
