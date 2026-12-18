@@ -99,6 +99,28 @@ function fixture(admission?: WorkAdmission, lanes?: LaneQueue, codeOrigin?: Code
   };
 }
 
+test('waiting Code positions follow admission and compact on start, cancel and steering', async () => {
+  const f = fixture(), gate = deferred();
+  const a = request(), b = request(a.id), c = request(b.id), d = request(c.id);
+  const positions = (turn: CodeRequest) => f.logs.read(turn.id).frames.filter(frame => frame.type === 'queue_state');
+  try {
+    const q = f.create(async () => {});
+    f.gates.set(a.id, gate);
+    for (const turn of [a, b, c, d]) q.enqueue(turn);
+    assert.deepEqual([a, b, c, d].map(turn => positions(turn)[0]?.queuePosition), [0, 1, 2, 3]);
+    await until(() => f.calls.length === 1);
+    assert.equal(positions(a).at(-1)?.queuePosition, undefined);
+    assert.deepEqual([b, c, d].map(turn => positions(turn).at(-1)?.queuePosition), [0, 1, 2]);
+    await q.control(c.id, 'cancel');
+    assert.equal(positions(d).at(-1)?.queuePosition, 1);
+    await q.control(b.id, 'steer', a.id);
+    assert.equal(positions(d).at(-1)?.queuePosition, 0);
+    assert.deepEqual(f.received.filter(frame => frame.requestId === d.id).at(-1), positions(d).at(-1));
+    gate.resolve();
+    await until(() => f.logs.read(d.id).terminated);
+  } finally { gate.resolve(); f.close(); }
+});
+
 test('acknowledged messages run in order with the latest session after the phone disconnects', async () => {
   const f = fixture();
   try {

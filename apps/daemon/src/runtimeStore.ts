@@ -185,7 +185,7 @@ export class RuntimeStore {
   }
 
   /** The command, attachment data and first replayable receipt are one durable operation. */
-  accept(request: HarnessRequest, queuedEntry?: unknown, uploadedImages?: HarnessImage[], uploadedFiles?: FileUploadMetadata[], attachments?: ChatAttachment[]): { duplicate: boolean; frames: TurnFrame[] } {
+  accept(request: HarnessRequest, queuedEntry?: unknown, uploadedImages?: HarnessImage[], uploadedFiles?: FileUploadMetadata[], attachments?: ChatAttachment[], queuePosition?: number): { duplicate: boolean; frames: TurnFrame[] } {
     let publish: (() => void) | undefined;
     const receipt = this.transaction(() => {
       const payload = canonical(request);
@@ -230,7 +230,8 @@ export class RuntimeStore {
       const frames = [this.appendInside(request.id, { type: 'accepted', requestId: request.id, scope, ...(references ? { attachments: references } : {}) })];
       if (queuedEntry) {
         this.set('queue', request.id, queuedEntry);
-        frames.push(this.appendInside(request.id, { type: 'queue_state', requestId: request.id, state: 'queued' }));
+        frames.push(this.appendInside(request.id, { type: 'queue_state', requestId: request.id, state: 'queued',
+          ...(queuePosition === undefined ? {} : { queuePosition }) }));
       }
       return { duplicate: false, frames };
     });

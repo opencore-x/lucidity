@@ -14,6 +14,7 @@ import { LaneQueue } from '../queue.js';
 import type { WorkAdmission } from '../updates/admission.js';
 
 type Request = Extract<HarnessRequest, { kind: 'ask' | 'code' }>;
+type Code = Extract<Request, { kind: 'code' }>;
 type CodeScope = Pick<Extract<Request, { kind: 'code' }>, 'repoId' | 'workerId' | 'mode'>;
 
 // A scheduling lane can serialize more than one conversation.
@@ -22,6 +23,10 @@ function sameConversation(a: Request, b: (CodeScope & { kind: 'code' }) | { kind
     a.repoId === b.repoId && a.workerId === b.workerId && (a.mode ?? 'worktree') === (b.mode ?? 'worktree');
 }
 
+// Keep a steering message in its place until the provider acknowledges it.
+function waitingSlot(entry: Entry) {
+  return entry.state === 'queued' || entry.state === 'held' || entry.state === 'steering';
+}
 type Entry = {
   request: Request;
   origin?: string;
@@ -148,8 +153,16 @@ export class DurableTurnQueue {
     return this.deps.logs.runtime.get<boolean>('queue-pauses', turnLane(request)) === true;
   }
   private save(entry: Entry): void {
+    const previous = this.entries.get(entry.request.id);
     this.deps.logs.runtime.set('queue', entry.request.id, entry);
     this.entries.set(entry.request.id, entry);
+    if (entry.request.kind === 'code' && previous && waitingSlot(previous) && !waitingSlot(entry)) {
+      let past = false;
+      for (const item of this.entries.values()) {
+        if (item === entry) past = true;
+        else if (past && waitingSlot(item) && sameConversation(item.request, entry.request)) this.confirm(item.request.id);
+      }
+    }
   }
   private publish(id: string, event: Record<string, unknown>): void {
     const frame = this.deps.logs.append(id, { ...event, requestId: id });
@@ -190,14 +203,23 @@ export class DurableTurnQueue {
   }
   confirm(id: string): void {
     const entry = this.entries.get(id);
-    if (entry && this.owns(id))
-      this.publish(id, {
-        type: 'queue_state',
-        state: entry.state === 'running' ? 'running' : 'queued',
-        paused: this.paused(entry.request),
-        ...(entry.request.kind === 'code' ? { batch: this.batchView(turnLane(entry.request)) } : {}),
-        ...(entry.blockedBy ? { blockedBy: entry.blockedBy, message: 'Held for review of the interrupted turn.' } : {}),
-      });
+    if (!entry || !this.owns(id)) return;
+    const position = entry.request.kind === 'code' && waitingSlot(entry)
+      ? this.waitingCode(entry.request).indexOf(entry) : undefined;
+    this.publish(id, this.queueState(entry, position));
+  }
+  private waitingCode(request: Code) {
+    return [...this.entries.values()].filter(item => waitingSlot(item) && sameConversation(item.request, request));
+  }
+  private queueState(entry: Entry, position?: number) {
+    return {
+      type: 'queue_state',
+      state: entry.state === 'running' ? 'running' : 'queued',
+      ...(position === undefined ? {} : { queuePosition: position }),
+      paused: this.paused(entry.request),
+      ...(entry.request.kind === 'code' ? { batch: this.batchView(turnLane(entry.request)) } : {}),
+      ...(entry.blockedBy ? { blockedBy: entry.blockedBy, message: 'Held for review of the interrupted turn.' } : {}),
+    };
   }
   private batch(lane: string): BatchState {
     return this.deps.logs.runtime.get<BatchState>('queue-batch', lane) ?? {};
@@ -297,7 +319,8 @@ export class DurableTurnQueue {
     }
     const origin = request.kind === 'code' ? this.deps.codeOrigin?.(request, 'enqueue') : undefined;
     const entry: Entry = { request, state: 'queued', origin };
-    const accepted = this.deps.logs.runtime.accept(request, entry, uploadedImages, uploadedFiles, attachments);
+    const position = request.kind === 'code' ? this.waitingCode(request).length : undefined;
+    const accepted = this.deps.logs.runtime.accept(request, entry, uploadedImages, uploadedFiles, attachments, position);
     this.entries.set(request.id, entry);
     for (const frame of accepted.frames) this.deps.sendRaw(frame);
     if (this.paused(request)) this.confirm(request.id);
