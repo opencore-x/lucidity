@@ -464,6 +464,11 @@ async function run() {
     );
     await button('Studio');
     await until(`document.querySelectorAll('.task-row').length===8`);
+    assert.equal(
+      await evaluate("getComputedStyle(document.querySelector('.personal-sidebar .selected .project-color')).backgroundColor"),
+      'rgb(167, 139, 250)',
+      'the selected project keeps its own color',
+    );
     await click('.task-row-body');
     await until(`!!document.querySelector('[aria-label="Task title"]')`);
     for (const [width, height, zoom] of [
