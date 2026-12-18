@@ -9,7 +9,7 @@
       name="description"
       content="Tasks, projects and AI-assisted development in one app. Plan your work, build with Claude or Codex, and review the result."
     />
-    <title>Lucidity Build · Plan the work. Build with context.</title>
+    <title>Lucidity Build · Plan the work. Lead a team of agents.</title>
     <link
       rel="icon"
       href="/assets/website/lucidity-mark-chalk.svg"
@@ -28,11 +28,22 @@
           height="43"
       /></a>
       <nav aria-label="Main navigation">
-        <a href="#workspace">The workspace</a
+        <a href="#orchestration">Orchestration</a>
+        <a href="#workspace">The workspace</a>
+        <a href="#enterprise">Enterprise</a
         ><a href="#everywhere">On every device</a>
       </nav>
       <a class="button small preview-link" href="/early-access">
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false">
+        <svg
+          viewBox="0 0 24 24"
+          fill="none"
+          stroke="currentColor"
+          stroke-width="1.6"
+          stroke-linecap="round"
+          stroke-linejoin="round"
+          aria-hidden="true"
+          focusable="false"
+        >
           <rect x="6" y="2.5" width="12" height="19" rx="2.5" />
           <path d="M10 5h4M11 18.5h2" />
         </svg>
@@ -45,19 +56,17 @@
         <h1 id="hero-title">
           <span class="line"><span>Plan the work.</span></span
           ><span class="line"
-            ><span><em>Build with context.</em></span></span
+            ><span><em>Lead a team of agents.</em></span></span
           >
         </h1>
         <div class="hero-bottom entrance">
           <p>
-            Tasks, projects and AI-assisted development in one app. Organize
-            what needs doing, build with Claude or Codex, and review the result
-            without losing the thread.
+            Keep tasks and projects together. Give Claude or Codex a goal, run
+            agents in parallel and review their changes in Lucidity Build.
           </p>
           <div class="hero-actions">
             {{downloads}}
             <p class="fine">Windows x64 · Unsigned preview</p>
-            <a class="text-link" href="/early-access">Join the mobile preview</a>
           </div>
         </div>
         <figure class="product-stage entrance">
@@ -75,74 +84,269 @@
             />
           </a>
           <figcaption>
-            <span>LUCIDITY BUILD</span
-            ><span>Actual desktop interface · Demo project</span>
+            <span>LUCIDITY BUILD</span><span>Fieldnotes / Desktop demo</span>
           </figcaption>
         </figure>
       </section>
 
-      <section class="shell workspace section" id="workspace">
-        <div class="section-intro">
-          <p class="eyebrow">FROM THE FIRST TASK TO THE FINAL DIFF</p>
-          <h2>A place for the plan.<br /><em>And the work.</em></h2>
+      <section class="shell agents" id="orchestration">
+        <p class="eyebrow">AGENT ORCHESTRATION</p>
+        <div class="agent-intro">
+          <h2>Agents that talk<br />to each other.</h2>
           <p>
-            See the project as a whole, then get into the details. Your tasks,
-            conversations and code belong close to each other.
+            One agent builds the save form. Another sorts the reading list. Your
+            orchestrator can change the plan mid-task and collect both replies.
           </p>
         </div>
-        <div class="editorial-list">
+        <div class="conversations">
           <article>
-            <span class="category">PLAN</span>
-            <div>
-              <h3>Turn a project into next steps.</h3>
-              <p>
-                Keep tasks and projects in one place. Break work into subtasks,
-                set milestones and due dates, and see what needs your attention
-                today.
-              </p>
+            <h3>
+              <span>fieldnotes<small>Orchestrator</small></span
+              ><span class="tools"
+                ><img src="/assets/website/ScanSearch.svg" alt="" /><img
+                  src="/assets/website/PanelLeft.svg"
+                  alt="" /><img src="/assets/website/PanelRight.svg" alt=""
+              /></span>
+            </h3>
+            <p>
+              I’ll review both changes once the agents finish the save form and
+              the reading list.
+            </p>
+            <div class="handoff">
+              <small
+                ><img src="/assets/website/Bot.svg" alt="" /> Save links · Reply
+                received · 1 min ago</small
+              >
+              The save form is ready. I tried adding the same URL twice and got
+              one entry.
+            </div>
+            <div class="up-next">
+              <small
+                >Up next · 2
+                <span class="tools"
+                  ><img src="/assets/website/Hammer.svg" alt="" /><img
+                    src="/assets/website/Pause.svg"
+                    alt="" /><img
+                    src="/assets/website/ChevronDown.svg"
+                    alt="" /></span
+              ></small>
+              <div class="handoff">
+                <small
+                  ><img src="/assets/website/Bot.svg" alt="" /> Linked
+                  continuation · 1 min ago</small
+                >
+                Review the Save links diff for duplicate URLs.
+              </div>
+              <p>Show me both diffs before merging.</p>
+            </div>
+            <div class="example-composer" aria-hidden="true">
+              Add a follow-up…
+              <span class="tools"
+                >Codex <img src="/assets/website/ChevronDown1.svg" alt="" /><img
+                  src="/assets/website/Plug.svg"
+                  alt="" /><img
+                  src="/assets/website/ChartNoAxesColumn.svg"
+                  alt="" /><img src="/assets/website/Square.svg" alt="" /><img
+                  src="/assets/website/ArrowUp.svg"
+                  alt=""
+              /></span>
             </div>
           </article>
           <article>
-            <span class="category">BUILD</span>
+            <h3>
+              <span>fieldnotes<small>Reading list</small></span
+              ><span class="tools"
+                ><img src="/assets/website/ScanSearch.svg" alt="" /><img
+                  src="/assets/website/PanelLeft.svg"
+                  alt="" /><img src="/assets/website/PanelRight.svg" alt=""
+              /></span>
+            </h3>
+            <div class="handoff">
+              <small
+                ><img src="/assets/website/Bot.svg" alt="" /> Agent message ·
+                Orchestrator · 4 min ago</small
+              >
+              Build the reading list. Show unread articles first and let me mark
+              them as read.
+            </div>
+            <p>I’m moving finished articles into an archive.</p>
+            <div class="handoff">
+              <small
+                ><img src="/assets/website/Bot.svg" alt="" /> Steered by
+                Orchestrator · Just now</small
+              >
+              Keep read articles in the list instead. Move them below the unread
+              ones.
+            </div>
+            <p>
+              I’ll update the sort order and check that read articles stay
+              visible.
+            </p>
+            <div class="example-composer" aria-hidden="true">
+              Add a follow-up…
+              <span class="tools"
+                >Codex <img src="/assets/website/ChevronDown1.svg" alt="" /><img
+                  src="/assets/website/Plug.svg"
+                  alt="" /><img
+                  src="/assets/website/ChartNoAxesColumn.svg"
+                  alt="" /><img src="/assets/website/Square.svg" alt="" /><img
+                  src="/assets/website/ArrowUp.svg"
+                  alt=""
+              /></span>
+            </div>
+          </article>
+        </div>
+      </section>
+
+      <section class="shell workspace section" id="workspace">
+        <p class="eyebrow">THE WORKSPACE &nbsp; / &nbsp; FIELDNOTES</p>
+        <h2>From the first task <em>to the final diff.</em></h2>
+        <div class="tour">
+          <div
+            class="tour-steps"
+            role="radiogroup"
+            aria-label="Explore the workflow"
+          >
+            <label
+              ><input
+                type="radio"
+                name="step"
+                value="plan"
+                aria-controls="plan"
+                checked
+              /><span>Plan</span></label
+            >
+            <label
+              ><input
+                type="radio"
+                name="step"
+                value="build"
+                aria-controls="build"
+              /><span>Build</span></label
+            >
+            <label
+              ><input
+                type="radio"
+                name="step"
+                value="review"
+                aria-controls="review"
+              /><span>Review</span></label
+            >
+          </div>
+          <article id="plan">
             <div>
-              <h3>Your project. Your choice of AI.</h3>
+              <h3>Break the work<br />into tasks.</h3>
               <p>
-                Use Claude or Codex on a connected computer. Give each piece of
-                work its own worktree, with its own conversation and changes.
+                Set a milestone for the reading list. Split it into subtasks and
+                give each one a due date.
               </p>
             </div>
+            <div class="example">
+              <p class="eyebrow">FIELDNOTES &nbsp; / &nbsp; EXAMPLE PLAN</p>
+              <div class="milestone">Reading list <small>1 of 3</small></div>
+              <progress
+                value="1"
+                max="3"
+                aria-label="Tasks completed"
+              ></progress>
+              <ul>
+                <li><s>Save a link</s></li>
+                <li>Sort unread articles first</li>
+                <li>Mark an article as read</li>
+              </ul>
+            </div>
+          </article>
+          <article id="build">
+            <div>
+              <h3>Give each agent<br />its own space.</h3>
+              <p>
+                Run Claude or Codex in separate worktrees. Each keeps its own
+                conversation and code changes.
+              </p>
+            </div>
+            <div class="example">
+              <p class="eyebrow">
+                LUCIDITY BUILD &nbsp; / &nbsp; DESKTOP DETAIL
+              </p>
+              <div class="worktree-detail">
+                <img
+                  src="/assets/website/desktop-app.png"
+                  alt="Fieldnotes repository with Main and a separate reading list worktree."
+                  width="2880"
+                  height="1800"
+                />
+              </div>
+            </div>
+          </article>
+          <article id="review">
+            <div>
+              <h3>Read the diff<br />in context.</h3>
+              <p>
+                Open Changes to check the new sort order. Read the file or run a
+                test in the terminal beside the conversation.
+              </p>
+            </div>
+            <div class="example">
+              <p class="eyebrow">FIELDNOTES &nbsp; / &nbsp; EXAMPLE DIFF</p>
+              <strong>src/app.tsx</strong>
+              <div>
+                <code>− items.filter(isUnread)</code>
+                <code>+ items.toSorted(unreadFirst)</code>
+              </div>
+              <p>Read articles stay in the list, below unread ones.</p>
+            </div>
+          </article>
+        </div>
+        <div class="continuity">
+          <article>
+            <h3>Pick up where you left off.</h3>
+            <p>
+              Return to a task with its history. Lucidity’s memory keeps
+              preferences and decisions available across conversations.
+            </p>
           </article>
           <article>
-            <span class="category">REVIEW</span>
-            <div>
-              <h3>See what changed.</h3>
-              <p>
-                Read the diff, open a file, or use the terminal without leaving
-                the workspace. Keep the conversation beside the implementation.
-              </p>
-            </div>
+            <h3>Schedule recurring work.</h3>
+            <p>
+              Set an automation to run on your connected computer and review the
+              results in Lucidity. Webhook triggers are coming soon.
+            </p>
           </article>
-          <article>
-            <span class="category">CONTINUE</span>
+        </div>
+      </section>
+
+      <section class="shell enterprise" id="enterprise">
+        <div>
+          <p class="eyebrow">ENTERPRISE &nbsp; / &nbsp; UPCOMING</p>
+          <h2>Account Lock</h2>
+          <h3>Keep company AI accounts inside your organization.</h3>
+          <p>
+            Your organization would accept only the AI provider and company
+            account you choose. That account would work only here.
+          </p>
+        </div>
+        <div
+          class="account"
+          role="group"
+          aria-label="Example account restrictions"
+        >
+          <p class="eyebrow">ALDER STUDIO &nbsp; / &nbsp; COMPANY ACCOUNT</p>
+          <strong>Codex</strong>
+          <p>maya@alder.example</p>
+          <dl>
             <div>
-              <h3>Come back with the context.</h3>
-              <p>
-                Durable memory keeps your preferences and decisions available
-                across conversations. Return to a task with its history and
-                context close at hand.
-              </p>
+              <dt>alder/reader<small>Worktree · save-link</small></dt>
+              <dd>Allowed</dd>
             </div>
-          </article>
-          <article>
-            <span class="category">AUTOMATE</span>
             <div>
-              <h3>Give recurring work a routine.</h3>
-              <p>
-                Schedule automations on your connected computer, then review
-                their results in Lucidity. Webhook triggers are coming soon.
-              </p>
+              <dt>alder/api<small>Worktree · read-state</small></dt>
+              <dd>Allowed</dd>
             </div>
-          </article>
+            <div>
+              <dt>maya/weekend<small>Worktree · photo-grid</small></dt>
+              <dd>Blocked</dd>
+            </div>
+          </dl>
         </div>
       </section>
 
@@ -153,8 +357,8 @@
             <h2>Step away.<br /><em>Stay in the loop.</em></h2>
             <p>
               Pick up a task away from your desk and keep the conversation
-              moving on your connected computer. iPhone, iPad, Android and
-              Apple Watch are coming soon, starting with early previews.
+              moving on your connected computer. iPhone, iPad, Android and Apple
+              Watch are coming soon, starting with early previews.
             </p>
             <a class="text-link" href="/early-access"
               >Be part of the early preview</a
@@ -203,7 +407,7 @@
 
       <section class="shell section downloads" id="desktop-downloads">
         <div class="download-heading">
-          <p class="eyebrow">AVAILABLE NOW · VERSION 0.3.0</p>
+          <p class="eyebrow">LUCIDITY BUILD / DESKTOP</p>
           <h2>Make yourself<br /><em>a workspace.</em></h2>
           <p>Download Lucidity Build for Mac or try the Windows preview.</p>
         </div>
