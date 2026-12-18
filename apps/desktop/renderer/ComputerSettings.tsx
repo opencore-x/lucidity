@@ -37,7 +37,7 @@ function BatchInstructions({ saved, disabled, onSave }: { saved?: string; disabl
   </section>;
 }
 
-export function ComputerSettings({ page, onPendingChange }: { page: ComputerPage; onPendingChange: (dirty: boolean, busy: boolean) => void }) {
+export function ComputerSettings({ page, active, onPendingChange }: { page: ComputerPage; active: boolean; onPendingChange: (dirty: boolean, busy: boolean) => void }) {
   const state = useComputerSettings(page !== 'accounts');
   const { loaded, connection, loading, busy, dirty, error, notice, restarting, connected, writable } = state;
   const [confirm, setConfirm] = useState<'restart' | 'access' | 'reload' | null>(null);
@@ -51,11 +51,12 @@ export function ComputerSettings({ page, onPendingChange }: { page: ComputerPage
   const relay = connection?.presence?.relay;
   const loadoutRelayReady = !relay || !!relay.configFields?.includes('modelLoadouts');
   if (page === 'accounts' && connection?.auth === 'signed-out')
-    return <p className="settings-message" role="status">Sign in to Lucidity to see your AI accounts.</p>;
+    return <><h2 id={active ? 'settings-heading' : undefined} tabIndex={-1}>AI accounts</h2>
+      <p className="settings-message" role="status">Sign in to Lucidity to see your AI accounts.</p></>;
   if (page === 'accounts') return <>
     {needsControl && <button className="primary-button" disabled={busy} onClick={() => void state.takeControl()}>Use on this device</button>}
     {(needsControl || !connection) && error && <p className="settings-error" role="alert">{error}</p>}
-    <ProviderAccountsSettings key={`${connection?.account?.id}:${computerId}`} computerId={computerId} computerName={label}
+    <ProviderAccountsSettings key={`${connection?.account?.id}:${computerId}`} active={active} computerId={computerId} computerName={label}
       connected={connected} writable={writable} connectionPending={!connection && !error} connectionMessage={connection?.message}
       health={connection?.presence?.runtime?.providers} relay={connection?.presence?.relay} />
   </>;

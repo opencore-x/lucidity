@@ -49,10 +49,10 @@ export function SettingsPage({ onClose, initialPage = 'appearance', diagnostics 
   }, []);
   const previousPage = useRef(page);
   useEffect(() => {
-    if (previousPage.current !== page) { scrollRef.current?.scrollTo(0, 0); headingRef.current?.focus(); }
+    if (previousPage.current !== page) { scrollRef.current?.scrollTo(0, 0); scrollRef.current?.querySelector<HTMLElement>('#settings-heading')?.focus(); }
     previousPage.current = page;
   }, [page]);
-  return <dialog ref={dialogRef} aria-label="Settings" className={`settings-page ${api.platform === 'darwin' ? 'mac' : ''}`}
+  return <dialog ref={dialogRef} aria-label="Settings" data-settings-page={page} className={`settings-page ${api.platform === 'darwin' ? 'mac' : ''}`}
     onKeyDown={event => {
       if (event.key === 'Escape' && event.target instanceof Element && event.target.closest('dialog') === event.currentTarget) {
         event.preventDefault(); event.stopPropagation(); close();
@@ -76,16 +76,16 @@ export function SettingsPage({ onClose, initialPage = 'appearance', diagnostics 
     <main className="settings-main">
       <header className="settings-titlebar"><button autoFocus className="settings-back" disabled={pending.busy || profileBusy} onClick={close}><ArrowLeft size={16} />Back</button></header>
       <div className="settings-scroll" ref={scrollRef}><section className={`settings-content ${page === 'health' ? 'settings-health' : ''}`} aria-labelledby="settings-heading">
-        {page !== 'devices' && <>
+        {page !== 'devices' && page !== 'accounts' && <>
           <h2 id="settings-heading" tabIndex={-1} ref={headingRef}>{pages.find(([id]) => id === page)?.[1]}</h2>
-          {page !== 'models' && <p className="settings-intro">{page === 'profile' ? 'How people find you across Lucidity. Shared with your phone.' : page === 'health' ? 'Review notification reliability on this desktop.' : page === 'appearance' ? 'Choose how Lucidity looks. Saved on this desktop.' : page === 'accounts' ? 'Connect multiple Claude or Codex accounts and choose where Lucidity uses each one.' : page === 'computer' ? 'Manage this app and settings for your paired computer.' : 'Shared with your iPhone and saved on your paired computer.'}</p>}
+          {page !== 'models' && <p className="settings-intro">{page === 'profile' ? 'How people find you across Lucidity. Shared with your phone.' : page === 'health' ? 'Review notification reliability on this desktop.' : page === 'appearance' ? 'Choose how Lucidity looks. Saved on this desktop.' : page === 'computer' ? 'Manage this app and settings for your paired computer.' : 'Shared with your iPhone and saved on your paired computer.'}</p>}
         </>}
         {visitedProfile && <div hidden={page !== 'profile'}><ProfileSettings onBusy={setProfileBusy} /></div>}
         <div hidden={page !== 'appearance'}><AppearanceSettings /></div>
         {page === 'devices' && <DevicesSettings headingRef={headingRef} />}
         {page === 'computer' && <SoftwareUpdateSetting />}
         {page === 'health' && <NotificationHealth diagnostics={diagnostics} />}
-        {visitedComputer && <div hidden={page === 'profile' || page === 'appearance' || page === 'devices' || page === 'health'}><ComputerSettings page={computerPage} onPendingChange={onPendingChange} /></div>}
+        {visitedComputer && <div hidden={page === 'profile' || page === 'appearance' || page === 'devices' || page === 'health'}><ComputerSettings active={computerPage === page} page={computerPage} onPendingChange={onPendingChange} /></div>}
       </section></div>
     </main>
     <aside ref={setUpdateTarget} className="notification-stack app-update-stack" aria-label="Software updates" />
