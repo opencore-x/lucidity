@@ -5,6 +5,7 @@ import { MarkdownCodeBlock } from './CodeBlock';
 import { api, errorText } from './api';
 import { useStreamingText } from './useStreamingText';
 import { resolveMessageLink } from '../src/messageLinks';
+import { codePromptDisplay } from '../src/codePromptDisplay';
 
 const plugins = [remarkGfm];
 
@@ -16,17 +17,24 @@ function MarkdownTable({ children }: { children?: ReactNode }) {
 
 // Draft edits and unrelated workspace snapshots must not reparse chat history.
 // Primitive text props also survive the fresh objects received over IPC.
-export const MessageMarkdown = memo(function MessageMarkdown({ text, live = false, workspacePath, onOpenFile, onError }: {
+export const MessageMarkdown = memo(function MessageMarkdown({ text, live = false, humanPrompt = false, workspacePath, onOpenFile, onError }: {
   text: string;
   live?: boolean;
+  humanPrompt?: boolean;
   workspacePath: string;
   onOpenFile: (path: string, line?: number, column?: number) => void;
   onError: (message: string) => void;
 }) {
   const visible = useStreamingText(text, live);
+  const prompt = useMemo(() => humanPrompt ? codePromptDisplay(visible) : undefined, [humanPrompt, visible]);
   const components = useMemo<Components>(() => ({
     pre: MarkdownCodeBlock,
     table: MarkdownTable,
+    p: prompt ? ({ node, children }) => <p>
+      {/* Preserve the original whitespace in text selections without indenting the paragraph. */}
+      {node?.position?.start.offset === prompt.offset && <span aria-hidden="true" style={{ fontSize: 0, whiteSpace: 'pre' }}>{prompt.indent}</span>}
+      {children}
+    </p> : 'p',
     a: ({ href, children }) => <a href={href} onClick={event => {
       if (href?.startsWith('#')) return;
       event.preventDefault();
@@ -38,9 +46,9 @@ export const MessageMarkdown = memo(function MessageMarkdown({ text, live = fals
       } catch (cause) { onError(errorText(cause)); }
     }}>{children}</a>,
     img: () => null,
-  }), [onError, onOpenFile, workspacePath]);
+  }), [onError, onOpenFile, prompt, workspacePath]);
   // A new transport chunk can arrive before the reveal advances. Preserve the
   // parsed tree until visible text changes instead of parsing the old text twice.
   return useMemo(() => <Markdown remarkPlugins={plugins} components={components}
-    urlTransform={url => /^(?:file:|[a-z]:[\\/])/i.test(url) ? url : defaultUrlTransform(url)}>{visible}</Markdown>, [visible, components]);
+    urlTransform={url => /^(?:file:|[a-z]:[\\/])/i.test(url) ? url : defaultUrlTransform(url)}>{prompt?.text ?? visible}</Markdown>, [prompt, visible, components]);
 });

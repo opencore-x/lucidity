@@ -258,6 +258,67 @@ try {
     await evaluate(`document.querySelector('.composer-editor').focus(); window.getSelection().selectAllChildren(document.querySelector('.composer-editor'))`);
     await call('Input.insertText', { text });
   };
+  if (process.argv.includes('--prompt-whitespace-only')) {
+    await call('Emulation.setDeviceMetricsOverride', { width: 680, height: 720, deviceScaleFactor: 1, mobile: false });
+    const first = '    some desktop prompts are displayed as a code block whenever the first paragraph starts with spaces';
+    const prompt = first + '\n\nPlease check [the fixture](https://example.test/) and keep `inline code`.\n\n    make build test clean\n\n- Keep this list.';
+    const id = '01900000-0000-7000-8000-000000000071';
+    const agentId = '01900000-0000-7000-8000-000000000072';
+    const normalId = '01900000-0000-7000-8000-000000000073';
+    queuedRuns.push(
+      { requestId: id, prompt, fileNames: ['Reference screenshot.png', 'Example notes.pdf'],
+        terminated: true, frames: [{ seq: 1, type: 'done', text: first }] },
+      { requestId: agentId, prompt: 'Canonical fixture handoff', agentHandoff: { sender: 'Fixture worker', message: first },
+        terminated: true, frames: [{ seq: 1, type: 'done', text: 'Agent turn complete.' }] },
+      { requestId: normalId, prompt: 'Normal human prompt.\n\n```js\nconst answer = 42;\n```',
+        terminated: true, frames: [{ seq: 1, type: 'done', text: 'Normal assistant reply.' }] },
+    );
+    await workbench.refresh();
+    const message = `document.querySelector('[data-message-id="${id}:user"]')`;
+    await until(() => evaluate(`!!${message}`));
+    const rendered = await evaluate(`(() => {
+      const body = ${message};
+      const paragraph = body.querySelector('p');
+      const selection = window.getSelection();
+      let selected = null;
+      let wraps = false;
+      if (paragraph) {
+        selection.selectAllChildren(paragraph);
+        selected = selection.toString();
+        selection.removeAllRanges();
+        const text = document.createRange();
+        text.selectNodeContents(paragraph.lastChild);
+        wraps = text.getClientRects().length > 1;
+      }
+      return { first: paragraph?.textContent, selected, wraps,
+        preview: body.querySelector('[data-preview-text]').dataset.previewText,
+        files: [...body.querySelectorAll('.message-image-name')].map(file => file.textContent),
+        code: [...body.querySelectorAll('pre code')].map(code => code.textContent.trimEnd()),
+        inline: body.querySelector('p code')?.textContent, link: body.querySelector('a')?.textContent,
+        list: body.querySelector('li')?.textContent };
+    })()`);
+    assert.deepEqual(rendered, { first, selected: first, wraps: true, preview: prompt, files: ['Reference screenshot.png', 'Example notes.pdf'],
+      code: ['make build test clean'], inline: 'inline code', link: 'the fixture', list: 'Keep this list.' });
+    for (const messageId of [`${id}:reply`, `${agentId}:user`]) {
+      assert.equal(await evaluate(`document.querySelector('[data-message-id="${messageId}"] pre code').textContent.trimEnd()`), first.trimStart());
+    }
+    assert.equal(await evaluate(`document.querySelector('[data-message-id="${normalId}:user"] p').textContent`), 'Normal human prompt.');
+    assert.match(await evaluate(`document.querySelector('[data-message-id="${normalId}:user"] pre code').textContent`), /const\s+answer\s*=\s*42/);
+    assert.equal(await evaluate(`document.querySelector('[data-message-id="${normalId}:reply"] p').textContent`), 'Normal assistant reply.');
+    assert.equal(workbench.snapshot.workspaces[0].messages.find(item => item.id === `${id}:user`).text, prompt);
+    await evaluate(`${message}.scrollIntoView({ block: 'center' })`);
+    await writeFile(path.join(output, 'desktop-prompt-whitespace.png'), Buffer.from((await call('Page.captureScreenshot')).data, 'base64'));
+
+    const draft = '    Some messages are turning out like this';
+    await replaceDraft(draft);
+    await until(() => evaluate(`!document.querySelector('.send-button').disabled`));
+    await evaluate(`document.querySelector('.send-button').click()`);
+    await until(() => sent.length === 1);
+    assert.equal(sent[0].prompt, draft);
+    await until(() => evaluate(`!!document.querySelector('[data-message-id="${sent[0].id}:user"] p')`));
+    console.log('PASS: saved and new human prompts render accidental indentation as prose, retain selectable and submitted text, and preserve code and attachments.');
+    break fixture;
+  }
   const checkStopControl = async () => {
     showOrchestrator = true;
     await workbench.refresh();
