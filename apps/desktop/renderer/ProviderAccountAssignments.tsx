@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { ChevronLeft, Lock, Plus } from 'lucide-react';
+import { ChevronLeft, Loader2, Lock, Plus } from 'lucide-react';
 import { providerAccountTarget, type ProviderAccount } from '@lucidity/shared';
 import { errorText } from './api';
 import { accountLabel, isVerifiedUsableAccount, providerTitles } from './providerAccountParts';
@@ -8,8 +8,8 @@ import { assignmentLock, exclusivityConflicts, organizationOf, ruleKey, sameAcco
 export type AssignmentDepth = 'nested' | 'exclusive';
 type Step = 'list' | 'add' | 'replace' | 'remove' | 'exclusiveReview' | 'exclusiveConfirm' | 'unlock';
 
-export function ProviderAccountAssignments({ account, view, disabled, exclusiveReady, canAdd, now, send, onError, onDepth }: {
-  account: ProviderAccount; view: AccountView; disabled: boolean; exclusiveReady: boolean; canAdd: boolean; now: number;
+export function ProviderAccountAssignments({ account, view, disabled, saving, exclusiveReady, canAdd, now, send, onError, onDepth }: {
+  account: ProviderAccount; view: AccountView; disabled: boolean; saving: boolean; exclusiveReady: boolean; canAdd: boolean; now: number;
   send: SendAccountCommand; onError: (message: string) => void; onDepth: (depth?: AssignmentDepth) => void;
 }) {
   const [step, setStep] = useState<Step>('list');
@@ -37,7 +37,8 @@ export function ProviderAccountAssignments({ account, view, disabled, exclusiveR
   const publish = async (next: AccountRule[], exclusive = false, defaultAccount = defaults.codex) => {
     if (locked || (exclusive && !exclusiveReady)) return;
     const command = { revision, routing: { defaults: { ...defaults, codex: defaultAccount }, rules: next } };
-    if (await send(exclusive ? { action: 'routeExclusive', ...command } : { action: 'route', ...command }, { assignmentReview: true })) {
+    if (await send(exclusive ? { action: 'routeExclusive', ...command } : { action: 'route', ...command },
+      { assignmentReview: true, progressInButton: step === 'add' })) {
       setTarget(''); change('list');
     }
   };
@@ -61,10 +62,10 @@ export function ProviderAccountAssignments({ account, view, disabled, exclusiveR
     if (selected && canConfirm) void publish([...rules.filter(rule => ruleKey(rule) !== ruleKey(selected) && !cleared.includes(ruleKey(rule))),
       { ...selected, exclusive: true }], true, wasDefault ? nextDefault : defaults.codex);
   };
-  const cancel = <button type="button" className="quiet-button" onClick={() => change('list')}>Cancel</button>;
-  const back = stale ? <button type="button" className="provider-account-back" onClick={() => change('list')}>
+  const cancel = <button type="button" className="quiet-button" disabled={saving} onClick={() => change('list')}>Cancel</button>;
+  const back = stale ? <button type="button" className="provider-account-back" disabled={saving} onClick={() => change('list')}>
     <ChevronLeft size={15} aria-hidden="true" />Back to assignments</button>
-    : <button type="button" className="provider-account-back" onClick={() => change(
+    : <button type="button" className="provider-account-back" disabled={saving} onClick={() => change(
     step === 'exclusiveConfirm' && (conflicts.length > 0 || wasDefault) ? 'exclusiveReview' : step === 'replace' ? 'add' : 'list')}>
     <ChevronLeft size={15} aria-hidden="true" />{step === 'exclusiveConfirm' && (conflicts.length > 0 || wasDefault) ? 'Assignment review' : step === 'replace' ? 'Add assignment' : 'Assignments'}</button>;
   const consequence = (rule: AccountRule) => <>
@@ -121,14 +122,21 @@ export function ProviderAccountAssignments({ account, view, disabled, exclusiveR
     }}>
       <h3>Add assignment</h3>
       <div className="provider-login-methods" role="group" aria-label="Assignment scope">
-        <button type="button" aria-pressed={scope === 'organization'} onClick={() => setScope('organization')}>Organization</button>
-        <button type="button" aria-pressed={scope === 'repository'} onClick={() => setScope('repository')}>Repository</button>
+        <button type="button" aria-pressed={scope === 'organization'} disabled={saving} onClick={() => setScope('organization')}>Organization</button>
+        <button type="button" aria-pressed={scope === 'repository'} disabled={saving} onClick={() => setScope('repository')}>Repository</button>
       </div>
       <label>{scope === 'organization' ? 'Git host and organization' : 'Repository'}
         <input autoFocus value={target} maxLength={300} onChange={event => setTarget(event.target.value)}
           placeholder={scope === 'organization' ? 'github.com/acme' : 'github.com/acme/app'} required disabled={locked} /></label>
       <p>{scope === 'organization' ? 'The rule includes new repositories. Existing repository overrides keep their assignments.' : 'This repository uses this account instead of its inherited or default account.'}</p>
-      <div className="provider-account-actions">{cancel}<button className="primary-button" disabled={locked || !canAdd || !target.trim()}>Save assignment</button></div>
+      <div className="provider-account-actions">{cancel}
+        <button type="submit" className="primary-button provider-assignment-submit" aria-label="Save assignment" data-saving={saving}
+          disabled={locked || !canAdd || !target.trim()}>
+          <span>Save assignment</span>
+          {saving && <span aria-hidden="true"><Loader2 size={14} className="spin" />Saving…</span>}
+        </button>
+        <span className="sr-only" role="status">{saving ? 'Saving assignment…' : ''}</span>
+      </div>
     </form>}
     {step === 'replace' && selected && <>
       <h3>Change the assignment for {selected.target}?</h3>
