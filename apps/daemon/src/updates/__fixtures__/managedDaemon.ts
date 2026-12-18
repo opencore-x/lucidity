@@ -9,8 +9,10 @@ const admission = new WorkAdmission();
 trace('started_paused');
 if (process.env['TEST_MODE'] === 'fail_start') process.exit(23);
 let ran = false;
+if (process.env['TEST_LEGACY_SUPERVISOR']) delete process.env['LUCIDITY_SUPERVISOR_EXPANDED_FEATURES'];
 const control = attachUpdateControl({
-  capabilities: () => process.env['TEST_CAPABILITIES'] ? { computerId: 'fixture-computer', features: ['shell-commands', 'shell-receipts'] } : undefined,
+  capabilities: () => process.env['TEST_CAPABILITIES']
+    ? { computerId: 'fixture-computer', features: JSON.parse(process.env['TEST_CAPABILITIES']) } : undefined,
   version: process.env['TEST_MODE'] === 'wrong_version' ? '99.0.0' : process.env['TEST_VERSION']!,
   pause() { trace('pause'); return admission.pause(); },
   resume() {

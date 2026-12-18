@@ -8,6 +8,7 @@ import { tmpdir } from 'node:os';
 import { DatabaseSync } from 'node:sqlite';
 import { type ReleaseCatalog, type CompatibleDaemon } from '@lucidity/shared';
 import { UpdateJournal } from './journal.js';
+import { fullRuntime } from './__fixtures__/fullRuntime.js';
 
 const pair = generateKeyPairSync('ed25519');
 const keys = { release: pair.publicKey.export({ type: 'spki', format: 'pem' }).toString() };
@@ -22,7 +23,7 @@ function daemon(version: string, clientProtocols: number[]): CompatibleDaemon {
 const catalog: ReleaseCatalog = {
   schema: 2, channel: 'stable', sequence: 1, issuedAt: '2026-10-28T00:00:00.000Z', expiresAt: '2026-11-04T00:00:00.000Z',
   minimumVersion: '0.9.5', withdrawnVersions: [], distributionPaused: false, serverProtocols: [1], rollout: { percent: 100, salt: 'first' },
-  daemons: [daemon('0.9.5', [1]), daemon('0.10.0', [1, 2])],
+  daemons: [daemon('0.9.5', [1]), { ...daemon('0.10.0', [1, 2]), features: fullRuntime.features }],
   clients: [
     { id: 'ios-old', generation: 1, platform: 'ios', appVersion: '1.0.0', protocols: [1], minimumDaemon: '0.9.5', recommendedDaemon: '0.9.5', supported: true },
     { id: 'ios-new', generation: 2, platform: 'ios', appVersion: '1.1.0', protocols: [2], minimumDaemon: '0.10.0', recommendedDaemon: '0.10.0', supported: true },
