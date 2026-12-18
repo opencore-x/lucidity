@@ -2302,9 +2302,13 @@ button.composer-orchestration-label[aria-disabled='true'] { cursor: default; }
   .workspace-row:not(:has(.workspace-orchestrator-icon)):is(:hover, :has(:focus-visible), .is-archiving) .worktree-title {
     mask-image: linear-gradient(to right, #000 calc(100% - 84px), transparent calc(100% - 56px));
   }
-  /* Keep inline role glyphs clear of the actions at every label width. */
+  /* Give the title the full row until actions appear beside its glyph. */
   .workspace-row:has(.workspace-orchestrator-icon) { padding-inline-end: 0; }
-  .workspace-row:has(.workspace-orchestrator-icon) > .sidebar-row-actions { position: static; align-self: stretch; }
+  .workspace-row:has(.workspace-orchestrator-icon):is(:hover, :has(:focus-visible), .is-archiving) > .sidebar-row-actions {
+    position: static;
+    align-self: stretch;
+  }
+  .workspace-row:has(.workspace-orchestrator-icon) > .sidebar-row-actions { transition: none; }
   .workspace-row:has(.workspace-orchestrator-icon) > .sidebar-row-actions::before { content: none; }
 }
 @media (hover: none) {
