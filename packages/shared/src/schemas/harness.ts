@@ -993,6 +993,8 @@ export const HarnessStreamEventSchema = z.discriminatedUnion('type', [
     type: z.literal('queue_state'),
     requestId: z.uuidv7(),
     state: z.enum(['queued', 'running']),
+    /** Zero-based place among waiting Code messages. Older daemons omit it. */
+    queuePosition: z.number().int().nonnegative().optional(),
     paused: z.boolean().optional(),
     blockedBy: z.uuidv7().optional(),
     message: z.string().optional(),
