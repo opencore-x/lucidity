@@ -38,7 +38,7 @@ export function applyModelDefault(provider: Provider, models: AgentModelOption[]
   return models.map(model => {
     if (model.id === 'default') // The provider's own "Default (recommended)" entry now stands for ours.
       return { ...model, label: `Default (${resolved.model.label})`, resolvedId: resolved.model.resolvedId ?? resolved.model.id,
-        efforts: resolved.model.efforts, isDefault: false };
+        efforts: resolved.model.efforts, supportsFastMode: resolved.model.supportsFastMode, isDefault: false };
     if (model.id !== resolved.model.id) return { ...model, isDefault: false };
     return { ...model, isDefault: true, defaultSource: resolved.source, ...(resolved.effort ? { defaultEffort: resolved.effort } : {}) };
   });

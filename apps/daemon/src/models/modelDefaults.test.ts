@@ -60,3 +60,14 @@ test('the saved default comes from the per-provider setting, else from the code 
   assert.deepEqual(savedModelDefault({ ...base, modelDefaults: { codex: { model: 'gpt-6.2-sol' }, claude: { effort: 'max' } } }, 'codex'), { model: 'gpt-6.2-sol', effort: 'high' });
   assert.deepEqual(savedModelDefault({ ...base, modelDefaults: { claude: { model: 'opus', effort: 'max' } } }, 'claude'), { model: 'opus', effort: 'max' });
 });
+
+test('the default alias reflects Fast support of the selected model in either direction', () => {
+  for (const supportsFastMode of [true, false, undefined]) {
+    const catalog = applyModelDefault('claude', [
+      m('default', 'Default', [], { supportsFastMode: !supportsFastMode }),
+      m('opus', 'Opus', [], { supportsFastMode }),
+    ], { model: 'opus' });
+    assert.equal(catalog[0]?.resolvedId, 'opus');
+    assert.equal(catalog[0]?.supportsFastMode, supportsFastMode);
+  }
+});

@@ -875,6 +875,7 @@ test("code → the phone's workspace mode and expected branch reach the handler 
     repoId: 'r',
     prompt: 'p',
     mode: 'in-place',
+    fastMode: { provider: 'codex', model: 'fixture' },
     expectedBranch: 'feature/wip',
   };
   await dispatchRequest(JSON.stringify(body), deps);
@@ -889,6 +890,7 @@ test("code → the phone's workspace mode and expected branch reach the handler 
       handoff: undefined,
       workerId: undefined,
       mode: 'in-place',
+      fastMode: body.fastMode,
       expectedBranch: 'feature/wip',
     },
   ]);
@@ -900,6 +902,7 @@ test("code → the phone's workspace mode and expected branch reach the handler 
     deps,
   );
   assert.equal((seen[1] as { mode?: string }).mode, undefined);
+  assert.ok(!('fastMode' in (seen[1] as object)));
   assert.equal(
     (seen[1] as { expectedBranch?: string }).expectedBranch,
     undefined,

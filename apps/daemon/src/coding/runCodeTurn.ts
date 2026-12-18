@@ -96,6 +96,7 @@ export interface CodeTurnRequest {
   resume?: string;
   /** New session on this provider instead of the configured one. Ignored with `resume`. */
   provider?: AgentProvider;
+  fastMode?: import('@lucidity/shared').CodeRequest['fastMode'];
   /** The conversation moving over from the other provider. Keeps the workspace as it is. */
   handoff?: ProviderHandoff;
   /** The worktree this turn belongs to. Present → it runs in that worktree's own folder and
@@ -163,6 +164,10 @@ export async function runCodeTurn(
   const { repos, executor, send, signal, model, effort, baseDir } = deps;
   const mode: WorkspaceMode = req.workerId ? 'worktree' : req.mode ?? 'worktree';
   const command = req.agentContinuationOf ? undefined : parseAgentCommand(req.prompt);
+  if (req.fastMode && command) {
+    send({ type: 'error', requestId: req.id, message: 'Send commands without Fast mode.' });
+    return;
+  }
   if (req.replyTo && command) {
     send({ type: 'error', requestId: req.id, message: 'Use a normal message when replying to an earlier message.' });
     return;
@@ -391,7 +396,8 @@ export async function runCodeTurn(
       model,
       effort,
       modelPreferences: deps.modelPreferences,
-      ...(req.agentMessage?.initialSettings ? { automaticFallback: false } : {}),
+      ...(req.fastMode ? { fastMode: req.fastMode } : {}),
+      ...(req.agentMessage?.initialSettings || req.fastMode ? { automaticFallback: false } : {}),
       resume: req.resume,
       provider: req.resume ? undefined : req.provider,
       signal,
