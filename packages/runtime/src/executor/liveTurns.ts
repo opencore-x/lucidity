@@ -46,7 +46,6 @@ export class LiveTurns {
       if (controller.signal.aborted) throw abortError();
     };
     this.turns.set(id, { abort, settled, state: () => controller.signal.aborted ? 'stopped' : isReady ? 'active' : 'starting', steer: async (text, images) => {
-      if (input.fastMode) throw new Error('Queue a new message instead of steering a Fast turn.');
       await readiness;
       check();
       await steer(text, images);
