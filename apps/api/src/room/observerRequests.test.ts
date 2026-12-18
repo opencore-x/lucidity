@@ -4,7 +4,7 @@ import { observerMaySend } from './observerRequests.js';
 
 test('observers can list AI profiles but cannot authorize login or change routing', () => {
   assert.equal(observerMaySend({ kind: 'provider-accounts', command: { action: 'list' } }), true);
-  for (const action of ['add', 'rename', 'remove', 'check', 'login', 'cancel', 'route'])
+  for (const action of ['add', 'rename', 'remove', 'check', 'login', 'cancel', 'route', 'routeExclusive'])
     assert.equal(observerMaySend({ kind: 'provider-accounts', command: { action } }), false);
 });
 

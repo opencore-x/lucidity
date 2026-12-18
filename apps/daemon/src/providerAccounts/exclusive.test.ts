@@ -6,6 +6,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { ProviderAccountsRouting } from '@lucidity/shared';
 import { ProviderAccountStore } from './store.js';
+import { ProviderAccountService } from './service.js';
 
 function fixture(t: TestContext) {
   const root = mkdtempSync(join(tmpdir(), 'exclusive-'));
@@ -87,4 +88,57 @@ test('linked worktrees follow the actual origin and reject ambiguous or missing 
   assert.throws(() => store.repository(linked), /origin/);
   git('-C', repo, 'remote', 'remove', 'origin');
   assert.throws(() => store.repository(linked), /origin/);
+});
+
+test('exclusive command verifies a workspace even for an existing signed-in profile, once per new lock', async t => {
+  const { store, work, routing, identity } = fixture(t);
+  store.verified('codex', work.id, 'name-only', 'Work');
+  let checks = 0;
+  let workspaceId: string | undefined;
+  const service = new ProviderAccountService(store, {
+    async check(provider, directory) {
+      assert.equal(provider, 'codex');
+      assert.equal(directory, store.directory(provider, work.id));
+      checks++;
+      return { ...identity, displayKey: 'name-only', workspaceId };
+    },
+    async login() {},
+  });
+  t.after(() => service.dispose());
+  const initial = service.view();
+  assert.equal(initial.exclusiveSupported, true);
+  const command = { action: 'routeExclusive', revision: initial.revision, routing } as const;
+  await assert.rejects(service.command(command), /Cannot verify/);
+  assert.deepEqual(store.view().routing, initial.routing);
+  workspaceId = identity.workspaceId;
+  const saved = await service.command(command);
+  assert.equal(saved.revision, initial.revision + 1);
+  assert.deepEqual(saved.routing, routing);
+  assert.doesNotMatch(JSON.stringify(saved), /private-workspace-id|work-key/);
+  await assert.rejects(service.command(command), /another device/);
+  assert.equal(checks, 2);
+  workspaceId = 'same-name-another-workspace';
+  await assert.rejects(service.verify('codex', work.id), /different account/);
+  assert.equal(store.get('codex', work.id).status, 'sign-in-needed');
+  assert.deepEqual(service.view().routing, routing);
+  const removed = await service.command({ ...command, revision: service.view().revision, routing: initial.routing });
+  assert.deepEqual(removed.routing, initial.routing);
+  assert.equal(checks, 3, 'a lost login cannot trap the owner in an exclusive assignment');
+});
+
+test('a competing edit while the provider is checking aborts the entire proposed change', async t => {
+  const { store, work, routing, identity } = fixture(t);
+  const service = new ProviderAccountService(store, {
+    async check() {
+      store.rename('codex', work.id, 'Renamed elsewhere');
+      return identity;
+    },
+    async login() {},
+  });
+  t.after(() => service.dispose());
+  const before = store.view();
+  await assert.rejects(service.command({ action: 'routeExclusive', revision: before.revision, routing }), /another device/);
+  assert.deepEqual(store.view().routing, before.routing);
+  assert.equal(store.get('codex', work.id).label, 'Renamed elsewhere');
+  assert.equal(store.get('codex', work.id).identityKey, undefined);
 });
