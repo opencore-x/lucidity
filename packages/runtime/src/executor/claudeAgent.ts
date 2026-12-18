@@ -126,6 +126,9 @@ export function claudeAgentOptions(
     env: { ...env,
       ...(input.isolateContext ? { CLAUDE_CODE_DISABLE_AUTO_MEMORY: '1' } : {}) },
     model: input.model,
+    // The SDK flag belongs to this query, participates in the session fingerprint,
+    // and is never written to Claude's saved settings.
+    ...(input.fastMode ? { settings: { fastMode: true } } : {}),
     effort: input.effort as Options['effort'],
     outputFormat: input.outputSchema ? { type: 'json_schema', schema: input.outputSchema } : undefined,
     resume: input.resume,
@@ -330,7 +333,14 @@ export class ClaudeAgentExecutor implements AgentExecutor {
       return await Promise.race([
         (async () => {
           requireClaudeSubscription(await active.accountInfo());
-          return (await active.supportedModels()).map((model) => ({
+          const models = await active.supportedModels();
+          const status = models.some(model => model.supportsFastMode)
+            ? await active.initializationResult() : undefined;
+          const available = !status?.fast_mode_disabled_reason &&
+            (status?.fast_mode_state === 'off' || status?.fast_mode_state === 'on');
+          return models.map((model) => ({
+            ...(available && model.supportsFastMode && (model.resolvedModel ?? model.value) !== 'default'
+              ? { supportsFastMode: true } : {}),
             id: model.value,
             label: model.displayName,
             description: model.description,
@@ -430,6 +440,9 @@ export class ClaudeAgentExecutor implements AgentExecutor {
     input: ExecutorRunInput,
   ): AsyncIterable<ExecutorStreamEvent> {
     const command = parseAgentCommand(input.userPrompt);
+    const fast = input.fastMode;
+    if (fast && (command || fast.provider !== 'claude' || !input.model || fast.model !== input.model))
+      throw new Error('Fast mode requires a regular turn on the selected Claude model.');
     if (command && !input.resume)
       throw new Error('Start a conversation before using commands.');
     if (command && input.images?.length)
@@ -486,6 +499,12 @@ export class ClaudeAgentExecutor implements AgentExecutor {
       else session = new ClaudeSession(this.options.query ?? query, options, fingerprint, input, owner.controller.signal);
       active = session.query;
       requireClaudeSubscription(await active.accountInfo());
+      if (fast) {
+        const status = await active.initializationResult();
+        const model = (await active.supportedModels()).find(entry => (entry.resolvedModel ?? entry.value) === fast.model);
+        if (!model?.supportsFastMode || status.fast_mode_disabled_reason || status.fast_mode_state !== 'on')
+          throw new Error('Fast mode is unavailable for this Claude model or account. Turn Fast mode off and retry.');
+      }
       input.onExecutionSettings?.({ stage: 'runtime-confirmed', evidence: 'authenticated-provider-query',
         settings: { provider: 'claude', model: null, effort: null,
           provenance: { provider: 'provider-response', model: 'not-reported', effort: 'not-reported' } } });
@@ -631,7 +650,9 @@ export class ClaudeAgentExecutor implements AgentExecutor {
             throw new Error('Claude did not return the requested structured result.');
           ended = true;
           session.sessionId = event.session_id;
-          reusable = !command && !hadAmbientTasks && !input.isolateContext && !input.outputSchema;
+          // Initialization reports the state at query creation. Start a fresh query for
+          // each Fast turn so the next turn cannot inherit its flag or stale status.
+          reusable = !fast && !command && !hadAmbientTasks && !input.isolateContext && !input.outputSchema;
           const costUsd = Math.max(0, event.total_cost_usd - session.totalCostUsd);
           session.totalCostUsd = event.total_cost_usd;
           session.detach();
