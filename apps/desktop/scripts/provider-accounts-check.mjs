@@ -253,6 +253,14 @@ try {
   await button('Open Personal details');
   await button('Add assignment');
   await button('Repository');
+  await field('.provider-assignment-form input', 'github.com/fixture/discard');
+  const writesBeforeCancel = await evaluate('window.writes.length');
+  assert.equal(await evaluate(`[...document.querySelectorAll('.provider-assignment-form button')].find(button=>button.textContent==='Cancel').type`), 'button');
+  await button('Cancel');
+  await until(() => evaluate(`!document.querySelector('.provider-assignment-form')`));
+  assert.equal(await evaluate('window.writes.length'), writesBeforeCancel, 'Cancel never submits a valid assignment');
+  await button('Add assignment');
+  await button('Repository');
   await field('.provider-assignment-form input', 'github.com/fixture/notes');
   await button('Save assignment');
   await until(() => contains('Overrides Work'));
