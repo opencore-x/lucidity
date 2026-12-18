@@ -288,6 +288,10 @@ test('fresh account expands the sealed fixture, pairs once and verifies the inst
     if (route === 'start-background') {
       view.presence!.computer = { id, pairedAt, name: 'Fixture', lastSeenAt: pairedAt };
       view.presence!.daemonConnected = true;
+      view.presence!.runtime = { protocol: 1, managedUpdates: 1, features: [], permissions: [],
+        defaults: { chat: 'claude', code: 'codex' }, providers: {
+          claude: { auth: 'authenticated', allowance: 'unknown' }, codex: { auth: 'authenticated', allowance: 'unknown' },
+        } };
       view.workReady = true;
     }
   } });

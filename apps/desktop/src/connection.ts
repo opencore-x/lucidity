@@ -77,7 +77,8 @@ export class DesktopConnection {
     const compatibility = desktopCompatibility(presence?.runtime?.managedUpdates === 1, this.options.release,
       presence?.computer?.id, presence?.runtime?.protocol, this.updates?.state ?? null);
     const refused = this.message === 'Sign in to reconnect.' || this.message === 'Connection refused. Reconnect to try again.';
-    return { workReady: compatibility.ready, compatibility: compatibility.phase,
+    const registering = presence?.daemonConnected && !presence.runtime;
+    return { workReady: !registering && compatibility.ready, compatibility: compatibility.phase,
       signInRequired: refused || (compatibility.phase === 'checking' && this.updates?.signInRequired),
       auth: auth.status, account: auth.account, approvalCode: auth.code,
       connected: this.client?.connected ?? false, presence: this.client?.presence ?? null,

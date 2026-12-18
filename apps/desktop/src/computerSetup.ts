@@ -44,6 +44,7 @@ export class ComputerSetup {
     if (auth !== 'signed-in') { this.attempted = undefined; this.reviewed = undefined; return; }
     const host = presence?.computer;
     if (this.busy || !account || !connected || !host) return;
+    if (presence.daemonConnected && !presence.runtime) return;
     const key = JSON.stringify([account.id, host.id, host.pairedAt]);
     if (key === this.attempted) return;
     this.attempted = key;
@@ -244,13 +245,15 @@ export class ComputerSetup {
       const host = view.presence?.computer;
       const online = view.connected && view.presence?.daemonConnected &&
         host?.id === pairing.computerId && host?.pairedAt === pairing.pairedAt;
-      if (online && view.workReady !== false) return;
-      if (online && view.compatibility === 'blocked')
+      const registered = online && !!view.presence?.runtime;
+      if (registered && view.workReady !== false) return;
+      if (registered && view.compatibility === 'blocked')
         throw new SetupError(view.message || 'Update Lucidity Build to connect to this computer.');
       const remaining = deadline - Date.now();
       if (remaining <= 0) {
         if (!view.connected) throw new SetupError('Lucidity lost its connection. Check your network and try again.');
-        if (online) throw new SetupError(view.compatibility === 'updating'
+        if (online && !registered) throw new SetupError('The background service connected but didn’t finish starting. Try again to restart it.');
+        if (registered) throw new SetupError(view.compatibility === 'updating'
           ? 'Your computer is still updating. Wait for the update to finish, then try again.'
           : 'Lucidity couldn’t verify compatibility. Check your connection and try again.');
         throw new SetupError('This computer has not connected yet. Its pairing is saved. Try again to start the background service.');
