@@ -125,6 +125,7 @@ export interface Workspace {
   error?: string;
   repoId?: string;
   repoHtmlUrl?: string;
+  exclusiveAccount?: import('./exclusiveAccount.js').ExclusiveAccount;
   workerId?: string;
   mode?: 'in-place' | 'worktree';
   effort?: string;
