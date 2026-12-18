@@ -20,6 +20,7 @@ let receive;
 let rejectSend = false, rejectUpload = false;
 let holdAcceptance = false, confirmSend;
 let holdStartup = false, startSend;
+let showOrchestrator;
 const sent = [], attempted = [];
 const savedPastes = new Map();
 const modelRequests = [], modelPreferences = new Map();
@@ -187,7 +188,12 @@ connection.client = { watchTurn() {}, unwatchTurn() {}, send(request) {
             { seq: 5, type: 'code_result', changes: { added: 17, removed: 4 } }] }, ...queuedRuns,
       ] } };
     }
-    return { kind: 'workspaces', snapshot: { workers: [], openedCheckouts: ['fixture/repo'] } };
+    return { kind: 'workspaces', snapshot: { workers: [], openedCheckouts: ['fixture/repo'],
+      ...(request.command.action === 'list' && showOrchestrator !== undefined && {
+        scope: { repoIds: ['fixture/repo'], revision: 0 },
+        orchestration: showOrchestrator ? [{ repoId: 'fixture/repo', mode: 'orchestrator' }] : [],
+      }),
+    } };
   }
   throw Error(`Unexpected fixture request: ${request.kind}`);
 } };
@@ -252,6 +258,69 @@ try {
     await evaluate(`document.querySelector('.composer-editor').focus(); window.getSelection().selectAllChildren(document.querySelector('.composer-editor'))`);
     await call('Input.insertText', { text });
   };
+  const checkStopControl = async () => {
+    showOrchestrator = true;
+    await workbench.refresh();
+    await replaceDraft('Keep this follow-up draft.');
+    const captureComposerActions = async active => {
+      for (const [width, height, scale] of [[1280, 900, 1], [620, 461, 1.3]]) {
+        await call('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: scale, mobile: false });
+        if (scale > 1) {
+          await evaluate(`document.querySelector('[aria-label^="Toggle worktrees"]').click()`);
+          await until(() => evaluate(`!!document.querySelector('.sidebar')`));
+        }
+        assert.equal(await evaluate(`(() => {
+          const mode = document.querySelector('.composer-orchestration-label');
+          const stop = document.querySelector('[aria-label="Stop agent"]');
+          const send = document.querySelector('.send-button');
+          const visible = control => {
+            const rect = control.getBoundingClientRect();
+            return rect.left >= 0 && rect.right <= innerWidth && rect.top >= 0 && rect.bottom <= innerHeight;
+          };
+          const ordered = (left, right) => left.getBoundingClientRect().right <= right.getBoundingClientRect().left;
+          if (mode?.textContent !== 'Orchestrator' || !visible(mode) || !visible(send) || send.disabled) return false;
+          return ${active} ? stop && visible(stop) && ordered(mode, stop) && ordered(stop, send) &&
+            stop.nextElementSibling === send && send.getAttribute('aria-label') === 'Queue follow-up'
+            : !stop && ordered(mode, send) && send.getAttribute('aria-label') === 'Send message';
+        })()`), true, `composer control order at ${width}px (${active ? 'active' : 'idle'})`);
+        await writeFile(path.join(output, `orchestrator-${active ? 'active' : 'idle'}-${width}.png`),
+          Buffer.from((await call('Page.captureScreenshot')).data, 'base64'));
+        if (scale > 1) {
+          await evaluate(`document.querySelector('[aria-label^="Toggle worktrees"]').click()`);
+          await until(() => evaluate(`!document.querySelector('.sidebar')`));
+        }
+      }
+      await call('Emulation.setDeviceMetricsOverride', { width: 1280, height: 900, deviceScaleFactor: 1, mobile: false });
+    };
+    await until(() => evaluate(`!!document.querySelector('button[aria-label="Agent mode: Orchestrator"]') && !!document.querySelector('[aria-label="Send message"]:not(:disabled)')`));
+    await captureComposerActions(false);
+    const stoppingId = '01900000-0000-7000-8000-000000000098';
+    queuedRuns.push({ requestId: stoppingId, prompt: 'Stop this running turn', terminated: false,
+      frames: [{ seq: 1, type: 'queue_state', state: 'running' }] });
+    await workbench.refresh();
+    await until(() => evaluate(`!!document.querySelector('[aria-label="Stop agent"]')`));
+    await captureComposerActions(true);
+    await evaluate(`document.querySelector('[aria-label="Stop agent"]').focus()`);
+    await call('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Tab', code: 'Tab', windowsVirtualKeyCode: 9 });
+    await call('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Tab', code: 'Tab', windowsVirtualKeyCode: 9 });
+    assert.equal(await evaluate(`document.activeElement.getAttribute('aria-label')`), 'Queue follow-up');
+    await evaluate(`document.querySelector('[aria-label="Stop agent"]').click()`);
+    await until(() => evaluate(`document.querySelector('[aria-label="Stopping…"]')?.disabled === true`));
+    assert.equal(await evaluate(`document.querySelector('.composer-footnote').textContent.includes('Stopping…')`), true);
+    await evaluate(`document.querySelector('[aria-label="Stopping…"]').click()`);
+    assert.equal(stopRequests.length, 1);
+    assert.equal(stopRequests[0].targetId, stoppingId);
+    confirmStop();
+    await until(() => evaluate(`!document.querySelector('[aria-label="Stopping…"]') && !document.querySelector('[aria-label="Stop agent"]')`));
+    assert.equal(await evaluate(`document.querySelector('.composer-editor').getAttribute('data-draft')`), 'Keep this follow-up draft.');
+    queuedRuns = queuedRuns.filter(run => run.requestId !== stoppingId);
+    showOrchestrator = false;
+    console.log('PASS: Stop follows the Orchestrator label and precedes Send in layout and tab order, preserves the draft, and disables repeats until confirmation.');
+  };
+  if (process.argv.includes('--stop-only')) {
+    await checkStopControl();
+    break fixture;
+  }
   if (process.argv.includes('--account-usage-only')) {
     const { checkAccountUsage } = await import('./account-usage-check.mjs');
     await checkAccountUsage({ connection, workbench, accountReads, call, evaluate, replaceDraft, until, output });
@@ -1719,21 +1788,7 @@ try {
   receive({ type: 'frame', frame: { requestId: queuedPasteId, seq: 2, type: 'cancelled', queueAction: 'cancel' } });
   await workbench.refresh();
   console.log('PASS: large paste preview, expand/collapse, deletion/undo and full UTF-8 delivery through file attachments.');
-  const stoppingId = '01900000-0000-7000-8000-000000000098';
-  queuedRuns.push({ requestId: stoppingId, prompt: 'Stop this running turn', terminated: false,
-    frames: [{ seq: 1, type: 'queue_state', state: 'running' }] });
-  await workbench.refresh();
-  await until(() => evaluate(`!!document.querySelector('[aria-label="Stop agent"]')`));
-  await evaluate(`document.querySelector('[aria-label="Stop agent"]').click()`);
-  await until(() => evaluate(`document.querySelector('[aria-label="Stopping…"]')?.disabled === true`));
-  assert.equal(await evaluate(`document.querySelector('.composer-footnote').textContent.includes('Stopping…')`), true);
-  await evaluate(`document.querySelector('[aria-label="Stopping…"]').click()`);
-  assert.equal(stopRequests.length, 1);
-  assert.equal(stopRequests[0].targetId, stoppingId);
-  confirmStop();
-  await until(() => evaluate(`!document.querySelector('[aria-label="Stopping…"]') && !document.querySelector('[aria-label="Stop agent"]')`));
-  queuedRuns = queuedRuns.filter(run => run.requestId !== stoppingId);
-  console.log('PASS: one Stop press immediately shows pending feedback, disables repeats and waits for terminal confirmation.');
+  await checkStopControl();
 
   connection.view.presence.runtime = { ...connection.view.presence.runtime,
     features: [...(connection.view.presence.runtime?.features ?? []), 'file-upload', 'file-attachments'] };
