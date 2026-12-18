@@ -24,6 +24,7 @@ let showOrchestrator;
 const sent = [], attempted = [];
 const savedPastes = new Map();
 const modelRequests = [], modelPreferences = new Map();
+let backgroundCatalogs;
 const mcpRequests = [], usageRequests = [], accountReads = [];
 let fileReads = 0;
 const openedLinks = [], citationReads = [];
@@ -110,6 +111,9 @@ connection.client = { watchTurn() {}, unwatchTurn() {}, send(request) {
     if (request.command.operation.action === 'createFolder') { const folder = request.command.operation.path; createdFolders.push(folder); fixtureFolders.push(folder); return { kind: 'workspace-io', result: { path: folder } }; }
     if (request.command.operation.action === 'changes') { gitReads++; if (gitFailure) throw new Error('Git status unavailable'); return { kind: 'workspace-io', result: fixtureChanges }; }
     if (request.command.operation.action === 'info') return { kind: 'workspace-io', result: { path: '/fixture/repo', runCommand: '' } };
+  }
+  if (request.kind === 'models' && backgroundCatalogs) {
+    return { kind: 'models', provider: request.provider, models: backgroundCatalogs[request.provider] };
   }
   if (request.kind === 'models') return new Promise((resolve, reject) => modelRequests.push({ provider: request.provider,
     resolve: models => resolve({ kind: 'models', provider: request.provider, models }), reject }));
@@ -1252,6 +1256,9 @@ try {
   assert.equal(modelPreferences.get('claude').effort, 'auto');
   await until(() => evaluate(`document.querySelector('[aria-label="Model and effort"] span').textContent === 'claude-opus-fixture'`));
   console.log('PASS: removed saved models show recovery before saving, and Choose automatically persists without pinning.');
+  // Only the picker checks above control reply order. Answer later reconnects
+  // so pending catalog reads can't exhaust Chrome's local HTTP connections.
+  backgroundCatalogs = { claude: [resolvedClaude[0]], codex: catalogs.codex };
   connection.view.presence.runtime.features.push('workspace-io');
   receive({ type: 'connection', connected: true, presence: connection.view.presence });
   await workbench.refresh();
