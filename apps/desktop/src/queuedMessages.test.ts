@@ -90,7 +90,10 @@ test('queued actions serialize before rerender, retain messages until confirmed 
     assert.equal(renderer.root.findAllByProps({ className: 'queue-message' }).length, 2);
     await act(async () => { finish(); });
     assert.equal(renderer.root.findAllByProps({ className: 'queue-message' }).length, 2, 'no optimistic removal on error');
-    assert.ok(renderer.root.findAllByType('button').every(b => !b.props.disabled));
+    for (const button of renderer.root.findAllByType('button')) {
+      assert.equal(!!button.props.disabled, button.props['aria-label'] === 'Reorder queued message',
+        'only reordering is unavailable on an older computer');
+    }
     await act(async () => { buttons('Send to current turn')[0].props.onClick(); });
     assert.deepEqual(requests, ['steerQueued:first', 'steerQueued:first']);
     await act(async () => {
@@ -229,4 +232,22 @@ test('agent requests offer a read-only viewer even without queue editing permiss
     assert.match(html, /<button[^>]*aria-label="View full agent message"/);
     assert.doesNotMatch(html, /<button[^>]*disabled[^>]*aria-label="View full agent message"/);
   }
+});
+
+test('the grip precedes Edit and requires a controllable, fully confirmed queue', () => {
+  const queue = [0, 1].map(queuePosition => ({ id: '01900000-0000-7000-8000-00000000000' + queuePosition, text: 'Next', queuePosition }));
+  const render = (changes: Partial<Workspace>) => renderToStaticMarkup(createElement(QueuedMessages, {
+    workspace: { id: 'fixture', name: 'Main', path: '', repoPath: '', branch: 'dev', baseBranch: '', baseSha: '',
+      isolated: false, provider: 'codex', permissionMode: 'auto', model: '', runCommand: '', sessions: {}, messages: [],
+      queuePaused: false, status: 'running', writable: true, canReorderQueue: true, queue, ...changes },
+    onReorder: async () => {}, onAction: async () => {}, onQueuePaused: async () => {}, batchMode: false, onBatchMode: async () => {},
+  }));
+  const enabled = render({});
+  const disabled = /<button(?=[^>]*aria-label="Reorder queued message")(?=[^>]*disabled)[^>]*>/;
+  assert.match(enabled, /aria-label="Reorder queued message"/);
+  assert.ok(enabled.indexOf('Reorder queued message') < enabled.indexOf('Edit queued message'));
+  assert.doesNotMatch(enabled, disabled);
+  for (const state of [{ writable: false }, { queueBlocked: true }, { queueChecking: true }, { reviewRequestId: 'review' },
+    { canReorderQueue: false }, { queue: queue.slice(1) }, { queue: [queue[0], { ...queue[1], pending: true }] },
+    { queue: [queue[0], { ...queue[1], queuePosition: 0 }] }]) assert.match(render(state), disabled);
 });

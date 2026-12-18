@@ -1655,6 +1655,10 @@ export function App({ accountId, computerId, connection, active = true, modeSwit
                     )}
                     <QueuedMessages key={ws.id} workspace={ws}
                       workspaces={snapshot?.workspaces} onOpenWorkspace={item => void openAgentWorkspace(item)}
+                      onReorder={async move => {
+                        const state = await act(() => api.request('reorderQueued', { workspaceId: ws.id, ...move }));
+                        if (state) setSnapshot(state);
+                      }}
                       onQueuePaused={async paused => {
                         const state = await act(() => api.request('setQueuePaused', { workspaceId: ws.id, paused }));
                         if (state) setSnapshot(state);

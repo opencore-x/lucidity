@@ -1468,6 +1468,29 @@ button.composer-orchestration-label[aria-disabled='true'] { cursor: default; }
   mask-image: linear-gradient(90deg, transparent, #000 36px);
   pointer-events: none;
 }
+.queue-actions::before {
+  left: -64px;
+  background: linear-gradient(90deg, #252525ad, #252525 64px);
+  mask-image: linear-gradient(90deg, transparent, #000 64px);
+}
+.queue-grip { touch-action: none; }
+.queue-grip:not(:disabled) { cursor: grab; }
+.queue-messages[data-moving] { user-select: none; cursor: grabbing; }
+.queue-message[data-dragging] { background: var(--accent-soft); outline: 1px solid var(--accent); }
+.queue-message[data-dragging] .queue-grip { cursor: grabbing; color: var(--accent); }
+.queue-message[data-drop]::after {
+  content: '';
+  position: absolute;
+  z-index: 1;
+  left: 6px;
+  right: 6px;
+  height: 3px;
+  border-radius: 2px;
+  background: var(--accent);
+  pointer-events: none;
+}
+.queue-message[data-drop="before"]::after { top: -5px; }
+.queue-message[data-drop="after"]::after { bottom: -5px; }
 .workspace-row > .sidebar-row-actions::before { background: #ffffff08; }
 .queue-message:hover .queue-actions,
 .queue-message:focus-within .queue-actions,
@@ -1475,6 +1498,8 @@ button.composer-orchestration-label[aria-disabled='true'] { cursor: default; }
   opacity: 1;
   pointer-events: auto;
 }
+.queue-message[data-dragging] .queue-actions { opacity: 1; }
+.queue-messages[data-moving] .queue-message:not([data-dragging]) .queue-actions { opacity: 0; pointer-events: none; }
 .queue-remove .icon-button:hover:not(:disabled) {
   color: #f87171;
   background: #f871711a;
