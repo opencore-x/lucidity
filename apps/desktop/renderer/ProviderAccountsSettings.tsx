@@ -8,7 +8,7 @@ import { ProviderAccountDetails } from './ProviderAccountDetails';
 import type { AccountView, SendAccountCommand } from './ProviderAccountRouting';
 import './provider-accounts.css';
 import { Popover } from './Popover';
-import { ActivityLine, accountLabel, activityText, hasUsableSignIn, maskEmails, providerNames, providerTitles, relayTokenMessage, signInState, statusAttr, type Provider } from './providerAccountParts';
+import { ActivityLine, accountLabel, activityText, hasToken, hasUsableSignIn, maskEmails, providerNames, providerTitles, relayTokenMessage, signInState, statusAttr, type Provider } from './providerAccountParts';
 
 type Draft = { name: string; id?: string };
 
@@ -20,7 +20,7 @@ export function ProviderAccountsSettings({ active: pageActive, computerId, compu
   const [error, setError] = useState(''), [busy, setBusy] = useState(false);
   const [relayBlocked, setRelayBlocked] = useState(false);
   const [provider, setProvider] = useState<Provider>('claude');
-  const [dialog, setDialog] = useState<{ kind: 'add' | 'link' } | { kind: 'account' | 'paste'; id: string } | null>(null);
+  const [dialog, setDialog] = useState<{ kind: 'link' } | { kind: 'account' | 'paste'; id: string } | null>(null);
   const [refreshing, setRefreshing] = useState(false);
   const [activity, setActivity] = useState(''), [notice, setNotice] = useState('');
   const [tokenRelayStale, setTokenRelayStale] = useState(false);
@@ -127,17 +127,21 @@ export function ProviderAccountsSettings({ active: pageActive, computerId, compu
     const added = await send({ action: 'add', provider, label, ...(directory ? { directory } : {}) });
     return added?.accounts.find(item => item.provider === provider && item.label === label && !previous.has(item.id));
   }
+  const beginDraft = (method: SignInMethod = preferredMethod) => {
+    setDrafts(old => ({ ...old, [provider]: { name: '' } }));
+    setMethods(old => ({ ...old, [provider + ':draft']: method }));
+    openError(null);
+  };
   const startLogin = async (accountId: string, method: SignInMethod = preferredMethod) => {
     if (method === 'cli' && (claude || cliBlocked)) return;
     if (method === 'device' && accountId === 'current') {
-      openError({ kind: 'add' });
-      setMethods(old => ({ ...old, [provider + ':draft']: method }));
+      beginDraft(method);
       return;
     }
     setMethods(old => ({ ...old, [`${provider}:${accountId}`]: method }));
     if (accountId === 'draft') {
-      if (!draft) return;
-      const account = draft.id ? { id: draft.id } : await createProfile(draft.name);
+      if (!draft?.name.trim()) return;
+      const account = draft.id ? { id: draft.id } : await createProfile(draft.name.trim());
       if (!account) return;
       accountId = account.id;
       setDrafts(old => ({ ...old, [provider]: { ...draft, id: accountId } }));
@@ -147,12 +151,7 @@ export function ProviderAccountsSettings({ active: pageActive, computerId, compu
     await send(method === 'cli' ? { action: 'loginCli', provider: 'codex', accountId }
       : { action: 'login', provider, accountId, ...(method === 'token' ? { method } : {}) });
   };
-  const addAccount = async (label: string, directory?: string) => {
-    if (!directory) {
-      setDrafts(old => ({ ...old, [provider]: { name: label } }));
-      setDialog(null);
-      return;
-    }
+  const linkAccount = async (label: string, directory: string) => {
     const account = await createProfile(label, directory);
     if (account) {
       await send({ action: 'check', provider, accountId: account.id });
@@ -180,7 +179,7 @@ export function ProviderAccountsSettings({ active: pageActive, computerId, compu
   const configured = accounts.filter(account => account.source === 'current' || !!account.identity || account.status === 'signed-in' ||
     active?.id === account.id || view?.routing.rules.some(rule => rule.provider === provider && rule.accountId === account.id));
   const shown = active ? [active, ...configured.filter(account => account.id !== active.id)] : configured;
-  const firstUse = shown.length === 1 && shown[0].source === 'current' && !shown[0].identity &&
+  const firstUse = shown.length === 1 && shown[0].source === 'current' && !shown[0].identity && !hasToken(shown[0]) &&
     shown[0].status !== 'signed-in' && !view?.routing.rules.some(rule => rule.provider === provider && rule.accountId === shown[0].id)
     ? shown[0] : undefined;
   const pending = draft && !draftComplete ? draft.id ?
@@ -200,12 +199,43 @@ export function ProviderAccountsSettings({ active: pageActive, computerId, compu
     const label = accountLabel(account);
     const methodKey = `${provider}:${temporary ? 'draft' : account.id}`;
     const method = methods[methodKey] ?? (login ? loginMethod(login, lastMethod.current[`${provider}:${account.id}`]) : preferredMethod);
-    const showPrimary = !guided && (temporary || failed || (state.tone !== 'ok' && state.tone !== 'warn'));
+    const editingDraft = temporary && !draft?.id;
+    const showPrimary = !guided && (!entry || !draft) && (temporary || failed || (state.tone !== 'ok' && state.tone !== 'warn'));
     const status = signedOut ? 'Signed out' : state.title;
     const statusBadge = <span className="provider-account-status" data-status={signedOut ? 'sign-in-needed' : statusAttr(state)}
       role="status">{status}</span>;
-    const methodName = claude && (account.tokenSavedAt !== undefined || account.tokenExpiresAt !== undefined || account.tokenStorage)
-      ? 'Token' : 'CLI';
+    const methodName = hasToken(account) ? 'Token' : account.source === 'existing' ? 'Linked profile'
+      : login?.state === 'complete' && loginMethod(login) === 'device' ? 'ChatGPT device code'
+      : account.source === 'current' || login?.state === 'complete' ? 'CLI' : undefined;
+    const runDisabled = disabled || (method === 'cli' && !!cliBlocked) || (editingDraft && !draft?.name.trim());
+    const loginControls = <div className="provider-login-controls">
+      {(!claude || (tokenSupported && !tokenBlocked)) && <div className="provider-login-methods" role="group" aria-label={`Sign-in method for ${label || 'the new account'}`}>
+        {([['CLI', preferredMethod], claude ? ['Token', 'token'] : ['ChatGPT device code', 'device']] as [string, SignInMethod][])
+          .map(([name, value]) => <button key={value} type="button" disabled={disabled}
+            aria-pressed={method === value} onClick={() => setMethods(old => ({ ...old, [methodKey]: value }))}>{name}</button>)}
+      </div>}
+      <button className="run-command-button" type="button" disabled={runDisabled}
+        onClick={() => void startLogin(temporary ? 'draft' : account.id, method)}>
+        <Play size={13} aria-hidden="true" /><span>{method === 'device' ? 'Get device code' : <>Run <code>{signInCommand[method]}</code></>}</span></button>
+      {temporary && <button className="quiet-button provider-draft-cancel" type="button" disabled={busy || (!!draft?.id && disabled)}
+        onClick={() => void dismissDraft()}>Cancel</button>}
+      {method === 'cli' && cliBlocked && <p className="provider-account-sub">{cliBlocked}</p>}
+      {method === 'device' && account.id === 'current' && <p className="provider-account-sub">Device sign-in uses a separate profile.</p>}
+    </div>;
+    if (editingDraft && draft) return <li key={account.id} className="provider-inline-account provider-draft-name" data-draft>
+      <form className="provider-inline-form provider-name-first" onSubmit={event => {
+        event.preventDefault();
+        if (!runDisabled) void startLogin('draft', method);
+      }}>
+        <label>Account name<input autoFocus required maxLength={60} value={draft.name} placeholder={nextName} disabled={disabled}
+          onChange={event => {
+            const name = event.target.value;
+            setDrafts(old => ({ ...old, [provider]: { name } }));
+          }} /></label>
+        <p className="provider-account-sub">The account appears in the list after sign-in succeeds.</p>
+        {loginControls}
+      </form>
+    </li>;
     return <li key={account.id} className={`provider-inline-account${entry ? ' provider-first-use' : ''}`} data-draft={temporary || undefined}>
       {!entry && <div className="provider-inline-identity">
         {temporary ? <strong className="provider-account-copy">{label}</strong> :
@@ -215,7 +245,7 @@ export function ProviderAccountsSettings({ active: pageActive, computerId, compu
             <span className="provider-account-copy">
               <span className="provider-account-id"><strong>{label}</strong>{isDefault && <span className="provider-account-default">Default</span>}</span>
               <span className="provider-account-details">
-                <span>{account.identity && <>{maskEmails(account.identity)} · </>}{account.source === 'existing' ? 'Linked profile' : methodName}</span>
+                {(account.identity || methodName) && <span>{[account.identity && maskEmails(account.identity), methodName].filter(Boolean).join(' · ')}</span>}
                 {account.status === 'signed-in' && account.plan && <span>{account.plan}</span>}
               </span>
             </span>
@@ -223,8 +253,6 @@ export function ProviderAccountsSettings({ active: pageActive, computerId, compu
             <ChevronRight className="provider-account-chevron" size={14} aria-hidden="true" />
           </button>}
         {temporary && statusBadge}
-        {temporary && !guided && <button className="quiet-button" disabled={busy || (!!draft?.id && disabled)}
-          onClick={() => void dismissDraft()}>Dismiss</button>}
         {!temporary && <Popover className="provider-account-more" label={`More options for ${label}`} trigger={<MoreHorizontal size={18} aria-hidden="true" />}>
           {close => <div className="provider-account-more-options">
             {claude && !showPrimary && <button type="button" disabled={disabled || signingIn(account.id)}
@@ -238,23 +266,12 @@ export function ProviderAccountsSettings({ active: pageActive, computerId, compu
           </div>}
         </Popover>}
       </div>}
-      {entry && !guided && !failed && <p className="provider-entry-instruction">Run the {method === 'device' ? 'ChatGPT sign-in' : method === 'token' ? 'token setup' : 'CLI sign-in'} on {computerName}.</p>}
+      {entry && !guided && !failed && !draft && <p className="provider-entry-instruction">Run the {method === 'device' ? 'ChatGPT sign-in' : method === 'token' ? 'token setup' : 'CLI sign-in'} on {computerName}.</p>}
       {state.detail && state.tone !== 'ok' && <p className="provider-account-sub">{state.detail}</p>}
       {failed && <p className="provider-account-sub" role="status">{login.state === 'expired' ? 'Sign-in timed out.' : maskEmails(login.message)}
         {recovered && ' The existing sign-in is still active.'}</p>}
       {failed && !recovered && !temporary && account.identity && <p className="provider-account-sub">Sign in with the original account. Its assignments stay in place.</p>}
-      {showPrimary && <div className="provider-login-controls">
-        {(!claude || (tokenSupported && !tokenBlocked)) && <div className="provider-login-methods" role="group" aria-label={`Sign-in method for ${label}`}>
-          {([['CLI', preferredMethod], claude ? ['Token', 'token'] : ['ChatGPT device code', 'device']] as [string, SignInMethod][])
-            .map(([name, value]) => <button key={value} type="button" disabled={disabled}
-              aria-pressed={method === value} onClick={() => setMethods(old => ({ ...old, [methodKey]: value }))}>{name}</button>)}
-        </div>}
-        <button className="run-command-button" type="button" disabled={disabled || (method === 'cli' && !!cliBlocked)}
-          onClick={() => void startLogin(temporary ? 'draft' : account.id, method)}>
-          <Play size={13} aria-hidden="true" /><span>{method === 'device' ? 'Get device code' : <>Run <code>{signInCommand[method]}</code></>}</span></button>
-        {method === 'cli' && cliBlocked && <p className="provider-account-sub">{cliBlocked}</p>}
-        {method === 'device' && account.id === 'current' && <p className="provider-account-sub">Device sign-in uses a separate profile.</p>}
-      </div>}
+      {showPrimary && loginControls}
       {guided && <ProviderSignIn key={login.id} login={login} profile={label} computerName={computerName}
         method={lastMethod.current[`${provider}:${account.id}`]} disabled={disabled}
         onInput={async data => !!await send({ action: 'input', loginId: login.id, data })}
@@ -310,19 +327,20 @@ export function ProviderAccountsSettings({ active: pageActive, computerId, compu
         {claude && tokenSupported && !tokenBlocked && <button className="quiet-button" type="button" disabled={disabled}
           onClick={() => openError({ kind: 'paste', id: firstUse.id })}>Paste a token</button>}
       </div>}
-      {hasSignedIn && !pending && dialog?.kind !== 'add' && <div className="provider-root-actions">
+      {hasSignedIn && !pending && dialog?.kind !== 'link' && <div className="provider-root-actions">
         <button className="quiet-button provider-add-trigger" type="button" disabled={disabled}
-          onClick={() => openError({ kind: 'add' })}><Plus size={14} aria-hidden="true" />Add another account</button>
+          onClick={() => beginDraft()}><Plus size={14} aria-hidden="true" />Add another account</button>
       </div>}
       {pending && <section className="provider-pending-signin" aria-label="New account sign-in">
-        <h3>New account sign-in</h3><ul>{renderAccount(pending, true)}</ul>
+        <h3>{pending.id !== 'draft' && !signingIn(pending.id) ? 'Sign-in attempt' : 'Add another account'}</h3>
+        <ul>{renderAccount(pending, true)}</ul>
       </section>}
       {unverified.length > 0 && <details className="provider-unverified">
         <summary>Unverified profiles ({unverified.length})</summary><ul>{unverified.map(account => renderAccount(account))}</ul>
       </details>}
-      {(dialog?.kind === 'add' || dialog?.kind === 'link') &&
+      {dialog?.kind === 'link' &&
         <AddProviderProfile key={dialog.kind} computerName={computerName} suggestedName={nextName} profiles={profiles}
-          disabled={disabled} linking={dialog.kind === 'link'} onSubmit={addAccount} onCancel={() => setDialog(null)} />}
+          disabled={disabled} onSubmit={linkAccount} onCancel={() => setDialog(null)} />}
     </section>}
   </section>;
 }
