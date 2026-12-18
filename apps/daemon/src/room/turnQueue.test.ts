@@ -425,6 +425,7 @@ test('update drain finishes the running turn and resumes saved follow-ups after 
   const f = fixture(admission);
   try {
     const queue = f.create(), a = request(), b = request(a.id);
+    b.fastMode = { provider: 'codex', model: 'fixture' };
     const finish = deferred();
     f.gates.set(a.id, finish);
     queue.enqueue(a);
@@ -447,6 +448,7 @@ test('update drain finishes the running turn and resumes saved follow-ups after 
     admission.resume();
     await until(() => f.logs.read(b.id).terminated);
     assert.deepEqual(f.calls.map((call) => call.id), [a.id, b.id]);
+    assert.deepEqual(f.calls[1]?.fastMode, b.fastMode);
     assert.equal(f.calls[1]?.resume, `session-${a.id}`);
   } finally { f.close(); }
 });
@@ -910,4 +912,47 @@ test('a queued draft cannot be read or steered into a turn started before an ori
     gate.resolve();
     await until(() => f.logs.read(active.id).terminated);
   } finally { gate.resolve(); f.close(); }
+});
+
+test('queued promotion requires the same Fast binding and leaves mismatches queued', async () => {
+  const fast = { provider: 'claude', model: 'fixture' } as const;
+  for (const activeFast of [fast, undefined]) {
+    const f = fixture(), gate = deferred();
+    try {
+      const steered: string[] = [];
+      const q = f.create(async id => { steered.push(id); });
+      const a = { ...request(), fastMode: activeFast }, b = request(a.id);
+      f.gates.set(a.id, gate);
+      q.enqueue(a);
+      await until(() => f.calls.length === 1);
+      const mismatches = activeFast ? [undefined, { ...fast, model: 'other' }, { ...fast, provider: 'codex' as const }] : [fast];
+      for (const fastMode of mismatches) {
+        const item = { ...request(a.id), fastMode };
+        q.enqueue(item);
+        await assert.rejects(q.control(item.id, 'steer', a.id), /different Fast mode/);
+        assert.ok(q.owns(item.id));
+        await q.control(item.id, 'cancel');
+      }
+      q.enqueue({ ...b, fastMode: activeFast });
+      await q.control(b.id, 'steer', a.id);
+      assert.deepEqual(steered, [a.id]);
+      gate.resolve();
+      await until(() => f.logs.read(a.id).terminated);
+    } finally { gate.resolve(); f.close(); }
+  }
+});
+
+test('promotion checks the receipt of a worker started outside the queue', async () => {
+  const f = fixture();
+  try {
+    const q = f.create(async () => assert.fail('unexpected steer'));
+    const a = request();
+    a.workerId = a.id;
+    a.fastMode = { provider: 'codex', model: 'fixture' };
+    f.logs.runtime.accept({ ...a, queue: false });
+    const b = { ...request(a.id), workerId: a.id };
+    q.enqueue(b);
+    await assert.rejects(q.control(b.id, 'steer', a.id), /different Fast mode/);
+    assert.ok(q.owns(b.id));
+  } finally { f.close(); }
 });
