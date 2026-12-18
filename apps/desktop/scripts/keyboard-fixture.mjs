@@ -10,7 +10,8 @@ import { checkHandles } from './handle-check.mjs';
 import { chatFixture } from './chat-fixture.mjs';
 import { uuidv7 } from 'uuidv7';
 
-const [root, directory] = process.argv.slice(2);
+const [root, directory, renderer = path.join(root, 'dist')] = process.argv.slice(2);
+const findOnly = process.argv.includes('--find-only');
 app.setPath('userData', path.join(directory, 'profile'));
 app.setName('Lucidity keyboard check');
 const connection = { auth: 'signed-in', account: { id: uuidv7(), name: 'Fixture' }, connected: true,
@@ -24,6 +25,9 @@ const workspace = { id: workspaceId, name: 'Fixture', path: '/fixture', repoPath
   branch: 'main', baseBranch: 'main', baseSha: '', isolated: false, provider: 'codex', permissionMode: 'auto', model: 'Fixture',
   runCommand: '', sessions: {}, messages: [], queue: [], queuePaused: false, status: 'idle', mode: 'in-place',
   toolsAvailable: true, opened: true, writable: true, canSend: true };
+if (findOnly) workspace.messages = Array.from({ length: 480 }, (_, i) => ({
+  id: String(i), role: i % 2 ? 'user' : 'assistant', text: `Row ${i + 1} covers the updated navigation and layout review.`,
+}));
 const snapshot = { version: 1, revision: 1, activeId: workspace.id, workspaces: [workspace], approvals: [] };
 const files = new Map([['a.txt', 'alpha'], ['b.txt', 'bravo'], ['changes', 'a file named changes']]);
 const calls = [], dispatched = [];
@@ -117,6 +121,72 @@ async function checkMemoryIndicator() {
   }
   console.log('PASS: Lucidity Memory toolbar, hover/focus, idle and checking copy, shimmer, Reduced Motion, and 130% zoom.');
 }
+async function checkNativeFind() {
+  const input = "document.querySelector('.conversation-find input')";
+  window.show(); window.focus();
+  await evaluate("document.querySelector('.composer-editor').focus()");
+  await window.webContents.insertText('Untouched draft');
+  for (const open of [() => key('F', [primary]), () => menu('find')]) {
+    await open();
+    await until(`document.activeElement === ${input}`);
+    await window.webContents.insertText('Row');
+    await until("document.querySelector('.conversation-find-count').textContent === '1 of 480'");
+    await key('Enter', ['shift']);
+    await until("document.querySelector('.conversation-find-count').textContent === '480 of 480'");
+    await key('Escape');
+    await until(`!${input} && document.activeElement.matches('.composer-editor')`);
+  }
+  assert.equal(await evaluate("document.querySelector('.composer-editor').dataset.draft"), 'Untouched draft');
+  await key('F', [primary, 'shift']);
+  await until("document.activeElement.getAttribute('aria-label') === 'Search project contents'");
+  menu('quickOpen');
+  await until("document.activeElement.matches('.quick-input input')");
+  await window.webContents.insertText('a.txt');
+  await key('Enter');
+  await until("document.activeElement.closest('.monaco-editor')");
+  await key('F', [primary]);
+  await until("document.activeElement.closest('.monaco-editor .find-widget')");
+  assert.equal(await evaluate(`!!${input}`), false);
+  await key('Escape');
+  menu('find');
+  await until("document.activeElement.closest('.monaco-editor .find-widget')");
+  await key('Escape');
+  menu('closeTab');
+  await until("!!document.querySelector('.conversation-tab.active')");
+  menu('toggleTerminal');
+  await until("!!document.querySelector('.xterm-helper-textarea')");
+  await evaluate("document.querySelector('.xterm-helper-textarea').focus()");
+  await key('F', ['control']);
+  assert.ok(calls.some(call => call.method === 'terminalWrite' && call.input.data === '\u0006'), 'terminal receives Ctrl+F');
+  assert.equal(await evaluate(`!!${input}`), false);
+  menu('toggleTerminal');
+  await until("!document.querySelector('.xterm-helper-textarea')");
+
+  if (!await evaluate("!!document.querySelector('.sidebar')")) menu('toggleSidebar');
+  if (!await evaluate("!!document.querySelector('.explorer-sidebar')")) menu('toggleInspector');
+  window.setContentSize(720, 760);
+  window.webContents.setZoomFactor(1.2);
+  await until("Math.abs(innerWidth - 600) < 2 && !!document.querySelector('.explorer-sidebar')");
+  menu('find');
+  await until(`document.activeElement === ${input}`);
+  await window.webContents.insertText('Row');
+  await until("document.querySelector('.conversation-find-count').textContent === '1 of 480'");
+  const fits = await evaluate(`(() => {
+    const panel = document.querySelector('.conversation-find');
+    const bounds = panel.getBoundingClientRect();
+    const field = ${input}.getBoundingClientRect();
+    const count = panel.querySelector('.conversation-find-count').getBoundingClientRect();
+    return field.width >= 90 && count.top >= field.bottom &&
+      [...panel.querySelectorAll('button, .conversation-find-count')].every(node => node.getBoundingClientRect().right <= bounds.right);
+  })()`);
+  assert.equal(fits, true, 'Find input, count and controls fit with both sidebars open at 120% zoom');
+  await evaluate('new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve(true))))');
+  const output = path.resolve(root, '../../.context/composer-check');
+  await mkdir(output, { recursive: true });
+  await writeFile(path.join(output, 'desktop-find-native-zoom.png'), (await window.webContents.capturePage()).toPNG());
+  console.log('PASS: native Find menu, shortcut, workspace search, editor routing, terminal Ctrl+F, and 120% zoom.');
+}
+
 async function run() {
   try {
     await app.whenReady();
@@ -140,6 +210,8 @@ async function run() {
         case 'save': files.set(input.path, input.text); return { ok: true, file: { path: input.path, text: input.text, version: 'v2' } };
         case 'search': return { matches: [], truncated: false };
         case 'diff': return { path: input.path, before: 'before', after: 'after', base: 'base' };
+        case 'terminalOpen': case 'terminalRead': return { output: '', generation: 'fixture', cursor: 0, running: true };
+        case 'terminalWrite': case 'terminalResize': return;
         case 'noteVault': return { id: 'fixture-vault', name: 'Fixture', path: '/vault' };
         case 'noteList': return { notes: [{ path: 'Note.md', title: 'Note', modified: 1 }], folders: [], truncated: false };
         case 'noteRead': return { path: 'Note.md', text: '# Fixture', version: 'v1' };
@@ -152,7 +224,7 @@ async function run() {
     });
     server = createServer(async (request, response) => {
       try {
-        const dist = path.join(root, 'dist'), file = path.resolve(dist, `.${request.url === '/' ? '/index.html' : request.url}`);
+        const dist = path.resolve(renderer), file = path.resolve(dist, `.${request.url === '/' ? '/index.html' : request.url}`);
         if (!file.startsWith(`${dist}${path.sep}`)) throw Error('Invalid path');
         response.setHeader('Content-Type', { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml' }[path.extname(file)] ?? 'application/octet-stream');
         response.end(await readFile(file));
@@ -170,6 +242,7 @@ async function run() {
     await until(`!!document.querySelector('.onboarding-options .option-card-emphasis')`);
     await click('.onboarding-options .option-card-emphasis');
     await until(`!!document.querySelector('.composer-editor')`);
+    if (findOnly) { await checkNativeFind(); return; }
     if (process.env.LUCIDITY_WINDOWS_CHROME_ONLY) { await checkWindowsChrome({ window, root, evaluate, until, click, key, menu: Menu.getApplicationMenu() }); return; }
     if (process.env.LUCIDITY_HANDLES_ONLY) { await checkHandles({ window, chat, connection, root, evaluate, until, click, key, primary }); return; }
     await checkMemoryIndicator();

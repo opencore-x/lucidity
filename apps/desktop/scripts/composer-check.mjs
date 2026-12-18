@@ -7,11 +7,15 @@ import { fileURLToPath } from 'node:url';
 import path from 'node:path';
 import * as workbenchModule from '../src/workbench.ts';
 import { AttachmentStore } from '../../daemon/src/attachments/store.ts';
+import { checkConversationFind, findRuns } from './conversation-find-check.mjs';
 
 const { RemoteWorkbench } = workbenchModule.default ?? workbenchModule;
 const chrome = process.argv[2] ?? '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome';
 const dist = path.resolve(process.argv[3] ?? fileURLToPath(new URL('../dist', import.meta.url)));
 const output = fileURLToPath(new URL('../../../.context/composer-check', import.meta.url));
+const findOnly = process.argv.includes('--find-only');
+const fixtureRepos = [{ id: 'fixture/repo', branch: 'main', allowInPlace: true }];
+if (findOnly) fixtureRepos.push({ id: 'fixture/other', branch: 'main', allowInPlace: true });
 await mkdir(output, { recursive: true });
 const profile = await mkdtemp(path.join(output, 'browser-'));
 const uploadedFiles = new AttachmentStore(path.join(profile, 'uploads'), { previews: false });
@@ -147,7 +151,7 @@ connection.client = { watchTurn() {}, unwatchTurn() {}, send(request) {
     run.frames.push(frame); receive({ type: 'frame', frame });
     return { kind: 'control', accepted: true };
   }
-  if (request.kind === 'repos') return { kind: 'repos', repos: [{ id: 'fixture/repo', branch: 'main', allowInPlace: true }] };
+  if (request.kind === 'repos') return { kind: 'repos', repos: fixtureRepos };
   if (request.kind === 'getConfig') return { kind: 'config', config: { repos: [], codeProvider: 'claude', codeModel: 'Fixture model' } };
   if (request.kind === 'workspaces') {
     if (request.command.action === 'delivery-status') return { kind: 'workspaces', snapshot: { workers: [],
@@ -179,16 +183,21 @@ connection.client = { watchTurn() {}, unwatchTurn() {}, send(request) {
     if (request.command.action === 'history') {
       historyReads++;
       if (hold) await new Promise(resolve => { release = resolve; });
+      if (findOnly && request.command.before) return { kind: 'workspaces', snapshot: {
+        workers: [], checkout: { revision: '0' }, runs: findRuns(true),
+      } };
       return { kind: 'workspaces', snapshot: { workers: [], checkout: { revision: '0' }, runs: [
-        { requestId: '01900000-0000-7000-8000-000000000001', prompt: 'Earlier message', terminated: true,
+        { requestId: '01900000-0000-7000-8000-000000000001', prompt: findOnly
+          ? 'Earlier message about the design options and first-test-point at the top of the transcript' : 'Earlier message', terminated: true,
           frames: [{ seq: 1, type: 'queue_state', state: 'running', at: 10_000 },
             { seq: 2, type: 'tool_call', phase: 'start', name: 'Shell' },
             { seq: 3, type: 'tool_call', phase: 'end', name: 'Shell' },
             { seq: 4, type: 'done', text: tableFixture, at: 70_000 },
             { seq: 5, type: 'code_result', changes: { added: 17, removed: 4 } }] }, ...queuedRuns,
-      ] } };
+        ...(findOnly ? findRuns(false) : []),
+        ], ...(findOnly ? { nextBefore: 'fixture-older' } : {}) } };
     }
-    return { kind: 'workspaces', snapshot: { workers: [], openedCheckouts: ['fixture/repo'],
+    return { kind: 'workspaces', snapshot: { workers: [], openedCheckouts: fixtureRepos.map(repo => repo.id),
       ...(request.command.action === 'list' && showOrchestrator !== undefined && {
         scope: { repoIds: ['fixture/repo'], revision: 0 },
         orchestration: showOrchestrator ? [{ repoId: 'fixture/repo', mode: 'orchestrator' }] : [],
@@ -317,6 +326,20 @@ try {
     assert.equal(sent[0].prompt, draft);
     await until(() => evaluate(`!!document.querySelector('[data-message-id="${sent[0].id}:user"] p')`));
     console.log('PASS: saved and new human prompts render accidental indentation as prose, retain selectable and submitted text, and preserve code and attachments.');
+    break fixture;
+  }
+  if (findOnly) {
+    await checkConversationFind({ call, evaluate, until, output, workbench, replaceDraft, historyReads: () => historyReads,
+      startStream: async () => {
+        holdStartup = true;
+        await workbench.call('send', { workspaceId: workbench.snapshot.activeId, text: 'Live lookup fixture' });
+        const requestId = sent.at(-1).id;
+        let seq = 3;
+        const stream = (type, text) => receive({ type: 'frame', frame: { requestId, seq: seq++, type, text, ...(type === 'queue_state' && { state: 'running' }) } });
+        stream('queue_state');
+        return text => stream('delta', text);
+      },
+    });
     break fixture;
   }
   const checkStopControl = async () => {

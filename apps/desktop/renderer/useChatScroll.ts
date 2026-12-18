@@ -10,6 +10,8 @@ export function useChatScroll(key: string | undefined, visible: boolean, follow:
   const end = useRef<HTMLDivElement>(null);
   const workspace = useRef(key);
   const expected = useRef(0);
+  const findHold = useRef(false);
+  const resumeAfterFind = useRef(false);
   const scrollInitialized = useRef<string | undefined>(undefined);
   const [readingHistory, setReadingHistory] = useState(false);
   const [showLatest, setShowLatest] = useState(false);
@@ -61,7 +63,7 @@ export function useChatScroll(key: string | undefined, visible: boolean, follow:
     };
     const scroll = () => {
       if (follow.current && Math.abs(element.scrollTop - expected.current) < 1) return;
-      follow.current = distanceFromBottom() < FOLLOW_DISTANCE || nearLatest();
+      follow.current = !findHold.current && (distanceFromBottom() < FOLLOW_DISTANCE || nearLatest());
       sync();
       if (!follow.current) stop();
       rememberPosition();
@@ -104,6 +106,8 @@ export function useChatScroll(key: string | undefined, visible: boolean, follow:
   }, [key, visible, follow, dock, cacheKey]);
   const jumpToLatest = useCallback(() => {
     const element = viewport.current;
+    findHold.current = false;
+    resumeAfterFind.current = false;
     follow.current = true;
     setReadingHistory(false);
     setShowLatest(false);
@@ -116,5 +120,17 @@ export function useChatScroll(key: string | undefined, visible: boolean, follow:
       try { localStorage.removeItem(cacheKey + ':scroll'); } catch { /* the current scroll position still works */ }
     }
   }, [cacheKey, follow]);
-  return { viewport, body, end, readingHistory, showLatest, jumpToLatest };
+  const holdFindMatch = useCallback((hold: boolean, restore = false) => {
+    if (hold === findHold.current) return;
+    findHold.current = hold;
+    if (hold) {
+      resumeAfterFind.current = follow.current;
+      follow.current = false;
+      setReadingHistory(true);
+    } else {
+      if (restore && resumeAfterFind.current) jumpToLatest();
+      resumeAfterFind.current = false;
+    }
+  }, [follow, jumpToLatest]);
+  return { viewport, body, end, readingHistory, showLatest, jumpToLatest, holdFindMatch };
 }

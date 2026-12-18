@@ -12,6 +12,7 @@ import { NewChat } from './NewChat';
 import { ChatGroup, GroupAvatar } from './ChatGroup';
 import { ChatLucidStatus, ChatTask } from './ChatMessageDetails';
 import { ComposerFrame } from './ComposerFrame';
+import { ConversationFind, useConversationFind } from './ConversationFind';
 import { useChatComposerTip } from './useChatComposerTip';
 import './chat.css';
 
@@ -46,6 +47,7 @@ export function Chat({ accountId, active, onCode, onUnread, onOpenProject }: { o
   useEffect(() => { onUnread(state.conversations?.reduce((total, row) => total + row.unreadCount, 0) ?? 0); }, [state.conversations, onUnread]);
   useDesktopCommands(command => {
     if (!active) return false;
+    if (command === 'find' && !selected) { search.current?.focus(); search.current?.select(); return true; }
     if (command === 'search' || command === 'quickOpen') { setPerson(undefined); setTask(undefined); setSelected(''); requestFocus('search'); return true; }
     if (command === 'closeTab') { if (person) closeProfile(); else if (task) closeTask(); else { setSelected(''); requestFocus('search'); } return true; }
     return false;
@@ -97,11 +99,37 @@ function ChatThread({ conversation, state, store, active, detailOpen, tip, onCod
   const other = conversation.kind !== 'group' ? conversation.otherUser : undefined;
   const name = group?.title ?? other?.name ?? 'Chat';
   const scroll = useRef<HTMLDivElement>(null), input = useRef<HTMLTextAreaElement>(null);
+  const history = useRef<HTMLDivElement>(null);
+  const findHold = useRef(false);
+  const resumeAfterFind = useRef(false);
   const pinned = useRef(true), previousHeight = useRef<{ height: number; top: number } | undefined>(undefined);
   const [atBottom, setAtBottom] = useState(true), [reference, setReference] = useState<MessageWithAuthor>(), [referenceError, setReferenceError] = useState('');
   const [report, setReport] = useState<MessageWithAuthor>();
   const [now, setNow] = useState(Date.now());
   const messages = thread?.messages ?? [], outgoing = state.outgoing.filter(row => row.conversationId === id);
+  const find = useConversationFind(active && !detailOpen ? id : undefined);
+  useDesktopCommands(command => command === 'find' && find.show());
+  const loadEarlier = () => {
+    if (!thread?.more || thread.loading || !messages.length) return;
+    if (scroll.current) previousHeight.current = { height: scroll.current.scrollHeight, top: scroll.current.scrollTop };
+    pinned.current = false;
+    setAtBottom(false);
+    void store.load(id, messages[0].id);
+  };
+  const jumpToLatest = () => {
+    findHold.current = false;
+    resumeAfterFind.current = false;
+    pinned.current = true;
+    scroll.current?.scrollTo({ top: scroll.current.scrollHeight });
+  };
+  const holdFindMatch = (hold: boolean, restore = false) => {
+    if (hold === findHold.current) return;
+    findHold.current = hold;
+    if (hold) {
+      resumeAfterFind.current = pinned.current;
+      pinned.current = false;
+    } else if (restore && resumeAfterFind.current) jumpToLatest();
+  };
   useLayoutEffect(() => {
     if (!input.current || !active) return;
     input.current.style.height = 'auto';
@@ -155,9 +183,9 @@ function ChatThread({ conversation, state, store, active, detailOpen, tip, onCod
         : other && <button className="chat-person-heading" onClick={() => onProfile(other)}><PersonAvatar person={other} /><span><strong>{name}</strong><small>{other.handle ? `@${other.handle}` : 'Profile'}</small></span></button>}
       {group ? <button className="chat-profile-link" onClick={onMembers}>Members</button>
         : other && <button className="chat-profile-link" onClick={() => onProfile(other)}>Profile</button>}</header>
-    <div ref={scroll} className="chat-history" onScroll={() => { const element = scroll.current!; if (!element.clientHeight) return; pinned.current = element.scrollHeight - element.scrollTop - element.clientHeight < 36; setAtBottom(pinned.current); }}>
-      <div className="chat-history-inner">
-        {thread?.more && messages.length > 0 && <button className="chat-history-more" disabled={thread.loading} onClick={() => { if (scroll.current) previousHeight.current = { height: scroll.current.scrollHeight, top: scroll.current.scrollTop }; pinned.current = false; setAtBottom(false); void store.load(id, messages[0].id); }}>Load earlier messages</button>}
+    <div ref={scroll} className="chat-history" onScroll={() => { const element = scroll.current!; if (!element.clientHeight) return; const nearBottom = element.scrollHeight - element.scrollTop - element.clientHeight < 36; pinned.current = nearBottom && !findHold.current; setAtBottom(nearBottom); }}>
+      <div ref={history} className="chat-history-inner">
+        {thread?.more && messages.length > 0 && <button className="chat-history-more" disabled={thread.loading} onClick={loadEarlier}>Load earlier messages</button>}
         {!thread?.loaded && !thread?.error && <p className="social-empty" role="status">Loading messages…</p>}
         {thread?.loaded && !messages.length && thread.safety?.canMessage && <div className="social-empty"><p>This is the start of your conversation with {name}.</p></div>}
         {messages.map((message, index) => <div key={message.id}>
@@ -179,8 +207,10 @@ function ChatThread({ conversation, state, store, active, detailOpen, tip, onCod
         <div className="chat-end" />
       </div>
     </div>
+    {find.open && <ConversationFind input={find.input} viewport={scroll} content={history}
+      onClose={find.close} onFindMatch={holdFindMatch} earlier={!!thread?.more && messages.length > 0} loading={!!thread?.loading} onLoad={loadEarlier} />}
     <div className="chat-compose-wrap">
-      {!atBottom && <button className="chat-jump" onClick={() => { pinned.current = true; scroll.current?.scrollTo({ top: scroll.current.scrollHeight }); }}><ArrowDown size={14} /> Latest messages</button>}
+      {!atBottom && <button className="chat-jump" onClick={jumpToLatest}><ArrowDown size={14} /> Latest messages</button>}
       {thread?.error && <div className="chat-error" role="alert">{thread.error}<button onClick={() => void store.load(id)}>Retry messages</button></div>}
       {referenceError && <div className="chat-error" role="alert">{referenceError}<button onClick={() => setReferenceError('')}>Dismiss</button></div>}
       {thread?.safety && !thread.safety.canMessage && <div className="chat-error">{thread.safety.blockedByMe ? 'You blocked this person. Unblock them in Profile to reconnect.' : 'Messaging is unavailable for this conversation.'}{other && <button onClick={() => onProfile(other)}>Profile</button>}</div>}

@@ -7,6 +7,7 @@ export const desktopCommands = {
   reopenTab: { label: 'Reopen Closed Tab', accelerator: 'CmdOrCtrl+Shift+T' },
   nextTab: { label: 'Next Tab', accelerator: 'Control+Tab' },
   previousTab: { label: 'Previous Tab', accelerator: 'Control+Shift+Tab' },
+  find: { label: 'Find…', accelerator: 'CmdOrCtrl+F' },
   search: { label: 'Search in Workspace…', accelerator: 'CmdOrCtrl+Shift+F' },
   toggleSidebar: { label: 'Toggle Sidebar', accelerator: 'CmdOrCtrl+B' },
   toggleInspector: { label: 'Toggle Files Panel', accelerator: 'CmdOrCtrl+Alt+B' },

@@ -32,6 +32,7 @@ export function useDesktopCommands(handle: (command: DesktopCommand) => boolean)
         if (event.defaultPrevented) return;
         const command = commandForKey(event, api?.platform ?? (navigator.platform.includes('Mac') ? 'darwin' : 'linux'));
         if (!command) return;
+        if (command === 'find' && event.target instanceof Element && event.target.closest('.monaco-editor, .xterm')) return;
         event.preventDefault();
         event.stopPropagation();
         dispatch(command);
