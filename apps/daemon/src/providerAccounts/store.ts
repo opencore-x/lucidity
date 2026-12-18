@@ -32,6 +32,12 @@ export class AccountPolicyError extends Error {
   override name = 'AccountPolicyError';
 }
 
+export function repositoryFromOrigin(remote: string, exclusive: boolean) {
+  if (exclusive && !/^(?:https?:\/\/|ssh:\/\/git@|git@[^:]+:)/.test(remote))
+    throw new AccountPolicyError('An exclusive assignment requires a remote Git origin.');
+  return providerAccountTarget(remote, 'repository');
+}
+
 export class ProviderAccountStore {
   private listeners = new Set<() => void>();
   subscribe(listener: () => void) { this.listeners.add(listener); return () => { this.listeners.delete(listener); }; }
@@ -147,14 +153,17 @@ export class ProviderAccountStore {
       }
     }
   }
+  exclusiveAccountId(repository: string) {
+    return this.data.routing.rules.find(rule => rule.exclusive && repository.startsWith(rule.target + '/'))?.accountId;
+  }
   selection(provider: Provider, repository?: string, pinned?: string) {
     const locks = this.data.routing.rules.filter(rule => rule.exclusive);
     if (locks.length && repository) repository = providerAccountTarget(repository, 'repository');
-    const required = locks.find(rule => repository?.startsWith(rule.target + '/'));
+    const required = repository && this.exclusiveAccountId(repository);
     if (required) {
-      if (provider !== required.provider || (pinned && pinned !== required.accountId))
+      if (provider !== 'codex' || (pinned !== undefined && pinned !== required))
         throw new AccountPolicyError('This organization requires its exclusive Codex account. Start a new conversation with the assigned account.');
-      return { account: this.get(provider, required.accountId), restricted: true };
+      return { account: this.get(provider, required), restricted: true };
     }
     const rules = this.data.routing.rules.filter(r => repository && (r.scope === 'repository' ? r.target === repository : repository.startsWith(r.target + '/')));
     const rule = rules.find(r => r.provider === provider && r.scope === 'repository') ?? rules.find(r => r.provider === provider);
@@ -175,9 +184,7 @@ export class ProviderAccountStore {
       throw new AccountPolicyError('Cannot identify this working directory for account routing. Choose a repository with a configured Git remote.'); }
     try {
       const remote = execFileSync('git', ['-C', root, 'remote', 'get-url', '--all', 'origin'], { encoding: 'utf8', timeout: 3000, stdio: ['ignore', 'pipe', 'ignore'] }).trim();
-      if (this.data.routing.rules.some(rule => rule.exclusive) && !/^(?:https?:\/\/|ssh:\/\/git@|git@[^:]+:)/.test(remote))
-        throw new AccountPolicyError('An exclusive assignment requires a remote Git origin.');
-      return providerAccountTarget(remote, 'repository');
+      return repositoryFromOrigin(remote, this.data.routing.rules.some(rule => rule.exclusive));
     } catch { throw new AccountPolicyError('Cannot identify this repository’s origin for account routing. Configure its Git remote before continuing.'); }
   }
   private patch(provider: Provider, id: string, patch: Partial<AccountRecord>) {

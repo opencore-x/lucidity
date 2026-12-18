@@ -2,7 +2,8 @@ import { createHash, randomUUID } from 'node:crypto';
 import { execFile } from 'node:child_process';
 import { homedir } from 'node:os';
 import { ClaudeAgentExecutor, CodexRpc, initializeCodex, claudeLoginBinary, isolatedClaudeEnv, bundledCodexEntrypoint, codexSubscriptionEnv } from '@lucidity/runtime';
-import { ProviderAccountCommandSchema, TOKEN_IDENTITY_LABEL, providerAccountTarget, type ProviderAccountCommand, type ProviderAccountsView, type ProviderAccount } from '@lucidity/shared';
+import { ProviderAccountCommandSchema, TOKEN_IDENTITY_LABEL, providerAccountTarget,
+  type AccountWorkspace, type AccountWorkspaceRoute, type ProviderAccountCommand, type ProviderAccountsView, type ProviderAccount } from '@lucidity/shared';
 import { ProviderAccountStore, AccountPolicyError, matchesIdentity, type VerifiedIdentity as AccountIdentity } from './store.js';
 import { spawnLoginPty, signInUrl, tail, stripTerminalCodes, type LoginSpawn } from './loginPty.js';
 import { findToken, redactTokens, isPastedToken } from './claudeToken.js';
@@ -124,11 +125,18 @@ export class ProviderAccountService {
       this.inspected.delete('codex');
     }
   }
-  async command(raw: ProviderAccountCommand): Promise<ProviderAccountsView> {
+  async command(raw: ProviderAccountCommand,
+    routes?: (scopes: AccountWorkspace[]) => Promise<AccountWorkspaceRoute[]>): Promise<ProviderAccountsView> {
     const command = ProviderAccountCommandSchema.parse(raw);
     if (command.action === 'list') {
       if (command.inspectCurrent) await Promise.all([this.inspectCurrent('claude'), this.inspectCurrent('codex')]);
-      return this.view();
+      if (!routes || !command.workspaces?.length) return this.view();
+      const before = this.store.view();
+      if (!before.routing.rules.some(rule => rule.exclusive)) return this.view();
+      const workspaceRoutes = await routes(command.workspaces);
+      const view = this.view();
+      if (view.revision !== before.revision) throw new AccountPolicyError('Accounts changed. Check the repository again.');
+      return { ...view, workspaceRoutes };
     }
     if (command.action === 'route') this.store.route(command.revision, command.routing);
     else if (command.action === 'routeExclusive') await this.routeExclusive(command);
