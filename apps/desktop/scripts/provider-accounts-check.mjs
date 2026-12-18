@@ -142,7 +142,10 @@ try {
     if(login.accountId==='current') window[login.provider+'Connected']=true;
     login.state = 'complete';
   })()`);
-  await until(() => contains('Signed out'));
+  await until(() => contains('Sign in to Claude Code'));
+  assert.equal(await evaluate(`!!document.querySelector('.provider-account-default, .provider-account-open')`), false);
+  assert.equal(await contains('Test computer · Connected'), true);
+  assert.equal(await contains('Link existing profile'), true);
   assert.deepEqual(await evaluate('window.writes'), []);
   assert.equal(await evaluate(`document.querySelectorAll('.provider-inline-account .run-command-button').length`), 1);
   assert.equal(await evaluate(`document.querySelector('.provider-inline-form') === null`), true);
@@ -165,8 +168,10 @@ try {
   await until(() => contains('p•••@example.test'));
   assert.equal(await evaluate(`document.querySelector('.provider-account-login') === null`), true);
   assert.equal(await contains('personal@example.test'), false);
+  assert.equal(await contains('Connected account'), true);
+  assert.equal(await evaluate(`document.querySelectorAll('.provider-saved-accounts .provider-account-avatar').length`), 1);
   await capture('claude-success');
-  await button('Sign in to another account');
+  await button('Add another account');
   await field('.provider-add-account input', 'Work');
   assert.equal(await evaluate(`document.querySelectorAll('.provider-add-account input').length`), 1);
   await button('Continue');
@@ -223,6 +228,8 @@ try {
   await button('Codex');
   await until(() => contains('Run codex login'));
   assert.equal(await evaluate(`[...document.querySelectorAll('.provider-login-methods button')].find(b=>b.textContent==='CLI').getAttribute('aria-pressed')`), 'true');
+  assert.equal(await contains('Sign in to Codex'), true);
+  assert.equal(await evaluate(`!!document.querySelector('.provider-account-default, .provider-account-open')`), false);
   await capture('codex-first-use');
   await button('Run codex login');
   await until(() => contains('Open Codex sign-in'));
@@ -235,7 +242,7 @@ try {
   assert.equal(await evaluate(`document.querySelector('.provider-account-login') === null`), true);
   assert.equal(await evaluate(`window.accountView.routing.defaults.codex`), 'current');
   await capture('codex-success');
-  await button('Sign in to another account');
+  await button('Add another account');
   await field('.provider-add-account input', 'Work');
   await button('Continue');
   await until(() => evaluate(`!!document.querySelector('.provider-pending-signin')`));
@@ -248,7 +255,7 @@ try {
   await capture('codex-secondary');
   await button('Cancel sign-in');
   await until(() => evaluate(`!document.querySelector('.provider-account-login')`));
-  await button('Sign in to another account');
+  await button('Add another account');
   await field('.provider-add-account input', 'Work');
   await button('Continue');
   await button('ChatGPT device code');

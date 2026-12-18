@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { ChevronRight, MoreHorizontal, Play, Plus, RefreshCw } from 'lucide-react';
+import { ChevronRight, MoreHorizontal, Play, Plus } from 'lucide-react';
 import { relayHandlesTokens, relayKeepsProviderAction, type ProviderAccount, type ProviderAccountCommand, type ProviderHealth, type RelayCapabilities } from '@lucidity/shared';
 import { api, errorText } from './api';
 import { ProviderSignIn, loginMethod, signInCommand, type SignInMethod } from './ProviderSignIn';
@@ -8,12 +8,12 @@ import { ProviderAccountDetails } from './ProviderAccountDetails';
 import type { AccountView, SendAccountCommand } from './ProviderAccountRouting';
 import './provider-accounts.css';
 import { Popover } from './Popover';
-import { ActivityLine, accountLabel, accountSource, activityText, hasUsableSignIn, maskEmails, providerNames, providerTitles, relayTokenMessage, signInState, statusAttr, timeAgo, type Provider } from './providerAccountParts';
+import { ActivityLine, accountLabel, activityText, hasUsableSignIn, maskEmails, providerNames, providerTitles, relayTokenMessage, signInState, statusAttr, type Provider } from './providerAccountParts';
 
 type Draft = { name: string; id?: string };
 
-export function ProviderAccountsSettings({ computerId, computerName, connected, writable, connectionPending, connectionMessage, health, relay }: {
-  computerId?: string; computerName: string; connected: boolean; writable: boolean; connectionPending: boolean;
+export function ProviderAccountsSettings({ active: pageActive, computerId, computerName, connected, writable, connectionPending, connectionMessage, health, relay }: {
+  active: boolean; computerId?: string; computerName: string; connected: boolean; writable: boolean; connectionPending: boolean;
   connectionMessage?: string; health?: Record<Provider, ProviderHealth>; relay?: RelayCapabilities;
 }) {
   const [view, setView] = useState<AccountView | null>(null);
@@ -27,7 +27,7 @@ export function ProviderAccountsSettings({ computerId, computerName, connected, 
   const [drafts, setDrafts] = useState<Partial<Record<Provider, Draft>>>({});
   const [methods, setMethods] = useState<Record<string, SignInMethod>>({});
   const draft = drafts[provider];
-  const [checkedAt, setCheckedAt] = useState<number | null>(null), [now, setNow] = useState(Date.now());
+  const [now, setNow] = useState(Date.now());
   const alive = useRef(true), working = useRef(false);
   const inspecting = useRef(false), requestVersion = useRef(0);
   const lastMethod = useRef<Record<string, SignInMethod>>({});
@@ -79,7 +79,7 @@ export function ProviderAccountsSettings({ computerId, computerName, connected, 
     try {
       const result = await api.request('providerAccounts', { computerId, command: { action: 'list', inspectCurrent: true } });
       if (alive.current && version === requestVersion.current) {
-        setView(result); setCheckedAt(Date.now());
+        setView(result);
         if (reportError) setError('');
       }
     } catch (cause) {
@@ -180,13 +180,16 @@ export function ProviderAccountsSettings({ computerId, computerName, connected, 
   const configured = accounts.filter(account => account.source === 'current' || !!account.identity || account.status === 'signed-in' ||
     active?.id === account.id || view?.routing.rules.some(rule => rule.provider === provider && rule.accountId === account.id));
   const shown = active ? [active, ...configured.filter(account => account.id !== active.id)] : configured;
+  const firstUse = shown.length === 1 && shown[0].source === 'current' && !shown[0].identity &&
+    shown[0].status !== 'signed-in' && !view?.routing.rules.some(rule => rule.provider === provider && rule.accountId === shown[0].id)
+    ? shown[0] : undefined;
   const pending = draft && !draftComplete ? draft.id ?
     accounts.find(account => account.id === draft.id) : { provider, id: 'draft', label: draft.name, source: 'managed' as const, status: 'sign-in-needed' as const } : undefined;
   const unverified = accounts.filter(account => !configured.includes(account) && account.id !== pending?.id);
   const nextName = shown.length === 1 && accountLabel(shown[0]) !== 'Work' ? 'Work' : `${providerNames[provider]} account ${accounts.length + 1}`;
   const dialogAccount = dialog?.kind === 'account' ? accounts.find(account => account.id === dialog.id) : undefined;
   const hasSignedIn = accounts.some(account => account.status === 'signed-in' || !!account.identity);
-  const renderAccount = (account: ProviderAccount, temporary = false) => {
+  const renderAccount = (account: ProviderAccount, temporary = false, entry = false) => {
     const login = logins.find(item => item.accountId === account.id);
     const guided = login?.state === 'waiting';
     const failed = login?.state === 'failed' || login?.state === 'expired';
@@ -198,21 +201,28 @@ export function ProviderAccountsSettings({ computerId, computerName, connected, 
     const methodKey = `${provider}:${temporary ? 'draft' : account.id}`;
     const method = methods[methodKey] ?? (login ? loginMethod(login, lastMethod.current[`${provider}:${account.id}`]) : preferredMethod);
     const showPrimary = !guided && (temporary || failed || (state.tone !== 'ok' && state.tone !== 'warn'));
-    return <li key={account.id} className="provider-inline-account" data-draft={temporary || undefined}>
-      <div className="provider-inline-identity">
+    const status = signedOut ? 'Signed out' : state.title;
+    const statusBadge = <span className="provider-account-status" data-status={signedOut ? 'sign-in-needed' : statusAttr(state)}
+      role="status">{status}</span>;
+    const methodName = claude && (account.tokenSavedAt !== undefined || account.tokenExpiresAt !== undefined || account.tokenStorage)
+      ? 'Token' : 'CLI';
+    return <li key={account.id} className={`provider-inline-account${entry ? ' provider-first-use' : ''}`} data-draft={temporary || undefined}>
+      {!entry && <div className="provider-inline-identity">
         {temporary ? <strong className="provider-account-copy">{label}</strong> :
-          <button className="provider-account-copy provider-account-open" aria-label={`Open ${label} details`}
+          <button className="provider-account-open" aria-label={`Open ${label} details`}
             onClick={() => openError({ kind: 'account', id: account.id })}>
-            <span className="provider-account-id"><strong>{label}</strong>{isDefault && <span className="provider-account-default">Default</span>}</span>
-            <span className="provider-account-details">
-              <span>{accountSource(account, computerName)}</span>
-              {account.identity && <span>{maskEmails(account.identity)}</span>}
-              {account.status === 'signed-in' && account.plan && <span>{account.plan}</span>}
+            <span className="provider-account-avatar" aria-hidden="true">{Array.from(label.trim())[0]?.toLocaleUpperCase() || 'A'}</span>
+            <span className="provider-account-copy">
+              <span className="provider-account-id"><strong>{label}</strong>{isDefault && <span className="provider-account-default">Default</span>}</span>
+              <span className="provider-account-details">
+                <span>{account.identity && <>{maskEmails(account.identity)} · </>}{account.source === 'existing' ? 'Linked profile' : methodName}</span>
+                {account.status === 'signed-in' && account.plan && <span>{account.plan}</span>}
+              </span>
             </span>
-            <ChevronRight size={14} aria-hidden="true" />
+            {statusBadge}
+            <ChevronRight className="provider-account-chevron" size={14} aria-hidden="true" />
           </button>}
-        <span className="provider-account-status" data-status={signedOut ? 'sign-in-needed' : statusAttr(state)}
-          role="status">{signedOut ? 'Signed out' : state.title}</span>
+        {temporary && statusBadge}
         {temporary && !guided && <button className="quiet-button" disabled={busy || (!!draft?.id && disabled)}
           onClick={() => void dismissDraft()}>Dismiss</button>}
         {!temporary && <Popover className="provider-account-more" label={`More options for ${label}`} trigger={<MoreHorizontal size={18} aria-hidden="true" />}>
@@ -227,7 +237,8 @@ export function ProviderAccountsSettings({ computerId, computerName, connected, 
             {isDefault && <button type="button" disabled={disabled} onClick={() => { close(); openError({ kind: 'link' }); }}>Link an existing profile</button>}
           </div>}
         </Popover>}
-      </div>
+      </div>}
+      {entry && !guided && !failed && <p className="provider-entry-instruction">Run the {method === 'device' ? 'ChatGPT sign-in' : method === 'token' ? 'token setup' : 'CLI sign-in'} on {computerName}.</p>}
       {state.detail && state.tone !== 'ok' && <p className="provider-account-sub">{state.detail}</p>}
       {failed && <p className="provider-account-sub" role="status">{login.state === 'expired' ? 'Sign-in timed out.' : maskEmails(login.message)}
         {recovered && ' The existing sign-in is still active.'}</p>}
@@ -254,7 +265,13 @@ export function ProviderAccountsSettings({ computerId, computerName, connected, 
         }} />}
     </li>;
   };
+  const heading = <header className="provider-page-heading"><h2 id={pageActive ? 'settings-heading' : undefined} tabIndex={-1}>AI accounts</h2>
+    <span className="provider-computer-status" data-connected={connected} role="status">
+      {computerName} · {connectionPending ? 'Checking connection' : !connected ? 'Offline' : writable ? 'Connected' : 'Viewing'}
+    </span>
+  </header>;
   if (view && dialogAccount) return <section className="settings-section provider-account-settings" aria-label="Provider accounts">
+    {heading}
     {notice && <p role="status" className="provider-account-notice">{notice}</p>}
     <ProviderAccountDetails key={dialogAccount.id} account={dialogAccount} view={view} computerName={computerName}
       blocked={!connected || !writable || relayBlocked} tokensAvailable={tokenSupported && !tokenBlocked}
@@ -262,6 +279,7 @@ export function ProviderAccountsSettings({ computerId, computerName, connected, 
       send={send} onError={setError} onBack={() => openError(null)} onLogin={method => void startLogin(dialogAccount.id, method)} />
   </section>;
   return <section className="settings-section provider-account-settings" aria-label="Provider accounts">
+    {heading}
     <div className="provider-accounts-header">
       <div className="provider-account-tabs" role="group" aria-label="AI provider">
         {(Object.keys(providerTitles) as Provider[]).map(item => <button key={item} type="button" disabled={busy && !!view} aria-pressed={provider === item} onClick={() => {
@@ -279,17 +297,23 @@ export function ProviderAccountsSettings({ computerId, computerName, connected, 
     {!view && connected && (error || relayBlocked) && <button className="quiet-button" disabled={busy} onClick={() => void load()}>Retry</button>}
     {view && <section className="provider-account-group" aria-label={`${providerTitles[provider]} accounts`}>
       <div className="provider-account-group-heading">
-        <div><h3>{providerNames[provider]} accounts</h3><span className="provider-account-sub">{computerName}</span></div>
-        <div className="provider-account-actions">
-          {refreshing ? <span className="provider-account-sub" role="status">Checking sign-ins…</span>
-            : checkedAt !== null && <span className="provider-account-sub provider-account-checked">Checked {timeAgo(checkedAt, now)}</span>}
-          <button className="quiet-button provider-refresh" type="button" aria-label="Refresh accounts" disabled={!connected || busy || refreshing}
-            onClick={() => void refreshSignIns(true)}><RefreshCw size={14} aria-hidden="true" />Refresh</button>
-          {hasSignedIn && <button className="quiet-button provider-add-trigger" type="button" disabled={disabled || dialog?.kind === 'add' || !!pending}
-            onClick={() => openError({ kind: 'add' })}><Plus size={14} aria-hidden="true" />Sign in to another account</button>}
-        </div>
+        <h3>{firstUse ? `Sign in to ${providerTitles[provider]}` : shown.length === 1 ? 'Connected account' : 'Connected accounts'}</h3>
+        <button className="quiet-button provider-refresh" type="button" aria-label="Refresh accounts" disabled={!connected || busy || refreshing}
+          onClick={() => void refreshSignIns(true)}>{refreshing ? 'Refreshing…' : 'Refresh'}</button>
       </div>
-      <ul aria-busy={refreshing}>{shown.map(account => renderAccount(account))}</ul>
+      <ul className={firstUse ? 'provider-entry-list' : 'provider-saved-accounts'} aria-busy={refreshing}>
+        {firstUse ? renderAccount(firstUse, false, true) : shown.map(account => renderAccount(account))}
+      </ul>
+      {firstUse && !signingIn(firstUse.id) && !draft && <div className="provider-account-actions provider-root-actions">
+        <button className="quiet-button" type="button" disabled={disabled || dialog?.kind === 'link'}
+          onClick={() => openError({ kind: 'link' })}>Link existing profile</button>
+        {claude && tokenSupported && !tokenBlocked && <button className="quiet-button" type="button" disabled={disabled}
+          onClick={() => openError({ kind: 'paste', id: firstUse.id })}>Paste a token</button>}
+      </div>}
+      {hasSignedIn && !pending && dialog?.kind !== 'add' && <div className="provider-root-actions">
+        <button className="quiet-button provider-add-trigger" type="button" disabled={disabled}
+          onClick={() => openError({ kind: 'add' })}><Plus size={14} aria-hidden="true" />Add another account</button>
+      </div>}
       {pending && <section className="provider-pending-signin" aria-label="New account sign-in">
         <h3>New account sign-in</h3><ul>{renderAccount(pending, true)}</ul>
       </section>}
