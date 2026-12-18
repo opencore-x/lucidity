@@ -74,11 +74,11 @@ after(() => {
 function connect(
   role: 'phone' | 'daemon',
   userId: string,
-  device?: { id: string; takeover?: boolean; observe?: boolean; explicitControl?: boolean; automaticControl?: boolean; name?: string; kind?: string; localComputerId?: string },
+  device?: { id: string; takeover?: boolean; observe?: boolean; explicitControl?: boolean; automaticControl?: boolean; routed?: boolean; name?: string; kind?: string; localComputerId?: string },
   key?: string,
 ) {
   const q = device
-    ? `&device=${device.id}${device.takeover ? '&takeover=1' : ''}${device.observe ? '&observe=1' : ''}${device.explicitControl ? '&control=explicit' : ''}${device.automaticControl ? '&control=automatic' : ''}${device.name ? `&deviceName=${encodeURIComponent(device.name)}&deviceKind=${device.kind}` : ''}`
+    ? `&device=${device.id}${device.routed ? "&registration=routed" : ""}${device.takeover ? '&takeover=1' : ''}${device.observe ? '&observe=1' : ''}${device.explicitControl ? '&control=explicit' : ''}${device.automaticControl ? '&control=automatic' : ''}${device.name ? `&deviceName=${encodeURIComponent(device.name)}&deviceKind=${device.kind}` : ''}`
     : '';
   const ws = new WebSocket(
     `ws://127.0.0.1:${port}/api/room?role=${role}&userId=${userId}${q}${device?.localComputerId ? `&localComputerId=${encodeURIComponent(device.localComputerId)}` : ''}`,
@@ -812,6 +812,65 @@ test('offline pull errors correlate with the original turn and defer only output
 });
 
 
+function registration(id: string, features = ['ask']) {
+  const health = { auth: 'authenticated', allowance: 'unknown' };
+  return { type: 'computer_hello', id, name: 'Fresh installation', runtime: {
+    protocol: 1, appVersion: '0.10.0', features, permissions: [],
+    providers: { claude: health, codex: health }, defaults: { chat: 'claude', code: 'codex' },
+  } };
+}
+
+test('registration must commit before the relay routes a probe or an automatic command', async t => {
+  const user = randomUUID();
+  const daemon = connect('daemon', user, { id: 'fresh', routed: true });
+  const phone = connect('phone', user, { id: 'mobile', automaticControl: true });
+  let finish!: () => void;
+  const hold = new Promise<void>(resolve => { finish = resolve; });
+  t.after(() => { finish(); daemon.ws.terminate(); phone.ws.terminate(); });
+  const observe = computers.observe;
+  t.mock.method(computers, 'observe', async (uid: string, id: string, name: string) => {
+    if (uid === user) await hold;
+    return observe(uid, id, name);
+  });
+  await Promise.all([daemon.open, phone.open]);
+  const probe = { type: 'daemon_update_probe', protocol: 1, version: '0.10.0', nonce: randomUUID() };
+  daemon.ws.send(JSON.stringify(registration('fresh')));
+  daemon.ws.send(JSON.stringify({ ...probe, version: '0.9.0' }));
+  daemon.ws.send(JSON.stringify(probe));
+  daemon.ws.send('{"t":"ka"}');
+  await waitFor(() => daemon.inbox.includes('{"t":"kb"}'));
+  for (const computerId of [undefined, 'fresh']) {
+    const request = { id: uuidv7(), kind: 'workspaces', command: { action: 'list' } };
+    phone.ws.send(JSON.stringify({ type: 'client_command', computerId, request }));
+    await waitFor(() => phone.inbox.some(raw => JSON.parse(raw).requestId === request.id));
+  }
+  assert.deepEqual(daemon.inbox, ['{"t":"kb"}']);
+  finish();
+  await waitFor(() => daemon.inbox.length > 1);
+  assert.deepEqual(daemon.inbox.slice(1).map(raw => JSON.parse(raw)), [
+    { ...probe, type: 'daemon_update_ready', computerId: 'fresh' },
+  ]);
+  assert.equal(savedComputers.get(user)?.id, 'fresh');
+});
+
+test('failed or incompatible registrations cannot announce readiness', async t => {
+  const observe = computers.observe;
+  for (const [id, code] of [['write', 1011], ['invalid', 4400], ['other', 4401]] as const) {
+    const user = randomUUID();
+    const daemon = connect('daemon', user, { id: 'fresh', routed: true });
+    t.after(() => daemon.ws.terminate());
+    t.mock.method(computers, 'observe', async (uid: string, key: string, name: string) => {
+      if (uid === user) throw new Error('database unavailable');
+      return observe(uid, key, name);
+    });
+    await daemon.open;
+    daemon.ws.send(JSON.stringify(registration(id === 'other' ? id : 'fresh', id === 'invalid' ? ['x'.repeat(81)] : ['ask'])));
+    daemon.ws.send(JSON.stringify({ type: 'daemon_update_probe', protocol: 1, version: '0.10.0', nonce: randomUUID() }));
+    assert.equal(await daemon.closed, code);
+    assert.deepEqual(daemon.inbox, []);
+  }
+});
+
 test('only an authenticated joined daemon receives update readiness, and phones cannot forge it', async () => {
   const daemon = connect('daemon', 'update-readiness'), phone = connect('phone', 'update-readiness');
   const probe = { type: 'daemon_update_probe', protocol: 1, version: '0.10.0', nonce: randomUUID() };
@@ -825,6 +884,11 @@ test('only an authenticated joined daemon receives update readiness, and phones 
     await waitFor(() => daemon.inbox.includes('after-forgery'));
     assert.equal(daemon.inbox.some((frame) => frame.includes(probe.nonce)), false);
     assert.equal(phone.inbox.some((frame) => frame.includes(probe.nonce)), false);
+    daemon.ws.send(JSON.stringify(probe));
+    daemon.ws.send('{"t":"ka"}');
+    await waitFor(() => daemon.inbox.includes('{"t":"kb"}'));
+    assert.equal(daemon.inbox.some(frame => frame.includes(probe.nonce)), false);
+    daemon.ws.send(JSON.stringify(registration('legacy')));
     daemon.ws.send(JSON.stringify(probe));
     await waitFor(() => daemon.inbox.some((frame) => frame.includes(probe.nonce)));
     assert.deepEqual(JSON.parse(daemon.inbox.find((frame) => frame.includes(probe.nonce))!), { ...probe, type: 'daemon_update_ready' });
