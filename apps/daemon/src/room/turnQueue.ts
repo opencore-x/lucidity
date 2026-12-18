@@ -9,10 +9,19 @@ import { join } from 'node:path';
 import { uuidv7 } from 'uuidv7';
 import { HarnessRequestSchema, type ChatAttachment, type FileUploadMetadata, type HarnessRequest } from '@lucidity/shared';
 import type { TurnLogStore } from '../turnLog.js';
+import type { CodeOrigin } from '../coding/codeOrigin.js';
 import { LaneQueue } from '../queue.js';
 import type { WorkAdmission } from '../updates/admission.js';
 
 type Request = Extract<HarnessRequest, { kind: 'ask' | 'code' }>;
+type CodeScope = Pick<Extract<Request, { kind: 'code' }>, 'repoId' | 'workerId' | 'mode'>;
+
+// A scheduling lane can serialize more than one conversation.
+function sameConversation(a: Request, b: (CodeScope & { kind: 'code' }) | { kind: 'ask' }) {
+  return a.kind === 'ask' ? b.kind === 'ask' : b.kind === 'code' &&
+    a.repoId === b.repoId && a.workerId === b.workerId && (a.mode ?? 'worktree') === (b.mode ?? 'worktree');
+}
+
 type Entry = {
   request: Request;
   origin?: string;
@@ -57,7 +66,7 @@ export class DurableTurnQueue {
       sendRaw: (frame: unknown) => void;
       /** Keep accepted work queued and cancellable while startup prerequisites settle. */
       ready?: (request: Request) => boolean;
-      codeOrigin?: (request: Extract<Request, { kind: 'code' }>) => string | undefined;
+      codeOrigin?: CodeOrigin;
       execute: (request: Request) => Promise<void>;
       steer?: (targetId: string, prompt: string, images?: Request['images']) => Promise<void>;
     },
@@ -286,7 +295,7 @@ export class DurableTurnQueue {
           'The preceding turn does not belong to this conversation. Refresh it before sending again.',
         );
     }
-    const origin = request.kind === 'code' ? this.deps.codeOrigin?.(request) : undefined;
+    const origin = request.kind === 'code' ? this.deps.codeOrigin?.(request, 'enqueue') : undefined;
     const entry: Entry = { request, state: 'queued', origin };
     const accepted = this.deps.logs.runtime.accept(request, entry, uploadedImages, uploadedFiles, attachments);
     this.entries.set(request.id, entry);
@@ -298,14 +307,15 @@ export class DurableTurnQueue {
 
   private checkOrigin(entry: Entry, resume = entry.request.resume) {
     if (entry.request.kind !== 'code') return;
-    const origin = this.deps.codeOrigin?.({ ...entry.request, resume });
+    const origin = this.deps.codeOrigin?.({ ...entry.request, resume }, entry.state === 'running' ? 'running' : undefined);
     if (origin && origin !== entry.origin)
       throw new Error('The queued repository changed or could not be verified. Review the Git origin before resending.');
+    return origin;
   }
 
   /** Skipped queue entries inherit their predecessor, so removing B from A→B→C
    * never starts a new conversation or strands C. Failed executions stop dependants. */
-  private predecessor(entry: Entry): { ready: boolean; resume?: string; blockedBy?: string } {
+  private predecessor(entry: Entry): { ready: boolean; resume?: string; sourceId?: string; blockedBy?: string } {
     const id = entry.request.afterRequestId;
     if (!id) return { ready: true, resume: entry.request.resume };
     const previous = this.entries.get(id);
@@ -319,7 +329,7 @@ export class DurableTurnQueue {
         throw new Error(
           'The previous turn has no session to continue. Start a new conversation.',
         );
-      return { ready: true, resume: previous.resume };
+      return { ready: true, resume: previous.resume, sourceId: id };
     }
     const terminal = this.terminal(id);
     if (!terminal) return { ready: false };
@@ -330,7 +340,7 @@ export class DurableTurnQueue {
       throw new Error(
         'The previous turn has no session to continue. Start a new conversation.',
       );
-    return { ready: true, resume };
+    return { ready: true, resume, sourceId: id };
   }
   /** A message queued behind a failed turn says why that turn failed, in the turn's own words. */
   private previousFailure(id: string): Error {
@@ -392,7 +402,13 @@ export class DurableTurnQueue {
                 if (!previous.ready) return;
                 if (this.deps.ready?.({ ...current.request, resume: previous.resume }) === false) return;
                 try {
-                  this.checkOrigin(current, previous.resume);
+                  const origin = this.checkOrigin(current, previous.resume);
+                  if (origin && previous.sourceId) {
+                    const source = this.entries.get(previous.sourceId);
+                    const saved = source ? source.origin : this.deps.logs.runtime.get<string>('code-run-origin', previous.sourceId);
+                    if (saved !== origin)
+                      throw new Error('Cannot verify the previous turn’s Git origin. Review the draft before resending.');
+                  }
                 } catch (error) {
                   this.fail(current, (error as Error).message, ACCOUNT_POLICY);
                   return;
@@ -433,28 +449,35 @@ export class DurableTurnQueue {
     });
   }
   /** Messages still waiting in a Code conversation, oldest first, with its batch state. */
-  waitingIn(scope: { repoId: string; workerId?: string }): { requests: { request: Request; state: 'queued' | 'held' }[]; batch: { on: boolean; mode: BatchMode } } {
+  waitingIn(scope: CodeScope): { requests: { request: Request; state: 'queued' | 'held' }[]; withheldCount?: number; batch: { on: boolean; mode: BatchMode } } {
     const lane = turnLane({ kind: 'code', ...scope } as Request);
-    const entries = [...this.entries.values()].filter(entry => turnLane(entry.request) === lane);
+    const conversation = { ...scope, kind: 'code' as const };
+    const entries = [...this.entries.values()].filter(({ request }) => sameConversation(request, conversation));
     const running = entries.find(entry => entry.state === 'running');
-    if (running) this.checkOrigin(running);
-    const requests = entries.filter(entry => entry.state === 'queued' || entry.state === 'held')
+    const waiting = entries.filter(entry => entry.state === 'queued' || entry.state === 'held');
+    const batch = this.batchView(lane);
+    // All of these messages now have the same checkout scope. Resolve Git once
+    // for the batch and compare every saved binding before returning any text.
+    const origin = waiting[0] && this.checkOrigin(waiting[0]);
+    if (origin && waiting.some(entry => entry.origin !== origin))
+      throw new Error('A queued repository changed. Review its Git origin before reading the queue.');
+    // A turn that started without an origin cannot prove it may read a newly
+    // protected message. Report the backlog without adopting today's origin.
+    if (running && !running.origin && origin)
+      return { requests: [], withheldCount: waiting.length, batch };
+    if (running?.origin && waiting.length && this.checkOrigin(running) !== origin)
+      throw new Error('The running and queued turns have different Git origins.');
+    const requests = waiting
       .sort((a, b) => a.request.id.localeCompare(b.request.id))
       .map(entry => ({ request: entry.request, state: entry.state as 'queued' | 'held' }));
-    // All entries share one repository. Resolve it once for the queue preview.
-    const first = requests[0]?.request;
-    const origin = first?.kind === 'code' && this.deps.codeOrigin?.(first);
-    if (origin && requests.some(({ request }) => this.entries.get(request.id)?.origin !== origin))
-      throw new Error('A queued repository changed. Review its Git origin before reading the queue.');
-    return { requests, batch: this.batchView(lane) };
+    return { requests, batch };
   }
   /** The turn running in this message's conversation, if any. */
   runningBeside(id: string): string | undefined {
     const current = this.entries.get(id);
     if (!current) return undefined;
-    const lane = turnLane(current.request);
     return [...this.entries.values()].find(entry => entry.request.id !== id &&
-      entry.state === 'running' && turnLane(entry.request) === lane)?.request.id;
+      entry.state === 'running' && sameConversation(entry.request, current.request))?.request.id;
   }
   pendingAfter(id: string): number | undefined {
     const current = this.entries.get(id);
@@ -539,7 +562,7 @@ export class DurableTurnQueue {
         throw new Error('An agent reply is running. Your message will stay queued for its own turn.');
       if (
         active
-          ? turnLane(active.request) !== turnLane(entry.request) ||
+          ? !sameConversation(active.request, entry.request) ||
             active.state !== 'running'
           : entry.request.kind !== 'code' || entry.request.workerId !== activeId
       )
@@ -555,7 +578,9 @@ export class DurableTurnQueue {
       if (runningFast?.provider !== queuedFast?.provider || runningFast?.model !== queuedFast?.model)
         throw new Error('This message has a different Fast mode setting or model. Let it run as a separate turn.');
       if (active) this.checkOrigin(active);
-      this.checkOrigin(entry);
+      const origin = this.checkOrigin(entry);
+      if (origin && active?.origin !== origin)
+        throw new Error('Cannot verify the active turn’s Git origin. The message will stay queued.');
       this.save({ ...entry, state: 'steering' });
       try {
         await this.deps.steer(activeId, entry.request.prompt, this.deps.logs.runtime.images(entry.request));

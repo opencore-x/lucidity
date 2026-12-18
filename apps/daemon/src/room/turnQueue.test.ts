@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -7,6 +8,10 @@ import { uuidv7 } from 'uuidv7';
 import type { HarnessRequest } from '@lucidity/shared';
 type CodeRequest = Extract<HarnessRequest, { kind: 'code' }>;
 import { LaneQueue } from '../queue.js';
+import { ProviderAccountStore } from '../providerAccounts/store.js';
+import { RepositoryPolicy } from '../coding/repositoryPolicy.js';
+import { createCodeOrigin, type CodeOrigin } from '../coding/codeOrigin.js';
+import { WorkspaceRegistry } from '../coding/workspaceRegistry.js';
 import { WorkAdmission } from '../updates/admission.js';
 import { TurnLogStore } from '../turnLog.js';
 import { DurableTurnQueue, QUEUE_EMPTY_MARKER } from './turnQueue.js';
@@ -38,7 +43,7 @@ function request(afterRequestId?: string): CodeRequest {
     afterRequestId,
   };
 }
-function fixture(admission?: WorkAdmission, lanes?: LaneQueue, codeOrigin?: (request: CodeRequest) => string | undefined) {
+function fixture(admission?: WorkAdmission, lanes?: LaneQueue, codeOrigin?: CodeOrigin) {
   const dir = mkdtempSync(join(tmpdir(), 'lucid-durable-queue-'));
   const logs = new TurnLogStore({ dir });
   const calls: CodeRequest[] = [];
@@ -893,6 +898,126 @@ test('restarting with a changed origin or a new lock keeps the saved prompt out 
   }
 });
 
+test('enabling routing during an unbound turn reports pending work without exposing or adopting its image draft', async () => {
+  let origin: string | undefined;
+  const f = fixture(undefined, undefined, () => origin);
+  const gate = deferred();
+  const workerId = uuidv7();
+  const active = { ...request(), workerId };
+  const next = { ...request(), workerId, uploadedImages: [uuidv7()], prompt: 'Private change' };
+  const images = [{ mediaType: 'image/png' as const, dataBase64: 'aGVsbG8=' }];
+  try {
+    f.gates.set(active.id, gate);
+    const q = f.create(async () => assert.fail('must not steer'));
+    q.enqueue(active);
+    await until(() => f.calls.length === 1);
+    origin = 'github.com/work/app';
+    q.enqueue(next, images);
+    const scope = { repoId: next.repoId, workerId };
+    const view = q.waitingIn(scope);
+    assert.equal(view.withheldCount, 1);
+    assert.deepEqual(view.requests, []);
+    assert.equal(f.logs.runtime.get<{ origin?: string }>('queue', active.id)?.origin, undefined);
+    await assert.rejects(q.control(next.id, 'steer', active.id), /Git origin/);
+    await assert.rejects(q.control(next.id, 'steer', workerId), /Git origin/);
+    assert.deepEqual(q.draft(next.id), { text: next.prompt, images });
+    origin = 'github.com/other/app';
+    assert.throws(() => q.waitingIn(scope), /Git origin/);
+    origin = 'github.com/work/app';
+    gate.resolve();
+    await until(() => f.logs.read(next.id).terminated);
+    assert.deepEqual(f.calls.map(call => call.id), [active.id, next.id]);
+    assert.deepEqual(f.logs.runtime.images(next), images);
+  } finally { gate.resolve(); f.close(); }
+});
+
+test('a linked worktree keeps its verified queue binding when routing starts mid-turn', async () => {
+  const workerId = uuidv7();
+  const active = { ...request(), workerId, provider: 'codex' as const };
+  const next = { ...active, id: uuidv7(), afterRequestId: active.id, uploadedImages: [uuidv7()] };
+  const images = [{ mediaType: 'image/png' as const, dataBase64: 'aGVsbG8=' }];
+  const gate = deferred();
+  const f = fixture(undefined, undefined, (req, phase) => codeOrigin(req, phase));
+  const root = join(f.dir, 'checkout'), tree = join(f.dir, 'worker');
+  const git = (...args: string[]) => execFileSync('git', args, { cwd: f.dir, stdio: 'pipe' });
+  const accounts = new ProviderAccountStore(join(f.dir, 'accounts'));
+  const policy = new RepositoryPolicy(accounts);
+  const repos = () => [{ id: active.repoId, path: root }];
+  const workspaces = new WorkspaceRegistry(f.logs.runtime, repos);
+  const codeOrigin = createCodeOrigin({ accounts, policy, repos, workspaces, runtime: f.logs.runtime, defaultProvider: () => 'codex' });
+  try {
+    git('init', root);
+    git('-C', root, '-c', 'user.name=Test', '-c', 'user.email=test@example.com', 'commit', '--no-gpg-sign', '--allow-empty', '-m', 'init');
+    git('-C', root, 'config', 'extensions.worktreeConfig', 'true');
+    git('-C', root, 'worktree', 'add', '--detach', tree);
+    f.logs.runtime.set('workers', workerId, { repoId: active.repoId, workerId, path: tree, state: 'ready', conversationId: 'worker' });
+    const sent: unknown[] = [];
+    const q = f.create(async (id, prompt, attachments) => { sent.push({ id, prompt, attachments }); });
+    const local = { ...active, id: uuidv7() };
+    q.enqueue(local);
+    await until(() => f.logs.read(local.id).terminated);
+    assert.equal(f.calls[0]?.id, local.id, 'a remote is optional while unlocked');
+
+    const remote = 'git@github.com:Example/app.git';
+    const setOrigin = (path: string, url: string) => git('-C', path, 'config', '--worktree', 'remote.origin.url', url);
+    setOrigin(root, remote);
+    setOrigin(tree, remote);
+    f.gates.set(active.id, gate);
+    q.enqueue(active);
+    await until(() => f.calls.length === 2);
+    assert.equal(f.logs.runtime.get<{ origin?: string }>('queue', active.id)?.origin, 'github.com/example/app');
+    const work = accounts.add('codex', 'Work');
+    const rule = { scope: 'organization', provider: 'codex', accountId: work.id, target: 'github.com/work', exclusive: true } as const;
+    accounts.route(accounts.view().revision, { ...accounts.view().routing, rules: [rule] },
+      new Map([[work.id, { key: 'test', label: 'Test', workspaceId: 'test-work' }]]));
+    const run = { requestId: active.id, cwd: tree, provider: 'codex', accountId: 'current' };
+    f.logs.runtime.set('provider-runs', active.id, run);
+    q.enqueue(next, images);
+    const scope = { repoId: active.repoId, workerId };
+    assert.equal(q.waitingIn(scope).requests[0]?.request.id, next.id);
+    setOrigin(tree, 'git@github.com:Example/other.git');
+    assert.throws(() => q.waitingIn(scope), /Git origin/);
+    await assert.rejects(q.control(next.id, 'steer', active.id), /Git origin/);
+    setOrigin(tree, remote);
+    f.logs.runtime.set('provider-runs', active.id, { ...run, accountId: work.id });
+    assert.throws(() => q.waitingIn(scope), /only run/);
+    await assert.rejects(q.control(next.id, 'steer', active.id), /only run/);
+    assert.deepEqual(sent, []);
+    assert.deepEqual(q.draft(next.id), { text: next.prompt, images });
+    f.logs.runtime.set('provider-runs', active.id, { ...run, cwd: root });
+    assert.throws(() => q.waitingIn(scope), /different checkout/);
+    await assert.rejects(q.control(next.id, 'steer', active.id), /different checkout/);
+    f.logs.runtime.delete('provider-runs', active.id);
+    assert.throws(() => q.waitingIn(scope), /account and checkout/);
+    await assert.rejects(q.control(next.id, 'steer', active.id), /account and checkout/);
+    f.logs.runtime.set('provider-runs', active.id, run);
+    await q.control(next.id, 'steer', active.id);
+    assert.deepEqual(sent, [{ id: active.id, prompt: next.prompt, attachments: images }]);
+  } finally {
+    gate.resolve();
+    if (f.calls.some(call => call.id === active.id)) await until(() => f.logs.read(active.id).terminated);
+    f.close();
+  }
+});
+
+test('queue reads and steering distinguish the main checkout from an unnamed worktree in the same lane', async () => {
+  const f = fixture(undefined, undefined, () => 'github.com/work/app');
+  const gate = deferred();
+  const active = { ...request(), mode: 'in-place' as const }, next = request();
+  try {
+    f.gates.set(active.id, gate);
+    const q = f.create(async () => assert.fail('must not steer'));
+    q.enqueue(active);
+    await until(() => f.calls.length === 1);
+    q.enqueue(next);
+    assert.deepEqual(q.waitingIn({ repoId: active.repoId, mode: active.mode }).requests, []);
+    await assert.rejects(q.control(next.id, 'steer', active.id), /conversation/);
+    await q.control(next.id, 'cancel');
+    gate.resolve();
+    await until(() => f.logs.read(active.id).terminated);
+  } finally { gate.resolve(); f.close(); }
+});
+
 test('a queued draft cannot be read or steered into a turn started before an origin change', async () => {
   let origin = 'github.com/work/app';
   const f = fixture(undefined, undefined, () => origin);
@@ -908,9 +1033,10 @@ test('a queued draft cannot be read or steered into a turn started before an ori
     assert.throws(() => q.waitingIn({ repoId: next.repoId }), /Git origin/);
     await assert.rejects(q.control(next.id, 'steer', active.id), /Git origin/);
     assert.equal(q.draft(next.id).text, next.prompt);
-    await q.control(next.id, 'cancel');
     gate.resolve();
-    await until(() => f.logs.read(active.id).terminated);
+    await until(() => f.logs.read(next.id).terminated);
+    assert.equal(f.calls.length, 1, 'the previous session cannot cross repositories after the active turn finishes');
+    assert.equal(q.draft(next.id).text, next.prompt);
   } finally { gate.resolve(); f.close(); }
 });
 
