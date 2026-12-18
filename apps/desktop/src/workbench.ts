@@ -235,6 +235,7 @@ export class RemoteWorkbench {
       const hasDelivery = this.hasDelivery(entry);
       const role = entry.orchestration;
       return { ...entry.workspace, ...view, provider, exclusiveAccount: account,
+        ...this.composerModel(entry, provider),
         ...(account?.id && entry.workspace.provider !== provider ? { model: '', effort: 'auto' } : {}),
         orchestrationMode: role?.mode, orchestrationPending: role?.pending,
         orchestratorWorkspaceId: role?.mode === 'worker' ? this.workspaceId(role.repoId, role.parentWorkerId) : undefined,
@@ -864,6 +865,40 @@ export class RemoteWorkbench {
     return { ...item, unsent: undefined, needsImageUpload: undefined, previewImages: images,
       request: CodeRequestSchema.parse({ ...item.request, images: undefined, uploadedImages }) };
   }
+  private catalogContext(entry: Conversation, provider: Provider) {
+    const lock = this.exclusive(entry);
+    const sessionId = lock && sessionProvider(entry.resume) !== provider ? undefined : entry.resume;
+    const key = createHash('sha256').update(JSON.stringify([entry.workspace.id, provider, sessionId,
+      this.epoch, this.attachmentReconnect, this.usageRevision, this.accountRoutes.accountRevision, lock?.id,
+      this.connection.view.presence?.runtime?.providers?.[provider]?.auth])).digest('hex');
+    return { key, sessionId };
+  }
+  private composerModel(entry: Conversation, provider: Provider) {
+    const lock = this.exclusive(entry);
+    if (!this.ready || !entry.loaded || (lock && lock.state !== 'ready')) return {};
+    const { key } = this.catalogContext(entry, provider);
+    const models = this.modelCatalogs.peek(key) ?? [];
+    const model = lock?.id && entry.workspace.provider !== provider ? '' : entry.workspace.model;
+    const selectedModel = !model || model === 'default'
+      ? models.find(option => option.isDefault) ?? models.find(option => option.id === 'default')
+      : models.find(option => option.id === model) ?? models.find(option => option.resolvedId === model);
+    const resolved = selectedModel?.resolvedId ?? selectedModel?.id;
+    const supported = this.knownFeatures?.includes('models') && selectedModel && 'supportsFastMode' in selectedModel && selectedModel.supportsFastMode === true;
+    const fastOption = supported && resolved && resolved !== 'default' && resolved.length <= 256 && /^\S+$/.test(resolved) &&
+      'fastMode' in CodeRequestSchema.shape
+      ? { provider, model: resolved, scope: JSON.stringify([key, model]) } : undefined;
+    const discover = this.knownFeatures?.includes('models') || !model || model === 'default' ||
+      (provider === 'claude' && /^(opus|sonnet|haiku)(\[1m\])?$/.test(model));
+    return { modelScope: discover ? key : undefined, selectedModel, fastOption };
+  }
+  private checkedFastMode(entry: Conversation, input: unknown) {
+    if (input === undefined) return;
+    const option = this.composerModel(entry, this.selectedProvider(entry)).fastOption;
+    if (!option || !input || typeof input !== 'object' || !('scope' in input) || input.scope !== option.scope ||
+        !('provider' in input) || input.provider !== option.provider || !('model' in input) || input.model !== option.model)
+      throw new Error('Fast mode changed. Check the account and model before sending.');
+    return { provider: option.provider, model: option.model };
+  }
   private selectedProvider(entry: Conversation, fallback?: Provider): Provider {
     return this.exclusive(entry)?.id ? 'codex' : entry.providerChoice ?? this.provider(entry, fallback);
   }
@@ -1458,17 +1493,17 @@ export class RemoteWorkbench {
       // the relay's asynchronous presence update, so do not reuse stale health.
     }
   }
-  private async send(entry: Conversation, text: string, imageInput?: unknown, fileInput?: unknown, replyInput?: unknown, uploadedInput?: unknown): Promise<string> {
+  private async send(entry: Conversation, text: string, imageInput?: unknown, fileInput?: unknown, replyInput?: unknown, uploadedInput?: unknown, fastInput?: unknown): Promise<string> {
     this.requireAccount(entry);
     if (entry.changingMode) throw new Error('Wait for the mode change before sending.');
     const queue = this.canQueue(entry);
     // Online, one message waits for its receipt at a time. Away, they stack up in order.
     if (this.sending.has(entry) || (!queue && this.sendBlocked(entry))) throw new Error('This message is still being sent.');
     this.sending.add(entry); this.publish();
-    try { return await this.sendTurn(entry, queue, text, imageInput, fileInput, replyInput, uploadedInput); }
+    try { return await this.sendTurn(entry, queue, text, imageInput, fileInput, replyInput, uploadedInput, fastInput); }
     finally { this.sending.delete(entry); this.publish(); }
   }
-  private async sendTurn(entry: Conversation, queue: boolean, text: string, imageInput?: unknown, fileInput?: unknown, replyInput?: unknown, uploadedInput?: unknown): Promise<string> {
+  private async sendTurn(entry: Conversation, queue: boolean, text: string, imageInput?: unknown, fileInput?: unknown, replyInput?: unknown, uploadedInput?: unknown, fastInput?: unknown): Promise<string> {
     if (!queue) {
       this.requireControl(entry);
       if (!this.ready || !entry.loaded) throw new Error('Wait for the saved conversation to reconnect before sending.');
@@ -1558,7 +1593,9 @@ export class RemoteWorkbench {
     }
     const uploadedImages = !queue && images && supports('image-uploads') ? this.imageUploads.ready(images) : undefined;
     if (this.requireAccount(entry)?.id !== lock?.id) throw new Error('The required account changed. Check it before sending.');
+    const fastMode = this.checkedFastMode(entry, fastInput);
     const request: HarnessRequestInput = { id, kind: 'code', stream: true, repoId: entry.workspace.repoId!,
+      ...(fastMode ? { fastMode } : {}),
       workerId: entry.workspace.workerId, mode: entry.workspace.mode, prompt: text, images: uploadedImages ? undefined : images, uploadedImages, files,
       uploadedFiles: uploadedDocuments?.map(file => file.fileId), imageOnly, replyTo, queue: true,
       expectedBranch: entry.workspace.isolated ? undefined : entry.workspace.branch || undefined,
@@ -1839,7 +1876,7 @@ export class RemoteWorkbench {
       if (!result.messageImage) throw new Error('This image is unavailable.');
       return result.messageImage;
     }
-    else if (method === 'send') { if (typeof args.text !== 'string') throw new Error('Write a message.'); await this.send(entry, args.text, args.images, args.files, args.replyTo, args.uploadedFiles); }
+    else if (method === 'send') { if (typeof args.text !== 'string') throw new Error('Write a message.'); await this.send(entry, args.text, args.images, args.files, args.replyTo, args.uploadedFiles, args.fastMode); }
     else if (method === 'renameWorkspace') {
       this.requireControl();
       if (!entry.workspace.isolated) throw new Error('Main keeps its name.');
@@ -1929,14 +1966,19 @@ export class RemoteWorkbench {
       const provider = args.provider as Provider;
       const lock = this.exclusive(entry);
       if (lock && provider !== 'codex') throw new Error('This repository requires Codex.');
-      const sessionId = lock && sessionProvider(entry.resume) !== provider ? undefined : entry.resume;
-      const key = JSON.stringify([entry.workspace.id, provider, sessionId]);
-      return this.modelCatalogs.load(key, async () => {
+      const { key, sessionId } = this.catalogContext(entry, provider);
+      const models = await this.modelCatalogs.load(key, async () => {
         const response = await this.request({ id: uuidv7(), kind: 'models', provider, context: this.commandContext(entry), sessionId });
         if (response.kind !== 'models' || response.provider !== provider) throw new Error('The computer returned models for a different agent. Retry loading models.');
         if (!response.models.length) throw new Error('No models are available for this agent. Reload models or choose another agent.');
         return response.models;
-      }, args.refresh === true ? 0 : MODEL_CATALOG_MAX_AGE);
+      }, args.refresh === true ? 0 : MODEL_CATALOG_MAX_AGE).catch(error => {
+        this.modelCatalogs.delete(key);
+        this.publish();
+        throw error;
+      });
+      this.publish();
+      return models;
     } else if (method === 'workspaceSettings') {
       const epoch = this.epoch;
       if (!entry.workspace.preparing && !this.archiving.has(entry)) await this.history(entry);

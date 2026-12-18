@@ -61,6 +61,7 @@ export class AccountRoutes {
     if (unsupported && (this.routes || this.paused)) this.paused = 'unavailable';
   }
 
+  get accountRevision() { return this.revision; }
   get locked() { return !!this.routes && !this.paused; }
 
   invalidate(id: string) {
