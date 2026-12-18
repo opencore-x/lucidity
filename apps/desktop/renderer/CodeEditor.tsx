@@ -2,6 +2,13 @@ import { useEffect, useRef } from 'react';
 import type { FileDiff } from '../src/protocol';
 import { type BufferRecord, modelFor } from './buffers';
 import { languageFor, monaco } from './monaco';
+
+export function findInCodeEditor() {
+  const visible = monaco.editor.getEditors().filter(editor => editor.getContainerDomNode().getClientRects().length);
+  const target = visible.find(editor => editor.hasWidgetFocus()) ??
+    visible.find(editor => !editor.getOption(monaco.editor.EditorOption.inDiffEditor)) ?? visible.at(-1);
+  void target?.getAction('actions.find')?.run();
+}
 export interface SelectionContext {
   path: string;
   text: string;

@@ -19,7 +19,7 @@ export function Notes({ accountId, active }: { accountId: string; active: boolea
   useDesktopCommands(command => {
     if (!active) return false;
     if (command === 'closeTab') { setSelected(''); searchInput.current?.focus(); return true; }
-    if (command === 'search' || command === 'quickOpen') { searchInput.current?.focus(); searchInput.current?.select(); return true; }
+    if (command === 'find' || command === 'search' || command === 'quickOpen') { searchInput.current?.focus({ preventScroll: true }); searchInput.current?.select(); return true; }
     return false;
   });
   useEffect(() => {

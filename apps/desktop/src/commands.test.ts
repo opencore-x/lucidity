@@ -33,6 +33,24 @@ test('native Close Tab dispatches a command rather than the window-close role', 
   assert.deepEqual(received, ['closeTab', 'closeTab', 'closeTab']);
 });
 
+test('Find has a native Edit menu entry and a distinct shortcut from workspace search', () => {
+  const received: string[] = [];
+  for (const platform of ['darwin', 'win32', 'linux']) {
+    const primary = platform === 'darwin' ? { metaKey: true } : { ctrlKey: true };
+    assert.equal(commandForKey(key('f', primary), platform), 'find');
+    assert.equal(commandForKey(key('F', { ...primary, shiftKey: true }), platform), 'search');
+    assert.equal(commandForKey(key('f', { ...primary, isComposing: true }), platform), undefined);
+    const edit = applicationMenu(platform, command => received.push(command)).find(menu => menu.role === 'editMenu');
+    const items = edit?.submenu;
+    assert.ok(Array.isArray(items) && items.some(item => item.role === 'copy'));
+    const find = items.find(item => item.id === 'find');
+    assert.equal(find?.accelerator, 'CmdOrCtrl+F');
+    assert.equal(find.registerAccelerator, false);
+    find.click?.(undefined!, undefined!, undefined!);
+  }
+  assert.deepEqual(received, ['find', 'find', 'find']);
+});
+
 test('Automations toggles with CmdOrCtrl+Shift+A without clashing', () => {
   assert.equal(commandForKey(key('A', { metaKey: true, shiftKey: true }), 'darwin'), 'toggleAutomations');
   assert.equal(commandForKey(key('A', { ctrlKey: true, shiftKey: true }), 'win32'), 'toggleAutomations');

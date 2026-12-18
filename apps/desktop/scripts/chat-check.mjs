@@ -160,15 +160,39 @@ try {
     await until(() => evaluate(`(() => { const button = ${match}; if (!button) return false; button.click(); return true; })()`));
   };
   const mode = label => evaluate(`([...document.querySelectorAll('.mode-switcher button')].find(b=>b.querySelector('span')?.textContent===${JSON.stringify(label)})).click()`);
-  const press = async (key, windowsVirtualKeyCode) => {
-    await call('Input.dispatchKeyEvent', { type: 'keyDown', key, windowsVirtualKeyCode });
-    await call('Input.dispatchKeyEvent', { type: 'keyUp', key, windowsVirtualKeyCode });
+  const press = async (key, windowsVirtualKeyCode, modifiers = 0) => {
+    await call('Input.dispatchKeyEvent', { type: 'keyDown', key, windowsVirtualKeyCode, modifiers });
+    await call('Input.dispatchKeyEvent', { type: 'keyUp', key, windowsVirtualKeyCode, modifiers });
   };
   const waitFor = selector => until(() => evaluate(`Boolean(document.querySelector(${JSON.stringify(selector)}))`));
   const screenshot = async name => { const result = await call('Page.captureScreenshot'); await writeFile(path.join(output, `${name}.png`), Buffer.from(result.data, 'base64')); };
   await call('Emulation.setDeviceMetricsOverride', { width: 1440, height: 960, deviceScaleFactor: 1, mobile: false });
   await call('Page.navigate', { url: origin }); await waitFor('.welcome');
   await until(() => evaluate(`document.querySelectorAll('.chat-conversation').length === 2`));
+  if (process.argv.includes('--find-only')) {
+    await mode('Tasks'); await waitFor('.task-row'); await button('New task');
+    await text('[aria-label="New task"]', 'Keep this task draft');
+    await press('f', 70, 4);
+    assert.equal(await evaluate(`document.activeElement.getAttribute('aria-label')`), 'Search all tasks');
+    assert.equal(await evaluate(`document.querySelector('[aria-label="New task"]').value`), 'Keep this task draft');
+    await mode('Chat');
+    await press('f', 70, 4);
+    assert.equal(await evaluate(`document.activeElement.getAttribute('aria-label')`), 'Search conversations');
+    await click('.chat-conversation');
+    await until(() => evaluate(`[...document.querySelectorAll('.chat-bubble p')].some(p => p.textContent === 'Please check the navigation task.')`));
+    await text('.chat-composer textarea', 'Keep this conversation draft');
+    await evaluate(`document.querySelector('.chat-composer textarea').focus(); document.activeElement.setSelectionRange(0, 4)`);
+    await press('f', 70, 4);
+    await text('.conversation-find input', 'navigation task');
+    await until(() => evaluate(`document.querySelector('.conversation-find-count').textContent === '1 of 1'`));
+    assert.equal(await evaluate(`[...CSS.highlights.get('lucidity-find-current')][0].toString()`), 'navigation task');
+    await press('Escape', 27);
+    assert.deepEqual(await evaluate(`[document.activeElement.value, document.activeElement.selectionStart, document.activeElement.selectionEnd]`), ['Keep this conversation draft', 0, 4]);
+    await press('f', 70, 4);
+    await click('.chat-conversation:not([aria-current])');
+    assert.equal(await evaluate(`!!document.querySelector('.conversation-find')`), false);
+    console.log('PASS: Tasks search focus, Chat Find, draft selection and conversation switching.');
+  } else {
   assert.equal(chat.reads, 0, 'hidden Chat does not clear unread');
   showWorkspace = true; await workbench.refresh(); await waitFor('.composer-editor');
   await text('.composer-editor', 'Keep this Code draft');
@@ -538,6 +562,7 @@ try {
   assert.equal(await evaluate(`document.querySelector('.chat-history').textContent.includes(${JSON.stringify(chat.privateText)})`), true, 'the recipient sees the explicitly shared copy');
   await writeFile(path.join(output, 'result.json'), JSON.stringify({ passed: true, accounts: 2, privateReads: chat.privateReads, explicitShares: chat.shares, checks: ['Code/Tasks drafts', 'conversation drafts and restart', 'lost-response deduplication', 'incoming and read receipts', 'typing expiry', 'quoted replies', 'keyboard send and newline', 'linked task/comment', 'private follow-up save/resolve', 'repository choice/consent', 'message reporting', 'private visibility and explicit sharing', 'history anchoring', 'exact receipts for visible messages', 'profile context', 'block/unblock/connect/accept', 'group create/add/leave', 'partial and everyone Seen', 'narrow navigation', 'wide/narrow layouts and viewport equivalent to 130% native zoom', 'errors/retry', 'sign-out/account switch'] }, null, 2));
   console.log(`Chat acceptance passed: ${output}`);
+  }
 } finally {
   socket?.close(); child?.kill(); for (const response of clients) response.end(); server.closeAllConnections(); await new Promise(resolve => server.close(resolve)); workbench.close();
   await rm(profile, { recursive: true, force: true }).catch(() => {}); await rm(vaultRoot, { recursive: true, force: true });

@@ -14,7 +14,7 @@ try {
   await build({ entryPoints: [path.join(root, 'scripts/keyboard-fixture.mjs')], outfile: entry,
     bundle: true, platform: 'node', format: 'cjs', external: ['electron'] });
   const env = { ...process.env }; delete env.ELECTRON_RUN_AS_NODE;
-  const child = spawn(electron, [entry, root, directory], { env, stdio: 'inherit' });
+  const child = spawn(electron, [entry, root, directory, ...process.argv.slice(2)], { env, stdio: 'inherit' });
   const timeout = setTimeout(() => child.kill(), 120_000);
   try {
     const result = await new Promise((resolve, reject) => { child.once('error', reject); child.once('exit', code => resolve(code)); });

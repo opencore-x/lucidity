@@ -111,7 +111,8 @@ import {
   useBuffers,
   useDisk,
 } from './buffers';
-import { CodeEditor, DiffEditor, type SelectionContext } from './CodeEditor';
+import { CodeEditor, DiffEditor, findInCodeEditor, type SelectionContext } from './CodeEditor';
+import { ConversationFind, useConversationFind } from './ConversationFind';
 import { Terminal } from './Terminal';
 import { languageFor } from './monaco';
 import { ConnectionBar } from './ConnectionBar';
@@ -497,6 +498,8 @@ export function App({ accountId, computerId, connection, active = true, modeSwit
     retrying={liveActivity.message.retrying} tools={liveActivity.message.tools || []}
     hasText={!!liveActivity.message.text} paused={ws?.status === 'needs-approval'} />;
   const chatScroll = useChatScroll(wsId, active && content === 'conversation', followChat, chatDock, cacheKey);
+  const find = useConversationFind(active && content === 'conversation' ? activityKey : undefined);
+  const loadEarlier = () => { if (ws?.nextBefore && !ws.historyLoading) void act(async () => setSnapshot(await api.request('olderHistory', { workspaceId: ws.id }))); };
   const buffer =
     wsId && selected ? getBuffer(bufferKey(wsId, selected)) : undefined;
   const tabs = wsId ? ui.tabs[wsId] || [] : [];
@@ -664,6 +667,11 @@ export function App({ accountId, computerId, connection, active = true, modeSwit
     switch (command) {
       case 'quickOpen':
         setQuick(true); setQuickQuery(''); quickInput.current?.focus(); break;
+      case 'find':
+        if (document.activeElement?.closest('.xterm')) break;
+        if (content === 'editor') findInCodeEditor();
+        else if (ws) find.show();
+        break;
       case 'search':
         setView('search'); setUI(current => ({ ...current, right: true }));
         setSearchFocus(value => value + 1); break;
@@ -1522,7 +1530,7 @@ export function App({ accountId, computerId, connection, active = true, modeSwit
                   style={{ overflowAnchor: chatScroll.readingHistory ? 'auto' : 'none' }}
                 >
                   <div ref={chatScroll.body} className="messages-body" style={{ paddingBottom: chatDockHeight + 24 }}>
-                    {ws.nextBefore && <button className="text-button" disabled={ws.historyLoading} onClick={() => void act(async () => setSnapshot(await api.request('olderHistory', { workspaceId: ws.id })))}>{ws.historyLoading ? 'Loading…' : 'Load earlier messages'}</button>}
+                    {ws.nextBefore && <button className="text-button" disabled={ws.historyLoading} onClick={loadEarlier}>{ws.historyLoading ? 'Loading…' : 'Load earlier messages'}</button>}
                     {!ws.messages.length && (
                       <div className="chat-empty">
                         <BrandMark size={66} />
@@ -1598,6 +1606,8 @@ export function App({ accountId, computerId, connection, active = true, modeSwit
                     <div ref={chatScroll.end} className="messages-end" aria-hidden="true" />
                   </div>
                 </div>
+                {find.open && <ConversationFind input={find.input} viewport={chatScroll.viewport} content={chatScroll.body} dock={chatDock}
+                  onClose={find.close} onFindMatch={chatScroll.holdFindMatch} earlier={!!ws.nextBefore} loading={!!ws.historyLoading} onLoad={loadEarlier} />}
                 <div className="chat-dock" ref={chatDock}>
                   <div className="conversation-controls" hidden={!approval && !ws.queue.length}>
                     {approval && (
