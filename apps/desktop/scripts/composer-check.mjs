@@ -1648,7 +1648,8 @@ try {
   await until(() => evaluate(`!document.querySelector('.queue-message .message-delivery')`));
   holdAcceptance = false;
   console.log('PASS: a collapsed queue signals a failed send and offers recovery after expansion.');
-  assert.equal(await evaluate(`document.querySelectorAll('.queue-message.agent-handoff .queue-actions button').length`), 3);
+  assert.deepEqual(await evaluate(`[...document.querySelectorAll('.queue-message.agent-handoff .queue-actions button')].map(button => button.ariaLabel)`),
+    ['View full agent message', 'Remove queued message', 'Send to current turn', 'Reorder queued message']);
   assert.equal(await evaluate(`document.querySelector('.queue-message.agent-handoff time').textContent`),'1 hr ago');
   assert.equal(await evaluate(`document.querySelector('.queue-message.agent-handoff .agent-handoff-origin').textContent`), 'Agent message · Desktop Distribution Implementation · 1 hr ago');
   assert.equal(await evaluate(`!!document.querySelector('.queue-message.agent-handoff [aria-label="Edit queued message"]')`),false);
