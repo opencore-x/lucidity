@@ -1273,3 +1273,29 @@ test('a failed commit rolls back links, positions, history, and notifications to
     assert.deepEqual(notified, [b.id]);
   } finally { f.close(); }
 });
+
+test('unlocked moves compare saved origins even when policy checks return no live origin', () => {
+  const original = 'github.com/example/app';
+  for (const next of [original, 'github.com/other/app', undefined]) {
+    let origin: string | undefined = original;
+    const f = fixture(new WorkAdmission(), undefined, () => origin);
+    try {
+      const q = f.create(), a = request(), b = request(a.id);
+      q.enqueue(a);
+      origin = next;
+      q.enqueue(b);
+      // Admission can capture a Git remote even while enforcement is off.
+      origin = undefined;
+      const move = () => q.reorder(a.id, [a.id, b.id]);
+      if (next === original) {
+        move();
+        assert.deepEqual(q.waitingIn(a).requests.map(item => item.request.id), [b.id, a.id]);
+        origin = 'github.com/changed/app';
+        assert.throws(() => q.reorder(b.id, [b.id, a.id]), /repository changed/);
+      } else {
+        assert.throws(move, /repository changed/);
+        assert.deepEqual(q.waitingIn(a).requests.map(item => item.request.id), [a.id, b.id]);
+      }
+    } finally { f.close(); }
+  }
+});
