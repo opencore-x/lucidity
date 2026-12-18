@@ -1,6 +1,8 @@
 import { CodeReplyDraftPreview, SentCodeReplyReference } from '@/components/code/CodeReplyReference';
 import { codeReplyMessageId, quoteCodeSelection, type CodeReplyDraft } from '@/lib/codeMessageReply';
 import { CodeSelectableText, CodeSelectionContext, shouldSelectCodeText } from './CodeSelectableText';
+import { CodeAgentCard } from './CodeAgentCard';
+import { agentCardContent, distinctAgentReports } from '@/lib/agentMessagePresentation';
 import type { ConversationSource } from '@lucidity/shared';
 import type { CodeMessageReply } from '@/hooks/useCodeMessageReply';
 import { formatProviderErrorDetail, providerErrorHint } from '@lucidity/shared';
@@ -31,6 +33,7 @@ import * as React from 'react';
 import {
   View,
   Text,
+  Platform,
   Pressable,
   ActivityIndicator,
   Modal,
@@ -480,11 +483,13 @@ const UserBubble = React.memo(function UserBubble({
   attachmentMessage,
   replyId,
   directSelection,
+  showAgentCards,
   replyToMessage,
   openReplySource,
 }: {
   replyId?: string;
   directSelection?: boolean;
+  showAgentCards?: boolean;
   replyToMessage?: (message: AskMessage, id: string, selection?: string) => void;
   openReplySource?: (source: ConversationSource) => void;
   attachmentMessage?: AskMessage;
@@ -496,6 +501,7 @@ const UserBubble = React.memo(function UserBubble({
   const onReply = attachmentMessage && replyId && replyToMessage
     ? () => replyToMessage(attachmentMessage, replyId) : undefined;
   const selectText = directSelection && !!text && !handoff && !attachmentMessage?.linkedAgentReply;
+  const agentCard = showAgentCards && attachmentMessage ? agentCardContent(attachmentMessage) : undefined;
   const onSelectionReply = attachmentMessage && replyId && replyToMessage
     ? (selection: string) => replyToMessage(attachmentMessage, replyId, selection) : undefined;
   const { width: windowWidth } = useWindowDimensions();
@@ -514,7 +520,7 @@ const UserBubble = React.memo(function UserBubble({
       {attachmentMessage?.replyTo && openReplySource ?
         <RNHostView matchContents><SentCodeReplyReference source={attachmentMessage.replyTo}
           onOpen={openReplySource} excerpt={attachmentMessage.codeReply?.excerpt} /></RNHostView> : null}
-      {handoff ? <AgentIdentity handoff={handoff} requestId={attachmentMessage?.requestId} /> : null}
+      {handoff && !agentCard ? <AgentIdentity handoff={handoff} requestId={attachmentMessage?.requestId} /> : null}
       {attachmentMessage?.attachments?.length ? <RNHostView matchContents><ChatAttachments attachments={attachmentMessage.attachments} requestId={attachmentMessage.attachmentRequestId ?? attachmentMessage.requestId} computerId={attachmentMessage.attachmentComputerId} dark={scheme === 'dark'} /></RNHostView> : null}
       {images && images.length > 0 ? (
         // Echo the photos the user attached, above their text — a leading-aligned strip so the
@@ -535,7 +541,9 @@ const UserBubble = React.memo(function UserBubble({
         </HStack>
       ) : null}
       {text || onReply ? (
-        <CopyContextMenu onReply={onReply} separate={selectText} text={text} dark={scheme === 'dark'}>
+        <CopyContextMenu onReply={onReply} separate={selectText || !!agentCard?.body} text={text} dark={scheme === 'dark'}>
+          {agentCard && attachmentMessage ? <CodeAgentCard key={attachmentMessage.id} message={attachmentMessage}
+            content={agentCard} scheme={scheme} selectable={directSelection} onSelectionReply={onSelectionReply} /> :
           <VStack alignment="leading" spacing={6} modifiers={[
             padding({ horizontal: 15, vertical: 12 }),
             glassEffect({ glass: { variant: 'regular' }, shape: 'roundedRectangle', cornerRadius: 20 }),
@@ -545,7 +553,7 @@ const UserBubble = React.memo(function UserBubble({
               : selectText ? <CodeSelectionContext.Provider value={{ onReply: onSelectionReply }}>
                 <CodeSelectableText text={text} color={BUBBLE_FG[scheme]} />
               </CodeSelectionContext.Provider> : <UIText modifiers={[foregroundStyle(BUBBLE_FG[scheme]), font({ size: 16 })]}>{text || 'Attachments'}</UIText>}
-          </VStack>
+          </VStack>}
         </CopyContextMenu>
       ) : null}
     </VStack>
@@ -1181,6 +1189,7 @@ export function ChatSurface({
   wideRef.current = wide;
   const [hideComposer, setComposerHidden] = React.useState(false);
   const directSelection = shouldSelectCodeText(feature, readOnly);
+  const showAgentCards = feature === 'code' && Platform.OS === 'ios' && !Platform.isPad;
   const composerHidden = !wide && hideComposer && !(directSelection && voice?.open);
   const draggedTranscript = React.useRef(false);
   const showComposer = React.useCallback(() => {
@@ -1321,10 +1330,10 @@ export function ChatSurface({
     setEndInView(true);
   }
 
-  const transcript = React.useMemo(
-    () => perf.time('transcript.build', () => transcriptMessages(messages)),
-    [messages]
-  );
+  const transcript = React.useMemo(() => perf.time('transcript.build', () => {
+    const rows = transcriptMessages(messages);
+    return showAgentCards ? distinctAgentReports(rows) : rows;
+  }), [messages, showAgentCards]);
   // The stutter meter (#504): what this chat holds, how often it redraws, and JS frame time
   // while it is on screen.
   React.useEffect(() => {
@@ -1557,7 +1566,8 @@ export function ChatSurface({
                   <NoticeRow key={m.id} text={m.text} />
                 ) : m.role === 'user' || m.linkedAgentReply ? (
                   <UserBubble attachmentMessage={m} key={m.id} text={m.text} images={m.images} scheme={scheme} handoff={m.agentHandoff}
-                    directSelection={directSelection} replyId={replyId(m)} replyToMessage={replyToMessage} openReplySource={codeReply ? openReplySource : undefined} />
+                    directSelection={directSelection} showAgentCards={showAgentCards} replyId={replyId(m)} replyToMessage={replyToMessage}
+                    openReplySource={codeReply ? openReplySource : undefined} />
                 ) : (
                   <VStack key={m.id} alignment="leading" spacing={12} modifiers={[fullWidthLeading]}>
                     <LucidBubble msg={m} dark={dark} onResend={onResend} onReview={onReview} directSelection={directSelection} replyId={replyId(m)} replyToMessage={replyToMessage} />

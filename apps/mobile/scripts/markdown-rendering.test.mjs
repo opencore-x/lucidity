@@ -27,9 +27,16 @@ const stubs = {
       }
       return 'SelectableText';
     };`,
-  '@expo/ui/swift-ui': `export const Text='Text', VStack='VStack', HStack='HStack', Divider='Divider', ScrollView='ScrollView';`,
-  '@/lib/ui/modifiers': ['font', 'foregroundStyle', 'background', 'cornerRadius', 'padding', 'frame', 'fixedSize', 'multilineTextAlignment']
-    .map(name => `export const ${name}=value=>({name:'${name}',value});`).join('\n'),
+  '@expo/ui/swift-ui': `export const Text='Text', VStack='VStack', HStack='HStack', Divider='Divider', ScrollView='ScrollView',
+    Button='Button', RNHostView='RNHostView';`,
+  '@/lib/ui/modifiers': ['font', 'foregroundStyle', 'background', 'cornerRadius', 'padding', 'frame', 'fixedSize', 'multilineTextAlignment',
+    'strokeBorder', 'accessibilityHidden', 'accessibilityValue', 'buttonStyle', 'disabled', 'contentShape', 'lineLimit', 'onGeometryChange', 'opacity']
+    .map(name => `export const ${name}=value=>({name:'${name}',value});`).join('\n') + '\nexport const shapes={rectangle:()=>null};',
+  'expo-router': `export const useRouter=()=>({push(){}});`,
+  'lucide-react-native': `export const Bot='Bot';`,
+  './Monogram': `export const Monogram='Monogram';`,
+  '@/hooks/useMessageTime': `export const useMessageTime=()=>0x019000000000 + 120000;`,
+  '@/hooks/useColorScheme': `export const useColorScheme=()=>({colorScheme:'dark'});`,
   'expo-constants': `export default {expoConfig:{scheme:'lucidity'}};`,
   '@/lib/recallSources': `export const recallMarkdown=content=>content;`,
   '@/lib/theme': `export const COLORS={dark:{foreground:'#eee',mutedForeground:'#aaa'},light:{foreground:'#111',mutedForeground:'#666'}};`,
@@ -40,7 +47,8 @@ async function renderer(platform, { isPad = false, keyboard = { supportsCodeText
   const result = await build({
     stdin: { contents: `export { MarkdownView } from '${file}';
       export { shouldSelectCodeText } from '../components/native/CodeSelectableText';
-      ${platform === 'ios' ? "export { CodeSelectionContext } from '../components/native/CodeSelectableText';" : ''}`,
+      ${platform === 'ios' ? `export { CodeSelectionContext } from '../components/native/CodeSelectableText';
+        export { CodeAgentCard } from '../components/native/CodeAgentCard';` : ''}`,
       resolveDir: fileURLToPath(new URL('.', import.meta.url)) },
     bundle: true, write: false,
     platform: 'node', format: 'cjs', external: ['react', 'react/jsx-runtime'],
@@ -75,6 +83,62 @@ test('native text selection is scoped to supported writable iPhone Code chats', 
     assert.equal(shouldSelectCodeText('code', false), false);
   }
 });
+test('iPhone agent report card shows its robot, outcome, time and formatted collapsed and expanded content', async t => {
+  const { CodeAgentCard } = await renderer('ios');
+  const first = '**Ready** for [PR #857](https://example.org/pull/857) at `abc123`.';
+  const last = 'End of the worker report.';
+  const body = [first, ...Array.from({ length: 10 }, (_, i) => `Check ${i + 1} passed.`), last].join('\n\n');
+  let root;
+  await act(() => { root = create(React.createElement(CodeAgentCard, { scheme: 'dark', selectable: true,
+    message: { requestId: '01900000-0000-7000-8000-000000000007' },
+    content: { body, label: 'Release review · Reply received' },
+  })); });
+  t.after(() => act(() => root.unmount()));
+  assert.equal(root.root.findAllByType('Bot').length, 1);
+  assert.equal(root.root.findAllByType('Text')[0].props.children, 'Release review · Reply received · 2 min ago');
+  const preview = root.root.findAllByType('Text').find(node => node.props.markdownEnabled);
+  assert.ok(preview.props.children.startsWith(first));
+  assert.equal(preview.props.modifiers.find(modifier => modifier.name === 'lineLimit').value, 10);
+  const disclosure = () => root.root.findByType('Button');
+  assert.equal(disclosure().findByType('Text').props.children, 'Read more');
+  await act(() => disclosure().props.onPress());
+  const selectable = root.root.findByType('SelectableText');
+  assert.ok(selectable.props.text.startsWith(first) && selectable.props.text.endsWith(last));
+  assert.equal(selectable.props.markdown, true);
+  assert.equal(selectable.props.allowsReply, false, 'display-only reports do not acquire a reply target');
+  assert.equal(disclosure().findByType('Text').props.children, 'Show less');
+  await act(() => disclosure().props.onPress());
+  assert.equal(root.root.findAllByType('SelectableText').length, 0);
+});
+
+test('short agent handoff uses the selectable Markdown body when supported and keeps identity on a legacy binary', async t => {
+  const message = { agentHandoff: { sender: 'Review', message: '**Check** `abc123`.' } };
+  const body = message.agentHandoff.message;
+  for (const keyboard of [{ supportsCodeTextSelection: true }, {}]) {
+    const { CodeAgentCard, shouldSelectCodeText } = await renderer('ios', { keyboard });
+    const replies = [];
+    const selectable = shouldSelectCodeText('code', false);
+    let root;
+    await act(() => { root = create(React.createElement(CodeAgentCard, { scheme: 'light', selectable, message,
+      content: { body }, onSelectionReply: selection => replies.push(selection),
+    })); });
+    t.after(() => act(() => root.unmount()));
+    const measurements = root.root.findAllByType('Text').filter(node => node.props.markdownEnabled);
+    await act(() => measurements.forEach(node => node.props.modifiers.find(modifier => modifier.name === 'onGeometryChange').value({ height: 22 })));
+    assert.equal(root.root.findAllByType('Text')[0].props.children, 'Agent · Review');
+    assert.equal(root.root.findAllByType('Button').length, 0);
+    if (selectable) {
+      const native = root.root.findByType('SelectableText');
+      assert.equal(native.props.allowsReply, true);
+      await act(() => native.props.onSelectionReply({ nativeEvent: { text: 'Check' } }));
+      assert.deepEqual(replies, ['Check']);
+    } else {
+      assert.equal(root.root.findAllByType('SelectableText').length, 0);
+      assert.equal(root.root.findAllByType('Text').filter(node => node.props.markdownEnabled && node.props.children === body).length, 3);
+    }
+  }
+});
+
 for (const platform of ['ios', 'android']) {
   const { MarkdownView, CodeSelectionContext } = await renderer(platform);
   async function mount(t, value, dark = false) {

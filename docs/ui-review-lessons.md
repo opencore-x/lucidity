@@ -114,6 +114,13 @@ retain the full text for copying. Use the durable request creation time for rela
 timestamps so reconnecting does not make an old message appear new. Legacy linked
 replies can lack trusted sender metadata; do not reconstruct identity from their prose.
 
+In iPhone Code, render the worker's report body with the transcript Markdown renderer
+and keep the sender, outcome, and time above the disclosure. Compact a generated
+continuation only when its saved provenance and envelope agree. Keep a person's
+actual next action visible. When a receipt is replayed, fold it in the transcript
+only if its handoff ID and payload match. Independent requests can return identical
+text.
+
 ## Match parsed Markdown blocks to native renderers
 
 The 11 November mobile report showed an entire table missing between two visible
