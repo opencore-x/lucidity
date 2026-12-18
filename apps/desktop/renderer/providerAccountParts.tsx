@@ -12,7 +12,7 @@ export function maskEmails(value: string) {
 
 /** The computer's own login has no name of its own, so it reads as the first account of its kind. */
 export function accountLabel(account: ProviderAccount) {
-  return account.source === 'current' && account.label === 'Current computer account' ? `${providerNames[account.provider]} account 1` : maskEmails(account.label);
+  return account.source === 'current' && account.label === 'Current computer account' ? 'Personal' : maskEmails(account.label);
 }
 
 export function accountSource(account: ProviderAccount, computerName: string) {
@@ -30,7 +30,7 @@ export function signInState(account: ProviderAccount, signingIn: boolean, now = 
   if (signingIn) return { tone: 'waiting', title: 'Signing in…' };
   if (account.status === 'sign-in-needed') {
     if (hasToken(account)) return { tone: 'needed', title: 'Token rejected', detail: 'Replace it or sign in again' };
-    return { tone: 'needed', title: account.identity ? 'Sign-in needed' : 'Signed out' };
+    return { tone: 'needed', title: 'Signed out' };
   }
   if (account.status === 'unknown') return { tone: 'unknown', title: 'Status unavailable' };
   if (account.provider !== 'claude') return { tone: 'ok', title: 'Signed in' };
@@ -72,7 +72,7 @@ export const activityText = (command: { action: string; method?: string }) => ({
   login: command.method === 'token' ? 'Starting claude setup-token…' : 'Starting sign-in…',
   loginCli: 'Starting codex login…',
   check: 'Checking sign-in…', add: 'Adding the account…', remove: 'Disconnecting the account…', rename: 'Saving the name…',
-  route: 'Saving…', clearToken: 'Removing the token…', cancel: 'Cancelling…',
+  route: 'Saving…', routeExclusive: 'Saving exclusive assignment…', clearToken: 'Removing the token…', cancel: 'Cancelling…',
 } as Record<string, string>)[command.action];
 
 export const relayTokenMessage = 'Your relay does not support one-year tokens yet. It needs an update first. Browser sign-in still works.';
