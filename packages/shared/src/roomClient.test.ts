@@ -19,7 +19,12 @@ class Socket implements ClientSocket {
 test('automatic attention keeps reads, live turns and outstanding requests on the same socket', async t => {
   const socket = new Socket(); let connections = 0;
   const client = new RoomClient({ url: 'ws://fixture', deviceId: 'mac', automaticControl: true,
-    socket: url => { connections++; assert.equal(new URL(url).searchParams.get('control'), 'automatic'); return socket; }, requestId: () => id });
+    socket: url => {
+      connections++;
+      assert.equal(new URL(url).searchParams.get('control'), 'automatic');
+      assert.equal(new URL(url).searchParams.get('features'), 'expanded');
+      return socket;
+    }, requestId: () => id });
   t.after(() => client.close());
   client.activity('background'); client.start(); socket.onopen?.({});
   const features = [...Array.from({ length: 256 }, (_, i) => `future-${i}`), 'repos', 'code'];

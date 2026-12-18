@@ -252,6 +252,7 @@ export class RoomClient {
     if (this.options.deviceProfile?.localComputerId)
       url.searchParams.set('localComputerId', this.options.deviceProfile.localComputerId);
     url.searchParams.set('observe', '1');
+    url.searchParams.set('features', 'expanded');
     if (this.options.explicitControl) url.searchParams.set('control', 'explicit');
     if (this.options.automaticControl) url.searchParams.set('control', 'automatic');
     url.searchParams.delete('takeover');

@@ -5,12 +5,10 @@ import { CodingProgressAlerts } from './codingProgressAlerts.js';
 import type { Context } from 'hono';
 import type { WSContext, UpgradeWebSocket } from 'hono/ws';
 import type { WebSocket as NodeWebSocket } from 'ws';
-import { z } from 'zod';
 import { RoomRegistry, type Role, type RoomStats } from './registry.js';
 import { observerMaySend } from './observerRequests.js';
 import {
   ComputerHelloSchema,
-  ComputerRuntimeSchema,
   DeviceActivitySchema,
   HarnessRequestSchema,
   ControlDeviceProfileSchema,
@@ -28,19 +26,25 @@ import { closeUpdateAccountConnections, closeUpdateConnections, sweepUpdateConne
 import { computerSetupChanging, computerSetupEpoch } from './computerSetupGate.js';
 import type { HostPrincipal } from '../lib/computerHostAuth.js';
 
-// Published clients reject a presence with more than 64 features. Accept the
-// larger daemon announcement and retain the pre-0.16 capabilities first.
-const RelayComputerHelloSchema = ComputerHelloSchema.extend({
-  runtime: ComputerRuntimeSchema.extend({ features: z.array(z.string().max(80)).max(128) }),
-});
-const legacyFeatureLimit = 64;
-const recentFeatures = new Set(['account-usage', 'attachment-peer', 'desktop-navigation']);
+// LUCI-622: freeze the pre-0.16 set so new flags, even when prepended,
+// cannot evict a feature used by a supported desktop or mobile build.
+const legacyFeatures = new Set([
+  'ask', 'file-upload', 'image-uploads', 'chat-attachments', 'video-upload', 'project-plan', 'day-plan',
+  'briefing', 'journal', 'repos', 'prs', 'pull', 'cancel', 'turn-queue', 'ask-models', 'queue-control',
+  'queue-draft', 'queue-status', 'queue-pause', 'queue-batch', 'repository-requests',
+  'repository-request-images', 'durable-delivery', 'provider-handoff', 'provider-fallback',
+  'model-loadouts', 'incident', 'voice-diag', 'transcribe', 'voice-capture', 'voice-capture-status',
+  'models', 'provider-accounts', 'usage', 'commands', 'mcp-status', 'permission', 'steer',
+  'steer-images', 'steer-unavailable-receipt', 'code', 'file-attachments', 'pasted-text-previews',
+  'coding-activity', 'progress-check', 'message-replies', 'workspaces', 'checkout-history',
+  'repo-settings', 'worktree-delete', 'workspace-models', 'workspace-io', 'workspace-folders',
+  'image-preview', 'shell-commands', 'shell-receipts', 'recall', 'clone', 'clone-repository',
+  'attention', 'getConfig', 'getAutomations', 'automation', 'setConfig',
+]);
 
-function clientRuntime(runtime: ComputerRuntime): ComputerRuntime {
-  if (runtime.features.length <= legacyFeatureLimit) return runtime;
-  const existing = runtime.features.filter(feature => !recentFeatures.has(feature));
-  const recent = runtime.features.filter(feature => recentFeatures.has(feature));
-  return { ...runtime, features: [...existing, ...recent].slice(0, legacyFeatureLimit) };
+function legacyRuntime(runtime: ComputerRuntime): ComputerRuntime {
+  if (runtime.features.length <= 64) return runtime;
+  return { ...runtime, features: runtime.features.filter(feature => legacyFeatures.has(feature)) };
 }
 
 /**
@@ -217,6 +221,7 @@ export function createRoomHandler(
   const canRoute = (userId: string, computerId: unknown) =>
     typeof computerId === 'string' && computerId === runtimeComputers.get(userId) &&
     !!registry.peer(userId, 'daemon') && !computerSetupChanging(userId);
+  const expanded = new WeakSet<object>();
   const presenceReads = new Map<string, symbol>();
   const pushPresence = async (userId: string) => {
     if (!registry.phones(userId).length || computerSetupChanging(userId)) return;
@@ -260,6 +265,8 @@ export function createRoomHandler(
     presenceReads.delete(userId);
     if (!phones.length || computerSetupChanging(userId)) return;
     const { daemonConnected, machine } = registry.presence(userId);
+    const runtime = daemonConnected ? runtimes.get(userId) : undefined;
+    const legacy = runtime ? legacyRuntime(runtime) : null;
     for (const phone of phones) {
       try {
         phone.send(
@@ -271,7 +278,7 @@ export function createRoomHandler(
             ...registry.controlPresence(userId, phone),
             ...(savedDevices ? { devices: [...new Map([...registry.controlPresence(userId, phone).devices, ...savedDevices].map(device => [device.id, device])).values()].slice(0, 32) } : {}),
             computer,
-            runtime: daemonConnected ? (runtimes.get(userId) ?? null) : null,
+            runtime: expanded.has(phone) ? runtime ?? null : legacy,
             relay: relayCapabilities,
           }),
         );
@@ -367,7 +374,7 @@ export function createRoomHandler(
           } else await computers.observe(userId, current.id, current.name);
           if (registry.peer(userId, 'daemon') !== joined) return;
           if (runtime) {
-            runtimes.set(userId, clientRuntime(runtime));
+            runtimes.set(userId, runtime);
             runtimeComputers.set(userId, current.id);
           }
           // Reading the roster is independent of acknowledging registration.
@@ -441,6 +448,7 @@ export function createRoomHandler(
         // that carries the full answer — then live forwarding resumes. The phone
         // drops anything it already processed by `seq`, so replay can't double text.
         if (role === 'phone') {
+          if (c.req.query('features') === 'expanded') expanded.add(ws);
           ws.send(
             JSON.stringify({
               type: 'presence',
@@ -509,9 +517,12 @@ export function createRoomHandler(
           } catch { /* Malformed requests are handled by the ordinary protocol path. */ }
         }
         // Reserved server control frames never pass between phones and computers.
+        // Allow for JSON escaping and delimiters across the full shared
+        // feature and permission budgets without parsing large user payloads.
+        const controlLimit = role === 'daemon' ? 256 * 1024 : 32_768;
         const controlText = typeof data === 'string' ? data
-          : data.byteLength < 32_768 ? new TextDecoder().decode(data) : '';
-        if (controlText.length < 32_768) {
+          : data.byteLength < controlLimit ? new TextDecoder().decode(data) : '';
+        if (controlText.length < controlLimit) {
           try {
             const frame = JSON.parse(controlText);
             if (frame?.type === 'client_hello') {
@@ -537,7 +548,7 @@ export function createRoomHandler(
             }
             if (frame?.type === 'computer_hello') {
               if (role !== 'daemon') return;
-              const hello = RelayComputerHelloSchema.safeParse(frame);
+              const hello = ComputerHelloSchema.safeParse(frame);
               if (!hello.success) {
                 refuseSocket(ws, 4400, 'Incompatible computer registration');
                 return;

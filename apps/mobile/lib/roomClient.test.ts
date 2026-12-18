@@ -176,6 +176,7 @@ test('the AI handshake carries the same immutable release identity used by updat
   assert.equal(url.protocol, 'wss:');
   assert.equal(url.searchParams.get('device'), 'iphone');
   assert.equal(url.searchParams.get('control'), 'automatic');
+  assert.equal(url.searchParams.get('features'), 'expanded');
   assert.equal(url.searchParams.get('release'), 'ios-build-42');
   assert.equal(new URL(roomWsUrl('https://example.com', 'dev', null)).searchParams.has('release'), false);
 });
