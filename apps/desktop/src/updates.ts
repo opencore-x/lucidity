@@ -5,6 +5,7 @@ import { UpdatePhoneStateSchema, updateControlUrl, type UpdatePhoneState, type D
  * It can report this immutable build ID, never choose a release or publish status. */
 export class DesktopUpdates {
   state: UpdatePhoneState | null = null;
+  signInRequired = false;
   private socket?: WebSocket;
   private closed = false;
   private attempts = 0;
@@ -64,24 +65,28 @@ export class DesktopUpdates {
           clearTimeout(this.deadline); this.options.changed();
         } catch { /* Invalid frames cannot authorize this build. */ }
       });
-      socket.on('close', (code) => { if (current()) this.reconnect([4400, 4401, 4403].includes(code)); });
+      socket.on('close', (code) => {
+        if (!current()) return;
+        this.signInRequired = code === 4401 || code === 4403;
+        this.reconnect(code === 4400 || this.signInRequired);
+      });
       socket.on('error', () => { if (current()) this.reconnect(); });
     } catch { this.reconnect(); }
   }
 }
 
 export function desktopCompatibility(managed: boolean, release: string | undefined, computerId: string | undefined,
-  protocol: number | undefined, state: UpdatePhoneState | null): { ready: boolean; message?: string } {
+  protocol: number | undefined, state: UpdatePhoneState | null): { ready: boolean; phase?: 'checking' | 'updating' | 'blocked'; message?: string } {
   if (!managed) return { ready: true };
-  if (!release) return { ready: false, message: 'This development build has no published compatibility record. Use a supported Lucidity Build release.' };
+  if (!release) return { ready: false, phase: 'blocked', message: 'This development build has no published compatibility record. Use a supported Lucidity Build release.' };
   if (!state?.connected || !computerId || state.computerId !== computerId || !state.status || !state.device)
-    return { ready: false, message: 'Checking compatibility with your paired computer…' };
+    return { ready: false, phase: 'checking', message: 'Checking compatibility with your paired computer…' };
   const device = state.device;
-  if (device.releaseId !== release) return { ready: false, message: 'Checking this version of Lucidity Build…' };
-  if (device.state === 'unknown_release') return { ready: false, message: 'This version of Lucidity Build is not in the computer’s signed release catalog.' };
-  if (device.state === 'update_app') return { ready: false, message: 'Update Lucidity Build on this device to continue.' };
+  if (device.releaseId !== release) return { ready: false, phase: 'checking', message: 'Checking this version of Lucidity Build…' };
+  if (device.state === 'unknown_release') return { ready: false, phase: 'blocked', message: 'This version of Lucidity Build is not in the computer’s signed release catalog.' };
+  if (device.state === 'update_app') return { ready: false, phase: 'blocked', message: 'Update Lucidity Build on this device to continue.' };
   if (device.state === 'update_computer' || ['waiting_for_work', 'restarting', 'verifying'].includes(state.status.phase))
-    return { ready: false, message: 'Your paired computer is updating. Existing work stays on that computer.' };
+    return { ready: false, phase: 'updating', message: 'Your paired computer is updating. Existing work stays on that computer.' };
   return device.state === 'ready' && device.protocol === protocol ? { ready: true }
-    : { ready: false, message: 'This version of Lucidity Build and your computer do not support the same protocol.' };
+    : { ready: false, phase: 'blocked', message: 'This version of Lucidity Build and your computer do not support the same protocol.' };
 }

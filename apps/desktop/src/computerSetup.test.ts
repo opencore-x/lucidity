@@ -6,18 +6,18 @@ import type { LocalIdentity } from './localPairing.js';
 
 const first = '2026-12-16T10:00:00.000Z', next = '2026-12-17T10:00:00.000Z';
 const code = 'B'.repeat(24);
-function fixture(initial: string | null = 'old') {
+function fixture(initial: string | null = 'old', slow = false) {
   const host = (id: string | null, pairedAt = first) => id ? { id, name: 'PC', pairedAt, lastSeenAt: pairedAt } : null;
   const view: ConnectionView = { auth: 'signed-in', connected: true, account: { id: 'a', name: 'A', email: 'a@example.com' },
     presence: { type: 'presence', daemonConnected: false, computer: host(initial) } };
   const state = {
     credential: 'desktop', remote: host(initial), local: {} as LocalIdentity,
     activeWork: false, drop: false, approved: false, owner: 'a', prepared: true, target: 'new',
-    afterBegin: () => {}, afterApproval: () => {}, attempt: 0, offline: false,
+    afterBegin: () => {}, afterApproval: () => {}, attempt: 0, offline: false, httpStatus: 200, startFailed: false,
   };
   const events: string[] = [];
   const controller = new ComputerSetup({
-    readyTimeoutMs: 0, apiUrl: 'https://api.example.com', credential: () => state.credential, view: () => view,
+    readyTimeoutMs: slow ? undefined : 0, apiUrl: 'https://api.example.com', credential: () => state.credential, view: () => view,
     local: { identity: async () => state.local, pendingOwner: async c => c === code && state.approved ? state.owner : undefined,
       approvedPending: async (user, id) => state.approved && user === state.owner && id === state.target ? code : undefined },
     refresh: async () => { events.push('refresh'); },
@@ -33,15 +33,20 @@ function fixture(initial: string | null = 'old') {
             return { code };
           }
           if (route === 'poll') return { status: state.approved ? 'approved' : 'pending' };
-          if (route === 'finish') state.local = { id: state.target, owner: state.owner };
+          if (route === 'finish') {
+            state.local = { id: state.target, owner: state.owner };
+            state.approved = false;
+          }
           if (route === 'start-background') {
             view.presence!.computer = state.remote;
+            if (state.startFailed) throw Error('private installer path');
             view.presence!.daemonConnected = !state.offline;
           }
           return { ok: true };
         });
       } },
     fetch: async (url, options) => {
+      if (state.httpStatus !== 200) return new Response('private proxy details', { status: state.httpStatus });
       const path = new URL(String(url)).pathname;
       assert.equal(new Headers(options?.headers).get('Authorization'), 'Bearer desktop');
       assert.equal(options?.redirect, 'error');
@@ -173,4 +178,71 @@ test('a refreshed status cannot authorize a confirmation opened before a same-ID
     assert.equal((await change(disconnect)).status, 'changed');
     assert.equal(state.attempt, 0);
   }
+});
+
+test('fresh account waits past 51s for managed startup and the matching compatibility confirmation', async t => {
+  t.mock.timers.enable({ apis: ['Date', 'setTimeout'] });
+  const { controller, state, view, events } = fixture(null, true);
+  state.offline = true;
+  assert.equal((await controller.info()).computerId, undefined);
+  const starting = controller.start();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(events.at(-1), 'start-background');
+  const advance = async (ms: number) => {
+    t.mock.timers.tick(ms);
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal((await controller.info()).status, 'preparing');
+    assert.equal(events.includes('refresh'), false);
+  };
+  await advance(51_000);
+  view.presence!.daemonConnected = true;
+  view.workReady = false;
+  view.compatibility = 'checking';
+  await advance(5_000);
+  view.workReady = true;
+  t.mock.timers.tick(500);
+  assert.equal((await starting).message, undefined);
+  assert.equal((await controller.info()).status, 'connected');
+  assert.deepEqual(events, ['prepare', 'begin', 'poll', 'switch', 'finish', 'start-background', 'refresh']);
+});
+
+test('a bounded first launch can retry the saved installation without a second pairing write', async t => {
+  t.mock.timers.enable({ apis: ['Date', 'setTimeout'] });
+  const { controller, state, events } = fixture(null, true);
+  state.offline = true;
+  const starting = controller.start();
+  await new Promise(resolve => setImmediate(resolve));
+  t.mock.timers.tick(120_000);
+  assert.match((await starting).message!, /pairing is saved/);
+  state.offline = false;
+  await controller.start();
+  assert.equal((await controller.info()).status, 'connected');
+  assert.equal(state.attempt, 1);
+  assert.deepEqual(events.slice(-3), ['prepare', 'start-background', 'refresh']);
+});
+
+test('setup distinguishes sign-in, initialization, compatibility and network failures without leaking diagnostics', async () => {
+  for (const status of [401, 403, 503]) {
+    const { controller, state } = fixture(null);
+    state.httpStatus = status;
+    assert.match((await controller.start()).message!, status === 503 ? /connection/ : /Sign in again/);
+    assert.equal(state.attempt, 0);
+  }
+  const fresh = fixture(null);
+  fresh.state.prepared = false;
+  assert.match((await fresh.controller.start()).message!, /local installer/);
+  fresh.state.prepared = true;
+  fresh.state.startFailed = true;
+  assert.match((await fresh.controller.start()).message!, /background service/);
+  fresh.state.startFailed = false;
+  fresh.view.workReady = false;
+  fresh.view.compatibility = 'checking';
+  assert.match((await fresh.controller.start()).message!, /verify compatibility/);
+  fresh.view.compatibility = 'blocked';
+  fresh.view.message = 'Update Lucidity Build on this device to continue.';
+  assert.equal((await fresh.controller.start()).message, fresh.view.message);
+  fresh.view.signInRequired = true;
+  assert.match((await fresh.controller.start()).message!, /Sign in again/);
+  assert.equal(fresh.state.attempt, 1);
+  assert.equal(fresh.events.includes('refresh'), false);
 });
