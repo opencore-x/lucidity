@@ -25,6 +25,12 @@ export class RepositoryPolicy {
     return origin;
   }
 
+  scratch(path: string) {
+    if (this.active() && this.accounts.repository(path))
+      throw new AccountPolicyError('This automation needs a scratch directory outside a Git repository.');
+    return undefined;
+  }
+
   transfer(source: Route & { path: string }, target: Route & { path: string }) {
     const from = this.origin(source.path, source);
     const to = this.origin(target.path, target);
