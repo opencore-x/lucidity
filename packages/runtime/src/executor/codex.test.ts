@@ -567,6 +567,7 @@ test('Codex discovery preserves recommendations across all catalog pages without
         {
           model: params.cursor ? 'new-model' : 'old-model',
           displayName: 'Discovered',
+          serviceTiers: params.cursor ? [{ id: 'priority', name: 'Fast' }] : [{ id: 'ultrafast', name: 'Ultrafast' }],
           description: 'From provider',
           isDefault: Boolean(params.cursor),
           defaultReasoningEffort: 'low',
@@ -581,6 +582,8 @@ test('Codex discovery preserves recommendations across all catalog pages without
     connect: () => connection,
   }).models();
   assert.deepEqual(cursors, [null, 'page2']);
+  assert.equal(models[0]?.supportsFastMode, undefined);
+  assert.equal(models[1]?.supportsFastMode, true);
   assert.equal(models[0]?.upgrade, 'new-model');
   assert.equal(models[1]?.isDefault, true);
   assert.equal(models[1]?.defaultEffort, 'low');
@@ -1375,4 +1378,32 @@ test('a workspace display name cannot authorize inspection, MCP startup or a liv
   assert.equal((await recovery.inspect({ sessionId: 's', turnId: 't' }, { assertCodexIdentity })).status, 'unknown');
   await assert.rejects(recovery.mcpStatus({ assertCodexIdentity }), /Wrong workspace/);
   assert.deepEqual(missing.calls.map(c => c.method), ['initialize', 'account/read', 'initialize', 'account/read']);
+});
+
+test('Codex validates Fast on the retained connection and sets only the requested turn tier', async () => {
+  let tier = 'priority';
+  class TieredCodex extends RetainedCodex {
+    override async request<T>(method: string, params: any): Promise<T> {
+      if (method === 'model/list')
+        return { data: [{ model: 'fixture', serviceTiers: [{ id: tier }] }], nextCursor: null } as T;
+      return super.request<T>(method, params);
+    }
+  }
+  const rpc = new TieredCodex();
+  const executor = new CodexExecutor({ connect: () => rpc });
+  const input = { model: 'fixture', userPrompt: 'work', cwd: '/fixture' };
+  const fastMode = { provider: 'codex', model: 'fixture' } as const;
+  try {
+    const { sessionId: resume } = await executor.run(input);
+    await executor.run({ ...input, resume, fastMode });
+    await executor.run({ ...input, resume });
+    tier = 'ultrafast';
+    await assert.rejects(executor.run({ ...input, resume, fastMode }), /Fast mode/);
+    await assert.rejects(executor.run({ ...input, resume, fastMode, model: 'other' }), /Fast mode/);
+    await assert.rejects(executor.run({ ...input, resume, fastMode, userPrompt: '/review' }), /Fast mode/);
+    const starts = rpc.calls.filter(call => call.method === 'turn/start');
+    assert.deepEqual(starts.map(call => call.params.serviceTierForTurn), [undefined, 'priority', undefined]);
+    assert.equal(rpc.calls.filter(call => call.method === 'initialize').length, 1);
+    assert.ok(rpc.calls.every(call => !call.params || !('serviceTier' in call.params)));
+  } finally { await executor.dispose(); }
 });
