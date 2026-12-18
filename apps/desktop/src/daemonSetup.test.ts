@@ -9,6 +9,8 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { create } from 'tar';
 import { setupArchiveName } from './daemonSetupArchive.js';
+import { ComputerSetup } from './computerSetup.js';
+import { LocalPairing } from './localPairing.js';
 import { DesktopDaemonSetup } from './daemonSetup.js';
 import type { ConnectionView } from './protocol.js';
 import type { ComputerPresence } from '@lucidity/shared';
@@ -208,7 +210,7 @@ test('payload rejects traversal, credentials and symbolic links', async t => {
   await assert.rejects(verifier.verifyPayload(), /verification failed/);
 });
 
-async function appFixture(t: TestContext, options: { handoff?: string } = {}) {
+async function appFixture(t: TestContext, options: { handoff?: string; onCall?: (route: string) => Promise<void> } = {}) {
   const f = await fixture(t);
   const origin = 'http://127.0.0.1:45678', token = 'a'.repeat(64);
   const calls: string[] = [], children: { args: string[]; child: EventEmitter & { stdout: PassThrough; killed: number } }[] = [];
@@ -230,6 +232,8 @@ async function appFixture(t: TestContext, options: { handoff?: string } = {}) {
       assert.equal(headers.get('X-Setup-Token'), token);
       const route = String(url).slice(origin.length + 5);
       calls.push(route);
+      await options.onCall?.(route);
+      if (route === 'poll') return Response.json({ status: 'pending' });
       if (route === 'state') return Response.json({ existing: false });
       if (route === 'begin') return Response.json({ code: 'C0FFEE00C0FFEE00C0FFEE00' });
       if (route === 'start-background') setTimeout(() => children.at(-1)!.child.emit('exit', 0), 5);
@@ -261,4 +265,52 @@ test('setup rejects a forged handoff before any request', async t => {
   await assert.rejects(f.setup.withSession(call => call('state')));
   assert.equal(f.children[0]!.child.killed, 1);
   assert.deepEqual(f.calls, []);
+});
+
+test('fresh account expands the sealed fixture, pairs once and verifies the installed local identity', async t => {
+  const directory = await mkdtemp(path.join(tmpdir(), 'fresh-account-'));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const id = '01900000-0000-7000-8000-000000000001', pairedAt = '2026-12-18T10:00:00.000Z';
+  const apiUrl = 'https://fixture.test', key = 'luc_fixture', code = 'C0FFEE00C0FFEE00C0FFEE00';
+  const view: ConnectionView = { auth: 'signed-in', account: { id: 'fresh', name: 'Fixture', email: 'fresh@fixture.test' },
+    connected: true, presence: { type: 'presence', daemonConnected: false, computer: null } };
+  let approved = false;
+  const f = await appFixture(t, { async onCall(route) {
+    if (route === 'begin') {
+      await writeFile(path.join(directory, 'computer-id'), id);
+      await writeFile(path.join(directory, 'setup-pending.json'), JSON.stringify({ key, apiUrl, code, setup: { accountId: 'fresh', computerId: id } }));
+    }
+    if (route === 'finish') {
+      assert.equal(approved, true);
+      await writeFile(path.join(directory, 'config.json'), JSON.stringify({ apiKey: key, apiUrl }));
+      await rm(path.join(directory, 'setup-pending.json'));
+    }
+    if (route === 'start-background') {
+      view.presence!.computer = { id, pairedAt, name: 'Fixture', lastSeenAt: pairedAt };
+      view.presence!.daemonConnected = true;
+      view.workReady = true;
+    }
+  } });
+  const local = new LocalPairing(directory, apiUrl, async (_, init) => {
+    assert.equal(new Headers(init?.headers).get('Authorization'), 'Bearer ' + key);
+    return Response.json({ id: approved ? 'fresh' : 'unapproved' });
+  });
+  const controller = new ComputerSetup({ apiUrl, setup: f.setup, view: () => view, credential: () => 'fixture',
+    local, refresh: async () => { view.localComputerId = (await local.identity()).id; }, readyTimeoutMs: 0,
+    fetch: async (url, init) => {
+      if (init?.method === 'POST') {
+        assert.equal(approved, false);
+        assert.equal(String(url), apiUrl + '/api/computer-setup/switch');
+        assert.deepEqual(JSON.parse(String(init.body)), { expectedComputerId: null, code });
+        approved = true;
+      }
+      return Response.json(approved ? { computerId: id, pairedAt } : {});
+    } });
+  assert.equal((await controller.info()).verifiedLocal, false);
+  await assert.rejects(stat(f.retained), { code: 'ENOENT' });
+  assert.equal((await controller.start()).message, undefined);
+  assert.equal((await controller.info()).status, 'connected');
+  assert.equal(view.localComputerId, id);
+  assert.equal(f.children.length, 1);
+  assert.deepEqual(f.calls, ['begin', 'poll', 'finish', 'start-background']);
 });

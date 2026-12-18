@@ -16,6 +16,8 @@ export interface ConnectionView {
   approvalCode?: string;
   connected: boolean;
   workReady?: boolean;
+  compatibility?: 'checking' | 'updating' | 'blocked';
+  signInRequired?: boolean;
   presence: ComputerPresence | null;
   localComputerId?: string;
   message?: string;

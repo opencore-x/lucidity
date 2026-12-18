@@ -11,6 +11,9 @@ async function until(condition: () => boolean) {
   assert.fail('Update fixture did not reach the expected state');
 }
 test('compatibility needs the exact paired computer, published build and protocol', () => {
+  assert.equal(desktopCompatibility(true, 'macos-build', 'host', 1, null).phase, 'checking');
+  assert.equal(desktopCompatibility(true, 'macos-build', 'host', 2, ready).phase, 'blocked');
+  assert.equal(desktopCompatibility(true, 'macos-build', 'host', 1, { ...ready, status: { ...ready.status!, phase: 'verifying' } }).phase, 'updating');
   assert.equal(desktopCompatibility(false, undefined, undefined, undefined, null).ready, true);
   assert.equal(desktopCompatibility(true, undefined, 'host', 1, ready).ready, false);
   assert.equal(desktopCompatibility(true, 'macos-build', 'other', 1, ready).ready, false);
@@ -46,6 +49,7 @@ test('update transport reconnects with only its build identity and clears stale 
     for (const socket of server.clients) socket.close(4401, 'Credential revoked');
     await until(() => client.state === null); await new Promise((resolve) => setTimeout(resolve, 30));
     assert.equal(connections, 2);
+    assert.equal(client.signInRequired, true);
   } finally { client.close(); for (const socket of server.clients) socket.terminate(); await new Promise<void>((resolve) => server.close(() => resolve())); }
 });
 

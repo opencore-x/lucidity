@@ -1,7 +1,7 @@
 import { hostname } from 'node:os';
 import { z } from 'zod';
 import type { ConnectionView } from './protocol.js';
-import type { DesktopDaemonSetup, SetupCall } from './daemonSetup.js';
+import type { DaemonSetupState, DesktopDaemonSetup, SetupCall } from './daemonSetup.js';
 import type { LocalIdentity, LocalPairing } from './localPairing.js';
 
 const pairing = z.object({
@@ -80,11 +80,11 @@ export class ComputerSetup {
       body: action ? JSON.stringify(body) : undefined,
     });
     this.session(session);
+    if (response.status === 403 || response.status === 401) throw new SetupError('Sign in again to manage this computer.');
     const json = await response.json();
     if (!response.ok) {
       if (json?.code === 'COMPUTER_CHANGED') throw new Changed();
       if (json?.code === 'COMPUTER_BUSY') throw new SetupError('Wait for current work to finish, then try again.');
-      if (response.status === 403 || response.status === 401) throw new SetupError('Sign in again to manage this computer.');
       if (response.status < 500) throw new SetupError('Couldn’t change this connection. Check the pairing and try again.');
       throw Error('Setup unavailable');
     }
@@ -130,18 +130,19 @@ export class ComputerSetup {
       if (active && same(active, remote)) return { ...now, status: active.status, message: active.message };
       return now;
     } catch (error) {
-      if (active?.status === 'checking') return active;
+      // Preserve the uncertain write for reconciliation on the next read.
       return this.result(error);
     }
   }
 
-  async start() {
+  async start(): Promise<DaemonSetupState> {
     const state = await this.options.setup.state();
     if (!state.available) return state;
     if (state.running || this.busy) return { available: true, running: true };
     const result = await this.run('local', undefined);
-    if (result.status !== 'connected') throw Error(result.message ?? 'Could not verify setup.');
-    return { available: true, running: false };
+    if (result.status === 'changed') throw new Changed();
+    if (result.status === 'checking') return { available: true, running: false, message: 'Check the current pairing before trying again.' };
+    return { available: true, running: false, message: result.message };
   }
 
   async change(method: 'switchComputer' | 'disconnectComputer', input: unknown) {
@@ -184,40 +185,45 @@ export class ComputerSetup {
       if (repair && !pending && !matches(identity, remote, session)) throw new Changed();
       if (identity.configHash && (identity.owner ?? identity.previousOwner) !== session.accountId)
         throw new SetupError('This computer is configured for another Lucidity account.');
-      await this.options.setup.withSession(async call => {
-        this.session(session);
-        if (pending) await this.finish(call, pending, session);
-        else if (!repair) {
-          const begin = await call('begin', { accountId: session.accountId, replaceConfigHash: identity.configHash });
-          const code = z.string().regex(/^[A-F0-9]{24}$/).parse(begin.code);
-          const status = await call('poll');
-          if (status.status === 'pending') {
-            value.status = 'checking';
-            try { await this.api(session, 'switch', { ...guard, code }); }
-            catch (error) {
-              if (error instanceof SetupError || (await call('poll')).status !== 'approved') throw error;
-            }
-          } else if (status.status !== 'approved') throw new Changed();
-          await this.finish(call, code, session);
-        }
-        const saved = await this.options.local.identity();
-        const latest = await this.api(session);
-        if (!matches(saved, latest, session) || (repair && !same(latest, old))) throw new Changed();
-        this.session(session);
-        value.status = 'preparing';
-        Object.assign(value, latest, { verifiedLocal: true });
-        await call('start-background');
-      });
-      const deadline = Date.now() + (this.options.readyTimeoutMs ?? 45_000);
-      for (;;) {
-        this.session(session);
-        const current = this.options.view();
-        const computer = current.presence?.computer;
-        if (current.connected && current.presence?.daemonConnected && computer?.id === value.computerId &&
-            computer?.pairedAt === value.pairedAt) break;
-        if (Date.now() >= deadline) throw new SetupError('The computer has not connected yet. Try again.');
-        await new Promise(resolve => setTimeout(resolve, 500));
+      // Recheck a running managed service without starting another installation.
+      const presence = this.options.view().presence;
+      if (repair && !pending && presence?.daemonConnected && presence.runtime?.managedUpdates === 1 &&
+          presence.computer?.id === old.computerId && presence.computer?.pairedAt === old.pairedAt) {
+        value.verifiedLocal = true;
+      } else {
+        let sessionOpened = false;
+        await this.options.setup.withSession(async call => {
+          sessionOpened = true;
+          this.session(session);
+          if (pending) await this.finish(call, pending, session);
+          else if (!repair) {
+            const begin = await call('begin', { accountId: session.accountId, replaceConfigHash: identity.configHash });
+            const code = z.string().regex(/^[A-F0-9]{24}$/).parse(begin.code);
+            const status = await call('poll');
+            if (status.status === 'pending') {
+              value.status = 'checking';
+              try { await this.api(session, 'switch', { ...guard, code }); }
+              catch (error) {
+                if (error instanceof SetupError || (await call('poll')).status !== 'approved') throw error;
+              }
+            } else if (status.status !== 'approved') throw new Changed();
+            await this.finish(call, code, session);
+          }
+          const saved = await this.options.local.identity();
+          const latest = await this.api(session);
+          if (!matches(saved, latest, session) || (repair && !same(latest, old))) throw new Changed();
+          this.session(session);
+          value.status = 'preparing';
+          Object.assign(value, latest, { verifiedLocal: true });
+          try { await call('start-background'); }
+          catch { throw new SetupError('Lucidity couldn’t start its background service. Check free disk space and try again.'); }
+        }).catch(error => {
+          if (!sessionOpened) throw new SetupError('Lucidity couldn’t prepare the local installer. Check free disk space or reinstall Lucidity Build.');
+          throw error;
+        });
       }
+      this.attempted = JSON.stringify([session.accountId, value.computerId, value.pairedAt]);
+      await this.waitForComputer(session, value);
       await this.options.refresh();
       this.session(session);
       value.status = 'connected';
@@ -225,6 +231,32 @@ export class ComputerSetup {
       if (value.status !== 'checking' || error instanceof SetupError) this.operation.value = this.result(error, value);
     } finally { this.busy = false; }
     return this.operation.value;
+  }
+
+  private async waitForComputer(session: Session, pairing: Pairing) {
+    // A first managed launch can take over a minute. Registration and the
+    // signed compatibility check arrive on independent connections.
+    const deadline = Date.now() + (this.options.readyTimeoutMs ?? 120_000);
+    for (;;) {
+      this.session(session);
+      const view = this.options.view();
+      if (view.signInRequired) throw new SetupError('Sign in again to manage this computer.');
+      const host = view.presence?.computer;
+      const online = view.connected && view.presence?.daemonConnected &&
+        host?.id === pairing.computerId && host?.pairedAt === pairing.pairedAt;
+      if (online && view.workReady !== false) return;
+      if (online && view.compatibility === 'blocked')
+        throw new SetupError(view.message || 'Update Lucidity Build to connect to this computer.');
+      const remaining = deadline - Date.now();
+      if (remaining <= 0) {
+        if (!view.connected) throw new SetupError('Lucidity lost its connection. Check your network and try again.');
+        if (online) throw new SetupError(view.compatibility === 'updating'
+          ? 'Your computer is still updating. Wait for the update to finish, then try again.'
+          : 'Lucidity couldn’t verify compatibility. Check your connection and try again.');
+        throw new SetupError('This computer has not connected yet. Its pairing is saved. Try again to start the background service.');
+      }
+      await new Promise(resolve => setTimeout(resolve, Math.min(500, remaining)));
+    }
   }
 
   private async finish(call: SetupCall, code: string, session: Session) {
