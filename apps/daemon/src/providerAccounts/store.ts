@@ -8,9 +8,19 @@ import { ProviderAccountSchema, ProviderAccountsRoutingSchema, providerAccountTa
   type ProviderAccount, type ProviderAccountsRouting } from '@lucidity/shared';
 
 type Provider = ProviderAccount['provider'];
-const RecordSchema = ProviderAccountSchema.extend({ directory: z.string().optional(), identityKey: z.string().optional() });
+const RecordSchema = ProviderAccountSchema.extend({
+  directory: z.string().optional(), identityKey: z.string().optional(), workspaceId: z.string().min(1).optional(),
+});
 type AccountRecord = z.infer<typeof RecordSchema>;
 const StoreSchema = z.object({ revision: z.number().int().nonnegative(), accounts: z.array(RecordSchema), routing: ProviderAccountsRoutingSchema });
+// A daemon that predates locks must reject this file instead of stripping the flag on its next save.
+const DiskSchema = z.union([
+  StoreSchema.strict(),
+  StoreSchema.omit({ routing: true }).extend({ protectedRouting: ProviderAccountsRoutingSchema }).strict()
+    .refine(data => data.protectedRouting.rules.some(rule => rule.exclusive))
+    .transform(({ protectedRouting, ...data }) => ({ ...data, routing: protectedRouting })),
+]);
+export type VerifiedIdentity = { key: string; label: string; plan?: string; workspaceId?: string };
 export class AccountPolicyError extends Error {}
 
 export class ProviderAccountStore {
@@ -20,14 +30,15 @@ export class ProviderAccountStore {
   private readonly file: string;
   constructor(private readonly root: string, private readonly currentDirectories: Partial<Record<Provider, string>> = {}) {
     this.file = join(root, 'accounts.json');
-    this.data = existsSync(this.file) ? StoreSchema.parse(JSON.parse(readFileSync(this.file, 'utf8'))) : {
+    this.data = existsSync(this.file) ? DiskSchema.parse(JSON.parse(readFileSync(this.file, 'utf8'))) : {
       revision: 0,
       accounts: (['claude', 'codex'] as const).map(provider => ({ id: 'current', provider, label: 'Current computer account', source: 'current', status: 'unknown' })),
       routing: { defaults: { claude: 'current', codex: 'current' }, rules: [] },
     };
+    this.validateLocks(this.data);
   }
   view() {
-    return { revision: this.data.revision, accounts: this.data.accounts.map(({ directory: _directory, identityKey: _identityKey, ...account }) => ({ ...account })), routing: structuredClone(this.data.routing) };
+    return { revision: this.data.revision, accounts: this.data.accounts.map(({ directory: _directory, identityKey: _identityKey, workspaceId: _workspaceId, ...account }) => ({ ...account })), routing: structuredClone(this.data.routing) };
   }
   get(provider: Provider, id: string): AccountRecord {
     const account = this.data.accounts.find(a => a.provider === provider && a.id === id);
@@ -65,14 +76,24 @@ export class ProviderAccountStore {
     // Disconnect only. Native credentials and history belong to the user.
     this.save({ ...this.data, accounts: this.data.accounts.filter(a => a.provider !== provider || a.id !== id) });
   }
-  verified(provider: Provider, id: string, identityKey: string, identity: string, plan?: string) {
+  verified(provider: Provider, id: string, identityKey: string, identity: string, plan?: string, workspaceId?: string) {
     const old = this.get(provider, id);
     if (old.identityKey && old.identityKey !== identityKey)
       throw new AccountPolicyError('This profile is signed into a different account. Reconnect the original account or add a separate profile.');
-    this.patch(provider, id, { identityKey, identity, plan, status: 'signed-in' });
+    if (provider === 'codex') this.assertCodexIdentity(id, workspaceId);
+    this.patch(provider, id, { identityKey, identity, plan, status: 'signed-in', ...(workspaceId && { workspaceId }) });
+  }
+  assertCodexIdentity(id: string, workspaceId: string | undefined) {
+    const locks = this.data.routing.rules.filter(rule => rule.exclusive);
+    if (!locks.length) return;
+    const account = this.get('codex', id);
+    if (!workspaceId?.trim() || (account.workspaceId && account.workspaceId !== workspaceId))
+      throw new AccountPolicyError('Cannot verify the original Codex workspace. Check this account before continuing.');
+    if (locks.some(lock => lock.accountId !== id && this.get('codex', lock.accountId).workspaceId === workspaceId))
+      throw new AccountPolicyError('This Codex workspace is already exclusive to another profile.');
   }
   unavailable(provider: Provider, id: string, status: 'sign-in-needed' | 'unknown' = 'sign-in-needed') { this.patch(provider, id, { status }); }
-  route(revision: number, routing: ProviderAccountsRouting) {
+  route(revision: number, routing: ProviderAccountsRouting, verifiedLocks?: ReadonlyMap<string, VerifiedIdentity>) {
     if (revision !== this.data.revision) throw new Error('Accounts changed on another device. Reload before saving.');
     routing = ProviderAccountsRoutingSchema.parse(routing);
     for (const provider of ['claude', 'codex'] as const) this.get(provider, routing.defaults[provider]);
@@ -84,15 +105,57 @@ export class ProviderAccountStore {
       if (seen.has(key)) throw new Error('An assignment already exists for this provider and target.');
       seen.add(key);
     }
-    this.save({ ...this.data, routing });
+    const before = this.data.routing.rules.filter(rule => rule.exclusive);
+    const after = routing.rules.filter(rule => rule.exclusive);
+    const added = after.filter(rule => !before.some(old => old.accountId === rule.accountId && old.target === rule.target));
+    if (!verifiedLocks && (added.length || before.length !== after.length))
+      throw new AccountPolicyError('Manage exclusive assignments with an updated Lucidity client.');
+    const accounts = this.data.accounts.map(account => {
+      if (account.provider !== 'codex' || !added.some(rule => rule.accountId === account.id)) return account;
+      const verified = verifiedLocks?.get(account.id);
+      if (!verified?.workspaceId?.trim() || (account.identityKey && account.identityKey !== verified.key) ||
+        (account.workspaceId && account.workspaceId !== verified.workspaceId))
+        throw new AccountPolicyError('Verify the original Codex workspace before making this assignment exclusive.');
+      return { ...account, status: 'signed-in' as const, identityKey: verified.key, identity: verified.label,
+        plan: verified.plan, workspaceId: verified.workspaceId };
+    });
+    this.save({ ...this.data, accounts, routing });
+  }
+  private validateLocks({ accounts, routing }: z.infer<typeof StoreSchema>) {
+    for (const lock of routing.rules.filter(rule => rule.exclusive)) {
+      const account = accounts.find(a => a.provider === 'codex' && a.id === lock.accountId);
+      if (!account?.workspaceId?.trim() || !account.identityKey || providerAccountTarget(lock.target, 'organization') !== lock.target)
+        throw new AccountPolicyError('An exclusive assignment is missing its verified account or organization.');
+      if (accounts.some(a => a.provider === 'codex' && a.id !== account.id && a.workspaceId === account.workspaceId))
+        throw new AccountPolicyError('Disconnect the duplicate Codex workspace before making this assignment exclusive.');
+      if (routing.defaults.codex === lock.accountId)
+        throw new AccountPolicyError('Choose another default Codex account before making this assignment exclusive.');
+      for (const rule of routing.rules) {
+        if (rule === lock) continue;
+        const inside = rule.target === lock.target || rule.target.startsWith(lock.target + '/');
+        const assigned = rule.provider === 'codex' && rule.accountId === lock.accountId;
+        if (inside !== assigned || (inside && rule.exclusive))
+          throw new AccountPolicyError('Resolve conflicting organization and repository assignments before saving.');
+      }
+    }
   }
   selection(provider: Provider, repository?: string, pinned?: string) {
+    const locks = this.data.routing.rules.filter(rule => rule.exclusive);
+    if (locks.length && repository) repository = providerAccountTarget(repository, 'repository');
+    const required = locks.find(rule => repository?.startsWith(rule.target + '/'));
+    if (required) {
+      if (provider !== required.provider || (pinned && pinned !== required.accountId))
+        throw new AccountPolicyError('This organization requires its exclusive Codex account. Start a new conversation with the assigned account.');
+      return { account: this.get(provider, required.accountId), restricted: true };
+    }
     const rules = this.data.routing.rules.filter(r => repository && (r.scope === 'repository' ? r.target === repository : repository.startsWith(r.target + '/')));
     const rule = rules.find(r => r.provider === provider && r.scope === 'repository') ?? rules.find(r => r.provider === provider);
     if (rules.length && !rule) throw new AccountPolicyError('This repository restricts AI accounts. Assign an account for this provider before continuing.');
     if (rule && pinned && pinned !== rule.accountId)
       throw new AccountPolicyError('This conversation’s account differs from the repository assignment. Start a new conversation with the assigned account.');
     const id = pinned ?? rule?.accountId ?? this.data.routing.defaults[provider];
+    if (locks.some(lock => lock.provider === provider && lock.accountId === id))
+      throw new AccountPolicyError('This account can only run in its exclusive organization.');
     return { account: this.get(provider, id), restricted: rules.length > 0 };
   }
   repository(cwd?: string) {
@@ -103,7 +166,7 @@ export class ProviderAccountStore {
       if (/not a git repository/i.test(String((error as { stderr?: unknown }).stderr))) return undefined;
       throw new AccountPolicyError('Cannot identify this working directory for account routing. Choose a repository with a configured Git remote.'); }
     try {
-      const remote = execFileSync('git', ['-C', root, 'config', '--get', 'remote.origin.url'], { encoding: 'utf8', timeout: 3000, stdio: ['ignore', 'pipe', 'ignore'] }).trim();
+      const remote = execFileSync('git', ['-C', root, 'remote', 'get-url', '--all', 'origin'], { encoding: 'utf8', timeout: 3000, stdio: ['ignore', 'pipe', 'ignore'] }).trim();
       return providerAccountTarget(remote, 'repository');
     } catch { throw new AccountPolicyError('Cannot identify this repository’s origin for account routing. Configure its Git remote before continuing.'); }
   }
@@ -115,9 +178,12 @@ export class ProviderAccountStore {
   }
   private save(next: typeof this.data) {
     next = StoreSchema.parse({ ...next, revision: this.data.revision + 1 });
+    this.validateLocks(next);
     mkdirSync(this.root, { recursive: true, mode: 0o700 });
     const temp = this.file + '.' + randomUUID();
-    writeFileSync(temp, JSON.stringify(next, null, 2) + '\n', { mode: 0o600, flag: 'wx' });
+    const { routing, ...rest } = next;
+    const disk = routing.rules.some(rule => rule.exclusive) ? { ...rest, protectedRouting: routing } : next;
+    writeFileSync(temp, JSON.stringify(disk, null, 2) + '\n', { mode: 0o600, flag: 'wx' });
     renameSync(temp, this.file);
     this.data = next;
     for (const listener of this.listeners) listener();
