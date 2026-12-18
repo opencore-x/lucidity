@@ -22,8 +22,6 @@
   min-width: 0;
   overflow-wrap: anywhere;
 }
-.settings-page[data-settings-page="accounts"] .settings-main:has(.provider-account-detail) .settings-titlebar > .settings-back { display: none; }
-.settings-page[data-settings-page="accounts"] .settings-main:has(.provider-account-detail) .settings-titlebar { min-height: 0; height: 18px; }
 .provider-account-back { display: inline-flex; justify-self: start; align-items: center; gap: 4px; color: var(--muted); font-size: 13px; padding: 5px 6px 5px 0; border-radius: 5px; }
 .provider-account-back:hover { color: var(--text); }
 .provider-account-detail:has(.provider-assignment-step) .provider-detail-identity { margin-block-start: 40px; }
