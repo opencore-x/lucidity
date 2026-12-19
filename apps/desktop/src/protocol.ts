@@ -267,6 +267,7 @@ export interface Requests extends ChatRequests, TaskRequests, NotesRequests, Com
   windowState: { input: void; output: { fullscreen: boolean } };
   appUpdateState: { input: void; output: import('./appUpdates.js').AppUpdateState };
   checkAppUpdate: { input: void; output: void };
+  downloadAppUpdate: { input: string; output: void };
   restartForAppUpdate: { input: void; output: void };
   applicationMenu: { input: { id: 'file' | 'edit' | 'view' | 'window'; x: number; y: number }; output: void };
   connection: { input: void; output: ConnectionView };

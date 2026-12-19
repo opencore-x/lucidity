@@ -1,5 +1,4 @@
 import { app, BrowserWindow, autoUpdater, powerMonitor } from 'electron';
-import { once } from 'node:events';
 import { existsSync } from 'node:fs';
 import path from 'node:path';
 import { MacUpdater, NsisUpdater } from 'electron-updater';
@@ -31,26 +30,8 @@ export function startDesktopAppUpdates(
   const checks: AppUpdateChecks = new AppUpdateChecks(updater, failed, status => {
     if (status.kind === 'ready') log('app-update-ready', { version: status.version });
     changed(status);
-  }, async () => {
-    if (!(updater instanceof MacUpdater)) return updater.checkForUpdates();
-    // The Mac download promise resolves when the zip is handed to Electron.
-    // Wait for Electron to finish staging it before offering a restart.
-    const wait = new AbortController();
-    const prepared = once(autoUpdater, 'update-downloaded', { signal: wait.signal });
-    void prepared.catch(() => {});
-    try {
-      const result = await updater.checkForUpdates();
-      const previous = checks.state;
-      if (result?.downloadPromise && !(previous.kind === 'ready' && previous.version === result.updateInfo.version)) {
-        return { ...result, downloadPromise: Promise.all([result.downloadPromise, prepared]).finally(() => wait.abort()) };
-      }
-      wait.abort();
-      return result;
-    } catch (error) {
-      wait.abort();
-      throw error;
-    }
-  });
+  }, updater instanceof MacUpdater ? autoUpdater : undefined);
+  updater.on('download-progress', progress => checks.progress(progress));
   const resume = () => { void checks.check(); };
   powerMonitor.on('resume', resume);
   // Windows may terminate the detached installer during shutdown. Keep the
@@ -64,6 +45,7 @@ export function startDesktopAppUpdates(
   return {
     get status() { return checks.state; },
     check: () => checks.check(),
+    download: (version: string) => checks.download(version),
     install: () => {
       installing = true;
       try {
