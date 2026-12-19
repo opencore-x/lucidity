@@ -208,3 +208,16 @@ changed expected file. The retained APPX above also passes again, including all
 76 files. Logs are `.context/windows-transfer/store-verifier-native.log` and
 `.context/windows-transfer/store-verifier-artifact.log`. The receipt is a local
 build record, not an authenticated signature or Store certification.
+
+## Publish verified desktop downloads
+
+Once native acceptance passes and the signed catalog is live, run the following from the approved, clean main checkout with the shared and daemon packages built. Supply the two public assembly directories, original private installer receipts (`artifact.json`), reviewed public Markdown notes for each channel and the bootstrap public key map. Windows notes replace the tester release body, so retain the unsigned warning and historical links.
+
+```sh
+node scripts/desktop-release/publish.mjs mac-only "$MAC_ASSETS" "$MAC_NOTES" "$PUBLIC_KEYS" "$ARM_RECEIPT" "$INTEL_RECEIPT"
+node scripts/desktop-release/publish.mjs windows-tester "$WIN_ASSETS" "$WIN_NOTES" "$PUBLIC_KEYS" "$WIN_RECEIPT"
+```
+
+By default these commands check the local artifacts, exact main approval and both live catalogs without uploading. For an authorized release, repeat one command at a time with `--publish` last. Start with Mac. Use a single publisher. The command checks every uploaded size and SHA-256, rechecks approval and catalog before switching channels, then waits for the website. Mac uses a draft until the full set matches. Windows keeps its prerelease and replaces only the update feed after uploading the versioned files.
+
+After an interrupted upload, rerun the same command with unchanged inputs. Matching uploads are skipped. A different versioned asset stops the run. If the Windows feed switch fails and the feed is missing, the command tries to restore its verified backup. On failure the printed temporary directory retains any backup. Verify the feed before retrying. A website timeout after publishing means check the cached links separately. No new build is needed just to refresh the page.
