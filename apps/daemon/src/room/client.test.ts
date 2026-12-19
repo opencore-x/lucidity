@@ -1,6 +1,6 @@
 import test, { after } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, rmSync, writeFileSync, readFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { ExecutorStreamEvent, LucidHarness } from '@lucidity/runtime';
@@ -22,7 +22,7 @@ import { AutomationStore } from '../automations/store.js';
 import { LaneQueue } from '../queue.js';
 import { WorkAdmission } from '../updates/admission.js';
 import { DurableTurnQueue } from './turnQueue.js';
-import type { WorkspaceRegistry } from '../coding/workspaceRegistry.js';
+import { WorkspaceRegistry } from '../coding/workspaceRegistry.js';
 import { AttachmentStore } from '../attachments/store.js';
 import { createHash } from 'node:crypto';
 
@@ -79,6 +79,36 @@ test('durable delivery rejects a cleared conversation but replays an already acc
   await dispatchRequest(JSON.stringify(request), deps);
   assert.equal((sent[0] as any).type, 'accepted');
   assert.equal(logs.read(request.id).frames.length, before, 'duplicate recovery only replays its receipt');
+});
+
+test('queue reorder sends committed positions live and in history, and refuses a stale retry', async () => {
+  const logs = tmpStore();
+  const { deps, sent } = harness({}, logs);
+  const repo = mkdtempSync(join(tmpdir(), 'lucid-queue-repo-'));
+  mkdirSync(join(repo, '.git'));
+  after(() => rmSync(repo, { recursive: true, force: true }));
+  const config = { repoRoots: [], repos: [{ id: 'repo', path: repo }], capabilities: {} };
+  assert.ok(computerRuntime({ config } as unknown as RoomClientOptions).features.includes('queue-reorder'));
+  deps.workspaces = new WorkspaceRegistry(logs.runtime, () => [{ id: 'repo', path: repo }]);
+  deps.turnQueue = new DurableTurnQueue({ dir: logs.queueDirectory(), logs, lanes: new LaneQueue(),
+    admission: new WorkAdmission(), sendRaw: frame => sent.push(frame),
+    execute: async () => assert.fail('Reordering cannot resume work') });
+  const [a, b] = [rid(1420), rid(1421)] as const;
+  for (const id of [a, b]) await dispatchRequest(JSON.stringify({ id, kind: 'code', repoId: 'repo', mode: 'in-place',
+    prompt: id, stream: true, queue: true, afterRequestId: id === b ? a : undefined }), deps);
+  const move = { id: rid(1422), kind: 'queue-control', action: 'reorder', targetId: b, beforeId: a, expectedOrder: [a, b] };
+  sent.length = 0;
+  await dispatchRequest(JSON.stringify(move), deps);
+  assert.deepEqual(sent.at(-1), { kind: 'control', requestId: move.id, accepted: true });
+  const history = await deps.workspaces.command({ action: 'history', repoId: 'repo', checkout: true });
+  assert.deepEqual(history.runs?.map(run => run.requestId), [b, a]);
+  assert.deepEqual(history.runs?.map(run => run.frames.at(-1)?.queuePosition), [0, 1]);
+  assert.deepEqual(sent.slice(0, -1), history.runs?.map(run => run.frames.at(-1)));
+  sent.length = 0;
+  await dispatchRequest(JSON.stringify({ ...move, id: rid(1423) }), deps);
+  assert.equal(sent.length, 1);
+  assert.equal((sent[0] as { accepted: boolean }).accepted, false);
+  deps.turnQueue.stop();
 });
 
 test('queued draft requests return original attachments without cancelling or running a turn', async () => {
@@ -875,6 +905,7 @@ test("code → the phone's workspace mode and expected branch reach the handler 
     repoId: 'r',
     prompt: 'p',
     mode: 'in-place',
+    fastMode: { provider: 'codex', model: 'fixture' },
     expectedBranch: 'feature/wip',
   };
   await dispatchRequest(JSON.stringify(body), deps);
@@ -889,6 +920,7 @@ test("code → the phone's workspace mode and expected branch reach the handler 
       handoff: undefined,
       workerId: undefined,
       mode: 'in-place',
+      fastMode: body.fastMode,
       expectedBranch: 'feature/wip',
     },
   ]);
@@ -900,6 +932,7 @@ test("code → the phone's workspace mode and expected branch reach the handler 
     deps,
   );
   assert.equal((seen[1] as { mode?: string }).mode, undefined);
+  assert.ok(!('fastMode' in (seen[1] as object)));
   assert.equal(
     (seen[1] as { expectedBranch?: string }).expectedBranch,
     undefined,

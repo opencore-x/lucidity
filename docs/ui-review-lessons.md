@@ -114,6 +114,14 @@ retain the full text for copying. Use the durable request creation time for rela
 timestamps so reconnecting does not make an old message appear new. Legacy linked
 replies can lack trusted sender metadata; do not reconstruct identity from their prose.
 
+In iPhone Code, render the worker's report body with the transcript Markdown renderer
+and keep the sender, outcome, and time above the disclosure. Compact a generated
+continuation only when its saved provenance and envelope agree. Keep a person's
+actual next action visible. When a receipt is replayed, fold it in the transcript
+only if its handoff ID and payload match. Independent requests can return identical
+text. On iPhone, place the avatar, name, and robot attribution above the bordered
+body. An attribution-only continuation needs no bordered container.
+
 ## Match parsed Markdown blocks to native renderers
 
 The 11 November mobile report showed an entire table missing between two visible
@@ -130,6 +138,10 @@ keeps a short cell left-aligned even when its paragraph alignment is centered.
 ## Keep Code terminology consistent across clients
 
 The 8 November desktop review caught “Workspaces” and “New task” where mobile uses “Worktrees” and “New worktree”. Follow the [mobile Code menu](../apps/mobile/lib/worktree-menu.ts): Repositories, Main, Worktrees and New worktree. Use conversation for the chat and working folder for a filesystem path. Check Main and isolated worktrees separately, including settings, empty states, tooltips, dialogs and error messages. Internal protocol names do not determine product labels.
+
+In iPhone Code, open the current repository inside Repositories to find Main and
+live worktrees. Check the selected row and unread indicators inside that submenu,
+including during restoration before the repository list includes the active repo.
 
 ## Review the real host's unavailable states
 
@@ -991,3 +1003,42 @@ two. Short ticked labels now shrink instead. Render the built component in
 `apps/mobile/scripts/decision-preview` before asking the owner to look, including
 states the study did not draw.
 
+## Verify native text selection with handles and menu items
+
+When testing direct text selection on iOS 26.5, inspect the edit menu's accessibility
+tree and capture the highlight with both handles. UIKit exposes Reply and Copy as
+menu items in XCTest. Test moving a handle and assert the selected text passed to
+Reply with the surrounding draft intact.
+
+UIKit selection stays within one text view. Test an expanded selection across
+two adjacent Markdown paragraphs and check that Reply preserves the paragraph
+break. Inspect the message before selecting to catch persistent action buttons
+that add space above every reply.
+
+With a writable iPhone Code transcript, scroll until the composer tucks away,
+then verify it returns at rest without focusing. Check that selected-text Reply
+focuses the existing draft and that tapping an attachment or link leaves keyboard
+focus alone. Keep transcript modifier lists stable when opening and closing voice
+mode so hosted attachments, artifact cards, and linked replies keep their views.
+
+Start a drag at the latest message with a running turn and a queued draft.
+Expo delivers the phase and one geometry sample for that transition. The sample
+can still be at the bottom when the drag starts. During the drag and coast, the
+composer, queue, floating controls, and tab bar including Stop slide away. In
+history, they return together at rest. Verify this using Expo's modifier event
+envelope and then repeat it with native touch. A long press
+that only enters tracking should leave the controls in place.
+
+In compact iPhone Code, keep the workspace switcher above the session menu with
+the composer, queue, and keyboard visible. Reserve the measured height of the
+whole control column so the newest message clears both buttons. When a control
+is disabled for this layout, omit its view so it takes up no space or hit area.
+
+Measure the ideal width of short selectable user messages independently of the
+full-width transcript and message-actions target. Keep UIKit responsible for
+wrapping and height. Check short text, long lines, explicit newlines, emoji, and
+large text, including selection handles and Reply on the same visible text view.
+
+Keep each bubble's width tied to the displayed font. New selectable Code views
+measure their attributed UIKit text, including Dynamic Type and missing-font
+fallbacks. The width probe for older builds uses their system body font.

@@ -20,6 +20,9 @@ import {
   DMSans_600SemiBold,
   DMSans_700Bold,
   DMSans_800ExtraBold,
+  DMSans_400Regular_Italic,
+  DMSans_600SemiBold_Italic,
+  DMSans_700Bold_Italic,
 } from '@expo-google-fonts/dm-sans';
 
 // Switch between 'inter', 'montserrat', 'dm-sans' to change the app font
@@ -87,4 +90,20 @@ export const FONT_ASSETS = {
   [active.semibold.name]: active.semibold.asset,
   [active.bold.name]: active.bold.asset,
   [active.extrabold.name]: active.extrabold.asset,
+};
+
+// The UIKit Code transcript can use real italic faces for Markdown emphasis.
+export const CODE_SELECTION_ITALIC_ASSETS = {
+  DMSans_400Regular_Italic,
+  DMSans_600SemiBold_Italic,
+  DMSans_700Bold_Italic,
+};
+
+export const CODE_SELECTION_FONT_NAMES = {
+  regular: NATIVE_FONTS.regular,
+  semibold: NATIVE_FONTS.semibold,
+  bold: NATIVE_FONTS.bold,
+  regularItalic: 'DMSans-Italic',
+  semiboldItalic: 'DMSans-SemiBoldItalic',
+  boldItalic: 'DMSans-BoldItalic',
 };

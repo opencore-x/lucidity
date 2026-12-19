@@ -47,11 +47,12 @@ export function useCodeMessageReply(draftKey: string, scope?: CodeReplyScope) {
     : result && result.status !== 'available' ? result.message
     : 'Loading original message…';
 
-  function select(message: AskMessage, messageId: string) {
+  function select(message: AskMessage, messageId: string, selectedText?: string) {
     const store = useComputerDraftStore.getState();
     if (!scope || !sameConnection() || !store.hydrated || store.account !== scope.account) return false;
     store.put(draftKey, { ...store.drafts[draftKey], text: store.drafts[draftKey]?.text ?? '', codeReply: {
-      scope, messageId, excerpt: replyExcerpt(message.text), role: message.role === 'user' ? 'user' : 'assistant',
+      scope, messageId, excerpt: replyExcerpt(selectedText ?? message.text), role: message.role === 'user' ? 'user' : 'assistant',
+      ...(selectedText ? { selectedText } : {}),
     } });
     if (draft?.messageId === messageId && (lookup.isError || (result && result.status !== 'available'))) void lookup.refetch();
     return true;

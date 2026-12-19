@@ -86,6 +86,7 @@ import { ChatColumnInput } from './ChatColumnInput';
 import { chatColumnWidth } from '../src/chatColumn';
 import { ComposerFrame } from './ComposerFrame';
 import { useChatColumn } from './useChatColumn';
+import { ComposerFast, useComposerFast } from './ComposerFast';
 import { ComposerModel } from './ComposerModel';
 import { ComposerMcp } from './ComposerMcp';
 import { ComposerOrchestration } from './ComposerOrchestration';
@@ -110,7 +111,8 @@ import {
   useBuffers,
   useDisk,
 } from './buffers';
-import { CodeEditor, DiffEditor, type SelectionContext } from './CodeEditor';
+import { CodeEditor, DiffEditor, findInCodeEditor, type SelectionContext } from './CodeEditor';
+import { ConversationFind, useConversationFind } from './ConversationFind';
 import { Terminal } from './Terminal';
 import { languageFor } from './monaco';
 import { ConnectionBar } from './ConnectionBar';
@@ -446,6 +448,7 @@ export function App({ accountId, computerId, connection, active = true, modeSwit
   const selectedWorkspace = cached ? ui.activeWorkspace ?? savedSnapshot?.activeId : snapshot?.activeId;
   const ws = sidebarWorkspaces.find(w => w.id === selectedWorkspace) || sidebarWorkspaces.find(w => w.opened !== false);
   const wsId = ws?.id;
+  const fast = useComposerFast(active && !cached ? ws : undefined, sidebarWorkspaces);
   const accountBlocked = !!ws?.exclusiveAccount && ws.exclusiveAccount.state !== 'ready';
   const canCompose = !accountBlocked && ((!away && !!ws?.canSend) || (!cached && !!ws?.canQueue));
   const desktopNavigation = ready && snapshot?.desktopNavigation?.accountId === accountId
@@ -495,6 +498,8 @@ export function App({ accountId, computerId, connection, active = true, modeSwit
     retrying={liveActivity.message.retrying} tools={liveActivity.message.tools || []}
     hasText={!!liveActivity.message.text} paused={ws?.status === 'needs-approval'} />;
   const chatScroll = useChatScroll(wsId, active && content === 'conversation', followChat, chatDock, cacheKey);
+  const find = useConversationFind(active && content === 'conversation' ? activityKey : undefined);
+  const loadEarlier = () => { if (ws?.nextBefore && !ws.historyLoading) void act(async () => setSnapshot(await api.request('olderHistory', { workspaceId: ws.id }))); };
   const buffer =
     wsId && selected ? getBuffer(bufferKey(wsId, selected)) : undefined;
   const tabs = wsId ? ui.tabs[wsId] || [] : [];
@@ -662,6 +667,11 @@ export function App({ accountId, computerId, connection, active = true, modeSwit
     switch (command) {
       case 'quickOpen':
         setQuick(true); setQuickQuery(''); quickInput.current?.focus(); break;
+      case 'find':
+        if (document.activeElement?.closest('.xterm')) break;
+        if (content === 'editor') findInCodeEditor();
+        else if (ws) find.show();
+        break;
       case 'search':
         setView('search'); setUI(current => ({ ...current, right: true }));
         setSearchFocus(value => value + 1); break;
@@ -983,7 +993,7 @@ export function App({ accountId, computerId, connection, active = true, modeSwit
           attachedItems = attachedItems.map(item => item.id === ready.id ? ready : item);
         } else if (isUploadedDocument(file)) uploadedFiles.push(file);
       }
-      const input = { workspaceId: id, text: sentText, replyTo: tag?.source,
+      const input = { workspaceId: id, text: sentText, replyTo: tag?.source, ...fast.input,
         files: sentFiles.filter(isInlineDocument).map(({ name, mediaType, dataBase64 }) => ({ name, mediaType, dataBase64 })),
         uploadedFiles,
         images: attachedImages.map(({ name, mediaType, dataBase64 }) => ({ name, mediaType, dataBase64 })) };
@@ -1520,7 +1530,7 @@ export function App({ accountId, computerId, connection, active = true, modeSwit
                   style={{ overflowAnchor: chatScroll.readingHistory ? 'auto' : 'none' }}
                 >
                   <div ref={chatScroll.body} className="messages-body" style={{ paddingBottom: chatDockHeight + 24 }}>
-                    {ws.nextBefore && <button className="text-button" disabled={ws.historyLoading} onClick={() => void act(async () => setSnapshot(await api.request('olderHistory', { workspaceId: ws.id })))}>{ws.historyLoading ? 'Loading…' : 'Load earlier messages'}</button>}
+                    {ws.nextBefore && <button className="text-button" disabled={ws.historyLoading} onClick={loadEarlier}>{ws.historyLoading ? 'Loading…' : 'Load earlier messages'}</button>}
                     {!ws.messages.length && (
                       <div className="chat-empty">
                         <BrandMark size={66} />
@@ -1550,7 +1560,8 @@ export function App({ accountId, computerId, connection, active = true, modeSwit
                         {message.fileNames?.some(isPastedTextName) && ['Please read the attached files.', LONG_MESSAGE].includes(message.text) ? null :
                         message.text || (message.live && message.role === 'assistant') ? (
                           message.role === 'user' || message.agentHandoff ? <ExpandableMessage text={message.text || ''}>
-                            <MessageMarkdown text={message.text || ''} workspacePath={ws.path} onOpenFile={openMessageFile} onError={setError} />
+                            <MessageMarkdown text={message.text || ''} humanPrompt={message.role === 'user' && !message.agentHandoff && !message.agentReport}
+                              workspacePath={ws.path} onOpenFile={openMessageFile} onError={setError} />
                           </ExpandableMessage> : <MessageMarkdown text={message.agentReport?.body ?? message.text} live={message.live && message.role === 'assistant' && active && content === 'conversation'} workspacePath={ws.path} onOpenFile={openMessageFile} onError={setError} />
                         ) : !message.images?.length && !message.attachments?.length && !message.decisions?.length && !message.live && !message.tools?.length ? (
                           <span className="thinking">
@@ -1595,6 +1606,8 @@ export function App({ accountId, computerId, connection, active = true, modeSwit
                     <div ref={chatScroll.end} className="messages-end" aria-hidden="true" />
                   </div>
                 </div>
+                {find.open && <ConversationFind input={find.input} viewport={chatScroll.viewport} content={chatScroll.body} dock={chatDock}
+                  onClose={find.close} onFindMatch={chatScroll.holdFindMatch} earlier={!!ws.nextBefore} loading={!!ws.historyLoading} onLoad={loadEarlier} />}
                 <div className="chat-dock" ref={chatDock}>
                   <div className="conversation-controls" hidden={!approval && !ws.queue.length}>
                     {approval && (
@@ -1642,6 +1655,10 @@ export function App({ accountId, computerId, connection, active = true, modeSwit
                     )}
                     <QueuedMessages key={ws.id} workspace={ws}
                       workspaces={snapshot?.workspaces} onOpenWorkspace={item => void openAgentWorkspace(item)}
+                      onReorder={async move => {
+                        const state = await act(() => api.request('reorderQueued', { workspaceId: ws.id, ...move }));
+                        if (state) setSnapshot(state);
+                      }}
                       onQueuePaused={async paused => {
                         const state = await act(() => api.request('setQueuePaused', { workspaceId: ws.id, paused }));
                         if (state) setSnapshot(state);
@@ -1763,6 +1780,7 @@ export function App({ accountId, computerId, connection, active = true, modeSwit
                           ? <AccountPin account={ws.exclusiveAccount} onModels={() => setModal({ workspaceId: ws.id, refresh: false })} />
                           : <ComposerModel workspace={ws} onClick={() => setModal({ workspaceId: ws.id, refresh: false })} />}
                         {active && <ComposerMcp key={`${ws.id}:${ws.provider}`} workspaceId={ws.id} provider={ws.provider} scope={ws.mcpScope} inventory={ws.mcp} />}
+                        {fast.option && <ComposerFast provider={fast.option.provider} enabled={!!fast.input.fastMode} toggle={fast.toggle} />}
                         {active && snapshot?.usage && <ComposerUsage key={`${ws.id}:${snapshot.usage.scope}`} usage={snapshot.usage} settings={() => setModal('accounts')} />}
                         <div className="spacer" />
                         <div className="composer-send-actions">

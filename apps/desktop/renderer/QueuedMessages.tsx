@@ -1,7 +1,8 @@
 import { useId, useRef, useState, type ComponentProps } from 'react';
 import { createPortal } from 'react-dom';
-import { ArrowUp, ChevronDown, ChevronUp, File, FileImage, FileText, Hammer, Maximize2, LoaderCircle, Pause, Pencil, Play, Trash2 } from 'lucide-react';
-import type { QueuedPrompt, Workspace } from '../src/protocol';
+import { ArrowUp, ChevronDown, ChevronUp, File, FileImage, FileText, GripVertical, Hammer, Maximize2, LoaderCircle, Pause, Pencil, Play, Trash2 } from 'lucide-react';
+import { useQueueReorder } from './useQueueReorder';
+import type { QueueMove, QueuedPrompt, Workspace } from '../src/protocol';
 import { HeldNotice } from './HeldNotice';
 import { AgentMessageLabel } from './AgentMessageLabel';
 import { PastedMessage } from './PastedMessage';
@@ -19,11 +20,12 @@ function QueueButton({ label, title = label, className = '', children, ...props 
     const below = rect.top < 100;
     setTooltip({ right: Math.max(8, Math.min(window.innerWidth - 256, window.innerWidth - rect.right)), top: below ? rect.bottom + 8 : rect.top - 8, below });
   };
+  const visible = tooltip && !props['aria-pressed'];
   return <span className="queue-control" onMouseEnter={event => show(event.currentTarget)} onMouseLeave={() => setTooltip(undefined)}
     onFocus={event => show(event.currentTarget)} onBlur={() => setTooltip(undefined)}
     onKeyDown={event => { if (event.key === 'Escape') { setTooltip(undefined); event.stopPropagation(); } }}>
-    <button {...props} type="button" className={`icon-button ${className}`} aria-label={label} aria-describedby={tooltip ? tooltipId : undefined}>{children}</button>
-    {tooltip && createPortal(<div id={tooltipId} role="tooltip" className="queue-control-tooltip" data-below={tooltip.below || undefined}
+    <button {...props} type="button" className={`icon-button ${className}`} aria-label={label} aria-describedby={visible ? tooltipId : undefined}>{children}</button>
+    {visible && createPortal(<div id={tooltipId} role="tooltip" className="queue-control-tooltip" data-below={tooltip.below || undefined}
       style={{ right: tooltip.right, top: tooltip.top }}>{title}</div>, document.body)}
   </span>;
 }
@@ -45,11 +47,12 @@ function QueueAttachments({ prompt }: { prompt: QueuedPrompt }) {
   })}</span>;
 }
 
-export function QueuedMessages({ workspace, workspaces, onOpenWorkspace, onAction, editBlocked, batchMode, onBatchMode, onQueuePaused }: {
+export function QueuedMessages({ workspace, workspaces, onOpenWorkspace, onAction, editBlocked, batchMode, onBatchMode, onQueuePaused, onReorder }: {
   workspace: Workspace;
   workspaces?: Workspace[];
   onOpenWorkspace?: (workspace: Workspace) => void;
   batchMode: boolean;
+  onReorder?: (move: QueueMove) => Promise<void>;
   onQueuePaused: (paused: boolean) => Promise<void>;
   onBatchMode: (enabled: boolean) => Promise<void>;
   editBlocked?: boolean;
@@ -62,7 +65,16 @@ export function QueuedMessages({ workspace, workspaces, onOpenWorkspace, onActio
   const busy = useRef(false);
   const [changingPause, setChangingPause] = useState(false);
   const [changingBatch, setChangingBatch] = useState(false);
-  const [pending, setPending] = useState<{ id: string; action: QueueAction }>();
+  const [pending, setPending] = useState<{ id: string; action: QueueAction | 'reorderQueued' }>();
+  const reorder = useQueueReorder(workspace,
+    !!onReorder && expanded && !viewed && !pending && !changingBatch && !changingPause && !accountBlocked,
+    async move => {
+      if (busy.current || !onReorder) return;
+      busy.current = true;
+      setPending({ id: move.targetId, action: 'reorderQueued' });
+      try { await onReorder(move); }
+      finally { busy.current = false; setPending(undefined); }
+    });
   const run = async (action: QueueAction, id: string) => {
     if (busy.current) return;
     busy.current = true;
@@ -123,8 +135,10 @@ export function QueuedMessages({ workspace, workspaces, onOpenWorkspace, onActio
         </QueueButton>
       </div>
     </div>
-    <div className="queue-messages" id={queueContentId} hidden={!expanded}>
-    {workspace.queue.map(prompt => <div className={`queue-message${prompt.agentHandoff ? ' agent-handoff' : ''}`} aria-busy={(prompt.pending && !prompt.delivery?.retryable && !prompt.delivery?.removable) || pending?.id === prompt.id}
+    <span className="sr-only" role="status">{reorder.announcement}</span>
+    <div className="queue-messages" ref={reorder.list} data-moving={reorder.source !== undefined || undefined} id={queueContentId} hidden={!expanded}>
+    {workspace.queue.map((prompt, index) => <div className={`queue-message${prompt.agentHandoff ? ' agent-handoff' : ''}`} aria-busy={(prompt.pending && !prompt.delivery?.retryable && !prompt.delivery?.removable) || pending?.id === prompt.id}
+      data-dragging={reorder.source === index || undefined} data-drop={reorder.indicator(index)}
       data-linked={prompt.agentHandoff?.continuationOf ? true : undefined}
       data-pending={pending?.id === prompt.id || undefined} key={prompt.id}>
       <div className="queue-message-content">{prompt.agentHandoff && <AgentMessageLabel at={prompt.at} handoff={prompt.agentHandoff} workspaces={workspaces} onOpenWorkspace={onOpenWorkspace} />}
@@ -168,6 +182,12 @@ export function QueuedMessages({ workspace, workspaces, onOpenWorkspace, onActio
               ? <LoaderCircle size={14} className="queue-action-spinner" /> : <ArrowUp size={14} />}
           </QueueButton>
         </span>
+        <QueueButton {...reorder.grip(index)} label="Reorder queued message" className="queue-grip"
+          title={!workspace.canReorderQueue ? 'Reordering needs two waiting messages and an updated computer.'
+            : 'Drag to reorder or press Space, then use the arrow keys.'}>
+          {pending?.id === prompt.id && pending.action === 'reorderQueued'
+            ? <LoaderCircle size={14} className="queue-action-spinner" /> : <GripVertical size={15} aria-hidden="true" />}
+        </QueueButton>
         </>}
       </div>
     </div>)}

@@ -21,47 +21,66 @@ function displayAccount(account: UsageAccount): UsageAccount {
   return { ...account, label: personal ? 'Personal' : name || 'Account' };
 }
 
-export function AccountUsage({ scope, settings }: { scope: string; settings: () => void }) {
+type UsageProps = { scope: string; settings: () => void };
+
+export function AccountUsage({ scope, settings }: UsageProps) {
   const [open, setOpen] = useState(false);
-  return <ComposerPopover open={open} onOpenChange={setOpen} loading={false} icon={<ChartNoAxesColumn size={16} />}
-    label="Check usage" loadingLabel="Checking usage…" triggerClassName="composer-usage-trigger"
-    panelLabel="Usage" panelClassName="account-usage">
-    {open && <UsagePanel key={scope} scope={scope} settings={() => { setOpen(false); settings(); }} />}
-  </ComposerPopover>;
+  // Keep the intent to inspect across scope changes, but discard the old request and readings.
+  return <ScopedUsage key={scope} scope={scope} settings={settings} open={open} setOpen={setOpen} />;
 }
 
-function UsagePanel({ scope, settings }: { scope: string; settings: () => void }) {
-  const [result, setResult] = useState<AccountUsageResult>();
-  const [failed, setFailed] = useState(false);
+function ScopedUsage({ scope, settings, open, setOpen }: UsageProps & { open: boolean; setOpen: (next: boolean) => void }) {
+  const [result, setResult] = useState<AccountUsageResult | null>();
   const [loading, setLoading] = useState(false);
-  const [expanded, setExpanded] = useState(false);
-  const [now, setNow] = useState(Date.now);
   const pending = useRef(false);
+  const changeOpen = useCallback((next: boolean) => {
+    if (next) setResult(undefined);
+    setOpen(next);
+  }, [setOpen]);
   const read = useCallback(async () => {
     if (pending.current) return;
     pending.current = true;
     setLoading(true);
     try {
       setResult(await api.request('readAccountUsage', { scope }));
-      setFailed(false);
     } catch {
-      setResult(undefined);
-      setFailed(true);
+      setResult(null);
     } finally {
       setLoading(false);
       pending.current = false;
     }
   }, [scope]);
   useEffect(() => {
+    if (!open) return;
     void read();
     const refresh = setInterval(read, 60_000);
+    return () => clearInterval(refresh);
+  }, [open, read]);
+  const initialLoading = open && result === undefined;
+  return <>
+    <span className="sr-only" role="status">{initialLoading && 'Checking usage…'}</span>
+    <ComposerPopover open={open} onOpenChange={changeOpen} loading={initialLoading} icon={<ChartNoAxesColumn size={16} />}
+      label="Check usage" loadingLabel="Checking usage…" triggerClassName="composer-usage-trigger"
+      panelLabel="Usage" panelClassName="account-usage">
+      {result === null && <div className="usage-header" role="status">
+        {loading ? 'Retrying…' : 'Couldn’t check usage for this workspace.'}
+        <Refresh name="usage" loading={loading} read={read} />
+      </div>}
+      {result && <UsagePanel scope={scope} result={result} loading={loading} read={read}
+        settings={() => { setOpen(false); settings(); }} />}
+    </ComposerPopover>
+  </>;
+}
+
+function UsagePanel({ scope, settings, result, loading, read }: UsageProps & {
+  result: AccountUsageResult; loading: boolean; read: () => void;
+}) {
+  const [expanded, setExpanded] = useState(false);
+  const [now, setNow] = useState(Date.now);
+  useEffect(() => {
     const clock = setInterval(() => setNow(Date.now()), 15_000);
-    return () => { clearInterval(refresh); clearInterval(clock); };
-  }, [read]);
-  if (!result) return <div className="usage-header" role="status">
-    {failed ? 'Couldn’t check usage for this workspace.' : 'Checking usage…'}
-    {failed && <Refresh name="usage" loading={loading} read={read} />}
-  </div>;
+    return () => clearInterval(clock);
+  }, []);
   const { required, others, reading } = result;
   const active = displayAccount(result.active);
   const title = active.label + ' · ' + providerName(active);

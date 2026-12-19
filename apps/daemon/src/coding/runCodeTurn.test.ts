@@ -1414,3 +1414,31 @@ test('the active role follows a resumed session without adding a turn ID to its 
     assert.match((await turn('orchestrator')).prompt, /Orchestrator mode/);
   } finally { rmSync(repo, { recursive: true, force: true }); rmSync(baseDir, { recursive: true, force: true }); }
 });
+
+test('Code routes Fast only for the exact workspace model on fresh and resumed turns', async () => {
+  const repo = initRepo();
+  try {
+    for (const provider of ['claude', 'codex'] as const) {
+      const fake = fakeExecutor(Array.from({ length: 3 }, () => [{ type: 'done', text: 'ok', sessionId: 'native' }]));
+      fake.models = async () => [{ id: 'selected', resolvedId: 'fixture', label: 'Fixture', supportsFastMode: true, efforts: [] }];
+      const executor = new ProviderRouter({ claude: fake, codex: fake }, () => ({ provider }),
+        { loadout: () => [{ provider, model: 'another', effort: 'auto', selection: 'model' }] });
+      const frames: { type: string; message?: string; sessionId?: string }[] = [];
+      const deps = { executor, repos: [{ id: 'repo', path: repo }], modelPreferences: { provider, model: 'selected', effort: 'auto' as const },
+        prepareWorkspace: async () => ({ path: repo, branch: 'test', mode: 'worktree' as const }),
+        send: (frame: unknown) => frames.push(frame as typeof frames[number]) };
+      const fastMode = { provider, model: 'fixture' };
+      const request = { id: UUID, repoId: 'repo', prompt: 'go', provider, fastMode };
+      await runCodeTurn(request, deps);
+      const resume = frames.at(-1)?.sessionId;
+      assert.ok(resume);
+      await runCodeTurn({ ...request, resume }, deps);
+      await runCodeTurn({ ...request, resume, fastMode: undefined }, deps);
+      await runCodeTurn({ ...request, resume, fastMode: { provider, model: 'stale' } }, deps);
+      assert.match(frames.at(-1)?.message ?? '', /Fast mode/);
+      assert.deepEqual(fake.calls.map(call => call.fastMode), [fastMode, fastMode, undefined]);
+      assert.equal(fake.calls[1]?.resume, 'native');
+      assert.equal(fake.calls[1]?.model, 'fixture');
+    }
+  } finally { rmSync(repo, { recursive: true, force: true }); }
+});

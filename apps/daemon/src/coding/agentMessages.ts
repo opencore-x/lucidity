@@ -51,8 +51,9 @@ export class AgentMessages {
      * before the message leaves the queue. Resolves its ID, or undefined when nothing is running. */
     steer?: (requestId: string, joining: (activeId: string) => void) => Promise<string | undefined>;
     /** Messages waiting in a conversation's queue, with its batch state. */
-    waiting?: (scope: { repoId: string; workerId?: string }) => {
+    waiting?: (scope: Scope) => {
       requests: { request: CodeRequest | { id: string; kind: string; prompt: string }; state: 'queued' | 'held' }[];
+      withheldCount?: number;
       batch: { on: boolean; mode: 'auto' | 'on' | 'off' };
     };
     /** Batch this queued message with whatever follows it in its conversation. */
@@ -376,7 +377,9 @@ export class AgentMessages {
    * sent before saying it does not know what to change. Reading starts and changes nothing. */
   private queued(source: ReturnType<AgentMessages['resolve']>) {
     if (!this.deps.waiting) throw new Error('Queue status is unavailable on this computer.');
-    const { requests, batch } = this.deps.waiting({ repoId: source.repoId, workerId: source.workerId });
+    const { requests, batch, withheldCount } = this.deps.waiting({ repoId: source.repoId, workerId: source.workerId, mode: source.mode });
+    if (withheldCount) return { conversationId: source.conversationId, count: withheldCount, batch, messages: [],
+      coverage: 'This turn started without a verified Git origin. Queued messages are private and will be checked before they run.' };
     const limit = 4000;
     const messages = requests.slice(0, 20).map(({ request, state }) => {
       const code = request.kind === 'code' ? request as CodeRequest : undefined;
@@ -389,11 +392,11 @@ export class AgentMessages {
       const text = code?.agentMessage?.message ?? (code?.imageOnly ? '' : request.prompt);
       return { requestId: request.id, state, from, text: text.slice(0, limit),
         ...(text.length > limit ? { truncated: true } : {}),
-        ...(code?.images?.length ? { imageCount: code.images.length } : {}),
+        ...((code?.images?.length || code?.uploadedImages?.length) ? { imageCount: (code.images?.length ?? 0) + (code.uploadedImages?.length ?? 0) } : {}),
         ...(code?.files?.length || code?.uploadedFiles?.length ? { hasFiles: true } : {}) };
     });
     return { conversationId: source.conversationId, count: requests.length, batch, messages,
-      coverage: 'Messages waiting behind your running turn in this conversation only, oldest first, up to 20, each up to 4000 characters. ' +
+      coverage: 'Messages waiting behind your running turn in this conversation only, in queue order, up to 20, each up to 4000 characters. ' +
         'Messages that already ran or were steered into a turn are not listed. Queued messages run as their own turns; reading them does not start, steer or remove anything.' };
   }
 

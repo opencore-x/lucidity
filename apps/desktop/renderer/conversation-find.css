@@ -1,0 +1,85 @@
+.conversation-find {
+  position: absolute;
+  z-index: 6;
+  inset: 8px 12px auto auto;
+  width: 352px;
+  max-width: calc(100% - 24px);
+  container-type: inline-size;
+  padding: 3px 5px;
+  color: var(--text);
+  background: var(--overlay-surface);
+  border: 1px solid var(--overlay-border);
+  border-radius: 8px;
+  box-shadow: var(--overlay-shadow);
+  -webkit-app-region: no-drag;
+}
+.conversation-find-controls {
+  display: flex;
+  gap: 3px;
+  align-items: center;
+}
+.chat-thread > .conversation-find { inset-block-start: 58px; }
+.messages::before,
+.chat-history::before {
+  content: '';
+  display: block;
+  height: var(--conversation-find-inset, 0px);
+}
+.conversation-find-controls > svg { flex: none; margin-inline: 4px; color: var(--muted); }
+.conversation-find input {
+  flex: 1 1 0;
+  min-width: 0;
+  height: 28px;
+  color: inherit;
+  background: var(--canvas);
+  border: 1px solid transparent;
+  border-radius: 4px;
+  padding-inline: 6px;
+  font-size: 13px;
+}
+.conversation-find input:focus-visible,
+.conversation-find button:focus-visible { outline: 1px solid var(--accent); outline-offset: -1px; }
+.conversation-find-count {
+  padding-inline: 3px;
+  color: var(--muted);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.conversation-find-controls button {
+  flex: none;
+  width: 25px;
+  height: 28px;
+  display: grid;
+  place-items: center;
+  border-radius: 4px;
+}
+.conversation-find button:disabled { opacity: .45; }
+.conversation-find button:not(:disabled):hover { background: var(--surface-raised); }
+.conversation-find-scope {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px 8px;
+  flex-wrap: wrap;
+  padding: 2px 2px 0 5px;
+  color: var(--muted);
+  font-size: 11px;
+}
+.conversation-find-scope button {
+  min-height: 24px;
+  padding-inline: 5px;
+  border-radius: 4px;
+  color: var(--accent);
+}
+@container (max-width: 235px) {
+  .conversation-find-controls {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) repeat(3, 25px);
+  }
+  .conversation-find-controls > svg { display: none; }
+  .conversation-find-controls input { grid-column: 1 / -1; width: 100%; }
+  .conversation-find-count { white-space: normal; }
+}
+::highlight(lucidity-find-match) { background: #a08444; color: #151515; }
+::highlight(lucidity-find-current) { background: #f1cc75; color: #151515; }

@@ -229,8 +229,7 @@ export type ComposerVoice = {
   onOpen: () => void;
   /** Waveform tapped → stop and send if listening, start listening again if idle. */
   onToggle: () => void;
-  /** Leave the session, discarding anything in flight. There's no button for this — the transcript
-   *  tap outside the composer is what calls it (#316). */
+  /** Leave the session, discarding anything in flight. The chat surface owns the dismissal control. */
   onClose: () => void;
   /** Voice engine name, announced with the mic's accessibility label. */
   tierLabel?: string;
@@ -255,6 +254,7 @@ export const LucidComposer = React.forwardRef<
     onStop?: () => void;
     disabled?: boolean;
     voice?: ComposerVoice;
+    voiceDismissButton?: boolean;
     /** Fires on every text change — typed, prefilled via `setText`, or cleared on send — so a
      *  caller can keep a per-session draft. */
     onChangeText?: (text: string) => void;
@@ -275,6 +275,7 @@ export const LucidComposer = React.forwardRef<
     onStop,
     disabled = false,
     voice,
+    voiceDismissButton,
     onChangeText,
     role = 'chat',
     feature = role === 'chat' ? 'ask' : 'code',
@@ -778,9 +779,7 @@ export const LucidComposer = React.forwardRef<
                 voice.onToggle();
               }}
             />
-            {/* Both actions here are gestures with nothing to look at, so the first session gets one
-              line telling you the important half. Retired permanently the first time you stop a
-              capture; after that the waveform gets the space back. */}
+            {/* The first session explains the waveform gesture until the first stop. */}
             {!voiceHintSeen ? (
               <Text
                 modifiers={[
@@ -788,7 +787,7 @@ export const LucidComposer = React.forwardRef<
                   foregroundStyle(MUTED_GRAY),
                   frame({ maxWidth: Infinity, alignment: 'center' }),
                 ]}>
-                Tap to stop · tap outside to cancel
+                {voiceDismissButton ? 'Tap waveform to stop' : 'Tap to stop · tap outside to cancel'}
               </Text>
             ) : null}
           </VStack>

@@ -29,7 +29,15 @@ export function applicationMenu(
         { type: 'separator' as const }, quit,
       ]),
     ] },
-    { id: 'application-edit', role: 'editMenu' },
+    { id: 'application-edit', role: 'editMenu', submenu: [
+      { role: 'undo' }, { role: 'redo' }, { type: 'separator' },
+      { role: 'cut' }, { role: 'copy' }, { role: 'paste' },
+      ...(platform === 'darwin' ? [{ role: 'pasteAndMatchStyle' as const }, { role: 'delete' as const }] : []),
+      { role: 'selectAll' }, { type: 'separator' },
+      // On Windows and Linux the renderer leaves Ctrl+F available to the terminal and editor.
+      { ...command('find'), registerAccelerator: false },
+      ...(platform === 'darwin' ? [{ type: 'separator' as const }, { label: 'Speech', submenu: [{ role: 'startSpeaking' as const }, { role: 'stopSpeaking' as const }] }] : []),
+    ] },
     { id: 'application-view', label: 'View', submenu: [
       command('search'), command('toggleSidebar'), command('toggleInspector'), command('toggleTerminal'), command('toggleAutomations'), command('toggleRequests'),
       { type: 'separator' }, { role: 'toggleDevTools' },

@@ -16,7 +16,7 @@ import { LaneQueue } from '../queue.js';
 import { WorkAdmission } from '../updates/admission.js';
 import { ConversationRecall } from '../recall/conversations.js';
 
-function fixture(t: TestContext, routing?: ConstructorParameters<typeof AgentMessages>[0]['routing']) {
+function fixture(t: TestContext, routing?: ConstructorParameters<typeof AgentMessages>[0]['routing'], codeOrigin?: (request: CodeRequest) => string | undefined) {
   const root = mkdtempSync(join(tmpdir(), 'lucidity-agent-messages-'));
   const repos = ['one/app', 'two/app', 'three/app'].map((id, index) => {
     const path = join(root, String(index)); mkdirSync(path);
@@ -69,7 +69,7 @@ function fixture(t: TestContext, routing?: ConstructorParameters<typeof AgentMes
       queue.enqueue(HarnessRequestSchema.parse(request) as Extract<ReturnType<typeof HarnessRequestSchema.parse>, { kind: 'code' }>);
     } });
   const start = () => {
-    queue = new DurableTurnQueue({ dir: logs.queueDirectory(), logs, lanes: new LaneQueue(), admission,
+    queue = new DurableTurnQueue({ dir: logs.queueDirectory(), logs, lanes: new LaneQueue(), admission, codeOrigin,
       sendRaw: () => {}, steer: async (targetId, prompt) => { steered.push({ targetId, prompt }); }, execute: async request => {
         assert.equal(request.kind, 'code');
         const initial = await service.prepareExecution(request as CodeRequest);
@@ -806,6 +806,49 @@ const originKey = (f: ReturnType<typeof fixture>) => JSON.stringify(['code', f.r
 const delivered = (f: ReturnType<typeof fixture>) => f.logs.runtime.commands(originKey(f))
   .map(({ request }) => request as CodeRequest).filter(request => request.agentContinuationOf);
 
+for (const kind of ['reply', 'continuation'] as const) {
+  test(`reordering a linked ${kind} behind a human prompt preserves its original authorization`, async t => {
+    const f = fixture(t);
+    f.linkCompletions(() => {});
+    const active = { id: uuidv7(), kind: 'code', senderKind: 'human', repoId: f.repos[0]!.id,
+      mode: 'in-place', prompt: 'Request a review', stream: true, queue: true } satisfies CodeRequest;
+    let release!: () => void;
+    const running = new Promise<void>(resolve => { release = resolve; });
+    f.setExecute(async request => {
+      if (request.id === active.id) await running;
+      f.logs.append(request.id, { type: 'done', text: 'Review complete.', sessionId: `session-${request.id}` });
+    });
+    const queue = f.queue();
+    queue.enqueue(active);
+    try {
+      await until(() => f.calls.some(call => call.id === active.id));
+      await f.service.command(kind === 'reply' ? f.send : { ...f.send, continuation: { nextAction: 'Check the review locally.' } });
+      await until(() => delivered(f).length === 1);
+      const linked = delivered(f)[0]!;
+      const original = f.service.continuationContext(linked);
+      const human = { ...active, id: uuidv7(), prompt: 'Read this first.', afterRequestId: linked.id };
+      queue.enqueue(human);
+      queue.reorder(linked.id, [linked.id, human.id]);
+      assert.deepEqual(queue.waitingIn(active).requests.map(item => item.request.id), [human.id, linked.id]);
+      assert.deepEqual(f.logs.runtime.command(linked.id), linked);
+      assert.throws(() => queue.draft(linked.id), /cannot be edited/);
+      await assert.rejects(queue.control(linked.id, 'steer', active.id), /separate turn/);
+      release();
+      await until(() => f.logs.runtime.status(linked.id).terminated);
+      const turns = f.calls.filter(call => call.repoId === active.repoId);
+      assert.deepEqual(turns.map(call => [call.id, call.senderKind, call.resume]), [
+        [active.id, 'human', undefined], [human.id, 'human', `session-${active.id}`], [linked.id, 'agent', `session-${human.id}`],
+      ]);
+      const executed = turns[2]!;
+      assert.equal(executed.agentContinuationOf, f.send.requestId);
+      assert.equal(executed.prompt, linked.prompt);
+      assert.equal(f.service.isReply(executed), kind === 'reply');
+      assert.equal(f.service.continuationContext(executed), original);
+      assert.throws(() => f.service.continuationContext({ ...executed, prompt: 'Publish now.' }), /no longer matches/);
+    } finally { release(); }
+  });
+}
+
 test('a sender mid-turn gets the reply as one marked turn queued behind its current work', async t => {
   const f = fixture(t);
   f.linkCompletions(() => {});
@@ -1127,9 +1170,44 @@ test('a worker can read what waits in its own queue without starting or removing
   ]);
   assert.equal(view.messages[0].from.title, 'Main checkout');
   assert.deepEqual(view.batch, { on: true, mode: 'auto' });
+  f.queue().reorder(person.id, [f.send.requestId, person.id], f.send.requestId);
+  const reordered = await f.service.command({ action: 'queue', sourceId: f.ids[1] }) as any;
+  assert.deepEqual(reordered.messages, view.messages.slice().reverse());
   assert.equal((await f.service.command({ action: 'queue', sourceId: f.ids[2] }) as any).count, 0, 'another conversation sees only its own queue');
   assert.equal(f.calls.length, 0, 'reading started nothing');
-  assert.equal(f.queue().waitingIn({ repoId: f.repos[1]!.id }).requests.length, 2, 'reading removed nothing');
+  assert.equal(f.queue().waitingIn({ repoId: f.repos[1]!.id, mode: 'in-place' }).requests.length, 2, 'reading removed nothing');
+});
+
+test('queue status withholds private contents from a turn with no historical origin after a lock', async t => {
+  let origin: string | undefined;
+  const f = fixture(t, undefined, () => origin);
+  let release!: () => void;
+  const running = new Promise<void>(resolve => { release = resolve; });
+  const active = { id: uuidv7(), kind: 'code' as const, senderKind: 'human' as const, repoId: f.repos[0]!.id,
+    mode: 'in-place' as const, prompt: 'Active', stream: true, queue: true };
+  const next = { ...active, id: uuidv7(), prompt: 'Private draft', uploadedImages: [uuidv7()] };
+  f.setExecute(async request => {
+    await running;
+    f.logs.append(request.id, { type: 'done', text: 'Ready', sessionId: 'claude-session' });
+  });
+  f.queue().enqueue(active);
+  await until(() => f.calls.length === 1);
+  try {
+    origin = 'github.com/work/app';
+    f.queue().enqueue(next, [{ mediaType: 'image/png', dataBase64: 'aGVsbG8=' }]);
+    const read = () => f.service.command({ action: 'queue', sourceId: f.ids[0] }) as Promise<any>;
+    const view = await read();
+    assert.equal(view.count, 1);
+    assert.deepEqual(view.messages, []);
+    assert.match(view.coverage, /without a verified Git origin/);
+    assert.equal(JSON.stringify(view).includes(next.id), false);
+    await f.queue().control(next.id, 'pause');
+    release();
+    await until(() => f.logs.read(active.id).terminated);
+    const visible = await read();
+    assert.equal(visible.messages[0].imageCount, 1);
+    assert.equal(visible.messages[0].text, next.prompt);
+  } finally { release(); }
 });
 
 test('only a first local handoff from the same repository groups a worker', async t => {

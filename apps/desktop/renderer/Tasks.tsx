@@ -89,6 +89,9 @@ export function Tasks({ accountId, active, projectRequest, taskRequest }: { proj
   }, [focusRequest]);
   useDesktopCommands(command => {
     if (!active) return false;
+    if (command === 'find' && searchInput.current?.getClientRects().length) {
+      searchInput.current.focus({ preventScroll: true }); searchInput.current.select(); return true;
+    }
     if (command === 'closeTab') { closeDetail(); return true; }
     if (command === 'search' || command === 'quickOpen') { dismissDetail(); dismissCapture(); requestFocus('search'); return true; }
     return false;

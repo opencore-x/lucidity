@@ -89,3 +89,17 @@ for (const finish of ['ready', 'abort', 'close'] as const) test(`starting correc
   } finally { turn.close(); }
   assert.equal(turns.state('starting'), 'not_running');
 });
+
+test('direct corrections stay on the targeted Fast turn', async () => {
+  const turns = new LiveTurns();
+  const messages: string[] = [];
+  const turn = turns.open({ requestId: 'fast', userPrompt: 'go', fastMode: { provider: 'codex', model: 'a' } },
+    async text => { messages.push(text); }, { waitForReady: true });
+  try {
+    const pending = turns.steer('fast', 'first');
+    turn.ready();
+    await pending;
+    await turns.steer('fast', 'second');
+    assert.deepEqual(messages, ['first', 'second']);
+  } finally { turn.close(); }
+});

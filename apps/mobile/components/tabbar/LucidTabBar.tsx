@@ -16,7 +16,7 @@ import { usePathname } from 'expo-router';
 import { useTabSlots, type TabDestination } from '@/hooks/useTabSlots';
 import { findDestination, useDestinationNavigator } from './navigation';
 import type { BottomTabBarProps } from 'expo-router/js-tabs';
-import { useTabBarStore } from '@/stores/tabBarStore';
+import { tabBarHiddenDuringScroll, useTabBarStore } from '@/stores/tabBarStore';
 import GlassMaterial from './GlassMaterial';
 import MenuPanel from './MenuPanel';
 import TabBarPill, { type PillTab } from './TabBarPill';
@@ -219,12 +219,10 @@ export function LucidTabBar({
   // computed rather than granted — the whole stack (accessory, pill, Lucid capsule) plus the bottom
   // padding it floats on, and a little slack so the glass edge clears instead of parking flush.
   //
-  // Overridden while the capsule is holding stop: the bar minimizes on scroll, and scrolling back
-  // through the transcript is exactly what you do while a reply streams — which would slide the
-  // interrupt off-screen at the one moment it's the control you want. Pinned, not exempted from
-  // the store, so the scroll surface needs to know nothing about this.
+  // Stop pins the bar on other surfaces. Selectable iPhone Code explicitly hides the whole bar
+  // during a drag and restores it when scrolling settles.
   const hidden =
-    useTabBarStore((s) => s.hidden) && !stopping && !showAllDestinations && !isMenuOpen;
+    useTabBarStore((s) => tabBarHiddenDuringScroll(s, stopping)) && !showAllDestinations && !isMenuOpen;
   const hideProgress = useSharedValue(0);
   const barTravel =
     (accessory ? ACCESSORY_HEIGHT + TAB_BAR_GAP : 0) +

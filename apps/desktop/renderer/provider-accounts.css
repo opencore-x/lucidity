@@ -22,8 +22,6 @@
   min-width: 0;
   overflow-wrap: anywhere;
 }
-.settings-page[data-settings-page="accounts"] .settings-main:has(.provider-account-detail) .settings-titlebar > .settings-back { display: none; }
-.settings-page[data-settings-page="accounts"] .settings-main:has(.provider-account-detail) .settings-titlebar { min-height: 0; height: 18px; }
 .provider-account-back { display: inline-flex; justify-self: start; align-items: center; gap: 4px; color: var(--muted); font-size: 13px; padding: 5px 6px 5px 0; border-radius: 5px; }
 .provider-account-back:hover { color: var(--text); }
 .provider-account-detail:has(.provider-assignment-step) .provider-detail-identity { margin-block-start: 40px; }
@@ -39,7 +37,17 @@
 .provider-detail-identity { justify-content: flex-start; border-bottom: 1px solid var(--line); padding: 0 0 12px; }
 .provider-detail-identity > div { flex: 1; min-width: 140px; }
 .provider-detail-identity p { margin: 3px 0 0; }
-.provider-detail-actions .popover-trigger { display: inline-flex; gap: 5px; width: auto; padding-inline: 7px; font-size: 12px; }
+.provider-detail-actions .popover-trigger {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-height: 28px;
+  padding: 0 7px;
+  border: 1px solid var(--line);
+  font-size: 12px;
+  white-space: nowrap;
+}
+.provider-detail-actions .popover-trigger > svg { flex: none; }
 .provider-detail-section { display: grid; gap: 10px; min-width: 0; }
 .provider-detail-section :is(h3, p), .provider-assignment-form :is(h3, p) { margin: 0; padding: 0; }
 .provider-detail-section h3 { font-size: 14px; font-weight: 570; }
@@ -122,11 +130,15 @@
 .provider-draft-name { width: 100%; }
 .provider-draft-cancel { margin-inline-start: auto; }
 .provider-detail-nav { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 6px 12px; }
-.provider-detail-actions .popover-trigger { border: 1px solid var(--line); }
 .provider-pending-badge { color: #e6ba87; background: var(--surface-raised); border-radius: 4px; padding: 3px 6px; font-size: 11px; }
 .provider-confirmation-panel { display: grid; gap: 7px; padding: 11px 12px; border: 1px solid var(--line); border-radius: 7px; background: var(--surface); }
 .provider-detail-section > .provider-account-actions { justify-content: flex-end; }
 .provider-assignment-form > .provider-account-actions { justify-content: flex-end; }
+.provider-assignment-form .provider-assignment-submit { display: inline-grid; }
+.provider-assignment-submit[data-saving="true"]:disabled { opacity: 1; }
+.provider-assignment-submit > span { grid-area: 1 / 1; }
+.provider-assignment-submit[data-saving="true"] > span:first-child { visibility: hidden; }
+.provider-assignment-submit > span[aria-hidden] { display: inline-flex; align-items: center; justify-content: center; gap: 6px; }
 .provider-field-caption, .provider-token-action strong { color: var(--text); font-size: 13px; font-weight: 550; }
 .provider-token-action > div { flex: 1 1 190px; }
 .provider-detail-section .provider-assignment-override { padding: 7px 0; border-block-start: 1px solid var(--line); }

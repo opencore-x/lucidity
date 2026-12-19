@@ -228,3 +228,50 @@ test('Claude rechecks the route before a live correction and after yielding a re
   assert.equal(queries.length, 1);
   assert.equal(queries[0]!.prompts.length, 1);
 });
+
+function fastFixture(state: string | undefined, reason?: string, supported = true) {
+  const { factory, queries } = fixture();
+  const executor = new ClaudeAgentExecutor({ query: args => Object.assign(factory(args), {
+    async supportedModels() {
+      return [{ value: 'opus', resolvedModel: 'fixture', displayName: 'Fixture', description: '', supportsFastMode: supported }];
+    },
+    async initializationResult() { return { fast_mode_state: state, fast_mode_disabled_reason: reason }; },
+  }) });
+  return { executor, queries };
+}
+
+test('Claude uses a single flag-scoped query between normal turns on the same native session', async () => {
+  const { executor, queries } = fastFixture('on');
+  const input = { userPrompt: 'go', model: 'fixture' };
+  const fastMode = { provider: 'claude', model: 'fixture' } as const;
+  try {
+    const { sessionId: resume } = await executor.run(input);
+    await executor.run({ ...input, resume, fastMode });
+    assert.ok(queries[0]?.closed);
+    assert.ok(queries[1]?.closed);
+    await executor.run({ ...input, resume });
+    await executor.run({ ...input, resume });
+    assert.deepEqual(queries.map(q => q.options.settings), [undefined, { fastMode: true }, undefined]);
+    assert.deepEqual(queries.map(q => q.options.resume), [undefined, resume, resume]);
+    assert.deepEqual(queries.map(q => q.prompts.length), [1, 1, 2]);
+  } finally { await executor.dispose(); }
+});
+
+test('Claude checks capability and actual Fast state before sending a prompt', async () => {
+  const fastMode = { provider: 'claude', model: 'fixture' } as const;
+  for (const [state, reason, supported, advertised] of [
+    ['off', undefined, true, true],
+    ['cooldown', undefined, true, false],
+    [undefined, undefined, true, false],
+    ['on', 'extra_usage_disabled', true, false],
+    ['on', undefined, false, false],
+  ] as const) {
+    const { executor, queries } = fastFixture(state, reason, supported);
+    try {
+      assert.equal((await executor.models())[0]?.supportsFastMode === true, advertised);
+      await assert.rejects(executor.run({ userPrompt: 'go', fastMode, model: 'fixture' }), /Fast mode/);
+      await assert.rejects(executor.run({ userPrompt: 'go', fastMode, model: 'other' }), /Fast mode/);
+      assert.ok(queries.every(q => q.prompts.length === 0 && q.closed));
+    } finally { await executor.dispose(); }
+  }
+});

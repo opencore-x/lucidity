@@ -1,5 +1,6 @@
 /** Exercise AI account settings with synthetic profiles, without native sign-in. */
 import { build } from 'esbuild';
+import { createServer as createViteServer } from 'vite';
 import { createServer } from 'node:http';
 import { spawn } from 'node:child_process';
 import { mkdir, readFile, writeFile, mkdtemp, rm } from 'node:fs/promises';
@@ -8,12 +9,13 @@ import path from 'node:path';
 import assert from 'node:assert/strict';
 import { fileURLToPath } from 'node:url';
 const root = fileURLToPath(new URL('..', import.meta.url));
-const output = path.resolve(root, '../../.context/provider-accounts/browser');
+const vite = process.argv.includes('--vite');
+const output = path.resolve(root, '../../.context/provider-accounts', vite ? 'vite' : 'browser');
 await mkdir(output, { recursive: true });
 const profile = await mkdtemp(path.join(tmpdir(), 'lucidity-accounts-'));
 const fixture = `
 import React from 'react'; import { createRoot } from 'react-dom/client';
-import './renderer/styles.css'; import './renderer/settings.css';
+import './renderer/styles.css';
 const connection = { auth: 'signed-in', account: { id: 'fixture-user' }, connected: true, presence: { daemonConnected: true, readOnly: false, relay: { kinds: ['provider-accounts'], providerAccounts: { login: ['provider','accountId','method'], loginCli: ['provider','accountId'], saveToken: ['accountId','token'], routeExclusive: ['revision','routing'] } }, computer: { id: 'fixture-computer', name: 'Test computer' } } };
 const config = { chatProvider:'claude', codeProvider:'codex', briefingTime:'08:00', weeklyReview:true, weeklyReviewDay:0, weeklyReviewTime:'18:00', delivery:'stdout', machineName:'Test computer', timezone:null, capabilities:{tasks:false,memory:false,automations:false}, agentMode:'off', shellCwd:'/fixture', repos:[], hasOauthToken:false };
 window.accountView = { revision: 0, tokenSupported: true, codexCliLogin: true, exclusiveSupported: true, accounts: ['claude','codex'].map(provider=>({provider,id:'current',label:'Current computer account',source:'current',status:'unknown'})), routing:{defaults:{claude:'current',codex:'current'},rules:[]},logins:[] };
@@ -56,6 +58,12 @@ window.lucidityCode = { platform:'darwin', subscribe(listener){ window.connectio
   if(c.action==='check' && (window.failLinkedCheck || (c.provider==='claude' && !window.claudeConnected)))Object.assign(v.accounts.find(a=>a.provider===c.provider&&a.id===c.accountId),{status:'sign-in-needed'});
   else if(c.action==='check')Object.assign(v.accounts.find(a=>a.provider===c.provider&&a.id===c.accountId),{status:'signed-in',identity:'example@example.test'});
   if(c.action==='route' || c.action==='routeExclusive'){
+    if(window.delayRoute){
+      window.delayRoute=false;
+      const error=await new Promise(resolve => { window.finishRoute=resolve; });
+      window.finishRoute=undefined;
+      if(error)throw Error(error);
+    }
     if(c.revision!==v.revision)throw Error('Accounts changed on another device. Reload before saving.');
     v.routing=c.routing;v.revision++;
   }
@@ -78,7 +86,8 @@ window.lucidityCode = { platform:'darwin', subscribe(listener){ window.connectio
  }
 }};
 const { SettingsPage } = await import('./renderer/SettingsPage');
-createRoot(document.getElementById('root')).render(<SettingsPage onClose={()=>{}} />);
+window.settingsCloseCount=0;
+createRoot(document.getElementById('root')).render(<SettingsPage onClose={()=>{window.settingsCloseCount++}} />);
 `;
 // The unrelated hidden Appearance pane loads Monaco workers through Vite.
 // Keep this fixture on the production Settings shell and AI accounts pane.
@@ -86,24 +95,59 @@ const plugins = [{ name: 'omit-appearance-preview', setup(builder) {
   builder.onResolve({ filter: /^\.\/AppearanceSettings$/ }, () => ({ path: 'appearance', namespace: 'fixture' }));
   builder.onLoad({ filter: /.*/, namespace: 'fixture' }, () => ({ contents: 'export function AppearanceSettings() { return null; }' }));
 } }];
-await build({ plugins, stdin: { contents: fixture, resolveDir: root, loader: 'tsx' }, bundle: true, jsx: 'automatic', outfile: path.join(output, 'fixture.js'), platform: 'browser', format: 'esm', loader: { '.woff2': 'file', '.woff': 'file', '.ttf': 'file', '.svg': 'file' } });
-const server = createServer(async (req, res) => {
-  try {
-    if (req.url === '/') { res.setHeader('Content-Type', 'text/html'); res.end('<html data-theme="dark"><head><link rel="stylesheet" href="/fixture.css"></head><body><div id="root"></div><script type="module" src="/fixture.js"></script></body></html>'); return; }
-    const file = path.resolve(output, `.${req.url}`);
-    if (!file.startsWith(output + path.sep)) throw Error('Invalid path');
-    const mime = { '.js': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml' };
-    res.setHeader('Content-Type', mime[path.extname(file)] ?? 'application/octet-stream');
-    res.end(await readFile(file));
-  } catch { res.writeHead(404); res.end(); }
-});
-await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+let server, viteServer, port;
+if (vite) {
+  const entry = '/__provider-accounts-fixture.tsx';
+  const entryPath = path.join(root, 'renderer', entry);
+  const appearance = '\0fixture-appearance';
+  viteServer = await createViteServer({
+    configFile: path.join(root, 'vite.config.ts'),
+    root: path.join(root, 'renderer'),
+    cacheDir: path.join(output, 'vite-cache'),
+    server: { host: '127.0.0.1', port: 0 },
+    plugins: [{
+      name: 'provider-accounts-fixture',
+      enforce: 'pre',
+      resolveId(id) {
+        if (id === entry) return entryPath;
+        if (id === './AppearanceSettings') return appearance;
+      },
+      load(id) {
+        if (id === entryPath) return fixture.replaceAll('./renderer/', './');
+        if (id === appearance) return 'export function AppearanceSettings() { return null; }';
+      },
+      configureServer({ middlewares, transformIndexHtml }) {
+        middlewares.use(async (req, res, next) => {
+          if (req.url !== '/') return next();
+          res.setHeader('Content-Type', 'text/html');
+          res.end(await transformIndexHtml('/', `<html data-theme="dark"><head></head><body><div id="root"></div><script type="module" src="${entry}"></script></body></html>`));
+        });
+      },
+    }],
+  });
+  await viteServer.listen();
+  port = viteServer.httpServer.address().port;
+} else {
+  await build({ plugins, stdin: { contents: fixture, resolveDir: root, loader: 'tsx' }, bundle: true, jsx: 'automatic', outfile: path.join(output, 'fixture.js'), platform: 'browser', format: 'esm', loader: { '.woff2': 'file', '.woff': 'file', '.ttf': 'file', '.svg': 'file' } });
+  server = createServer(async (req, res) => {
+    try {
+      if (req.url === '/') { res.setHeader('Content-Type', 'text/html'); res.end('<html data-theme="dark"><head><link rel="stylesheet" href="/fixture.css"></head><body><div id="root"></div><script type="module" src="/fixture.js"></script></body></html>'); return; }
+      const file = path.resolve(output, `.${req.url}`);
+      if (!file.startsWith(output + path.sep)) throw Error('Invalid path');
+      const mime = { '.js': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml' };
+      res.setHeader('Content-Type', mime[path.extname(file)] ?? 'application/octet-stream');
+      res.end(await readFile(file));
+    } catch { res.writeHead(404); res.end(); }
+  });
+  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+  port = server.address().port;
+}
 const chrome = spawn('/Applications/Google Chrome.app/Contents/MacOS/Google Chrome', ['--headless=new', '--disable-gpu', '--use-mock-keychain', '--no-first-run', '--no-default-browser-check', '--remote-debugging-port=0', `--user-data-dir=${profile}`, 'about:blank'], { stdio: 'ignore' });
 const until = async check => { for (let i = 0; i < 200; i++) { const value = await check(); if (value) return value; await new Promise(r => setTimeout(r, 50)); } throw Error('Browser check timed out'); };
 let socket;
 try {
-  const port = await until(async () => { try { return (await readFile(path.join(profile, 'DevToolsActivePort'), 'utf8')).split('\n')[0]; } catch { return null; } });
-  const page = (await (await fetch(`http://127.0.0.1:${port}/json/list`)).json()).find(p => p.type === 'page');
+  const chromePort = await until(async () => { try { return (await readFile(path.join(profile, 'DevToolsActivePort'), 'utf8')).split('\n')[0]; } catch { return null; } });
+  const page = (await (await fetch(`http://127.0.0.1:${chromePort}/json/list`)).json()).find(p => p.type === 'page');
   socket = new WebSocket(page.webSocketDebuggerUrl);
   await new Promise((resolve, reject) => { socket.onopen = resolve; socket.onerror = reject; });
   let next = 0; const pending = new Map();
@@ -111,9 +155,15 @@ try {
   const call = (method, params = {}) => new Promise((resolve, reject) => { const id = ++next; pending.set(id, {resolve, reject}); socket.send(JSON.stringify({id, method, params})); });
   const evaluate = async expression => { const r = await call('Runtime.evaluate', {expression, awaitPromise: true, returnByValue: true}); if (r.exceptionDetails) throw Error(JSON.stringify(r.exceptionDetails)); return r.result.value; };
   await call('Emulation.setDeviceMetricsOverride', {width: 1180, height: 820, deviceScaleFactor: 1, mobile: false});
-  await call('Page.navigate', {url: `http://127.0.0.1:${server.address().port}`});
+  await call('Page.navigate', {url: `http://127.0.0.1:${port}`});
 
   await until(() => evaluate(`!!document.querySelector('.settings-sidebar nav')`));
+  if (vite) {
+    const order = await evaluate(`[...document.querySelectorAll('style[data-vite-dev-id]')].map(style => style.dataset.viteDevId)`);
+    const accounts = order.findIndex(file => file.endsWith('/provider-accounts.css'));
+    assert.ok(accounts >= 0 && accounts < order.findIndex(file => file.endsWith('/settings.css')),
+      'Vite loads AI accounts styles before Settings styles');
+  }
   await evaluate(`[...document.querySelectorAll('.settings-sidebar nav button')].find(b=>b.textContent==='AI accounts').click()`);
   await evaluate('window.releaseConnection()');
   await until(() => evaluate('!!window.releaseInspection'));
@@ -121,17 +171,29 @@ try {
   await evaluate('window.releaseInspection()');
   const button = label => evaluate(`([...document.querySelectorAll('.settings-page button')]
     .find(b=>b.checkVisibility() && (b.getAttribute('aria-label') ?? b.textContent.trim()) === ${JSON.stringify(label)})).click()`);
+  const clickAt = async selector => {
+    const point = await evaluate(`(() => {
+      const element = document.querySelector(${JSON.stringify(selector)});
+      const { x, y, width, height } = element.getBoundingClientRect();
+      const point = { x: x + width / 2, y: y + height / 2 };
+      return element.contains(document.elementFromPoint(point.x, point.y)) ? point : null;
+    })()`);
+    assert.ok(point, `${selector} is visible and can receive a pointer click`);
+    await call('Input.dispatchMouseEvent', { type: 'mousePressed', button: 'left', clickCount: 1, ...point });
+    await call('Input.dispatchMouseEvent', { type: 'mouseReleased', button: 'left', clickCount: 1, ...point });
+  };
   const field = (selector,value) => evaluate(`(()=>{const e=document.querySelector(${JSON.stringify(selector)});
     Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(e,${JSON.stringify(value)});
     e.dispatchEvent(new Event('input',{bubbles:true}));})()`);
   const contains = value => evaluate(`document.querySelector('.provider-account-settings').textContent.includes(${JSON.stringify(value)})`);
-  const capture = async name => {
+  const capture = async (name, check) => {
     for (const [size, width, height] of [['normal', 1180, 820], ['narrow', 615, 740]]) {
       await call('Emulation.setDeviceMetricsOverride', {width, height, deviceScaleFactor:1, mobile:false});
       await evaluate(`document.fonts.ready.then(()=>true)`);
       await until(() => evaluate(`document.querySelector('.settings-sidebar-footer').naturalWidth > 0`));
       assert.equal(await evaluate(`(()=>{const e=document.querySelector('.settings-scroll');return e.scrollWidth<=e.clientWidth+1})()`),true);
       await writeFile(path.join(output,`${name}-${size}.png`), Buffer.from((await call('Page.captureScreenshot')).data,'base64'));
+      await check?.();
     }
     await call('Emulation.setDeviceMetricsOverride', {width:1180,height:820,deviceScaleFactor:1,mobile:false});
   };
@@ -289,11 +351,100 @@ try {
   assert.equal(await evaluate('window.writes.at(-1).accountId'), pendingProfile);
   await complete('work@example.test');
   await until(() => contains('w•••@example.test'));
+  const standardHeaderHeight = await evaluate(`document.querySelector('.settings-titlebar').getBoundingClientRect().height`);
   await button('Open Work details');
   assert.equal(await evaluate(`!document.querySelector('.provider-account-tabs')`), true);
+  await capture('account-details-header', async () => {
+    const height = await evaluate(`document.querySelector('.settings-titlebar').getBoundingClientRect().height`);
+    assert.equal(height, standardHeaderHeight, 'Account details keeps the standard Settings titlebar height');
+    const closeCount = await evaluate('window.settingsCloseCount');
+    await clickAt('.settings-titlebar .settings-back');
+    assert.equal(await evaluate('window.settingsCloseCount'), closeCount + 1, 'the Settings Back button calls onClose');
+  });
+  await clickAt('.provider-detail-nav .provider-account-back');
+  await until(() => evaluate(`!!document.querySelector('.provider-account-tabs')`));
+  await button('Open Work details');
+  const actionsTrigger = '.provider-detail-actions .popover-trigger';
+  const menuIsOpen = () => evaluate(`document.querySelector('${actionsTrigger}').getAttribute('aria-expanded') === 'true'`);
+  const writesBeforeMenu = await evaluate('window.writes.length');
+  await clickAt(actionsTrigger);
+  await until(menuIsOpen);
+  await capture('account-details-menu', async () => {
+    const layout = await evaluate(`(() => {
+      const button = document.querySelector('${actionsTrigger}');
+      const label = document.createRange();
+      label.selectNode([...button.childNodes].find(node => node.nodeType === Node.TEXT_NODE && node.textContent.includes('Account actions')));
+      const lines = [...label.getClientRects()];
+      const trigger = button.getBoundingClientRect();
+      const icon = button.querySelector('svg').getBoundingClientRect();
+      const status = document.querySelector('.provider-detail-identity .provider-account-status').getBoundingClientRect();
+      const menu = document.querySelector('.provider-detail-actions [role="dialog"]').getBoundingClientRect();
+      const insideTrigger = rect => rect.left >= trigger.left && rect.right <= trigger.right
+        && rect.top >= trigger.top && rect.bottom <= trigger.bottom;
+      return { lines: lines.length, fits: lines.every(insideTrigger) && insideTrigger(icon) && icon.width > 0,
+        aboveStatus: trigger.bottom <= status.top,
+        menuVisible: menu.width > 0 && menu.height > 0 && menu.left >= 0 && menu.right <= innerWidth
+          && menu.top >= 0 && menu.bottom <= innerHeight };
+    })()`);
+    assert.deepEqual(layout, { lines: 1, fits: true, aboveStatus: true, menuVisible: true },
+      'the full Account actions label and chevron fit above the sign-in status and the menu stays in view');
+    await clickAt('.provider-detail-actions .provider-account-more-options button:first-child');
+    await until(() => evaluate(`!!document.querySelector('.provider-account-detail input[maxlength="60"]')`));
+    await clickAt('.provider-detail-nav .provider-account-back');
+    await clickAt(actionsTrigger);
+    await until(menuIsOpen);
+  });
+  await clickAt(actionsTrigger);
+  await until(async () => !(await menuIsOpen()));
+  assert.equal(await evaluate('window.writes.length'), writesBeforeMenu, 'opening the menu and leaving Rename do not write');
+  await button('Add assignment');
+  await clickAt('.provider-assignment-step .provider-account-back');
+  await until(() => contains('Assignments'));
   await button('Add assignment');
   await field('.provider-assignment-form input', 'github.com/fixture');
-  await button('Save assignment');
+  const assignmentLayout = () => evaluate(`[innerWidth, ...[
+    '.provider-assignment-form h3', '.provider-assignment-form input',
+    '.provider-assignment-form .quiet-button', '.provider-assignment-form [type="submit"]',
+  ].map(selector => document.querySelector(selector).getBoundingClientRect().toJSON())]`);
+  const readyLayouts = new Map();
+  await capture('assignment-ready', async () => {
+    const [width, ...bounds] = await assignmentLayout();
+    readyLayouts.set(width, bounds);
+  });
+  const beforeAssignment = await evaluate('window.writes.length');
+  const delayAssignment = async () => {
+    await evaluate('window.delayRoute=true');
+    await button('Save assignment');
+    await until(() => evaluate('!!window.finishRoute'));
+  };
+  await delayAssignment();
+  await capture('assignment-saving', async () => {
+    assert.deepEqual(await evaluate(`(() => {
+      const form = document.querySelector('.provider-assignment-form');
+      const submit = form.querySelector('[type="submit"]');
+      return {
+        label: submit.querySelector('[aria-hidden="true"]')?.textContent,
+        status: form.querySelector('[role="status"]')?.textContent,
+        spinnerCount: form.closest('.provider-account-detail').querySelectorAll('.spin').length,
+        spinnerInButton: !!submit.querySelector('.spin'),
+        allControlsDisabled: [...form.elements].every(control => control.disabled)
+          && form.closest('.provider-assignment-step').querySelector('.provider-account-back').disabled,
+        sharedActivity: !!document.querySelector('.provider-account-activity'),
+      };
+    })()`), { label: 'Saving…', status: 'Saving assignment…', spinnerCount: 1, spinnerInButton: true,
+      allControlsDisabled: true, sharedActivity: false });
+    const [width, ...bounds] = await assignmentLayout();
+    assert.deepEqual(bounds, readyLayouts.get(width), 'the pending save keeps the form and both actions in place');
+  });
+  await evaluate(`document.querySelector('.provider-assignment-form').requestSubmit()`);
+  assert.equal(await evaluate('window.writes.length'), beforeAssignment + 1, 'another submit cannot write while saving');
+  await evaluate(`window.finishRoute('Fixture could not save this assignment.')`);
+  await until(() => contains('Fixture could not save this assignment.'));
+  assert.equal(await evaluate(`document.querySelector('.provider-assignment-form input').value`), 'github.com/fixture');
+  assert.equal(await evaluate(`document.querySelector('.provider-assignment-submit').disabled`), false);
+  await delayAssignment();
+  assert.equal(await evaluate('window.writes.length'), beforeAssignment + 2, 'retry sends exactly one new write');
+  await evaluate('window.finishRoute()');
   await until(() => contains('Current and future repositories inherit this assignment.'));
   await capture('ordinary-assignment');
 
@@ -426,7 +577,12 @@ try {
   await button('Clear rule');
   await choosePersonal();
   await button('Review changes');
+  await evaluate('window.delayRoute=true');
   await button('Make exclusive');
+  await until(() => evaluate('!!window.finishRoute'));
+  assert.equal(await evaluate(`document.querySelector('.provider-account-activity[role="status"]').textContent`),
+    'Saving exclusive assignment…', 'exclusivity keeps its existing progress message');
+  await evaluate('window.finishRoute()');
   await until(() => contains('Remove exclusivity'));
   assert.deepEqual(await evaluate(`window.accountView.routing.rules.map(rule=>[rule.target,rule.exclusive])`), [['github.com/fixture',true]]);
   assert.equal(await evaluate('window.writes.at(-1).action'), 'routeExclusive');
@@ -469,6 +625,9 @@ try {
   await button('Manage token');
   await capture('token-management');
   await button('Remove token');
+  await clickAt('.provider-detail-nav .provider-account-back');
+  await until(() => contains('Token management'));
+  await button('Remove token');
   await capture('token-removal');
   await button('Remove token');
   await until(() => contains('No saved token.'));
@@ -483,6 +642,7 @@ try {
     chrome.kill();
     await exited;
   }
-  server.close();
+  await viteServer?.close();
+  server?.close();
   await rm(profile, {recursive: true, force: true, maxRetries: 4, retryDelay: 200});
 }

@@ -1,8 +1,19 @@
-import { defineConfig } from 'vite';
+import { fileURLToPath } from 'node:url';
+import { defineConfig, normalizePath } from 'vite';
 import react from '@vitejs/plugin-react';
+import desktop from './tsconfig.json';
+
+// Match each public entry exactly so the root alias never captures a subpath.
+const alias = Object.entries(desktop.compilerOptions.paths).map(([name, [source]]) => ({
+  find: new RegExp(`^${name}$`),
+  replacement: normalizePath(fileURLToPath(new URL(source, import.meta.url))),
+}));
+
 export default defineConfig({
   root: 'renderer',
   base: './',
+  resolve: { alias },
+  optimizeDeps: { exclude: ['@lucidity/shared'] },
   plugins: [
     react(),
     {

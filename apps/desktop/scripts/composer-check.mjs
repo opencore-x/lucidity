@@ -7,11 +7,15 @@ import { fileURLToPath } from 'node:url';
 import path from 'node:path';
 import * as workbenchModule from '../src/workbench.ts';
 import { AttachmentStore } from '../../daemon/src/attachments/store.ts';
+import { checkConversationFind, findRuns } from './conversation-find-check.mjs';
 
 const { RemoteWorkbench } = workbenchModule.default ?? workbenchModule;
 const chrome = process.argv[2] ?? '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome';
 const dist = path.resolve(process.argv[3] ?? fileURLToPath(new URL('../dist', import.meta.url)));
 const output = fileURLToPath(new URL('../../../.context/composer-check', import.meta.url));
+const findOnly = process.argv.includes('--find-only');
+const fixtureRepos = [{ id: 'fixture/repo', branch: 'main', allowInPlace: true }];
+if (findOnly) fixtureRepos.push({ id: 'fixture/other', branch: 'main', allowInPlace: true });
 await mkdir(output, { recursive: true });
 const profile = await mkdtemp(path.join(output, 'browser-'));
 const uploadedFiles = new AttachmentStore(path.join(profile, 'uploads'), { previews: false });
@@ -24,6 +28,7 @@ let showOrchestrator;
 const sent = [], attempted = [];
 const savedPastes = new Map();
 const modelRequests = [], modelPreferences = new Map();
+let backgroundCatalogs;
 const mcpRequests = [], usageRequests = [], accountReads = [];
 let fileReads = 0;
 const openedLinks = [], citationReads = [];
@@ -111,6 +116,9 @@ connection.client = { watchTurn() {}, unwatchTurn() {}, send(request) {
     if (request.command.operation.action === 'changes') { gitReads++; if (gitFailure) throw new Error('Git status unavailable'); return { kind: 'workspace-io', result: fixtureChanges }; }
     if (request.command.operation.action === 'info') return { kind: 'workspace-io', result: { path: '/fixture/repo', runCommand: '' } };
   }
+  if (request.kind === 'models' && backgroundCatalogs) {
+    return { kind: 'models', provider: request.provider, models: backgroundCatalogs[request.provider] };
+  }
   if (request.kind === 'models') return new Promise((resolve, reject) => modelRequests.push({ provider: request.provider,
     resolve: models => resolve({ kind: 'models', provider: request.provider, models }), reject }));
   if (request.kind === 'steer') {
@@ -147,7 +155,7 @@ connection.client = { watchTurn() {}, unwatchTurn() {}, send(request) {
     run.frames.push(frame); receive({ type: 'frame', frame });
     return { kind: 'control', accepted: true };
   }
-  if (request.kind === 'repos') return { kind: 'repos', repos: [{ id: 'fixture/repo', branch: 'main', allowInPlace: true }] };
+  if (request.kind === 'repos') return { kind: 'repos', repos: fixtureRepos };
   if (request.kind === 'getConfig') return { kind: 'config', config: { repos: [], codeProvider: 'claude', codeModel: 'Fixture model' } };
   if (request.kind === 'workspaces') {
     if (request.command.action === 'delivery-status') return { kind: 'workspaces', snapshot: { workers: [],
@@ -179,16 +187,21 @@ connection.client = { watchTurn() {}, unwatchTurn() {}, send(request) {
     if (request.command.action === 'history') {
       historyReads++;
       if (hold) await new Promise(resolve => { release = resolve; });
+      if (findOnly && request.command.before) return { kind: 'workspaces', snapshot: {
+        workers: [], checkout: { revision: '0' }, runs: findRuns(true),
+      } };
       return { kind: 'workspaces', snapshot: { workers: [], checkout: { revision: '0' }, runs: [
-        { requestId: '01900000-0000-7000-8000-000000000001', prompt: 'Earlier message', terminated: true,
+        { requestId: '01900000-0000-7000-8000-000000000001', prompt: findOnly
+          ? 'Earlier message about the design options and first-test-point at the top of the transcript' : 'Earlier message', terminated: true,
           frames: [{ seq: 1, type: 'queue_state', state: 'running', at: 10_000 },
             { seq: 2, type: 'tool_call', phase: 'start', name: 'Shell' },
             { seq: 3, type: 'tool_call', phase: 'end', name: 'Shell' },
             { seq: 4, type: 'done', text: tableFixture, at: 70_000 },
             { seq: 5, type: 'code_result', changes: { added: 17, removed: 4 } }] }, ...queuedRuns,
-      ] } };
+        ...(findOnly ? findRuns(false) : []),
+        ], ...(findOnly ? { nextBefore: 'fixture-older' } : {}) } };
     }
-    return { kind: 'workspaces', snapshot: { workers: [], openedCheckouts: ['fixture/repo'],
+    return { kind: 'workspaces', snapshot: { workers: [], openedCheckouts: fixtureRepos.map(repo => repo.id),
       ...(request.command.action === 'list' && showOrchestrator !== undefined && {
         scope: { repoIds: ['fixture/repo'], revision: 0 },
         orchestration: showOrchestrator ? [{ repoId: 'fixture/repo', mode: 'orchestrator' }] : [],
@@ -258,6 +271,150 @@ try {
     await evaluate(`document.querySelector('.composer-editor').focus(); window.getSelection().selectAllChildren(document.querySelector('.composer-editor'))`);
     await call('Input.insertText', { text });
   };
+  if (process.argv.includes('--turn-order-only')) {
+    await call('Emulation.setDeviceMetricsOverride', { width: 920, height: 760, deviceScaleFactor: 1, mobile: false });
+    const clock = Number.parseInt('019000000000', 16);
+    const activeId = '01900000-0000-7000-8000-000000000041';
+    const incomingId = '01900000-0000-7000-8000-000000000042';
+    const reportId = '01900000-0010-7000-8000-000000000043';
+    const attachment = { id: '01900000-0000-7000-8000-000000000044', name: 'Archive evidence.txt',
+      mediaType: 'text/plain', size: 3, sha256: 'a'.repeat(64), origin: 'upload' };
+    const active = { requestId: activeId, prompt: 'Review the latest changes.', terminated: false, frames: [
+      { seq: 1, type: 'queue_state', state: 'running', at: clock + 2 },
+      { seq: 2, type: 'delta', text: 'I’ll start with the existing behavior.' },
+    ] };
+    const incoming = { requestId: incomingId, prompt: 'Please include the archive state.', terminated: false,
+      frames: [{ seq: 1, type: 'accepted', attachments: [attachment], at: clock + 4 },
+        { seq: 2, type: 'queue_state', state: 'queued', at: clock + 4 }] };
+    const report = { requestId: reportId, prompt: '', terminated: true, linkedCompletion: { handoffId: incomingId },
+      frames: [{ seq: 1, type: 'done', text: 'Fixture worker · Reply received\n\nThe sidebar fixture passed.' }] };
+    queuedRuns = [active, incoming, report];
+    await workbench.refresh();
+    const ids = () => evaluate(`[...document.querySelectorAll('[data-message-id]')].map(node => node.dataset.messageId)
+      .filter(id => ${JSON.stringify([activeId, incomingId, reportId])}.some(prefix => id.startsWith(prefix)))`);
+    await until(() => evaluate(`!!document.querySelector('.queue-message')`));
+    assert.deepEqual(await ids(), [`${activeId}:user`, `${activeId}:reply`, `${reportId}:handoff-completion`]);
+
+    hold = true;
+    const stale = workbench.refresh();
+    await until(() => !!release);
+    const steer = { requestId: incomingId, seq: 3, type: 'cancelled', queueAction: 'steer', at: clock + 32 };
+    const delta = { requestId: activeId, seq: 3, type: 'delta', text: 'I’ll verify the archive state too.', at: clock + 33 };
+    receive({ type: 'frame', frame: steer });
+    receive({ type: 'frame', frame: delta });
+    hold = false;
+    release(); await stale;
+    const steered = { ...active, steering: [{ id: incomingId, prompt: incoming.prompt, attachments: [attachment], afterSeq: 2 }], frames: [...active.frames, delta] };
+    queuedRuns = [steered, { ...incoming, frames: [...incoming.frames, steer], terminated: true }, report];
+    await workbench.refresh();
+    const ordered = [`${activeId}:user`, `${activeId}:before:${incomingId}`, `${reportId}:handoff-completion`, `${incomingId}:user`, `${activeId}:reply`];
+    await until(async () => (await ids()).length === ordered.length);
+    assert.deepEqual(await ids(), ordered, 'the correction and continuing reply follow the earlier linked report');
+    assert.equal(await evaluate(`!!document.querySelector('.queue-message')`), false);
+    const done = { requestId: activeId, seq: 4, type: 'done', text: 'The archive state is verified.', at: clock + 40 };
+    queuedRuns[0] = { ...steered, frames: [...steered.frames, done], terminated: true };
+    receive({ type: 'frame', frame: done });
+    connection.view.presence.daemonConnected = false; workbench.reconcile();
+    await until(() => !workbench.snapshot.workReady);
+    connection.view.presence.daemonConnected = true; workbench.reconcile();
+    await workbench.refresh();
+    await until(() => evaluate(`document.querySelector('[data-message-id="${activeId}:reply"]')?.textContent.includes('The archive state is verified.')`));
+    assert.deepEqual(await ids(), ordered, 'reconnect keeps each message ID and its position exactly once');
+    const workspace = workbench.snapshot.workspaces[0];
+    const correction = workspace.messages.find(message => message.id === `${incomingId}:user`);
+    assert.equal(correction?.attachmentRequestId, incomingId);
+    assert.equal(await evaluate(`document.querySelector('[data-message-id="${incomingId}:user"] .message-image-name')?.textContent`), attachment.name);
+    connection.readLocalAttachment = async (computerId, command) => {
+      assert.equal(computerId, 'fixture-computer');
+      assert.equal(command.attachmentId, attachment.id);
+      if (command.requestId !== incomingId) throw Error('This attachment is not part of that conversation.');
+      return { attachment, offset: 0, base64: 'YWJj', eof: true };
+    };
+    const read = requestId => workbench.call('readChatAttachment', { workspaceId: workspace.id,
+      command: { requestId, attachmentId: attachment.id, offset: 0, length: 3 } });
+    assert.equal((await read(correction.attachmentRequestId)).base64, 'YWJj');
+    await assert.rejects(read(activeId), /not part of that conversation/);
+    await assert.rejects(read(attachment.id), /original conversation/);
+    await evaluate(`document.querySelector('[data-message-id="${incomingId}:user"]').scrollIntoView({ block: 'center' })`);
+    await writeFile(path.join(output, 'desktop-turn-order.png'), Buffer.from((await call('Page.captureScreenshot')).data, 'base64'));
+    console.log('PASS: queued steering stays below the linked report through late history, stream, completion and reconnect, with the file readable only under its queued request.');
+    break fixture;
+  }
+  if (process.argv.includes('--prompt-whitespace-only')) {
+    await call('Emulation.setDeviceMetricsOverride', { width: 680, height: 720, deviceScaleFactor: 1, mobile: false });
+    const first = '    some desktop prompts are displayed as a code block whenever the first paragraph starts with spaces';
+    const prompt = first + '\n\nPlease check [the fixture](https://example.test/) and keep `inline code`.\n\n    make build test clean\n\n- Keep this list.';
+    const id = '01900000-0000-7000-8000-000000000071';
+    const agentId = '01900000-0000-7000-8000-000000000072';
+    const normalId = '01900000-0000-7000-8000-000000000073';
+    queuedRuns.push(
+      { requestId: id, prompt, fileNames: ['Reference screenshot.png', 'Example notes.pdf'],
+        terminated: true, frames: [{ seq: 1, type: 'done', text: first }] },
+      { requestId: agentId, prompt: 'Canonical fixture handoff', agentHandoff: { sender: 'Fixture worker', message: first },
+        terminated: true, frames: [{ seq: 1, type: 'done', text: 'Agent turn complete.' }] },
+      { requestId: normalId, prompt: 'Normal human prompt.\n\n```js\nconst answer = 42;\n```',
+        terminated: true, frames: [{ seq: 1, type: 'done', text: 'Normal assistant reply.' }] },
+    );
+    await workbench.refresh();
+    const message = `document.querySelector('[data-message-id="${id}:user"]')`;
+    await until(() => evaluate(`!!${message}`));
+    const rendered = await evaluate(`(() => {
+      const body = ${message};
+      const paragraph = body.querySelector('p');
+      const selection = window.getSelection();
+      let selected = null;
+      let wraps = false;
+      if (paragraph) {
+        selection.selectAllChildren(paragraph);
+        selected = selection.toString();
+        selection.removeAllRanges();
+        const text = document.createRange();
+        text.selectNodeContents(paragraph.lastChild);
+        wraps = text.getClientRects().length > 1;
+      }
+      return { first: paragraph?.textContent, selected, wraps,
+        preview: body.querySelector('[data-preview-text]').dataset.previewText,
+        files: [...body.querySelectorAll('.message-image-name')].map(file => file.textContent),
+        code: [...body.querySelectorAll('pre code')].map(code => code.textContent.trimEnd()),
+        inline: body.querySelector('p code')?.textContent, link: body.querySelector('a')?.textContent,
+        list: body.querySelector('li')?.textContent };
+    })()`);
+    assert.deepEqual(rendered, { first, selected: first, wraps: true, preview: prompt, files: ['Reference screenshot.png', 'Example notes.pdf'],
+      code: ['make build test clean'], inline: 'inline code', link: 'the fixture', list: 'Keep this list.' });
+    for (const messageId of [`${id}:reply`, `${agentId}:user`]) {
+      assert.equal(await evaluate(`document.querySelector('[data-message-id="${messageId}"] pre code').textContent.trimEnd()`), first.trimStart());
+    }
+    assert.equal(await evaluate(`document.querySelector('[data-message-id="${normalId}:user"] p').textContent`), 'Normal human prompt.');
+    assert.match(await evaluate(`document.querySelector('[data-message-id="${normalId}:user"] pre code').textContent`), /const\s+answer\s*=\s*42/);
+    assert.equal(await evaluate(`document.querySelector('[data-message-id="${normalId}:reply"] p').textContent`), 'Normal assistant reply.');
+    assert.equal(workbench.snapshot.workspaces[0].messages.find(item => item.id === `${id}:user`).text, prompt);
+    await evaluate(`${message}.scrollIntoView({ block: 'center' })`);
+    await writeFile(path.join(output, 'desktop-prompt-whitespace.png'), Buffer.from((await call('Page.captureScreenshot')).data, 'base64'));
+
+    const draft = '    Some messages are turning out like this';
+    await replaceDraft(draft);
+    await until(() => evaluate(`!document.querySelector('.send-button').disabled`));
+    await evaluate(`document.querySelector('.send-button').click()`);
+    await until(() => sent.length === 1);
+    assert.equal(sent[0].prompt, draft);
+    await until(() => evaluate(`!!document.querySelector('[data-message-id="${sent[0].id}:user"] p')`));
+    console.log('PASS: saved and new human prompts render accidental indentation as prose, retain selectable and submitted text, and preserve code and attachments.');
+    break fixture;
+  }
+  if (findOnly) {
+    await checkConversationFind({ call, evaluate, until, output, workbench, replaceDraft, historyReads: () => historyReads,
+      startStream: async () => {
+        holdStartup = true;
+        await workbench.call('send', { workspaceId: workbench.snapshot.activeId, text: 'Live lookup fixture' });
+        const requestId = sent.at(-1).id;
+        let seq = 3;
+        const stream = (type, text) => receive({ type: 'frame', frame: { requestId, seq: seq++, type, text, ...(type === 'queue_state' && { state: 'running' }) } });
+        stream('queue_state');
+        return text => stream('delta', text);
+      },
+    });
+    break fixture;
+  }
   const checkStopControl = async () => {
     showOrchestrator = true;
     await workbench.refresh();
@@ -319,6 +476,11 @@ try {
   };
   if (process.argv.includes('--stop-only')) {
     await checkStopControl();
+    break fixture;
+  }
+  if (process.argv.includes('--fast-mode-only')) {
+    const { checkFastMode } = await import('./fast-mode-check.mjs');
+    await checkFastMode({ connection, workbench, modelRequests, sent, call, evaluate, replaceDraft, until, output });
     break fixture;
   }
   if (process.argv.includes('--account-usage-only')) {
@@ -1247,6 +1409,9 @@ try {
   assert.equal(modelPreferences.get('claude').effort, 'auto');
   await until(() => evaluate(`document.querySelector('[aria-label="Model and effort"] span').textContent === 'claude-opus-fixture'`));
   console.log('PASS: removed saved models show recovery before saving, and Choose automatically persists without pinning.');
+  // Only the picker checks above control reply order. Answer later reconnects
+  // so pending catalog reads can't exhaust Chrome's local HTTP connections.
+  backgroundCatalogs = { claude: [resolvedClaude[0]], codex: catalogs.codex };
   connection.view.presence.runtime.features.push('workspace-io');
   receive({ type: 'connection', connected: true, presence: connection.view.presence });
   await workbench.refresh();
@@ -1483,7 +1648,8 @@ try {
   await until(() => evaluate(`!document.querySelector('.queue-message .message-delivery')`));
   holdAcceptance = false;
   console.log('PASS: a collapsed queue signals a failed send and offers recovery after expansion.');
-  assert.equal(await evaluate(`document.querySelectorAll('.queue-message.agent-handoff .queue-actions button').length`), 3);
+  assert.deepEqual(await evaluate(`[...document.querySelectorAll('.queue-message.agent-handoff .queue-actions button')].map(button => button.ariaLabel)`),
+    ['View full agent message', 'Remove queued message', 'Send to current turn', 'Reorder queued message']);
   assert.equal(await evaluate(`document.querySelector('.queue-message.agent-handoff time').textContent`),'1 hr ago');
   assert.equal(await evaluate(`document.querySelector('.queue-message.agent-handoff .agent-handoff-origin').textContent`), 'Agent message · Desktop Distribution Implementation · 1 hr ago');
   assert.equal(await evaluate(`!!document.querySelector('.queue-message.agent-handoff [aria-label="Edit queued message"]')`),false);

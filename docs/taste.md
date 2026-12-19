@@ -361,3 +361,7 @@ The owner expects more interactive chat UI like this, so design these pieces for
 
 **8 December correction, after testing on the phone:** the owner rejected the built cards' design as “very amateurish”. “Some buttons are like buttons some are like text, the new button names doesn’t make a lot of sense. We are complicating the ui a lot, we should reduce the ui and just keep the focus on better UX. Be More thoughtful by stepping in the shoes of a user.” Give actions one consistent button treatment, use names a person understands without learning the feature, and remove controls before adding them. The owner then saw the [round 4 study](../.claude/design/decision-cards/README.md) and said it “looks better”. The built screens still await their review on the phone.
 
+## Code agent messages, 19 December 2026
+
+On iPhone, place the avatar and attribution above the yellow agent message
+bubble. Desktop keeps attribution inside the card. [Source](lucidity://recall/source?id=dc17be70ba6e4001cebf24091a63f759e74c3b94738f10ae3d7dbe1da7b6eb4b&revision=6e53caf4ace5f3ce4d032fa5acd278770f922de7171af7c0b1c2122b90917d24&computer=c76a5c29-5b8e-41b5-ae23-5303a493d7e2&owner=7f8e3c2a16b08bb29712cce4f7be4c2709b566361129d93f0192d5a791a7cde8)

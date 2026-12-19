@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -7,6 +8,10 @@ import { uuidv7 } from 'uuidv7';
 import type { HarnessRequest } from '@lucidity/shared';
 type CodeRequest = Extract<HarnessRequest, { kind: 'code' }>;
 import { LaneQueue } from '../queue.js';
+import { ProviderAccountStore } from '../providerAccounts/store.js';
+import { RepositoryPolicy } from '../coding/repositoryPolicy.js';
+import { createCodeOrigin, type CodeOrigin } from '../coding/codeOrigin.js';
+import { WorkspaceRegistry } from '../coding/workspaceRegistry.js';
 import { WorkAdmission } from '../updates/admission.js';
 import { TurnLogStore } from '../turnLog.js';
 import { DurableTurnQueue, QUEUE_EMPTY_MARKER } from './turnQueue.js';
@@ -38,7 +43,7 @@ function request(afterRequestId?: string): CodeRequest {
     afterRequestId,
   };
 }
-function fixture(admission?: WorkAdmission, lanes?: LaneQueue, codeOrigin?: (request: CodeRequest) => string | undefined) {
+function fixture(admission?: WorkAdmission, lanes?: LaneQueue, codeOrigin?: CodeOrigin) {
   const dir = mkdtempSync(join(tmpdir(), 'lucid-durable-queue-'));
   const logs = new TurnLogStore({ dir });
   const calls: CodeRequest[] = [];
@@ -93,6 +98,28 @@ function fixture(admission?: WorkAdmission, lanes?: LaneQueue, codeOrigin?: (req
     },
   };
 }
+
+test('waiting Code positions follow admission and compact on start, cancel and steering', async () => {
+  const f = fixture(), gate = deferred();
+  const a = request(), b = request(a.id), c = request(b.id), d = request(c.id);
+  const positions = (turn: CodeRequest) => f.logs.read(turn.id).frames.filter(frame => frame.type === 'queue_state');
+  try {
+    const q = f.create(async () => {});
+    f.gates.set(a.id, gate);
+    for (const turn of [a, b, c, d]) q.enqueue(turn);
+    assert.deepEqual([a, b, c, d].map(turn => positions(turn)[0]?.queuePosition), [0, 1, 2, 3]);
+    await until(() => f.calls.length === 1);
+    assert.equal(positions(a).at(-1)?.queuePosition, undefined);
+    assert.deepEqual([b, c, d].map(turn => positions(turn).at(-1)?.queuePosition), [0, 1, 2]);
+    await q.control(c.id, 'cancel');
+    assert.equal(positions(d).at(-1)?.queuePosition, 1);
+    await q.control(b.id, 'steer', a.id);
+    assert.equal(positions(d).at(-1)?.queuePosition, 0);
+    assert.deepEqual(f.received.filter(frame => frame.requestId === d.id).at(-1), positions(d).at(-1));
+    gate.resolve();
+    await until(() => f.logs.read(d.id).terminated);
+  } finally { gate.resolve(); f.close(); }
+});
 
 test('acknowledged messages run in order with the latest session after the phone disconnects', async () => {
   const f = fixture();
@@ -425,6 +452,7 @@ test('update drain finishes the running turn and resumes saved follow-ups after 
   const f = fixture(admission);
   try {
     const queue = f.create(), a = request(), b = request(a.id);
+    b.fastMode = { provider: 'codex', model: 'fixture' };
     const finish = deferred();
     f.gates.set(a.id, finish);
     queue.enqueue(a);
@@ -447,6 +475,7 @@ test('update drain finishes the running turn and resumes saved follow-ups after 
     admission.resume();
     await until(() => f.logs.read(b.id).terminated);
     assert.deepEqual(f.calls.map((call) => call.id), [a.id, b.id]);
+    assert.deepEqual(f.calls[1]?.fastMode, b.fastMode);
     assert.equal(f.calls[1]?.resume, `session-${a.id}`);
   } finally { f.close(); }
 });
@@ -891,6 +920,126 @@ test('restarting with a changed origin or a new lock keeps the saved prompt out 
   }
 });
 
+test('enabling routing during an unbound turn reports pending work without exposing or adopting its image draft', async () => {
+  let origin: string | undefined;
+  const f = fixture(undefined, undefined, () => origin);
+  const gate = deferred();
+  const workerId = uuidv7();
+  const active = { ...request(), workerId };
+  const next = { ...request(), workerId, uploadedImages: [uuidv7()], prompt: 'Private change' };
+  const images = [{ mediaType: 'image/png' as const, dataBase64: 'aGVsbG8=' }];
+  try {
+    f.gates.set(active.id, gate);
+    const q = f.create(async () => assert.fail('must not steer'));
+    q.enqueue(active);
+    await until(() => f.calls.length === 1);
+    origin = 'github.com/work/app';
+    q.enqueue(next, images);
+    const scope = { repoId: next.repoId, workerId };
+    const view = q.waitingIn(scope);
+    assert.equal(view.withheldCount, 1);
+    assert.deepEqual(view.requests, []);
+    assert.equal(f.logs.runtime.get<{ origin?: string }>('queue', active.id)?.origin, undefined);
+    await assert.rejects(q.control(next.id, 'steer', active.id), /Git origin/);
+    await assert.rejects(q.control(next.id, 'steer', workerId), /Git origin/);
+    assert.deepEqual(q.draft(next.id), { text: next.prompt, images });
+    origin = 'github.com/other/app';
+    assert.throws(() => q.waitingIn(scope), /Git origin/);
+    origin = 'github.com/work/app';
+    gate.resolve();
+    await until(() => f.logs.read(next.id).terminated);
+    assert.deepEqual(f.calls.map(call => call.id), [active.id, next.id]);
+    assert.deepEqual(f.logs.runtime.images(next), images);
+  } finally { gate.resolve(); f.close(); }
+});
+
+test('a linked worktree keeps its verified queue binding when routing starts mid-turn', async () => {
+  const workerId = uuidv7();
+  const active = { ...request(), workerId, provider: 'codex' as const };
+  const next = { ...active, id: uuidv7(), afterRequestId: active.id, uploadedImages: [uuidv7()] };
+  const images = [{ mediaType: 'image/png' as const, dataBase64: 'aGVsbG8=' }];
+  const gate = deferred();
+  const f = fixture(undefined, undefined, (req, phase) => codeOrigin(req, phase));
+  const root = join(f.dir, 'checkout'), tree = join(f.dir, 'worker');
+  const git = (...args: string[]) => execFileSync('git', args, { cwd: f.dir, stdio: 'pipe' });
+  const accounts = new ProviderAccountStore(join(f.dir, 'accounts'));
+  const policy = new RepositoryPolicy(accounts);
+  const repos = () => [{ id: active.repoId, path: root }];
+  const workspaces = new WorkspaceRegistry(f.logs.runtime, repos);
+  const codeOrigin = createCodeOrigin({ accounts, policy, repos, workspaces, runtime: f.logs.runtime, defaultProvider: () => 'codex' });
+  try {
+    git('init', root);
+    git('-C', root, '-c', 'user.name=Test', '-c', 'user.email=test@example.com', 'commit', '--no-gpg-sign', '--allow-empty', '-m', 'init');
+    git('-C', root, 'config', 'extensions.worktreeConfig', 'true');
+    git('-C', root, 'worktree', 'add', '--detach', tree);
+    f.logs.runtime.set('workers', workerId, { repoId: active.repoId, workerId, path: tree, state: 'ready', conversationId: 'worker' });
+    const sent: unknown[] = [];
+    const q = f.create(async (id, prompt, attachments) => { sent.push({ id, prompt, attachments }); });
+    const local = { ...active, id: uuidv7() };
+    q.enqueue(local);
+    await until(() => f.logs.read(local.id).terminated);
+    assert.equal(f.calls[0]?.id, local.id, 'a remote is optional while unlocked');
+
+    const remote = 'git@github.com:Example/app.git';
+    const setOrigin = (path: string, url: string) => git('-C', path, 'config', '--worktree', 'remote.origin.url', url);
+    setOrigin(root, remote);
+    setOrigin(tree, remote);
+    f.gates.set(active.id, gate);
+    q.enqueue(active);
+    await until(() => f.calls.length === 2);
+    assert.equal(f.logs.runtime.get<{ origin?: string }>('queue', active.id)?.origin, 'github.com/example/app');
+    const work = accounts.add('codex', 'Work');
+    const rule = { scope: 'organization', provider: 'codex', accountId: work.id, target: 'github.com/work', exclusive: true } as const;
+    accounts.route(accounts.view().revision, { ...accounts.view().routing, rules: [rule] },
+      new Map([[work.id, { key: 'test', label: 'Test', workspaceId: 'test-work' }]]));
+    const run = { requestId: active.id, cwd: tree, provider: 'codex', accountId: 'current' };
+    f.logs.runtime.set('provider-runs', active.id, run);
+    q.enqueue(next, images);
+    const scope = { repoId: active.repoId, workerId };
+    assert.equal(q.waitingIn(scope).requests[0]?.request.id, next.id);
+    setOrigin(tree, 'git@github.com:Example/other.git');
+    assert.throws(() => q.waitingIn(scope), /Git origin/);
+    await assert.rejects(q.control(next.id, 'steer', active.id), /Git origin/);
+    setOrigin(tree, remote);
+    f.logs.runtime.set('provider-runs', active.id, { ...run, accountId: work.id });
+    assert.throws(() => q.waitingIn(scope), /only run/);
+    await assert.rejects(q.control(next.id, 'steer', active.id), /only run/);
+    assert.deepEqual(sent, []);
+    assert.deepEqual(q.draft(next.id), { text: next.prompt, images });
+    f.logs.runtime.set('provider-runs', active.id, { ...run, cwd: root });
+    assert.throws(() => q.waitingIn(scope), /different checkout/);
+    await assert.rejects(q.control(next.id, 'steer', active.id), /different checkout/);
+    f.logs.runtime.delete('provider-runs', active.id);
+    assert.throws(() => q.waitingIn(scope), /account and checkout/);
+    await assert.rejects(q.control(next.id, 'steer', active.id), /account and checkout/);
+    f.logs.runtime.set('provider-runs', active.id, run);
+    await q.control(next.id, 'steer', active.id);
+    assert.deepEqual(sent, [{ id: active.id, prompt: next.prompt, attachments: images }]);
+  } finally {
+    gate.resolve();
+    if (f.calls.some(call => call.id === active.id)) await until(() => f.logs.read(active.id).terminated);
+    f.close();
+  }
+});
+
+test('queue reads and steering distinguish the main checkout from an unnamed worktree in the same lane', async () => {
+  const f = fixture(undefined, undefined, () => 'github.com/work/app');
+  const gate = deferred();
+  const active = { ...request(), mode: 'in-place' as const }, next = request();
+  try {
+    f.gates.set(active.id, gate);
+    const q = f.create(async () => assert.fail('must not steer'));
+    q.enqueue(active);
+    await until(() => f.calls.length === 1);
+    q.enqueue(next);
+    assert.deepEqual(q.waitingIn({ repoId: active.repoId, mode: active.mode }).requests, []);
+    await assert.rejects(q.control(next.id, 'steer', active.id), /conversation/);
+    await q.control(next.id, 'cancel');
+    gate.resolve();
+    await until(() => f.logs.read(active.id).terminated);
+  } finally { gate.resolve(); f.close(); }
+});
+
 test('a queued draft cannot be read or steered into a turn started before an origin change', async () => {
   let origin = 'github.com/work/app';
   const f = fixture(undefined, undefined, () => origin);
@@ -906,8 +1055,268 @@ test('a queued draft cannot be read or steered into a turn started before an ori
     assert.throws(() => q.waitingIn({ repoId: next.repoId }), /Git origin/);
     await assert.rejects(q.control(next.id, 'steer', active.id), /Git origin/);
     assert.equal(q.draft(next.id).text, next.prompt);
-    await q.control(next.id, 'cancel');
     gate.resolve();
-    await until(() => f.logs.read(active.id).terminated);
+    await until(() => f.logs.read(next.id).terminated);
+    assert.equal(f.calls.length, 1, 'the previous session cannot cross repositories after the active turn finishes');
+    assert.equal(q.draft(next.id).text, next.prompt);
   } finally { gate.resolve(); f.close(); }
+});
+
+test('queued promotion requires the same Fast binding and leaves mismatches queued', async () => {
+  const fast = { provider: 'claude', model: 'fixture' } as const;
+  for (const activeFast of [fast, undefined]) {
+    const f = fixture(), gate = deferred();
+    try {
+      const steered: string[] = [];
+      const q = f.create(async id => { steered.push(id); });
+      const a = { ...request(), fastMode: activeFast }, b = request(a.id);
+      f.gates.set(a.id, gate);
+      q.enqueue(a);
+      await until(() => f.calls.length === 1);
+      const mismatches = activeFast ? [undefined, { ...fast, model: 'other' }, { ...fast, provider: 'codex' as const }] : [fast];
+      for (const fastMode of mismatches) {
+        const item = { ...request(a.id), fastMode };
+        q.enqueue(item);
+        await assert.rejects(q.control(item.id, 'steer', a.id), /different Fast mode/);
+        assert.ok(q.owns(item.id));
+        await q.control(item.id, 'cancel');
+      }
+      q.enqueue({ ...b, fastMode: activeFast });
+      await q.control(b.id, 'steer', a.id);
+      assert.deepEqual(steered, [a.id]);
+      gate.resolve();
+      await until(() => f.logs.read(a.id).terminated);
+    } finally { gate.resolve(); f.close(); }
+  }
+});
+
+test('promotion checks the receipt of a worker started outside the queue', async () => {
+  const f = fixture();
+  try {
+    const q = f.create(async () => assert.fail('unexpected steer'));
+    const a = request();
+    a.workerId = a.id;
+    a.fastMode = { provider: 'codex', model: 'fixture' };
+    f.logs.runtime.accept({ ...a, queue: false });
+    const b = { ...request(a.id), workerId: a.id };
+    q.enqueue(b);
+    await assert.rejects(q.control(b.id, 'steer', a.id), /different Fast mode/);
+    assert.ok(q.owns(b.id));
+  } finally { f.close(); }
+});
+
+test('reorder rewires execution behind the active turn without mutating Fast retries or drafts', async () => {
+  const f = fixture(), gate = deferred();
+  try {
+    const q = f.create(async () => assert.fail('Fast mismatch'));
+    const a = request(), b = request(a.id), c = request(b.id), d = request(c.id);
+    d.fastMode = { provider: 'claude', model: 'fixture' };
+    d.images = [{ mediaType: 'image/png', dataBase64: 'aGVsbG8=' }];
+    f.gates.set(a.id, gate);
+    for (const turn of [a, b, c, d]) q.enqueue(turn);
+    await until(() => f.calls.length === 1);
+    await q.control(b.id, 'pause');
+    q.reorder(d.id, [b.id, c.id, d.id], b.id);
+    assert.equal(q.runningBeside(d.id), a.id);
+    assert.deepEqual(q.waitingIn(a).requests.map(item => item.request.id), [d.id, b.id, c.id]);
+    assert.deepEqual(q.draft(d.id), { text: d.prompt, images: d.images });
+    assert.equal(f.logs.read(d.id).frames.at(-1)?.paused, true);
+    assert.deepEqual(q.batchFor(d.id), { on: true, mode: 'auto' });
+    q.enqueue(d);
+    assert.throws(() => q.enqueue({ ...d, fastMode: undefined }), /another message/);
+    await assert.rejects(q.control(d.id, 'steer', a.id), /different Fast/);
+    await q.control(b.id, 'cancel');
+    gate.resolve();
+    await until(() => f.logs.read(a.id).terminated);
+    assert.equal(f.calls.length, 1);
+    await q.control(c.id, 'resume');
+    await until(() => f.markers.length === 1);
+    assert.deepEqual(f.calls.map(item => item.id), [a.id, d.id, c.id]);
+    assert.deepEqual(f.calls[1]?.fastMode, d.fastMode);
+    assert.deepEqual(f.calls[1]?.images, d.images);
+    assert.deepEqual([...f.calls, ...f.markers].map(item => item.resume),
+      [undefined, `session-${a.id}`, `session-${d.id}`, `session-${c.id}`]);
+  } finally { gate.resolve(); f.close(); }
+});
+
+test('repeated moves survive restart, preserve the original session and leave other lanes alone', async () => {
+  const admission = new WorkAdmission(), f = fixture(admission);
+  try {
+    const q = f.create(), a = request(), b = request(a.id), c = request(b.id);
+    a.resume = 'original';
+    const other = { ...request(), workerId: uuidv7() };
+    q.enqueue(a);
+    await q.control(a.id, 'batch-off');
+    for (const turn of [other, b, c]) q.enqueue(turn);
+    q.reorder(a.id, [a.id, b.id, c.id]);
+    q.reorder(c.id, [b.id, c.id, a.id], b.id);
+    q.stop();
+    const restored = f.create();
+    restored.enqueue(a);
+    assert.deepEqual(restored.waitingIn(a).requests.map(item => item.request.id), [c.id, b.id, a.id]);
+    assert.deepEqual(restored.waitingIn(other).requests.map(item => item.request.id), [other.id]);
+    const key = JSON.stringify(['code', 'repo', 'worktree']);
+    assert.equal(f.logs.runtime.lastCommand(key), a.id);
+    assert.deepEqual(f.logs.runtime.commands(key).map(item => item.request.id), [c.id, b.id, a.id]);
+    assert.deepEqual(restored.batchFor(a.id), { on: false, mode: 'off' });
+    admission.resume();
+    await until(() => f.logs.read(a.id).terminated && f.logs.read(other.id).terminated);
+    const turns = f.calls.filter(item => !item.workerId);
+    assert.deepEqual(turns.map(item => item.id), [c.id, b.id, a.id]);
+    assert.deepEqual(turns.map(item => item.resume), ['original', `session-${c.id}`, `session-${b.id}`]);
+    assert.equal(f.logs.runtime.latestSession(key), `session-${a.id}`);
+  } finally { f.close(); }
+});
+
+test('reorder supersedes an already scheduled lane callback and rejects stale or cross-lane commands', async () => {
+  const lanes = new LaneQueue(), gate = deferred();
+  const occupied = lanes.run('room:code:repo', () => gate.promise);
+  const f = fixture(undefined, lanes);
+  try {
+    const q = f.create(), a = request(), b = request(), c = { ...request(), workerId: uuidv7() };
+    for (const turn of [a, b, c]) q.enqueue(turn);
+    await new Promise(resolve => setImmediate(resolve));
+    for (const ids of [[a.id], [b.id, a.id], [a.id, c.id], [a.id, a.id], [a.id, b.id, c.id]])
+      assert.throws(() => q.reorder(a.id, ids));
+    assert.throws(() => q.reorder(a.id, [a.id, b.id], c.id));
+    assert.throws(() => q.reorder(a.id, [a.id, b.id], a.id));
+    assert.throws(() => q.reorder(c.id, [a.id, b.id]));
+    q.reorder(a.id, [a.id, b.id]);
+    assert.throws(() => q.reorder(a.id, [a.id, b.id]));
+    gate.resolve();
+    await occupied;
+    await until(() => f.logs.read(a.id).terminated);
+    assert.deepEqual(f.calls.filter(item => !item.workerId).map(item => item.id), [b.id, a.id]);
+  } finally { gate.resolve(); f.close(); }
+});
+
+test('a changed origin, denied account or in-flight steer leaves every queue slot untouched', async () => {
+  let origin = 'github.com/example/app', denied = '';
+  const gate = deferred(), steering = deferred();
+  const f = fixture(undefined, undefined, turn => {
+    if (turn.id === denied) throw new Error('Account mismatch');
+    return origin;
+  });
+  try {
+    const q = f.create(() => steering.promise), a = request(), b = request(a.id), c = request(b.id);
+    f.gates.set(a.id, gate);
+    for (const turn of [a, b, c]) q.enqueue(turn);
+    await until(() => f.calls.length === 1);
+    const move = () => q.reorder(b.id, [b.id, c.id]);
+    const seq = f.logs.read(c.id).maxSeq;
+    assert.throws(() => q.reorder(a.id, [a.id, b.id, c.id]));
+    origin = 'github.com/another/app';
+    assert.throws(move, /repository changed/);
+    origin = 'github.com/example/app';
+    for (denied of [a.id, b.id, c.id]) assert.throws(move, /Account mismatch/);
+    denied = '';
+    const pending = q.control(b.id, 'steer', a.id);
+    assert.throws(move);
+    assert.equal(f.logs.read(c.id).maxSeq, seq);
+    steering.resolve();
+    await pending;
+    gate.resolve();
+    await until(() => f.logs.read(c.id).terminated);
+  } finally { gate.resolve(); steering.resolve(); f.close(); }
+});
+
+test('interrupted dependencies block moves before and after recovery places them on hold', async () => {
+  const f = fixture();
+  try {
+    const a = request(), b = request(a.id), c = request(b.id);
+    f.logs.runtime.accept(a, { request: a, state: 'running' });
+    const q = f.create();
+    q.enqueue(b); q.enqueue(c);
+    const move = () => q.reorder(b.id, [b.id, c.id]);
+    assert.throws(move, /preceding turn/);
+    await until(() => f.logs.read(c.id).frames.at(-1)?.blockedBy === a.id);
+    assert.throws(move);
+    assert.deepEqual(q.waitingIn(a).requests.map(item => item.state), ['held', 'held']);
+    assert.equal(f.calls.length, 0);
+  } finally { f.close(); }
+});
+
+test('reorder keeps teammate approvals and invalid linked senders protected', () => {
+  const f = fixture(new WorkAdmission());
+  try {
+    const q = f.create(), a = request(), b = request(a.id);
+    q.enqueue(a);
+    q.enqueue({ ...b, agentContinuationOf: uuidv7() });
+    assert.throws(() => q.reorder(a.id, [a.id, b.id]), /cannot be reordered/);
+
+    const workerId = uuidv7(), person = { id: uuidv7(), name: 'Owner', handle: null, avatarUrl: null };
+    const team = { ...request(), workerId }, human = { ...request(team.id), workerId };
+    q.enqueue({ ...team, senderKind: 'agent', teamRequest: {
+      id: team.id, destinationId: uuidv7(), prompt: team.prompt, digest: 'a'.repeat(64), status: 'queued',
+      sender: { ...person, id: uuidv7(), name: 'Teammate' }, recipient: person,
+      repoId: team.repoId, projectName: 'Project', computerId: 'mac', createdAt: new Date().toISOString(),
+      target: { workerId, mode: 'worktree', conversationRevision: '0', expectedBranch: 'feature' },
+    } });
+    q.enqueue(human);
+    assert.throws(() => q.reorder(human.id, [team.id, human.id], team.id), /cannot be reordered/);
+  } finally { f.close(); }
+});
+
+test('reorder never swaps independent sessions or crosses checkout modes on a shared lane', () => {
+  const f = fixture(new WorkAdmission());
+  try {
+    const q = f.create(), a = request(), b = request();
+    q.enqueue({ ...a, resume: 'first' });
+    q.enqueue({ ...b, resume: 'other' });
+    assert.throws(() => q.reorder(a.id, [a.id, b.id]), /different sessions/);
+    q.enqueue({ ...request(), mode: 'in-place' });
+    assert.throws(() => q.reorder(a.id, [a.id, b.id]), /cannot be reordered/);
+  } finally { f.close(); }
+});
+
+test('a failed commit rolls back links, positions, history, and notifications together', t => {
+  const f = fixture(new WorkAdmission());
+  try {
+    const q = f.create(), a = request(), b = request(a.id), runtime = f.logs.runtime;
+    q.enqueue(a); q.enqueue(b);
+    const before = runtime.commands(JSON.stringify(['code', 'repo', 'worktree']));
+    const records = runtime.list('queue');
+    const notified: string[] = [];
+    runtime.subscribe(b.id, () => notified.push(b.id));
+    const transaction = runtime.transaction.bind(runtime);
+    t.mock.method(runtime, 'transaction', (action: () => unknown) => transaction(() => {
+      action();
+      throw new Error('commit failed');
+    }), { times: 1 });
+    f.received.length = 0;
+    assert.throws(() => q.reorder(a.id, [a.id, b.id]), /commit failed/);
+    assert.deepEqual(q.waitingIn(a).requests.map(item => item.request.id), [a.id, b.id]);
+    assert.deepEqual(runtime.commands(JSON.stringify(['code', 'repo', 'worktree'])), before);
+    assert.deepEqual(runtime.list('queue'), records);
+    assert.deepEqual(notified, []);
+    assert.deepEqual(f.received, []);
+    q.reorder(a.id, [a.id, b.id]);
+    assert.deepEqual(notified, [b.id]);
+  } finally { f.close(); }
+});
+
+test('unlocked moves compare saved origins even when policy checks return no live origin', () => {
+  const original = 'github.com/example/app';
+  for (const next of [original, 'github.com/other/app', undefined]) {
+    let origin: string | undefined = original;
+    const f = fixture(new WorkAdmission(), undefined, () => origin);
+    try {
+      const q = f.create(), a = request(), b = request(a.id);
+      q.enqueue(a);
+      origin = next;
+      q.enqueue(b);
+      // Admission can capture a Git remote even while enforcement is off.
+      origin = undefined;
+      const move = () => q.reorder(a.id, [a.id, b.id]);
+      if (next === original) {
+        move();
+        assert.deepEqual(q.waitingIn(a).requests.map(item => item.request.id), [b.id, a.id]);
+        origin = 'github.com/changed/app';
+        assert.throws(() => q.reorder(b.id, [b.id, a.id]), /repository changed/);
+      } else {
+        assert.throws(move, /repository changed/);
+        assert.deepEqual(q.waitingIn(a).requests.map(item => item.request.id), [a.id, b.id]);
+      }
+    } finally { f.close(); }
+  }
 });

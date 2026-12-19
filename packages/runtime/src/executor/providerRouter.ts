@@ -71,7 +71,7 @@ export class ProviderRouter implements AgentExecutor {
       return [slots.find(slot => slot.provider === provider)
         ?? { provider, selection: 'model', model: 'default', effort: 'auto' } satisfies ModelSlot];
     }
-    return input.model || input.automaticFallback === false ? slots.slice(0, 1) : slots;
+    return input.fastMode || input.model || input.automaticFallback === false ? slots.slice(0, 1) : slots;
   }
 
   private resolve(input: ExecutorRunInput, slot?: ModelSlot) {
@@ -126,6 +126,9 @@ export class ProviderRouter implements AgentExecutor {
     const scopedModel = input.modelPreferences?.provider === resolved.provider ? input.modelPreferences.model : undefined;
     const nativeResume = this.options.loadout && input.resume && scopedModel === undefined &&
       (!resolved.model || resolved.model === 'default');
+    const fast = input.fastMode;
+    if (fast && (fast.provider !== resolved.provider || nativeResume || !executor.models))
+      throw new ModelSelectionError('Fast mode requires a verified model on the selected provider.');
     if (executor.models && !nativeResume) {
       const models = await executor.models(resolved.input);
       input.signal?.throwIfAborted();
@@ -137,12 +140,15 @@ export class ProviderRouter implements AgentExecutor {
           : family ? `No ${slot.model} model is available in this account’s catalog.` : unavailableModelMessage(resolved.model);
         throw slot ? new ProviderError(message, { kind: 'model_unavailable', provider: slot.provider }) : new ModelSelectionError(message);
       }
+      if (fast && (selected.supportsFastMode !== true || fast.model === 'default' ||
+        fast.model !== (selected.resolvedId ?? selected.id)))
+        throw new ModelSelectionError('Fast mode is unavailable for the selected model. Refresh models or turn Fast mode off.');
       if (resolved.input.effort && !selected.efforts.includes(resolved.input.effort)) {
         if (!family) throw new ModelSelectionError('The saved effort is unavailable for this model. Choose automatic effort in settings.');
         resolved.input.effort = undefined;
         resolved.settings = { ...resolved.settings, effort: null };
       }
-      if (slot || !resolved.model || resolved.model === 'default') {
+      if (fast || slot || !resolved.model || resolved.model === 'default') {
         resolved.input.model = selected.resolvedId ?? selected.id;
         const automatic = !resolved.model || resolved.model === 'default';
         const chosen = automatic && selected.defaultSource !== undefined;
@@ -153,7 +159,7 @@ export class ProviderRouter implements AgentExecutor {
           resolved.settings = { ...resolved.settings, effort: selected.defaultEffort,
             provenance: { ...resolved.settings.provenance, effort: 'user-default' } };
         }
-        if (slot) {
+        if (slot || fast) {
           resolved.model = resolved.input.model;
           resolved.effort = resolved.input.effort;
         }
@@ -250,6 +256,7 @@ export class ProviderRouter implements AgentExecutor {
   }
 
   allowsAutomaticFallback(input: ExecutorRunInput): boolean {
+    if (input.fastMode) return false;
     const r = this.resolve(input);
     const other = r.provider === 'claude' ? 'codex' : 'claude';
     return this.providers[r.provider].allowsAutomaticFallback?.(r.input) !== false &&

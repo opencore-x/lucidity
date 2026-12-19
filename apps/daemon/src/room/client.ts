@@ -13,6 +13,7 @@ import { publishDurably } from './durablePublish.js';
 import { CodingActivityTracker } from './codingActivity.js';
 import { computerId, computerRuntime } from './computer.js';
 import { DurableTurnQueue } from './turnQueue.js';
+import type { CodeOrigin } from '../coding/codeOrigin.js';
 import { WorkPausedError, type WorkAdmission } from '../updates/admission.js';
 import { STEER_UNAVAILABLE, type AgentControls } from '../agentControls.js';
 import type { AgentProvider, ExecutorModel } from '@lucidity/runtime';
@@ -130,6 +131,7 @@ export type CodeHandler = (
     videos?: string[];
     resume?: string;
     provider?: AgentProvider;
+    fastMode?: import('@lucidity/shared').CodeRequest['fastMode'];
     handoff?: ProviderHandoff;
     workerId?: string;
     mode?: WorkspaceMode;
@@ -456,7 +458,10 @@ async function dispatchParsedRequest(req: HarnessRequest, deps: DispatchDeps): P
         send({ kind: 'control', requestId: req.id, accepted: true, queuedDraft: { ...draft, ...(uploadedFiles ? { uploadedFiles } : {}) } });
         return;
       }
-      await deps.turnQueue.control(req.targetId, req.action, req.activeId);
+      if (req.action === 'reorder') {
+        if (req.senderKind !== 'human' || !req.expectedOrder) throw new Error('Reordering requires the current human queue view.');
+        deps.turnQueue.reorder(req.targetId, req.expectedOrder, req.beforeId);
+      } else await deps.turnQueue.control(req.targetId, req.action, req.activeId);
       if (req.action === 'steer' && req.activeId)
         deps.workspaces?.recordQueuedSteering(req.activeId, req.targetId);
       send({ kind: 'control', requestId: req.id, accepted: true });
@@ -1128,6 +1133,7 @@ async function dispatchParsedRequest(req: HarnessRequest, deps: DispatchDeps): P
             ...(req.videos?.length ? { videos: req.videos } : {}),
             resume: req.resume,
             provider: req.provider,
+            ...(req.fastMode ? { fastMode: req.fastMode } : {}),
             handoff: req.handoff,
             mode: req.mode,
             expectedBranch: req.expectedBranch,
@@ -1169,7 +1175,7 @@ export type RelayStatus = 'initializing' | 'connecting' | 'registering' | 'ready
   | 'authentication' | 'compatibility' | 'registration_failed' | 'network' | 'stopped';
 
 export interface RoomClientOptions {
-  codeOrigin?: (request: import('@lucidity/shared').CodeRequest) => string | undefined;
+  codeOrigin?: CodeOrigin;
   modelLoadouts?: boolean;
   workspaceIO?: (command: WorkspaceIOCommand) => Promise<unknown>;
   memoryContext?: (query?: string) => Promise<string | undefined>;
@@ -1248,7 +1254,7 @@ export interface RoomClientHandle {
   /** Start batch mode in a queued agent message's conversation. */
   batchQueued(id: string): void;
   /** Read-only view of what waits in a Code conversation's queue. */
-  waitingIn(scope: { repoId: string; workerId?: string }): ReturnType<DurableTurnQueue['waitingIn']>;
+  waitingIn(scope: Parameters<DurableTurnQueue['waitingIn']>[0]): ReturnType<DurableTurnQueue['waitingIn']>;
   stop(): void;
   drain(): Promise<void>;
   /**

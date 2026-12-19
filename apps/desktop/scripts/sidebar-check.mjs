@@ -253,23 +253,26 @@ try {
     [sourceWorkspace.id]: { orchestrationMode: 'worker', orchestratorWorkspaceId: originalWorkspace },
   };
   const checkAlignment = async name => {
-    for (const [width, height, touch] of [[1280, 800, false], [800, 700, false], [800, 700, true]]) {
-      await call('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: false });
+    for (const [width, height, touch, scale] of [[1280, 800, false, 1], [800, 700, false, 1], [800, 700, true, 1], [620, 650, false, 1.3]]) {
+      await call('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: scale, mobile: false });
       await call('Emulation.setTouchEmulationEnabled', { enabled: touch });
       await call('Input.dispatchMouseEvent', { type: 'mouseMoved', x: 450, y: 350 });
       await until(() => evaluate(`matchMedia('(hover: none)').matches === ${touch} && !document.querySelector('.workspace-enter,.workspace-exit')`));
       const rows = await evaluate(`[...document.querySelectorAll('.repository-group')].flatMap(group => {
         const center = el => { const rect = el.getBoundingClientRect(); return rect.x + rect.width / 2; };
         const avatar = center(group.querySelector('.repository-avatar'));
-        return [...group.querySelectorAll('.workspace-select')].map(button => ({
+        return [...group.querySelectorAll('.workspace-select')].map((button, index, buttons) => ({
           name: button.getAttribute('aria-label'), delegated: !!button.closest('.workspace-delegated'),
           offset: center(button.querySelector('.workspace-icon')) - avatar, height: button.getBoundingClientRect().height,
+          gap: index ? button.closest('.workspace-row').getBoundingClientRect().top
+            - buttons[index - 1].closest('.workspace-row').getBoundingClientRect().bottom : null,
         }));
       })`);
       assert.ok(rows.some(row => row.delegated) && rows.some(row => !row.delegated));
       for (const row of rows) {
         assert.equal(row.offset, row.delegated ? 12 : 0, row.name);
         assert.ok(row.height >= 36, row.name);
+        if (row.gap !== null) assert.equal(row.gap, 0, `${row.name} abuts the previous worktree row`);
       }
       assert.ok(await evaluate(`[...document.querySelectorAll('.main-worktree-label')].every(label =>
         label.clientWidth >= label.querySelector('.worktree-descriptive-name').offsetWidth)`), 'Main remains readable');
@@ -278,7 +281,7 @@ try {
     await call('Emulation.setTouchEmulationEnabled', { enabled: false });
     await call('Emulation.setDeviceMetricsOverride', { width: 1280, height: 800, deviceScaleFactor: 1, mobile: false });
   };
-  await checkExclusiveAccount({ workbench, connection, call, evaluate, until, captureRestore, click, key, checkAlignment,
+  await checkExclusiveAccount({ workbench, connection, call, evaluate, until, captureRestore, click, hover, key, checkAlignment,
     bridge: handler => { providerAccounts = handler; } });
   orchestration = undefined;
   await workbench.refresh();
@@ -596,8 +599,15 @@ try {
   // Exercise the factory defaults against active work and worktree creation.
   const originalSnapshot = workbench.snapshot;
   const auroraSnapshot = structuredClone(originalSnapshot);
+  // These status changes exist only in the fixture. A background catalog read
+  // would republish the real, idle workbench over the simulated running turn.
+  for (const workspace of auroraSnapshot.workspaces) delete workspace.modelScope;
   const activeAuroraWorkspace = auroraSnapshot.workspaces.find(workspace => workspace.id === auroraSnapshot.activeId);
-  const publishAurora = snapshot => { for (const response of clients) response.write(`data: ${JSON.stringify({ type: 'snapshot', snapshot })}\n\n`); };
+  const publishAurora = snapshot => {
+    // Reloading Settings can advance the workbench revision during this scenario.
+    const current = { ...snapshot, revision: workbench.snapshot.revision };
+    for (const response of clients) response.write(`data: ${JSON.stringify({ type: 'snapshot', snapshot: current })}\n\n`);
+  };
   await checkWorktreeActivity({ call, evaluate, click, until, clients, snapshot: auroraSnapshot, publish: publishAurora, output });
   // Attention styling must not carry over into ordinary work or a queued follow-up.
   for (const status of ['failed', 'interrupted', 'needs-approval', 'running', 'idle']) {

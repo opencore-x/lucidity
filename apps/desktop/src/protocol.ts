@@ -80,7 +80,13 @@ export interface Message {
   /** A failed provider turn's meaning and original text, for its hint and Details. */
   failure?: { kind?: import('@lucidity/shared').ProviderErrorKind; detail?: string };
 }
+export interface QueueMove {
+  targetId: string;
+  expectedOrder: string[];
+  beforeId?: string;
+}
 export interface QueuedPrompt {
+  queuePosition?: number;
   at?: number;
   delivery?: Message['delivery'];
   replyTo?: ConversationSource;
@@ -91,7 +97,13 @@ export interface QueuedPrompt {
   text: string;
   pending?: boolean;
 }
+/** The scope binds a composer choice to the current account and workspace. It never leaves desktop. */
+export interface FastChoice { provider: Provider; model: string; scope: string }
+
 export interface Workspace {
+  modelScope?: string;
+  selectedModel?: AgentModelOption;
+  fastOption?: FastChoice;
   planRevision?: number;
   id: string;
   orchestrationMode?: 'orchestrator' | 'direct' | 'worker';
@@ -120,6 +132,7 @@ export interface Workspace {
   queueManuallyPaused?: boolean;
   queueBlocked?: boolean;
   queueChecking?: boolean;
+  canReorderQueue?: boolean;
   canPauseQueue?: boolean;
   status: TurnStatus;
   completedTurnId?: string;
@@ -351,13 +364,14 @@ export interface Requests extends ChatRequests, TaskRequests, NotesRequests, Com
   };
   pastedText: { input: { workspaceId: string; requestId: string; index: number; offset?: number; limit?: number }; output: { text: string; nextOffset?: number } };
   messageImage: { input: { workspaceId: string; requestId: string; steeringId?: string; index: number }; output: string };
-  send: { input: { workspaceId: string; text: string; replyTo?: ConversationSource; images?: HarnessImage[]; files?: HarnessFile[]; uploadedFiles?: import('./documentTypes.js').UploadedDocument[] }; output: Snapshot };
-  steer: { input: { workspaceId: string; text: string; images?: HarnessImage[]; files?: HarnessFile[]; uploadedFiles?: import('./documentTypes.js').UploadedDocument[]; queueIfUnavailable?: boolean }; output: Snapshot };
+  send: { input: { workspaceId: string; text: string; fastMode?: FastChoice; replyTo?: ConversationSource; images?: HarnessImage[]; files?: HarnessFile[]; uploadedFiles?: import('./documentTypes.js').UploadedDocument[] }; output: Snapshot };
+  steer: { input: { workspaceId: string; text: string; fastMode?: FastChoice; images?: HarnessImage[]; files?: HarnessFile[]; uploadedFiles?: import('./documentTypes.js').UploadedDocument[]; queueIfUnavailable?: boolean }; output: Snapshot };
   stop: { input: { workspaceId: string }; output: Snapshot };
   approve: {
     input: { workspaceId: string; approvalId: string; allow: boolean };
     output: Snapshot;
   };
+  reorderQueued: { input: { workspaceId: string } & QueueMove; output: Snapshot };
   setQueuePaused: { input: { workspaceId: string; paused: boolean }; output: Snapshot };
   setBatchMode: { input: { workspaceId: string; mode: 'auto' | 'on' | 'off' }; output: Snapshot };
   dropQueued: {

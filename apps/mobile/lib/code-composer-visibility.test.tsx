@@ -1,0 +1,373 @@
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import test, { type TestContext } from 'node:test';
+import { URL } from 'node:url';
+import * as React from 'react';
+import * as jsx from 'react/jsx-runtime';
+import { act, create, type ReactTestInstance, type ReactTestRenderer } from 'react-test-renderer';
+import ts from 'typescript';
+import type { ScrollGeometry, ScrollPhase } from '@expo/ui/swift-ui';
+import type { ChatSurface as NativeChatSurface } from '@/components/native/lucidChat';
+import type { LucidComposerHandle } from '@/components/native/LucidComposer';
+import { tabBarHiddenDuringScroll, useTabBarStore } from '@/stores/tabBarStore';
+import { codeReplyMessageId } from './codeMessageReply';
+import { agentCardContent, distinctAgentReports } from './agentMessagePresentation';
+import * as chatTranscript from './chat-transcript';
+
+(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+
+const compile = (path: string) => ts.transpileModule(readFileSync(new URL(path, import.meta.url), 'utf8'), {
+  compilerOptions: { module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.ReactJSX },
+}).outputText;
+const source = compile('../components/native/lucidChat.tsx');
+
+// Use the installed Expo event adapter. SwiftUI sends these through onGlobalEvent, not
+// as two arguments to the modifier listener.
+function expoModifierModule<T>(name: string, dependencies: Record<string, unknown> = {}): T {
+  const exports = {} as T;
+  new Function('exports', 'require', compile(`../node_modules/@expo/ui/src/swift-ui/modifiers/${name}.ts`))(
+    exports, (path: string) => dependencies[path],
+  );
+  return exports;
+}
+
+const { onScrollPhaseChange } = expoModifierModule<Pick<typeof import('@/lib/ui/modifiers'), 'onScrollPhaseChange'>>('scrollObservation', {
+  '../../State': {}, './createModifier': expoModifierModule('createModifier'),
+});
+const { createViewModifierEventListener } = expoModifierModule<{
+  createViewModifierEventListener: (modifiers: unknown[]) => {
+    onGlobalEvent: (event: { nativeEvent: { onScrollPhaseChange: { phase: ScrollPhase; geometry: ScrollGeometry } } }) => void;
+  };
+}>('utils');
+
+type Modifier = { name: string; value: unknown };
+type Props = React.ComponentProps<typeof NativeChatSurface>;
+const isHost = (name: string) => (node: ReactTestInstance) => String(node.type) === name;
+
+async function mount(t: TestContext, { nativeSelection = true, wide = false, keyboardUp = false, isPad = false,
+  messages }: { nativeSelection?: boolean; wide?: boolean; keyboardUp?: boolean; isPad?: boolean; messages?: Props['messages'] } = {}) {
+  const frames = new Map<number, () => void>();
+  let frame = 0;
+  const selectable = React.createContext<{ onReply?: (text: string) => void } | null>(null);
+  const focus = t.mock.fn();
+  const closeVoice = t.mock.fn();
+  const select = t.mock.fn(() => true);
+  const noOp = () => {};
+  const modules: Record<string, unknown> = {
+    react: React,
+    'react/jsx-runtime': jsx,
+    'react-native': { View: 'View', Text: 'Text', Pressable: 'Pressable', Modal: 'Modal', TextInput: 'TextInput', ScrollView: 'RNScrollView',
+      Platform: { OS: 'ios', isPad }, useWindowDimensions: () => ({ width: 390 }) },
+    'expo-clipboard': { setStringAsync: noOp },
+    'react-native-worklets': { scheduleOnUI: (callback: () => void) => callback() },
+    '@expo/ui/swift-ui': new Proxy({
+      ContextMenu: Object.assign(({ children }: React.PropsWithChildren) => children, { Items: 'MenuItems', Trigger: 'MenuTrigger' }),
+      useNativeState: () => React.useRef(null),
+    }, { get: (values, name) => Reflect.get(values, name) ?? name }),
+    '@/lib/ui/modifiers': new Proxy({
+      Animation: { easeInOut: noOp }, shapes: { rectangle: noOp }, onScrollPhaseChange,
+    }, { get: (values, name) => Reflect.get(values, name) ?? ((value: unknown) => ({ name, value })) }),
+    './CodeSelectableText': {
+      shouldSelectCodeText: (feature: string, readOnly: boolean) => nativeSelection && !isPad && feature === 'code' && !readOnly,
+      CodeSelectionContext: selectable,
+      CodeSelectableText: ({ fitUserMessageWidth }: { fitUserMessageWidth?: boolean }) =>
+        React.createElement('Selection', { fitUserMessageWidth, onReply: React.useContext(selectable)?.onReply }),
+    },
+    './CodeAgentCard': { CodeAgentCard: 'CodeAgentCard' },
+    '@/components/native/MarkdownView': { MarkdownView: 'MarkdownView' },
+    '@/components/native/thinking-orb': { ThinkingOrb: 'ThinkingOrb' },
+    '@/hooks/useRevealedText': { useRevealedText: (text: string) => text },
+    '@/hooks/useTurnConnectionNotice': { useTurnConnectionNotice: () => false },
+    '@/lib/retryStatus': { retryLine: noOp },
+    '@/lib/workingLog': { workingLogText: noOp },
+    '@/lib/codeMessageReply': { codeReplyMessageId },
+    '@/lib/agentMessagePresentation': { agentCardContent, distinctAgentReports },
+    '@/components/code/chat-attachments': { ChatAttachments: 'ChatAttachments' },
+    '@/components/code/CodeReplyReference': { SentCodeReplyReference: 'SentCodeReplyReference' },
+    './lucidChatShared': { FAB_DIAMETER: 48, TRANSCRIPT_INSET: 16, useCodeColumn: () => ({ gutter: 0 }),
+      useThinkingWord: () => 'Thinking', useElapsedSeconds: () => 0, orbStateForTurn: () => 'working' },
+    '@/lib/responsive': { useIsLargeScreen: () => wide },
+    '@/stores/chatStopStore': { useChatStopStore: () => false },
+    '@/stores/tabBarStore': { useTabBarStore },
+    '@/lib/voice/tts/speaker': { useAloudSpeaking: () => false },
+    '@/lib/perfMeter': { noteChatRender: noOp, perf: { add: noOp, set: noOp, scrolling: noOp, time: (_: string, callback: () => unknown) => callback() } },
+    '@/lib/perfMonitor': { watchFrames: noOp },
+    '@/lib/chat-transcript': chatTranscript,
+    '@/hooks/useDockedKeyboard': { useDockedKeyboard: () => keyboardUp },
+    '@/hooks/useQueuedMessageEditing': { useQueuedMessageEditing: () => ({}) },
+    '@/hooks/useOutboxQueue': { useOutboxQueue: ({ focus }: { focus: () => void }) => ({ messages: [], onEdit: focus }) },
+    '@/components/native/queued-messages': {
+      QueueStrip: ({ onEdit, maxHeight }: { onEdit: () => void; maxHeight: number }) => {
+        const [open, setOpen] = React.useState(true);
+        return React.createElement('QueueStrip', { open, maxHeight, onEdit, toggle: () => setOpen(value => !value) });
+      },
+    },
+    '@/components/native/decisions': { DecisionProvider: 'DecisionProvider', DecisionDock: 'DecisionDock', DecisionDetails: 'DecisionDetails', useDecisionComposer: () => ({ cardOpen: false }) },
+    '@/lib/theme': { COLORS: { dark: {} } },
+    '@/components/native/LucidComposer': {
+      LucidComposer: ({ ref }: { ref: React.Ref<LucidComposerHandle> }) => {
+        const [text] = React.useState('Keep this draft');
+        React.useImperativeHandle(ref, () => ({ focus, setText: noOp, dismissKeyboard: noOp }));
+        return React.createElement('ComposerDraft', { text });
+      },
+    },
+  };
+  const exports = {} as { ChatSurface: typeof NativeChatSurface };
+  new Function('exports', 'require', 'requestAnimationFrame', 'cancelAnimationFrame', source)(
+    exports,
+    (name: string) => modules[name] ?? {},
+    (callback: () => void) => { frames.set(++frame, callback); return frame; },
+    (id: number) => frames.delete(id),
+  );
+  const props: Props = {
+    feature: 'code', emptyHint: '', scheme: 'dark', dark: true, sending: true, bottomInset: 44,
+    fab: <>{React.createElement('WorkspaceMenu')}{React.createElement('SessionActionsMenu')}</>,
+    messages: messages ?? [{ id: 'original', role: 'user', text: 'One paragraph\n\nTwo paragraphs',
+      attachments: [{ id: 'sample', name: 'sample.txt', mediaType: 'text/plain', size: 1, sha256: 'a'.repeat(64), origin: 'upload' }],
+      replyTo: { version: 1, conversationId: 'fixture', kind: 'reply', messageId: 'earlier', revision: 'a'.repeat(64) },
+    }],
+    codeReply: { draft: undefined, notice: undefined, scopeKey: 'fixture', canSelect: true, matching: true,
+      select, prepare: () => undefined, open: noOp, remove: noOp, retry: undefined },
+  };
+  const voice = { active: true, open: true, recording: false, stopping: false, onOpen: noOp, onToggle: noOp, onClose: closeVoice };
+  let view!: ReactTestRenderer;
+  useTabBarStore.getState().setHidden(false);
+  await act(() => { view = create(<exports.ChatSurface {...props} />); });
+  let mounted = true;
+  const unmount = () => act(() => { if (mounted) view.unmount(); mounted = false; });
+  t.after(unmount);
+
+  const modifiers = (node: ReactTestInstance) => node.props.modifiers as Modifier[];
+  const scrollView = () => view.root.find(isHost('ScrollView'));
+  const transcript = () => scrollView().findAll(isHost('VStack'))[0];
+  const draft = () => view.root.find(isHost('ComposerDraft'));
+  const queue = () => view.root.find(isHost('QueueStrip'));
+  const parentStack = (child: ReactTestInstance) => {
+    let node = child.parent;
+    while (node && !isHost('VStack')(node)) node = node.parent;
+    assert.ok(node);
+    return node;
+  };
+  const hidden = (child = draft()) => modifiers(parentStack(child)).find(item => item.name === 'disabled')?.value;
+  const measureQueue = (height: number) => act(() => {
+    const measure = modifiers(parentStack(queue())).find(item => item.name === 'onGeometryChange')!.value as (size: { height: number }) => void;
+    measure({ height });
+  });
+  const bottomReserve = () => {
+    const target = scrollView().findAll(isHost('HStack')).find(node => modifiers(node)?.some(item => item.name === 'id' && item.value === 'transcript-bottom'))!;
+    return (modifiers(target).find(item => item.name === 'frame')!.value as { height: number }).height;
+  };
+  const controls = () => view.root.find(node => isHost('HStack')(node) && !!modifiers(node)?.some(item =>
+    item.name === 'accessibilityIdentifier' && item.value === 'chat-floating-controls'));
+  const controlsHidden = () => controls().findAll(node => modifiers(node)?.some(item => item.name === 'disabled') ?? false)
+    .map(node => modifiers(node).find(item => item.name === 'disabled')?.value);
+  const measureFabs = (height: number) => act(() => {
+    const measure = modifiers(controls()).find(item => item.name === 'onGeometryChange')!.value as (size: { height: number }) => void;
+    measure({ height });
+  });
+  const sessionControls = () => view.root.find(isHost('WorkspaceMenu')).parent!;
+  const scroll = (phase: ScrollPhase, remaining: number) => act(() => {
+    const bridge = createViewModifierEventListener(modifiers(scrollView()));
+    bridge.onGlobalEvent({ nativeEvent: { onScrollPhaseChange: { phase,
+      geometry: { contentOffsetX: 0, contentOffsetY: 1800 - remaining, contentWidth: 390,
+        contentHeight: 2500, containerWidth: 390, containerHeight: 700 },
+    } } });
+  });
+  const press = (label: string) => act(() => view.root.findAll(isHost('Button'))
+    .find(node => modifiers(node)?.some(item => item.name === 'accessibilityLabel' && item.value === label))!.props.onPress());
+  const jumpButton = () => view.root.findAll(isHost('Button'))
+    .find(node => node.findAll(isHost('Image')).some(image => image.props.systemName === 'arrow.down'));
+  const flushFocus = () => act(() => {
+    for (const [id, callback] of frames) { frames.delete(id); callback(); }
+  });
+  const setVoice = (open: boolean) => act(() => view.update(<exports.ChatSurface {...props} voice={{ ...voice, open }} />));
+  return { view, modifiers, transcript, draft, queue, hidden, controlsHidden, measureQueue, bottomReserve,
+    scroll, press, jumpButton, measureFabs, sessionControls, flushFocus, setVoice, select, focus, closeVoice, unmount };
+}
+
+test('linked report cards appear above the single live orb in selectable and ordinary iPhone Code', async t => {
+  const messages: Props['messages'] = [
+    { id: 'prompt', role: 'user', text: 'Inspect', requestId: 'run' },
+    { id: 'reply', role: 'lucid', text: 'Working', state: 'streaming', requestId: 'run', transcriptAt: 5 },
+    { id: 'report', role: 'lucid', text: 'Worker · Reply received\n\nChecked.', state: 'done', linkedAgentReply: true, transcriptAt: 20 },
+  ];
+  for (const nativeSelection of [true, false]) {
+    const f = await mount(t, { nativeSelection, messages });
+    const rows = f.transcript().findAll(node => ['MarkdownView', 'CodeAgentCard', 'ThinkingOrb'].includes(String(node.type)));
+    assert.deepEqual(rows.map(row => String(row.type)), ['MarkdownView', 'CodeAgentCard', 'ThinkingOrb']);
+    assert.equal(rows[0]?.props.content, 'Working');
+    assert.match(rows[1]?.props.content.body, /Checked\.$/);
+    await f.unmount();
+  }
+});
+
+test('iPhone Code restores the same draft when a scroll settles anywhere without focusing it', async t => {
+  const f = await mount(t);
+  const draft = f.draft();
+  await f.scroll('tracking', 500);
+  await f.scroll('animating', 500);
+  assert.equal(f.hidden(), false, 'touch-down and programmatic scrolling leave the composer alone');
+  await f.scroll('interacting', 10);
+  assert.equal(f.hidden(), true, 'a drag from the bottom hides the composer immediately');
+  assert.equal(f.draft(), draft, 'the composer stays mounted during the drag');
+  await f.scroll('idle', 500);
+  assert.equal(f.hidden(), false, 'the composer returns when the drag settles in history');
+  assert.equal(f.view.root.findAll(isHost('Image')).some(node => node.props.systemName === 'pencil'), false);
+  await f.flushFocus();
+  assert.equal(f.focus.mock.callCount(), 0, 'settling in history does not open the keyboard');
+  assert.equal(f.draft(), draft);
+  assert.equal(f.draft().props.text, 'Keep this draft');
+  await f.scroll('interacting', 500);
+  assert.equal(f.hidden(), true);
+  await f.scroll('idle', 10);
+  assert.equal(f.hidden(), false, 'settling at the newest message restores the composer');
+});
+
+test('compact iPhone Code stacks the workspace switcher above session actions and reserves the measured height', async t => {
+  for (const keyboardUp of [false, true]) {
+    const f = await mount(t, { keyboardUp });
+    const stack = f.sessionControls();
+    assert.equal(stack.type, 'VStack');
+    assert.equal(stack.props.spacing, 12);
+    assert.deepEqual(stack.children.map(child => typeof child === 'string' ? child : child.type), ['WorkspaceMenu', 'SessionActionsMenu']);
+    const shownComposer = f.draft();
+    await f.measureQueue(60);
+    const withOneFabHeight = f.bottomReserve();
+    await f.measureFabs(48 * 2 + stack.props.spacing);
+    const withBothMenus = f.bottomReserve();
+    assert.equal(withBothMenus - withOneFabHeight, 48 + stack.props.spacing);
+
+    await f.scroll('interacting', 500);
+    assert.equal(f.jumpButton(), undefined, 'the hidden arrow has no mounted control');
+    assert.equal(f.bottomReserve(), withBothMenus);
+    await f.scroll('idle', 500);
+    assert.equal(f.jumpButton(), undefined);
+    assert.equal(f.sessionControls(), stack);
+    assert.equal(f.bottomReserve(), withBothMenus);
+    assert.equal(f.draft(), shownComposer);
+    assert.equal(f.hidden(), false);
+    assert.equal(f.hidden(f.queue()), false);
+    await f.unmount();
+  }
+});
+
+test('iPad Code keeps its existing menu arrangements and jump-to-newest control', async t => {
+  for (const wide of [false, true]) {
+    const f = await mount(t, { isPad: true, wide });
+    assert.equal(f.sessionControls().type, 'HStack');
+    await f.scroll('interacting', 500);
+    await f.scroll('idle', 500);
+    assert.equal(f.sessionControls().type, wide ? 'HStack' : 'VStack');
+    const jump = f.jumpButton();
+    assert.ok(jump);
+    await act(() => jump.props.onPress());
+    await f.flushFocus();
+    assert.equal(f.focus.mock.callCount(), 0, 'jumping does not open the keyboard');
+    await f.unmount();
+  }
+});
+
+test('the queue, floating controls, and running Stop hide during a drag and return at rest', async t => {
+  const f = await mount(t, { keyboardUp: true });
+  const queue = f.queue();
+  await act(() => queue.props.toggle());
+  await f.measureQueue(60);
+  const reserve = f.bottomReserve();
+  assert.equal(queue.props.open, false);
+  assert.equal(queue.props.maxHeight, 100);
+  assert.deepEqual(f.controlsHidden(), [false, false]);
+  await f.scroll('tracking', 0);
+  assert.equal(f.hidden(queue), false, 'touching selectable text does not hide the queue');
+  assert.equal(tabBarHiddenDuringScroll(useTabBarStore.getState(), true), false);
+  await f.scroll('interacting', 0);
+  await f.measureQueue(0);
+  assert.equal(f.hidden(queue), true);
+  assert.equal(f.bottomReserve(), reserve, 'hiding the queue does not shift the transcript');
+  assert.deepEqual(f.controlsHidden(), [true, true]);
+  assert.equal(tabBarHiddenDuringScroll(useTabBarStore.getState(), true), true);
+  await f.scroll('decelerating', 500);
+  assert.equal(f.hidden(queue), true);
+  await f.scroll('idle', 500);
+  assert.equal(f.hidden(), false);
+  assert.equal(f.hidden(queue), false);
+  assert.deepEqual(f.controlsHidden(), [false, false]);
+  assert.equal(tabBarHiddenDuringScroll(useTabBarStore.getState(), true), false);
+  assert.equal(f.queue(), queue, 'the expanded or collapsed queue stays mounted');
+  assert.equal(queue.props.open, false);
+  await act(() => queue.props.onEdit());
+  assert.equal(f.hidden(), false);
+  await f.flushFocus();
+  assert.deepEqual(f.focus.mock.calls[0].arguments, [{ atEnd: true }]);
+  await f.scroll('interacting', 500);
+  await f.unmount();
+  assert.equal(useTabBarStore.getState().hideWhileStopping, false);
+  assert.equal(useTabBarStore.getState().hidden, false);
+});
+
+test('legacy compact Stop stays pinned and wide layouts keep their controls', async t => {
+  const legacy = await mount(t, { nativeSelection: false });
+  await legacy.scroll('interacting', 0);
+  assert.equal(legacy.hidden(), false);
+  assert.equal(tabBarHiddenDuringScroll(useTabBarStore.getState(), true), false);
+  assert.equal(tabBarHiddenDuringScroll(useTabBarStore.getState(), false), true);
+  await legacy.scroll('decelerating', 500);
+  await legacy.scroll('idle', 500);
+  assert.equal(legacy.hidden(legacy.queue()), true, 'legacy queue follows the composer');
+  await legacy.unmount();
+
+  const wide = await mount(t, { nativeSelection: false, wide: true });
+  await wide.scroll('interacting', 500);
+  assert.equal(wide.hidden(), false);
+  assert.equal(wide.hidden(wide.queue()), false);
+  assert.deepEqual(wide.controlsHidden(), [false, false]);
+  assert.equal(tabBarHiddenDuringScroll(useTabBarStore.getState(), true), false);
+});
+
+test('selected Reply reveals the draft and voice does not modify the transcript gesture host', async t => {
+  const f = await mount(t);
+  const modifiers = f.modifiers(f.transcript()).map(item => item.name);
+  assert.ok(!modifiers.includes('onTapGesture'));
+  const attachment = f.view.root.find(isHost('ChatAttachments'));
+  const reference = f.view.root.find(isHost('SentCodeReplyReference'));
+  assert.equal(f.view.root.find(isHost('Selection')).props.fitUserMessageWidth, true);
+  const actions = f.view.root.find(node => isHost('Rectangle')(node) && f.modifiers(node).some(modifier =>
+    modifier.name === 'accessibilityLabel' && modifier.value === 'Message actions'));
+  assert.deepEqual(f.modifiers(actions).find(modifier => modifier.name === 'frame')?.value, { maxWidth: Infinity, height: 12 });
+  const reply = () => act(() => f.view.root.find(isHost('Selection')).props.onReply('One paragraph\n\nTwo'));
+  await f.scroll('interacting', 500);
+  await reply();
+  assert.equal(f.hidden(), true, 'the explicit reply waits for the drag to end');
+  assert.deepEqual(f.select.mock.calls[0].arguments.slice(1), ['original', 'One paragraph\n\nTwo']);
+  await f.flushFocus();
+  assert.equal(f.focus.mock.callCount(), 0);
+  await f.scroll('idle', 500);
+  assert.equal(f.hidden(), false);
+  await f.flushFocus();
+  assert.equal(f.focus.mock.callCount(), 1);
+
+  await f.setVoice(true);
+  await f.scroll('interacting', 500);
+  assert.equal(f.hidden(), false);
+  assert.ok(f.view.root.findAll(isHost('Image')).some(node => node.props.systemName === 'speaker.slash.fill'));
+  assert.equal(f.jumpButton(), undefined);
+  assert.deepEqual(f.modifiers(f.transcript()).map(item => item.name), modifiers);
+  assert.equal(f.view.root.find(isHost('ChatAttachments')), attachment);
+  assert.equal(f.view.root.find(isHost('SentCodeReplyReference')), reference);
+  await f.press('Close voice mode');
+  await f.setVoice(false);
+  await f.scroll('idle', 500);
+  assert.equal(f.closeVoice.mock.callCount(), 1);
+  assert.equal(f.hidden(), false);
+  await f.setVoice(true);
+  await reply();
+  await f.flushFocus();
+  assert.equal(f.focus.mock.callCount(), 1, 'selected Reply waits for the voice field to close');
+  await f.setVoice(false);
+  await f.flushFocus();
+  assert.equal(f.closeVoice.mock.callCount(), 2);
+  assert.equal(f.focus.mock.callCount(), 2);
+  assert.deepEqual(f.modifiers(f.transcript()).map(item => item.name), modifiers);
+  assert.equal(f.view.root.find(isHost('ChatAttachments')), attachment);
+  assert.equal(f.view.root.find(isHost('SentCodeReplyReference')), reference);
+  assert.equal(f.draft().props.text, 'Keep this draft');
+});

@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import type { ConversationSource, WorkspaceCommand, WorkspaceRun } from '@lucidity/shared';
 import type { AskMessage } from '@/hooks/useLucidAsk';
-import { codeReplyMessageId, codeReplyProblem, readCodeMessage, replyExcerpt, type CodeReplyDraft } from './codeMessageReply';
+import { codeReplyMessageId, codeReplyProblem, quoteCodeSelection, readCodeMessage, replyExcerpt, type CodeReplyDraft } from './codeMessageReply';
 import { anchorSteering, canSteerQueued, transcriptMessages } from './chat-transcript';
 import { workerHistory } from './workerHistory';
 import { outboxRows } from './outbox';
@@ -14,6 +14,14 @@ const source: ConversationSource = {
   revision: 'a'.repeat(64),
 };
 const tag: CodeReplyDraft = { scope, source, messageId: 'old:reply', role: 'assistant', excerpt: 'An earlier answer' };
+
+test('selected-text Reply quotes only the selection without duplicating a restored quote', () => {
+  assert.equal(quoteCodeSelection('Keep my draft'), 'Keep my draft');
+  const selection = 'retry once\n  git status 🧪';
+  const payload = '> retry once\n>   git status 🧪\n\nKeep my draft';
+  assert.equal(quoteCodeSelection('Keep my draft', selection), payload);
+  assert.equal(quoteCodeSelection(payload, selection), payload);
+});
 
 test('message lookup uses canonical Main and worktree targets, and rejects a scope change mid-read', async () => {
   const commands: WorkspaceCommand[] = [];

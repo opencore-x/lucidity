@@ -17,12 +17,13 @@ export function ProviderAccountsSettings({ active: pageActive, computerId, compu
   connectionMessage?: string; health?: Record<Provider, ProviderHealth>; relay?: RelayCapabilities;
 }) {
   const [view, setView] = useState<AccountView | null>(null);
-  const [error, setError] = useState(''), [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const [pendingCommand, setPendingCommand] = useState<{ activity?: string; progressInButton?: boolean } | null>(null);
   const [relayBlocked, setRelayBlocked] = useState(false);
   const [provider, setProvider] = useState<Provider>('claude');
   const [dialog, setDialog] = useState<{ kind: 'link' } | { kind: 'account' | 'paste'; id: string } | null>(null);
   const [refreshing, setRefreshing] = useState(false);
-  const [activity, setActivity] = useState(''), [notice, setNotice] = useState('');
+  const [notice, setNotice] = useState('');
   const [tokenRelayStale, setTokenRelayStale] = useState(false);
   const [drafts, setDrafts] = useState<Partial<Record<Provider, Draft>>>({});
   const [methods, setMethods] = useState<Record<string, SignInMethod>>({});
@@ -31,13 +32,16 @@ export function ProviderAccountsSettings({ active: pageActive, computerId, compu
   const alive = useRef(true), working = useRef(false);
   const inspecting = useRef(false), requestVersion = useRef(0);
   const lastMethod = useRef<Record<string, SignInMethod>>({});
+  const busy = pendingCommand !== null;
+  const savingAssignment = pendingCommand?.progressInButton === true;
+  const activity = savingAssignment ? '' : pendingCommand?.activity ?? '';
   useEffect(() => { alive.current = true; return () => { alive.current = false; }; }, []);
   useEffect(() => { const timer = setInterval(() => setNow(Date.now()), 15_000); return () => clearInterval(timer); }, []);
   useEffect(() => { if (!notice) return; const timer = setTimeout(() => setNotice(''), 7000); return () => clearTimeout(timer); }, [notice]);
-  const send = useCallback<SendAccountCommand>(async (command, { assignmentReview } = {}) => {
+  const send = useCallback<SendAccountCommand>(async (command, { assignmentReview, progressInButton } = {}) => {
     if (working.current || !connected || !computerId) return null;
     requestVersion.current++;
-    working.current = true; setBusy(true); setActivity(activityText(command) ?? '');
+    working.current = true; setPendingCommand({ activity: activityText(command), progressInButton });
     try {
       const result = await api.request('providerAccounts', { computerId, command: command as ProviderAccountCommand });
       if (!alive.current) return null;
@@ -69,7 +73,7 @@ export function ProviderAccountsSettings({ active: pageActive, computerId, compu
         } else setError(message);
       }
       return null;
-    } finally { working.current = false; if (alive.current) { setBusy(false); setActivity(''); } }
+    } finally { working.current = false; if (alive.current) setPendingCommand(null); }
   }, [computerId, connected]);
   const refreshSignIns = useCallback(async (reportError = false) => {
     if (inspecting.current || !connected || !computerId) return;
@@ -307,7 +311,7 @@ export function ProviderAccountsSettings({ active: pageActive, computerId, compu
     {notice && <p role="status" className="provider-account-notice">{notice}</p>}
     <ProviderAccountDetails key={dialogAccount.id} account={dialogAccount} view={view} computerName={computerName}
       blocked={!connected || !writable || relayBlocked} tokensAvailable={tokenSupported && !tokenBlocked}
-      busy={busy} activity={activity} now={now} signingIn={signingIn(dialogAccount.id)} error={error} exclusiveReady={exclusiveReady}
+      busy={busy} activity={activity} savingAssignment={savingAssignment} now={now} signingIn={signingIn(dialogAccount.id)} error={error} exclusiveReady={exclusiveReady}
       send={send} onError={setError} onBack={() => openError(null)} onLogin={method => void startLogin(dialogAccount.id, method)} />
   </section>;
   return <section className="settings-section provider-account-settings" aria-label="Provider accounts">

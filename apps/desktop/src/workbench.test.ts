@@ -7,7 +7,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createHash, generateKeyPairSync, sign } from 'node:crypto';
 import { RoomClient, RoomRequestError, RoomRequestTimeoutError, type RoomFrame } from '@lucidity/shared/room-client';
-import { CodeRequestSchema, computerAvailability, type AiUsage, type ProviderHealth, type WorkspaceRun, type WorkspaceModelPreferences, type WorkerWorkspace, type WorkspaceSnapshot, type WorktreeOperation, type ShellCommand, WORKTREE_UNAVAILABLE_CODE } from '@lucidity/shared';
+import { HarnessRequestSchema, CodeRequestSchema, computerAvailability, type AiUsage, type ProviderHealth, type WorkspaceRun, type WorkspaceModelPreferences, type WorkerWorkspace, type WorkspaceSnapshot, type WorktreeOperation, type ShellCommand, WORKTREE_UNAVAILABLE_CODE } from '@lucidity/shared';
 import { workspaceAurora } from '../renderer/workspaceStatus';
 import { requestBatchMode } from '../renderer/batchMode';
 import { FileDeliveryStore, MemoryDeliveryStore, type DeliveryStore } from './deliveryStore.js';
@@ -52,6 +52,7 @@ async function fixture(navigation = false, imagePreviews = false, resume = 'cano
   const providers: Record<'claude' | 'codex', ProviderHealth> = {
     claude: { auth: 'authenticated', allowance: 'unknown' }, codex: { auth: 'authenticated', allowance: 'unknown' },
   };
+  let fastSupported: boolean | undefined;
   let modelCheck: ((provider: 'claude' | 'codex', finish: (error?: string, publish?: boolean, responseProvider?: 'claude' | 'codex') => void) => void) | undefined;
   let accountUsageCheck: ((query: unknown, finish: (result: unknown) => void) => void) | undefined;
   let usageCheck: ((provider: AiUsage['provider'], finish: (usage: AiUsage) => void) => void) | undefined;
@@ -135,7 +136,8 @@ async function fixture(navigation = false, imagePreviews = false, resume = 'cano
           if (error) { reply({ type: 'error', message: error }); return; }
           providers[request.provider as 'claude' | 'codex'] = { auth: 'authenticated', allowance: 'unknown' };
           if (publish) broadcast(presence(false));
-          reply({ kind: 'models', provider: responseProvider, models: [{ id: responseProvider === 'claude' ? 'opus' : 'gpt-fixture', label: 'Fixture model', efforts: ['high'], isDefault: true, defaultEffort: 'high' }] });
+          reply({ kind: 'models', provider: responseProvider, models: [{ ...(fastSupported !== undefined && { supportsFastMode: fastSupported, resolvedId: 'opus-concrete' }),
+            id: responseProvider === 'claude' ? 'opus' : 'gpt-fixture', label: 'Fixture model', efforts: ['high'], isDefault: true, defaultEffort: 'high' }] });
         };
         if (modelCheck) modelCheck(request.provider, finish); else finish();
       }
@@ -273,6 +275,10 @@ async function fixture(navigation = false, imagePreviews = false, resume = 'cano
               const running = run.frames.some(frame => frame.type === 'queue_state' && frame.state === 'running');
               append(run.requestId, { type: 'queue_state', state: running ? 'running' : 'queued', paused: request.action === 'pause' });
             }
+          } else if (accepted && request.action === 'reorder') {
+            const rest = request.expectedOrder.filter((id: string) => id !== request.targetId);
+            rest.splice(request.beforeId ? rest.indexOf(request.beforeId) : rest.length, 0, request.targetId);
+            rest.forEach((id: string, queuePosition: number) => append(id, { type: 'queue_state', state: 'queued', queuePosition }));
           } else if (accepted && request.action.startsWith('batch-')) {
             const mode = request.action.slice('batch-'.length);
             for (const run of runs.values()) if (!run.terminated) {
@@ -303,6 +309,11 @@ async function fixture(navigation = false, imagePreviews = false, resume = 'cano
     setGitBranch: (branch: string) => { gitBranch = branch; },
     automaticControl: () => broadcast({ ...presence(false), automaticControl: 1, controlRevision: 1, deviceId: 'desktop', controllerId: 'phone' }),
     onCancel: (handler: typeof cancelHandler) => { cancelHandler = handler; },
+    advertiseReorder() {
+      const frame = presence(false);
+      frame.runtime.features.push('queue-reorder');
+      broadcast(frame);
+    },
     setQueuePauseAvailable(value: boolean) { queuePauseAvailable = value; broadcast(presence(false)); },
     setRepliesAvailable(value: boolean) { repliesAvailable = value; broadcast(presence(false)); },
     omitRuntime() { broadcast({ ...presence(false), runtime: null }); },
@@ -314,6 +325,7 @@ async function fixture(navigation = false, imagePreviews = false, resume = 'cano
     workspaceUpdate: (snapshot: WorkspaceSnapshot) => broadcast({ kind: 'workspace-update', computerId: computer, snapshot }),
     repositoriesChanged: () => broadcast({ kind: 'repos', repos: [] }),
     setProviderHealth: (provider: 'claude' | 'codex', health: ProviderHealth) => { providers[provider] = health; broadcast(presence(false)); },
+    supportFast: (value: boolean) => { fastSupported = value; },
     onModelCheck: (check: typeof modelCheck) => { modelCheck = check; },
     onAccountUsage: (check: typeof accountUsageCheck) => { accountUsageCheck = check; broadcast(presence()); },
     onUsageCheck: (check: typeof usageCheck) => { usageCheck = check; broadcast(presence()); },
@@ -1553,6 +1565,85 @@ test('model discovery rejects catalogs from a different provider', async () => {
     f.onModelCheck(undefined);
     const models = await d.workbench.call('providerModels', input) as { id: string }[];
     assert.deepEqual(models.map(model => model.id), ['gpt-fixture']);
+  } finally { await f.close(); }
+});
+
+for (const durable of [false, true]) test(`Fast mode checks the catalog and binds only the selected turn (durable=${durable})`, async () => {
+  const f = await fixture(true, false, 'canonical-phone-session', false, durable);
+  const store = new MemoryDeliveryStore();
+  try {
+    const d = f.desktop('owner', undefined, undefined, store);
+    await until(() => !!d.current() && d.current().model === 'opus');
+    d.client.takeControl(); await until(() => !!d.current().canSend);
+    const workspaceId = d.current().id;
+    const discover = () => d.workbench.call('providerModels', { workspaceId, provider: 'claude', refresh: true });
+    const send = (fastMode?: unknown) => d.workbench.call('send', { workspaceId, text: 'Follow up', fastMode });
+    const sends = () => f.requests.filter(r => r.kind === 'code');
+    await discover();
+    assert.equal(d.current().fastOption, undefined);
+    f.supportFast(false);
+    await discover();
+    assert.equal(d.current().fastOption, undefined);
+    f.supportFast(true);
+    await discover();
+    const exact = { provider: 'claude', model: 'opus-concrete' };
+    await assert.rejects(send({ ...exact, scope: 'stale' }), /Fast mode changed/);
+    await send();
+    await until(() => !!d.current().hasActiveTurn && !!d.current().canSend);
+    assert.equal('fastMode' in sends()[0]!, false);
+    if (!('fastMode' in CodeRequestSchema.shape)) {
+      assert.equal(d.current().fastOption, undefined, 'older desktop protocol must not offer Fast');
+      return;
+    }
+    const first = d.current().fastOption;
+    assert.ok(first);
+    await assert.rejects(send({ ...first, model: 'opus' }), /Fast mode changed/);
+    await assert.rejects(send({ ...first, provider: 'codex' }), /Fast mode changed/);
+    d.workbench.invalidateModelCatalogs();
+    await discover();
+    await assert.rejects(send(first), /Fast mode changed/);
+    if (durable) f.holdAcceptance();
+    await send(d.current().fastOption);
+    await until(() => sends().length >= 2);
+    const queued = sends()[1]!;
+    assert.deepEqual(queued.fastMode, exact);
+    assert.equal(queued.queue, true);
+    if (!durable) return;
+    const saved = await store.list(JSON.stringify(['owner', 'host-one']));
+    const persisted = saved.find(item => item.request.id === queued.id)?.request;
+    assert.ok(persisted && 'fastMode' in persisted);
+    assert.deepEqual(persisted.fastMode, exact);
+    d.workbench.close(); d.client.close();
+    f.supportFast(false);
+    const reopened = f.desktop('owner', undefined, undefined, store);
+    await until(() => !!reopened.current()?.queue.some(q => q.id === queued.id));
+    assert.equal(reopened.current().fastOption, undefined);
+    f.resumeAcceptance(); reopened.client.takeControl();
+    await until(() => f.runs.has(String(queued.id)));
+    assert.equal(sends().at(-1)?.id, queued.id);
+    assert.deepEqual(sends().at(-1)?.fastMode, exact);
+  } finally { await f.close(); }
+});
+
+test('Fast mode skips slash commands and keeps filesystem paths as prompts', async () => {
+  const f = await fixture(true);
+  try {
+    const d = f.desktop();
+    await until(() => d.current()?.model === 'opus');
+    d.client.takeControl(); await until(() => !!d.current().canSend);
+    const workspaceId = d.current().id;
+    f.supportFast(true);
+    await d.workbench.call('providerModels', { workspaceId, provider: 'claude' });
+    const fastMode = d.current().fastOption;
+    const send = (text: string) => d.workbench.call('send', { workspaceId, text, fastMode });
+    await send('/compact keep recent changes');
+    await until(() => !!d.current().canSend);
+    await send('/tmp/fixture.ts');
+    const requests = f.requests.filter(r => r.kind === 'code');
+    assert.equal(requests.length, 2);
+    assert.equal('fastMode' in requests[0]!, false);
+    assert.deepEqual(requests[1]?.fastMode, 'fastMode' in CodeRequestSchema.shape
+      ? { provider: 'claude', model: 'opus-concrete' } : undefined);
   } finally { await f.close(); }
 });
 
@@ -3373,6 +3464,78 @@ for (const outcome of ['done', 'offline', 'computer'] as const) test(`pending St
   } finally { await f.close(); }
 });
 
+test('queue reorder waits for authoritative positions, rejects stale moves and sends after the new tail', async () => {
+  const f = await fixture();
+  try {
+    const d = f.desktop(); await until(() => !!d.current() && !d.current().historyLoading);
+    d.client.takeControl(); await until(() => !!d.current().canSend);
+    const workspaceId = d.current().id;
+    const send = (text: string) => d.workbench.call('send', { workspaceId, text });
+    await send('Current work'); await send('First'); await send('Second');
+    const ids = () => d.current().queue.map(row => row.id);
+    const [a, b] = ids();
+    const agentHandoff = { sender: 'Lucidity', message: 'Another agent replied', continuationOf: uuidv7() };
+    f.runs.get(a)!.agentHandoff = agentHandoff;
+    await d.workbench.call('activate', { workspaceId });
+    assert.deepEqual(d.current().queue[0].agentHandoff, agentHandoff);
+    for (const method of ['editQueued', 'steerQueued'])
+      await assert.rejects(d.workbench.call(method, { workspaceId, promptId: a }), /separate turn/);
+    const args = { workspaceId, expectedOrder: [a, b], targetId: a };
+    const move = () => d.workbench.call('reorderQueued', args);
+    const controls = () => f.requests.filter(r => r.kind === 'queue-control');
+    await assert.rejects(move(), /updated computer/);
+    f.advertiseReorder();
+    f.append(a, { type: 'queue_state', state: 'queued', queuePosition: 0 });
+    await until(() => d.current().queue[0]?.queuePosition === 0);
+    assert.equal(d.current().canReorderQueue, false);
+    f.append(b, { type: 'queue_state', state: 'queued', queuePosition: 1 });
+    await until(() => d.current().queue[1]?.queuePosition === 1);
+    // Older desktop protocol builds must never offer or send a downgraded control.
+    if (!HarnessRequestSchema.safeParse({ id: uuidv7(), kind: 'queue-control', action: 'reorder',
+      expectedOrder: [a, b], targetId: a }).success) {
+      assert.equal(d.current().canReorderQueue, false);
+      await assert.rejects(move(), /updated computer/);
+      assert.equal(controls().length, 0);
+      return;
+    }
+    await until(() => !!d.current().canReorderQueue);
+    await assert.rejects(d.workbench.call('reorderQueued', { ...args, expectedOrder: [b, a] }), /changed/);
+    assert.equal(controls().length, 0);
+    let finish!: (accepted: boolean, message?: string) => void;
+    f.holdQueueControl(release => { finish = release; });
+    const rejected = move();
+    await until(() => !!finish);
+    assert.deepEqual(ids(), [a, b]);
+    assert.equal(d.current().canReorderQueue, false);
+    await assert.rejects(send('Race'), /still being sent/);
+    finish(false, 'Queue changed');
+    await assert.rejects(rejected, /Queue changed/);
+    assert.deepEqual(ids(), [a, b]);
+    f.muteQueuePush();
+    const original = d.client.request.bind(d.client);
+    let apply = false;
+    d.client.request = async input => {
+      if (input.kind !== 'queue-control') return original(input);
+      if (apply) await original(input);
+      throw new RoomRequestTimeoutError(input);
+    };
+    await assert.rejects(move(), /Could not confirm/);
+    assert.deepEqual(ids(), [a, b]);
+    apply = true;
+    await move();
+    assert.equal(controls().length, 2, 'one rejection and one confirmed write, no replay');
+    assert.deepEqual(controls()[1].expectedOrder, [a, b]);
+    assert.equal('beforeId' in controls()[1], false);
+    assert.deepEqual(ids(), [b, a]);
+    assert.deepEqual(d.current().queue[1].agentHandoff, agentHandoff);
+    assert.equal(controls()[1].targetId, a);
+    assert.equal(controls()[1].senderKind, 'human');
+    assert.equal(d.current().hasActiveTurn, true);
+    await send('Third');
+    assert.equal(f.requests.find(r => r.prompt === 'Third')?.afterRequestId, a);
+  } finally { await f.close(); }
+});
+
 test('queue pause is acknowledged, survives history reload and rejects conflicting actions', async () => {
   const f = await fixture();
   try {
@@ -3707,6 +3870,28 @@ test('an archiving worktree is not polled and its refusals never become notices'
     await archive;
     assert.equal(reads, 0, 'no editor reads while the archive runs');
     assert.deepEqual(d.events.filter(event => event.type === 'hostError'), []);
+  } finally { await f.close(); }
+});
+
+test('Fast mode cannot cross from Main into a worktree with the same model', async () => {
+  const f = await fixture(true);
+  try {
+    const d = f.desktop();
+    await until(() => d.current()?.model === 'opus');
+    d.client.takeControl(); await until(() => !!d.current().canSend);
+    const workspaceId = d.current().id;
+    f.supportFast(true);
+    await d.workbench.call('providerModels', { workspaceId, provider: 'claude' });
+    const fastMode = d.current().fastOption;
+    if (!('fastMode' in CodeRequestSchema.shape)) return assert.equal(fastMode, undefined);
+    assert.ok(fastMode);
+    const { activeId } = await d.workbench.call('newTask', { workspaceId }) as Snapshot;
+    await d.workbench.call('providerModels', { workspaceId: activeId, provider: 'claude' });
+    const worker = d.workbench.snapshot.workspaces.find(ws => ws.id === activeId);
+    assert.ok(worker?.fastOption);
+    assert.notEqual(worker.fastOption.scope, fastMode.scope);
+    await assert.rejects(d.workbench.call('send', { workspaceId: activeId, text: 'Follow up', fastMode }), /Fast mode changed/);
+    assert.equal(f.requests.some(r => r.kind === 'code'), false);
   } finally { await f.close(); }
 });
 

@@ -9,10 +9,10 @@ import { restoreVideoDraft } from '@/lib/videoDraft';
 import { compactDiff, compactDiffs } from '@/lib/diffChanges';
 import { useAuth } from '@clerk/clerk-expo';
 import { pendingSwitch, switchFields, PROVIDER_NAMES, otherProvider } from '@/lib/providerHandoff';
-import { computerAvailability, sessionProvider, withArtifact, withAttachment, withDecisions, type ComputerProvider } from '@lucidity/shared';
+import { applyTurnTiming, computerAvailability, sessionProvider, withArtifact, withAttachment, withDecisions, type ComputerProvider } from '@lucidity/shared';
 import { useWorktreeAttentionStore } from '@/stores/worktreeAttentionStore';
 import { workerNeedsAttention, workerReceipt } from '@/lib/workerAttention';
-import { anchorSteering, settleQueuedMessage, appendTurnDeltas, canResendTurn, createSendingTurn, interruptTurn, stoppableTurn } from '@/lib/chat-transcript';
+import { anchorSteering, applyTranscriptTiming, settleQueuedMessage, appendTurnDeltas, canResendTurn, createSendingTurn, interruptTurn, stoppableTurn } from '@/lib/chat-transcript';
 import { useComputerStore } from '@/stores/computerStore';
 import {
   useComputerDraftStore,
@@ -191,6 +191,7 @@ export function useWorktrees() {
       const patch = (
         fn: (message: AskMessage) => AskMessage,
         remove?: 'cancel' | 'steer',
+        receiptAt?: number,
       ) => {
         setState((previous) => {
           const lane = previous.workers[workerId];
@@ -198,7 +199,7 @@ export function useWorktrees() {
           const at = lane.messages.findIndex((m) => m.id === messageId);
           if (at < 0) return previous;
           const messages = remove
-            ? settleQueuedMessage(lane.messages, messageId, remove)
+            ? settleQueuedMessage(lane.messages, messageId, remove, receiptAt)
             : lane.messages.map((m) => (m.id === messageId ? fn(m) : m));
           const running = messages.findLast(
             (m) => m.role === 'lucid' && m.state === 'streaming',
@@ -236,7 +237,14 @@ export function useWorktrees() {
       };
       const framePatch = (seq: number | undefined, fn: (message: AskMessage) => AskMessage) =>
         patch(m => seq !== undefined && seq <= (m.lastSeq ?? 0) ? m : fn(prepare(m)));
+      let timing: import('@lucidity/shared').TurnTiming = {};
       return {
+        onTiming: frame => {
+          const next = applyTurnTiming(timing, frame);
+          if (next === timing && !(frame.type === 'queue_state' && frame.state === 'running')) return;
+          timing = next;
+          patch(m => applyTranscriptTiming(m, frame));
+        },
         onQueueState: (state, seq, held) => {
           if (state === 'running') activeFollowups.current.add(workerId);
           framePatch(seq, (m) => ({
@@ -327,11 +335,11 @@ export function useWorktrees() {
             approvals: undefined,
           }));
         },
-        onCancelled: (action, seq) => {
+        onCancelled: (action, seq, at) => {
           settled();
           patch(
             (m) => ({ ...m, state: 'cancelled', lastSeq: seq ?? m.lastSeq, approvals: undefined }),
-            action,
+            action, at,
           );
         },
         onInterrupted: (note) => patch((m) => interruptTurn(m, note)),

@@ -1,5 +1,8 @@
 import { CodeReplyDraftPreview, SentCodeReplyReference } from '@/components/code/CodeReplyReference';
-import { codeReplyMessageId, type CodeReplyDraft } from '@/lib/codeMessageReply';
+import { codeReplyMessageId, quoteCodeSelection, type CodeReplyDraft } from '@/lib/codeMessageReply';
+import { CodeSelectableText, CodeSelectionContext, shouldSelectCodeText } from './CodeSelectableText';
+import { CodeAgentCard } from './CodeAgentCard';
+import { agentCardContent, distinctAgentReports } from '@/lib/agentMessagePresentation';
 import type { ConversationSource } from '@lucidity/shared';
 import type { CodeMessageReply } from '@/hooks/useCodeMessageReply';
 import { formatProviderErrorDetail, providerErrorHint } from '@lucidity/shared';
@@ -22,7 +25,7 @@ import { watchFrames } from '@/lib/perfMonitor';
 import { useDockedKeyboard } from '@/hooks/useDockedKeyboard';
 import { useQueuedMessageEditing } from '@/hooks/useQueuedMessageEditing';
 import { useOutboxQueue } from '@/hooks/useOutboxQueue';
-import { canResendTurn, isActiveTurn, isPendingTurn, isQueuedTurn, transcriptMessages } from '@/lib/chat-transcript';
+import { activityAfterLinkedReports, canResendTurn, isActiveTurn, isPendingTurn, isQueuedTurn, transcriptMessages } from '@/lib/chat-transcript';
 import { QueueStrip } from '@/components/native/queued-messages';
 import { DecisionDetails, DecisionDock, DecisionProvider, DecisionSummary, useDecisionComposer } from '@/components/native/decisions';
 import { readyToSend } from '@/lib/readyToSend';
@@ -30,6 +33,7 @@ import * as React from 'react';
 import {
   View,
   Text,
+  Platform,
   Pressable,
   ActivityIndicator,
   Modal,
@@ -49,10 +53,13 @@ import {
   Image,
   Button,
   ContextMenu,
+  Rectangle,
   RNHostView,
   Spacer,
   Text as UIText,
   useNativeState,
+  type ScrollGeometry,
+  type ScrollPhase,
 } from '@expo/ui/swift-ui';
 import {
   frame,
@@ -83,6 +90,8 @@ import {
   resizable,
   aspectRatio,
   accessibilityElement,
+  accessibilityHidden,
+  accessibilityLabel,
   accessibilityIdentifier,
 } from '@/lib/ui/modifiers';
 import { MarkdownView } from '@/components/native/MarkdownView';
@@ -151,6 +160,8 @@ const LOAD_EARLIER_THRESHOLD = 600;
  *  A translate (never an opacity/scale fade) is deliberate: opacity/scaleEffect on a SwiftUI Menu
  *  misaligns its tap region, which is what dropped taps through in the reverted first attempt. */
 const FAB_HIDE_OFFSET = FAB_DIAMETER + 64;
+// The compact iPhone Code jump control is paused while its scrolling behavior is reviewed.
+const SHOW_COMPACT_IPHONE_CODE_JUMP = false;
 /** How much of the transcript's tail counts as "the end is in view" for the jump-to-newest fab.
  *  Deliberately far wider than the 48pt edge the composer returns on: the arrow only means "take me
  *  back to the newest message", so once the last section is on screen it has nothing left to offer,
@@ -349,56 +360,72 @@ function CopyContextMenu({
   speakText,
   onReply,
   dark,
+  separate = false,
   children,
 }: {
   text: string;
   speakText?: string;
   onReply?: () => void;
   dark: boolean;
+  separate?: boolean;
   children: React.ReactNode;
 }) {
   const speaking = useAloudSpeaking();
   const [selecting, setSelecting] = React.useState(false);
   if (!text && !onReply) return <>{children}</>;
+  const items = (
+    <>
+      {onReply && <Button systemImage="arrowshape.turn.up.left" label={separate ? 'Reply to message' : 'Reply'}
+        onPress={() => setTimeout(onReply, 200)} />}
+      {text ? <Button
+        systemImage="doc.on.doc"
+        label="Copy"
+        onPress={() => void Clipboard.setStringAsync(text)}
+      /> : null}
+      {text ? <Button
+        systemImage="character.cursor.ibeam"
+        label="Select Text"
+        // Let the native context menu finish dismissing before presenting the RN modal;
+        // presenting mid-dismiss can silently drop the sheet on iOS.
+        onPress={() => setTimeout(() => setSelecting(true), 200)}
+      /> : null}
+      {speakText ? (
+        speaking ? (
+          <Button systemImage="stop.fill" label="Stop" onPress={() => void stopAloud()} />
+        ) : (
+          <>
+            <Button
+              systemImage="speaker.wave.2.fill"
+              label="Speak"
+              onPress={() => void speakAloud(speakText)}
+            />
+            {/* Speaks the reply and ships a capture of the whole TTS pipeline to the Mac, so a
+                Claude session can pin down where Kokoro drops words / collapses pauses. */}
+            <Button
+              systemImage="stethoscope"
+              label="Speak & Diagnose"
+              onPress={() => void speakAndDiagnose(speakText)}
+            />
+          </>
+        )
+      ) : null}
+    </>
+  );
   return (
     <>
-      <ContextMenu>
-        <ContextMenu.Items>
-          {onReply && <Button systemImage="arrowshape.turn.up.left" label="Reply"
-            onPress={() => setTimeout(onReply, 200)} />}
-          {text ? <Button
-            systemImage="doc.on.doc"
-            label="Copy"
-            onPress={() => void Clipboard.setStringAsync(text)}
-          /> : null}
-          {text ? <Button
-            systemImage="character.cursor.ibeam"
-            label="Select Text"
-            // Let the native context menu finish dismissing before presenting the RN modal;
-            // presenting mid-dismiss can silently drop the sheet on iOS.
-            onPress={() => setTimeout(() => setSelecting(true), 200)}
-          /> : null}
-          {speakText ? (
-            speaking ? (
-              <Button systemImage="stop.fill" label="Stop" onPress={() => void stopAloud()} />
-            ) : (
-              <>
-                <Button
-                  systemImage="speaker.wave.2.fill"
-                  label="Speak"
-                  onPress={() => void speakAloud(speakText)}
-                />
-                {/* Speaks the reply and ships a capture of the whole TTS pipeline to the Mac, so a
-                    Claude session can pin down where Kokoro drops words / collapses pauses. */}
-                <Button
-                  systemImage="stethoscope"
-                  label="Speak & Diagnose"
-                  onPress={() => void speakAndDiagnose(speakText)}
-                />
-              </>
-            )
-          ) : null}
-        </ContextMenu.Items>
+      {separate ? (
+        <VStack alignment="leading" spacing={0} modifiers={[fullWidthLeading]}>
+          {children}
+          <ContextMenu>
+            <ContextMenu.Items>{items}</ContextMenu.Items>
+            <ContextMenu.Trigger>
+              <Rectangle modifiers={[foregroundStyle('clear'), frame({ maxWidth: Infinity, height: 12 }),
+                contentShape(shapes.rectangle()), accessibilityLabel('Message actions')]} />
+            </ContextMenu.Trigger>
+          </ContextMenu>
+        </VStack>
+      ) : <ContextMenu>
+        <ContextMenu.Items>{items}</ContextMenu.Items>
         {text.length > LIFT_SQUASH_CHARS ? (
           <ContextMenu.Preview>
             <VStack
@@ -416,7 +443,7 @@ function CopyContextMenu({
           </ContextMenu.Preview>
         ) : null}
         <ContextMenu.Trigger>{children}</ContextMenu.Trigger>
-      </ContextMenu>
+      </ContextMenu>}
       <SelectTextSheet
         visible={selecting}
         text={text}
@@ -460,11 +487,15 @@ const UserBubble = React.memo(function UserBubble({
   handoff,
   attachmentMessage,
   replyId,
+  directSelection,
+  showAgentCards,
   replyToMessage,
   openReplySource,
 }: {
   replyId?: string;
-  replyToMessage?: (message: AskMessage, id: string) => void;
+  directSelection?: boolean;
+  showAgentCards?: boolean;
+  replyToMessage?: (message: AskMessage, id: string, selection?: string) => void;
   openReplySource?: (source: ConversationSource) => void;
   attachmentMessage?: AskMessage;
   text: string;
@@ -474,6 +505,10 @@ const UserBubble = React.memo(function UserBubble({
 }) {
   const onReply = attachmentMessage && replyId && replyToMessage
     ? () => replyToMessage(attachmentMessage, replyId) : undefined;
+  const selectText = directSelection && !!text && !handoff && !attachmentMessage?.linkedAgentReply;
+  const agentCard = showAgentCards && attachmentMessage ? agentCardContent(attachmentMessage) : undefined;
+  const onSelectionReply = attachmentMessage && replyId && replyToMessage
+    ? (selection: string) => replyToMessage(attachmentMessage, replyId, selection) : undefined;
   const { width: windowWidth } = useWindowDimensions();
   // Shrink the thumbnails so the whole strip fits the content column instead of overflowing it.
   // Fixed 132pt frames don't wrap or shrink, so a full row of attachments (e.g. 4×132 + 3×6 = 546pt)
@@ -490,7 +525,7 @@ const UserBubble = React.memo(function UserBubble({
       {attachmentMessage?.replyTo && openReplySource ?
         <RNHostView matchContents><SentCodeReplyReference source={attachmentMessage.replyTo}
           onOpen={openReplySource} excerpt={attachmentMessage.codeReply?.excerpt} /></RNHostView> : null}
-      {handoff ? <AgentIdentity handoff={handoff} requestId={attachmentMessage?.requestId} /> : null}
+      {handoff && !agentCard ? <AgentIdentity handoff={handoff} requestId={attachmentMessage?.requestId} /> : null}
       {attachmentMessage?.attachments?.length ? <RNHostView matchContents><ChatAttachments attachments={attachmentMessage.attachments} requestId={attachmentMessage.attachmentRequestId ?? attachmentMessage.requestId} computerId={attachmentMessage.attachmentComputerId} dark={scheme === 'dark'} /></RNHostView> : null}
       {images && images.length > 0 ? (
         // Echo the photos the user attached, above their text — a leading-aligned strip so the
@@ -511,15 +546,19 @@ const UserBubble = React.memo(function UserBubble({
         </HStack>
       ) : null}
       {text || onReply ? (
-        <CopyContextMenu onReply={onReply} text={text} dark={scheme === 'dark'}>
+        <CopyContextMenu onReply={onReply} separate={selectText || !!agentCard?.body} text={text} dark={scheme === 'dark'}>
+          {agentCard && attachmentMessage ? <CodeAgentCard key={attachmentMessage.id} message={attachmentMessage}
+            content={agentCard} scheme={scheme} selectable={directSelection} onSelectionReply={onSelectionReply} /> :
           <VStack alignment="leading" spacing={6} modifiers={[
             padding({ horizontal: 15, vertical: 12 }),
             glassEffect({ glass: { variant: 'regular' }, shape: 'roundedRectangle', cornerRadius: 20 }),
             ...(handoff ? [strokeBorder({ color: '#C7A33E', shape: 'roundedRectangle', cornerRadius: 20, style: { lineWidth: 1 } })] : []),
           ]}>
             {handoff || attachmentMessage?.linkedAgentReply ? <ExpandableAgentMessage key={attachmentMessage?.id} text={text} color={BUBBLE_FG[scheme]} />
-              : <UIText modifiers={[foregroundStyle(BUBBLE_FG[scheme]), font({ size: 16 })]}>{text || 'Attachments'}</UIText>}
-          </VStack>
+              : selectText ? <CodeSelectionContext.Provider value={{ onReply: onSelectionReply }}>
+                <CodeSelectableText text={text} color={BUBBLE_FG[scheme]} fitUserMessageWidth />
+              </CodeSelectionContext.Provider> : <UIText modifiers={[foregroundStyle(BUBBLE_FG[scheme]), font({ size: 16 })]}>{text || 'Attachments'}</UIText>}
+          </VStack>}
         </CopyContextMenu>
       ) : null}
     </VStack>
@@ -755,14 +794,18 @@ const LucidBubble = React.memo(function LucidBubble({
   onResend,
   onReview,
   replyId,
+  directSelection,
   replyToMessage,
+  activity = 'inline',
 }: {
   msg: AskMessage;
   dark: boolean;
   onResend?: (lucidId: string) => void;
   replyId?: string;
-  replyToMessage?: (message: AskMessage, id: string) => void;
+  directSelection?: boolean;
+  replyToMessage?: (message: AskMessage, id: string, selection?: string) => void;
   onReview?: (requestId: string) => void;
+  activity?: 'inline' | 'detached' | 'only';
 }) {
   const hasTools = !!msg.tools && msg.tools.length > 0;
   const hasBody = !!msg.text || hasTools || !!msg.approvals?.length || !!msg.artifacts?.length || !!msg.attachments?.length || !!msg.decisions?.length;
@@ -790,15 +833,38 @@ const LucidBubble = React.memo(function LucidBubble({
   // with it. A no-change turn has diff === '', which is falsy → copyText stays empty and the menu
   // bails, same as a truly empty reply.
   const copyText = msg.text;
+  const selectText = directSelection && !!msg.text && !['sending', 'queued', 'streaming', 'interrupted'].includes(msg.state ?? '');
+  const onSelectionReply = replyId && replyToMessage ? (selection: string) => replyToMessage(msg, replyId, selection) : undefined;
   // The provider retrying a failed request; the elapsed counter below re-renders this each second.
   const retrying = working ? retryLine(msg) : undefined;
-  const thinkingWord = useThinkingWord(working && !hasBody && !msg.compacting && !retrying);
+  const thinkingWord = useThinkingWord(activity !== 'detached' && working && !hasBody && !msg.compacting && !retrying);
   // Seconds this turn has been processing — shown beside the thinking word and the live tool line.
-  const elapsed = useElapsedSeconds(isActiveTurn(msg), msg);
+  const elapsed = useElapsedSeconds(activity !== 'detached' && isActiveTurn(msg), msg);
   // Reveal the reply smoothly while it streams; settled bubbles show their full text at once.
-  const revealed = useRevealedText(msg.text, working);
+  const revealed = useRevealedText(activity === 'only' ? '' : msg.text, activity !== 'only' && working);
   const workingLog = workingLogText(msg.log, msg.text);
   const showConnectionNotice = useTurnConnectionNotice(msg);
+  const connectionStatus = showConnectionNotice
+    ? <TurnStatus state={msg.state} note={msg.note} hasBody={hasBody} elapsed={elapsed} failure={msg.failure} dark={dark} />
+    : <WorkingGlyph />;
+  const liveStatus = !hasBody ? (
+    <HStack spacing={7} modifiers={[fullWidthLeading]}>
+      <WorkingGlyph size={20} state={orbStateForTurn(msg.tools, false)} />
+      <UIText modifiers={[foregroundStyle(MUTED), font({ size: 15 })]}>{msg.compacting ? 'Compacting context…' : retrying ?? `${thinkingWord}…`}</UIText>
+      <Spacer />
+      <ElapsedLabel secs={elapsed} />
+    </HStack>
+  ) : <>
+    {!hasTools ? <HStack modifiers={[fullWidthLeading]}><WorkingGlyph size={20} state="shaping" /></HStack> : null}
+    {msg.compacting || retrying ? <HStack spacing={7} modifiers={[fullWidthLeading]}>
+      <UIText modifiers={[foregroundStyle(MUTED), font({ size: 13 })]}>{msg.compacting ? 'Compacting context…' : retrying}</UIText>
+      <Spacer /><ElapsedLabel secs={elapsed} />
+    </HStack> : <ToolLine tools={msg.tools ?? []} working elapsed={elapsed} />}
+  </>;
+
+  const turnActivity = working ? liveStatus : abnormal ? connectionStatus : null;
+  if (activity === 'only') return turnActivity;
+  if (activity === 'detached' && !hasBody) return null;
 
   if (isQueuedTurn(msg)) return null;
   if (isPendingTurn(msg)) {
@@ -820,29 +886,15 @@ const LucidBubble = React.memo(function LucidBubble({
   if (abnormal && !hasBody) {
     return (
       <VStack alignment="leading" spacing={2} modifiers={[fullWidthLeading]}>
-        {showConnectionNotice
-          ? <TurnStatus state={msg.state} note={msg.note} hasBody={false} elapsed={elapsed} failure={msg.failure} dark={dark} />
-          : <WorkingGlyph />}
+        {connectionStatus}
         {resendButton}
       </VStack>
     );
   }
-  if (working && !hasBody) {
-    // Real animated icon: a native SF Symbol that shimmers via `variableColor`,
-    // inline with the rotating word — no floating overlay to mis-align over the text.
-    return (
-      <HStack spacing={7} modifiers={[fullWidthLeading]}>
-        <WorkingGlyph size={20} state={orbStateForTurn(msg.tools, false)} />
-        <UIText
-          modifiers={[foregroundStyle(MUTED), font({ size: 15 })]}>{msg.compacting ? 'Compacting context…' : retrying ?? `${thinkingWord}…`}</UIText>
-        <Spacer />
-        <ElapsedLabel secs={elapsed} />
-      </HStack>
-    );
-  }
+  if (working && !hasBody) return liveStatus;
 
   return (
-    <CopyContextMenu onReply={replyId && replyToMessage ? () => replyToMessage(msg, replyId) : undefined} text={copyText} speakText={msg.text || undefined} dark={dark}>
+    <CopyContextMenu onReply={replyId && replyToMessage ? () => replyToMessage(msg, replyId) : undefined} separate={selectText} text={copyText} speakText={msg.text || undefined} dark={dark}>
       <VStack alignment="leading" spacing={6} modifiers={[fullWidthLeading, padding({ vertical: 3 })]}>
         {working
           ? msg.approvals?.map((approval) => <ApprovalCard key={approval.id} approval={approval} />)
@@ -860,7 +912,11 @@ const LucidBubble = React.memo(function LucidBubble({
             {msg.checkpointWarning}
           </UIText>
         ) : null}
-        {msg.text ? <MarkdownView content={revealed} dark={dark} /> : null}
+        {msg.text ? selectText ? (
+          <CodeSelectionContext.Provider value={{ onReply: onSelectionReply }}>
+            <MarkdownView content={msg.text} dark={dark} />
+          </CodeSelectionContext.Provider>
+        ) : <MarkdownView content={revealed} dark={dark} /> : null}
         {msg.decisions?.length ? <DecisionSummary sets={msg.decisions} scheme={dark ? 'dark' : 'light'} /> : null}
         {msg.attachments?.length ? <RNHostView matchContents><ChatAttachments attachments={msg.attachments} requestId={msg.attachmentRequestId ?? msg.requestId} computerId={msg.attachmentComputerId} dark={dark} /></RNHostView> : null}
         {msg.artifacts?.length ? (
@@ -881,18 +937,7 @@ const LucidBubble = React.memo(function LucidBubble({
           </>
         ) : null}
         {workingLog ? <WorkingLog log={workingLog} dark={dark} /> : null}
-        {/* Keep live activity after all output, including expanded progress and diffs. */}
-        {/* A plain reply (no tools) still streaming reads as `shaping` — a small orb so a talking
-            turn keeps a heartbeat while the prose fills in, gone the instant it settles. */}
-        {working && !hasTools ? (
-          <HStack modifiers={[fullWidthLeading]}>
-            <WorkingGlyph size={20} state="shaping" />
-          </HStack>
-        ) : null}
-        {working ? msg.compacting || retrying ? <HStack spacing={7} modifiers={[fullWidthLeading]}><UIText modifiers={[foregroundStyle(MUTED), font({ size: 13 })]}>{msg.compacting ? 'Compacting context…' : retrying}</UIText><Spacer /><ElapsedLabel secs={elapsed} /></HStack> : <ToolLine tools={msg.tools ?? []} working elapsed={elapsed} /> : null}
-        {abnormal ? showConnectionNotice
-          ? <TurnStatus state={msg.state} note={msg.note} hasBody elapsed={elapsed} failure={msg.failure} dark={dark} />
-          : <WorkingGlyph /> : null}
+        {activity === 'inline' ? turnActivity : null}
         {resendButton}
         {msg.state === 'cancelled' ? (
           <UIText modifiers={[foregroundStyle(MUTED), font({ size: 12 }), fullWidthLeading]}>
@@ -1089,8 +1134,7 @@ export function ChatSurface({
   scheme: 'dark' | 'light';
   dark: boolean;
   suggestions?: Suggestion[];
-  /** SwiftUI `Menu`s (no Host) on the right: a row above the visible composer, or a column
-   *  while the composer is tucked away. */
+  /** SwiftUI `Menu`s (no Host) in display order. Compact iPhone Code stacks these above the composer. */
   fab?: React.ReactNode;
   /** SwiftUI @expo/ui content ONLY (renders inside this surface's Host, like `fab` and the
    *  suggestion pills — no RN nodes, no inner Host). When set it REPLACES the messages/suggestions
@@ -1124,67 +1168,52 @@ export function ChatSurface({
     () => readyToSend(feature ?? (composerRole === 'chat' ? 'ask' : 'code'), provider),
     [feature, composerRole, provider]
   );
-  const { editing, edit } = useQueuedMessageEditing({
-    messages,
-    draftKey: draftKey ?? (composerRole === 'chat' ? 'chat' : 'code'),
-    cancel: onDropQueued,
-    focus: () => composerRef.current?.focus({ atEnd: true }),
-    voiceOpen: voice?.open,
-  });
-  const queue = useOutboxQueue({
-    draftKey: draftKey ?? (composerRole === 'chat' ? 'chat' : 'code'),
-    messages,
-    drop: onDropQueued,
-    edit,
-    focus: () => composerRef.current?.focus({ atEnd: true }),
-    voiceOpen: voice?.open,
-  });
-
-  // On compact screens, scrolling up through history slides the composer away so the transcript
-  // gets the full page. It can never get stuck hidden: tapping anywhere in the transcript brings
-  // it straight back (and opens the keyboard), and it also auto-returns whenever the
-  // bottom-anchored scroll settles back at the latest message. The session fabs stay visible at
-  // all times.
+  // The selectable iPhone composer follows the same scroll phase as the queue and controls.
+  // The legacy transcript keeps its composer tucked away while reading history.
   const wide = useIsLargeScreen();
   const wideRef = React.useRef(wide);
   wideRef.current = wide;
-  const [hideComposer, setComposerHidden] = React.useState(false);
-  const composerHidden = !wide && hideComposer;
-  const showComposer = React.useCallback(() => setComposerHidden(false), []);
+  const [hideLegacyComposer, setLegacyComposerHidden] = React.useState(false);
+  const directSelection = shouldSelectCodeText(feature, readOnly);
+  const iPhoneCode = feature === 'code' && Platform.OS === 'ios' && !Platform.isPad;
+  const compactIPhoneCode = iPhoneCode && !wide;
+  const showJumpToNewest = !transcriptOverride && (!compactIPhoneCode || SHOW_COMPACT_IPHONE_CODE_JUMP);
+  const showComposer = React.useCallback(() => setLegacyComposerHidden(false), []);
   // The session fabs slide fully off the right edge while the transcript is being actively
-  // scrolled, and snap back the instant it settles. Unlike `composerHidden` this is keyed purely
-  // on scroll PHASE, not on being near the bottom — so it can never get stuck hidden: any idle
-  // settle (even scrolled far up) returns them. It only ever translates + `disabled`s the column,
-  // never fades it, because opacity/scaleEffect on a SwiftUI Menu breaks its tap target.
+  // scrolled, and return where the scroll settles. Translate and disable the column because
+  // opacity/scaleEffect on a SwiftUI Menu breaks its tap target.
   const [hideFabs, setFabHidden] = React.useState(false);
   // A decision card sits where the floating buttons are, so they leave while one is open.
-  const fabHidden = (!wide && hideFabs) || decisions.cardOpen;
+  const scrolling = !wide && hideFabs;
+  const fabHidden = scrolling || decisions.cardOpen;
+  const accessoryHidden = directSelection && scrolling;
+  const composerHidden = directSelection ? scrolling && !voice?.open : !wide && hideLegacyComposer;
   React.useEffect(() => {
     if (wide) {
-      setComposerHidden(false);
+      setLegacyComposerHidden(false);
       setFabHidden(false);
       useTabBarStore.getState().setHidden(false);
     }
   }, [wide]);
   // The floating bottom stack, measured rather than assumed, so the transcript can reserve exactly
-  // what it covers and the newest message always clears the fab column. A fixed guess can't work:
-  // the Ask pod floats one fab, the Code tab three, and the interrupt column comes and goes
-  // mid-conversation — and since user bubbles are right-aligned they land squarely under the fabs.
+  // what it covers and the newest message always clears the fab column. Voice controls can come
+  // and go mid-conversation, and right-aligned user bubbles land squarely under the fabs.
   //
-  // Measured as two parts, not one, because the composer collapses to nothing while hidden. Summing
-  // a latched composer height keeps the reserve constant through a hide/show, instead of resizing
-  // the transcript's content underneath an in-progress scroll. No feedback loop either way: the
-  // reserve lives in the ScrollView's content and these views are its siblings in the ZStack.
+  // The composer and accessories can disappear independently. Latch their measured heights so
+  // hiding either doesn't resize the transcript underneath an in-progress scroll. The reserve is
+  // inside the ScrollView and the measured views are its siblings in the ZStack.
   const [fabStackHeight, setFabStackHeight] = React.useState(FAB_DIAMETER);
   const [sessionFabsWidth, setSessionFabsWidth] = React.useState(FAB_DIAMETER);
   const [composerHeight, setComposerHeight] = React.useState(BOTTOM_RESERVE_MIN - FAB_DIAMETER);
+  const [accessoryHeight, setAccessoryHeight] = React.useState(0);
+  const aboveComposerHeight = directSelection ? accessoryHeight : 0;
+  const { width: windowWidth } = useWindowDimensions();
 
   const keyboardUp = useDockedKeyboard(bottomInset);
-  // A horizontal row keeps both menus below the header when the keyboard,
-  // queue and image draft share a phone's remaining height. Only the menu
-  // containers change layout; the composer keeps its native field and focus.
+  // Voice controls can share a row when the keyboard narrows vertical space. The compact
+  // iPhone Code session menus keep their order in a column across scroll and keyboard changes.
   const FabStack = keyboardUp && !wide ? HStack : VStack;
-  const SessionFabStack = composerHidden ? VStack : HStack;
+  const SessionFabStack = compactIPhoneCode || (!directSelection && composerHidden) ? VStack : HStack;
   // Wide layouts keep the left controls in the margin. The right menus need their own
   // clearance above the composer now that they form a row instead of a narrow side column.
   const fabClearance = wide
@@ -1205,36 +1234,58 @@ export function ChatSurface({
     ? BOTTOM_RESERVE_GAP
     : Math.max(
         BOTTOM_RESERVE_MIN,
-        fabClearance + composerHeight + BOTTOM_RESERVE_GAP
+        fabClearance + composerHeight + aboveComposerHeight + BOTTOM_RESERVE_GAP
       ) + bottomInset;
-  // Focusing the composer straight from the transcript tap handler races its own re-render: the
+  // Focusing the composer straight from a reveal action races its own re-render: the
   // field still carries `disabled(true)` at that instant, and SwiftUI drops a focus on a disabled
   // TextField — which is why the keyboard only came up on some taps. Instead the tap records
   // intent, and we focus once the un-disabled props have actually reached the native view.
-  const focusOnReveal = React.useRef(false);
+  const [focusOnReveal, setFocusOnReveal] = React.useState<{ atEnd?: boolean }>();
+  const revealComposerAndFocus = React.useCallback((atEnd?: boolean) => {
+    setFocusOnReveal({ atEnd });
+    showComposer();
+  }, [showComposer]);
+  const focusQueuedDraft = () => {
+    if (directSelection) revealComposerAndFocus(true);
+    else composerRef.current?.focus({ atEnd: true });
+  };
+  const { editing, edit } = useQueuedMessageEditing({
+    messages,
+    draftKey: conversationKey,
+    cancel: onDropQueued,
+    focus: focusQueuedDraft,
+    voiceOpen: voice?.open,
+  });
+  const queue = useOutboxQueue({
+    draftKey: conversationKey,
+    messages,
+    drop: onDropQueued,
+    edit,
+    focus: focusQueuedDraft,
+    voiceOpen: voice?.open,
+  });
   const replyId = (message: AskMessage) =>
     !readOnly && !editing && codeReply?.canSelect ? codeReplyMessageId(message, messages) : undefined;
-  const replyUI = React.useRef({ codeReply, editing, composerHidden, voice });
-  React.useLayoutEffect(() => { replyUI.current = { codeReply, editing, composerHidden, voice }; });
-  const replyToMessage = React.useCallback((message: AskMessage, id: string) => {
+  const replyUI = React.useRef({ codeReply, editing, directSelection, voice });
+  React.useLayoutEffect(() => { replyUI.current = { codeReply, editing, directSelection, voice }; });
+  const replyToMessage = React.useCallback((message: AskMessage, id: string, selection?: string) => {
     const current = replyUI.current;
-    if (current.editing || current.codeReply?.scopeKey !== codeReply?.scopeKey || !current.codeReply?.select(message, id)) return;
+    if (current.editing || current.codeReply?.scopeKey !== codeReply?.scopeKey || !current.codeReply?.select(message, id, selection)) return;
     if (current.voice?.open) current.voice.onClose();
-    if (current.composerHidden) {
-      focusOnReveal.current = true;
-      setComposerHidden(false);
-    } else requestAnimationFrame(() => composerRef.current?.focus());
-  }, [codeReply?.scopeKey, composerRef]);
+    revealComposerAndFocus();
+  }, [codeReply?.scopeKey, revealComposerAndFocus]);
   const openReplySource = React.useCallback((source: ConversationSource) => {
     if (replyUI.current.codeReply?.scopeKey === codeReply?.scopeKey) replyUI.current.codeReply?.open(source);
   }, [codeReply?.scopeKey]);
 
   React.useEffect(() => {
-    if (composerHidden || !focusOnReveal.current) return;
-    focusOnReveal.current = false;
-    const raf = requestAnimationFrame(() => composerRef?.current?.focus());
+    if (composerHidden || editing || voice?.open || !focusOnReveal) return;
+    const raf = requestAnimationFrame(() => {
+      composerRef.current?.focus(focusOnReveal);
+      setFocusOnReveal(undefined);
+    });
     return () => cancelAnimationFrame(raf);
-  }, [composerHidden, composerRef]);
+  }, [composerHidden, composerRef, editing, focusOnReveal, voice?.open]);
 
   // Drives the jump-to-newest fab: is the tail of the transcript on screen? Deliberately NOT
   // `composerHidden`, which a transcript tap clears while the user is still scrolled far up — the
@@ -1283,10 +1334,10 @@ export function ChatSurface({
     setEndInView(true);
   }
 
-  const transcript = React.useMemo(
-    () => perf.time('transcript.build', () => transcriptMessages(messages)),
-    [messages]
-  );
+  const transcript = React.useMemo(() => perf.time('transcript.build', () => {
+    const rows = transcriptMessages(messages);
+    return iPhoneCode ? distinctAgentReports(rows) : rows;
+  }), [messages, iPhoneCode]);
   // The stutter meter (#504): what this chat holds, how often it redraws, and JS frame time
   // while it is on screen.
   React.useEffect(() => {
@@ -1296,6 +1347,7 @@ export function ChatSurface({
   React.useEffect(noteChatRender);
   React.useEffect(() => watchFrames(), []);
   const shown = transcript.length > limit ? transcript.slice(-limit) : transcript;
+  const trailingActivity = iPhoneCode ? activityAfterLinkedReports(transcript) : undefined;
   const showShell = !!shell && !!(shell.records.length || shell.pending || shell.unresolved || shell.notice);
 
   // The native scroll callback must stay identity-stable, so it reads live values off refs
@@ -1325,29 +1377,30 @@ export function ChatSurface({
 
   const onScroll = React.useCallback(
     (
-      phase: 'idle' | 'tracking' | 'interacting' | 'animating' | 'decelerating',
-      geo: { contentOffsetY: number; contentHeight: number; containerHeight: number }
+      phase: ScrollPhase,
+      geo: ScrollGeometry,
     ) => {
       // The fabs hide on any *user-driven* scroll motion and return on `idle`. `animating` is a
       // programmatic scroll (e.g. the bottom anchor pinning a new message), so it must NOT hide
       // them — otherwise every incoming reply would flick them away.
-      const scrolling = phase === 'tracking' || phase === 'interacting' || phase === 'decelerating';
+      const { directSelection } = replyUI.current;
+      // The native phase marks the beginning of a drag even when its geometry still samples the
+      // bottom. A tracking touch alone can be the start of a text selection.
+      const dragging = phase === 'interacting' || phase === 'decelerating';
+      const scrolling = dragging || (!directSelection && phase === 'tracking');
       perf.scrolling(scrolling);
       setFabHidden(!wideRef.current && scrolling);
       // The tab bar goes with them, the way iOS 26 minimizes a native one under a moving scroll
       // view. Only from a surface actually docked under the bar (`bottomInset`) — the read-only
       // transcript sheet is presented over it and has no business moving it.
-      if (barDockedRef.current) useTabBarStore.getState().setHidden(!wideRef.current && scrolling);
+      if (barDockedRef.current) useTabBarStore.getState().setHidden(!wideRef.current && scrolling, directSelection);
 
       const remaining = geo.contentHeight - geo.containerHeight - geo.contentOffsetY;
-      // The composer returns only right at the end, and only on a settled scroll.
-      const nearBottom = remaining <= 48;
-      if (wideRef.current) {
-        setComposerHidden(false);
-      } else if (phase === 'idle') {
-        if (nearBottom) setComposerHidden(false);
-      } else if (!nearBottom) {
-        setComposerHidden(true);
+      if (!directSelection) {
+        // The legacy composer returns right at the end on a settled scroll.
+        const nearBottom = remaining <= 48;
+        if (wideRef.current || (phase === 'idle' && nearBottom)) setLegacyComposerHidden(false);
+        else if (!nearBottom && phase !== 'idle') setLegacyComposerHidden(true);
       }
 
       // The arrow's band is far wider (AT_END_SLACK) and it goes on ANY phase, so dragging into the
@@ -1379,6 +1432,18 @@ export function ChatSurface({
   // useIsLargeScreen() is false), so this is a no-op there. The board's pile reads the same hook
   // for the column width it has to draw itself into.
   const { gutter } = useCodeColumn();
+  const aboveComposer = <>
+    {transcriptOverride ? null : <DecisionDock scheme={scheme} keyboardUp={keyboardUp} />}
+    <QueueStrip
+      messages={queue.messages}
+      scheme={scheme}
+      onDrop={queue.onDrop}
+      onEdit={queue.onEdit}
+      onRetry={queue.onRetry}
+      onSteer={onSteerQueued}
+      maxHeight={keyboardUp ? 100 : 180}
+    />
+  </>;
 
   return (
     <Host style={{ flex: 1 }} colorScheme={scheme}>
@@ -1417,23 +1482,20 @@ export function ChatSurface({
               padding({ horizontal: TRANSCRIPT_INSET + gutter, top: topInset + 16 }),
               scrollTargetLayout(),
               onGeometryChange(() => onReady?.()),
-              // Without this the tap only lands on the bubbles themselves — the gaps between them
-              // and the tall reserved band below the last message (what the composer floats over)
-              // are transparent and swallow the tap. A rectangle hit-shape makes the whole column
-              // tappable, so tapping *anywhere* in the transcript brings the composer back and
-              // opens the keyboard (deferred focus via `focusOnReveal`, see above).
-              contentShape(shapes.rectangle()),
-              onTapGesture(() => {
-                // While a voice session is open this tap is the cancel gesture (#316) — the session
-                // has no buttons, so tapping off the waveform is the only way out. Deliberately not
-                // also revealing the composer/keyboard: you asked to leave voice, not to type.
-                if (voice?.open) {
-                  voice.onClose();
-                  return;
-                }
-                focusOnReveal.current = true;
-                setComposerHidden(false);
-              }),
+              // The legacy transcript accepts taps in its gaps. Keep the recognizer off the
+              // selectable transcript, including in voice mode, so text and hosted cards own
+              // their gestures and opening voice never changes this modifier list.
+              ...(!directSelection ? [
+                contentShape(shapes.rectangle()),
+                onTapGesture(() => {
+                  // Voice sessions use taps outside the waveform to cancel (#316).
+                  if (voice?.open) {
+                    voice.onClose();
+                    return;
+                  }
+                  if (composerHidden) revealComposerAndFocus();
+                }),
+              ] : []),
             ]}>
             {/* Second scroll target, and the reason the arrow works at all (GH #116).
                 `scrollPosition(id:)` only scrolls when the bound value CHANGES, and it resolves
@@ -1518,16 +1580,21 @@ export function ChatSurface({
                   <NoticeRow key={m.id} text={m.text} />
                 ) : m.role === 'user' || m.linkedAgentReply ? (
                   <UserBubble attachmentMessage={m} key={m.id} text={m.text} images={m.images} scheme={scheme} handoff={m.agentHandoff}
-                    replyId={replyId(m)} replyToMessage={replyToMessage} openReplySource={codeReply ? openReplySource : undefined} />
+                    directSelection={directSelection} showAgentCards={iPhoneCode} replyId={replyId(m)} replyToMessage={replyToMessage}
+                    openReplySource={codeReply ? openReplySource : undefined} />
                 ) : (
                   <VStack key={m.id} alignment="leading" spacing={12} modifiers={[fullWidthLeading]}>
-                    <LucidBubble msg={m} dark={dark} onResend={onResend} onReview={onReview} replyId={replyId(m)} replyToMessage={replyToMessage} />
+                    <LucidBubble msg={m} dark={dark} onResend={onResend} onReview={onReview} directSelection={directSelection} replyId={replyId(m)} replyToMessage={replyToMessage}
+                      activity={trailingActivity?.id === m.id ? 'detached' : 'inline'} />
                     {m.progress && m.requestId ? <ProgressNotice progress={m.progress} requestId={m.requestId}
                       active={isActiveTurn(m)} readOnly={readOnly} dark={dark} /> : null}
                   </VStack>
                 )
               )
             )}
+            {trailingActivity ? <VStack alignment="leading" spacing={6} modifiers={[fullWidthLeading, padding({ vertical: 3 })]}>
+              <LucidBubble key={trailingActivity.id} msg={trailingActivity} dark={dark} activity="only" />
+            </VStack> : null}
             {showShell && !transcriptOverride && <ShellCommandResults shell={shell} />}
             {/* Reserves the room the composer + fabs float over — their measured height, so the
                 newest message clears the fab column instead of hiding behind it. Doubles as the
@@ -1546,12 +1613,10 @@ export function ChatSurface({
         </React.Profiler>
         {messages.length === 0 && !showShell && !transcriptOverride && emptyTip && !keyboardUp ? (
           <CodeEmptyState tip={emptyTip} scheme={scheme} topInset={topInset} gutter={gutter}
-            bottomInset={readOnly ? 24 : composerHeight + liftInset + 24 + fabClearance} />
+            bottomInset={readOnly ? 24 : composerHeight + aboveComposerHeight + liftInset + 24 + fabClearance} />
         ) : null}
-        {/* FAB row + composer, bottom-anchored so SwiftUI lifts them together above the keyboard.
-            While scrolling history the full composer slides down + fades; it's never fully gone and
-            can't get stuck hidden because tapping anywhere in the transcript brings it straight
-            back (see the `onTapGesture` above). */}
+        {/* The floating controls and composer lift together above the keyboard. Keep the
+            composer mounted when it slides away so the draft and attachments survive. */}
         {readOnly ? null : (
           <ZStack
             alignment="bottom"
@@ -1566,6 +1631,19 @@ export function ChatSurface({
               {/* This reserve must compress before the input. A fixed height plus a queue,
                   attachment and multiline draft can exceed the keyboard-safe proposal. */}
               <Spacer minLength={0} modifiers={[frame({ maxHeight: fabClearance })]} />
+              {directSelection ? <VStack spacing={0} modifiers={[
+                padding({ horizontal: gutter }),
+                frame({ maxWidth: Infinity, height: accessoryHidden ? 0 : undefined }),
+                // A translated native Menu keeps the right tap target. Retain the strip's
+                // disclosure state while hidden and latch its height for the transcript reserve.
+                offset({ x: accessoryHidden ? windowWidth + 16 : 0 }),
+                disabled(accessoryHidden),
+                accessibilityHidden(accessoryHidden),
+                animation(Animation.easeInOut({ duration: 0.22 }), accessoryHidden),
+                onGeometryChange(({ height }) => {
+                  if (!accessoryHidden) setAccessoryHeight(previous => Math.abs(previous - height) > 1 ? height : previous);
+                }),
+              ]}>{aboveComposer}</VStack> : null}
               <VStack
                 spacing={0}
                 modifiers={[
@@ -1583,17 +1661,7 @@ export function ChatSurface({
                     setComposerHeight((h) => (Math.abs(h - height) > 1 ? height : h));
                   }),
                 ]}>
-                {readOnly || transcriptOverride ? null : <DecisionDock scheme={scheme} keyboardUp={keyboardUp} />}
-                {/* Keep Stop reachable when the keyboard covers navigation or no navbar exists. */}
-                <QueueStrip
-                  messages={queue.messages}
-                  scheme={scheme}
-                  onDrop={queue.onDrop}
-                  onEdit={queue.onEdit}
-                  onRetry={queue.onRetry}
-                  onSteer={onSteerQueued}
-                  maxHeight={keyboardUp ? 100 : 180}
-                />
+                {directSelection ? null : aboveComposer}
                 {codeReply?.draft ? <RNHostView matchContents><CodeReplyDraftPreview reply={codeReply} /></RNHostView> : null}
                 <LucidComposer
                   ref={composerRef}
@@ -1602,7 +1670,7 @@ export function ChatSurface({
                   validateReply={codeReply?.prepare}
                   onSubmit={(text, images, later) => {
                     const reply = codeReply?.prepare(text);
-                    return onSubmit?.(reply ? text : decisions.prepare(text), images, later, reply);
+                    return onSubmit?.(reply ? quoteCodeSelection(text, reply.selectedText) : decisions.prepare(text), images, later, reply);
                   }}
                   shell={shell}
                   onSteer={onSteer && (async text => {
@@ -1612,6 +1680,7 @@ export function ChatSurface({
                   onStop={sending && !stopInNavbar ? onStop : undefined}
                   onChangeText={onChangeText}
                   voice={voice}
+                  voiceDismissButton={directSelection}
                   role={composerRole}
                   feature={feature}
                   draftKey={draftKey}
@@ -1628,7 +1697,7 @@ export function ChatSurface({
               modifiers={[
                 frame({ maxWidth: Infinity }),
                 padding({ horizontal: wide ? 0 : gutter }),
-                offset({ y: wide ? 0 : -(composerHidden ? 12 : composerHeight + 12) }),
+                offset({ y: wide ? 0 : -(aboveComposerHeight + (composerHidden ? 0 : composerHeight) + 12) }),
                 animation(Animation.easeInOut({ duration: 0.25 }), composerHidden),
                 accessibilityElement('contain'),
                 accessibilityIdentifier('chat-floating-controls'),
@@ -1651,12 +1720,13 @@ export function ChatSurface({
                   animation(Animation.easeInOut({ duration: 0.22 }), fabHidden),
                 ]}>
                 <SilenceFab voiceOpen={!!voice?.open} />
-                {/* Chat only. The board is top-anchored and has no "newest" to jump to, and this
-                    is where that gate belongs — it used to live on the ScrollView's modifier list,
-                    which is exactly the thing that must not change shape (see the note there). */}
-                {transcriptOverride ? null : (
-                  <JumpToNewestFab endInView={endInView} onPress={scrollToBottom} />
-                )}
+                {directSelection && voice?.open ? (
+                  <Button onPress={() => { showComposer(); voice.onClose(); }}
+                    modifiers={[buttonStyle('plain'), accessibilityLabel('Close voice mode')]}>
+                    <Image systemName="xmark" size={FAB_ICON_SIZE} color={ACCENT} modifiers={fabGlass()} />
+                  </Button>
+                ) : null}
+                {showJumpToNewest ? <JumpToNewestFab endInView={endInView} onPress={scrollToBottom} /> : null}
               </FabStack>
               <Spacer />
               <SessionFabStack
@@ -1666,7 +1736,7 @@ export function ChatSurface({
                   padding({ trailing: 16 + (wide ? gutter : 0) }),
                   offset({
                     x: fabHidden ? sessionFabsWidth + 16 : 0,
-                    y: wide ? -(composerHeight + BOTTOM_STACK_SPACING) : 0,
+                    y: wide ? -(composerHeight + aboveComposerHeight + BOTTOM_STACK_SPACING) : 0,
                   }),
                   disabled(fabHidden),
                   animation(Animation.easeInOut({ duration: 0.22 }), fabHidden),
@@ -1679,10 +1749,6 @@ export function ChatSurface({
             </HStack>
           </ZStack>
         )}
-        {/* The jump-to-newest arrow used to float here, on its own in the middle of the ZStack. It
-            now rides in the left fab column (see <JumpToNewestFab>): floated separately it sat over
-            the composer whenever the keyboard was up — the composer rises with the keys, this
-            didn't — and it kept its own copy of the bar-lift geometry to do it. */}
         {readOnly ? null : <DecisionDetails scheme={scheme} />}
       </ZStack>
       </DecisionProvider>
