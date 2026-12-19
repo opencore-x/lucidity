@@ -8,6 +8,31 @@ final class SelectionPreviewTests: XCTestCase {
     add(attachment)
   }
 
+  func testTaskLinksKeepTranscriptAndDraft() {
+    let app = XCUIApplication()
+    app.launchArguments = ["--task-links"]
+    app.launch()
+    let link = app.textViews["task-link"]
+    XCTAssertTrue(link.waitForExistence(timeout: 10))
+    app.scrollViews["transcript"].swipeUp()
+    XCTAssertTrue(link.wait(for: \.isHittable, toEqual: true, timeout: 5))
+    let position = link.frame.minY
+    let title = app.staticTexts["Launch checklist"]
+    let comment = app.staticTexts["Review the release notes together."]
+    link.coordinate(withNormalizedOffset: CGVector(dx: 0.30, dy: 0.5)).tap()
+    XCTAssertTrue(comment.waitForExistence(timeout: 5))
+    capture("code-task-comment")
+    app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.2)).tap()
+    XCTAssertTrue(title.waitForNonExistence(timeout: 5))
+    XCTAssertEqual(link.frame.minY, position, accuracy: 2)
+    XCTAssertEqual(app.textFields["draft"].value as? String, "Keep this draft")
+    capture("code-task-dismissed")
+    app.staticTexts["swift-link"].coordinate(withNormalizedOffset: CGVector(dx: 0.4, dy: 0.5)).tap()
+    XCTAssertTrue(title.waitForExistence(timeout: 5))
+    XCTAssertFalse(comment.exists)
+    capture("code-task-swiftui")
+  }
+
   func testDMSansBubbleFitsAndGrowsWithTextSize() {
     let app = XCUIApplication()
     app.launchArguments = ["--dm-sans"]

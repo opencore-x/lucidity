@@ -1,5 +1,7 @@
 import { worktreeActivity } from '@/lib/worktree-sync';
 import { desktopWorkspaceRepos, worktreeDisplayName, type WorkspaceMenuProps } from '@/lib/worktree-menu';
+import { apiClient } from '@/api/client';
+import { CodeTaskLinkContext, createCodeTaskLinks } from '@/lib/codeTaskLinks';
 import { useAuth } from '@clerk/clerk-expo';
 import { usePendingCodingActivityStore } from '@/stores/pendingCodingActivityStore';
 import { activityLinkMatches } from '@/lib/codingActivity/link';
@@ -80,7 +82,7 @@ export default function CodeScreen() {
   const computerId = useComputerStore((state) => state.presence?.computer?.id);
   const computerAccount = useComputerStore((state) => state.account);
   const router = useRouter();
-  const { userId: activityAccount } = useAuth();
+  const { userId: activityAccount, isSignedIn } = useAuth();
   const activityTarget = usePendingCodingActivityStore(s => s.target);
   const params = useLocalSearchParams<{ worker?: string; repo?: string; computer?: string }>();
 
@@ -381,6 +383,14 @@ export default function CodeScreen() {
     [activeRepo, workerId, worktrees.sendToWorker, mainReady, inPlace, mainError, code, activeRow, draftKey],
   );
 
+  const taskLinks = React.useMemo(() => createCodeTaskLinks(
+    // Check access with the signed-in API even when the task list uses local sync.
+    (id, signal) => apiClient(`/api/tasks/${id}`, { signal }),
+    reason => Alert.alert('Could not open task', reason === 'invalid' ? 'This Lucidity link is invalid.'
+      : reason === 'unavailable' ? 'This task was deleted or your account does not have access.'
+      : 'Check your connection and try again.'),
+  ), []);
+
   // Voice (#290/#291): mirror the Lucid tab — one mic in the composer, no mode toggle. Talk → the
   // coding reply is spoken (code fences are stripped to "(code)", so it reads the prose, not the
   // diff); type → silent. Barge-in: starting to talk silences any reply mid-sentence. Dictation
@@ -390,8 +400,11 @@ export default function CodeScreen() {
   useFocusEffect(
     React.useCallback(() => {
       setFocused(true);
-      return () => setFocused(false);
-    }, []),
+      return () => {
+        taskLinks.cancel();
+        setFocused(false);
+      };
+    }, [taskLinks]),
   );
   const checkout = activeRepo ? checkoutContexts[activeRepo] : undefined;
   const workspaceTarget = activeRepo && computerId
@@ -402,6 +415,10 @@ export default function CodeScreen() {
         : undefined
       : checkout?.computerId === computerId ? { repoId: activeRepo, revision: checkout.revision } : undefined
     : undefined;
+  const allowTaskLinks = !!isSignedIn && !!activityAccount && activityAccount === computerAccount &&
+    focused && !wheelVisible && !overviewOpen;
+  React.useLayoutEffect(() => taskLinks.cancel,
+    [taskLinks, allowTaskLinks, activityAccount, computerId, draftKey, workspaceTarget?.revision]);
   const shell = useShellCommands({
     enabled: Platform.OS === 'ios' && focused && !!activityAccount && activityAccount === computerAccount,
     target: workspaceTarget,
@@ -544,8 +561,9 @@ export default function CodeScreen() {
         // No outer paddingTop: the surface fills to the top so its scroll extends UNDER the
         // transparent header; `topInset` clears the first row (see ChatSurface). The scroll view
         // fades its own content out as it passes beneath the bar.
-        <ChatSwitchTransition key={draftKey} scheme={scheme}>
-          {(onReady) => <ChatSurface
+        <CodeTaskLinkContext.Provider value={allowTaskLinks ? taskLinks.open : null}>
+          <ChatSwitchTransition key={draftKey} scheme={scheme}>
+            {(onReady) => <ChatSurface
             onReady={onReady}
             commandSessionId={worker?.resume ?? (!workerId && activeRepo ? sessionIds[activeRepo] : undefined)}
             commandContext={
@@ -663,8 +681,9 @@ export default function CodeScreen() {
                 </>
               ) : null
             }
-          />}
-        </ChatSwitchTransition>
+            />}
+          </ChatSwitchTransition>
+        </CodeTaskLinkContext.Provider>
       ) : null}
       <StatusBanner
         state={connState}

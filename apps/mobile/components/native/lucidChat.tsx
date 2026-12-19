@@ -1,3 +1,5 @@
+import { CodeTaskLinkContext, codeTaskLink } from '@/lib/codeTaskLinks';
+import { codeTaskLinks } from '../../modules/composer-keyboard';
 import { CodeReplyDraftPreview, SentCodeReplyReference } from '@/components/code/CodeReplyReference';
 import { codeReplyMessageId, quoteCodeSelection, type CodeReplyDraft } from '@/lib/codeMessageReply';
 import { CodeSelectableText, CodeSelectionContext, shouldSelectCodeText } from './CodeSelectableText';
@@ -1161,6 +1163,7 @@ export function ChatSurface({
 }) {
   const internalComposerRef = React.useRef<LucidComposerHandle>(null);
   const composerRef = externalComposerRef ?? internalComposerRef;
+  const openTaskLink = React.useContext(CodeTaskLinkContext);
   const conversationKey = draftKey ?? (composerRole === 'chat' ? 'chat' : 'code');
   const decisionSets = React.useMemo(() => messages.flatMap((message) => message.decisions ?? []), [messages]);
   const decisions = useDecisionComposer(conversationKey, decisionSets);
@@ -1466,6 +1469,7 @@ export function ChatSurface({
             defaultScrollAnchor(transcriptOverride ? 'top' : 'bottom'),
             scrollDismissesKeyboard('interactively'),
             onScrollPhaseChange(onScroll),
+            codeTaskLinks(codeTaskLink.source, openTaskLink),
             // Bottom-anchored so it agrees with `defaultScrollAnchor('bottom')` rather than fighting
             // it (GH #116). Unconditional per the note above. It costs the board nothing: the
             // binding holds null until the jump-to-newest arrow writes it, and that arrow is the
