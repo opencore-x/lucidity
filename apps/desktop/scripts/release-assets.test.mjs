@@ -1,4 +1,5 @@
 import test from 'node:test';
+import { candidate, checkCatalog } from '../../../scripts/desktop-release/candidate.mjs';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { mkdtemp, mkdir, writeFile, readFile, readdir, rm, symlink } from 'node:fs/promises';
@@ -156,6 +157,9 @@ test('tester assembly isolates public assets and cannot enter the stable assembl
   await writeFile(path.join(dir, 'artifact.json'), JSON.stringify(artifact));
   await assert.rejects(assembleDesktopRelease(f.inputs, f.output), /Tester artifacts/);
   const manifest = await assembleWindowsTester(dir, f.output);
+  const windows = await candidate({ ...manifest, windows: true, directory: f.output, receipts: [path.join(dir, 'artifact.json')] });
+  assert.equal(windows.files.length, 5);
+  assert.equal(windows.tag, 'windows-tester');
   assert.equal(manifest.tag, 'windows-tester');
   assert.equal(manifest.prerelease, true);
   assert.equal(manifest.url, 'https://github.com/opencore-x/lucidity-releases/releases/download/windows-tester/Lucidity-Build-1.2.3-windows-x64.exe');
@@ -184,4 +188,30 @@ test('stable and tester releases refuse installers without the computer agent', 
   await verifyInstaller(f.inputs[0]);
   await assert.rejects(assembleDesktopRelease(f.inputs, f.output), /does not include the computer agent/);
   await assert.rejects(assembleDesktopRelease(f.inputs.slice(0, 2), f.output, { macOnly: true }), /does not include the computer agent/);
+});
+
+test('publication binds assembled Mac files to original receipts, source and live setup IDs', async t => {
+  const f = await fixture(t);
+  const inputs = f.inputs.slice(0, 2);
+  const manifest = await assembleDesktopRelease(inputs, f.output, { macOnly: true });
+  const options = { ...manifest, directory: f.output, receipts: inputs.map(dir => path.join(dir, 'artifact.json')) };
+  const { clients, files } = await candidate(options);
+  assert.equal(files.length, 12);
+  const catalog = {
+    schema: 2, withdrawnVersions: [], distributionPaused: false,
+    clients: clients.map(c => ({ id: c.releaseId, supported: true, platform: 'macos',
+      appVersion: c.version, recommendedDaemon: '1.0.0', protocols: c.protocols })),
+    daemons: [{ artifact: { version: '1.0.0', runtimeArchives: { 'darwin-arm64': {}, 'darwin-x64': {} } } }],
+  };
+  checkCatalog(catalog, clients, '1.0.0');
+  for (const patch of [{ clients: [] }, { distributionPaused: true }, { withdrawnVersions: ['1.0.0'] }, { daemons: [] }])
+    assert.throws(() => checkCatalog({ ...catalog, ...patch }, clients, '1.0.0'));
+  await assert.rejects(candidate({ ...options, commit: 'd'.repeat(40) }), /Wrong commit/);
+  await writeFile(path.join(f.output, '.env'), 'synthetic');
+  await assert.rejects(candidate(options), /Unexpected files/);
+  await rm(path.join(f.output, '.env'));
+  await writeFile(path.join(f.output, 'downloads.json'), JSON.stringify({ ...manifest, downloads: [] }));
+  await assert.rejects(candidate(options), /manifest differs/);
+  await writeFile(files.find(file => file.name.endsWith('.zip')).path, 'bad');
+  await assert.rejects(candidate(options), /checksum mismatch/);
 });
