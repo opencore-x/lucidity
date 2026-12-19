@@ -24,3 +24,14 @@ test('dirty or unpromoted releases never reach approval or publication', () => {
   assert.throws(() => assertRelease('mobile', { ...dependencies, runCommand: () => '?? source.js', approve: () => assert.fail() }), /clean/);
   assert.throws(() => assertRelease('mobile', { ...dependencies, get: () => ({ object: { sha: 'b'.repeat(40) } }), approve: () => assert.fail() }), /current main/);
 });
+
+test('desktop publication needs approval with desktop packaging for the exact tree', () => {
+  const expected = { kind: 'desktop', tree: sha };
+  assert.throws(() => validateReceipt(receipt, run, expected), /desktop packaging/);
+  const desktop = { ...receipt, scope: { desktop: true } };
+  assert.equal(assertRelease('desktop', {
+    runCommand: (_, args) => args[0] === 'status' ? '' : sha,
+    get: () => ({ object: { sha } }),
+    approve: candidate => validateReceipt(desktop, run, candidate),
+  }), desktop);
+});
