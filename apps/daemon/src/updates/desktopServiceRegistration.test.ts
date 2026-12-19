@@ -79,7 +79,8 @@ test('Windows repairs an owned Ready task and fails closed for an orphan or conf
       const script = Buffer.from(args.at(-1)!, 'base64').toString('utf16le');
       assert.match(script, /GetRunningTasks/);
       assert.match(script, /\$expected = \$scheduler.NewTask\(0\)/);
-      assert.match(script, /\$actual.Actions.Count -eq 1/);
+      assert.ok(script.includes('(Normalize $actual) -ceq (Normalize $expected)'));
+      assert.doesNotMatch(script, /RegisterTask|DeleteTask/);
       return JSON.stringify(state);
     } });
   assert.deepEqual((await inspect()).start.map(command => command.args[0]), ['/Change', '/Run']);

@@ -2,6 +2,7 @@ import { execFile } from 'node:child_process';
 import { win32 } from 'node:path';
 import { promisify } from 'node:util';
 import { z } from 'zod';
+import { windowsTaskNormalization } from './windowsTaskRegistration.js';
 import { windowsUpdateServicePlan } from './windowsService.js';
 import type { upgradeBootstrap } from './bootstrapUpgrade.js';
 
@@ -31,25 +32,16 @@ $tasks = @($scheduler.GetFolder('\\').GetTasks(1) | Where-Object { $_.Path -ieq 
 $registered = $tasks.Count -eq 1
 $running = @($scheduler.GetRunningTasks(1) | Where-Object { $_.Path -ieq $taskPath }).Count -gt 0
 ${definition ? `if ($registered) {
-  # Task Scheduler can omit default settings when exporting XML. Compare
-  # effective values after parsing both definitions with the scheduler.
-  $actual = $tasks[0].Definition
+  $sid = [System.Security.Principal.WindowsIdentity]::GetCurrent().User.Value
+${windowsTaskNormalization}
   $expected = $scheduler.NewTask(0)
-  $expected.XmlText = Get-Content -LiteralPath ${ps(definition)} -Raw
-  $owner = $actual.Principal.UserId
-  if ($owner -notmatch '^S-1-') {
-    $owner = ([System.Security.Principal.NTAccount]::new($owner)).Translate([System.Security.Principal.SecurityIdentifier]).Value
-  }
-  $matches = $actual.Actions.Count -eq 1 -and $expected.Actions.Count -eq 1 -and
-    $actual.Actions.Item(1).Type -eq 0 -and $expected.Actions.Item(1).Type -eq 0 -and
-    $actual.Actions.Item(1).Path -ceq $expected.Actions.Item(1).Path -and
-    $actual.Actions.Item(1).Arguments -ceq $expected.Actions.Item(1).Arguments -and
-    $actual.Actions.Item(1).WorkingDirectory -ceq $expected.Actions.Item(1).WorkingDirectory -and
-    $owner -eq $expected.Principal.UserId -and
-    $actual.Principal.RunLevel -eq $expected.Principal.RunLevel -and
-    $actual.Principal.LogonType -eq $expected.Principal.LogonType -and
-    $actual.Settings.MultipleInstances -eq $expected.Settings.MultipleInstances
+  $expected.XmlText = Xml-Text (Get-Content -LiteralPath ${ps(definition)} -Raw)
+  $expected.RegistrationInfo.URI = $taskPath
+  $actual = $tasks[0].Definition
   $enabled = $tasks[0].Enabled
+  # Only the enabled flag can be repaired. Compare a local copy before allowing it.
+  $actual.Settings.Enabled = $true
+  $matches = (Normalize $actual) -ceq (Normalize $expected)
 } else { $matches = $false; $enabled = $false }` : ''}
 ConvertTo-Json -InputObject @{ registered = [bool]$registered; running = [bool]$running${definition ? '; matches = [bool]$matches; enabled = [bool]$enabled' : ''} } -Compress
 `;

@@ -17,20 +17,9 @@ const execute: Execute = (powershell, script, input) => new Promise((resolve, re
   child.stdin!.on('error', () => {}); child.stdin!.end(input);
 });
 
-// Full definitions are normalized through the scheduler itself, then compared as
-// XML without formatting whitespace. No action, setting or trigger is ignored.
-// TASK_CREATE=2 prevents replacement of a registration created after inspection.
-const script = `$ErrorActionPreference = 'Stop'
-try {
- [Console]::InputEncoding = New-Object System.Text.UTF8Encoding($false)
- $inputData = [Console]::In.ReadToEnd() | ConvertFrom-Json
- $sid = [System.Security.Principal.WindowsIdentity]::GetCurrent().User.Value
- if ($sid -cne $inputData.sid) { throw 'Wrong account' }
- $scheduler = New-Object -ComObject 'Schedule.Service'
- $scheduler.Connect()
- $folder = $scheduler.GetFolder('\\')
- $taskName = [string]$inputData.name
- $taskPath = '\\' + $taskName
+// Both desktop setup and replacement compare scheduler definitions for the
+// signed-in SID. Normalizing a definition never registers or updates a task.
+export const windowsTaskNormalization = `
  function Xml-Text([string]$value) {
   $value = $value.TrimStart([char]0xfeff)
   $settings = New-Object System.Xml.XmlReaderSettings
@@ -63,7 +52,23 @@ try {
    }
   }
   return (Xml-Text $definition.XmlText)
- }
+ }`;
+
+// Full definitions are normalized through the scheduler itself, then compared as
+// XML without formatting whitespace. No action, setting or trigger is ignored.
+// TASK_CREATE=2 prevents replacement of a registration created after inspection.
+const script = `$ErrorActionPreference = 'Stop'
+try {
+ [Console]::InputEncoding = New-Object System.Text.UTF8Encoding($false)
+ $inputData = [Console]::In.ReadToEnd() | ConvertFrom-Json
+ $sid = [System.Security.Principal.WindowsIdentity]::GetCurrent().User.Value
+ if ($sid -cne $inputData.sid) { throw 'Wrong account' }
+ $scheduler = New-Object -ComObject 'Schedule.Service'
+ $scheduler.Connect()
+ $folder = $scheduler.GetFolder('\\')
+ $taskName = [string]$inputData.name
+ $taskPath = '\\' + $taskName
+${windowsTaskNormalization}
  $definitions = @{}
  $expected = @{}
  foreach ($version in @('previous', 'candidate')) {
