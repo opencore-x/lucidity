@@ -52,7 +52,16 @@ The installer directories remain under `apps/desktop/release/`. The private run 
 
 - `security/` and `<platform>/` hold private evidence, profiles, screenshots and logs.
 - `assets/` contains the exact output of `release-assets.mjs`, including installers, updater files, blockmaps and checksums. The Mac manifest is `downloads.json`. The tester manifest is `tester-<version>.json`.
-- `checked.json` records the approval run, source, release IDs and assets directory only after all checks pass. Require it before handing off **only** the assets directory. Never upload the private run directory.
+- `checked.json` records the approval run, source, release IDs and assets directory only after all checks pass. Stop if this receipt is missing.
+
+Give the release operator `assets/`, private `checked.json` and each original private `artifact.json` through a trusted channel. Use the IDs in `checked.json` to locate the installer receipts. The [publisher](desktop-distribution.md) verifies the public files against these original receipts.
+
+| Target | Private installer receipts |
+| --- | --- |
+| Mac | `apps/desktop/release/<arm64-release-id>-installer/artifact.json` and `apps/desktop/release/<x64-release-id>-installer/artifact.json` |
+| Windows tester | `apps/desktop/release/<release-id>-installer-windows-tester/artifact.json` |
+
+Only the files in `assets/` may be public. Keep all receipts outside that directory and never upload the private run directory to a release.
 
 On failure preserve evidence, diagnose the error and move previous outputs aside before retrying. The per-login lock at `~/.lucidity-desktop-packaging.lock` blocks concurrent CLI runs across checkouts. After an interruption, verify that no packaging or child job remains before removing a stale empty lock. The lock does not coordinate other logins or external jobs.
 
