@@ -1416,6 +1416,10 @@ keeps the entitlements and signature from Anthropic’s published binary.
 Debugger attachment (`com.apple.security.get-task-allow`) is refused. Do not copy
 development entitlements into distribution inputs without review.
 
+Check the [Intel Node signing settings and fresh setup test](desktop-distribution.md#test-a-fresh-mac-setup-before-publishing)
+before choosing the plist. Run the signed Node probe on each architecture
+before packing its runtime archive.
+
 The tool verifies and copies the original payload and identifies Mach-O executables
 and libraries by their headers. It preserves the pinned `claude` executable at
 the exact Darwin SDK package paths and verifies its Anthropic Developer ID and
