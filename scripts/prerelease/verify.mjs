@@ -25,6 +25,7 @@ export function validateReceipt(receipt, run, expected) {
     throw new Error('Candidate base or head changed after verification.');
   }
   if (expected.kind === 'api' && receipt.scope?.api !== true) throw new Error('Receipt lacks API packaging.');
+  if (expected.kind === 'desktop' && receipt.scope?.desktop !== true) throw new Error('Receipt lacks desktop packaging.');
   return receipt;
 }
 
@@ -50,7 +51,7 @@ export function findApproval(expected, { get = api, runCommand = command } = {})
 }
 
 export function assertRelease(kind, { runCommand = command, get = api, approve = findApproval } = {}) {
-  if (!['api', 'mobile'].includes(kind)) throw new Error('Choose api or mobile release verification.');
+  if (!['api', 'mobile', 'desktop'].includes(kind)) throw new Error('Choose api, mobile or desktop release verification.');
   if (runCommand('git', ['status', '--porcelain', '--untracked-files=normal'])) throw new Error('Release requires a clean checkout, including untracked source.');
   const commit = runCommand('git', ['rev-parse', 'HEAD']);
   const tree = runCommand('git', ['rev-parse', 'HEAD^{tree}']);
