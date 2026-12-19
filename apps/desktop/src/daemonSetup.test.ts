@@ -2,7 +2,7 @@ import test, { type TestContext } from 'node:test';
 import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
 import { PassThrough } from 'node:stream';
-import { execFileSync, type ChildProcess } from 'node:child_process';
+import { execFileSync, spawn, type ChildProcess } from 'node:child_process';
 import { createHash, generateKeyPairSync } from 'node:crypto';
 import { mkdtemp, mkdir, readFile, readdir, stat, writeFile, rm, realpath, symlink } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -15,13 +15,14 @@ import { DesktopDaemonSetup } from './daemonSetup.js';
 import type { ConnectionView } from './protocol.js';
 import type { ComputerPresence } from '@lucidity/shared';
 
-async function fixture(t: TestContext, target = `${process.platform}-${process.arch}`) {
+async function fixture(t: TestContext, target = `${process.platform}-${process.arch}`, overrides: Record<string, string> = {}) {
   const root = await realpath(await mkdtemp(path.join(tmpdir(), 'desktop-setup-')));
   t.after(() => rm(root, { recursive: true, force: true }));
   const payload = path.join(root, 'payload'), retained = path.join(root, 'retained'), managed = path.join(root, 'managed');
   const node = target.startsWith('win32-') ? 'node.exe' : 'node';
   const contents = { [node]: 'fixture executable', 'lucidity/dist/index.js': 'fixture daemon', 'lucidity/bin/lucidity.js': 'fixture CLI',
-    'lucidity/package.json': JSON.stringify({ name: '@opencorelabs/lucidity', lucidityUpdate: { protocol: 1 } }), 'npm/bin/npm-cli.js': 'fixture npm' };
+    'lucidity/package.json': JSON.stringify({ name: '@opencorelabs/lucidity', type: 'module', lucidityUpdate: { protocol: 1 } }),
+    'npm/bin/npm-cli.js': 'fixture npm', ...overrides };
   const files: Record<string, string> = {};
   for (const [relative, content] of Object.entries(contents)) {
     await mkdir(path.dirname(path.join(payload, relative)), { recursive: true });
@@ -92,6 +93,35 @@ test('the same archive contract stages Windows and Linux runtime filenames', asy
     assert.equal(await readFile(launch.executable, 'utf8'), 'fixture executable');
     launch.child.emit('exit', 0);
     await f.wait(async () => !(await f.setup.state()).running);
+  }
+});
+
+test('Windows and Mac setup reach the packaged CLI with an empty profile and spaces in the path', async t => {
+  for (const target of ['win32-x64', 'darwin-arm64']) {
+    const f = await fixture(t, target, {
+      'lucidity/bin/lucidity.js': await readFile('../../npm/bin/lucidity.js', 'utf8'),
+      'lucidity/dist/index.js': 'throw Error("Daemon requires pairing");',
+      'lucidity/dist/updateCli.js': `
+        import assert from 'node:assert/strict';
+        import { readFileSync } from 'node:fs';
+        export function runUpdateCli(args) {
+          const seed = JSON.parse(readFileSync(args[1], 'utf8'));
+          assert.deepEqual(args, ['setup', process.env.EXPECTED_SEED, '--app']);
+          assert.equal(seed.directory, process.env.EXPECTED_MANAGED);
+          console.log(JSON.stringify({ lucidityBuildSetup: 1, origin: 'http://127.0.0.1:45678', token: 'a'.repeat(64) }));
+        }`,
+    });
+    const home = path.join(f.retained, 'New Profile');
+    const setup = new DesktopDaemonSetup({ payload: f.installed, target, retained: home, managed: f.managed,
+      apiUrl: f.manifest.apiUrl, view: () => f.view, handoffMs: 10_000,
+      launch(executable, args) {
+        assert.equal(path.basename(executable), target === 'win32-x64' ? 'node.exe' : 'node');
+        return spawn(process.execPath, args, { cwd: home, windowsHide: true, env: {
+          HOME: home, USERPROFILE: home, SystemRoot: process.env.SystemRoot,
+          EXPECTED_SEED: path.join(path.dirname(executable), 'bootstrap.json'), EXPECTED_MANAGED: f.managed,
+        } });
+      } });
+    assert.equal(await setup.withSession(async () => 'ready'), 'ready');
   }
 });
 
