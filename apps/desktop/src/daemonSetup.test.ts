@@ -20,7 +20,7 @@ async function fixture(t: TestContext, target = `${process.platform}-${process.a
   t.after(() => rm(root, { recursive: true, force: true }));
   const payload = path.join(root, 'payload'), retained = path.join(root, 'retained'), managed = path.join(root, 'managed');
   const node = target.startsWith('win32-') ? 'node.exe' : 'node';
-  const contents = { [node]: 'fixture executable', 'lucidity/dist/index.js': 'fixture entry',
+  const contents = { [node]: 'fixture executable', 'lucidity/dist/index.js': 'fixture daemon', 'lucidity/bin/lucidity.js': 'fixture CLI',
     'lucidity/package.json': JSON.stringify({ name: '@opencorelabs/lucidity', lucidityUpdate: { protocol: 1 } }), 'npm/bin/npm-cli.js': 'fixture npm' };
   const files: Record<string, string> = {};
   for (const [relative, content] of Object.entries(contents)) {
@@ -60,7 +60,8 @@ test('setup retains verified runtime, coalesces clicks and retries without claim
   await f.wait(() => f.launches.length === 1);
   const launch = f.launches[0]!;
   assert.ok(launch.executable.startsWith(f.retained + path.sep));
-  assert.deepEqual(launch.args.slice(1, 3), ['updates', 'setup']);
+  const slot = path.dirname(launch.executable);
+  assert.deepEqual(launch.args, [path.join(slot, 'lucidity/bin/lucidity.js'), 'updates', 'setup', path.join(slot, 'bootstrap.json')]);
   const config = JSON.parse(await readFile(launch.args[3]!, 'utf8'));
   assert.equal(config.directory, f.managed);
   assert.ok(config.npmCli.startsWith(f.retained + path.sep));
@@ -92,6 +93,14 @@ test('the same archive contract stages Windows and Linux runtime filenames', asy
     launch.child.emit('exit', 0);
     await f.wait(async () => !(await f.setup.state()).running);
   }
+});
+
+test('setup refuses a manifest without the CLI even when the daemon entry is present', async t => {
+  const f = await fixture(t);
+  delete f.manifest.files['lucidity/bin/lucidity.js'];
+  await writeFile(path.join(f.installed, 'manifest.json'), JSON.stringify(f.manifest));
+  assert.equal((await f.setup.state()).available, false);
+  await assert.rejects(stat(f.retained), { code: 'ENOENT' });
 });
 
 test('setup rejects a corrupt payload, wrong target and missing payload without launching', async t => {
@@ -219,8 +228,10 @@ async function appFixture(t: TestContext, options: { handoff?: string; onCall?: 
   const setup = new DesktopDaemonSetup({ payload: f.installed, retained: f.retained, managed: f.managed, apiUrl: f.manifest.apiUrl,
     view: () => view, finished: () => { finished.push(Date.now()); },
     handoffMs: 2_000,
-    launch: (_, args, __, app) => {
+    launch: (executable, args, _, app) => {
       assert.equal(app, true);
+      const slot = path.dirname(executable);
+      assert.deepEqual(args, [path.join(slot, 'lucidity/bin/lucidity.js'), 'updates', 'setup', path.join(slot, 'bootstrap.json'), '--app']);
       const child = Object.assign(new EventEmitter(), { stdout: new PassThrough(), killed: 0, kill() { child.killed++; child.emit('exit', null); return true; } });
       children.push({ args, child });
       setImmediate(() => child.stdout.write(options.handoff ?? JSON.stringify({ lucidityBuildSetup: 1, origin, token }) + '\n'));
