@@ -42,7 +42,7 @@ function commands({ builds, target, output, source }, team) {
         { exe: '/usr/bin/unzip', args: ['-tq', base + '.zip'] },
       );
     }
-    node('scripts/smoke.mjs', binary, path.join(output, platform));
+    node('scripts/smoke.mjs', binary, path.join(output, platform), ...(platform === 'darwin-x64' ? ['--rosetta-release'] : []));
   }
   node('scripts/release-assets.mjs', '--' + target, path.join(output, 'assets'), ...builds.map(build => build.installer));
   return steps;

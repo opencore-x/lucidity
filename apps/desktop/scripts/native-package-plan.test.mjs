@@ -5,6 +5,7 @@ import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { nativePackage } from './native-package.mjs';
+import { smokeTimeouts } from './smoke-timeouts.mjs';
 import { approval, json, planPackaging, requireHost, requireMain, requireSpace, withPackagingLock } from './native-package-plan.mjs';
 
 const source = { commit: 'a'.repeat(40), tree: 'b'.repeat(40), parents: ['c'.repeat(40), 'd'.repeat(40)], version: '1.2.3', daemon: '4.5.6' };
@@ -163,6 +164,20 @@ test('Mac distribution signs and checks both architectures in sequence before as
     assert.ok(calls[start + 7].args[1].startsWith(build.installer + path.sep));
   }
   assert.deepEqual(calls.at(-1).args, ['scripts/release-assets.mjs', '--mac-only', result.assets, ...plan.builds.map(b => b.installer)]);
+});
+
+test('only the Intel Mac release opts into bounded Rosetta timeouts, preserving CI defaults', t => {
+  const mini = { platform: 'darwin', arch: 'arm64' };
+  const windows = { platform: 'win32', arch: 'x64' };
+  const defaults = { launch: 45_000, check: 15_000 };
+  const smoke = (tester, host) => fixture(t, tester).plan.commands
+    .filter(([, script]) => script === 'scripts/smoke.mjs')
+    .map(command => smokeTimeouts(command.slice(4), host));
+  assert.deepEqual(smokeTimeouts([], mini), defaults);
+  assert.deepEqual(smoke(false, mini), [defaults, { launch: 150_000, check: 120_000 }]);
+  assert.deepEqual(smoke(true, windows), [defaults]);
+  assert.throws(() => smokeTimeouts(['--rosetta-release'], windows), /Apple Silicon/);
+  assert.throws(() => smokeTimeouts(['--rosetta-release', '0'], mini), /Apple Silicon/);
 });
 
 test('Windows only builds the x64 tester and hands off the prerelease assets', t => {
