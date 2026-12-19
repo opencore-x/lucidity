@@ -623,6 +623,86 @@ test('overlapping workspace updates cannot keep superseding a slow account check
   } finally { await f.close(); }
 });
 
+test('switching back to an ordinary workspace keeps the outbox available only with control', async () => {
+  const f = await fixture(true, false, undefined, false, true);
+  const held: (() => void)[] = [];
+  try {
+    f.onAccountRoutes(finish => finish());
+    const d = f.desktop();
+    const other = () => d.workbench.snapshot.workspaces.find(w => w.repoId === 'unused')!;
+    await until(() => !!d.current()?.messages.length && !d.current().exclusiveAccount);
+    f.automaticControl(); await until(() => !!d.current().canSend);
+    await d.workbench.call('activate', { workspaceId: other().id });
+    await until(() => other().exclusiveAccount?.state === 'ready');
+    f.onAccountRoutes(finish => held.push(finish));
+    const workspaceId = d.current().id;
+    await d.workbench.call('activate', { workspaceId });
+    await until(() => held.length === 1);
+    assert.equal(d.current().exclusiveAccount, undefined);
+    assert.equal(d.current().canQueue, true);
+    f.yieldControl(); await until(() => !d.current().canQueue);
+    assert.equal(d.current().exclusiveAccount, undefined);
+    await assert.rejects(d.workbench.call('send', { workspaceId, text: 'Observer draft' }));
+    held.shift()!();
+    f.automaticControl(); await until(() => !!d.current().canSend);
+    await d.workbench.call('activate', { workspaceId: other().id });
+    await until(() => held.length === 1);
+    assert.equal(other().exclusiveAccount?.state, 'checking');
+    assert.equal(other().canQueue, false);
+    await assert.rejects(d.workbench.call('send', { workspaceId: other().id, text: 'Protected draft' }), /Verify/);
+    held.shift()!();
+    await until(() => other().exclusiveAccount?.state === 'ready');
+    assert.equal(f.requests.some(request => request.kind === 'code'), false);
+  } finally { await f.close(); }
+});
+
+test('ordinary drafts survive repeated reconnect checks and only dispatch after verification', async () => {
+  for (const conflict of [false, true]) {
+    const f = await fixture(true, false, undefined, false, true, { ...config, codeProvider: 'codex' });
+    const held: ((conflict?: boolean) => void)[] = [];
+    try {
+      f.onAccountRoutes(finish => finish());
+      const d = f.desktop();
+      await until(() => !!d.current()?.messages.length && !d.current().exclusiveAccount);
+      f.automaticControl(); await until(() => !!d.current().canSend);
+      f.setImageUploadsAvailable();
+      f.onAccountRoutes(finish => held.push(finish));
+      const reconnect = async () => {
+        f.daemonOffline(); await until(() => !d.workbench.snapshot.workReady);
+        assert.equal(d.current().canQueue, true);
+        f.daemonOnline(); await until(() => held.length === 1);
+        assert.equal(d.current().exclusiveAccount, undefined);
+        assert.equal(d.current().canQueue, true);
+        assert.equal(d.current().canSend, false);
+        assert.equal(d.current().composerNotice, undefined);
+        return held.shift()!;
+      };
+      const stale = await reconnect();
+      const text = 'Check both screenshots';
+      const images = ['first.png', 'second.png'].map(name => ({ name, mediaType: 'image/png', dataBase64: 'aGVsbG8=' }));
+      await d.workbench.call('send', { workspaceId: d.current().id, text, images });
+      const latest = await reconnect();
+      stale();
+      await new Promise(resolve => setTimeout(resolve, 100));
+      const sent = () => f.requests.filter(request => request.kind === 'code');
+      assert.equal(sent().length, 0);
+      assert.equal(f.requests.some(request => request.kind === 'file-upload'), false);
+      latest(conflict);
+      if (conflict) {
+        await until(() => d.current().queue.some(m => m.text === text && m.imageCount === 2 && !!m.delivery?.retryable));
+        assert.equal(d.current().exclusiveAccount?.state, 'conflict');
+        assert.equal(d.current().canQueue, false);
+        assert.equal(sent().length, 0);
+        assert.equal(f.requests.some(request => request.kind === 'file-upload'), false);
+      } else {
+        await until(() => sent().length > 0 && !!d.current().canSend);
+        assert.equal(sent().length, 1);
+        assert.equal((sent()[0].uploadedImages as unknown[]).length, 2);
+      }
+    } finally { await f.close(); }
+  }
+});
+
 test('loaded conversations stay sendable while reconnect history is slow or fails', async () => {
   for (const interruption of ['daemon', 'compatibility', 'socket'] as const) {
     const f = await fixture(true);

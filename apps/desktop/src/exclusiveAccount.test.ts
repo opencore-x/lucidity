@@ -48,6 +48,32 @@ test('never infer a route from missing, ambiguous, unknown or outdated responses
   assert.equal(routes.get(main)?.state, 'unavailable');
 });
 
+test('only the same verified ordinary conversation can buffer a draft during revalidation', async () => {
+  const routes = new AccountRoutes();
+  const ordinary = { ...worker, state: 'ordinary' } as const;
+  const list = async () => view(exclusive, ordinary);
+  assert.equal(routes.canSaveOrdinary(worker), false);
+  await routes.refresh([main, worker], list, 'reset');
+  routes.invalidate(worker.id);
+  assert.equal(routes.get(worker)?.state, 'checking');
+  assert.equal(routes.canSaveOrdinary(worker), true);
+  await routes.refresh([main, worker], list, 'changed');
+  routes.disconnect();
+  const reconnect = routes.refresh([main, worker], list, 'reconnect');
+  assert.equal(routes.get(worker)?.state, 'checking');
+  assert.equal(routes.canSaveOrdinary(worker), true);
+  for (const target of [main, { ...worker, session: 'other' }, { ...worker, revision: '1' },
+    { ...worker, workerId: 'other' }, { ...worker, repoId: 'other' }])
+    assert.equal(routes.canSaveOrdinary(target), false);
+  await reconnect;
+  assert.equal(routes.get(worker), undefined);
+  const reset = routes.refresh([main, worker], list, 'reset');
+  assert.equal(routes.canSaveOrdinary(worker), false, 'account edits require fresh verification');
+  await reset;
+  await routes.refresh([main, worker], async () => { throw Error('unavailable'); }, 'poll');
+  assert.equal(routes.canSaveOrdinary(worker), false);
+});
+
 test('a previous session or a late list reply cannot overwrite a newer conflict', async () => {
   const routes = new AccountRoutes();
   let release!: (data: View) => void;

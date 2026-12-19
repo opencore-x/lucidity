@@ -15,7 +15,7 @@ type Route = Scope & {
 type View = Omit<ProviderAccountsView, 'workspaceRoutes'> & { exclusiveSupported?: true; workspaceRoutes?: Route[] };
 type Rule = ProviderAccountRule & { exclusive?: true };
 export type RouteTarget = Scope & { id: string; revision?: string; session?: string };
-type Reading = { target: RouteTarget; account?: ExclusiveAccount };
+type Reading = { target: RouteTarget; account?: ExclusiveAccount; stale?: boolean };
 type List = (command: { action: 'list'; workspaces?: Scope[] }) => Promise<View>;
 
 function matches(a: RouteTarget, b: RouteTarget) {
@@ -47,13 +47,22 @@ export class AccountRoutes {
   private revision = -1;
   private generation = 0;
   private routes?: Map<string, Reading>;
-  private paused?: 'checking' | 'unavailable';
+  private paused?: 'checking' | 'reconnecting' | 'unavailable';
 
   get(target: RouteTarget): ExclusiveAccount | undefined {
-    if (this.paused) return { state: this.paused };
+    if (this.paused) return { state: this.paused === 'reconnecting' ? 'checking' : this.paused };
     if (!this.routes) return;
     const reading = this.routes.get(target.id);
-    return reading && matches(reading.target, target) ? reading.account : { state: 'checking' };
+    return reading && !reading.stale && matches(reading.target, target) ? reading.account : { state: 'checking' };
+  }
+
+  // Previously ordinary conversations may still save locally. Dispatch always
+  // uses get(), including when a rule or the repository changed while away.
+  canSaveOrdinary(target: RouteTarget) {
+    if (this.paused && this.paused !== 'reconnecting') return false;
+    if (!this.routes) return this.revision >= 0;
+    const reading = this.routes.get(target.id);
+    return !!reading && !reading.account && matches(reading.target, target);
   }
 
   disconnect(unsupported = false) {
@@ -65,16 +74,21 @@ export class AccountRoutes {
   get locked() { return !!this.routes && !this.paused; }
 
   invalidate(id: string) {
-    if (this.locked && this.routes?.delete(id)) this.generation++;
+    const reading = this.routes?.get(id);
+    if (this.locked && reading) {
+      reading.stale = true;
+      this.generation++;
+    }
   }
 
-  async refresh(targets: RouteTarget[], list: List, mode: 'reset' | 'poll' | 'changed') {
+  async refresh(targets: RouteTarget[], list: List, mode: 'reset' | 'reconnect' | 'poll' | 'changed') {
     const previous = this.routes;
     let partial = mode === 'changed' && !!previous && !this.paused;
     let todo = partial ? targets.filter(target => this.get(target)?.state === 'checking') : targets;
     if (partial && !todo.length) return;
     const generation = ++this.generation;
     if (mode === 'reset') this.paused = 'checking';
+    if (mode === 'reconnect' && !this.paused) this.paused = 'reconnecting';
     try {
       const next = new Map<string, Reading>();
       let revision: number | undefined;
