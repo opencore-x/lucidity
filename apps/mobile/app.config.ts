@@ -157,8 +157,8 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
   ios: {
     // App-owned collection declarations survive clean prebuilds. SDK reason APIs still merge in.
     privacyManifests,
-    // The Code transcript's selectable text view requires a new native iOS build.
-    runtimeVersion: `${iCloudVaultEnabled ? '14-icloud-code-text-selection' : '14-code-text-selection'}${runtimeDomainSuffix}`,
+    // Code task taps use the transcript's native openURL modifier.
+    runtimeVersion: `${iCloudVaultEnabled ? '15-icloud-code-task-links' : '15-code-task-links'}${runtimeDomainSuffix}`,
     supportsTablet: true,
     bundleIdentifier: bundleId,
     buildNumber: iosBuildNumber,

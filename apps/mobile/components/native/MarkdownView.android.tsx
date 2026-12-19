@@ -1,3 +1,4 @@
+import { CodeTaskLinkContext } from '@/lib/codeTaskLinks';
 import * as React from 'react';
 import Constants from 'expo-constants';
 import { recallMarkdown } from '@/lib/recallSources';
@@ -77,6 +78,13 @@ function hrefOf(tok: MarkdownItToken): string | null {
   return null;
 }
 
+function MarkdownLink({ href, children, style }: { href: string; children: string; style: TextStyle }) {
+  const openTask = React.useContext(CodeTaskLinkContext);
+  return <Text style={style} onPress={() => {
+    if (!openTask?.(href)) void Linking.openURL(href);
+  }}>{children}</Text>;
+}
+
 const STRONG: TextStyle = { fontWeight: '700' };
 const EM: TextStyle = { fontStyle: 'italic' };
 const STRIKE: TextStyle = { textDecorationLine: 'line-through' };
@@ -120,22 +128,15 @@ function inlineRuns(
     const key = `${keyBase}-i${idx}`;
     switch (tok.type) {
       case 'text':
-        if (tok.content) {
-          const href = links[links.length - 1];
-          out.push(
-            <Text key={key} style={style} onPress={href ? () => void Linking.openURL(href) : undefined}>
-              {tok.content}
-            </Text>
-          );
-        }
+      case 'code_inline': {
+        if (!tok.content) break;
+        const href = links[links.length - 1];
+        const runStyle = tok.type === 'code_inline' ? { ...style, ...styles.codeInline, backgroundColor: theme.codeBg } : style;
+        out.push(href
+          ? <MarkdownLink key={key} href={href} style={runStyle}>{tok.content}</MarkdownLink>
+          : <Text key={key} style={runStyle}>{tok.content}</Text>);
         break;
-      case 'code_inline':
-        out.push(
-          <Text key={key} style={[style, styles.codeInline, { backgroundColor: theme.codeBg }]}>
-            {tok.content}
-          </Text>
-        );
-        break;
+      }
       // An image is not renderable inline here, and SwiftUI's markdown drops it too. Its alt
       // text is the content, which is at least the words the author meant.
       case 'image':

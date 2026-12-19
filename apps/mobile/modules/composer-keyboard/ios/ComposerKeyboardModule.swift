@@ -9,6 +9,11 @@ public class ComposerKeyboardModule: Module {
     ExpoUIView(CodeSelectableTextView.self)
 
     OnCreate {
+      ViewModifierRegistry.register("lucidityCodeTaskLinks") { props, _, eventDispatcher in
+        CodeTaskLinkModifier(pattern: props["pattern"] as? String ?? "") { url in
+          eventDispatcher(["lucidityCodeTaskLinks": ["url": url]])
+        }
+      }
       ViewModifierRegistry.register("lucidityComposerKeyboard") { props, _, eventDispatcher in
         ComposerKeyboardModifier(
           onSubmit: { eventDispatcher(["lucidityComposerKeyboard": ["action": "submit"]]) },
@@ -19,6 +24,7 @@ public class ComposerKeyboardModule: Module {
       }
     }
     OnDestroy {
+      ViewModifierRegistry.unregister("lucidityCodeTaskLinks")
       ViewModifierRegistry.unregister("lucidityComposerKeyboard")
     }
   }

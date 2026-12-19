@@ -13,3 +13,9 @@ export function composerKeyboard(onSubmit: () => void, onSteer: () => void, onKe
       }, { shellPrefix })
     : legacySubmit(onSubmit);
 }
+
+export function codeTaskLinks(pattern: string, open: ((url: string) => boolean) | null): ModifierConfig {
+  return createModifierWithEventListener('lucidityCodeTaskLinks', ({ url }) => open?.(url), {
+    pattern: open ? pattern : '',
+  });
+}

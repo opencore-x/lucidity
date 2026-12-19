@@ -5,6 +5,7 @@ output = File.expand_path(ARGV.fetch(0))
 FileUtils.mkdir_p(output)
 files = {
   'CodeSelectableTextBody.swift' => '../../modules/composer-keyboard/ios/CodeSelectableTextBody.swift',
+  'CodeTaskLinkModifier.swift' => '../../modules/composer-keyboard/ios/CodeTaskLinkModifier.swift',
   'SelectionPreview.swift' => 'SelectionPreview.swift',
   'SelectionPreviewTests.swift' => 'SelectionPreviewTests.swift',
 }
@@ -23,7 +24,7 @@ fonts.each { |font| app.resources_build_phase.add_file_reference(project.main_gr
 tests = project.new_target(:ui_test_bundle, 'CodeSelectionPreviewTests', :ios, '17.0')
 tests.add_dependency(app)
 project.root_object.attributes['TargetAttributes'] = { tests.uuid => { 'TestTargetID' => app.uuid } }
-{ app => files.keys.first(2), tests => [files.keys.last] }.each do |target, sources|
+{ app => files.keys.first(3), tests => [files.keys.last] }.each do |target, sources|
   sources.each do |file|
     target.source_build_phase.add_file_reference(project.main_group.new_file(file))
   end
