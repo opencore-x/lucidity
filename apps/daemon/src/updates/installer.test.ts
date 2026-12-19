@@ -79,6 +79,23 @@ test('complete managed archive installs without npm, hooks or starting the daemo
   await assert.rejects(preparedDaemonRuntime(store, { ...artifact.release, bytes: artifact.release.bytes + 1 }), /differs/);
 }));
 
+test('managed preparation resumes a truncated runtime before extracting the verified archive', () => fixture(async ({ directory, store, pack }) => {
+  const { release } = await pack();
+  const bytes = await readFile(join(directory, 'package.tgz'));
+  const offset = Math.floor(bytes.length / 2);
+  const ranges: (string | null)[] = [];
+  const runtime = await prepareDaemonRuntime(release, store, { npmCli: '/missing/npm-cli.js', fetch: async (_, init) => {
+    assert.equal(existsSync(join(store, release.version)), false);
+    ranges.push(new Headers(init?.headers).get('Range'));
+    if (ranges.length === 1) return new Response(bytes.subarray(0, offset));
+    return new Response(bytes.subarray(offset), { status: 206,
+      headers: { 'Content-Range': `bytes ${offset}-${bytes.length - 1}/${bytes.length}` } });
+  } });
+  assert.deepEqual(ranges, [null, `bytes=${offset}-`]);
+  assert.deepEqual(await preparedDaemonRuntime(store, release), runtime);
+  assert.deepEqual((await readdir(store)).filter(name => name !== '.maintenance'), [release.version]);
+}));
+
 test('corrupt download never creates a runtime slot', () => fixture(async ({ store, pack }) => {
   const artifact = await pack();
   await assert.rejects(prepareDaemonRuntime({ ...artifact.release, runtimeArchives: { [`${process.platform}-${process.arch}`]: { ...Object.values(artifact.release.runtimeArchives!)[0]!, integrity: `sha512-${Buffer.alloc(64).toString('base64')}` } } }, store,

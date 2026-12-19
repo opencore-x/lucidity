@@ -7,7 +7,7 @@ import { promisify, isDeepStrictEqual } from 'node:util';
 import { pipeline } from 'node:stream/promises';
 import { Parser, Unpack } from 'tar';
 import { DaemonReleaseSchema, type DaemonRelease, DAEMON_UPDATE_PROTOCOL } from '@lucidity/shared';
-import { downloadDaemonRelease } from './download.js';
+import { downloadDaemonRelease, RUNTIME_DOWNLOAD_TIMEOUT_MS } from './download.js';
 import { InstallationStore, withInstallationStore, writeMetadata, owned } from './installationStore.js';
 import { relocateRuntimeLinks } from './relocateLinks.js';
 import { validateAssembledRuntime } from './assembledRuntime.js';
@@ -174,7 +174,9 @@ async function prepareRuntime(release: DaemonRelease, store: string, options: Pr
   const staging = await mkdtemp(join(root, '.prepare-'));
   const runtime = join(staging, 'runtime');
   await writeMetadata(join(staging, '.lucidity-stage.json'), { schema: 1, kind: lease.kind });
-  const signal = AbortSignal.any([AbortSignal.timeout(15 * 60_000), ...(options.signal ? [options.signal] : [])]);
+  // Leave time for extraction and validation even after a slow runtime transfer.
+  const budget = kind === 'managed' && !options.bundledRuntime ? RUNTIME_DOWNLOAD_TIMEOUT_MS + 5 * 60_000 : 15 * 60_000;
+  const signal = AbortSignal.any([AbortSignal.timeout(budget), ...(options.signal ? [options.signal] : [])]);
   try {
     await mkdir(runtime, { mode: 0o700 });
     if (options.bundledRuntime) {
