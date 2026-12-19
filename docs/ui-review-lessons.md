@@ -256,6 +256,8 @@ These grouped recovery screens are a reference for similar utility flows. They d
 
 ## Check the interaction in the actual screen
 
+After dismissing a sheet, tap the same action again without navigating away. The Deck could show “Open task” while the tap handler still saw an open sheet. The [Deck action test](../apps/mobile/hooks/useAttentionCardAction.test.ts) covers native dismissal without a separate close request, a tap during the iOS animation and Android closing without a dismissal callback.
+
 Use the production component and normal navigation in a dedicated native fixture. Put theme and connection switches on a separate preview menu so they do not change the screen's composition. The [recovery preview](../apps/mobile/scripts/recovery-preview/README.md) is a working example; it records which parts are real and which services are synthetic.
 
 For the affected flow, check both platform implementations in light and dark, then increase system text size with realistic long content. Open disclosures, scroll to the primary action, type with the native keyboard, submit, leave and reopen. Exercise the relevant loading, empty, disconnected, saving, error and accepted states. Verify the saved value and resulting action count as well as the visible text. For recovery, a rapid double tap must create one continuation and retain held follow-ups. If a platform or state was not exercised, record that limit instead of calling the whole flow verified.
