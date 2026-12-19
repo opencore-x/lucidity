@@ -31,20 +31,24 @@ $tasks = @($scheduler.GetFolder('\\').GetTasks(1) | Where-Object { $_.Path -ieq 
 $registered = $tasks.Count -eq 1
 $running = @($scheduler.GetRunningTasks(1) | Where-Object { $_.Path -ieq $taskPath }).Count -gt 0
 ${definition ? `if ($registered) {
-  $actual = ([xml]($tasks[0].Xml)).Task
-  $expected = ([xml](Get-Content -LiteralPath ${ps(definition)} -Raw)).Task
-  $owner = $tasks[0].Definition.Principal.UserId
+  # Task Scheduler can omit default settings when exporting XML. Compare
+  # effective values after parsing both definitions with the scheduler.
+  $actual = $tasks[0].Definition
+  $expected = $scheduler.NewTask(0)
+  $expected.XmlText = Get-Content -LiteralPath ${ps(definition)} -Raw
+  $owner = $actual.Principal.UserId
   if ($owner -notmatch '^S-1-') {
     $owner = ([System.Security.Principal.NTAccount]::new($owner)).Translate([System.Security.Principal.SecurityIdentifier]).Value
   }
-  $matches = $tasks[0].Definition.Actions.Count -eq 1 -and
-    $actual.Actions.Exec.Command -ceq $expected.Actions.Exec.Command -and
-    $actual.Actions.Exec.Arguments -ceq $expected.Actions.Exec.Arguments -and
-    $actual.Actions.Exec.WorkingDirectory -ceq $expected.Actions.Exec.WorkingDirectory -and
-    $owner -eq $expected.Principals.Principal.UserId -and
-    $actual.Principals.Principal.RunLevel -eq $expected.Principals.Principal.RunLevel -and
-    $actual.Principals.Principal.LogonType -eq $expected.Principals.Principal.LogonType -and
-    $actual.Settings.MultipleInstancesPolicy -eq $expected.Settings.MultipleInstancesPolicy
+  $matches = $actual.Actions.Count -eq 1 -and $expected.Actions.Count -eq 1 -and
+    $actual.Actions.Item(1).Type -eq 0 -and $expected.Actions.Item(1).Type -eq 0 -and
+    $actual.Actions.Item(1).Path -ceq $expected.Actions.Item(1).Path -and
+    $actual.Actions.Item(1).Arguments -ceq $expected.Actions.Item(1).Arguments -and
+    $actual.Actions.Item(1).WorkingDirectory -ceq $expected.Actions.Item(1).WorkingDirectory -and
+    $owner -eq $expected.Principal.UserId -and
+    $actual.Principal.RunLevel -eq $expected.Principal.RunLevel -and
+    $actual.Principal.LogonType -eq $expected.Principal.LogonType -and
+    $actual.Settings.MultipleInstances -eq $expected.Settings.MultipleInstances
   $enabled = $tasks[0].Enabled
 } else { $matches = $false; $enabled = $false }` : ''}
 ConvertTo-Json -InputObject @{ registered = [bool]$registered; running = [bool]$running${definition ? '; matches = [bool]$matches; enabled = [bool]$enabled' : ''} } -Compress

@@ -9,6 +9,7 @@ import { windowsReplacementOperations } from './windowsReplacement.js';
 import { controlledReplacement } from './replacementControl.js';
 import { windowsTaskRegistration } from './windowsTaskRegistration.js';
 import { windowsUpdateServicePlan } from './windowsService.js';
+import { windowsTaskState } from './windowsBootstrapService.js';
 import { registerUpdateService } from './registerService.js';
 import { desktopServiceRegistration } from './desktopServiceRegistration.js';
 import { privateControlFixture } from './__fixtures__/privateControlDirectory.js';
@@ -87,11 +88,15 @@ test('native Windows registers, starts, refuses running/foreign tasks and restor
       assert.deepEqual(command.args.slice(1, 3), ['/TN', `Lucidity-Updater-${sid}`]);
       command.args[2] = name;
     }
+    const powershell = join(systemRoot, 'System32/WindowsPowerShell/v1.0/powershell.exe');
     const inspect = () => desktopServiceRegistration({ platform: 'win32', home: directory, uid: 0, plan, args: [],
-      powershell: join(systemRoot, 'System32/WindowsPowerShell/v1.0/powershell.exe'), taskName: name });
+      powershell, taskName: name });
     assert.equal((await inspect()).registered, false);
     await registerUpdateService(plan);
     assert.deepEqual(await inspect(), { registered: true, start: [plan.start] });
+    const other = join(directory, 'other.xml');
+    await writeFile(other, plans[1]!.contents, 'utf16le');
+    assert.equal((await windowsTaskState(powershell, name, other)).matches, false);
     execFileSync(plan.start.command, plan.start.args, { windowsHide: true, timeout: 15_000 });
     await stopped();
     assert.equal(await readFile(marker, 'utf8'), 'previous');
