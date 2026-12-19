@@ -146,6 +146,13 @@ export async function verifyWebsite(plan, get = fetch, wait = pause) {
   throw Error('GitHub publication succeeded. Website links still need verification.');
 }
 
+export function verifyHandoff(record, plan, source, runId) {
+  assert.equal(record.target, plan.tag === tester ? tester : 'mac-only', 'Wrong packaging channel');
+  assert(Number.isSafeInteger(runId) && runId > 0 && record.runId === runId, 'Wrong prerelease run');
+  assert.deepEqual(record.source, source, 'Packaging source changed');
+  assert.deepEqual([...record.releaseIds].sort(), plan.clients.map(c => c.releaseId).sort(), 'Wrong packaged installers');
+}
+
 async function run(args) {
   const { windows, folder, notesFile, keysFile, inputs, apply } = parseArgs(args);
   const commit = command('git', ['rev-parse', 'HEAD']);
@@ -163,8 +170,11 @@ async function run(args) {
   async function guard() {
     const approval = assertRelease('desktop');
     assert.equal(approval.tree, tree);
+    const parents = command('git', ['show', '-s', '--format=%P', commit]).split(' ');
+    const record = JSON.parse(await smallFile(resolve(folder, '..', 'checked.json')));
+    verifyHandoff(record, plan, { commit, tree, parents, version, daemon }, approval.runId);
     if (approval.pr === null) assert.equal(approval.commit, commit);
-    else assert.equal(command('git', ['show', '-s', '--format=%P', commit]), approval.base + ' ' + approval.head);
+    else assert.deepEqual(parents, [approval.base, approval.head]);
     assert.equal(command('git', ['rev-parse', 'HEAD']), commit);
     const feeds = await Promise.all(['build', 'my'].map(async domain => {
       const url = 'https://api.lucidity.' + domain + '/computer-releases/catalogs/internal.json';

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { feed, tester } from './candidate.mjs';
-import { parseArgs, publish, verifyWebsite } from './publish.mjs';
+import { parseArgs, publish, verifyHandoff, verifyWebsite } from './publish.mjs';
 
 function fixture(windows = false) {
   const file = name => ({ name, size: 100, digest: 'sha256:' + name, state: 'uploaded' });
@@ -116,4 +116,16 @@ test('website check waits for caches and checks both Mac links', async () => {
   await verifyWebsite(plan, page, async () => {});
   assert.equal(count, 2);
   await assert.rejects(verifyWebsite(fixture(true).plan, page, async () => {}), /still need verification/);
+});
+
+test('native packaging completion must cover this approval, source, channel and installer set', () => {
+  const source = { commit: 'main', tree: 'tree', parents: ['base', 'head'], version: '1.2.3', daemon: '0.17.0' };
+  const plan = { tag: 'desktop-v1.2.3', clients: [{ releaseId: 'intel' }, { releaseId: 'arm' }] };
+  const record = { target: 'mac-only', source, runId: 123, releaseIds: ['arm', 'intel'] };
+  verifyHandoff(record, plan, source, 123);
+  for (const changes of [{ target: tester }, { runId: 124 }, { releaseIds: ['arm', 'arm'] },
+    { source: { ...source, daemon: '0.16.0' } }, { source: { ...source, parents: ['other'] } }])
+    assert.throws(() => verifyHandoff({ ...record, ...changes }, plan, source, 123));
+  verifyHandoff({ ...record, target: tester, releaseIds: ['win'] },
+    { tag: tester, clients: [{ releaseId: 'win' }] }, source, 123);
 });

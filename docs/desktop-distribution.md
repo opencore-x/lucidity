@@ -211,7 +211,7 @@ build record, not an authenticated signature or Store certification.
 
 ## Publish verified desktop downloads
 
-Once native acceptance passes and the signed catalog is live, run the following from the approved, clean main checkout with the shared and daemon packages built. Supply the two public assembly directories, original private installer receipts (`artifact.json`), reviewed public Markdown notes for each channel and the bootstrap public key map. Windows notes replace the tester release body, so retain the unsigned warning and historical links.
+Once native acceptance passes and the signed catalog is live, run the following from the approved, clean main checkout with the shared and daemon packages built. Use the native packaging output for each channel. Keep its private `checked.json` beside the `assets/` directory. Pin `PRERELEASE_RUN_ID` to the run used for packaging. Supply the two public `assets/` directories, original private installer receipts (`artifact.json`), reviewed public Markdown notes for each channel and the bootstrap public key map. Windows notes replace the tester release body, so retain the unsigned warning and historical links.
 
 ```sh
 node scripts/desktop-release/publish.mjs mac-only "$MAC_ASSETS" "$MAC_NOTES" "$PUBLIC_KEYS" "$ARM_RECEIPT" "$INTEL_RECEIPT"
