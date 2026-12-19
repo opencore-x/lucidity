@@ -1600,11 +1600,6 @@ button.composer-orchestration-label[aria-disabled='true'] { cursor: default; }
 .notification-stack .notice-dismiss { flex-shrink: 0; width: 22px; height: 22px; margin: -3px -3px 0 0; }
 .notification-stack .inline-notice-text { max-height: 180px; overflow-y: auto; }
 .app-update-stack { position: fixed; }
-.notification-stack > .app-update-ready { border-color: var(--accent-border); border-inline-start: 3px solid var(--accent); }
-.app-update-ready > svg { color: var(--accent); }
-.app-update-ready .inline-notice-title { font-weight: 600; }
-.app-update-ready .inline-notice-text { color: var(--muted); }
-.app-update-ready .app-update-restart { background: var(--accent-soft); border-color: var(--accent-border); }
 
 .conflict-banner {
   background: #342e23;

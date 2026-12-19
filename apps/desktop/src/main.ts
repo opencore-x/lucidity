@@ -339,8 +339,13 @@ app.whenReady().then(async () => {
       }
       if (method === 'appUpdateState') return appUpdateState();
       if (method === 'checkAppUpdate') return checkAppUpdate();
+      if (method === 'downloadAppUpdate') {
+        if (typeof input !== 'string') throw Error('Expected an update version.');
+        void desktopUpdates?.download(input);
+        return;
+      }
       if (method === 'restartForAppUpdate') {
-        if (desktopUpdates?.status.kind === 'ready') requestClose(true);
+        if (desktopUpdates?.status.kind === 'ready' || desktopUpdates?.status.kind === 'install-failed') requestClose(true);
         return;
       }
       if (method === 'windowState') return { fullscreen: window?.isFullScreen() ?? false };
@@ -562,7 +567,7 @@ app.once('will-quit', () => { if (restartForUpdate) closeServices(); });
 function finishClose() {
   clearTimeout(closeTimer);
   if (restartForUpdate) {
-    if (desktopUpdates?.status.kind !== 'ready') { cancelClose(); return; }
+    if (desktopUpdates?.status.kind !== 'ready' && desktopUpdates?.status.kind !== 'install-failed') { cancelClose(); return; }
     quitting = true;
     desktopUpdates.install();
     return;
