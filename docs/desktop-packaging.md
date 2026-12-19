@@ -44,6 +44,8 @@ Execution verifies current GitHub main and a successful [Prerelease approval](de
 
 The CLI runs dependency builds, desktop types and tests, installer tests, the disposable security fixture and OS encryption smoke. On Mac the encryption check temporarily switches to the CI test Keychain and restores the login's Keychain settings afterward. Each installer gets its own `LUCIDITY_DAEMON_SETUP_PAYLOAD`. Mac checks cover binary architecture, team signature, stapled ticket, Gatekeeper, DMG and ZIP integrity. Each unpacked app launches with an isolated signed-out profile for the renderer and IPC smoke. Use an isolated login because launching a production app can register a URL handler or contact an update feed.
 
+The Intel Mac release runs under Rosetta with `--rosetta-release`. Each launch polling loop gets 150 seconds and each bounded DevTools check gets 120 seconds. CI, native ARM and Windows keep their 45 and 15 second limits.
+
 ## Handoff
 
 The installer directories remain under `apps/desktop/release/`. The private run directory is `apps/desktop/release/native-<target>-<main>/`.

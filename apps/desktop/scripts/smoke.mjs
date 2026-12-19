@@ -3,8 +3,10 @@ import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { promises as fs } from 'node:fs';
 import path from 'node:path';
+import { smokeTimeouts } from './smoke-timeouts.mjs';
 const binary = process.argv[2], output = path.resolve(process.argv[3] ?? '.context/desktop-smoke');
-if (!binary) throw new Error('Usage: node scripts/smoke.mjs BINARY OUTPUT');
+if (!binary) throw new Error('Usage: node scripts/smoke.mjs BINARY OUTPUT [--rosetta-release]');
+const timeouts = smokeTimeouts(process.argv.slice(4));
 await fs.mkdir(output, { recursive: true });
 const directory = await fs.mkdtemp(path.join(output, 'profile-'));
 // Hidden Windows windows can render DOM/IPC but never resolve a screenshot.
@@ -13,14 +15,14 @@ delete env.ELECTRON_RUN_AS_NODE;
 const child = spawn(path.resolve(binary), ['--remote-debugging-address=127.0.0.1', '--remote-debugging-port=0'], { env, stdio: ['ignore', 'pipe', 'pipe'] });
 let log = ''; child.stdout.on('data', (data) => { log += data; }); child.stderr.on('data', (data) => { log += data; });
 let failure; child.on('error', (error) => { failure = error; });
-const bounded = async (promise, label, milliseconds = 15_000) => {
+const bounded = async (promise, label, milliseconds = timeouts.check) => {
   let timer;
   try { return await Promise.race([promise, new Promise((_, reject) => { timer = setTimeout(() => reject(new Error(`Desktop acceptance timed out: ${label}`)), milliseconds); })]); }
   finally { clearTimeout(timer); }
 };
 const pause = () => new Promise((resolve) => setTimeout(resolve, 100));
 const until = async (get) => {
-  const deadline = Date.now() + 45_000;
+  const deadline = Date.now() + timeouts.launch;
   while (Date.now() < deadline) {
     if (failure) throw failure;
     if (child.exitCode !== null) throw new Error(`Desktop exited ${child.exitCode}: ${log}`);
