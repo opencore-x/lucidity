@@ -55,6 +55,7 @@ async function fixture(navigation = false, imagePreviews = false, resume = 'cano
   let fastSupported: boolean | undefined;
   let modelCheck: ((provider: 'claude' | 'codex', finish: (error?: string, publish?: boolean, responseProvider?: 'claude' | 'codex') => void) => void) | undefined;
   let accountUsageCheck: ((query: unknown, finish: (result: unknown) => void) => void) | undefined;
+  let accountRoutes: ((finish: (conflict?: boolean) => void) => void) | undefined;
   let usageCheck: ((provider: AiUsage['provider'], finish: (usage: AiUsage) => void) => void) | undefined;
   let computer = 'host-one', holdAcceptance = false;
   let fileText = 'Shared source', runCommand = '', gitBranch = 'main';
@@ -75,7 +76,7 @@ async function fixture(navigation = false, imagePreviews = false, resume = 'cano
   let holdSteer: ((finish: (accepted: boolean) => void) => void) | undefined;
   let muteQueuePush = false;
   const presence = (readOnly = true) => ({ type: 'presence' as const, readOnly, daemonConnected: true,
-    runtime: { protocol: 1, features: ['code', ...(navigation ? ['desktop-navigation'] : []), ...(repliesAvailable ? ['message-replies'] : []), 'file-attachments', ...(imageUploadsAvailable ? ['file-upload', 'image-uploads', 'chat-attachments'] : []), 'models', ...(usageCheck ? ['usage'] : []), ...(accountUsageCheck ? ['account-usage'] : []), 'workspace-io', 'clone-repository', 'queue-control', 'queue-status', 'queue-batch', ...(queuePauseAvailable ? ['queue-pause'] : []), ...(deliverySupport ? ['durable-delivery'] : []), ...(shellSupport ? ['shell-commands', 'shell-receipts'] : []), ...(draftsAvailable ? ['queue-draft'] : []), ...(steeringAvailable ? ['steer', 'steer-unavailable-receipt'] : []), ...(imageSteeringAvailable ? ['steer-images'] : []), ...(imagePreviews ? ['image-preview'] : [])], permissions: ['coding'], defaults: { chat: 'claude' as const, code: 'claude' as const }, providers },
+    runtime: { protocol: 1, features: ['code', ...(accountRoutes ? ['provider-accounts'] : []), ...(navigation ? ['desktop-navigation'] : []), ...(repliesAvailable ? ['message-replies'] : []), 'file-attachments', ...(imageUploadsAvailable ? ['file-upload', 'image-uploads', 'chat-attachments'] : []), 'models', ...(usageCheck ? ['usage'] : []), ...(accountUsageCheck ? ['account-usage'] : []), 'workspace-io', 'clone-repository', 'queue-control', 'queue-status', 'queue-batch', ...(queuePauseAvailable ? ['queue-pause'] : []), ...(deliverySupport ? ['durable-delivery'] : []), ...(shellSupport ? ['shell-commands', 'shell-receipts'] : []), ...(draftsAvailable ? ['queue-draft'] : []), ...(steeringAvailable ? ['steer', 'steer-unavailable-receipt'] : []), ...(imageSteeringAvailable ? ['steer-images'] : []), ...(imagePreviews ? ['image-preview'] : [])], permissions: ['coding'], defaults: { chat: 'claude' as const, code: 'claude' as const }, providers },
     computer: { id: computer, name: 'Fixture host', pairedAt: new Date().toISOString(), lastSeenAt: new Date().toISOString() } });
   const broadcast = (frame: RoomFrame) => { for (const socket of wss.clients) if (socket.readyState === 1) socket.send(JSON.stringify(frame)); };
   const append = (id: string, event: RoomFrame) => {
@@ -121,6 +122,19 @@ async function fixture(navigation = false, imagePreviews = false, resume = 'cano
           uploadedMetadata.set(command.fileId, metadata);
         }
         reply({ kind: 'file-upload', receipt: { fileId: command.fileId, offset: uploadedSizes.get(command.fileId), ready: true } });
+        return;
+      }
+      if (request.kind === 'provider-accounts') {
+        accountRoutes?.((conflict = false) => reply({ kind: 'provider-accounts', accounts: {
+          revision: 1, exclusiveSupported: true, logins: [],
+          accounts: [{ id: 'current', provider: 'codex', label: 'Work', source: 'current', status: 'signed-in' }],
+          routing: { defaults: { codex: 'current', claude: 'current' },
+            rules: [{ scope: 'organization', target: 'github.com/example', provider: 'codex', accountId: 'current', exclusive: true }] },
+          workspaceRoutes: request.command.workspaces?.map((scope: { repoId: string }) => ({
+            ...scope, revision: '0', ...(scope.repoId === 'unused' ? { state: 'exclusive', accountId: 'current' }
+              : { state: conflict ? 'conflict' : 'ordinary' }),
+          })),
+        } }));
         return;
       }
       if (request.kind === 'account-usage') {
@@ -328,6 +342,7 @@ async function fixture(navigation = false, imagePreviews = false, resume = 'cano
     supportFast: (value: boolean) => { fastSupported = value; },
     onModelCheck: (check: typeof modelCheck) => { modelCheck = check; },
     onAccountUsage: (check: typeof accountUsageCheck) => { accountUsageCheck = check; broadcast(presence()); },
+    onAccountRoutes: (check: typeof accountRoutes) => { accountRoutes = check; },
     onUsageCheck: (check: typeof usageCheck) => { usageCheck = check; broadcast(presence()); },
     holdModelPreferences: (hold: typeof holdModelPreferences) => { holdModelPreferences = hold; },
     yieldControl: () => broadcast(presence(true)),
@@ -579,6 +594,31 @@ test('initial history loads visibly but refreshing saved history keeps the compo
     assert.equal(d.current().canSend, true);
     assert.equal(d.current().messages.at(-1)?.text, 'Saved answer from mobile');
     release!(); await refreshing;
+    assert.equal(d.current().canSend, true);
+  } finally { await f.close(); }
+});
+
+test('overlapping workspace updates cannot keep superseding a slow account check', async () => {
+  const f = await fixture(true);
+  const held: (() => void)[] = [];
+  try {
+    f.onAccountRoutes(finish => finish());
+    const d = f.desktop();
+    await until(() => !!d.current()?.messages.length && !d.current().exclusiveAccount);
+    f.automaticControl(); await until(() => !!d.current().canSend);
+    f.onAccountRoutes(finish => held.push(finish));
+    preloadWorkers(f, 1);
+    f.workspaceUpdate({ workers: f.workers });
+    await until(() => held.length === 1);
+    f.workers[0].resume = 'new-session';
+    f.workspaceUpdate({ workers: f.workers });
+    await new Promise(resolve => setTimeout(resolve, 100));
+    assert.equal(held.length, 1, 'a second sidebar push should share the pending read');
+    held.shift()!();
+    await until(() => held.length === 1);
+    assert.equal(d.workbench.snapshot.workspaces.find(w => w.workerId)?.exclusiveAccount?.state, 'checking');
+    held.shift()!();
+    await until(() => d.workbench.snapshot.workspaces.some(w => w.workerId && !w.exclusiveAccount));
     assert.equal(d.current().canSend, true);
   } finally { await f.close(); }
 });

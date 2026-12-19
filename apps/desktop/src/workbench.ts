@@ -75,6 +75,7 @@ export class RemoteWorkbench {
   private navigationGeneration = -1;
   private accountRoutes = new AccountRoutes();
   private routeTimer?: ReturnType<typeof setTimeout>;
+  private routeRead?: Promise<void>;
   /** What the computer last said it supports, for messages saved while it is away. */
   private knownFeatures?: string[];
   private documentUploads = new DocumentUploads(() => this.attachmentIdentity,
@@ -1019,7 +1020,7 @@ export class RemoteWorkbench {
   }
   // Coalesce newly opened worktrees and history preloads. Never poll once per row.
   private scheduleRoutes() {
-    if (!this.accountRoutes.locked || this.routeTimer || this.closed || !this.ready) return;
+    if (!this.accountRoutes.locked || this.routeRead || this.routeTimer || this.closed || !this.ready) return;
     this.routeTimer = setTimeout(() => {
       this.routeTimer = undefined;
       void this.refreshAccounts('changed');
@@ -1027,6 +1028,9 @@ export class RemoteWorkbench {
   }
   private async refreshAccounts(mode: 'reset' | 'poll' | 'changed' = 'reset') {
     if (this.closed || !this.ready || !this.knownFeatures?.includes('provider-accounts')) return;
+    // Only a reset can supersede an in-flight read. Recheck the latest targets
+    // when it finishes so repeated workspace pushes cannot starve the composer.
+    if (mode !== 'reset' && this.routeRead) return;
     clearTimeout(this.routeTimer);
     this.routeTimer = undefined;
     const routes = this.accountRoutes;
@@ -1036,8 +1040,11 @@ export class RemoteWorkbench {
       if (result.kind !== 'provider-accounts') throw Error('Could not read account routes.');
       return result.accounts;
     }, mode);
+    this.routeRead = reading;
     if (mode === 'reset') this.publish();
     await reading;
+    if (this.routeRead !== reading) return;
+    this.routeRead = undefined;
     if (this.closed || !this.ready || routes !== this.accountRoutes) return;
     if (routes.locked && [...this.entries.values()].some(entry => this.exclusive(entry)?.state === 'checking'))
       this.scheduleRoutes();
