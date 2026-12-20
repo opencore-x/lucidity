@@ -174,9 +174,12 @@ test('orchestration mode scopes automatic delegation and leaves explicit lifecyc
       if (name === 'send_agent_message' && orchestrationMode === 'direct') continue;
       const description = tool(name)!.description!;
       if (orchestrationMode === 'orchestrator') {
-        assert.match(description, /automatically .*independent, authorized work in the same repository/);
+        assert.match(description, /automatically .*authorized independent work or long-running jobs in the same repository/);
         assert.match(description, /owner overrides and normal safeguards/);
-      } else assert.match(description, /the user asks/);
+      } else {
+        assert.match(description, /the user asks/);
+        assert.doesNotMatch(description, /long-running jobs/);
+      }
     }
   }
 });
