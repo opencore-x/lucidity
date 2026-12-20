@@ -1400,18 +1400,30 @@ test('the active role follows a resumed session without adding a turn ID to its 
     };
     const first = await turn('orchestrator');
     assert.match(first.prompt, /"do it here" overrides delegation/);
+    assert.match(first.prompt, /Automatically delegate long-running jobs even when there is only one task/);
+    assert.match(first.prompt, /exact revision, target, existing runner, limits and approvals/);
+    assert.match(first.prompt, /run ID or log location/);
+    assert.match(first.prompt, /no new permission to publish or deploy/);
+    assert.match(first.prompt, /end this turn without waiting or polling/);
+    assert.match(first.prompt, /Resume on the linked reply and verify/);
     assert.match(first.prompt, /checkpoint_worker/);
     assert.match(first.prompt, /taskId and projectId in send_agent_message\.context/);
     const direct = await turn('direct');
     assert.match(direct.prompt, /Direct Agent mode/);
-    assert.doesNotMatch(direct.prompt, /Delegate UI|checkpoint_worker/);
+    assert.doesNotMatch(direct.prompt, /Delegate UI|checkpoint_worker|long-running jobs/);
     const again = await turn('direct');
     assert.equal(again.config, direct.config);
     assert.doesNotMatch(again.prompt, /Direct Agent mode/);
     const worker = await turn('worker');
     assert.match(worker.prompt, /Report material decisions, blockers/);
-    assert.doesNotMatch(worker.prompt, /Delegate UI|checkpoint_worker/);
-    assert.match((await turn('orchestrator')).prompt, /Orchestrator mode/);
+    assert.doesNotMatch(worker.prompt, /Delegate UI|checkpoint_worker|long-running jobs/);
+    mkdirSync(join(repo, '.lucidity'));
+    writeFileSync(join(repo, '.lucidity', 'orchestration.md'), '# Local guidance');
+    const restored = await turn('orchestrator');
+    assert.match(restored.prompt, /Orchestrator mode/);
+    assert.match(restored.prompt, /long-running jobs/);
+    assert.match(restored.prompt, /\.lucidity\/orchestration\.md/);
+    assert.doesNotMatch(restored.prompt, /Working with other Lucidity agents/);
   } finally { rmSync(repo, { recursive: true, force: true }); rmSync(baseDir, { recursive: true, force: true }); }
 });
 
