@@ -6,6 +6,68 @@ Mac 0.3.0 shipped with the daemon payload (518 MB DMG, release IDs ending in `-s
 
 `package:installer` now refuses to build a distribution or `--windows-tester` installer without `LUCIDITY_DAEMON_SETUP_PAYLOAD`; only a plain `--unsigned-test` build may omit it. `release:assemble` refuses any receipt without `daemonSetupSha256`, for stable, Mac-only and tester assembly. Prepare the payload as described in [Assemble the desktop setup payload](daemon-updates.md#assemble-the-desktop-setup-payload), sign it on Mac first, and enroll the resulting release IDs in the daemon catalog before publishing. The payload's daemon version must be one the published catalog lists.
 
+## Test a fresh Mac setup before publishing
+
+On 19 December 2026 the first Intel preview passed notarization but setup
+exited before opening a session. Under Rosetta the signed x64 Node 22.17.0
+crashed in V8's `SetPermissions` even with `node -p process.arch`. Both Mac
+targets used only the JIT entitlement. For this Intel Node binary, setting both
+`com.apple.security.cs.allow-jit` and
+`com.apple.security.cs.allow-unsigned-executable-memory` to true in the
+`entitlements.node` plist let setup start. Keep this exception scoped to
+Intel Node. Leave the app and other helpers unchanged. Recheck both architectures
+when changing Node or the signing inputs.
+
+Before packing, run `"$SIGNED_PAYLOAD/node" -p 'process.arch + " " + process.version'`
+on the signed payload for each target. Expect `x64` on Intel and `arm64` on Apple
+Silicon. A failure here means fixing the signing input and rebuilding the
+payload before sealing it. Never patch an installed app.
+
+Then test the actual packaged resources. Desktop 0.5.5 also had a separate
+failure on a clean computer. Setup launched the daemon entry point, which
+already needed a pairing. The desktop must start `lucidity/bin/lucidity.js
+updates setup CONFIG --app`. An existing profile can hide that mistake.
+
+From the matching checkout's `apps/desktop`, set `APP` to the absolute path
+of the candidate `Lucidity Build.app`. Run this with the workspace dependencies
+installed and shared built. It uses a temporary home, reads only the local
+setup state and closes the session before pairing or starting a service.
+
+```sh
+(
+  set -eu
+  export PAYLOAD="${APP:?Set APP to the candidate .app}/Contents/Resources/daemon-setup"
+  test -f "$PAYLOAD/runtime.tgz"
+  test_home=$(mktemp -d /private/tmp/lucidity-setup.XXXXXXXX)
+  trap 'rm -rf "$test_home"' EXIT
+  HOME="$test_home" node --import tsx --input-type=module <<'JS'
+import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
+import setup from './src/daemonSetup.ts'
+const { HOME, PAYLOAD } = process.env
+const { platform } = JSON.parse(readFileSync(PAYLOAD + '/manifest.json', 'utf8'))
+assert.match(platform, /^darwin-(arm64|x64)$/)
+const installer = new setup.DesktopDaemonSetup({
+  payload: PAYLOAD, target: platform, apiUrl: 'https://api.lucidity.build',
+  retained: HOME + '/retained', managed: HOME + '/managed',
+  view: () => ({ auth: 'signed-out', connected: false, presence: null }),
+})
+await installer.withSession(async call => {
+  assert.equal((await call('state')).existing, false)
+  console.log('Fresh setup opened on', platform)
+})
+JS
+)
+```
+
+Record the commit, setup manifest digest, host architecture and result.
+This check passed on the Apple Silicon Mac mini under Rosetta with desktop
+`0e7d38b1`, daemon 0.17.0 and setup manifest SHA-256
+`a2a02015636c443cd47741d49b276e0be10a6558d9f519706714276cbbe99ace`.
+Physical Intel, authenticated pairing and background startup need separate
+checks. Private Intel previews may skip notarization. Public Mac builds
+still require signing, notarization and release approval.
+
 ## Current bundled Mac checkpoint, 26 November 2026
 
 The Apple Silicon candidate from `68f89eaa` includes the complete daemon payload
