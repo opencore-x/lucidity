@@ -81,7 +81,7 @@ const bundle =
 const binary =
   process.platform === 'darwin'
     ? path.join(bundle, 'Contents/MacOS', config.mac.executableName)
-    : path.join(bundle, 'Lucidity Security Fixture.exe');
+    : path.join(bundle, `${config.executableName}.exe`);
 const resources = path.join(
   bundle,
   process.platform === 'darwin' ? 'Contents/Resources' : 'resources',

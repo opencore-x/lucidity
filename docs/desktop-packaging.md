@@ -24,6 +24,10 @@ Save a JSON file outside the checkout. Replace the placeholders below with the f
 
 Use the same daemon release and bootstrap trust across targets. Each manifest must point to `https://api.lucidity.build` and the internal feed at `https://api.lucidity.my/computer-releases/catalogs/internal.json`. The operator must establish the provenance of the reviewed hashes and runtime archives. Compare the release declaration and trusted keys across machines before handoff.
 
+## Windows security fixture
+
+During 0.5.6 packaging the security check looked for `Lucidity Security Fixture.exe` and stopped before testing the binary. Electron Builder uses the configured executable name even when the fixture overrides the product name. Keep the test pointed at that executable and run the disposable fixture in Windows package acceptance. A successful smoke test of the regular app alone does not exercise tampered or missing archives.
+
 ## Preview and execute
 
 From the repository root, preview on the target host first.

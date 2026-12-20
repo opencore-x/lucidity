@@ -1,3 +1,4 @@
+import { windowsProduct } from './installer-config.mjs';
 export function validateStoreIdentity(value) {
   const fields = ['identityName', 'publisher', 'publisherDisplayName', 'packageVersion'];
   if (!value || Object.keys(value).sort().join() !== fields.sort().join()
@@ -17,7 +18,7 @@ export function validateStoreIdentity(value) {
 export function storePackageConfig({ identity, application, resources, output, electronVersion }) {
   identity = validateStoreIdentity(identity);
   return {
-    appId: 'com.opencore.lucidity.code', productName: 'Lucidity', executableName: 'Lucidity Code', electronVersion,
+    appId: 'com.opencore.lucidity.code', productName: windowsProduct, executableName: windowsProduct, electronVersion,
     directories: { app: application, buildResources: resources, output },
     // The input is an already-audited unpacked candidate. No rebuild, signing,
     // update metadata or publication is performed by this conversion.
@@ -25,7 +26,7 @@ export function storePackageConfig({ identity, application, resources, output, e
     artifactName: `Lucidity-Store-${identity.packageVersion}-\${arch}.appx`,
     win: { target: 'appx', signExecutable: false, signAndEditExecutable: false },
     appx: { identityName: identity.identityName, publisher: identity.publisher,
-      publisherDisplayName: identity.publisherDisplayName, applicationId: 'Lucidity', displayName: 'Lucidity Build',
+      publisherDisplayName: identity.publisherDisplayName, applicationId: 'Lucidity', displayName: windowsProduct,
       setBuildNumber: false, electronUpdaterAware: false, backgroundColor: 'transparent',
       minVersion: '10.0.19041.0', maxVersionTested: '10.0.19045.0', languages: ['en-US'],
       capabilities: ['internetClient', 'runFullTrust'] },

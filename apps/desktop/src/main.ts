@@ -51,7 +51,7 @@ const packageName = app.isPackaged
   ? JSON.parse(readFileSync(path.join(app.getAppPath(), 'package.json'), 'utf8')).name
   : undefined;
 const identity = applicationIdentity(app.isPackaged, app.getName(), packageName);
-app.setName(identity.name);
+app.setName(process.platform === 'win32' ? desktopDisplayName : identity.name);
 if (process.env.LUCIDITY_CODE_DATA)
   app.setPath('userData', path.resolve(process.env.LUCIDITY_CODE_DATA));
 else

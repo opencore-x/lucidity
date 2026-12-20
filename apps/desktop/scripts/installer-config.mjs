@@ -4,6 +4,9 @@ export const RELEASE_DOWNLOADS = 'https://github.com/opencore-x/lucidity-release
 
 export const WINDOWS_TESTER_DOWNLOADS = 'https://github.com/opencore-x/lucidity-releases/releases/download/windows-tester/';
 
+export const windowsProduct = 'Lucidity Build';
+export const windowsTesterProduct = 'Lucidity Build (Tester)';
+
 export function installerConfig({ desktop, application, output, electronVersion, platform, arch, unsignedTest = false, windowsTester = false, publisher, feed = windowsTester ? WINDOWS_TESTER_DOWNLOADS : RELEASE_DOWNLOADS }) {
   if (!['darwin', 'win32'].includes(platform) || !['arm64', 'x64'].includes(arch)) throw Error('Unsupported installer target');
   if (windowsTester && (!unsignedTest || platform !== 'win32' || arch !== 'x64' || feed !== WINDOWS_TESTER_DOWNLOADS))
@@ -13,15 +16,16 @@ export function installerConfig({ desktop, application, output, electronVersion,
     throw Error('The update feed must be HTTPS without credentials, query or fragment');
   if (!unsignedTest && feed !== RELEASE_DOWNLOADS) throw Error('Distribution builds must use the release repository');
   if (platform === 'win32' && !unsignedTest && !publisher?.trim()) throw Error('Set LUCIDITY_WINDOWS_PUBLISHER or use --unsigned-test for local acceptance');
+  // NSIS may match running apps by filename. Never share one across channels.
+  const windowsName = windowsTester ? windowsTesterProduct : windowsProduct;
   const channel = `${windowsTester ? "tester" : "stable"}-${platform}-${arch}`;
   return {
     appId: windowsTester ? 'com.opencore.lucidity.code.tester' : 'com.opencore.lucidity.code',
-    productName: 'Lucidity', electronVersion,
+    productName: platform === 'win32' ? windowsName : 'Lucidity', electronVersion,
     // Mac: written to CFBundleURLTypes. Windows NSIS ignores this; the app
     // registers the scheme itself at startup. Must match DESKTOP_LINK_SCHEME.
     protocols: [{ name: 'Lucidity Build', schemes: ['lucidity-build'] }],
-    // NSIS can fall back to matching running Windows apps by executable name.
-    executableName: windowsTester ? 'Lucidity Build' : 'Lucidity Code',
+    executableName: platform === 'win32' ? windowsName : 'Lucidity Code',
     directories: { app: application, output },
     files: ['dist/**/*', 'dist-main/**/*', 'assets/**/*', 'build.json', 'package.json', 'LICENSE', '!**/*.map', '!**/node_modules/**'],
     // All dependencies are bundled by Vite/esbuild. This hook tells the pinned
@@ -49,8 +53,8 @@ export function installerConfig({ desktop, application, output, electronVersion,
     },
     nsis: { oneClick: true, perMachine: false, allowElevation: false, deleteAppDataOnUninstall: false,
       // These filenames share a directory even though the channels have separate app IDs.
-      shortcutName: windowsTester ? 'Lucidity Build (Tester)' : 'Lucidity Build',
-      uninstallDisplayName: windowsTester ? 'Lucidity Build (Tester)' : 'Lucidity Build' },
+      shortcutName: windowsName,
+      uninstallDisplayName: windowsName },
     mac: {
       target: ['dmg', 'zip'], icon: path.join(desktop, 'assets/icon.icns'),
       category: 'public.app-category.developer-tools', hardenedRuntime: true,
