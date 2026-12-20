@@ -195,9 +195,41 @@ async function mount(t: TestContext, { nativeSelection = true, wide = false, key
   const setVoice = (open: boolean) => act(() => view.update(<codeTaskLinks.CodeTaskLinkContext.Provider value={openTask}>
     <exports.ChatSurface {...props} voice={{ ...voice, open }} />
   </codeTaskLinks.CodeTaskLinkContext.Provider>));
+  const updateReply = (text: string, keyboard: boolean) => act(() => {
+    keyboardUp = keyboard;
+    view.update(<codeTaskLinks.CodeTaskLinkContext.Provider value={openTask}>
+      <exports.ChatSurface {...props} messages={[...props.messages,
+        { id: 'reply', role: 'lucid', state: 'streaming', text, requestId: 'run' }]} />
+    </codeTaskLinks.CodeTaskLinkContext.Provider>);
+  });
   return { view, modifiers, openTask, scrollView, transcript, draft, queue, hidden, controlsHidden, measureQueue, bottomReserve,
-    scroll, press, jumpButton, measureFabs, sessionControls, flushFocus, setVoice, select, focus, closeVoice, unmount };
+    scroll, press, jumpButton, measureFabs, sessionControls, flushFocus, setVoice, updateReply, select, focus, closeVoice, unmount };
 }
+
+test('iPhone Code accepts the inset width before a hosted row can widen the chat during streaming', async t => {
+  const f = await mount(t);
+  const scroll = f.scrollView();
+  const draft = f.draft();
+  const controls = f.sessionControls();
+  await f.scroll('interacting', 500);
+  await f.scroll('idle', 500);
+  for (const keyboard of [true, false]) {
+    await f.updateReply(keyboard ? 'Checking' : 'Checking the layout', keyboard);
+    assert.ok(f.transcript().findAll(isHost('RNHostView')).some(row => row.props.matchContents));
+    // SwiftUI must accept the width *inside* the insets even when a hosted row reports
+    // the whole scene width. A centered frame would still shift narrower rows to the left.
+    const [frame, padding, targets] = f.modifiers(f.transcript());
+    assert.deepEqual(frame, { name: 'frame', value: { minWidth: 0, maxWidth: Infinity, alignment: 'leading' } });
+    assert.equal(padding.name, 'padding');
+    assert.equal((padding.value as { horizontal: number }).horizontal, 16);
+    assert.equal(targets.name, 'scrollTargetLayout');
+    assert.equal(f.scrollView(), scroll);
+    assert.equal(f.draft(), draft);
+    assert.equal(f.draft().props.text, 'Keep this draft');
+    assert.equal(f.sessionControls(), controls);
+    assert.equal(f.queue().props.maxHeight, keyboard ? 100 : 180);
+  }
+});
 
 test('linked report cards appear above the single live orb in selectable and ordinary iPhone Code', async t => {
   const messages: Props['messages'] = [

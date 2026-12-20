@@ -1482,7 +1482,10 @@ export function ChatSurface({
             spacing={12}
             alignment="leading"
             modifiers={[
-              frame({ maxWidth: Infinity }),
+              // A matchContents row can report the whole scene width on return. Accept the
+              // inset proposal even then, or the extra 32pt widens the composer and FABs too.
+              // Keep narrower rows at the leading edge of that proposal.
+              iPhoneCode ? frame({ minWidth: 0, maxWidth: Infinity, alignment: 'leading' }) : frame({ maxWidth: Infinity }),
               padding({ horizontal: TRANSCRIPT_INSET + gutter, top: topInset + 16 }),
               scrollTargetLayout(),
               onGeometryChange(() => onReady?.()),
