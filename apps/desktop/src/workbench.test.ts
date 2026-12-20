@@ -33,6 +33,7 @@ async function fixture(navigation = false, imagePreviews = false, resume = 'cano
   const address = wss.address(); if (!address || typeof address === 'string') throw new Error('No TCP port');
   const port = address.port;
   const requests: RoomFrame[] = [], runs = new Map<string, WorkspaceRun>();
+  const workerHistory = new Map<string, WorkspaceRun[]>();
   const requestDigests = new Map<string, string>();
   const preferences = new Map<string, WorkspaceModelPreferences>();
   const shellCommands: ShellCommand[] = [];
@@ -184,7 +185,8 @@ async function fixture(navigation = false, imagePreviews = false, resume = 'cano
         else if (command.action === 'history') {
           if (failUnusedHistory && command.repoId === 'unused') { reply({ type: 'error', message: 'History unavailable' }); return; }
           if (navigation && command.open) openedCheckouts.add(command.repoId);
-          const snapshot = structuredClone({ workers, runs: command.repoId === 'repo' && !command.workerId ? [...runs.values()] : [], ...(!command.workerId ? { checkout: { repoId: command.repoId, conversationId: `checkout:${command.repoId}`, revision: '0', ...(command.repoId === 'repo' ? { resume } : {}) } } : {}) });
+          const history = command.workerId ? workerHistory.get(command.workerId) ?? [] : command.repoId === 'repo' ? [...runs.values()] : [];
+          const snapshot = structuredClone({ workers, runs: history, ...(!command.workerId ? { checkout: { repoId: command.repoId, conversationId: `checkout:${command.repoId}`, revision: '0', ...(command.repoId === 'repo' ? { resume } : {}) } } : {}) });
           const release = (error?: string) => error ? reply({ type: 'error', message: error }) : reply({ kind: 'workspaces', snapshot });
           if (historyHandler) historyHandler(command, release);
           else if (holdHistory) { const hold = holdHistory; holdHistory = undefined; hold(release); } else release();
@@ -318,7 +320,8 @@ async function fixture(navigation = false, imagePreviews = false, resume = 'cano
     clients.push(client); workbenches.push(workbench); client.start();
     return { client, workbench, events, connection: connection as WorkbenchConnection, setAccount(value: string) { account = value; workbench.reconcile(); }, setWorkReady(value: boolean) { workReady = value; workbench.reconcile(); }, current: () => workbench.snapshot.workspaces[0]! };
   }
-  return { desktop, requests, runs, append, accept, initial, workers, shellCommands,
+  return { desktop, requests, runs, append, accept, initial, workers, workerHistory, shellCommands,
+    turnFrame: (frame: RoomFrame) => broadcast(frame),
     setRoles(value: WorkspaceSnapshot['orchestration']) { orchestration = value; },
     setGitBranch: (branch: string) => { gitBranch = branch; },
     automaticControl: () => broadcast({ ...presence(false), automaticControl: 1, controlRevision: 1, deviceId: 'desktop', controllerId: 'phone' }),
@@ -407,6 +410,47 @@ test('orchestration keeps Main and worker names, binds children to this computer
       orchestration: [{ repoId, mode: 'direct' }, { repoId, workerId, mode: 'direct' }] });
     await until(() => view().find(item => item.workerId === workerId)?.orchestrationMode === 'direct');
     assert.equal(view().find(item => item.workerId === workerId)?.orchestratorWorkspaceId, undefined);
+  } finally { await f.close(); }
+});
+
+test('a reused Direct worktree groups only during its own scoped orchestrator turn', async () => {
+  const f = await fixture(true);
+  try {
+    preloadWorkers(f, 3);
+    const repoId = 'repo', parent = preloadId(0), reused = preloadId(1), question = preloadId(2);
+    const roles = (mode: 'direct' | 'orchestrator'): WorkspaceSnapshot['orchestration'] => [
+      { repoId, workerId: parent, mode }, { repoId, workerId: reused, mode: 'direct' }, { repoId, workerId: question, mode: 'direct' },
+    ];
+    f.setRoles(roles('orchestrator'));
+    const sourceConversationId = JSON.stringify(['code', repoId, parent]);
+    const run = (workerId: string, message: string, outcome?: string): WorkspaceRun => {
+      const requestId = uuidv7();
+      const packet = { version: 1, requestId, source: { repoId, conversationId: sourceConversationId },
+        target: { repoId, conversationId: JSON.stringify(['code', repoId, workerId]), revision: '0' },
+        message, context: outcome ? { outcome } : undefined };
+      return { requestId, prompt: 'Agent message\n' + JSON.stringify(packet), terminated: false,
+        agentHandoff: { sender: 'Old name', sourceConversationId, message },
+        frames: [{ seq: 1, type: 'queue_state', state: 'running' }] };
+    };
+    const assignment = run(reused, 'Check the installer.', 'Verify Windows setup');
+    f.workerHistory.set(reused, [{ requestId: uuidv7(), prompt: 'Earlier manual work', frames: [], terminated: true }, assignment]);
+    f.workerHistory.set(question, [run(question, 'What is the status?')]);
+    const d = f.desktop();
+    const row = (id: string) => d.workbench.snapshot.workspaces.find(w => w.workerId === id);
+    await until(() => !!row(reused)?.hasActiveTurn && !!row(question)?.hasActiveTurn);
+    assert.equal(row(reused)?.assignedByWorkspaceId, row(parent)!.id);
+    assert.equal(row(reused)?.orchestrationMode, 'direct');
+    assert.equal(row(reused)?.orchestratorWorkspaceId, undefined);
+    assert.equal(row(question)?.assignedByWorkspaceId, undefined);
+    f.workspaceUpdate({ workers: f.workers, orchestration: roles('direct') });
+    await until(() => row(parent)?.orchestrationMode === 'direct');
+    assert.equal(row(reused)?.assignedByWorkspaceId, undefined);
+    f.workspaceUpdate({ workers: f.workers, orchestration: roles('orchestrator') });
+    await until(() => !!row(reused)?.assignedByWorkspaceId);
+    f.turnFrame({ requestId: assignment.requestId, seq: 2, type: 'done', text: 'Checked' });
+    await until(() => row(reused)?.hasActiveTurn === false);
+    assert.equal(row(reused)?.assignedByWorkspaceId, undefined);
+    assert.equal(row(reused)?.orchestrationMode, 'direct');
   } finally { await f.close(); }
 });
 

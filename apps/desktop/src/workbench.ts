@@ -15,6 +15,7 @@ import { RoomRequestError, RoomRequestTimeoutError, type RoomClient, type RoomCl
 import { MemoryDeliveryStore, type DeliveryStore, type Delivery, type StoredDelivery, type ShellDelivery, isShellDelivery } from './deliveryStore.js';
 import { compareConversationRuns, conversationView, createConversationProjector, insertConversationOverlays, mergeHistoryOrder, mergeRun, type ConversationRun } from './conversation.js';
 import { ArchiveDoctor } from './archiveDoctor.js';
+import { assignmentSource } from './agentHandoff.js';
 import { RecoveryRead } from './recoveryRead.js';
 import { ImageUploads } from './imageUploads.js';
 import { AttachmentConnectionError } from './attachmentUpload.js';
@@ -222,6 +223,16 @@ export class RemoteWorkbench {
       !entry.changingMode && !this.sending.has(entry) && !this.archiving.has(entry) &&
       !hasDelivery && !view.activeId && !view.queue.length;
   }
+  private activeAssignment(entry: Conversation, activeId?: string) {
+    const role = entry.orchestration;
+    if (!activeId || role?.mode !== 'direct' || !role.workerId) return;
+    const run = entry.runs.get(activeId);
+    const source = run && assignmentSource(run, role.repoId, role.workerId);
+    if (!source) return;
+    const id = this.workspaceId(source.repoId, source.workerId);
+    const parent = this.entries.get(id)?.orchestration;
+    return parent?.mode === 'orchestrator' && !parent.pending ? id : undefined;
+  }
   get snapshot(): Snapshot {
     const approvals: Snapshot['approvals'] = [];
     const connection = this.connection.view;
@@ -243,6 +254,7 @@ export class RemoteWorkbench {
         ...(account?.id && entry.workspace.provider !== provider ? { model: '', effort: 'auto' } : {}),
         orchestrationMode: role?.mode, orchestrationPending: role?.pending,
         orchestratorWorkspaceId: role?.mode === 'worker' ? this.workspaceId(role.repoId, role.parentWorkerId) : undefined,
+        assignedByWorkspaceId: this.activeAssignment(entry, view.activeId),
         canChangeOrchestration: this.canChangeOrchestration(entry, view, hasDelivery),
         completedTurnId: hasDelivery || this.sending.has(entry) ? undefined : view.completedTurnId,
         mcpScope: this.mcpKey(entry), mcp: this.mcp.get(this.mcpKey(entry)),

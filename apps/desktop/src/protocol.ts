@@ -109,6 +109,8 @@ export interface Workspace {
   orchestrationMode?: 'orchestrator' | 'direct' | 'worker';
   orchestrationPending?: boolean;
   orchestratorWorkspaceId?: string;
+  /** Temporary sidebar grouping only. The worktree remains a Direct Agent. */
+  assignedByWorkspaceId?: string;
   canChangeOrchestration?: boolean;
   mcpScope?: string;
   mcp?: import('./mcpInventory.js').McpInventoryState;

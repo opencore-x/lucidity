@@ -120,9 +120,12 @@ export function RepositorySidebar({ workspaces, restoring, offline, selected, co
         const children = new Map<string, string[]>();
         for (const itemId of orderedIds([...items].sort((a, b) => Number(a.isolated) - Number(b.isolated)).map(item => item.id), worktreeOrder[id])) {
           const item = byId.get(itemId)!;
-          const parent = item.orchestratorWorkspaceId && byId.get(item.orchestratorWorkspaceId);
-          if (item.isolated && item.orchestrationMode === 'worker' && parent &&
-            parent.id !== itemId && parent.orchestrationMode !== 'worker' && motion.get(parent.id) !== 'exit') {
+          const worker = item.orchestrationMode === 'worker';
+          const parentId = worker ? item.orchestratorWorkspaceId : item.assignedByWorkspaceId;
+          const parent = parentId && byId.get(parentId);
+          if (item.isolated && parent && parent.id !== itemId && motion.get(parent.id) !== 'exit' &&
+            (worker ? parent.orchestrationMode !== 'worker' && !parent.assignedByWorkspaceId :
+              item.orchestrationMode === 'direct' && parent.orchestrationMode === 'orchestrator' && !parent.orchestrationPending)) {
             children.set(parent.id, [...(children.get(parent.id) ?? []), itemId]);
           } else rootIds.push(itemId);
         }
@@ -130,8 +133,8 @@ export function RepositorySidebar({ workspaces, restoring, offline, selected, co
         const displayRows = roots.flatMap(rootId => {
           const scope = JSON.stringify([id, rootId]);
           const workers = reorder.order(scope, children.get(rootId) ?? []);
-          return [{ itemId: rootId, scope: id, siblings: roots, delegated: false },
-            ...workers.map(itemId => ({ itemId, scope, siblings: workers, delegated: true }))];
+          return [{ itemId: rootId, scope: id, siblings: roots, parent: undefined },
+            ...workers.map(itemId => ({ itemId, scope, siblings: workers, parent: byId.get(rootId) }))];
         });
         const statusSummary = !expanded ? items.filter(item => item.status !== 'idle')
           .map(item => `${worktreeName(item)}: ${sidebarStatus(item)}`).join('; ') : '';
@@ -171,18 +174,19 @@ export function RepositorySidebar({ workspaces, restoring, offline, selected, co
               onClick={() => onRequests(main.repoId!)}><Inbox size={15} />{requestCount > 0 && <span aria-hidden="true">{requestCount > 99 ? '99+' : requestCount}</span>}</button>}
           </div>
           {expanded && <div className="repository-worktrees">
-            {displayRows.map(({ itemId, scope, siblings, delegated }) => {
+            {displayRows.map(({ itemId, scope, siblings, parent }) => {
               const item = byId.get(itemId)!;
               const receipt = workspaceReviewReceipt(item);
               const readyForReview = !!receipt && receipt !== reviewedWorktreeRuns[item.id] && !archiving.has(item.id);
               const status = readyForReview ? 'Ready to review' : sidebarStatus(item);
               const orchestrator = item.orchestrationMode === 'orchestrator' && !item.orchestrationPending;
-              const role = orchestrator ? 'Orchestrator' : delegated ? `Worker for ${worktreeName(byId.get(item.orchestratorWorkspaceId!)!)}` : '';
+              const role = orchestrator ? 'Orchestrator' : parent ?
+                `${item.orchestrationMode === 'worker' ? 'Worker for' : 'Assigned by'} ${worktreeName(parent)}` : '';
               const account = item.exclusiveAccount;
               const rowLock = mixed && account && (account.label ? `${account.label} · Codex only`
                 : account.state === 'conflict' ? 'Account conflict' : 'Account verification required');
               const orderProps = reorder.props(scope, item.id, siblings, worktreeName(item));
-              return <div key={item.id} className={`workspace-motion ${motion.get(item.id) ? `workspace-${motion.get(item.id)}` : ''}${delegated ? ' workspace-delegated' : ''}`}
+              return <div key={item.id} className={`workspace-motion ${motion.get(item.id) ? `workspace-${motion.get(item.id)}` : ''}${parent ? ' workspace-delegated' : ''}`}
                 {...reorder.containerProps(scope, item.id, siblings)}
                 inert={motion.get(item.id) === 'exit'} aria-hidden={motion.get(item.id) === 'exit' ? true : undefined}>
               <div className={`workspace-row ${item.id === selected ? 'selected' : ''} ${workspaceNeedsAttention(item) ? 'has-status' : ''} ${archiving.has(item.id) ? 'is-archiving' : ''}`} aria-busy={archiving.has(item.id)}
