@@ -1,3 +1,4 @@
+import { windowsProduct } from './installer-config.mjs';
 /** Reproducible local artifacts. Signing, notarization and publication are separate release steps. */
 import { execFileSync } from 'node:child_process';
 import { createRequire } from 'node:module';
@@ -43,14 +44,14 @@ try {
       { env: { ...process.env, LUCIDITY_ARCHIVE: archive, LUCIDITY_UNPACK: unpacked } });
     else run('unzip', ['-q', archive, '-d', unpacked]);
   }
-  const bundle = target === 'darwin' ? path.join(staging, 'Lucidity Code.app') : path.join(staging, 'Lucidity Code');
+  const bundle = target === 'darwin' ? path.join(staging, 'Lucidity Code.app') : path.join(staging, windowsProduct);
   await fs.rename(target === 'darwin' ? path.join(unpacked, 'Electron.app') : unpacked, bundle);
   const resources = path.join(bundle, target === 'darwin' ? 'Contents/Resources' : 'resources');
   await fs.rm(path.join(resources, 'default_app.asar'), { force: true });
   const application = path.join(resources, 'app'); await fs.mkdir(application, { recursive: true });
   for (const folder of ['dist', 'dist-main', 'assets']) await fs.cp(path.join(desktop, folder), path.join(application, folder), { recursive: true });
   await fs.copyFile(path.join(desktop, 'LICENSE'), path.join(application, 'LICENSE'));
-  await fs.writeFile(path.join(application, 'package.json'), JSON.stringify({ name: 'lucidity-code', productName: 'Lucidity', version: manifest.version, main: 'dist-main/main.cjs', license: manifest.license }, null, 2));
+  await fs.writeFile(path.join(application, 'package.json'), JSON.stringify({ name: 'lucidity-code', productName: target === 'win32' ? windowsProduct : 'Lucidity', version: manifest.version, main: 'dist-main/main.cjs', license: manifest.license }, null, 2));
   const metadata = { releaseId, platform, arch, version: manifest.version, electronVersion, commit, tree, protocols: [1], signing: 'local-only' };
   await fs.writeFile(path.join(application, 'build.json'), JSON.stringify(metadata, null, 2));
   if (target === 'darwin') {
@@ -63,7 +64,7 @@ try {
     run('/usr/bin/codesign', ['--force', '--deep', '--sign', '-', bundle]);
     run('/usr/bin/codesign', ['--verify', '--deep', '--strict', bundle]);
   } else {
-    const executable = path.join(bundle, 'Lucidity Code.exe');
+    const executable = path.join(bundle, `${windowsProduct}.exe`);
     await fs.rename(path.join(bundle, 'electron.exe'), executable);
     await setWindowsIcon(executable, path.join(desktop, 'assets/icon.ico'));
   }

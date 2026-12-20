@@ -40,7 +40,7 @@ jobs:
           if [ "$RUNNER_OS" = "macOS" ]; then
             binary=$(find apps/desktop/release -path '*/Lucidity Code.app/Contents/MacOS/Electron' -type f -print -quit)
           else
-            binary=$(find apps/desktop/release -name 'Lucidity Code.exe' -type f -print -quit)
+            binary=$(find apps/desktop/release -name 'Lucidity Build.exe' -type f -print -quit)
           fi
           node apps/desktop/scripts/smoke.mjs "$binary" .context/desktop-acceptance
       - name: Verify OS credential encryption
@@ -51,6 +51,10 @@ jobs:
           else
             pnpm --filter @lucidity/desktop exec electron scripts/encryption-smoke.cjs
           fi
+      - name: Check the Windows Store package verifier
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: ./apps/desktop/scripts/verify-store-package.test.ps1
       - name: Exercise Windows installer security on the disposable app
         if: runner.os == 'Windows'
         run: node apps/desktop/scripts/installer-security-check.mjs .context/windows-installer-security

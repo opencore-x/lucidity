@@ -3,7 +3,7 @@ import { mkdirSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { isDeepStrictEqual } from 'node:util';
-import { requireNotarizationCredentials } from './installer-config.mjs';
+import { requireNotarizationCredentials, windowsTesterProduct } from './installer-config.mjs';
 import { approval, checkout, desktop, json, planPackaging, requireHost, requireMain,
   requireSpace, verifySetup, withPackagingLock } from './native-package-plan.mjs';
 
@@ -28,7 +28,7 @@ function commands({ builds, target, output, source }, team) {
     if (tester) pnpm('package:installer', 'win32', 'x64', '--windows-tester');
     else pnpm('package:installer', 'darwin', arch);
     steps.at(-1).build = build;
-    let binary = path.join(installer, 'win-unpacked', 'Lucidity Build.exe');
+    let binary = path.join(installer, 'win-unpacked', `${windowsTesterProduct}.exe`);
     if (!tester) {
       const app = path.join(installer, arch === 'arm64' ? 'mac-arm64' : 'mac', 'Lucidity Build.app');
       binary = path.join(app, 'Contents/MacOS/Lucidity Build');

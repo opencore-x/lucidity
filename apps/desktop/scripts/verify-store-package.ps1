@@ -38,7 +38,7 @@ try {
   $reader=[IO.StreamReader]::new($zip.GetEntry('AppxManifest.xml').Open())
   try { [xml]$manifest=$reader.ReadToEnd() } finally { $reader.Dispose() }
   if ($manifest.Package.Identity.Name -ne $receipt.identity.identityName -or $manifest.Package.Identity.Publisher -ne $receipt.identity.publisher -or $manifest.Package.Identity.Version -ne $receipt.identity.packageVersion) { throw 'Package identity mismatch' }
-  if ($manifest.Package.Applications.Application.Executable -ne 'app\Lucidity Code.exe') { throw 'Wrong executable' }
+  if ($manifest.Package.Applications.Application.Executable -ne 'app\Lucidity Build.exe') { throw 'Wrong executable' }
   if ($zip.GetEntry('AppxSignature.p7x')) { throw 'Unexpected package signature' }
   foreach ($asset in @('StoreLogo','Square44x44Logo','Square150x150Logo','Wide310x150Logo')) {
     if (!$zip.GetEntry("assets/$asset.png")) { throw "Missing tile $asset" }

@@ -186,7 +186,7 @@ test('Windows only builds the x64 tester and hands off the prerelease assets', t
   const build = calls.find(c => c.build);
   assert.equal(build.exe, 'cmd.exe');
   assert.equal(build.args.at(-1), 'corepack pnpm package:installer win32 x64 --windows-tester');
-  assert.equal(calls.at(-2).args[1], path.join(plan.builds[0].installer, 'win-unpacked', 'Lucidity Build.exe'));
+  assert.equal(calls.at(-2).args[1], path.join(plan.builds[0].installer, 'win-unpacked', 'Lucidity Build (Tester).exe'));
   assert.deepEqual(calls.at(-1).args, ['scripts/release-assets.mjs', '--windows-tester', result.assets, build.build.installer]);
   assert.deepEqual(result.releaseIds, [build.build.releaseId]);
 });

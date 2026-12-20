@@ -1,3 +1,4 @@
+import { windowsProduct } from './installer-config.mjs';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
@@ -31,7 +32,7 @@ assert.equal(source.version, manifest.version);
 assert.match(source.commit, /^[a-f0-9]{40}$/);
 assert.match(source.tree, /^[a-f0-9]{40}$/);
 assert.equal(manifest.name, 'lucidity-code', 'Tester installations need a separate Store migration design');
-await fs.access(path.join(input, 'Lucidity Code.exe'));
+await fs.access(path.join(input, `${windowsProduct}.exe`));
 
 async function inventory(directory, prefix = '') {
   const files = [];
@@ -56,7 +57,7 @@ try {
   await fs.mkdir(application);
   await fs.mkdir(path.join(resources, 'appx'), { recursive: true });
   await fs.writeFile(path.join(application, 'package.json'), JSON.stringify({
-    name: 'lucidity-code', productName: 'Lucidity', version: identity.packageVersion.split('.').slice(0, 3).join('.'),
+    name: 'lucidity-code', productName: windowsProduct, version: identity.packageVersion.split('.').slice(0, 3).join('.'),
     description: manifest.description ?? 'Lucidity desktop workbench', author: 'OpenCore', main: 'unused.cjs',
   }));
   // Explicit assets prevent electron-builder from shipping its sample Store tiles.
@@ -74,7 +75,7 @@ try {
     } }, targets: Platform.WINDOWS.createTarget(['appx'], source.arch === 'x64' ? Arch.x64 : Arch.arm64), publish: 'never' });
   assert.ok(packageManifest, 'Builder did not expose the package manifest');
   assert.ok(packageManifest.includes(`Version="${identity.packageVersion}"`));
-  assert.ok(packageManifest.includes('Executable="app\\Lucidity Code.exe"'));
+  assert.ok(packageManifest.includes(`Executable="app\\${windowsProduct}.exe"`));
   assert.deepEqual(await inventory(input), before, 'Store conversion changed the input candidate');
   assert.equal(artifacts.length, 1);
   assert.equal(path.extname(artifacts[0]), '.appx');
