@@ -1,0 +1,133 @@
+.notification-stack:has(.update-card, .app-update-status) {
+  container-type: inline-size;
+}
+
+/* With Files collapsed, keep updates away from the draft and Send. */
+.workbench > .notification-stack:not(.notification-stack-in-sidebar):has(.update-card, .app-update-status) {
+  top: 98px;
+  bottom: auto;
+  max-height: min(480px, calc(100% - 110px));
+}
+
+.update-card, .app-update-status {
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  overflow-wrap: anywhere;
+  font-size: 13px;
+  line-height: 19px;
+}
+
+.update-card {
+  padding: 16px;
+  gap: 12px;
+  border-radius: 15px;
+  background: linear-gradient(170deg, #e8f2ea, #b2d7c2);
+  color: #365949;
+}
+
+.update-brand {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  font: 500 10px/16px var(--font-code);
+  text-transform: uppercase;
+  letter-spacing: .85px;
+}
+
+.update-brand .brand-mark { filter: brightness(.19) sepia(.5) hue-rotate(95deg) saturate(2); }
+.update-card strong {
+  display: block;
+  margin-bottom: 4px;
+  font-size: 21px;
+  font-weight: 600;
+  line-height: 26px;
+  letter-spacing: -.6px;
+  color: #112e21;
+}
+
+.update-actions { display: flex; gap: 8px; }
+.update-actions button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 0 8px;
+  border-radius: 7px;
+  min-height: 34px;
+  color: #112e21;
+  font-weight: 600;
+}
+.update-actions button:first-child {
+  flex: 1;
+  color: #f4f9f6;
+  background: #0e1210;
+  box-shadow: 0 3px 6px #0a1f1229;
+}
+.update-actions button:last-child { min-width: 56px; }
+.update-actions button:first-child:hover { background: #23392e; }
+.update-actions button:first-child:active { background: #080a09; }
+.update-actions button:last-child:hover { background: #112e2112; }
+.update-actions button:last-child:active { background: #112e2126; }
+.update-actions button:focus-visible { outline: 2px solid #112e21; outline-offset: 2px; }
+
+@container (width < 250px) {
+  .update-card { gap: 10px; padding: 13px; border-radius: 13px; font-size: 12px; line-height: 17px; }
+  .update-card strong { font-size: 18px; line-height: 23px; }
+  .update-actions { flex-direction: column; gap: 3px; }
+  .update-actions button:last-child { min-height: 26px; }
+}
+
+.app-update-status {
+  background: #232624;
+  border: 1px solid #3d423f;
+  border-radius: 11px;
+  padding: 11px 12px;
+  gap: 9px;
+}
+.update-summary, .update-transfer, .update-progress {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.update-summary > span { flex: 1; font-weight: 500; }
+.update-summary svg, .update-setting [role=status] svg { flex: none; color: var(--accent); }
+.update-summary .lucide-circle-alert, .update-setting [role=status] .lucide-circle-alert { color: #f0b688; }
+.update-summary button { display: flex; padding: 4px; border-radius: 5px; }
+.update-summary button svg { color: var(--muted); }
+.update-transfer { color: #bbc3bd; font-size: 12px; justify-content: space-between; }
+.update-transfer button { color: var(--accent); font-weight: 600; border-radius: 4px; }
+.app-update-status .quiet-button { align-self: flex-end; height: 28px; font-size: 12px; color: var(--text); }
+.update-progress { color: var(--accent); font-size: 12px; font-variant-numeric: tabular-nums; }
+.update-progress progress { appearance: none; min-width: 0; flex: 1; height: 5px; border: 0; }
+.update-progress progress::-webkit-progress-bar { background: #49514c; border-radius: 3px; }
+.update-progress progress::-webkit-progress-value { background: var(--accent); border-radius: 3px; }
+
+.setting-row.update-setting {
+  gap: 14px;
+  flex-wrap: wrap;
+  font-size: 13px;
+  color: var(--muted);
+}
+.update-app-icon {
+  display: grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  border: 1px solid #486553;
+  border-radius: 11px;
+  background: linear-gradient(105deg, #355346, #20362a);
+}
+.update-setting .setting-copy { flex: 1 1 220px; overflow-wrap: anywhere; }
+.update-setting strong { font-size: 15px; font-weight: 600; color: var(--text); margin-right: 4px; }
+.update-setting [role=status] { display: flex; align-items: center; gap: 6px; margin-top: 5px; line-height: 20px; }
+.update-setting .update-progress { width: min(222px, 100%); }
+.update-setting button { height: 33px; font-size: 13px; margin-left: auto; }
+@media (prefers-reduced-motion: no-preference) {
+  :is(.update-setting, .app-update-status) .lucide-loader-circle { animation: update-spin 1.2s linear infinite; }
+}
+@keyframes update-spin { to { transform: rotate(1turn); } }
+@media (prefers-contrast: more) {
+  .update-card { background: #e8f2ea; color: #112e21; }
+  .app-update-status { border-color: var(--muted); }
+}

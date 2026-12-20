@@ -6,6 +6,8 @@ struct SelectionPreview: App {
   @State private var draft = "Keep this draft"
   @State private var quote = ""
   @State private var openedLink = ""
+  @State private var taskSheet = false
+  private let showTaskLinks = ProcessInfo.processInfo.arguments.contains("--task-links")
   private let fontNames: [String: String]
   private let largeText = ProcessInfo.processInfo.arguments.contains("--large-text")
 
@@ -60,7 +62,7 @@ struct SelectionPreview: App {
               openedLink = "Fixture link opened"
               return .handled
             })
-            if !openedLink.isEmpty { Text(openedLink) }
+            if !openedLink.isEmpty && !showTaskLinks { Text(openedLink) }
             CodeSelectableTextBody(
               content: "git status --short\ngit diff --check", monospaced: true, fontSize: 14,
               identifier: "code-text"
@@ -68,13 +70,39 @@ struct SelectionPreview: App {
             .padding(12)
             .frame(maxWidth: .infinity, alignment: .leading)
             .background(.tertiary, in: RoundedRectangle(cornerRadius: 8))
-            ForEach(0..<8) { index in
+            ForEach(0..<(showTaskLinks ? 1 : 8), id: \.self) { index in
               Text("Earlier fixture message \(index + 1)").padding(.vertical, 14)
+            }
+            if showTaskLinks {
+              Text("Review [launch checklist](lucidity://task/019dd044-9b22-7040-a7df-11c932265af4) before Friday.")
+                .accessibilityIdentifier("swift-link")
+              CodeSelectableTextBody(
+                content: "Read [the task comment](https://lucidity.build/task/019dd044-9b22-7040-a7df-11c932265af4?commentId=019dd044-9b22-7040-a7df-11c932265af5) for more details.",
+                markdown: true, identifier: "task-link"
+              )
+              ForEach(0..<7) { index in
+                Text("Later fixture message \(index + 1)").padding(.vertical, 14)
+              }
             }
             Text("End of fixture")
           }
           .padding(20)
           .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .modifier(CodeTaskLinkModifier(pattern: #"^(?:https://lucidity\.build/|lucidity://)task/"#) { url in
+          openedLink = url
+          taskSheet = true
+        })
+        .sheet(isPresented: $taskSheet) {
+          VStack(alignment: .leading, spacing: 20) {
+            Text("Pending").foregroundStyle(.secondary).frame(maxWidth: .infinity)
+            Text("Launch checklist").font(.title.bold())
+            if openedLink.contains("commentId=") { Text("Review the release notes together.") }
+            Spacer()
+          }
+          .padding(24)
+          .presentationDetents([.medium])
+          .presentationDragIndicator(.visible)
         }
         .accessibilityIdentifier("transcript")
         .scrollDismissesKeyboard(.interactively)
@@ -90,7 +118,7 @@ struct SelectionPreview: App {
         .padding()
       }
       .environment(\.dynamicTypeSize, largeText ? .accessibility1 : .large)
-      .preferredColorScheme(.light)
+      .preferredColorScheme(showTaskLinks ? .dark : .light)
     }
   }
 }

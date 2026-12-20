@@ -46,7 +46,10 @@ that release. Mobile EAS builds only run when asked for in that message.
    and [daemon updates](../../../docs/daemon-updates.md#assemble-the-desktop-setup-payload).
    - Build the managed daemon archive from the promoted commit (`npm run pack:npm -- --managed`),
      then prepare the runtime on each target OS and build the setup payload with the
-     Node that will ship. The Mac payload is signed on the Mac. The managed archive is
+     Node that will ship. The Mac payload is signed on the Mac. Follow the
+     [fresh Mac setup checks](../../../docs/desktop-distribution.md#test-a-fresh-mac-setup-before-publishing)
+     for each architecture before packing and again on the packaged app.
+     The managed archive is
      not the npm tarball and is never published to npm; the catalog's runtime archives
      are what clients download.
    - Package each installer with `LUCIDITY_DAEMON_SETUP_PAYLOAD` set (the packager

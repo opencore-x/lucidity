@@ -6,6 +6,68 @@ Mac 0.3.0 shipped with the daemon payload (518 MB DMG, release IDs ending in `-s
 
 `package:installer` now refuses to build a distribution or `--windows-tester` installer without `LUCIDITY_DAEMON_SETUP_PAYLOAD`; only a plain `--unsigned-test` build may omit it. `release:assemble` refuses any receipt without `daemonSetupSha256`, for stable, Mac-only and tester assembly. Prepare the payload as described in [Assemble the desktop setup payload](daemon-updates.md#assemble-the-desktop-setup-payload), sign it on Mac first, and enroll the resulting release IDs in the daemon catalog before publishing. The payload's daemon version must be one the published catalog lists.
 
+## Test a fresh Mac setup before publishing
+
+On 19 December 2026 the first Intel preview passed notarization but setup
+exited before opening a session. Under Rosetta the signed x64 Node 22.17.0
+crashed in V8's `SetPermissions` even with `node -p process.arch`. Both Mac
+targets used only the JIT entitlement. For this Intel Node binary, setting both
+`com.apple.security.cs.allow-jit` and
+`com.apple.security.cs.allow-unsigned-executable-memory` to true in the
+`entitlements.node` plist let setup start. Keep this exception scoped to
+Intel Node. Leave the app and other helpers unchanged. Recheck both architectures
+when changing Node or the signing inputs.
+
+Before packing, run `"$SIGNED_PAYLOAD/node" -p 'process.arch + " " + process.version'`
+on the signed payload for each target. Expect `x64` on Intel and `arm64` on Apple
+Silicon. A failure here means fixing the signing input and rebuilding the
+payload before sealing it. Never patch an installed app.
+
+Then test the actual packaged resources. Desktop 0.5.5 also had a separate
+failure on a clean computer. Setup launched the daemon entry point, which
+already needed a pairing. The desktop must start `lucidity/bin/lucidity.js
+updates setup CONFIG --app`. An existing profile can hide that mistake.
+
+From the matching checkout's `apps/desktop`, set `APP` to the absolute path
+of the candidate `Lucidity Build.app`. Run this with the workspace dependencies
+installed and shared built. It uses a temporary home, reads only the local
+setup state and closes the session before pairing or starting a service.
+
+```sh
+(
+  set -eu
+  export PAYLOAD="${APP:?Set APP to the candidate .app}/Contents/Resources/daemon-setup"
+  test -f "$PAYLOAD/runtime.tgz"
+  test_home=$(mktemp -d /private/tmp/lucidity-setup.XXXXXXXX)
+  trap 'rm -rf "$test_home"' EXIT
+  HOME="$test_home" node --import tsx --input-type=module <<'JS'
+import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
+import setup from './src/daemonSetup.ts'
+const { HOME, PAYLOAD } = process.env
+const { platform } = JSON.parse(readFileSync(PAYLOAD + '/manifest.json', 'utf8'))
+assert.match(platform, /^darwin-(arm64|x64)$/)
+const installer = new setup.DesktopDaemonSetup({
+  payload: PAYLOAD, target: platform, apiUrl: 'https://api.lucidity.build',
+  retained: HOME + '/retained', managed: HOME + '/managed',
+  view: () => ({ auth: 'signed-out', connected: false, presence: null }),
+})
+await installer.withSession(async call => {
+  assert.equal((await call('state')).existing, false)
+  console.log('Fresh setup opened on', platform)
+})
+JS
+)
+```
+
+Record the commit, setup manifest digest, host architecture and result.
+This check passed on the Apple Silicon Mac mini under Rosetta with desktop
+`0e7d38b1`, daemon 0.17.0 and setup manifest SHA-256
+`a2a02015636c443cd47741d49b276e0be10a6558d9f519706714276cbbe99ace`.
+Physical Intel, authenticated pairing and background startup need separate
+checks. Private Intel previews may skip notarization. Public Mac builds
+still require signing, notarization and release approval.
+
 ## Current bundled Mac checkpoint, 26 November 2026
 
 The Apple Silicon candidate from `68f89eaa` includes the complete daemon payload
@@ -65,7 +127,7 @@ The private monorepo and its Git history are not mirrored into the public [openc
 
 Downloadable JavaScript remains inspectable. On 26 November the owner approved the existing Lucidity Commercial License for all Lucidity-owned code. The [license audit](license-audit.md) records third-party exceptions and coverage. Public npm 0.9.6 and the retained notarized candidate still contain the previously distributed AGPL daemon source; their licensing does not change retroactively. Future packages must omit original Lucidity source and maps while preserving third-party notices. Rebuild and revalidate a new version before publication.
 
-The stable app checks at startup, after wake and every 15 minutes. It downloads in the background and installs on normal quit, after the existing draft-save handshake. Closing the desktop does not stop the independently installed computer agent. Checks fail without closing the app; development sessions and unpacked acceptance bundles do not enroll in updates. Windows session-end disables on-quit installation because the OS can terminate an installer during shutdown. Test the next ordinary launch/quit before claiming that recovery works on Windows.
+The stable app checks at startup, after wake and every 15 minutes. These checks discover updates. Choose Download to start the offered version, or Later to skip the download. After staging, choose Restart to update or Later to install on normal quit after the existing draft-save handshake. Reopen a dismissed offer from Check for Updates or Settings → Computer. Closing the desktop does not stop the independently installed computer agent. Checks fail without closing the app; development sessions and unpacked acceptance bundles do not enroll in updates. Windows session-end disables on-quit installation because the OS can terminate an installer during shutdown. Test the next ordinary launch/quit before claiming that recovery works on Windows.
 
 Build installers on their native OS, using the pinned pnpm version:
 
@@ -208,3 +270,16 @@ changed expected file. The retained APPX above also passes again, including all
 76 files. Logs are `.context/windows-transfer/store-verifier-native.log` and
 `.context/windows-transfer/store-verifier-artifact.log`. The receipt is a local
 build record, not an authenticated signature or Store certification.
+
+## Publish verified desktop downloads
+
+Once native acceptance passes and the signed catalog is live, run the following from the approved, clean main checkout with the shared and daemon packages built. Use the native packaging output for each channel. Keep its private `checked.json` beside the `assets/` directory. Pin `PRERELEASE_RUN_ID` to the run used for packaging. Supply the two public `assets/` directories, original private installer receipts (`artifact.json`), reviewed public Markdown notes for each channel and the bootstrap public key map. Windows notes replace the tester release body, so retain the unsigned warning and historical links.
+
+```sh
+node scripts/desktop-release/publish.mjs mac-only "$MAC_ASSETS" "$MAC_NOTES" "$PUBLIC_KEYS" "$ARM_RECEIPT" "$INTEL_RECEIPT"
+node scripts/desktop-release/publish.mjs windows-tester "$WIN_ASSETS" "$WIN_NOTES" "$PUBLIC_KEYS" "$WIN_RECEIPT"
+```
+
+By default these commands check the local artifacts, exact main approval and both live catalogs without uploading. For an authorized release, repeat one command at a time with `--publish` last. Start with Mac. Use a single publisher. The command checks every uploaded size and SHA-256, rechecks approval and catalog before switching channels, then waits for the website. Mac uses a draft until the full set matches. Windows keeps its prerelease and replaces only the update feed after uploading the versioned files.
+
+After an interrupted upload, rerun the same command with unchanged inputs. Matching uploads are skipped. A different versioned asset stops the run. If the Windows feed switch fails and the feed is missing, the command tries to restore its verified backup. On failure the printed temporary directory retains any backup. Verify the feed before retrying. A website timeout after publishing means check the cached links separately. No new build is needed just to refresh the page.

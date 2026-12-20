@@ -1173,9 +1173,11 @@ reviewed, platform-specific directory. Its `manifest.json` contains:
 
 - `schema: 1`, `platform` (Node platform/architecture), `apiUrl` (the production API).
 - `files`: relative regular-file paths mapped to SHA-256 hashes. Include `node`
-  (`node.exe` on Windows), `lucidity/package.json`, `lucidity/dist/index.js`,
+  (`node.exe` on Windows), `lucidity/package.json`, `lucidity/bin/lucidity.js`, `lucidity/dist/index.js`,
   `npm/bin/npm-cli.js` and their complete runtime dependencies under `lucidity/`
-  and `npm/`. Materialize dependency links; symlinks are rejected.
+  and `npm/`. Desktop runs `updates setup` through `lucidity/bin/lucidity.js`.
+  The daemon entry `dist/index.js` requires an existing pairing. Materialize
+  dependency links; symlinks are rejected.
 - `bootstrap`: `channel`, HTTPS `feedUrl`, trusted Ed25519 public `keys`, and the
   exact initial `release` declaration accepted by `DaemonReleaseSchema`.
   Never include private signing keys or account credentials.
@@ -1413,6 +1415,10 @@ Node requires an explicit entitlement file. The bundled Claude Code executable
 keeps the entitlements and signature from Anthropic’s published binary.
 Debugger attachment (`com.apple.security.get-task-allow`) is refused. Do not copy
 development entitlements into distribution inputs without review.
+
+Check the [Intel Node signing settings and fresh setup test](desktop-distribution.md#test-a-fresh-mac-setup-before-publishing)
+before choosing the plist. Run the signed Node probe on each architecture
+before packing its runtime archive.
 
 The tool verifies and copies the original payload and identifies Mach-O executables
 and libraries by their headers. It preserves the pinned `claude` executable at

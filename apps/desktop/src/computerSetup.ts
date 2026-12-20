@@ -283,10 +283,12 @@ export class ComputerSetup {
           Object.assign(value, latest, { verifiedLocal: true });
           attempt.phase = 'start-background';
           try { await call('start-background'); }
-          catch { throw new SetupError('Lucidity couldn’t start its background service. Check free disk space and try again.', 'initialization'); }
+          catch { throw new SetupError('Lucidity couldn’t start its background service. Try again.', 'initialization'); }
         }).catch(error => {
-          if (!sessionOpened) throw new SetupError('Lucidity couldn’t prepare the local installer. Check free disk space or reinstall Lucidity Build.', 'initialization');
-          throw error;
+          if (sessionOpened) throw error;
+          if (error?.code === 'ENOSPC' || error?.code === 'EDQUOT')
+            throw new SetupError('There isn’t enough disk space for Lucidity. Free up space and try again.', 'initialization');
+          throw new SetupError('Lucidity couldn’t prepare the local installer. Try again. If this keeps happening, check for a Lucidity Build update.', 'initialization');
         });
       }
       this.attempted = JSON.stringify([session.accountId, value.computerId, value.pairedAt]);

@@ -6,12 +6,14 @@ import * as React from 'react';
 import * as jsx from 'react/jsx-runtime';
 import { act, create, type ReactTestInstance, type ReactTestRenderer } from 'react-test-renderer';
 import ts from 'typescript';
+import MarkdownIt from 'markdown-it';
 import type { ScrollGeometry, ScrollPhase } from '@expo/ui/swift-ui';
 import type { ChatSurface as NativeChatSurface } from '@/components/native/lucidChat';
 import type { LucidComposerHandle } from '@/components/native/LucidComposer';
 import { tabBarHiddenDuringScroll, useTabBarStore } from '@/stores/tabBarStore';
 import { codeReplyMessageId } from './codeMessageReply';
 import { agentCardContent, distinctAgentReports } from './agentMessagePresentation';
+import * as codeTaskLinks from './codeTaskLinks';
 import * as chatTranscript from './chat-transcript';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -44,6 +46,11 @@ type Modifier = { name: string; value: unknown };
 type Props = React.ComponentProps<typeof NativeChatSurface>;
 const isHost = (name: string) => (node: ReactTestInstance) => String(node.type) === name;
 
+const keyboard = {} as typeof import('../modules/composer-keyboard');
+new Function('exports', 'require', compile('../modules/composer-keyboard/index.ts'))(
+  keyboard, (name: string) => name === 'expo' ? { requireOptionalNativeModule: () => ({}) } : expoModifierModule('createModifier'),
+);
+
 async function mount(t: TestContext, { nativeSelection = true, wide = false, keyboardUp = false, isPad = false,
   messages }: { nativeSelection?: boolean; wide?: boolean; keyboardUp?: boolean; isPad?: boolean; messages?: Props['messages'] } = {}) {
   const frames = new Map<number, () => void>();
@@ -67,6 +74,8 @@ async function mount(t: TestContext, { nativeSelection = true, wide = false, key
     '@/lib/ui/modifiers': new Proxy({
       Animation: { easeInOut: noOp }, shapes: { rectangle: noOp }, onScrollPhaseChange,
     }, { get: (values, name) => Reflect.get(values, name) ?? ((value: unknown) => ({ name, value })) }),
+    '@/lib/codeTaskLinks': codeTaskLinks,
+    '../../modules/composer-keyboard': keyboard,
     './CodeSelectableText': {
       shouldSelectCodeText: (feature: string, readOnly: boolean) => nativeSelection && !isPad && feature === 'code' && !readOnly,
       CodeSelectionContext: selectable,
@@ -132,7 +141,10 @@ async function mount(t: TestContext, { nativeSelection = true, wide = false, key
   const voice = { active: true, open: true, recording: false, stopping: false, onOpen: noOp, onToggle: noOp, onClose: closeVoice };
   let view!: ReactTestRenderer;
   useTabBarStore.getState().setHidden(false);
-  await act(() => { view = create(<exports.ChatSurface {...props} />); });
+  const openTask = t.mock.fn((_url: string) => true);
+  await act(() => { view = create(<codeTaskLinks.CodeTaskLinkContext.Provider value={openTask}>
+    <exports.ChatSurface {...props} />
+  </codeTaskLinks.CodeTaskLinkContext.Provider>); });
   let mounted = true;
   const unmount = () => act(() => { if (mounted) view.unmount(); mounted = false; });
   t.after(unmount);
@@ -180,8 +192,10 @@ async function mount(t: TestContext, { nativeSelection = true, wide = false, key
   const flushFocus = () => act(() => {
     for (const [id, callback] of frames) { frames.delete(id); callback(); }
   });
-  const setVoice = (open: boolean) => act(() => view.update(<exports.ChatSurface {...props} voice={{ ...voice, open }} />));
-  return { view, modifiers, transcript, draft, queue, hidden, controlsHidden, measureQueue, bottomReserve,
+  const setVoice = (open: boolean) => act(() => view.update(<codeTaskLinks.CodeTaskLinkContext.Provider value={openTask}>
+    <exports.ChatSurface {...props} voice={{ ...voice, open }} />
+  </codeTaskLinks.CodeTaskLinkContext.Provider>));
+  return { view, modifiers, openTask, scrollView, transcript, draft, queue, hidden, controlsHidden, measureQueue, bottomReserve,
     scroll, press, jumpButton, measureFabs, sessionControls, flushFocus, setVoice, select, focus, closeVoice, unmount };
 }
 
@@ -370,4 +384,51 @@ test('selected Reply reveals the draft and voice does not modify the transcript 
   assert.equal(f.view.root.find(isHost('ChatAttachments')), attachment);
   assert.equal(f.view.root.find(isHost('SentCodeReplyReference')), reference);
   assert.equal(f.draft().props.text, 'Keep this draft');
+});
+
+test('both iPhone Code renderers receive task links on the existing transcript', async t => {
+  const url = 'lucidity://task/019dd044-9b22-7040-a7df-11c932265af4';
+  for (const nativeSelection of [true, false]) {
+    const f = await mount(t, { nativeSelection });
+    const modifier = f.scrollView().props.modifiers.find((m: { $type: string }) => m.$type === 'lucidityCodeTaskLinks');
+    assert.equal(modifier.pattern, codeTaskLinks.codeTaskLink.source);
+    modifier.eventListener({ url });
+    assert.deepEqual(f.openTask.mock.calls.map(call => call.arguments), [[url]]);
+    await f.unmount();
+  }
+});
+
+test('Android Code catches task links even in cached Markdown and leaves other links to the system', async () => {
+  const opened: string[] = [];
+  const external: string[] = [];
+  const modules: Record<string, unknown> = {
+    react: React, 'react/jsx-runtime': jsx,
+    'react-native': { View: 'View', Text: 'Text', Linking: { openURL: (url: string) => external.push(url) },
+      StyleSheet: { create: (styles: unknown) => styles } },
+    'expo-constants': { default: {} }, 'markdown-it': { default: MarkdownIt },
+    '@/lib/recallSources': { recallMarkdown: (text: string) => text },
+    '@/lib/codeTaskLinks': codeTaskLinks,
+    '@/lib/theme': { COLORS: { dark: {} } }, '@/lib/androidTheme': { ANDROID_ACCENT: {} },
+  };
+  const renderer = {} as typeof import('../components/native/MarkdownView.android');
+  new Function('exports', 'require', compile('../components/native/MarkdownView.android.tsx'))(
+    renderer, (name: string) => modules[name] ?? {},
+  );
+  const task = 'https://lucidity.build/task/019dd044-9b22-7040-a7df-11c932265af4';
+  const content = `[**Launch**](${task}) [\`checklist\`](${task}) [details](https://example.test)`;
+  const open = (url: string) => { if (!codeTaskLinks.codeTaskLink.test(url)) return false; opened.push(url); return true; };
+  const render = (enabled: boolean) => <codeTaskLinks.CodeTaskLinkContext.Provider value={enabled ? open : null}>
+    <renderer.MarkdownView dark content={content} />
+  </codeTaskLinks.CodeTaskLinkContext.Provider>;
+  let view!: ReactTestRenderer;
+  await act(() => { view = create(render(false)); });
+  const tapLinks = () => view.root.findAll(isHost('Text')).forEach(node => node.props.onPress?.());
+  tapLinks();
+  assert.deepEqual(external, [task, task, 'https://example.test']);
+  external.length = 0;
+  await act(() => view.update(render(true)));
+  tapLinks();
+  assert.deepEqual(opened, [task, task]);
+  assert.deepEqual(external, ['https://example.test']);
+  await act(() => view.unmount());
 });

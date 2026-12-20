@@ -57,7 +57,8 @@ test('download publishes only complete verified bytes, without forwarding creden
     const request: typeof fetch = async (url, init) => {
       assert.equal(url, manifest.release!.archiveUrl);
       assert.equal(init?.redirect, 'error');
-      assert.equal(init?.headers, undefined);
+      assert.equal(init?.credentials, 'omit');
+      assert.deepEqual([...new Headers(init?.headers)], [['accept-encoding', 'identity']]);
       return new Response(bytes);
     };
     await downloadDaemonRelease(manifest.release!, path, { fetch: request });

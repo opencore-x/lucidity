@@ -39,8 +39,8 @@ async function sha512(file) {
 }
 
 /** Checks local receipts and updater metadata. OS signature/native acceptance remains a release gate. */
-export async function verifyInstaller(directory, { allowUnsignedTest = false } = {}) {
-  const artifact = artifactSchema.parse(JSON.parse(await boundedText(path.join(directory, 'artifact.json'))));
+export async function verifyInstaller(directory, { allowUnsignedTest = false, receipt = path.join(directory, 'artifact.json') } = {}) {
+  const artifact = artifactSchema.parse(JSON.parse(await boundedText(receipt)));
   const { platform, arch, version, tree } = artifact;
   const tester = artifact.channel === 'windows-tester';
   if (tester && (!allowUnsignedTest || artifact.signing !== 'test-only' || platform !== 'windows' || arch !== 'x64'))

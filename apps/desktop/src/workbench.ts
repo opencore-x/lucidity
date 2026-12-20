@@ -1,4 +1,4 @@
-import { AccountRoutes, type RouteTarget } from './exclusiveAccount.js';
+import { AccountRoutes, type ExclusiveAccount, type RouteTarget } from './exclusiveAccount.js';
 import { messageReplyNotice, type MessageReplyAvailability } from './messageReplyAvailability.js';
 import { HarnessRequestSchema, AttachmentReadCommandSchema, AttachmentReadResultSchema, type AttachmentReadCommand, type AttachmentReadResult, type FileUploadCommand, type FileUploadReceipt, WORKTREE_UNAVAILABLE_CODE } from '@lucidity/shared';
 import { computerIssue } from './workbenchNotices.js';
@@ -75,6 +75,7 @@ export class RemoteWorkbench {
   private navigationGeneration = -1;
   private accountRoutes = new AccountRoutes();
   private routeTimer?: ReturnType<typeof setTimeout>;
+  private routeRead?: Promise<void>;
   /** What the computer last said it supports, for messages saved while it is away. */
   private knownFeatures?: string[];
   private documentUploads = new DocumentUploads(() => this.attachmentIdentity,
@@ -229,6 +230,7 @@ export class RemoteWorkbench {
       const view = this.project(entry);
       approvals.push(...view.approvals);
       const account = this.exclusive(entry);
+      const canQueue = this.canQueue(entry, view);
       const allowed = !account || account.state === 'ready';
       const provider = this.selectedProvider(entry);
       const archiveDoctor = this.archiveAttempts.get(entry)?.doctor;
@@ -236,7 +238,7 @@ export class RemoteWorkbench {
       const failedFollowUp = view.queue.some(prompt => prompt.delivery?.retryable);
       const hasDelivery = this.hasDelivery(entry);
       const role = entry.orchestration;
-      return { ...entry.workspace, ...view, provider, exclusiveAccount: account,
+      return { ...entry.workspace, ...view, provider, exclusiveAccount: this.recheckingOrdinary(entry, account) ? undefined : account,
         ...this.composerModel(entry, provider),
         ...(account?.id && entry.workspace.provider !== provider ? { model: '', effort: 'auto' } : {}),
         orchestrationMode: role?.mode, orchestrationPending: role?.pending,
@@ -257,7 +259,7 @@ export class RemoteWorkbench {
         sessions: entry.resume ? { [sessionProvider(entry.resume) ?? provider]: entry.resume } : {},
         writable: control && entry.workspace.writable && !this.archiving.has(entry),
         canSend: allowed && this.ready && control && entry.workspace.writable && !this.archiving.has(entry) && entry.loaded && !entry.changingMode && !this.sending.has(entry) && !this.sendBlocked(entry),
-        canQueue: this.canQueue(entry, view),
+        canQueue,
         canArchive: this.ready && control && entry.workspace.isolated && !this.archiving.has(entry) && !hasDelivery,
         hasActiveTurn: !!view.activeId,
         stopping: !!view.activeId && this.stops.has(view.activeId),
@@ -269,7 +271,7 @@ export class RemoteWorkbench {
           connection.presence?.runtime?.features.includes('queue-draft')),
         canSteerQueued: !!(allowed && this.ready && control && entry.workspace.writable && this.steeringAvailable &&
           view.activeId && !view.queueBlocked && !view.reviewRequestId),
-        composerNotice: this.canQueue(entry, view)
+        composerNotice: canQueue && !this.ready
           ? 'Your computer is away. Messages send when it is back.'
           : !this.online
           ? connection.connected && connection.presence?.daemonConnected === false ? 'Your computer is offline.' : 'Reconnecting to your computer…'
@@ -361,7 +363,8 @@ export class RemoteWorkbench {
     if (ready && view.presence?.runtime) this.knownFeatures = view.presence.runtime.features;
     if (!ready || (hadAccounts && !this.knownFeatures?.includes('provider-accounts')))
       this.accountRoutes.disconnect(ready);
-    else if (restoreWorkspaces || !hadAccounts) void this.refreshAccounts();
+    else if (restoreWorkspaces || !hadAccounts)
+      void this.refreshAccounts(hadAccounts && !changedComputer ? 'reconnect' : 'reset');
     for (const delivery of this.deliveries.values()) this.scheduleDelivery(delivery, cameOnline && !isShellDelivery(delivery) ? 0 : undefined);
     this.publish();
     if (cameOnline) {
@@ -734,6 +737,15 @@ export class RemoteWorkbench {
     if (item.error || !entry || this.closed || this.savingDeliveries.has(id) || this.deliveries.get(id) !== item) return;
     if (this.deliveryBusy.has(id)) { this.scheduleDelivery(item); return; }
     if (!this.ready || this.earlierDelivery(item)) { this.scheduleDelivery(item); return; }
+    if (item.unsent) {
+      const account = this.exclusive(entry);
+      // Do not upload or spend delivery retries while waiting for a fresh route.
+      if (account?.state === 'checking') return;
+      if (account && (account.state !== 'ready' || item.request.provider !== 'codex')) {
+        this.failDelivery(item, 'Check the required Codex account before sending. Your message is saved here.');
+        return;
+      }
+    }
     const tagAvailable = (delivery: Delivery) => {
       if (!delivery.request.replyTo) return true;
       const availability = this.messageReplyAvailability;
@@ -978,10 +990,16 @@ export class RemoteWorkbench {
     if (response.kind !== 'workspace-io') throw new Error('The computer returned an unexpected editor response.');
     return response.result;
   }
-  /** Whether a message can be saved now and delivered when the computer returns. Only a
-   *  conversation already on screen qualifies, and nothing that needs an answer first. */
+  private recheckingOrdinary(entry: Conversation, account?: ExclusiveAccount) {
+    return account?.state === 'checking' && this.accountRoutes.canSaveOrdinary(this.routeTarget(entry));
+  }
+  /** Keep the local outbox available through reconnects and focus checks.
+   * Only a loaded conversation with no pending decision qualifies. */
   private canQueue(entry: Conversation, view = this.project(entry)): boolean {
-    return !this.ready && !this.exclusive(entry) && !this.closed && !!this.identity && this.connection.view.auth === 'signed-in' &&
+    const account = this.exclusive(entry);
+    if (this.ready && (!account || this.connection.view.presence?.readOnly !== false)) return false;
+    if (account && !this.recheckingOrdinary(entry, account)) return false;
+    return !this.closed && !!this.identity && this.connection.view.auth === 'signed-in' &&
       !!this.knownFeatures?.includes('durable-delivery') && entry.loaded && !!entry.workspace.writable &&
       !entry.workspace.preparing && !this.archiving.has(entry) && !this.sending.has(entry) &&
       !entry.providerChoice && !view.reviewRequestId;
@@ -1010,8 +1028,9 @@ export class RemoteWorkbench {
   private exclusive(entry: Conversation) {
     return this.accountRoutes.get(this.routeTarget(entry));
   }
-  private requireAccount(entry: Conversation) {
+  private requireAccount(entry: Conversation, localDraft = false) {
     const lock = this.exclusive(entry);
+    if (localDraft && this.recheckingOrdinary(entry, lock)) return;
     if (lock?.state === 'conflict') throw new Error('This conversation cannot use the required account. Start a new conversation in a new worktree.');
     if (lock && (lock.state !== 'ready' || !this.ready))
       throw new Error('Verify the required account before sending. Your draft is kept.');
@@ -1019,14 +1038,17 @@ export class RemoteWorkbench {
   }
   // Coalesce newly opened worktrees and history preloads. Never poll once per row.
   private scheduleRoutes() {
-    if (!this.accountRoutes.locked || this.routeTimer || this.closed || !this.ready) return;
+    if (!this.accountRoutes.locked || this.routeRead || this.routeTimer || this.closed || !this.ready) return;
     this.routeTimer = setTimeout(() => {
       this.routeTimer = undefined;
       void this.refreshAccounts('changed');
     }, 32);
   }
-  private async refreshAccounts(mode: 'reset' | 'poll' | 'changed' = 'reset') {
+  private async refreshAccounts(mode: 'reset' | 'reconnect' | 'poll' | 'changed' = 'reset') {
     if (this.closed || !this.ready || !this.knownFeatures?.includes('provider-accounts')) return;
+    // Only a reset or reconnect can supersede a read. Recheck the latest targets
+    // when it finishes so repeated workspace pushes cannot starve the composer.
+    if ((mode === 'changed' || mode === 'poll') && this.routeRead) return;
     clearTimeout(this.routeTimer);
     this.routeTimer = undefined;
     const routes = this.accountRoutes;
@@ -1036,11 +1058,18 @@ export class RemoteWorkbench {
       if (result.kind !== 'provider-accounts') throw Error('Could not read account routes.');
       return result.accounts;
     }, mode);
+    this.routeRead = reading;
     if (mode === 'reset') this.publish();
     await reading;
+    if (this.routeRead !== reading) return;
+    this.routeRead = undefined;
     if (this.closed || !this.ready || routes !== this.accountRoutes) return;
     if (routes.locked && [...this.entries.values()].some(entry => this.exclusive(entry)?.state === 'checking'))
       this.scheduleRoutes();
+    for (const item of this.deliveries.values()) {
+      if (!isShellDelivery(item) && item.unsent && !this.deliveryTimers.has(item.request.id) &&
+          !this.deliveryBusy.has(item.request.id)) this.scheduleDelivery(item, 0);
+    }
     this.publish();
   }
   invalidateModelCatalogs(): void { this.modelCatalogs.clear(); this.usageRevision++; void this.refreshAccounts(); this.publish(); }
@@ -1550,9 +1579,9 @@ export class RemoteWorkbench {
     }
   }
   private async send(entry: Conversation, text: string, imageInput?: unknown, fileInput?: unknown, replyInput?: unknown, uploadedInput?: unknown, fastInput?: unknown): Promise<string> {
-    this.requireAccount(entry);
-    if (entry.changingMode) throw new Error('Wait for the mode change before sending.');
     const queue = this.canQueue(entry);
+    this.requireAccount(entry, queue);
+    if (entry.changingMode) throw new Error('Wait for the mode change before sending.');
     // Online, one message waits for its receipt at a time. Away, they stack up in order.
     if (this.sending.has(entry) || (!queue && this.sendBlocked(entry))) throw new Error('This message is still being sent.');
     this.sending.add(entry); this.publish();
@@ -1630,7 +1659,7 @@ export class RemoteWorkbench {
     const previous = tail ? entry.runs.get(tail) : [...entry.runs.values()].filter((run) => !run.terminated &&
       typeof run.frames.slice().reverse().find(frame => frame.type === 'queue_state')?.blockedBy !== 'string').sort(compareConversationRuns).at(-1);
     const from = this.provider(entry);
-    const lock = this.requireAccount(entry);
+    const lock = this.requireAccount(entry, queue);
     const provider = lock ? 'codex' : entry.providerChoice;
     // Switching providers is explicit. Normal continuation leaves session selection
     // to the daemon, including messages queued from another device.
@@ -1649,7 +1678,7 @@ export class RemoteWorkbench {
       if (this.entries.get(entry.workspace.id) !== entry) throw new Error('The connection changed. Reopen the conversation.');
     }
     const uploadedImages = !queue && images && supports('image-uploads') ? this.imageUploads.ready(images) : undefined;
-    if (this.requireAccount(entry)?.id !== lock?.id) throw new Error('The required account changed. Check it before sending.');
+    if (this.requireAccount(entry, queue)?.id !== lock?.id) throw new Error('The required account changed. Check it before sending.');
     const fastMode = parseAgentCommand(text) ? undefined : this.checkedFastMode(entry, fastInput);
     const request: HarnessRequestInput = { id, kind: 'code', stream: true, repoId: entry.workspace.repoId!,
       ...(fastMode ? { fastMode } : {}),

@@ -23,6 +23,7 @@ const clients = new Set();
 let receive;
 let appUpdateState = { version: '0.5.0', status: { kind: 'unavailable' } };
 let updateChecks = 0, updateRestarts = 0;
+const downloads = [];
 const publishUpdate = status => {
   appUpdateState = { ...appUpdateState, status };
   for (const response of clients) response.write(`data: ${JSON.stringify({ type: 'appUpdate', state: appUpdateState })}\n\n`);
@@ -136,6 +137,10 @@ const server = createServer(async (request, response) => {
         updateChecks++;
         publishUpdate({ kind: 'checking' });
       }
+      if (method === 'downloadAppUpdate') {
+        downloads.push(input);
+        publishUpdate({ kind: 'downloading', version: input });
+      }
       if (method === 'restartForAppUpdate') updateRestarts++;
       if (method === 'switchComputer' && pairing.interruptSwitch) {
         pairing.interruptSwitch = false;
@@ -143,7 +148,7 @@ const server = createServer(async (request, response) => {
         throw Error('Synthetic lost IPC response');
       }
       const result = method === 'appUpdateState' ? appUpdateState
-        : ['checkAppUpdate', 'restartForAppUpdate'].includes(method) ? null
+        : ['checkAppUpdate', 'downloadAppUpdate', 'restartForAppUpdate'].includes(method) ? null
         : method === 'snapshot' && coldCode ? emptyCode
         : method === 'computerSetupInfo' ? computerSetupInfo()
         : method === 'switchComputer' ? (pairing.switches.push(input.expectedComputerId), computerSetupInfo())
@@ -303,7 +308,7 @@ runFixture: try {
   await call('Emulation.setDeviceMetricsOverride', { width: 1480, height: 960, deviceScaleFactor: 1, mobile: false });
   await evaluate(`document.body.style.zoom = ''`);
   await click('.mode-more .popover-trigger'); await button('Settings'); await button('Computer');
-  const updateRow = '.setting-row:has(button:is(.quiet-button,.primary-button))';
+  const updateRow = '.update-setting';
   const rowStatus = `${updateRow} [role=status]`;
   const textIs = (selector, value) => until(() => evaluate(`document.querySelector(${JSON.stringify(selector)})?.textContent === ${JSON.stringify(value)}`));
   await textIs(rowStatus, 'Updates come with the installed app.');
@@ -312,12 +317,21 @@ runFixture: try {
   await button('Check for Updates');
   await textIs(rowStatus, 'Checking for updates…'); assert.equal(updateChecks, 1);
   publishUpdate({ kind: 'failed' });
-  await textIs(rowStatus, "Couldn't check for or download an update.");
+  await textIs(rowStatus, "Couldn’t check for updates.");
   await button('Retry'); await textIs(rowStatus, 'Checking for updates…');
-  publishUpdate({ kind: 'downloading', version: '0.6.0' }); await textIs(rowStatus, 'Downloading version 0.6.0 in the background.');
-  assert.equal(await evaluate("document.querySelector('.app-update-ready, .app-update-status')"), null);
-  publishUpdate({ kind: 'ready', version: '0.6.0' }); await textIs(rowStatus, 'Version 0.6.0 is ready. Restart to install.');
-  await waitFor('.settings-page .app-update-ready');
+  const offer = { kind: 'available', version: '0.6.0', size: 142_000_000 };
+  publishUpdate(offer);
+  await textIs(rowStatus, 'Version 0.6.0  ·  142 MB');
+  assert.deepEqual(downloads, []);
+  assert.equal(await evaluate("document.querySelector('.update-card, .app-update-status')"), null);
+  await screenshot('software-update-settings-download');
+  await button('Download');
+  await textIs(rowStatus, 'Downloading 0.6.0…');
+  assert.deepEqual(downloads, ['0.6.0']);
+  publishUpdate({ kind: 'ready', version: '0.6.0' });
+  await textIs(rowStatus, 'Version 0.6.0 installs when you quit Lucidity Build.');
+  assert.equal(await evaluate("document.querySelector('.update-card, .app-update-status')"), null);
+  assert.equal(await evaluate("document.querySelectorAll('.update-setting button').length"), 1);
   await screenshot('software-update-settings');
   await click('.settings-back'); await until(() => evaluate("!document.querySelector('.settings-page')"));
 
@@ -325,7 +339,7 @@ runFixture: try {
   if (!await evaluate("Boolean(document.querySelector('.explorer-sidebar'))")) await click(rightToggle);
   const readyNotice = '.notification-stack-in-sidebar .app-update-ready';
   await waitFor(readyNotice);
-  assert.match(await evaluate(`document.querySelector('${readyNotice}').innerText`), /Update ready\s+Version 0\.6\.0/);
+  assert.match(await evaluate(`document.querySelector('${readyNotice}').innerText`), /Ready to install\s+Version 0\.6\.0 installs when you quit/);
   await screenshot('software-update-ready-sidebar');
   await button('Later');
   publishUpdate({ kind: 'ready', version: '0.6.0' });
@@ -334,21 +348,45 @@ runFixture: try {
   assert.equal(updateRestarts, 0);
   checkFromUpdateMenu(); await waitFor(readyNotice);
   await button('Later');
-  publishUpdate({ kind: 'downloading', version: '0.7.0' });
+  const manualStatus = '.app-update-status [role=status]';
+  publishUpdate({ kind: 'current' });
   checkFromUpdateMenu();
-  const manualStatus = '.app-update-status .inline-notice-text';
-  await textIs(manualStatus, 'Downloading version 0.7.0 in the background.');
-  await screenshot('software-update-manual-download');
-  assert.equal(await evaluate("document.querySelector('dialog[open], .app-update-ready')"), null);
+  await textIs(manualStatus, 'Checking for updates…');
   publishUpdate({ kind: 'failed' });
-  await textIs(manualStatus, "Couldn't check for or download an update.");
-  await screenshot('software-update-retry');
+  await textIs(manualStatus, 'Couldn’t check for updates.');
   const checksBeforeRetry = updateChecks;
   await button('Retry'); await textIs(manualStatus, 'Checking for updates…');
   assert.equal(updateChecks, checksBeforeRetry + 1);
-  publishUpdate({ kind: 'current' }); await textIs(manualStatus, "You're up to date (0.5.0).");
+  publishUpdate({ kind: 'current' }); await textIs(manualStatus, 'You’re up to date (0.5.0).');
   await click('[aria-label="Dismiss update status"]');
   await until(() => evaluate("!document.querySelector('.app-update-status')"));
+
+  const nextOffer = { ...offer, version: '0.7.0' };
+  const available = '.notification-stack-in-sidebar .app-update-available';
+  publishUpdate(nextOffer); await waitFor(available);
+  await screenshot('software-update-available');
+  await click(rightToggle);
+  await until(() => evaluate("!!document.querySelector('.notification-stack:not(.notification-stack-in-sidebar) .app-update-available')"));
+  assert.ok(await evaluate("document.querySelector('.app-update-available').getBoundingClientRect().bottom < document.querySelector('.composer-editor').getBoundingClientRect().top"));
+  await click(rightToggle); await waitFor(available);
+  await button('Later');
+  publishUpdate(nextOffer);
+  await until(() => evaluate("!document.querySelector('.update-card')"));
+  assert.deepEqual(downloads, ['0.6.0'], 'Later never starts the download');
+  checkFromUpdateMenu(); publishUpdate(nextOffer); await waitFor(available);
+  await button('Download'); await textIs(manualStatus, 'Downloading 0.7.0…');
+  assert.equal(await evaluate("document.querySelector('.app-update-status progress')"), null);
+  publishUpdate({ kind: 'downloading', version: nextOffer.version, transferred: 89_000_000, total: nextOffer.size });
+  await textIs('.update-progress span', '62%');
+  await screenshot('software-update-manual-download');
+  await button('Hide'); await until(() => evaluate("!document.querySelector('.app-update-status')"));
+  publishUpdate({ ...nextOffer, kind: 'download-failed' });
+  await textIs(manualStatus, 'Couldn’t download 0.7.0.');
+  await screenshot('software-update-retry');
+  await button('Retry'); await textIs(manualStatus, 'Downloading 0.7.0…');
+  assert.deepEqual(downloads, ['0.6.0', '0.7.0', '0.7.0']);
+  assert.equal(await evaluate("document.querySelector('dialog[open], .app-update-ready')"), null);
+  await button('Hide');
   // A narrower layout viewport models native page zoom without scaling the workbench past its viewport height.
   await call('Emulation.setDeviceMetricsOverride', { width: 770, height: 500, deviceScaleFactor: 1.3, mobile: false });
   await evaluate(`document.querySelector('.composer-editor').focus()`);
@@ -366,8 +404,8 @@ runFixture: try {
     actions.every(action => action.left >= bounds.left && action.right <= bounds.right && action.bottom <= bounds.bottom),
   `Ready notice and actions fit at higher zoom: ${JSON.stringify(noticeLayout)}`);
   await button('Restart to update'); await until(() => updateRestarts === 1);
-  publishUpdate({ kind: 'install-failed' });
-  await textIs(manualStatus, "Couldn't restart to update.");
+  publishUpdate({ kind: 'install-failed', version: nextOffer.version });
+  await textIs(manualStatus, "Couldn’t restart to update.");
   await click('[aria-label="Dismiss update status"]');
   publishUpdate({ kind: 'current' });
   assert.equal(await evaluate(`document.querySelector('.composer-editor').getAttribute('data-draft')`), 'Keep this Code draft');

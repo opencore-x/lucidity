@@ -4,6 +4,8 @@ Lucidity Code enables direct selection on iPhone when the installed native build
 
 The fixture tests the production `CodeSelectableTextBody` inside a synthetic SwiftUI transcript. It exercises UIKit and SwiftUI selection without starting Lucidity, pairing a computer, or sending a message. It uses a mock link handler and a local draft. The JSX and room tests cover the rendering boundary and existing canonical reply contract separately.
 
+The task-link test uses the production `CodeTaskLinkModifier` around the transcript. It taps a selectable comment link, dismisses a stand-in sheet, checks the draft and scroll position, then taps a SwiftUI task link. The mobile JavaScript tests cover the authenticated request boundary, sheet store and comment targeting separately.
+
 Generate the project from the repo root on a Mac with the `xcodeproj` Ruby gem. The generator copies the native source and tests into its output so that the directory can be transferred to a simulator host.
 
 ```sh

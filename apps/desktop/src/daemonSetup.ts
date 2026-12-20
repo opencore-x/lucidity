@@ -9,6 +9,7 @@ import { extractSetupArchive, maxSetupBytes, readSetupArchive, setupArchiveName,
 
 declare const __LUCIDITY_DAEMON_SETUP_SEAL__: SetupArchiveSeal | null;
 const setupSeal = typeof __LUCIDITY_DAEMON_SETUP_SEAL__ === 'undefined' ? undefined : __LUCIDITY_DAEMON_SETUP_SEAL__;
+const setupCli = 'lucidity/bin/lucidity.js';
 
 export interface DaemonSetupState { available: boolean; running: boolean; message?: string }
 const https = z.string().url().refine(value => {
@@ -98,7 +99,7 @@ export class DesktopDaemonSetup {
     if (manifest.platform !== (this.options.target ?? `${process.platform}-${process.arch}`) || manifest.apiUrl !== this.options.apiUrl
       || !manifest.bootstrap.release.platforms.some(value => value === manifest.platform)) throw Error('Setup payload does not match this app.');
     const node = manifest.platform.startsWith('win32-') ? 'node.exe' : 'node';
-    for (const required of [node, 'lucidity/dist/index.js', 'lucidity/package.json', 'npm/bin/npm-cli.js'])
+    for (const required of [node, setupCli, 'lucidity/dist/index.js', 'lucidity/package.json', 'npm/bin/npm-cli.js'])
       if (!Object.hasOwn(manifest.files, required)) throw Error('Setup payload is incomplete.');
     const names = new Set<string>();
     for (const relative of Object.keys(manifest.files)) {
@@ -213,7 +214,7 @@ export class DesktopDaemonSetup {
         }
       } finally { await rm(staging, { recursive: true, force: true }); }
     }
-    return { executable: path.join(retained, node), args: [path.join(retained, 'lucidity/dist/index.js'), 'updates', 'setup', seed] };
+    return { executable: path.join(retained, node), args: [path.join(retained, setupCli), 'updates', 'setup', seed] };
   }
 
   /** Keep the handoff token in main. Never open a second pairing page or

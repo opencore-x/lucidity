@@ -2,7 +2,7 @@
   "name": "@lucidity/desktop",
   "private": true,
   "license": "SEE LICENSE IN LICENSE",
-  "version": "0.5.5",
+  "version": "0.5.6",
   "description": "Lucidity Build desktop workbench for your paired computer.",
   "main": "dist-main/main.cjs",
   "scripts": {
@@ -23,7 +23,7 @@
     "prepare:daemon-setup": "node --import tsx scripts/prepare-daemon-setup.ts",
     "package:installer": "node scripts/installer.mjs",
     "package:store": "node scripts/store-package.mjs",
-    "test:installer": "node --test scripts/installer-config.test.mjs scripts/release-assets.test.mjs scripts/store-package-config.test.mjs",
+    "test:installer": "node --test scripts/installer-config.test.mjs scripts/release-assets.test.mjs scripts/store-package-config.test.mjs ../../scripts/desktop-release/publish.test.mjs",
     "release:assemble": "node scripts/release-assets.mjs",
     "test:installer-security": "node scripts/installer-security-check.mjs",
     "test:chat": "node --import tsx scripts/chat-check.mjs"
