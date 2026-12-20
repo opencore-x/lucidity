@@ -12,9 +12,8 @@ import Animated, {
 } from 'react-native-reanimated';
 import { scheduleOnRN } from 'react-native-worklets';
 import { ChevronUp, type LucideIcon } from 'lucide-react-native';
-import { usePathname } from 'expo-router';
 import { useTabSlots, type TabDestination } from '@/hooks/useTabSlots';
-import { findDestination, useDestinationNavigator } from './navigation';
+import { findDestination, tabPath, useDestinationNavigator } from './navigation';
 import type { BottomTabBarProps } from 'expo-router/js-tabs';
 import { tabBarHiddenDuringScroll, useTabBarStore } from '@/stores/tabBarStore';
 import GlassMaterial from './GlassMaterial';
@@ -103,7 +102,7 @@ export function LucidTabBar({
 
   // Full focused path (`/notes`), not just the top-level tab name — the menu-only destinations are
   // pushed inside the dashboard stack, so the tab name alone can't tell them apart from Dash.
-  const pathname = usePathname();
+  const pathname = tabPath(state);
 
   // Which slots are on the bar, and the geometry that follows from how many there are. Everything
   // downstream, including glow seeding and drag hit-testing, reads this rather than a
@@ -165,7 +164,6 @@ export function LucidTabBar({
   // navigator, which is what stops a destination committed by the pill's pan from leaving the
   // screen-tall dismiss backdrop mounted over the screen it just navigated to.
   const goToDestination = useDestinationNavigator({
-    state,
     navigation,
     onBeforeNavigate: closeMenu,
   });
@@ -201,10 +199,10 @@ export function LucidTabBar({
 
   const stopping = stopAction != null;
 
-  // Clear the drag highlight when navigation closes the fan.
+  // A completed navigation must not leave a drag highlight covering the selected slot.
   useEffect(() => {
     if (!isMenuOpen) gestures.hoveredTab.set(-1);
-  }, [isMenuOpen, gestures.hoveredTab]);
+  }, [isMenuOpen, gestures.hoveredTab, activeTab]);
 
   const accessoryStyle = useAnimatedStyle(() => {
     const mp = menuProgress.get();
@@ -238,7 +236,7 @@ export function LucidTabBar({
   // reports its closing `idle`, which would otherwise strand the bar off-screen on the next screen.
   useEffect(() => {
     useTabBarStore.getState().setHidden(false);
-  }, [pathname]);
+  }, [pathname, activeName]);
   const hideStyle = useAnimatedStyle(() => ({
     transform: [{ translateY: hideProgress.get() * barTravel }],
   }));

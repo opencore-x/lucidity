@@ -11,7 +11,6 @@ import {
 } from 'react-native-reanimated';
 import { scheduleOnRN } from 'react-native-worklets';
 import { ChevronsLeftRight } from 'lucide-react-native';
-import { usePathname } from 'expo-router';
 import type { BottomTabBarProps } from 'expo-router/js-tabs';
 
 import { useTabSlots } from '@/hooks/useTabSlots';
@@ -19,7 +18,7 @@ import GlassMaterial from './GlassMaterial';
 import { LucidCapsule } from './LucidCapsule';
 import SidebarRail, { type RailTab } from './SidebarRail';
 import { selectionTick } from './haptics';
-import { findDestination, useDestinationNavigator } from './navigation';
+import { findDestination, tabPath, useDestinationNavigator } from './navigation';
 import { RAIL_WIDTH, computeRailGeometry, type RailGeometry } from './railGeometry';
 import {
   ACCESSORY_HEIGHT,
@@ -72,7 +71,7 @@ export function LucidSidebar({
   stopAction?: (() => void) | null;
   accessory?: ReactNode;
 }) {
-  const pathname = usePathname();
+  const pathname = tabPath(state);
   const { destinations, overflow } = useTabSlots();
 
   // Their order, then everything else in catalog order. The bar splits these into slots and an
@@ -120,7 +119,6 @@ export function LucidSidebar({
   // destination picked from the expanded rail leaving the screen-tall backdrop over the screen it
   // just navigated to.
   const goToDestination = useDestinationNavigator({
-    state,
     navigation,
     onBeforeNavigate: collapse,
   });
