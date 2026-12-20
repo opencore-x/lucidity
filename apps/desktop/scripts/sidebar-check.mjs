@@ -342,7 +342,7 @@ try {
     const id = 'remote:' + Buffer.from(JSON.stringify([...payload, name])).toString('base64url');
     return { ...sourceWorkspace, id, name, ...fields };
   };
-  const manual = fixtureRow('Manual worktree');
+  const manual = fixtureRow('Manual worktree', { orchestrationMode: 'direct' });
   const coordinator = fixtureRow('Orchestrator', { orchestrationMode: 'orchestrator' });
   const longCoordinator = fixtureRow('Review the compiler and build system across every supported platform', {
     repoId: repos[1], orchestrationMode: 'orchestrator',
@@ -363,6 +363,31 @@ try {
   await until(() => evaluate(`!document.querySelector('.workspace-enter')`));
   await captureRestore('orchestration-sidebar.png');
   await checkAlignment('orchestration-sidebar');
+  const reused = fixtureRow('Account checks for delegated work', { orchestrationMode: 'direct' });
+  orchestrationRows.unshift(reused);
+  await workbench.refresh();
+  await until(() => evaluate(`${rows}.length === 7 && !document.querySelector('.workspace-enter')`));
+  const reusedRow = `document.querySelector('.workspace-select[aria-label^="${reused.name},"]').closest('.workspace-motion')`;
+  const originalIndex = await evaluate(`${rows}.indexOf(${reusedRow})`);
+  Object.assign(reused, { assignedByWorkspaceId: coordinator.id, status: 'running', hasActiveTurn: true });
+  await workbench.refresh();
+  const assignmentRow = '.workspace-select[aria-label*="Assigned by Orchestrator"]';
+  await until(() => evaluate(`!!document.querySelector('${assignmentRow}') && !document.querySelector('.workspace-enter')`));
+  assert.deepEqual(await evaluate(`${rows}.map(row => row.querySelector('.worktree-title').textContent).slice(-3)`),
+    ['Orchestrator', delegated.name, reused.name], 'temporary and permanent workers follow the same parent');
+  await checkAlignment('orchestration-reused');
+  await captureRestore('orchestration-reused.png');
+  delete reused.assignedByWorkspaceId;
+  reused.hasActiveTurn = false;
+  reused.status = 'idle';
+  await workbench.refresh();
+  await until(() => evaluate(`!document.querySelector('${assignmentRow}')`));
+  assert.equal(await evaluate(`${rows}.indexOf(${reusedRow})`), originalIndex);
+  assert.equal(await evaluate(`${reusedRow}.classList.contains('workspace-delegated')`), false);
+  await captureRestore('orchestration-reused-done.png');
+  orchestrationRows.shift();
+  await workbench.refresh();
+  await until(() => evaluate(`${rows}.length === 6`));
   const orchestrationViewports = [[1280, 800, 1], [620, 650, 1.3]];
   for (const [width, height, scale] of orchestrationViewports) {
     await call('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: scale, mobile: false });
