@@ -28,10 +28,20 @@ failure on a clean computer. Setup launched the daemon entry point, which
 already needed a pairing. The desktop must start `lucidity/bin/lucidity.js
 updates setup CONFIG --app`. An existing profile can hide that mistake.
 
+Run the packaged setup check **after catalog enrollment and before publishing
+desktop downloads**. During 0.5.6 testing, the app launched successfully but
+fresh setup reported `Setup exited.` while the signed catalog still lacked
+daemon 0.17.1. The setup CLI checks the complete release declaration against
+the live catalog even when the installer includes the runtime. Verify the
+hosted archives, sign and publish the catalog, then check both catalog domains
+and retry with an empty home. A version match on npm alone is insufficient.
+If setup still exits, capture the child's stderr in an isolated test profile.
+Keep the stdout session token private.
+
 From the matching checkout's `apps/desktop`, set `APP` to the absolute path
 of the candidate `Lucidity Build.app`. Run this with the workspace dependencies
-installed and shared built. It uses a temporary home, reads only the local
-setup state and closes the session before pairing or starting a service.
+installed and shared built. It prepares the bundled runtime in a temporary
+home and closes the session before pairing or starting a service.
 
 ```sh
 (

@@ -32,7 +32,8 @@ test('Store conversion matches the pinned builder and cannot inherit NSIS delive
   assert.equal(config.appx.displayName, 'Lucidity Build');
   assert.equal(config.appx.applicationId, 'Lucidity');
   assert.deepEqual(config.appx.capabilities, ['internetClient', 'runFullTrust']);
-  assert.equal(config.executableName, 'Lucidity Code');
+  assert.equal(config.executableName, 'Lucidity Build');
+  assert.equal(config.productName, config.appx.displayName);
   const require = createRequire(import.meta.url);
   const { validateConfiguration } = createRequire(require.resolve('electron-builder'))('app-builder-lib/out/util/config/config.js');
   await validateConfiguration(config, { debugLogger: { add() {} } });

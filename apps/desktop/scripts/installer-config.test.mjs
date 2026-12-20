@@ -119,10 +119,10 @@ test('Windows testers have an isolated identity and fixed feed without changing 
   // NSIS uses shortcutName for both Desktop and Start Menu .lnk paths.
   // App IDs alone cannot prevent one channel replacing/removing the other's link.
   assert.notEqual(tester.nsis.shortcutName, stable.nsis.shortcutName);
-  assert.equal(tester.productName, 'Lucidity');
-  assert.equal(stable.productName, 'Lucidity');
-  assert.equal(stable.executableName, 'Lucidity Code');
-  assert.equal(tester.executableName, 'Lucidity Build');
+  assert.equal(tester.productName, 'Lucidity Build (Tester)');
+  assert.equal(stable.productName, 'Lucidity Build');
+  assert.equal(stable.executableName, 'Lucidity Build');
+  assert.equal(tester.executableName, 'Lucidity Build (Tester)');
   assert.equal(tester.nsis.shortcutName, 'Lucidity Build (Tester)');
   assert.equal(stable.nsis.shortcutName, 'Lucidity Build');
   assert.equal(tester.nsis.uninstallDisplayName, 'Lucidity Build (Tester)');
