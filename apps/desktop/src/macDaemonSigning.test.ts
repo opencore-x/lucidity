@@ -24,7 +24,7 @@ test('Mac signing refuses debugger entitlements and unreviewed inventory before 
   const claude = 'lucidity/node_modules/@anthropic-ai/claude-agent-sdk-darwin-arm64/claude';
   const content: Record<string, Buffer> = { node: Buffer.from('cffaedfe00000000', 'hex'),
     [claude]: Buffer.from('cffaedfe00000000', 'hex'),
-    'lucidity/dist/index.js': Buffer.from('fixture'), 'npm/bin/npm-cli.js': Buffer.from('fixture'),
+    'lucidity/dist/index.js': Buffer.from('fixture'), 'lucidity/bin/lucidity.js': Buffer.from('fixture'), 'npm/bin/npm-cli.js': Buffer.from('fixture'),
     'lucidity/package.json': Buffer.from(JSON.stringify({ name: '@opencorelabs/lucidity', lucidityUpdate: { protocol: 1 } })) };
   for (const [file, bytes] of Object.entries(content)) {
     await mkdir(path.dirname(path.join(bundle, file)), { recursive: true });

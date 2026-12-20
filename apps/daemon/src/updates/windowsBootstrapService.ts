@@ -2,6 +2,7 @@ import { execFile } from 'node:child_process';
 import { win32 } from 'node:path';
 import { promisify } from 'node:util';
 import { z } from 'zod';
+import { windowsTaskNormalization } from './windowsTaskRegistration.js';
 import { windowsUpdateServicePlan } from './windowsService.js';
 import type { upgradeBootstrap } from './bootstrapUpgrade.js';
 
@@ -31,21 +32,16 @@ $tasks = @($scheduler.GetFolder('\\').GetTasks(1) | Where-Object { $_.Path -ieq 
 $registered = $tasks.Count -eq 1
 $running = @($scheduler.GetRunningTasks(1) | Where-Object { $_.Path -ieq $taskPath }).Count -gt 0
 ${definition ? `if ($registered) {
-  $actual = ([xml]($tasks[0].Xml)).Task
-  $expected = ([xml](Get-Content -LiteralPath ${ps(definition)} -Raw)).Task
-  $owner = $tasks[0].Definition.Principal.UserId
-  if ($owner -notmatch '^S-1-') {
-    $owner = ([System.Security.Principal.NTAccount]::new($owner)).Translate([System.Security.Principal.SecurityIdentifier]).Value
-  }
-  $matches = $tasks[0].Definition.Actions.Count -eq 1 -and
-    $actual.Actions.Exec.Command -ceq $expected.Actions.Exec.Command -and
-    $actual.Actions.Exec.Arguments -ceq $expected.Actions.Exec.Arguments -and
-    $actual.Actions.Exec.WorkingDirectory -ceq $expected.Actions.Exec.WorkingDirectory -and
-    $owner -eq $expected.Principals.Principal.UserId -and
-    $actual.Principals.Principal.RunLevel -eq $expected.Principals.Principal.RunLevel -and
-    $actual.Principals.Principal.LogonType -eq $expected.Principals.Principal.LogonType -and
-    $actual.Settings.MultipleInstancesPolicy -eq $expected.Settings.MultipleInstancesPolicy
+  $sid = [System.Security.Principal.WindowsIdentity]::GetCurrent().User.Value
+${windowsTaskNormalization}
+  $expected = $scheduler.NewTask(0)
+  $expected.XmlText = Xml-Text (Get-Content -LiteralPath ${ps(definition)} -Raw)
+  $expected.RegistrationInfo.URI = $taskPath
+  $actual = $tasks[0].Definition
   $enabled = $tasks[0].Enabled
+  # Only the enabled flag can be repaired. Compare a local copy before allowing it.
+  $actual.Settings.Enabled = $true
+  $matches = (Normalize $actual) -ceq (Normalize $expected)
 } else { $matches = $false; $enabled = $false }` : ''}
 ConvertTo-Json -InputObject @{ registered = [bool]$registered; running = [bool]$running${definition ? '; matches = [bool]$matches; enabled = [bool]$enabled' : ''} } -Compress
 `;

@@ -9,6 +9,9 @@ import { windowsReplacementOperations } from './windowsReplacement.js';
 import { controlledReplacement } from './replacementControl.js';
 import { windowsTaskRegistration } from './windowsTaskRegistration.js';
 import { windowsUpdateServicePlan } from './windowsService.js';
+import { windowsTaskState } from './windowsBootstrapService.js';
+import { registerUpdateService } from './registerService.js';
+import { desktopServiceRegistration } from './desktopServiceRegistration.js';
 import { privateControlFixture } from './__fixtures__/privateControlDirectory.js';
 
 const base = { sid: 'S-1-5-21-1-2-3-1001', name: 'Lucidity-Updater-S-1-5-21-1-2-3-1001', systemRoot: 'C:\\Windows',
@@ -42,7 +45,7 @@ test('malformed scheduler evidence cannot be accepted', async () => {
 });
 
 test('native Windows registers, starts, refuses running/foreign tasks and restores previous registration', {
-  skip: process.platform !== 'win32', timeout: 90_000,
+  skip: process.platform !== 'win32', timeout: 120_000,
 }, async t => {
   const systemRoot = process.env.SystemRoot ?? 'C:\\Windows';
   const sid = execFileSync(join(systemRoot, 'System32/WindowsPowerShell/v1.0/powershell.exe'),
@@ -52,14 +55,15 @@ test('native Windows registers, starts, refuses running/foreign tasks and restor
   console.log('Acceptance task:', name, 'directory:', directory);
   const marker = join(directory, 'started');
   await mkdir(join(directory, 'logs'));
-  const definitions: string[] = [];
+  const plans = [];
   for (const version of ['previous', 'candidate']) {
     const entry = join(directory, `${version}.cjs`);
     await writeFile(entry, `require('fs').writeFileSync(${JSON.stringify(marker)}, ${JSON.stringify(version)}); setTimeout(() => {}, 5000);`);
-    definitions.push(windowsUpdateServicePlan({ home: directory, node: process.execPath, supervisorEntry: entry,
-      configPath: join(directory, 'bootstrap.json'), logs: join(directory, 'logs'), userSid: sid, systemRoot }).contents);
+    plans.push(windowsUpdateServicePlan({ home: directory, node: process.execPath, supervisorEntry: entry,
+      configPath: join(directory, 'bootstrap.json'), logs: join(directory, 'logs'), userSid: sid, systemRoot }));
   }
-  const options = { sid, name, systemRoot, previous: definitions[0]!, candidate: definitions[1]!,
+  const plan = plans[0]!;
+  const options = { sid, name, systemRoot, previous: plan.contents, candidate: plans[1]!.contents,
     // These fixture tasks own no daemon/journal. Production must supply those locks.
     withStoppedOwnership: async <T>(run: () => Promise<T>) => run() };
   const adapter = windowsTaskRegistration(options);
@@ -78,6 +82,26 @@ test('native Windows registers, starts, refuses running/foreign tasks and restor
   }
   try {
     assert.deepEqual(await adapter.inspect(), { version: 'absent', running: false });
+    // Exercise the desktop's first registration before testing replacement.
+    // Only the unique fixture task may be created or started.
+    for (const command of [...plan.register, plan.start]) {
+      assert.deepEqual(command.args.slice(1, 3), ['/TN', `Lucidity-Updater-${sid}`]);
+      command.args[2] = name;
+    }
+    const powershell = join(systemRoot, 'System32/WindowsPowerShell/v1.0/powershell.exe');
+    const inspect = () => desktopServiceRegistration({ platform: 'win32', home: directory, uid: 0, plan, args: [],
+      powershell, taskName: name });
+    assert.equal((await inspect()).registered, false);
+    await registerUpdateService(plan);
+    assert.deepEqual(await inspect(), { registered: true, start: [plan.start] });
+    const other = join(directory, 'other.xml');
+    await writeFile(other, plans[1]!.contents, 'utf16le');
+    assert.equal((await windowsTaskState(powershell, name, other)).matches, false);
+    execFileSync(plan.start.command, plan.start.args, { windowsHide: true, timeout: 15_000 });
+    await stopped();
+    assert.equal(await readFile(marker, 'utf8'), 'previous');
+    await rm(marker);
+    await adapter.detach('previous');
     await adapter.register('previous'); await adapter.register('previous');
     await assert.rejects(adapter.register('candidate'));
     await assert.rejects(windowsTaskRegistration({ ...options, previous: options.previous.replace('Lucidity background computer agent', 'Unexpected description') }).inspect());

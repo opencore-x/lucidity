@@ -16,7 +16,7 @@ function fixture(initial: string | null = 'old', slow = false) {
     presence: { type: 'presence', daemonConnected: false, computer: host(initial) } };
   const state = {
     failAt: '', credential: 'desktop', remote: host(initial), local: {} as LocalIdentity,
-    activeWork: false, drop: false, approved: false, owner: 'a', prepared: true, target: 'new',
+    activeWork: false, drop: false, approved: false, owner: 'a', preparationError: undefined as Error | undefined, target: 'new',
     afterBegin: () => {}, afterApproval: () => {}, attempt: 0, offline: false, httpStatus: 200, startFailed: false,
   };
   const events: string[] = [];
@@ -34,7 +34,7 @@ function fixture(initial: string | null = 'old', slow = false) {
     setup: { state: async () => ({ available: true, running: false }),
       async withSession(work) {
         events.push('prepare');
-        if (!state.prepared) throw Error('corrupt archive');
+        if (state.preparationError) throw state.preparationError;
         return work(async (route, body) => {
           events.push(route);
           fail(route);
@@ -104,7 +104,7 @@ test('account changes, stale pairings, busy hosts and damaged payloads leave the
     if (reason === 'stale') state.remote!.pairedAt = next;
     if (reason === 'account') state.afterBegin = () => { state.credential = 'other'; };
     if (reason === 'busy') state.activeWork = true;
-    if (reason === 'damaged') state.prepared = false;
+    if (reason === 'damaged') state.preparationError = Error('corrupt archive');
     if (reason === 'foreign') state.local = { configHash: 'hash', owner: 'b' };
     if (reason === 'unknown') state.local = { configHash: 'hash' };
     assert.match((await change()).status, /failed|changed/);
@@ -239,6 +239,17 @@ test('a bounded first launch can retry the saved installation without a second p
   assert.deepEqual(events.slice(-3), ['prepare', 'start-background', 'refresh']);
 });
 
+test('setup only suggests freeing space for storage errors', async () => {
+  for (const code of ['ENOSPC', 'EDQUOT', 'EACCES', undefined]) {
+    const { controller, state } = fixture(null);
+    state.preparationError = Object.assign(Error('private installer path'), { code });
+    const message = (await controller.start()).message!;
+    assert.equal(/disk space/i.test(message), code === 'ENOSPC' || code === 'EDQUOT');
+    assert.doesNotMatch(message, /private installer path|reinstall/i);
+    assert.equal(state.attempt, 0);
+  }
+});
+
 test('setup distinguishes sign-in, initialization, compatibility and network failures without leaking diagnostics', async () => {
   for (const status of [401, 403, 503]) {
     const { controller, state, diagnostics } = fixture(null);
@@ -248,11 +259,13 @@ test('setup distinguishes sign-in, initialization, compatibility and network fai
     assert.equal(state.attempt, 0);
   }
   const fresh = fixture(null);
-  fresh.state.prepared = false;
+  fresh.state.preparationError = Error('corrupt archive');
   assert.match((await fresh.controller.start()).message!, /local installer/);
-  fresh.state.prepared = true;
+  fresh.state.preparationError = undefined;
   fresh.state.startFailed = true;
-  assert.match((await fresh.controller.start()).message!, /background service/);
+  const serviceMessage = (await fresh.controller.start()).message!;
+  assert.match(serviceMessage, /background service/);
+  assert.doesNotMatch(serviceMessage, /disk space|private installer path/i);
   fresh.state.startFailed = false;
   fresh.view.workReady = false;
   fresh.view.compatibility = 'checking';

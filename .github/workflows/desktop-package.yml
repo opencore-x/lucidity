@@ -28,6 +28,9 @@ jobs:
       - run: pnpm install --filter @lucidity/desktop... --frozen-lockfile
       # Setup tooling imports the compiled daemon installer on clean runners.
       - run: pnpm --filter '@lucidity/desktop^...' build
+      - name: Check Windows background service registration and startup
+        if: runner.os == 'Windows'
+        run: pnpm --filter @lucidity/daemon exec node --import tsx --test src/updates/windowsTaskRegistration.test.ts
       - run: pnpm --filter @lucidity/desktop check-types
       - run: pnpm --filter @lucidity/desktop test
       - run: pnpm --filter @lucidity/desktop package
