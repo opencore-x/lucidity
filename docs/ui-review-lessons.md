@@ -1042,3 +1042,12 @@ large text, including selection handles and Reply on the same visible text view.
 Keep each bubble's width tied to the displayed font. New selectable Code views
 measure their attributed UIKit text, including Dynamic Type and missing-font
 fallbacks. The width probe for older builds uses their system body font.
+
+On iPhone, switch away from Code during a reply and return with a draft and
+the keyboard open. Repeat after dismissing the keyboard. A hosted row that
+reports the full screen width can widen the entire chat by the combined
+transcript insets. In the SwiftUI fixture for [#927](https://github.com/opencore-x/lucidity/pull/927),
+a 402 pt chat grew to 434 pt. Let the transcript accept the width inside its
+padding and align shorter rows to the leading edge. At 320 and 402 pt, check
+both sides of the composer, the floating controls and the text gutters.
+Repeat in the full app to check native tab transitions and actual row sizes.
