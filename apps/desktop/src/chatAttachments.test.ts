@@ -91,6 +91,27 @@ test('rejects corrupt bytes and account switches without granting an asset', asy
   );
 });
 
+test('a retired conversation grant stays invalid when the bytes are reopened in a new session', async t => {
+  const f = await fixture(t, 3);
+  let epoch = 0, reads = 0;
+  const grant = (expected: number) => () => {
+    if (epoch !== expected) throw new Error('Conversation access changed.');
+  };
+  const cache = new ChatAttachmentCache(f.directory, () => 'same-account-and-computer', async () => {
+    reads++;
+    return { attachment: f.attachment, offset: 0, base64: f.bytes.toString('base64'), eof: true };
+  });
+  const first = await cache.prepare('workspace', f.requestId, f.attachment, grant(0));
+  assert.ok(cache.asset(first.url));
+  epoch++;
+  assert.equal(cache.asset(first.url), undefined);
+  const reopened = await cache.prepare('workspace', f.requestId, f.attachment, grant(1));
+  assert.notEqual(reopened.url, first.url);
+  assert.equal(cache.asset(first.url), undefined);
+  assert.ok(cache.asset(reopened.url));
+  assert.equal(reads, 1, 'fresh authorization can reuse the verified bytes');
+});
+
 test('resumes interrupted images from the last completed chunk using smaller reads and verifies the full image', async t => {
   const f = await fixture(t, 700 * 1024);
   const image = { ...f.attachment, mediaType: 'image/png', name: 'Screenshot.png' };
