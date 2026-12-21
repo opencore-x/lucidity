@@ -150,6 +150,8 @@ export interface Workspace {
   effort?: string;
   writable?: boolean;
   nextBefore?: string;
+  olderHistoryStatus?: import('@lucidity/shared').HistoryPageStatus;
+  historyGapBefore?: string;
   historyLoading?: boolean;
   canSend?: boolean;
   /** The computer is away, and this saved conversation can hold a message for it. */

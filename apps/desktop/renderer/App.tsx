@@ -498,9 +498,32 @@ export function App({ accountId, computerId, connection, active = true, modeSwit
     startedAt={liveActivity.message.startedAt} compacting={liveActivity.message.compacting}
     retrying={liveActivity.message.retrying} tools={liveActivity.message.tools || []}
     hasText={!!liveActivity.message.text} paused={ws?.status === 'needs-approval'} />;
-  const chatScroll = useChatScroll(wsId, active && content === 'conversation', followChat, chatDock, cacheKey);
+  const olderRequest = useRef<{ scope: string } | undefined>(undefined);
+  const loadEarlier = (): boolean => {
+    if (!ws?.nextBefore || ws.olderHistoryStatus === 'loading' || !active || content !== 'conversation' || away) return false;
+    const scope = JSON.stringify([ws.id, ws.conversationRevision]);
+    if (olderRequest.current?.scope === scope) return false;
+    const request = { scope };
+    olderRequest.current = request;
+    chatScroll.holdEarlierPosition();
+    void act(async () => {
+      try { setSnapshot(await api.request('olderHistory', { workspaceId: ws.id })); }
+      finally { if (olderRequest.current === request) olderRequest.current = undefined; }
+    });
+    return true;
+  };
+  const autoEarlier = () => !ws?.historyGapBefore && ws?.olderHistoryStatus === 'ready' && loadEarlier();
+  const chatScroll = useChatScroll(wsId, active && content === 'conversation', followChat, chatDock, cacheKey,
+    { request: autoEarlier, pending: () => !!olderRequest.current, revision: ws?.conversationRevision });
   const find = useConversationFind(active && content === 'conversation' ? activityKey : undefined);
-  const loadEarlier = () => { if (ws?.nextBefore && !ws.historyLoading) void act(async () => setSnapshot(await api.request('olderHistory', { workspaceId: ws.id }))); };
+  const olderLoading = ws?.olderHistoryStatus === 'loading';
+  const olderFailed = ws?.olderHistoryStatus === 'error';
+  const olderControl = (gap: boolean) => <div key="history-page-control" className="history-page-control">
+    {olderLoading ? <span role="status">Loading {gap ? 'missing' : 'earlier'} messages…</span> :
+      <button type="button" className="text-button" disabled={away} onClick={loadEarlier}>
+        {olderFailed ? 'Retry' : 'Load'} {gap ? 'missing' : 'earlier'} messages
+      </button>}
+  </div>;
   const buffer =
     wsId && selected ? getBuffer(bufferKey(wsId, selected)) : undefined;
   const tabs = wsId ? ui.tabs[wsId] || [] : [];
@@ -1533,10 +1556,12 @@ export function App({ accountId, computerId, connection, active = true, modeSwit
                 <div
                   className={`messages ${!ws.messages.length ? 'is-empty' : ''}`}
                   ref={chatScroll.viewport}
-                  style={{ overflowAnchor: chatScroll.readingHistory ? 'auto' : 'none' }}
+                  tabIndex={0}
+                  aria-label="Conversation messages"
+                  style={{ overflowAnchor: chatScroll.readingHistory && !chatScroll.anchoring ? 'auto' : 'none' }}
                 >
                   <div ref={chatScroll.body} className="messages-body" style={{ paddingBottom: chatDockHeight + 24 }}>
-                    {ws.nextBefore && <button className="text-button" disabled={ws.historyLoading} onClick={loadEarlier}>{ws.historyLoading ? 'Loading…' : 'Load earlier messages'}</button>}
+                    {ws.nextBefore && !ws.historyGapBefore && (chatScroll.shortHistory || olderLoading || olderFailed) && olderControl(false)}
                     {!ws.messages.length && (
                       <div className="chat-empty">
                         <BrandMark size={66} />
@@ -1547,6 +1572,7 @@ export function App({ accountId, computerId, connection, active = true, modeSwit
                       <ShellCommandCard key={`${ws.id}:${message.id}`} command={message.shell} writable={!!ws.canStopShell}
                         onStop={async () => { const state = await act(() => api.request('shellStop', { workspaceId: ws.id, id: message.shell!.id })); if (state) setSnapshot(state); }} />
                     ) : [
+                      message.id === ws.historyGapBefore && olderControl(true),
                       <article
                         key={`${ws.id}:${message.id}`}
                         data-message-id={message.id}
@@ -1615,7 +1641,7 @@ export function App({ accountId, computerId, connection, active = true, modeSwit
                   </div>
                 </div>
                 {find.open && <ConversationFind input={find.input} viewport={chatScroll.viewport} content={chatScroll.body} dock={chatDock}
-                  onClose={find.close} onFindMatch={chatScroll.holdFindMatch} earlier={!!ws.nextBefore} loading={!!ws.historyLoading} onLoad={loadEarlier} />}
+                  onClose={find.close} onFindMatch={chatScroll.holdFindMatch} earlier={!!ws.nextBefore} loading={!!(ws.historyLoading || olderLoading)} onLoad={loadEarlier} />}
                 <div className="chat-dock" ref={chatDock}>
                   <div className="conversation-controls" hidden={!approval && !ws.queue.length}>
                     {approval && (
