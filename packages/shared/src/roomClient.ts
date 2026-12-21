@@ -71,6 +71,7 @@ interface Pending {
   resolve(value: HarnessResponse): void;
   reject(error: Error): void;
   timer: ReturnType<typeof setTimeout>;
+  stopListening?: () => void;
 }
 export interface RoomClientOptions {
   url: string;
@@ -165,16 +166,17 @@ export class RoomClient {
   }
 
   /** Buffered queries and controls return the correlated response. Nothing is
-   * automatically retried, including requests whose response was lost. */
-  request(input: HarnessRequestInput): Promise<HarnessResponse> {
+   * automatically retried. Aborting only stops waiting for the reply. */
+  request(input: HarnessRequestInput, signal?: AbortSignal): Promise<HarnessResponse> {
+    if (signal?.aborted) return Promise.reject(signal.reason);
     if (this.pending.has(input.id)) return Promise.reject(new Error('Request is already pending.'));
     return new Promise((resolve, reject) => {
-      const timer = setTimeout(() => {
-        this.pending.delete(input.id);
-        reject(new RoomRequestTimeoutError(input));
-      }, this.options.requestTimeoutMs ?? (input.kind === 'workspaces' && input.command.action === 'refresh-title' ? 90_000
+      const abort = () => this.finish(input.id, new Error('Stopped waiting for the computer’s reply.'));
+      const timer = setTimeout(() => this.finish(input.id, new RoomRequestTimeoutError(input)),
+        this.options.requestTimeoutMs ?? (input.kind === 'workspaces' && input.command.action === 'refresh-title' ? 90_000
         : input.kind === 'clone-repository' && !input.plan ? 600_000 : 30_000));
-      this.pending.set(input.id, { resolve, reject, timer });
+      this.pending.set(input.id, { resolve, reject, timer, stopListening: signal && (() => signal.removeEventListener('abort', abort)) });
+      signal?.addEventListener('abort', abort, { once: true });
       try { this.send(input); }
       catch (error) { this.finish(input.id, error instanceof Error ? error : new Error(String(error))); }
     });
@@ -214,6 +216,7 @@ export class RoomClient {
     const pending = this.pending.get(id);
     if (!pending) return;
     clearTimeout(pending.timer);
+    pending.stopListening?.();
     this.pending.delete(id);
     if (result instanceof Error) pending.reject(result);
     else pending.resolve(result);

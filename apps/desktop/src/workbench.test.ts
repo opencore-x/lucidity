@@ -962,17 +962,18 @@ test('reconnecting history ignores late preloads and loads focus before starting
     assert.equal(d.current().historyLoading, false, 'slow background reads do not keep focused history loading');
     assert.equal(d.current().messages.at(-1)?.text, 'Saved answer from mobile');
     f.daemonOffline(); await until(() => !d.workbench.snapshot.workReady);
+    await until(() => (d.workbench as any).historyPreloads.size === 0);
+    const obsolete = held.splice(0);
     reconnecting = true;
     f.daemonOnline(); await until(() => !!releaseFocus);
-    // The previous connection's replies arrive after reconnection, while the
-    // fresh focused read is still pending. They must not mark history current.
-    for (const release of held.splice(0)) release();
-    await until(() => (d.workbench as any).historyPreloads.size === 0);
     const entries = [...(d.workbench as any).entries.values()] as Array<{ loaded: boolean; workspace: { workerId?: string } }>;
     assert.equal(entries.some(entry => entry.workspace.workerId && entry.loaded), false);
     assert.equal(held.length, 0, 'background work waits for the fresh focused history');
     releaseFocus!();
-    await until(() => held.length === 2);
+    await until(() => held.length === 2); // Both preload slots are reusable before either old reply arrives.
+    for (const release of obsolete) release();
+    await d.client.request({ id: uuidv7(), kind: 'repos' });
+    assert.equal(entries.some(entry => entry.workspace.workerId && entry.loaded), false);
     assert.equal(d.current().historyLoading, false);
     f.onHistory((_command, release) => release());
     for (const release of held.splice(0)) release();
@@ -984,8 +985,8 @@ test('reconnecting history ignores late preloads and loads focus before starting
   } finally { await f.close(); }
 });
 
-test('reconnect recovers an inactive observer prompt after its obsolete history read settles', async () => {
-  for (const oldReply of ['snapshot', 'error'] as const) {
+test('reconnect recovers an inactive observer prompt without waiting for an obsolete history reply', async () => {
+  for (const oldReply of ['none', 'snapshot', 'error'] as const) {
     const f = await fixture(true); preloadWorkers(f, 2);
     try {
       const d = f.desktop();
@@ -1011,13 +1012,18 @@ test('reconnect recovers an inactive observer prompt after its obsolete history 
       f.workerHistory.set(workerId, [{ requestId, prompt: 'Saved fixture prompt', frames: [accepted, terminal], terminated: true }]);
 
       f.daemonOffline(); await until(() => !d.workbench.snapshot.workReady);
-      f.daemonOnline(); await until(() => readsFor(siblingId).length === 2);
-      assert.equal(readsFor(workerId).length, 2, 'the old read is still in flight while the sibling catches up');
-      releaseOld!(oldReply === 'error' ? 'Old daemon disconnected' : undefined);
-
+      f.daemonOnline();
+      await until(() => readsFor(siblingId).length === 2);
       await until(() => target().messages.some(message => message.id === `${requestId}:user` &&
         message.text === 'Saved fixture prompt'));
-      assert.equal(readsFor(workerId).length, 3, 'one fresh read recovers the prompt after the old read settles');
+      assert.equal(readsFor(workerId).length, 3, 'one fresh read recovers the prompt while the old reply is still withheld');
+      if (oldReply !== 'none') {
+        releaseOld!(oldReply === 'error' ? 'Old daemon disconnected' : undefined);
+        // Wait for an ordered reply on the same socket before checking the projection.
+        await d.client.request({ id: uuidv7(), kind: 'repos' });
+      }
+      assert.ok(target().messages.some(message => message.id === `${requestId}:user` &&
+        message.text === 'Saved fixture prompt'));
       assert.ok(target().messages.some(message => message.text === terminal.text && !message.live));
       assert.equal(d.workbench.snapshot.activeId, focusedId);
       assert.equal(f.requests.some(request => request.kind === 'code'), false);
@@ -1026,7 +1032,7 @@ test('reconnect recovers an inactive observer prompt after its obsolete history 
   }
 });
 
-test('reconnect refreshes previously loaded tabs even when an older refresh finishes late', async () => {
+test('reconnect refreshes previously loaded tabs while a pre-disconnect refresh has no reply', async () => {
   const f = await fixture(true); preloadWorkers(f, 1);
   const held: Array<() => void> = [];
   try {
@@ -1036,16 +1042,20 @@ test('reconnect refreshes previously loaded tabs even when an older refresh fini
     f.onHistory((_command, release) => held.push(release));
     const refreshing = d.workbench.refresh();
     await until(() => held.length === 1);
+    const obsolete = held.shift()!;
     f.daemonOffline(); await until(() => !d.workbench.snapshot.workReady);
     f.daemonOnline(); await until(() => !!d.workbench.snapshot.workReady);
-    held.shift()!(); await refreshing;
     await until(() => held.length === 1);
+    await refreshing;
     assert.equal(historyRequests(f).filter(command => !command.workerId).length, 3, 'the old refresh cannot satisfy the new connection');
     held.shift()!();
     await until(() => held.length === 1);
     assert.equal(historyRequests(f).filter(command => command.workerId === preloadId(0)).length, 2, 'loaded background tabs also catch up');
     held.shift()!();
     await until(() => (d.workbench as any).historyPreloads.size === 0);
+    obsolete();
+    await d.client.request({ id: uuidv7(), kind: 'repos' });
+    assert.equal(d.events.some(event => event.type === 'hostError'), false);
   } finally { for (const release of held) release(); await f.close(); }
 });
 
