@@ -13,10 +13,10 @@ import type { ConnectionView } from '../../apps/desktop/src/protocol.js';
 import type { HarnessResponse, WorkspaceRun } from '../../packages/shared/src/index.js';
 import { RemoteWorkbench } from '../../apps/desktop/src/workbench.js';
 import { seedHistory } from './history.js';
+import { report, statusStage, type Mark } from './report.js';
 
 type Scenario = 'baseline' | 'drop' | 'ack' | 'crash' | 'stale';
 type Route = 'relay' | 'direct';
-type Mark = { id: string; stage: string; ms: number; originMs?: number; process?: string };
 
 const computer = 'fixture-computer';
 const identity = JSON.stringify([account, computer]);
@@ -194,8 +194,8 @@ async function exercise(route: Route, scenario: Scenario, lanes: number, events:
       }
       const target = statusQueries.get(id);
       if (peer === 'sender' && target && frame.kind === 'workspaces') {
-        const snapshot = frame.snapshot as { delivery?: { state: string } } | undefined;
-        mark(target, snapshot?.delivery?.state === 'accepted' ? 'statusAccepted' : 'statusMissing');
+        const snapshot = frame.snapshot as { delivery?: { requestId?: unknown; state?: unknown } } | undefined;
+        mark(target, statusStage(target, snapshot?.delivery));
         statusQueries.delete(id);
       }
       if (requests.has(id) && frame.type === 'accepted') mark(id, `${peer}Ack`);
@@ -336,35 +336,6 @@ async function exercise(route: Route, scenario: Scenario, lanes: number, events:
     await relay?.close();
     rmSync(root, { recursive: true, force: true });
   }
-}
-
-function report(marks: Mark[], settings: object) {
-  const byStage = (stage: string) => marks.filter(mark => mark.stage === stage);
-  const all = new Map<string, Map<string, number>>();
-  for (const mark of marks) {
-    if (!all.has(mark.id)) all.set(mark.id, new Map());
-    const stages = all.get(mark.id)!;
-    if (!stages.has(mark.stage)) stages.set(mark.stage, mark.ms);
-  }
-  const pairs = [
-    ['submit', 'saved'], ['saved', 'attempt'], ['attempt', 'relayIngress'], ['relayIngress', 'relayForward'],
-    ['attempt', 'acceptBegin'], ['acceptBegin', 'commit'], ['commit', 'senderAck'],
-    ['statusCheck', 'statusAccepted'],
-    ['commit', 'provider'], ['provider', 'deltaSaved'], ['deltaSaved', 'senderDelta'], ['submit', 'senderTerminal'],
-    ['submit', 'observerTerminal'],
-  ];
-  const latency = Object.fromEntries(pairs.map(([from, to]) => {
-    const values = [...all.values()].filter(stages => stages.has(from!) && stages.has(to!))
-      .map(stages => stages.get(to!)! - stages.get(from!)!).sort((a, b) => a - b);
-    const percentile = (p: number) => values.length ? +values[Math.ceil(values.length * p) - 1]!.toFixed(2) : null;
-    return [`${from}→${to}`, { n: values.length, p50Ms: percentile(.5), p95Ms: percentile(.95) }];
-  }));
-  return { ...settings, turns: byStage('submit').length, attempts: byStage('attempt').length,
-    retries: byStage('attempt').length - byStage('submit').length, droppedBeforeAdmission: byStage('dropped').length,
-    failedSubmissions: byStage('submit').filter(mark => !all.get(mark.id)?.has('commit')).length,
-    statusChecks: byStage('statusCheck').length, mutedFrames: byStage('muted').length,
-    completed: byStage('completed').length, reviewRequired: byStage('reviewRequired').length,
-    providerCalls: byStage('provider').length, latency };
 }
 
 async function main() {
