@@ -226,6 +226,7 @@ export function createRoomHandler(
   progressAlerts: Pick<CodingProgressAlerts, 'receive'> = codingAlerts,
   computerAlerts: Pick<ComputerAlerts, 'receive'> = computerWarnings,
   limits: RelayLimits = relayLimits,
+  codeTrace = relayCodeTrace,
 ) {
   // Runtime health is live only. Durable computer identity belongs to the authenticated account.
   const runtimes = new Map<string, ComputerRuntime>();
@@ -501,7 +502,7 @@ export function createRoomHandler(
           return;
         }
         let automaticCommand = false;
-        const receivedAt = role === 'phone' && profile.success && profile.data.kind === 'desktop' ? relayCodeTrace.now() : undefined;
+        const receivedAt = role === 'phone' && profile.success && profile.data.kind === 'desktop' ? codeTrace.now() : undefined;
         let tracedRequest: { id: string; attempt: number } | undefined;
         if (role === 'phone' && registry.automaticControl(ws)) {
           try {
@@ -519,11 +520,11 @@ export function createRoomHandler(
                 return;
               }
               if (receivedAt !== undefined && isOrdinaryCodeTraceRequest(request.data)) {
-                const attempt = relayCodeTrace.next(request.data.id, 'relay_received', receivedAt);
+                const attempt = codeTrace.next(request.data.id, 'relay_received', receivedAt);
                 if (attempt !== undefined) tracedRequest = { id: request.data.id, attempt };
               }
               const reject = (message: string) => {
-                if (tracedRequest) relayCodeTrace.emit(tracedRequest.id, 'relay_unrouted', undefined, tracedRequest.attempt);
+                if (tracedRequest) codeTrace.emit(tracedRequest.id, 'relay_unrouted', undefined, tracedRequest.attempt);
                 ws.send(JSON.stringify({ type: 'error', requestId: request.data.id,
                   code: 'interaction_changed', retryable: false, message }));
               };
@@ -673,7 +674,7 @@ export function createRoomHandler(
         // Opaque bridge to the counterpart. evt.data is forwarded untouched; a
         // Node `ws` Buffer is already a Uint8Array, so it satisfies send().
         const delivered = registry.forward(userId, role, data);
-        if (tracedRequest) relayCodeTrace.emit(tracedRequest.id, delivered ? 'relay_forwarded' : 'relay_unrouted', undefined, tracedRequest.attempt);
+        if (tracedRequest) codeTrace.emit(tracedRequest.id, delivered ? 'relay_forwarded' : 'relay_unrouted', undefined, tracedRequest.attempt);
         // Daemon offline (e.g. mid-reconnect after an API restart): fail the phone
         // FAST with a correlated error instead of letting it wait out its timeout.
         if (!delivered && role === 'phone') {
