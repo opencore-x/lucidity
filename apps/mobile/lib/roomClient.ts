@@ -1,3 +1,4 @@
+import { TurnReplay } from '@lucidity/shared';
 import { ProviderAccountsViewSchema, type ProviderAccountsView, type ProviderAccountCommand } from '@lucidity/shared';
 import { ChatAttachmentSchema, AttachmentReadResultSchema, providerFailureFromFrame, type ProviderFailure, type ChatAttachment, type AttachmentReadCommand, type AttachmentReadResult } from '@lucidity/shared';
 import { FileUploadReceiptSchema, type FileUploadCommand, type FileUploadReceipt } from '@lucidity/shared';
@@ -615,6 +616,8 @@ export class LucidRoomClient {
   // rejoins mid-turn (#88); dropping any frame at or below this seq stops a replay
   // from doubling deltas or re-firing `done`. Cleared per request in `finish`.
   private readonly seenSeq = new Map<string, number>();
+  private readonly codeReplays = new Map<string, TurnReplay<HarnessStreamEvent | null>>();
+  private lastComputerId?: string;
   private readonly timers = new Map<string, ReturnType<typeof setTimeout>>();
   // Payloads kept so a request that lands while the daemon is mid-reconnect (room
   // replies with a retryable error) can auto-resend ONCE — self-healing.
@@ -723,6 +726,7 @@ export class LucidRoomClient {
    *  `enqueue`/`pull`, which reconnect to SEND and mustn't strand the turn they just queued). */
   private strandInFlight(): void {
     this.pulling.clear();
+    for (const replay of this.codeReplays.values()) replay.pause();
     this.dropProbes();
     this.failAll('');
   }
@@ -1041,6 +1045,7 @@ export class LucidRoomClient {
       // Any outstanding pulls died with the socket; clear the guard so the reconnect can
       // re-issue them.
       this.pulling.clear();
+      for (const replay of this.codeReplays.values()) replay.pause();
       this.dropProbes();
       this.failAll('');
       if (typeof e?.code === 'number') this.opts.onClose?.(e.code);
@@ -1591,6 +1596,15 @@ export class LucidRoomClient {
     }
     this.pending.set(id, cb);
     this.buffers.set(id, '');
+    if (body.kind === 'code') {
+      this.watchCode(id, 0);
+      if (typeof body.repoId === 'string') {
+        this.turnScopes.set(id, { kind: 'code', repoId: body.repoId,
+          workerId: typeof body.workerId === 'string' ? body.workerId : undefined,
+          mode: body.mode === 'in-place' ? 'in-place' : 'worktree' });
+        if (this.turnScopes.size > 1024) this.turnScopes.delete(this.turnScopes.keys().next().value!);
+      }
+    }
     this.heardAt.set(id, Date.now());
     this.armTimeout(id, timeoutMs);
 
@@ -1638,6 +1652,12 @@ export class LucidRoomClient {
     for (const finish of this.controlWaiters) finish(new Error('Connection closed. Your draft is kept.'));
     this.flushRecorder(); // persist the ledger before the client is torn down
     this.stopKeepalive();
+    for (const [id, cb] of this.pending) {
+      if (this.codeReplays.has(id)) {
+        this.finish(id);
+        cb.onInterrupted?.('Connection closed. Your draft is kept.');
+      }
+    }
     this.clearAllTimers();
     if (this.reconnectTimer) {
       clearTimeout(this.reconnectTimer);
@@ -1757,7 +1777,17 @@ export class LucidRoomClient {
     if (msg.type === 'presence') {
       const parsed = ComputerPresenceSchema.safeParse(msg);
       if (parsed.success) {
-        if (this.computerPresence?.computer?.id !== parsed.data.computer?.id) this.turnScopes.clear();
+        const computerId = parsed.data.computer?.id;
+        if (computerId && this.lastComputerId && this.lastComputerId !== computerId) {
+          this.turnScopes.clear();
+          this.seenSeq.clear();
+          for (const id of this.codeReplays.keys()) {
+            const callbacks = this.pending.get(id);
+            this.finish(id);
+            callbacks?.onInterrupted?.('The paired computer changed. Check the original conversation for saved output.');
+          }
+        }
+        if (computerId) this.lastComputerId = computerId;
         this.computerPresence = parsed.data;
         if (parsed.data.automaticControl) {
           this.yielded = null;
@@ -1773,7 +1803,11 @@ export class LucidRoomClient {
       }
       const connected = msg.daemonConnected === true;
       const m = typeof msg.machine === 'string' ? msg.machine : null;
+      const wasConnected = this.daemonConnected;
       this.daemonConnected = connected;
+      if (!connected) for (const replay of this.codeReplays.values()) replay.pause();
+      else if (!wasConnected) for (const [id, replay] of this.codeReplays)
+        if (replay.hasGap || this.lost.has(id)) replay.recover();
       if (m) this.daemonMachine = m;
       this.diag('presence', `daemon=${connected}${m ? ` (${m})` : ''}`);
       this.opts.onPresence?.(connected, m);
@@ -1844,19 +1878,23 @@ export class LucidRoomClient {
     // Structured project output belongs to its durable request, never passive chat.
     if (['project-plan', 'day-plan'].includes(String(msg.purpose)) && typeof msg.requestId === 'string' && !this.pending.has(msg.requestId)) return;
 
-    // Sequence dedup (#88): the room stamps a per-turn monotonic `seq` on every
-    // daemon→phone turn frame and replays buffered frames when we rejoin mid-turn.
-    // Drop anything at or below the highest seq we've processed for this request so
-    // a replayed frame we already handled is ignored. Frames without a `seq`
-    // (keepalive echo, presence, an older server) are unaffected.
-    const seq = typeof msg.seq === 'number' ? msg.seq : undefined;
+    const seq = typeof msg.seq === 'number' && Number.isSafeInteger(msg.seq) && msg.seq > 0 ? msg.seq : undefined;
+    if (msg.seq !== undefined && seq === undefined) return;
+    const ev = asStreamEvent(msg);
     if (seq !== undefined && typeof msg.requestId === 'string') {
+      const replay = this.codeReplays.get(msg.requestId);
+      if (replay) {
+        replay.receive(seq, ev);
+        return;
+      }
+      // Passive observation uses snapshots for canonical Code history. Other
+      // streams retain their existing high-water deduplication.
       const lastSeq = this.seenSeq.get(msg.requestId) ?? 0;
       if (seq <= lastSeq) return;
       this.seenSeq.set(msg.requestId, seq);
+      if (this.seenSeq.size > 1024) this.seenSeq.delete(this.seenSeq.keys().next().value!);
     }
 
-    const ev = asStreamEvent(msg);
     if (ev) {
       this.dispatchStream(ev, seq);
       return;
@@ -1885,7 +1923,8 @@ export class LucidRoomClient {
         this.opts.onObservedEvent?.(ev, seq, scope);
       return;
     }
-    if (ev.type !== 'error') cb.onAccepted?.();
+    if (ev.type !== 'error' && (!this.codeReplays.has(ev.requestId) || ev.type === 'accepted' || seq !== undefined))
+      cb.onAccepted?.();
     if (ev.type === 'accepted' && ev.attachments) cb.onAttachments?.(ev.attachments, ev.requestId);
     cb.onTiming?.(ev);
     // Proof of life — this request wasn't actually dead. An `error` frame is NOT proof of life,
@@ -2130,6 +2169,8 @@ export class LucidRoomClient {
     this.pending.delete(id);
     this.buffers.delete(id);
     this.seenSeq.delete(id);
+    this.codeReplays.get(id)?.stop();
+    this.codeReplays.delete(id);
     this.sent.delete(id);
     this.retried.delete(id);
     this.lost.delete(id);
@@ -2194,7 +2235,49 @@ export class LucidRoomClient {
    */
   hasSubscription(requestId: string): boolean { return this.pending.has(requestId); }
 
-  pull(targetId: string, sinceSeq: number, cb: AskCallbacks): void {
+  private watchCode(id: string, sinceSeq: number): TurnReplay<HarnessStreamEvent | null> {
+    const replay = new TurnReplay<HarnessStreamEvent | null>(sinceSeq, {
+      deliver: frame => {
+        const seq = replay.seq;
+        if (!replay.hasGap) this.pulling.delete(id);
+        if (frame) this.dispatchStream(frame, seq);
+      },
+      pull: cursor => {
+        if (!this.daemonConnected || this.status !== 'open' || !this.ws || this.isSocketLikelyDead()) return false;
+        const at = Date.now();
+        try {
+          this.ws.send(JSON.stringify({ id: uuidv7(), stream: true, kind: 'pull', targetId: id, sinceSeq: cursor }));
+        } catch { return false; }
+        this.pulling.set(id, at);
+        this.heardAt.set(id, at);
+        this.recorder.pull(id, cursor);
+        return true;
+      },
+      historyRequired: () => {
+        const cb = this.pending.get(id);
+        const scope = this.turnScopes.get(id);
+        this.finish(id);
+        cb?.onInterrupted?.('The reply is missing saved output. Checking conversation history.');
+        if (scope?.kind === 'code') for (const listener of this.codeHistoryListeners) listener(scope);
+      },
+    });
+    this.codeReplays.set(id, replay);
+    return replay;
+  }
+
+  pull(targetId: string, sinceSeq: number, cb: AskCallbacks, code = false): void {
+    if (targetId && (code || this.codeReplays.has(targetId))) {
+      if (!this.pending.has(targetId)) {
+        this.pending.set(targetId, cb);
+        this.buffers.set(targetId, '');
+      }
+      const replay = this.codeReplays.get(targetId) ?? this.watchCode(targetId, sinceSeq);
+      replay.advance(sinceSeq);
+      const active = this.pending.get(targetId);
+      if (active) this.markLost(targetId, active, 'Checking saved output when the computer is available…');
+      replay.recover();
+      return;
+    }
     // One pull per turn at a time, but an unanswered one only holds the slot for a while.
     const pulledAt = this.pulling.get(targetId);
     if (!targetId || (pulledAt !== undefined && Date.now() - pulledAt < PULL_RETRY_MS)) return;
@@ -2251,6 +2334,12 @@ export class LucidRoomClient {
       if (quietFor < (this.lost.has(id) ? LOST_PROBE_MS : SILENT_PROBE_MS)) continue;
       const pulledAt = this.pulling.get(id);
       if (pulledAt !== undefined && now - pulledAt < PULL_RETRY_MS) continue;
+      const replay = this.codeReplays.get(id);
+      if (replay) {
+        this.probed.set(id, { at: now });
+        replay.recover();
+        continue;
+      }
       const sinceSeq = this.seenSeq.get(id) ?? 0;
       this.pulling.set(id, now);
       this.heardAt.set(id, now); // one ask per quiet window, not one per keepalive
