@@ -1,3 +1,4 @@
+import { createCodeTurnTrace, isOrdinaryCodeTraceRequest } from '@lucidity/shared';
 import { deviceEpoch, trackDevice } from './deviceSockets.js';
 import { codingActivityRelay } from '../liveActivities/service.js';
 import { ComputerAlerts } from './computerAlerts.js';
@@ -182,6 +183,8 @@ function isKeepalive(data: string | ArrayBuffer | Uint8Array): boolean {
     return false;
   }
 }
+
+const relayCodeTrace = createCodeTurnTrace('relay', process.env.LUCIDITY_CODE_TURN_TRACE === '1');
 
 /**
  * Peek ONLY at the envelope `id` of a phone request so an undeliverable message
@@ -498,6 +501,8 @@ export function createRoomHandler(
           return;
         }
         let automaticCommand = false;
+        const receivedAt = role === 'phone' && profile.success && profile.data.kind === 'desktop' ? relayCodeTrace.now() : undefined;
+        let tracedRequest: { id: string; attempt: number } | undefined;
         if (role === 'phone' && registry.automaticControl(ws)) {
           try {
             const envelope = JSON.parse(typeof data === 'string' ? data : new TextDecoder().decode(data));
@@ -513,8 +518,15 @@ export function createRoomHandler(
                   code: 'invalid_request', retryable: false, message: 'This action is not supported by the connected relay.' }));
                 return;
               }
-              const reject = (message: string) => ws.send(JSON.stringify({ type: 'error', requestId: request.data.id,
-                code: 'interaction_changed', retryable: false, message }));
+              if (receivedAt !== undefined && isOrdinaryCodeTraceRequest(request.data)) {
+                const attempt = relayCodeTrace.next(request.data.id, 'relay_received', receivedAt);
+                if (attempt !== undefined) tracedRequest = { id: request.data.id, attempt };
+              }
+              const reject = (message: string) => {
+                if (tracedRequest) relayCodeTrace.emit(tracedRequest.id, 'relay_unrouted', undefined, tracedRequest.attempt);
+                ws.send(JSON.stringify({ type: 'error', requestId: request.data.id,
+                  code: 'interaction_changed', retryable: false, message }));
+              };
               if (!canRoute(userId, envelope.computerId)) {
                 reject('The connected computer changed or is offline. Your action was not sent.'); return;
               }
@@ -661,6 +673,7 @@ export function createRoomHandler(
         // Opaque bridge to the counterpart. evt.data is forwarded untouched; a
         // Node `ws` Buffer is already a Uint8Array, so it satisfies send().
         const delivered = registry.forward(userId, role, data);
+        if (tracedRequest) relayCodeTrace.emit(tracedRequest.id, delivered ? 'relay_forwarded' : 'relay_unrouted', undefined, tracedRequest.attempt);
         // Daemon offline (e.g. mid-reconnect after an API restart): fail the phone
         // FAST with a correlated error instead of letting it wait out its timeout.
         if (!delivered && role === 'phone') {
