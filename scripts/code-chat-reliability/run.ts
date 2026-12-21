@@ -66,6 +66,7 @@ async function exercise(route: Route, scenario: Scenario, lanes: number, events:
   const statusQueries = new Map<string, string>();
   const historyReads = new Map<string, string>();
   const muted = new Set<string>();
+  const deferredAckHistory: (() => void)[] = [];
   let heldScope: { workerId: string; requestId: string } | undefined;
   let delayed: (() => void) | undefined;
   let child: ReturnType<typeof fork> | undefined;
@@ -256,6 +257,17 @@ async function exercise(route: Route, scenario: Scenario, lanes: number, events:
         mark(target, statusStage(target, snapshot?.delivery));
         statusQueries.delete(id);
       }
+      if (scenario === 'ack' && peer === 'sender' && frame.kind === 'workspaces') {
+        // History is also valid acceptance evidence. Hold only snapshots with a
+        // muted turn until the status path under test has confirmed that receipt.
+        const snapshot = frame.snapshot as { runs?: { requestId: string }[] } | undefined;
+        const blocked = snapshot?.runs?.find(run => muted.has(run.requestId) && count(run.requestId, 'statusAccepted') === 0);
+        if (blocked) {
+          mark(blocked.requestId, 'ackHistoryDeferred');
+          deferredAckHistory.push(forward);
+          return;
+        }
+      }
       if (requests.has(id) && frame.type === 'accepted') mark(id, `${peer}Ack`);
       forward();
     });
@@ -424,8 +436,9 @@ async function exercise(route: Route, scenario: Scenario, lanes: number, events:
       }), 'one fake provider delta per lane');
       if (scenario === 'ack') {
         await until(() => ids.every(id => count(id, 'lostAck') > 0), 'post-commit frame loss');
+        await until(() => ids.every(id => count(id, 'statusAccepted') > 0), 'matching accepted receipts after acknowledgement loss');
         await until(async () => (await outbox.list(identity)).length === 0, 'accepted status settles the outbox');
-        assert.ok(ids.every(id => count(id, 'statusAccepted') > 0));
+        for (const resume of deferredAckHistory.splice(0)) resume();
       }
       if (scenario === 'stale') {
         heldScope = { workerId: workerIds.at(-1)!, requestId: ids.at(-1)! };
