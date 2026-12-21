@@ -2,6 +2,7 @@ export * from './worktreePlan.js';
 export * from './files.js';
 export * from './dayPlanning.js';
 export * from './workspaces.js';
+export { HistoryPages, type HistoryPageStatus, type HistoryRetainedRange } from './historyPages.js';
 export * from './recall.js';
 export * from './memory.js';
 export * from './githubContributions.js';
