@@ -1,0 +1,390 @@
+import assert from 'node:assert/strict';
+import { execFileSync, fork } from 'node:child_process';
+import { mkdirSync, mkdtempSync, rmSync } from 'node:fs';
+import { arch, cpus, platform, release, tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+// @ts-expect-error Node 22 runtime API, with Node 20 type declarations in this checkout.
+import { DatabaseSync } from 'node:sqlite';
+import { setTimeout as delay } from 'node:timers/promises';
+import { account, CodeRequestSchema, desktopToken, RoomClient, type ClientSocket, type RoomFrame, startRelay, uuidv7, WebSocket } from '../../apps/api/test-fixtures/codeReliability.js';
+import { FileDeliveryStore, type DeliveryStore } from '../../apps/desktop/src/deliveryStore.js';
+import type { ConnectionView } from '../../apps/desktop/src/protocol.js';
+import type { HarnessResponse, WorkspaceRun } from '../../packages/shared/src/index.js';
+import { RemoteWorkbench } from '../../apps/desktop/src/workbench.js';
+import { seedHistory } from './history.js';
+
+type Scenario = 'baseline' | 'drop' | 'ack' | 'crash' | 'stale';
+type Route = 'relay' | 'direct';
+type Mark = { id: string; stage: string; ms: number; originMs?: number; process?: string };
+
+const computer = 'fixture-computer';
+const identity = JSON.stringify([account, computer]);
+const now = () => performance.timeOrigin + performance.now();
+const plaintext = {
+  available: async () => true,
+  encrypt: async (text: string) => Buffer.from(text),
+  decrypt: async (data: Buffer) => data.toString(),
+};
+const childFile = fileURLToPath(new URL('./daemon.ts', import.meta.url));
+
+async function until(predicate: () => boolean | Promise<boolean>, label: string) {
+  const deadline = performance.now() + 12_000;
+  do {
+    if (await predicate()) return;
+    await delay(5);
+  } while (performance.now() < deadline);
+  assert.fail(`Timed out waiting for ${label}`);
+}
+
+async function exercise(route: Route, scenario: Scenario, lanes: number, events: number, rounds: number, sessions: boolean) {
+  const root = mkdtempSync(join(tmpdir(), 'code-reliability-'));
+  const marks: Mark[] = [];
+  const mark = (id: string, stage: string) => marks.push({ id, stage, ms: now() });
+  const count = (id: string, stage: string) => marks.filter(m => m.id === id && m.stage === stage).length;
+  const idsByPrompt = new Map<string, string>();
+  const requests = new Map<string, string>();
+  const statusQueries = new Map<string, string>();
+  const historyReads = new Map<string, string>();
+  const muted = new Set<string>();
+  let heldScope: { workerId: string; requestId: string } | undefined;
+  let delayed: (() => void) | undefined;
+  let child: ReturnType<typeof fork> | undefined;
+  let exited: Promise<void> | undefined;
+  let relay: Awaited<ReturnType<typeof startRelay>> | undefined;
+  let sender: ReturnType<typeof desktop> | undefined;
+  let observer: ReturnType<typeof desktop> | undefined;
+  let db: DatabaseSync | undefined;
+  let seeded = 0;
+  const repo = join(root, 'repo');
+  const turnDir = join(root, 'turns');
+  const outbox = new FileDeliveryStore(join(root, 'sender'), plaintext);
+  const store: DeliveryStore = {
+    list: key => outbox.list(key),
+    remove: (key, id) => outbox.remove(key, id),
+    async put(delivery) {
+      await outbox.put(delivery);
+      if (delivery.request.kind === 'code') {
+        const id = delivery.request.id;
+        idsByPrompt.set(delivery.request.prompt, id);
+        mark(id, 'saved');
+      }
+    },
+  };
+
+  function desktop(deviceId: 'sender' | 'observer') {
+    const client = new RoomClient({
+      url: relay!.room, deviceId, automaticControl: deviceId === 'sender',
+      socket(url) {
+        const socket: ClientSocket = new WebSocket(url, { headers: { Authorization: `Bearer ${desktopToken}` } });
+        if (deviceId === 'observer') return socket;
+        const send = socket.send.bind(socket);
+        socket.send = raw => {
+          const wire = JSON.parse(raw);
+          const request = wire.request ?? wire;
+          if (request.kind !== 'code') return send(raw);
+          const id: string = request.id;
+          mark(id, 'attempt');
+          const canonical = JSON.stringify(CodeRequestSchema.parse(request));
+          if (requests.has(id)) assert.equal(canonical, requests.get(id), 'a retry must preserve the entire request');
+          else requests.set(id, canonical);
+          if (scenario === 'drop' && count(id, 'attempt') === 1) {
+            assert.equal(savedRun(id), undefined, 'the dropped send must leave no SQLite run');
+            mark(id, 'dropped');
+            return;
+          }
+          if (scenario === 'ack') muted.add(id);
+          if (route === 'direct') relay!.direct(canonical);
+          else send(raw);
+        };
+        return socket;
+      },
+      requestId: uuidv7, retryMs: 30,
+      requestTimeoutMs: 8_000,
+    });
+    const bench = new RemoteWorkbench({
+      client, subscribe: listener => client.subscribe(listener),
+      get view(): ConnectionView {
+        return { auth: 'signed-in', connected: client.connected, presence: client.presence,
+          account: { id: account, name: 'Fixture', email: 'fixture@example.invalid' } };
+      },
+    }, event => {
+      if (event.type !== 'snapshot') return;
+      for (const workspace of event.snapshot.workspaces) {
+        for (const message of workspace.messages) {
+          if (message.role !== 'assistant' || message.text !== 'Fixture reply') continue;
+          const id = message.id.split(':')[0]!;
+          const stage = message.live ? `${deviceId}Delta` : `${deviceId}Terminal`;
+          if (requests.has(id) && count(id, stage) === 0) mark(id, stage);
+        }
+      }
+    }, () => true, { store: deviceId === 'sender' ? store : undefined, retryMs: 250 });
+    client.start();
+    return { client, bench, close() { bench.close(); client.close(); } };
+  }
+
+  function boot() {
+    child = fork(childFile, [root, relay!.api], { env: {
+      PATH: process.env.PATH, HOME: root, USERPROFILE: root, TMPDIR: root,
+      GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: join(root, 'empty-git-config'),
+    }, stdio: ['ignore', 'ignore', 'inherit', 'ipc'] });
+    exited = new Promise(resolve => child!.once('exit', () => resolve()));
+    child.on('message', (value: Mark) => marks.push(value));
+  }
+
+  async function stop(signal?: NodeJS.Signals) {
+    if (!child) return;
+    if (child.exitCode === null && child.signalCode === null) {
+      if (signal) child.kill(signal);
+      else if (child.connected) child.send({ shutdown: true });
+    }
+    await exited;
+    child = undefined;
+  }
+
+  const savedRun = (id: string) => db!.prepare('SELECT command, terminal FROM runs WHERE id = ?').get(id) as
+    { command: string; terminal: string | null } | undefined;
+  const history = (peer: ReturnType<typeof desktop>, workerId: string): Promise<HarnessResponse> => peer.client.request({
+    id: uuidv7(), kind: 'workspaces', command: { action: 'history', repoId: 'fixture-repo', workerId },
+  });
+
+  try {
+    mkdirSync(repo);
+    const git = (...args: string[]) => execFileSync('git', args, { cwd: repo, env: {
+      PATH: process.env.PATH, HOME: root, GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: join(root, 'empty-git-config'),
+    } });
+    git('init', '-q', '-b', 'main');
+    git('-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.invalid', 'commit', '--allow-empty', '-qm', 'Fixture');
+    relay = await startRelay((peer, raw, forward) => {
+      const wire = JSON.parse(raw);
+      const request = wire.request ?? wire;
+      if (peer === 'observer' && request.kind === 'workspaces' && request.command.action === 'history') {
+        historyReads.set(request.id, request.command.workerId);
+      }
+      if (peer === 'sender' && request.kind === 'workspaces' && request.command.action === 'delivery-status') {
+        statusQueries.set(request.id, request.command.requestId);
+        mark(request.command.requestId, 'statusCheck');
+      }
+      if (peer === 'sender' && request.kind === 'code') mark(request.id, 'relayIngress');
+      forward();
+    }, (peer, raw, forward) => {
+      const frame: RoomFrame = JSON.parse(raw);
+      if (peer === 'daemon' && frame.kind === 'code' && typeof frame.id === 'string') mark(frame.id, 'relayForward');
+      const id = frame.requestId;
+      if (typeof id !== 'string') return forward();
+      if (peer === 'observer' && historyReads.has(id)) {
+        const workerId = historyReads.get(id);
+        historyReads.delete(id);
+        const snapshot = frame.snapshot as { runs?: { requestId: string; terminated: boolean }[] } | undefined;
+        if (heldScope && workerId === heldScope.workerId &&
+            snapshot?.runs?.some(run => run.requestId === heldScope!.requestId && !run.terminated)) {
+          mark(heldScope.requestId, 'staleCaptured');
+          heldScope = undefined;
+          delayed = forward;
+          return;
+        }
+      }
+      if (peer === 'sender' && muted.has(id)) {
+        if (frame.type === 'accepted') {
+          assert.ok(savedRun(id), 'acknowledgement loss must happen after SQLite commit');
+          mark(id, 'lostAck');
+        }
+        mark(id, 'muted');
+        return;
+      }
+      const target = statusQueries.get(id);
+      if (peer === 'sender' && target && frame.kind === 'workspaces') {
+        const snapshot = frame.snapshot as { delivery?: { state: string } } | undefined;
+        mark(target, snapshot?.delivery?.state === 'accepted' ? 'statusAccepted' : 'statusMissing');
+        statusQueries.delete(id);
+      }
+      if (requests.has(id) && frame.type === 'accepted') mark(id, `${peer}Ack`);
+      forward();
+    });
+    boot();
+    sender = desktop('sender');
+    await until(() => sender!.client.presence?.readOnly === false &&
+      sender!.client.presence.runtime?.features.includes('durable-delivery') === true, 'controller presence');
+    observer = desktop('observer');
+    await until(() => observer!.client.presence?.daemonConnected === true &&
+      observer!.client.presence.readOnly === true, 'read-only observer presence');
+    const workerIds = Array.from({ length: lanes }, () => uuidv7());
+    for (const workerId of workerIds) {
+      const response = await sender.client.request({
+        id: uuidv7(), kind: 'workspaces', command: { action: 'create', repoId: 'fixture-repo', workerId, title: 'Fixture' },
+      });
+      assert.equal(response.kind, 'workspaces');
+      assert.ok(response.snapshot.workers.some(worker => worker.workerId === workerId && worker.state === 'ready'));
+    }
+    db = new DatabaseSync(join(turnDir, 'runtime.sqlite'));
+    if (events) {
+      sender.close();
+      observer.close();
+      await stop();
+      seeded = seedHistory(db, workerIds, events, sessions);
+      boot();
+      sender = desktop('sender');
+      await until(() => sender!.client.presence?.daemonConnected === true &&
+        sender!.client.presence.runtime?.features.includes('durable-delivery') === true, 'controller after history seed');
+      observer = desktop('observer');
+      await until(() => observer!.client.presence?.daemonConnected === true &&
+        observer!.client.presence.readOnly === true, 'observer after history seed');
+    }
+    const started = now();
+    for (let round = 0; round < rounds; round++) {
+      await Promise.all([sender.bench.refresh(), observer.bench.refresh()]);
+      const workspaceIds = workerIds.map(workerId => {
+        const workspace = sender!.bench.snapshot.workspaces.find(row => row.workerId === workerId);
+        assert.ok(workspace, `Missing workspace ${workerId}`);
+        return workspace.id;
+      });
+      for (const workspaceId of workspaceIds) {
+        await sender.bench.call('activate', { workspaceId });
+        await observer.bench.call('activate', { workspaceId });
+      }
+      const prompts = workspaceIds.map((_, lane) => `Synthetic turn ${round + 1}/${lane + 1}`);
+      const submitted = prompts.map(() => now());
+      await Promise.all(workspaceIds.map((workspaceId, index) => sender!.bench.call('send', { workspaceId, text: prompts[index] })));
+      const ids = prompts.map((prompt, index) => {
+        const id = idsByPrompt.get(prompt);
+        assert.ok(id, 'The workbench must persist each prompt');
+        marks.push({ id, stage: 'submit', ms: submitted[index]! });
+        return id;
+      });
+      if (scenario === 'drop') {
+        await until(() => ids.every(id => count(id, 'dropped') === 1), 'dropped first sends');
+        sender.close();
+        assert.deepEqual((await outbox.list(identity)).map(item => item.request.id).sort(), [...ids].sort(),
+          'the dropped sends survive closing Desktop');
+        sender = desktop('sender');
+      }
+      await until(() => ids.every(id => count(id, 'deltaSaved') === 1), 'one fake provider delta per lane');
+      if (scenario === 'ack') {
+        await until(() => ids.every(id => count(id, 'lostAck') > 0), 'post-commit frame loss');
+        await until(async () => (await outbox.list(identity)).length === 0, 'accepted status settles the outbox');
+        assert.ok(ids.every(id => count(id, 'statusAccepted') > 0));
+      }
+      if (scenario === 'stale') {
+        heldScope = { workerId: workerIds.at(-1)!, requestId: ids.at(-1)! };
+        const opening = observer.bench.call('activate', { workspaceId: workspaceIds.at(-1) });
+        await until(() => Boolean(delayed), 'a held history response');
+        child!.send({ release: ids });
+        await until(() => ids.every(id => savedRun(id)?.terminal), 'terminal commits before stale history is released');
+        await until(() => count(ids.at(-1)!, 'observerTerminal') === 1, 'observer first projects live completion');
+        delayed!();
+        delayed = undefined;
+        await opening;
+        const outcome = observer.bench.snapshot.workspaces.find(workspace => workspace.id === workspaceIds.at(-1));
+        assert.ok(outcome?.messages.some(message => message.id === `${ids.at(-1)}:reply` && !message.live),
+          'stale history must not regress an already-projected terminal reply');
+      } else if (scenario === 'crash') {
+        await stop('SIGKILL');
+        assert.ok(ids.every(id => savedRun(id)?.terminal === null), 'the provider was interrupted with no terminal receipt');
+        boot();
+      } else child!.send({ release: ids });
+
+      await until(() => ids.every(id => savedRun(id)?.terminal), 'durable terminal receipts');
+      await until(async () => (await outbox.list(identity)).length === 0, 'outbox clears after acceptance');
+      for (let index = 0; index < ids.length; index++) {
+        const id = ids[index]!;
+        const terminal = JSON.parse(savedRun(id)!.terminal!);
+        assert.equal(count(id, 'attempt'), scenario === 'drop' ? 2 : 1);
+        if (scenario === 'drop') assert.equal(count(id, 'statusMissing'), 1);
+        assert.equal(count(id, 'provider'), 1);
+        assert.equal(count(id, 'commit'), 1);
+        for (const stage of ['relayIngress', 'relayForward']) {
+          assert.equal(count(id, stage), route === 'relay' ? 1 : 0);
+        }
+        assert.equal(JSON.stringify(CodeRequestSchema.parse(JSON.parse(savedRun(id)!.command))), requests.get(id));
+        const accepted = db.prepare("SELECT count(*) AS count FROM events WHERE run_id=? AND json_extract(frame, '$.type')='accepted'").get(id);
+        assert.equal(accepted?.count, 1);
+        assert.equal(scenario === 'crash' ? terminal.code : terminal.type,
+          scenario === 'crash' ? 'interrupted_unknown' : 'done');
+        mark(id, scenario === 'crash' ? 'reviewRequired' : 'completed');
+        await until(() => [sender!, observer!].every(peer => {
+          const workspace = peer.bench.snapshot.workspaces.find(row => row.id === workspaceIds[index]);
+          if (!workspace?.messages.some(message => message.id === `${id}:user` && message.text === prompts[index])) return false;
+          return scenario === 'crash' ? workspace.reviewRequestId === id : workspace.messages.some(message =>
+            message.id === `${id}:reply` && message.text === 'Fixture reply' && !message.live);
+        }), `both workbenches project the terminal outcome for ${id}`);
+        const [a, b]: [HarnessResponse, HarnessResponse] = await Promise.all([history(sender, workerIds[index]!), history(observer, workerIds[index]!)]);
+        assert.equal(a.kind, 'workspaces');
+        assert.equal(b.kind, 'workspaces');
+        const fromSender: WorkspaceRun | undefined = a.snapshot.runs?.find(run => run.requestId === id);
+        const fromObserver: WorkspaceRun | undefined = b.snapshot.runs?.find(run => run.requestId === id);
+        assert.ok(fromSender?.terminated);
+        assert.equal(fromSender.prompt, prompts[index]);
+        assert.deepEqual(fromObserver, fromSender, 'both clients must converge on the same canonical run');
+      }
+    }
+    return report(marks, { route, scenario, lanes, seeded, sessions: seeded ? sessions : null, rounds,
+      elapsedMs: Math.round(now() - started) });
+  } catch (error) {
+    const trace = marks.map(({ id, stage, ms, originMs, process: participant }) => ({
+      requestId: id,
+      stage,
+      process: participant ?? 'driver',
+      monotonicMs: ms - (originMs ?? performance.timeOrigin),
+    }));
+    console.error(JSON.stringify({ route, scenario, lanes, events, trace }));
+    throw error;
+  } finally {
+    sender?.close();
+    observer?.close();
+    await stop('SIGKILL');
+    db?.close();
+    await relay?.close();
+    rmSync(root, { recursive: true, force: true });
+  }
+}
+
+function report(marks: Mark[], settings: object) {
+  const byStage = (stage: string) => marks.filter(mark => mark.stage === stage);
+  const all = new Map<string, Map<string, number>>();
+  for (const mark of marks) {
+    if (!all.has(mark.id)) all.set(mark.id, new Map());
+    const stages = all.get(mark.id)!;
+    if (!stages.has(mark.stage)) stages.set(mark.stage, mark.ms);
+  }
+  const pairs = [
+    ['submit', 'saved'], ['saved', 'attempt'], ['attempt', 'relayIngress'], ['relayIngress', 'relayForward'],
+    ['attempt', 'acceptBegin'], ['acceptBegin', 'commit'], ['commit', 'senderAck'],
+    ['statusCheck', 'statusAccepted'],
+    ['commit', 'provider'], ['provider', 'deltaSaved'], ['deltaSaved', 'senderDelta'], ['submit', 'senderTerminal'],
+    ['submit', 'observerTerminal'],
+  ];
+  const latency = Object.fromEntries(pairs.map(([from, to]) => {
+    const values = [...all.values()].filter(stages => stages.has(from!) && stages.has(to!))
+      .map(stages => stages.get(to!)! - stages.get(from!)!).sort((a, b) => a - b);
+    const percentile = (p: number) => values.length ? +values[Math.ceil(values.length * p) - 1]!.toFixed(2) : null;
+    return [`${from}→${to}`, { n: values.length, p50Ms: percentile(.5), p95Ms: percentile(.95) }];
+  }));
+  return { ...settings, turns: byStage('submit').length, attempts: byStage('attempt').length,
+    retries: byStage('attempt').length - byStage('submit').length, droppedBeforeAdmission: byStage('dropped').length,
+    failedSubmissions: byStage('submit').filter(mark => !all.get(mark.id)?.has('commit')).length,
+    statusChecks: byStage('statusCheck').length, mutedFrames: byStage('muted').length,
+    completed: byStage('completed').length, reviewRequired: byStage('reviewRequired').length,
+    providerCalls: byStage('provider').length, latency };
+}
+
+async function main() {
+  const scenario = (process.argv[2] ?? 'baseline') as Scenario;
+  const route = (process.argv[3] ?? 'relay') as Route;
+  const lanes = Number(process.argv[4] ?? 1);
+  const events = Number(process.argv[5] ?? 0);
+  const rounds = Number(process.argv[6] ?? 1);
+  const seedProfile = process.argv[7] ?? 'with-sessions';
+  assert.ok(['with-sessions', 'sessionless'].includes(seedProfile));
+  assert.ok(['baseline', 'drop', 'ack', 'crash', 'stale'].includes(scenario));
+  assert.ok(['relay', 'direct'].includes(route));
+  assert.ok([1, 8].includes(lanes));
+  assert.ok(Number.isSafeInteger(events) && events >= 0 && events <= 1_000_000);
+  assert.ok(Number.isSafeInteger(rounds) && rounds >= 1 && rounds <= 50);
+  assert.ok(scenario === 'baseline' || rounds === 1, 'Run fault scenarios in fresh fixtures');
+  const environment = { node: process.version, sqlite: process.versions.sqlite, platform: platform(), arch: arch(),
+    kernel: release(), cpu: cpus()[0]?.model, revision: execFileSync('git', ['rev-parse', 'HEAD'], { encoding: 'utf8' }).trim() };
+  const result = await exercise(route, scenario, lanes, events, rounds, seedProfile === 'with-sessions');
+  console.log(JSON.stringify({ environment, ...result }, null, 2));
+}
+
+void main().catch(error => { console.error(error); process.exitCode = 1; });

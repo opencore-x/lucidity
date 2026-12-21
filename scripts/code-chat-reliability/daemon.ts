@@ -1,0 +1,61 @@
+import assert from 'node:assert/strict';
+import { join } from 'node:path';
+import { configView, type DaemonConfig } from '../../apps/daemon/src/config.js';
+import { WorkspaceRegistry } from '../../apps/daemon/src/coding/workspaceRegistry.js';
+import { startRoomClient } from '../../apps/daemon/src/room/client.js';
+import { TurnLogStore } from '../../apps/daemon/src/turnLog.js';
+
+const [root, apiUrl] = process.argv.slice(2);
+assert.ok(process.send && root && apiUrl && process.env.HOME === root);
+assert.match(apiUrl, /^http:\/\/127\.0\.0\.1:\d+$/);
+
+const repo = { id: 'fixture-repo', path: join(root, 'repo') };
+const config: DaemonConfig = {
+  apiKey: 'luc_reliability_fixture', apiUrl, machineName: 'Fixture', briefingTime: '08:00',
+  chatModel: 'sonnet', chatEffort: 'low', codeModel: 'sonnet', codeEffort: 'low',
+  delivery: 'stdout', vaultPath: root, shellCwd: root, reflect: false, chatPort: 0,
+  weeklyReview: false, weeklyReviewDay: 0, weeklyReviewTime: '18:00',
+  repos: [repo], repoRoots: [], allowInPlace: false, agentMode: 'off',
+  capabilities: { tasks: false, memory: false, connected: false, automations: false },
+};
+const fail = (): never => { throw new Error('Unexpected non-Code provider call'); };
+const logs = new TurnLogStore({ dir: join(root, 'turns') });
+const workspaces = new WorkspaceRegistry(logs.runtime, () => config.repos, join(root, 'workers'));
+const mark = (id: string, stage: string) => process.send!({
+  id, stage, process: `daemon:${process.pid}`, originMs: performance.timeOrigin,
+  ms: performance.timeOrigin + performance.now(),
+});
+const accept = logs.runtime.accept.bind(logs.runtime);
+logs.runtime.accept = (...args) => {
+  mark(args[0].id, 'acceptBegin');
+  const result = accept(...args);
+  if (!result.duplicate) mark(args[0].id, 'commit');
+  return result;
+};
+const releases = new Map<string, () => void>();
+const daemon = startRoomClient({
+  config, computerId: 'fixture-computer', getConfig: () => configView(config),
+  turnLogs: logs, workspaces, capturesDir: join(root, 'captures'), incidentsDir: join(root, 'incidents'),
+  logger: () => {},
+  harness: { ask: fail, askStream: fail, briefing: fail, briefingStream: fail, attentionBoard: fail, journal: fail },
+  vault: { path: root, readPersona: () => '', readMemoryFacts: () => [], writeMemoryFacts: fail, writeSessionLog: fail },
+  providerHealth: () => ({ claude: { auth: 'authenticated', allowance: 'unknown' }, codex: { auth: 'authenticated', allowance: 'unknown' } }),
+  async codeHandler(request, { send }) {
+    mark(request.id, 'provider');
+    const released = new Promise<void>(resolve => releases.set(request.id, resolve));
+    send({ type: 'delta', requestId: request.id, text: 'Fixture reply' });
+    mark(request.id, 'deltaSaved');
+    await released;
+    releases.delete(request.id);
+    send({ type: 'done', requestId: request.id, text: 'Fixture reply' });
+  },
+});
+process.on('message', async (message: { release?: string[]; shutdown?: boolean }) => {
+  for (const id of message.release ?? []) releases.get(id)?.();
+  if (!message.shutdown) return;
+  for (const release of releases.values()) release();
+  daemon.stop();
+  await daemon.drain();
+  logs.runtime.close();
+  process.exit(0);
+});
