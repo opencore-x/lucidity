@@ -144,6 +144,7 @@ export interface Workspace {
   repoId?: string;
   repoHtmlUrl?: string;
   exclusiveAccount?: import('./exclusiveAccount.js').ExclusiveAccount;
+  exclusiveAccountDisplay?: import('./exclusiveAccount.js').ExclusiveAccountDisplay;
   workerId?: string;
   mode?: 'in-place' | 'worktree';
   effort?: string;

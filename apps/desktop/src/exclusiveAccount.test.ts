@@ -86,6 +86,31 @@ test('a previous session or a late list reply cannot overwrite a newer conflict'
   assert.equal(routes.get(main)?.state, 'checking');
 });
 
+test('the display label survives reconnects without authorizing an old or out-of-scope route', async () => {
+  const routes = new AccountRoutes();
+  await routes.refresh([main], async () => view(exclusive), 'reset');
+  for (let cycle = 0; cycle < 20; cycle++) {
+    routes.disconnect();
+    assert.equal(routes.displayWhileChecking(main, false)?.label, 'Research (last verified)');
+    let release!: (data: View) => void;
+    const pending = routes.refresh([main], () => new Promise(resolve => { release = resolve; }), 'reconnect');
+    assert.equal(routes.displayWhileChecking(main, true)?.label, 'Research (checking)');
+    assert.deepEqual(routes.get(main), { state: 'checking' });
+    assert.equal(routes.canSaveOrdinary(main), false);
+    for (const target of [{ ...main, revision: 'new' }, { ...main, repoId: 'other' }, { ...main, session: 'other' }])
+      assert.equal(routes.displayWhileChecking(target, true), undefined);
+    release(view(exclusive));
+    await pending;
+    assert.equal(routes.displayWhileChecking(main, true), undefined);
+    assert.equal(routes.get(main)?.state, 'ready');
+  }
+  await routes.refresh([main], async () => { throw Error('Unavailable after reconnect'); }, 'reconnect');
+  assert.equal(routes.displayWhileChecking(main, true)?.label, 'Research (unverified)');
+  assert.deepEqual(routes.get(main), { state: 'unavailable' });
+  await routes.refresh([main], async () => view({ ...exclusive, state: 'ordinary', accountId: undefined }), 'reset');
+  assert.equal(routes.displayWhileChecking(main, false), undefined);
+});
+
 test('mask email labels, use Personal for the default and keep pin conflicts ahead of sign-in prompts', async () => {
   const routes = new AccountRoutes();
   const data = view(exclusive);

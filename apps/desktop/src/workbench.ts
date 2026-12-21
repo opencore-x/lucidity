@@ -253,6 +253,7 @@ export class RemoteWorkbench {
       const hasDelivery = this.hasDelivery(entry);
       const role = entry.orchestration;
       return { ...entry.workspace, ...view, provider, exclusiveAccount: this.recheckingOrdinary(entry, account) ? undefined : account,
+        exclusiveAccountDisplay: this.accountRoutes.displayWhileChecking(this.routeTarget(entry), this.ready),
         ...this.composerModel(entry, provider),
         ...(account?.id && entry.workspace.provider !== provider ? { model: '', effort: 'auto' } : {}),
         orchestrationMode: role?.mode, orchestrationPending: role?.pending,
@@ -322,11 +323,11 @@ export class RemoteWorkbench {
   /** Auth publishes separately from room presence, including successful sign-out. */
   reconcile(): void {
     const view = this.connection.view;
-    const identity = view.auth === 'signed-in' && view.account && view.presence?.computer
+    const identity = view.auth === 'signed-in' && !view.signInRequired && view.account && view.presence?.computer
       ? JSON.stringify([view.account.id, view.presence.computer.id]) : undefined;
     const changedComputer = identity !== undefined && identity !== this.identity;
     const previousAccount = this.identity && (JSON.parse(this.identity) as string[])[0];
-    if (view.auth !== 'signed-in' || (previousAccount && previousAccount !== view.account?.id) ||
+    if (view.auth !== 'signed-in' || view.signInRequired || (previousAccount && previousAccount !== view.account?.id) ||
       changedComputer) {
       this.clearRecovery();
       for (const attempt of this.archiveAttempts.values()) attempt.doctor?.close();
