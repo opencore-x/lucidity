@@ -1121,12 +1121,12 @@ function useLucidAskState() {
     async (repoId: string, prompt: string, expectedBranch?: string, images?: ComposerImage[], later?: string, reply?: CodeReplyDraft) => {
       const client = clientRef.current;
       const p = prompt.trim();
-      if (!client || (!p && !images?.length) || !repoId) return reply ? false : undefined;
+      if (!client || (!p && !images?.length) || !repoId) return false as const;
       if (!accountId || useOutboxStore.getState().account !== accountId) return false;
       if (mainClearing.current.has(repoId)) {
         restoreRejectedDraft(`code:${repoId}`, { text: p, images, codeReply: reply }, accountId);
         Alert.alert('Clearing conversation', 'Wait for the computer to confirm before sending.');
-        return reply ? false : undefined;
+        return false as const;
       }
       const available = client.availability('code', providerFor(repoId));
       const computerId = useComputerStore.getState().presence?.computer?.id;
@@ -1144,15 +1144,16 @@ function useLucidAskState() {
         : undefined;
       if (item && (later || queuesFor(available) || outbox.holds(item.key))) {
         await useOutboxStore.getState().add({ ...item, note: later });
-        return;
+        return item.id;
       }
       if (!available.canSend) {
         restoreRejectedDraft(`code:${repoId}`, { text: p, images, codeReply: reply }, accountId);
         Alert.alert(available.title, available.detail);
-        return reply ? false : undefined;
+        return false as const;
       }
       if (!item) return false;
       await outbox.submit(item, () => new Promise((settle) => dispatchCode(repoId, p, expectedBranch, images, { item, settle })));
+      return item.id;
     },
     [dispatchCode, accountId, providerFor, outbox]
   );
