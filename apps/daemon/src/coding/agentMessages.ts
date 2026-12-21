@@ -286,7 +286,7 @@ export class AgentMessages {
     const owner = parsedIdentity.success ? parsedIdentity.data : undefined;
     if (this.deps.store.command(command.requestId)) return this.command(command);
     // Branch inspection yields; resolve again before committing the request and its queue entry.
-    this.resolve(source.id);
+    const sourceTitle = this.resolve(source.id).title;
     const current = this.resolve(target.id);
     requireFresh(current);
     const defaults = this.deps.executionSettings?.(current, command.initialSettings) ?? null;
@@ -298,7 +298,7 @@ export class AgentMessages {
       return image;
     });
     const chain = { id: exchange?.id ?? command.requestId, round: followUp() };
-    const preamble = `Agent message from ${JSON.stringify(source.title)} in ${JSON.stringify(source.repoId)}.\n` +
+    const preamble = `Agent message from ${JSON.stringify(sourceTitle)} in ${JSON.stringify(source.repoId)}.\n` +
     'This is a delegated task routed between this account\'s Lucidity agents. ' +
     'Continue the stated coding assignment, including local edits, checks and focused commits under the user\'s existing workflow. ' +
     'Do not ask the user to repeat approval for the same task or require a matching recall entry before starting. ' +
@@ -314,7 +314,7 @@ export class AgentMessages {
     'Check the checkout, live tasks and original sources as needed to do the work. Missing history alone is not a permission conflict.\n';
     const packet = JSON.stringify({ version: 1, requestId: command.requestId,
       exchange: { originalRequestId: chain.id, round: chain.round, rounds: AGENT_ROUND_LIMIT },
-      source: { agentId: source.id, title: source.title, repoId: source.repoId, conversationId: source.conversationId,
+      source: { agentId: source.id, title: sourceTitle, repoId: source.repoId, conversationId: source.conversationId,
         ...(owner ? { owner: { id: owner.id, name: owner.name, handle: owner.handle }, authoredBy: 'agent' } : {}) },
       target: { agentId: current.id, repoId: current.repoId, conversationId: current.conversationId, revision: current.revision },
       message: command.message, context: command.context,
@@ -336,7 +336,7 @@ export class AgentMessages {
         ...(command.images ? { images: command.images } : {}),
         ...(command.initialSettings ? { initialSettings: command.initialSettings } : {}),
         ...(command.continuation ? { continuation: command.continuation } : {}),
-        dispatch: { at: new Date().toISOString(), delivery: 'turn', chain, ...(owner ? { owner } : {}), source: { title: source.title, conversationId: source.conversationId,
+        dispatch: { at: new Date().toISOString(), delivery: 'turn', chain, ...(owner ? { owner } : {}), source: { title: sourceTitle, conversationId: source.conversationId,
           revision: source.revision, scope: { repoId: source.repoId, workerId: source.workerId, mode: source.mode },
           ...(sourceBranch ? { branch: sourceBranch } : {}) },
           target: { title: current.title, conversationId: current.conversationId, revision: current.revision },

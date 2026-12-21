@@ -168,6 +168,32 @@ test('orchestrator titles follow the current peers and preserve the underlying t
   } finally { f.close(); }
 });
 
+test('reserved titles follow the current role in history, lists and agent discovery', async () => {
+  const f = fixture();
+  try {
+    const repoId = 'repo';
+    const legacy = await f.registry.create(repoId, uuidv7(), 'Orchestrator 2');
+    const orphan = await f.registry.create(repoId, uuidv7(), 'Orchestrator');
+    f.store.set('code-orchestration', orphan.conversationId, { mode: 'worker', parent: 'retired', parentRevision: '0' });
+    const history = (workerId: string) => f.registry.command({ action: 'history', repoId, workerId });
+    const expectedTitle = (worker: WorkerWorkspace) => worker.workerId === legacy.workerId ? legacy.shortName : orphan.shortName;
+    for (const worker of f.registry.snapshot().workers) assert.equal(worker.title, expectedTitle(worker));
+    assert.deepEqual(f.registry.toolRecords().worktrees.map(worker => worker.title).sort(), [legacy.shortName, orphan.shortName].sort());
+    assert.equal((await history(orphan.workerId)).workers[0]?.title, orphan.shortName);
+    assert.equal(f.registry.agentConversations().find(row => row.workerId === orphan.workerId)?.title, orphan.shortName);
+    f.registry.orchestration.select(legacy, 'orchestrator');
+    assert.equal((await history(legacy.workerId)).workers[0]?.title, 'Orchestrator');
+    f.registry.orchestration.select(legacy, 'direct');
+    assert.equal((await history(legacy.workerId)).workers[0]?.title, legacy.shortName);
+    assert.equal(f.store.get<WorkerWorkspace>('workers', legacy.workerId)?.title, 'Orchestrator 2');
+    const rename = (title: string) => f.registry.command({ action: 'rename', repoId, workerId: orphan.workerId, title });
+    await assert.rejects(rename('Orchestrator 3'), /reserved/);
+    await assert.rejects(rename('repo / Orchestrator'), /reserved/);
+    assert.equal((await rename('Orchestrator handoff notes')).workers.find(w => w.workerId === orphan.workerId)?.title,
+      'Orchestrator handoff notes');
+  } finally { f.close(); }
+});
+
 test('agent suggestions stay private, name once after context, and refresh without inference', async () => {
   const f = fixture();
   try {

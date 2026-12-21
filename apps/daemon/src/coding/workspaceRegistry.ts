@@ -56,6 +56,12 @@ export function nextWorkerTitle(titles: string[]): string {
   const used = titles.map((title) => (title.startsWith('Worktree ') ? Number(title.slice(9)) : 0));
   return `Worktree ${Math.max(0, ...used.filter(Number.isInteger)) + 1}`;
 }
+
+function isOrchestratorTitle(repoId: string, title: string): boolean {
+  const prefix = `${repoId} / `;
+  const name = title.trim();
+  return /^Orchestrator(?: +\d+)?$/i.test(name.startsWith(prefix) ? name.slice(prefix.length).trim() : name);
+}
 // Two checkouts fighting over :3001 and :8081 is half of CLAUDE.md's gotchas. Every worktree
 // gets ten ports of its own, kept for its lifetime, well away from those defaults and from the
 // owner's phone Metro on 8090.
@@ -180,14 +186,18 @@ export class WorkspaceRegistry {
       operations: this.store.list<SavedOperation>('worktree-operations')
         .filter(op => repoIds.includes(op.repoId)).filter((op, index, all) => op.state === 'waiting' || op.state === 'running' || index >= all.length - 100).map(({ force: _, ...op }) => op) };
   }
-  /** Role names are presentation only. Preserve the task title for a later return to Direct Agent. */
+  /** Role names are presentation only. Preserve the task title for a later return to Agent mode. */
+  private isNamedOrchestrator(worker: SavedWorker): boolean {
+    if (worker.state !== 'ready') return false;
+    const role = this.orchestration.view(worker);
+    return role.mode === 'orchestrator' && !role.pending;
+  }
+
   private namedWorkers(repoId?: string) {
     const workers = this.store.list<SavedWorker>('workers').filter(worker => !repoId || worker.repoId === repoId);
     const groups = new Map<string, SavedWorker[]>();
     for (const worker of workers) {
-      if (worker.state !== 'ready') continue;
-      const role = this.orchestration.view(worker);
-      if (role.pending || role.mode !== 'orchestrator') continue;
+      if (!this.isNamedOrchestrator(worker)) continue;
       const group = groups.get(worker.repoId) ?? [];
       group.push(worker);
       groups.set(worker.repoId, group);
@@ -198,7 +208,12 @@ export class WorkspaceRegistry {
       group.forEach((worker, index) => titles.set(worker.workerId,
         group.length === 1 ? 'Orchestrator' : `Orchestrator ${index + 1}`));
     }
-    return workers.map(worker => ({ ...worker, title: titles.get(worker.workerId) ?? worker.title }));
+    return workers.map(worker => ({ ...worker, title: titles.get(worker.workerId) ?? this.agentTitle(worker) }));
+  }
+
+  private agentTitle(worker: SavedWorker): string {
+    if (!isOrchestratorTitle(worker.repoId, worker.title)) return worker.title;
+    return worker.shortName && !isOrchestratorTitle(worker.repoId, worker.shortName) ? worker.shortName : 'Agent';
   }
 
   /**
@@ -367,10 +382,12 @@ export class WorkspaceRegistry {
     if (!repo) throw new Error('This repository is not available on the paired computer.');
     return repo;
   }
-  private public(worker: SavedWorker): WorkerWorkspace {
+  private public(worker: SavedWorker, title = this.isNamedOrchestrator(worker)
+    ? this.namedWorkers(worker.repoId).find(w => w.workerId === worker.workerId)?.title ?? 'Orchestrator'
+    : this.agentTitle(worker)): WorkerWorkspace {
     const { path: _, legacyMessages: __, sessionCheckout: ___, legacy: ____, setupDeferred: _____,
       titleSuggestion: _suggestion, pendingTitleSuggestion: _pendingSuggestion, externalDesktop: _external, importContext: _context, titleSource: _titleSource, titleRequestId: _titleRequestId, titleDeferredThrough: _titleDeferredThrough, titleRevision: _titleRevision, ...row } = worker;
-    return { ...row, resume: this.store.latestSession(worker.conversationId) ?? row.resume,
+    return { ...row, title, resume: this.store.latestSession(worker.conversationId) ?? row.resume,
       overview: this.overviews?.peek(worker.conversationId),
       ...(this.setups.has(worker.workerId) ? { setup: 'running' as const } : {}) };
   }
@@ -378,7 +395,7 @@ export class WorkspaceRegistry {
     const known = new Set(this.repos().map((r) => r.id));
     return this.namedWorkers(repoId)
       .filter(w => known.has(w.repoId))
-      .map((w) => this.public(w));
+      .map((w) => this.public(w, w.title));
   }
 
   private planKey(scope: Pick<WorkspaceCommand, 'repoId' | 'workerId'>, writable = false): string {
@@ -659,6 +676,7 @@ export class WorkspaceRegistry {
         this.store.status(requestId).terminated || this.store.get('memory-hidden-conversations', worker.conversationId))
       throw new Error('Title suggestions require the current worktree turn.');
     this.repo(worker.repoId);
+    if (isOrchestratorTitle(worker.repoId, title)) throw new Error('Choose a name that describes the work. Orchestrator is reserved for that role.');
     // Persist privately. Only a successfully completed turn can publish its suggestion.
     this.store.set('workers', worker.workerId, { ...worker,
       pendingTitleSuggestion: { title, requestId, revision: worker.titleRevision } });
@@ -681,7 +699,8 @@ export class WorkspaceRegistry {
     const suggestion = worker.titleSuggestion;
     const unnamed = ((!worker.titleSource || worker.titleSource === 'default') && worker.title === worker.shortName) ||
       (worker.titleSource === 'generated' && !worker.titleRevision && isGreetingTitle(worker.title));
-    if (exchanges.length >= 3 && unnamed && suggestion && suggestion.revision === worker.titleRevision) {
+    if (exchanges.length >= 3 && unnamed && suggestion && suggestion.revision === worker.titleRevision &&
+        !isOrchestratorTitle(worker.repoId, suggestion.title)) {
       this.save({ ...worker, title: suggestion.title, titleSource: 'generated', titleRequestId: undefined, titleDeferredThrough: undefined });
     }
   }
@@ -693,7 +712,7 @@ export class WorkspaceRegistry {
     this.nameWorktree(workerId);
     worker = this.store.get<SavedWorker>('workers', workerId)!;
     const suggestion = worker.titleSuggestion;
-    if (!suggestion || suggestion.revision !== worker.titleRevision)
+    if (!suggestion || suggestion.revision !== worker.titleRevision || isOrchestratorTitle(repoId, suggestion.title))
       throw new Error('No name suggestion is ready yet. Try after the next completed reply.');
     const titleRevision = randomUUID();
     this.save({ ...worker, title: suggestion.title, titleSource: 'generated', titleRevision,
@@ -1223,6 +1242,7 @@ export class WorkspaceRegistry {
       if (!worker || worker.repoId !== repoId || worker.state === 'archived') throw new Error('This worktree is unavailable.');
       const title = command.title?.trim();
       if (!title || title.length > 200 || /[\r\n\t]/.test(title)) throw new Error('Enter a name of 1–200 characters on one line.');
+      if (isOrchestratorTitle(repoId, title)) throw new Error('Orchestrator names are reserved for that role. Enter a different name.');
       this.save({ ...worker, title, titleSource: 'custom', titleRequestId: undefined, titleRevision: randomUUID() });
       return this.snapshot(repoId);
     }
