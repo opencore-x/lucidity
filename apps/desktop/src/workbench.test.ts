@@ -5,6 +5,8 @@ import { uuidv7 } from 'uuidv7';
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { execFileSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
 import { createHash, generateKeyPairSync, sign } from 'node:crypto';
 import { RoomClient, RoomRequestError, RoomRequestTimeoutError, type RoomFrame } from '@lucidity/shared/room-client';
 import { CODE_TURN_TRACE_PREFIX, createCodeTurnTrace, type CodeTurnTraceRecord, HarnessRequestSchema, CodeRequestSchema, computerAvailability, type AiUsage, type ProviderHealth, type WorkspaceRun, type WorkspaceModelPreferences, type WorkerWorkspace, type WorkspaceSnapshot, type WorktreeOperation, type ShellCommand, WORKTREE_UNAVAILABLE_CODE } from '@lucidity/shared';
@@ -3063,8 +3065,13 @@ for (const lookupFails of [false, true]) test(`a saved send becomes actionable a
 test('a lost acceptance is recovered after reopening without another send', async () => {
   const f = await fixture(true, false, 'canonical-phone-session', false, true);
   const store = new MemoryDeliveryStore();
+  const lines: string[] = [];
+  const write = (line: string) => lines.push(line);
+  let originalTick = 100, reopenedTick = 1000;
+  const originalTrace = createCodeTurnTrace('desktop', true, { write, now: () => originalTick++ });
+  const reopenedTrace = createCodeTurnTrace('desktop', true, { write, now: () => reopenedTick++ });
   try {
-    const d = f.desktop('owner', undefined, undefined, store);
+    const d = f.desktop('owner', undefined, undefined, store, originalTrace);
     await until(() => !!d.current() && !d.current().historyLoading);
     d.client.takeControl(); await until(() => !!d.current().canSend);
     f.holdAcceptance();
@@ -3076,15 +3083,42 @@ test('a lost acceptance is recovered after reopening without another send', asyn
     const before = f.requests.filter(r => r.kind === 'code').length;
     let releaseHistory: (() => void) | undefined;
     f.holdHistory(release => { releaseHistory = release; });
-    const reopened = f.desktop('owner', undefined, undefined, store);
+    const reopened = f.desktop('owner', undefined, undefined, store, reopenedTrace);
     await until(() => !!releaseHistory && f.requests.some(request => request.kind === 'workspaces' &&
       (request.command as { action?: string; requestId?: string }).action === 'delivery-status' &&
       (request.command as { requestId?: string }).requestId === sent.id && !reopened.current()?.messages.some(message => message.delivery)));
     assert.deepEqual(await store.list(JSON.stringify(['owner', 'host-one'])), [], 'the receipt clears the outbox with history still held');
     releaseHistory!();
     await until(() => reopened.current()?.hasActiveTurn === true);
+    const unrelated = uuidv7();
+    f.accept({ id: unrelated, prompt: 'Started on another device' });
+    f.append(unrelated, { type: 'delta', text: 'Unrelated reply' });
+    f.append(String(sent.id), { type: 'delta', text: 'Recovered reply' });
+    f.append(String(sent.id), { type: 'delta', text: ' continues' });
+    await until(() => reopened.current().messages.some(m => m.text === 'Recovered reply continues') &&
+      reopened.current().messages.some(m => m.text === 'Unrelated reply'));
     assert.equal(f.requests.filter(r => r.kind === 'code').length, before);
     assert.equal(reopened.current().messages.some(m => m.delivery), false);
+
+    const records = lines.map(line => JSON.parse(line.slice(CODE_TURN_TRACE_PREFIX.length)) as CodeTurnTraceRecord);
+    assert.ok(records.every(row => row.requestId === sent.id));
+    const attempt = records.find(row => row.stage === 'transport_attempt')!;
+    const accepted = records.find(row => row.stage === 'acceptance_observed')!;
+    const deltas = records.filter(row => row.stage === 'desktop_first_delta');
+    assert.ok(attempt && accepted);
+    assert.notEqual(attempt.process, accepted.process);
+    assert.equal(records.filter(row => row.stage === 'transport_attempt').length, 1);
+    assert.equal(records.find(row => row.stage === 'delivery_status_accepted')?.process, accepted.process);
+    assert.deepEqual(deltas.map(row => row.process), [accepted.process]);
+
+    const summaryScript = fileURLToPath(new URL('../../../scripts/summarize-code-turn-trace.mjs', import.meta.url));
+    const report = JSON.parse(execFileSync(process.execPath, ['--experimental-strip-types', summaryScript], {
+      input: lines.join('\n'), encoding: 'utf8', stdio: ['pipe', 'pipe', 'pipe'],
+    }));
+    assert.deepEqual(report.milliseconds['first transport attempt to observed acceptance'], { n: 0, p50: null, p95: null });
+    const localDeltaMs = deltas[0]!.monotonicMs - accepted.monotonicMs;
+    assert.deepEqual(report.milliseconds['observed acceptance to first streamed delta'],
+      { n: 1, p50: localDeltaMs, p95: localDeltaMs });
   } finally { await f.close(); }
 });
 

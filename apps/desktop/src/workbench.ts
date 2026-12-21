@@ -1549,7 +1549,8 @@ export class RemoteWorkbench {
       if (entry) { entry.workspace.opened = true; this.runOwners.set(id, entry); this.scheduleHistory(entry); }
     }
     if (!entry || !Number.isSafeInteger(frame.seq) || Number(frame.seq) < 1) return;
-    if (this.codeTrace.count(id, 'transport_attempt') && frame.type === 'delta' && typeof frame.text === 'string' && frame.text.length)
+    if (frame.type === 'delta' && typeof frame.text === 'string' && frame.text.length &&
+      (this.codeTrace.count(id, 'transport_attempt') || this.codeTrace.count(id, 'acceptance_observed')))
       this.codeTrace.first(id, 'desktop_first_delta');
     const run = mergeRun(entry.runs.get(id), { requestId: id, prompt: '', frames: [frame], terminated: false });
     entry.runs.set(id, run);
