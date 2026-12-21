@@ -5,7 +5,7 @@ import { mkdtempSync, mkdirSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { uuidv7 } from 'uuidv7';
-import { HarnessRequestSchema, type CodeRequest } from '@lucidity/shared';
+import { HarnessRequestSchema, type WorkerWorkspace, type CodeRequest } from '@lucidity/shared';
 import { encodeSession } from '@lucidity/runtime';
 import { AgentMessages, REPORT_FOOTER, asksForReportShape } from './agentMessages.js';
 import { WorkspaceRegistry } from './workspaceRegistry.js';
@@ -370,6 +370,8 @@ test('handoffs carry authenticated identity without treating an agent as its own
   const request = f.logs.runtime.command(f.send.requestId) as CodeRequest;
   assert.equal(request.senderKind, 'agent');
   assert.match(request.prompt, /"authoredBy":"agent"/);
+  assert.match(request.prompt, /name or @handle when known/);
+  assert.match(request.prompt, /Credit a teammate for their own request/);
   assert.doesNotMatch(JSON.stringify(request), /private@example/);
   await assert.rejects(f.service.command({ ...f.send, requestId: uuidv7(), dispatch: { owner } }));
   f.setIdentity(async () => ({ ...owner, name: 'Renamed' }));
@@ -660,7 +662,9 @@ test('a delegated request asks for a short report without changing its message, 
   assert.equal(saved.id, f.send.requestId);
   assert.equal(saved.agentMessage?.message, f.send.message, 'the recorded original stays as sent');
   assert.ok(saved.prompt.includes(REPORT_FOOTER), 'the footer reaches the worker');
-  assert.match(REPORT_FOOTER, /about 150 words[\s\S]*owner also told me[\s\S]*PR numbers[\s\S]*did and did not check/);
+  assert.match(REPORT_FOOTER, /about 150 words.*Lead with the PR numbers or the result.*did and did not check/);
+  assert.match(REPORT_FOOTER, /new feedback you received directly.*Skip standing instructions.*omit the feedback line/);
+  assert.doesNotMatch(saved.prompt, /owner also told me/i);
   assert.equal(REPORT_FOOTER.trim().split('\n').length, 2, 'two short lines');
   assert.ok(saved.prompt.indexOf(REPORT_FOOTER) < saved.prompt.lastIndexOf('{"version":1'), 'the handoff packet is still the last line');
   assert.equal(JSON.parse(saved.prompt.split('\n').at(-1)!).message, f.send.message, 'and carries the original message');
@@ -678,7 +682,9 @@ test('a brief that already asks for a report shape, or leaves no room for the fo
   const f = fixture(t); await f.admission.pause();
   const shaped = { ...f.send, requestId: uuidv7(), message: 'Review the change. Final reply: about 80 words, PR number first.' };
   await f.service.command(shaped);
-  assert.equal((f.logs.runtime.command(shaped.requestId) as CodeRequest).prompt.includes(REPORT_FOOTER), false);
+  const shapedPrompt = (f.logs.runtime.command(shaped.requestId) as CodeRequest).prompt;
+  assert.equal(shapedPrompt.includes(REPORT_FOOTER), false);
+  assert.match(shapedPrompt, /name or @handle when known/, 'attribution also applies to custom report formats');
 
   const plain = (message: string) => ({ ...f.send, requestId: uuidv7(), message });
   const baseline = plain('x');
@@ -1211,7 +1217,7 @@ test('queue status withholds private contents from a turn with no historical ori
 });
 
 test('only a first local handoff from the same repository groups a worker', async t => {
-  const f = fixture(t), child = freshTarget(f), manual = freshTarget(f), remote = freshTarget(f);
+  const f = fixture(t), child = freshTarget(f), manual = freshTarget(f), imported = freshTarget(f), remote = freshTarget(f);
   await f.admission.pause();
   const role = (workerId?: string) => f.registry.orchestration.view({ repoId: 'one/app', workerId });
   assert.equal(role().mode, 'orchestrator');
@@ -1222,6 +1228,11 @@ test('only a first local handoff from the same repository groups a worker', asyn
   f.logs.runtime.accept(HarnessRequestSchema.parse({ ...f.requests[0], id: uuidv7(), workerId: manual.workerId, mode: 'worktree' }));
   await f.service.command({ ...f.send, requestId: uuidv7(), targetId: manual.targetId });
   assert.equal(role(manual.workerId).mode, 'direct');
+  const legacy = f.logs.runtime.get<WorkerWorkspace>('workers', imported.workerId)!;
+  f.logs.runtime.set('workers', imported.workerId, { ...legacy, legacyMessages: [{ id: 'legacy', role: 'user', text: 'Earlier work' }] });
+  assert.equal(f.registry.agentConversations().find(agent => agent.workerId === imported.workerId)?.started, true);
+  await f.service.command({ ...f.send, requestId: uuidv7(), targetId: imported.targetId });
+  assert.equal(role(imported.workerId).mode, 'direct');
   await f.service.command({ ...f.send, requestId: uuidv7(), sourceId: f.ids[1], targetId: remote.targetId });
   assert.equal(role(remote.workerId).mode, 'direct');
   await f.registry.command({ action: 'set-orchestration-mode', repoId: 'one/app', checkout: true, orchestrationMode: 'direct', revision: '0' });
@@ -1234,6 +1245,53 @@ test('only a first local handoff from the same repository groups a worker', asyn
   await f.registry.command(clear, 'clear-main');
   await f.registry.command(clear, 'clear-main');
   assert.deepEqual(updates, ['direct'], 'a fresh Main conversation must not inherit the old agent’s workers');
+});
+
+test('an owner-selected successor stays a peer through handoff and retirement', async t => {
+  const f = fixture(t);
+  const repoId = 'one/app';
+  const parent = freshTarget(f), successor = freshTarget(f);
+  const promote = (workerId: string) => f.registry.command({ action: 'set-orchestration-mode',
+    repoId, workerId, revision: '0', orchestrationMode: 'orchestrator' });
+  await promote(parent.workerId);
+  await promote(successor.workerId);
+  await f.service.command({ ...f.send, sourceId: parent.targetId, targetId: successor.targetId });
+  const role = () => f.registry.orchestration.view({ repoId, workerId: successor.workerId });
+  assert.equal(role().mode, 'orchestrator');
+  const worker = f.logs.runtime.get<WorkerWorkspace>('workers', parent.workerId)!;
+  f.logs.runtime.set('workers', parent.workerId, { ...worker, state: 'archived' });
+  assert.equal(role().mode, 'orchestrator');
+});
+
+test('a handoff from a retired Main revision cannot adopt a fresh worktree', async t => {
+  const f = fixture(t), first = freshTarget(f), next = freshTarget(f);
+  const repoId = 'one/app';
+  await f.admission.pause();
+  await f.service.command({ ...f.send, targetId: first.targetId });
+  const original = f.logs.runtime.command(f.send.requestId);
+  assert.equal(original?.kind, 'code');
+  const packet = JSON.parse(original.prompt.slice(original.prompt.lastIndexOf('\n') + 1));
+  assert.equal(packet.source.revision, '0');
+  assert.equal(packet.source.revision, original.agentMessage?.dispatch?.source.revision);
+  await f.registry.command({ action: 'clear-history', repoId, checkout: true, revision: '0' });
+  const id = uuidv7();
+  f.logs.runtime.accept({ ...original, id, workerId: next.workerId });
+  assert.equal(f.registry.orchestration.view({ repoId, workerId: next.workerId }).mode, 'direct');
+});
+
+test('only an idle worker can take over from its parent through the mode command', async t => {
+  const f = fixture(t), child = freshTarget(f);
+  await f.admission.pause();
+  const send = { ...f.send, targetId: child.targetId };
+  await f.service.command(send);
+  const command = { action: 'set-orchestration-mode' as const, repoId: 'one/app', workerId: child.workerId,
+    orchestrationMode: 'orchestrator' as const, revision: '0' };
+  await assert.rejects(f.registry.command(command), /queued/);
+  f.admission.resume();
+  await until(() => f.logs.read(send.requestId).terminated);
+  await assert.rejects(f.registry.command({ ...command, orchestrationMode: 'direct' }), /only be promoted/);
+  await f.registry.command(command);
+  assert.deepEqual(f.registry.orchestration.view(command), { repoId: 'one/app', workerId: child.workerId, mode: 'orchestrator' });
 });
 
 test('handoffs recheck the sender on queued execution and the recipient before automatic or explicit replies', async t => {

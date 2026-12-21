@@ -51,14 +51,16 @@ export class AccountRoutes {
   private revision = -1;
   private generation = 0;
   private routes?: Map<string, Reading>;
-  private paused?: 'checking' | 'reconnecting' | 'unavailable';
+  private paused?: 'checking' | 'reconnecting' | 'unavailable' | 'retrying';
 
   get(target: RouteTarget): ExclusiveAccount | undefined {
-    if (this.paused) return { state: this.paused === 'reconnecting' ? 'checking' : this.paused };
+    if (this.paused) return { state: this.needsRetry ? 'unavailable' : 'checking' };
     if (!this.routes) return;
     const reading = this.routes.get(target.id);
     return reading && !reading.stale && matches(reading.target, target) ? reading.account : { state: 'checking' };
   }
+
+  get needsRetry() { return this.paused === 'retrying' || this.paused === 'unavailable'; }
 
   displayWhileChecking(target: RouteTarget, ready: boolean): ExclusiveAccountDisplay | undefined {
     const previous = this.routes?.get(target.id);
@@ -72,14 +74,14 @@ export class AccountRoutes {
     if (!account.id || !account.label) return;
     if (account.state === 'signed-out') return { id: account.id, label: `${account.label} (sign-in required)` };
     if (account.state !== 'ready') return;
-    const status = !ready ? 'last verified' : this.paused === 'unavailable' ? 'unverified' : 'checking';
+    const status = !ready ? 'last verified' : this.needsRetry ? 'unverified' : 'checking';
     return { id: account.id, label: `${account.label} (${status})` };
   }
 
   // Previously ordinary conversations may still save locally. Dispatch always
   // uses get(), including when a rule or the repository changed while away.
   canSaveOrdinary(target: RouteTarget) {
-    if (this.paused && this.paused !== 'reconnecting') return false;
+    if (this.paused === 'checking' || this.paused === 'unavailable') return false;
     if (!this.routes) return this.revision >= 0;
     const reading = this.routes.get(target.id);
     return !!reading && !reading.account && matches(reading.target, target);
@@ -149,7 +151,11 @@ export class AccountRoutes {
       this.routes = next;
       this.paused = undefined;
     } catch {
-      if (generation === this.generation) this.paused = 'unavailable';
+      if (generation === this.generation) {
+        // Never carry ordinary outbox privileges across account changes or an initial read.
+        this.paused = this.paused === 'checking' || this.paused === 'unavailable' || this.revision < 0
+          ? 'unavailable' : 'retrying';
+      }
     }
   }
 }

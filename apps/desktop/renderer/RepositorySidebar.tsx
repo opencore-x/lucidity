@@ -124,8 +124,8 @@ export function RepositorySidebar({ workspaces, restoring, offline, selected, co
           const parentId = worker ? item.orchestratorWorkspaceId : item.assignedByWorkspaceId;
           const parent = parentId && byId.get(parentId);
           if (item.isolated && parent && parent.id !== itemId && motion.get(parent.id) !== 'exit' &&
-            (worker ? parent.orchestrationMode !== 'worker' && !parent.assignedByWorkspaceId :
-              item.orchestrationMode === 'direct' && parent.orchestrationMode === 'orchestrator' && !parent.orchestrationPending)) {
+            parent.orchestrationMode === 'orchestrator' && !parent.orchestrationPending &&
+            (worker || item.orchestrationMode === 'direct' && item.hasActiveTurn)) {
             children.set(parent.id, [...(children.get(parent.id) ?? []), itemId]);
           } else rootIds.push(itemId);
         }
@@ -183,8 +183,7 @@ export function RepositorySidebar({ workspaces, restoring, offline, selected, co
               const readyForReview = !!receipt && receipt !== reviewedWorktreeRuns[item.id] && !archiving.has(item.id);
               const status = readyForReview ? 'Ready to review' : sidebarStatus(item);
               const orchestrator = item.orchestrationMode === 'orchestrator' && !item.orchestrationPending;
-              const role = orchestrator ? 'Orchestrator' : parent ?
-                `${item.orchestrationMode === 'worker' ? 'Worker for' : 'Assigned by'} ${worktreeName(parent)}` : '';
+              const role = orchestrator ? 'Orchestrator' : parent ? `Worker for ${worktreeName(parent)}` : '';
               const account = item.exclusiveAccount;
               const display = item.exclusiveAccountDisplay;
               const rowLock = mixed && (display ? (display.id ? `${display.label} · Codex only` : display.label)
@@ -244,7 +243,8 @@ export function RepositorySidebar({ workspaces, restoring, offline, selected, co
     <span className="sr-only" role="status">{reorder.announcement}</span>
     {menu && menuWorkspace && <WorkspaceContextMenu key={menuWorkspace.id} x={menu.x} y={menu.y} opener={menu.opener} onClose={closeMenu}
       isolated={!!menuWorkspace.isolated} onSettings={() => onSettings(menuWorkspace)}
-      canRename={!!menuWorkspace.canArchive && creatingRepository !== repositoryId(menuWorkspace) &&
+      canRename={(menuWorkspace.orchestrationMode !== 'orchestrator' || !!menuWorkspace.orchestrationPending) &&
+        !!menuWorkspace.canArchive && creatingRepository !== repositoryId(menuWorkspace) &&
         !workspaces.some(item => repositoryId(item) === repositoryId(menuWorkspace) && archiving.has(item.id))}
       refreshing={refreshing.has(menuWorkspace.id)}
       onRename={() => setRenaming(menuWorkspace)} onRefresh={() => { void refreshName(menuWorkspace); }} />}

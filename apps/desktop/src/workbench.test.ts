@@ -58,7 +58,7 @@ async function fixture(navigation = false, imagePreviews = false, resume = 'cano
   let fastSupported: boolean | undefined;
   let modelCheck: ((provider: 'claude' | 'codex', finish: (error?: string, publish?: boolean, responseProvider?: 'claude' | 'codex') => void) => void) | undefined;
   let accountUsageCheck: ((query: unknown, finish: (result: unknown) => void) => void) | undefined;
-  let accountRoutes: ((finish: (conflict?: boolean) => void) => void) | undefined;
+  let accountRoutes: ((finish: (conflict?: boolean) => void, fail: () => void) => void) | undefined;
   let usageCheck: ((provider: AiUsage['provider'], finish: (usage: AiUsage) => void) => void) | undefined;
   let computer = 'host-one', holdAcceptance = false;
   let fileText = 'Shared source', runCommand = '', gitBranch = 'main';
@@ -137,7 +137,7 @@ async function fixture(navigation = false, imagePreviews = false, resume = 'cano
             ...scope, revision: '0', ...(scope.repoId === 'unused' ? { state: 'exclusive', accountId: 'current' }
               : { state: conflict ? 'conflict' : 'ordinary' }),
           })),
-        } }));
+        } }), () => reply({ type: 'error', message: 'Connection interrupted' }));
         return;
       }
       if (request.kind === 'account-usage') {
@@ -194,6 +194,7 @@ async function fixture(navigation = false, imagePreviews = false, resume = 'cano
           else if (holdHistory) { const hold = holdHistory; holdHistory = undefined; hold(release); } else release();
         } else if (command.action === 'create') {
           workspaceRevision++;
+          orchestration?.push({ repoId: command.repoId, workerId: command.workerId, mode: 'direct' });
           workers.push({ workerId: command.workerId, repoId: command.repoId, title: `Worktree ${7 + workers.length}`,
             brief: '', workspaceId: command.workerId, conversationId: `worker:${command.workerId}`, state: 'ready',
             createdAt: new Date().toISOString(), updatedAt: new Date().toISOString() });
@@ -415,19 +416,41 @@ test('orchestration keeps Main and worker names, binds children to this computer
   } finally { await f.close(); }
 });
 
-test('a reused Direct worktree groups only during its own scoped orchestrator turn', async () => {
+test('creating an orchestrator keeps the outgoing peer and copies only model preferences', async () => {
   const f = await fixture(true);
   try {
-    preloadWorkers(f, 3);
-    const repoId = 'repo', parent = preloadId(0), reused = preloadId(1), question = preloadId(2);
+    f.setRoles([{ repoId: 'repo', mode: 'orchestrator' }]);
+    const d = f.desktop();
+    await until(() => !!d.current()?.messages.length);
+    f.automaticControl();
+    await until(() => !!d.current().canChangeOrchestration);
+    const workspaceId = d.current().id;
+    await d.workbench.call('settings', { workspaceId, provider: 'codex', model: 'gpt-fixture', effort: 'high',
+      permissionMode: 'auto', runCommand: '' });
+    const next = await d.workbench.call('newTask', { workspaceId, asOrchestrator: true }) as Snapshot;
+    const peer = next.workspaces.find(row => row.id === next.activeId)!;
+    assert.notEqual(peer.id, workspaceId);
+    assert.equal(peer.orchestrationMode, 'orchestrator');
+    assert.equal(peer.orchestratorWorkspaceId, undefined);
+    assert.deepEqual([peer.provider, peer.model, peer.effort], ['codex', 'gpt-fixture', 'high']);
+    assert.equal(next.workspaces.find(row => row.id === workspaceId)?.orchestrationMode, 'orchestrator');
+    assert.equal(f.requests.some(request => request.kind === 'code'), false);
+  } finally { await f.close(); }
+});
+
+test('a reused Agent worktree groups only during its own scoped orchestrator turn', async () => {
+  const f = await fixture(true);
+  try {
+    preloadWorkers(f, 4);
+    const repoId = 'repo', parent = preloadId(0), reused = preloadId(1), question = preloadId(2), retired = preloadId(3);
     const roles = (mode: 'direct' | 'orchestrator'): WorkspaceSnapshot['orchestration'] => [
-      { repoId, workerId: parent, mode }, { repoId, workerId: reused, mode: 'direct' }, { repoId, workerId: question, mode: 'direct' },
+      { repoId, workerId: parent, mode }, ...[reused, question, retired].map(workerId => ({ repoId, workerId, mode: 'direct' as const })),
     ];
     f.setRoles(roles('orchestrator'));
     const sourceConversationId = JSON.stringify(['code', repoId, parent]);
-    const run = (workerId: string, message: string, outcome?: string): WorkspaceRun => {
+    const run = (workerId: string, message: string, outcome?: string, revision = '0'): WorkspaceRun => {
       const requestId = uuidv7();
-      const packet = { version: 1, requestId, source: { repoId, conversationId: sourceConversationId },
+      const packet = { version: 1, requestId, source: { repoId, conversationId: sourceConversationId, revision },
         target: { repoId, conversationId: JSON.stringify(['code', repoId, workerId]), revision: '0' },
         message, context: outcome ? { outcome } : undefined };
       return { requestId, prompt: 'Agent message\n' + JSON.stringify(packet), terminated: false,
@@ -437,13 +460,15 @@ test('a reused Direct worktree groups only during its own scoped orchestrator tu
     const assignment = run(reused, 'Check the installer.', 'Verify Windows setup');
     f.workerHistory.set(reused, [{ requestId: uuidv7(), prompt: 'Earlier manual work', frames: [], terminated: true }, assignment]);
     f.workerHistory.set(question, [run(question, 'What is the status?')]);
+    f.workerHistory.set(retired, [run(retired, 'Check migration notes.', 'Verify schema', 'retired')]);
     const d = f.desktop();
     const row = (id: string) => d.workbench.snapshot.workspaces.find(w => w.workerId === id);
-    await until(() => !!row(reused)?.hasActiveTurn && !!row(question)?.hasActiveTurn);
+    await until(() => !!row(reused)?.hasActiveTurn && !!row(question)?.hasActiveTurn && !!row(retired)?.hasActiveTurn);
     assert.equal(row(reused)?.assignedByWorkspaceId, row(parent)!.id);
     assert.equal(row(reused)?.orchestrationMode, 'direct');
     assert.equal(row(reused)?.orchestratorWorkspaceId, undefined);
     assert.equal(row(question)?.assignedByWorkspaceId, undefined);
+    assert.equal(row(retired)?.assignedByWorkspaceId, undefined);
     f.workspaceUpdate({ workers: f.workers, orchestration: roles('direct') });
     await until(() => row(parent)?.orchestrationMode === 'direct');
     assert.equal(row(reused)?.assignedByWorkspaceId, undefined);
@@ -699,6 +724,41 @@ test('switching back to an ordinary workspace keeps the outbox available only wi
     held.shift()!();
     await until(() => other().exclusiveAccount?.state === 'ready');
     assert.equal(f.requests.some(request => request.kind === 'code'), false);
+  } finally { await f.close(); }
+});
+
+test('a failed route read keeps ordinary drafts local until automatic recovery', async () => {
+  const f = await fixture(true, false, undefined, false, true);
+  try {
+    f.onAccountRoutes(finish => finish());
+    const d = f.desktop();
+    await until(() => !!d.current()?.messages.length && !d.current().exclusiveAccount);
+    f.automaticControl();
+    await until(() => !!d.current()?.canSend);
+    const restricted = () => d.workbench.snapshot.workspaces.find(w => w.repoId === 'unused')!;
+    const original = d.current().id;
+    await d.workbench.call('activate', { workspaceId: restricted().id });
+    await until(() => restricted().exclusiveAccount?.state === 'ready');
+    await d.workbench.call('activate', { workspaceId: original });
+    await until(() => !!d.current().canSend);
+    let failures = 0;
+    f.onAccountRoutes((finish, fail) => failures++ ? finish() : fail());
+    f.daemonOffline();
+    await until(() => !d.workbench.snapshot.workReady);
+    f.daemonOnline();
+    await until(() => restricted().exclusiveAccount?.state === 'unavailable');
+    assert.equal(restricted().canQueue, false);
+    assert.match(restricted().exclusiveAccountDisplay?.label ?? '', /\(unverified\)$/);
+    assert.equal(d.current().exclusiveAccountDisplay, undefined);
+    assert.equal(d.current().exclusiveAccount, undefined);
+    assert.equal(d.current().canQueue, true);
+    assert.equal(d.current().canSend, false);
+    await d.workbench.call('send', { workspaceId: d.current().id, text: 'Save until online' });
+    const sent = () => f.requests.filter(request => request.kind === 'code');
+    assert.equal(sent().length, 0);
+    await until(() => sent().length === 1, 600);
+    assert.equal(restricted().exclusiveAccount?.state, 'ready');
+    assert.equal(restricted().exclusiveAccountDisplay, undefined);
   } finally { await f.close(); }
 });
 

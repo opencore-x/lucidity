@@ -109,7 +109,7 @@ export interface Workspace {
   orchestrationMode?: 'orchestrator' | 'direct' | 'worker';
   orchestrationPending?: boolean;
   orchestratorWorkspaceId?: string;
-  /** Temporary sidebar grouping only. The worktree remains a Direct Agent. */
+  /** Parent for a temporary Worker assignment in an Agent worktree. */
   assignedByWorkspaceId?: string;
   canChangeOrchestration?: boolean;
   mcpScope?: string;
@@ -344,7 +344,7 @@ export interface Requests extends ChatRequests, TaskRequests, NotesRequests, Com
   chooseRepository: { input: void; output: Snapshot | null };
   activate: { input: { workspaceId: string }; output: Snapshot };
   olderHistory: { input: { workspaceId: string }; output: Snapshot };
-  newTask: { input: { workspaceId: string }; output: Snapshot };
+  newTask: { input: { workspaceId: string; asOrchestrator?: boolean }; output: Snapshot };
   archiveWorkspace: { input: { workspaceId: string }; output: Snapshot };
   renameWorkspace: { input: { workspaceId: string; title: string }; output: Snapshot };
   setOrchestrationMode: { input: { workspaceId: string; mode: 'direct' | 'orchestrator' }; output: Snapshot };
