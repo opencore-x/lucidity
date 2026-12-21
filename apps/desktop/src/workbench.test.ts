@@ -7,7 +7,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createHash, generateKeyPairSync, sign } from 'node:crypto';
 import { RoomClient, RoomRequestError, RoomRequestTimeoutError, type RoomFrame } from '@lucidity/shared/room-client';
-import { HarnessRequestSchema, CodeRequestSchema, computerAvailability, type AiUsage, type ProviderHealth, type WorkspaceRun, type WorkspaceModelPreferences, type WorkerWorkspace, type WorkspaceSnapshot, type WorktreeOperation, type ShellCommand, WORKTREE_UNAVAILABLE_CODE } from '@lucidity/shared';
+import { CODE_TURN_TRACE_PREFIX, createCodeTurnTrace, type CodeTurnTraceRecord, HarnessRequestSchema, CodeRequestSchema, computerAvailability, type AiUsage, type ProviderHealth, type WorkspaceRun, type WorkspaceModelPreferences, type WorkerWorkspace, type WorkspaceSnapshot, type WorktreeOperation, type ShellCommand, WORKTREE_UNAVAILABLE_CODE } from '@lucidity/shared';
 import { workspaceAurora } from '../renderer/workspaceStatus';
 import { requestBatchMode } from '../renderer/batchMode';
 import { FileDeliveryStore, MemoryDeliveryStore, type DeliveryStore } from './deliveryStore.js';
@@ -311,12 +311,12 @@ async function fixture(navigation = false, imagePreviews = false, resume = 'cano
   });
   let ensureCapability: WorkbenchConnection['ensureCapability'];
   const clients: RoomClient[] = [], workbenches: RemoteWorkbench[] = [];
-  function desktop(account = 'owner', readLocal?: WorkbenchConnection['readLocal'], visible = () => true, store?: DeliveryStore) {
+  function desktop(account = 'owner', readLocal?: WorkbenchConnection['readLocal'], visible = () => true, store?: DeliveryStore, trace?: ReturnType<typeof createCodeTurnTrace>) {
     const events: HostEvent[] = [];
     let workReady = true;
     const client = new RoomClient({ url: `ws://127.0.0.1:${port}`, deviceId: uuidv7(), socket: (url) => new WebSocket(url), requestId: uuidv7, retryMs: 5 });
     const connection = { client, readLocal, get ensureCapability() { return ensureCapability; }, get view() { return { auth: 'signed-in' as const, workReady, account: { id: account, name: 'Fixture', email: 'fixture@example.com' }, connected: client.connected, presence: client.presence }; }, subscribe: client.subscribe.bind(client) };
-    const workbench = new RemoteWorkbench(connection, (event) => events.push(event), visible, { store, retryMs: 30 });
+    const workbench = new RemoteWorkbench(connection, (event) => events.push(event), visible, { store, retryMs: 30, trace });
     clients.push(client); workbenches.push(workbench); client.start();
     return { client, workbench, events, connection: connection as WorkbenchConnection, setAccount(value: string) { account = value; workbench.reconcile(); }, setWorkReady(value: boolean) { workReady = value; workbench.reconcile(); }, current: () => workbench.snapshot.workspaces[0]! };
   }
@@ -3091,8 +3091,11 @@ test('a lost acceptance is recovered after reopening without another send', asyn
 test('a send the computer has not confirmed waits through failed receipt checks and offline periods before going out again', async () => {
   const f = await fixture(true, false, 'canonical-phone-session', false, true);
   const codeSends = () => f.requests.filter(r => r.kind === 'code');
+  const lines: string[] = [];
+  let tick = 0;
+  const trace = createCodeTurnTrace('desktop', true, { write: line => lines.push(line), now: () => tick++ });
   try {
-    const d = f.desktop(); await until(() => !!d.current() && !d.current().historyLoading);
+    const d = f.desktop('owner', undefined, undefined, undefined, trace); await until(() => !!d.current() && !d.current().historyLoading);
     d.client.takeControl(); await until(() => !!d.current().canSend);
     f.holdAcceptance();
     await d.workbench.call('send', { workspaceId: d.current().id, text: 'Keep this message safe' });
@@ -3110,6 +3113,17 @@ test('a send the computer has not confirmed waits through failed receipt checks 
     f.resumeAcceptance();
     await until(() => !d.current().messages.some(m => m.delivery));
     assert.equal(new Set(codeSends().map(r => r.id)).size, 1);
+    const id = codeSends()[0]!.id;
+    assert.ok(lines.every(line => !line.includes('Keep this message safe')));
+    const records = lines.map(line => JSON.parse(line.slice(CODE_TURN_TRACE_PREFIX.length)) as CodeTurnTraceRecord);
+    assert.ok(records.every(row => row.requestId === id));
+    assert.deepEqual(records.slice(0, 5).map(row => row.stage), [
+      'submit_received', 'outbox_save_start', 'outbox_saved', 'transport_attempt', 'socket_write',
+    ]);
+    const attempts = records.filter(row => row.stage === 'transport_attempt');
+    assert.deepEqual(attempts.map(row => row.attempt), attempts.map((_, i) => i + 1));
+    assert.equal(attempts.length, codeSends().length);
+    assert.equal(records.filter(row => row.stage === 'acceptance_observed').length, 1);
   } finally { await f.close(); }
 });
 

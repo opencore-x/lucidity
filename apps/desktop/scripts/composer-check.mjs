@@ -6,14 +6,18 @@ import { readFile, writeFile, mkdtemp, mkdir, rm } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import path from 'node:path';
 import * as workbenchModule from '../src/workbench.ts';
+import * as deliveryStoreModule from '../src/deliveryStore.ts';
+import { CODE_TURN_TRACE_PREFIX } from '@lucidity/shared';
 import { AttachmentStore } from '../../daemon/src/attachments/store.ts';
 import { checkConversationFind, findRuns } from './conversation-find-check.mjs';
 
 const { RemoteWorkbench } = workbenchModule.default ?? workbenchModule;
+const { FileDeliveryStore } = deliveryStoreModule.default ?? deliveryStoreModule;
 const chrome = process.argv[2] ?? '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome';
 const dist = path.resolve(process.argv[3] ?? fileURLToPath(new URL('../dist', import.meta.url)));
 const output = fileURLToPath(new URL('../../../.context/composer-check', import.meta.url));
 const findOnly = process.argv.includes('--find-only');
+const traceSample = process.argv.includes('--turn-trace-sample');
 const fixtureRepos = [{ id: 'fixture/repo', branch: 'main', allowInPlace: true }];
 if (findOnly) fixtureRepos.push({ id: 'fixture/other', branch: 'main', allowInPlace: true });
 await mkdir(output, { recursive: true });
@@ -89,7 +93,8 @@ connection.client = { watchTurn() {}, unwatchTurn() {}, send(request) {
     receive({ type: 'frame', frame: { requestId: request.id, seq: 2, type: 'queue_state', state: 'queued' } });
     const start = () => {
       receive({ type: 'frame', frame: { requestId: request.id, seq: 3, type: 'queue_state', state: 'running' } });
-      receive({ type: 'frame', frame: { requestId: request.id, seq: 4, type: 'done', text: 'Message received.' } });
+      if (traceSample) receive({ type: 'frame', frame: { requestId: request.id, seq: 4, type: 'delta', text: 'Message received.' } });
+      receive({ type: 'frame', frame: { requestId: request.id, seq: traceSample ? 5 : 4, type: 'done', text: 'Message received.' } });
     };
     if (holdStartup) startSend = start; else start();
   };
@@ -212,7 +217,9 @@ connection.client = { watchTurn() {}, unwatchTurn() {}, send(request) {
 } };
 const workbench = new RemoteWorkbench(connection, event => {
   for (const response of clients) response.write(`data: ${JSON.stringify(event)}\n\n`);
-}, undefined, { retryMs: 1250 });
+}, undefined, { retryMs: 1250, store: traceSample ? new FileDeliveryStore(profile, {
+  available: async () => true, encrypt: async value => Buffer.from(value), decrypt: async value => value.toString(),
+}) : undefined });
 // These fixtures exercise an existing account; onboarding has its own acceptance check.
 const bridge = `localStorage.setItem('desktop-onboarding:fixture', 'done'); const listeners = new Set(); new EventSource('/events').onmessage = event => { for (const listener of listeners) listener(JSON.parse(event.data)); };
 window.lucidityCode = { subscribe(listener) { listeners.add(listener); return () => listeners.delete(listener); },
@@ -245,6 +252,7 @@ await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
 const origin = `http://127.0.0.1:${server.address().port}`;
 let child, socket, captureFailure;
 const pending = new Map(); let next = 0;
+const rendererTrace = [];
 const until = async (check, tries = 200) => { for (let n = 0; n < tries; n++) { const value = await check(); if (value) return value; await new Promise(r => setTimeout(r, 25)); } throw Error('Fixture timed out'); };
 try {
   fixture: {
@@ -256,7 +264,14 @@ try {
   const page = (await (await fetch(`http://127.0.0.1:${port}/json/list`)).json()).find(page => page.type === 'page');
   socket = new WebSocket(page.webSocketDebuggerUrl);
   await new Promise((resolve, reject) => { socket.onopen = resolve; socket.onerror = reject; });
-  socket.onmessage = ({ data }) => { const result = JSON.parse(data), request = pending.get(result.id); if (request) { pending.delete(result.id); result.error ? request.reject(result.error) : request.resolve(result.result); } };
+  socket.onmessage = ({ data }) => {
+    const result = JSON.parse(data), request = pending.get(result.id);
+    if (request) { pending.delete(result.id); result.error ? request.reject(result.error) : request.resolve(result.result); }
+    if (traceSample && result.method === 'Runtime.consoleAPICalled') {
+      const line = result.params.args[0]?.value;
+      if (typeof line === 'string' && line.startsWith(CODE_TURN_TRACE_PREFIX)) rendererTrace.push(line);
+    }
+  };
   const call = (method, params = {}) => new Promise((resolve, reject) => { const id = ++next; pending.set(id, { resolve, reject }); socket.send(JSON.stringify({ id, method, params })); });
   const evaluate = async expression => { const result = await call('Runtime.evaluate', { expression, awaitPromise: true, returnByValue: true }); if (result.exceptionDetails) throw Error(JSON.stringify(result.exceptionDetails)); return result.result.value; };
   captureFailure = async () => {
@@ -264,6 +279,7 @@ try {
     await writeFile(path.join(output, 'failure.png'), Buffer.from((await call('Page.captureScreenshot', { format: 'png' })).data, 'base64'));
   };
   await call('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'no-preference' }] });
+  if (traceSample) await call('Runtime.enable');
   await call('Page.navigate', { url: origin });
   await until(() => evaluate(`Boolean(document.querySelector('.composer-editor'))`));
   await until(() => evaluate(`!!document.querySelector('.message-change-stat')`));
@@ -271,6 +287,26 @@ try {
     await evaluate(`document.querySelector('.composer-editor').focus(); window.getSelection().selectAllChildren(document.querySelector('.composer-editor'))`);
     await call('Input.insertText', { text });
   };
+  if (traceSample) {
+    connection.view.presence.runtime = { protocol: 1, features: ['code', 'durable-delivery'],
+      permissions: ['coding'], defaults: { chat: 'claude', code: 'claude' }, providers: {
+        claude: { auth: 'authenticated', allowance: 'unknown' }, codex: { auth: 'authenticated', allowance: 'unknown' },
+      } };
+    workbench.reconcile();
+    holdAcceptance = true;
+    await replaceDraft('Trace an isolated composer send');
+    await until(() => evaluate(`!document.querySelector('.send-button').disabled`));
+    await evaluate(`document.querySelector('.send-button').click()`);
+    await until(() => confirmSend && rendererTrace.some(line => line.includes('"stage":"submit"')));
+    confirmSend();
+    await until(() => rendererTrace.some(line => line.includes('"stage":"transcript_frame"')));
+    assert.equal(sent.length, 1);
+    const records = rendererTrace.map(line => JSON.parse(line.slice(CODE_TURN_TRACE_PREFIX.length)));
+    assert.ok(records.every(record => record.requestId === sent[0].id));
+    assert.deepEqual(records.map(record => record.stage), ['submit', 'transcript_committed', 'transcript_frame']);
+    for (const line of rendererTrace) console.log(line);
+    break fixture;
+  }
   if (process.argv.includes('--turn-order-only')) {
     await call('Emulation.setDeviceMetricsOverride', { width: 920, height: 760, deviceScaleFactor: 1, mobile: false });
     const clock = Number.parseInt('019000000000', 16);
