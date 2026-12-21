@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, type MouseEvent, type ReactNode, type RefObject } from 'react';
+import { useEffect, useId, useRef, type KeyboardEvent, type MouseEvent, type ReactNode, type RefObject } from 'react';
 import { X } from 'lucide-react';
 export function IconButton({
   label,
@@ -42,6 +42,7 @@ export function Modal({
   returnFocus,
   compactTitle,
   footer,
+  onKeyDown,
 }: {
   title: string;
   children: ReactNode;
@@ -52,6 +53,7 @@ export function Modal({
   returnFocus?: RefObject<HTMLElement | null>;
   compactTitle?: ReactNode;
   footer?: ReactNode;
+  onKeyDown?: (event: KeyboardEvent<HTMLDialogElement>) => void;
 }) {
   const ref = useRef<HTMLDialogElement>(null);
   const titleId = useId();
@@ -82,7 +84,7 @@ export function Modal({
           event.preventDefault();
           event.stopPropagation();
           onEscape();
-        }
+        } else onKeyDown?.(event);
       }}
       onPointerDown={event => {
         backdropPress.current = event.button === 0 && event.target === event.currentTarget &&

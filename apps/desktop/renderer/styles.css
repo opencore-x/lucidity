@@ -2561,15 +2561,40 @@ button.composer-orchestration-label[aria-disabled='true'] { cursor: default; }
 }
 .chat-image-filename > :first-child { overflow: hidden; text-overflow: ellipsis; }
 .chat-image-filename > :nth-child(2) { flex-shrink: 0; }
-.chat-image-modal > .modal-body { padding: 0; }
+.chat-image-modal > .modal-body {
+  display: flex; flex-direction: column; padding: 0;
+  max-height: calc(100dvh - 2 * var(--image-gutter) - var(--image-controls)); overflow: auto;
+}
+.chat-image-navigation, .chat-image-tools {
+  display: flex; flex: none; align-items: center; justify-content: center; flex-wrap: wrap; gap: 4px;
+  min-height: 32px; padding-block-end: 4px; color: var(--text); font-size: 12px;
+}
+.chat-image-navigation span { color: var(--muted); padding-inline: 4px; white-space: nowrap; }
+.chat-image-navigation button, .chat-image-tools button, .chat-image-notice button {
+  display: inline-flex; align-items: center; justify-content: center; gap: 5px;
+  min-height: 28px; min-width: 28px; padding: 3px 7px; white-space: nowrap;
+  border: 1px solid var(--overlay-border); border-radius: 5px;
+  background: var(--overlay-surface); color: var(--text); cursor: pointer; font: inherit;
+}
+.chat-image-navigation button:hover, .chat-image-tools button:hover, .chat-image-notice button:hover { background: var(--surface-raised); }
+.chat-image-navigation button[aria-disabled="true"], .chat-image-tools button:disabled { opacity: .45; cursor: default; }
+.chat-image-stage { overflow: auto; min-height: 0; max-height: max(96px, calc(100dvh - 184px)); }
+.chat-image-stage.is-zoomed { cursor: grab; touch-action: none; }
+.chat-image-stage.is-zoomed:active { cursor: grabbing; }
 .chat-image-modal img {
   display: block;
   width: auto;
   height: auto;
   max-width: calc(100vw - 2 * var(--image-gutter));
-  max-height: calc(100dvh - 2 * var(--image-gutter) - var(--image-controls));
+  max-height: max(96px, calc(100dvh - 184px));
   margin-inline: auto;
 }
+.chat-image-modal img.is-thumbnail { width: min(420px, calc(100vw - 2 * var(--image-gutter))); object-fit: contain; }
+.chat-image-notice, .chat-image-empty {
+  display: flex; flex: none; align-items: center; justify-content: center; gap: 8px; padding: 7px 10px;
+  background: var(--overlay-surface); color: var(--text); border-radius: 5px; font-size: 12px; overflow-wrap: anywhere;
+}
+.chat-image-empty { min-height: 128px; color: var(--muted); }
 
 .image-hover-target { display: inline-flex; vertical-align: middle; max-width: 100%; }
 .image-hover-preview { position: fixed; z-index: 1500; pointer-events: none; border-radius: 7px; background: #202020; box-shadow: 0 0 0 1px #ffffff29, 0 12px 36px #0008; overflow: hidden; animation: image-preview-open 150ms cubic-bezier(.2,.8,.2,1); }
