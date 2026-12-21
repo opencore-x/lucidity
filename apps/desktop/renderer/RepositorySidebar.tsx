@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
 import { createPortal } from 'react-dom';
 import { Archive, ChevronDown, ChevronRight, FolderOpen, Folders, Inbox, LoaderCircle, LockKeyhole, Megaphone, MoreHorizontal, Pencil, Plus, RefreshCw, Search, Settings2, X } from 'lucide-react';
 import type { Workspace } from '../src/protocol';
@@ -12,6 +12,7 @@ import { api, errorText } from './api';
 import { orderedIds, useSidebarReorder } from './useSidebarReorder';
 import { RepositoryFoldersButton } from './RepositoryFoldersButton';
 import { CloneRepository } from './CloneRepository';
+import { repositoryTint } from './repositoryTint';
 
 export function repositoryId(workspace: Workspace) { return workspace.repoId || workspace.repoPath; }
 export function repositoryName(workspace: Workspace) { return repositoryId(workspace).split(/[\\/]/).filter(Boolean).at(-1) || 'Repository'; }
@@ -147,6 +148,7 @@ export function RepositorySidebar({ workspaces, restoring, offline, selected, co
           item.exclusiveAccount?.state === 'conflict' || item.exclusiveAccount?.state === 'unverified');
         const restriction = uniform ? `${lock.label} · Codex only` : mixed ? 'Account restrictions' : undefined;
         return <section className={`repository-group${restriction ? ' is-exclusive' : ''}`} key={id}
+          style={{ '--repository-tint': repositoryTint(id) } as CSSProperties}
           aria-label={restriction && `${name}, ${restriction}`} {...reorder.containerProps(undefined, id, groupIds)}>
           <div className={`repository-row ${creatingRepository === id ? 'is-creating' : ''}`} aria-busy={creatingRepository === id}>
             <button className={`repository-toggle ${!expanded && items.some(workspaceNeedsAttention) ? 'has-status' : ''}`}
