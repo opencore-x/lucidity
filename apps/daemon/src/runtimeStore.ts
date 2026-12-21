@@ -310,23 +310,25 @@ export class RuntimeStore {
   }
 
   status(id: string): Omit<TurnState, 'frames'> {
-    const run = this.db.prepare('SELECT cursor, terminal FROM runs WHERE id=?').get(id);
-    return { exists: !!run, maxSeq: run?.cursor ?? 0, terminated: !!run?.terminal };
+    const run = this.db.prepare("SELECT cursor, COALESCE(terminal <> '', 0) AS terminated FROM runs WHERE id=?").get(id);
+    return { exists: !!run, maxSeq: run?.cursor ?? 0, terminated: !!run?.terminated };
   }
   terminal(id: string): TurnFrame | undefined {
     const row = this.db.prepare('SELECT terminal FROM runs WHERE id=?').get(id);
     return row?.terminal ? JSON.parse(row.terminal) : undefined;
   }
-  read(id: string): TurnState {
+  read(id: string, sinceSeq?: number): TurnState {
     const status = this.status(id);
     if (!status.exists) return { ...status, frames: [] };
-    const frames = this.db.prepare('SELECT frame FROM events WHERE run_id=? ORDER BY seq').all(id)
-      .map((row: { frame: string }) => JSON.parse(row.frame) as TurnFrame);
+    const rows = sinceSeq === undefined
+      ? this.db.prepare('SELECT frame FROM events WHERE run_id=? ORDER BY seq').all(id)
+      : this.db.prepare('SELECT frame FROM events WHERE run_id=? AND seq>? ORDER BY seq').all(id, sinceSeq);
+    const frames = rows.map((row: { frame: string }) => JSON.parse(row.frame) as TurnFrame);
     return { ...status, frames };
   }
 
   importLog(id: string, state: TurnState): void {
-    if (!state.exists || this.read(id).exists) return;
+    if (!state.exists || this.status(id).exists) return;
     this.transaction(() => {
       const last = [...state.frames].reverse().find((f) => terminalTypes.has(String(f.type)));
       this.db.prepare('INSERT OR IGNORE INTO runs (id,cursor,terminal,state,updated) VALUES (?,?,?,?,?)')
