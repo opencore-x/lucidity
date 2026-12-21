@@ -3,6 +3,8 @@ import { join } from 'node:path';
 import { configView, type DaemonConfig } from '../../apps/daemon/src/config.js';
 import { WorkspaceRegistry } from '../../apps/daemon/src/coding/workspaceRegistry.js';
 import { startRoomClient } from '../../apps/daemon/src/room/client.js';
+import { DurableTurnQueue } from '../../apps/daemon/src/room/turnQueue.js';
+import { daemonProfiler } from './profile.js';
 import { TurnLogStore } from '../../apps/daemon/src/turnLog.js';
 
 const [root, apiUrl] = process.argv.slice(2);
@@ -19,8 +21,20 @@ const config: DaemonConfig = {
   capabilities: { tasks: false, memory: false, connected: false, automations: false },
 };
 const fail = (): never => { throw new Error('Unexpected non-Code provider call'); };
-const logs = new TurnLogStore({ dir: join(root, 'turns') });
+const profiler = process.env.LUCIDITY_FIXTURE_PROFILE === '1' ? daemonProfiler() : undefined;
+const logOptions = { dir: join(root, 'turns') };
+const logs = profiler ? profiler.wrap('openRuntime', () => new TurnLogStore(logOptions))() : new TurnLogStore(logOptions);
 const workspaces = new WorkspaceRegistry(logs.runtime, () => config.repos, join(root, 'workers'));
+if (profiler) {
+  logs.runtime.latestSession = profiler.wrap('latestSession', logs.runtime.latestSession);
+  logs.runtime.accept = profiler.wrap('sqliteAccept', logs.runtime.accept);
+  logs.runtime.append = profiler.wrap('sqliteAppend', logs.runtime.append);
+  logs.runtime.read = profiler.wrap('sqliteRead', logs.runtime.read);
+  logs.append = profiler.wrap('logAppend', logs.append);
+  workspaces.list = profiler.wrap('workspaceList', workspaces.list);
+  workspaces.continuationFields = profiler.wrap('continuationFields', workspaces.continuationFields);
+  DurableTurnQueue.prototype.enqueue = profiler.wrap('queueEnqueue', DurableTurnQueue.prototype.enqueue);
+}
 const mark = (id: string, stage: string) => process.send!({
   id, stage, process: `daemon:${process.pid}`, originMs: performance.timeOrigin,
   ms: performance.timeOrigin + performance.now(),
@@ -41,7 +55,7 @@ logs.runtime.accept = (...args) => {
   return result;
 };
 const releases = new Map<string, () => void>();
-const daemon = startRoomClient({
+const start = () => startRoomClient({
   config, computerId: 'fixture-computer', getConfig: () => configView(config),
   turnLogs: logs, workspaces, capturesDir: join(root, 'captures'), incidentsDir: join(root, 'incidents'),
   logger: () => {},
@@ -58,6 +72,7 @@ const daemon = startRoomClient({
     send({ type: 'done', requestId: request.id, text: 'Fixture reply' });
   },
 });
+const daemon = profiler ? profiler.wrap('startRoomClient', start)() : start();
 process.on('message', async (message: { release?: string[]; shutdown?: boolean; pauseBeforeCommitWorkerId?: string }) => {
   if (message.pauseBeforeCommitWorkerId) {
     pauseBeforeCommitWorkerId = message.pauseBeforeCommitWorkerId;
@@ -69,5 +84,6 @@ process.on('message', async (message: { release?: string[]; shutdown?: boolean; 
   daemon.stop();
   await daemon.drain();
   logs.runtime.close();
-  process.exit(0);
+  if (profiler) process.send!({ profile: profiler.finish() }, () => process.exit(0));
+  else process.exit(0);
 });

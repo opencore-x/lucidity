@@ -34,3 +34,16 @@ The `direct` route forwards the same parsed Code request from Desktop's socket a
 JSON output includes the source revision, machine/runtime, attempt and outcome counts, and p50/p95 with sample counts in milliseconds. `acceptBegin` is the SQLite admission call after daemon-side validation. `provider` is entry to the counted fake Code handler, which includes queue scheduling and dispatch from commit. `senderDelta` and the terminal marks are emitted workbench snapshots. There is no Electron render, SDK setup, inference, hosted-network latency or synchronized cross-machine clock in this run. The child uses the same machine's performance time origin, so sub-millisecond cross-process measurements are approximate. The wait at the fake provider and forced recovery windows affect end-to-end numbers. Missing marks have null percentiles. Failures exit nonzero with a request-ID trace in monotonic milliseconds per process, plus per-peer prompt and reply presence, text matches, live state, prior projections and the durable run state. Diagnostics contain match flags and IDs. Output records the Git HEAD and whether the worktree was dirty when the fixture started.
 
 Transport and admission intervals omit retried turns whose wire timing cannot be matched to one attempt. The `recovery` object reports time from first attempt to first retry and to durable commit. A delivery status reply counts as missing only when it explicitly says `missing` for the target request ID.
+
+## Daemon performance
+
+Run the same profiles on the baseline and candidate using the same Node version and Mac. Enable fixture-only timing with `LUCIDITY_FIXTURE_PROFILE=1`.
+
+```sh
+LUCIDITY_FIXTURE_PROFILE=1 pnpm --filter @lucidity/api exec tsx ../../scripts/code-chat-reliability/run.ts baseline relay 1 1000000 3 sessionless
+pnpm --filter @lucidity/api exec tsx ../../scripts/code-chat-reliability/storageProbe.ts
+```
+
+Repeat with one and eight worktrees, zero and one million events, and both session profiles on populated history. Empty history has no saved sessions. Use the same time bound per profile and keep timeouts as censored results. A seeded fixture emits separate daemon profiles before and after the seed. Use the last profile for comparison. The profiles cover the child lifetime, including history queries and background work. The 10 ms event-loop histogram includes its timer resolution. Synchronous method timings can nest, so their totals overlap.
+
+The focused storage probe runs the daemon's pull handler, session lookup and queue against isolated SQLite. It accepts event count, completed queue count and sample count as optional positional arguments. It records the cost of opening a ledger without the session index, bulk seed time and logical SQLite size. The probe keeps the queue paused at readiness and verifies the replay sequence without a provider. Seed timings describe fixture inserts, which use one transaction. Live append timings in the loopback profiles include the normal per-event transactions and diagnostic export.
