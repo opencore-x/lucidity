@@ -145,6 +145,25 @@ test('correlated daemon failures retain structured identity without changing the
   await assert.rejects(request, error => error instanceof Error && error.message === 'Update underway' && 'code' in error && error.code === 'daemon_updating');
 });
 
+test('aborting a request releases its waiter without affecting the socket or another request', async t => {
+  const socket = new Socket();
+  const client = new RoomClient({ url: 'ws://fixture', deviceId: 'desktop', socket: () => socket, requestId: () => id });
+  t.after(() => client.close()); client.start(); socket.onopen?.({});
+  socket.onmessage?.({ data: JSON.stringify({ type: 'presence', daemonConnected: true }) });
+  const controller = new AbortController();
+  const old = client.request({ id, kind: 'repos' }, controller.signal);
+  const fresh = client.request({ id: pullId, kind: 'repos' });
+  controller.abort();
+  await assert.rejects(old, /Stopped waiting/);
+  const sent = socket.sent.length;
+  await assert.rejects(client.request({ id: turnId, kind: 'repos' }, controller.signal), { name: 'AbortError' });
+  assert.equal(socket.sent.length, sent);
+  socket.onmessage?.({ data: JSON.stringify({ type: 'error', requestId: id, message: 'Old daemon' }) });
+  socket.onmessage?.({ data: JSON.stringify({ kind: 'repos', requestId: pullId, repos: [] }) });
+  assert.equal((await fresh).kind, 'repos');
+  assert.equal(client.connected, true);
+});
+
 test('the client keeps what the relay says it accepts, and a relay that says nothing leaves it unknown', t => {
   const socket = new Socket();
   const client = new RoomClient({ url: 'ws://fixture', deviceId: 'mac', socket: () => socket, requestId: () => id });
