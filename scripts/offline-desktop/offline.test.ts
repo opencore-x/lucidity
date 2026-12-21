@@ -1,0 +1,244 @@
+import assert from 'node:assert/strict';
+import { randomUUID } from 'node:crypto';
+import { mkdtemp, writeFile } from 'node:fs/promises';
+import { join } from 'node:path';
+import test from 'node:test';
+import { setTimeout as sleep } from 'node:timers/promises';
+import { DesktopConnection } from '../../apps/desktop/src/connection.js';
+import { ComputerSettingsService, type ComputerSettingsState } from '../../apps/desktop/src/computerSettings.js';
+import { AccountRoutes } from '../../apps/desktop/src/exclusiveAccount.js';
+import { readCodeSnapshot, savedCodeSnapshot } from '../../apps/desktop/src/offlineCode.js';
+import type { ConnectionView, Workspace } from '../../apps/desktop/src/protocol.js';
+import { CONTROL_UNAVAILABLE_MESSAGE } from '../../apps/desktop/src/errorText.js';
+import { desktopCompatibility } from '../../apps/desktop/src/updates.js';
+import { settingsFixture } from '../../apps/desktop/renderer/offlineDesktop.fixture.js';
+import { WorkspaceSnapshotSchema, type HarnessRequestInput } from '../../packages/shared/src/index.js';
+import { daemon, desktopRoute, type Bootstrap } from './transport.js';
+import { account, computerId, devices, firstAddress, repoId, secondAddress, type Identity } from './fixture.js';
+import { attempted } from './no-network.mjs';
+
+const home = process.env.LUCIDITY_OFFLINE_FIXTURE_ROOT!;
+const history: HarnessRequestInput = {
+  id: '01900000-0000-7000-8000-000000000099', kind: 'workspaces',
+  command: { action: 'history', checkout: true, repoId },
+};
+const baselineApi = 'https://offline.invalid';
+
+async function until(predicate: () => boolean) {
+  for (let i = 0; i < 100; i++) {
+    if (predicate()) return;
+    await sleep(5);
+  }
+  assert.fail('Fixture did not become ready');
+}
+async function pairedDesktop() {
+  const directory = await mkdtemp(join(home, 'desktop-'));
+  await writeFile(join(directory, 'desktop-device-id'), devices.host);
+  await writeFile(join(directory, 'desktop-account.enc'), JSON.stringify({
+    apiUrl: baselineApi, id: randomUUID(), code: 'A'.repeat(24), expiresAt: new Date(0).toISOString(),
+    secret: 'a'.repeat(64), key: 'luc_pc_' + 'b'.repeat(64), account,
+  }), { mode: 0o600 });
+  return new DesktopConnection({
+    directory, apiUrl: baselineApi, webUrl: baselineApi, name: 'Synthetic desktop',
+    encryption: { available: async () => true, encrypt: async value => Buffer.from(value), decrypt: async value => value.toString('utf8') },
+    openBrowser: async () => assert.fail('Opening a browser would require WAN'), emit: () => {},
+  });
+}
+function distribution(values: number[]) {
+  const sorted = [...values].sort((a, b) => a - b);
+  const at = (percent: number) => +sorted[Math.ceil(sorted.length * percent) - 1]!.toFixed(2);
+  return { samples: sorted.length, p50Ms: at(0.5), p95Ms: at(0.95) };
+}
+
+test('baseline uses the saved profile, attempts hosted endpoints, and has no current settings or history', async () => {
+  const desktop = await pairedDesktop();
+  try {
+    await desktop.start();
+    assert.equal(desktop.view.auth, 'signed-in');
+    assert.equal(desktop.view.connected, false);
+    await assert.rejects(new ComputerSettingsService(desktop).call('computerSettings'), /offline/);
+    await assert.rejects(desktop.client!.request(history), /unavailable/);
+    assert.equal(readCodeSnapshot('empty-fixture-cache', { getItem: () => null }), undefined);
+    await until(() => [...attempted.keys()].some(kind => kind.includes('/devices')));
+    assert.ok(attempted.has('socket') && attempted.has('fetch /api/users/me'));
+    console.log('baseline blocked outbound attempts', Object.fromEntries(attempted));
+  } finally { desktop.close(); }
+});
+
+const checkout: Workspace = {
+  id: 'offline-fixture', repoId, name: repoId, shortName: 'Main', path: '', repoPath: '', branch: 'main',
+  baseBranch: 'main', baseSha: '', isolated: false, runCommand: '', sessions: {}, queue: [], queuePaused: false,
+  status: 'idle', provider: 'claude', permissionMode: 'default', model: 'sonnet', writable: false, canSend: false, canQueue: false, opened: true, messages: [],
+};
+
+test('scoped same-host reads and simulated paired address changes reach one live authority', async () => {
+  const outboundBefore = [...attempted];
+  const cold: number[] = [];
+  const reads = { hostSettings: [] as number[], hostHistory: [] as number[], macSettings: [] as number[], macHistory: [] as number[] };
+  for (const generation of [1, 2]) {
+    const root = await mkdtemp(join(home, 'daemon-'));
+    const grants = { [devices.host]: randomUUID(), [devices.macbook]: randomUUID() };
+    // The synthetic enrollment is saved before the authority or clients start.
+    await writeFile(join(root, 'seed.json'), JSON.stringify({ generation, grants }), { mode: 0o600 });
+    const started = performance.now();
+    const host = daemon(root);
+    const clients: ReturnType<typeof desktopRoute>[] = [];
+    let renderer: Awaited<ReturnType<typeof settingsFixture>> | undefined;
+    try {
+      const { runtime } = await host.call<Bootstrap>({ kind: 'bootstrap' });
+      const identity = (deviceId: string): Identity =>
+        ({ accountId: account.id, computerId, deviceId, grant: grants[deviceId]!, protocol: runtime.protocol });
+      const attach = async (deviceId: string, address = firstAddress) => {
+        const route = desktopRoute(host, identity(deviceId), address);
+        clients.push(route);
+        route.client.start();
+        await until(() => !!route.connection.view.presence);
+        assert.equal(route.connection.view.presence?.readOnly, true);
+        assert.equal(route.connection.view.workReady, true);
+        return route;
+      };
+      const before = await host.call<Record<string, unknown>>({ kind: 'state' });
+      const sameHost = await attach(devices.host);
+      const settings = (route: typeof sameHost) =>
+        new ComputerSettingsService(route.connection).call('computerSettings') as Promise<ComputerSettingsState>;
+      const readHistory = async (route: typeof sameHost) => {
+        const reply = await route.client.request(history);
+        assert.equal(reply.kind, 'workspaces');
+        const snapshot = WorkspaceSnapshotSchema.parse(reply.snapshot);
+        assert.equal(snapshot.checkout?.revision, String(generation));
+        assert.ok(snapshot.runs?.some(run => run.frames.some(frame => frame.text === 'Saved reply ' + generation)));
+      };
+      const first = await settings(sameHost);
+      await readHistory(sameHost);
+      cold.push(performance.now() - started);
+      assert.equal(first.config.machineName, 'Daemon fixture ' + generation);
+      assert.ok(!JSON.stringify(first).includes('synthetic-daemon-secret') && !JSON.stringify(first).includes('synthetic-oauth-secret'));
+      assert.equal(first.config.hasOauthToken, true);
+      if (generation === 2) {
+        const after = await host.call<Record<string, unknown>>({ kind: 'state' });
+        for (const key of ['opened', 'revision', 'commandIds', 'turn', 'dataVersion']) assert.deepEqual(after[key], before[key]);
+        assert.deepEqual(after.networkAttempts, []);
+        continue;
+      }
+      let settingsRoute = sameHost;
+      renderer = await settingsFixture(sameHost.connection.view, () => settings(settingsRoute));
+      await renderer.waitForSettings();
+      assert.equal(renderer.view.loaded?.server.config.machineName, first.config.machineName);
+      console.log('cold child launch to headless Settings loaded and history ready', distribution([performance.now() - started]));
+
+      const sample = async (route: typeof sameHost, times: number[][]) => {
+        for (let index = 0; index < 100; index++) {
+          let point = performance.now();
+          assert.equal((await settings(route)).config.machineName, 'Daemon fixture 1');
+          times[0]!.push(performance.now() - point);
+          point = performance.now();
+          await readHistory(route);
+          times[1]!.push(performance.now() - point);
+        }
+      };
+      await sample(sameHost, [reads.hostSettings, reads.hostHistory]);
+      const mac = await attach(devices.macbook);
+      settingsRoute = mac;
+      const action = (overrides: Partial<Identity> = {}, input = history, address = firstAddress) =>
+        host.call({ kind: 'read', address, identity: { ...identity(devices.macbook), ...overrides }, input });
+      for (const bad of [{ accountId: 'wrong' }, { deviceId: devices.host }, { computerId: 'wrong' }, { grant: '' }])
+        await assert.rejects(action(bad), /authorization denied/);
+      for (const change of ['revoke', 'expire', 'incompatible'] as const) {
+        const allowedBefore = await host.call<{ historyReads: number }>({ kind: 'state' });
+        await host.call({ kind: 'change', change });
+        await assert.rejects(action(), /denied/);
+        assert.equal((await host.call<{ historyReads: number }>({ kind: 'state' })).historyReads, allowedBefore.historyReads);
+        await host.call({ kind: 'change', change: 'reset' });
+      }
+      assert.equal(desktopCompatibility(true, 'fixture-release', computerId, runtime.protocol, null).ready, false);
+      await host.call({ kind: 'change', change: 'settings-only' });
+      await assert.rejects(action(), /scope denied/);
+      assert.equal((await settings(mac)).computerId, computerId);
+      await host.call({ kind: 'change', change: 'reset' });
+      for (const command of [{ action: 'history', checkout: true, repoId, open: true }, { action: 'list' },
+        { action: 'history', checkout: true, repoId: 'private/repository' }] as const)
+        await assert.rejects(action({}, { ...history, kind: 'workspaces', command }), /scope denied/);
+      await assert.rejects(new ComputerSettingsService(mac.connection).call('saveComputerSettings', {
+        computerId, patch: { machineName: 'Unsaved' }, expected: first.config, restart: false,
+      }), { message: CONTROL_UNAVAILABLE_MESSAGE });
+
+      await host.call({ kind: 'change', change: 'hold' });
+      const stale = assert.rejects(action(), /authorization denied/);
+      await host.call({ kind: 'change', change: 'revoke' });
+      await host.call({ kind: 'change', change: 'release' });
+      await stale;
+      await host.call({ kind: 'change', change: 'reset' });
+
+      // Reproduce the production hook and account-route presentation with synthetic bridge and provider policy.
+      await renderer.change(mac.connection.view);
+      await renderer.edit('unsaved baseline edit');
+      assert.equal(renderer.view.dirty, true);
+      await renderer.change({ ...mac.connection.view, connected: false, presence: null });
+      assert.equal(renderer.view.loaded, null);
+      await renderer.change(mac.connection.view);
+      await renderer.waitForSettings();
+      assert.equal(renderer.machineName(), first.config.machineName);
+      const routes = new AccountRoutes();
+      const target = { id: checkout.id, repoId, revision: '1' };
+      const routeView = async () => ({
+        revision: 1, exclusiveSupported: true as const,
+        accounts: [{ provider: 'codex' as const, id: 'current', label: 'Current computer account', source: 'current' as const, status: 'signed-in' as const }],
+        logins: [],
+        routing: { defaults: { codex: 'current', claude: 'current' }, rules: [
+          { provider: 'codex' as const, accountId: 'current', scope: 'organization' as const, target: 'github.com/fixture', exclusive: true as const },
+        ] },
+        workspaceRoutes: [{ repoId, state: 'exclusive' as const, accountId: 'current', revision: '1' }],
+      });
+      await routes.refresh([target], routeView, 'reset');
+      const verifiedLock = routes.get(target)!;
+      const recheck = routes.refresh([target], async () => { throw Error('Synthetic policy read unavailable'); }, 'reset');
+      assert.equal(renderer.border({ ...checkout, exclusiveAccount: routes.get(target) }), false);
+      await recheck;
+      assert.equal(renderer.border({ ...checkout, exclusiveAccount: routes.get(target) }), false);
+      assert.equal(routes.canSaveOrdinary(target), false);
+      assert.equal(renderer.border({ ...checkout, exclusiveAccount: verifiedLock }), true);
+      const cached = savedCodeSnapshot({ version: 1, activeId: checkout.id, approvals: [], workReady: true,
+        workspaces: [{ ...checkout, exclusiveAccount: verifiedLock }] });
+      assert.ok(cached);
+      assert.equal(readCodeSnapshot('fixture', { getItem: () => cached })!.workspaces[0]?.exclusiveAccount, undefined);
+
+      // Proposed display adapter retains only the last verified identity and label while disconnected.
+      const verified = mac.connection.view;
+      await renderer.edit('unsaved across reconnects');
+      let address = firstAddress;
+      const reconnect: number[] = [];
+      for (let index = 0; index < 20; index++) {
+        const clock = performance.now();
+        await host.call({ kind: 'change', change: 'address' });
+        const next = address === firstAddress ? secondAddress : firstAddress;
+        await assert.rejects(action({}, history, address), /address unavailable/);
+        mac.move(next);
+        await renderer.change({ ...verified, connected: false, workReady: false });
+        assert.equal(renderer.view.writable, false);
+        assert.equal(renderer.machineName(), 'unsaved across reconnects');
+        assert.equal(renderer.border({ ...checkout, exclusiveAccount: verifiedLock, writable: false }), true);
+        await until(() => !!mac.connection.view.presence);
+        await renderer.change(mac.connection.view);
+        assert.equal(renderer.machineName(), 'unsaved across reconnects');
+        await readHistory(mac);
+        reconnect.push(performance.now() - clock);
+        address = next;
+      }
+      await sample(mac, [reads.macSettings, reads.macHistory]);
+      await renderer.change({ ...verified, auth: 'signed-out', account: undefined, connected: false, presence: null });
+      assert.equal(renderer.view.loaded, null);
+      const after = await host.call<Record<string, unknown>>({ kind: 'state' });
+      for (const key of ['opened', 'revision', 'commandIds', 'turn', 'dataVersion']) assert.deepEqual(after[key], before[key], key + ' must stay unchanged');
+      assert.deepEqual(after.networkAttempts, []);
+      console.log('simulated address reconnect to history', distribution(reconnect));
+      console.log('daemon dispatch counts', { settings: after.settingsReads, history: after.historyReads, denied: after.denied });
+    } finally {
+      await renderer?.close();
+      for (const route of clients) route.client.close();
+      await host.close();
+    }
+  }
+  assert.deepEqual([...attempted], outboundBefore, 'the proposal never attempted a hosted request');
+  console.log('cold child launch to Desktop read readiness', distribution(cold));
+  for (const [name, samples] of Object.entries(reads)) console.log(name, distribution(samples));
+});
