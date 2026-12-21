@@ -2244,24 +2244,25 @@ button.composer-orchestration-label[aria-disabled='true'] { cursor: default; }
 .repository-group {
   /* Center a 14px workspace icon under the 18px repository avatar. */
   --workspace-inset: 7px;
+  --repository-base: color-mix(in srgb, var(--repository-tint) 20%, black);
+  --repository-outline: color-mix(in srgb, var(--repository-tint) 94%, white);
   position: relative;
-  margin-bottom: 16px;
+  margin-bottom: 8px;
+  padding: 4px;
+  border-radius: 10px;
+  background: linear-gradient(145deg,
+    color-mix(in srgb, var(--repository-tint) 7%, transparent),
+    color-mix(in srgb, var(--repository-tint) 1.6%, transparent)),
+    color-mix(in srgb, var(--repository-base) 22%, transparent);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--repository-outline) 22%, transparent);
 }
-.repository-group[data-sidebar-dragging], .repository-group:has(> .repository-row > .repository-toggle:active),
+.repository-group:is([data-sidebar-dragging], :has(> .repository-row > .repository-toggle:active)) {
+  box-shadow: inset 0 0 0 1px #ffffff42;
+}
 .workspace-motion[data-sidebar-dragging] { background: #ffffff10; border-radius: 7px; box-shadow: inset 0 0 0 1px #ffffff18; }
 [data-sidebar-dragging] { cursor: grabbing; }
 [data-sidebar-dragging] > * { opacity: 0; pointer-events: none; }
 [data-sidebar-dragging] .sidebar-row-actions { opacity: 0 !important; pointer-events: none; }
-.repository-group::after {
-  content: '';
-  position: absolute;
-  bottom: -8px;
-  left: 5px;
-  right: 5px;
-  height: 1px;
-  background: #ffffff06;
-  pointer-events: none;
-}
 .repository-row {
   --repository-overlay-end: -1;
   display: grid;
