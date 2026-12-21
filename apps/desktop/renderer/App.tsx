@@ -1584,8 +1584,8 @@ export function App({ accountId, computerId, connection, active = true, modeSwit
                         {message.agentHandoff && <AgentMessageLabel at={message.at} handoff={message.agentHandoff} steered={message.steered} workspaces={snapshot?.workspaces}
                           onOpenWorkspace={item => void openAgentWorkspace(item)} />}
                         {!!message.attachments?.length && message.attachmentRequestId && <ChatAttachments workspaceId={ws.id} requestId={message.attachmentRequestId} attachments={message.attachments}
-                          autoLoad={active && ready && content === 'conversation'} connected={snapshot?.workReady === true} reconnect={snapshot?.attachmentReconnect} />}
-                        {(!!message.images?.length || message.fileNames?.some(name => !isPastedTextName(name))) && <MessageImages workspaceId={ws.id} images={message.images ?? []} fileNames={message.fileNames?.filter(name => !isPastedTextName(name))} />}
+                          active={active && content === 'conversation'} local={!!connection?.localComputerId && connection.localComputerId === connection.presence?.computer?.id} />}
+                        {(!!message.images?.length || message.fileNames?.some(name => !isPastedTextName(name))) && <MessageImages key={ws.id} workspaceId={ws.id} active={active && content === 'conversation'} saveLabel={connection?.localComputerId && connection.localComputerId === connection.presence?.computer?.id ? 'Save As' : 'Download'} images={message.images ?? []} fileNames={message.fileNames?.filter(name => !isPastedTextName(name))} />}
                         {message.agentHandoff?.kind !== 'team-request' && message.fileNames?.map((name, index) => isPastedTextName(name) ? <PastedMessage
                           key={`${ws.id}:${message.id}:${index}`} workspaceId={ws.id} requestId={message.id.split(':')[0]}
                           index={index} name={name} /> : null)}
