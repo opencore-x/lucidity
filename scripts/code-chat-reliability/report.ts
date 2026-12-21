@@ -13,7 +13,7 @@ export function statusStage(target: string, delivery?: { requestId?: unknown; st
 function summarize(values: number[]) {
   values.sort((a, b) => a - b);
   const percentile = (p: number) => values.length ? +values[Math.ceil(values.length * p) - 1]!.toFixed(2) : null;
-  return { n: values.length, p50Ms: percentile(.5), p95Ms: percentile(.95) };
+  return { n: values.length, p50Ms: percentile(.5), p95Ms: percentile(.95), p99Ms: percentile(.99) };
 }
 
 export function report(marks: Mark[], settings: object) {
@@ -26,7 +26,7 @@ export function report(marks: Mark[], settings: object) {
     stages.get(stage)!.push(ms);
   }
   const pairs = [
-    ['submit', 'saved'], ['saved', 'attempt'],
+    ['submit', 'saved'], ['saved', 'attempt'], ['submit', 'senderAck'],
     ['attempt', 'relayIngress'], ['relayIngress', 'relayForward'],
     ['attempt', 'acceptBegin'], ['acceptBegin', 'commit'], ['commit', 'senderAck'],
     ['statusCheck', 'statusAccepted'],
