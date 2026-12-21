@@ -2,6 +2,7 @@ import * as React from 'react';
 import {
   ActivityIndicator,
   Image,
+  Modal,
   Pressable,
   StyleSheet,
   Text,
@@ -41,14 +42,25 @@ export function ChatAttachments(props: AttachmentProps) {
 function MessageAttachments({ attachments, dark, scope }: AttachmentProps & { scope?: AttachmentScope }) {
   const { content } = useCodeColumn();
   const [selected, setSelected] = React.useState<string>();
-  const image = attachments.find(attachment => !attachment.deleted && attachmentKey(attachment) === selected);
+  const images = attachments.filter(attachment => !attachment.deleted && attachment.mediaType.startsWith('image/'));
+  const index = images.findIndex(attachment => attachmentKey(attachment) === selected);
+  const image = images[index];
+  const move = (step: -1 | 1) => {
+    const next = images[index + step];
+    if (index >= 0 && next) setSelected(current => current === selected ? attachmentKey(next) : current);
+  };
   return (
     <View style={{ width: content, gap: 8 }}>
       {attachments.map(attachment => (
         <AttachmentCard key={attachmentKey(attachment)} attachment={attachment} scope={scope} dark={dark}
           onImage={() => setSelected(attachmentKey(attachment))} />
       ))}
-      {image && scope ? <ChatAttachmentImage key={selected} attachment={image} scope={scope} close={() => setSelected(undefined)} /> : null}
+      {image && selected && scope ? (
+        <Modal visible animationType="fade" onRequestClose={() => setSelected(undefined)}>
+          <ChatAttachmentImage imageKey={selected} attachment={image} scope={scope}
+            index={index} count={images.length} move={move} close={() => setSelected(undefined)} />
+        </Modal>
+      ) : null}
     </View>
   );
 }
