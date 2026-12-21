@@ -532,7 +532,7 @@ const UserBubble = React.memo(function UserBubble({
         <RNHostView matchContents><SentCodeReplyReference source={attachmentMessage.replyTo}
           onOpen={openReplySource} excerpt={attachmentMessage.codeReply?.excerpt} /></RNHostView> : null}
       {handoff && !agentCard ? <AgentIdentity handoff={handoff} requestId={attachmentMessage?.requestId} /> : null}
-      {attachmentMessage?.attachments?.length ? <RNHostView matchContents><ChatAttachments attachments={attachmentMessage.attachments} requestId={attachmentMessage.attachmentRequestId ?? attachmentMessage.requestId} computerId={attachmentMessage.attachmentComputerId} dark={scheme === 'dark'} /></RNHostView> : null}
+      {attachmentMessage?.attachments?.length ? <RNHostView matchContents><ChatAttachments messageId={attachmentMessage.id} attachments={attachmentMessage.attachments} requestId={attachmentMessage.attachmentRequestId ?? attachmentMessage.requestId} computerId={attachmentMessage.attachmentComputerId} dark={scheme === 'dark'} /></RNHostView> : null}
       {images && images.length > 0 ? (
         // Echo the photos the user attached, above their text — a leading-aligned strip so the
         // thumbnails hug the left edge like the bubble. Local file uris (already downscaled).
@@ -924,7 +924,7 @@ const LucidBubble = React.memo(function LucidBubble({
           </CodeSelectionContext.Provider>
         ) : <MarkdownView content={revealed} dark={dark} /> : null}
         {msg.decisions?.length ? <DecisionSummary sets={msg.decisions} scheme={dark ? 'dark' : 'light'} /> : null}
-        {msg.attachments?.length ? <RNHostView matchContents><ChatAttachments attachments={msg.attachments} requestId={msg.attachmentRequestId ?? msg.requestId} computerId={msg.attachmentComputerId} dark={dark} /></RNHostView> : null}
+        {msg.attachments?.length ? <RNHostView matchContents><ChatAttachments messageId={msg.id} attachments={msg.attachments} requestId={msg.attachmentRequestId ?? msg.requestId} computerId={msg.attachmentComputerId} dark={dark} /></RNHostView> : null}
         {msg.artifacts?.length ? (
           // Keep attachment taps out of the transcript's reveal-composer gesture.
           <VStack modifiers={[onTapGesture(() => {})]}>

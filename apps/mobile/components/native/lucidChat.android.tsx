@@ -493,7 +493,7 @@ const UserBubble = React.memo(function UserBubble({
       {attachmentMessage?.replyTo && openReplySource ?
         <SentCodeReplyReference source={attachmentMessage.replyTo} onOpen={openReplySource} excerpt={attachmentMessage.codeReply?.excerpt} /> : null}
       {handoff ? <AgentIdentity handoff={handoff} requestId={attachmentMessage?.requestId} /> : null}
-      {attachmentMessage?.attachments?.length ? <ChatAttachments attachments={attachmentMessage.attachments} requestId={attachmentMessage.attachmentRequestId ?? attachmentMessage.requestId} computerId={attachmentMessage.attachmentComputerId} dark={scheme === 'dark'} /> : null}
+      {attachmentMessage?.attachments?.length ? <ChatAttachments messageId={attachmentMessage.id} attachments={attachmentMessage.attachments} requestId={attachmentMessage.attachmentRequestId ?? attachmentMessage.requestId} computerId={attachmentMessage.attachmentComputerId} dark={scheme === 'dark'} /> : null}
       {images && images.length > 0 ? (
         // Echo the photos the user attached, above their text — a leading-aligned strip so the
         // thumbnails hug the left edge like the bubble. Local file uris (already downscaled).
@@ -842,7 +842,7 @@ const LucidBubble = React.memo(function LucidBubble({
         ) : null}
         {msg.checkpointWarning ? <Text style={styles.warnNote}>{msg.checkpointWarning}</Text> : null}
         {msg.text ? <MarkdownView content={revealed} dark={dark} /> : null}
-        {msg.attachments?.length ? <ChatAttachments attachments={msg.attachments} requestId={msg.attachmentRequestId ?? msg.requestId} computerId={msg.attachmentComputerId} dark={dark} /> : null}
+        {msg.attachments?.length ? <ChatAttachments messageId={msg.id} attachments={msg.attachments} requestId={msg.attachmentRequestId ?? msg.requestId} computerId={msg.attachmentComputerId} dark={dark} /> : null}
         {msg.artifacts?.length ? <ArtifactCards artifacts={msg.artifacts} dark={dark} /> : null}
         {!isActiveTurn(msg) ? (
           <ToolLine tools={msg.tools ?? []} working={false} elapsed={elapsed} />

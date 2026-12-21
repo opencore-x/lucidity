@@ -222,10 +222,24 @@ export class RemoteWorkbench {
     const [accountId, computerId] = JSON.parse(this.identity) as string[];
     return accountId === view.account.id && (!view.presence?.computer || view.presence.computer.id === computerId) ? this.identity : undefined;
   }
+  get attachmentAccessEpoch(): number { return this.epoch; }
   assertChatAttachmentOwner(workspaceId: unknown, requestId: string) {
     const { runs } = this.entry(workspaceId);
     if (!runs.has(requestId) && ![...runs.values()].some(run => run.steering?.some(item => item.id === requestId)))
       throw new Error('Open the attachment from its original conversation.');
+  }
+  chatAttachment(workspaceId: string, requestId: string, attachmentId: string) {
+    this.assertChatAttachmentOwner(workspaceId, requestId);
+    const attachment = this.project(this.entry(workspaceId)).messages
+      .filter(message => message.attachmentRequestId === requestId)
+      .flatMap(message => message.attachments ?? [])
+      .find(item => item.id === attachmentId);
+    if (!attachment) throw new Error('Open the attachment from its original message.');
+    return attachment;
+  }
+  legacyMessageImage(workspaceId: string, requestId: string, index: number, steeringId?: string) {
+    return this.project(this.entry(workspaceId)).messages.flatMap(message => message.images ?? [])
+      .find(image => image.requestId === requestId && image.index === index && image.steeringId === steeringId);
   }
   private canChangeOrchestration(entry: Conversation, view = this.project(entry), hasDelivery = this.hasDelivery(entry)) {
     return !!entry.orchestration && this.ready && this.online &&

@@ -2244,24 +2244,25 @@ button.composer-orchestration-label[aria-disabled='true'] { cursor: default; }
 .repository-group {
   /* Center a 14px workspace icon under the 18px repository avatar. */
   --workspace-inset: 7px;
+  --repository-base: color-mix(in srgb, var(--repository-tint) 20%, black);
+  --repository-outline: color-mix(in srgb, var(--repository-tint) 94%, white);
   position: relative;
-  margin-bottom: 16px;
+  margin-bottom: 8px;
+  padding: 4px;
+  border-radius: 10px;
+  background: linear-gradient(145deg,
+    color-mix(in srgb, var(--repository-tint) 7%, transparent),
+    color-mix(in srgb, var(--repository-tint) 1.6%, transparent)),
+    color-mix(in srgb, var(--repository-base) 22%, transparent);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--repository-outline) 22%, transparent);
 }
-.repository-group[data-sidebar-dragging], .repository-group:has(> .repository-row > .repository-toggle:active),
+.repository-group:is([data-sidebar-dragging], :has(> .repository-row > .repository-toggle:active)) {
+  box-shadow: inset 0 0 0 1px #ffffff42;
+}
 .workspace-motion[data-sidebar-dragging] { background: #ffffff10; border-radius: 7px; box-shadow: inset 0 0 0 1px #ffffff18; }
 [data-sidebar-dragging] { cursor: grabbing; }
 [data-sidebar-dragging] > * { opacity: 0; pointer-events: none; }
 [data-sidebar-dragging] .sidebar-row-actions { opacity: 0 !important; pointer-events: none; }
-.repository-group::after {
-  content: '';
-  position: absolute;
-  bottom: -8px;
-  left: 5px;
-  right: 5px;
-  height: 1px;
-  background: #ffffff06;
-  pointer-events: none;
-}
 .repository-row {
   --repository-overlay-end: -1;
   display: grid;
@@ -2560,15 +2561,40 @@ button.composer-orchestration-label[aria-disabled='true'] { cursor: default; }
 }
 .chat-image-filename > :first-child { overflow: hidden; text-overflow: ellipsis; }
 .chat-image-filename > :nth-child(2) { flex-shrink: 0; }
-.chat-image-modal > .modal-body { padding: 0; }
+.chat-image-modal > .modal-body {
+  display: flex; flex-direction: column; padding: 0;
+  max-height: calc(100dvh - 2 * var(--image-gutter) - var(--image-controls)); overflow: auto;
+}
+.chat-image-navigation, .chat-image-tools {
+  display: flex; flex: none; align-items: center; justify-content: center; flex-wrap: wrap; gap: 4px;
+  min-height: 32px; padding-block-end: 4px; color: var(--text); font-size: 12px;
+}
+.chat-image-navigation span { color: var(--muted); padding-inline: 4px; white-space: nowrap; }
+.chat-image-navigation button, .chat-image-tools button, .chat-image-notice button {
+  display: inline-flex; align-items: center; justify-content: center; gap: 5px;
+  min-height: 28px; min-width: 28px; padding: 3px 7px; white-space: nowrap;
+  border: 1px solid var(--overlay-border); border-radius: 5px;
+  background: var(--overlay-surface); color: var(--text); cursor: pointer; font: inherit;
+}
+.chat-image-navigation button:hover, .chat-image-tools button:hover, .chat-image-notice button:hover { background: var(--surface-raised); }
+.chat-image-navigation button[aria-disabled="true"], .chat-image-tools button:disabled { opacity: .45; cursor: default; }
+.chat-image-stage { overflow: auto; min-height: 0; max-height: max(96px, calc(100dvh - 184px)); }
+.chat-image-stage.is-zoomed { cursor: grab; touch-action: none; }
+.chat-image-stage.is-zoomed:active { cursor: grabbing; }
 .chat-image-modal img {
   display: block;
   width: auto;
   height: auto;
   max-width: calc(100vw - 2 * var(--image-gutter));
-  max-height: calc(100dvh - 2 * var(--image-gutter) - var(--image-controls));
+  max-height: max(96px, calc(100dvh - 184px));
   margin-inline: auto;
 }
+.chat-image-modal img.is-thumbnail { width: min(420px, calc(100vw - 2 * var(--image-gutter))); object-fit: contain; }
+.chat-image-notice, .chat-image-empty {
+  display: flex; flex: none; align-items: center; justify-content: center; gap: 8px; padding: 7px 10px;
+  background: var(--overlay-surface); color: var(--text); border-radius: 5px; font-size: 12px; overflow-wrap: anywhere;
+}
+.chat-image-empty { min-height: 128px; color: var(--muted); }
 
 .image-hover-target { display: inline-flex; vertical-align: middle; max-width: 100%; }
 .image-hover-preview { position: fixed; z-index: 1500; pointer-events: none; border-radius: 7px; background: #202020; box-shadow: 0 0 0 1px #ffffff29, 0 12px 36px #0008; overflow: hidden; animation: image-preview-open 150ms cubic-bezier(.2,.8,.2,1); }

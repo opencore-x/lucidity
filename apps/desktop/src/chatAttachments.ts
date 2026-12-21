@@ -22,7 +22,7 @@ export class ChatAttachmentCache {
   private revoked = new Set<string>();
   private pending = new Map<string, Promise<string>>();
   private resumeOffsets = new Map<string, number>();
-  private assets = new Map<string, { identity: string; path: string; mediaType: string }>();
+  private assets = new Map<string, { identity: string; path: string; mediaType: string; authorize: () => void }>();
   constructor(
     private directory: string,
     private identity: () => string | undefined,
@@ -71,17 +71,20 @@ export class ChatAttachmentCache {
     )
       return;
     const asset = this.assets.get(parsed.pathname);
-    return asset?.identity === this.identity() ? asset : undefined;
+    if (!asset || asset.identity !== this.identity()) return;
+    try { asset.authorize(); return asset; } catch { return; }
   }
 
   async prepare(
     workspaceId: string,
     requestId: string,
-    input: ChatAttachment
+    input: ChatAttachment,
+    authorize: () => void = () => {}
   ): Promise<{ url: string; path: string }> {
     const attachment = ChatAttachmentSchema.parse(input),
       identity = this.identity();
     if (!identity) throw new Error('Sign in to open this attachment.');
+    authorize();
 
     const image = isChatImage(attachment.mediaType);
     const scope = createHash('sha256')
@@ -196,9 +199,11 @@ export class ChatAttachmentCache {
       await utimes(path, now, now).catch(() => {});
       await this.trim();
       check();
-      const key = [...this.assets].find(([, asset]) => asset.path === path)?.[0] ?? '/__attachments/' + randomUUID();
+      authorize();
+      const key = [...this.assets].find(([key, asset]) => asset.path === path &&
+        this.asset('lucidity-code://app' + key))?.[0] ?? '/__attachments/' + randomUUID();
       this.assets.delete(key);
-      this.assets.set(key, { identity, path, mediaType: attachment.mediaType });
+      this.assets.set(key, { identity, path, mediaType: attachment.mediaType, authorize });
       if (this.assets.size > 256) this.assets.delete(this.assets.keys().next().value!);
       return { url: 'lucidity-code://app' + key, path };
     } finally {
