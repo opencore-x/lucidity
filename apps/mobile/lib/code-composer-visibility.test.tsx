@@ -16,6 +16,7 @@ import { codeReplyMessageId } from './codeMessageReply';
 import { agentCardContent, distinctAgentReports } from './agentMessagePresentation';
 import * as codeTaskLinks from './codeTaskLinks';
 import * as chatTranscript from './chat-transcript';
+import * as historyGap from './historyGap';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -76,6 +77,7 @@ async function mount(t: TestContext, { nativeSelection = true, wide = false, key
       useNativeState: () => React.useRef(null),
     }, { get: (values, name) => Reflect.get(values, name) ?? name }),
     '@/components/code/use-history-scroll': { useHistoryScroll },
+    '@/lib/historyGap': historyGap,
     '@/lib/ui/modifiers': new Proxy({
       Animation: { easeInOut: noOp }, shapes: { rectangle: noOp }, onScrollPhaseChange, useScrollGeometryChange,
     }, { get: (values, name) => Reflect.get(values, name) ?? ((value: unknown) => ({ name, value })) }),
@@ -504,5 +506,35 @@ test('the Code transcript requests one page near its oldest row and keeps the ex
 
   await f.updateHistory({ ...history, status: 'end' }, [{ id: 'older', role: 'user', text: 'Older message' }, ...messages]);
   assert.deepEqual(f.transcript().findAll(isHost('Selection')).slice(-1), [newest]);
+  assert.equal(f.draft().props.text, 'Keep this draft');
+});
+
+test('the reconnect gap is actionable between cached and verified rows', async t => {
+  const messages: Props['messages'] = [
+    { id: 'cached', role: 'user', text: 'Cached message', requestId: '39', replySourceId: '39:user' },
+    { id: 'newest', role: 'user', text: 'Newest message', requestId: '45', replySourceId: '45:user' },
+  ];
+  const f = await mount(t, { messages });
+  const load = t.mock.fn();
+  const boundary = { before: '45', connected: new Set(['45']), following: new Set(['45']) };
+  const history: NonNullable<Props['olderHistory']> = { scope: 'fixture', status: 'ready', boundary, load };
+  await f.updateHistory(history);
+  await f.geometry(1800);
+  await f.scroll('interacting', 1450);
+  await f.geometry(30);
+  assert.equal(load.mock.calls.length, 0, 'the unrelated top does not fetch');
+  const visible = () => f.transcript().findAll(node => isHost('Selection')(node) ||
+    (isHost('Button')(node) && typeof node.props.label === 'string' && node.props.label.includes('missing messages')));
+  const [cached, repair, newest] = visible();
+  assert.equal(repair?.props.label, 'Load missing messages');
+  await act(() => repair?.props.onPress());
+  await f.updateHistory({ ...history, status: 'loading' });
+  assert.equal(visible()[1]?.props.label, 'Loading missing messages…');
+  await f.updateHistory({ ...history, status: 'error' });
+  assert.equal(visible()[1]?.props.label, 'Retry missing messages');
+  await act(() => visible()[1]?.props.onPress());
+  assert.equal(load.mock.calls.length, 2);
+  await f.updateHistory({ ...history, status: 'end', boundary: undefined });
+  assert.deepEqual(visible(), [cached, newest]);
   assert.equal(f.draft().props.text, 'Keep this draft');
 });

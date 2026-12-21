@@ -1,3 +1,4 @@
+import { historyGapLabel, historyGapRow } from '@/lib/historyGap';
 import { useHistoryScroll } from '@/components/code/use-history-scroll';
 import type { OlderHistory } from '@/lib/historyPages';
 import { CodeTaskLinkContext, codeTaskLink } from '@/lib/codeTaskLinks';
@@ -1354,6 +1355,8 @@ export function ChatSurface({
   }, [messages]);
   React.useEffect(noteChatRender);
   React.useEffect(() => watchFrames(), []);
+  const gapRow = React.useMemo(() => historyGapRow(transcript, olderHistory?.boundary),
+    [transcript, olderHistory?.boundary]);
   const [historyHead, setHistoryHead] = React.useState({ session: sessionKey, id: transcript[0]?.id });
   const firstId = transcript[0]?.id;
   let prepended = 0;
@@ -1365,8 +1368,9 @@ export function ChatSurface({
     setHistoryHead({ session: sessionKey, id: firstId });
   }
   const shown = transcript.length > limit ? transcript.slice(-limit) : transcript;
+  const gapLabel = gapRow && olderHistory ? historyGapLabel(olderHistory.status) : undefined;
   const { start: startHistoryDrag, stop: stopHistoryDrag, observe: observeHistory, showControl } =
-    useHistoryScroll(transcriptOverride ? undefined : olderHistory, shown.length === transcript.length);
+    useHistoryScroll(transcriptOverride || gapRow ? undefined : olderHistory, shown.length === transcript.length);
   const trailingActivity = iPhoneCode ? activityAfterLinkedReports(transcript) : undefined;
   const showShell = !!shell && !!(shell.records.length || shell.pending || shell.unresolved || shell.notice);
 
@@ -1541,7 +1545,7 @@ export function ChatSurface({
             <HStack modifiers={[frame({ maxWidth: Infinity, height: 1 }), id(TOP_ID)]}>
               <Spacer />
             </HStack>
-            {showControl && olderHistory && olderHistory.status !== 'end' && !transcriptOverride ? (
+            {!gapRow && showControl && olderHistory && olderHistory.status !== 'end' && !transcriptOverride ? (
               <Button label={olderHistory.status === 'error' ? 'Retry earlier messages'
                 : olderHistory.status === 'loading' ? 'Loading earlier messages…' : 'Earlier messages'}
                 onPress={olderHistory.load} modifiers={[buttonStyle('borderless'), frame({ minHeight: 44 }),
@@ -1615,8 +1619,8 @@ export function ChatSurface({
                 ) : null}
               </VStack>
             ) : (
-              shown.map((m) =>
-                m.role === 'notice' ? (
+              shown.flatMap((m) => {
+                const row = m.role === 'notice' ? (
                   <NoticeRow key={m.id} text={m.text} />
                 ) : m.role === 'user' || m.linkedAgentReply ? (
                   <UserBubble attachmentMessage={m} key={m.id} text={m.text} images={m.images} scheme={scheme} handoff={m.agentHandoff}
@@ -1629,8 +1633,13 @@ export function ChatSurface({
                     {m.progress && m.requestId ? <ProgressNotice progress={m.progress} requestId={m.requestId}
                       active={isActiveTurn(m)} readOnly={readOnly} dark={dark} /> : null}
                   </VStack>
-                )
-              )
+                );
+                return m.id === gapRow && gapLabel && olderHistory ? [
+                  <Button key="history-gap" label={gapLabel} onPress={olderHistory.load}
+                    modifiers={[buttonStyle('borderless'), frame({ minHeight: 44 }), disabled(olderHistory.status === 'loading')]} />,
+                  row,
+                ] : [row];
+              })
             )}
             {trailingActivity ? <VStack alignment="leading" spacing={6} modifiers={[fullWidthLeading, padding({ vertical: 3 })]}>
               <LucidBubble key={trailingActivity.id} msg={trailingActivity} dark={dark} activity="only" />
