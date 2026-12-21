@@ -54,6 +54,7 @@ export interface OutboxState {
   add(item: OutboxItem): Promise<void>;
   patch(id: string, patch: Partial<OutboxItem>): Promise<void>;
   remove(id: string): Promise<void>;
+  takeUnsent(id: string, key: string, computerId: string, canEdit: () => boolean): Promise<OutboxItem>;
   report(id: string, text: string | undefined): void;
 }
 
@@ -65,7 +66,7 @@ export function storedOutbox(disk: OutboxDisk): StateCreator<OutboxState> {
       writes = result.catch(() => {});
       return result;
     };
-    const change = (update: (items: OutboxItem[]) => OutboxItem[]) => {
+    const change = (update: (items: OutboxItem[]) => OutboxItem[], returnAfterScopeChange = false) => {
       const { account, generation } = get();
       const check = () => {
         if (!account || get().generation !== generation || !get().hydrated)
@@ -79,6 +80,7 @@ export function storedOutbox(disk: OutboxDisk): StateCreator<OutboxState> {
         if (items === previous) return;
         try { await disk.write(owner, items); }
         catch { throw new Error('Could not save this message on your phone. Your draft is kept.'); }
+        if (returnAfterScopeChange && get().generation !== generation) return;
         check();
         set({ items });
       });
@@ -102,6 +104,19 @@ export function storedOutbox(disk: OutboxDisk): StateCreator<OutboxState> {
         const generation = get().generation;
         await change(items => items.some(item => item.id === id) ? items.filter(item => item.id !== id) : items);
         if (get().generation === generation) get().report(id, undefined);
+      },
+      async takeUnsent(id, key, computerId, canEdit) {
+        let withdrawn: OutboxItem | undefined;
+        const generation = get().generation;
+        await change(items => {
+          const item = items.find(saved => saved.id === id && saved.key === key && saved.computerId === computerId);
+          if (!item || !canEdit()) throw new Error('The queued message or your draft changed. Try again.');
+          if (item.sent) throw new Error('This message may already be on your computer. Check the conversation before editing it.');
+          withdrawn = item;
+          return items.filter(saved => saved !== item);
+        }, true);
+        if (get().generation === generation) get().report(id, undefined);
+        return withdrawn!;
       },
       report(id, text) {
         if (!get().items.some(item => item.id === id) && text) return;
