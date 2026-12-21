@@ -14,8 +14,9 @@ import type { HarnessResponse, WorkspaceRun } from '../../packages/shared/src/in
 import { RemoteWorkbench } from '../../apps/desktop/src/workbench.js';
 import { seedHistory } from './history.js';
 import { report, statusStage, type Mark } from './report.js';
+import { diagnoseTurn, inspectProjection, type DurableState, type Turn } from './convergence.js';
 
-type Scenario = 'baseline' | 'drop' | 'precommit' | 'ack' | 'crash' | 'stale';
+type Scenario = 'baseline' | 'drop' | 'precommit' | 'precommit-overlap' | 'ack' | 'crash' | 'stale';
 type Route = 'relay' | 'direct';
 
 const computer = 'fixture-computer';
@@ -37,9 +38,16 @@ async function until(predicate: () => boolean | Promise<boolean>, label: string)
   assert.fail(`Timed out waiting for ${label}`);
 }
 
-async function exercise(route: Route, scenario: Scenario, lanes: number, events: number, rounds: number, sessions: boolean) {
+function interruptsAdmission(scenario: Scenario) {
+  return scenario === 'precommit' || scenario === 'precommit-overlap';
+}
+
+async function exercise(route: Route, scenario: Scenario, lanes: number, events: number, rounds: number, sessions: boolean,
+  environment: { revision: string; worktreeDirty: boolean }) {
   const root = mkdtempSync(join(tmpdir(), 'code-reliability-'));
   const marks: Mark[] = [];
+  const turns = new Map<string, Turn>();
+  let controlTurnsPendingAtDisconnect: number | null = null;
   const mark = (id: string, stage: string) => marks.push({ id, stage, ms: now() });
   const count = (id: string, stage: string) => marks.filter(m => m.id === id && m.stage === stage).length;
   const idsByPrompt = new Map<string, string>();
@@ -87,7 +95,7 @@ async function exercise(route: Route, scenario: Scenario, lanes: number, events:
           const request = wire.request ?? wire;
           if (request.kind !== 'code') return send(raw);
           const id: string = request.id;
-          if (scenario === 'precommit' && count(id, 'beforeCommitPaused')) {
+          if (interruptsAdmission(scenario) && count(id, 'beforeCommitPaused')) {
             assert.equal(count(id, 'statusMissing'), 1, 'the sender must see an explicit missing receipt before retrying');
           }
           mark(id, 'attempt');
@@ -262,6 +270,7 @@ async function exercise(route: Route, scenario: Scenario, lanes: number, events:
           await sender!.bench.call('send', { workspaceId: workspaceIds[index], text: prompt });
           const id = idsByPrompt.get(prompt);
           assert.ok(id, 'The workbench must persist each prompt');
+          turns.set(id, { requestId: id, workspaceId: workspaceIds[index]!, prompt });
           marks.push({ id, stage: 'submit', ms: submitted });
           return id;
         }));
@@ -270,21 +279,21 @@ async function exercise(route: Route, scenario: Scenario, lanes: number, events:
       function bothProjectOutcome(id: string, index: number) {
         return [sender!, observer!].every(peer => {
           const workspace = peer.bench.snapshot.workspaces.find(row => row.id === workspaceIds[index]);
-          if (!workspace?.messages.some(message => message.id === `${id}:user` && message.text === prompts[index])) return false;
-          return scenario === 'crash' ? workspace.reviewRequestId === id : workspace.messages.some(message =>
-            message.id === `${id}:reply` && message.text === 'Fixture reply' && !message.live);
+          return inspectProjection(workspace, turns.get(id)!, scenario === 'crash').converged;
         });
       }
 
       const indices = workspaceIds.map((_, index) => index);
-      const ids = await submit(scenario === 'precommit' ? indices.slice(0, -1) : indices);
-      if (scenario === 'precommit') {
-        // Let the other lanes settle so the process kill interrupts exactly one admission.
+      const ids = await submit(interruptsAdmission(scenario) ? indices.slice(0, -1) : indices);
+      if (interruptsAdmission(scenario)) {
+        // The overlap probe leaves the already-committed controls' projections free to race the disconnect.
         if (ids.length) {
           await until(() => ids.every(id => count(id, 'deltaSaved') === 1), 'deltas on the control lanes');
           child!.send({ release: ids });
           await until(() => ids.every(id => savedRun(id)?.terminal), 'terminal receipts on the control lanes');
-          await until(() => ids.every(bothProjectOutcome), 'both clients project the control lanes before the fault');
+          if (scenario === 'precommit') {
+            await until(() => ids.every(bothProjectOutcome), 'both clients project the control lanes before the fault');
+          }
           await until(async () => (await outbox.list(identity)).length === 0, 'control lanes clear the outbox');
         }
         const workerId = workerIds.at(-1)!;
@@ -307,6 +316,7 @@ async function exercise(route: Route, scenario: Scenario, lanes: number, events:
         }
         assertUncommitted();
         const interrupted = child!;
+        controlTurnsPendingAtDisconnect = ids.slice(0, -1).filter((control, index) => !bothProjectOutcome(control, index)).length;
         await stop('SIGKILL');
         assert.equal(interrupted.signalCode, 'SIGKILL');
         assertUncommitted();
@@ -355,7 +365,7 @@ async function exercise(route: Route, scenario: Scenario, lanes: number, events:
       for (let index = 0; index < ids.length; index++) {
         const id = ids[index]!;
         const terminal = JSON.parse(savedRun(id)!.terminal!);
-        const interruptedAdmission = scenario === 'precommit' && index === ids.length - 1;
+        const interruptedAdmission = interruptsAdmission(scenario) && index === ids.length - 1;
         const retried = scenario === 'drop' || interruptedAdmission;
         assert.equal(count(id, 'attempt'), retried ? 2 : 1);
         if (retried) assert.equal(count(id, 'statusMissing'), 1);
@@ -388,7 +398,7 @@ async function exercise(route: Route, scenario: Scenario, lanes: number, events:
       }
     }
     return report(marks, { route, scenario, lanes, seeded, sessions: seeded ? sessions : null, rounds,
-      elapsedMs: Math.round(now() - started) });
+      controlTurnsPendingAtDisconnect, elapsedMs: Math.round(now() - started) });
   } catch (error) {
     const trace = marks.map(({ id, stage, ms, originMs, process: participant }) => ({
       requestId: id,
@@ -396,7 +406,18 @@ async function exercise(route: Route, scenario: Scenario, lanes: number, events:
       process: participant ?? 'driver',
       monotonicMs: ms - (originMs ?? performance.timeOrigin),
     }));
-    console.error(JSON.stringify({ route, scenario, lanes, events, trace }));
+    let diagnostics: ReturnType<typeof diagnoseTurn>[] | undefined;
+    try {
+      const views = { sender: sender?.bench.snapshot, observer: observer?.bench.snapshot };
+      const state = db?.prepare(`SELECT state, cursor AS eventCursor, json_extract(terminal, '$.type') AS terminalType,
+        json_extract(terminal, '$.code') AS terminalCode FROM runs WHERE id = ?`);
+      diagnostics = [...turns.values()].map(turn => diagnoseTurn(turn, views, scenario === 'crash', marks,
+        (state?.get(turn.requestId) as DurableState | undefined) ?? null));
+    } catch {
+      // Preserve the fixture error if reading diagnostic snapshots or SQLite fails.
+    }
+    console.error(JSON.stringify({ environment, route, scenario, lanes, events, controlTurnsPendingAtDisconnect,
+      diagnostics: diagnostics ?? null, trace }));
     throw error;
   } finally {
     sender?.close();
@@ -416,16 +437,17 @@ async function main() {
   const rounds = Number(process.argv[6] ?? 1);
   const seedProfile = process.argv[7] ?? 'with-sessions';
   assert.ok(['with-sessions', 'sessionless'].includes(seedProfile));
-  assert.ok(['baseline', 'drop', 'precommit', 'ack', 'crash', 'stale'].includes(scenario));
+  assert.ok(['baseline', 'drop', 'precommit', 'precommit-overlap', 'ack', 'crash', 'stale'].includes(scenario));
   assert.ok(['relay', 'direct'].includes(route));
-  assert.ok(scenario !== 'precommit' || route === 'relay', 'Pre-commit disconnect requires real relay forwarding');
+  assert.ok(!interruptsAdmission(scenario) || route === 'relay', 'Pre-commit disconnect requires real relay forwarding');
   assert.ok([1, 8].includes(lanes));
   assert.ok(Number.isSafeInteger(events) && events >= 0 && events <= 1_000_000);
   assert.ok(Number.isSafeInteger(rounds) && rounds >= 1 && rounds <= 50);
   assert.ok(scenario === 'baseline' || rounds === 1, 'Run fault scenarios in fresh fixtures');
   const environment = { node: process.version, sqlite: process.versions.sqlite, platform: platform(), arch: arch(),
-    kernel: release(), cpu: cpus()[0]?.model, revision: execFileSync('git', ['rev-parse', 'HEAD'], { encoding: 'utf8' }).trim() };
-  const result = await exercise(route, scenario, lanes, events, rounds, seedProfile === 'with-sessions');
+    kernel: release(), cpu: cpus()[0]?.model, revision: execFileSync('git', ['rev-parse', 'HEAD'], { encoding: 'utf8' }).trim(),
+    worktreeDirty: Boolean(execFileSync('git', ['status', '--porcelain'], { encoding: 'utf8' }).trim()) };
+  const result = await exercise(route, scenario, lanes, events, rounds, seedProfile === 'with-sessions', environment);
   console.log(JSON.stringify({ environment, ...result }, null, 2));
 }
 
