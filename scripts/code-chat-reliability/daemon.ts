@@ -68,12 +68,14 @@ const start = () => startRoomClient({
   providerHealth: () => ({ claude: { auth: 'authenticated', allowance: 'unknown' }, codex: { auth: 'authenticated', allowance: 'unknown' } }),
   async codeHandler(request, { send }) {
     mark(request.id, 'provider');
+    const sessionId = process.env.LUCIDITY_MOBILE_REGRESSION === '1' ? `fixture-session-${request.workerId}` : undefined;
+    if (sessionId && request.resume === sessionId) mark(request.id, 'fixtureResumed');
     const released = new Promise<void>(resolve => releases.set(request.id, resolve));
     send({ type: 'delta', requestId: request.id, text: 'Fixture reply' });
     mark(request.id, 'deltaSaved');
     await released;
     releases.delete(request.id);
-    send({ type: 'done', requestId: request.id, text: 'Fixture reply' });
+    send({ type: 'done', requestId: request.id, text: 'Fixture reply', ...(sessionId ? { sessionId } : {}) });
   },
 });
 const daemon = profiler ? profiler.wrap('startRoomClient', start)() : start();

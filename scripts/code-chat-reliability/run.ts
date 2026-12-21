@@ -17,8 +17,9 @@ import { report, statusStage, type Mark } from './report.js';
 import type { DaemonProfile } from './profile.js';
 import { diagnoseTurn, inspectProjection, type DurableState, type Turn } from './convergence.js';
 
-type Scenario = 'baseline' | 'drop' | 'precommit' | 'precommit-overlap' | 'ack' | 'crash' | 'stale';
+type Scenario = 'baseline' | 'drop' | 'precommit' | 'precommit-overlap' | 'ack' | 'crash' | 'stale' | 'mobile';
 type Route = 'relay' | 'direct';
+type Intercept = (peer: string, raw: string, forward: () => void) => boolean;
 
 const computer = 'fixture-computer';
 const identity = JSON.stringify([account, computer]);
@@ -50,8 +51,14 @@ async function exercise(route: Route, scenario: Scenario, lanes: number, events:
   const profiling = process.env.LUCIDITY_FIXTURE_PROFILE === '1';
   const profiles: DaemonProfile[] = [];
   const turns = new Map<string, Turn>();
+  const projectedAt = new Map<string, Partial<Record<'sender' | 'observer', number>>>();
+  let reconnect: { ready: Set<'sender' | 'observer'>; at?: number } | undefined;
   let controlTurnsPendingAtDisconnect: number | null = null;
-  const mark = (id: string, stage: string) => marks.push({ id, stage, ms: now() });
+  const mark = (id: string, stage: string) => {
+    marks.push({ id, stage, ms: now() });
+    if (process.env.LUCIDITY_FIXTURE_TRACE === '1')
+      console.error(JSON.stringify({ requestId: id, stage, monotonicMs: performance.now() }));
+  };
   const count = (id: string, stage: string) => marks.filter(m => m.id === id && m.stage === stage).length;
   const idsByPrompt = new Map<string, string>();
   const requests = new Map<string, string>();
@@ -69,6 +76,8 @@ async function exercise(route: Route, scenario: Scenario, lanes: number, events:
   let observer: ReturnType<typeof desktop> | undefined;
   let db: DatabaseSync | undefined;
   let seeded = 0;
+  let mobileIn: Intercept | undefined;
+  let mobileOut: Intercept | undefined;
   const repo = join(root, 'repo');
   const turnDir = join(root, 'turns');
   const outbox = new FileDeliveryStore(join(root, 'sender'), plaintext);
@@ -130,6 +139,17 @@ async function exercise(route: Route, scenario: Scenario, lanes: number, events:
       },
     }, event => {
       if (event.type !== 'snapshot') return;
+      if (reconnect) {
+        for (const turn of turns.values()) {
+          const projected = projectedAt.get(turn.requestId) ?? {};
+          if (projected[deviceId] !== undefined) continue;
+          const workspace = event.snapshot.workspaces.find(row => row.id === turn.workspaceId);
+          if (inspectProjection(workspace, turn, scenario === 'crash').converged) {
+            projected[deviceId] = now();
+            projectedAt.set(turn.requestId, projected);
+          }
+        }
+      }
       for (const workspace of event.snapshot.workspaces) {
         for (const message of workspace.messages) {
           if (message.role !== 'assistant' || message.text !== 'Fixture reply') continue;
@@ -139,6 +159,12 @@ async function exercise(route: Route, scenario: Scenario, lanes: number, events:
         }
       }
     }, () => true, { store: deviceId === 'sender' ? store : undefined, retryMs: 250 });
+    client.subscribe(event => {
+      if (!reconnect || reconnect.at !== undefined || event.type !== 'connection' ||
+          !event.presence?.daemonConnected || !event.presence.runtime) return;
+      reconnect.ready.add(deviceId);
+      if (reconnect.ready.size === 2) reconnect.at = now();
+    });
     client.start();
     return { client, bench, close() { bench.close(); client.close(); } };
   }
@@ -146,6 +172,7 @@ async function exercise(route: Route, scenario: Scenario, lanes: number, events:
   function boot() {
     child = fork(childFile, [root, relay!.api], { env: {
       LUCIDITY_FIXTURE_PROFILE: profiling ? '1' : undefined,
+      LUCIDITY_MOBILE_REGRESSION: scenario === 'mobile' ? '1' : undefined,
       PATH: process.env.PATH, HOME: root, USERPROFILE: root, TMPDIR: root,
       GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: join(root, 'empty-git-config'),
     }, stdio: ['ignore', 'ignore', 'inherit', 'ipc'] });
@@ -153,7 +180,11 @@ async function exercise(route: Route, scenario: Scenario, lanes: number, events:
     child.on('message', (value: Mark | { armedWorkerId: string } | { profile: DaemonProfile }) => {
       if ('armedWorkerId' in value) armedWorkerId = value.armedWorkerId;
       else if ('profile' in value) profiles.push(value.profile);
-      else marks.push(value);
+      else {
+        marks.push(value);
+        if (process.env.LUCIDITY_FIXTURE_TRACE === '1')
+          console.error(JSON.stringify({ requestId: value.id, stage: value.stage, monotonicMs: value.ms - (value.originMs ?? performance.timeOrigin) }));
+      }
     });
   }
 
@@ -181,6 +212,7 @@ async function exercise(route: Route, scenario: Scenario, lanes: number, events:
     git('init', '-q', '-b', 'main');
     git('-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.invalid', 'commit', '--allow-empty', '-qm', 'Fixture');
     relay = await startRelay((peer, raw, forward) => {
+      if (mobileIn?.(peer, raw, forward)) return;
       const wire = JSON.parse(raw);
       const request = wire.request ?? wire;
       if (peer === 'observer' && request.kind === 'workspaces' && request.command.action === 'history') {
@@ -193,6 +225,7 @@ async function exercise(route: Route, scenario: Scenario, lanes: number, events:
       if (peer === 'sender' && request.kind === 'code') mark(request.id, 'relayIngress');
       forward();
     }, (peer, raw, forward) => {
+      if (mobileOut?.(peer, raw, forward)) return;
       const frame: RoomFrame = JSON.parse(raw);
       if (peer === 'daemon' && frame.kind === 'code' && typeof frame.id === 'string') mark(frame.id, 'relayForward');
       const id = frame.requestId;
@@ -256,6 +289,52 @@ async function exercise(route: Route, scenario: Scenario, lanes: number, events:
         observer!.client.presence.readOnly === true, 'observer after history seed');
     }
     const started = now();
+    if (scenario === 'mobile') {
+      const { exerciseMobile } = await import('./mobileIntegrated.js');
+      const mobile = await exerciseMobile({
+        api: relay.api, root, workers: workerIds, mark, count, wait: until, durable: savedRun,
+        acceptedEvents: id => Number(db!.prepare("SELECT count(*) AS n FROM events WHERE run_id=? AND json_extract(frame, '$.type')='accepted'").get(id)?.n),
+        release: ids => child!.send({ release: ids }),
+        stopDaemon: () => stop('SIGKILL'), bootDaemon: boot,
+        desktopOffline: () => observer!.client.presence?.daemonConnected === false,
+        intercept(inbound, outbound) { mobileIn = inbound; mobileOut = outbound; },
+        async prepareObservers() {
+          await Promise.all([sender!, observer!].map(async peer => {
+            await peer.bench.refresh();
+            for (const workerId of workerIds) {
+              const workspace = peer.bench.snapshot.workspaces.find(row => row.workerId === workerId);
+              assert.ok(workspace);
+              await peer.bench.call('activate', { workspaceId: workspace.id });
+            }
+          }));
+        },
+        async submitDesktop(worker, prompt) {
+          const workspace = sender!.bench.snapshot.workspaces.find(row => row.workerId === worker);
+          assert.ok(workspace);
+          const ms = now();
+          await sender!.bench.call('send', { workspaceId: workspace.id, text: prompt });
+          const id = idsByPrompt.get(prompt);
+          assert.ok(id);
+          marks.push({ id, stage: 'submit', ms });
+          return id;
+        },
+        async desktopHistory(worker, id) {
+          const response = await history(observer!, worker);
+          assert.equal(response.kind, 'workspaces');
+          return response.snapshot.runs?.find(run => run.requestId === id);
+        },
+        desktopProjected(worker, id, prompt, review) {
+          const rows = observer!.bench.snapshot.workspaces;
+          const workspace = rows.find(row => row.workerId === worker);
+          assert.ok(!rows.some(row => row.workerId !== worker &&
+            row.messages.some(message => message.id === `${id}:user` || message.id === `${id}:reply`)));
+          return inspectProjection(workspace, { requestId: id, workspaceId: workspace?.id ?? '', prompt }, review).converged;
+        },
+      });
+      const elapsedMs = Math.round(now() - started);
+      if (profiling) await stop();
+      return { ...report(marks, { route, scenario, lanes, seeded, elapsedMs }), ...mobile };
+    }
     for (let round = 0; round < rounds; round++) {
       await Promise.all([sender.bench.refresh(), observer.bench.refresh()]);
       const workspaceIds = workerIds.map(workerId => {
@@ -328,6 +407,7 @@ async function exercise(route: Route, scenario: Scenario, lanes: number, events:
         await until(() => sender!.client.presence?.daemonConnected === false &&
           observer!.client.presence?.daemonConnected === false, 'both clients see the daemon disconnect');
         assert.deepEqual((await outbox.list(identity)).map(item => item.request.id), [id]);
+        reconnect = { ready: new Set() };
         boot();
       }
       if (scenario === 'drop') {
@@ -335,6 +415,7 @@ async function exercise(route: Route, scenario: Scenario, lanes: number, events:
         sender.close();
         assert.deepEqual((await outbox.list(identity)).map(item => item.request.id).sort(), [...ids].sort(),
           'the dropped sends survive closing Desktop');
+        reconnect = { ready: new Set(['observer']) };
         sender = desktop('sender');
       }
       await until(() => ids.every(id => {
@@ -362,6 +443,9 @@ async function exercise(route: Route, scenario: Scenario, lanes: number, events:
       } else if (scenario === 'crash') {
         await stop('SIGKILL');
         assert.ok(ids.every(id => savedRun(id)?.terminal === null), 'the provider was interrupted with no terminal receipt');
+        await until(() => sender!.client.presence?.daemonConnected === false &&
+          observer!.client.presence?.daemonConnected === false, 'both clients see crash disconnect');
+        reconnect = { ready: new Set() };
         boot();
       } else child!.send({ release: ids });
 
@@ -402,10 +486,23 @@ async function exercise(route: Route, scenario: Scenario, lanes: number, events:
         assert.deepEqual(fromObserver, fromSender, 'both clients must converge on the same canonical run');
       }
     }
+    const recovered = [...turns.keys()].filter(id => scenario === 'crash' || scenario === 'drop' ||
+      (interruptsAdmission(scenario) && count(id, 'beforeCommitPaused') === 1));
+    if (recovered.length) await until(() => reconnect?.at !== undefined &&
+      recovered.every(id => projectedAt.get(id)?.sender !== undefined && projectedAt.get(id)?.observer !== undefined),
+    'the debounced Desktop snapshots after reconnect');
+    const convergence = recovered.map(id => {
+      const projection = projectedAt.get(id);
+      assert.ok(reconnect?.at !== undefined && projection?.sender !== undefined && projection.observer !== undefined,
+        'reconnect and both terminal projections must be observed');
+      const senderMs = Math.max(0, projection.sender - reconnect.at);
+      const observerMs = Math.max(0, projection.observer - reconnect.at);
+      return { scenario, ms: Math.max(senderMs, observerMs), senderMs, observerMs };
+    });
     const elapsedMs = Math.round(now() - started);
     if (profiling) await stop();
     return report(marks, { route, scenario, lanes, seeded, sessions: seeded ? sessions : null, rounds,
-      controlTurnsPendingAtDisconnect, elapsedMs, ...(profiling ? { profiles } : {}) });
+      controlTurnsPendingAtDisconnect, elapsedMs, convergence, ...(profiling ? { profiles } : {}) });
   } catch (error) {
     const trace = marks.map(({ id, stage, ms, originMs, process: participant }) => ({
       requestId: id,
@@ -446,9 +543,10 @@ async function main() {
   const rounds = Number(process.argv[6] ?? 1);
   const seedProfile = process.argv[7] ?? 'with-sessions';
   assert.ok(['with-sessions', 'sessionless'].includes(seedProfile));
-  assert.ok(['baseline', 'drop', 'precommit', 'precommit-overlap', 'ack', 'crash', 'stale'].includes(scenario));
+  assert.ok(['baseline', 'drop', 'precommit', 'precommit-overlap', 'ack', 'crash', 'stale', 'mobile'].includes(scenario));
   assert.ok(['relay', 'direct'].includes(route));
   assert.ok(!interruptsAdmission(scenario) || route === 'relay', 'Pre-commit disconnect requires real relay forwarding');
+  assert.ok(scenario !== 'mobile' || route === 'relay', 'Mobile regression requires real relay forwarding');
   assert.ok([1, 8].includes(lanes));
   assert.ok(Number.isSafeInteger(events) && events >= 0 && events <= 1_000_000);
   assert.ok(Number.isSafeInteger(rounds) && rounds >= 1 && rounds <= 50);
