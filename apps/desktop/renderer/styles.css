@@ -916,6 +916,10 @@ kbd {
 }
 .message-delivery.inline-notice-pending > svg { width: 13px; height: 13px; }
 .messages-body { display: flow-root; width: 100%; }
+.history-page-control { margin: 12px 0; text-align: center; font-size: 12px; color: var(--muted); overflow-anchor: none; }
+.history-page-control button { min-height: 28px; padding: 5px 8px; color: var(--text); font-size: inherit; }
+.history-page-control button:hover:not(:disabled) { text-decoration: underline; }
+.messages:focus-visible { outline: 1px solid var(--accent); outline-offset: -1px; }
 .shell-command { margin: 16px 0; border: 1px solid var(--overlay-border); border-radius: 8px; overflow: hidden; background: var(--surface); }
 .shell-command header { display: flex; align-items: flex-start; gap: 10px; padding: 10px 12px; }
 .shell-command header > svg { flex-shrink: 0; margin-top: 3px; color: var(--muted); }
