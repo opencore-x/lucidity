@@ -182,6 +182,8 @@ export interface Approval {
   input: string;
 }
 export interface Snapshot {
+  /** Diagnostic correlation, present only in an opted-in send response. */
+  tracedRequestId?: string;
   version: 1;
   revision?: number;
   workReady?: boolean;

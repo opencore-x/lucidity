@@ -1,6 +1,6 @@
 import { AccountRoutes, type ExclusiveAccount, type RouteTarget } from './exclusiveAccount.js';
 import { messageReplyNotice, type MessageReplyAvailability } from './messageReplyAvailability.js';
-import { HarnessRequestSchema, AttachmentReadCommandSchema, AttachmentReadResultSchema, type AttachmentReadCommand, type AttachmentReadResult, type FileUploadCommand, type FileUploadReceipt, WORKTREE_UNAVAILABLE_CODE } from '@lucidity/shared';
+import { createCodeTurnTrace, isOrdinaryCodeTraceRequest, HarnessRequestSchema, AttachmentReadCommandSchema, AttachmentReadResultSchema, type AttachmentReadCommand, type AttachmentReadResult, type FileUploadCommand, type FileUploadReceipt, WORKTREE_UNAVAILABLE_CODE } from '@lucidity/shared';
 import { computerIssue } from './workbenchNotices.js';
 import { confirmedOrder, movableOrder, sameOrder, validateMove } from './queueOrder.js';
 import { settleLostReply } from './lostReply.js';
@@ -28,6 +28,7 @@ import type { AgentModelOption, AiUsage } from '@lucidity/shared';
 import { automationJobRows } from './automations.js';
 import type { ConnectionView, HostEvent, Snapshot, Workspace, Provider, Requests, SubscriptionUsage } from './protocol.js';
 
+const desktopCodeTrace = createCodeTurnTrace('desktop', process.env.LUCIDITY_CODE_TURN_TRACE === '1');
 const MAX_DELIVERY_CHECKS = 5;
 const MODEL_CATALOG_MAX_AGE = 60_000;
 const USAGE_MAX_AGE = 30_000;
@@ -142,6 +143,7 @@ export class RemoteWorkbench {
   private firstSends = new Set<string>();
   private deliveriesLoaded?: string;
   private readonly deliveryStore: DeliveryStore;
+  private readonly codeTrace: typeof desktopCodeTrace;
   private queueControls = new Set<Conversation>();
   private historyRecovery = new Map<Conversation, RecoveryRead>();
   private queueRecovery = new Map<Conversation, { read: RecoveryRead; cancel(): void }>();
@@ -164,7 +166,8 @@ export class RemoteWorkbench {
   private painting?: ReturnType<typeof setTimeout>;
   constructor(private readonly connection: WorkbenchConnection, private readonly emit: (event: HostEvent) => void,
     visible: () => boolean = () => true,
-    private readonly deliveryOptions: { store?: DeliveryStore; retryMs?: number } = {}) {
+    private readonly deliveryOptions: { store?: DeliveryStore; retryMs?: number; trace?: typeof desktopCodeTrace } = {}) {
+    this.codeTrace = deliveryOptions.trace ?? desktopCodeTrace;
     this.deliveryStore = deliveryOptions.store ?? new MemoryDeliveryStore();
     this.unsubscribe = connection.subscribe((event) => this.receive(event));
     this.poll = setInterval(() => {
@@ -726,6 +729,8 @@ export class RemoteWorkbench {
     // Recovery IDs are shared across devices. A frame proves that some message
     // arrived, but only the saved request digest proves that this draft arrived.
     if (!isShellDelivery(item) && item.request.recoveryOf && !verified) { this.scheduleDelivery(item); return; }
+    if (this.codeTrace.enabled && !isShellDelivery(item) && isOrdinaryCodeTraceRequest(item.request))
+      this.codeTrace.first(id, 'acceptance_observed');
     this.deliveries.delete(id); clearTimeout(this.deliveryTimers.get(id)); this.deliveryTimers.delete(id);
     this.deliveryChecks.delete(id); this.firstSends.delete(id);
     const entry = this.entries.get(item.workspaceId);
@@ -791,11 +796,14 @@ export class RemoteWorkbench {
     const first = this.firstSends.has(id);
     try {
       if (!first) {
+        const lookup = this.codeTrace.enabled && isOrdinaryCodeTraceRequest(item.request)
+          ? this.codeTrace.next(id, 'delivery_status_start') : undefined;
         const saved = await this.command({ action: 'delivery-status', ...this.scope(entry), requestId: id });
         if (!current() || !this.ready || connection !== this.attachmentReconnect) return;
         const receipt = saved.delivery;
         if (!receipt || receipt.requestId !== id) throw new Error('Missing delivery status');
         if (receipt.state === 'accepted') {
+          if (lookup !== undefined) this.codeTrace.emit(id, 'delivery_status_accepted', undefined, lookup);
           if (item.request.recoveryOf && receipt.requestDigest !== createHash('sha256').update(JSON.stringify(CodeRequestSchema.parse(item.request))).digest('hex')) {
             this.failDelivery(item, receipt.requestDigest
               ? 'This conversation continued with a different message. Your saved message is kept.'
@@ -808,6 +816,8 @@ export class RemoteWorkbench {
           }
           this.confirmDelivery(id, true); this.scheduleHistory(entry); return;
         }
+        if (lookup !== undefined && receipt.state === 'missing')
+          this.codeTrace.emit(id, 'delivery_status_missing', undefined, lookup);
         if (receipt.state !== 'missing') { this.failDelivery(item, 'This message needs attention on your computer before it can continue.'); return; }
         if (receipt.revision !== item.revision) { this.failDelivery(item, 'This conversation changed before the message arrived. Open the current conversation to continue.'); return; }
       }
@@ -850,7 +860,7 @@ export class RemoteWorkbench {
       }
       this.firstSends.delete(id);
       this.connection.client!.watchTurn(id, 0, false); this.watches.add(id);
-      this.connection.client!.send(latest.request);
+      this.sendCodeRequest(latest.request);
     } catch (error) {
       if (!current() || !this.ready || connection !== this.attachmentReconnect || this.connection.view.presence?.readOnly !== false) return;
       if (uploading && error instanceof AttachmentConnectionError) {
@@ -867,6 +877,17 @@ export class RemoteWorkbench {
         this.scheduleDelivery(latest, this.ready && connection !== this.attachmentReconnect ? 0 : retryDelay);
       }
       this.publish();
+    }
+  }
+  private sendCodeRequest(request: HarnessRequestInput) {
+    const attempt = this.codeTrace.enabled && isOrdinaryCodeTraceRequest(request)
+      ? this.codeTrace.next(request.id, 'transport_attempt') : undefined;
+    try {
+      this.connection.client!.send(request);
+      if (attempt !== undefined) this.codeTrace.emit(request.id, 'socket_write', undefined, attempt);
+    } catch (error) {
+      if (attempt !== undefined) this.codeTrace.emit(request.id, 'transport_error', undefined, attempt);
+      throw error;
     }
   }
   /** Messages saved for one conversation go in the order written; each follows the last. */
@@ -1514,7 +1535,11 @@ export class RemoteWorkbench {
         return;
       }
     }
-    if (frame.type === 'accepted' || Number(frame.seq) > 0) this.finishReceipt(id);
+    if (frame.type === 'accepted' || Number(frame.seq) > 0) {
+      if (!this.deliveries.has(id) && this.codeTrace.count(id, 'transport_attempt'))
+        this.codeTrace.first(id, 'acceptance_observed');
+      this.finishReceipt(id);
+    }
     if (frame.type === 'error') this.finishReceipt(id, new Error(String(frame.message ?? 'The turn was rejected.')));
     let entry = this.runOwners.get(id);
     if (!entry && frame.type === 'accepted' && frame.scope && typeof frame.scope === 'object') {
@@ -1524,6 +1549,8 @@ export class RemoteWorkbench {
       if (entry) { entry.workspace.opened = true; this.runOwners.set(id, entry); this.scheduleHistory(entry); }
     }
     if (!entry || !Number.isSafeInteger(frame.seq) || Number(frame.seq) < 1) return;
+    if (this.codeTrace.count(id, 'transport_attempt') && frame.type === 'delta' && typeof frame.text === 'string' && frame.text.length)
+      this.codeTrace.first(id, 'desktop_first_delta');
     const run = mergeRun(entry.runs.get(id), { requestId: id, prompt: '', frames: [frame], terminated: false });
     entry.runs.set(id, run);
     if (typeof frame.sessionId === 'string' && entry.resume !== frame.sessionId) {
@@ -1591,16 +1618,17 @@ export class RemoteWorkbench {
     }
   }
   private async send(entry: Conversation, text: string, imageInput?: unknown, fileInput?: unknown, replyInput?: unknown, uploadedInput?: unknown, fastInput?: unknown): Promise<string> {
+    const submitReceived = this.codeTrace.now();
     const queue = this.canQueue(entry);
     this.requireAccount(entry, queue);
     if (entry.changingMode) throw new Error('Wait for the mode change before sending.');
     // Online, one message waits for its receipt at a time. Away, they stack up in order.
     if (this.sending.has(entry) || (!queue && this.sendBlocked(entry))) throw new Error('This message is still being sent.');
     this.sending.add(entry); this.publish();
-    try { return await this.sendTurn(entry, queue, text, imageInput, fileInput, replyInput, uploadedInput, fastInput); }
+    try { return await this.sendTurn(entry, queue, text, imageInput, fileInput, replyInput, uploadedInput, fastInput, submitReceived); }
     finally { this.sending.delete(entry); this.publish(); }
   }
-  private async sendTurn(entry: Conversation, queue: boolean, text: string, imageInput?: unknown, fileInput?: unknown, replyInput?: unknown, uploadedInput?: unknown, fastInput?: unknown): Promise<string> {
+  private async sendTurn(entry: Conversation, queue: boolean, text: string, imageInput?: unknown, fileInput?: unknown, replyInput?: unknown, uploadedInput?: unknown, fastInput?: unknown, submitReceived?: number): Promise<string> {
     if (!queue) {
       this.requireControl(entry);
       if (!this.ready || !entry.loaded) throw new Error('Wait for the saved conversation to reconnect before sending.');
@@ -1700,6 +1728,8 @@ export class RemoteWorkbench {
       ...(supports('durable-delivery') ? { expectedConversationRevision: entry.revision ?? '0' } : {}),
       afterRequestId: recovery ? undefined : previous?.requestId, ...(provider ? { provider, handoff } : {}),
       ...(recovery ? { recoveryOf: interrupted, recoveryReviewId: recovery.reviewId } : {}) };
+    const trace = submitReceived !== undefined && isOrdinaryCodeTraceRequest(request);
+    if (trace) this.codeTrace.first(id, 'submit_received', submitReceived);
     const submittedWhileIdle = !queue && (!!recovery || (!previous && view.queue.length === 0 && !view.queuePaused));
     entry.runs.set(id, { requestId: id, prompt: text, replyTo, images, imageCount: images?.length, imageOnly, frames: [], terminated: false, submittedWhileIdle, localDraft: true,
       ...(hasFiles ? { files, uploadedDocuments, fileNames: [...(files?.map(file => file.name) ?? []), ...(uploadedDocuments?.map(file => file.name) ?? [])] } : {}),
@@ -1710,8 +1740,11 @@ export class RemoteWorkbench {
         request: CodeRequestSchema.parse(request), submittedWhileIdle, uploadedDocuments, ...(uploadedImages ? { previewImages: images } : {}),
         ...(queue || (durableImages && !uploadedImages) ? { unsent: true, needsImageUpload: durableImages } : {}) };
       this.savingDeliveries.add(id); this.deliveries.set(id, delivery); if (!recovery) this.firstSends.add(id); this.publish();
-      try { await this.deliveryStore.put(delivery); }
-      catch {
+      try {
+        if (trace) this.codeTrace.first(id, 'outbox_save_start');
+        await this.deliveryStore.put(delivery);
+        if (trace) this.codeTrace.first(id, 'outbox_saved');
+      } catch {
         this.deliveries.delete(id); this.firstSends.delete(id); entry.runs.delete(id); this.runOwners.delete(id);
         throw new Error('Could not save this message on your device. Your draft is kept.');
       } finally { this.savingDeliveries.delete(id); }
@@ -1727,7 +1760,7 @@ export class RemoteWorkbench {
     this.publish();
     try {
       this.connection.client!.watchTurn(id, 0, false); this.watches.add(id);
-      this.connection.client!.send(request);
+      this.sendCodeRequest(request);
     } catch (error) { this.finishReceipt(id, error instanceof Error ? error : new Error(String(error))); }
     try {
       await receipt; entry.providerChoice = undefined;
@@ -1974,7 +2007,14 @@ export class RemoteWorkbench {
       if (!result.messageImage) throw new Error('This image is unavailable.');
       return result.messageImage;
     }
-    else if (method === 'send') { if (typeof args.text !== 'string') throw new Error('Write a message.'); await this.send(entry, args.text, args.images, args.files, args.replyTo, args.uploadedFiles, args.fastMode); }
+    else if (method === 'send') {
+      if (typeof args.text !== 'string') throw new Error('Write a message.');
+      const id = await this.send(entry, args.text, args.images, args.files, args.replyTo, args.uploadedFiles, args.fastMode);
+      if (this.codeTrace.count(id, 'submit_received')) {
+        this.publish();
+        return { ...this.snapshot, tracedRequestId: id };
+      }
+    }
     else if (method === 'renameWorkspace') {
       this.requireControl();
       if (!entry.workspace.isolated) throw new Error('Main keeps its name.');
