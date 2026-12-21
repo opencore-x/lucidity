@@ -24,7 +24,7 @@ export type TurnFrame = Record<string, unknown> & { seq: number };
 export interface TurnState {
   /** Whether a log file exists for this turn at all (false → nothing to replay). */
   exists: boolean;
-  /** Every logged frame, ascending by `seq`. */
+  /** Matching frames in ascending `seq` order, possibly only a suffix. */
   frames: TurnFrame[];
   /** Highest `seq` written, or 0 when empty. */
   maxSeq: number;
@@ -148,17 +148,20 @@ export class TurnLogStore {
     return frame;
   }
 
-  read(requestId: string): TurnState {
-    const state = this.runtime.read(requestId);
+  read(requestId: string, sinceSeq?: number): TurnState {
+    const state = this.runtime.read(requestId, sinceSeq);
     if (state.exists) return state;
     this.runtime.importLog(requestId, scanTurnFile(join(this.dir, `${requestId}.jsonl`)));
-    return this.runtime.read(requestId);
+    return this.runtime.read(requestId, sinceSeq);
   }
 
   /** Startup recovery is independent of whether a phone asks to replay a turn. */
   reconcile(owns: (id: string) => boolean): void {
     for (const name of readdirSync(this.dir))
-      if (name.endsWith('.jsonl')) this.read(name.slice(0, -6));
+      if (name.endsWith('.jsonl')) {
+        const id = name.slice(0, -6);
+        if (!this.runtime.status(id).exists) this.read(id);
+      }
     this.runtime.reconcile(owns);
   }
 

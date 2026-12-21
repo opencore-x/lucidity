@@ -765,7 +765,7 @@ async function dispatchParsedRequest(req: HarnessRequest, deps: DispatchDeps): P
   // request's own id), so the phone routes frames back to the existing turn.
   if (req.kind === 'pull') {
     const { turnLogs, sendRaw } = deps;
-    const state = turnLogs.read(req.targetId);
+    const state = turnLogs.read(req.targetId, req.sinceSeq);
     if (!state.exists) {
       // Evicted (>24h) or never existed — tell the phone so it can settle + offer Resend.
       sendRaw({
@@ -777,12 +777,10 @@ async function dispatchParsedRequest(req: HarnessRequest, deps: DispatchDeps): P
     }
     // The phone is still waiting on a turn this computer already finished: its last frame was
     // lost on the way. Worth a line, it is the only trace on this side of that failure (#505).
-    if (state.terminated && state.frames.some((frame) => frame.seq > req.sinceSeq))
-      log(`pull for finished turn ${req.targetId}: phone had seq ${req.sinceSeq} of ${state.frames.length}`);
+    if (state.terminated && state.frames.length)
+      log(`pull for finished turn ${req.targetId}: phone had seq ${req.sinceSeq} of ${state.maxSeq}`);
     // Replay the gap verbatim (already logged; don't re-log).
-    for (const frame of state.frames) {
-      if (frame.seq > req.sinceSeq) sendRaw(frame);
-    }
+    for (const frame of state.frames) sendRaw(frame);
     if (!state.terminated) deps.turnQueue?.confirm(req.targetId);
     // A phone may already have every logged frame while the turn waits for its
     // decision. Reconfirm that live approval with a new sequence so reconnect
