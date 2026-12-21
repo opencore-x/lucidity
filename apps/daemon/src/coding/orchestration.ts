@@ -28,7 +28,9 @@ export class CodeOrchestration {
   }
 
   select(scope: Scope, mode: 'direct' | 'orchestrator') {
-    if (this.view(scope).mode === 'worker') throw new Error('A delegated worker cannot change its own role.');
+    // The human-only mode command may promote a successor before its parent retires.
+    if (this.view(scope).mode === 'worker' && mode !== 'orchestrator')
+      throw new Error('A delegated worker can only be promoted to Orchestrator.');
     this.store.set(roles, key(scope), { mode });
   }
 

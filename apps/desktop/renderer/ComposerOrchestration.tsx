@@ -3,15 +3,16 @@ import { Check, ChevronDown } from 'lucide-react';
 import type { Requests, Workspace } from '../src/protocol';
 
 type Mode = Requests['setOrchestrationMode']['input']['mode'];
-const modes = ['orchestrator', 'direct'] as const;
+const choices = ['orchestrator', 'direct'] as const;
 const labels = { orchestrator: 'Orchestrator', direct: 'Direct Agent', worker: 'Worker' };
 
-export function ComposerOrchestration({ mode, canChange, disabled, saving, onChange }: {
+export function ComposerOrchestration({ mode, canChange, disabled, saving, onChange, onSuccessor }: {
   mode: NonNullable<Workspace['orchestrationMode']>;
   canChange?: boolean;
   disabled: boolean;
   saving: boolean;
   onChange: (mode: Mode) => void;
+  onSuccessor?: () => void;
 }) {
   const [open, setOpen] = useState(false);
   const root = useRef<HTMLDivElement>(null);
@@ -19,7 +20,9 @@ export function ComposerOrchestration({ mode, canChange, disabled, saving, onCha
   const items = useRef<(HTMLButtonElement | null)[]>([]);
   const firstFocus = useRef(0);
   const id = useId();
-  const editable = mode !== 'worker' && canChange;
+  const editable = canChange;
+  const modes: readonly Mode[] = mode === 'worker' ? ['orchestrator'] : choices;
+  const count = modes.length + Number(!!onSuccessor);
   const expanded = !!editable && !disabled && open;
   useLayoutEffect(() => {
     if (expanded) items.current[firstFocus.current]?.focus();
@@ -56,7 +59,7 @@ export function ComposerOrchestration({ mode, canChange, disabled, saving, onCha
       onKeyDown={event => {
         if (event.key !== 'ArrowDown' && event.key !== 'ArrowUp') return;
         event.preventDefault();
-        show(event.key === 'ArrowDown' ? 0 : 1);
+        show(event.key === 'ArrowDown' ? 0 : count - 1);
       }}>
       {label}<ChevronDown size={12} aria-hidden="true" />
     </button>
@@ -68,16 +71,19 @@ export function ComposerOrchestration({ mode, canChange, disabled, saving, onCha
       } else if (['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(event.key)) {
         event.preventDefault();
         const active = items.current.indexOf(document.activeElement as HTMLButtonElement);
-        const next = event.key === 'Home' ? 0 : event.key === 'End' ? modes.length - 1
-          : (active + (event.key === 'ArrowUp' ? -1 : 1) + modes.length) % modes.length;
+        const next = event.key === 'Home' ? 0 : event.key === 'End' ? count - 1
+          : (active + (event.key === 'ArrowUp' ? -1 : 1) + count) % count;
         items.current[next]?.focus();
       }
     }}>
       {modes.map((option, index) => <button key={option} ref={item => { items.current[index] = item; }}
         type="button" role="menuitemradio" aria-checked={option === mode} tabIndex={-1}
         onClick={() => { close(); if (option !== mode) onChange(option); }}>
-        {labels[option]}{option === mode && <Check size={13} aria-hidden="true" />}
+        {mode === 'worker' ? 'Take over as Orchestrator' : labels[option]}{option === mode && <Check size={13} aria-hidden="true" />}
       </button>)}
+      {onSuccessor && <button ref={item => { items.current[modes.length] = item; }} type="button" role="menuitem" tabIndex={-1}
+        title="Open a peer worktree with this model and effort. Keep this conversation open."
+        onClick={() => { close(); onSuccessor(); }}>New Orchestrator</button>}
     </div>}
   </div>;
 }

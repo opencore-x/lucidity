@@ -5,7 +5,7 @@ import { mkdtempSync, mkdirSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { uuidv7 } from 'uuidv7';
-import { HarnessRequestSchema, type CodeRequest } from '@lucidity/shared';
+import { HarnessRequestSchema, type WorkerWorkspace, type CodeRequest } from '@lucidity/shared';
 import { encodeSession } from '@lucidity/runtime';
 import { AgentMessages, REPORT_FOOTER, asksForReportShape } from './agentMessages.js';
 import { WorkspaceRegistry } from './workspaceRegistry.js';
@@ -1234,6 +1234,37 @@ test('only a first local handoff from the same repository groups a worker', asyn
   await f.registry.command(clear, 'clear-main');
   await f.registry.command(clear, 'clear-main');
   assert.deepEqual(updates, ['direct'], 'a fresh Main conversation must not inherit the old agent’s workers');
+});
+
+test('an owner-selected successor stays a peer through handoff and retirement', async t => {
+  const f = fixture(t);
+  const repoId = 'one/app';
+  const parent = freshTarget(f), successor = freshTarget(f);
+  const promote = (workerId: string) => f.registry.command({ action: 'set-orchestration-mode',
+    repoId, workerId, revision: '0', orchestrationMode: 'orchestrator' });
+  await promote(parent.workerId);
+  await promote(successor.workerId);
+  await f.service.command({ ...f.send, sourceId: parent.targetId, targetId: successor.targetId });
+  const role = () => f.registry.orchestration.view({ repoId, workerId: successor.workerId });
+  assert.equal(role().mode, 'orchestrator');
+  const worker = f.logs.runtime.get<WorkerWorkspace>('workers', parent.workerId)!;
+  f.logs.runtime.set('workers', parent.workerId, { ...worker, state: 'archived' });
+  assert.equal(role().mode, 'orchestrator');
+});
+
+test('only an idle worker can take over from its parent through the mode command', async t => {
+  const f = fixture(t), child = freshTarget(f);
+  await f.admission.pause();
+  const send = { ...f.send, targetId: child.targetId };
+  await f.service.command(send);
+  const command = { action: 'set-orchestration-mode' as const, repoId: 'one/app', workerId: child.workerId,
+    orchestrationMode: 'orchestrator' as const, revision: '0' };
+  await assert.rejects(f.registry.command(command), /queued/);
+  f.admission.resume();
+  await until(() => f.logs.read(send.requestId).terminated);
+  await assert.rejects(f.registry.command({ ...command, orchestrationMode: 'direct' }), /only be promoted/);
+  await f.registry.command(command);
+  assert.deepEqual(f.registry.orchestration.view(command), { repoId: 'one/app', workerId: child.workerId, mode: 'orchestrator' });
 });
 
 test('handoffs recheck the sender on queued execution and the recipient before automatic or explicit replies', async t => {

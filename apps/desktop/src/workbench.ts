@@ -219,7 +219,7 @@ export class RemoteWorkbench {
       throw new Error('Open the attachment from its original conversation.');
   }
   private canChangeOrchestration(entry: Conversation, view = this.project(entry), hasDelivery = this.hasDelivery(entry)) {
-    return !!entry.orchestration && entry.orchestration.mode !== 'worker' && this.ready && this.online &&
+    return !!entry.orchestration && this.ready && this.online &&
       this.connection.view.presence?.readOnly === false && !!entry.workspace.writable && entry.loaded &&
       !entry.changingMode && !this.sending.has(entry) && !this.archiving.has(entry) &&
       !hasDelivery && !view.activeId && !view.queue.length;
@@ -2042,6 +2042,11 @@ export class RemoteWorkbench {
     else if (method === 'newTask') {
       this.requireControl();
       if (this.creatingWorker) throw new Error('A worktree is already being created.');
+      const successor = args.asOrchestrator === true;
+      if (successor && (!this.canChangeOrchestration(entry) || entry.orchestration?.mode !== 'orchestrator' || entry.orchestration.pending))
+        throw new Error('Start a successor from an idle Orchestrator.');
+      if (successor) this.requireAccount(entry);
+      const source = successor ? this.snapshot.workspaces.find(row => row.id === entry.workspace.id) : undefined;
       const workerId = uuidv7();
       this.creatingWorker = { workerId, from: this.activeId };
       try {
@@ -2058,6 +2063,27 @@ export class RemoteWorkbench {
         this.applyList(saved); const worker = saved.workers.find((item) => item.workerId === workerId);
         if (!worker) throw new Error('The computer did not confirm this worktree. Refresh repositories before trying again.');
         const id = this.workspaceId(worker.repoId, worker.workerId);
+        if (source) {
+          const target = this.entry(id);
+          if (worker.state !== 'ready' || worker.setup || target.resume)
+            throw new Error('The worktree was created. Finish setup before selecting Orchestrator.');
+          this.requireControl(target);
+          const preferences = WorkspaceModelPreferencesSchema.parse({ provider: source.provider,
+            model: source.model || 'default', effort: source.effort || 'auto' });
+          const scope = { repoId: worker.repoId, workerId };
+          try {
+            await this.command({ action: 'save-model-settings', ...scope, provider: source.provider, modelPreferences: preferences });
+            this.requireControl(target);
+            const promoted = await this.command({ action: 'set-orchestration-mode', ...scope, revision: '0', orchestrationMode: 'orchestrator' });
+            this.applyList(promoted);
+            if (target.orchestration?.mode !== 'orchestrator' || target.orchestration.pending)
+              throw new Error('No confirmed Orchestrator role.');
+            target.providerChoice = source.provider !== this.provider(target) ? source.provider : undefined;
+            target.workspace = { ...target.workspace, ...preferences };
+          } catch {
+            throw new Error('Worktree created. Check its model and role before handing over. The original conversation is still available.');
+          }
+        }
         if (this.activeId === id) await this.history(this.entry(id));
       } finally { if (this.creatingWorker?.workerId === workerId) this.creatingWorker = undefined; }
     } else if (method === 'providerMcpStatus') {
@@ -2098,6 +2124,8 @@ export class RemoteWorkbench {
       this.requireControl(entry);
       const mode = args.mode;
       if (mode !== 'direct' && mode !== 'orchestrator') throw new Error('Select Orchestrator or Direct Agent.');
+      if (entry.orchestration?.mode === 'worker' && mode !== 'orchestrator')
+        throw new Error('An idle worker can only be promoted to Orchestrator.');
       if (!this.canChangeOrchestration(entry))
         throw new Error('Mode changes require an idle, connected conversation.');
       const epoch = this.epoch;

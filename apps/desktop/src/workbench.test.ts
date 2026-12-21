@@ -192,6 +192,7 @@ async function fixture(navigation = false, imagePreviews = false, resume = 'cano
           else if (holdHistory) { const hold = holdHistory; holdHistory = undefined; hold(release); } else release();
         } else if (command.action === 'create') {
           workspaceRevision++;
+          orchestration?.push({ repoId: command.repoId, workerId: command.workerId, mode: 'direct' });
           workers.push({ workerId: command.workerId, repoId: command.repoId, title: `Worktree ${7 + workers.length}`,
             brief: '', workspaceId: command.workerId, conversationId: `worker:${command.workerId}`, state: 'ready',
             createdAt: new Date().toISOString(), updatedAt: new Date().toISOString() });
@@ -410,6 +411,28 @@ test('orchestration keeps Main and worker names, binds children to this computer
       orchestration: [{ repoId, mode: 'direct' }, { repoId, workerId, mode: 'direct' }] });
     await until(() => view().find(item => item.workerId === workerId)?.orchestrationMode === 'direct');
     assert.equal(view().find(item => item.workerId === workerId)?.orchestratorWorkspaceId, undefined);
+  } finally { await f.close(); }
+});
+
+test('creating an orchestrator keeps the outgoing peer and copies only model preferences', async () => {
+  const f = await fixture(true);
+  try {
+    f.setRoles([{ repoId: 'repo', mode: 'orchestrator' }]);
+    const d = f.desktop();
+    await until(() => !!d.current()?.messages.length);
+    f.automaticControl();
+    await until(() => !!d.current().canChangeOrchestration);
+    const workspaceId = d.current().id;
+    await d.workbench.call('settings', { workspaceId, provider: 'codex', model: 'gpt-fixture', effort: 'high',
+      permissionMode: 'auto', runCommand: '' });
+    const next = await d.workbench.call('newTask', { workspaceId, asOrchestrator: true }) as Snapshot;
+    const peer = next.workspaces.find(row => row.id === next.activeId)!;
+    assert.notEqual(peer.id, workspaceId);
+    assert.equal(peer.orchestrationMode, 'orchestrator');
+    assert.equal(peer.orchestratorWorkspaceId, undefined);
+    assert.deepEqual([peer.provider, peer.model, peer.effort], ['codex', 'gpt-fixture', 'high']);
+    assert.equal(next.workspaces.find(row => row.id === workspaceId)?.orchestrationMode, 'orchestrator');
+    assert.equal(f.requests.some(request => request.kind === 'code'), false);
   } finally { await f.close(); }
 });
 

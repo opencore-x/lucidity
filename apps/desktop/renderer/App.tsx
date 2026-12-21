@@ -842,14 +842,14 @@ export function App({ accountId, computerId, connection, active = true, modeSwit
       setArchiving(new Set(archivingWorktrees.current));
     }
   }
-  async function createWorktree(item: Workspace) {
+  async function createWorktree(item: Workspace, asOrchestrator = false) {
     if (away) return;
     if (creatingWorktree.current) return;
     creatingWorktree.current = true;
     setCreatingRepository(repositoryId(item));
     try {
       await act(async () => {
-        const state = await api.request('newTask', { workspaceId: item.id });
+        const state = await api.request('newTask', { workspaceId: item.id, ...(asOrchestrator && { asOrchestrator }) });
         setSnapshot(state);
         setUI(current => ({ ...current, activeWorkspace: state.activeId,
           collapsedRepos: { ...current.collapsedRepos, [repositoryId(item)]: false } }));
@@ -1786,6 +1786,8 @@ export function App({ accountId, computerId, connection, active = true, modeSwit
                           {ws.orchestrationMode && <ComposerOrchestration key={ws.id}
                             mode={ws.orchestrationMode} canChange={ws.canChangeOrchestration}
                             disabled={away || cached || busy || !!changingOrchestration} saving={changingOrchestration === ws.id}
+                            onSuccessor={ws.orchestrationMode === 'orchestrator' && !ws.orchestrationPending && !accountBlocked && !creatingRepository
+                              ? () => void createWorktree(ws, true) : undefined}
                             onChange={mode => void changeOrchestrationMode(mode)} />}
                           {ws.hasActiveTurn && (
                             <IconButton

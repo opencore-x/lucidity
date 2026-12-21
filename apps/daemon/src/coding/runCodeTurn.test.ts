@@ -1408,6 +1408,7 @@ test('the active role follows a resumed session without adding a turn ID to its 
     assert.match(first.prompt, /no new permission to publish or deploy/);
     assert.match(first.prompt, /end this turn without waiting or polling/);
     assert.match(first.prompt, /Resume on the linked reply and verify/);
+    assert.match(first.prompt, /owner through New Orchestrator/);
     assert.match(first.prompt, /checkpoint_worker/);
     assert.match(first.prompt, /taskId and projectId in send_agent_message\.context/);
     const direct = await turn('direct');
