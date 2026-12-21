@@ -58,6 +58,10 @@ export function report(marks: Mark[], settings: object) {
   };
   return { ...settings, turns: byStage('submit').length, attempts: byStage('attempt').length,
     retries: retried.reduce((total, stages) => total + stages.get('attempt')!.length - 1, 0),
+    faultedTurns: new Set(marks.filter(mark =>
+      ['dropped', 'beforeCommitPaused', 'lostAck', 'reviewRequired', 'staleCaptured'].includes(mark.stage))
+      .map(mark => mark.id)).size,
+    interruptedBeforeCommit: byStage('beforeCommitPaused').length,
     droppedBeforeAdmission: byStage('dropped').length,
     failedSubmissions: byStage('submit').filter(mark => !requests.get(mark.id)?.has('commit')).length,
     statusChecks: byStage('statusCheck').length, missingStatusReplies: byStage('statusMissing').length,
