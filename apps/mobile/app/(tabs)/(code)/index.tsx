@@ -357,7 +357,7 @@ export default function CodeScreen() {
       mainError ?? 'This computer allows work in isolated worktrees. Create one from the workspace menu.',
   } : undefined;
   const submit = React.useCallback(
-    (prompt: string, images?: ComposerImage[], later?: string, reply?: CodeReplyDraft) => {
+    async (prompt: string, images?: ComposerImage[], later?: string, reply?: CodeReplyDraft) => {
       if (!activeRepo) return false;
       if (!reply && useComputerDraftStore.getState().drafts[draftKey]?.codeReply) {
         Alert.alert('Reply from the composer', 'Send your tagged reply from the composer, or remove the reference.');
@@ -368,8 +368,8 @@ export default function CodeScreen() {
         return;
       }
       if (workerId) {
-        const request = worktrees.sendToWorker(activeRepo, workerId, prompt, undefined, images, later, reply);
-        if (reply && !request) return false;
+        const request = await worktrees.sendToWorker(activeRepo, workerId, prompt, undefined, images, later, reply);
+        if (!request) return false;
         return;
       }
       if (inPlace === 'denied') {
@@ -605,7 +605,8 @@ export default function CodeScreen() {
             }}
             onReview={(id) => { if (activeRepo) router.push({ pathname: '/code-recovery/[id]', params: { id, repoId: activeRepo, ...(workerId ? { workerId } : {}) } }); }}
             onResend={workerId && activeRepo ? (id) => {
-              worktrees.sendToWorker(activeRepo, workerId, promptFor(messages, id), id);
+              void worktrees.sendToWorker(activeRepo, workerId, promptFor(messages, id), id).catch(error =>
+                Alert.alert('Could not send', error instanceof Error ? error.message : 'Try again.'));
             } : activeRepo ? (id) => resend(activeRepo, id) : undefined}
             onDropQueued={
               workerId ? (id) => worktrees.dropQueued(workerId, id) : activeRepo ? (id) => dropQueued(activeRepo, id) : undefined

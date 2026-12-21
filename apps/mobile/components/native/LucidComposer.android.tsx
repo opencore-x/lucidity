@@ -239,7 +239,7 @@ export const LucidComposer = React.forwardRef<
     commandSessionId?: string;
     commandContext?: import('@lucidity/shared').AgentCommandContext;
     placeholder: string;
-    onSubmit: (text: string, images?: ComposerImage[], later?: string) => void | false;
+    onSubmit: (text: string, images?: ComposerImage[], later?: string) => void | false | Promise<void | false>;
     validateReply?: (text: string) => void;
     /** Present while a turn can be stopped; independent of whether sending is disabled. */
     onSteer?: (text: string) => Promise<void>;
@@ -467,8 +467,14 @@ export const LucidComposer = React.forwardRef<
           ? undefined
           : 'No matching commands.'));
 
+  const savingSend = React.useRef(false);
+  const liveSendDraft = React.useRef<{ key: string; images: ComposerImage[] } | null>(null);
+  React.useLayoutEffect(() => {
+    liveSendDraft.current = { key: draftKey, images };
+    return () => { liveSendDraft.current = null; };
+  }, [draftKey, draftAccount, images]);
   const submit = async () => {
-    if (takeover.current) return;
+    if (takeover.current || savingSend.current) return;
     setNotice(null);
     const v = valueRef.current.trim();
     try { validateReply?.(v); }
@@ -531,14 +537,15 @@ export const LucidComposer = React.forwardRef<
       }
       if (upload.state === 'later') later = upload.note;
     }
-    if (valueRef.current.trim() !== v) return;
+    if (liveSendDraft.current?.key !== draftKey || liveSendDraft.current.images !== images || useComputerDraftStore.getState().account !== draftAccount || valueRef.current.trim() !== v) return;
     try {
-      if (onSubmit(v, images.length ? withPreparedImages(images) : undefined, later) === false) return;
+      savingSend.current = true;
+      if (await onSubmit(v, images.length ? withPreparedImages(images) : undefined, later) === false) return;
     } catch (error) {
       setNotice({ text: error instanceof Error ? error.message : 'Review the message reference before sending.' });
       return;
-    }
-    if (valueRef.current.trim() !== v) return;
+    } finally { savingSend.current = false; }
+    if (liveSendDraft.current?.key !== draftKey || liveSendDraft.current.images !== images || useComputerDraftStore.getState().account !== draftAccount || valueRef.current.trim() !== v) return;
     valueRef.current = '';
     setValue('');
     setHasText(false);

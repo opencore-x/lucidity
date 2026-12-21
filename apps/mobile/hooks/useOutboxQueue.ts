@@ -37,10 +37,15 @@ export function useOutboxQueue({
     return item;
   };
   /** The computer may have an unconfirmed message. Ask it to drop its copy too. */
-  const withdraw = (id: string) => {
-    const unconfirmed = !!saved(id).sent;
-    useOutboxStore.getState().remove(id);
-    if (unconfirmed) void getSharedRoomClient()?.controlQueued(id, 'cancel').catch(() => {});
+  const withdraw = async (id: string) => {
+    const item = saved(id);
+    const generation = useOutboxStore.getState().generation;
+    const client = getSharedRoomClient();
+    await useOutboxStore.getState().remove(id);
+    if (useOutboxStore.getState().generation !== generation)
+      throw new Error('Your sign-in changed. Check the original conversation.');
+    if (item.sent && client === getSharedRoomClient() && client?.getComputerPresence()?.computer?.id === item.computerId)
+      void client.controlQueued(id, 'cancel').catch(() => {});
   };
   const onDrop: Action = async (rowId) => {
     const id = outboxRowId(rowId);
@@ -57,18 +62,20 @@ export function useOutboxQueue({
     if (voiceOpen || current?.text || current?.images?.length || current?.codeReply)
       throw new Error('Send or clear your current draft before editing a queued message.');
     const item = saved(id);
-    withdraw(id);
+    const generation = useOutboxStore.getState().generation;
+    // Keep an editable copy before waiting on the outbox file.
     drafts.put(draftKey, {
       text: item.text,
       codeReply: item.codeReply,
       images: item.images?.map((image) => ({ ...image, imageUpload: undefined })),
       restoredAt: Date.now(),
     });
-    requestAnimationFrame(focus);
+    await withdraw(id);
+    if (useOutboxStore.getState().generation === generation) requestAnimationFrame(focus);
   };
   const onRetry: Action = async (rowId) => {
     const id = outboxRowId(rowId);
-    if (id) useOutboxStore.getState().patch(id, { failed: false, note: undefined, sent: undefined });
+    if (id) await useOutboxStore.getState().patch(id, { failed: false, note: undefined });
   };
   return { messages: [...messages, ...rows], onDrop, onEdit, onRetry };
 }
