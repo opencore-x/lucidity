@@ -358,6 +358,13 @@ export class WorkspaceRegistry {
       .map((w) => this.public(w));
   }
 
+  /** Activity needs the saved label, independent of transcript and provider state. */
+  workerTitle(repoId: string, workerId?: string): string | undefined {
+    if (!workerId) return undefined;
+    const worker = this.store.get<SavedWorker>('workers', workerId);
+    if (worker?.repoId === repoId && this.repos().some(repo => repo.id === repoId)) return worker.title;
+  }
+
   private planKey(scope: Pick<WorkspaceCommand, 'repoId' | 'workerId'>, writable = false): string {
     if (!scope.repoId) throw new Error('Select a repository.');
     this.repo(scope.repoId);
