@@ -1,7 +1,7 @@
 import { ChatAttachmentSchema, DecisionSetSchema, withAttachment, withDecisions, applyTurnTiming, providerFailureFromFrame } from '@lucidity/shared';
 import { CodingProgressSchema, ArtifactSchema, withArtifact } from '@lucidity/shared';
 import { compactDiff, type DiffChanges } from './diffChanges';
-import type { WorkspaceRun, WorkspaceSnapshot } from '@lucidity/shared';
+import type { HistoryRetainedRange, WorkspaceRun, WorkspaceSnapshot } from '@lucidity/shared';
 import type { AskMessage } from '@/hooks/useLucidAsk';
 import { PROVIDER_NAMES } from './providerHandoff';
 import { workingLogText } from './workingLog';
@@ -199,6 +199,7 @@ export function workerHistory(
   snapshot: WorkspaceSnapshot,
   cached: AskMessage[],
   computerId?: string,
+  retained?: HistoryRetainedRange,
 ): AskMessage[] {
   const runs = snapshot.runs ?? [];
   const runsById = new Map(runs.map(run => [run.requestId, run]));
@@ -211,10 +212,22 @@ export function workerHistory(
   messages.push(...runs.filter(run => !anchored.has(run.requestId) && !localSteering.has(run.requestId))
     .flatMap(run => workerRunMessages(run, cached, runsById)));
   const known = new Set(messages.map((m) => m.id));
+  // Evicted frame batches still have materialized rows. The cursor boundary
+  // keeps their daemon order independent of request timestamps.
+  const boundary = retained && messages.find((_, i) => turnRequestId(messages, i) === retained.before)?.id;
+  const retainedEnd = retained ? cached.findIndex((_, i) => turnRequestId(cached, i) === retained.before) : -1;
+  const retainedStart = retained?.nextBefore
+    ? cached.findIndex((_, i) => turnRequestId(cached, i) === retained.nextBefore) : 0;
+
   for (let i = 0; i < cached.length; i++) {
     const m = cached[i]!;
     const requestId = turnRequestId(cached, i);
     if (known.has(m.id) || (requestId && covered.has(requestId) && !(m.steering && localSteering.has(requestId)))) continue;
+    if (boundary && retainedStart >= 0 && i >= retainedStart && i < retainedEnd) {
+      messages.splice(messages.findIndex(message => message.id === boundary), 0, m);
+      known.add(m.id);
+      continue;
+    }
     // Rejected sends have no daemon run. Appending them after all durable runs makes
     // an old offline warning look like a new failure on every history refresh.
     // UUIDv7 request IDs also repair caches already saved in that incorrect order.

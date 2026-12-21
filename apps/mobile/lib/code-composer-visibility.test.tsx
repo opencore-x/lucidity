@@ -8,6 +8,7 @@ import { act, create, type ReactTestInstance, type ReactTestRenderer } from 'rea
 import ts from 'typescript';
 import MarkdownIt from 'markdown-it';
 import type { ScrollGeometry, ScrollPhase } from '@expo/ui/swift-ui';
+import { useHistoryScroll } from '../components/code/use-history-scroll';
 import type { ChatSurface as NativeChatSurface } from '@/components/native/lucidChat';
 import type { LucidComposerHandle } from '@/components/native/LucidComposer';
 import { tabBarHiddenDuringScroll, useTabBarStore } from '@/stores/tabBarStore';
@@ -33,12 +34,15 @@ function expoModifierModule<T>(name: string, dependencies: Record<string, unknow
   return exports;
 }
 
-const { onScrollPhaseChange } = expoModifierModule<Pick<typeof import('@/lib/ui/modifiers'), 'onScrollPhaseChange'>>('scrollObservation', {
-  '../../State': {}, './createModifier': expoModifierModule('createModifier'),
+const { onScrollPhaseChange, useScrollGeometryChange } = expoModifierModule<
+  Pick<typeof import('@/lib/ui/modifiers'), 'onScrollPhaseChange' | 'useScrollGeometryChange'>
+>('scrollObservation', {
+  '../../State': { useWorkletProp: () => undefined }, './createModifier': expoModifierModule('createModifier'),
 });
 const { createViewModifierEventListener } = expoModifierModule<{
   createViewModifierEventListener: (modifiers: unknown[]) => {
-    onGlobalEvent: (event: { nativeEvent: { onScrollPhaseChange: { phase: ScrollPhase; geometry: ScrollGeometry } } }) => void;
+    onGlobalEvent: (event: { nativeEvent: { onScrollPhaseChange: { phase: ScrollPhase; geometry: ScrollGeometry } } |
+      { onScrollGeometryChange: ScrollGeometry } }) => void;
   };
 }>('utils');
 
@@ -71,8 +75,9 @@ async function mount(t: TestContext, { nativeSelection = true, wide = false, key
       ContextMenu: Object.assign(({ children }: React.PropsWithChildren) => children, { Items: 'MenuItems', Trigger: 'MenuTrigger' }),
       useNativeState: () => React.useRef(null),
     }, { get: (values, name) => Reflect.get(values, name) ?? name }),
+    '@/components/code/use-history-scroll': { useHistoryScroll },
     '@/lib/ui/modifiers': new Proxy({
-      Animation: { easeInOut: noOp }, shapes: { rectangle: noOp }, onScrollPhaseChange,
+      Animation: { easeInOut: noOp }, shapes: { rectangle: noOp }, onScrollPhaseChange, useScrollGeometryChange,
     }, { get: (values, name) => Reflect.get(values, name) ?? ((value: unknown) => ({ name, value })) }),
     '@/lib/codeTaskLinks': codeTaskLinks,
     '../../modules/composer-keyboard': keyboard,
@@ -185,6 +190,17 @@ async function mount(t: TestContext, { nativeSelection = true, wide = false, key
         contentHeight: 2500, containerWidth: 390, containerHeight: 700 },
     } } });
   });
+  const geometry = (offset: number, contentHeight = 2500) => act(() => {
+    const bridge = createViewModifierEventListener(modifiers(scrollView()));
+    bridge.onGlobalEvent({ nativeEvent: { onScrollGeometryChange: { contentOffsetX: 0, contentOffsetY: offset,
+      contentWidth: 390, contentHeight, containerWidth: 390, containerHeight: 700 },
+    } });
+  });
+  const updateHistory = (olderHistory: Props['olderHistory'], messages = props.messages) => act(() => {
+    view.update(<codeTaskLinks.CodeTaskLinkContext.Provider value={openTask}>
+      <exports.ChatSurface {...props} olderHistory={olderHistory} messages={messages} />
+    </codeTaskLinks.CodeTaskLinkContext.Provider>);
+  });
   const press = (label: string) => act(() => view.root.findAll(isHost('Button'))
     .find(node => modifiers(node)?.some(item => item.name === 'accessibilityLabel' && item.value === label))!.props.onPress());
   const jumpButton = () => view.root.findAll(isHost('Button'))
@@ -203,7 +219,7 @@ async function mount(t: TestContext, { nativeSelection = true, wide = false, key
     </codeTaskLinks.CodeTaskLinkContext.Provider>);
   });
   return { view, modifiers, openTask, scrollView, transcript, draft, queue, hidden, controlsHidden, measureQueue, bottomReserve,
-    scroll, press, jumpButton, measureFabs, sessionControls, flushFocus, setVoice, updateReply, select, focus, closeVoice, unmount };
+    scroll, geometry, updateHistory, press, jumpButton, measureFabs, sessionControls, flushFocus, setVoice, updateReply, select, focus, closeVoice, unmount };
 }
 
 test('iPhone Code accepts the inset width before a hosted row can widen the chat during streaming', async t => {
@@ -463,4 +479,30 @@ test('Android Code catches task links even in cached Markdown and leaves other l
   assert.deepEqual(opened, [task, task]);
   assert.deepEqual(external, ['https://example.test']);
   await act(() => view.unmount());
+});
+
+test('the Code transcript requests one page near its oldest row and keeps the existing bubble mounted', async t => {
+  const messages: Props['messages'] = [{ id: 'newest', role: 'user', text: 'Newest message' }];
+  const f = await mount(t, { messages });
+  const load = t.mock.fn();
+  const history: NonNullable<Props['olderHistory']> = { scope: 'fixture', status: 'ready', load };
+  await f.updateHistory(history);
+  await f.geometry(0);
+  await f.geometry(1800);
+  assert.equal(load.mock.calls.length, 0);
+
+  await f.scroll('interacting', 1450);
+  await f.geometry(200);
+  await f.geometry(100);
+  assert.equal(load.mock.calls.length, 1);
+  const newest = f.transcript().findAll(isHost('Selection'))[0];
+  assert.ok(newest);
+  await f.updateHistory({ ...history, status: 'error' });
+  const retry = f.scrollView().find(node => isHost('Button')(node) && node.props.label === 'Retry earlier messages');
+  await act(() => retry.props.onPress());
+  assert.equal(load.mock.calls.length, 2);
+
+  await f.updateHistory({ ...history, status: 'end' }, [{ id: 'older', role: 'user', text: 'Older message' }, ...messages]);
+  assert.deepEqual(f.transcript().findAll(isHost('Selection')).slice(-1), [newest]);
+  assert.equal(f.draft().props.text, 'Keep this draft');
 });
