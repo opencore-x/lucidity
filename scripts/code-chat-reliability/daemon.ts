@@ -6,6 +6,7 @@ import { startRoomClient } from '../../apps/daemon/src/room/client.js';
 import { DurableTurnQueue } from '../../apps/daemon/src/room/turnQueue.js';
 import { daemonProfiler } from './profile.js';
 import { TurnLogStore } from '../../apps/daemon/src/turnLog.js';
+import { WorkAdmission } from '../../apps/daemon/src/updates/admission.js';
 
 const [root, apiUrl] = process.argv.slice(2);
 assert.ok(process.send && root && apiUrl && process.env.HOME === root);
@@ -55,8 +56,11 @@ logs.runtime.accept = (...args) => {
   return result;
 };
 const releases = new Map<string, () => void>();
+const admission = process.env.LUCIDITY_FIXTURE_LOCAL === '1' ? new WorkAdmission() : undefined;
+admission?.resume();
 const start = () => startRoomClient({
   config, computerId: 'fixture-computer', getConfig: () => configView(config),
+  admission,
   turnLogs: logs, workspaces, capturesDir: join(root, 'captures'), incidentsDir: join(root, 'incidents'),
   logger: () => {},
   harness: { ask: fail, askStream: fail, briefing: fail, briefingStream: fail, attentionBoard: fail, journal: fail },
@@ -73,7 +77,14 @@ const start = () => startRoomClient({
   },
 });
 const daemon = profiler ? profiler.wrap('startRoomClient', start)() : start();
-process.on('message', async (message: { release?: string[]; shutdown?: boolean; pauseBeforeCommitWorkerId?: string }) => {
+process.on('message', async (message: {
+  release?: string[]; shutdown?: boolean; pauseBeforeCommitWorkerId?: string; admission?: 'pause' | 'resume';
+}) => {
+  if (admission && message.admission) {
+    if (message.admission === 'pause') await admission.pause();
+    else admission.resume();
+    process.send!({ admission: message.admission });
+  }
   if (message.pauseBeforeCommitWorkerId) {
     pauseBeforeCommitWorkerId = message.pauseBeforeCommitWorkerId;
     process.send!({ armedWorkerId: pauseBeforeCommitWorkerId });
