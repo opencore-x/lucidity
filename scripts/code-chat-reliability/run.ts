@@ -16,6 +16,7 @@ import { seedHistory } from './history.js';
 import { report, statusStage, type Mark } from './report.js';
 import type { DaemonProfile } from './profile.js';
 import { diagnoseTurn, inspectProjection, type DurableState, type Turn } from './convergence.js';
+import { assertWorkspaceIsolation, desktopPlacement } from './scope.js';
 
 type Scenario = 'baseline' | 'drop' | 'precommit' | 'precommit-overlap' | 'ack' | 'crash' | 'stale' | 'mobile';
 type Route = 'relay' | 'direct';
@@ -204,6 +205,14 @@ async function exercise(route: Route, scenario: Scenario, lanes: number, events:
   const history = (peer: ReturnType<typeof desktop>, workerId: string): Promise<HarnessResponse> => peer.client.request({
     id: uuidv7(), kind: 'workspaces', command: { action: 'history', repoId: 'fixture-repo', workerId },
   });
+  function desktopScopeAudit(workerIds: string[], expected: ReadonlyMap<string, string | null>) {
+    return [sender!, observer!].reduce((checks, { bench }) => checks + assertWorkspaceIsolation(
+      workerIds.map(worker => {
+        const row = bench.snapshot.workspaces.find(workspace => workspace.workerId === worker);
+        assert.ok(row, 'scope audit requires every real worktree on both Desktop peers');
+        return desktopPlacement(worker, row.messages, row.reviewRequestId);
+      }), expected), 0);
+  }
 
   try {
     mkdirSync(repo);
@@ -310,6 +319,7 @@ async function exercise(route: Route, scenario: Scenario, lanes: number, events:
         stopDaemon: () => stop('SIGKILL'), bootDaemon: boot,
         desktopOffline: () => observer!.client.presence?.daemonConnected === false,
         intercept(inbound, outbound) { mobileIn = inbound; mobileOut = outbound; },
+        desktopScopeAudit: expected => desktopScopeAudit(workerIds, expected),
         async prepareObservers() {
           await Promise.all([sender!, observer!].map(async peer => {
             await peer.bench.refresh();
@@ -513,9 +523,15 @@ async function exercise(route: Route, scenario: Scenario, lanes: number, events:
       return { scenario, ms: Math.max(senderMs, observerMs), senderMs, observerMs };
     });
     const elapsedMs = Math.round(now() - started);
+    const expectedScopes = new Map([...turns.values()].map(turn => {
+      const workerId = sender!.bench.snapshot.workspaces.find(row => row.id === turn.workspaceId)?.workerId;
+      assert.ok(workerId);
+      return [turn.requestId, workerId];
+    }));
+    const desktopSnapshotAbsenceChecks = desktopScopeAudit(workerIds, expectedScopes);
     if (profiling) await stop();
     return report(marks, { route, scenario, lanes, seeded, sessions: seeded ? sessions : null, rounds,
-      controlTurnsPendingAtDisconnect, elapsedMs, convergence, ...(profiling ? { profiles } : {}) });
+      controlTurnsPendingAtDisconnect, elapsedMs, convergence, desktopSnapshotAbsenceChecks, ...(profiling ? { profiles } : {}) });
   } catch (error) {
     const trace = marks.map(({ id, stage, ms, originMs, process: participant }) => ({
       requestId: id,

@@ -5,6 +5,7 @@ import { CodeRequestSchema, TurnReplay, codeReceiptDecision, type CodeRequest, t
 import { mergeRun } from '../../apps/desktop/src/conversation.js';
 import { recoverOrSendCode } from '../../apps/mobile/lib/savedCodeDelivery.js';
 import { workerRunMessages } from '../../apps/mobile/lib/workerHistory.js';
+import { assertWorkspaceIsolation } from './scope.js';
 import { OutboxRejected, type OutboxItem } from '../../apps/mobile/lib/outbox.js';
 
 const faults = ['ack', 'precommit', 'reorder', 'duplicate', 'reconnect', 'stale-history', 'identity', 'revision',
@@ -42,6 +43,7 @@ async function scenario(seed: number, index: number) {
   const ledger = new Map<string, CodeRequest>();
   const starts: string[] = [];
   let retries = 0, reviewed = 0, completed = 0, uncertain = 0, projectedPeers = 0;
+  let interleavedStreams = 0, modeledForeignFrames = 0, modeledAbsenceChecks = 0, desktopStaleMerges = 0;
   const rejected = fault === 'identity' || fault === 'revision' || fault === 'wrong-receipt';
   const turns = Array.from({ length: lanes * 2 }, (_, slot) => {
     const workerId = idFor(slot % lanes + 1);
@@ -113,6 +115,7 @@ async function scenario(seed: number, index: number) {
   // The scheduler model uses FIFO within each lane and a seeded interleaving
   // across lanes. It is separate from the real daemon queue integration.
   const waiting = Array.from({ length: lanes }, (_, lane) => [...ledger.values()].filter(wire => wire.workerId === idFor(lane + 1)));
+  const expectedRuns = new Map<string, WorkspaceRun & { frames: Frame[] }>();
   while (waiting.some(lane => lane.length)) {
     const active = waiting.filter(lane => lane.length);
     const request = active[pick(active.length)]!.shift()!;
@@ -121,47 +124,84 @@ async function scenario(seed: number, index: number) {
       : { type: 'done', text: 'Fixture reply' };
     const frames: Frame[] = [{ type: 'accepted' }, { type: 'delta', text: 'Fixture ' }, { type: 'delta', text: 'reply' }, terminal]
       .map((value, i) => ({ ...value, seq: i + 1, requestId: request.id, workerId: request.workerId! }));
-    const expected: WorkspaceRun = { requestId: request.id, prompt: request.prompt, terminated: true, frames };
-
-    for (const peer of ['desktop', 'mobile'] as const) {
-      const received: Frame[] = [];
-      const pulls: number[] = [];
-      const replay = new TurnReplay<Frame>(0, {
-        deliver: frame => {
-          assert.equal(frame.workerId, request.workerId, 'wrong workspace frame');
-          assert.equal(frame.requestId, request.id);
-          received.push(frame);
-        },
-        pull: cursor => { pulls.push(cursor); return true; },
-        historyRequired: () => assert.fail('fixture has a complete durable suffix'),
-      });
-      try {
-        const live = fault === 'reconnect' ? frames.slice(0, 1)
-          : fault === 'reorder' ? [frames[0]!, frames[3]!, frames[2]!]
-          : fault === 'duplicate' ? shuffle([...frames, ...frames], pick) : shuffle(frames, pick);
-        live.forEach(frame => replay.receive(frame.seq, frame));
-        if (received.length < frames.length) {
-          if (fault === 'reconnect') replay.pause();
-          replay.recover();
-          assert.ok(pulls.length);
-          for (const frame of frames.slice(pulls.at(-1)!)) replay.receive(frame.seq, frame);
-        }
-        assert.deepEqual(received, frames, 'replay must settle once in sequence');
-        const view = { ...expected, frames: received };
-        if (peer === 'desktop') {
-          const stale = { ...expected, frames: frames.slice(0, 2), terminated: false };
-          assert.deepEqual(mergeRun(view, stale), expected);
-        } else {
-          const messages = workerRunMessages(view);
-          assert.ok(messages.some(message => message.role === 'user' && message.text === request.prompt));
-          assert.ok(messages.some(message => message.role === 'lucid' && message.requestId === request.id &&
-            (fault === 'uncertain' ? message.state !== 'done' : message.state === 'done' && message.text === 'Fixture reply')));
-        }
-        projectedPeers++;
-      } finally { replay.stop(); }
-    }
+    expectedRuns.set(request.id, { requestId: request.id, prompt: request.prompt, terminated: true, frames });
     if (fault === 'uncertain') uncertain++;
     else completed++;
+  }
+
+  for (const peer of ['desktop', 'mobile'] as const) {
+    const bindings = new Map([...expectedRuns].map(([id, run]) => {
+      const received: Frame[] = [];
+      let pulledFrom: number | undefined;
+      const replay = new TurnReplay<Frame>(0, {
+        deliver: frame => received.push(frame),
+        pull: cursor => { pulledFrom = cursor; return true; },
+        historyRequired: () => assert.fail('fixture has a complete durable suffix'),
+      });
+      return [id, { run, received, replay, pulledFrom: () => pulledFrom }] as const;
+    }));
+    if (!bindings.size) continue;
+    // Share one wire stream per peer. Selection by request ID is a model seam.
+    // Wrong placements are checked against the workspace projections afterwards.
+    const foreignId = idFor(999);
+    const wire: Frame[] = [{ type: 'delta', seq: 1, requestId: foreignId, workerId: idFor(1), text: 'Fixture foreign' }];
+    for (const { run: { frames } } of bindings.values()) {
+      const live = fault === 'reconnect' ? frames.slice(0, 1)
+        : fault === 'reorder' ? [frames[0]!, frames[3]!, frames[2]!]
+        : fault === 'duplicate' ? [...frames, ...frames] : frames;
+      wire.push(...live);
+    }
+    const stream = shuffle(wire, pick);
+    if (lanes > 1) {
+      assert.ok(new Set(stream.filter(frame => bindings.has(frame.requestId)).map(frame => frame.workerId)).size > 1);
+      interleavedStreams++;
+    }
+    const receive = (frame: Frame) => {
+      const binding = bindings.get(frame.requestId);
+      if (binding) binding.replay.receive(frame.seq, frame);
+      else modeledForeignFrames++;
+    };
+    const workspaces = new Map(Array.from({ length: lanes }, (_, lane) => [idFor(lane + 1), new Set<string>()]));
+    const expected = new Map<string, string | null>([[foreignId, null]]);
+    try {
+      stream.forEach(receive);
+      // Mix the requested durable suffixes too. A replay never gets an array
+      // preselected by the caller's workspace when it consumes this stream.
+      const suffixes: Frame[] = [];
+      for (const { run, received, replay, pulledFrom } of bindings.values()) {
+        if (received.length === run.frames.length) continue;
+        if (fault === 'reconnect') replay.pause();
+        replay.recover();
+        assert.notEqual(pulledFrom(), undefined);
+        suffixes.push(...run.frames.slice(pulledFrom()!));
+      }
+      shuffle(suffixes, pick).forEach(receive);
+      for (const [id, { run, received }] of bindings) {
+        assert.deepEqual(received, run.frames, 'replay must settle once in sequence');
+        const view = { ...run, frames: received };
+        const worker = received[0]!.workerId;
+        expected.set(id, ledger.get(id)!.workerId!);
+        if (peer === 'desktop') {
+          const merged = fault === 'stale-history'
+            ? mergeRun(view, { ...run, frames: run.frames.slice(0, 2), terminated: false })
+            : mergeRun(undefined, view);
+          if (fault === 'stale-history') desktopStaleMerges++;
+          assert.deepEqual(merged, run);
+          workspaces.get(worker)!.add(merged.requestId);
+        } else {
+          const messages = workerRunMessages(view);
+          assert.ok(messages.some(message => message.role === 'user' && message.text === run.prompt));
+          assert.ok(messages.some(message => message.role === 'lucid' && message.requestId === id &&
+            (fault === 'uncertain' ? message.state === 'error' && message.errorCode === 'interrupted_unknown'
+              : message.state === 'done' && message.text === 'Fixture reply')));
+          for (const message of messages) if (message.requestId) workspaces.get(worker)!.add(message.requestId);
+        }
+        projectedPeers++;
+      }
+      modeledAbsenceChecks += assertWorkspaceIsolation([...workspaces].map(([workspace, requestIds]) => ({ workspace, requestIds })), expected);
+    } finally {
+      for (const { replay } of bindings.values()) replay.stop();
+    }
   }
   assert.equal(new Set(starts).size, starts.length);
   assert.equal(starts.length, ledger.size);
@@ -171,7 +211,7 @@ async function scenario(seed: number, index: number) {
     assert.deepEqual(starts.filter(id => ids.has(id)), [...ids], 'same-workspace FIFO');
   }
   return { fault, sender, lanes, submitted: turns.length, committed: ledger.size, providerStarts: starts.length,
-    retries, reviewed, completed, uncertain, projectedPeers };
+    retries, reviewed, completed, uncertain, projectedPeers, interleavedStreams, modeledForeignFrames, modeledAbsenceChecks, desktopStaleMerges };
 }
 
 async function main() {
@@ -182,7 +222,7 @@ async function main() {
   assert.ok(Number.isSafeInteger(count) && count > 0 && count <= 100_000);
   assert.ok(Number.isSafeInteger(start) && start >= 0);
   const totals = { submitted: 0, committed: 0, providerStarts: 0, retries: 0, reviewed: 0, completed: 0,
-    uncertain: 0, projectedPeers: 0 };
+    uncertain: 0, projectedPeers: 0, interleavedStreams: 0, modeledForeignFrames: 0, modeledAbsenceChecks: 0, desktopStaleMerges: 0 };
   const coverage: Record<string, number> = {};
   const failures: { index: number; error: string }[] = [];
   for (let index = start; index < start + count; index++) {
