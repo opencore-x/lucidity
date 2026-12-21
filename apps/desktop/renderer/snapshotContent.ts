@@ -9,22 +9,22 @@ import type { Snapshot } from '../src/protocol';
 export function sameSnapshotContent(left: Snapshot, right: Snapshot): boolean {
   const { revision: _left, ...a } = left;
   const { revision: _right, ...b } = right;
-  return equal(a, b);
+  return sameJsonValue(a, b);
 }
 
-function equal(a: unknown, b: unknown): boolean {
+export function sameJsonValue(a: unknown, b: unknown): boolean {
   if (Object.is(a, b)) return true;
   if (typeof a !== 'object' || typeof b !== 'object' || a === null || b === null) return false;
   if (Array.isArray(a) !== Array.isArray(b)) return false;
   if (Array.isArray(a)) {
     const other = b as unknown[];
     if (a.length !== other.length) return false;
-    for (let index = 0; index < a.length; index++) if (!equal(a[index], other[index])) return false;
+    for (let index = 0; index < a.length; index++) if (!sameJsonValue(a[index], other[index])) return false;
     return true;
   }
   const left = a as Record<string, unknown>, right = b as Record<string, unknown>;
   const keys = Object.keys(left);
   if (keys.length !== Object.keys(right).length) return false;
-  for (const key of keys) if (!Object.hasOwn(right, key) || !equal(left[key], right[key])) return false;
+  for (const key of keys) if (!Object.hasOwn(right, key) || !sameJsonValue(left[key], right[key])) return false;
   return true;
 }
