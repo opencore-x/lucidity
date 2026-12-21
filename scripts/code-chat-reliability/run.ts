@@ -17,6 +17,7 @@ import { report, statusStage, type Mark } from './report.js';
 import type { DaemonProfile } from './profile.js';
 import { diagnoseTurn, inspectProjection, type DurableState, type Turn } from './convergence.js';
 import { assertWorkspaceIsolation, desktopPlacement } from './scope.js';
+import { CrashTimeline } from './crashTimeline.js';
 
 type Scenario = 'baseline' | 'drop' | 'precommit' | 'precommit-overlap' | 'ack' | 'crash' | 'stale' | 'mobile';
 type Route = 'relay' | 'direct';
@@ -54,6 +55,10 @@ async function exercise(route: Route, scenario: Scenario, lanes: number, events:
   const turns = new Map<string, Turn>();
   const projectedAt = new Map<string, Partial<Record<'sender' | 'observer', number>>>();
   let reconnect: { ready: Set<'sender' | 'observer'>; at?: number } | undefined;
+  let crashTimeline: CrashTimeline | undefined;
+  const crashLanes = new Map<string, number>();
+  const crashTargets = new Map<number, string>();
+  const verificationReads = new Set<string>();
   let controlTurnsPendingAtDisconnect: number | null = null;
   const mark = (id: string, stage: string) => {
     marks.push({ id, stage, ms: now() });
@@ -149,6 +154,8 @@ async function exercise(route: Route, scenario: Scenario, lanes: number, events:
           if (inspectProjection(workspace, turn, scenario === 'crash').converged) {
             projected[deviceId] = now();
             projectedAt.set(turn.requestId, projected);
+            const lane = workspace?.workerId ? crashLanes.get(workspace.workerId) : undefined;
+            if (lane !== undefined && crashTargets.get(lane) === turn.requestId) crashTimeline?.projection(deviceId, lane);
           }
         }
       }
@@ -162,9 +169,10 @@ async function exercise(route: Route, scenario: Scenario, lanes: number, events:
       }
     }, () => true, { store: deviceId === 'sender' ? store : undefined, retryMs: 250 });
     client.subscribe(event => {
-      if (!reconnect || reconnect.at !== undefined || event.type !== 'connection' ||
+      if (!reconnect || reconnect.ready.has(deviceId) || event.type !== 'connection' ||
           !event.presence?.daemonConnected || !event.presence.runtime) return;
       reconnect.ready.add(deviceId);
+      crashTimeline?.ready(deviceId);
       if (reconnect.ready.size === 2) reconnect.at = now();
     });
     client.start();
@@ -202,9 +210,13 @@ async function exercise(route: Route, scenario: Scenario, lanes: number, events:
 
   const savedRun = (id: string) => db!.prepare('SELECT command, terminal FROM runs WHERE id = ?').get(id) as
     { command: string; terminal: string | null } | undefined;
-  const history = (peer: ReturnType<typeof desktop>, workerId: string): Promise<HarnessResponse> => peer.client.request({
-    id: uuidv7(), kind: 'workspaces', command: { action: 'history', repoId: 'fixture-repo', workerId },
-  });
+  async function history(peer: ReturnType<typeof desktop>, workerId: string): Promise<HarnessResponse> {
+    const id = uuidv7();
+    if (crashTimeline) verificationReads.add(id);
+    try { return await peer.client.request({
+      id, kind: 'workspaces', command: { action: 'history', repoId: 'fixture-repo', workerId },
+    }); } finally { verificationReads.delete(id); }
+  }
   function desktopScopeAudit(workerIds: string[], expected: ReadonlyMap<string, string | null>) {
     return [sender!, observer!].reduce((checks, { bench }) => checks + assertWorkspaceIsolation(
       workerIds.map(worker => {
@@ -225,6 +237,12 @@ async function exercise(route: Route, scenario: Scenario, lanes: number, events:
       if (mobileIn?.(peer, raw, forward)) return;
       const wire = JSON.parse(raw);
       const request = wire.request ?? wire;
+      if (crashTimeline && (peer === 'sender' || peer === 'observer') &&
+          request.kind === 'workspaces' && request.command.action === 'history') {
+        const lane = crashLanes.get(request.command.workerId);
+        if (lane !== undefined) crashTimeline.request(peer, request.id, lane,
+          verificationReads.has(request.id) ? 'verification' : 'workbench');
+      }
       if (peer === 'observer' && request.kind === 'workspaces' && request.command.action === 'history') {
         historyReads.set(request.id, request.command.workerId);
       }
@@ -240,6 +258,12 @@ async function exercise(route: Route, scenario: Scenario, lanes: number, events:
       if (peer === 'daemon' && frame.kind === 'code' && typeof frame.id === 'string') mark(frame.id, 'relayForward');
       const id = frame.requestId;
       if (typeof id !== 'string') return forward();
+      if (crashTimeline && (peer === 'sender' || peer === 'observer') &&
+          (frame.kind === 'workspaces' || frame.type === 'error')) {
+        const snapshot = frame.snapshot as { runs?: { requestId: string; terminated: boolean }[] } | undefined;
+        crashTimeline.response(peer, id, lane => frame.kind !== 'workspaces' ? 'error' :
+          snapshot?.runs?.some(run => run.terminated && run.requestId === crashTargets.get(lane)) ? 'terminal' : 'no-terminal');
+      }
       if (peer === 'observer' && historyReads.has(id)) {
         const workerId = historyReads.get(id);
         historyReads.delete(id);
@@ -288,6 +312,7 @@ async function exercise(route: Route, scenario: Scenario, lanes: number, events:
     await until(() => observer!.client.presence?.daemonConnected === true &&
       observer!.client.presence.readOnly === true, 'read-only observer presence');
     const workerIds = Array.from({ length: lanes }, () => uuidv7());
+    if (scenario === 'crash') workerIds.forEach((worker, lane) => crashLanes.set(worker, lane));
     for (const workerId of workerIds) {
       const response = await sender.client.request({
         id: uuidv7(), kind: 'workspaces', command: { action: 'create', repoId: 'fixture-repo', workerId, title: 'Fixture' },
@@ -464,6 +489,8 @@ async function exercise(route: Route, scenario: Scenario, lanes: number, events:
         assert.ok(outcome?.messages.some(message => message.id === `${ids.at(-1)}:reply` && !message.live),
           'stale history must not regress an already-projected terminal reply');
       } else if (scenario === 'crash') {
+        ids.forEach((id, lane) => crashTargets.set(lane, id));
+        crashTimeline = new CrashTimeline(() => performance.now());
         await stop('SIGKILL');
         assert.ok(ids.every(id => savedRun(id)?.terminal === null), 'the provider was interrupted with no terminal receipt');
         await until(() => sender!.client.presence?.daemonConnected === false &&
@@ -531,7 +558,8 @@ async function exercise(route: Route, scenario: Scenario, lanes: number, events:
     const desktopSnapshotAbsenceChecks = desktopScopeAudit(workerIds, expectedScopes);
     if (profiling) await stop();
     return report(marks, { route, scenario, lanes, seeded, sessions: seeded ? sessions : null, rounds,
-      controlTurnsPendingAtDisconnect, elapsedMs, convergence, desktopSnapshotAbsenceChecks, ...(profiling ? { profiles } : {}) });
+      controlTurnsPendingAtDisconnect, elapsedMs, convergence, desktopSnapshotAbsenceChecks,
+      ...(crashTimeline ? { crashTimeline: crashTimeline.snapshot() } : {}), ...(profiling ? { profiles } : {}) });
   } catch (error) {
     const trace = marks.map(({ id, stage, ms, originMs, process: participant }) => ({
       requestId: id,
@@ -552,6 +580,7 @@ async function exercise(route: Route, scenario: Scenario, lanes: number, events:
     if (profiling) await stop();
     console.error(JSON.stringify({ environment, route, scenario, lanes, events, controlTurnsPendingAtDisconnect,
       ...(profiling ? { profiles } : {}),
+      ...(crashTimeline ? { crashTimeline: crashTimeline.snapshot() } : {}),
       diagnostics: diagnostics ?? null, trace }));
     throw error;
   } finally {
