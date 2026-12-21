@@ -1,4 +1,5 @@
 import { DaemonConfigPatchSchema, type DaemonConfigPatch, type DaemonConfigView } from '@lucidity/shared';
+import { sameJsonValue } from './snapshotContent';
 
 export const restartFields = ['briefingTime', 'weeklyReview', 'weeklyReviewDay', 'weeklyReviewTime', 'delivery', 'machineName', 'timezone', 'agentMode'] as const;
 export type RestartDraft = Pick<DaemonConfigView, typeof restartFields[number]> & { tasks: boolean; memory: boolean };
@@ -22,4 +23,11 @@ export function validateRestartPatch(patch: DaemonConfigPatch): DaemonConfigPatc
     catch { throw Error('Enter a valid timezone, such as Asia/Kolkata.'); }
   }
   return result.data;
+}
+
+export function containsSettingsPatch(config: DaemonConfigView, patch: DaemonConfigPatch): boolean {
+  return (Object.keys(patch) as (keyof DaemonConfigPatch)[]).every(field => field === 'capabilities'
+    ? Object.entries(patch.capabilities ?? {}).every(([capability, value]) =>
+      (config.capabilities[capability as keyof DaemonConfigView['capabilities']] ?? false) === value)
+    : sameJsonValue(config[field], patch[field]));
 }

@@ -4,12 +4,18 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { act, create } from 'react-test-renderer';
 import { setTimeout as sleep } from 'node:timers/promises';
 import type { ConnectionView, DesktopBridge, HostEvent, Workspace } from '../src/protocol';
-import type { ComputerSettingsState } from '../src/computerSettings';
+import type { ComputerSettingsRequests, ComputerSettingsState } from '../src/computerSettings';
 
-export async function settingsFixture(initial: ConnectionView, read: () => Promise<ComputerSettingsState>) {
+export async function settingsFixture(initial: ConnectionView, read: () => Promise<ComputerSettingsState>,
+  save?: (input: ComputerSettingsRequests['saveComputerSettings']['input']) => Promise<ComputerSettingsState>) {
   const subscribers = new Set<(event: HostEvent) => void>();
   const bridge = {
-    request: async (operation: string) => operation === 'connection' ? initial : read(),
+    request: async (operation: string, input: ComputerSettingsRequests['saveComputerSettings']['input']) => {
+      if (operation === 'connection') return initial;
+      if (operation === 'computerSettings') return read();
+      if (operation === 'saveComputerSettings' && save) return save(input);
+      throw Error(`Unexpected Settings fixture request ${operation}`);
+    },
     subscribe: (listener: (event: HostEvent) => void) => {
       subscribers.add(listener);
       return () => { subscribers.delete(listener); };
@@ -44,6 +50,13 @@ export async function settingsFixture(initial: ConnectionView, read: () => Promi
     async edit(machineName: string) { await act(async () => view.edit({ machineName })); },
     async active(active: boolean) { await act(async () => renderer.update(createElement(Probe, { active }))); },
     async reload() { await act(async () => { void view.load(true); }); },
+    async save() {
+      await act(async () => {
+        const patch = view.preparedPatch();
+        assert.ok(patch);
+        void view.save(patch, true);
+      });
+    },
     async settle(action: () => void) { await act(async () => action()); },
     sidebar(workspace: Workspace) {
       const noop = () => {};
