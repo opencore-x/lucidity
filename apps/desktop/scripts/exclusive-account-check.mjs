@@ -182,7 +182,7 @@ async function checkExclusiveHeader({ call, evaluate, until, captureRestore, cli
     const controls = button.nextElementSibling;
     const actions = controls.getBoundingClientRect();
     const style = getComputedStyle(button);
-    return { inline: Math.abs((label.top + label.bottom) - (badge.top + badge.bottom)) < 2,
+    return { height: button.parentElement.getBoundingClientRect().height, inline: Math.abs((label.top + label.bottom) - (badge.top + badge.bottom)) < 2,
       after: badge.left - label.right, trailing: bounds.right - parseFloat(style.paddingRight) - badge.right,
       leading: badge.left - bounds.left - parseFloat(style.paddingLeft),
       iconGap: text.getBoundingClientRect().left - icon.right, textClipped: text.scrollWidth > text.clientWidth,
@@ -194,18 +194,15 @@ async function checkExclusiveHeader({ call, evaluate, until, captureRestore, cli
     await hover('.composer-editor');
     const idle = await layout();
     assert.equal(idle.controls, '0');
-    assert.ok(idle.iconGap > 0 && !idle.textClipped);
-    assert.equal(idle.inline, width === 1280);
-    if (idle.inline) {
-      assert.ok(idle.after > 0, 'the label follows the repository name');
-      assert.ok(Math.abs(idle.trailing) < 1, 'the inline label reaches the trailing edge');
-    } else assert.ok(Math.abs(idle.leading) < 1, 'the wrapped label begins on the left');
+    assert.ok(idle.inline && idle.after > 0 && idle.clearOfActions, JSON.stringify({ width, idle }));
+    assert.ok(Math.abs(idle.trailing) < 1);
+    assert.equal(await evaluate("document.querySelector('.repository-lock').title"), 'Work · Codex only');
     await captureRestore(`exclusive-header-idle-${width}.png`);
 
     await hover(action);
     await until(async () => (await layout()).controls === '1');
     const hovered = await layout();
-    assert.ok(hovered.iconGap > 0 && !hovered.textClipped && hovered.clearOfActions, JSON.stringify({ width, hovered }));
+    assert.deepEqual(hovered, { ...idle, controls: '1' }, 'hover does not shift or wrap the badge');
     assert.ok(await evaluate(`(() => {
       const button = document.querySelector(${JSON.stringify(action)});
       const {x, y, width, height} = button.getBoundingClientRect();
@@ -223,7 +220,7 @@ async function checkExclusiveHeader({ call, evaluate, until, captureRestore, cli
     await until(() => evaluate("matchMedia('(hover: none)').matches"));
     const touch = await layout();
     assert.equal(touch.controls, '1');
-    assert.ok(touch.iconGap > 0 && !touch.textClipped && touch.clearOfActions, JSON.stringify({ width, touch }));
+    assert.ok(touch.inline && touch.clearOfActions, JSON.stringify({ width, touch }));
     await call('Emulation.setTouchEmulationEnabled', { enabled: false });
     await until(() => evaluate("matchMedia('(hover: hover)').matches"));
   }
@@ -234,7 +231,7 @@ async function checkExclusiveHeader({ call, evaluate, until, captureRestore, cli
     return original;
   })()`);
   const long = await layout();
-  assert.ok(!long.inline && long.nameClipped && !long.textClipped, 'a very long name truncates above an intact lock label');
+  assert.ok(long.inline && long.nameClipped && long.clearOfActions, 'a very long name truncates beside the lock');
   await evaluate(`document.querySelector('${toggle} .repository-name').firstChild.data = ${JSON.stringify(originalName)}`);
   assert.equal(await evaluate("document.querySelector('.is-exclusive').getAttribute('aria-label')"), 'lucidity, Work · Codex only');
   assert.equal(await evaluate("document.querySelector('.repository-lock').getAttribute('aria-hidden')"), 'true');
