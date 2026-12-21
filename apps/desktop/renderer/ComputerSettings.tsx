@@ -38,11 +38,12 @@ function BatchInstructions({ saved, disabled, onSave }: { saved?: string; disabl
 }
 
 export function ComputerSettings({ page, active, onPendingChange }: { page: ComputerPage; active: boolean; onPendingChange: (dirty: boolean, busy: boolean) => void }) {
-  const state = useComputerSettings(page !== 'accounts');
+  const state = useComputerSettings(active && page !== 'accounts');
   const { loaded, connection, loading, busy, dirty, error, notice, restarting, connected, writable } = state;
   const [confirm, setConfirm] = useState<'restart' | 'access' | 'reload' | null>(null);
   const [pairingBusy, setPairingBusy] = useState(false);
   useEffect(() => { onPendingChange(dirty, busy || pairingBusy); }, [dirty, busy, pairingBusy, onPendingChange]);
+  useEffect(() => { if (!connected || !loaded) setConfirm(null); }, [connected, loaded]);
   const config = loaded?.server.config, draft = loaded?.draft;
   const refresh = () => dirty ? setConfirm('reload') : void state.load(true);
   const label = connection?.presence?.computer?.name ?? connection?.presence?.machine ?? 'Paired computer';
@@ -137,9 +138,9 @@ export function ComputerSettings({ page, active, onPendingChange }: { page: Comp
           {Object.entries({ 'API URL': config.apiUrl, 'Chat port': String(config.chatPort), 'Headless token': config.hasOauthToken ? 'Set' : 'None', 'Memory vault': config.vaultPath, 'Notes vault': config.notesPath ?? 'Not configured', Repositories: config.repos.map(repo => repo.id).join(', ') || 'None' }).map(([label, value]) => <SettingRow key={label} label={label}><span className="setting-value">{value}</span></SettingRow>)}
         </section>
       </>}
-      {dirty && <footer className="settings-save-bar"><div><strong>Unsaved computer settings</strong><span>Restart Lucid to apply these changes.</span></div><button className="quiet-button" disabled={busy || restarting} onClick={() => setConfirm('reload')}>Discard</button><button className="primary-button" disabled={!writable} onClick={() => { if (state.preparedPatch()) setConfirm('restart'); }}>{busy ? 'Saving…' : 'Save & restart Lucid'}</button></footer>}
+      {dirty && <footer className="settings-save-bar"><div><strong>Unsaved computer settings</strong><span>Restart Lucid to apply these changes.</span></div><button className="quiet-button" disabled={!connected || busy || restarting} onClick={() => setConfirm('reload')}>Discard</button><button className="primary-button" disabled={!writable} onClick={() => { if (state.preparedPatch()) setConfirm('restart'); }}>{busy ? 'Saving…' : 'Save & restart Lucid'}</button></footer>}
     </>}
-    {confirm && <Modal title={confirm === 'restart' ? 'Save & restart Lucid?' : confirm === 'access' ? 'Enable Puny God?' : 'Discard unsaved changes?'} className="settings-confirm" onClose={() => setConfirm(null)}>
+    {confirm && connected && loaded && <Modal title={confirm === 'restart' ? 'Save & restart Lucid?' : confirm === 'access' ? 'Enable Puny God?' : 'Discard unsaved changes?'} className="settings-confirm" onClose={() => setConfirm(null)}>
       <div className="settings-confirm-body"><p>{confirm === 'restart' ? 'This restarts Lucid on your paired computer and cancels any coding turn in progress.' : confirm === 'access' ? `Lucid will be able to run shell commands and read, write and edit files in ${config?.shellCwd}. This is real, unsandboxed access to your computer. Enable it only if you accept that access.` : 'Your unsaved computer settings will be discarded and replaced with the current values from the computer.'}</p></div>
       <footer><button onClick={() => setConfirm(null)}>Cancel</button><button className={confirm === 'access' ? 'danger-button' : 'primary-button'} onClick={() => {
         if (confirm === 'access') state.edit({ agentMode: 'auto' });

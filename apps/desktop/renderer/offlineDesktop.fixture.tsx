@@ -25,9 +25,9 @@ export async function settingsFixture(initial: ConnectionView, read: () => Promi
   const { useComputerSettings } = await import('./useComputerSettings');
   const { RepositorySidebar } = await import('./RepositorySidebar');
   let view!: ReturnType<typeof useComputerSettings>;
-  function Probe() { view = useComputerSettings(); return null; }
+  function Probe({ active }: { active: boolean }) { view = useComputerSettings(active); return null; }
   let renderer!: ReturnType<typeof create>;
-  await act(async () => { renderer = create(createElement(Probe)); });
+  await act(async () => { renderer = create(createElement(Probe, { active: true })); });
   return {
     get view() { return view; },
     machineName: () => view.loaded?.draft.machineName,
@@ -42,6 +42,9 @@ export async function settingsFixture(initial: ConnectionView, read: () => Promi
       await act(async () => { for (const listener of subscribers) listener({ type: 'connection', connection }); });
     },
     async edit(machineName: string) { await act(async () => view.edit({ machineName })); },
+    async active(active: boolean) { await act(async () => renderer.update(createElement(Probe, { active }))); },
+    async reload() { await act(async () => { void view.load(true); }); },
+    async settle(action: () => void) { await act(async () => action()); },
     sidebar(workspace: Workspace) {
       const noop = () => {};
       return renderToStaticMarkup(createElement(RepositorySidebar, {

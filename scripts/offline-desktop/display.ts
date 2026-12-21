@@ -35,7 +35,8 @@ export function offlineDisplay(target: RouteTarget, list: ListRoutes, publish: (
       // A previously verified pairing is only a display identity during the gap.
       // It must never make Settings connected or enable a write.
       publish({ ...view, connected: false, workReady: false, presence: presence
-        ? { ...presence, daemonConnected: false, readOnly: true } : null });
+        ? { ...presence, daemonConnected: false, readOnly: true }
+        : account && computer ? { ...view.presence!, daemonConnected: false, readOnly: true } : null });
       return;
     }
     if (!online) {
