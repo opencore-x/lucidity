@@ -250,7 +250,9 @@ export interface Requests extends ChatRequests, TaskRequests, NotesRequests, Com
   automationChatStop: { input: { scope: string; id: string }; output: void };
   prepareChatAttachment: { input: { workspaceId: string; requestId: string; attachment: import('@lucidity/shared').ChatAttachment }; output: string };
   loadChatImage: { input: Requests['prepareChatAttachment']['input']; output: import('./chatImageDownload.js').ChatImageDownload };
-  saveChatAttachment: { input: { workspaceId: string; requestId: string; attachment: import('@lucidity/shared').ChatAttachment }; output: void };
+  saveChatAttachment: { input: Requests['prepareChatAttachment']['input']; output: boolean };
+  revealChatAttachment: { input: Requests['prepareChatAttachment']['input']; output: boolean };
+  copyChatImage: { input: Requests['prepareChatAttachment']['input']; output: void };
   readChatAttachment: { input: { workspaceId: string; command: import('@lucidity/shared').AttachmentReadCommand }; output: import('@lucidity/shared').AttachmentReadResult };
   addRepositoryFolders: { input: void; output: { id: string; path: string }[] | null };
   repositoryFolderScan: { input: void; output: RepositoryFolderScan | null };
@@ -372,6 +374,7 @@ export interface Requests extends ChatRequests, TaskRequests, NotesRequests, Com
   };
   pastedText: { input: { workspaceId: string; requestId: string; index: number; offset?: number; limit?: number }; output: { text: string; nextOffset?: number } };
   messageImage: { input: { workspaceId: string; requestId: string; steeringId?: string; index: number }; output: string };
+  exportMessageImage: { input: Requests['messageImage']['input'] & { action: 'save' | 'copy' }; output: boolean };
   send: { input: { workspaceId: string; text: string; fastMode?: FastChoice; replyTo?: ConversationSource; images?: HarnessImage[]; files?: HarnessFile[]; uploadedFiles?: import('./documentTypes.js').UploadedDocument[] }; output: Snapshot };
   steer: { input: { workspaceId: string; text: string; fastMode?: FastChoice; images?: HarnessImage[]; files?: HarnessFile[]; uploadedFiles?: import('./documentTypes.js').UploadedDocument[]; queueIfUnavailable?: boolean }; output: Snapshot };
   stop: { input: { workspaceId: string }; output: Snapshot };
