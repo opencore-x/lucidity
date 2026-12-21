@@ -2029,6 +2029,35 @@ test('a paired computer change cancels Code gap repair and old callbacks', async
 });
 
 for (const workerId of [undefined, '01900000-0000-7000-8000-000000000099']) {
+  test(`cold mobile ${workerId ? 'worker' : 'Main'} recovery rebinds after returning to its computer`, async t => {
+    const { client, socket } = await makeClient();
+    t.after(() => client.close());
+    socket().open();
+    const original = client.getComputerPresence()!;
+    const scope = { computerId: 'c1', repoId: 'repo', workerId, mode: workerId ? 'worktree' as const : 'in-place' as const };
+    const older: string[] = [], fresh: string[] = [], history: unknown[] = [];
+    client.subscribeCodeHistory(value => history.push(value));
+    client.pull(turnId, 1, { ...NOOP, onDelta: value => older.push(value) }, { ...scope, current: () => true });
+    socket().message({ ...original, computer: { ...original.computer, id: 'replacement' } });
+    socket().message(outOfOrderDeltas[3]);
+    socket().message(original);
+    socket().message({ type: 'accepted', requestId: turnId, seq: 2,
+      scope: { kind: 'code', repoId: 'wrong', mode: scope.mode } });
+    const pulls = () => socket().sent.map(line => JSON.parse(line)).filter(frame => frame.kind === 'pull');
+    const callbacks = { ...NOOP, onDelta: (value: string) => fresh.push(value) };
+    client.pull(turnId, 1, callbacks, { ...scope, repoId: 'wrong', current: () => true });
+    client.pull(turnId, 1, callbacks, { ...scope, current: () => false });
+    assert.equal(pulls().length, 1);
+    assert.equal(client.hasSubscription(turnId), false);
+    assert.deepEqual(history, []);
+    client.pull(turnId, 1, callbacks, { ...scope, current: () => true });
+    assert.deepEqual(pulls().map(frame => [frame.targetId, frame.sinceSeq]), [[turnId, 1], [turnId, 1]]);
+    socket().message(outOfOrderDeltas[3]);
+    assert.deepEqual(older, []);
+    assert.deepEqual(fresh, ['B']);
+    assert.equal(socket().sent.some(line => JSON.parse(line).kind === 'code'), false);
+  });
+
   test(`cold mobile ${workerId ? 'worker' : 'Main'} recovery routes a gap to its history`, async t => {
     const { client, socket } = await makeClient();
     t.after(() => client.close());
