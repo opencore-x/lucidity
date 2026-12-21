@@ -1031,7 +1031,7 @@ export function ChatSurface({
   emptyTip?: string;
   /** Required unless `readOnly` — there's no composer to place it in. */
   placeholder?: string;
-  onSubmit?: (text: string, images?: ComposerImage[], later?: string, reply?: CodeReplyDraft) => void | false;
+  onSubmit?: (text: string, images?: ComposerImage[], later?: string, reply?: CodeReplyDraft) => void | false | Promise<void | false>;
   /** Send a queued message to the running turn instead of starting a later turn. */
   onSteer?: (text: string) => Promise<void>;
   onSteerQueued?: (lucidId: string) => Promise<void>;

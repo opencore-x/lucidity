@@ -1,4 +1,4 @@
-import { TurnReplay } from '@lucidity/shared';
+import { TurnReplay, type CodeRequest } from '@lucidity/shared';
 import { ProviderAccountsViewSchema, type ProviderAccountsView, type ProviderAccountCommand } from '@lucidity/shared';
 import { ChatAttachmentSchema, AttachmentReadResultSchema, providerFailureFromFrame, type ProviderFailure, type ChatAttachment, type AttachmentReadCommand, type AttachmentReadResult } from '@lucidity/shared';
 import { FileUploadReceiptSchema, type FileUploadCommand, type FileUploadReceipt } from '@lucidity/shared';
@@ -561,11 +561,29 @@ export type ProviderSwitchFields = {
   handoff?: import('@lucidity/shared').ProviderHandoff;
 };
 
+export function makeMobileCodeRequest(input: {
+  id: string; repoId: string; prompt: string; resume?: string; mode?: WorkspaceMode;
+  expectedBranch?: string; images?: Parameters<typeof attachmentPayload>[0]; workerId?: string;
+  afterRequestId?: string; switchTo?: ProviderSwitchFields;
+  reply?: import('./codeMessageReply').CodeReplyDraft; revision?: string;
+}): CodeRequest {
+  return {
+    id: input.id, stream: true, kind: 'code', repoId: input.repoId, prompt: input.prompt,
+    resume: input.resume, mode: input.mode, expectedBranch: input.expectedBranch,
+    ...attachmentPayload(input.images), workerId: input.workerId, queue: true,
+    afterRequestId: input.afterRequestId, ...input.switchTo,
+    ...(input.reply?.source ? { replyTo: input.reply.source } : {}),
+    expectedConversationRevision: input.reply?.scope.revision ?? input.revision,
+  };
+}
+
 export class LucidRoomClient {
   private computerPresence: ComputerPresence | null = null;
   private controlWaiters = new Set<(error?: Error) => void>();
   private workspaceListeners = new Set<(snapshot: WorkspaceUpdateSnapshot, computerId: string) => void>();
   private turnScopes = new Map<string, TurnScope>();
+  // Stream frames carry only the request ID. Remember its computer across a pairing change.
+  private readonly codeComputers = new Map<string, string>();
   private codeHistoryListeners = new Set<(scope: TurnScope) => void>();
   subscribeCodeHistory(listener: (scope: TurnScope) => void): () => void {
     this.codeHistoryListeners.add(listener);
@@ -618,6 +636,11 @@ export class LucidRoomClient {
   private readonly seenSeq = new Map<string, number>();
   private readonly codeReplays = new Map<string, TurnReplay<HarnessStreamEvent | null>>();
   private lastComputerId?: string;
+  private computerEpoch = 0;
+
+  codeDeliveryScope() {
+    return { connection: this.connectEpoch, computer: this.computerEpoch, ready: this.status === 'open' && this.daemonConnected };
+  }
   private readonly timers = new Map<string, ReturnType<typeof setTimeout>>();
   // Payloads kept so a request that lands while the daemon is mid-reconnect (room
   // replies with a retryable error) can auto-resend ONCE — self-healing.
@@ -1198,25 +1221,17 @@ export class LucidRoomClient {
       queueMicrotask(() => cb.onError('Reconnect the original workspace or update Lucidity to send this reply. Your reference is kept.'));
       return id ?? uuidv7();
     }
-    return this.enqueue(
-      {
-        kind: 'code',
-        ...(reply ? { replyTo: reply.source, expectedConversationRevision: reply.scope.revision } : {}),
-        repoId,
-        prompt,
-        resume,
-        mode,
-        expectedBranch,
-        ...attachmentPayload(images),
-        workerId,
-        queue: true,
-        afterRequestId,
-        ...switchTo,
-      },
-      cb,
-      CODE_FIRST_TOKEN_TIMEOUT,
-      id
-    );
+    return this.sendCodeRequest(makeMobileCodeRequest({
+      id: id ?? uuidv7(), repoId, prompt, resume, mode, expectedBranch, images, workerId, afterRequestId, switchTo, reply,
+    }), cb);
+  }
+
+  sendCodeRequest(request: CodeRequest, cb: AskCallbacks): string {
+    if (this.foreignCodeTurn(request.id)) {
+      queueMicrotask(() => cb.onError('This message belongs to another computer.', undefined, 'unsent'));
+      return request.id;
+    }
+    return this.enqueue(request, cb, CODE_FIRST_TOKEN_TIMEOUT, request.id);
   }
 
   /** Clone a repo from a git URL (#78). Streams progress via `onDelta`; `onCloneResult`
@@ -1427,6 +1442,7 @@ export class LucidRoomClient {
   workspaces(command: import('@lucidity/shared').WorkspaceCommand): Promise<import('@lucidity/shared').WorkspaceSnapshot> {
     const modelRequestFailure = command.action === 'model-settings' ? 'Couldn’t load conversation model settings.'
       : command.action === 'save-model-settings' ? 'Couldn’t confirm your model settings were saved. Reopen the picker to check.'
+      : command.action === 'delivery-status' ? 'Could not read the saved delivery receipt. Reconnect and retry.'
       : undefined;
     return new Promise((resolve, reject) => {
       this.enqueue({ kind: 'workspaces', command }, {
@@ -1656,7 +1672,7 @@ export class LucidRoomClient {
       if (this.codeReplays.has(id)) {
         this.finish(id);
         cb.onInterrupted?.('Connection closed. Your draft is kept.');
-      }
+      } else this.failModelRequest(id, cb);
     }
     this.clearAllTimers();
     if (this.reconnectTimer) {
@@ -1683,6 +1699,11 @@ export class LucidRoomClient {
     }
     const stale = this.ws;
     this.ws = null;
+    this.daemonConnected = false;
+    for (const [id, replay] of this.codeReplays) {
+      this.pulling.delete(id);
+      replay.pause();
+    }
     if (stale) {
       stale.onopen = null;
       stale.onmessage = null;
@@ -1779,6 +1800,7 @@ export class LucidRoomClient {
       if (parsed.success) {
         const computerId = parsed.data.computer?.id;
         if (computerId && this.lastComputerId && this.lastComputerId !== computerId) {
+          this.computerEpoch++;
           this.turnScopes.clear();
           this.seenSeq.clear();
           for (const id of this.codeReplays.keys()) {
@@ -1877,6 +1899,7 @@ export class LucidRoomClient {
 
     // Structured project output belongs to its durable request, never passive chat.
     if (['project-plan', 'day-plan'].includes(String(msg.purpose)) && typeof msg.requestId === 'string' && !this.pending.has(msg.requestId)) return;
+    if (typeof msg.requestId === 'string' && this.foreignCodeTurn(msg.requestId)) return;
 
     const seq = typeof msg.seq === 'number' && Number.isSafeInteger(msg.seq) && msg.seq > 0 ? msg.seq : undefined;
     if (msg.seq !== undefined && seq === undefined) return;
@@ -1909,6 +1932,7 @@ export class LucidRoomClient {
     if (ev.type === 'accepted') {
       const accepted = HarnessStreamEventSchema.safeParse(ev);
       if (accepted.success && accepted.data.type === 'accepted' && accepted.data.scope) {
+        if (accepted.data.scope.kind === 'code') this.rememberCodeComputer(ev.requestId);
         this.turnScopes.set(ev.requestId, accepted.data.scope);
         if (this.turnScopes.size > 1024) this.turnScopes.delete(this.turnScopes.keys().next().value!);
       }
@@ -2235,7 +2259,19 @@ export class LucidRoomClient {
    */
   hasSubscription(requestId: string): boolean { return this.pending.has(requestId); }
 
+  private rememberCodeComputer(id: string): void {
+    if (!this.lastComputerId || this.codeComputers.has(id)) return;
+    this.codeComputers.set(id, this.lastComputerId);
+    if (this.codeComputers.size > 1024) this.codeComputers.delete(this.codeComputers.keys().next().value!);
+  }
+
+  private foreignCodeTurn(id: string): boolean {
+    const computer = this.codeComputers.get(id);
+    return computer !== undefined && computer !== this.lastComputerId;
+  }
+
   private watchCode(id: string, sinceSeq: number): TurnReplay<HarnessStreamEvent | null> {
+    this.rememberCodeComputer(id);
     const replay = new TurnReplay<HarnessStreamEvent | null>(sinceSeq, {
       deliver: frame => {
         const seq = replay.seq;
@@ -2266,6 +2302,10 @@ export class LucidRoomClient {
   }
 
   pull(targetId: string, sinceSeq: number, cb: AskCallbacks, code = false): void {
+    if (this.foreignCodeTurn(targetId)) {
+      cb.onInterrupted?.('This reply belongs to another computer. Check the original conversation.');
+      return;
+    }
     if (targetId && (code || this.codeReplays.has(targetId))) {
       if (!this.pending.has(targetId)) {
         this.pending.set(targetId, cb);

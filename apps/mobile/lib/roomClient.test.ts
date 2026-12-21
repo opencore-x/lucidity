@@ -7,6 +7,7 @@ import test, { type TestContext } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   LucidRoomClient,
+  makeMobileCodeRequest,
   collapseHeartbeats,
   type AskCallbacks,
   type RoomDiagEvent,
@@ -17,6 +18,10 @@ import {
 } from './roomClient';
 import { preparePlanningComputer, thinkAboutDay } from './day-plan-thinking';
 import type { FlightRecorderStore } from './flightRecorder';
+import { CodeRequestSchema } from '@lucidity/shared';
+import { createHash } from 'node:crypto';
+import { recoverOrSendCode } from './savedCodeDelivery';
+import type { OutboxItem } from './outbox';
 import { outOfOrderDeltas, turnId } from '../../../packages/shared/test/codeReplayCases';
 import { checkoutMessages, loadWorkspaceHistory } from './checkoutHistory';
 
@@ -2003,15 +2008,68 @@ test('a paired computer change cancels Code gap repair and old callbacks', async
   t.after(() => client.close());
   t.mock.timers.enable({ apis: ['setTimeout', 'Date'] });
   socket().open();
-  const text: string[] = [];
+  const text: string[] = [], history: unknown[] = [];
+  client.subscribeCodeHistory(scope => history.push(scope));
   client.code('repo', 'Fixture', { ...NOOP, onDelta: value => text.push(value) },
     undefined, 'in-place', undefined, undefined, undefined, undefined, undefined, turnId);
   socket().message(outOfOrderDeltas[0]);
   socket().message(outOfOrderDeltas[1]);
   const before = client.getComputerPresence()!;
   socket().message({ ...before, computer: { ...before.computer, id: 'replacement' } });
+  socket().message({ type: 'accepted', requestId: turnId, seq: 2, scope: { kind: 'code', repoId: 'repo', mode: 'in-place' } });
   socket().message(outOfOrderDeltas[3]);
+  socket().message({ type: 'done', requestId: turnId, seq: 4, text: 'Finished' });
+  client.pull(turnId, 1, { ...NOOP, onDelta: value => text.push(value) }, true);
   t.mock.timers.tick(15_000);
   assert.deepEqual(text, ['A']);
+  assert.deepEqual(history, []);
   assert.equal(socket().sent.map(line => JSON.parse(line)).filter(frame => frame.kind === 'pull').length, 1);
+});
+
+
+test('saved mobile Code resolves a lost acknowledgement before any identical resend', async t => {
+  const { client, socket } = await makeClient();
+  t.after(() => client.close());
+  socket().open();
+  let item: OutboxItem = { id: turnId, key: 'code:repo', computerId: 'c1', text: 'Original', createdAt: 0, revision: '6' };
+  const make = (text: string) => makeMobileCodeRequest({ id: item.id, repoId: 'repo', prompt: text, mode: 'in-place', revision: '6' });
+  let active = true, recoveries = 0;
+  const host = {
+    assertCurrent() { if (!active) throw new Error('Scope changed'); },
+    async save(wire: ReturnType<typeof make>) { item = { ...item, sent: { wire } }; },
+    async receipt(wire: ReturnType<typeof make>) {
+      return (await client.workspaces({ action: 'delivery-status', checkout: true, repoId: wire.repoId, requestId: wire.id })).delivery;
+    },
+    send(wire: ReturnType<typeof make>) { client.sendCodeRequest(wire, NOOP); },
+    recover() { recoveries++; },
+  };
+  const frames = () => socket().sent.map(line => JSON.parse(line));
+  const codeFrames = () => frames().filter(frame => frame.kind === 'code');
+  const reply = (state: 'accepted' | 'missing', revision = '6') => {
+    const requestId = frames().at(-1)!.id;
+    assert.equal(frames().at(-1)!.command.requestId, turnId);
+    socket().message({ kind: 'workspaces', requestId, snapshot: {
+      workers: [], delivery: { requestId: turnId, state, revision, ...(state === 'accepted'
+        ? { requestDigest: createHash('sha256').update(JSON.stringify(CodeRequestSchema.parse(item.sent!.wire))).digest('hex') }
+        : {}) },
+    } });
+  };
+
+  await recoverOrSendCode(item, make('Original'), '6', host);
+  assert.equal(codeFrames().length, 1);
+  const acknowledged = recoverOrSendCode(item, make('Changed draft'), '6', host);
+  reply('accepted'); await acknowledged;
+  assert.equal(recoveries, 1);
+  assert.equal(codeFrames().length, 1);
+
+  const changed = assert.rejects(recoverOrSendCode(item, make('Changed draft'), '6', host), /safely confirm/);
+  reply('missing', '7'); await changed;
+  const stale = assert.rejects(recoverOrSendCode(item, make('Changed draft'), '6', host), /Scope changed/);
+  active = false; reply('missing'); await stale;
+  assert.equal(codeFrames().length, 1);
+
+  active = true;
+  const retry = recoverOrSendCode(item, make('Changed draft'), '6', host);
+  reply('missing'); await retry;
+  assert.deepEqual(codeFrames(), [codeFrames()[0], codeFrames()[0]]);
 });
