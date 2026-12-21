@@ -1,6 +1,6 @@
 import { AccountRoutes, type ExclusiveAccount, type RouteTarget } from './exclusiveAccount.js';
 import { messageReplyNotice, type MessageReplyAvailability } from './messageReplyAvailability.js';
-import { createCodeTurnTrace, isOrdinaryCodeTraceRequest, HarnessRequestSchema, AttachmentReadCommandSchema, AttachmentReadResultSchema, type AttachmentReadCommand, type AttachmentReadResult, type FileUploadCommand, type FileUploadReceipt, WORKTREE_UNAVAILABLE_CODE } from '@lucidity/shared';
+import { codeReceiptDecision, unconfirmedCodeError, createCodeTurnTrace, isOrdinaryCodeTraceRequest, HarnessRequestSchema, AttachmentReadCommandSchema, AttachmentReadResultSchema, type AttachmentReadCommand, type AttachmentReadResult, type FileUploadCommand, type FileUploadReceipt, WORKTREE_UNAVAILABLE_CODE } from '@lucidity/shared';
 import { computerIssue } from './workbenchNotices.js';
 import { confirmedOrder, movableOrder, sameOrder, validateMove } from './queueOrder.js';
 import { settleLostReply } from './lostReply.js';
@@ -801,16 +801,19 @@ export class RemoteWorkbench {
         const saved = await this.command({ action: 'delivery-status', ...this.scope(entry), requestId: id });
         if (!current() || !this.ready || connection !== this.attachmentReconnect) return;
         const receipt = saved.delivery;
-        if (!receipt || receipt.requestId !== id) throw new Error('Missing delivery status');
-        if (receipt.state === 'accepted') {
+        const digest = item.request.recoveryOf
+          ? createHash('sha256').update(JSON.stringify(CodeRequestSchema.parse(item.request))).digest('hex') : undefined;
+        const decision = codeReceiptDecision(receipt, id, item.revision, digest);
+        if (!receipt || decision === 'invalid') throw new Error('Missing delivery status');
+        if (decision === 'conflict') {
+          this.failDelivery(item, receipt.requestDigest
+            ? 'This conversation continued with a different message. Your saved message is kept.'
+            : 'Your computer could not verify this saved message. Update Lucidity and try again.');
+          return;
+        }
+        if (decision === 'accepted' || decision === 'accepted-previous-revision') {
           if (lookup !== undefined) this.codeTrace.emit(id, 'delivery_status_accepted', undefined, lookup);
-          if (item.request.recoveryOf && receipt.requestDigest !== createHash('sha256').update(JSON.stringify(CodeRequestSchema.parse(item.request))).digest('hex')) {
-            this.failDelivery(item, receipt.requestDigest
-              ? 'This conversation continued with a different message. Your saved message is kept.'
-              : 'Your computer could not verify this saved message. Update Lucidity and try again.');
-            return;
-          }
-          if (receipt.revision !== item.revision) {
+          if (decision === 'accepted-previous-revision') {
             entry.runs.delete(id); this.runOwners.delete(id);
             this.connection.client?.unwatchTurn(id); this.watches.delete(id);
           }
@@ -818,8 +821,8 @@ export class RemoteWorkbench {
         }
         if (lookup !== undefined && receipt.state === 'missing')
           this.codeTrace.emit(id, 'delivery_status_missing', undefined, lookup);
-        if (receipt.state !== 'missing') { this.failDelivery(item, 'This message needs attention on your computer before it can continue.'); return; }
-        if (receipt.revision !== item.revision) { this.failDelivery(item, 'This conversation changed before the message arrived. Open the current conversation to continue.'); return; }
+        if (decision === 'unavailable') { this.failDelivery(item, 'This message needs attention on your computer before it can continue.'); return; }
+        if (decision === 'changed') { this.failDelivery(item, 'This conversation changed before the message arrived. Open the current conversation to continue.'); return; }
       }
       if (!this.ready) return;
       if (this.connection.view.presence?.readOnly !== false) {
@@ -1536,7 +1539,7 @@ export class RemoteWorkbench {
       else if (frame.type === 'error') {
         // A pull can race initial delivery. Missing output is not a rejection of the saved message.
         if (frame.message === 'This turn is no longer available to resume.' ||
-            ['computer_offline', 'computer_update_required', 'daemon_updating'].includes(String(frame.code)) ||
+            unconfirmedCodeError(typeof frame.code === 'string' ? frame.code : undefined) === 'waiting' ||
             frame.message === 'This device is observing. Choose Use here before controlling AI work.') { this.scheduleDelivery(this.deliveries.get(id)!); return; }
         this.failDelivery(this.deliveries.get(id)!, String(frame.message ?? 'Could not send this message.'));
         return;
