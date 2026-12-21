@@ -1,9 +1,11 @@
 import * as React from 'react';
-import { ActivityIndicator, Image, Modal, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { ActivityIndicator, Pressable, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { Download, Share2, X } from 'lucide-react-native';
+import { GestureHandlerRootView } from 'react-native-gesture-handler';
+import { ChevronLeft, ChevronRight, Download, Share2, X } from 'lucide-react-native';
 import type { ChatAttachment } from '@lucidity/shared';
 import { useAttachmentAction, type AttachmentScope } from './chat-attachment-actions';
+import { ZoomableChatImage } from './zoomable-chat-image';
 
 export function AttachmentAction({ action, name, color, disabled, onPress, compact = false }: {
   action: 'save' | 'share';
@@ -24,12 +26,48 @@ export function AttachmentAction({ action, name, color, disabled, onPress, compa
   );
 }
 
-export function ChatAttachmentImage({ attachment, scope, close }: {
+export function ChatAttachmentImage({ imageKey, attachment, scope, close, index, count, move }: {
+  imageKey: string;
   attachment: ChatAttachment;
   scope: AttachmentScope;
   close: () => void;
+  index: number;
+  count: number;
+  move: (step: -1 | 1) => void;
 }) {
   const safe = useSafeAreaInsets();
+  return (
+    <GestureHandlerRootView accessibilityViewIsModal style={[styles.viewer, { paddingTop: safe.top, paddingBottom: safe.bottom,
+      paddingLeft: safe.left, paddingRight: safe.right }]}>
+      <View style={styles.bar}>
+        <Text numberOfLines={1} style={styles.title}>{attachment.name}</Text>
+        <Pressable accessibilityRole="button" accessibilityLabel="Close image" onPress={close} style={styles.action}>
+          <X color="white" size={24} />
+        </Pressable>
+      </View>
+      <ImageContent key={imageKey} attachment={attachment} scope={scope} move={move} />
+      {count > 1 && <View style={[styles.bar, styles.actions]}>
+        <Pressable accessibilityRole="button" accessibilityLabel="Previous image" disabled={index === 0}
+          onPress={() => move(-1)} style={[styles.action, index === 0 && styles.disabled]}>
+          <ChevronLeft color="white" size={24} />
+        </Pressable>
+        <Text accessibilityLiveRegion="polite" accessibilityLabel={`Image ${index + 1} of ${count}`} style={styles.white}>
+          {index + 1} of {count}
+        </Text>
+        <Pressable accessibilityRole="button" accessibilityLabel="Next image" disabled={index === count - 1}
+          onPress={() => move(1)} style={[styles.action, index === count - 1 && styles.disabled]}>
+          <ChevronRight color="white" size={24} />
+        </Pressable>
+      </View>}
+    </GestureHandlerRootView>
+  );
+}
+
+function ImageContent({ attachment, scope, move }: {
+  attachment: ChatAttachment;
+  scope: AttachmentScope;
+  move: (step: -1 | 1) => void;
+}) {
   const { busy, error, run } = useAttachmentAction(attachment, scope);
   const [uri, setUri] = React.useState<string>();
   const visible = React.useRef(false);
@@ -47,37 +85,24 @@ export function ChatAttachmentImage({ attachment, scope, close }: {
   }, [load]);
   const thumbnail = attachment.preview && `data:image/jpeg;base64,${attachment.preview.dataBase64}`;
   return (
-    <Modal visible animationType="fade" onRequestClose={close}>
-      <View accessibilityViewIsModal style={[styles.viewer, { paddingTop: safe.top, paddingBottom: safe.bottom,
-        paddingLeft: safe.left, paddingRight: safe.right }]}>
-        <View style={styles.bar}>
-          <Text numberOfLines={1} style={styles.title}>{attachment.name}</Text>
-          <Pressable accessibilityRole="button" accessibilityLabel="Close image" onPress={close} style={styles.action}>
-            <X color="white" size={24} />
+    <>
+      <View style={styles.imageArea}>
+        <ZoomableChatImage uri={uri ?? thumbnail} name={attachment.name} move={move} />
+        {!uri && !error ? <View pointerEvents="none" style={styles.loading}>
+          <ActivityIndicator color="white" />
+        </View> : null}
+        {error ? <View style={styles.problem}>
+          <Text accessibilityRole="alert" style={styles.white}>{error}</Text>
+          <Pressable accessibilityRole="button" onPress={load} style={styles.action}>
+            <Text style={styles.white}>Retry</Text>
           </Pressable>
-        </View>
-        <View style={styles.imageArea}>
-          <ScrollView style={styles.fill} contentContainerStyle={styles.fill}
-            minimumZoomScale={1} maximumZoomScale={4} centerContent>
-            {uri || thumbnail ? <Image accessibilityLabel={attachment.name}
-              source={{ uri: uri ?? thumbnail }} resizeMode="contain" style={styles.image} /> : null}
-          </ScrollView>
-          {!uri && !error ? <View pointerEvents="none" style={styles.loading}>
-            <ActivityIndicator color="white" />
-          </View> : null}
-          {error ? <View style={styles.problem}>
-            <Text accessibilityRole="alert" style={styles.white}>{error}</Text>
-            <Pressable accessibilityRole="button" onPress={load} style={styles.action}>
-              <Text style={styles.white}>Retry</Text>
-            </Pressable>
-          </View> : null}
-        </View>
-        <View style={[styles.bar, styles.actions]}>
-          <AttachmentAction action="save" name={attachment.name} color="white" disabled={!!busy} onPress={() => void run('save')} />
-          <AttachmentAction action="share" name={attachment.name} color="white" disabled={!!busy} onPress={() => void run('share')} />
-        </View>
+        </View> : null}
       </View>
-    </Modal>
+      <View style={[styles.bar, styles.actions]}>
+        <AttachmentAction action="save" name={attachment.name} color="white" disabled={!!busy} onPress={() => void run('save')} />
+        <AttachmentAction action="share" name={attachment.name} color="white" disabled={!!busy} onPress={() => void run('share')} />
+      </View>
+    </>
   );
 }
 
@@ -88,8 +113,6 @@ const styles = StyleSheet.create({
   action: { minWidth: 44, minHeight: 44, padding: 4, gap: 3, alignItems: 'center', justifyContent: 'center' },
   disabled: { opacity: 0.45 },
   actions: { justifyContent: 'center', gap: 20 },
-  fill: { flex: 1 },
-  image: { width: '100%', height: '100%' },
   imageArea: { flex: 1, justifyContent: 'center' },
   loading: { ...StyleSheet.absoluteFill, justifyContent: 'center', alignItems: 'center' },
   problem: { paddingHorizontal: 16, paddingTop: 8, alignItems: 'center', backgroundColor: '#252525' },

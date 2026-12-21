@@ -8,6 +8,7 @@ import { act, create, type ReactTestRenderer } from 'react-test-renderer';
 import ts from 'typescript';
 import type { ChatAttachment } from '@lucidity/shared';
 import type { ChatAttachments } from '../components/code/chat-attachments';
+import { clampImageOffset, imageSwipeStep } from './codeImageGestures';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -59,6 +60,7 @@ async function fixture(t: TestContext, attachments: ChatAttachment[]) {
   const computerStore = Object.assign((select: (state: typeof pairing) => unknown) => select(pairing), { getState: () => pairing });
   const draftStore = Object.assign((select: (state: { account: string }) => unknown) => select(pairing), { getState: () => pairing });
   const cachedChatAttachment = async (attachment: ChatAttachment) => {
+    if (attachment.deleted) return;
     if (cached.has(attachment.id)) return cached.get(attachment.id);
     originals.push(attachment.id);
     return new Promise<string>(resolve => requests.set(attachment.id, uri => {
@@ -101,6 +103,8 @@ async function fixture(t: TestContext, attachments: ChatAttachment[]) {
   return {
     originals, shares, files, alerts, button, press,
     viewer: () => tree.root.findAll(node => String(node.type) === 'Modal'),
+    preview: () => tree.root.findAll(node => String(node.type) === 'ZoomableChatImage')[0]!,
+    position: (label: string) => tree.root.findAllByProps({ accessibilityLabel: label }).length,
     finish: (id: string) => act(async () => requests.get(id)?.(`file:///cache/${id}.png`)),
     switchComputer: async () => act(async () => {
       pairing = { ...pairing, presence: { computer: { id: 'computer-b' } } };
@@ -108,6 +112,10 @@ async function fixture(t: TestContext, attachments: ChatAttachment[]) {
     }),
     update: (next: ChatAttachment[]) => act(async () => {
       props = { ...props, attachments: next };
+      tree.update(<Cards {...props} />);
+    }),
+    switchMessage: () => act(async () => {
+      props = { ...props, messageId: 'message-b' };
       tree.update(<Cards {...props} />);
     }),
     holdFolder: () => {
@@ -154,4 +162,43 @@ test('closing a viewer or revoking its receipt discards its outstanding image re
   await f.press('Open first.png');
   await f.update([{ ...first, deleted: true }]);
   assert.equal(f.viewer().length, 0);
+});
+
+test('buttons and swipe steps navigate only current-message images on demand', async t => {
+  const f = await fixture(t, [
+    image('first'), { ...image('video'), mediaType: 'video/mp4' }, { ...image('deleted'), deleted: true }, image('second'),
+  ]);
+  assert.deepEqual(f.originals, []);
+  await f.press('Open first.png');
+  assert.equal(f.position('Image 1 of 2'), 1);
+  assert.equal(f.button('Previous image').props.disabled, true);
+  assert.deepEqual(f.originals, ['first']);
+  const firstMove = f.preview().props.move;
+  await act(async () => firstMove(imageSwipeStep(-100, 10, 1, false)));
+  assert.equal(f.position('Image 2 of 2'), 1);
+  assert.equal(f.button('Next image').props.disabled, true);
+  assert.deepEqual(f.originals, ['first', 'second']);
+  await f.finish('second');
+  await f.finish('first');
+  assert.equal(f.preview().props.uri, 'file:///cache/second.png');
+  await f.press('Previous image');
+  assert.equal(f.preview().props.uri, 'file:///cache/first.png');
+  await f.press('Next image');
+  assert.equal(f.position('Image 2 of 2'), 1);
+  assert.deepEqual(f.originals, ['first', 'second']);
+  await f.switchMessage();
+  assert.equal(f.viewer().length, 0);
+});
+
+test('vertical swipes, short drags and zoomed pans do not navigate', () => {
+  assert.equal(imageSwipeStep(-100, 10, 1, false), 1);
+  assert.equal(imageSwipeStep(100, -10, 1, false), -1);
+  assert.equal(imageSwipeStep(40, 0, 1, false), 0);
+  assert.equal(imageSwipeStep(-100, 140, 1, false), 0);
+  assert.equal(imageSwipeStep(-100, 10, 2, false), 0);
+  assert.equal(imageSwipeStep(-100, 10, 1, true), 0);
+  const viewport = { width: 300, height: 500 };
+  const wide = { width: 1000, height: 500 };
+  assert.deepEqual(clampImageOffset({ x: 500, y: -500 }, 3, viewport, wide), { x: 300, y: 0 });
+  assert.deepEqual(clampImageOffset({ x: 100, y: -100 }, 1, viewport, wide), { x: 0, y: 0 });
 });
