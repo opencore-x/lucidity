@@ -5,6 +5,13 @@ type Segment = Page & { before?: string };
 
 /** Raw pages evicted after the client materialized this cursor range. */
 export type HistoryRetainedRange = { before: string; nextBefore?: string };
+/** The first unverified cursor and the runs connected to the newest page. */
+export type HistoryPageBoundary = {
+  before: string;
+  connected: ReadonlySet<string>;
+  following: ReadonlySet<string>;
+};
+
 type Entry = {
   head: WorkspaceSnapshot;
   segments: Segment[];
@@ -17,6 +24,7 @@ type Entry = {
   active: () => boolean;
   pending?: Promise<void>;
   failed?: string;
+  boundary?: HistoryPageBoundary;
 };
 
 export type HistoryPageStatus = 'end' | 'ready' | 'loading' | 'error';
@@ -68,6 +76,10 @@ export class HistoryPages {
     }
     this.touch(key, entry);
     this.publish(key, entry, { runs: head.runs ?? [], nextBefore: head.nextBefore });
+  }
+
+  boundary(key: string): HistoryPageBoundary | undefined {
+    return this.entries.get(key)?.boundary;
   }
 
   status(key: string): HistoryPageStatus {
@@ -167,6 +179,19 @@ export class HistoryPages {
     const snapshot = { ...entry.head, runs: [...ordered.values()], nextBefore: cursor };
     const retained = links.some(link => !link.segment) ? entry.retained : undefined;
     if (entry.apply(snapshot, retained) === false) { this.clear(key); return; }
+
+    if (cursor) {
+      const connected = new Set(ordered.keys());
+      const runs = snapshot.runs;
+      const start = runs.findIndex(run => run.requestId === cursor);
+      // The cursor turn can be hidden in a retained range. The nearest raw
+      // page still provides candidates on the newer side of that boundary.
+      const oldestRaw = [...links].reverse().find(link => link.segment)?.page.runs ?? entry.head.runs ?? [];
+      const following = start >= 0 ? runs.slice(start) : oldestRaw;
+      entry.boundary = { before: cursor, connected, following: new Set(following.map(run => run.requestId)) };
+    } else {
+      entry.boundary = undefined;
+    }
 
     const connected = [...new Set(links.flatMap(link => link.segment ? [link.segment] : []))];
     if (connected.length > this.maxSegments - 1) {

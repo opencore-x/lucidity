@@ -8,6 +8,8 @@ import { HistoryReads } from '../lib/historyReads';
 import { HistoryPages } from '@lucidity/shared';
 import { checkoutMessages } from '../lib/checkoutHistory';
 import { readCheckoutHead } from '../lib/checkoutMigration';
+import { historyGapRow } from '../lib/historyGap';
+import { transcriptMessages } from '../lib/chat-transcript';
 
 // Run the production callback with synthetic persistence and transport. This
 // catches wiring mistakes that pure migration/pagination tests cannot exercise.
@@ -184,4 +186,48 @@ test('late Main pages cannot repopulate a new revision or publish after switchin
   waiting.shift()!(historyPage(40, 10, undefined, '1'));
   await switched;
   assert.equal(f.refs.sessionsRef.current.repo[0].text, 'Turn 50');
+});
+
+test('a Main reconnect marks the first gap, then fills it only as each cursor is requested', async () => {
+  const f = fixture();
+  f.refs.sessionsRef.current = {};
+  f.refs.sessionIdsRef.current = {};
+  const id = (index: number) => `01900000-${index.toString(16).padStart(4, '0')}-7000-8000-000000000001`;
+  const page = (start: number, length: number, cursor?: number) => {
+    const result = historyPage(start, length, cursor === undefined ? undefined : id(cursor));
+    return { ...result, runs: result.runs.map((run, offset) => ({ ...run, requestId: id(start + offset) })) };
+  };
+  let head = page(30, 10, 30);
+  let fail = true;
+  f.client.workspaces = async command => {
+    f.commands.push(command);
+    if (command.before === id(30)) return page(20, 10, 20);
+    if (command.before === id(55)) {
+      if (fail) { fail = false; throw new Error('Archive unavailable'); }
+      return page(45, 10, 45);
+    }
+    if (command.before === id(45)) return page(35, 10, 35);
+    assert.equal(command.before, undefined);
+    return head;
+  };
+  await f.refresh('repo');
+  await f.older();
+  head = page(55, 10, 55);
+  await f.refresh('repo');
+  const key = JSON.stringify(['owner', 'mac', 'repo']);
+  const gap = () => historyGapRow(transcriptMessages(f.refs.sessionsRef.current.repo), f.refs.mainPages.boundary(key));
+  assert.equal(gap(), `${id(55)}:user`);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(f.commands.length, 3);
+  await f.older();
+  assert.equal(f.refs.mainPages.status(key), 'error');
+  assert.equal(gap(), `${id(55)}:user`);
+  await f.older();
+  assert.equal(gap(), `${id(45)}:user`);
+  assert.equal(f.commands.length, 5, 'one demand leaves the rest of the gap unread');
+  await f.older();
+  assert.equal(gap(), undefined);
+  assert.deepEqual(f.commands.map(command => command.before), [undefined, id(30), undefined, id(55), id(55), id(45)]);
+  assert.deepEqual(f.refs.sessionsRef.current.repo.filter((message: { role: string }) => message.role === 'user')
+    .map((message: { text: string }) => message.text), Array.from({ length: 45 }, (_, i) => `Turn ${20 + i}`));
 });
