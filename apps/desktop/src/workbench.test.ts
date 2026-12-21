@@ -3104,6 +3104,24 @@ for (const lookupFails of [false, true]) test(`a saved send becomes actionable a
   } finally { await f.close(); await rm(directory, { recursive: true, force: true }); }
 });
 
+test('a failed Desktop outbox write leaves the draft with the caller and sends nothing', async () => {
+  const f = await fixture(true, false, 'canonical-phone-session', false, true);
+  const store = new MemoryDeliveryStore();
+  store.put = async () => { throw new Error('fixture disk failure'); };
+  try {
+    const desktop = f.desktop('owner', undefined, undefined, store);
+    await until(() => !!desktop.current() && !desktop.current().historyLoading);
+    desktop.client.takeControl();
+    await until(() => !!desktop.current().canSend);
+    await assert.rejects(desktop.workbench.call('send', {
+      workspaceId: desktop.current().id, text: 'Preserve the draft',
+    }), /draft is kept/);
+    assert.equal(f.requests.filter(request => request.kind === 'code').length, 0);
+    assert.equal(desktop.current().messages.some(message => message.text === 'Preserve the draft'), false);
+    assert.deepEqual(await store.list(JSON.stringify(['owner', 'host-one'])), []);
+  } finally { await f.close(); }
+});
+
 test('a lost acceptance is recovered after reopening without another send', async () => {
   const f = await fixture(true, false, 'canonical-phone-session', false, true);
   const store = new MemoryDeliveryStore();

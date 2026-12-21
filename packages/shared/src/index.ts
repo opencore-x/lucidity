@@ -526,3 +526,4 @@ export * from './chatReceipts.js';
 export * from './codeTurnTrace.js';
 
 export { TurnReplay } from './turnReplay.js';
+export { codeReceiptDecision, unconfirmedCodeError } from './codeDelivery.js';
