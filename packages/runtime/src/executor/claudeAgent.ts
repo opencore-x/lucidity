@@ -483,6 +483,7 @@ export class ClaudeAgentExecutor implements AgentExecutor {
     try {
       owner.check();
       const setupStarted = performance.now();
+      if (!command) input.onProviderTiming?.('provider_setup_start');
       const options = claudeAgentOptions(input, this.options.oauthToken, this.options.configDirectory);
       const { resume: _resume, sessionId: _id, canUseTool: _approve, ...binding } = options;
       const fingerprint = sessionBindingFingerprint(binding);
@@ -505,6 +506,7 @@ export class ClaudeAgentExecutor implements AgentExecutor {
         if (!model?.supportsFastMode || status.fast_mode_disabled_reason || status.fast_mode_state !== 'on')
           throw new Error('Fast mode is unavailable for this Claude model or account. Turn Fast mode off and retry.');
       }
+      if (!command) input.onProviderTiming?.('provider_ready');
       input.onExecutionSettings?.({ stage: 'runtime-confirmed', evidence: 'authenticated-provider-query',
         settings: { provider: 'claude', model: null, effort: null,
           provenance: { provider: 'provider-response', model: 'not-reported', effort: 'not-reported' } } });
@@ -534,6 +536,7 @@ export class ClaudeAgentExecutor implements AgentExecutor {
       }
       input.onRecovery?.({ turnId: initial.uuid, inspectionDisabled: !!command });
       input.assertRoute?.();
+      if (!command) input.onProviderTiming?.('inference_dispatch');
       session.send(initial);
       ready = true;
       owner.ready();

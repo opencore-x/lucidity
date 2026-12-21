@@ -1,3 +1,5 @@
+import { isOrdinaryCodeTraceRequest } from '@lucidity/shared';
+import { daemonCodeTrace } from '../codeTurnTrace.js';
 import { AttachmentPeers } from '../attachments/peers.js';
 import { DEVICE_INSTALLATION_PROOF_HEADER, withSpokenReplyNudge } from '@lucidity/shared';
 import type { AccountUsageQuery, AccountUsageResult, ProviderAccountCommand, ProviderAccountsView } from '@lucidity/shared';
@@ -329,6 +331,7 @@ export async function dispatchRequest(
   raw: string,
   deps: DispatchDeps,
 ): Promise<void> {
+  const receivedAt = deps.recordAcceptance ? daemonCodeTrace.now() : undefined;
   let json: unknown;
   try {
     json = JSON.parse(raw);
@@ -354,6 +357,7 @@ export async function dispatchRequest(
     return;
   }
   const req = parsed.data;
+  if (receivedAt !== undefined && isOrdinaryCodeTraceRequest(req)) daemonCodeTrace.next(req.id, 'daemon_received', receivedAt);
   if (deps.recordAcceptance && req.kind === 'code' && req.scheduledTaskId) {
     deps.sendRaw({ type: 'error', requestId: req.id, message: 'Scheduled tasks must enter from the paired computer.' });
     return;
@@ -1440,7 +1444,13 @@ export function startRoomClient(opts: RoomClientOptions): RoomClientHandle {
         STREAM_EVENT_TYPES.has(rec.type) &&
         typeof rec.requestId === 'string'
       ) {
-        publishDurably(turnLogs, { ...rec, requestId: rec.requestId }, inFlight, (frame) => {
+        const requestId = rec.requestId;
+        publishDurably(turnLogs, { ...rec, requestId }, inFlight, (frame) => {
+          const saved = frame as Record<string, unknown>;
+          if (saved.type === 'delta' && typeof saved.text === 'string' && saved.text.length &&
+              daemonCodeTrace.count(requestId, 'provider_pipeline_start')) {
+            daemonCodeTrace.first(requestId, 'delta_committed');
+          }
           sendRaw(frame);
           codingActivity.receive(frame);
         });

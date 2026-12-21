@@ -1,3 +1,5 @@
+import { isOrdinaryCodeTraceRequest } from '@lucidity/shared';
+import { daemonCodeTrace } from '../codeTurnTrace.js';
 import {
   mkdirSync,
   readFileSync,
@@ -286,8 +288,9 @@ export class DurableTurnQueue {
     if (existing) {
       if (JSON.stringify(HarnessRequestSchema.parse(existing.request)) !== JSON.stringify(HarnessRequestSchema.parse(request)))
         throw new Error('Request ID already belongs to another message.');
-      for (const frame of this.deps.logs.read(request.id).frames)
-        this.deps.sendRaw(frame);
+      const frames = this.deps.logs.read(request.id).frames;
+      if (daemonCodeTrace.enabled && isOrdinaryCodeTraceRequest(request)) daemonCodeTrace.emit(request.id, 'duplicate_receipt');
+      for (const frame of frames) this.deps.sendRaw(frame);
       return;
     }
     if (this.deps.logs.read(request.id).exists) {
@@ -444,6 +447,7 @@ export class DurableTurnQueue {
                   return;
                 }
                 this.save({ ...current, state: 'running' });
+                if (daemonCodeTrace.enabled && isOrdinaryCodeTraceRequest(current.request)) daemonCodeTrace.first(id, 'queue_started');
                 this.publish(id, { type: 'queue_state', state: 'running',
                   ...(current.request.kind === 'code' ? { batch: this.batchView(turnLane(current.request)) } : {}) });
                 await this.deps.execute({

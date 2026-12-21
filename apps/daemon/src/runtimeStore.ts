@@ -1,3 +1,5 @@
+import { isOrdinaryCodeTraceRequest } from '@lucidity/shared';
+import { daemonCodeTrace } from './codeTurnTrace.js';
 // @ts-expect-error Node 22 runtime API; the repository's Node type baseline is 20.
 import { DatabaseSync } from 'node:sqlite';
 import { chmodSync, mkdirSync } from 'node:fs';
@@ -186,6 +188,8 @@ export class RuntimeStore {
 
   /** The command, attachment data and first replayable receipt are one durable operation. */
   accept(request: HarnessRequest, queuedEntry?: unknown, uploadedImages?: HarnessImage[], uploadedFiles?: FileUploadMetadata[], attachments?: ChatAttachment[], queuePosition?: number): { duplicate: boolean; frames: TurnFrame[] } {
+    const attempt = daemonCodeTrace.enabled && isOrdinaryCodeTraceRequest(request)
+      ? daemonCodeTrace.next(request.id, 'sqlite_accept_start') : undefined;
     let publish: (() => void) | undefined;
     const receipt = this.transaction(() => {
       const payload = canonical(request);
@@ -235,6 +239,7 @@ export class RuntimeStore {
       }
       return { duplicate: false, frames };
     });
+    if (attempt !== undefined) daemonCodeTrace.emit(request.id, receipt.duplicate ? 'duplicate_receipt' : 'sqlite_committed', undefined, attempt);
     publish?.();
     return receipt;
   }
