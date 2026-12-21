@@ -10,7 +10,7 @@ import { disconnectCredential } from './credentialSockets.js';
 import { createHash, randomUUID } from 'node:crypto';
 import type { Computer } from '@lucidity/shared';
 import { RoomClient, type RoomFrame } from '@lucidity/shared/room-client';
-import { ComputerPresenceSchema, describeRelayCapabilities, relayHandlesTokens } from '@lucidity/shared';
+import { CODE_TURN_TRACE_PREFIX, createCodeTurnTrace, type CodeTurnTraceRecord, ComputerPresenceSchema, describeRelayCapabilities, relayHandlesTokens } from '@lucidity/shared';
 import { uuidv7 } from 'uuidv7';
 const savedComputers = new Map<string, Computer>();
 const computers = {
@@ -36,6 +36,12 @@ const computers = {
  */
 
 const progressAlerts: { account: string; computer: string; frame: unknown }[] = [];
+const relayTraceLines: string[] = [];
+let relayTick = 0;
+const relayTrace = createCodeTurnTrace('relay', true, {
+  now: () => relayTick++,
+  write: line => relayTraceLines.push(line),
+});
 let server: ServerType;
 let port: number;
 
@@ -56,7 +62,7 @@ before(async () => {
     '/api/room',
     createRoomHandler(upgradeWebSocket, fakeAuth as never, computers, {
       async receive(account, computer, frame) { progressAlerts.push({ account, computer, frame }); },
-    }),
+    }, undefined, undefined, relayTrace),
   );
 
   port = await new Promise<number>((resolve) => {
@@ -267,6 +273,17 @@ test('automatic clients share live output and act on the first click without rec
   await waitFor(() => daemon.inbox.some(raw => JSON.parse(raw).id === code.id));
   assert.deepEqual(daemon.inbox.map(raw => JSON.parse(raw)).filter(request => request.id === code.id),
     [{ ...code, senderKind: 'human' }]);
+  const traced = relayTraceLines.map(line => JSON.parse(line.slice(CODE_TURN_TRACE_PREFIX.length)) as CodeTurnTraceRecord)
+    .filter(row => row.requestId === code.id);
+  const clock = traced[0]?.process;
+  assert.match(clock ?? '', /^relay\//);
+  assert.deepEqual(traced.map(({ stage, attempt }) => [stage, attempt]), [
+    ['relay_received', 1], ['relay_unrouted', 1], ['relay_received', 2], ['relay_forwarded', 2],
+  ]);
+  assert.ok(traced.every((row, i) => row.process === clock &&
+    (i === 0 || row.monotonicMs > traced[i - 1]!.monotonicMs)));
+  const fields = ['attempt', 'monotonicMs', 'process', 'requestId', 'stage'];
+  for (const row of traced) assert.deepEqual(Object.keys(row).sort(), fields);
 });
 
 test('desktop observes, takes control and recovers output without resending work', { timeout: 10000 }, async (t) => {
