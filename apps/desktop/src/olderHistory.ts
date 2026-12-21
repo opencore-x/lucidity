@@ -18,7 +18,7 @@ export class OlderHistory {
   }
 
   observe(key: string, head: WorkspaceSnapshot, command: WorkspaceCommand, active: () => boolean,
-    fetch: (command: WorkspaceCommand) => Promise<WorkspaceSnapshot>,
+    fetch: (command: WorkspaceCommand, signal: AbortSignal) => Promise<WorkspaceSnapshot>,
     apply: (runs: WorkspaceRun[]) => void) {
     this.pages.update(key, head, command => {
       const signal = this.view?.controller.signal;
@@ -28,7 +28,7 @@ export class OlderHistory {
         signal.addEventListener('abort', cancel, { once: true });
         void Promise.resolve().then(() => {
           if (signal.aborted) throw new Error('Conversation changed');
-          return fetch(command);
+          return fetch(command, signal);
         }).then(resolve, reject)
           .finally(() => signal.removeEventListener('abort', cancel));
       });
