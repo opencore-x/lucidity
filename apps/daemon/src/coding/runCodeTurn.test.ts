@@ -1400,6 +1400,8 @@ test('the active role follows a resumed session without adding a turn ID to its 
     };
     const first = await turn('orchestrator');
     assert.match(first.prompt, /"do it here" overrides delegation/);
+    assert.match(first.prompt, /Automatically delegate multi-step debugging or implementation/);
+    assert.match(first.prompt, /Reassess scope after each investigation step and follow-up/);
     assert.match(first.prompt, /Automatically delegate long-running jobs even when there is only one task/);
     assert.match(first.prompt, /exact revision, target, existing runner, limits and approvals/);
     assert.match(first.prompt, /run ID or log location/);
@@ -1410,18 +1412,19 @@ test('the active role follows a resumed session without adding a turn ID to its 
     assert.match(first.prompt, /taskId and projectId in send_agent_message\.context/);
     const direct = await turn('direct');
     assert.match(direct.prompt, /Direct Agent mode/);
-    assert.doesNotMatch(direct.prompt, /Delegate UI|checkpoint_worker|long-running jobs/);
+    assert.doesNotMatch(direct.prompt, /Delegate UI|checkpoint_worker|long-running jobs|multi-step debugging/);
     const again = await turn('direct');
     assert.equal(again.config, direct.config);
     assert.doesNotMatch(again.prompt, /Direct Agent mode/);
     const worker = await turn('worker');
     assert.match(worker.prompt, /Report material decisions, blockers/);
-    assert.doesNotMatch(worker.prompt, /Delegate UI|checkpoint_worker|long-running jobs/);
+    assert.doesNotMatch(worker.prompt, /Delegate UI|checkpoint_worker|long-running jobs|multi-step debugging/);
     mkdirSync(join(repo, '.lucidity'));
     writeFileSync(join(repo, '.lucidity', 'orchestration.md'), '# Local guidance');
     const restored = await turn('orchestrator');
     assert.match(restored.prompt, /Orchestrator mode/);
     assert.match(restored.prompt, /long-running jobs/);
+    assert.match(restored.prompt, /multi-step debugging/);
     assert.match(restored.prompt, /\.lucidity\/orchestration\.md/);
     assert.doesNotMatch(restored.prompt, /Working with other Lucidity agents/);
   } finally { rmSync(repo, { recursive: true, force: true }); rmSync(baseDir, { recursive: true, force: true }); }
