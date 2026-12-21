@@ -14,6 +14,7 @@ import type { HarnessResponse, WorkspaceRun } from '../../packages/shared/src/in
 import { RemoteWorkbench } from '../../apps/desktop/src/workbench.js';
 import { seedHistory } from './history.js';
 import { report, statusStage, type Mark } from './report.js';
+import type { DaemonProfile } from './profile.js';
 import { diagnoseTurn, inspectProjection, type DurableState, type Turn } from './convergence.js';
 
 type Scenario = 'baseline' | 'drop' | 'precommit' | 'precommit-overlap' | 'ack' | 'crash' | 'stale';
@@ -46,6 +47,8 @@ async function exercise(route: Route, scenario: Scenario, lanes: number, events:
   environment: { revision: string; worktreeDirty: boolean }) {
   const root = mkdtempSync(join(tmpdir(), 'code-reliability-'));
   const marks: Mark[] = [];
+  const profiling = process.env.LUCIDITY_FIXTURE_PROFILE === '1';
+  const profiles: DaemonProfile[] = [];
   const turns = new Map<string, Turn>();
   let controlTurnsPendingAtDisconnect: number | null = null;
   const mark = (id: string, stage: string) => marks.push({ id, stage, ms: now() });
@@ -142,12 +145,14 @@ async function exercise(route: Route, scenario: Scenario, lanes: number, events:
 
   function boot() {
     child = fork(childFile, [root, relay!.api], { env: {
+      LUCIDITY_FIXTURE_PROFILE: profiling ? '1' : undefined,
       PATH: process.env.PATH, HOME: root, USERPROFILE: root, TMPDIR: root,
       GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: join(root, 'empty-git-config'),
     }, stdio: ['ignore', 'ignore', 'inherit', 'ipc'] });
     exited = new Promise(resolve => child!.once('exit', () => resolve()));
-    child.on('message', (value: Mark | { armedWorkerId: string }) => {
+    child.on('message', (value: Mark | { armedWorkerId: string } | { profile: DaemonProfile }) => {
       if ('armedWorkerId' in value) armedWorkerId = value.armedWorkerId;
+      else if ('profile' in value) profiles.push(value.profile);
       else marks.push(value);
     });
   }
@@ -397,8 +402,10 @@ async function exercise(route: Route, scenario: Scenario, lanes: number, events:
         assert.deepEqual(fromObserver, fromSender, 'both clients must converge on the same canonical run');
       }
     }
+    const elapsedMs = Math.round(now() - started);
+    if (profiling) await stop();
     return report(marks, { route, scenario, lanes, seeded, sessions: seeded ? sessions : null, rounds,
-      controlTurnsPendingAtDisconnect, elapsedMs: Math.round(now() - started) });
+      controlTurnsPendingAtDisconnect, elapsedMs, ...(profiling ? { profiles } : {}) });
   } catch (error) {
     const trace = marks.map(({ id, stage, ms, originMs, process: participant }) => ({
       requestId: id,
@@ -416,7 +423,9 @@ async function exercise(route: Route, scenario: Scenario, lanes: number, events:
     } catch {
       // Preserve the fixture error if reading diagnostic snapshots or SQLite fails.
     }
+    if (profiling) await stop();
     console.error(JSON.stringify({ environment, route, scenario, lanes, events, controlTurnsPendingAtDisconnect,
+      ...(profiling ? { profiles } : {}),
       diagnostics: diagnostics ?? null, trace }));
     throw error;
   } finally {
