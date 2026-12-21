@@ -9,6 +9,9 @@ These changes are prepared but have not shipped in a public release.
 
 ### Changed
 
+- **Code / daemon:** Worker replies now lead with results and use a person's
+  name or @handle for new direct feedback when known. Routine workflow
+  instructions no longer call for a separate feedback line.
 - **Licensing / daemon packages:** Lucidity-owned code uses the Lucidity Commercial
   License. New packages omit original Lucidity source and source maps, retaining
   runtime code and third-party notices. Earlier releases keep their original

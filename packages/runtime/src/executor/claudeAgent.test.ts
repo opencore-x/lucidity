@@ -417,6 +417,7 @@ test('Claude normalizes native abort errors and timeouts while preserving other 
 });
 
 test('invalid resolved Claude authentication closes the query before the model loop starts', async () => {
+  const timing: string[] = [];
   let iterated = false;
   let closed = false;
   const fakeQuery = (() =>
@@ -440,9 +441,11 @@ test('invalid resolved Claude authentication closes the query before the model l
   await assert.rejects(
     new ClaudeAgentExecutor({ query: fakeQuery }).run({
       userPrompt: 'do not send',
+      onProviderTiming: stage => timing.push(stage),
     }),
     /subscription authentication/,
   );
+  assert.deepEqual(timing, ['provider_setup_start']);
   assert.equal(iterated, false);
   assert.equal(closed, true);
 });
@@ -930,11 +933,13 @@ test('Claude reports automatic compaction and clears it on boundary or failure s
 
 test('Claude execution confirmation uses SDK init model and leaves unreported effort unknown', async () => {
   const reports: any[] = [];
+  const timing: string[] = [];
   const fake = (() => Object.assign((async function* () {
     yield { type: 'system', subtype: 'init', session_id: 'fixture', model: 'reported-model' } as SDKMessage;
     yield { type: 'result', subtype: 'success', result: 'Done', session_id: 'fixture', total_cost_usd: 0 } as SDKMessage;
   })(), { close() {}, accountInfo: async () => ({ apiProvider: 'firstParty', tokenSource: 'claude.ai', apiKeySource: 'none' }) })) as unknown as typeof query;
-  for await (const _ of new ClaudeAgentExecutor({ query: fake }).runStream({ userPrompt: 'Do it', model: 'alias', effort: 'high', onExecutionSettings: r => reports.push(r) })) {}
+  for await (const _ of new ClaudeAgentExecutor({ query: fake }).runStream({ userPrompt: 'Do it', model: 'alias', effort: 'high', onExecutionSettings: r => reports.push(r), onProviderTiming: stage => timing.push(stage) })) {}
+  assert.deepEqual(timing, ['provider_setup_start', 'provider_ready', 'inference_dispatch']);
   assert.equal(reports[0].settings.model, null);
   assert.equal(reports.at(-1).settings.model, 'reported-model');
   assert.equal(reports.at(-1).settings.effort, null);

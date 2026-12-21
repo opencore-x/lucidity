@@ -1,3 +1,4 @@
+import timers from 'node:timers/promises';
 import type {
   AgentExecutor,
   AgentProvider,
@@ -7,9 +8,20 @@ import type {
 import { providerFailure } from './health.js';
 import { findAgentModel, latestInFamily, unavailableModelMessage, type ModelSlot } from '@lucidity/shared';
 import { ProviderError } from './providerError.js';
+import { CodexRpcError } from './codexRpc.js';
 import { fallbackGuard, type ProviderMove } from './fallback.js';
 
 const PREFIX = 'lucidity-session:';
+const ROUTING_RETRY_MS = [1_000, 3_000];
+
+// Only an explicit routing rejection during setup is safe. A timeout awaiting
+// turn/start could mean the provider already received and executed the prompt.
+function routingTimedOut(error: unknown): error is CodexRpcError {
+  return error instanceof CodexRpcError && error.failure === 'rejected' &&
+    ['initialize', 'account/read', 'model/list', 'config/read', 'thread/start', 'thread/resume'].includes(error.method) &&
+    /^workspace routing discovery timed out\.?$/i.test(error.message.trim());
+}
+
 class ModelSelectionError extends Error {}
 interface SessionRef {
   accountId?: string;
@@ -118,8 +130,7 @@ export class ProviderRouter implements AgentExecutor {
     return this.resolve(input, this.loadout(input)?.[0]).settings;
   }
 
-  private async prepare(input: ExecutorRunInput, slot?: ModelSlot) {
-    const resolved = this.resolve(input, slot);
+  private async prepare(input: ExecutorRunInput, slot?: ModelSlot, resolved = this.resolve(input, slot)) {
     const executor = this.providers[resolved.provider];
     // Older session handles sometimes only stored "default". Let the native resume
     // restore those settings instead of applying today's catalog recommendation.
@@ -354,9 +365,47 @@ export class ProviderRouter implements AgentExecutor {
   }
 
   private async *streamOn(input: ExecutorRunInput, slot?: ModelSlot): AsyncIterable<ExecutorStreamEvent> {
-    const r = await this.prepare(input, slot);
+    const resolved = this.resolve(input, slot);
+    let started = false;
+    const report = resolved.input.onRecovery;
+    resolved.input.onRecovery = ref => {
+      if (ref.sessionId || ref.turnId) started = true;
+      report?.(ref);
+    };
+    // Keep the same bound profile, model and request. A cold catalog can fail
+    // before the executor opens, so include preparation in the retry budget.
+    let prepared = false;
+    for (let attempt = 0; ; attempt++) {
+      input.signal?.throwIfAborted();
+      try {
+        if (!prepared) {
+          await this.prepare(input, slot, resolved);
+          input.onExecutionSettings?.({ stage: 'resolved', settings: resolved.settings });
+          prepared = true;
+        }
+        for await (const event of this.streamPrepared(resolved)) {
+          started = true;
+          yield event;
+        }
+        return;
+      } catch (error) {
+        if (started || resolved.provider !== 'codex' || !routingTimedOut(error)) throw error;
+        input.signal?.throwIfAborted();
+        const retryInMs = ROUTING_RETRY_MS[attempt];
+        if (retryInMs === undefined) {
+          throw new ProviderError('Couldn’t connect to Codex. Your message wasn’t sent. Try again.', {
+            provider: 'codex', kind: 'connection', detail: error.message,
+          });
+        }
+        yield { type: 'retry', kind: 'connection', provider: 'codex', attempt: attempt + 1,
+          maxRetries: ROUTING_RETRY_MS.length, retryInMs };
+        await timers.setTimeout(retryInMs, undefined, { signal: input.signal });
+      }
+    }
+  }
+
+  private async *streamPrepared(r: ReturnType<ProviderRouter['resolve']>): AsyncIterable<ExecutorStreamEvent> {
     const executor = this.providers[r.provider];
-    input.onExecutionSettings?.({ stage: 'resolved', settings: r.settings });
     if (!executor.runStream) throw new Error('This provider cannot stream.');
     for await (const event of executor.runStream(r.input)) {
       yield (event.type === 'done' || event.type === 'session') &&

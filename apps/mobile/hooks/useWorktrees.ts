@@ -24,16 +24,17 @@ import { uuidv7 } from 'uuidv7';
 import type {
   WorkerStatus,
 } from '@lucidity/shared';
-import { getSharedRoomClient, type AskCallbacks } from '@/lib/roomClient';
+import { getSharedRoomClient, makeMobileCodeRequest, type AskCallbacks, type LucidRoomClient } from '@/lib/roomClient';
 import { codeReplyProblem, type CodeReplyDraft } from '@/lib/codeMessageReply';
-import { trackDelivery, type Attempt, type OutboxItem } from '@/lib/outbox';
+import type { Attempt, OutboxItem } from '@/lib/outbox';
 import { useOutboxStore, isSaved } from '@/stores/outboxStore';
-import { useOutbox, uploadSaved, queuesFor } from '@/hooks/useOutbox';
+import { useOutbox, uploadSaved, queuesFor, dispatchSavedCode, savedCodeScope } from '@/hooks/useOutbox';
 import { setupWorktree, workspaceLane } from '@/lib/worktree-setup';
 import { selectionKey, selectedWorktree } from '@/lib/worktree-selection';
 import type { ComposerImage } from '@/lib/imageAttachments';
 import { workerHistory } from '@/lib/workerHistory';
-import { HistoryPages } from '@/lib/historyPages';
+import { HistoryPages } from '@lucidity/shared';
+import { historyKey } from '@/lib/historyPages';
 import { HistoryReads } from '@/lib/historyReads';
 import { useConversationRefresh } from './useConversationRefresh';
 import { useWorkspaceRestore } from './useWorkspaceRestore';
@@ -121,7 +122,8 @@ export function useWorktrees() {
   const [hydrated, setHydrated] = React.useState(false);
   const [viewingWorker, setViewingWorker] = React.useState<string | null>(null);
   const historyReads = React.useRef(new HistoryReads());
-  const historyPages = React.useRef(new HistoryPages());
+  const [historyPages] = React.useState(() => new HistoryPages());
+  React.useEffect(() => () => historyPages.clear(), [historyPages]);
 
   // LucidProvider is keyed by account, so hydration captures one signed-in identity.
   React.useEffect(() => {
@@ -357,15 +359,24 @@ export function useWorktrees() {
   );
 
   const healedOnce = React.useRef<Set<string>>(new Set());
+  const workerRecovery = React.useCallback((workerId: string, client: LucidRoomClient) => {
+    const lane = stateRef.current.workers[workerId];
+    if (!lane?.computerId || !lane.registered || lane.archived) return;
+    return {
+      computerId: lane.computerId, repoId: lane.repoId, workerId, mode: 'worktree' as const,
+      current: () => {
+        const live = stateRef.current.workers[workerId];
+        return client === getSharedRoomClient() && live?.registered === true && !live.archived &&
+          live.repoId === lane.repoId && live.computerId === lane.computerId;
+      },
+    };
+  }, []);
   const recoverWorkerTurns = React.useCallback((onlyMissing = false) => {
     const client = getSharedRoomClient();
     if (!client?.availability('pull').canSend) return;
     for (const [workerId, lane] of Object.entries(stateRef.current.workers)) {
-      if (
-        lane.computerId &&
-        lane.computerId !== useComputerStore.getState().presence?.computer?.id
-      )
-        continue;
+      const recovery = workerRecovery(workerId, client);
+      if (!recovery || recovery.computerId !== client.getComputerPresence()?.computer?.id) continue;
       for (const message of lane.messages) {
         if (
           message.role !== 'lucid' ||
@@ -385,10 +396,11 @@ export function useWorktrees() {
           message.requestId,
           message.lastSeq ?? 0,
           workerTurnCallbacks(workerId, message.id, !message.lastSeq && hasTurnBody(message)),
+          recovery,
         );
       }
     }
-  }, [workerTurnCallbacks]);
+  }, [workerRecovery, workerTurnCallbacks]);
   // Runtime/usage heartbeats replace the presence object even while connected.
   // Only a connection or computer change needs to recover existing subscriptions;
   // pulling on every heartbeat falsely marks a healthy reply as interrupted.
@@ -436,11 +448,16 @@ export function useWorktrees() {
 
   // One worktree message on the wire. A saved one reports whether the computer took it.
   const dispatchWorker = React.useCallback(
-    (repoId: string, workerId: string, prompt: string, images: ComposerImage[] | undefined, resendId?: string,
-      saved?: { item: OutboxItem; settle: (attempt: Attempt) => void }) => {
-      const client = getSharedRoomClient()!;
-      const lane = stateRef.current.workers[workerId]!;
-      const history = lane.messages.filter((m) => !saved || m.requestId !== saved.item.id);
+    (repoId: string, workerId: string, prompt: string, images: ComposerImage[] | undefined, resendId: string | undefined,
+      saved: { item: OutboxItem; settle: (attempt: Attempt) => void }) => {
+      const client = getSharedRoomClient();
+      const lane = stateRef.current.workers[workerId];
+      if (!client || !lane || !savedCodeScope(saved.item, client)() ||
+          lane.repoId !== repoId || lane.computerId !== saved.item.computerId || lane.archived) {
+        saved.settle({ state: 'waiting', note: 'Checking the original conversation…' });
+        return;
+      }
+      const history = lane.messages.filter((m) => m.requestId !== saved.item.id);
       const messageId = uuidv7();
       const previous = history.findLast(
         (m) =>
@@ -452,17 +469,17 @@ export function useWorktrees() {
       );
       const submitted = submittedRef.current[workerId]?.requestId;
       const afterRequestId =
-        (submitted !== saved?.item.id ? submitted : undefined) ?? previous?.requestId;
+        (submitted !== saved.item.id ? submitted : undefined) ?? previous?.requestId;
       const switching = pendingSwitch(history);
-      const context = saved?.item.sent ?? {
+      const context = saved.item.sent ?? {
         resume: lane.resume,
         afterRequestId,
         switchTo: switching ? switchFields(history, switching, !!afterRequestId) : undefined,
       };
       const cb = workerTurnCallbacks(workerId, messageId);
       const draftAccount = useComputerDraftStore.getState().account;
-      const reply = saved?.item.codeReply;
-      let callbacks: AskCallbacks = {
+      const reply = saved.item.codeReply;
+      const callbacks: AskCallbacks = {
         ...cb,
         onError: (error, seq, errorCode, failure) => {
           if (errorCode !== 'interrupted_unknown') restoreRejectedDraft(
@@ -473,34 +490,20 @@ export function useWorktrees() {
           cb.onError(error, seq, errorCode, failure);
         },
       };
-      if (saved) {
-        client.forget(saved.item.id);
-        useOutboxStore.getState().patch(saved.item.id, { sent: context });
-        callbacks = trackDelivery(callbacks, (attempt) =>
-          // The client is still inside its own bookkeeping when it reports.
-          queueMicrotask(() => {
-            if (attempt.state !== 'accepted') {
-              client.forget(saved.item.id);
-              discardWorkerTurn(workerId, saved.item.id);
-            }
-            saved.settle(attempt);
-          })
-        );
-      }
-      const requestId = client.code(
-        repoId,
-        prompt.trim() ? prompt : 'Inspect the attachments.',
-        callbacks,
-        context.resume,
-        undefined,
-        undefined,
-        images,
-        workerId,
-        context.afterRequestId,
-        context.switchTo,
-        saved?.item.id,
-        reply,
-      );
+      const revision = '0';
+      const requestId = dispatchSavedCode({
+        item: saved.item, client, context, revision,
+        currentRevision: () => {
+          const live = stateRef.current.workers[workerId];
+          return live?.computerId === saved.item.computerId && live.repoId === repoId && !live.archived ? revision : undefined;
+        },
+        request: makeMobileCodeRequest({
+          ...context, id: saved.item.id, repoId, prompt: prompt.trim() ? prompt : 'Inspect the attachments.',
+          images, workerId, reply,
+          revision: client.getComputerPresence()?.runtime?.features.includes('durable-delivery') ? revision : undefined,
+        }),
+        callbacks, settle: saved.settle, discard: () => discardWorkerTurn(workerId, saved.item.id),
+      });
       submittedRef.current[workerId] = { requestId, messageId };
       setState((s) => {
         const current = s.workers[workerId];
@@ -537,21 +540,26 @@ export function useWorktrees() {
     const replyProblem = codeReplyProblem(item.codeReply, account && lane.computerId === item.computerId
       ? { account, computer: item.computerId, repoId: lane.repoId, workerId, revision: '0' } : undefined, item.text, true);
     if (replyProblem) return { state: 'failed', note: replyProblem };
-    const images = await uploadSaved(item);
+    const client = getSharedRoomClient();
+    if (!client) return { state: 'waiting' };
+    const current = savedCodeScope(item, client);
+    if (!current()) return { state: 'waiting' };
+    const images = item.sent?.wire ? item.images : await uploadSaved(item);
     const latest = useOutboxStore.getState().items.find((saved) => saved.id === item.id);
-    if (!latest || !stateRef.current.workers[workerId]) return { state: 'waiting' };
+    if (!latest || !current() || stateRef.current.workers[workerId]?.computerId !== item.computerId) return { state: 'waiting' };
     return new Promise((settle) =>
       dispatchWorker(latest.repoId!, workerId, latest.text, images, undefined, { item: latest, settle }));
   };
 
   const sendToWorker = React.useCallback(
-    (repoId: string, workerId: string, prompt: string, resendId?: string, images?: ComposerImage[],
+    async (repoId: string, workerId: string, prompt: string, resendId?: string, images?: ComposerImage[],
       /** Why the composer could not finish the attachments now. */
       later?: string, reply?: CodeReplyDraft) => {
       const client = getSharedRoomClient();
       const lane = stateRef.current.workers[workerId];
       if (!client || !lane) return;
       const account = useComputerDraftStore.getState().account;
+      if (!account || useOutboxStore.getState().account !== account) return;
       const computer = useComputerStore.getState().presence?.computer?.id;
       const scope = account && computer && lane.computerId === computer && lane.repoId === repoId && lane.registered && !lane.archived
         ? { account, computer, repoId, workerId, revision: '0' } : undefined;
@@ -606,10 +614,10 @@ export function useWorktrees() {
       );
       const computerId = useComputerStore.getState().presence?.computer?.id;
       const item: OutboxItem | undefined = computerId
-        ? { id: uuidv7(), key: `worker:${workerId}`, computerId, repoId, text: prompt, images, codeReply: reply, createdAt: Date.now() }
+        ? { id: uuidv7(), key: `worker:${workerId}`, computerId, revision: '0', repoId, text: prompt, images, codeReply: reply, createdAt: Date.now() }
         : undefined;
       if (item && (later || queuesFor(available) || outbox.holds(item.key))) {
-        useOutboxStore.getState().add({ ...item, note: later });
+        await useOutboxStore.getState().add({ ...item, note: later });
         if (resendId) patchWorker(workerId, { messages: lane.messages.map((m) => m.id === resendId ? { ...m, resent: true } : m) });
         return item.id;
       }
@@ -623,8 +631,8 @@ export function useWorktrees() {
         );
         return;
       }
-      if (!item) return dispatchWorker(repoId, workerId, prompt, images, resendId);
-      outbox.submit(item, () =>
+      if (!item) return;
+      await outbox.submit(item, () =>
         new Promise((settle) => dispatchWorker(repoId, workerId, prompt, images, resendId, { item, settle })));
       return item.id;
     },
@@ -728,10 +736,12 @@ export function useWorktrees() {
     const running = stoppableTurn(lane.messages);
     const requestId = running?.requestId ?? lane.turnId;
     if (!requestId) return;
+    const code = workerRecovery(workerId, client);
+    if (!code || code.computerId !== client.getComputerPresence()?.computer?.id) return;
     client.stop(requestId, running
-      ? { sinceSeq: running.lastSeq ?? 0, cb: workerTurnCallbacks(workerId, running.id) }
+      ? { sinceSeq: running.lastSeq ?? 0, cb: workerTurnCallbacks(workerId, running.id), code }
       : undefined);
-  }, [workerTurnCallbacks]);
+  }, [workerRecovery, workerTurnCallbacks]);
 
   const steer = React.useCallback(async (workerId: string, text: string): Promise<void> => {
     const lane = stateRef.current.workers[workerId];
@@ -834,17 +844,19 @@ export function useWorktrees() {
 
   /** Drop what this phone still holds for a worktree the computer has deleted. */
   const forgetWorker = React.useCallback((workerId: string) => {
+    const lane = stateRef.current.workers[workerId];
+    if (lane) historyPages.clear(historyKey(accountId, lane.computerId ?? useComputerStore.getState().presence?.computer?.id, lane.repoId, workerId));
     delete submittedRef.current[workerId];
     activeFollowups.current.delete(workerId);
     for (const item of useOutboxStore.getState().items)
-      if (item.key === `worker:${workerId}`) useOutboxStore.getState().remove(item.id);
+      if (item.key === `worker:${workerId}`) void useOutboxStore.getState().remove(item.id).catch(() => {});
     setState((current) => {
       const { [workerId]: _, ...workers } = current.workers;
       const next = { ...current, workers };
       stateRef.current = next;
       return next;
     });
-  }, []);
+  }, [accountId, historyPages]);
 
   const workspaceRevisions = React.useRef(new Map<string, number>());
   const applyWorkspaceSnapshot = React.useCallback((snapshot: WorkspaceSnapshot, sourceComputer: string, fullList = false) => {
@@ -991,24 +1003,35 @@ export function useWorktrees() {
       const repoId = lane?.repoId ?? observedRepo;
       if (!repoId || lane?.setupState === 'creating' || !client?.availability('workspaces', undefined, true).canSend) return;
       const sourceComputer = useComputerStore.getState().presence?.computer?.id;
-      if (lane?.computerId && lane.computerId !== sourceComputer) return;
-      const catalogRevision = workspaceRevisions.current.get(sourceComputer ?? '');
-      const key = JSON.stringify([sourceComputer, repoId, workerId]);
+      if (!sourceComputer || (lane?.computerId && lane.computerId !== sourceComputer)) return;
+      const catalogRevision = workspaceRevisions.current.get(sourceComputer);
+      const key = historyKey(accountId, sourceComputer, repoId, workerId);
+      const active = () => {
+        const computer = useComputerStore.getState();
+        return client === getSharedRoomClient() && computer.account === accountId &&
+          sourceComputer === computer.presence?.computer?.id && (!lane || !!stateRef.current.workers[workerId]);
+      };
       return historyReads.current.run(key, async () => {
-        if (client !== getSharedRoomClient() || sourceComputer !== useComputerStore.getState().presence?.computer?.id) return;
+        if (!active()) return;
         try {
           const command = { action: 'history' as const, repoId, workerId };
           const head = await client.workspaces(command);
-          historyPages.current.update(key, head, (command) => client.workspaces(command), command, (complete) => {
-            if (client !== getSharedRoomClient() || sourceComputer !== useComputerStore.getState().presence?.computer?.id) return false;
+          if (!head.workers.some(worker => worker.workerId === workerId && worker.repoId === repoId) ||
+              (head.scope && head.scope.revision < (workspaceRevisions.current.get(sourceComputer) ?? -1))) return;
+          historyPages.update(key, head, async command => {
+            if (!client.availability('workspaces', undefined, true).canSend) throw new Error('Computer unavailable');
+            return client.workspaces(command);
+          }, command, (complete, retained) => {
+            if (!active()) return false;
             setState((s) => {
-              if (sourceComputer && complete.scope && complete.scope.revision < (workspaceRevisions.current.get(sourceComputer) ?? -1)) return s;
-              const catalogChanged = catalogRevision !== workspaceRevisions.current.get(sourceComputer ?? '');
+              if (!active()) return s;
+              if (complete.scope && complete.scope.revision < (workspaceRevisions.current.get(sourceComputer) ?? -1)) return s;
+              const catalogChanged = catalogRevision !== workspaceRevisions.current.get(sourceComputer);
               if (catalogChanged && !s.workers[workerId]) return s;
               const worker = complete.workers.find(worker => worker.workerId === workerId && worker.repoId === repoId);
               if (!worker) return s;
               const current = s.workers[workerId] ?? { ...workspaceLane(worker), computerId: sourceComputer };
-              const messages = workerHistory(complete, current.messages, sourceComputer);
+              const messages = workerHistory(complete, current.messages, sourceComputer, retained);
               const running = messages.findLast(
                 (m) => m.role === 'lucid' && m.state === 'streaming',
               );
@@ -1035,15 +1058,15 @@ export function useWorktrees() {
                 },
               };
             });
-          }, () => client === getSharedRoomClient() && sourceComputer === useComputerStore.getState().presence?.computer?.id);
+          }, active);
         } catch (error) {
-          if (client !== getSharedRoomClient() || sourceComputer !== useComputerStore.getState().presence?.computer?.id) return;
+          if (!active()) return;
           patchWorker(workerId, { detail: (error as Error).message });
           throw error;
         }
-      });
+      }, observedRepo !== undefined);
     },
-    [patchWorker],
+    [accountId, historyPages, patchWorker],
   );
 
   const viewedWorkerRegistered = !!(viewingWorker && state.workers[viewingWorker]?.registered && state.workers[viewingWorker]?.setupState !== 'creating');
@@ -1059,10 +1082,11 @@ export function useWorktrees() {
   }, [hydrated, roomStatus, computerId, loadWorker]);
 
   const reset = React.useCallback(() => {
+    historyPages.clear();
     activeFollowups.current.clear();
     submittedRef.current = {};
     setState(INITIAL);
-  }, []);
+  }, [historyPages]);
   const setOverview = React.useCallback((workerId: string, overview: import('@lucidity/shared').ConversationOverview) => {
     patchWorker(workerId, { overview });
   }, [patchWorker]);
@@ -1098,6 +1122,7 @@ export function useWorktrees() {
     restoreWorker,
     forgetWorker,
     loadWorker,
+    historyPages,
     dropQueued,
     sendToWorker,
     continueWith,

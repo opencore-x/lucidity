@@ -1,3 +1,4 @@
+import { historyKey, useOlderHistory } from '@/lib/historyPages';
 import { worktreeActivity } from '@/lib/worktree-sync';
 import { desktopWorkspaceRepos, worktreeDisplayName, type WorkspaceMenuProps } from '@/lib/worktree-menu';
 import { apiClient } from '@/api/client';
@@ -55,7 +56,7 @@ import { useColorScheme, useThemeColors } from '@/hooks/useColorScheme';
 import { COLORS } from '@/lib/theme';
 import type { ComposerImage } from '@/lib/imageAttachments';
 import { layout } from '@/lib/layout';
-import { restoreRejectedDraft, useComputerDraftStore } from '@/stores/computerDraftStore';
+import { keepCodeDictation, useComputerDraftStore } from '@/stores/computerDraftStore';
 import { useChromeInsets } from '@/components/tabbar/chrome';
 import { useLucid, EMPTY_MESSAGES } from '@/hooks/useLucidAsk';
 import { useVoiceInput } from '@/hooks/useVoiceInput';
@@ -65,6 +66,7 @@ import { useShellCommands } from '@/hooks/useShellCommands';
 import { useCodeMessageReply } from '@/hooks/useCodeMessageReply';
 import type { CodeReplyDraft } from '@/lib/codeMessageReply';
 import { shellDraftCommand } from '@/lib/shellCommands';
+import { submitCodeDictation } from '@/lib/codeVoiceSubmit';
 
 const NEW_REPO = '__new__';
 // Stable empty roster so the board doesn't re-render whenever a worktree changes while no repo is open.
@@ -89,6 +91,7 @@ export default function CodeScreen() {
   const {
     sessions,
     checkoutContexts,
+    mainPages,
     status,
     closeCode,
     yielded,
@@ -343,6 +346,10 @@ export default function CodeScreen() {
       alive = false;
     };
   }, [workerId, activeRepo, computerId, hydrated, sending, inPlace, daemonConnected, status, modeFor, prepareMainCheckout, worktrees.refreshWorkers]);
+  const olderHistory = useOlderHistory(workerId ? worktrees.historyPages : mainPages,
+    activeRepo && computerId && (workerId ? !!worker?.registered : mainReady)
+      ? historyKey(activityAccount, computerId, activeRepo, workerId ?? undefined) : undefined,
+    workerId ? '0' : activeRepo ? checkoutContexts[activeRepo]?.revision : undefined);
   const emptyNote: EmptyNote | undefined = worker ? (
     worker.setupState === 'setup_failed' || worker.setup === 'failed' ||
     (worker.detail && (worker.status === 'failed' || worker.status === 'blocked')) ? {
@@ -357,7 +364,7 @@ export default function CodeScreen() {
       mainError ?? 'This computer allows work in isolated worktrees. Create one from the workspace menu.',
   } : undefined;
   const submit = React.useCallback(
-    (prompt: string, images?: ComposerImage[], later?: string, reply?: CodeReplyDraft) => {
+    async (prompt: string, images?: ComposerImage[], later?: string, reply?: CodeReplyDraft): Promise<string | false> => {
       if (!activeRepo) return false;
       if (!reply && useComputerDraftStore.getState().drafts[draftKey]?.codeReply) {
         Alert.alert('Reply from the composer', 'Send your tagged reply from the composer, or remove the reference.');
@@ -365,17 +372,15 @@ export default function CodeScreen() {
       }
       if (Platform.OS === 'ios' && shellDraftCommand(prompt) !== undefined) {
         Alert.alert('Shell command', 'Enter the command in the composer and choose Run command.');
-        return;
+        return false;
       }
       if (workerId) {
-        const request = worktrees.sendToWorker(activeRepo, workerId, prompt, undefined, images, later, reply);
-        if (reply && !request) return false;
-        return;
+        const request = await worktrees.sendToWorker(activeRepo, workerId, prompt, undefined, images, later, reply);
+        return request ?? false;
       }
       if (inPlace === 'denied') {
-        restoreRejectedDraft(`code:${activeRepo}`, { text: prompt, images, codeReply: reply });
         Alert.alert('Main checkout', 'This computer allows work in isolated worktrees. Create one from the workspace menu.');
-        return;
+        return false;
       }
       // A checkout that is not ready yet is prepared again when the queued message sends.
       return code(activeRepo, prompt, activeRow?.branch, images, later ?? (mainReady ? undefined : mainError ?? 'Preparing Main checkout…'), reply);
@@ -429,15 +434,50 @@ export default function CodeScreen() {
   const codeReply = useCodeMessageReply(draftKey, workspaceTarget && activityAccount && activityAccount === computerAccount && computerId
     ? { ...workspaceTarget, account: activityAccount, computer: computerId }
     : undefined);
-  const speakNextRef = React.useRef(false);
-  const speak = useSpeakReply({ messages, shouldSpeakRef: speakNextRef });
+  const dictationKey = activityAccount && activityAccount === computerAccount && computerId && workspaceTarget
+    ? JSON.stringify(['code-dictation', computerId, draftKey, workspaceTarget.revision]) : undefined;
+  const voiceScopeKey = focused && dictationKey ? JSON.stringify([activityAccount, dictationKey]) : undefined;
+  const liveVoiceScope = React.useRef<string | undefined>(undefined);
+  React.useLayoutEffect(() => {
+    liveVoiceScope.current = voiceScopeKey;
+    return () => { liveVoiceScope.current = undefined; };
+  }, [voiceScopeKey]);
+  const recordingScope = React.useRef<{ account: string; computerId: string; draftKey: string; recoveryKey: string; scopeKey: string; submit: typeof submit } | undefined>(undefined);
+  const [spoken, setSpoken] = React.useState<{ scopeKey: string; requestId: string }>();
+  const speak = useSpeakReply({ messages, codeRequestId: spoken?.scopeKey === voiceScopeKey ? spoken?.requestId : undefined });
+  const stopSpeaking = speak.stop;
+  React.useEffect(() => stopSpeaking, [voiceScopeKey, stopSpeaking]);
+  const draft = useComputerDraftStore(state => state.drafts[draftKey]);
+  const recoveredDictation = useComputerDraftStore(state => dictationKey ? state.drafts[dictationKey]?.text : undefined);
+  React.useEffect(() => {
+    const store = useComputerDraftStore.getState();
+    if (voiceScopeKey && dictationKey && recoveredDictation && store.account === activityAccount)
+      store.restoreCodeDraft(draftKey, dictationKey);
+  }, [activityAccount, dictationKey, draft, draftKey, recoveredDictation, voiceScopeKey]);
   const voiceInput = useVoiceInput({
-    enabled: voiceMode && activeRepo != null && focused,
+    enabled: voiceMode && !!voiceScopeKey,
     onFinal: (t) => {
-      speakNextRef.current = true; // this turn was spoken → speak its reply
-      submit(t);
+      const original = recordingScope.current;
+      recordingScope.current = undefined;
+      if (!original) return;
+      const current = () => liveVoiceScope.current === original.scopeKey &&
+        useComputerDraftStore.getState().account === original.account &&
+        useComputerStore.getState().presence?.computer?.id === original.computerId;
+      void submitCodeDictation(t, {
+        current,
+        submit: original.submit,
+        preserve: text => keepCodeDictation(original.account, original.draftKey, original.recoveryKey, text),
+        speak: requestId => setSpoken({ scopeKey: original.scopeKey, requestId }),
+        failed: error => {
+          if (current() && error) Alert.alert('Could not send dictation', error instanceof Error ? error.message : 'Your draft is kept.');
+        },
+      }).catch(() => Alert.alert('Could not save dictation', 'Check the original conversation and try again.'));
     },
     onRecordingStart: () => {
+      recordingScope.current = activityAccount && computerId && dictationKey && voiceScopeKey
+        ? { account: activityAccount, computerId, draftKey, recoveryKey: dictationKey, scopeKey: voiceScopeKey, submit }
+        : undefined;
+      setSpoken(undefined);
       speak.stop(); // barge-in: silence an auto-spoken reply…
       void stopAloud(); // …and a manual long-press "Speak" too
     },
@@ -450,7 +490,7 @@ export default function CodeScreen() {
     setOverviewTarget(null);
     voiceInput.closeSession();
     speak.stop();
-    speakNextRef.current = false;
+    setSpoken(undefined);
     composerRef.current?.dismissKeyboard();
   };
   const openWorker = (id: string | null) => {
@@ -578,6 +618,7 @@ export default function CodeScreen() {
             }
             composerRole="code"
             messages={messages}
+            olderHistory={olderHistory}
             codeReply={codeReply}
             shell={Platform.OS === 'ios' && activeRepo ? shell : undefined}
             emptyHint=""
@@ -592,7 +633,7 @@ export default function CodeScreen() {
                   ? 'You are working in a worktree'
                   : 'You are working in main checkout'
             }
-            onSubmit={submit}
+            onSubmit={async (...args) => (await submit(...args)) ? undefined : false}
             onSteer={stoppableTurn(messages)
               ? workerId ? (text) => worktrees.steer(workerId, text) : activeRepo ? (text) => steer(activeRepo, text) : undefined
               : undefined}
@@ -605,7 +646,8 @@ export default function CodeScreen() {
             }}
             onReview={(id) => { if (activeRepo) router.push({ pathname: '/code-recovery/[id]', params: { id, repoId: activeRepo, ...(workerId ? { workerId } : {}) } }); }}
             onResend={workerId && activeRepo ? (id) => {
-              worktrees.sendToWorker(activeRepo, workerId, promptFor(messages, id), id);
+              void worktrees.sendToWorker(activeRepo, workerId, promptFor(messages, id), id).catch(error =>
+                Alert.alert('Could not send', error instanceof Error ? error.message : 'Try again.'));
             } : activeRepo ? (id) => resend(activeRepo, id) : undefined}
             onDropQueued={
               workerId ? (id) => worktrees.dropQueued(workerId, id) : activeRepo ? (id) => dropQueued(activeRepo, id) : undefined
@@ -626,7 +668,7 @@ export default function CodeScreen() {
             // two of them agreeing rather than a nudge.
             bottomInset={chrome.bottom}
             voice={
-              voiceMode && activeRepo && focused
+              voiceMode && voiceScopeKey
                 ? {
                     active: true,
                     open: voiceInput.open,
@@ -666,7 +708,9 @@ export default function CodeScreen() {
                     onClear={() => {
                       if (workerId) {
                         if (workerClearDisabled) return;
-                        submit('/clear');
+                        void submit('/clear').then(result => {
+                          if (!result) Alert.alert('Could not clear worktree', 'The Clear command was not queued.');
+                        }).catch(error => Alert.alert('Could not clear worktree', error instanceof Error ? error.message : 'Try again.'));
                         return;
                       }
                       void clearSession(activeRepo);

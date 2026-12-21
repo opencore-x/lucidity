@@ -206,3 +206,28 @@ test('a competing edit while the provider is checking aborts the entire proposed
   assert.equal(store.get('codex', work.id).label, 'Renamed elsewhere');
   assert.equal(store.get('codex', work.id).identityKey, undefined);
 });
+
+test('a temporary outage recovers a locked identity in the background without polling indefinitely', async t => {
+  const { store, work, identity, apply } = fixture(t);
+  apply();
+  let calls = 0;
+  const service = new ProviderAccountService(store, {
+    async check() {
+      if (++calls <= 2) throw Error('offline');
+      return identity;
+    },
+    async login() {},
+  });
+  t.after(() => service.dispose());
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const failed = assert.rejects(service.verify('codex', work.id), /Could not verify/);
+  await new Promise(resolve => setImmediate(resolve));
+  t.mock.timers.tick(350);
+  await failed;
+  assert.equal(store.get('codex', work.id).status, 'unknown');
+  t.mock.timers.tick(10_000);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(store.get('codex', work.id).status, 'signed-in');
+  t.mock.timers.tick(60_000);
+  assert.equal(calls, 3);
+});

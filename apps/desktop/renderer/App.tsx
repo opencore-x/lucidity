@@ -19,6 +19,7 @@ import { DeviceNotifications } from './DeviceNotifications';
 import { ProviderErrorDetails } from './ProviderErrorDetails';
 import { SettingsPage } from './SettingsPage';
 import { MessageMarkdown } from './MessageMarkdown';
+import { rendererCodeTrace, tracedReplyRequestId } from './codeTurnTrace';
 import { PastedMessage } from './PastedMessage';
 import { ExpandableMessage } from './ExpandableMessage';
 import { INLINE_TEXT_LIMIT, LONG_MESSAGE, pastedTextFile, isPastedTextName } from './pastedText';
@@ -497,9 +498,32 @@ export function App({ accountId, computerId, connection, active = true, modeSwit
     startedAt={liveActivity.message.startedAt} compacting={liveActivity.message.compacting}
     retrying={liveActivity.message.retrying} tools={liveActivity.message.tools || []}
     hasText={!!liveActivity.message.text} paused={ws?.status === 'needs-approval'} />;
-  const chatScroll = useChatScroll(wsId, active && content === 'conversation', followChat, chatDock, cacheKey);
+  const olderRequest = useRef<{ scope: string } | undefined>(undefined);
+  const loadEarlier = (): boolean => {
+    if (!ws?.nextBefore || ws.olderHistoryStatus === 'loading' || !active || content !== 'conversation' || away) return false;
+    const scope = JSON.stringify([ws.id, ws.conversationRevision]);
+    if (olderRequest.current?.scope === scope) return false;
+    const request = { scope };
+    olderRequest.current = request;
+    chatScroll.holdEarlierPosition();
+    void act(async () => {
+      try { setSnapshot(await api.request('olderHistory', { workspaceId: ws.id })); }
+      finally { if (olderRequest.current === request) olderRequest.current = undefined; }
+    });
+    return true;
+  };
+  const autoEarlier = () => !ws?.historyGapBefore && ws?.olderHistoryStatus === 'ready' && loadEarlier();
+  const chatScroll = useChatScroll(wsId, active && content === 'conversation', followChat, chatDock, cacheKey,
+    { request: autoEarlier, pending: () => !!olderRequest.current, revision: ws?.conversationRevision });
   const find = useConversationFind(active && content === 'conversation' ? activityKey : undefined);
-  const loadEarlier = () => { if (ws?.nextBefore && !ws.historyLoading) void act(async () => setSnapshot(await api.request('olderHistory', { workspaceId: ws.id }))); };
+  const olderLoading = ws?.olderHistoryStatus === 'loading';
+  const olderFailed = ws?.olderHistoryStatus === 'error';
+  const olderControl = (gap: boolean) => <div key="history-page-control" className="history-page-control">
+    {olderLoading ? <span role="status">Loading {gap ? 'missing' : 'earlier'} messages…</span> :
+      <button type="button" className="text-button" disabled={away} onClick={loadEarlier}>
+        {olderFailed ? 'Retry' : 'Load'} {gap ? 'missing' : 'earlier'} messages
+      </button>}
+  </div>;
   const buffer =
     wsId && selected ? getBuffer(bufferKey(wsId, selected)) : undefined;
   const tabs = wsId ? ui.tabs[wsId] || [] : [];
@@ -842,14 +866,14 @@ export function App({ accountId, computerId, connection, active = true, modeSwit
       setArchiving(new Set(archivingWorktrees.current));
     }
   }
-  async function createWorktree(item: Workspace) {
+  async function createWorktree(item: Workspace, asOrchestrator = false) {
     if (away) return;
     if (creatingWorktree.current) return;
     creatingWorktree.current = true;
     setCreatingRepository(repositoryId(item));
     try {
       await act(async () => {
-        const state = await api.request('newTask', { workspaceId: item.id });
+        const state = await api.request('newTask', { workspaceId: item.id, ...(asOrchestrator && { asOrchestrator }) });
         setSnapshot(state);
         setUI(current => ({ ...current, activeWorkspace: state.activeId,
           collapsedRepos: { ...current.collapsedRepos, [repositoryId(item)]: false } }));
@@ -935,6 +959,7 @@ export function App({ accountId, computerId, connection, active = true, modeSwit
     }
   }
   async function send(steer = false) {
+    const submittedAt = rendererCodeTrace.now();
     if (!wsId || busy || sending.current || changingOrchestration === wsId || editingQueue.current === wsId || preparing.current.has(wsId) || !canCompose) return;
     const id = wsId;
     const draft = ui.drafts[id] || '';
@@ -998,7 +1023,11 @@ export function App({ accountId, computerId, connection, active = true, modeSwit
         uploadedFiles,
         images: attachedImages.map(({ name, mediaType, dataBase64 }) => ({ name, mediaType, dataBase64 })) };
       // A computer that is away has no turn to steer.
-      return steer && !tag && ws.canSend ? api.request('steer', { ...input, queueIfUnavailable: !ws.exclusiveAccount }) : api.request('send', input);
+      if (steer && !tag && ws.canSend) return api.request('steer', { ...input, queueIfUnavailable: !ws.exclusiveAccount });
+      const result = await api.request('send', input);
+      if (submittedAt !== undefined && result.tracedRequestId)
+        rendererCodeTrace.first(result.tracedRequestId, 'submit', submittedAt);
+      return result;
     });
     if (state) {
       setSnapshot(state);
@@ -1527,10 +1556,12 @@ export function App({ accountId, computerId, connection, active = true, modeSwit
                 <div
                   className={`messages ${!ws.messages.length ? 'is-empty' : ''}`}
                   ref={chatScroll.viewport}
-                  style={{ overflowAnchor: chatScroll.readingHistory ? 'auto' : 'none' }}
+                  tabIndex={0}
+                  aria-label="Conversation messages"
+                  style={{ overflowAnchor: chatScroll.readingHistory && !chatScroll.anchoring ? 'auto' : 'none' }}
                 >
                   <div ref={chatScroll.body} className="messages-body" style={{ paddingBottom: chatDockHeight + 24 }}>
-                    {ws.nextBefore && <button className="text-button" disabled={ws.historyLoading} onClick={loadEarlier}>{ws.historyLoading ? 'Loading…' : 'Load earlier messages'}</button>}
+                    {ws.nextBefore && !ws.historyGapBefore && (chatScroll.shortHistory || olderLoading || olderFailed) && olderControl(false)}
                     {!ws.messages.length && (
                       <div className="chat-empty">
                         <BrandMark size={66} />
@@ -1541,6 +1572,7 @@ export function App({ accountId, computerId, connection, active = true, modeSwit
                       <ShellCommandCard key={`${ws.id}:${message.id}`} command={message.shell} writable={!!ws.canStopShell}
                         onStop={async () => { const state = await act(() => api.request('shellStop', { workspaceId: ws.id, id: message.shell!.id })); if (state) setSnapshot(state); }} />
                     ) : [
+                      message.id === ws.historyGapBefore && olderControl(true),
                       <article
                         key={`${ws.id}:${message.id}`}
                         data-message-id={message.id}
@@ -1552,8 +1584,8 @@ export function App({ accountId, computerId, connection, active = true, modeSwit
                         {message.agentHandoff && <AgentMessageLabel at={message.at} handoff={message.agentHandoff} steered={message.steered} workspaces={snapshot?.workspaces}
                           onOpenWorkspace={item => void openAgentWorkspace(item)} />}
                         {!!message.attachments?.length && message.attachmentRequestId && <ChatAttachments workspaceId={ws.id} requestId={message.attachmentRequestId} attachments={message.attachments}
-                          autoLoad={active && ready && content === 'conversation'} connected={snapshot?.workReady === true} reconnect={snapshot?.attachmentReconnect} />}
-                        {(!!message.images?.length || message.fileNames?.some(name => !isPastedTextName(name))) && <MessageImages workspaceId={ws.id} images={message.images ?? []} fileNames={message.fileNames?.filter(name => !isPastedTextName(name))} />}
+                          active={active && content === 'conversation'} local={!!connection?.localComputerId && connection.localComputerId === connection.presence?.computer?.id} />}
+                        {(!!message.images?.length || message.fileNames?.some(name => !isPastedTextName(name))) && <MessageImages key={ws.id} workspaceId={ws.id} active={active && content === 'conversation'} saveLabel={connection?.localComputerId && connection.localComputerId === connection.presence?.computer?.id ? 'Save As' : 'Download'} images={message.images ?? []} fileNames={message.fileNames?.filter(name => !isPastedTextName(name))} />}
                         {message.agentHandoff?.kind !== 'team-request' && message.fileNames?.map((name, index) => isPastedTextName(name) ? <PastedMessage
                           key={`${ws.id}:${message.id}:${index}`} workspaceId={ws.id} requestId={message.id.split(':')[0]}
                           index={index} name={name} /> : null)}
@@ -1562,7 +1594,9 @@ export function App({ accountId, computerId, connection, active = true, modeSwit
                           message.role === 'user' || message.agentHandoff ? <ExpandableMessage text={message.text || ''}>
                             <MessageMarkdown text={message.text || ''} humanPrompt={message.role === 'user' && !message.agentHandoff && !message.agentReport}
                               workspacePath={ws.path} onOpenFile={openMessageFile} onError={setError} />
-                          </ExpandableMessage> : <MessageMarkdown text={message.agentReport?.body ?? message.text} live={message.live && message.role === 'assistant' && active && content === 'conversation'} workspacePath={ws.path} onOpenFile={openMessageFile} onError={setError} />
+                          </ExpandableMessage> : <MessageMarkdown text={message.agentReport?.body ?? message.text} live={message.live && message.role === 'assistant' && active && content === 'conversation'}
+                            traceRequestId={message.role === 'assistant' && !message.agentReport && active && content === 'conversation'
+                              ? tracedReplyRequestId(message.id) : undefined} workspacePath={ws.path} onOpenFile={openMessageFile} onError={setError} />
                         ) : !message.images?.length && !message.attachments?.length && !message.decisions?.length && !message.live && !message.tools?.length ? (
                           <span className="thinking">
                             {message.stopped ? 'Stopped.' : 'No response received.'}
@@ -1607,7 +1641,7 @@ export function App({ accountId, computerId, connection, active = true, modeSwit
                   </div>
                 </div>
                 {find.open && <ConversationFind input={find.input} viewport={chatScroll.viewport} content={chatScroll.body} dock={chatDock}
-                  onClose={find.close} onFindMatch={chatScroll.holdFindMatch} earlier={!!ws.nextBefore} loading={!!ws.historyLoading} onLoad={loadEarlier} />}
+                  onClose={find.close} onFindMatch={chatScroll.holdFindMatch} earlier={!!ws.nextBefore} loading={!!(ws.historyLoading || olderLoading)} onLoad={loadEarlier} />}
                 <div className="chat-dock" ref={chatDock}>
                   <div className="conversation-controls" hidden={!approval && !ws.queue.length}>
                     {approval && (
@@ -1776,17 +1810,18 @@ export function App({ accountId, computerId, connection, active = true, modeSwit
                         onSend={steer => void send(steer && !!ws.hasActiveTurn)} onError={setError}
                       />
                       <div className={`composer-actions${ws.orchestrationMode ? ' has-orchestration' : ''}`}>
-                        {ws.exclusiveAccount
-                          ? <AccountPin account={ws.exclusiveAccount} onModels={() => setModal({ workspaceId: ws.id, refresh: false })} />
-                          : <ComposerModel workspace={ws} onClick={() => setModal({ workspaceId: ws.id, refresh: false })} />}
+                        {ws.exclusiveAccount && <AccountPin account={ws.exclusiveAccount} />}
+                        <ComposerModel workspace={ws} onClick={() => setModal({ workspaceId: ws.id, refresh: false })} />
                         {active && <ComposerMcp key={`${ws.id}:${ws.provider}`} workspaceId={ws.id} provider={ws.provider} scope={ws.mcpScope} inventory={ws.mcp} />}
                         {fast.option && <ComposerFast provider={fast.option.provider} enabled={!!fast.input.fastMode} toggle={fast.toggle} />}
                         {active && snapshot?.usage && <ComposerUsage key={`${ws.id}:${snapshot.usage.scope}`} usage={snapshot.usage} settings={() => setModal('accounts')} />}
                         <div className="spacer" />
                         <div className="composer-send-actions">
                           {ws.orchestrationMode && <ComposerOrchestration key={ws.id}
-                            mode={ws.orchestrationMode} canChange={ws.canChangeOrchestration}
+                            mode={ws.orchestrationMode} assigned={!!ws.assignedByWorkspaceId} canChange={ws.canChangeOrchestration}
                             disabled={away || cached || busy || !!changingOrchestration} saving={changingOrchestration === ws.id}
+                            onSuccessor={ws.orchestrationMode === 'orchestrator' && !ws.orchestrationPending && !accountBlocked && !creatingRepository
+                              ? () => void createWorktree(ws, true) : undefined}
                             onChange={mode => void changeOrchestrationMode(mode)} />}
                           {ws.hasActiveTurn && (
                             <IconButton
@@ -1807,7 +1842,7 @@ export function App({ accountId, computerId, connection, active = true, modeSwit
                           )}
                           <button
                             className="send-button"
-                            title={accountBlocked ? 'Verify the required account before sending' : shellDraft ? 'Run command · Enter' : working ? `Queue follow-up · Enter${ws.hasActiveTurn && !ui.messageTags[ws.id] ? ` · ${api.platform === 'darwin' ? '⌘' : 'Ctrl+'}Enter to steer` : ''}` : 'Send message · Enter'}
+                            title={ws.exclusiveAccount?.state === 'unavailable' || ws.exclusiveAccount?.state === 'checking' ? 'Waiting for your computer' : accountBlocked ? 'Verify the required account before sending' : shellDraft ? 'Run command · Enter' : working ? `Queue follow-up · Enter${ws.hasActiveTurn && !ui.messageTags[ws.id] ? ` · ${api.platform === 'darwin' ? '⌘' : 'Ctrl+'}Enter to steer` : ''}` : 'Send message · Enter'}
                             aria-label={
                               shellDraft ? 'Run command' : working ? 'Queue follow-up' : 'Send message'
                             }

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
 import { createPortal } from 'react-dom';
 import { Archive, ChevronDown, ChevronRight, FolderOpen, Folders, Inbox, LoaderCircle, LockKeyhole, Megaphone, MoreHorizontal, Pencil, Plus, RefreshCw, Search, Settings2, X } from 'lucide-react';
 import type { Workspace } from '../src/protocol';
@@ -12,6 +12,7 @@ import { api, errorText } from './api';
 import { orderedIds, useSidebarReorder } from './useSidebarReorder';
 import { RepositoryFoldersButton } from './RepositoryFoldersButton';
 import { CloneRepository } from './CloneRepository';
+import { repositoryTint } from './repositoryTint';
 
 export function repositoryId(workspace: Workspace) { return workspace.repoId || workspace.repoPath; }
 export function repositoryName(workspace: Workspace) { return repositoryId(workspace).split(/[\\/]/).filter(Boolean).at(-1) || 'Repository'; }
@@ -120,9 +121,12 @@ export function RepositorySidebar({ workspaces, restoring, offline, selected, co
         const children = new Map<string, string[]>();
         for (const itemId of orderedIds([...items].sort((a, b) => Number(a.isolated) - Number(b.isolated)).map(item => item.id), worktreeOrder[id])) {
           const item = byId.get(itemId)!;
-          const parent = item.orchestratorWorkspaceId && byId.get(item.orchestratorWorkspaceId);
-          if (item.isolated && item.orchestrationMode === 'worker' && parent &&
-            parent.id !== itemId && parent.orchestrationMode !== 'worker' && motion.get(parent.id) !== 'exit') {
+          const worker = item.orchestrationMode === 'worker';
+          const parentId = worker ? item.orchestratorWorkspaceId : item.assignedByWorkspaceId;
+          const parent = parentId && byId.get(parentId);
+          if (item.isolated && parent && parent.id !== itemId && motion.get(parent.id) !== 'exit' &&
+            parent.orchestrationMode === 'orchestrator' && !parent.orchestrationPending &&
+            (worker || item.orchestrationMode === 'direct' && item.hasActiveTurn)) {
             children.set(parent.id, [...(children.get(parent.id) ?? []), itemId]);
           } else rootIds.push(itemId);
         }
@@ -130,17 +134,21 @@ export function RepositorySidebar({ workspaces, restoring, offline, selected, co
         const displayRows = roots.flatMap(rootId => {
           const scope = JSON.stringify([id, rootId]);
           const workers = reorder.order(scope, children.get(rootId) ?? []);
-          return [{ itemId: rootId, scope: id, siblings: roots, delegated: false },
-            ...workers.map(itemId => ({ itemId, scope, siblings: workers, delegated: true }))];
+          return [{ itemId: rootId, scope: id, siblings: roots, parent: undefined },
+            ...workers.map(itemId => ({ itemId, scope, siblings: workers, parent: byId.get(rootId) }))];
         });
         const statusSummary = !expanded ? items.filter(item => item.status !== 'idle')
           .map(item => `${worktreeName(item)}: ${sidebarStatus(item)}`).join('; ') : '';
-        const lock = main.exclusiveAccount;
-        const uniform = lock?.id && items.every(item => item.exclusiveAccount?.id === lock.id);
-        const mixed = !uniform && items.some(item => item.exclusiveAccount?.id ||
+        const lock = main.exclusiveAccountDisplay ?? main.exclusiveAccount;
+        const uniform = lock?.id && items.every(item => {
+          const route = item.exclusiveAccountDisplay ?? item.exclusiveAccount;
+          return route?.id === lock.id && route?.label === lock.label;
+        });
+        const mixed = !uniform && items.some(item => item.exclusiveAccountDisplay || item.exclusiveAccount?.id ||
           item.exclusiveAccount?.state === 'conflict' || item.exclusiveAccount?.state === 'unverified');
         const restriction = uniform ? `${lock.label} · Codex only` : mixed ? 'Account restrictions' : undefined;
         return <section className={`repository-group${restriction ? ' is-exclusive' : ''}`} key={id}
+          style={{ '--repository-tint': repositoryTint(id) } as CSSProperties}
           aria-label={restriction && `${name}, ${restriction}`} {...reorder.containerProps(undefined, id, groupIds)}>
           <div className={`repository-row ${creatingRepository === id ? 'is-creating' : ''}`} aria-busy={creatingRepository === id}>
             <button className={`repository-toggle ${!expanded && items.some(workspaceNeedsAttention) ? 'has-status' : ''}`}
@@ -171,18 +179,20 @@ export function RepositorySidebar({ workspaces, restoring, offline, selected, co
               onClick={() => onRequests(main.repoId!)}><Inbox size={15} />{requestCount > 0 && <span aria-hidden="true">{requestCount > 99 ? '99+' : requestCount}</span>}</button>}
           </div>
           {expanded && <div className="repository-worktrees">
-            {displayRows.map(({ itemId, scope, siblings, delegated }) => {
+            {displayRows.map(({ itemId, scope, siblings, parent }) => {
               const item = byId.get(itemId)!;
               const receipt = workspaceReviewReceipt(item);
               const readyForReview = !!receipt && receipt !== reviewedWorktreeRuns[item.id] && !archiving.has(item.id);
               const status = readyForReview ? 'Ready to review' : sidebarStatus(item);
               const orchestrator = item.orchestrationMode === 'orchestrator' && !item.orchestrationPending;
-              const role = orchestrator ? 'Orchestrator' : delegated ? `Worker for ${worktreeName(byId.get(item.orchestratorWorkspaceId!)!)}` : '';
+              const role = orchestrator ? 'Orchestrator' : parent ? `Worker for ${worktreeName(parent)}` : '';
               const account = item.exclusiveAccount;
-              const rowLock = mixed && account && (account.label ? `${account.label} · Codex only`
-                : account.state === 'conflict' ? 'Account conflict' : 'Account verification required');
+              const display = item.exclusiveAccountDisplay;
+              const rowLock = mixed && (display ? (display.id ? `${display.label} · Codex only` : display.label)
+                : account?.label ? `${account.label} · Codex only` : account && (
+                account.state === 'conflict' ? 'Account conflict' : 'Account verification required'));
               const orderProps = reorder.props(scope, item.id, siblings, worktreeName(item));
-              return <div key={item.id} className={`workspace-motion ${motion.get(item.id) ? `workspace-${motion.get(item.id)}` : ''}${delegated ? ' workspace-delegated' : ''}`}
+              return <div key={item.id} className={`workspace-motion ${motion.get(item.id) ? `workspace-${motion.get(item.id)}` : ''}${parent ? ' workspace-delegated' : ''}`}
                 {...reorder.containerProps(scope, item.id, siblings)}
                 inert={motion.get(item.id) === 'exit'} aria-hidden={motion.get(item.id) === 'exit' ? true : undefined}>
               <div className={`workspace-row ${item.id === selected ? 'selected' : ''} ${workspaceNeedsAttention(item) ? 'has-status' : ''} ${archiving.has(item.id) ? 'is-archiving' : ''}`} aria-busy={archiving.has(item.id)}
@@ -235,7 +245,8 @@ export function RepositorySidebar({ workspaces, restoring, offline, selected, co
     <span className="sr-only" role="status">{reorder.announcement}</span>
     {menu && menuWorkspace && <WorkspaceContextMenu key={menuWorkspace.id} x={menu.x} y={menu.y} opener={menu.opener} onClose={closeMenu}
       isolated={!!menuWorkspace.isolated} onSettings={() => onSettings(menuWorkspace)}
-      canRename={!!menuWorkspace.canArchive && creatingRepository !== repositoryId(menuWorkspace) &&
+      canRename={(menuWorkspace.orchestrationMode !== 'orchestrator' || !!menuWorkspace.orchestrationPending) &&
+        !!menuWorkspace.canArchive && creatingRepository !== repositoryId(menuWorkspace) &&
         !workspaces.some(item => repositoryId(item) === repositoryId(menuWorkspace) && archiving.has(item.id))}
       refreshing={refreshing.has(menuWorkspace.id)}
       onRename={() => setRenaming(menuWorkspace)} onRefresh={() => { void refreshName(menuWorkspace); }} />}

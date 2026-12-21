@@ -1,5 +1,6 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { execFile } from 'node:child_process';
+import { setTimeout as delay } from 'node:timers/promises';
 import { homedir } from 'node:os';
 import { ClaudeAgentExecutor, CodexRpc, initializeCodex, claudeLoginBinary, isolatedClaudeEnv, bundledCodexEntrypoint, codexSubscriptionEnv } from '@lucidity/runtime';
 import { ProviderAccountCommandSchema, TOKEN_IDENTITY_LABEL, providerAccountTarget,
@@ -81,10 +82,32 @@ export class ProviderAccountService {
     this.inspecting.set(provider, inspection);
     return inspection;
   }
-  async verify(provider: Provider, id: string, signal?: AbortSignal) {
+  private readonly recovery = new Map<string, NodeJS.Timeout>();
+  private disposed = false;
+  private readonly codexChecks = new Map<string, Promise<void>>();
+
+  verify(provider: Provider, id: string, signal?: AbortSignal): Promise<void> {
+    // Login owns its cancellation. Execution may share an in-flight check only,
+    // never a previous result, even for the same workspace.
+    if (provider !== 'codex' || signal) return this.verifyIdentity(provider, id, signal);
+    const pending = this.codexChecks.get(id);
+    if (pending) return pending;
+    const check = this.verifyIdentity(provider, id).finally(() => this.codexChecks.delete(id));
+    this.codexChecks.set(id, check);
+    return check;
+  }
+
+  private async verifyIdentity(provider: Provider, id: string, signal?: AbortSignal) {
     try {
       signal?.throwIfAborted();
-      const identity = await this.driver.check(provider, this.store.directory(provider, id), id === 'current', provider === 'claude' ? this.tokens?.get(id) : undefined);
+      const directory = this.store.directory(provider, id);
+      const check = () => this.driver.check(provider, directory, id === 'current', provider === 'claude' ? this.tokens?.get(id) : undefined);
+      const identity = await check().catch(async error => {
+        if (provider !== 'codex' || signal || error instanceof AccountPolicyError || this.signingIn(provider, id)) throw error;
+        await delay(350);
+        if (this.signingIn(provider, id)) throw error;
+        return check();
+      });
       signal?.throwIfAborted();
       if (!identity) throw new AccountSignInRequired('Sign in to this account in AI providers before continuing.');
       this.store.verified(provider, id, identity.key, identity.label, identity.plan, identity.workspaceId, identity.displayKey);
@@ -92,6 +115,7 @@ export class ProviderAccountService {
       signal?.throwIfAborted();
       this.store.unavailable(provider, id, error instanceof AccountPolicyError ? 'sign-in-needed' : 'unknown');
       if (error instanceof AccountPolicyError) throw error;
+      if (provider === 'codex' && !signal) this.scheduleRecovery(id);
       throw new AccountPolicyError('Could not verify this account. Retry verification in AI providers.');
     } finally {
       if (id === 'current') {
@@ -125,6 +149,23 @@ export class ProviderAccountService {
       this.inspected.delete('codex');
     }
   }
+  // A failed auxiliary read can leave a locked account unknown even when no turn is
+  // running. Recover once after the outage without resubmitting any user input.
+  private scheduleRecovery(id: string) {
+    const eligible = () => !this.disposed && !this.signingIn('codex', id) &&
+      this.store.view().routing.rules.some(rule => rule.exclusive && rule.accountId === id) &&
+      this.store.get('codex', id).status === 'unknown';
+    if (this.recovery.has(id) || !eligible()) return;
+    const timer = setTimeout(async () => {
+      try {
+        if (eligible()) await this.verify('codex', id);
+      } catch { /* The account stays blocked until a successful check. */ }
+      finally { this.recovery.delete(id); }
+    }, 10_000);
+    timer.unref();
+    this.recovery.set(id, timer);
+  }
+
   async command(raw: ProviderAccountCommand,
     routes?: (scopes: AccountWorkspace[]) => Promise<AccountWorkspaceRoute[]>): Promise<ProviderAccountsView> {
     const command = ProviderAccountCommandSchema.parse(raw);
@@ -219,7 +260,12 @@ export class ProviderAccountService {
       }
     })();
   }
-  dispose() { for (const login of this.logins.values()) login.abort.abort(); }
+  dispose() {
+    this.disposed = true;
+    for (const timer of this.recovery.values()) clearTimeout(timer);
+    this.recovery.clear();
+    for (const login of this.logins.values()) login.abort.abort();
+  }
 }
 
 /** `claude auth status --json`: true when signed in, false when Claude says it is signed out, and a rejection when we cannot tell. */

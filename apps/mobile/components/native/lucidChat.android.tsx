@@ -1,3 +1,6 @@
+import { historyGapLabel, historyGapRow } from '@/lib/historyGap';
+import { useHistoryScroll } from '@/components/code/use-history-scroll';
+import type { OlderHistory } from '@/lib/historyPages';
 import { CodeReplyDraftPreview, SentCodeReplyReference } from '@/components/code/CodeReplyReference';
 import { codeReplyMessageId, type CodeReplyDraft } from '@/lib/codeMessageReply';
 import type { ConversationSource } from '@lucidity/shared';
@@ -37,6 +40,7 @@ import {
   TextInput,
   View,
   useWindowDimensions,
+  type LayoutChangeEvent,
   type NativeScrollEvent,
   type NativeSyntheticEvent,
 } from 'react-native';
@@ -442,8 +446,8 @@ function SheetRow({
  * continuity Lucid no longer has, since the resume handle is dropped on a switch even though
  * the transcript is kept.
  */
-function NoticeRow({ text }: { text: string }) {
-  return <Text style={styles.notice}>{text}</Text>;
+function NoticeRow({ text, onLayout }: { text: string; onLayout?: (event: LayoutChangeEvent) => void }) {
+  return <Text style={styles.notice} onLayout={onLayout}>{text}</Text>;
 }
 
 /** Thumbnail size for the attached photos echoed inside a sent user bubble. */
@@ -462,7 +466,9 @@ const UserBubble = React.memo(function UserBubble({
   replyId,
   replyToMessage,
   openReplySource,
+  onLayout,
 }: {
+  onLayout?: (event: LayoutChangeEvent) => void;
   replyId?: string;
   replyToMessage?: (message: AskMessage, id: string) => void;
   openReplySource?: (source: ConversationSource) => void;
@@ -483,11 +489,11 @@ const UserBubble = React.memo(function UserBubble({
     ? Math.min(SENT_THUMB, Math.floor((windowWidth - 32 - (images.length - 1) * 6) / images.length))
     : SENT_THUMB;
   return (
-    <View style={styles.leadingColumn}>
+    <View style={styles.leadingColumn} onLayout={onLayout}>
       {attachmentMessage?.replyTo && openReplySource ?
         <SentCodeReplyReference source={attachmentMessage.replyTo} onOpen={openReplySource} excerpt={attachmentMessage.codeReply?.excerpt} /> : null}
       {handoff ? <AgentIdentity handoff={handoff} requestId={attachmentMessage?.requestId} /> : null}
-      {attachmentMessage?.attachments?.length ? <ChatAttachments attachments={attachmentMessage.attachments} requestId={attachmentMessage.attachmentRequestId ?? attachmentMessage.requestId} computerId={attachmentMessage.attachmentComputerId} dark={scheme === 'dark'} /> : null}
+      {attachmentMessage?.attachments?.length ? <ChatAttachments messageId={attachmentMessage.id} attachments={attachmentMessage.attachments} requestId={attachmentMessage.attachmentRequestId ?? attachmentMessage.requestId} computerId={attachmentMessage.attachmentComputerId} dark={scheme === 'dark'} /> : null}
       {images && images.length > 0 ? (
         // Echo the photos the user attached, above their text — a leading-aligned strip so the
         // thumbnails hug the left edge like the bubble. Local file uris (already downscaled).
@@ -836,7 +842,7 @@ const LucidBubble = React.memo(function LucidBubble({
         ) : null}
         {msg.checkpointWarning ? <Text style={styles.warnNote}>{msg.checkpointWarning}</Text> : null}
         {msg.text ? <MarkdownView content={revealed} dark={dark} /> : null}
-        {msg.attachments?.length ? <ChatAttachments attachments={msg.attachments} requestId={msg.attachmentRequestId ?? msg.requestId} computerId={msg.attachmentComputerId} dark={dark} /> : null}
+        {msg.attachments?.length ? <ChatAttachments messageId={msg.id} attachments={msg.attachments} requestId={msg.attachmentRequestId ?? msg.requestId} computerId={msg.attachmentComputerId} dark={dark} /> : null}
         {msg.artifacts?.length ? <ArtifactCards artifacts={msg.artifacts} dark={dark} /> : null}
         {!isActiveTurn(msg) ? (
           <ToolLine tools={msg.tools ?? []} working={false} elapsed={elapsed} />
@@ -986,6 +992,7 @@ export function ChatSurface({
   onContinueWith,
   supportsImages,
   messages,
+  olderHistory,
   codeReply,
   emptyHint,
   emptyNote,
@@ -1023,6 +1030,7 @@ export function ChatSurface({
   commandSessionId?: string;
   commandContext?: import('@lucidity/shared').AgentCommandContext;
   messages: AskMessage[];
+  olderHistory?: OlderHistory;
   codeReply?: CodeMessageReply;
   emptyHint: string;
   /** Teaching note above `emptyHint` on an empty transcript. Absent → nothing to teach. */
@@ -1031,7 +1039,7 @@ export function ChatSurface({
   emptyTip?: string;
   /** Required unless `readOnly` — there's no composer to place it in. */
   placeholder?: string;
-  onSubmit?: (text: string, images?: ComposerImage[], later?: string, reply?: CodeReplyDraft) => void | false;
+  onSubmit?: (text: string, images?: ComposerImage[], later?: string, reply?: CodeReplyDraft) => void | false | Promise<void | false>;
   /** Send a queued message to the running turn instead of starting a later turn. */
   onSteer?: (text: string) => Promise<void>;
   onSteerQueued?: (lucidId: string) => Promise<void>;
@@ -1214,7 +1222,7 @@ export function ChatSurface({
   // newest messages. Resetting in an effect would first commit one oversized window (the old
   // limit against the new transcript) — the exact mount cost we're removing. Adjusting state
   // during render makes React re-run this function before it renders any children.
-  const sessionKey = messages[0]?.id ?? '';
+  const sessionKey = olderHistory?.scope ?? (feature === 'code' ? draftKey : messages[0]?.id) ?? '';
   const [windowedSession, setWindowedSession] = React.useState(sessionKey);
   // Drives the jump-to-newest fab: is the tail of the transcript on screen? Deliberately NOT
   // `composerHidden`, which a transcript tap clears while the user is still scrolled far up — the
@@ -1240,7 +1248,30 @@ export function ChatSurface({
   }, [messages]);
   React.useEffect(noteChatRender);
   React.useEffect(() => watchFrames(), []);
+  const firstRow = React.useRef<{ id: string; y: number } | undefined>(undefined);
+  const gapLayout = React.useRef<typeof firstRow.current>(undefined);
+  const restored = React.useRef<typeof firstRow.current>(undefined);
+  const gapRow = React.useMemo(() => historyGapRow(transcript, olderHistory?.boundary),
+    [transcript, olderHistory?.boundary]);
+  const [historyHead, setHistoryHead] = React.useState({
+    session: sessionKey, id: transcript[0]?.id, gap: gapRow, anchor: undefined as typeof firstRow.current,
+  });
+  const firstId = transcript[0]?.id;
+  let prepended = 0;
+  if (historyHead.session !== sessionKey || historyHead.id !== firstId || historyHead.gap !== gapRow) {
+    if (olderHistory && historyHead.session === sessionKey && historyHead.id) {
+      prepended = Math.max(0, transcript.findIndex(row => row.id === historyHead.id));
+      if (prepended) setLimit(n => n + prepended);
+    }
+    const gapMoved = historyHead.session === sessionKey && historyHead.gap !== gapRow &&
+      historyHead.gap === gapLayout.current?.id;
+    setHistoryHead({ session: sessionKey, id: firstId, gap: gapRow,
+      anchor: gapMoved ? gapLayout.current : prepended ? firstRow.current : undefined });
+  }
   const shown = transcript.length > limit ? transcript.slice(-limit) : transcript;
+  const gapLabel = gapRow && olderHistory ? historyGapLabel(olderHistory.status) : undefined;
+  const { start: startHistoryDrag, stop: stopHistoryDrag, observe: observeHistory, showControl } =
+    useHistoryScroll(transcriptOverride || gapRow ? undefined : olderHistory, shown.length === transcript.length);
 
   const scrollRef = React.useRef<ScrollView>(null);
   // The scroll callbacks must stay identity-stable, so they read live values off refs rather than
@@ -1261,6 +1292,21 @@ export function ChatSurface({
   /** Content height captured the moment the window grew, so the next layout can scroll by exactly
    *  what was inserted above and leave the rows under the finger where they were. */
   const grewAtRef = React.useRef<number | null>(null);
+  const contentHeight = React.useRef(0);
+  const viewportHeight = React.useRef(0);
+  const layoutRow = (id: string, first: boolean) => {
+    const anchor = historyHead.anchor;
+    if (!olderHistory || (!first && gapRow !== id && anchor?.id !== id)) return;
+    return (event: LayoutChangeEvent) => {
+      const { y } = event.nativeEvent.layout;
+      if (first) firstRow.current = { id, y };
+      if (gapRow === id) gapLayout.current = { id, y };
+      if (anchor?.id !== id || restored.current === anchor) return;
+      restored.current = anchor;
+      if (!pinnedRef.current && y !== anchor.y)
+        scrollRef.current?.scrollTo({ y: Math.max(0, offsetRef.current + y - anchor.y), animated: false });
+    };
+  };
   const scrollingRef = React.useRef(false);
   const idleTimerRef = React.useRef<ReturnType<typeof setTimeout> | null>(null);
 
@@ -1300,6 +1346,8 @@ export function ChatSurface({
   const onScroll = React.useCallback((e: NativeSyntheticEvent<NativeScrollEvent>) => {
     const { contentOffset, contentSize, layoutMeasurement } = e.nativeEvent;
     offsetRef.current = contentOffset.y;
+    viewportHeight.current = layoutMeasurement.height;
+    observeHistory(contentOffset.y, contentSize.height, layoutMeasurement.height);
     const remaining = contentSize.height - layoutMeasurement.height - contentOffset.y;
     pinnedRef.current = remaining <= PINNED_SLACK;
 
@@ -1325,7 +1373,7 @@ export function ChatSurface({
       grewAtRef.current = contentSize.height;
       setLimit((n) => Math.min(n + WINDOW_STEP, totalRef.current));
     }
-  }, []);
+  }, [observeHistory]);
 
   /**
    * The manual replacement for SwiftUI's `defaultScrollAnchor('bottom')`.
@@ -1337,6 +1385,8 @@ export function ChatSurface({
    */
   const onContentSizeChange = React.useCallback((_w: number, h: number) => {
     onReady?.();
+    contentHeight.current = h;
+    observeHistory(offsetRef.current, h, viewportHeight.current);
     const grewFrom = grewAtRef.current;
     if (grewFrom != null) {
       grewAtRef.current = null;
@@ -1347,7 +1397,7 @@ export function ChatSurface({
     }
     if (anchorBottomRef.current && pinnedRef.current)
       scrollRef.current?.scrollToEnd({ animated: false });
-  }, [onReady]);
+  }, [observeHistory, onReady]);
 
   const scrollToBottom = React.useCallback(() => {
     scrollRef.current?.scrollToEnd({ animated: true });
@@ -1355,16 +1405,17 @@ export function ChatSurface({
 
   const onScrollBeginDrag = React.useCallback(() => {
     if (idleTimerRef.current) clearTimeout(idleTimerRef.current);
+    startHistoryDrag(offsetRef.current);
     setScrolling(true);
-  }, [setScrolling]);
+  }, [setScrolling, startHistoryDrag]);
 
   // RN fires `onScrollEndDrag` and then, only if there is momentum, `onMomentumScrollBegin`. A
   // short timer is the standard way to tell "the finger lifted and that was that" from "the finger
   // lifted and it's still gliding" without guessing.
   const onScrollEndDrag = React.useCallback(() => {
     if (idleTimerRef.current) clearTimeout(idleTimerRef.current);
-    idleTimerRef.current = setTimeout(() => setScrolling(false), 120);
-  }, [setScrolling]);
+    idleTimerRef.current = setTimeout(() => { stopHistoryDrag(); setScrolling(false); }, 120);
+  }, [setScrolling, stopHistoryDrag]);
 
   const onMomentumBegin = React.useCallback(() => {
     if (idleTimerRef.current) clearTimeout(idleTimerRef.current);
@@ -1373,8 +1424,9 @@ export function ChatSurface({
 
   const onMomentumEnd = React.useCallback(() => {
     if (idleTimerRef.current) clearTimeout(idleTimerRef.current);
+    stopHistoryDrag();
     setScrolling(false);
-  }, [setScrolling]);
+  }, [setScrolling, stopHistoryDrag]);
 
   // Focusing the composer straight from the transcript tap handler races its own re-render: the
   // field is still behind `pointerEvents: 'none'` at that instant. So the tap records intent, and
@@ -1493,6 +1545,10 @@ export function ChatSurface({
         keyboardDismissMode="on-drag"
         keyboardShouldPersistTaps="handled"
         scrollEventThrottle={16}
+        onLayout={e => {
+          viewportHeight.current = e.nativeEvent.layout.height;
+          observeHistory(offsetRef.current, contentHeight.current, viewportHeight.current);
+        }}
         onScroll={onScroll}
         onContentSizeChange={onContentSizeChange}
         onScrollBeginDrag={onScrollBeginDrag}
@@ -1504,6 +1560,14 @@ export function ChatSurface({
             transparent and swallow it. A Pressable over the whole column makes tapping *anywhere*
             in the transcript bring the composer back and open the keyboard. */}
         <Pressable onPress={onTranscriptTap} style={styles.column}>
+          {!gapRow && showControl && olderHistory && olderHistory.status !== 'end' && !transcriptOverride ? (
+            <Pressable accessibilityRole="button" disabled={olderHistory.status === 'loading'}
+              onPress={olderHistory.load} style={{ alignSelf: 'center', minHeight: 48, justifyContent: 'center' }}>
+              <Text style={{ color: COLORS[scheme].foreground }}>
+                {olderHistory.status === 'error' ? 'Retry earlier messages' : olderHistory.status === 'loading' ? 'Loading earlier messages…' : 'Earlier messages'}
+              </Text>
+            </Pressable>
+          ) : null}
           {transcriptOverride ? (
             transcriptOverride
           ) : messages.length === 0 ? emptyTip ? null : (
@@ -1536,13 +1600,15 @@ export function ChatSurface({
               ) : null}
             </View>
           ) : (
-            shown.map((m) =>
-              m.role === 'notice' ? (
-                <NoticeRow key={m.id} text={m.text} />
+            shown.flatMap((m, index) => {
+              const onLayout = layoutRow(m.id, index === 0);
+              const row = m.role === 'notice' ? (
+                <NoticeRow key={m.id} text={m.text} onLayout={onLayout} />
               ) : m.role === 'user' || m.linkedAgentReply ? (
                 <UserBubble
                   attachmentMessage={m}
                   key={m.id}
+                  onLayout={onLayout}
                   text={m.text}
                   handoff={m.agentHandoff}
                   images={m.images}
@@ -1551,7 +1617,7 @@ export function ChatSurface({
                   replyId={replyId(m)} replyToMessage={replyToMessage} openReplySource={codeReply ? openReplySource : undefined}
                 />
               ) : (
-                <View key={m.id} style={{ gap: 12 }}>
+                <View key={m.id} style={{ gap: 12 }} onLayout={onLayout}>
                   <LucidBubble
                     msg={m}
                     scheme={scheme}
@@ -1563,8 +1629,16 @@ export function ChatSurface({
                   {m.progress && m.requestId ? <ProgressNotice progress={m.progress} requestId={m.requestId}
                     active={isActiveTurn(m)} readOnly={readOnly} dark={dark} /> : null}
                 </View>
-              )
-            )
+              );
+              return m.id === gapRow && gapLabel && olderHistory ? [
+                <Pressable key="history-gap" accessibilityRole="button" onPress={olderHistory.load}
+                  disabled={olderHistory.status === 'loading'}
+                  style={{ alignSelf: 'center', minHeight: 48, justifyContent: 'center' }}>
+                  <Text style={{ color: COLORS[scheme].foreground }}>{gapLabel}</Text>
+                </Pressable>,
+                row,
+              ] : [row];
+            })
           )}
           {/* Reserves the room the composer + fabs float over — their measured height, so the
               newest message clears the fab column instead of hiding behind it. */}

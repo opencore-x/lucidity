@@ -41,7 +41,7 @@ export function registerWorktreeTools(server: McpServer) {
     });
   server.tool('create_worktree',
     (process.env.LUCIDITY_ORCHESTRATION_MODE === 'orchestrator'
-      ? 'You may automatically create a worker for independent, authorized work in the same repository. Respect owner overrides and normal safeguards. Other creation requires an explicit request. '
+      ? 'You may automatically create a worker for authorized independent work or long-running jobs in the same repository when no suitable idle worker is available. Respect owner overrides and normal safeguards. Other creation requires an explicit request. '
       : 'When the user asks to create or delegate work in a new Lucidity worktree, create one in a configured repository using its normal base and setup. ') +
     'Use nextWorkerId from get_worktrees as worker_id. Reuse that ID and identical input after a timeout, never create a replacement blindly. ' +
     'Omit title for the next automatic Worktree number. Creation and setup may still be running; inspect get_worktrees with this worker_id, and list_agents. ' +

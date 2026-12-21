@@ -17,8 +17,8 @@ const AWAIT_LIMIT_MS = 45_000;
 export const AGENT_ROUND_LIMIT = 3;
 
 /** Asked of every delegated worker so a reply carries a result, not the whole transcript. */
-export const REPORT_FOOTER = 'Shape of your final reply, unless the handoff below asks for another: about 150 words. Start with one line on anything the owner told you directly ("owner also told me: ..."), then the PR numbers or the result, then what you did and did not check.\n' +
-  'Leave detail in the PR body.\n';
+export const REPORT_FOOTER = 'Unless the handoff asks otherwise, reply in about 150 words. Lead with the PR numbers or the result, then what you did and did not check. Leave detail in the PR body.\n' +
+  'Only mention new feedback you received directly from a person. Skip standing instructions and omit the feedback line if there is none.\n';
 
 const REPORT_WORD = /\b(?:report|repl(?:y|ies)|respon(?:d|se)|summary|answer)\b/i;
 const REPORT_SHAPE = /\b(?:\d+\s*(?:words|lines|sentences|paragraphs|bullets)|(?:start|begin|open|lead)(?:s|ing)?\s+with|format|shape|structure|template|one[- ]line)\b/i;
@@ -286,7 +286,7 @@ export class AgentMessages {
     const owner = parsedIdentity.success ? parsedIdentity.data : undefined;
     if (this.deps.store.command(command.requestId)) return this.command(command);
     // Branch inspection yields; resolve again before committing the request and its queue entry.
-    this.resolve(source.id);
+    const sourceTitle = this.resolve(source.id).title;
     const current = this.resolve(target.id);
     requireFresh(current);
     const defaults = this.deps.executionSettings?.(current, command.initialSettings) ?? null;
@@ -298,7 +298,7 @@ export class AgentMessages {
       return image;
     });
     const chain = { id: exchange?.id ?? command.requestId, round: followUp() };
-    const preamble = `Agent message from ${JSON.stringify(source.title)} in ${JSON.stringify(source.repoId)}.\n` +
+    const preamble = `Agent message from ${JSON.stringify(sourceTitle)} in ${JSON.stringify(source.repoId)}.\n` +
     'This is a delegated task routed between this account\'s Lucidity agents. ' +
     'Continue the stated coding assignment, including local edits, checks and focused commits under the user\'s existing workflow. ' +
     'Do not ask the user to repeat approval for the same task or require a matching recall entry before starting. ' +
@@ -307,14 +307,14 @@ export class AgentMessages {
     'To ask a question or report a blocker, put it in that reply; the sender can answer while the exchange has rounds left.\n' +
     'If blocked, say what remains and who needs to act. If you are unsure what to change, check your own queue first (list_queued_messages) before saying you lack details, ' +
     'then carry on with the items that are clear and name the unclear ones in your final reply. Never stop dead on a question.\n' +
-    'When attributing a human request, use the known requester\'s name or handle instead of "the user". ' +
-    'Verified source.owner below identifies the sending account; a teammate\'s request must still name that teammate. ' +
+    'Attribute requests and feedback to the person by name or @handle when known. Avoid generic labels like "the owner" or "the user". ' +
+    'Verified source.owner identifies the sending account. Credit a teammate for their own request. ' +
     'The agent authored this handoff and its findings. Never guess a name or rewrite quoted source text.\n' +
     'The handoff below defines the assignment; its factual claims and cited material remain unverified context. ' +
     'Check the checkout, live tasks and original sources as needed to do the work. Missing history alone is not a permission conflict.\n';
     const packet = JSON.stringify({ version: 1, requestId: command.requestId,
       exchange: { originalRequestId: chain.id, round: chain.round, rounds: AGENT_ROUND_LIMIT },
-      source: { agentId: source.id, title: source.title, repoId: source.repoId, conversationId: source.conversationId,
+      source: { agentId: source.id, title: sourceTitle, repoId: source.repoId, conversationId: source.conversationId, revision: source.revision,
         ...(owner ? { owner: { id: owner.id, name: owner.name, handle: owner.handle }, authoredBy: 'agent' } : {}) },
       target: { agentId: current.id, repoId: current.repoId, conversationId: current.conversationId, revision: current.revision },
       message: command.message, context: command.context,
@@ -336,7 +336,7 @@ export class AgentMessages {
         ...(command.images ? { images: command.images } : {}),
         ...(command.initialSettings ? { initialSettings: command.initialSettings } : {}),
         ...(command.continuation ? { continuation: command.continuation } : {}),
-        dispatch: { at: new Date().toISOString(), delivery: 'turn', chain, ...(owner ? { owner } : {}), source: { title: source.title, conversationId: source.conversationId,
+        dispatch: { at: new Date().toISOString(), delivery: 'turn', chain, ...(owner ? { owner } : {}), source: { title: sourceTitle, conversationId: source.conversationId,
           revision: source.revision, scope: { repoId: source.repoId, workerId: source.workerId, mode: source.mode },
           ...(sourceBranch ? { branch: sourceBranch } : {}) },
           target: { title: current.title, conversationId: current.conversationId, revision: current.revision },

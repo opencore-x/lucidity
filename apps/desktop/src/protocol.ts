@@ -109,6 +109,8 @@ export interface Workspace {
   orchestrationMode?: 'orchestrator' | 'direct' | 'worker';
   orchestrationPending?: boolean;
   orchestratorWorkspaceId?: string;
+  /** Parent for a temporary Worker assignment in an Agent worktree. */
+  assignedByWorkspaceId?: string;
   canChangeOrchestration?: boolean;
   mcpScope?: string;
   mcp?: import('./mcpInventory.js').McpInventoryState;
@@ -142,11 +144,14 @@ export interface Workspace {
   repoId?: string;
   repoHtmlUrl?: string;
   exclusiveAccount?: import('./exclusiveAccount.js').ExclusiveAccount;
+  exclusiveAccountDisplay?: import('./exclusiveAccount.js').ExclusiveAccountDisplay;
   workerId?: string;
   mode?: 'in-place' | 'worktree';
   effort?: string;
   writable?: boolean;
   nextBefore?: string;
+  olderHistoryStatus?: import('@lucidity/shared').HistoryPageStatus;
+  historyGapBefore?: string;
   historyLoading?: boolean;
   canSend?: boolean;
   /** The computer is away, and this saved conversation can hold a message for it. */
@@ -180,6 +185,8 @@ export interface Approval {
   input: string;
 }
 export interface Snapshot {
+  /** Diagnostic correlation, present only in an opted-in send response. */
+  tracedRequestId?: string;
   version: 1;
   revision?: number;
   workReady?: boolean;
@@ -243,7 +250,9 @@ export interface Requests extends ChatRequests, TaskRequests, NotesRequests, Com
   automationChatStop: { input: { scope: string; id: string }; output: void };
   prepareChatAttachment: { input: { workspaceId: string; requestId: string; attachment: import('@lucidity/shared').ChatAttachment }; output: string };
   loadChatImage: { input: Requests['prepareChatAttachment']['input']; output: import('./chatImageDownload.js').ChatImageDownload };
-  saveChatAttachment: { input: { workspaceId: string; requestId: string; attachment: import('@lucidity/shared').ChatAttachment }; output: void };
+  saveChatAttachment: { input: Requests['prepareChatAttachment']['input']; output: boolean };
+  revealChatAttachment: { input: Requests['prepareChatAttachment']['input']; output: boolean };
+  copyChatImage: { input: Requests['prepareChatAttachment']['input']; output: void };
   readChatAttachment: { input: { workspaceId: string; command: import('@lucidity/shared').AttachmentReadCommand }; output: import('@lucidity/shared').AttachmentReadResult };
   addRepositoryFolders: { input: void; output: { id: string; path: string }[] | null };
   repositoryFolderScan: { input: void; output: RepositoryFolderScan | null };
@@ -337,7 +346,7 @@ export interface Requests extends ChatRequests, TaskRequests, NotesRequests, Com
   chooseRepository: { input: void; output: Snapshot | null };
   activate: { input: { workspaceId: string }; output: Snapshot };
   olderHistory: { input: { workspaceId: string }; output: Snapshot };
-  newTask: { input: { workspaceId: string }; output: Snapshot };
+  newTask: { input: { workspaceId: string; asOrchestrator?: boolean }; output: Snapshot };
   archiveWorkspace: { input: { workspaceId: string }; output: Snapshot };
   renameWorkspace: { input: { workspaceId: string; title: string }; output: Snapshot };
   setOrchestrationMode: { input: { workspaceId: string; mode: 'direct' | 'orchestrator' }; output: Snapshot };
@@ -365,6 +374,7 @@ export interface Requests extends ChatRequests, TaskRequests, NotesRequests, Com
   };
   pastedText: { input: { workspaceId: string; requestId: string; index: number; offset?: number; limit?: number }; output: { text: string; nextOffset?: number } };
   messageImage: { input: { workspaceId: string; requestId: string; steeringId?: string; index: number }; output: string };
+  exportMessageImage: { input: Requests['messageImage']['input'] & { action: 'save' | 'copy' }; output: boolean };
   send: { input: { workspaceId: string; text: string; fastMode?: FastChoice; replyTo?: ConversationSource; images?: HarnessImage[]; files?: HarnessFile[]; uploadedFiles?: import('./documentTypes.js').UploadedDocument[] }; output: Snapshot };
   steer: { input: { workspaceId: string; text: string; fastMode?: FastChoice; images?: HarnessImage[]; files?: HarnessFile[]; uploadedFiles?: import('./documentTypes.js').UploadedDocument[]; queueIfUnavailable?: boolean }; output: Snapshot };
   stop: { input: { workspaceId: string }; output: Snapshot };

@@ -1,8 +1,9 @@
-import { memo, useMemo, type ReactNode } from 'react';
+import { memo, useLayoutEffect, useMemo, type ReactNode } from 'react';
 import Markdown, { defaultUrlTransform, type Components } from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import { MarkdownCodeBlock } from './CodeBlock';
 import { api, errorText } from './api';
+import { rendererCodeTrace } from './codeTurnTrace';
 import { useStreamingText } from './useStreamingText';
 import { resolveMessageLink } from '../src/messageLinks';
 import { codePromptDisplay } from '../src/codePromptDisplay';
@@ -17,15 +18,30 @@ function MarkdownTable({ children }: { children?: ReactNode }) {
 
 // Draft edits and unrelated workspace snapshots must not reparse chat history.
 // Primitive text props also survive the fresh objects received over IPC.
-export const MessageMarkdown = memo(function MessageMarkdown({ text, live = false, humanPrompt = false, workspacePath, onOpenFile, onError }: {
+export const MessageMarkdown = memo(function MessageMarkdown({ text, live = false, humanPrompt = false, traceRequestId, workspacePath, onOpenFile, onError }: {
   text: string;
   live?: boolean;
   humanPrompt?: boolean;
+  traceRequestId?: string;
   workspacePath: string;
   onOpenFile: (path: string, line?: number, column?: number) => void;
   onError: (message: string) => void;
 }) {
   const visible = useStreamingText(text, live);
+  const hasText = !!traceRequestId && !!visible.trim();
+  useLayoutEffect(() => {
+    if (!traceRequestId || !hasText || document.visibilityState !== 'visible') return;
+    rendererCodeTrace.first(traceRequestId, 'transcript_committed');
+    if (rendererCodeTrace.count(traceRequestId, 'transcript_frame')) return;
+    // Leave one rendering opportunity after the React commit. Chromium does not expose
+    // when an arbitrary streamed message's pixels actually reach the display.
+    let frame = requestAnimationFrame(() => {
+      frame = requestAnimationFrame(() => {
+        if (document.visibilityState === 'visible') rendererCodeTrace.first(traceRequestId, 'transcript_frame');
+      });
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [traceRequestId, hasText]);
   const prompt = useMemo(() => humanPrompt ? codePromptDisplay(visible) : undefined, [humanPrompt, visible]);
   const components = useMemo<Components>(() => ({
     pre: MarkdownCodeBlock,

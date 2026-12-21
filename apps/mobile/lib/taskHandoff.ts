@@ -44,7 +44,7 @@ type HandoffDependencies = {
   ask: (prompt: string) => string | undefined;
   createWorker: (repoId: string) => string | null | Promise<string | null>;
   saveWorkerDraft: (workerId: string, prompt: string) => void;
-  sendToWorker: (repoId: string, workerId: string, prompt: string) => string | undefined;
+  sendToWorker: (repoId: string, workerId: string, prompt: string) => string | undefined | Promise<string | undefined>;
 };
 
 /** Called only by an explicit start action, never by navigation or a render effect. */
@@ -71,7 +71,8 @@ export async function startTaskHandoff(
   if (!workerId) return null;
   deps.assertCurrent();
   deps.saveWorkerDraft(workerId, prompt);
-  const requestId = deps.sendToWorker(target.repoId, workerId, prompt);
+  const requestId = await deps.sendToWorker(target.repoId, workerId, prompt);
+  deps.assertCurrent();
   if (requestId) deps.saveWorkerDraft(workerId, '');
   // A refused send opens this worker with the intact draft, rather than creating
   // another worker when the person retries from the task.

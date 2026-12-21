@@ -2,6 +2,7 @@ export * from './worktreePlan.js';
 export * from './files.js';
 export * from './dayPlanning.js';
 export * from './workspaces.js';
+export { HistoryPages, type HistoryPageBoundary, type HistoryPageStatus, type HistoryRetainedRange } from './historyPages.js';
 export * from './recall.js';
 export * from './memory.js';
 export * from './githubContributions.js';
@@ -522,3 +523,8 @@ export {
 } from './modelLoadouts.js';
 
 export * from './chatReceipts.js';
+
+export * from './codeTurnTrace.js';
+
+export { TurnReplay } from './turnReplay.js';
+export { codeReceiptDecision, unconfirmedCodeError } from './codeDelivery.js';

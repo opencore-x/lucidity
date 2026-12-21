@@ -256,6 +256,8 @@ These grouped recovery screens are a reference for similar utility flows. They d
 
 ## Check the interaction in the actual screen
 
+After dismissing a sheet, tap the same action again without navigating away. The Deck could show “Open task” while the tap handler still saw an open sheet. The [Deck action test](../apps/mobile/hooks/useAttentionCardAction.test.ts) covers native dismissal without a separate close request, a tap during the iOS animation and Android closing without a dismissal callback.
+
 Use the production component and normal navigation in a dedicated native fixture. Put theme and connection switches on a separate preview menu so they do not change the screen's composition. The [recovery preview](../apps/mobile/scripts/recovery-preview/README.md) is a working example; it records which parts are real and which services are synthetic.
 
 For the affected flow, check both platform implementations in light and dark, then increase system text size with realistic long content. Open disclosures, scroll to the primary action, type with the native keyboard, submit, leave and reopen. Exercise the relevant loading, empty, disconnected, saving, error and accepted states. Verify the saved value and resulting action count as well as the visible text. For recovery, a rapid double tap must create one continuation and retain held follow-ups. If a platform or state was not exercised, record that limit instead of calling the whole flow verified.
@@ -1042,3 +1044,12 @@ large text, including selection handles and Reply on the same visible text view.
 Keep each bubble's width tied to the displayed font. New selectable Code views
 measure their attributed UIKit text, including Dynamic Type and missing-font
 fallbacks. The width probe for older builds uses their system body font.
+
+On iPhone, switch away from Code during a reply and return with a draft and
+the keyboard open. Repeat after dismissing the keyboard. A hosted row that
+reports the full screen width can widen the entire chat by the combined
+transcript insets. In the SwiftUI fixture for [#927](https://github.com/opencore-x/lucidity/pull/927),
+a 402 pt chat grew to 434 pt. Let the transcript accept the width inside its
+padding and align shorter rows to the leading edge. At 320 and 402 pt, check
+both sides of the composer, the floating controls and the text gutters.
+Repeat in the full app to check native tab transitions and actual row sizes.

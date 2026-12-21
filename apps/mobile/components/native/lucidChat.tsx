@@ -1,3 +1,6 @@
+import { historyGapLabel, historyGapRow } from '@/lib/historyGap';
+import { useHistoryScroll } from '@/components/code/use-history-scroll';
+import type { OlderHistory } from '@/lib/historyPages';
 import { CodeTaskLinkContext, codeTaskLink } from '@/lib/codeTaskLinks';
 import { codeTaskLinks } from '../../modules/composer-keyboard';
 import { CodeReplyDraftPreview, SentCodeReplyReference } from '@/components/code/CodeReplyReference';
@@ -80,6 +83,7 @@ import {
   contentShape,
   onTapGesture,
   onScrollPhaseChange,
+  useScrollGeometryChange,
   onGeometryChange,
   offset,
   opacity,
@@ -528,7 +532,7 @@ const UserBubble = React.memo(function UserBubble({
         <RNHostView matchContents><SentCodeReplyReference source={attachmentMessage.replyTo}
           onOpen={openReplySource} excerpt={attachmentMessage.codeReply?.excerpt} /></RNHostView> : null}
       {handoff && !agentCard ? <AgentIdentity handoff={handoff} requestId={attachmentMessage?.requestId} /> : null}
-      {attachmentMessage?.attachments?.length ? <RNHostView matchContents><ChatAttachments attachments={attachmentMessage.attachments} requestId={attachmentMessage.attachmentRequestId ?? attachmentMessage.requestId} computerId={attachmentMessage.attachmentComputerId} dark={scheme === 'dark'} /></RNHostView> : null}
+      {attachmentMessage?.attachments?.length ? <RNHostView matchContents><ChatAttachments messageId={attachmentMessage.id} attachments={attachmentMessage.attachments} requestId={attachmentMessage.attachmentRequestId ?? attachmentMessage.requestId} computerId={attachmentMessage.attachmentComputerId} dark={scheme === 'dark'} /></RNHostView> : null}
       {images && images.length > 0 ? (
         // Echo the photos the user attached, above their text — a leading-aligned strip so the
         // thumbnails hug the left edge like the bubble. Local file uris (already downscaled).
@@ -920,7 +924,7 @@ const LucidBubble = React.memo(function LucidBubble({
           </CodeSelectionContext.Provider>
         ) : <MarkdownView content={revealed} dark={dark} /> : null}
         {msg.decisions?.length ? <DecisionSummary sets={msg.decisions} scheme={dark ? 'dark' : 'light'} /> : null}
-        {msg.attachments?.length ? <RNHostView matchContents><ChatAttachments attachments={msg.attachments} requestId={msg.attachmentRequestId ?? msg.requestId} computerId={msg.attachmentComputerId} dark={dark} /></RNHostView> : null}
+        {msg.attachments?.length ? <RNHostView matchContents><ChatAttachments messageId={msg.id} attachments={msg.attachments} requestId={msg.attachmentRequestId ?? msg.requestId} computerId={msg.attachmentComputerId} dark={dark} /></RNHostView> : null}
         {msg.artifacts?.length ? (
           // Keep attachment taps out of the transcript's reveal-composer gesture.
           <VStack modifiers={[onTapGesture(() => {})]}>
@@ -1057,6 +1061,7 @@ export function ChatSurface({
   onContinueWith,
   supportsImages,
   messages,
+  olderHistory,
   codeReply,
   shell,
   emptyHint,
@@ -1096,6 +1101,7 @@ export function ChatSurface({
   commandSessionId?: string;
   commandContext?: import('@lucidity/shared').AgentCommandContext;
   messages: AskMessage[];
+  olderHistory?: OlderHistory;
   codeReply?: CodeMessageReply;
   shell?: ShellCommandsView;
   emptyHint: string;
@@ -1105,7 +1111,7 @@ export function ChatSurface({
   emptyTip?: string;
   /** Required unless `readOnly` — there's no composer to place it in. */
   placeholder?: string;
-  onSubmit?: (text: string, images?: ComposerImage[], later?: string, reply?: CodeReplyDraft) => void | false;
+  onSubmit?: (text: string, images?: ComposerImage[], later?: string, reply?: CodeReplyDraft) => void | false | Promise<void | false>;
   /** Send a queued message to the running turn instead of starting a later turn. */
   onSteer?: (text: string) => Promise<void>;
   onSteerQueued?: (lucidId: string) => Promise<void>;
@@ -1325,7 +1331,7 @@ export function ChatSurface({
   // newest messages. Resetting in an effect would first commit one oversized window (the old
   // limit against the new transcript) — the exact mount cost we're removing. Adjusting state
   // during render makes React re-run this function before it renders any children.
-  const sessionKey = messages[0]?.id ?? '';
+  const sessionKey = olderHistory?.scope ?? (feature === 'code' ? draftKey : messages[0]?.id) ?? '';
   const [windowedSession, setWindowedSession] = React.useState(sessionKey);
   if (windowedSession !== sessionKey) {
     setWindowedSession(sessionKey);
@@ -1349,7 +1355,22 @@ export function ChatSurface({
   }, [messages]);
   React.useEffect(noteChatRender);
   React.useEffect(() => watchFrames(), []);
+  const gapRow = React.useMemo(() => historyGapRow(transcript, olderHistory?.boundary),
+    [transcript, olderHistory?.boundary]);
+  const [historyHead, setHistoryHead] = React.useState({ session: sessionKey, id: transcript[0]?.id });
+  const firstId = transcript[0]?.id;
+  let prepended = 0;
+  if (historyHead.session !== sessionKey || historyHead.id !== firstId) {
+    if (olderHistory && historyHead.session === sessionKey && historyHead.id) {
+      prepended = Math.max(0, transcript.findIndex(row => row.id === historyHead.id));
+      if (prepended) setLimit(n => n + prepended);
+    }
+    setHistoryHead({ session: sessionKey, id: firstId });
+  }
   const shown = transcript.length > limit ? transcript.slice(-limit) : transcript;
+  const gapLabel = gapRow && olderHistory ? historyGapLabel(olderHistory.status) : undefined;
+  const { start: startHistoryDrag, stop: stopHistoryDrag, observe: observeHistory, showControl } =
+    useHistoryScroll(transcriptOverride || gapRow ? undefined : olderHistory, shown.length === transcript.length);
   const trailingActivity = iPhoneCode ? activityAfterLinkedReports(transcript) : undefined;
   const showShell = !!shell && !!(shell.records.length || shell.pending || shell.unresolved || shell.notice);
 
@@ -1378,6 +1399,10 @@ export function ChatSurface({
     growingRef.current = false;
   }, [limit]);
 
+  const observeScrollGeometry = useScrollGeometryChange(React.useCallback((geo: ScrollGeometry) => {
+    observeHistory(geo.contentOffsetY, geo.contentHeight, geo.containerHeight);
+  }, [observeHistory]));
+  const lastPhase = React.useRef<ScrollPhase>('idle');
   const onScroll = React.useCallback(
     (
       phase: ScrollPhase,
@@ -1389,6 +1414,11 @@ export function ChatSurface({
       const { directSelection } = replyUI.current;
       // The native phase marks the beginning of a drag even when its geometry still samples the
       // bottom. A tracking touch alone can be the start of a text selection.
+      if (phase === 'interacting' && lastPhase.current !== 'interacting')
+        startHistoryDrag(geo.contentOffsetY);
+      observeHistory(geo.contentOffsetY, geo.contentHeight, geo.containerHeight);
+      if (phase === 'idle' || phase === 'animating') stopHistoryDrag();
+      lastPhase.current = phase;
       const dragging = phase === 'interacting' || phase === 'decelerating';
       const scrolling = dragging || (!directSelection && phase === 'tracking');
       perf.scrolling(scrolling);
@@ -1426,7 +1456,7 @@ export function ChatSurface({
         setLimit((n) => Math.min(n + WINDOW_STEP, totalRef.current));
       }
     },
-    []
+    [observeHistory, startHistoryDrag, stopHistoryDrag]
   );
 
   // On a wide iPad canvas, inset the transcript and composer into a centered column rather than
@@ -1469,6 +1499,7 @@ export function ChatSurface({
             defaultScrollAnchor(transcriptOverride ? 'top' : 'bottom'),
             scrollDismissesKeyboard('interactively'),
             onScrollPhaseChange(onScroll),
+            observeScrollGeometry!,
             codeTaskLinks(codeTaskLink.source, openTaskLink),
             // Bottom-anchored so it agrees with `defaultScrollAnchor('bottom')` rather than fighting
             // it (GH #116). Unconditional per the note above. It costs the board nothing: the
@@ -1482,7 +1513,10 @@ export function ChatSurface({
             spacing={12}
             alignment="leading"
             modifiers={[
-              frame({ maxWidth: Infinity }),
+              // A matchContents row can report the whole scene width on return. Accept the
+              // inset proposal even then, or the extra 32pt widens the composer and FABs too.
+              // Keep narrower rows at the leading edge of that proposal.
+              iPhoneCode ? frame({ minWidth: 0, maxWidth: Infinity, alignment: 'leading' }) : frame({ maxWidth: Infinity }),
               padding({ horizontal: TRANSCRIPT_INSET + gutter, top: topInset + 16 }),
               scrollTargetLayout(),
               onGeometryChange(() => onReady?.()),
@@ -1511,6 +1545,12 @@ export function ChatSurface({
             <HStack modifiers={[frame({ maxWidth: Infinity, height: 1 }), id(TOP_ID)]}>
               <Spacer />
             </HStack>
+            {!gapRow && showControl && olderHistory && olderHistory.status !== 'end' && !transcriptOverride ? (
+              <Button label={olderHistory.status === 'error' ? 'Retry earlier messages'
+                : olderHistory.status === 'loading' ? 'Loading earlier messages…' : 'Earlier messages'}
+                onPress={olderHistory.load} modifiers={[buttonStyle('borderless'), frame({ minHeight: 44 }),
+                  disabled(olderHistory.status === 'loading')]} />
+            ) : null}
             {transcriptOverride ? (
               transcriptOverride
             ) : messages.length === 0 ? emptyTip || showShell ? null : (
@@ -1579,8 +1619,8 @@ export function ChatSurface({
                 ) : null}
               </VStack>
             ) : (
-              shown.map((m) =>
-                m.role === 'notice' ? (
+              shown.flatMap((m) => {
+                const row = m.role === 'notice' ? (
                   <NoticeRow key={m.id} text={m.text} />
                 ) : m.role === 'user' || m.linkedAgentReply ? (
                   <UserBubble attachmentMessage={m} key={m.id} text={m.text} images={m.images} scheme={scheme} handoff={m.agentHandoff}
@@ -1593,8 +1633,13 @@ export function ChatSurface({
                     {m.progress && m.requestId ? <ProgressNotice progress={m.progress} requestId={m.requestId}
                       active={isActiveTurn(m)} readOnly={readOnly} dark={dark} /> : null}
                   </VStack>
-                )
-              )
+                );
+                return m.id === gapRow && gapLabel && olderHistory ? [
+                  <Button key="history-gap" label={gapLabel} onPress={olderHistory.load}
+                    modifiers={[buttonStyle('borderless'), frame({ minHeight: 44 }), disabled(olderHistory.status === 'loading')]} />,
+                  row,
+                ] : [row];
+              })
             )}
             {trailingActivity ? <VStack alignment="leading" spacing={6} modifiers={[fullWidthLeading, padding({ vertical: 3 })]}>
               <LucidBubble key={trailingActivity.id} msg={trailingActivity} dark={dark} activity="only" />

@@ -3,10 +3,10 @@
 export class HistoryReads {
   private pending = new Map<string, { promise: Promise<void>; next?: () => Promise<void> }>();
 
-  run(key: string, read: () => Promise<void>): Promise<void> {
+  run(key: string, read: () => Promise<void>, invalidated = true): Promise<void> {
     const pending = this.pending.get(key);
     if (pending) {
-      pending.next = read;
+      if (invalidated) pending.next = read;
       return pending.promise;
     }
     const entry = { promise: Promise.resolve(), next: read as (() => Promise<void>) | undefined };

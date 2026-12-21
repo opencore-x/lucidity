@@ -211,6 +211,36 @@ test('queued work survives a daemon restart without replaying the completed pred
   }
 });
 
+test('completed queue entries stay replayable without loading their events at restart', async () => {
+  const f = fixture();
+  try {
+    const first = request();
+    const original = f.create();
+    original.enqueue(first);
+    await until(() => f.logs.runtime.get<{ state: string }>('queue', first.id)?.state === 'done');
+    original.stop();
+    const read = f.logs.read.bind(f.logs);
+    const saved = read(first.id).frames;
+    let completedReads = 0;
+    f.logs.read = (...args) => {
+      if (args[0] === first.id) completedReads++;
+      return read(...args);
+    };
+    const restored = f.create();
+    assert.equal(completedReads, 0);
+    assert.equal(restored.owns(first.id), false);
+    f.received.length = 0;
+    restored.enqueue(first);
+    assert.deepEqual(f.received, saved);
+    assert.throws(() => restored.enqueue({ ...first, prompt: 'Conflicting request' }), /another message/);
+    const next = request(first.id);
+    restored.enqueue(next);
+    await until(() => f.logs.runtime.get<{ state: string }>('queue', next.id)?.state === 'done');
+    assert.deepEqual(f.calls.map(turn => turn.id), [first.id, next.id]);
+    assert.equal(f.calls[1]?.resume, `session-${first.id}`);
+  } finally { f.close(); }
+});
+
 test('an interrupted execution holds dependent messages while a new instruction can run', async () => {
   const f = fixture();
   const gate = deferred();

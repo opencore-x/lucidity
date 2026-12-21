@@ -1,3 +1,5 @@
+import { isOrdinaryCodeTraceRequest } from '@lucidity/shared';
+import { daemonCodeTrace } from './codeTurnTrace.js';
 // @ts-expect-error Node 22 runtime API; the repository's Node type baseline is 20.
 import { DatabaseSync } from 'node:sqlite';
 import { chmodSync, mkdirSync } from 'node:fs';
@@ -8,6 +10,8 @@ import type { TurnFrame, TurnState } from './turnLog.js';
 import { RecallIndex } from './recall/index.js';
 
 const terminalTypes = new Set(['done', 'error', 'cancelled']);
+// Older ledgers can contain torn frames. A malformed frame has no session to resume.
+const sessionEvent = "CASE WHEN json_valid(frame) THEN json_type(frame, '$.sessionId') = 'text' ELSE 0 END";
 
 function canonical(value: unknown): string {
   if (Array.isArray(value)) return `[${value.map(canonical).join(',')}]`;
@@ -70,6 +74,7 @@ export class RuntimeStore {
         run_id TEXT NOT NULL, seq INTEGER NOT NULL, frame TEXT NOT NULL,
         PRIMARY KEY(run_id, seq)
       );
+      CREATE INDEX IF NOT EXISTS events_session_lookup ON events(run_id, seq) WHERE ${sessionEvent};
       CREATE TABLE IF NOT EXISTS records (
         bucket TEXT NOT NULL, id TEXT NOT NULL, value TEXT NOT NULL,
         PRIMARY KEY(bucket, id)
@@ -186,6 +191,8 @@ export class RuntimeStore {
 
   /** The command, attachment data and first replayable receipt are one durable operation. */
   accept(request: HarnessRequest, queuedEntry?: unknown, uploadedImages?: HarnessImage[], uploadedFiles?: FileUploadMetadata[], attachments?: ChatAttachment[], queuePosition?: number): { duplicate: boolean; frames: TurnFrame[] } {
+    const attempt = daemonCodeTrace.enabled && isOrdinaryCodeTraceRequest(request)
+      ? daemonCodeTrace.next(request.id, 'sqlite_accept_start') : undefined;
     let publish: (() => void) | undefined;
     const receipt = this.transaction(() => {
       const payload = canonical(request);
@@ -235,6 +242,7 @@ export class RuntimeStore {
       }
       return { duplicate: false, frames };
     });
+    if (attempt !== undefined) daemonCodeTrace.emit(request.id, receipt.duplicate ? 'duplicate_receipt' : 'sqlite_committed', undefined, attempt);
     publish?.();
     return receipt;
   }
@@ -302,23 +310,25 @@ export class RuntimeStore {
   }
 
   status(id: string): Omit<TurnState, 'frames'> {
-    const run = this.db.prepare('SELECT cursor, terminal FROM runs WHERE id=?').get(id);
-    return { exists: !!run, maxSeq: run?.cursor ?? 0, terminated: !!run?.terminal };
+    const run = this.db.prepare("SELECT cursor, COALESCE(terminal <> '', 0) AS terminated FROM runs WHERE id=?").get(id);
+    return { exists: !!run, maxSeq: run?.cursor ?? 0, terminated: !!run?.terminated };
   }
   terminal(id: string): TurnFrame | undefined {
     const row = this.db.prepare('SELECT terminal FROM runs WHERE id=?').get(id);
     return row?.terminal ? JSON.parse(row.terminal) : undefined;
   }
-  read(id: string): TurnState {
+  read(id: string, sinceSeq?: number): TurnState {
     const status = this.status(id);
     if (!status.exists) return { ...status, frames: [] };
-    const frames = this.db.prepare('SELECT frame FROM events WHERE run_id=? ORDER BY seq').all(id)
-      .map((row: { frame: string }) => JSON.parse(row.frame) as TurnFrame);
+    const rows = sinceSeq === undefined
+      ? this.db.prepare('SELECT frame FROM events WHERE run_id=? ORDER BY seq').all(id)
+      : this.db.prepare('SELECT frame FROM events WHERE run_id=? AND seq>? ORDER BY seq').all(id, sinceSeq);
+    const frames = rows.map((row: { frame: string }) => JSON.parse(row.frame) as TurnFrame);
     return { ...status, frames };
   }
 
   importLog(id: string, state: TurnState): void {
-    if (!state.exists || this.read(id).exists) return;
+    if (!state.exists || this.status(id).exists) return;
     this.transaction(() => {
       const last = [...state.frames].reverse().find((f) => terminalTypes.has(String(f.type)));
       this.db.prepare('INSERT OR IGNORE INTO runs (id,cursor,terminal,state,updated) VALUES (?,?,?,?,?)')
@@ -337,13 +347,12 @@ export class RuntimeStore {
       : this.db.prepare('SELECT id,command FROM runs WHERE conversation=? AND command IS NOT NULL ORDER BY rowid').all(conversation);
     return rows.map((row) => ({ request: JSON.parse(row.command), state: this.read(row.id) }));
   }
-  /** Must stop at the first match: a long conversation holds hundreds of thousands of events,
-   * and this runs once per worktree whenever agents or devices list them. CROSS JOIN keeps
-   * runs as the outer loop so both indexes are walked backwards instead of sorted. */
+  /** Walk runs in admission order backwards. Probe only session-bearing events
+   * in each run, including the case where the entire conversation has none. */
   latestSession(conversation: string, after?: string): string | undefined {
     return this.db.prepare(`SELECT json_extract(events.frame, '$.sessionId') AS session
-      FROM runs CROSS JOIN events ON events.run_id=runs.id WHERE runs.conversation=?
-      AND json_type(events.frame, '$.sessionId')='text'
+      FROM runs CROSS JOIN events INDEXED BY events_session_lookup ON events.run_id=runs.id
+      WHERE runs.conversation=? AND ${sessionEvent}
       AND runs.rowid > COALESCE((SELECT rowid FROM runs WHERE id=?), 0)
       ORDER BY runs.rowid DESC, events.seq DESC LIMIT 1`).get(conversation, after ?? '')?.session;
   }

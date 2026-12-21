@@ -1,66 +1,43 @@
 import { create } from 'zustand';
 import * as FileSystem from 'expo-file-system/legacy';
-import type { ComposerImage } from '@/lib/imageAttachments';
-import type { CodeReplyDraft } from '@/lib/codeMessageReply';
+import { nextDraftRestoreRevision, storedComputerDrafts, type ComputerDraft, type ComputerDraftState } from '@/lib/computerDraftStorage';
+import { replaceCommittedFile, type CommittedFileOperations } from '@/lib/outboxStorage';
 
-export interface ComputerDraft {
-  text: string;
-  images?: ComposerImage[];
-  codeReply?: CodeReplyDraft;
-  restoredAt?: number;
-}
-interface DraftState {
-  account: string | null;
-  hydrated: boolean;
-  drafts: Record<string, ComputerDraft>;
-  activate: (account: string) => Promise<void>;
-  put: (key: string, draft: ComputerDraft) => void;
-}
-let writes = Promise.resolve();
-let restoreRevision = 0;
+export type { ComputerDraft };
+
 const pathFor = (account: string) =>
   `${FileSystem.documentDirectory}computer-drafts-${encodeURIComponent(account)}.json`;
-export const useComputerDraftStore = create<DraftState>((set, get) => ({
-  account: null,
-  hydrated: false,
-  drafts: {},
-  async activate(account) {
-    set({ account, hydrated: false, drafts: {} });
-    let drafts: Record<string, ComputerDraft> = {};
-    for (const path of [pathFor(account), pathFor(account) + '.tmp']) {
+const files: CommittedFileOperations = {
+  exists: async path => (await FileSystem.getInfoAsync(path)).exists,
+  read: path => FileSystem.readAsStringAsync(path),
+  write: (path, contents) => FileSystem.writeAsStringAsync(path, contents),
+  move: (from, to) => FileSystem.moveAsync({ from, to }),
+  remove: path => FileSystem.deleteAsync(path, { idempotent: true }),
+};
+
+export const useComputerDraftStore = create<ComputerDraftState>(storedComputerDrafts({
+  async read(account) {
+    const path = pathFor(account);
+    let failure: unknown;
+    for (const source of [path, path + '.previous', path + '.tmp']) {
       try {
-        const data = JSON.parse(await FileSystem.readAsStringAsync(path));
-        if (data && typeof data === 'object') {
-          drafts = data;
-          break;
-        }
-      } catch {
-        /* try the recovery file */
+        if (!(await files.exists(source))) continue;
+        const drafts = JSON.parse(await files.read(source));
+        if (drafts && typeof drafts === 'object' && !Array.isArray(drafts)) return drafts;
+        throw new Error('Could not read the saved drafts.');
+      } catch (error) {
+        failure = error;
       }
     }
-    if (get().account === account) {
-      const current = get().drafts;
-      set({ drafts: { ...drafts, ...current }, hydrated: true });
-      // Persist edits made while the disk read was in progress.
-      const entry = Object.entries(current)[0];
-      if (entry) get().put(entry[0], entry[1]);
-    }
+    if (failure) throw failure;
+    return {};
   },
-  put(key, draft) {
-    const { account, drafts } = get();
-    if (!account) return;
-    const next = { ...drafts, [key]: draft };
-    set({ drafts: next });
-    if (!get().hydrated) return;
-    const path = pathFor(account);
-    writes = writes
-      .then(async () => {
-        await FileSystem.writeAsStringAsync(path + '.tmp', JSON.stringify(next));
-        await FileSystem.moveAsync({ from: path + '.tmp', to: path });
-      })
-      .catch(() => {});
-  },
+  write: (account, drafts) => replaceCommittedFile(pathFor(account), JSON.stringify(drafts), files),
 }));
+
+export function keepCodeDictation(account: string, key: string, recoveryKey: string, text: string) {
+  return useComputerDraftStore.getState().keepCodeDictation(account, key, recoveryKey, text);
+}
 
 /** Restore after the submit handler clears its field, without replacing newer edits/accounts. */
 export function restoreRejectedDraft(
@@ -73,6 +50,6 @@ export function restoreRejectedDraft(
     if (store.account !== account) return;
     const current = store.drafts[key];
     if (!current?.text && !current?.images?.length && !current?.codeReply)
-      store.put(key, { ...draft, restoredAt: ++restoreRevision });
+      store.put(key, { ...draft, restoredAt: nextDraftRestoreRevision() });
   });
 }

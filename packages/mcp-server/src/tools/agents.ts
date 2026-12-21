@@ -79,7 +79,7 @@ export function registerAgentTools(server: McpServer) {
     ({ worker_id, repo_id, task_id, context }) => result({ action: 'checkpoint', workerId: worker_id, repoId: repo_id, taskId: task_id, context }));
   if (mode !== 'direct') server.tool('send_agent_message',
     (mode === 'orchestrator'
-      ? 'You may automatically delegate independent, authorized work in the same repository. Respect owner overrides and normal safeguards. Other contact requires an explicit request. Queue'
+      ? 'You may automatically delegate authorized independent work or long-running jobs in the same repository. Respect owner overrides and normal safeguards. Other contact requires an explicit request. Queue'
       : 'Only when the user asks to contact or delegate to another agent, queue') +
     ' an attributed request in the selected Code conversation or start the first conversation in a ready worktree. ' +
     'Name the recipient with exactly one of target_id (from list_agents) or worker_id (the worktree UUID from get_worktrees); an unknown or ambiguous worker_id is an error. Use nextRequestId from list_agents. Reuse request_id and identical message, context, images and initial_settings after timeout; never retry with a new ID. ' +

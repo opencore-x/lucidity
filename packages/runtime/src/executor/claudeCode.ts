@@ -324,6 +324,7 @@ export class ClaudeCodeExecutor implements AgentExecutor {
   async *runStream(
     input: ExecutorRunInput,
   ): AsyncIterable<ExecutorStreamEvent> {
+    input.onProviderTiming?.('provider_setup_start');
     const args = this.buildStreamArgs(input);
     const env = this.buildEnv();
     const timeoutMs = input.timeoutMs ?? this.defaultTimeoutMs;
@@ -345,7 +346,9 @@ export class ClaudeCodeExecutor implements AgentExecutor {
       stdio: ['pipe', 'pipe', 'pipe'],
       signal: controller.signal,
     });
-    writeStdin(child, buildStdinPayload(input));
+    const payload = buildStdinPayload(input);
+    if (child.stdin) input.onProviderTiming?.('inference_dispatch');
+    writeStdin(child, payload);
     let stderr = '';
     child.stderr?.on('data', (chunk: Buffer) => {
       stderr += chunk.toString();

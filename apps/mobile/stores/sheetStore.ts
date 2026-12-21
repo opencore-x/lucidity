@@ -53,8 +53,8 @@ export const useSheetStore = create<SheetState>((set, get) => ({
   // fully animated away) so the content doesn't blank mid-animation.
   closeSheet: () => set({ isPresented: false }),
 
-  // Wired to the native BottomSheet `onDismiss` (fires post-animation).
-  onDismissed: () => set({ taskStack: [], occurrenceFocus: null, commentFocus: null }),
+  // Native dismissal is final even if no separate close request reached JS.
+  onDismissed: () => get().resetState(),
 
   resetState: () => set({ taskStack: [], isPresented: false, occurrenceFocus: null, commentFocus: null }),
 

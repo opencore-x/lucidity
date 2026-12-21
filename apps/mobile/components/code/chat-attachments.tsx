@@ -1,116 +1,89 @@
 import * as React from 'react';
 import {
   ActivityIndicator,
-  Alert,
   Image,
   Modal,
   Pressable,
-  ScrollView,
   StyleSheet,
   Text,
   View,
 } from 'react-native';
-import * as Sharing from 'expo-sharing';
-import { FileText, Play, Share2, X } from 'lucide-react-native';
+import { FileText, Play } from 'lucide-react-native';
 import type { ChatAttachment } from '@lucidity/shared';
 import { cachedChatAttachment } from '@/lib/chatAttachmentCache';
-import { playVideo } from '@/lib/playVideo';
+import { useComputerStore } from '@/stores/computerStore';
+import { AttachmentAction, ChatAttachmentImage } from './chat-attachment-image';
+import { useAttachmentAction, type AttachmentScope } from './chat-attachment-actions';
 import { useComputerDraftStore } from '@/stores/computerDraftStore';
 import { useCodeColumn } from '@/components/native/lucidChatShared';
 
-export function ChatAttachments({
-  attachments,
-  requestId,
-  computerId,
-  dark,
-}: {
+type AttachmentProps = {
   attachments: ChatAttachment[];
   requestId?: string;
   computerId?: string;
+  messageId?: string;
   dark: boolean;
-}) {
+};
+
+const attachmentKey = (attachment: ChatAttachment) => JSON.stringify([attachment.id, attachment.sha256, !!attachment.deleted]);
+
+export function ChatAttachments(props: AttachmentProps) {
+  const account = useComputerDraftStore(state => state.account);
+  const computerAccount = useComputerStore(state => state.account);
+  const pairedComputer = useComputerStore(state => state.presence?.computer?.id);
+  const scope = React.useMemo(() => account && computerAccount === account && props.computerId &&
+    pairedComputer === props.computerId && props.requestId
+    ? { account, computerId: props.computerId, requestId: props.requestId } : undefined,
+  [account, computerAccount, pairedComputer, props.computerId, props.requestId]);
+  return <MessageAttachments key={JSON.stringify([account, computerAccount, pairedComputer, props.computerId, props.requestId, props.messageId])}
+    {...props} scope={scope} />;
+}
+
+function MessageAttachments({ attachments, dark, scope }: AttachmentProps & { scope?: AttachmentScope }) {
   const { content } = useCodeColumn();
-  const account = useComputerDraftStore((state) => state.account);
+  const [selected, setSelected] = React.useState<string>();
+  const images = attachments.filter(attachment => !attachment.deleted && attachment.mediaType.startsWith('image/'));
+  const index = images.findIndex(attachment => attachmentKey(attachment) === selected);
+  const image = images[index];
+  const move = (step: -1 | 1) => {
+    const next = images[index + step];
+    if (index >= 0 && next) setSelected(current => current === selected ? attachmentKey(next) : current);
+  };
   return (
     <View style={{ width: content, gap: 8 }}>
-      {attachments.map((attachment) => (
-        <AttachmentCard
-          key={`${account}:${computerId}:${requestId}:${attachment.id}:${!!attachment.deleted}`}
-          attachment={attachment}
-          requestId={requestId}
-          computerId={computerId}
-          dark={dark}
-        />
+      {attachments.map(attachment => (
+        <AttachmentCard key={attachmentKey(attachment)} attachment={attachment} scope={scope} dark={dark}
+          onImage={() => setSelected(attachmentKey(attachment))} />
       ))}
+      {image && selected && scope ? (
+        <Modal visible animationType="fade" onRequestClose={() => setSelected(undefined)}>
+          <ChatAttachmentImage imageKey={selected} attachment={image} scope={scope}
+            index={index} count={images.length} move={move} close={() => setSelected(undefined)} />
+        </Modal>
+      ) : null}
     </View>
   );
 }
 
-function AttachmentCard({
-  attachment,
-  requestId,
-  computerId,
-  dark,
-}: {
+function AttachmentCard({ attachment, scope, dark, onImage }: {
   attachment: ChatAttachment;
-  requestId?: string;
-  computerId?: string;
+  scope?: AttachmentScope;
   dark: boolean;
+  onImage: () => void;
 }) {
-  const [busy, setBusy] = React.useState(false);
-  const [progress, setProgress] = React.useState(0);
-  const [fullImage, setFullImage] = React.useState<string>();
-  const active = React.useRef(true);
-  const inFlight = React.useRef(false);
+  const { busy, progress, run } = useAttachmentAction(attachment, scope);
   React.useEffect(() => {
-    active.current = true;
-    return () => {
-      active.current = false;
-    };
-  }, []);
-  React.useEffect(() => {
-    if (attachment.deleted && requestId && computerId)
-      void cachedChatAttachment(attachment, requestId, computerId, () => {}).catch(() => {});
-  }, [attachment, requestId, computerId]);
+    if (attachment.deleted && scope)
+      void cachedChatAttachment(attachment, scope.requestId, scope.computerId, () => {}).catch(() => {});
+  }, [attachment, scope]);
+  const image = attachment.mediaType.startsWith('image/');
+  const disabled = !!busy || !!attachment.deleted || !scope;
   const foreground = dark ? '#F5F5F5' : '#171717';
   const muted = dark ? '#A6A6AC' : '#626269';
   const size =
     attachment.size < 1024 * 1024
       ? `${Math.ceil(attachment.size / 1024)} KB`
       : `${(attachment.size / 1024 / 1024).toFixed(1)} MB`;
-  async function open(share = false) {
-    if (inFlight.current || attachment.deleted) return;
-    inFlight.current = true;
-    setBusy(true);
-    setProgress(0);
-    try {
-      const uri = await cachedChatAttachment(
-        attachment,
-        requestId ?? '',
-        computerId ?? '',
-        (fraction) => {
-          if (active.current) setProgress(fraction);
-        }
-      );
-      if (!active.current) return;
-      if (
-        share ||
-        (!attachment.mediaType.startsWith('image/') && !attachment.mediaType.startsWith('video/'))
-      )
-        await Sharing.shareAsync(uri, { mimeType: attachment.mediaType });
-      else if (attachment.mediaType.startsWith('video/')) playVideo(uri);
-      else setFullImage(uri);
-    } catch (error) {
-      if (active.current)
-        Alert.alert(
-          'Attachment unavailable',
-          error instanceof Error ? error.message : 'Try again when your computer is connected.'
-        );
-    } finally {
-      inFlight.current = false;
-      if (active.current) setBusy(false);
-    }
-  }
   return (
     <View
       style={[
@@ -124,9 +97,9 @@ function AttachmentCard({
       <Pressable
         accessibilityRole="button"
         accessibilityLabel={`${attachment.deleted ? 'Deleted' : 'Open'} ${attachment.name}`}
-        accessibilityState={{ disabled: busy || !!attachment.deleted, busy }}
-        disabled={busy || attachment.deleted}
-        onPress={() => void open()}
+        accessibilityState={{ disabled, busy: !!busy }}
+        disabled={disabled}
+        onPress={() => image ? onImage() : void run('open')}
         style={({ pressed }) => [styles.open, { opacity: pressed || attachment.deleted ? 0.5 : 1 }]}
       >
         <View style={styles.thumbnail}>
@@ -162,47 +135,10 @@ function AttachmentCard({
           ) : null}
         </View>
       </Pressable>
-      <Pressable
-        accessibilityRole="button"
-        accessibilityLabel={`Share ${attachment.name}`}
-        disabled={busy || attachment.deleted}
-        onPress={() => void open(true)}
-        style={styles.action}
-      >
-        <Share2 color={muted} size={19} />
-      </Pressable>
-      <Modal
-        visible={!!fullImage && !attachment.deleted}
-        onRequestClose={() => setFullImage(undefined)}
-        animationType="fade"
-      >
-        <View style={styles.viewer}>
-          <ScrollView
-            style={{ flex: 1 }}
-            contentContainerStyle={{ flex: 1 }}
-            minimumZoomScale={1}
-            maximumZoomScale={4}
-            centerContent
-          >
-            {fullImage ? (
-              <Image
-                accessibilityLabel={attachment.name}
-                source={{ uri: fullImage }}
-                resizeMode="contain"
-                style={{ width: '100%', height: '100%' }}
-              />
-            ) : null}
-          </ScrollView>
-          <Pressable
-            accessibilityRole="button"
-            accessibilityLabel="Close image"
-            onPress={() => setFullImage(undefined)}
-            style={styles.close}
-          >
-            <X color="white" size={24} />
-          </Pressable>
-        </View>
-      </Modal>
+      {image && <AttachmentAction action="save" name={attachment.name} color={muted} disabled={disabled}
+        onPress={() => void run('save')} compact />}
+      <AttachmentAction action="share" name={attachment.name} color={muted} disabled={disabled}
+        onPress={() => void run('share')} compact />
     </View>
   );
 }
@@ -217,17 +153,4 @@ const styles = StyleSheet.create({
   open: { flex: 1, flexDirection: 'row', alignItems: 'center', gap: 12, padding: 10 },
   thumbnail: { width: 52, height: 56, alignItems: 'center', justifyContent: 'center' },
   image: { width: '100%', height: '100%', borderRadius: 6 },
-  action: { width: 44, minHeight: 56, alignItems: 'center', justifyContent: 'center' },
-  viewer: { flex: 1, backgroundColor: '#111' },
-  close: {
-    position: 'absolute',
-    right: 16,
-    top: 56,
-    width: 44,
-    height: 44,
-    alignItems: 'center',
-    justifyContent: 'center',
-    backgroundColor: '#333C',
-    borderRadius: 22,
-  },
 });

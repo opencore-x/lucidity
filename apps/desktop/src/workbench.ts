@@ -1,6 +1,6 @@
 import { AccountRoutes, type ExclusiveAccount, type RouteTarget } from './exclusiveAccount.js';
 import { messageReplyNotice, type MessageReplyAvailability } from './messageReplyAvailability.js';
-import { HarnessRequestSchema, AttachmentReadCommandSchema, AttachmentReadResultSchema, type AttachmentReadCommand, type AttachmentReadResult, type FileUploadCommand, type FileUploadReceipt, WORKTREE_UNAVAILABLE_CODE } from '@lucidity/shared';
+import { codeReceiptDecision, unconfirmedCodeError, createCodeTurnTrace, isOrdinaryCodeTraceRequest, HarnessRequestSchema, AttachmentReadCommandSchema, AttachmentReadResultSchema, type AttachmentReadCommand, type AttachmentReadResult, type FileUploadCommand, type FileUploadReceipt, WORKTREE_UNAVAILABLE_CODE } from '@lucidity/shared';
 import { computerIssue } from './workbenchNotices.js';
 import { confirmedOrder, movableOrder, sameOrder, validateMove } from './queueOrder.js';
 import { settleLostReply } from './lostReply.js';
@@ -14,7 +14,9 @@ import { computerAvailability, sessionProvider, sessionPreferences, CodeRequestS
 import { RoomRequestError, RoomRequestTimeoutError, type RoomClient, type RoomClientEvent, type RoomFrame } from '@lucidity/shared/room-client';
 import { MemoryDeliveryStore, type DeliveryStore, type Delivery, type StoredDelivery, type ShellDelivery, isShellDelivery } from './deliveryStore.js';
 import { compareConversationRuns, conversationView, createConversationProjector, insertConversationOverlays, mergeHistoryOrder, mergeRun, type ConversationRun } from './conversation.js';
+import { OlderHistory } from './olderHistory.js';
 import { ArchiveDoctor } from './archiveDoctor.js';
+import { assignmentSource } from './agentHandoff.js';
 import { RecoveryRead } from './recoveryRead.js';
 import { ImageUploads } from './imageUploads.js';
 import { AttachmentConnectionError } from './attachmentUpload.js';
@@ -27,6 +29,7 @@ import type { AgentModelOption, AiUsage } from '@lucidity/shared';
 import { automationJobRows } from './automations.js';
 import type { ConnectionView, HostEvent, Snapshot, Workspace, Provider, Requests, SubscriptionUsage } from './protocol.js';
 
+const desktopCodeTrace = createCodeTurnTrace('desktop', process.env.LUCIDITY_CODE_TURN_TRACE === '1');
 const MAX_DELIVERY_CHECKS = 5;
 const MODEL_CATALOG_MAX_AGE = 60_000;
 const USAGE_MAX_AGE = 30_000;
@@ -49,6 +52,7 @@ interface Conversation {
   changingMode?: boolean;
   runs: Map<string, ConversationRun>;
   historyOrder?: readonly string[];
+  appliedHistory?: WeakSet<WorkspaceRun>;
   legacy: SavedWorkspace['legacyMessages'];
   revision?: string;
   resume?: string;
@@ -74,6 +78,7 @@ export class RemoteWorkbench {
   private identity?: string;
   private navigationGeneration = -1;
   private accountRoutes = new AccountRoutes();
+  private routeFailures = 0;
   private routeTimer?: ReturnType<typeof setTimeout>;
   private routeRead?: Promise<void>;
   /** What the computer last said it supports, for messages saved while it is away. */
@@ -141,6 +146,7 @@ export class RemoteWorkbench {
   private firstSends = new Set<string>();
   private deliveriesLoaded?: string;
   private readonly deliveryStore: DeliveryStore;
+  private readonly codeTrace: typeof desktopCodeTrace;
   private queueControls = new Set<Conversation>();
   private historyRecovery = new Map<Conversation, RecoveryRead>();
   private queueRecovery = new Map<Conversation, { read: RecoveryRead; cancel(): void }>();
@@ -153,6 +159,8 @@ export class RemoteWorkbench {
   private listing?: Promise<void>;
   private workspaceRestoreGeneration?: number;
   private historyGeneration = 0;
+  private olderHistory = new OlderHistory();
+  private latestHistoryReads = new AbortController();
   private historyPreloadQueue: Conversation[] = [];
   private historyPreloads = new Set<Conversation>();
   private repos: Repo[] = [];
@@ -163,7 +171,8 @@ export class RemoteWorkbench {
   private painting?: ReturnType<typeof setTimeout>;
   constructor(private readonly connection: WorkbenchConnection, private readonly emit: (event: HostEvent) => void,
     visible: () => boolean = () => true,
-    private readonly deliveryOptions: { store?: DeliveryStore; retryMs?: number } = {}) {
+    private readonly deliveryOptions: { store?: DeliveryStore; retryMs?: number; trace?: typeof desktopCodeTrace } = {}) {
+    this.codeTrace = deliveryOptions.trace ?? desktopCodeTrace;
     this.deliveryStore = deliveryOptions.store ?? new MemoryDeliveryStore();
     this.unsubscribe = connection.subscribe((event) => this.receive(event));
     this.poll = setInterval(() => {
@@ -189,6 +198,8 @@ export class RemoteWorkbench {
   close(): void {
     this.documentUploads.clear();
     this.closed = true;
+    this.latestHistoryReads.abort();
+    this.olderHistory.clear();
     clearTimeout(this.routeTimer);
     this.accountRoutes.disconnect();
     this.clearRecovery();
@@ -211,16 +222,44 @@ export class RemoteWorkbench {
     const [accountId, computerId] = JSON.parse(this.identity) as string[];
     return accountId === view.account.id && (!view.presence?.computer || view.presence.computer.id === computerId) ? this.identity : undefined;
   }
+  get attachmentAccessEpoch(): number { return this.epoch; }
   assertChatAttachmentOwner(workspaceId: unknown, requestId: string) {
     const { runs } = this.entry(workspaceId);
     if (!runs.has(requestId) && ![...runs.values()].some(run => run.steering?.some(item => item.id === requestId)))
       throw new Error('Open the attachment from its original conversation.');
   }
+  chatAttachment(workspaceId: string, requestId: string, attachmentId: string) {
+    this.assertChatAttachmentOwner(workspaceId, requestId);
+    const attachment = this.project(this.entry(workspaceId)).messages
+      .filter(message => message.attachmentRequestId === requestId)
+      .flatMap(message => message.attachments ?? [])
+      .find(item => item.id === attachmentId);
+    if (!attachment) throw new Error('Open the attachment from its original message.');
+    return attachment;
+  }
+  legacyMessageImage(workspaceId: string, requestId: string, index: number, steeringId?: string) {
+    return this.project(this.entry(workspaceId)).messages.flatMap(message => message.images ?? [])
+      .find(image => image.requestId === requestId && image.index === index && image.steeringId === steeringId);
+  }
   private canChangeOrchestration(entry: Conversation, view = this.project(entry), hasDelivery = this.hasDelivery(entry)) {
-    return !!entry.orchestration && entry.orchestration.mode !== 'worker' && this.ready && this.online &&
+    return !!entry.orchestration && this.ready && this.online &&
       this.connection.view.presence?.readOnly === false && !!entry.workspace.writable && entry.loaded &&
       !entry.changingMode && !this.sending.has(entry) && !this.archiving.has(entry) &&
       !hasDelivery && !view.activeId && !view.queue.length;
+  }
+  private activeAssignment(entry: Conversation, activeId?: string) {
+    const role = entry.orchestration;
+    if (!activeId || role?.mode !== 'direct' || !role.workerId) return;
+    const run = entry.runs.get(activeId);
+    const source = run && assignmentSource(run, role.repoId, role.workerId);
+    if (!source) return;
+    const id = this.workspaceId(source.repoId, source.workerId);
+    const parent = this.entries.get(id);
+    if (parent?.orchestration?.mode !== 'orchestrator' || parent.orchestration.pending ||
+        parent.workspace.preparing || parent.workspace.preparationError || this.archiving.has(parent)) return;
+    const revision = source.workerId ? '0' : parent.revision;
+    if (revision !== undefined && source.revision !== undefined && revision !== source.revision) return;
+    return id;
   }
   get snapshot(): Snapshot {
     const approvals: Snapshot['approvals'] = [];
@@ -239,14 +278,17 @@ export class RemoteWorkbench {
       const hasDelivery = this.hasDelivery(entry);
       const role = entry.orchestration;
       return { ...entry.workspace, ...view, provider, exclusiveAccount: this.recheckingOrdinary(entry, account) ? undefined : account,
+        exclusiveAccountDisplay: this.accountRoutes.displayWhileChecking(this.routeTarget(entry), this.ready),
         ...this.composerModel(entry, provider),
         ...(account?.id && entry.workspace.provider !== provider ? { model: '', effort: 'auto' } : {}),
         orchestrationMode: role?.mode, orchestrationPending: role?.pending,
         orchestratorWorkspaceId: role?.mode === 'worker' ? this.workspaceId(role.repoId, role.parentWorkerId) : undefined,
+        assignedByWorkspaceId: this.activeAssignment(entry, view.activeId),
         canChangeOrchestration: this.canChangeOrchestration(entry, view, hasDelivery),
         completedTurnId: hasDelivery || this.sending.has(entry) ? undefined : view.completedTurnId,
         mcpScope: this.mcpKey(entry), mcp: this.mcp.get(this.mcpKey(entry)),
         conversationRevision: entry.revision,
+        ...this.olderHistory.state(entry.workspace.id, entry.historyOrder ?? [], view.messages),
         queue: view.queue.map(prompt => ({ ...prompt, pending: this.receipts.has(prompt.id) || this.deliveries.has(prompt.id) })),
         queueChecking: this.queueRecovery.has(entry),
         canReorderQueue: allowed && this.canReorderQueue(entry, view),
@@ -307,11 +349,11 @@ export class RemoteWorkbench {
   /** Auth publishes separately from room presence, including successful sign-out. */
   reconcile(): void {
     const view = this.connection.view;
-    const identity = view.auth === 'signed-in' && view.account && view.presence?.computer
+    const identity = view.auth === 'signed-in' && !view.signInRequired && view.account && view.presence?.computer
       ? JSON.stringify([view.account.id, view.presence.computer.id]) : undefined;
     const changedComputer = identity !== undefined && identity !== this.identity;
     const previousAccount = this.identity && (JSON.parse(this.identity) as string[])[0];
-    if (view.auth !== 'signed-in' || (previousAccount && previousAccount !== view.account?.id) ||
+    if (view.auth !== 'signed-in' || view.signInRequired || (previousAccount && previousAccount !== view.account?.id) ||
       changedComputer) {
       this.clearRecovery();
       for (const attempt of this.archiveAttempts.values()) attempt.doctor?.close();
@@ -321,7 +363,7 @@ export class RemoteWorkbench {
       for (const stop of this.stops.values()) stop.finish(new Error('The signed-in account or paired computer changed.'));
       this.accountRoutes.disconnect();
       this.accountRoutes = new AccountRoutes();
-      this.epoch++; this.identity = identity; this.knownFeatures = undefined; this.documentUploads.clear(); this.entries.clear(); this.runOwners.clear();
+      this.epoch++; this.identity = identity; this.knownFeatures = undefined; this.documentUploads.clear(); this.olderHistory.clear(); this.entries.clear(); this.runOwners.clear();
       this.navigationGeneration = -1;
       this.historyPreloadQueue = [];
       this.mcp.clear();
@@ -336,6 +378,9 @@ export class RemoteWorkbench {
     const ready = online && view.workReady !== false;
     const cameOnline = ready && !this.ready;
     const restoreWorkspaces = ready && (cameOnline || changedComputer);
+    // The relay socket can stay open while the old runtime's replies are lost.
+    if (!ready || changedComputer) this.latestHistoryReads.abort();
+    if (ready && this.latestHistoryReads.signal.aborted) this.latestHistoryReads = new AbortController();
     if (restoreWorkspaces) this.workspaceRestoreGeneration = this.historyGeneration;
     if (cameOnline) this.attachmentReconnect++;
     if (ready !== this.ready) {
@@ -392,6 +437,7 @@ export class RemoteWorkbench {
     if (availability !== 'available') throw new Error(messageReplyNotice[availability]);
   }
   private publish(): void {
+    this.olderHistory.select(this.ready && !this.closed ? this.activeId : undefined, this.historyGeneration);
     this.revision++;
     if (this.painting) return;
     this.painting = setTimeout(() => {
@@ -566,9 +612,10 @@ export class RemoteWorkbench {
   private async readShell(entry: Conversation): Promise<void> {
     if (!this.shellAvailable) return;
     if (entry.shellLoading) return entry.shellLoading;
+    const signal = this.latestHistoryReads.signal;
     const operation = (async () => {
-      const result = ShellCommandSchema.array().parse(await this.io(entry, { action: 'shellList' }));
-      if (this.entries.get(entry.workspace.id) !== entry) return;
+      const result = ShellCommandSchema.array().parse(await this.io(entry, { action: 'shellList' }, signal));
+      if (signal.aborted || this.entries.get(entry.workspace.id) !== entry) return;
       // A start may finish after the first receipt lookup. Only the scoped receipt
       // can settle the saved attempt, even if another command has identical text.
       for (const record of result) {
@@ -714,6 +761,8 @@ export class RemoteWorkbench {
     // Recovery IDs are shared across devices. A frame proves that some message
     // arrived, but only the saved request digest proves that this draft arrived.
     if (!isShellDelivery(item) && item.request.recoveryOf && !verified) { this.scheduleDelivery(item); return; }
+    if (this.codeTrace.enabled && !isShellDelivery(item) && isOrdinaryCodeTraceRequest(item.request))
+      this.codeTrace.first(id, 'acceptance_observed');
     this.deliveries.delete(id); clearTimeout(this.deliveryTimers.get(id)); this.deliveryTimers.delete(id);
     this.deliveryChecks.delete(id); this.firstSends.delete(id);
     const entry = this.entries.get(item.workspaceId);
@@ -740,7 +789,7 @@ export class RemoteWorkbench {
     if (item.unsent) {
       const account = this.exclusive(entry);
       // Do not upload or spend delivery retries while waiting for a fresh route.
-      if (account?.state === 'checking') return;
+      if (account?.state === 'checking' || account?.state === 'unavailable') return;
       if (account && (account.state !== 'ready' || item.request.provider !== 'codex')) {
         this.failDelivery(item, 'Check the required Codex account before sending. Your message is saved here.');
         return;
@@ -779,25 +828,33 @@ export class RemoteWorkbench {
     const first = this.firstSends.has(id);
     try {
       if (!first) {
+        const lookup = this.codeTrace.enabled && isOrdinaryCodeTraceRequest(item.request)
+          ? this.codeTrace.next(id, 'delivery_status_start') : undefined;
         const saved = await this.command({ action: 'delivery-status', ...this.scope(entry), requestId: id });
         if (!current() || !this.ready || connection !== this.attachmentReconnect) return;
         const receipt = saved.delivery;
-        if (!receipt || receipt.requestId !== id) throw new Error('Missing delivery status');
-        if (receipt.state === 'accepted') {
-          if (item.request.recoveryOf && receipt.requestDigest !== createHash('sha256').update(JSON.stringify(CodeRequestSchema.parse(item.request))).digest('hex')) {
-            this.failDelivery(item, receipt.requestDigest
-              ? 'This conversation continued with a different message. Your saved message is kept.'
-              : 'Your computer could not verify this saved message. Update Lucidity and try again.');
-            return;
-          }
-          if (receipt.revision !== item.revision) {
+        const digest = item.request.recoveryOf
+          ? createHash('sha256').update(JSON.stringify(CodeRequestSchema.parse(item.request))).digest('hex') : undefined;
+        const decision = codeReceiptDecision(receipt, id, item.revision, digest);
+        if (!receipt || decision === 'invalid') throw new Error('Missing delivery status');
+        if (decision === 'conflict') {
+          this.failDelivery(item, receipt.requestDigest
+            ? 'This conversation continued with a different message. Your saved message is kept.'
+            : 'Your computer could not verify this saved message. Update Lucidity and try again.');
+          return;
+        }
+        if (decision === 'accepted' || decision === 'accepted-previous-revision') {
+          if (lookup !== undefined) this.codeTrace.emit(id, 'delivery_status_accepted', undefined, lookup);
+          if (decision === 'accepted-previous-revision') {
             entry.runs.delete(id); this.runOwners.delete(id);
             this.connection.client?.unwatchTurn(id); this.watches.delete(id);
           }
           this.confirmDelivery(id, true); this.scheduleHistory(entry); return;
         }
-        if (receipt.state !== 'missing') { this.failDelivery(item, 'This message needs attention on your computer before it can continue.'); return; }
-        if (receipt.revision !== item.revision) { this.failDelivery(item, 'This conversation changed before the message arrived. Open the current conversation to continue.'); return; }
+        if (lookup !== undefined && receipt.state === 'missing')
+          this.codeTrace.emit(id, 'delivery_status_missing', undefined, lookup);
+        if (decision === 'unavailable') { this.failDelivery(item, 'This message needs attention on your computer before it can continue.'); return; }
+        if (decision === 'changed') { this.failDelivery(item, 'This conversation changed before the message arrived. Open the current conversation to continue.'); return; }
       }
       if (!this.ready) return;
       if (this.connection.view.presence?.readOnly !== false) {
@@ -832,13 +889,13 @@ export class RemoteWorkbench {
       }
       const lock = this.exclusive(entry);
       if (lock && (lock.state !== 'ready' || latest.request.provider !== 'codex')) {
-        if (lock.state === 'checking') this.deliveryChecks.set(id, checks - 1);
+        if (lock.state === 'checking' || lock.state === 'unavailable') this.deliveryChecks.set(id, checks - 1);
         else this.failDelivery(latest, 'Check the required Codex account before sending. Your message is saved here.');
         return;
       }
       this.firstSends.delete(id);
       this.connection.client!.watchTurn(id, 0, false); this.watches.add(id);
-      this.connection.client!.send(latest.request);
+      this.sendCodeRequest(latest.request);
     } catch (error) {
       if (!current() || !this.ready || connection !== this.attachmentReconnect || this.connection.view.presence?.readOnly !== false) return;
       if (uploading && error instanceof AttachmentConnectionError) {
@@ -855,6 +912,17 @@ export class RemoteWorkbench {
         this.scheduleDelivery(latest, this.ready && connection !== this.attachmentReconnect ? 0 : retryDelay);
       }
       this.publish();
+    }
+  }
+  private sendCodeRequest(request: HarnessRequestInput) {
+    const attempt = this.codeTrace.enabled && isOrdinaryCodeTraceRequest(request)
+      ? this.codeTrace.next(request.id, 'transport_attempt') : undefined;
+    try {
+      this.connection.client!.send(request);
+      if (attempt !== undefined) this.codeTrace.emit(request.id, 'socket_write', undefined, attempt);
+    } catch (error) {
+      if (attempt !== undefined) this.codeTrace.emit(request.id, 'transport_error', undefined, attempt);
+      throw error;
     }
   }
   /** Messages saved for one conversation go in the order written; each follows the last. */
@@ -948,18 +1016,18 @@ export class RemoteWorkbench {
     return { repoId: entry.workspace.repoId!, ...(entry.workspace.workerId
       ? { mode: 'worktree' as const, workerId: entry.workspace.workerId } : { mode: 'in-place' as const }) };
   }
-  private async request(input: HarnessRequestInput): Promise<HarnessResponse> {
+  private async request(input: HarnessRequestInput, signal?: AbortSignal): Promise<HarnessResponse> {
     const client = this.connection.client, epoch = this.epoch;
     if (this.closed) throw new Error('The editor closed.');
     if (!client || !this.online) throw new Error('Your paired computer is offline. Your work has not been sent.');
     let response: HarnessResponse;
-    try { response = await client.request(input); }
+    try { response = await client.request(input, signal); }
     catch (error) {
       // A read can be repeated after a lost response. Never replay a mutation or
       // carry a retry across an account/computer change, disconnect, or app close.
       if (!(error instanceof RoomRequestTimeoutError) || !error.readOnly ||
-        this.closed || epoch !== this.epoch || client !== this.connection.client || !this.online || !this.ready) throw error;
-      response = await client.request({ ...input, id: uuidv7() });
+        signal?.aborted || this.closed || epoch !== this.epoch || client !== this.connection.client || !this.online || !this.ready) throw error;
+      response = await client.request({ ...input, id: uuidv7() }, signal);
     }
     if (epoch !== this.epoch || client !== this.connection.client) throw new Error('The connection changed. Reopen the conversation.');
     return response;
@@ -969,12 +1037,12 @@ export class RemoteWorkbench {
     const epoch = this.epoch;
     return settleLostReply(error, landed, failure, { retryMs: this.deliveryOptions.retryMs, stopped: () => this.closed || epoch !== this.epoch });
   }
-  private async command(command: WorkspaceCommand): Promise<SavedWorkspace> {
-    const response = await this.request({ id: uuidv7(), kind: 'workspaces', command });
+  private async command(command: WorkspaceCommand, signal?: AbortSignal): Promise<SavedWorkspace> {
+    const response = await this.request({ id: uuidv7(), kind: 'workspaces', command }, signal);
     if (response.kind !== 'workspaces') throw new Error('The computer returned an unexpected response.');
     return response.snapshot;
   }
-  private async io(entry: Conversation, operation: WorkspaceIOOperation): Promise<unknown> {
+  private async io(entry: Conversation, operation: WorkspaceIOOperation, signal?: AbortSignal): Promise<unknown> {
     if (!this.connection.view.presence?.runtime?.features.includes('workspace-io'))
       throw new Error('Update Lucidity on the paired computer to use editor, Git, and terminal tools.');
     const command = { ...this.scope(entry), operation };
@@ -982,16 +1050,17 @@ export class RemoteWorkbench {
     if (this.online && this.ready && computerId && WORKSPACE_IO_READ_ACTIONS.has(operation.action) && this.connection.readLocal) {
       const epoch = this.epoch, client = this.connection.client;
       const local = await this.connection.readLocal(computerId, command);
+      signal?.throwIfAborted();
       if (epoch !== this.epoch || client !== this.connection.client || !this.ready)
         throw new Error('The connection changed. Reopen the file.');
       if (local) return local.result;
     }
-    const response = await this.request({ id: uuidv7(), kind: 'workspace-io', command });
+    const response = await this.request({ id: uuidv7(), kind: 'workspace-io', command }, signal);
     if (response.kind !== 'workspace-io') throw new Error('The computer returned an unexpected editor response.');
     return response.result;
   }
   private recheckingOrdinary(entry: Conversation, account?: ExclusiveAccount) {
-    return account?.state === 'checking' && this.accountRoutes.canSaveOrdinary(this.routeTarget(entry));
+    return (account?.state === 'checking' || account?.state === 'unavailable') && this.accountRoutes.canSaveOrdinary(this.routeTarget(entry));
   }
   /** Keep the local outbox available through reconnects and focus checks.
    * Only a loaded conversation with no pending decision qualifies. */
@@ -1064,6 +1133,16 @@ export class RemoteWorkbench {
     if (this.routeRead !== reading) return;
     this.routeRead = undefined;
     if (this.closed || !this.ready || routes !== this.accountRoutes) return;
+    if (routes.needsRetry) {
+      const wait = Math.min(30_000, 2000 * 2 ** Math.min(this.routeFailures++, 4));
+      this.routeTimer = setTimeout(() => {
+        this.routeTimer = undefined;
+        void this.refreshAccounts('poll');
+      }, wait);
+      this.publish();
+      return;
+    }
+    this.routeFailures = 0;
     if (routes.locked && [...this.entries.values()].some(entry => this.exclusive(entry)?.state === 'checking'))
       this.scheduleRoutes();
     for (const item of this.deliveries.values()) {
@@ -1139,11 +1218,18 @@ export class RemoteWorkbench {
   private preloadHistory(): void {
     // The renderer can restore a different selected tab during the initial read.
     if (this.activeId && this.entries.get(this.activeId)?.loading) return;
-    while (this.ready && !this.closed && this.historyPreloads.size < 2 && this.historyPreloadQueue.length) {
+    for (let remaining = this.historyPreloadQueue.length;
+      remaining > 0 && this.ready && !this.closed && this.historyPreloads.size < 2; remaining--) {
       const entry = this.historyPreloadQueue.shift()!;
       if (this.entries.get(entry.workspace.id) !== entry || entry.workspace.id === this.activeId ||
-          !entry.workspace.opened || entry.historyGeneration === this.historyGeneration || entry.loading || entry.workspace.preparing ||
+          !entry.workspace.opened || entry.historyGeneration === this.historyGeneration || entry.workspace.preparing ||
           entry.workspace.preparationError || this.archiving.has(entry)) continue;
+      if (entry.loading || this.historyPreloads.has(entry)) {
+        // An older generation's read cannot satisfy reconnect catch-up.
+        // Its completion drains this queue again.
+        this.historyPreloadQueue.push(entry);
+        continue;
+      }
       this.historyPreloads.add(entry);
       // Background failures leave the conversation available for an explicit retry.
       void this.history(entry).catch(() => {}).finally(() => {
@@ -1243,7 +1329,7 @@ export class RemoteWorkbench {
   private async refreshHistory(entry: Conversation, open = false): Promise<void> {
     const epoch = this.epoch, generation = this.historyGeneration;
     try {
-      await this.history(entry, false, open);
+      await this.history(entry, open);
       if (this.closed || epoch !== this.epoch || generation !== this.historyGeneration) return;
       this.historyRecovery.get(entry)?.close(); this.historyRecovery.delete(entry);
     } catch (error) {
@@ -1356,22 +1442,21 @@ export class RemoteWorkbench {
       });
     }
   }
-  private async history(entry: Conversation, older = false, open = false): Promise<void> {
+  private async history(entry: Conversation, open = false): Promise<void> {
     if (!this.ready || this.closed) return;
     while (entry.loading) {
       const preloading = this.historyPreloads.has(entry);
       const generation = entry.loadingGeneration;
       try {
         await entry.loading;
-        if (!older && entry.historyGeneration === this.historyGeneration && (!open || preloading)) return;
+        if (entry.historyGeneration === this.historyGeneration && (!open || preloading)) return;
       } catch (error) {
         if (generation === this.historyGeneration && (!open || !preloading)) throw error;
       }
     }
     if (!this.ready || this.closed) return;
     if (this.entries.get(entry.workspace.id) !== entry) return;
-    if (older && !entry.workspace.nextBefore) return;
-    const operation = this.loadHistory(entry, older, open).catch(error => {
+    const operation = this.loadHistory(entry, open).catch(error => {
       // A history read cannot be acted on after its workspace has been removed.
       // Keep mutation failures on their own request paths visible.
       if (this.entries.get(entry.workspace.id) === entry) throw error;
@@ -1382,46 +1467,40 @@ export class RemoteWorkbench {
       this.publish(); this.preloadHistory();
     }
   }
-  private async loadHistory(entry: Conversation, older: boolean, open: boolean): Promise<void> {
+  private async loadHistory(entry: Conversation, open: boolean): Promise<void> {
     const generation = this.historyGeneration;
-    const current = () => !this.closed && this.ready && generation === this.historyGeneration && this.entries.get(entry.workspace.id) === entry;
+    const signal = this.latestHistoryReads.signal;
+    const current = () => !signal.aborted && !this.closed && this.ready &&
+      generation === this.historyGeneration && this.entries.get(entry.workspace.id) === entry;
     const preferencesRevision = entry.preferencesRevision;
-    const before = older ? entry.workspace.nextBefore : undefined;
-    const saved = await this.command({ action: 'history', ...this.scope(entry), before, ...(open ? { open: true } : {}) });
+    const command = { action: 'history' as const, ...this.scope(entry), ...(open ? { open: true } : {}) };
+    const saved = await this.command(command, signal);
     if (!current()) return;
     if (saved.checkout && entry.revision !== undefined && saved.checkout.revision !== entry.revision) {
       for (const id of entry.runs.keys()) { this.runOwners.delete(id); this.connection.client?.unwatchTurn(id); this.watches.delete(id); }
-      entry.runs.clear(); entry.historyOrder = undefined; entry.legacy = []; entry.shell = []; entry.resume = undefined;
-      entry.loaded = false; entry.workspace.nextBefore = undefined;
+      entry.runs.clear(); entry.historyOrder = undefined; entry.appliedHistory = undefined; entry.legacy = []; entry.shell = []; entry.resume = undefined;
+      entry.loaded = false;
     }
     entry.revision = saved.checkout?.revision;
-    // An older page describes an older provider session, never the current one.
-    if (!older) entry.resume = saved.checkout?.resume ?? saved.workers.find((w) => w.workerId === entry.workspace.workerId)?.resume ?? entry.resume;
+    entry.resume = saved.checkout?.resume ?? saved.workers.find((w) => w.workerId === entry.workspace.workerId)?.resume ?? entry.resume;
     if (this.exclusive(entry)?.state === 'checking') this.scheduleRoutes();
-    if (!older) entry.legacy = saved.legacyMessages ?? [];
-    if (saved.runs?.length) {
-      const ids = saved.runs.filter(run => !run.linkedCompletion).map(run => run.requestId);
-      entry.historyOrder = mergeHistoryOrder(entry.historyOrder ?? [], ids, before);
-    }
-    for (const run of saved.runs ?? []) {
-      entry.runs.set(run.requestId, mergeRun(entry.runs.get(run.requestId), run)); this.runOwners.set(run.requestId, entry);
-      if (run.frames.some(frame => Number(frame.seq) > 0)) {
-        this.confirmDelivery(run.requestId); this.finishReceipt(run.requestId);
-      }
-    }
-    if (older || !entry.loaded) entry.workspace.nextBefore = saved.nextBefore;
+    entry.legacy = saved.legacyMessages ?? [];
+    const revision = entry.revision, client = this.connection.client;
+    this.olderHistory.observe(entry.workspace.id, saved, command,
+      () => current() && revision === entry.revision && client === this.connection.client,
+      (command, signal) => this.command(command, signal), runs => this.acceptHistoryRuns(entry, runs));
     entry.loaded = true;
-    if (!older) entry.historyGeneration = generation;
+    entry.historyGeneration = generation;
     this.watchActive(); this.publish();
-    if (!older && !entry.workspace.preparing && !this.archiving.has(entry)) await this.readShell(entry);
+    if (!entry.workspace.preparing && !this.archiving.has(entry)) await this.readShell(entry);
     if (!current()) return;
     if (!entry.workspace.preparing && !this.archiving.has(entry) && this.connection.view.presence?.runtime?.features.includes('workspace-io')) {
-      const info = await this.io(entry, { action: 'info' }) as { path: string; runCommand: string };
+      const info = await this.io(entry, { action: 'info' }, signal) as { path: string; runCommand: string };
       if (!current()) return;
       entry.workspace.path = info.path; entry.workspace.runCommand = info.runCommand;
     }
     const provider = this.selectedProvider(entry, saved.continuationProvider);
-    const preferences = await this.command({ action: 'model-settings', ...this.scope(entry), provider });
+    const preferences = await this.command({ action: 'model-settings', ...this.scope(entry), provider }, signal);
     if (!current()) return;
     if (preferencesRevision === entry.preferencesRevision && provider === this.selectedProvider(entry, saved.continuationProvider)) {
       entry.workspace.provider = provider;
@@ -1432,6 +1511,19 @@ export class RemoteWorkbench {
         const retained = saved?.provider === provider ? saved : undefined;
         entry.workspace.model = provider === this.config?.codeProvider ? this.config.codeModel : retained?.model ?? '';
         entry.workspace.effort = provider === this.config?.codeProvider ? this.config.codeEffort : retained?.effort ?? 'auto';
+      }
+    }
+  }
+  private acceptHistoryRuns(entry: Conversation, runs: WorkspaceRun[]) {
+    if (!runs.length) return;
+    entry.historyOrder = mergeHistoryOrder(entry.historyOrder ?? [], runs.filter(run => !run.linkedCompletion).map(run => run.requestId));
+    const seen = entry.appliedHistory ??= new WeakSet();
+    for (const run of runs) {
+      if (seen.has(run)) continue;
+      seen.add(run);
+      entry.runs.set(run.requestId, mergeRun(entry.runs.get(run.requestId), run)); this.runOwners.set(run.requestId, entry);
+      if (run.frames.some(frame => Number(frame.seq) > 0)) {
+        this.confirmDelivery(run.requestId); this.finishReceipt(run.requestId);
       }
     }
   }
@@ -1496,13 +1588,17 @@ export class RemoteWorkbench {
       else if (frame.type === 'error') {
         // A pull can race initial delivery. Missing output is not a rejection of the saved message.
         if (frame.message === 'This turn is no longer available to resume.' ||
-            ['computer_offline', 'computer_update_required', 'daemon_updating'].includes(String(frame.code)) ||
+            unconfirmedCodeError(typeof frame.code === 'string' ? frame.code : undefined) === 'waiting' ||
             frame.message === 'This device is observing. Choose Use here before controlling AI work.') { this.scheduleDelivery(this.deliveries.get(id)!); return; }
         this.failDelivery(this.deliveries.get(id)!, String(frame.message ?? 'Could not send this message.'));
         return;
       }
     }
-    if (frame.type === 'accepted' || Number(frame.seq) > 0) this.finishReceipt(id);
+    if (frame.type === 'accepted' || Number(frame.seq) > 0) {
+      if (!this.deliveries.has(id) && this.codeTrace.count(id, 'transport_attempt'))
+        this.codeTrace.first(id, 'acceptance_observed');
+      this.finishReceipt(id);
+    }
     if (frame.type === 'error') this.finishReceipt(id, new Error(String(frame.message ?? 'The turn was rejected.')));
     let entry = this.runOwners.get(id);
     if (!entry && frame.type === 'accepted' && frame.scope && typeof frame.scope === 'object') {
@@ -1512,6 +1608,9 @@ export class RemoteWorkbench {
       if (entry) { entry.workspace.opened = true; this.runOwners.set(id, entry); this.scheduleHistory(entry); }
     }
     if (!entry || !Number.isSafeInteger(frame.seq) || Number(frame.seq) < 1) return;
+    if (frame.type === 'delta' && typeof frame.text === 'string' && frame.text.length &&
+      (this.codeTrace.count(id, 'transport_attempt') || this.codeTrace.count(id, 'acceptance_observed')))
+      this.codeTrace.first(id, 'desktop_first_delta');
     const run = mergeRun(entry.runs.get(id), { requestId: id, prompt: '', frames: [frame], terminated: false });
     entry.runs.set(id, run);
     if (typeof frame.sessionId === 'string' && entry.resume !== frame.sessionId) {
@@ -1579,16 +1678,17 @@ export class RemoteWorkbench {
     }
   }
   private async send(entry: Conversation, text: string, imageInput?: unknown, fileInput?: unknown, replyInput?: unknown, uploadedInput?: unknown, fastInput?: unknown): Promise<string> {
+    const submitReceived = this.codeTrace.now();
     const queue = this.canQueue(entry);
     this.requireAccount(entry, queue);
     if (entry.changingMode) throw new Error('Wait for the mode change before sending.');
     // Online, one message waits for its receipt at a time. Away, they stack up in order.
     if (this.sending.has(entry) || (!queue && this.sendBlocked(entry))) throw new Error('This message is still being sent.');
     this.sending.add(entry); this.publish();
-    try { return await this.sendTurn(entry, queue, text, imageInput, fileInput, replyInput, uploadedInput, fastInput); }
+    try { return await this.sendTurn(entry, queue, text, imageInput, fileInput, replyInput, uploadedInput, fastInput, submitReceived); }
     finally { this.sending.delete(entry); this.publish(); }
   }
-  private async sendTurn(entry: Conversation, queue: boolean, text: string, imageInput?: unknown, fileInput?: unknown, replyInput?: unknown, uploadedInput?: unknown, fastInput?: unknown): Promise<string> {
+  private async sendTurn(entry: Conversation, queue: boolean, text: string, imageInput?: unknown, fileInput?: unknown, replyInput?: unknown, uploadedInput?: unknown, fastInput?: unknown, submitReceived?: number): Promise<string> {
     if (!queue) {
       this.requireControl(entry);
       if (!this.ready || !entry.loaded) throw new Error('Wait for the saved conversation to reconnect before sending.');
@@ -1688,6 +1788,8 @@ export class RemoteWorkbench {
       ...(supports('durable-delivery') ? { expectedConversationRevision: entry.revision ?? '0' } : {}),
       afterRequestId: recovery ? undefined : previous?.requestId, ...(provider ? { provider, handoff } : {}),
       ...(recovery ? { recoveryOf: interrupted, recoveryReviewId: recovery.reviewId } : {}) };
+    const trace = submitReceived !== undefined && isOrdinaryCodeTraceRequest(request);
+    if (trace) this.codeTrace.first(id, 'submit_received', submitReceived);
     const submittedWhileIdle = !queue && (!!recovery || (!previous && view.queue.length === 0 && !view.queuePaused));
     entry.runs.set(id, { requestId: id, prompt: text, replyTo, images, imageCount: images?.length, imageOnly, frames: [], terminated: false, submittedWhileIdle, localDraft: true,
       ...(hasFiles ? { files, uploadedDocuments, fileNames: [...(files?.map(file => file.name) ?? []), ...(uploadedDocuments?.map(file => file.name) ?? [])] } : {}),
@@ -1698,8 +1800,11 @@ export class RemoteWorkbench {
         request: CodeRequestSchema.parse(request), submittedWhileIdle, uploadedDocuments, ...(uploadedImages ? { previewImages: images } : {}),
         ...(queue || (durableImages && !uploadedImages) ? { unsent: true, needsImageUpload: durableImages } : {}) };
       this.savingDeliveries.add(id); this.deliveries.set(id, delivery); if (!recovery) this.firstSends.add(id); this.publish();
-      try { await this.deliveryStore.put(delivery); }
-      catch {
+      try {
+        if (trace) this.codeTrace.first(id, 'outbox_save_start');
+        await this.deliveryStore.put(delivery);
+        if (trace) this.codeTrace.first(id, 'outbox_saved');
+      } catch {
         this.deliveries.delete(id); this.firstSends.delete(id); entry.runs.delete(id); this.runOwners.delete(id);
         throw new Error('Could not save this message on your device. Your draft is kept.');
       } finally { this.savingDeliveries.delete(id); }
@@ -1715,7 +1820,7 @@ export class RemoteWorkbench {
     this.publish();
     try {
       this.connection.client!.watchTurn(id, 0, false); this.watches.add(id);
-      this.connection.client!.send(request);
+      this.sendCodeRequest(request);
     } catch (error) { this.finishReceipt(id, error instanceof Error ? error : new Error(String(error))); }
     try {
       await receipt; entry.providerChoice = undefined;
@@ -1840,7 +1945,10 @@ export class RemoteWorkbench {
         throw new Error('Connect to an updated computer to attach files.');
       return this.documentUploads.stage(args.command as import('./documentTypes.js').DocumentStageCommand);
     }
-    else if (method === 'olderHistory') await this.history(entry, true);
+    else if (method === 'olderHistory') {
+      await this.olderHistory.load(entry.workspace.id, () => this.publish());
+      if (this.ready && !this.closed && this.activeId === entry.workspace.id) this.watchActive();
+    }
     else if (method === 'discardDelivery' || method === 'retryDelivery') {
       const id = String(args.id), delivery = this.deliveries.get(id);
       const unsent = method === 'discardDelivery' && !!delivery && !isShellDelivery(delivery) && !!delivery.unsent;
@@ -1962,7 +2070,14 @@ export class RemoteWorkbench {
       if (!result.messageImage) throw new Error('This image is unavailable.');
       return result.messageImage;
     }
-    else if (method === 'send') { if (typeof args.text !== 'string') throw new Error('Write a message.'); await this.send(entry, args.text, args.images, args.files, args.replyTo, args.uploadedFiles, args.fastMode); }
+    else if (method === 'send') {
+      if (typeof args.text !== 'string') throw new Error('Write a message.');
+      const id = await this.send(entry, args.text, args.images, args.files, args.replyTo, args.uploadedFiles, args.fastMode);
+      if (this.codeTrace.count(id, 'submit_received')) {
+        this.publish();
+        return { ...this.snapshot, tracedRequestId: id };
+      }
+    }
     else if (method === 'renameWorkspace') {
       this.requireControl();
       if (!entry.workspace.isolated) throw new Error('Main keeps its name.');
@@ -2019,6 +2134,11 @@ export class RemoteWorkbench {
     else if (method === 'newTask') {
       this.requireControl();
       if (this.creatingWorker) throw new Error('A worktree is already being created.');
+      const successor = args.asOrchestrator === true;
+      if (successor && (!this.canChangeOrchestration(entry) || entry.orchestration?.mode !== 'orchestrator' || entry.orchestration.pending))
+        throw new Error('Start a successor from an idle Orchestrator.');
+      if (successor) this.requireAccount(entry);
+      const source = successor ? this.snapshot.workspaces.find(row => row.id === entry.workspace.id) : undefined;
       const workerId = uuidv7();
       this.creatingWorker = { workerId, from: this.activeId };
       try {
@@ -2035,6 +2155,27 @@ export class RemoteWorkbench {
         this.applyList(saved); const worker = saved.workers.find((item) => item.workerId === workerId);
         if (!worker) throw new Error('The computer did not confirm this worktree. Refresh repositories before trying again.');
         const id = this.workspaceId(worker.repoId, worker.workerId);
+        if (source) {
+          const target = this.entry(id);
+          if (worker.state !== 'ready' || worker.setup || target.resume)
+            throw new Error('The worktree was created. Finish setup before selecting Orchestrator.');
+          this.requireControl(target);
+          const preferences = WorkspaceModelPreferencesSchema.parse({ provider: source.provider,
+            model: source.model || 'default', effort: source.effort || 'auto' });
+          const scope = { repoId: worker.repoId, workerId };
+          try {
+            await this.command({ action: 'save-model-settings', ...scope, provider: source.provider, modelPreferences: preferences });
+            this.requireControl(target);
+            const promoted = await this.command({ action: 'set-orchestration-mode', ...scope, revision: '0', orchestrationMode: 'orchestrator' });
+            this.applyList(promoted);
+            if (target.orchestration?.mode !== 'orchestrator' || target.orchestration.pending)
+              throw new Error('No confirmed Orchestrator role.');
+            target.providerChoice = source.provider !== this.provider(target) ? source.provider : undefined;
+            target.workspace = { ...target.workspace, ...preferences };
+          } catch {
+            throw new Error('Worktree created. Check its model and role before handing over. The original conversation is still available.');
+          }
+        }
         if (this.activeId === id) await this.history(this.entry(id));
       } finally { if (this.creatingWorker?.workerId === workerId) this.creatingWorker = undefined; }
     } else if (method === 'providerMcpStatus') {
@@ -2074,7 +2215,9 @@ export class RemoteWorkbench {
     } else if (method === 'setOrchestrationMode') {
       this.requireControl(entry);
       const mode = args.mode;
-      if (mode !== 'direct' && mode !== 'orchestrator') throw new Error('Select Orchestrator or Direct Agent.');
+      if (mode !== 'direct' && mode !== 'orchestrator') throw new Error('Select Orchestrator or Agent.');
+      if (entry.orchestration?.mode === 'worker' && mode !== 'orchestrator')
+        throw new Error('An idle worker can only be promoted to Orchestrator.');
       if (!this.canChangeOrchestration(entry))
         throw new Error('Mode changes require an idle, connected conversation.');
       const epoch = this.epoch;

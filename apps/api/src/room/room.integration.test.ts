@@ -10,7 +10,7 @@ import { disconnectCredential } from './credentialSockets.js';
 import { createHash, randomUUID } from 'node:crypto';
 import type { Computer } from '@lucidity/shared';
 import { RoomClient, type RoomFrame } from '@lucidity/shared/room-client';
-import { ComputerPresenceSchema, describeRelayCapabilities, relayHandlesTokens } from '@lucidity/shared';
+import { CODE_TURN_TRACE_PREFIX, createCodeTurnTrace, type CodeTurnTraceRecord, ComputerPresenceSchema, describeRelayCapabilities, relayHandlesTokens } from '@lucidity/shared';
 import { uuidv7 } from 'uuidv7';
 const savedComputers = new Map<string, Computer>();
 const computers = {
@@ -36,6 +36,12 @@ const computers = {
  */
 
 const progressAlerts: { account: string; computer: string; frame: unknown }[] = [];
+const relayTraceLines: string[] = [];
+let relayTick = 0;
+const relayTrace = createCodeTurnTrace('relay', true, {
+  now: () => relayTick++,
+  write: line => relayTraceLines.push(line),
+});
 let server: ServerType;
 let port: number;
 
@@ -56,7 +62,7 @@ before(async () => {
     '/api/room',
     createRoomHandler(upgradeWebSocket, fakeAuth as never, computers, {
       async receive(account, computer, frame) { progressAlerts.push({ account, computer, frame }); },
-    }),
+    }, undefined, undefined, relayTrace),
   );
 
   port = await new Promise<number>((resolve) => {
@@ -217,7 +223,7 @@ test('oversized daemon announcements keep legacy presence valid and automatic co
 test('automatic clients share live output and act on the first click without reconnecting', async t => {
   const user = 'automatic-interaction';
   const daemon = connect('daemon', user);
-  const mac = connect('phone', user, { id: 'mac', automaticControl: true });
+  const mac = connect('phone', user, { id: 'mac', automaticControl: true, name: 'Fixture Desktop', kind: 'desktop' });
   const phone = connect('phone', user, { id: 'phone', automaticControl: true });
   t.after(() => { daemon.ws.terminate(); mac.ws.terminate(); phone.ws.terminate(); });
   await Promise.all([daemon.open, mac.open, phone.open]);
@@ -259,10 +265,25 @@ test('automatic clients share live output and act on the first click without rec
   phone.ws.send(JSON.stringify({ type: 'client_command', computerId: 'computer', revision: firstRevision, request: ownInput }));
   await waitFor(() => daemon.inbox.some(raw => JSON.parse(raw).id === ownInput.id));
   // The current device can type immediately, before its new revision returns over the network.
-  const wrongComputer = { ...create, id: uuidv7() };
-  mac.ws.send(JSON.stringify({ type: 'client_command', computerId: 'old-computer', request: wrongComputer }));
-  await waitFor(() => mac.inbox.some(raw => JSON.parse(raw).requestId === wrongComputer.id));
-  assert.equal(daemon.inbox.some(raw => JSON.parse(raw).id === wrongComputer.id), false);
+  const code = { id: uuidv7(), kind: 'code', repoId: 'repo', stream: true, queue: true, prompt: 'Synthetic turn' };
+  mac.ws.send(JSON.stringify({ type: 'client_command', computerId: 'old-computer', request: code }));
+  await waitFor(() => mac.inbox.some(raw => JSON.parse(raw).requestId === code.id));
+  assert.equal(daemon.inbox.some(raw => JSON.parse(raw).id === code.id), false);
+  mac.ws.send(JSON.stringify({ type: 'client_command', computerId: 'computer', request: code }));
+  await waitFor(() => daemon.inbox.some(raw => JSON.parse(raw).id === code.id));
+  assert.deepEqual(daemon.inbox.map(raw => JSON.parse(raw)).filter(request => request.id === code.id),
+    [{ ...code, senderKind: 'human' }]);
+  const traced = relayTraceLines.map(line => JSON.parse(line.slice(CODE_TURN_TRACE_PREFIX.length)) as CodeTurnTraceRecord)
+    .filter(row => row.requestId === code.id);
+  const clock = traced[0]?.process;
+  assert.match(clock ?? '', /^relay\//);
+  assert.deepEqual(traced.map(({ stage, attempt }) => [stage, attempt]), [
+    ['relay_received', 1], ['relay_unrouted', 1], ['relay_received', 2], ['relay_forwarded', 2],
+  ]);
+  assert.ok(traced.every((row, i) => row.process === clock &&
+    (i === 0 || row.monotonicMs > traced[i - 1]!.monotonicMs)));
+  const fields = ['attempt', 'monotonicMs', 'process', 'requestId', 'stage'];
+  for (const row of traced) assert.deepEqual(Object.keys(row).sort(), fields);
 });
 
 test('desktop observes, takes control and recovers output without resending work', { timeout: 10000 }, async (t) => {

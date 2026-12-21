@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { workerHistory, workerRunMessages } from './workerHistory';
 import type { AskMessage } from '@/hooks/useLucidAsk';
 import { activityAfterLinkedReports, applyTranscriptTiming, createSendingTurn, interruptTurn, isQueuedTurn, settleQueuedMessage, transcriptMessages } from './chat-transcript';
-import { HistoryPages } from './historyPages';
+import { HistoryPages } from '@lucidity/shared';
 
 const clock = 0x019000000000;
 const request = (tick: number) => `01900000-${tick.toString(16).padStart(4, '0')}-7000-8000-000000000001`;
@@ -62,8 +62,9 @@ test('a delayed receipt and archive page keep linked reports before a steered co
   apply({ workers: [], runs: [parent, queued, report] });
   assert.equal(transcriptMessages(cached).filter(m => m.text === 'Correction').length, 1);
   pages.update('mac/main', { workers: [], runs: [anchored, report], nextBefore: parent.requestId }, () => older, command, apply, () => true);
+  const loading = pages.loadOlder('mac/main');
   resolveOlder({ workers: [], runs: [receipt, linkedReport(15), parent, report] });
-  await new Promise(resolve => setImmediate(resolve));
+  await loading;
   const rows = transcriptMessages(cached);
   assert.deepEqual(rows.map(m => m.text), expected);
   assert.equal(new Set(rows.map(m => m.id)).size, rows.length);
@@ -496,4 +497,28 @@ test('history keeps a provider failure for its hint and Details', () => {
   const unknown = workerRunMessages({ requestId: 'odd', prompt: 'hi', terminated: true,
     frames: [{ type: 'error', seq: 1, message: 'Failed', kind: 'invented' }] });
   assert.equal(unknown[1]?.failure, undefined);
+});
+
+test('evicting raw pages preserves daemon admission order before the retained cursor', async () => {
+  const pages = new HistoryPages(1, 3);
+  // UUID time deliberately disagrees with the daemon's admission order.
+  const runs = [70, 30, 12, 55, 3, 40, 22, 1].map((tick, index) => ({
+    requestId: request(tick), prompt: `Turn ${index}`, terminated: true,
+    frames: [{ seq: 1, type: 'done', text: `Reply ${index}` }],
+  }));
+  const command = { action: 'history' as const, repoId: 'repo', workerId: 'worker' };
+  let cached: AskMessage[] = [];
+  const read = async ({ before }: import('@lucidity/shared').WorkspaceCommand) => {
+    const end = before ? runs.findIndex(run => run.requestId === before) : runs.length;
+    return { workers: [], runs: runs.slice(end - 1, end), nextBefore: end > 1 ? runs[end - 1]!.requestId : undefined };
+  };
+  const refresh = async () => pages.update('mac/worker', await read(command), read, command,
+    (snapshot, retained) => { cached = workerHistory(snapshot, cached, 'mac', retained); }, () => true);
+  await refresh();
+  for (let index = 6; index >= 0; index--) {
+    await pages.loadOlder('mac/worker');
+    await refresh();
+    assert.deepEqual(cached.filter(message => message.role === 'user').map(message => message.text),
+      runs.slice(index).map(run => run.prompt));
+  }
 });

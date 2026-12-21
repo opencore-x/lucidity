@@ -5,9 +5,11 @@ import { uuidv7 } from 'uuidv7';
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { execFileSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
 import { createHash, generateKeyPairSync, sign } from 'node:crypto';
 import { RoomClient, RoomRequestError, RoomRequestTimeoutError, type RoomFrame } from '@lucidity/shared/room-client';
-import { HarnessRequestSchema, CodeRequestSchema, computerAvailability, type AiUsage, type ProviderHealth, type WorkspaceRun, type WorkspaceModelPreferences, type WorkerWorkspace, type WorkspaceSnapshot, type WorktreeOperation, type ShellCommand, WORKTREE_UNAVAILABLE_CODE } from '@lucidity/shared';
+import { CODE_TURN_TRACE_PREFIX, createCodeTurnTrace, type CodeTurnTraceRecord, HarnessRequestSchema, CodeRequestSchema, computerAvailability, type AiUsage, type ProviderHealth, type WorkspaceRun, type WorkspaceModelPreferences, type WorkerWorkspace, type WorkspaceSnapshot, type WorktreeOperation, type ShellCommand, WORKTREE_UNAVAILABLE_CODE } from '@lucidity/shared';
 import { workspaceAurora } from '../renderer/workspaceStatus';
 import { requestBatchMode } from '../renderer/batchMode';
 import { FileDeliveryStore, MemoryDeliveryStore, type DeliveryStore } from './deliveryStore.js';
@@ -33,6 +35,7 @@ async function fixture(navigation = false, imagePreviews = false, resume = 'cano
   const address = wss.address(); if (!address || typeof address === 'string') throw new Error('No TCP port');
   const port = address.port;
   const requests: RoomFrame[] = [], runs = new Map<string, WorkspaceRun>();
+  const workerHistory = new Map<string, WorkspaceRun[]>();
   const requestDigests = new Map<string, string>();
   const preferences = new Map<string, WorkspaceModelPreferences>();
   const shellCommands: ShellCommand[] = [];
@@ -55,7 +58,7 @@ async function fixture(navigation = false, imagePreviews = false, resume = 'cano
   let fastSupported: boolean | undefined;
   let modelCheck: ((provider: 'claude' | 'codex', finish: (error?: string, publish?: boolean, responseProvider?: 'claude' | 'codex') => void) => void) | undefined;
   let accountUsageCheck: ((query: unknown, finish: (result: unknown) => void) => void) | undefined;
-  let accountRoutes: ((finish: (conflict?: boolean) => void) => void) | undefined;
+  let accountRoutes: ((finish: (conflict?: boolean) => void, fail: () => void) => void) | undefined;
   let usageCheck: ((provider: AiUsage['provider'], finish: (usage: AiUsage) => void) => void) | undefined;
   let computer = 'host-one', holdAcceptance = false;
   let fileText = 'Shared source', runCommand = '', gitBranch = 'main';
@@ -134,7 +137,7 @@ async function fixture(navigation = false, imagePreviews = false, resume = 'cano
             ...scope, revision: '0', ...(scope.repoId === 'unused' ? { state: 'exclusive', accountId: 'current' }
               : { state: conflict ? 'conflict' : 'ordinary' }),
           })),
-        } }));
+        } }), () => reply({ type: 'error', message: 'Connection interrupted' }));
         return;
       }
       if (request.kind === 'account-usage') {
@@ -184,12 +187,14 @@ async function fixture(navigation = false, imagePreviews = false, resume = 'cano
         else if (command.action === 'history') {
           if (failUnusedHistory && command.repoId === 'unused') { reply({ type: 'error', message: 'History unavailable' }); return; }
           if (navigation && command.open) openedCheckouts.add(command.repoId);
-          const snapshot = structuredClone({ workers, runs: command.repoId === 'repo' && !command.workerId ? [...runs.values()] : [], ...(!command.workerId ? { checkout: { repoId: command.repoId, conversationId: `checkout:${command.repoId}`, revision: '0', ...(command.repoId === 'repo' ? { resume } : {}) } } : {}) });
+          const history = command.workerId ? workerHistory.get(command.workerId) ?? [] : command.repoId === 'repo' ? [...runs.values()] : [];
+          const snapshot = structuredClone({ workers, runs: history, ...(!command.workerId ? { checkout: { repoId: command.repoId, conversationId: `checkout:${command.repoId}`, revision: '0', ...(command.repoId === 'repo' ? { resume } : {}) } } : {}) });
           const release = (error?: string) => error ? reply({ type: 'error', message: error }) : reply({ kind: 'workspaces', snapshot });
           if (historyHandler) historyHandler(command, release);
           else if (holdHistory) { const hold = holdHistory; holdHistory = undefined; hold(release); } else release();
         } else if (command.action === 'create') {
           workspaceRevision++;
+          orchestration?.push({ repoId: command.repoId, workerId: command.workerId, mode: 'direct' });
           workers.push({ workerId: command.workerId, repoId: command.repoId, title: `Worktree ${7 + workers.length}`,
             brief: '', workspaceId: command.workerId, conversationId: `worker:${command.workerId}`, state: 'ready',
             createdAt: new Date().toISOString(), updatedAt: new Date().toISOString() });
@@ -309,16 +314,17 @@ async function fixture(navigation = false, imagePreviews = false, resume = 'cano
   });
   let ensureCapability: WorkbenchConnection['ensureCapability'];
   const clients: RoomClient[] = [], workbenches: RemoteWorkbench[] = [];
-  function desktop(account = 'owner', readLocal?: WorkbenchConnection['readLocal'], visible = () => true, store?: DeliveryStore) {
+  function desktop(account = 'owner', readLocal?: WorkbenchConnection['readLocal'], visible = () => true, store?: DeliveryStore, trace?: ReturnType<typeof createCodeTurnTrace>) {
     const events: HostEvent[] = [];
     let workReady = true;
     const client = new RoomClient({ url: `ws://127.0.0.1:${port}`, deviceId: uuidv7(), socket: (url) => new WebSocket(url), requestId: uuidv7, retryMs: 5 });
     const connection = { client, readLocal, get ensureCapability() { return ensureCapability; }, get view() { return { auth: 'signed-in' as const, workReady, account: { id: account, name: 'Fixture', email: 'fixture@example.com' }, connected: client.connected, presence: client.presence }; }, subscribe: client.subscribe.bind(client) };
-    const workbench = new RemoteWorkbench(connection, (event) => events.push(event), visible, { store, retryMs: 30 });
+    const workbench = new RemoteWorkbench(connection, (event) => events.push(event), visible, { store, retryMs: 30, trace });
     clients.push(client); workbenches.push(workbench); client.start();
     return { client, workbench, events, connection: connection as WorkbenchConnection, setAccount(value: string) { account = value; workbench.reconcile(); }, setWorkReady(value: boolean) { workReady = value; workbench.reconcile(); }, current: () => workbench.snapshot.workspaces[0]! };
   }
-  return { desktop, requests, runs, append, accept, initial, workers, shellCommands,
+  return { desktop, requests, runs, append, accept, initial, workers, workerHistory, shellCommands,
+    turnFrame: (frame: RoomFrame) => broadcast(frame),
     setRoles(value: WorkspaceSnapshot['orchestration']) { orchestration = value; },
     setGitBranch: (branch: string) => { gitBranch = branch; },
     automaticControl: () => broadcast({ ...presence(false), automaticControl: 1, controlRevision: 1, deviceId: 'desktop', controllerId: 'phone' }),
@@ -407,6 +413,71 @@ test('orchestration keeps Main and worker names, binds children to this computer
       orchestration: [{ repoId, mode: 'direct' }, { repoId, workerId, mode: 'direct' }] });
     await until(() => view().find(item => item.workerId === workerId)?.orchestrationMode === 'direct');
     assert.equal(view().find(item => item.workerId === workerId)?.orchestratorWorkspaceId, undefined);
+  } finally { await f.close(); }
+});
+
+test('creating an orchestrator keeps the outgoing peer and copies only model preferences', async () => {
+  const f = await fixture(true);
+  try {
+    f.setRoles([{ repoId: 'repo', mode: 'orchestrator' }]);
+    const d = f.desktop();
+    await until(() => !!d.current()?.messages.length);
+    f.automaticControl();
+    await until(() => !!d.current().canChangeOrchestration);
+    const workspaceId = d.current().id;
+    await d.workbench.call('settings', { workspaceId, provider: 'codex', model: 'gpt-fixture', effort: 'high',
+      permissionMode: 'auto', runCommand: '' });
+    const next = await d.workbench.call('newTask', { workspaceId, asOrchestrator: true }) as Snapshot;
+    const peer = next.workspaces.find(row => row.id === next.activeId)!;
+    assert.notEqual(peer.id, workspaceId);
+    assert.equal(peer.orchestrationMode, 'orchestrator');
+    assert.equal(peer.orchestratorWorkspaceId, undefined);
+    assert.deepEqual([peer.provider, peer.model, peer.effort], ['codex', 'gpt-fixture', 'high']);
+    assert.equal(next.workspaces.find(row => row.id === workspaceId)?.orchestrationMode, 'orchestrator');
+    assert.equal(f.requests.some(request => request.kind === 'code'), false);
+  } finally { await f.close(); }
+});
+
+test('a reused Agent worktree groups only during its own scoped orchestrator turn', async () => {
+  const f = await fixture(true);
+  try {
+    preloadWorkers(f, 4);
+    const repoId = 'repo', parent = preloadId(0), reused = preloadId(1), question = preloadId(2), retired = preloadId(3);
+    const roles = (mode: 'direct' | 'orchestrator'): WorkspaceSnapshot['orchestration'] => [
+      { repoId, workerId: parent, mode }, ...[reused, question, retired].map(workerId => ({ repoId, workerId, mode: 'direct' as const })),
+    ];
+    f.setRoles(roles('orchestrator'));
+    const sourceConversationId = JSON.stringify(['code', repoId, parent]);
+    const run = (workerId: string, message: string, outcome?: string, revision = '0'): WorkspaceRun => {
+      const requestId = uuidv7();
+      const packet = { version: 1, requestId, source: { repoId, conversationId: sourceConversationId, revision },
+        target: { repoId, conversationId: JSON.stringify(['code', repoId, workerId]), revision: '0' },
+        message, context: outcome ? { outcome } : undefined };
+      return { requestId, prompt: 'Agent message\n' + JSON.stringify(packet), terminated: false,
+        agentHandoff: { sender: 'Old name', sourceConversationId, message },
+        frames: [{ seq: 1, type: 'queue_state', state: 'running' }] };
+    };
+    const assignment = run(reused, 'Check the installer.', 'Verify Windows setup');
+    f.workerHistory.set(reused, [{ requestId: uuidv7(), prompt: 'Earlier manual work', frames: [], terminated: true }, assignment]);
+    f.workerHistory.set(question, [run(question, 'What is the status?')]);
+    f.workerHistory.set(retired, [run(retired, 'Check migration notes.', 'Verify schema', 'retired')]);
+    const d = f.desktop();
+    const row = (id: string) => d.workbench.snapshot.workspaces.find(w => w.workerId === id);
+    await until(() => !!row(reused)?.hasActiveTurn && !!row(question)?.hasActiveTurn && !!row(retired)?.hasActiveTurn);
+    assert.equal(row(reused)?.assignedByWorkspaceId, row(parent)!.id);
+    assert.equal(row(reused)?.orchestrationMode, 'direct');
+    assert.equal(row(reused)?.orchestratorWorkspaceId, undefined);
+    assert.equal(row(question)?.assignedByWorkspaceId, undefined);
+    assert.equal(row(retired)?.assignedByWorkspaceId, undefined);
+    f.workspaceUpdate({ workers: f.workers, orchestration: roles('direct') });
+    await until(() => row(parent)?.orchestrationMode === 'direct');
+    assert.equal(row(reused)?.assignedByWorkspaceId, undefined);
+    f.workspaceUpdate({ workers: f.workers, orchestration: roles('orchestrator') });
+    await until(() => !!row(reused)?.assignedByWorkspaceId);
+    f.turnFrame({ requestId: assignment.requestId, seq: 2, type: 'done', text: 'Checked' });
+    await until(() => row(reused)?.hasActiveTurn === false);
+    assert.equal(row(reused)?.assignedByWorkspaceId, undefined);
+    assert.equal(row(reused)?.orchestrationMode, 'direct');
   } finally { await f.close(); }
 });
 
@@ -653,6 +724,41 @@ test('switching back to an ordinary workspace keeps the outbox available only wi
     held.shift()!();
     await until(() => other().exclusiveAccount?.state === 'ready');
     assert.equal(f.requests.some(request => request.kind === 'code'), false);
+  } finally { await f.close(); }
+});
+
+test('a failed route read keeps ordinary drafts local until automatic recovery', async () => {
+  const f = await fixture(true, false, undefined, false, true);
+  try {
+    f.onAccountRoutes(finish => finish());
+    const d = f.desktop();
+    await until(() => !!d.current()?.messages.length && !d.current().exclusiveAccount);
+    f.automaticControl();
+    await until(() => !!d.current()?.canSend);
+    const restricted = () => d.workbench.snapshot.workspaces.find(w => w.repoId === 'unused')!;
+    const original = d.current().id;
+    await d.workbench.call('activate', { workspaceId: restricted().id });
+    await until(() => restricted().exclusiveAccount?.state === 'ready');
+    await d.workbench.call('activate', { workspaceId: original });
+    await until(() => !!d.current().canSend);
+    let failures = 0;
+    f.onAccountRoutes((finish, fail) => failures++ ? finish() : fail());
+    f.daemonOffline();
+    await until(() => !d.workbench.snapshot.workReady);
+    f.daemonOnline();
+    await until(() => restricted().exclusiveAccount?.state === 'unavailable');
+    assert.equal(restricted().canQueue, false);
+    assert.match(restricted().exclusiveAccountDisplay?.label ?? '', /\(unverified\)$/);
+    assert.equal(d.current().exclusiveAccountDisplay, undefined);
+    assert.equal(d.current().exclusiveAccount, undefined);
+    assert.equal(d.current().canQueue, true);
+    assert.equal(d.current().canSend, false);
+    await d.workbench.call('send', { workspaceId: d.current().id, text: 'Save until online' });
+    const sent = () => f.requests.filter(request => request.kind === 'code');
+    assert.equal(sent().length, 0);
+    await until(() => sent().length === 1, 600);
+    assert.equal(restricted().exclusiveAccount?.state, 'ready');
+    assert.equal(restricted().exclusiveAccountDisplay, undefined);
   } finally { await f.close(); }
 });
 
@@ -916,17 +1022,18 @@ test('reconnecting history ignores late preloads and loads focus before starting
     assert.equal(d.current().historyLoading, false, 'slow background reads do not keep focused history loading');
     assert.equal(d.current().messages.at(-1)?.text, 'Saved answer from mobile');
     f.daemonOffline(); await until(() => !d.workbench.snapshot.workReady);
+    await until(() => (d.workbench as any).historyPreloads.size === 0);
+    const obsolete = held.splice(0);
     reconnecting = true;
     f.daemonOnline(); await until(() => !!releaseFocus);
-    // The previous connection's replies arrive after reconnection, while the
-    // fresh focused read is still pending. They must not mark history current.
-    for (const release of held.splice(0)) release();
-    await until(() => (d.workbench as any).historyPreloads.size === 0);
     const entries = [...(d.workbench as any).entries.values()] as Array<{ loaded: boolean; workspace: { workerId?: string } }>;
     assert.equal(entries.some(entry => entry.workspace.workerId && entry.loaded), false);
     assert.equal(held.length, 0, 'background work waits for the fresh focused history');
     releaseFocus!();
-    await until(() => held.length === 2);
+    await until(() => held.length === 2); // Both preload slots are reusable before either old reply arrives.
+    for (const release of obsolete) release();
+    await d.client.request({ id: uuidv7(), kind: 'repos' });
+    assert.equal(entries.some(entry => entry.workspace.workerId && entry.loaded), false);
     assert.equal(d.current().historyLoading, false);
     f.onHistory((_command, release) => release());
     for (const release of held.splice(0)) release();
@@ -938,7 +1045,54 @@ test('reconnecting history ignores late preloads and loads focus before starting
   } finally { await f.close(); }
 });
 
-test('reconnect refreshes previously loaded tabs even when an older refresh finishes late', async () => {
+test('reconnect recovers an inactive observer prompt without waiting for an obsolete history reply', async () => {
+  for (const oldReply of ['none', 'snapshot', 'error'] as const) {
+    const f = await fixture(true); preloadWorkers(f, 2);
+    try {
+      const d = f.desktop();
+      const workerId = preloadId(0), siblingId = preloadId(1);
+      const readsFor = (id: string) => historyRequests(f).filter(command => command.workerId === id);
+      await until(() => readsFor(siblingId).length === 1 && !(d.workbench as any).listing &&
+        (d.workbench as any).historyPreloads.size === 0);
+      const focusedId = d.workbench.snapshot.activeId;
+      const target = () => d.workbench.snapshot.workspaces.find(workspace => workspace.workerId === workerId)!;
+      const requestId = uuidv7();
+      const accepted = { type: 'accepted', requestId, seq: 1, scope: { kind: 'code', repoId: 'repo', workerId, mode: 'worktree' } };
+      const terminal = { type: 'done', requestId, seq: 2, text: 'Saved fixture reply' };
+      let releaseOld: ((error?: string) => void) | undefined;
+      f.onHistory((command, release) => {
+        if (command.workerId === workerId && !releaseOld) releaseOld = release;
+        else release();
+      });
+      f.turnFrame(accepted);
+      f.turnFrame(terminal);
+      await until(() => !!releaseOld);
+      assert.ok(target().messages.some(message => message.text === terminal.text && !message.live));
+      assert.equal(target().messages.some(message => message.id === `${requestId}:user`), false);
+      f.workerHistory.set(workerId, [{ requestId, prompt: 'Saved fixture prompt', frames: [accepted, terminal], terminated: true }]);
+
+      f.daemonOffline(); await until(() => !d.workbench.snapshot.workReady);
+      f.daemonOnline();
+      await until(() => readsFor(siblingId).length === 2);
+      await until(() => target().messages.some(message => message.id === `${requestId}:user` &&
+        message.text === 'Saved fixture prompt'));
+      assert.equal(readsFor(workerId).length, 3, 'one fresh read recovers the prompt while the old reply is still withheld');
+      if (oldReply !== 'none') {
+        releaseOld!(oldReply === 'error' ? 'Old daemon disconnected' : undefined);
+        // Wait for an ordered reply on the same socket before checking the projection.
+        await d.client.request({ id: uuidv7(), kind: 'repos' });
+      }
+      assert.ok(target().messages.some(message => message.id === `${requestId}:user` &&
+        message.text === 'Saved fixture prompt'));
+      assert.ok(target().messages.some(message => message.text === terminal.text && !message.live));
+      assert.equal(d.workbench.snapshot.activeId, focusedId);
+      assert.equal(f.requests.some(request => request.kind === 'code'), false);
+      assert.equal(d.events.some(event => event.type === 'hostError'), false);
+    } finally { await f.close(); }
+  }
+});
+
+test('reconnect refreshes previously loaded tabs while a pre-disconnect refresh has no reply', async () => {
   const f = await fixture(true); preloadWorkers(f, 1);
   const held: Array<() => void> = [];
   try {
@@ -948,16 +1102,20 @@ test('reconnect refreshes previously loaded tabs even when an older refresh fini
     f.onHistory((_command, release) => held.push(release));
     const refreshing = d.workbench.refresh();
     await until(() => held.length === 1);
+    const obsolete = held.shift()!;
     f.daemonOffline(); await until(() => !d.workbench.snapshot.workReady);
     f.daemonOnline(); await until(() => !!d.workbench.snapshot.workReady);
-    held.shift()!(); await refreshing;
     await until(() => held.length === 1);
+    await refreshing;
     assert.equal(historyRequests(f).filter(command => !command.workerId).length, 3, 'the old refresh cannot satisfy the new connection');
     held.shift()!();
     await until(() => held.length === 1);
     assert.equal(historyRequests(f).filter(command => command.workerId === preloadId(0)).length, 2, 'loaded background tabs also catch up');
     held.shift()!();
     await until(() => (d.workbench as any).historyPreloads.size === 0);
+    obsolete();
+    await d.client.request({ id: uuidv7(), kind: 'repos' });
+    assert.equal(d.events.some(event => event.type === 'hostError'), false);
   } finally { for (const release of held) release(); await f.close(); }
 });
 
@@ -3016,11 +3174,34 @@ for (const lookupFails of [false, true]) test(`a saved send becomes actionable a
   } finally { await f.close(); await rm(directory, { recursive: true, force: true }); }
 });
 
+test('a failed Desktop outbox write leaves the draft with the caller and sends nothing', async () => {
+  const f = await fixture(true, false, 'canonical-phone-session', false, true);
+  const store = new MemoryDeliveryStore();
+  store.put = async () => { throw new Error('fixture disk failure'); };
+  try {
+    const desktop = f.desktop('owner', undefined, undefined, store);
+    await until(() => !!desktop.current() && !desktop.current().historyLoading);
+    desktop.client.takeControl();
+    await until(() => !!desktop.current().canSend);
+    await assert.rejects(desktop.workbench.call('send', {
+      workspaceId: desktop.current().id, text: 'Preserve the draft',
+    }), /draft is kept/);
+    assert.equal(f.requests.filter(request => request.kind === 'code').length, 0);
+    assert.equal(desktop.current().messages.some(message => message.text === 'Preserve the draft'), false);
+    assert.deepEqual(await store.list(JSON.stringify(['owner', 'host-one'])), []);
+  } finally { await f.close(); }
+});
+
 test('a lost acceptance is recovered after reopening without another send', async () => {
   const f = await fixture(true, false, 'canonical-phone-session', false, true);
   const store = new MemoryDeliveryStore();
+  const lines: string[] = [];
+  const write = (line: string) => lines.push(line);
+  let originalTick = 100, reopenedTick = 1000;
+  const originalTrace = createCodeTurnTrace('desktop', true, { write, now: () => originalTick++ });
+  const reopenedTrace = createCodeTurnTrace('desktop', true, { write, now: () => reopenedTick++ });
   try {
-    const d = f.desktop('owner', undefined, undefined, store);
+    const d = f.desktop('owner', undefined, undefined, store, originalTrace);
     await until(() => !!d.current() && !d.current().historyLoading);
     d.client.takeControl(); await until(() => !!d.current().canSend);
     f.holdAcceptance();
@@ -3032,23 +3213,53 @@ test('a lost acceptance is recovered after reopening without another send', asyn
     const before = f.requests.filter(r => r.kind === 'code').length;
     let releaseHistory: (() => void) | undefined;
     f.holdHistory(release => { releaseHistory = release; });
-    const reopened = f.desktop('owner', undefined, undefined, store);
+    const reopened = f.desktop('owner', undefined, undefined, store, reopenedTrace);
     await until(() => !!releaseHistory && f.requests.some(request => request.kind === 'workspaces' &&
       (request.command as { action?: string; requestId?: string }).action === 'delivery-status' &&
       (request.command as { requestId?: string }).requestId === sent.id && !reopened.current()?.messages.some(message => message.delivery)));
     assert.deepEqual(await store.list(JSON.stringify(['owner', 'host-one'])), [], 'the receipt clears the outbox with history still held');
     releaseHistory!();
     await until(() => reopened.current()?.hasActiveTurn === true);
+    const unrelated = uuidv7();
+    f.accept({ id: unrelated, prompt: 'Started on another device' });
+    f.append(unrelated, { type: 'delta', text: 'Unrelated reply' });
+    f.append(String(sent.id), { type: 'delta', text: 'Recovered reply' });
+    f.append(String(sent.id), { type: 'delta', text: ' continues' });
+    await until(() => reopened.current().messages.some(m => m.text === 'Recovered reply continues') &&
+      reopened.current().messages.some(m => m.text === 'Unrelated reply'));
     assert.equal(f.requests.filter(r => r.kind === 'code').length, before);
     assert.equal(reopened.current().messages.some(m => m.delivery), false);
+
+    const records = lines.map(line => JSON.parse(line.slice(CODE_TURN_TRACE_PREFIX.length)) as CodeTurnTraceRecord);
+    assert.ok(records.every(row => row.requestId === sent.id));
+    const attempt = records.find(row => row.stage === 'transport_attempt')!;
+    const accepted = records.find(row => row.stage === 'acceptance_observed')!;
+    const deltas = records.filter(row => row.stage === 'desktop_first_delta');
+    assert.ok(attempt && accepted);
+    assert.notEqual(attempt.process, accepted.process);
+    assert.equal(records.filter(row => row.stage === 'transport_attempt').length, 1);
+    assert.equal(records.find(row => row.stage === 'delivery_status_accepted')?.process, accepted.process);
+    assert.deepEqual(deltas.map(row => row.process), [accepted.process]);
+
+    const summaryScript = fileURLToPath(new URL('../../../scripts/summarize-code-turn-trace.mjs', import.meta.url));
+    const report = JSON.parse(execFileSync(process.execPath, ['--experimental-strip-types', summaryScript], {
+      input: lines.join('\n'), encoding: 'utf8', stdio: ['pipe', 'pipe', 'pipe'],
+    }));
+    assert.deepEqual(report.milliseconds['first transport attempt to observed acceptance'], { n: 0, p50: null, p95: null });
+    const localDeltaMs = deltas[0]!.monotonicMs - accepted.monotonicMs;
+    assert.deepEqual(report.milliseconds['observed acceptance to first streamed delta'],
+      { n: 1, p50: localDeltaMs, p95: localDeltaMs });
   } finally { await f.close(); }
 });
 
 test('a send the computer has not confirmed waits through failed receipt checks and offline periods before going out again', async () => {
   const f = await fixture(true, false, 'canonical-phone-session', false, true);
   const codeSends = () => f.requests.filter(r => r.kind === 'code');
+  const lines: string[] = [];
+  let tick = 0;
+  const trace = createCodeTurnTrace('desktop', true, { write: line => lines.push(line), now: () => tick++ });
   try {
-    const d = f.desktop(); await until(() => !!d.current() && !d.current().historyLoading);
+    const d = f.desktop('owner', undefined, undefined, undefined, trace); await until(() => !!d.current() && !d.current().historyLoading);
     d.client.takeControl(); await until(() => !!d.current().canSend);
     f.holdAcceptance();
     await d.workbench.call('send', { workspaceId: d.current().id, text: 'Keep this message safe' });
@@ -3066,6 +3277,17 @@ test('a send the computer has not confirmed waits through failed receipt checks 
     f.resumeAcceptance();
     await until(() => !d.current().messages.some(m => m.delivery));
     assert.equal(new Set(codeSends().map(r => r.id)).size, 1);
+    const id = codeSends()[0]!.id;
+    assert.ok(lines.every(line => !line.includes('Keep this message safe')));
+    const records = lines.map(line => JSON.parse(line.slice(CODE_TURN_TRACE_PREFIX.length)) as CodeTurnTraceRecord);
+    assert.ok(records.every(row => row.requestId === id));
+    assert.deepEqual(records.slice(0, 5).map(row => row.stage), [
+      'submit_received', 'outbox_save_start', 'outbox_saved', 'transport_attempt', 'socket_write',
+    ]);
+    const attempts = records.filter(row => row.stage === 'transport_attempt');
+    assert.deepEqual(attempts.map(row => row.attempt), attempts.map((_, i) => i + 1));
+    assert.equal(attempts.length, codeSends().length);
+    assert.equal(records.filter(row => row.stage === 'acceptance_observed').length, 1);
   } finally { await f.close(); }
 });
 

@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { RoomClient, RoomRequestTimeoutError, type ClientSocket } from './roomClient.js';
 import type { HarnessRequestInput } from './types.js';
+import { outOfOrderDeltas, pullId, turnId } from '../test/codeReplayCases.js';
 import { describeRelayCapabilities } from './relayCapabilities.js';
 
 const id = '01900000-0000-7000-8000-000000000001';
@@ -144,6 +145,25 @@ test('correlated daemon failures retain structured identity without changing the
   await assert.rejects(request, error => error instanceof Error && error.message === 'Update underway' && 'code' in error && error.code === 'daemon_updating');
 });
 
+test('aborting a request releases its waiter without affecting the socket or another request', async t => {
+  const socket = new Socket();
+  const client = new RoomClient({ url: 'ws://fixture', deviceId: 'desktop', socket: () => socket, requestId: () => id });
+  t.after(() => client.close()); client.start(); socket.onopen?.({});
+  socket.onmessage?.({ data: JSON.stringify({ type: 'presence', daemonConnected: true }) });
+  const controller = new AbortController();
+  const old = client.request({ id, kind: 'repos' }, controller.signal);
+  const fresh = client.request({ id: pullId, kind: 'repos' });
+  controller.abort();
+  await assert.rejects(old, /Stopped waiting/);
+  const sent = socket.sent.length;
+  await assert.rejects(client.request({ id: turnId, kind: 'repos' }, controller.signal), { name: 'AbortError' });
+  assert.equal(socket.sent.length, sent);
+  socket.onmessage?.({ data: JSON.stringify({ type: 'error', requestId: id, message: 'Old daemon' }) });
+  socket.onmessage?.({ data: JSON.stringify({ kind: 'repos', requestId: pullId, repos: [] }) });
+  assert.equal((await fresh).kind, 'repos');
+  assert.equal(client.connected, true);
+});
+
 test('the client keeps what the relay says it accepts, and a relay that says nothing leaves it unknown', t => {
   const socket = new Socket();
   const client = new RoomClient({ url: 'ws://fixture', deviceId: 'mac', socket: () => socket, requestId: () => id });
@@ -158,4 +178,42 @@ test('the client keeps what the relay says it accepts, and a relay that says not
   socket.onmessage?.({ data: JSON.stringify({ type: 'presence', daemonConnected: true, relay: { from: 'the future' } }) });
   assert.equal(client.presence?.daemonConnected, true);
   assert.equal(client.presence?.relay, undefined);
+});
+
+test('watched output repairs a gap after a lost pull without replaying work', t => {
+  t.mock.timers.enable({ apis: ['setTimeout', 'Date'] });
+  const socket = new Socket();
+  const client = new RoomClient({ url: 'ws://fixture', deviceId: 'mac', socket: () => socket, requestId: () => pullId });
+  t.after(() => client.close());
+  const text: unknown[] = [];
+  client.subscribe(event => { if (event.type === 'frame' && event.frame.type === 'delta') text.push(event.frame.text); });
+  client.start(); socket.onopen?.({});
+  socket.onmessage?.({ data: JSON.stringify({ type: 'presence', daemonConnected: true }) });
+  client.watchTurn(turnId, 1);
+  socket.onmessage?.({ data: JSON.stringify(outOfOrderDeltas[1]) });
+  const pulls = () => socket.sent.map(frame => JSON.parse(frame)).filter(frame => frame.kind === 'pull');
+  assert.deepEqual(text, []);
+  assert.deepEqual(pulls().map(frame => frame.sinceSeq), [1]);
+  t.mock.timers.tick(5_000);
+  assert.deepEqual(pulls().map(frame => frame.sinceSeq), [1, 1]);
+  for (const frame of outOfOrderDeltas.slice(1)) socket.onmessage?.({ data: JSON.stringify(frame) });
+  assert.deepEqual(text, ['B', 'C']);
+  t.mock.timers.tick(20_000);
+  assert.equal(pulls().length, 2);
+});
+
+test('an unrepaired gap falls back to history after three output pulls', t => {
+  t.mock.timers.enable({ apis: ['setTimeout', 'Date'] });
+  const socket = new Socket();
+  const client = new RoomClient({ url: 'ws://fixture', deviceId: 'mac', socket: () => socket, requestId: () => pullId });
+  t.after(() => client.close());
+  const reads: string[] = [];
+  client.subscribe(event => { if (event.type === 'history-required') reads.push(event.requestId); });
+  client.start(); socket.onopen?.({});
+  socket.onmessage?.({ data: JSON.stringify({ type: 'presence', daemonConnected: true }) });
+  client.watchTurn(turnId, 1);
+  socket.onmessage?.({ data: JSON.stringify(outOfOrderDeltas[1]) });
+  for (let i = 0; i < 4; i++) t.mock.timers.tick(5_000);
+  assert.deepEqual(reads, [turnId]);
+  assert.deepEqual(socket.sent.map(frame => JSON.parse(frame).kind), ['pull', 'pull', 'pull']);
 });

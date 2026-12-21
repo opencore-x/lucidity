@@ -91,12 +91,14 @@ test('a message that cannot be sent waits for the user and holds the ones behind
   assert.deepEqual(f.attempts, ['a1', 'a1']);
 });
 
-test('a direct send is saved, runs before submit returns and is not picked up twice', async (t) => {
+test('a direct send starts after the save and is not picked up twice', async (t) => {
   const f = host([]);
   t.after(() => f.runner.stop());
   let dispatched = false;
   let settle!: (attempt: Attempt) => void;
-  f.runner.submit(item('a1'), () => new Promise((resolve) => ((dispatched = true), (settle = resolve))));
+  const pending = f.runner.submit(item('a1'), () => new Promise((resolve) => ((dispatched = true), (settle = resolve))));
+  assert.equal(dispatched, false);
+  await pending;
   assert.equal(dispatched, true);
   assert.equal(f.runner.holds('code:repo'), true);
   f.runner.kick();

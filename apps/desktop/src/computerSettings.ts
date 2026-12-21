@@ -42,7 +42,7 @@ export class ComputerSettingsService {
   private session(computerId?: string, write = false) {
     const { view, client } = this.connection;
     const computer = view.presence?.computer;
-    if (view.auth !== 'signed-in' || !view.account) throw Error('Sign in to read computer settings.');
+    if (view.auth !== 'signed-in' || view.signInRequired || !view.account) throw Error('Sign in to read computer settings.');
     if (!view.connected || !view.presence?.daemonConnected || !computer || !client)
       throw Error('Your paired computer is offline. Reconnect to read its settings.');
     if (view.workReady === false) throw Error(view.message || 'Update Lucidity on your computer before changing settings.');

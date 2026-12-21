@@ -300,10 +300,10 @@ try {
   await evaluate(`document.querySelector('${agentMode}').focus()`);
   await key('ArrowDown', 'ArrowDown', 40);
   const menu = '.composer-orchestration-menu';
-  assert.deepEqual(await evaluate(`[...document.querySelectorAll('${menu} button')].map(button => [button.textContent, button.getAttribute('aria-checked')])`), [['Orchestrator', 'true'], ['Direct Agent', 'false']]);
+  assert.deepEqual(await evaluate(`[...document.querySelectorAll('${menu} button')].map(button => [button.textContent, button.getAttribute('aria-checked')])`), [['Orchestrator', 'true'], ['Agent', 'false']]);
   assert.equal(await evaluate(`document.activeElement.textContent`), 'Orchestrator');
   await key('ArrowDown', 'ArrowDown', 40);
-  assert.equal(await evaluate(`document.activeElement.textContent`), 'Direct Agent');
+  assert.equal(await evaluate(`document.activeElement.textContent`), 'Agent');
   await captureRestore('orchestration-menu.png');
   await key('Escape', 'Escape', 27);
   assert.equal(await evaluate(`document.activeElement.matches('${agentMode}') && !document.querySelector('${menu}')`), true);
@@ -316,7 +316,7 @@ try {
   await key('Enter', 'Enter', 13);
   assert.equal(await evaluate(`document.querySelector('.composer-editor').textContent`), draft);
   finishOrchestration();
-  await until(() => evaluate(`document.querySelector('${agentMode}')?.textContent === 'Direct Agent'`));
+  await until(() => evaluate(`document.querySelector('${agentMode}')?.textContent === 'Agent'`));
   assert.equal(await evaluate(`document.querySelector('.composer-editor').textContent`), draft);
   await call('Emulation.setDeviceMetricsOverride', { width: 620, height: 650, deviceScaleFactor: 1, mobile: false });
   await click(agentMode);
@@ -335,14 +335,27 @@ try {
   await key('Backspace', 'Backspace', 8);
   await until(() => evaluate(`!document.querySelector('.composer-editor').textContent`));
   await click('.repository-group:first-child .workspace-motion:nth-child(2) .workspace-select');
-  await until(() => evaluate(`document.querySelector('span.composer-orchestration-label')?.textContent === 'Worker'`));
-  assert.equal(await evaluate(`!!document.querySelector('${agentMode}')`), false, 'workers cannot change mode');
+  await until(() => evaluate(`document.querySelector('${agentMode}')?.textContent === 'Worker'`));
+  await click(agentMode);
+  assert.equal(await evaluate(`document.querySelector('${agentMode}').getAttribute('aria-label')`), 'Worker actions');
+  assert.deepEqual(await evaluate(`[...document.querySelectorAll('${menu} button')].map(b => [b.textContent, b.getAttribute('role')])`), [['Take over as Orchestrator', 'menuitem']]);
+  await key('End', 'End', 35);
+  await key('Enter', 'Enter', 13);
+  await until(() => orchestrationRequests.length === 2);
+  assert.deepEqual(orchestrationRequests[1], { workspaceId: sourceWorkspace.id, mode: 'orchestrator' });
+  finishOrchestration();
+  await until(() => evaluate(`document.querySelector('${agentMode}')?.textContent === 'Orchestrator' && !document.querySelector('.workspace-delegated .selected')`));
+  await click(agentMode);
+  await key('End', 'End', 35);
+  assert.equal(await evaluate('document.activeElement.textContent'), 'New Orchestrator');
+  await key('Escape', 'Escape', 27);
+  orchestration[sourceWorkspace.id].orchestrationMode = 'worker';
   const fixtureRow = (name, fields = {}) => {
     const payload = JSON.parse(Buffer.from(sourceWorkspace.id.slice('remote:'.length), 'base64url').toString());
     const id = 'remote:' + Buffer.from(JSON.stringify([...payload, name])).toString('base64url');
     return { ...sourceWorkspace, id, name, ...fields };
   };
-  const manual = fixtureRow('Manual worktree');
+  const manual = fixtureRow('Manual worktree', { orchestrationMode: 'direct' });
   const coordinator = fixtureRow('Orchestrator', { orchestrationMode: 'orchestrator' });
   const longCoordinator = fixtureRow('Review the compiler and build system across every supported platform', {
     repoId: repos[1], orchestrationMode: 'orchestrator',
@@ -363,6 +376,30 @@ try {
   await until(() => evaluate(`!document.querySelector('.workspace-enter')`));
   await captureRestore('orchestration-sidebar.png');
   await checkAlignment('orchestration-sidebar');
+  const reused = fixtureRow('Account checks for delegated work', { orchestrationMode: 'direct' });
+  orchestrationRows.unshift(reused);
+  await workbench.refresh();
+  await until(() => evaluate(`${rows}.length === 7 && !document.querySelector('.workspace-enter')`));
+  const reusedRow = `document.querySelector('.workspace-select[aria-label^="${reused.name},"]').closest('.workspace-motion')`;
+  const originalIndex = await evaluate(`${rows}.indexOf(${reusedRow})`);
+  Object.assign(reused, { assignedByWorkspaceId: coordinator.id, status: 'running', hasActiveTurn: true });
+  await workbench.refresh();
+  const assignmentRow = `.workspace-select[aria-label^="${reused.name},"][aria-label*="Worker for Orchestrator"]`;
+  await until(() => evaluate(`!!document.querySelector('${assignmentRow}') && !document.querySelector('.workspace-enter')`));
+  assert.deepEqual(await evaluate(`${rows}.map(row => row.querySelector('.worktree-title').textContent).slice(-3)`),
+    ['Orchestrator', delegated.name, reused.name], 'temporary and permanent workers follow the same parent');
+  await checkAlignment('orchestration-reused');
+  await captureRestore('orchestration-reused.png');
+  reused.hasActiveTurn = false;
+  reused.status = 'idle';
+  await workbench.refresh();
+  await until(() => evaluate(`!document.querySelector('${assignmentRow}')`));
+  assert.equal(await evaluate(`${rows}.indexOf(${reusedRow})`), originalIndex);
+  assert.equal(await evaluate(`${reusedRow}.classList.contains('workspace-delegated')`), false);
+  await captureRestore('orchestration-reused-done.png');
+  orchestrationRows.shift();
+  await workbench.refresh();
+  await until(() => evaluate(`${rows}.length === 6`));
   const orchestrationViewports = [[1280, 800, 1], [620, 650, 1.3]];
   for (const [width, height, scale] of orchestrationViewports) {
     await call('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: scale, mobile: false });
@@ -465,7 +502,7 @@ try {
   orchestrationRows = [];
   await workbench.refresh();
   await until(() => evaluate(`!document.querySelector('.composer-orchestration-label')`));
-  console.log('PASS: orchestration options, keyboard focus, pending send guard, retained draft, and nonselectable worker label.');
+  console.log('PASS: orchestration options, keyboard focus, pending send guard, retained draft, and owner promotion of an idle worker.');
   console.log('PASS: short and truncated titles and Main keep the role glyph beside the label, Archive and Close remain reachable, and worker indent stays 12px.');
   if (process.argv.includes('--orchestration-only')) break fixture;
   for (const state of ['running', 'queued']) {

@@ -245,7 +245,7 @@ export const LucidComposer = React.forwardRef<
     commandSessionId?: string;
     commandContext?: import('@lucidity/shared').AgentCommandContext;
     placeholder: string;
-    onSubmit: (text: string, images?: ComposerImage[], later?: string) => void | false;
+    onSubmit: (text: string, images?: ComposerImage[], later?: string) => void | false | Promise<void | false>;
     validateReply?: (text: string) => void;
     shell?: Pick<ShellCommandsView, 'run' | 'label' | 'useHere'>;
     /** A live turn can accept text immediately instead of queueing a follow-up. */
@@ -515,11 +515,11 @@ export const LucidComposer = React.forwardRef<
   const steering = React.useRef(false);
   const [runningShell, setRunningShell] = React.useState(false);
   const shellSubmission = React.useRef(false);
-  const liveDraft = React.useRef<{ draftKey: string; attachments: number; disabled: boolean } | null>(null);
+  const liveDraft = React.useRef<{ draftKey: string; images: ComposerImage[]; disabled: boolean } | null>(null);
   React.useLayoutEffect(() => {
-    liveDraft.current = { draftKey, attachments: images.length, disabled };
+    liveDraft.current = { draftKey, images, disabled };
     return () => { liveDraft.current = null; };
-  }, [draftKey, images.length, disabled]);
+  }, [draftKey, images, disabled]);
   const clearDraft = () => {
     valueRef.current = '';
     setValue('');
@@ -529,8 +529,9 @@ export const LucidComposer = React.forwardRef<
     onChangeTextRef.current?.('');
     useComputerDraftStore.getState().put(draftKey, { text: '' });
   };
+  const savingSend = React.useRef(false);
   const submit = async (intent: 'send' | 'steer' = 'send') => {
-    if (steering.current || takeover.current || disabled) return;
+    if (savingSend.current || steering.current || takeover.current || disabled) return;
     setNotice(null);
     const v = valueRef.current.trim();
     try { validateReply?.(v); }
@@ -550,7 +551,7 @@ export const LucidComposer = React.forwardRef<
       try {
         await shell.run(command, () => {
           const live = liveDraft.current;
-          if (!live || live.draftKey !== draftKey || live.attachments || live.disabled || valueRef.current.trim() !== v) return false;
+          if (!live || live.draftKey !== draftKey || live.images.length || live.disabled || valueRef.current.trim() !== v) return false;
           try { validateReply?.(v); } catch { return false; }
           clearDraft();
           return true;
@@ -635,15 +636,16 @@ export const LucidComposer = React.forwardRef<
         }
         if (upload.state === 'later') later = upload.note;
       }
-      if (valueRef.current.trim() !== v) return;
+      if (liveDraft.current?.draftKey !== draftKey || liveDraft.current.images !== images || useComputerDraftStore.getState().account !== draftAccount || valueRef.current.trim() !== v) return;
       try {
-        if (onSubmit(v, images.length ? withPreparedImages(images) : undefined, later) === false) return;
+        savingSend.current = true;
+        if (await onSubmit(v, images.length ? withPreparedImages(images) : undefined, later) === false) return;
       } catch (error) {
         setNotice({ text: error instanceof Error ? error.message : 'Review the message reference before sending.' });
         return;
-      }
+      } finally { savingSend.current = false; }
     }
-    if (valueRef.current.trim() !== v) return;
+    if (liveDraft.current?.draftKey !== draftKey || liveDraft.current.images !== images || useComputerDraftStore.getState().account !== draftAccount || valueRef.current.trim() !== v) return;
     clearDraft();
   };
 

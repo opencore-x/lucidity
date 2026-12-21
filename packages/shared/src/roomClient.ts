@@ -1,3 +1,4 @@
+import { TurnReplay } from './turnReplay.js';
 import { ComputerPresenceSchema, ControlDeviceProfileSchema, type ComputerPresence, type ControlDeviceProfile } from './computer.js';
 import { HarnessRequestSchema, HarnessResponseSchema } from './schemas/harness.js';
 import type { HarnessRequestInput, HarnessResponse } from './types.js';
@@ -70,13 +71,8 @@ interface Pending {
   resolve(value: HarnessResponse): void;
   reject(error: Error): void;
   timer: ReturnType<typeof setTimeout>;
+  stopListening?: () => void;
 }
-interface WatchedTurn {
-  seq: number;
-  buffered: Map<number, RoomFrame>;
-  pulling: boolean;
-}
-
 export interface RoomClientOptions {
   url: string;
   deviceId: string;
@@ -118,7 +114,7 @@ export class RoomClient {
   private computerId?: string;
   private readonly listeners = new Set<(event: RoomClientEvent) => void>();
   private readonly pending = new Map<string, Pending>();
-  private readonly turns = new Map<string, WatchedTurn>();
+  private readonly turns = new Map<string, TurnReplay<RoomFrame>>();
 
   constructor(private readonly options: RoomClientOptions) {}
 
@@ -170,16 +166,17 @@ export class RoomClient {
   }
 
   /** Buffered queries and controls return the correlated response. Nothing is
-   * automatically retried, including requests whose response was lost. */
-  request(input: HarnessRequestInput): Promise<HarnessResponse> {
+   * automatically retried. Aborting only stops waiting for the reply. */
+  request(input: HarnessRequestInput, signal?: AbortSignal): Promise<HarnessResponse> {
+    if (signal?.aborted) return Promise.reject(signal.reason);
     if (this.pending.has(input.id)) return Promise.reject(new Error('Request is already pending.'));
     return new Promise((resolve, reject) => {
-      const timer = setTimeout(() => {
-        this.pending.delete(input.id);
-        reject(new RoomRequestTimeoutError(input));
-      }, this.options.requestTimeoutMs ?? (input.kind === 'workspaces' && input.command.action === 'refresh-title' ? 90_000
+      const abort = () => this.finish(input.id, new Error('Stopped waiting for the computer’s reply.'));
+      const timer = setTimeout(() => this.finish(input.id, new RoomRequestTimeoutError(input)),
+        this.options.requestTimeoutMs ?? (input.kind === 'workspaces' && input.command.action === 'refresh-title' ? 90_000
         : input.kind === 'clone-repository' && !input.plan ? 600_000 : 30_000));
-      this.pending.set(input.id, { resolve, reject, timer });
+      this.pending.set(input.id, { resolve, reject, timer, stopListening: signal && (() => signal.removeEventListener('abort', abort)) });
+      signal?.addEventListener('abort', abort, { once: true });
       try { this.send(input); }
       catch (error) { this.finish(input.id, error instanceof Error ? error : new Error(String(error))); }
     });
@@ -192,19 +189,24 @@ export class RoomClient {
     let turn = this.turns.get(requestId);
     if (!turn) {
       if (this.turns.size >= 64) throw new Error('Too many watched turns.');
-      turn = { seq: sinceSeq, buffered: new Map(), pulling: false };
+      turn = new TurnReplay(sinceSeq, {
+        deliver: frame => this.emit({ type: 'frame', frame }),
+        pull: cursor => this.pull(requestId, cursor),
+        historyRequired: () => {
+          this.unwatchTurn(requestId);
+          this.emit({ type: 'history-required', requestId });
+        },
+      });
       this.turns.set(requestId, turn);
-    } else {
-      turn.seq = Math.max(turn.seq, sinceSeq);
-      for (const seq of turn.buffered.keys()) if (seq <= turn.seq) turn.buffered.delete(seq);
-      this.drain(turn);
-    }
-    // A caller can install a new turn before sending it. Pulling at that point
-    // would ask the daemon for a request that it has not accepted yet.
-    if (recover) this.pull(requestId, turn);
+    } else turn.advance(sinceSeq);
+    // New submissions must not pull before the computer accepts their request.
+    if (recover) turn.recover();
   }
 
-  unwatchTurn(requestId: string): void { this.turns.delete(requestId); }
+  unwatchTurn(requestId: string): void {
+    this.turns.get(requestId)?.stop();
+    this.turns.delete(requestId);
+  }
 
   private emit(event: RoomClientEvent): void {
     for (const listener of this.listeners) listener(event);
@@ -214,6 +216,7 @@ export class RoomClient {
     const pending = this.pending.get(id);
     if (!pending) return;
     clearTimeout(pending.timer);
+    pending.stopListening?.();
     this.pending.delete(id);
     if (result instanceof Error) pending.reject(result);
     else pending.resolve(result);
@@ -232,7 +235,7 @@ export class RoomClient {
       socket.close();
     }
     for (const id of this.pending.keys()) this.finish(id, new Error(reason));
-    for (const turn of this.turns.values()) turn.pulling = false;
+    for (const turn of this.turns.values()) turn.pause();
     this.presence = null;
     this.emit({ type: 'connection', connected: false, presence: null, reason });
   }
@@ -307,7 +310,7 @@ export class RoomClient {
       if (!parsed.success) return;
       const id = parsed.data.computer?.id;
       if (id && this.computerId && id !== this.computerId) {
-        this.turns.clear();
+        for (const id of this.turns.keys()) this.unwatchTurn(id);
         for (const pending of this.pending.keys()) this.finish(pending, new Error('The paired computer changed. Reload your workspace.'));
       }
       if (id) this.computerId = id;
@@ -319,8 +322,8 @@ export class RoomClient {
       }
       this.retries = 0;
       this.emit({ type: 'connection', connected: true, presence: this.presence });
-      if (this.presence.daemonConnected && !wasOnline)
-        for (const [requestId, turn] of this.turns) { turn.pulling = false; this.pull(requestId, turn); }
+      if (!this.presence.daemonConnected) for (const turn of this.turns.values()) turn.pause();
+      else if (!wasOnline) for (const turn of this.turns.values()) turn.recover();
       return;
     }
     if (frame.t === 'kb') return;
@@ -332,33 +335,18 @@ export class RoomClient {
     }
     const turn = id ? this.turns.get(id) : undefined;
     const seq = frame.seq;
-    if (turn && typeof seq === 'number' && Number.isSafeInteger(seq) && seq > 0) {
-      if (seq <= turn.seq) return;
-      turn.buffered.set(seq, frame);
-      this.drain(turn);
-      if (turn.buffered.size > 256) {
-        this.turns.delete(id!);
-        this.emit({ type: 'history-required', requestId: id! });
-      } else if (turn.buffered.size) this.pull(id!, turn);
+    if (turn && seq !== undefined) {
+      if (typeof seq === 'number' && Number.isSafeInteger(seq) && seq > 0) turn.receive(seq, frame);
       return;
     }
     this.emit({ type: 'frame', frame });
   }
 
-  private drain(turn: WatchedTurn): void {
-    while (turn.buffered.has(turn.seq + 1)) {
-      const frame = turn.buffered.get(++turn.seq)!;
-      turn.buffered.delete(turn.seq);
-      this.emit({ type: 'frame', frame });
-    }
-    if (!turn.buffered.size) turn.pulling = false;
-  }
-
-  private pull(requestId: string, turn: WatchedTurn): void {
-    if (turn.pulling || !this.connected || !this.presence?.daemonConnected) return;
+  private pull(requestId: string, sinceSeq: number): boolean {
+    if (!this.connected || !this.presence?.daemonConnected) return false;
     try {
-      this.send({ id: this.options.requestId(), kind: 'pull', targetId: requestId, sinceSeq: turn.seq });
-      turn.pulling = true;
-    } catch { /* Presence/reconnect triggers output recovery again. */ }
+      this.send({ id: this.options.requestId(), kind: 'pull', targetId: requestId, sinceSeq });
+      return true;
+    } catch { return false; }
   }
 }

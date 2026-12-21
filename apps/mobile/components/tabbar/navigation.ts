@@ -1,18 +1,17 @@
 import * as React from 'react';
-import { usePathname, useRouter } from 'expo-router';
+import { Keyboard } from 'react-native';
+import { useRouter } from 'expo-router';
+import { getFocusedRouteNameFromRoute } from 'expo-router/react-navigation';
 import type { BottomTabBarProps } from 'expo-router/js-tabs';
 
 import type { TabDestination } from '@/hooks/useTabSlots';
 
-/**
- * How the tab chrome decides where you are and how it takes you somewhere else.
- *
- * Neutral to the chrome's shape, and that is the point: `LucidTabBar` and `LucidSidebar` are two
- * layouts of one design, and this is the half of them that is not a layout at all. Both the
- * matching rule below and the navigation rule under it are subtle enough that a second copy would
- * drift within a release and the drift would present as "the wrong tab lights up on iPad", which
- * points at the rail rather than at the copy.
- */
+// The global URL can lag a tab switch. Read both the group and its visible
+// child from the same navigation snapshot, including an unmounted deep link.
+export function tabPath(state: BottomTabBarProps['state']): string {
+  const child = getFocusedRouteNameFromRoute(state.routes[state.index]);
+  return child && child !== 'index' ? `/${child}` : '/';
+}
 
 /**
  * Which destination in `list` you are standing on, or -1.
@@ -47,44 +46,38 @@ export function findDestination(
   return -1;
 }
 
-/**
- * One entry point for every way you can reach a destination — a slot tap, a drag committed on the
- * pill, a menu row, a rail row — so the two kinds of destination stay one concept at every call
- * site.
- *
- * A tab group is switched by route NAME, because its segment is stripped from the URL:
- * `(code)/index.tsx` and `(search)/index.tsx` are both `/`, so there is no path that means "the
- * Code tab". Anything else has a real path and is navigated to.
- *
- * `onBeforeNavigate` runs unconditionally and first, ahead of every early return below. That
- * ordering is load-bearing rather than tidy: it is where the chrome dismisses whatever overlay it
- * has open, and each early return here is a path that would otherwise strand one. The bar's
- * screen-tall backdrop stayed mounted over the screen it had just navigated to and ate every
- * touch, which rendered perfectly and responded to nothing.
- */
+const dashboardPages = new Set(['/notes', '/today', '/milestones']);
+
 export function useDestinationNavigator({
-  state,
   navigation,
   onBeforeNavigate,
 }: {
-  state: BottomTabBarProps['state'];
   navigation: BottomTabBarProps['navigation'];
   onBeforeNavigate?: () => void;
 }): (d: TabDestination) => void {
-  const pathname = usePathname();
   const router = useRouter();
-  const { routes, index } = state;
 
   return React.useCallback(
     (d: TabDestination) => {
+      // Close the menu even on a cancelled or repeated press.
       onBeforeNavigate?.();
-
-      const route = d.route ? routes.find((r) => r.name === d.route) : undefined;
+      const state = navigation.getState();
+      const route = state.routes.find((r) => r.name === d.route);
       if (!route) {
-        // `navigate` rather than `push`: hopping Today → Notes → Today would otherwise stack three
-        // deep, so back needed as many presses as you'd made hops — which reads as a dead button.
-        if (!d.href || pathname === d.href) return;
-        router.navigate(d.href as Parameters<typeof router.navigate>[0]);
+        if (!d.href) return;
+        Keyboard.dismiss();
+        if (dashboardPages.has(d.href)) {
+          // Use the same synchronous tab navigator for both directions. A queued
+          // URL navigation could otherwise land after a newer Dash press.
+          navigation.navigate('(dashboard)', {
+            screen: d.href.slice(1),
+            initial: false,
+            pop: true,
+            merge: true,
+          });
+        } else {
+          router.navigate(d.href as Parameters<typeof router.navigate>[0]);
+        }
         return;
       }
 
@@ -95,23 +88,39 @@ export function useDestinationNavigator({
       });
       if (event.defaultPrevented) return;
 
-      if (routes[index]?.key === route.key) {
-        // Already the focused tab, where `navigate` is a no-op. Today/Milestones/Notes are pushed
-        // *inside* the dashboard stack, so parking on one leaves `(dashboard)` focused and tapping
-        // Dash did nothing at all, forever — the "it never navigates back to Dashboard" report.
-        // Popping the nested stack is what a stock tab bar does with a press on the active tab.
-        //
-        // The action is written out rather than built with `StackActions.popToTop()` because
-        // expo-router re-exports `StackRouter` but not `StackActions`. `target` pins it to this
-        // tab's own stack, so an untargeted dispatch can't bubble up and pop the root instead.
-        const nestedKey = route.state?.key;
-        if (nestedKey && (route.state?.index ?? 0) > 0) {
-          navigation.dispatch({ type: 'POP_TO_TOP', target: nestedKey });
-        }
+      const focused = state.routes[state.index].key === route.key;
+      const root = d.href?.slice(1) ?? 'index';
+      const child = getFocusedRouteNameFromRoute(route);
+      if (!focused || (child && child !== root)) Keyboard.dismiss();
+      if (!focused && route.name !== '(dashboard)') {
+        // Resume other tabs where they were left, including Code drafts.
+        navigation.navigate(route.name);
         return;
       }
-      navigation.navigate(route.name);
+
+      // A tab may have opened directly on Notes, with no index below it.
+      // Only rebuild that stack when the root is missing. Otherwise pop to
+      // the existing screen so its key, params and scroll position survive.
+      // Before the child has published state, a screen param normally
+      // replaces the initial screen. initial: false keeps it underneath.
+      const missingRoot = route.state
+        ? !route.state.routes.some((r) => r.name === root)
+        : child &&
+          child !== root &&
+          route.params &&
+          !('initial' in route.params && route.params.initial === false);
+      if (focused && (route.state?.index ?? 0) > 0) {
+        // Native Stack schedules its own pop on the next frame. Don't let
+        // that second pop undo a subsequent selection.
+        event.preventDefault();
+      }
+      navigation.navigate(
+        route.name,
+        missingRoot
+          ? { state: { routes: [{ name: root }] } }
+          : { screen: root, pop: true, merge: true }
+      );
     },
-    [navigation, routes, index, onBeforeNavigate, router, pathname]
+    [navigation, onBeforeNavigate, router]
   );
 }

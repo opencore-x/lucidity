@@ -1,3 +1,4 @@
+import { unconfirmedCodeError, type CodeRequest } from '@lucidity/shared';
 import type { ComputerProvider, ProviderHandoff, WorkspaceMode } from '@lucidity/shared';
 import { attachmentEcho } from './attachmentPayload';
 import type { ComposerImage } from './imageAttachments';
@@ -12,6 +13,7 @@ export interface DispatchContext {
   switchTo?: { provider: ComputerProvider; handoff?: ProviderHandoff };
   mode?: WorkspaceMode;
   expectedBranch?: string;
+  wire?: CodeRequest;
 }
 
 /** A message that stays on the phone until the computer confirms it has it. */
@@ -21,6 +23,7 @@ export interface OutboxItem {
   /** The composer draft key: `chat`, `code:<repoId>` or `worker:<workerId>`. */
   key: string;
   computerId: string;
+  revision?: string;
   text: string;
   images?: ComposerImage[];
   codeReply?: CodeReplyDraft;
@@ -36,6 +39,16 @@ export interface OutboxItem {
   failed?: boolean;
 }
 
+/** A withdrawn item lives in the outbox file until its editable copy is durable. */
+export interface OutboxEdit extends OutboxItem {
+  key: 'queued-code-edit';
+  editDraftKey: string;
+}
+
+export function isOutboxEdit(item: OutboxItem): item is OutboxEdit {
+  return item.key === 'queued-code-edit' && 'editDraftKey' in item;
+}
+
 export type Attempt =
   | { state: 'accepted' }
   | { state: 'waiting'; note?: string }
@@ -43,11 +56,6 @@ export type Attempt =
 
 /** A problem retrying cannot fix, such as an attachment that is gone from the phone. */
 export class OutboxRejected extends Error {}
-
-/** Codes for a request that never reached the computer. */
-const UNDELIVERED = new Set([
-  'unsent', 'computer_offline', 'daemon_updating', 'interaction_changed', 'disk_full',
-]);
 
 /**
  * Report whether a fresh request reached the computer. Until it has, connection trouble
@@ -73,7 +81,7 @@ export function trackDelivery(cb: AskCallbacks, settle: (attempt: Attempt) => vo
       // A sequenced error is a saved outcome: the computer ran this turn.
       if (!outcome && seq === undefined)
         return decide(
-          !code || !UNDELIVERED.has(code)
+          unconfirmedCodeError(code) === 'failed'
             ? { state: 'failed', note: message }
             : // A full disk is worth reading. The other codes clear without the user.
               { state: 'waiting', ...(code === 'disk_full' ? { note: message } : {}) }
@@ -132,9 +140,10 @@ export function outboxRows(
 
 export interface OutboxHost {
   items(): OutboxItem[];
-  add(item: OutboxItem): void;
-  patch(id: string, patch: Partial<OutboxItem>): void;
-  remove(id: string): void;
+  add(item: OutboxItem): void | Promise<void>;
+  patch(id: string, patch: Partial<OutboxItem>): void | Promise<void>;
+  remove(id: string): void | Promise<void>;
+  scope?(): unknown;
   /** Whether this message can be attempted now, and if not, what it is waiting for. */
   ready(item: OutboxItem): { ready: boolean; note?: string };
   attempt(item: OutboxItem): Promise<Attempt>;
@@ -160,14 +169,26 @@ export class OutboxRunner {
 
   /** Whether this conversation already has a saved message, which a new one must follow. */
   holds(key: string) {
-    return this.host.items().some((item) => item.key === key);
+    return this.running.has(key) || this.host.items().some((item) => item.key === key);
   }
 
-  /** Save a new message and send it now. `attempt` runs before this returns. */
-  submit(item: OutboxItem, attempt: () => Promise<Attempt>) {
-    this.running.set(item.key, item.id);
-    this.host.add(item);
-    void this.run(item, attempt);
+  /** Publish a new send only after its outbox write completes. */
+  async submit(item: OutboxItem, attempt: () => Promise<Attempt>) {
+    const scope = this.host.scope?.();
+    const reserved = !this.holds(item.key);
+    if (reserved) this.running.set(item.key, item.id);
+    try { await this.host.add(item); }
+    catch (error) {
+      if (reserved) this.running.delete(item.key);
+      this.kick();
+      throw error;
+    }
+    if (reserved && !this.stopped && scope === this.host.scope?.()) {
+      void this.run(item, attempt);
+    } else {
+      if (reserved) this.running.delete(item.key);
+      this.kick();
+    }
   }
 
   /** `reconnected` clears retry delays: the reason for waiting has likely gone. */
@@ -184,7 +205,7 @@ export class OutboxRunner {
       if (item.failed || this.running.has(item.key)) continue;
       const ready = this.host.ready(item);
       if (!ready.ready) {
-        if (item.note !== ready.note) this.host.patch(item.id, { note: ready.note });
+        if (item.note !== ready.note) void Promise.resolve(this.host.patch(item.id, { note: ready.note })).catch(() => {});
         continue;
       }
       const delay = this.delayed.get(item.id);
@@ -204,6 +225,7 @@ export class OutboxRunner {
 
   private async run(item: OutboxItem, send = () => this.host.attempt(item)) {
     this.running.set(item.key, item.id);
+    const scope = this.host.scope?.();
     let attempt: Attempt;
     try {
       attempt = await send();
@@ -211,7 +233,11 @@ export class OutboxRunner {
       const note = error instanceof Error ? error.message : 'Could not send.';
       attempt = { state: error instanceof OutboxRejected ? 'failed' : 'waiting', note };
     }
-    this.running.delete(item.key);
+    if (scope !== this.host.scope?.()) {
+      this.running.delete(item.key);
+      this.kick();
+      return;
+    }
     if (attempt.state === 'waiting') {
       const count = (this.delayed.get(item.id)?.count ?? 0) + 1;
       this.delayed.set(item.id, {
@@ -219,8 +245,15 @@ export class OutboxRunner {
         until: this.now() + RETRY_MS[Math.min(count, RETRY_MS.length) - 1]!,
       });
     } else this.delayed.delete(item.id);
-    if (attempt.state === 'accepted') this.host.remove(item.id);
-    else this.host.patch(item.id, { note: attempt.note, failed: attempt.state === 'failed' });
-    this.kick();
+    try {
+      if (attempt.state === 'accepted') await this.host.remove(item.id);
+      else await this.host.patch(item.id, { note: attempt.note, failed: attempt.state === 'failed' });
+    } catch {
+      // Keep the committed item and back off if a local update fails.
+      this.delayed.set(item.id, { count: 1, until: this.now() + RETRY_MS[0]! });
+    } finally {
+      this.running.delete(item.key);
+      this.kick();
+    }
   }
 }

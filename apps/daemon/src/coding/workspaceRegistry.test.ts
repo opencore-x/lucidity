@@ -31,6 +31,27 @@ function fixture() {
     close: () => { store.close(); rmSync(root, { recursive: true, force: true }); } };
 }
 
+test('a Code activity label checks the worker scope without resolving sessions', () => {
+  const root = mkdtempSync(join(tmpdir(), 'lucid-workspace-label-'));
+  const store = new RuntimeStore(join(root, 'runtime.sqlite'));
+  try {
+    let allow = true;
+    const registry = new WorkspaceRegistry(store, () => allow ? [{ id: 'repo', path: root }] : []);
+    const id = uuidv7();
+    store.set('workers', id, { workerId: id, repoId: 'repo', title: 'Fixture worktree' });
+    store.latestSession = () => assert.fail('an activity label must not read history');
+    assert.equal(registry.workerTitle('repo', id), 'Fixture worktree');
+    assert.equal(registry.workerTitle('other', id), undefined);
+    assert.equal(registry.workerTitle('repo', uuidv7()), undefined);
+    assert.equal(registry.workerTitle('repo'), undefined);
+    allow = false;
+    assert.equal(registry.workerTitle('repo', id), undefined);
+  } finally {
+    store.close();
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
 test('desktop navigation publishes known repositories including Main-only and persists an explicit close', async () => {
   const f = fixture();
   try {
@@ -149,10 +170,56 @@ function finishTitleTurn(f: ReturnType<typeof fixture>, request: ReturnType<type
   f.registry.refreshOverview(request);
 }
 
+test('orchestrator titles follow the current peers and preserve the underlying task name', async () => {
+  const f = fixture();
+  try {
+    const first = await f.registry.create('repo', uuidv7(), 'First task');
+    const second = await f.registry.create('repo', uuidv7(), 'Other task');
+    const title = (id: string) => f.registry.snapshot().workers.find(w => w.workerId === id)?.title;
+    f.registry.orchestration.select(first, 'orchestrator');
+    assert.equal(title(first.workerId), 'Orchestrator');
+    assert.equal(title(second.workerId), 'Other task');
+    f.registry.orchestration.select(second, 'orchestrator');
+    assert.equal(title(first.workerId), 'Orchestrator 1');
+    assert.equal(title(second.workerId), 'Orchestrator 2');
+    assert.equal(f.registry.agentConversations().find(row => row.workerId === second.workerId)?.title, 'Orchestrator 2');
+    f.registry.orchestration.select(first, 'direct');
+    assert.equal(title(first.workerId), 'First task');
+    assert.equal(title(second.workerId), 'Orchestrator');
+  } finally { f.close(); }
+});
+
+test('reserved titles follow the current role in history, lists and agent discovery', async () => {
+  const f = fixture();
+  try {
+    const repoId = 'repo';
+    const legacy = await f.registry.create(repoId, uuidv7(), 'Orchestrator 2');
+    const orphan = await f.registry.create(repoId, uuidv7(), 'Orchestrator');
+    f.store.set('code-orchestration', orphan.conversationId, { mode: 'worker', parent: 'retired', parentRevision: '0' });
+    const history = (workerId: string) => f.registry.command({ action: 'history', repoId, workerId });
+    const expectedTitle = (worker: WorkerWorkspace) => worker.workerId === legacy.workerId ? legacy.shortName : orphan.shortName;
+    for (const worker of f.registry.snapshot().workers) assert.equal(worker.title, expectedTitle(worker));
+    assert.deepEqual(f.registry.toolRecords().worktrees.map(worker => worker.title).sort(), [legacy.shortName, orphan.shortName].sort());
+    assert.equal((await history(orphan.workerId)).workers[0]?.title, orphan.shortName);
+    assert.equal(f.registry.agentConversations().find(row => row.workerId === orphan.workerId)?.title, orphan.shortName);
+    f.registry.orchestration.select(legacy, 'orchestrator');
+    assert.equal((await history(legacy.workerId)).workers[0]?.title, 'Orchestrator');
+    f.registry.orchestration.select(legacy, 'direct');
+    assert.equal((await history(legacy.workerId)).workers[0]?.title, legacy.shortName);
+    assert.equal(f.store.get<WorkerWorkspace>('workers', legacy.workerId)?.title, 'Orchestrator 2');
+    const rename = (title: string) => f.registry.command({ action: 'rename', repoId, workerId: orphan.workerId, title });
+    await assert.rejects(rename('Orchestrator 3'), /reserved/);
+    await assert.rejects(rename('repo / Orchestrator'), /reserved/);
+    assert.equal((await rename('Orchestrator handoff notes')).workers.find(w => w.workerId === orphan.workerId)?.title,
+      'Orchestrator handoff notes');
+  } finally { f.close(); }
+});
+
 test('agent suggestions stay private, name once after context, and refresh without inference', async () => {
   const f = fixture();
   try {
     const worker = await f.registry.create('repo', uuidv7());
+    f.registry.orchestration.select(worker, 'direct');
     const refresh = () => f.registry.command({ action: 'refresh-title', repoId: 'repo', workerId: worker.workerId });
     await assert.rejects(refresh(), /No name suggestion/);
     for (let i = 0; i < 3; i++) {
@@ -180,6 +247,7 @@ test('suggestions preserve manual names and reject interrupted, stale and unavai
   const f = fixture();
   try {
     const worker = await f.registry.create('repo', uuidv7(), 'Doctor');
+    f.registry.orchestration.select(worker, 'direct');
     const refresh = () => f.registry.command({ action: 'refresh-title', repoId: 'repo', workerId: worker.workerId });
     const request = titleTurn(f, worker.workerId);
     f.registry.suggestTitle(request.id, 'Diagnose Activity');
@@ -217,6 +285,7 @@ test('restart recovers only completed suggestions without starting a model', asy
   const f = fixture();
   try {
     const worker = await f.registry.create('repo', uuidv7());
+    f.registry.orchestration.select(worker, 'direct');
     const request = titleTurn(f, worker.workerId);
     f.registry.suggestTitle(request.id, 'Repair account sync');
     f.store.append(request.id, { type: 'done', text: 'Sync repaired.' });
@@ -1116,22 +1185,30 @@ test('steering attachments live in the steering entry and follow deletions of th
   } finally { f.close(); }
 });
 
-test('first accepted message owns the default even across queued delivery, retries and restart', async () => {
+test('Main defaults to Orchestrator even when a manual Agent worktree starts first', async () => {
   const f = fixture();
   try {
     const workerId = uuidv7(), repoId = 'repo';
     const worker = await f.registry.create(repoId, workerId);
     const main = { repoId, checkout: true };
     await f.registry.command({ action: 'history', ...main, open: true });
-    assert.ok(f.registry.snapshot().orchestration?.every(item => item.pending));
+    assert.deepEqual(f.registry.snapshot().orchestration?.map(({ mode, pending }) => [mode, pending]),
+      [['orchestrator', true], ['direct', undefined]]);
     const first = CodeRequestSchema.parse({ id: uuidv7(), kind: 'code', repoId, workerId, prompt: 'hello', queue: true });
     const revisions: number[] = [];
     f.registry.subscribe(() => revisions.push(f.registry.snapshot().scope!.revision));
     f.store.accept(first, { request: first, state: 'queued' });
     assert.equal(f.store.accept(first).duplicate, true);
+    assert.equal(revisions.length, 0);
+    assert.equal(f.store.get('code-orchestration-started', repoId), undefined);
+    const firstMain = CodeRequestSchema.parse({ id: uuidv7(), kind: 'code', repoId, mode: 'in-place', prompt: 'coordinate', queue: true });
+    f.store.accept(firstMain, { request: firstMain, state: 'queued' });
+    assert.equal(f.store.accept(firstMain).duplicate, true);
     assert.equal(revisions.length, 1);
+    assert.equal(f.store.get('code-orchestration-started', repoId), true);
     const snapshot = WorkspaceSnapshotSchema.parse(f.registry.snapshot());
-    assert.deepEqual(snapshot.orchestration?.map(row => row.mode), ['direct', 'orchestrator']);
+    assert.deepEqual(snapshot.orchestration?.map(({ mode, pending }) => [mode, pending]),
+      [['orchestrator', undefined], ['direct', undefined]]);
     const change = { action: 'set-orchestration-mode' as const, repoId, workerId, orchestrationMode: 'direct' as const, revision: '0' };
     await assert.rejects(f.registry.command(change), /queued/);
     f.store.append(first.id, { type: 'done', text: 'ok' });
@@ -1140,8 +1217,21 @@ test('first accepted message owns the default even across queued delivery, retri
     await f.registry.command(change);
     const restored = new WorkspaceRegistry(f.store, f.repos, f.base);
     assert.equal(restored.orchestration.view(worker).mode, 'direct');
-    assert.equal(restored.orchestration.view(main).mode, 'direct');
+    assert.equal(restored.orchestration.view(main).mode, 'orchestrator');
     assert.equal(restored.orchestration.view({ repoId: 'other' }).pending, true);
+  } finally { f.close(); }
+});
+
+test('previous first-conversation choices keep their roles', async () => {
+  const f = fixture();
+  try {
+    const worktree = await f.registry.create('repo', uuidv7());
+    f.registry.orchestration.select(worktree, 'orchestrator');
+    f.store.set('code-orchestration-started', 'repo', true);
+    const restored = new WorkspaceRegistry(f.store, f.repos, f.base);
+    titleTurn(f);
+    assert.equal(restored.orchestration.view({ repoId: 'repo' }).mode, 'direct');
+    assert.equal(restored.orchestration.view(worktree).mode, 'orchestrator');
   } finally { f.close(); }
 });
 

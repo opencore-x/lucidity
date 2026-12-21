@@ -1,5 +1,5 @@
 import { useCallback, useRef } from 'react';
-import { Alert } from 'react-native';
+import { Alert, Platform } from 'react-native';
 import { useFocusEffect, useRouter } from 'expo-router';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { tasksApi } from '@/api/tasks';
@@ -8,11 +8,16 @@ import { pendingTaskDeletions } from '@/lib/pendingTaskDeletions';
 import { useSheetStore } from '@/stores/sheetStore';
 import type { CardAction } from '@/components/native/deck/cardTokens';
 
+function activeSheetTask(state: ReturnType<typeof useSheetStore.getState>) {
+  // iOS keeps the stack through the dismissal animation. Android unmounts on close.
+  return state.isPresented || Platform.OS === 'ios' ? state.taskStack[0] : undefined;
+}
+
 export function useAttentionCardAction(taskId?: string): CardAction {
   const router = useRouter();
   const queryClient = useQueryClient();
   const openSheet = useSheetStore((s) => s.openSheet);
-  const taskIsPresented = useSheetStore((s) => s.isPresented && s.taskStack[0]?.id === taskId);
+  const taskInSheet = useSheetStore((s) => !!taskId && activeSheetTask(s)?.id === taskId);
   const opening = useRef(false);
   // Do not open a sheet over a different screen if the user navigates during the fetch.
   const focusGeneration = useRef(0);
@@ -40,16 +45,14 @@ export function useAttentionCardAction(taskId?: string): CardAction {
 
   return {
     label: taskId ? 'Open task' : 'View tasks',
-    // Keep the label steady through the handoff to the native sheet. Its supporting
-    // lists can finish loading there without turning this button back on underneath it.
-    pending: open.isPending || taskIsPresented,
+    pending: open.isPending || taskInSheet,
     onPress: () => {
       if (!taskId) {
         router.push('/(tabs)/(search)');
         return;
       }
       // A ref also catches two native taps delivered before React renders pending state.
-      if (opening.current || useSheetStore.getState().isPresented) return;
+      if (opening.current || activeSheetTask(useSheetStore.getState())) return;
       opening.current = true;
       const generation = focusGeneration.current;
       open.mutate(taskId, {
