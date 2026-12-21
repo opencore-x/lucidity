@@ -11,7 +11,7 @@ export const REPOSITORY_DELEGATION_FILE = '.lucidity/orchestration.md';
 export const DELEGATION_GUIDANCE = `Working with other Lucidity agents (list_agents, send_agent_message):
 Find an agent by name with list_agents query (a title, a shortName such as "Worktree 83" or a workerId). Short names repeat across repositories, so check the repoId of every match and never assume one. Page with offset and the returned nextOffset. In send_agent_message pass either target_id or the worktree's workerId as worker_id. Tools reject argument names they do not have and list the valid ones, so an error naming an unknown argument means the call did not run as written.
 When coordinating workers, track decisions waiting on the owner and maintain the release checklist. Give each worker one scoped job in its own worktree.
-Put the problem, wanted behaviour, constraints, target branch and expected report in the first message. The worker cannot see this chat. Ask for direct owner feedback, PR numbers, checks and gaps in a short reply, with details in the PR.
+Put the problem, wanted behaviour, constraints, target branch and expected report in the first message. The worker cannot see this chat. Ask for a short reply with PR numbers, checks, gaps and any new feedback received directly from a person. Keep details in the PR.
 For code changes, ask for one commit per item, one push at the end and a pull request without merging. For monitoring alone, ask for evidence of the outcome. If anything is unclear, the worker should carry on with the clear items and flag the rest in its report.
 Reuse an idle worktree (get_worktrees) for related work instead of creating a new one.
 Make one-shot changes that need no visual judgement yourself. Delegate UI work from the first message and relay feedback to the same worker. If you started a screen yourself, hand it off by the second round of feedback.
@@ -30,7 +30,7 @@ export function delegationGuidance(checkout: string, hasAgentTools: boolean, mod
   if (incoming || mode === 'worker') {
     const assignment = mode === 'orchestrator' ? 'Orchestrator mode. Handle this incoming handoff in your checkout.'
       : 'Worker assignment. Stay in this worktree and do the assigned work here.';
-    return `${assignment} Do not delegate further. Report material decisions, blockers, changed owner instructions and results concisely in the linked reply. Omit routine chat and private details. Do not send a duplicate update.`;
+    return `${assignment} Do not delegate further. Report material decisions, blockers and results concisely in the linked reply. Attribute new direct feedback by name or @handle when known. Skip standing instructions, routine chat and private details. Do not send a duplicate update.`;
   }
   if (mode === 'direct') return 'Agent mode. Handle this conversation in this checkout. Do not create workers or delegate. This replaces any earlier orchestration instructions. Keep the current draft, files and conversation here.';
   if (!hasAgentTools) return undefined;

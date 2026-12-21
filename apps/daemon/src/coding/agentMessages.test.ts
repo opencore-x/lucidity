@@ -370,6 +370,8 @@ test('handoffs carry authenticated identity without treating an agent as its own
   const request = f.logs.runtime.command(f.send.requestId) as CodeRequest;
   assert.equal(request.senderKind, 'agent');
   assert.match(request.prompt, /"authoredBy":"agent"/);
+  assert.match(request.prompt, /name or @handle when known/);
+  assert.match(request.prompt, /Credit a teammate for their own request/);
   assert.doesNotMatch(JSON.stringify(request), /private@example/);
   await assert.rejects(f.service.command({ ...f.send, requestId: uuidv7(), dispatch: { owner } }));
   f.setIdentity(async () => ({ ...owner, name: 'Renamed' }));
@@ -660,7 +662,9 @@ test('a delegated request asks for a short report without changing its message, 
   assert.equal(saved.id, f.send.requestId);
   assert.equal(saved.agentMessage?.message, f.send.message, 'the recorded original stays as sent');
   assert.ok(saved.prompt.includes(REPORT_FOOTER), 'the footer reaches the worker');
-  assert.match(REPORT_FOOTER, /about 150 words[\s\S]*owner also told me[\s\S]*PR numbers[\s\S]*did and did not check/);
+  assert.match(REPORT_FOOTER, /about 150 words.*Lead with the PR numbers or the result.*did and did not check/);
+  assert.match(REPORT_FOOTER, /new feedback you received directly.*Skip standing instructions.*omit the feedback line/);
+  assert.doesNotMatch(saved.prompt, /owner also told me/i);
   assert.equal(REPORT_FOOTER.trim().split('\n').length, 2, 'two short lines');
   assert.ok(saved.prompt.indexOf(REPORT_FOOTER) < saved.prompt.lastIndexOf('{"version":1'), 'the handoff packet is still the last line');
   assert.equal(JSON.parse(saved.prompt.split('\n').at(-1)!).message, f.send.message, 'and carries the original message');
@@ -678,7 +682,9 @@ test('a brief that already asks for a report shape, or leaves no room for the fo
   const f = fixture(t); await f.admission.pause();
   const shaped = { ...f.send, requestId: uuidv7(), message: 'Review the change. Final reply: about 80 words, PR number first.' };
   await f.service.command(shaped);
-  assert.equal((f.logs.runtime.command(shaped.requestId) as CodeRequest).prompt.includes(REPORT_FOOTER), false);
+  const shapedPrompt = (f.logs.runtime.command(shaped.requestId) as CodeRequest).prompt;
+  assert.equal(shapedPrompt.includes(REPORT_FOOTER), false);
+  assert.match(shapedPrompt, /name or @handle when known/, 'attribution also applies to custom report formats');
 
   const plain = (message: string) => ({ ...f.send, requestId: uuidv7(), message });
   const baseline = plain('x');

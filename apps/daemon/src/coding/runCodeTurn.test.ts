@@ -1344,6 +1344,7 @@ test('a repository with its own orchestration file gets a pointer instead of the
     writeFileSync(join(repo, '.lucidity', 'README.md'), 'Shared conventions');
     const initial = await turn();
     assert.match(initial, /Working with other Lucidity agents/, 'a README alone keeps the default');
+    assert.doesNotMatch(initial, /direct owner feedback/);
     assert.match(initial, /attach screenshots/);
     assert.match(initial, /active worktrees, open PRs, pending decisions/);
 
@@ -1420,6 +1421,7 @@ test('the active role follows a resumed session without adding a turn ID to its 
     assert.doesNotMatch(again.prompt, /Agent mode/);
     const worker = await turn('worker');
     assert.match(worker.prompt, /Report material decisions, blockers/);
+    assert.match(worker.prompt, /new direct feedback by name or @handle when known.*Skip standing instructions/);
     assert.doesNotMatch(worker.prompt, /Delegate UI|checkpoint_worker|long-running jobs|multi-step debugging/);
     const incoming = await turn('orchestrator', true);
     assert.match(incoming.prompt, /Orchestrator mode.*incoming handoff/);

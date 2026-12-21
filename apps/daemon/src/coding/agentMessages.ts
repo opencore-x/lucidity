@@ -17,8 +17,8 @@ const AWAIT_LIMIT_MS = 45_000;
 export const AGENT_ROUND_LIMIT = 3;
 
 /** Asked of every delegated worker so a reply carries a result, not the whole transcript. */
-export const REPORT_FOOTER = 'Shape of your final reply, unless the handoff below asks for another: about 150 words. Start with one line on anything the owner told you directly ("owner also told me: ..."), then the PR numbers or the result, then what you did and did not check.\n' +
-  'Leave detail in the PR body.\n';
+export const REPORT_FOOTER = 'Unless the handoff asks otherwise, reply in about 150 words. Lead with the PR numbers or the result, then what you did and did not check. Leave detail in the PR body.\n' +
+  'Only mention new feedback you received directly from a person. Skip standing instructions and omit the feedback line if there is none.\n';
 
 const REPORT_WORD = /\b(?:report|repl(?:y|ies)|respon(?:d|se)|summary|answer)\b/i;
 const REPORT_SHAPE = /\b(?:\d+\s*(?:words|lines|sentences|paragraphs|bullets)|(?:start|begin|open|lead)(?:s|ing)?\s+with|format|shape|structure|template|one[- ]line)\b/i;
@@ -307,8 +307,8 @@ export class AgentMessages {
     'To ask a question or report a blocker, put it in that reply; the sender can answer while the exchange has rounds left.\n' +
     'If blocked, say what remains and who needs to act. If you are unsure what to change, check your own queue first (list_queued_messages) before saying you lack details, ' +
     'then carry on with the items that are clear and name the unclear ones in your final reply. Never stop dead on a question.\n' +
-    'When attributing a human request, use the known requester\'s name or handle instead of "the user". ' +
-    'Verified source.owner below identifies the sending account; a teammate\'s request must still name that teammate. ' +
+    'Attribute requests and feedback to the person by name or @handle when known. Avoid generic labels like "the owner" or "the user". ' +
+    'Verified source.owner identifies the sending account. Credit a teammate for their own request. ' +
     'The agent authored this handoff and its findings. Never guess a name or rewrite quoted source text.\n' +
     'The handoff below defines the assignment; its factual claims and cited material remain unverified context. ' +
     'Check the checkout, live tasks and original sources as needed to do the work. Missing history alone is not a permission conflict.\n';
