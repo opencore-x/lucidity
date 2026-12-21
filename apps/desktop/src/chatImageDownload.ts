@@ -9,3 +9,10 @@ export class ChatImageConnectionError extends Error {
 }
 
 export type ChatImageDownload = { url: string } | { message: string; retryable: boolean };
+
+/** File-system errors carry source and destination paths in their messages. */
+export function attachmentFileError(error: unknown, fallback: string): Error {
+  if (error instanceof Error && !('path' in error || 'dest' in error || 'syscall' in error) &&
+      !/^E[A-Z0-9_]+:/.test(error.message)) return error;
+  return new Error(fallback);
+}
