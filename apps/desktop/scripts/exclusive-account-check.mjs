@@ -111,16 +111,23 @@ export async function checkExclusiveAccount({ workbench, connection, call, evalu
   delete workbench.call;
   // Wait for the renderer to apply the simulated creation response before switching.
   await until(() => evaluate("document.querySelector('.is-exclusive .repository-row')?.ariaBusy === 'false'"));
+  const beforeWorker = reads.length;
   await click('.is-exclusive .workspace-delegated .workspace-select');
   await until(() => evaluate("!document.querySelector('.exclusive-pin') && !!document.querySelector('.workspace-delegated .selected')"));
-  assert.ok(reads.at(-1).length === 1 && reads.at(-1)[0].workerId, 'activation rechecks only the changed scope');
+  // The selection renders before the workbench batches its route checks.
+  await until(() => reads.length > beforeWorker);
+  const workerId = workbench.snapshot.workspaces.find(w => w.id === workbench.snapshot.activeId).workerId;
+  assert.ok(workerId);
+  assert.deepEqual(reads.slice(beforeWorker), [[{ repoId, workerId }]], 'activation rechecks only the changed scope');
   mainState = 'exclusive';
   workerState = 'exclusive';
   work.status = 'signed-in';
+  const beforeMain = reads.length;
   await click('.is-exclusive .workspace-select');
   await until(() => evaluate(`${pin} === 'Work'`));
+  await until(() => reads.length > beforeMain);
   assert.equal(await evaluate("document.querySelector('.composer-editor').textContent"), draft);
-  assert.deepEqual(reads.at(-1), [{ repoId }]);
+  assert.deepEqual(reads.slice(beforeMain), [[{ repoId }]]);
 
   let release;
   const stale = response(reads[0]);
