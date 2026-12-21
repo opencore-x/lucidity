@@ -14,6 +14,7 @@ import { computerAvailability, sessionProvider, sessionPreferences, CodeRequestS
 import { RoomRequestError, RoomRequestTimeoutError, type RoomClient, type RoomClientEvent, type RoomFrame } from '@lucidity/shared/room-client';
 import { MemoryDeliveryStore, type DeliveryStore, type Delivery, type StoredDelivery, type ShellDelivery, isShellDelivery } from './deliveryStore.js';
 import { compareConversationRuns, conversationView, createConversationProjector, insertConversationOverlays, mergeHistoryOrder, mergeRun, type ConversationRun } from './conversation.js';
+import { OlderHistory } from './olderHistory.js';
 import { ArchiveDoctor } from './archiveDoctor.js';
 import { assignmentSource } from './agentHandoff.js';
 import { RecoveryRead } from './recoveryRead.js';
@@ -51,6 +52,7 @@ interface Conversation {
   changingMode?: boolean;
   runs: Map<string, ConversationRun>;
   historyOrder?: readonly string[];
+  appliedHistory?: WeakSet<WorkspaceRun>;
   legacy: SavedWorkspace['legacyMessages'];
   revision?: string;
   resume?: string;
@@ -156,6 +158,7 @@ export class RemoteWorkbench {
   private listing?: Promise<void>;
   private workspaceRestoreGeneration?: number;
   private historyGeneration = 0;
+  private olderHistory = new OlderHistory();
   private historyPreloadQueue: Conversation[] = [];
   private historyPreloads = new Set<Conversation>();
   private repos: Repo[] = [];
@@ -263,6 +266,7 @@ export class RemoteWorkbench {
         completedTurnId: hasDelivery || this.sending.has(entry) ? undefined : view.completedTurnId,
         mcpScope: this.mcpKey(entry), mcp: this.mcp.get(this.mcpKey(entry)),
         conversationRevision: entry.revision,
+        ...this.olderHistory.state(entry.workspace.id, entry.historyOrder ?? [], view.messages),
         queue: view.queue.map(prompt => ({ ...prompt, pending: this.receipts.has(prompt.id) || this.deliveries.has(prompt.id) })),
         queueChecking: this.queueRecovery.has(entry),
         canReorderQueue: allowed && this.canReorderQueue(entry, view),
@@ -337,7 +341,7 @@ export class RemoteWorkbench {
       for (const stop of this.stops.values()) stop.finish(new Error('The signed-in account or paired computer changed.'));
       this.accountRoutes.disconnect();
       this.accountRoutes = new AccountRoutes();
-      this.epoch++; this.identity = identity; this.knownFeatures = undefined; this.documentUploads.clear(); this.entries.clear(); this.runOwners.clear();
+      this.epoch++; this.identity = identity; this.knownFeatures = undefined; this.documentUploads.clear(); this.olderHistory.clear(); this.entries.clear(); this.runOwners.clear();
       this.navigationGeneration = -1;
       this.historyPreloadQueue = [];
       this.mcp.clear();
@@ -408,6 +412,7 @@ export class RemoteWorkbench {
     if (availability !== 'available') throw new Error(messageReplyNotice[availability]);
   }
   private publish(): void {
+    this.olderHistory.select(this.ready && !this.closed ? this.activeId : undefined, this.historyGeneration);
     this.revision++;
     if (this.painting) return;
     this.painting = setTimeout(() => {
@@ -1287,7 +1292,7 @@ export class RemoteWorkbench {
   private async refreshHistory(entry: Conversation, open = false): Promise<void> {
     const epoch = this.epoch, generation = this.historyGeneration;
     try {
-      await this.history(entry, false, open);
+      await this.history(entry, open);
       if (this.closed || epoch !== this.epoch || generation !== this.historyGeneration) return;
       this.historyRecovery.get(entry)?.close(); this.historyRecovery.delete(entry);
     } catch (error) {
@@ -1400,22 +1405,21 @@ export class RemoteWorkbench {
       });
     }
   }
-  private async history(entry: Conversation, older = false, open = false): Promise<void> {
+  private async history(entry: Conversation, open = false): Promise<void> {
     if (!this.ready || this.closed) return;
     while (entry.loading) {
       const preloading = this.historyPreloads.has(entry);
       const generation = entry.loadingGeneration;
       try {
         await entry.loading;
-        if (!older && entry.historyGeneration === this.historyGeneration && (!open || preloading)) return;
+        if (entry.historyGeneration === this.historyGeneration && (!open || preloading)) return;
       } catch (error) {
         if (generation === this.historyGeneration && (!open || !preloading)) throw error;
       }
     }
     if (!this.ready || this.closed) return;
     if (this.entries.get(entry.workspace.id) !== entry) return;
-    if (older && !entry.workspace.nextBefore) return;
-    const operation = this.loadHistory(entry, older, open).catch(error => {
+    const operation = this.loadHistory(entry, open).catch(error => {
       // A history read cannot be acted on after its workspace has been removed.
       // Keep mutation failures on their own request paths visible.
       if (this.entries.get(entry.workspace.id) === entry) throw error;
@@ -1426,38 +1430,30 @@ export class RemoteWorkbench {
       this.publish(); this.preloadHistory();
     }
   }
-  private async loadHistory(entry: Conversation, older: boolean, open: boolean): Promise<void> {
+  private async loadHistory(entry: Conversation, open: boolean): Promise<void> {
     const generation = this.historyGeneration;
     const current = () => !this.closed && this.ready && generation === this.historyGeneration && this.entries.get(entry.workspace.id) === entry;
     const preferencesRevision = entry.preferencesRevision;
-    const before = older ? entry.workspace.nextBefore : undefined;
-    const saved = await this.command({ action: 'history', ...this.scope(entry), before, ...(open ? { open: true } : {}) });
+    const command = { action: 'history' as const, ...this.scope(entry), ...(open ? { open: true } : {}) };
+    const saved = await this.command(command);
     if (!current()) return;
     if (saved.checkout && entry.revision !== undefined && saved.checkout.revision !== entry.revision) {
       for (const id of entry.runs.keys()) { this.runOwners.delete(id); this.connection.client?.unwatchTurn(id); this.watches.delete(id); }
-      entry.runs.clear(); entry.historyOrder = undefined; entry.legacy = []; entry.shell = []; entry.resume = undefined;
-      entry.loaded = false; entry.workspace.nextBefore = undefined;
+      entry.runs.clear(); entry.historyOrder = undefined; entry.appliedHistory = undefined; entry.legacy = []; entry.shell = []; entry.resume = undefined;
+      entry.loaded = false;
     }
     entry.revision = saved.checkout?.revision;
-    // An older page describes an older provider session, never the current one.
-    if (!older) entry.resume = saved.checkout?.resume ?? saved.workers.find((w) => w.workerId === entry.workspace.workerId)?.resume ?? entry.resume;
+    entry.resume = saved.checkout?.resume ?? saved.workers.find((w) => w.workerId === entry.workspace.workerId)?.resume ?? entry.resume;
     if (this.exclusive(entry)?.state === 'checking') this.scheduleRoutes();
-    if (!older) entry.legacy = saved.legacyMessages ?? [];
-    if (saved.runs?.length) {
-      const ids = saved.runs.filter(run => !run.linkedCompletion).map(run => run.requestId);
-      entry.historyOrder = mergeHistoryOrder(entry.historyOrder ?? [], ids, before);
-    }
-    for (const run of saved.runs ?? []) {
-      entry.runs.set(run.requestId, mergeRun(entry.runs.get(run.requestId), run)); this.runOwners.set(run.requestId, entry);
-      if (run.frames.some(frame => Number(frame.seq) > 0)) {
-        this.confirmDelivery(run.requestId); this.finishReceipt(run.requestId);
-      }
-    }
-    if (older || !entry.loaded) entry.workspace.nextBefore = saved.nextBefore;
+    entry.legacy = saved.legacyMessages ?? [];
+    const revision = entry.revision, client = this.connection.client;
+    this.olderHistory.observe(entry.workspace.id, saved, command,
+      () => current() && revision === entry.revision && client === this.connection.client,
+      command => this.command(command), runs => this.acceptHistoryRuns(entry, runs));
     entry.loaded = true;
-    if (!older) entry.historyGeneration = generation;
+    entry.historyGeneration = generation;
     this.watchActive(); this.publish();
-    if (!older && !entry.workspace.preparing && !this.archiving.has(entry)) await this.readShell(entry);
+    if (!entry.workspace.preparing && !this.archiving.has(entry)) await this.readShell(entry);
     if (!current()) return;
     if (!entry.workspace.preparing && !this.archiving.has(entry) && this.connection.view.presence?.runtime?.features.includes('workspace-io')) {
       const info = await this.io(entry, { action: 'info' }) as { path: string; runCommand: string };
@@ -1476,6 +1472,19 @@ export class RemoteWorkbench {
         const retained = saved?.provider === provider ? saved : undefined;
         entry.workspace.model = provider === this.config?.codeProvider ? this.config.codeModel : retained?.model ?? '';
         entry.workspace.effort = provider === this.config?.codeProvider ? this.config.codeEffort : retained?.effort ?? 'auto';
+      }
+    }
+  }
+  private acceptHistoryRuns(entry: Conversation, runs: WorkspaceRun[]) {
+    if (!runs.length) return;
+    entry.historyOrder = mergeHistoryOrder(entry.historyOrder ?? [], runs.filter(run => !run.linkedCompletion).map(run => run.requestId));
+    const seen = entry.appliedHistory ??= new WeakSet();
+    for (const run of runs) {
+      if (seen.has(run)) continue;
+      seen.add(run);
+      entry.runs.set(run.requestId, mergeRun(entry.runs.get(run.requestId), run)); this.runOwners.set(run.requestId, entry);
+      if (run.frames.some(frame => Number(frame.seq) > 0)) {
+        this.confirmDelivery(run.requestId); this.finishReceipt(run.requestId);
       }
     }
   }
@@ -1897,7 +1906,10 @@ export class RemoteWorkbench {
         throw new Error('Connect to an updated computer to attach files.');
       return this.documentUploads.stage(args.command as import('./documentTypes.js').DocumentStageCommand);
     }
-    else if (method === 'olderHistory') await this.history(entry, true);
+    else if (method === 'olderHistory') {
+      await this.olderHistory.load(entry.workspace.id, () => this.publish());
+      if (this.ready && !this.closed && this.activeId === entry.workspace.id) this.watchActive();
+    }
     else if (method === 'discardDelivery' || method === 'retryDelivery') {
       const id = String(args.id), delivery = this.deliveries.get(id);
       const unsent = method === 'discardDelivery' && !!delivery && !isShellDelivery(delivery) && !!delivery.unsent;
