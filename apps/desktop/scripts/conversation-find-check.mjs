@@ -128,8 +128,11 @@ export async function checkConversationFind({ call, evaluate, until, output, wor
   await type(''); await expect('');
   stream('\n\nNewlyappended status is also searchable.');
   await until(() => evaluate("document.querySelector('.message-streaming')?.textContent.includes('Newlyappended')"));
-  await type('newlyappended'); await expect('1 of 1');
-  assert.equal(await evaluate(`${hit}.toString()`), 'Newlyappended');
+  await type('newlyappended');
+  // Streaming can replace the text node before Find's scheduled rescan
+  // restores its range. Read the count and the live range in one DOM snapshot.
+  const streamedHit = await until(() => evaluate(`${count} === '1 of 1' && ${hit}?.toString()`));
+  assert.equal(streamedHit, 'Newlyappended');
   await type('Trail marker'); await expect('1 of 3');
   const scrollTop = await evaluate("document.querySelector('.messages').scrollTop");
   stream('\n\n' + 'Later lines extend this response.\n\n'.repeat(12));
