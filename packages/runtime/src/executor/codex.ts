@@ -555,6 +555,7 @@ export class CodexExecutor implements AgentExecutor {
     try {
       owner.check();
       const setupStarted = performance.now();
+      if (!command) input.onProviderTiming?.('provider_setup_start');
       const pooled = await this.sessions.take(input.resume);
       rpc = pooled?.rpc ?? this.connect(input.cwd, input.env);
       input.onRecovery?.({ pid: rpc.pid, inspectionDisabled: !!command });
@@ -708,6 +709,7 @@ export class CodexExecutor implements AgentExecutor {
         if (!model || !supportsFast(model) || (reportedModel && reportedModel !== fast.model))
           throw new Error('Fast mode is unavailable for this Codex model.');
       }
+      if (!command) input.onProviderTiming?.('provider_ready');
       const start: TurnStartParams = {
         ...(fast ? { serviceTierForTurn: FAST_TIER } : {}),
         threadId,
@@ -737,6 +739,7 @@ export class CodexExecutor implements AgentExecutor {
         );
         turnId = review.turn.id;
       } else {
+        if (!command) input.onProviderTiming?.('inference_dispatch');
         const turn = await rpc.request<{ turn: { id: string } }>(
           'turn/start',
           start,
