@@ -33,7 +33,8 @@ import { setupWorktree, workspaceLane } from '@/lib/worktree-setup';
 import { selectionKey, selectedWorktree } from '@/lib/worktree-selection';
 import type { ComposerImage } from '@/lib/imageAttachments';
 import { workerHistory } from '@/lib/workerHistory';
-import { HistoryPages } from '@/lib/historyPages';
+import { HistoryPages } from '@lucidity/shared';
+import { historyKey } from '@/lib/historyPages';
 import { HistoryReads } from '@/lib/historyReads';
 import { useConversationRefresh } from './useConversationRefresh';
 import { useWorkspaceRestore } from './useWorkspaceRestore';
@@ -121,7 +122,8 @@ export function useWorktrees() {
   const [hydrated, setHydrated] = React.useState(false);
   const [viewingWorker, setViewingWorker] = React.useState<string | null>(null);
   const historyReads = React.useRef(new HistoryReads());
-  const historyPages = React.useRef(new HistoryPages());
+  const [historyPages] = React.useState(() => new HistoryPages());
+  React.useEffect(() => () => historyPages.clear(), [historyPages]);
 
   // LucidProvider is keyed by account, so hydration captures one signed-in identity.
   React.useEffect(() => {
@@ -842,6 +844,8 @@ export function useWorktrees() {
 
   /** Drop what this phone still holds for a worktree the computer has deleted. */
   const forgetWorker = React.useCallback((workerId: string) => {
+    const lane = stateRef.current.workers[workerId];
+    if (lane) historyPages.clear(historyKey(accountId, lane.computerId ?? useComputerStore.getState().presence?.computer?.id, lane.repoId, workerId));
     delete submittedRef.current[workerId];
     activeFollowups.current.delete(workerId);
     for (const item of useOutboxStore.getState().items)
@@ -852,7 +856,7 @@ export function useWorktrees() {
       stateRef.current = next;
       return next;
     });
-  }, []);
+  }, [accountId, historyPages]);
 
   const workspaceRevisions = React.useRef(new Map<string, number>());
   const applyWorkspaceSnapshot = React.useCallback((snapshot: WorkspaceSnapshot, sourceComputer: string, fullList = false) => {
@@ -999,24 +1003,35 @@ export function useWorktrees() {
       const repoId = lane?.repoId ?? observedRepo;
       if (!repoId || lane?.setupState === 'creating' || !client?.availability('workspaces', undefined, true).canSend) return;
       const sourceComputer = useComputerStore.getState().presence?.computer?.id;
-      if (lane?.computerId && lane.computerId !== sourceComputer) return;
-      const catalogRevision = workspaceRevisions.current.get(sourceComputer ?? '');
-      const key = JSON.stringify([sourceComputer, repoId, workerId]);
+      if (!sourceComputer || (lane?.computerId && lane.computerId !== sourceComputer)) return;
+      const catalogRevision = workspaceRevisions.current.get(sourceComputer);
+      const key = historyKey(accountId, sourceComputer, repoId, workerId);
+      const active = () => {
+        const computer = useComputerStore.getState();
+        return client === getSharedRoomClient() && computer.account === accountId &&
+          sourceComputer === computer.presence?.computer?.id && (!lane || !!stateRef.current.workers[workerId]);
+      };
       return historyReads.current.run(key, async () => {
-        if (client !== getSharedRoomClient() || sourceComputer !== useComputerStore.getState().presence?.computer?.id) return;
+        if (!active()) return;
         try {
           const command = { action: 'history' as const, repoId, workerId };
           const head = await client.workspaces(command);
-          historyPages.current.update(key, head, (command) => client.workspaces(command), command, (complete) => {
-            if (client !== getSharedRoomClient() || sourceComputer !== useComputerStore.getState().presence?.computer?.id) return false;
+          if (!head.workers.some(worker => worker.workerId === workerId && worker.repoId === repoId) ||
+              (head.scope && head.scope.revision < (workspaceRevisions.current.get(sourceComputer) ?? -1))) return;
+          historyPages.update(key, head, async command => {
+            if (!client.availability('workspaces', undefined, true).canSend) throw new Error('Computer unavailable');
+            return client.workspaces(command);
+          }, command, (complete, retained) => {
+            if (!active()) return false;
             setState((s) => {
-              if (sourceComputer && complete.scope && complete.scope.revision < (workspaceRevisions.current.get(sourceComputer) ?? -1)) return s;
-              const catalogChanged = catalogRevision !== workspaceRevisions.current.get(sourceComputer ?? '');
+              if (!active()) return s;
+              if (complete.scope && complete.scope.revision < (workspaceRevisions.current.get(sourceComputer) ?? -1)) return s;
+              const catalogChanged = catalogRevision !== workspaceRevisions.current.get(sourceComputer);
               if (catalogChanged && !s.workers[workerId]) return s;
               const worker = complete.workers.find(worker => worker.workerId === workerId && worker.repoId === repoId);
               if (!worker) return s;
               const current = s.workers[workerId] ?? { ...workspaceLane(worker), computerId: sourceComputer };
-              const messages = workerHistory(complete, current.messages, sourceComputer);
+              const messages = workerHistory(complete, current.messages, sourceComputer, retained);
               const running = messages.findLast(
                 (m) => m.role === 'lucid' && m.state === 'streaming',
               );
@@ -1043,15 +1058,15 @@ export function useWorktrees() {
                 },
               };
             });
-          }, () => client === getSharedRoomClient() && sourceComputer === useComputerStore.getState().presence?.computer?.id);
+          }, active);
         } catch (error) {
-          if (client !== getSharedRoomClient() || sourceComputer !== useComputerStore.getState().presence?.computer?.id) return;
+          if (!active()) return;
           patchWorker(workerId, { detail: (error as Error).message });
           throw error;
         }
-      });
+      }, observedRepo !== undefined);
     },
-    [patchWorker],
+    [accountId, historyPages, patchWorker],
   );
 
   const viewedWorkerRegistered = !!(viewingWorker && state.workers[viewingWorker]?.registered && state.workers[viewingWorker]?.setupState !== 'creating');
@@ -1067,10 +1082,11 @@ export function useWorktrees() {
   }, [hydrated, roomStatus, computerId, loadWorker]);
 
   const reset = React.useCallback(() => {
+    historyPages.clear();
     activeFollowups.current.clear();
     submittedRef.current = {};
     setState(INITIAL);
-  }, []);
+  }, [historyPages]);
   const setOverview = React.useCallback((workerId: string, overview: import('@lucidity/shared').ConversationOverview) => {
     patchWorker(workerId, { overview });
   }, [patchWorker]);
@@ -1106,6 +1122,7 @@ export function useWorktrees() {
     restoreWorker,
     forgetWorker,
     loadWorker,
+    historyPages,
     dropQueued,
     sendToWorker,
     continueWith,

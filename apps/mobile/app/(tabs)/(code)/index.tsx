@@ -1,3 +1,4 @@
+import { historyKey, useOlderHistory } from '@/lib/historyPages';
 import { worktreeActivity } from '@/lib/worktree-sync';
 import { desktopWorkspaceRepos, worktreeDisplayName, type WorkspaceMenuProps } from '@/lib/worktree-menu';
 import { apiClient } from '@/api/client';
@@ -90,6 +91,7 @@ export default function CodeScreen() {
   const {
     sessions,
     checkoutContexts,
+    mainPages,
     status,
     closeCode,
     yielded,
@@ -344,6 +346,10 @@ export default function CodeScreen() {
       alive = false;
     };
   }, [workerId, activeRepo, computerId, hydrated, sending, inPlace, daemonConnected, status, modeFor, prepareMainCheckout, worktrees.refreshWorkers]);
+  const olderHistory = useOlderHistory(workerId ? worktrees.historyPages : mainPages,
+    activeRepo && computerId && (workerId ? !!worker?.registered : mainReady)
+      ? historyKey(activityAccount, computerId, activeRepo, workerId ?? undefined) : undefined,
+    workerId ? '0' : activeRepo ? checkoutContexts[activeRepo]?.revision : undefined);
   const emptyNote: EmptyNote | undefined = worker ? (
     worker.setupState === 'setup_failed' || worker.setup === 'failed' ||
     (worker.detail && (worker.status === 'failed' || worker.status === 'blocked')) ? {
@@ -612,6 +618,7 @@ export default function CodeScreen() {
             }
             composerRole="code"
             messages={messages}
+            olderHistory={olderHistory}
             codeReply={codeReply}
             shell={Platform.OS === 'ios' && activeRepo ? shell : undefined}
             emptyHint=""

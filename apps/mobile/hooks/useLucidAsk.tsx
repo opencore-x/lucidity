@@ -47,7 +47,8 @@ import { ComputerUpdateProvider } from './useComputerUpdates';
 import { loadSessions, saveSessions } from '@/lib/sessionStore';
 import { checkoutMessages, type CheckoutContext } from '@/lib/checkoutHistory';
 import { HistoryReads } from '@/lib/historyReads';
-import { HistoryPages } from '@/lib/historyPages';
+import { HistoryPages } from '@lucidity/shared';
+import { historyKey } from '@/lib/historyPages';
 import { readCheckoutHead } from '@/lib/checkoutMigration';
 import { useConversationRefresh } from './useConversationRefresh';
 import { fileFlightRecorderStore } from '@/lib/flightRecorderStore';
@@ -261,7 +262,7 @@ function useLucidAskState() {
   const checkoutContextsRef = React.useRef(checkoutContexts);
   checkoutContextsRef.current = checkoutContexts;
   const mainLoads = React.useRef(new HistoryReads());
-  const mainPages = React.useRef(new HistoryPages());
+  const [mainPages] = React.useState(() => new HistoryPages());
   const mainReadTokens = React.useRef(new Map<string, symbol>());
   const mainVersions = React.useRef(new Map<string, number>());
   const mainClearing = React.useRef(new Set<string>());
@@ -428,6 +429,7 @@ function useLucidAskState() {
     void client.connect();
     return () => {
       setSharedRoomClient(null);
+      if (clientRef.current === client) clientRef.current = null;
       client.close();
     };
   }, [url, accountId]);
@@ -1357,6 +1359,7 @@ function useLucidAskState() {
         return;
       }
       mainClearing.current.add(key);
+      mainPages.clear(historyKey(accountId, useComputerStore.getState().presence?.computer?.id, key));
       mainVersions.current.set(key, (mainVersions.current.get(key) ?? 0) + 1);
       try {
         const client = clientRef.current;
@@ -1378,7 +1381,7 @@ function useLucidAskState() {
         Alert.alert('Could not clear conversation', (error as Error).message);
       } finally { mainClearing.current.delete(key); }
     },
-    [forgetThread, modeFor]
+    [forgetThread, modeFor, mainPages, accountId]
   );
 
   /**
@@ -1545,19 +1548,22 @@ function useLucidAskState() {
     }
   }, []);
 
-  const refreshMainHistory = React.useCallback(async (repoId: string, initialCache?: AskMessage[]) => {
+  const refreshMainHistory = React.useCallback(async (repoId: string, initialCache?: AskMessage[], invalidated = false) => {
     const client = clientRef.current;
     const computerId = useComputerStore.getState().presence?.computer?.id;
     if (!client?.availability('checkout-history', undefined, true).canSend || !computerId || mainClearing.current.has(repoId)) return;
-    const key = `${computerId}:${repoId}`;
+    const key = historyKey(accountId, computerId, repoId);
     const version = mainVersions.current.get(repoId) ?? 0;
+    const inScope = () => {
+      const computer = useComputerStore.getState();
+      return computer.account === accountId && computerId === computer.presence?.computer?.id &&
+        client === clientRef.current && version === (mainVersions.current.get(repoId) ?? 0) && !mainClearing.current.has(repoId);
+    };
     return mainLoads.current.run(key, async () => {
-      if (client !== clientRef.current || computerId !== useComputerStore.getState().presence?.computer?.id ||
-          version !== (mainVersions.current.get(repoId) ?? 0) || mainClearing.current.has(repoId)) return;
+      if (!inScope()) return;
       const token = Symbol();
       mainReadTokens.current.set(key, token);
-      const active = () => client === clientRef.current && computerId === useComputerStore.getState().presence?.computer?.id &&
-        version === (mainVersions.current.get(repoId) ?? 0) && !mainClearing.current.has(repoId) && mainReadTokens.current.get(key) === token;
+      const active = () => inScope() && mainReadTokens.current.get(key) === token;
       const command = { action: 'history' as const, checkout: true, repoId, open: true };
       const cached = initialCache ?? sessionsRef.current[repoId] ?? [];
       const head = await readCheckoutHead({ command, fetch: command => client.workspaces(command), active,
@@ -1574,17 +1580,20 @@ function useLucidAskState() {
       });
       if (!head || !active()) return;
       const { snapshot } = head;
-      mainPages.current.update(key, snapshot, (command) => client.workspaces(command), command, (page) => {
-        if (client !== clientRef.current || computerId !== useComputerStore.getState().presence?.computer?.id ||
-            version !== (mainVersions.current.get(repoId) ?? 0) || mainClearing.current.has(repoId)) return false;
+      mainPages.update(key, snapshot, async command => {
+        if (!client.availability('checkout-history', undefined, true).canSend) throw new Error('Computer unavailable');
+        return client.workspaces(command);
+      }, command, (page, retained) => {
+        if (!active()) return false;
         const pageContext = checkoutContextsRef.current[repoId];
-        const messages = checkoutMessages(page, sessionsRef.current[repoId] ?? cached, pageContext, computerId);
+        const messages = checkoutMessages(page, sessionsRef.current[repoId] ?? cached, pageContext, computerId, retained);
         const resume = pendingSwitch(messages) ? undefined : page.checkout?.resume;
         const nextContext = { ...head.context, revision: page.checkout!.revision };
         checkoutContextsRef.current = { ...checkoutContextsRef.current, [repoId]: nextContext };
         setCheckoutContexts(checkoutContextsRef.current);
         setSessions((current) => {
-          const updated = { ...current, [repoId]: checkoutMessages(page, current[repoId] ?? cached, pageContext, computerId) };
+          if (!inScope()) return current;
+          const updated = { ...current, [repoId]: checkoutMessages(page, current[repoId] ?? cached, pageContext, computerId, retained) };
           sessionsRef.current = updated;
           return updated;
         });
@@ -1593,8 +1602,9 @@ function useLucidAskState() {
         sessionIdsRef.current = ids;
         setSessionIds(ids);
       }, active);
-    });
-  }, [accountId]);
+    }, invalidated);
+  }, [accountId, mainPages]);
+  React.useEffect(() => () => mainPages.clear(), [mainPages]);
 
   const historyComputer = useComputerStore(s => s.presence?.computer?.id);
   const canReadHistory = useComputerAvailability('pull').canSend;
@@ -1604,7 +1614,7 @@ function useLucidAskState() {
 
   React.useEffect(() => clientRef.current?.subscribeCodeHistory(scope => {
     if (scope.repoId && !scope.workerId && scope.mode === 'in-place')
-      void refreshMainHistory(scope.repoId).catch(() => {});
+      void refreshMainHistory(scope.repoId, undefined, true).catch(() => {});
   }), [status, refreshMainHistory]);
 
   const prepareMainCheckout = React.useCallback(async (repoId: string, canContinue: () => boolean = () => true) => {
@@ -1670,6 +1680,7 @@ function useLucidAskState() {
     () => ({
       sessions,
       checkoutContexts,
+      mainPages,
       sessionIds,
       status,
       closeCode,
@@ -1718,6 +1729,7 @@ function useLucidAskState() {
     [
       sessions,
       checkoutContexts,
+      mainPages,
       sessionIds,
       status,
       closeCode,
