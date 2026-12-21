@@ -1,6 +1,6 @@
 import { ChatAttachmentCache } from './chatAttachments.js';
 import { SavedChatAttachments } from './savedChatAttachments.js';
-import { ChatImageConnectionError, isChatImage, type ChatImageDownload } from './chatImageDownload.js';
+import { attachmentFileError, ChatImageConnectionError, isChatImage, type ChatImageDownload } from './chatImageDownload.js';
 import { ChatAttachmentIdSchema, DESKTOP_LINK_SCHEME, HOSTED_API_URL, PAIRING_WEB_ORIGIN } from '@lucidity/shared';
 import {
   app,
@@ -416,7 +416,8 @@ app.whenReady().then(async () => {
           shell.showItemInFolder(saved);
           return true;
         }
-        const prepare = () => chatAttachments!.prepare(workspaceId, requestId, attachment, authorize);
+        const prepare = () => chatAttachments!.prepare(workspaceId, requestId, attachment, authorize)
+          .catch(error => { throw attachmentFileError(error, 'Could not prepare the attachment. Try again.'); });
         if (method === 'loadChatImage') {
           if (!isChatImage(attachment.mediaType)) throw Error('Invalid image attachment.');
           return prepare().then(
@@ -431,7 +432,8 @@ app.whenReady().then(async () => {
         if (method === 'copyChatImage') {
           if (!isChatImage(attachment.mediaType)) throw Error('Invalid image attachment.');
           const ready = await prepare();
-          const bytes = await readFile(ready.path);
+          const bytes = await readFile(ready.path)
+            .catch(error => { throw attachmentFileError(error, 'Could not read the image. Try again.'); });
           authorize();
           const image = nativeImage.createFromBuffer(bytes);
           if (image.isEmpty()) throw Error('This image could not be copied.');
@@ -442,7 +444,8 @@ app.whenReady().then(async () => {
         const chosen = await dialog.showSaveDialog(window!, { title: 'Save attachment', defaultPath: path.basename(attachment.name) });
         if (chosen.canceled || !chosen.filePath) return false;
         const ready = await prepare();
-        await savedAttachments.save(key, ready.path, chosen.filePath, authorize);
+        await savedAttachments.save(key, ready.path, chosen.filePath, authorize)
+          .catch(error => { throw attachmentFileError(error, 'Could not save the attachment. Choose another location.'); });
         return true;
       }
       if (method === 'exportMessageImage') {
@@ -460,7 +463,8 @@ app.whenReady().then(async () => {
           if (!saved()) workbench.assertChatAttachmentOwner(workspaceId, requestId);
         };
         authorize();
-        const source = saved()?.dataUrl ?? await workbench.call('messageImage', { workspaceId, requestId, steeringId, index });
+        const source = saved()?.dataUrl ?? await workbench.call('messageImage', { workspaceId, requestId, steeringId, index })
+          .catch(error => { throw attachmentFileError(error, 'Could not read the image. Try again.'); });
         authorize();
         if (typeof source !== 'string') throw Error('This image is unavailable.');
         const image = /^data:image\/(png|jpeg|webp|gif|avif);base64,([A-Za-z0-9+/=]+)$/.exec(source);
@@ -475,7 +479,8 @@ app.whenReady().then(async () => {
           defaultPath: path.basename(saved()?.name || `Image ${index + 1}.${image[1]}`) });
         if (chosen.canceled || !chosen.filePath) return false;
         const key = JSON.stringify([identity, epoch, workspaceId, requestId, steeringId, index]);
-        await savedAttachments.save(key, Buffer.from(image[2]!, 'base64'), chosen.filePath, authorize);
+        await savedAttachments.save(key, Buffer.from(image[2]!, 'base64'), chosen.filePath, authorize)
+          .catch(error => { throw attachmentFileError(error, 'Could not save the image. Choose another location.'); });
         return true;
       }
       if (method === 'openExternal')

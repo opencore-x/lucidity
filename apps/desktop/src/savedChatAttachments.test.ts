@@ -5,6 +5,19 @@ import { mkdir, mkdtemp, readFile, realpath, rename, rm, symlink, writeFile } fr
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { SavedChatAttachments } from './savedChatAttachments.js';
+import { attachmentFileError } from './chatImageDownload.js';
+
+test('attachment file failures keep managed and selected paths out of renderer errors', async t => {
+  const root = await mkdtemp(join(tmpdir(), 'saved-code-attachment-error-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const fallback = 'Could not read the attachment.';
+  await assert.rejects(readFile(join(root, 'managed', 'original')).catch(error => {
+    throw attachmentFileError(error, fallback);
+  }), { message: fallback });
+  assert.equal(attachmentFileError(new Error("ENOENT: no such file or directory, open '/daemon/cache/image'"), fallback).message, fallback);
+  const denied = new Error('The signed-in account changed.');
+  assert.equal(attachmentFileError(denied, fallback), denied);
+});
 
 test('only a matching saved file is revealable under its original session key', async t => {
   const root = await realpath(await mkdtemp(join(tmpdir(), 'saved-code-attachment-')));
