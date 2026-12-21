@@ -66,6 +66,12 @@ export type CodeRecoveryScope = {
   mode: WorkspaceMode;
   current(): boolean;
 };
+type BoundCodeRecovery = CodeRecoveryScope & { computerEpoch: number; rejected?: true };
+
+function matchesCodeRoute(scope: CodeRecoveryScope, route: TurnScope): boolean {
+  return route.kind === 'code' && scope.repoId === route.repoId && scope.workerId === route.workerId &&
+    (route.mode === undefined || scope.mode === route.mode);
+}
 
 /** Push and pull share validation so neither path can discard a card's styling or task link. */
 function readAttentionBoards(value: unknown): AttentionBoardEntry[] {
@@ -591,7 +597,7 @@ export class LucidRoomClient {
   private turnScopes = new Map<string, TurnScope>();
   // Stream frames carry only the request ID. Remember its computer across a pairing change.
   private readonly codeComputers = new Map<string, string>();
-  private readonly codeRecoveryScopes = new Map<string, CodeRecoveryScope>();
+  private readonly codeRecoveryScopes = new Map<string, BoundCodeRecovery>();
   private codeHistoryListeners = new Set<(scope: TurnScope) => void>();
   subscribeCodeHistory(listener: (scope: TurnScope) => void): () => void {
     this.codeHistoryListeners.add(listener);
@@ -1951,10 +1957,9 @@ export class LucidRoomClient {
       const accepted = HarnessStreamEventSchema.safeParse(ev);
       if (accepted.success && accepted.data.type === 'accepted' && accepted.data.scope) {
         const scope = accepted.data.scope;
-        if (recovery && (scope.kind !== 'code' || scope.repoId !== recovery.repoId ||
-          scope.workerId !== recovery.workerId || (scope.mode && scope.mode !== recovery.mode))) {
+        if (recovery && !matchesCodeRoute(recovery, scope)) {
           this.finish(ev.requestId);
-          this.codeRecoveryScopes.set(ev.requestId, { ...recovery, current: () => false });
+          recovery.rejected = true;
           return;
         }
         if (scope.kind === 'code') this.rememberCodeComputer(ev.requestId);
@@ -2298,8 +2303,9 @@ export class LucidRoomClient {
     return computer !== undefined && computer !== this.lastComputerId;
   }
 
-  private currentCodeRecovery(scope: CodeRecoveryScope): boolean {
+  private currentCodeRecovery(scope: CodeRecoveryScope | BoundCodeRecovery): boolean {
     return !this.closedByUser && scope.computerId === this.computerPresence?.computer?.id &&
+      (!('computerEpoch' in scope) || (!scope.rejected && scope.computerEpoch === this.computerEpoch)) &&
       !!scope.repoId && (scope.mode !== 'in-place' || !scope.workerId) && scope.current();
   }
 
@@ -2352,13 +2358,21 @@ export class LucidRoomClient {
       cb.onInterrupted?.('This reply belongs to another computer. Check the original conversation.');
       return;
     }
+    let recovery = this.codeRecoveryScopes.get(targetId);
     if (targetId && (code || this.codeReplays.has(targetId))) {
-      if (code && !this.codeRecoveryScopes.has(targetId)) {
-        const computerEpoch = this.computerEpoch;
-        this.codeRecoveryScopes.set(targetId, { ...code, current: () => computerEpoch === this.computerEpoch && code.current() });
-        if (this.codeRecoveryScopes.size > 1024) this.codeRecoveryScopes.delete(this.codeRecoveryScopes.keys().next().value!);
+      if (code) {
+        const knownRoute = this.turnScopes.get(targetId);
+        if (knownRoute && !matchesCodeRoute(code, knownRoute)) return;
+        if (recovery && (recovery.rejected || recovery.computerId !== code.computerId ||
+          !matchesCodeRoute(code, { kind: 'code', ...recovery }))) return;
+        // Old bindings still reject unsolicited frames. A validated explicit pull on
+        // the original computer may replace the binding after a pairing round trip.
+        if (!recovery || recovery.computerEpoch !== this.computerEpoch) {
+          recovery = { ...code, computerEpoch: this.computerEpoch };
+          this.codeRecoveryScopes.set(targetId, recovery);
+          if (this.codeRecoveryScopes.size > 1024) this.codeRecoveryScopes.delete(this.codeRecoveryScopes.keys().next().value!);
+        }
       }
-      const recovery = this.codeRecoveryScopes.get(targetId);
       if (recovery && !this.currentCodeRecovery(recovery)) return;
       if (!this.pending.has(targetId)) {
         this.pending.set(targetId, cb);
@@ -2371,6 +2385,7 @@ export class LucidRoomClient {
       replay.recover();
       return;
     }
+    if (recovery && !this.currentCodeRecovery(recovery)) return;
     // One pull per turn at a time, but an unanswered one only holds the slot for a while.
     const pulledAt = this.pulling.get(targetId);
     if (!targetId || (pulledAt !== undefined && Date.now() - pulledAt < PULL_RETRY_MS)) return;
