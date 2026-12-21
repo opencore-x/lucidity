@@ -239,7 +239,8 @@ export function RepositorySidebar({ workspaces, restoring, offline, selected, co
     <span className="sr-only" role="status">{reorder.announcement}</span>
     {menu && menuWorkspace && <WorkspaceContextMenu key={menuWorkspace.id} x={menu.x} y={menu.y} opener={menu.opener} onClose={closeMenu}
       isolated={!!menuWorkspace.isolated} onSettings={() => onSettings(menuWorkspace)}
-      canRename={!!menuWorkspace.canArchive && creatingRepository !== repositoryId(menuWorkspace) &&
+      canRename={(menuWorkspace.orchestrationMode !== 'orchestrator' || !!menuWorkspace.orchestrationPending) &&
+        !!menuWorkspace.canArchive && creatingRepository !== repositoryId(menuWorkspace) &&
         !workspaces.some(item => repositoryId(item) === repositoryId(menuWorkspace) && archiving.has(item.id))}
       refreshing={refreshing.has(menuWorkspace.id)}
       onRename={() => setRenaming(menuWorkspace)} onRefresh={() => { void refreshName(menuWorkspace); }} />}

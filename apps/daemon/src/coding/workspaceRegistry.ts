@@ -180,6 +180,27 @@ export class WorkspaceRegistry {
       operations: this.store.list<SavedOperation>('worktree-operations')
         .filter(op => repoIds.includes(op.repoId)).filter((op, index, all) => op.state === 'waiting' || op.state === 'running' || index >= all.length - 100).map(({ force: _, ...op }) => op) };
   }
+  /** Role names are presentation only. Preserve the task title for a later return to Direct Agent. */
+  private namedWorkers(repoId?: string) {
+    const workers = this.store.list<SavedWorker>('workers').filter(worker => !repoId || worker.repoId === repoId);
+    const groups = new Map<string, SavedWorker[]>();
+    for (const worker of workers) {
+      if (worker.state !== 'ready') continue;
+      const role = this.orchestration.view(worker);
+      if (role.pending || role.mode !== 'orchestrator') continue;
+      const group = groups.get(worker.repoId) ?? [];
+      group.push(worker);
+      groups.set(worker.repoId, group);
+    }
+    const titles = new Map<string, string>();
+    for (const group of groups.values()) {
+      group.sort((a, b) => a.workerId.localeCompare(b.workerId));
+      group.forEach((worker, index) => titles.set(worker.workerId,
+        group.length === 1 ? 'Orchestrator' : `Orchestrator ${index + 1}`));
+    }
+    return workers.map(worker => ({ ...worker, title: titles.get(worker.workerId) ?? worker.title }));
+  }
+
   /**
    * What local agent tools read. They match the exact checkout without guessing IDs from
    * branch names, and none of the chat state that makes the app's snapshot large.
@@ -189,7 +210,7 @@ export class WorkspaceRegistry {
     const known = <T extends { repoId: string }>(items: T[]) => items.filter(item => repoIds.includes(item.repoId));
     return {
       repoIds,
-      worktrees: known(this.store.list<SavedWorker>('workers')).map(w => ({
+      worktrees: known(this.namedWorkers()).map(w => ({
         workerId: w.workerId, repoId: w.repoId, title: w.title, shortName: w.shortName, state: w.state,
         setup: this.setups.has(w.workerId) ? 'running' as const : w.setup,
         branch: w.branch, port: w.port, updatedAt: w.updatedAt, error: w.error, path: w.path,
@@ -204,7 +225,7 @@ export class WorkspaceRegistry {
    * repo roots on disk, so one listing reads it once. */
   agentConversations(wanted: (conversationId: string, revision: string) => boolean = () => true) {
     const allowlist = this.repos();
-    const workers = this.store.list<SavedWorker>('workers').filter(w => w.state === 'ready');
+    const workers = this.namedWorkers().filter(w => w.state === 'ready');
     return allowlist.flatMap(repo => {
       const scopes: { repoId: string; workerId?: string; title: string; shortName?: string }[] = [{ repoId: repo.id, workerId: undefined as string | undefined, title: 'Main checkout', shortName: undefined as string | undefined },
         ...workers.filter(w => w.repoId === repo.id).map(w => ({ repoId: repo.id, workerId: w.workerId, title: w.title, shortName: w.shortName }))];
@@ -353,8 +374,8 @@ export class WorkspaceRegistry {
   }
   list(repoId?: string): WorkerWorkspace[] {
     const known = new Set(this.repos().map((r) => r.id));
-    return this.store.list<SavedWorker>('workers')
-      .filter((w) => (!repoId || w.repoId === repoId) && known.has(w.repoId))
+    return this.namedWorkers(repoId)
+      .filter(w => known.has(w.repoId))
       .map((w) => this.public(w));
   }
 

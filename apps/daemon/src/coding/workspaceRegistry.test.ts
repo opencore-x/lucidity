@@ -149,10 +149,30 @@ function finishTitleTurn(f: ReturnType<typeof fixture>, request: ReturnType<type
   f.registry.refreshOverview(request);
 }
 
+test('orchestrator titles follow the current peers and preserve the underlying task name', async () => {
+  const f = fixture();
+  try {
+    const first = await f.registry.create('repo', uuidv7(), 'First task');
+    const second = await f.registry.create('repo', uuidv7(), 'Other task');
+    const title = (id: string) => f.registry.snapshot().workers.find(w => w.workerId === id)?.title;
+    f.registry.orchestration.select(first, 'orchestrator');
+    assert.equal(title(first.workerId), 'Orchestrator');
+    assert.equal(title(second.workerId), 'Other task');
+    f.registry.orchestration.select(second, 'orchestrator');
+    assert.equal(title(first.workerId), 'Orchestrator 1');
+    assert.equal(title(second.workerId), 'Orchestrator 2');
+    assert.equal(f.registry.agentConversations().find(row => row.workerId === second.workerId)?.title, 'Orchestrator 2');
+    f.registry.orchestration.select(first, 'direct');
+    assert.equal(title(first.workerId), 'First task');
+    assert.equal(title(second.workerId), 'Orchestrator');
+  } finally { f.close(); }
+});
+
 test('agent suggestions stay private, name once after context, and refresh without inference', async () => {
   const f = fixture();
   try {
     const worker = await f.registry.create('repo', uuidv7());
+    f.registry.orchestration.select(worker, 'direct');
     const refresh = () => f.registry.command({ action: 'refresh-title', repoId: 'repo', workerId: worker.workerId });
     await assert.rejects(refresh(), /No name suggestion/);
     for (let i = 0; i < 3; i++) {
@@ -180,6 +200,7 @@ test('suggestions preserve manual names and reject interrupted, stale and unavai
   const f = fixture();
   try {
     const worker = await f.registry.create('repo', uuidv7(), 'Doctor');
+    f.registry.orchestration.select(worker, 'direct');
     const refresh = () => f.registry.command({ action: 'refresh-title', repoId: 'repo', workerId: worker.workerId });
     const request = titleTurn(f, worker.workerId);
     f.registry.suggestTitle(request.id, 'Diagnose Activity');
@@ -217,6 +238,7 @@ test('restart recovers only completed suggestions without starting a model', asy
   const f = fixture();
   try {
     const worker = await f.registry.create('repo', uuidv7());
+    f.registry.orchestration.select(worker, 'direct');
     const request = titleTurn(f, worker.workerId);
     f.registry.suggestTitle(request.id, 'Repair account sync');
     f.store.append(request.id, { type: 'done', text: 'Sync repaired.' });
