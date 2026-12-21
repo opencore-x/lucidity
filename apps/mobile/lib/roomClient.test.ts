@@ -17,6 +17,7 @@ import {
 } from './roomClient';
 import { preparePlanningComputer, thinkAboutDay } from './day-plan-thinking';
 import type { FlightRecorderStore } from './flightRecorder';
+import { outOfOrderDeltas, turnId } from '../../../packages/shared/test/codeReplayCases';
 import { checkoutMessages, loadWorkspaceHistory } from './checkoutHistory';
 
 const NOOP: AskCallbacks = { onDelta: () => {}, onDone: () => {}, onError: () => {} };
@@ -1961,4 +1962,56 @@ test('accepted uploads and generated attachments reach their own callbacks once'
   socket().message(frame); socket().message(frame);
   assert.deepEqual(accepted, [{ refs: [attachment], requestId: id }]);
   assert.deepEqual(generated, [frame.attachment]);
+});
+
+
+test('Code delivers only contiguous deltas and suppresses duplicates', async t => {
+  const { client, socket } = await makeClient();
+  t.after(() => client.close());
+  socket().open();
+  const text: string[] = [];
+  client.code('repo', 'Fixture', { ...NOOP, onDelta: value => text.push(value) },
+    undefined, undefined, undefined, undefined, undefined, undefined, undefined, turnId);
+  for (const frame of outOfOrderDeltas.slice(0, 3)) socket().message(frame);
+  assert.deepEqual(text, ['A']);
+  socket().message(outOfOrderDeltas[3]);
+  assert.deepEqual(text, ['A', 'B', 'C']);
+});
+
+
+test('a mobile Code gap retries only output and falls back to scoped history', async t => {
+  const { client, socket } = await makeClient();
+  t.after(() => client.close());
+  t.mock.timers.enable({ apis: ['setTimeout', 'Date'] });
+  socket().open();
+  const history: unknown[] = [], text: string[] = [];
+  client.subscribeCodeHistory(scope => history.push(scope.repoId));
+  client.code('repo', 'Fixture', { ...NOOP, onDelta: value => text.push(value) },
+    undefined, 'in-place', undefined, undefined, undefined, undefined, undefined, turnId);
+  socket().message(outOfOrderDeltas[0]);
+  socket().message(outOfOrderDeltas[1]);
+  for (let i = 0; i < 4; i++) t.mock.timers.tick(5_000);
+  assert.deepEqual(text, ['A']);
+  assert.deepEqual(history, ['repo']);
+  const frames = socket().sent.map(line => JSON.parse(line));
+  assert.equal(frames.filter(frame => frame.kind === 'code').length, 1);
+  assert.deepEqual(frames.filter(frame => frame.kind === 'pull').map(frame => frame.sinceSeq), [1, 1, 1]);
+});
+
+test('a paired computer change cancels Code gap repair and old callbacks', async t => {
+  const { client, socket } = await makeClient();
+  t.after(() => client.close());
+  t.mock.timers.enable({ apis: ['setTimeout', 'Date'] });
+  socket().open();
+  const text: string[] = [];
+  client.code('repo', 'Fixture', { ...NOOP, onDelta: value => text.push(value) },
+    undefined, 'in-place', undefined, undefined, undefined, undefined, undefined, turnId);
+  socket().message(outOfOrderDeltas[0]);
+  socket().message(outOfOrderDeltas[1]);
+  const before = client.getComputerPresence()!;
+  socket().message({ ...before, computer: { ...before.computer, id: 'replacement' } });
+  socket().message(outOfOrderDeltas[3]);
+  t.mock.timers.tick(15_000);
+  assert.deepEqual(text, ['A']);
+  assert.equal(socket().sent.map(line => JSON.parse(line)).filter(frame => frame.kind === 'pull').length, 1);
 });

@@ -938,7 +938,8 @@ function useLucidAskState() {
         client.pull(
           m.requestId,
           sinceSeq,
-          makeCallbacks(session, m.id, { resetOnFirstFrame: sinceSeq === 0 && hasBody })
+          makeCallbacks(session, m.id, { resetOnFirstFrame: sinceSeq === 0 && hasBody }),
+          session !== CHAT_SESSION
         );
       }
     }

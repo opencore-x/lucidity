@@ -385,6 +385,7 @@ export function useWorktrees() {
           message.requestId,
           message.lastSeq ?? 0,
           workerTurnCallbacks(workerId, message.id, !message.lastSeq && hasTurnBody(message)),
+          true,
         );
       }
     }
