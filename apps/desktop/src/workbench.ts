@@ -1151,11 +1151,18 @@ export class RemoteWorkbench {
   private preloadHistory(): void {
     // The renderer can restore a different selected tab during the initial read.
     if (this.activeId && this.entries.get(this.activeId)?.loading) return;
-    while (this.ready && !this.closed && this.historyPreloads.size < 2 && this.historyPreloadQueue.length) {
+    for (let remaining = this.historyPreloadQueue.length;
+      remaining > 0 && this.ready && !this.closed && this.historyPreloads.size < 2; remaining--) {
       const entry = this.historyPreloadQueue.shift()!;
       if (this.entries.get(entry.workspace.id) !== entry || entry.workspace.id === this.activeId ||
-          !entry.workspace.opened || entry.historyGeneration === this.historyGeneration || entry.loading || entry.workspace.preparing ||
+          !entry.workspace.opened || entry.historyGeneration === this.historyGeneration || entry.workspace.preparing ||
           entry.workspace.preparationError || this.archiving.has(entry)) continue;
+      if (entry.loading || this.historyPreloads.has(entry)) {
+        // An older generation's read cannot satisfy reconnect catch-up.
+        // Its completion drains this queue again.
+        this.historyPreloadQueue.push(entry);
+        continue;
+      }
       this.historyPreloads.add(entry);
       // Background failures leave the conversation available for an explicit retry.
       void this.history(entry).catch(() => {}).finally(() => {

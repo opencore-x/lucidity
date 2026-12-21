@@ -982,6 +982,48 @@ test('reconnecting history ignores late preloads and loads focus before starting
   } finally { await f.close(); }
 });
 
+test('reconnect recovers an inactive observer prompt after its obsolete history read settles', async () => {
+  for (const oldReply of ['snapshot', 'error'] as const) {
+    const f = await fixture(true); preloadWorkers(f, 2);
+    try {
+      const d = f.desktop();
+      const workerId = preloadId(0), siblingId = preloadId(1);
+      const readsFor = (id: string) => historyRequests(f).filter(command => command.workerId === id);
+      await until(() => readsFor(siblingId).length === 1 && !(d.workbench as any).listing &&
+        (d.workbench as any).historyPreloads.size === 0);
+      const focusedId = d.workbench.snapshot.activeId;
+      const target = () => d.workbench.snapshot.workspaces.find(workspace => workspace.workerId === workerId)!;
+      const requestId = uuidv7();
+      const accepted = { type: 'accepted', requestId, seq: 1, scope: { kind: 'code', repoId: 'repo', workerId, mode: 'worktree' } };
+      const terminal = { type: 'done', requestId, seq: 2, text: 'Saved fixture reply' };
+      let releaseOld: ((error?: string) => void) | undefined;
+      f.onHistory((command, release) => {
+        if (command.workerId === workerId && !releaseOld) releaseOld = release;
+        else release();
+      });
+      f.turnFrame(accepted);
+      f.turnFrame(terminal);
+      await until(() => !!releaseOld);
+      assert.ok(target().messages.some(message => message.text === terminal.text && !message.live));
+      assert.equal(target().messages.some(message => message.id === `${requestId}:user`), false);
+      f.workerHistory.set(workerId, [{ requestId, prompt: 'Saved fixture prompt', frames: [accepted, terminal], terminated: true }]);
+
+      f.daemonOffline(); await until(() => !d.workbench.snapshot.workReady);
+      f.daemonOnline(); await until(() => readsFor(siblingId).length === 2);
+      assert.equal(readsFor(workerId).length, 2, 'the old read is still in flight while the sibling catches up');
+      releaseOld!(oldReply === 'error' ? 'Old daemon disconnected' : undefined);
+
+      await until(() => target().messages.some(message => message.id === `${requestId}:user` &&
+        message.text === 'Saved fixture prompt'));
+      assert.equal(readsFor(workerId).length, 3, 'one fresh read recovers the prompt after the old read settles');
+      assert.ok(target().messages.some(message => message.text === terminal.text && !message.live));
+      assert.equal(d.workbench.snapshot.activeId, focusedId);
+      assert.equal(f.requests.some(request => request.kind === 'code'), false);
+      assert.equal(d.events.some(event => event.type === 'hostError'), false);
+    } finally { await f.close(); }
+  }
+});
+
 test('reconnect refreshes previously loaded tabs even when an older refresh finishes late', async () => {
   const f = await fixture(true); preloadWorkers(f, 1);
   const held: Array<() => void> = [];
