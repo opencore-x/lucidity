@@ -42,13 +42,13 @@ export async function settingsFixture(initial: ConnectionView, read: () => Promi
       await act(async () => { for (const listener of subscribers) listener({ type: 'connection', connection }); });
     },
     async edit(machineName: string) { await act(async () => view.edit({ machineName })); },
-    border(workspace: Workspace) {
+    sidebar(workspace: Workspace) {
       const noop = () => {};
       return renderToStaticMarkup(createElement(RepositorySidebar, {
         workspaces: [workspace], collapsed: {}, repositoryOrder: [], worktreeOrder: {}, archiving: new Set<string>(),
         onReorder: noop, onToggle: noop, onSelect: noop, onNew: noop, onBrowse: noop,
         onClose: noop, onArchive: noop, onSettings: noop,
-      })).includes('is-exclusive');
+      }));
     },
     async close() {
       await act(async () => renderer.unmount());

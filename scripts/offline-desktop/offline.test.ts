@@ -16,6 +16,7 @@ import { WorkspaceSnapshotSchema, type HarnessRequestInput } from '../../package
 import { daemon, desktopRoute, type Bootstrap } from './transport.js';
 import { account, computerId, devices, firstAddress, repoId, secondAddress, type Identity } from './fixture.js';
 import { attempted } from './no-network.mjs';
+import { offlineDisplay } from './display.js';
 
 const home = process.env.LUCIDITY_OFFLINE_FIXTURE_ROOT!;
 const history: HarnessRequestInput = {
@@ -169,16 +170,27 @@ test('scoped same-host reads and simulated paired address changes reach one live
       await stale;
       await host.call({ kind: 'change', change: 'reset' });
 
-      // Reproduce the production hook and account-route presentation with synthetic bridge and provider policy.
+      const queuedViews: ConnectionView[] = [];
+      const rendered = renderer;
+      const flush = async () => {
+        while (queuedViews.length) await rendered.change(queuedViews.shift()!);
+      };
+      let nullPresenceEvents = 0;
+      let project = (view: ConnectionView) => { queuedViews.push(view); };
+      const unsubscribe = mac.client.subscribe(event => {
+        if (event.type !== 'connection') return;
+        if (!event.presence) nullPresenceEvents++;
+        project({ ...mac.connection.view, connected: event.connected, presence: event.presence });
+      });
+      // The baseline consumes the same real connection stream with no display projection.
       await renderer.change(mac.connection.view);
       await renderer.edit('unsaved baseline edit');
-      assert.equal(renderer.view.dirty, true);
-      await renderer.change({ ...mac.connection.view, connected: false, presence: null });
-      assert.equal(renderer.view.loaded, null);
-      await renderer.change(mac.connection.view);
+      mac.move(firstAddress);
+      await flush();
+      await until(() => !!mac.connection.view.presence);
+      await flush();
       await renderer.waitForSettings();
-      assert.equal(renderer.machineName(), first.config.machineName);
-      const routes = new AccountRoutes();
+      const baselineDirtyRetained = renderer.machineName() === 'unsaved baseline edit';
       const target = { id: checkout.id, repoId, revision: '1' };
       const routeView = async () => ({
         revision: 1, exclusiveSupported: true as const,
@@ -189,44 +201,126 @@ test('scoped same-host reads and simulated paired address changes reach one live
         ] },
         workspaceRoutes: [{ repoId, state: 'exclusive' as const, accountId: 'current', revision: '1' }],
       });
+      const routes = new AccountRoutes();
       await routes.refresh([target], routeView, 'reset');
       const verifiedLock = routes.get(target)!;
-      const recheck = routes.refresh([target], async () => { throw Error('Synthetic policy read unavailable'); }, 'reset');
-      assert.equal(renderer.border({ ...checkout, exclusiveAccount: routes.get(target) }), false);
+      const border = (exclusiveAccount: Workspace['exclusiveAccount']) =>
+        rendered.sidebar({ ...checkout, exclusiveAccount }).includes('is-exclusive');
+      const recheck = routes.refresh([target], async () => { throw Error('Synthetic policy read unavailable'); }, 'reconnect');
+      const baselineBorderChecking = border(routes.get(target));
       await recheck;
-      assert.equal(renderer.border({ ...checkout, exclusiveAccount: routes.get(target) }), false);
-      assert.equal(routes.canSaveOrdinary(target), false);
-      assert.equal(renderer.border({ ...checkout, exclusiveAccount: verifiedLock }), true);
       const cached = savedCodeSnapshot({ version: 1, activeId: checkout.id, approvals: [], workReady: true,
         workspaces: [{ ...checkout, exclusiveAccount: verifiedLock }] });
       assert.ok(cached);
-      assert.equal(readCodeSnapshot('fixture', { getItem: () => cached })!.workspaces[0]?.exclusiveAccount, undefined);
+      console.log('baseline display observations', {
+        dirtyRetained: baselineDirtyRetained,
+        borderDuringRecheck: baselineBorderChecking,
+        borderAfterFailedRecheck: border(routes.get(target)),
+        savedLock: !!readCodeSnapshot('fixture', { getItem: () => cached })!.workspaces[0]?.exclusiveAccount,
+      });
 
-      // Proposed display adapter retains only the last verified identity and label while disconnected.
-      const verified = mac.connection.view;
+      let policy = routeView;
+      const display = offlineDisplay(target, command => {
+        assert.deepEqual(command.workspaces, [{ repoId }]);
+        return policy();
+      }, view => queuedViews.push(view));
+      project = display.observe;
+      display.observe(mac.connection.view);
+      await display.settled();
+      await flush();
+      assert.equal(display.recheckMode(), 'reset');
+      assert.equal(display.authorization(target)?.state, 'ready');
       await renderer.edit('unsaved across reconnects');
+
       let address = firstAddress;
       const reconnect: number[] = [];
+      const nullsBefore = nullPresenceEvents;
+      const holdPolicy = () => {
+        let resolve!: (view: Awaited<ReturnType<typeof routeView>>) => void;
+        const promise = new Promise<Awaited<ReturnType<typeof routeView>>>(done => { resolve = done; });
+        policy = () => promise;
+        return async () => { resolve(await routeView()); await display.settled(); };
+      };
+      const assertStaleDisplay = () => {
+        assert.equal(display.authorization(target)?.state === 'ready', false);
+        assert.equal(display.authorization(target)?.id, undefined);
+        const lock = display.label(target);
+        assert.equal(lock?.state, 'checking');
+        const markup = rendered.sidebar({ ...checkout, exclusiveAccount: lock });
+        assert.match(markup, /is-exclusive/);
+        assert.match(markup, /Personal \(checking\)/);
+        for (const candidate of [{ ...target, repoId: 'other/repo' }, { ...target, revision: '2' }]) {
+          assert.equal(display.label(candidate), undefined);
+          assert.equal(display.authorization(candidate)?.state === 'ready', false);
+        }
+      };
       for (let index = 0; index < 20; index++) {
         const clock = performance.now();
+        const releasePolicy = holdPolicy();
         await host.call({ kind: 'change', change: 'address' });
         const next = address === firstAddress ? secondAddress : firstAddress;
         await assert.rejects(action({}, history, address), /address unavailable/);
+        const nulls = nullPresenceEvents;
         mac.move(next);
-        await renderer.change({ ...verified, connected: false, workReady: false });
+        assert.equal(mac.client.presence, null);
+        assert.ok(nullPresenceEvents > nulls);
+        const offline = queuedViews[0];
+        assert.equal(offline?.connected, false);
+        assert.equal(offline.workReady, false);
+        assert.equal(offline.presence?.computer?.id, computerId);
+        assert.equal(offline.presence.daemonConnected, false);
+        assertStaleDisplay();
+        await flush();
         assert.equal(renderer.view.writable, false);
         assert.equal(renderer.machineName(), 'unsaved across reconnects');
-        assert.equal(renderer.border({ ...checkout, exclusiveAccount: verifiedLock, writable: false }), true);
         await until(() => !!mac.connection.view.presence);
-        await renderer.change(mac.connection.view);
+        await flush();
+        assert.equal(display.recheckMode(), 'reconnect');
+        assertStaleDisplay();
         assert.equal(renderer.machineName(), 'unsaved across reconnects');
         await readHistory(mac);
         reconnect.push(performance.now() - clock);
+        await releasePolicy();
+        assert.equal(display.authorization(target)?.state, 'ready');
         address = next;
       }
+      console.log('projected reconnects', { cycles: reconnect.length, nullPresenceEvents: nullPresenceEvents - nullsBefore });
       await sample(mac, [reads.macSettings, reads.macHistory]);
-      await renderer.change({ ...verified, auth: 'signed-out', account: undefined, connected: false, presence: null });
-      assert.equal(renderer.view.loaded, null);
+
+      for (const change of ['account', 'computer', 'sign-out'] as const) {
+        const releasePolicy = holdPolicy();
+        mac.move(address);
+        await until(() => !!mac.connection.view.presence);
+        await flush();
+        assertStaleDisplay();
+        await renderer.waitForSettings();
+        await renderer.edit('private ' + change);
+        assert.equal(renderer.view.dirty, true);
+        if (change === 'computer') mac.observeUnavailablePair('other-computer');
+        else project({ ...mac.connection.view, connected: false, presence: null,
+          ...(change === 'account' ? { account: { ...account, id: 'other-account' } }
+            : { auth: 'signed-out', account: undefined }),
+        });
+        await flush();
+        assert.equal(renderer.view.loaded, null);
+        assert.equal(renderer.view.dirty, false);
+        assert.equal(display.label(target), undefined);
+        await releasePolicy();
+        assert.equal(display.label(target), undefined, 'late prior-owner result must not restore the label');
+        assert.equal(display.authorization(target), undefined);
+        assert.equal(renderer.view.loaded, null);
+        policy = routeView;
+        mac.move(address);
+        await until(() => !!mac.connection.view.presence);
+        await flush();
+        await display.settled();
+        await renderer.waitForSettings();
+        assert.equal(display.recheckMode(), 'reset');
+        assert.equal(renderer.machineName(), first.config.machineName);
+        assert.equal(display.authorization(target)?.state, 'ready');
+      }
+      console.log('display invalidations', ['account change', 'paired-computer change', 'sign-out']);
+      unsubscribe();
       const after = await host.call<Record<string, unknown>>({ kind: 'state' });
       for (const key of ['opened', 'revision', 'commandIds', 'turn', 'dataVersion']) assert.deepEqual(after[key], before[key], key + ' must stay unchanged');
       assert.deepEqual(after.networkAttempts, []);

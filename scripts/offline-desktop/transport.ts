@@ -89,5 +89,15 @@ export function desktopRoute(host: ReturnType<typeof daemon>, identity: Identity
         workReady: !!presence?.runtime && compatibility.ready, compatibility: compatibility.phase };
     },
   };
-  return { client, connection, move(next: string) { address = next; socket.close(1006); } };
+  return {
+    client, connection,
+    move(next: string) { address = next; socket.close(1006); },
+    observeUnavailablePair(id: string) {
+      // This only supplies a presence event for the UI invalidation test.
+      // The daemon fixture never authorizes this pairing.
+      const presence = client.presence;
+      if (!presence?.computer) throw Error('No synthetic pairing to replace');
+      socket.onmessage?.({ data: JSON.stringify({ ...presence, daemonConnected: false, computer: { ...presence.computer, id } }) });
+    },
+  };
 }
