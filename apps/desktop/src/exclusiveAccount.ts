@@ -5,6 +5,10 @@ export interface ExclusiveAccount {
   id?: string;
   label?: string;
 }
+export interface ExclusiveAccountDisplay {
+  id: string;
+  label: string;
+}
 
 type Scope = { repoId: string; workerId?: string };
 type Route = Scope & {
@@ -54,6 +58,15 @@ export class AccountRoutes {
     if (!this.routes) return;
     const reading = this.routes.get(target.id);
     return reading && !reading.stale && matches(reading.target, target) ? reading.account : { state: 'checking' };
+  }
+
+  displayWhileChecking(target: RouteTarget, ready: boolean): ExclusiveAccountDisplay | undefined {
+    const previous = this.routes?.get(target.id);
+    const account = previous?.account;
+    if (!previous || !account?.id || !account.label || !matches(previous.target, target) ||
+        (ready && !this.paused && !previous.stale)) return;
+    const status = !ready ? 'last verified' : this.paused === 'unavailable' ? 'unverified' : 'checking';
+    return { id: account.id, label: `${account.label} (${status})` };
   }
 
   // Previously ordinary conversations may still save locally. Dispatch always
