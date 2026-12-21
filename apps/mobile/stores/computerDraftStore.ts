@@ -15,10 +15,11 @@ interface DraftState {
   drafts: Record<string, ComputerDraft>;
   activate: (account: string) => Promise<void>;
   put: (key: string, draft: ComputerDraft) => void;
-  restoreDictation: (key: string, recoveryKey: string) => void;
+  restoreCodeDraft: (key: string, recoveryKey: string) => void;
 }
 let writes = Promise.resolve();
 let restoreRevision = 0;
+const unsavedRecoveries = new Map<string, Record<string, ComputerDraft>>();
 const pathFor = (account: string) =>
   `${FileSystem.documentDirectory}computer-drafts-${encodeURIComponent(account)}.json`;
 async function readDrafts(account: string): Promise<Record<string, ComputerDraft>> {
@@ -52,7 +53,8 @@ export const useComputerDraftStore = create<DraftState>((set, get) => ({
     await writes;
     const drafts = await readDrafts(account);
     if (get().account === account) {
-      const current = get().drafts;
+      const current = { ...unsavedRecoveries.get(account), ...get().drafts };
+      unsavedRecoveries.delete(account);
       set({ drafts: { ...drafts, ...current }, hydrated: true });
       // Persist edits made while the disk read was in progress.
       const entry = Object.entries(current)[0];
@@ -66,34 +68,54 @@ export const useComputerDraftStore = create<DraftState>((set, get) => ({
     set({ drafts: next });
     if (get().hydrated) persistDrafts(account, next);
   },
-  restoreDictation(key, recoveryKey) {
+  restoreCodeDraft(key, recoveryKey) {
     const { account, hydrated, drafts } = get();
     const current = drafts[key];
-    const text = drafts[recoveryKey]?.text;
-    if (!account || !hydrated || !text || current?.text || current?.images?.length || current?.codeReply) return;
-    const next = { ...drafts, [key]: { text, restoredAt: ++restoreRevision } };
+    const recovery = drafts[recoveryKey];
+    if (!account || !hydrated || !recovery || current?.text || current?.images?.length || current?.codeReply) return;
+    const next = { ...drafts, [key]: { ...recovery, restoredAt: ++restoreRevision } };
     delete next[recoveryKey];
     set({ drafts: next });
     persistDrafts(account, next);
   },
 }));
 
-/** An inactive account's dictation never enters the active composer's draft store. */
-export async function keepCodeDictation(account: string, key: string, recoveryKey: string, text: string) {
-  const recovery = (drafts: Record<string, ComputerDraft>) => ({
-    text: drafts[recoveryKey]?.text ? `${drafts[recoveryKey].text}\n\n${text}` : text,
-  });
+async function keepCodeRecovery(account: string, recoveryKey: string,
+  recover: (drafts: Record<string, ComputerDraft>) => ComputerDraft | undefined) {
   const store = useComputerDraftStore.getState();
   if (store.account === account) {
-    if (store.drafts[key]?.text !== text) store.put(recoveryKey, recovery(store.drafts));
+    const draft = recover(store.drafts);
+    if (draft) store.put(recoveryKey, draft);
     return;
   }
   const pending = writes.then(async () => {
-    const drafts = await readDrafts(account);
-    if (drafts[key]?.text !== text) await writeDrafts(account, { ...drafts, [recoveryKey]: recovery(drafts) });
+    const unsaved = unsavedRecoveries.get(account);
+    const drafts = { ...await readDrafts(account), ...unsaved };
+    const draft = recover(drafts);
+    if (!draft) return;
+    try {
+      await writeDrafts(account, { ...drafts, [recoveryKey]: draft });
+      unsavedRecoveries.delete(account);
+    } catch (error) {
+      unsavedRecoveries.set(account, { ...unsaved, [recoveryKey]: draft });
+      throw error;
+    }
   });
   writes = pending.catch(() => {});
   await pending;
+}
+
+export function keepEditedCodeDraft(account: string, recoveryKey: string, draft: ComputerDraft) {
+  return keepCodeRecovery(account, recoveryKey, () => draft);
+}
+
+/** An inactive account's dictation never enters the active composer's draft store. */
+export function keepCodeDictation(account: string, key: string, recoveryKey: string, text: string) {
+  return keepCodeRecovery(account, recoveryKey, drafts => {
+    if (drafts[key]?.text === text) return;
+    const existing = drafts[recoveryKey]?.text;
+    return { text: existing ? `${existing}\n\n${text}` : text };
+  });
 }
 
 /** Restore after the submit handler clears its field, without replacing newer edits/accounts. */

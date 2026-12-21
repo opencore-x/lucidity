@@ -446,7 +446,7 @@ export default function CodeScreen() {
   React.useEffect(() => {
     const store = useComputerDraftStore.getState();
     if (voiceScopeKey && dictationKey && recoveredDictation && store.account === activityAccount)
-      store.restoreDictation(draftKey, dictationKey);
+      store.restoreCodeDraft(draftKey, dictationKey);
   }, [activityAccount, dictationKey, draft, draftKey, recoveredDictation, voiceScopeKey]);
   const voiceInput = useVoiceInput({
     enabled: voiceMode && !!voiceScopeKey,

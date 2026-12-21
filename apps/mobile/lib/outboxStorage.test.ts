@@ -3,6 +3,7 @@ import test from 'node:test';
 import { createStore } from 'zustand/vanilla';
 import { OutboxRunner, type OutboxItem } from './outbox';
 import { fileOutbox, storedOutbox } from './outboxStorage';
+import { makeMobileCodeRequest } from './roomClient';
 
 const draft: OutboxItem = {
   id: '01900000-0000-7000-8000-000000000081', computerId: 'computer', key: 'code:repo',
@@ -95,4 +96,76 @@ test('account changes hide an in-flight save from the new account', async () => 
   assert.deepEqual(store.getState().items, []);
   await store.getState().activate('first');
   assert.deepEqual(store.getState().items, [draft]);
+});
+
+test('a failed withdrawal never hands an editable copy alongside the live queued item', async () => {
+  let release!: () => void;
+  let fail = true;
+  const store = createStore(storedOutbox({
+    read: async () => [draft],
+    write: async () => {
+      await new Promise<void>(done => { release = done; });
+      if (fail) throw new Error('Disk failure');
+    },
+  }));
+  await store.getState().activate('account');
+  const copies: OutboxItem[] = [];
+  const edit = () => store.getState().takeUnsent(draft.id, draft.key, draft.computerId, () => true)
+    .then(item => copies.push(item));
+  const refused = assert.rejects(edit(), /Could not save/);
+  await Promise.resolve();
+  assert.deepEqual(store.getState().items, [draft]);
+  assert.deepEqual(copies, []);
+  release();
+  await refused;
+  assert.deepEqual(store.getState().items, [draft]);
+  assert.deepEqual(copies, []);
+
+  fail = false;
+  const edited = edit();
+  await Promise.resolve();
+  assert.deepEqual(copies, []);
+  release();
+  await edited;
+  assert.deepEqual(store.getState().items, []);
+  assert.deepEqual(copies, [draft]);
+});
+
+test('an edit queued behind a frozen send cannot withdraw the attempted item', async () => {
+  let release!: () => void;
+  const store = createStore(storedOutbox({
+    read: async () => [draft],
+    write: async () => { await new Promise<void>(done => { release = done; }); },
+  }));
+  await store.getState().activate('account');
+  const wire = makeMobileCodeRequest({ id: draft.id, repoId: 'repo', prompt: draft.text, mode: 'in-place', revision: '4' });
+  const frozen = store.getState().patch(draft.id, { sent: { wire } });
+  const edit = assert.rejects(store.getState().takeUnsent(draft.id, draft.key, draft.computerId, () => true), /already be on your computer/);
+  await Promise.resolve();
+  release();
+  await Promise.all([frozen, edit]);
+  assert.deepEqual(store.getState().items[0]?.sent?.wire, wire);
+});
+
+test('a committed withdrawal after an account switch returns only the original scoped draft', async () => {
+  let release!: () => void;
+  const disk = new Map([['first', [draft]]]);
+  const store = createStore(storedOutbox({
+    read: async account => disk.get(account) ?? [],
+    async write(account, items) {
+      await new Promise<void>(done => { release = done; });
+      disk.set(account, items);
+    },
+  }));
+  await store.getState().activate('first');
+  const edited = store.getState().takeUnsent(draft.id, draft.key, draft.computerId, () => true);
+  await Promise.resolve();
+  const switched = store.getState().activate('second');
+  release();
+  assert.deepEqual(await edited, draft);
+  await switched;
+  assert.equal(store.getState().account, 'second');
+  assert.deepEqual(store.getState().items, []);
+  assert.deepEqual(disk.get('first'), []);
+  assert.equal(disk.has('second'), false);
 });
