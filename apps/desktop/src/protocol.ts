@@ -144,6 +144,7 @@ export interface Workspace {
   repoId?: string;
   repoHtmlUrl?: string;
   exclusiveAccount?: import('./exclusiveAccount.js').ExclusiveAccount;
+  exclusiveAccountDisplay?: import('./exclusiveAccount.js').ExclusiveAccountDisplay;
   workerId?: string;
   mode?: 'in-place' | 'worktree';
   effort?: string;
@@ -182,6 +183,8 @@ export interface Approval {
   input: string;
 }
 export interface Snapshot {
+  /** Diagnostic correlation, present only in an opted-in send response. */
+  tracedRequestId?: string;
   version: 1;
   revision?: number;
   workReady?: boolean;

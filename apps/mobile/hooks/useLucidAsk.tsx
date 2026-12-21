@@ -16,10 +16,10 @@ import { useComputerDraftStore, restoreRejectedDraft } from '@/stores/computerDr
 import * as React from 'react';
 import { uuidv7 } from 'uuidv7';
 import { codeReplyProblem, type CodeReplyDraft } from '@/lib/codeMessageReply';
-import { trackDelivery, type Attempt, type DispatchContext, type OutboxItem } from '@/lib/outbox';
+import { type Attempt, type DispatchContext, type OutboxItem } from '@/lib/outbox';
 import { useOutboxStore, isSaved } from '@/stores/outboxStore';
 import { useDecisionStore } from '@/stores/decisionStore';
-import { useOutbox, uploadSaved, queuesFor } from '@/hooks/useOutbox';
+import { useOutbox, uploadSaved, queuesFor, dispatchSavedCode, savedCodeScope } from '@/hooks/useOutbox';
 import { useAutomationStore } from '@/stores/automationStore';
 import { Alert, AppState } from 'react-native';
 import Constants from 'expo-constants';
@@ -29,6 +29,7 @@ import { sessionProvider, withSpokenReplyNudge } from '@lucidity/shared';
 import { useEnvStore, ROOM_API_URL } from '@/stores/envStore';
 import {
   LucidRoomClient,
+  makeMobileCodeRequest,
   roomWsUrl,
   setSharedRoomClient,
   type RoomStatus,
@@ -46,7 +47,8 @@ import { ComputerUpdateProvider } from './useComputerUpdates';
 import { loadSessions, saveSessions } from '@/lib/sessionStore';
 import { checkoutMessages, type CheckoutContext } from '@/lib/checkoutHistory';
 import { HistoryReads } from '@/lib/historyReads';
-import { HistoryPages } from '@/lib/historyPages';
+import { HistoryPages } from '@lucidity/shared';
+import { historyKey } from '@/lib/historyPages';
 import { readCheckoutHead } from '@/lib/checkoutMigration';
 import { useConversationRefresh } from './useConversationRefresh';
 import { fileFlightRecorderStore } from '@/lib/flightRecorderStore';
@@ -260,8 +262,7 @@ function useLucidAskState() {
   const checkoutContextsRef = React.useRef(checkoutContexts);
   checkoutContextsRef.current = checkoutContexts;
   const mainLoads = React.useRef(new HistoryReads());
-  const mainPages = React.useRef(new HistoryPages());
-  const mainReadTokens = React.useRef(new Map<string, symbol>());
+  const [mainPages] = React.useState(() => new HistoryPages());
   const mainVersions = React.useRef(new Map<string, number>());
   const mainClearing = React.useRef(new Set<string>());
   // The Code tab's current repo (null = show the repo wheel). The Lucid pod is always
@@ -367,10 +368,10 @@ function useLucidAskState() {
 
   React.useEffect(() => {
     void useAutomationStore.getState().activate(accountId ?? null);
+    void useOutboxStore.getState().activate(accountId ?? null).catch(() => {});
     if (!accountId) return;
     void useComputerStore.getState().activate(accountId);
     void useComputerDraftStore.getState().activate(accountId);
-    void useOutboxStore.getState().activate(accountId);
     void useDecisionStore.getState().activate(accountId);
     void useDaemonConfigStore.getState().activate(accountId);
   }, [accountId]);
@@ -427,6 +428,7 @@ function useLucidAskState() {
     void client.connect();
     return () => {
       setSharedRoomClient(null);
+      if (clientRef.current === client) clientRef.current = null;
       client.close();
     };
   }, [url, accountId]);
@@ -912,13 +914,25 @@ function useLucidAskState() {
   // Read already-produced output, including partially received replies. A failed settled read
   // gets one attempt per foreground/connection; workspace head refresh continues independently.
   const outboxLoaded = useOutboxStore((s) => s.hydrated);
+  const mainRecovery = React.useCallback((repoId: string, client: LucidRoomClient) => {
+    const context = checkoutContextsRef.current[repoId];
+    if (!context) return;
+    const version = mainVersions.current.get(repoId);
+    return {
+      computerId: context.computerId, repoId, mode: 'in-place' as const,
+      current: () => clientRef.current === client && !mainClearing.current.has(repoId) &&
+        mainVersions.current.get(repoId) === version &&
+        checkoutContextsRef.current[repoId]?.computerId === context.computerId &&
+        checkoutContextsRef.current[repoId]?.revision === context.revision,
+    };
+  }, []);
   const syncInflightTurns = React.useCallback((onlyMissing = false) => {
     const client = clientRef.current;
     if (!client) return;
     const now = Date.now();
     for (const [session, msgs] of Object.entries(sessionsRef.current)) {
-      const context = checkoutContextsRef.current[session];
-      if (context && context.computerId !== useComputerStore.getState().presence?.computer?.id) continue;
+      const recovery = session === CHAT_SESSION ? undefined : mainRecovery(session, client);
+      if (session !== CHAT_SESSION && (!recovery || recovery.computerId !== client.getComputerPresence()?.computer?.id)) continue;
       for (const m of msgs) {
         if (m.observed) continue;
         // A saved message is the outbox's to resend until the computer confirms it.
@@ -927,7 +941,7 @@ function useLucidAskState() {
         if (!needsReplyRecovery(m, now)) continue;
         const hasBody = hasTurnBody(m);
         if (!['sending', 'queued', 'streaming', 'interrupted'].includes(m.state ?? '')) {
-          const key = JSON.stringify([context?.computerId, session, m.requestId]);
+          const key = JSON.stringify([recovery?.computerId, session, m.requestId]);
           if (healedOnce.current.has(key)) continue;
           healedOnce.current.add(key);
         }
@@ -938,11 +952,12 @@ function useLucidAskState() {
         client.pull(
           m.requestId,
           sinceSeq,
-          makeCallbacks(session, m.id, { resetOnFirstFrame: sinceSeq === 0 && hasBody })
+          makeCallbacks(session, m.id, { resetOnFirstFrame: sinceSeq === 0 && hasBody }),
+          recovery
         );
       }
     }
-  }, [makeCallbacks]);
+  }, [mainRecovery, makeCallbacks]);
   syncInflightTurnsRef.current = syncInflightTurns;
 
   // Drive recovery once the socket is open AND the Mac's daemon is present in the room (a pull
@@ -1052,64 +1067,49 @@ function useLucidAskState() {
     attempt: (item) => attemptRef.current!(item),
   });
 
-  // One coding message on the wire. A saved one reports whether the computer took it.
+  // The outbox owns the request ID and the captured conversation throughout delivery.
   const dispatchCode = React.useCallback(
     (repoId: string, text: string, expectedBranch: string | undefined, images: ComposerImage[] | undefined,
-      saved?: { item: OutboxItem; settle: (attempt: Attempt) => void; mode?: WorkspaceMode }) => {
-      const reply = saved?.item.codeReply;
+      saved: { item: OutboxItem; settle: (attempt: Attempt) => void; mode?: WorkspaceMode }) => {
+      const { item, settle } = saved;
+      const reply = item.codeReply;
       const { wire, echo } = splitImages(images);
-      const sent = saved?.item.sent;
-      const mode: WorkspaceMode = reply ? 'in-place' : sent?.mode ?? saved?.mode ?? modeFor(repoId);
+      const sent = item.sent;
+      const mode: WorkspaceMode = reply ? 'in-place' : sent?.mode ?? saved.mode ?? modeFor(repoId);
       const branch = sent ? sent.expectedBranch : expectedBranch;
-      if (saved) clientRef.current!.forget(saved.item.id);
-      runTurn(
-        repoId,
-        text,
-        // `resume` is resolved at dispatch. A queued coding turn that sent `undefined` here would
-        // make the daemon rebuild the workspace `fresh` and wipe the previous turn's branch.
-        (cb, context) => {
-          let callbacks: AskCallbacks = {
+      const client = clientRef.current;
+      const currentRevision = () => mode === 'in-place' ? checkoutContextsRef.current[repoId]?.revision : '0';
+      const revision = currentRevision();
+      if (!client || !savedCodeScope(item, client)() ||
+          useOutboxStore.getState().account !== accountId || revision === undefined) {
+        settle({ state: 'waiting', note: 'Checking the original conversation…' });
+        return;
+      }
+      if (item.revision !== undefined && item.revision !== revision) {
+        settle({ state: 'failed', note: 'This conversation changed. Your message is saved for review.' });
+        return;
+      }
+      runTurn(repoId, text, (cb, context) => {
+        const request = makeMobileCodeRequest({
+          ...context, id: item.id, repoId, prompt: text || IMAGE_ONLY_CODE_PROMPT,
+          mode, expectedBranch: branch, images: wire, reply,
+          revision: client.getComputerPresence()?.runtime?.features.includes('durable-delivery') ? revision : undefined,
+        });
+        return dispatchSavedCode({
+          item, client, request, context: { ...context, mode, expectedBranch: branch },
+          revision, currentRevision, settle,
+          callbacks: {
             ...cb,
-            onError: (m, seq, errorCode, failure) => {
-              if (errorCode !== 'interrupted_unknown') restoreRejectedDraft(`code:${repoId}`, { text, images, codeReply: reply }, accountId);
+            onError: (message, seq, code, failure) => {
+              if (code !== 'interrupted_unknown')
+                restoreRejectedDraft(`code:${repoId}`, { text, images, codeReply: reply }, accountId);
               refreshRepos();
-              cb.onError(m, seq, errorCode, failure);
+              cb.onError(message, seq, code, failure);
             },
-          };
-          if (saved) {
-            useOutboxStore.getState().patch(saved.item.id, { sent: { ...context, mode, expectedBranch: branch } });
-            callbacks = trackDelivery(callbacks, (attempt) =>
-              // The client is still inside its own bookkeeping when it reports.
-              queueMicrotask(() => {
-                if (attempt.state !== 'accepted') {
-                  clientRef.current?.forget(saved.item.id);
-                  discardTurn(repoId, saved.item.id);
-                  refreshRepos();
-                }
-                saved.settle(attempt);
-              })
-            );
-          }
-          return clientRef.current!.code(
-            repoId,
-            text || IMAGE_ONLY_CODE_PROMPT,
-            callbacks,
-            context.resume,
-            mode,
-            branch,
-            wire,
-            undefined,
-            context.afterRequestId,
-            context.switchTo,
-            saved?.item.id,
-            reply
-          );
-        },
-        echo,
-        undefined,
-        saved && { id: saved.item.id, context: sent },
-        reply
-      );
+          },
+          discard: () => { discardTurn(repoId, item.id); refreshRepos(); },
+        });
+      }, echo, undefined, { id: item.id, context: sent }, reply);
     },
     [runTurn, modeFor, refreshRepos, discardTurn, accountId]
   );
@@ -1119,14 +1119,15 @@ function useLucidAskState() {
   // the user, so the daemon can refuse a turn aimed at a branch that has since moved.
   // `later` says why the composer could not finish the attachments now.
   const code = React.useCallback(
-    (repoId: string, prompt: string, expectedBranch?: string, images?: ComposerImage[], later?: string, reply?: CodeReplyDraft) => {
+    async (repoId: string, prompt: string, expectedBranch?: string, images?: ComposerImage[], later?: string, reply?: CodeReplyDraft) => {
       const client = clientRef.current;
       const p = prompt.trim();
-      if (!client || (!p && !images?.length) || !repoId) return reply ? false : undefined;
+      if (!client || (!p && !images?.length) || !repoId) return false as const;
+      if (!accountId || useOutboxStore.getState().account !== accountId) return false;
       if (mainClearing.current.has(repoId)) {
         restoreRejectedDraft(`code:${repoId}`, { text: p, images, codeReply: reply }, accountId);
         Alert.alert('Clearing conversation', 'Wait for the computer to confirm before sending.');
-        return reply ? false : undefined;
+        return false as const;
       }
       const available = client.availability('code', providerFor(repoId));
       const computerId = useComputerStore.getState().presence?.computer?.id;
@@ -1140,19 +1141,20 @@ function useLucidAskState() {
         return false;
       }
       const item: OutboxItem | undefined = computerId
-        ? { id: uuidv7(), key: `code:${repoId}`, computerId, text: p, images, codeReply: reply, branch: expectedBranch, createdAt: Date.now() }
+        ? { id: uuidv7(), key: `code:${repoId}`, computerId, revision: checkout?.computerId === computerId ? checkout?.revision : undefined, text: p, images, codeReply: reply, branch: expectedBranch, createdAt: Date.now() }
         : undefined;
       if (item && (later || queuesFor(available) || outbox.holds(item.key))) {
-        useOutboxStore.getState().add({ ...item, note: later });
-        return;
+        await useOutboxStore.getState().add({ ...item, note: later });
+        return item.id;
       }
       if (!available.canSend) {
         restoreRejectedDraft(`code:${repoId}`, { text: p, images, codeReply: reply }, accountId);
         Alert.alert(available.title, available.detail);
-        return reply ? false : undefined;
+        return false as const;
       }
-      if (!item) dispatchCode(repoId, p, expectedBranch, images);
-      else outbox.submit(item, () => new Promise((settle) => dispatchCode(repoId, p, expectedBranch, images, { item, settle })));
+      if (!item) return false;
+      await outbox.submit(item, () => new Promise((settle) => dispatchCode(repoId, p, expectedBranch, images, { item, settle })));
+      return item.id;
     },
     [dispatchCode, accountId, providerFor, outbox]
   );
@@ -1198,7 +1200,10 @@ function useLucidAskState() {
         ),
       }));
       if (session === CHAT_SESSION) return ask(prompt, { context: userMessage?.handoffContext });
-      else code(session, prompt, undefined, undefined, undefined, reply);
+      else void code(session, prompt, undefined, undefined, undefined, reply).catch(error => {
+        Alert.alert('Could not send', error instanceof Error ? error.message : 'Try again.');
+        setSessions(prev => ({ ...prev, [session]: (prev[session] ?? []).map(m => m.id === lucidId ? { ...m, resent: false } : m) }));
+      });
     },
     [ask, code, accountId]
   );
@@ -1247,13 +1252,16 @@ function useLucidAskState() {
         : stoppableTurn(messages, runningRef.current[session]);
       if (!running?.requestId) return;
       const sinceSeq = running.lastSeq ?? 0;
+      const recovery = session === CHAT_SESSION ? undefined : mainRecovery(session, client);
+      if (session !== CHAT_SESSION && (!recovery || recovery.computerId !== client.getComputerPresence()?.computer?.id)) return;
       const hasBody = !!running.text || !!running.tools?.length || !!running.artifacts?.length || !!running.decisions?.length;
       client.stop(running.requestId, {
         sinceSeq,
         cb: makeCallbacks(session, running.id, { resetOnFirstFrame: sinceSeq === 0 && hasBody }),
+        code: recovery,
       });
     },
-    [makeCallbacks]
+    [mainRecovery, makeCallbacks]
   );
 
   const dropQueued = React.useCallback(async (session: string, lucidId: string) => {
@@ -1350,6 +1358,7 @@ function useLucidAskState() {
         return;
       }
       mainClearing.current.add(key);
+      mainPages.clear(historyKey(accountId, useComputerStore.getState().presence?.computer?.id, key));
       mainVersions.current.set(key, (mainVersions.current.get(key) ?? 0) + 1);
       try {
         const client = clientRef.current;
@@ -1371,7 +1380,7 @@ function useLucidAskState() {
         Alert.alert('Could not clear conversation', (error as Error).message);
       } finally { mainClearing.current.delete(key); }
     },
-    [forgetThread, modeFor]
+    [forgetThread, modeFor, mainPages, accountId]
   );
 
   /**
@@ -1538,25 +1547,28 @@ function useLucidAskState() {
     }
   }, []);
 
-  const refreshMainHistory = React.useCallback(async (repoId: string, initialCache?: AskMessage[]) => {
+  const refreshMainHistory = React.useCallback(async (repoId: string, initialCache?: AskMessage[], invalidated = false) => {
     const client = clientRef.current;
     const computerId = useComputerStore.getState().presence?.computer?.id;
     if (!client?.availability('checkout-history', undefined, true).canSend || !computerId || mainClearing.current.has(repoId)) return;
-    const key = `${computerId}:${repoId}`;
+    const key = historyKey(accountId, computerId, repoId);
     const version = mainVersions.current.get(repoId) ?? 0;
+    const inScope = () => {
+      const computer = useComputerStore.getState();
+      return computer.account === accountId && computerId === computer.presence?.computer?.id &&
+        client === clientRef.current && version === (mainVersions.current.get(repoId) ?? 0) && !mainClearing.current.has(repoId);
+    };
     return mainLoads.current.run(key, async () => {
-      if (client !== clientRef.current || computerId !== useComputerStore.getState().presence?.computer?.id ||
-          version !== (mainVersions.current.get(repoId) ?? 0) || mainClearing.current.has(repoId)) return;
-      const token = Symbol();
-      mainReadTokens.current.set(key, token);
-      const active = () => client === clientRef.current && computerId === useComputerStore.getState().presence?.computer?.id &&
-        version === (mainVersions.current.get(repoId) ?? 0) && !mainClearing.current.has(repoId) && mainReadTokens.current.get(key) === token;
+      if (!inScope()) return;
       const command = { action: 'history' as const, checkout: true, repoId, open: true };
       const cached = initialCache ?? sessionsRef.current[repoId] ?? [];
-      const head = await readCheckoutHead({ command, fetch: command => client.workspaces(command), active,
+      const head = await readCheckoutHead({ command, fetch: command => client.workspaces(command), active: inScope,
         canImport: () => client.availability('workspaces').canSend, computerId,
         context: checkoutContextsRef.current[repoId], cached, resume: sessionIdsRef.current[repoId],
         preserve: async context => {
+          if (!inScope()) return;
+          // A page captured before migration must never restore the old import intent.
+          mainPages.clear(key);
           checkoutContextsRef.current = { ...checkoutContextsRef.current, [repoId]: context };
           setCheckoutContexts(checkoutContextsRef.current);
           await persistRef.current(checkoutContextsRef.current);
@@ -1565,19 +1577,22 @@ function useLucidAskState() {
             throw new Error('Could not preserve the pending history import. Your local history is kept.');
         },
       });
-      if (!head || !active()) return;
+      if (!head || !inScope()) return;
       const { snapshot } = head;
-      mainPages.current.update(key, snapshot, (command) => client.workspaces(command), command, (page) => {
-        if (client !== clientRef.current || computerId !== useComputerStore.getState().presence?.computer?.id ||
-            version !== (mainVersions.current.get(repoId) ?? 0) || mainClearing.current.has(repoId)) return false;
+      mainPages.update(key, snapshot, async command => {
+        if (!client.availability('checkout-history', undefined, true).canSend) throw new Error('Computer unavailable');
+        return client.workspaces(command);
+      }, command, (page, retained) => {
+        if (!inScope()) return false;
         const pageContext = checkoutContextsRef.current[repoId];
-        const messages = checkoutMessages(page, sessionsRef.current[repoId] ?? cached, pageContext, computerId);
+        const messages = checkoutMessages(page, sessionsRef.current[repoId] ?? cached, pageContext, computerId, retained);
         const resume = pendingSwitch(messages) ? undefined : page.checkout?.resume;
         const nextContext = { ...head.context, revision: page.checkout!.revision };
         checkoutContextsRef.current = { ...checkoutContextsRef.current, [repoId]: nextContext };
         setCheckoutContexts(checkoutContextsRef.current);
         setSessions((current) => {
-          const updated = { ...current, [repoId]: checkoutMessages(page, current[repoId] ?? cached, pageContext, computerId) };
+          if (!inScope()) return current;
+          const updated = { ...current, [repoId]: checkoutMessages(page, current[repoId] ?? cached, pageContext, computerId, retained) };
           sessionsRef.current = updated;
           return updated;
         });
@@ -1585,9 +1600,10 @@ function useLucidAskState() {
         if (resume) ids[repoId] = resume; else delete ids[repoId];
         sessionIdsRef.current = ids;
         setSessionIds(ids);
-      }, active);
-    });
-  }, [accountId]);
+      }, inScope);
+    }, invalidated);
+  }, [accountId, mainPages]);
+  React.useEffect(() => () => mainPages.clear(), [mainPages]);
 
   const historyComputer = useComputerStore(s => s.presence?.computer?.id);
   const canReadHistory = useComputerAvailability('pull').canSend;
@@ -1597,10 +1613,11 @@ function useLucidAskState() {
 
   React.useEffect(() => clientRef.current?.subscribeCodeHistory(scope => {
     if (scope.repoId && !scope.workerId && scope.mode === 'in-place')
-      void refreshMainHistory(scope.repoId).catch(() => {});
+      void refreshMainHistory(scope.repoId, undefined, true).catch(() => {});
   }), [status, refreshMainHistory]);
 
-  const prepareMainCheckout = React.useCallback(async (repoId: string) => {
+  const prepareMainCheckout = React.useCallback(async (repoId: string, canContinue: () => boolean = () => true) => {
+    if (!canContinue()) return;
     if (modeFor(repoId) === 'in-place') return refreshMainHistory(repoId);
     const messages = sessionsRef.current[repoId] ?? [];
     if (messages.some((m) => ['sending', 'queued', 'streaming', 'interrupted'].includes(m.state ?? '')))
@@ -1608,9 +1625,11 @@ function useLucidAskState() {
     const resume = sessionIdsRef.current[repoId];
     if (resume || messages.length) {
       const client = clientRef.current;
+      const paired = client?.codeDeliveryScope().computer;
       if (!client) throw new Error('Reconnect to preserve this workspace conversation.');
       await client.workspaces({ action: 'import', repoId, title: 'Previous workspace',
         legacy: { messages: messages.map((m) => ({ ...m })), resume, sessionCheckout: true } });
+      if (client !== clientRef.current || client.codeDeliveryScope().computer !== paired || !canContinue()) return;
       forgetThread(repoId);
       const notice: AskMessage = {
         id: `n-${nextStamp()}`, role: 'notice',
@@ -1628,15 +1647,20 @@ function useLucidAskState() {
     if (mainClearing.current.has(repoId)) return { state: 'waiting', note: 'Clearing the conversation…' };
     if (repos.find((r) => r.id === repoId)?.allowInPlace === false)
       return { state: 'failed', note: 'This computer only allows work in worktrees.' };
-    await prepareMainCheckout(repoId);
+    const client = clientRef.current;
+    if (!client) return { state: 'waiting' };
+    const current = savedCodeScope(item, client);
+    if (!current()) return { state: 'waiting' };
+    await prepareMainCheckout(repoId, current);
+    if (!current()) return { state: 'waiting' };
     const checkout = checkoutContextsRef.current[repoId];
     const replyProblem = codeReplyProblem(item.codeReply, accountId && checkout && checkout.computerId === item.computerId
       ? { account: accountId, computer: item.computerId, repoId, revision: checkout.revision } : undefined,
       item.text, true);
     if (replyProblem) return { state: 'failed', note: replyProblem };
-    const images = await uploadSaved(item);
+    const images = item.sent?.wire ? item.images : await uploadSaved(item);
     const latest = useOutboxStore.getState().items.find((saved) => saved.id === item.id);
-    if (!latest || !clientRef.current) return { state: 'waiting' };
+    if (!latest || !current() || checkoutContextsRef.current[repoId]?.revision !== checkout?.revision) return { state: 'waiting' };
     // Preparing leaves this repository in Main checkout, which this render's `modeFor` predates.
     return new Promise((settle) =>
       dispatchCode(repoId, latest.text, latest.branch, images, { item: latest, settle, mode: 'in-place' }));
@@ -1655,6 +1679,7 @@ function useLucidAskState() {
     () => ({
       sessions,
       checkoutContexts,
+      mainPages,
       sessionIds,
       status,
       closeCode,
@@ -1703,6 +1728,7 @@ function useLucidAskState() {
     [
       sessions,
       checkoutContexts,
+      mainPages,
       sessionIds,
       status,
       closeCode,

@@ -1,3 +1,5 @@
+import { isOrdinaryCodeTraceRequest } from '@lucidity/shared';
+import { daemonCodeTrace } from '../codeTurnTrace.js';
 import { SUMMARY_GUIDANCE, isSummaryMetadataEvent } from './workspaceOverview.js';
 import { WORKTREE_TITLE_GUIDANCE, isTitleSuggestionEvent } from './workspaceTitle.js';
 import { publishTurnIds, scopeCodingMcpConfig } from '../mcp/config.js';
@@ -278,6 +280,12 @@ export async function runCodeTurn(
   const sendWorkflow = !command && (!deps.workflowSessions || (knownWorkflow !== workflow.hash && knownWorkflow !== withDelegation.hash));
   const turnSessions = new Set<string>();
   let compacted = false;
+  const trace = daemonCodeTrace.enabled && isOrdinaryCodeTraceRequest({ ...req, kind: 'code', stream: true });
+  let providerAttempt: number | undefined;
+  const onProviderTiming: import('@lucidity/runtime').ExecutorRunInput['onProviderTiming'] = trace ? stage => {
+    if (stage === 'provider_setup_start') providerAttempt = daemonCodeTrace.next(req.id, stage);
+    else if (providerAttempt !== undefined) daemonCodeTrace.emit(req.id, stage, undefined, providerAttempt);
+  } : undefined;
   const execute = async () => {
   const runStream = executor.runStream!.bind(executor);
   const handle = async (ev: ExecutorStreamEvent): Promise<void> => {
@@ -286,6 +294,7 @@ export async function runCodeTurn(
     if (ev.type === 'session') {
       deps.send({ type: 'session', requestId: req.id, sessionId: ev.sessionId });
     } else if (ev.type === 'delta') {
+      if (trace && ev.text) daemonCodeTrace.first(req.id, 'provider_first_delta', undefined, providerAttempt);
       send({ type: 'delta', requestId: req.id, text: ev.text });
     } else if (ev.type === 'attachment') {
       await deps.onAttachment?.(ev.attachment);
@@ -384,6 +393,7 @@ export async function runCodeTurn(
       ...(command && !review ? { systemPrompt: CODING_WORKFLOW } : {}),
       requestId: req.id,
       onExecutionSettings: deps.onExecutionSettings,
+      onProviderTiming,
       onApproval: review || !deps.onApproval ? undefined : async (approval) => {
         observation?.approval(true);
         try { return await deps.onApproval!(approval); }
@@ -416,6 +426,7 @@ export async function runCodeTurn(
           !req.agentContinuationOf && req.senderKind !== 'agent' ? req.id : undefined,
       });
     checkWorkspace();
+    if (trace) daemonCodeTrace.first(req.id, 'provider_pipeline_start');
     for await (const event of run()) {
       if (isTitleSuggestionEvent(event) || isSummaryMetadataEvent(event)) continue;
       observation?.event(event);

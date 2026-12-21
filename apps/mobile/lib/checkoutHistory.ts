@@ -1,4 +1,4 @@
-import type { WorkspaceCommand, WorkspaceSnapshot } from '@lucidity/shared';
+import type { HistoryRetainedRange, WorkspaceCommand, WorkspaceSnapshot } from '@lucidity/shared';
 import type { AskMessage } from '@/hooks/useLucidAsk';
 import { workerHistory } from './workerHistory';
 
@@ -14,8 +14,8 @@ export function checkoutCacheMatches(snapshot: WorkspaceSnapshot, context: Check
     : snapshot.checkout?.revision === '0';
 }
 
-export function checkoutMessages(snapshot: WorkspaceSnapshot, cached: AskMessage[], context: CheckoutContext | undefined, computerId: string): AskMessage[] {
-  return workerHistory(snapshot, checkoutCacheMatches(snapshot, context, computerId) ? cached : [], computerId);
+export function checkoutMessages(snapshot: WorkspaceSnapshot, cached: AskMessage[], context: CheckoutContext | undefined, computerId: string, retained?: HistoryRetainedRange): AskMessage[] {
+  return workerHistory(snapshot, checkoutCacheMatches(snapshot, context, computerId) ? cached : [], computerId, retained);
 }
 
 export async function loadWorkspaceHistory(

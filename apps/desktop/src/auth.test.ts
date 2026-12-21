@@ -132,9 +132,11 @@ test('existing sign-ins refresh and cache profile photos without losing offline 
     const account = { id: f.accountId, name: 'Fixture', email: 'fixture@example.com', avatarUrl: 'https://img.clerk.com/photo' };
     f.profile(async () => Response.json(account));
     const reopened = f.make(); await reopened.load();
+    await reopened.refreshAccount();
     assert.equal(reopened.view.account?.avatarUrl, account.avatarUrl);
     f.profile(async () => { throw Error('Offline'); });
     const offline = f.make(); await offline.load();
+    await offline.refreshAccount();
     assert.equal(offline.view.status, 'signed-in');
     assert.equal(offline.view.account?.avatarUrl, account.avatarUrl);
     assert.equal(offline.view.error, undefined);

@@ -1,3 +1,5 @@
+import { isOrdinaryCodeTraceRequest } from '@lucidity/shared';
+import { daemonCodeTrace } from '../codeTurnTrace.js';
 import { AttachmentPeers } from '../attachments/peers.js';
 import { DEVICE_INSTALLATION_PROOF_HEADER, withSpokenReplyNudge } from '@lucidity/shared';
 import type { AccountUsageQuery, AccountUsageResult, ProviderAccountCommand, ProviderAccountsView } from '@lucidity/shared';
@@ -329,6 +331,7 @@ export async function dispatchRequest(
   raw: string,
   deps: DispatchDeps,
 ): Promise<void> {
+  const receivedAt = deps.recordAcceptance ? daemonCodeTrace.now() : undefined;
   let json: unknown;
   try {
     json = JSON.parse(raw);
@@ -354,6 +357,7 @@ export async function dispatchRequest(
     return;
   }
   const req = parsed.data;
+  if (receivedAt !== undefined && isOrdinaryCodeTraceRequest(req)) daemonCodeTrace.next(req.id, 'daemon_received', receivedAt);
   if (deps.recordAcceptance && req.kind === 'code' && req.scheduledTaskId) {
     deps.sendRaw({ type: 'error', requestId: req.id, message: 'Scheduled tasks must enter from the paired computer.' });
     return;
@@ -761,7 +765,7 @@ async function dispatchParsedRequest(req: HarnessRequest, deps: DispatchDeps): P
   // request's own id), so the phone routes frames back to the existing turn.
   if (req.kind === 'pull') {
     const { turnLogs, sendRaw } = deps;
-    const state = turnLogs.read(req.targetId);
+    const state = turnLogs.read(req.targetId, req.sinceSeq);
     if (!state.exists) {
       // Evicted (>24h) or never existed — tell the phone so it can settle + offer Resend.
       sendRaw({
@@ -773,12 +777,10 @@ async function dispatchParsedRequest(req: HarnessRequest, deps: DispatchDeps): P
     }
     // The phone is still waiting on a turn this computer already finished: its last frame was
     // lost on the way. Worth a line, it is the only trace on this side of that failure (#505).
-    if (state.terminated && state.frames.some((frame) => frame.seq > req.sinceSeq))
-      log(`pull for finished turn ${req.targetId}: phone had seq ${req.sinceSeq} of ${state.frames.length}`);
+    if (state.terminated && state.frames.length)
+      log(`pull for finished turn ${req.targetId}: phone had seq ${req.sinceSeq} of ${state.maxSeq}`);
     // Replay the gap verbatim (already logged; don't re-log).
-    for (const frame of state.frames) {
-      if (frame.seq > req.sinceSeq) sendRaw(frame);
-    }
+    for (const frame of state.frames) sendRaw(frame);
     if (!state.terminated) deps.turnQueue?.confirm(req.targetId);
     // A phone may already have every logged frame while the turn waits for its
     // decision. Reconfirm that live approval with a new sequence so reconnect
@@ -1440,7 +1442,13 @@ export function startRoomClient(opts: RoomClientOptions): RoomClientHandle {
         STREAM_EVENT_TYPES.has(rec.type) &&
         typeof rec.requestId === 'string'
       ) {
-        publishDurably(turnLogs, { ...rec, requestId: rec.requestId }, inFlight, (frame) => {
+        const requestId = rec.requestId;
+        publishDurably(turnLogs, { ...rec, requestId }, inFlight, (frame) => {
+          const saved = frame as Record<string, unknown>;
+          if (saved.type === 'delta' && typeof saved.text === 'string' && saved.text.length &&
+              daemonCodeTrace.count(requestId, 'provider_pipeline_start')) {
+            daemonCodeTrace.first(requestId, 'delta_committed');
+          }
           sendRaw(frame);
           codingActivity.receive(frame);
         });
@@ -1550,8 +1558,8 @@ export function startRoomClient(opts: RoomClientOptions): RoomClientHandle {
       recallService: opts.recallService,
       signal,
       codeHandler: codeHandler ? (request, context) => {
-        const worker = opts.workspaces?.list(request.repoId).find(w => w.workerId === request.workerId);
-        codingActivity.begin(request, worker?.title ?? (request.workerId ? `Worktree ${request.workerId.slice(0, 8)}` : 'Main'));
+        const title = opts.workspaces?.workerTitle(request.repoId, request.workerId);
+        codingActivity.begin(request, title ?? (request.workerId ? `Worktree ${request.workerId.slice(0, 8)}` : 'Main'));
         // Every connected UI continues the daemon's canonical conversation,
         // including clients that have no cached provider session handle.
         return codeHandler(opts.workspaces

@@ -9,6 +9,8 @@ import {
 } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+// @ts-expect-error Node 22 runtime API; the repository's Node type baseline is 20.
+import { DatabaseSync } from 'node:sqlite';
 import { TurnLogStore } from './turnLog.js';
 
 const rid = (n: number) =>
@@ -72,6 +74,31 @@ test('read of a turn with no log file → exists:false, nothing to replay', () =
       terminated: false,
     });
   } finally {
+    cleanup();
+  }
+});
+
+test('a suffix pull imports the complete old JSONL receipt and preserves its cursor', () => {
+  const { dir, store, cleanup } = tmpStore();
+  try {
+    const id = rid(12);
+    const frames = [
+      { seq: 1, type: 'accepted', requestId: id },
+      { seq: 3, type: 'delta', requestId: id, text: 'Recovered' },
+      { seq: 4, type: 'done', requestId: id, text: 'Recovered' },
+    ];
+    writeFileSync(join(dir, `${id}.jsonl`), frames.map(frame => JSON.stringify(frame)).join('\n'));
+    assert.deepEqual(store.read(id, 2), { exists: true, frames: frames.slice(1), maxSeq: 4, terminated: true });
+    assert.deepEqual(store.read(id, 4), { exists: true, frames: [], maxSeq: 4, terminated: true });
+    assert.deepEqual(store.read(id).frames, frames, 'import retains the prefix for an earlier cursor');
+    const db = new DatabaseSync(join(dir, 'runtime.sqlite'));
+    try {
+      db.prepare('UPDATE events SET frame=? WHERE run_id=? AND seq=1').run('not JSON', id);
+    } finally { db.close(); }
+    assert.deepEqual(store.read(id, 2).frames, frames.slice(1), 'already seen frames are never decoded');
+    assert.deepEqual(store.read(rid(13), 8), { exists: false, frames: [], maxSeq: 0, terminated: false });
+  } finally {
+    store.close();
     cleanup();
   }
 });

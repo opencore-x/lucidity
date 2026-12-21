@@ -5,9 +5,11 @@ import { uuidv7 } from 'uuidv7';
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { execFileSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
 import { createHash, generateKeyPairSync, sign } from 'node:crypto';
 import { RoomClient, RoomRequestError, RoomRequestTimeoutError, type RoomFrame } from '@lucidity/shared/room-client';
-import { HarnessRequestSchema, CodeRequestSchema, computerAvailability, type AiUsage, type ProviderHealth, type WorkspaceRun, type WorkspaceModelPreferences, type WorkerWorkspace, type WorkspaceSnapshot, type WorktreeOperation, type ShellCommand, WORKTREE_UNAVAILABLE_CODE } from '@lucidity/shared';
+import { CODE_TURN_TRACE_PREFIX, createCodeTurnTrace, type CodeTurnTraceRecord, HarnessRequestSchema, CodeRequestSchema, computerAvailability, type AiUsage, type ProviderHealth, type WorkspaceRun, type WorkspaceModelPreferences, type WorkerWorkspace, type WorkspaceSnapshot, type WorktreeOperation, type ShellCommand, WORKTREE_UNAVAILABLE_CODE } from '@lucidity/shared';
 import { workspaceAurora } from '../renderer/workspaceStatus';
 import { requestBatchMode } from '../renderer/batchMode';
 import { FileDeliveryStore, MemoryDeliveryStore, type DeliveryStore } from './deliveryStore.js';
@@ -312,12 +314,12 @@ async function fixture(navigation = false, imagePreviews = false, resume = 'cano
   });
   let ensureCapability: WorkbenchConnection['ensureCapability'];
   const clients: RoomClient[] = [], workbenches: RemoteWorkbench[] = [];
-  function desktop(account = 'owner', readLocal?: WorkbenchConnection['readLocal'], visible = () => true, store?: DeliveryStore) {
+  function desktop(account = 'owner', readLocal?: WorkbenchConnection['readLocal'], visible = () => true, store?: DeliveryStore, trace?: ReturnType<typeof createCodeTurnTrace>) {
     const events: HostEvent[] = [];
     let workReady = true;
     const client = new RoomClient({ url: `ws://127.0.0.1:${port}`, deviceId: uuidv7(), socket: (url) => new WebSocket(url), requestId: uuidv7, retryMs: 5 });
     const connection = { client, readLocal, get ensureCapability() { return ensureCapability; }, get view() { return { auth: 'signed-in' as const, workReady, account: { id: account, name: 'Fixture', email: 'fixture@example.com' }, connected: client.connected, presence: client.presence }; }, subscribe: client.subscribe.bind(client) };
-    const workbench = new RemoteWorkbench(connection, (event) => events.push(event), visible, { store, retryMs: 30 });
+    const workbench = new RemoteWorkbench(connection, (event) => events.push(event), visible, { store, retryMs: 30, trace });
     clients.push(client); workbenches.push(workbench); client.start();
     return { client, workbench, events, connection: connection as WorkbenchConnection, setAccount(value: string) { account = value; workbench.reconcile(); }, setWorkReady(value: boolean) { workReady = value; workbench.reconcile(); }, current: () => workbench.snapshot.workspaces[0]! };
   }
@@ -746,6 +748,8 @@ test('a failed route read keeps ordinary drafts local until automatic recovery',
     f.daemonOnline();
     await until(() => restricted().exclusiveAccount?.state === 'unavailable');
     assert.equal(restricted().canQueue, false);
+    assert.match(restricted().exclusiveAccountDisplay?.label ?? '', /\(unverified\)$/);
+    assert.equal(d.current().exclusiveAccountDisplay, undefined);
     assert.equal(d.current().exclusiveAccount, undefined);
     assert.equal(d.current().canQueue, true);
     assert.equal(d.current().canSend, false);
@@ -754,6 +758,7 @@ test('a failed route read keeps ordinary drafts local until automatic recovery',
     assert.equal(sent().length, 0);
     await until(() => sent().length === 1, 600);
     assert.equal(restricted().exclusiveAccount?.state, 'ready');
+    assert.equal(restricted().exclusiveAccountDisplay, undefined);
   } finally { await f.close(); }
 });
 
@@ -1037,6 +1042,48 @@ test('reconnecting history ignores late preloads and loads focus before starting
     assert.equal(d.workbench.snapshot.activeId, focusedId);
     assert.equal(d.events.some(event => event.type === 'hostError'), false);
   } finally { await f.close(); }
+});
+
+test('reconnect recovers an inactive observer prompt after its obsolete history read settles', async () => {
+  for (const oldReply of ['snapshot', 'error'] as const) {
+    const f = await fixture(true); preloadWorkers(f, 2);
+    try {
+      const d = f.desktop();
+      const workerId = preloadId(0), siblingId = preloadId(1);
+      const readsFor = (id: string) => historyRequests(f).filter(command => command.workerId === id);
+      await until(() => readsFor(siblingId).length === 1 && !(d.workbench as any).listing &&
+        (d.workbench as any).historyPreloads.size === 0);
+      const focusedId = d.workbench.snapshot.activeId;
+      const target = () => d.workbench.snapshot.workspaces.find(workspace => workspace.workerId === workerId)!;
+      const requestId = uuidv7();
+      const accepted = { type: 'accepted', requestId, seq: 1, scope: { kind: 'code', repoId: 'repo', workerId, mode: 'worktree' } };
+      const terminal = { type: 'done', requestId, seq: 2, text: 'Saved fixture reply' };
+      let releaseOld: ((error?: string) => void) | undefined;
+      f.onHistory((command, release) => {
+        if (command.workerId === workerId && !releaseOld) releaseOld = release;
+        else release();
+      });
+      f.turnFrame(accepted);
+      f.turnFrame(terminal);
+      await until(() => !!releaseOld);
+      assert.ok(target().messages.some(message => message.text === terminal.text && !message.live));
+      assert.equal(target().messages.some(message => message.id === `${requestId}:user`), false);
+      f.workerHistory.set(workerId, [{ requestId, prompt: 'Saved fixture prompt', frames: [accepted, terminal], terminated: true }]);
+
+      f.daemonOffline(); await until(() => !d.workbench.snapshot.workReady);
+      f.daemonOnline(); await until(() => readsFor(siblingId).length === 2);
+      assert.equal(readsFor(workerId).length, 2, 'the old read is still in flight while the sibling catches up');
+      releaseOld!(oldReply === 'error' ? 'Old daemon disconnected' : undefined);
+
+      await until(() => target().messages.some(message => message.id === `${requestId}:user` &&
+        message.text === 'Saved fixture prompt'));
+      assert.equal(readsFor(workerId).length, 3, 'one fresh read recovers the prompt after the old read settles');
+      assert.ok(target().messages.some(message => message.text === terminal.text && !message.live));
+      assert.equal(d.workbench.snapshot.activeId, focusedId);
+      assert.equal(f.requests.some(request => request.kind === 'code'), false);
+      assert.equal(d.events.some(event => event.type === 'hostError'), false);
+    } finally { await f.close(); }
+  }
 });
 
 test('reconnect refreshes previously loaded tabs even when an older refresh finishes late', async () => {
@@ -3117,11 +3164,34 @@ for (const lookupFails of [false, true]) test(`a saved send becomes actionable a
   } finally { await f.close(); await rm(directory, { recursive: true, force: true }); }
 });
 
+test('a failed Desktop outbox write leaves the draft with the caller and sends nothing', async () => {
+  const f = await fixture(true, false, 'canonical-phone-session', false, true);
+  const store = new MemoryDeliveryStore();
+  store.put = async () => { throw new Error('fixture disk failure'); };
+  try {
+    const desktop = f.desktop('owner', undefined, undefined, store);
+    await until(() => !!desktop.current() && !desktop.current().historyLoading);
+    desktop.client.takeControl();
+    await until(() => !!desktop.current().canSend);
+    await assert.rejects(desktop.workbench.call('send', {
+      workspaceId: desktop.current().id, text: 'Preserve the draft',
+    }), /draft is kept/);
+    assert.equal(f.requests.filter(request => request.kind === 'code').length, 0);
+    assert.equal(desktop.current().messages.some(message => message.text === 'Preserve the draft'), false);
+    assert.deepEqual(await store.list(JSON.stringify(['owner', 'host-one'])), []);
+  } finally { await f.close(); }
+});
+
 test('a lost acceptance is recovered after reopening without another send', async () => {
   const f = await fixture(true, false, 'canonical-phone-session', false, true);
   const store = new MemoryDeliveryStore();
+  const lines: string[] = [];
+  const write = (line: string) => lines.push(line);
+  let originalTick = 100, reopenedTick = 1000;
+  const originalTrace = createCodeTurnTrace('desktop', true, { write, now: () => originalTick++ });
+  const reopenedTrace = createCodeTurnTrace('desktop', true, { write, now: () => reopenedTick++ });
   try {
-    const d = f.desktop('owner', undefined, undefined, store);
+    const d = f.desktop('owner', undefined, undefined, store, originalTrace);
     await until(() => !!d.current() && !d.current().historyLoading);
     d.client.takeControl(); await until(() => !!d.current().canSend);
     f.holdAcceptance();
@@ -3133,23 +3203,53 @@ test('a lost acceptance is recovered after reopening without another send', asyn
     const before = f.requests.filter(r => r.kind === 'code').length;
     let releaseHistory: (() => void) | undefined;
     f.holdHistory(release => { releaseHistory = release; });
-    const reopened = f.desktop('owner', undefined, undefined, store);
+    const reopened = f.desktop('owner', undefined, undefined, store, reopenedTrace);
     await until(() => !!releaseHistory && f.requests.some(request => request.kind === 'workspaces' &&
       (request.command as { action?: string; requestId?: string }).action === 'delivery-status' &&
       (request.command as { requestId?: string }).requestId === sent.id && !reopened.current()?.messages.some(message => message.delivery)));
     assert.deepEqual(await store.list(JSON.stringify(['owner', 'host-one'])), [], 'the receipt clears the outbox with history still held');
     releaseHistory!();
     await until(() => reopened.current()?.hasActiveTurn === true);
+    const unrelated = uuidv7();
+    f.accept({ id: unrelated, prompt: 'Started on another device' });
+    f.append(unrelated, { type: 'delta', text: 'Unrelated reply' });
+    f.append(String(sent.id), { type: 'delta', text: 'Recovered reply' });
+    f.append(String(sent.id), { type: 'delta', text: ' continues' });
+    await until(() => reopened.current().messages.some(m => m.text === 'Recovered reply continues') &&
+      reopened.current().messages.some(m => m.text === 'Unrelated reply'));
     assert.equal(f.requests.filter(r => r.kind === 'code').length, before);
     assert.equal(reopened.current().messages.some(m => m.delivery), false);
+
+    const records = lines.map(line => JSON.parse(line.slice(CODE_TURN_TRACE_PREFIX.length)) as CodeTurnTraceRecord);
+    assert.ok(records.every(row => row.requestId === sent.id));
+    const attempt = records.find(row => row.stage === 'transport_attempt')!;
+    const accepted = records.find(row => row.stage === 'acceptance_observed')!;
+    const deltas = records.filter(row => row.stage === 'desktop_first_delta');
+    assert.ok(attempt && accepted);
+    assert.notEqual(attempt.process, accepted.process);
+    assert.equal(records.filter(row => row.stage === 'transport_attempt').length, 1);
+    assert.equal(records.find(row => row.stage === 'delivery_status_accepted')?.process, accepted.process);
+    assert.deepEqual(deltas.map(row => row.process), [accepted.process]);
+
+    const summaryScript = fileURLToPath(new URL('../../../scripts/summarize-code-turn-trace.mjs', import.meta.url));
+    const report = JSON.parse(execFileSync(process.execPath, ['--experimental-strip-types', summaryScript], {
+      input: lines.join('\n'), encoding: 'utf8', stdio: ['pipe', 'pipe', 'pipe'],
+    }));
+    assert.deepEqual(report.milliseconds['first transport attempt to observed acceptance'], { n: 0, p50: null, p95: null });
+    const localDeltaMs = deltas[0]!.monotonicMs - accepted.monotonicMs;
+    assert.deepEqual(report.milliseconds['observed acceptance to first streamed delta'],
+      { n: 1, p50: localDeltaMs, p95: localDeltaMs });
   } finally { await f.close(); }
 });
 
 test('a send the computer has not confirmed waits through failed receipt checks and offline periods before going out again', async () => {
   const f = await fixture(true, false, 'canonical-phone-session', false, true);
   const codeSends = () => f.requests.filter(r => r.kind === 'code');
+  const lines: string[] = [];
+  let tick = 0;
+  const trace = createCodeTurnTrace('desktop', true, { write: line => lines.push(line), now: () => tick++ });
   try {
-    const d = f.desktop(); await until(() => !!d.current() && !d.current().historyLoading);
+    const d = f.desktop('owner', undefined, undefined, undefined, trace); await until(() => !!d.current() && !d.current().historyLoading);
     d.client.takeControl(); await until(() => !!d.current().canSend);
     f.holdAcceptance();
     await d.workbench.call('send', { workspaceId: d.current().id, text: 'Keep this message safe' });
@@ -3167,6 +3267,17 @@ test('a send the computer has not confirmed waits through failed receipt checks 
     f.resumeAcceptance();
     await until(() => !d.current().messages.some(m => m.delivery));
     assert.equal(new Set(codeSends().map(r => r.id)).size, 1);
+    const id = codeSends()[0]!.id;
+    assert.ok(lines.every(line => !line.includes('Keep this message safe')));
+    const records = lines.map(line => JSON.parse(line.slice(CODE_TURN_TRACE_PREFIX.length)) as CodeTurnTraceRecord);
+    assert.ok(records.every(row => row.requestId === id));
+    assert.deepEqual(records.slice(0, 5).map(row => row.stage), [
+      'submit_received', 'outbox_save_start', 'outbox_saved', 'transport_attempt', 'socket_write',
+    ]);
+    const attempts = records.filter(row => row.stage === 'transport_attempt');
+    assert.deepEqual(attempts.map(row => row.attempt), attempts.map((_, i) => i + 1));
+    assert.equal(attempts.length, codeSends().length);
+    assert.equal(records.filter(row => row.stage === 'acceptance_observed').length, 1);
   } finally { await f.close(); }
 });
 

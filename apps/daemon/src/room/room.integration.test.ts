@@ -746,7 +746,7 @@ test(
       },
     };
 
-    // Every frame for rid(1) — the 4 live ones, then the 4 the pull replays under the same id.
+    // The original live frames, a full pull and one suffix under the same ID.
     const frames: Record<string, unknown>[] = [];
     wss.on('connection', (ws: WebSocket) => {
       ws.on('message', (data) => {
@@ -764,6 +764,9 @@ test(
             }),
           );
         }
+        if (msg.type === 'done' && frames.length === 8) {
+          ws.send(JSON.stringify({ id: rid(3), kind: 'pull', targetId: rid(1), sinceSeq: 3 }));
+        }
       });
       ws.send(
         JSON.stringify({ id: rid(1), kind: 'ask', prompt: 'hi', stream: true }),
@@ -779,14 +782,14 @@ test(
       turnLogs: store,
     });
     try {
-      // Wait for the 4 live frames plus the 4 replayed ones.
+      // Wait for live delivery, full replay and the terminal-only suffix.
       await new Promise<void>((resolve, reject) => {
         const t = setTimeout(
           () => reject(new Error('timeout waiting for stream + replay')),
           4000,
         );
         const iv = setInterval(() => {
-          if (frames.length >= 8) {
+          if (frames.length >= 9) {
             clearInterval(iv);
             clearTimeout(t);
             resolve();
@@ -811,6 +814,7 @@ test(
         first4,
         'a pull replays the logged frames verbatim, same seqs',
       );
+      assert.deepEqual(frames.slice(8), first4.slice(3));
     } finally {
       client.stop();
       wss.close();

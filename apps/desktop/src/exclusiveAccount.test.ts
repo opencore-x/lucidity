@@ -75,7 +75,9 @@ test('only the same verified ordinary conversation can buffer a draft during rev
   assert.equal(routes.canSaveOrdinary(worker), true);
   assert.equal(routes.canSaveOrdinary({ ...worker, session: 'changed' }), false);
   assert.equal(routes.canSaveOrdinary(main), false);
-  assert.deepEqual(routes.get(main), { state: 'unavailable', id: 'current', label: 'Research' });
+  assert.deepEqual(routes.get(main), { state: 'unavailable' });
+  assert.deepEqual(routes.displayWhileChecking(main, true), { id: 'current', label: 'Research (unverified)' });
+  assert.equal(routes.displayWhileChecking(worker, true), undefined);
   assert.equal(routes.get(worker)?.state, 'unavailable');
   await routes.refresh([main, worker], list, 'poll');
   assert.equal(routes.needsRetry, false);
@@ -94,6 +96,57 @@ test('a previous session or a late list reply cannot overwrite a newer conflict'
   await pending;
   assert.equal(routes.get(changed)?.state, 'conflict');
   assert.equal(routes.get(main)?.state, 'checking');
+});
+
+test('the display label survives reconnects without authorizing an old or out-of-scope route', async () => {
+  const routes = new AccountRoutes();
+  await routes.refresh([main], async () => view(exclusive), 'reset');
+  for (let cycle = 0; cycle < 20; cycle++) {
+    routes.disconnect();
+    assert.equal(routes.displayWhileChecking(main, false)?.label, 'Research (last verified)');
+    let release!: (data: View) => void;
+    const pending = routes.refresh([main], () => new Promise(resolve => { release = resolve; }), 'reconnect');
+    assert.equal(routes.displayWhileChecking(main, true)?.label, 'Research (checking)');
+    assert.deepEqual(routes.get(main), { state: 'checking' });
+    assert.equal(routes.canSaveOrdinary(main), false);
+    for (const target of [{ ...main, revision: 'new' }, { ...main, repoId: 'other' }, { ...main, session: 'other' }])
+      assert.equal(routes.displayWhileChecking(target, true), undefined);
+    release(view(exclusive));
+    await pending;
+    assert.equal(routes.displayWhileChecking(main, true), undefined);
+    assert.equal(routes.get(main)?.state, 'ready');
+  }
+  await routes.refresh([main], async () => { throw Error('Unavailable after reconnect'); }, 'reconnect');
+  assert.equal(routes.displayWhileChecking(main, true)?.label, 'Research (unverified)');
+  assert.deepEqual(routes.get(main), { state: 'unavailable' });
+  await routes.refresh([main], async () => view({ ...exclusive, state: 'ordinary', accountId: undefined }), 'reset');
+  assert.equal(routes.displayWhileChecking(main, false), undefined);
+});
+
+test('offline and checking labels retain failures without claiming prior verification', async () => {
+  const signedOut = view(exclusive);
+  signedOut.accounts[1]!.status = 'sign-in-needed';
+  const unverified = view(exclusive);
+  unverified.accounts[1]!.status = 'unknown';
+  const missingAccount = { ...view(exclusive), accounts: [] };
+  for (const [response, label, state] of [
+    [view({ ...exclusive, state: 'conflict' }), 'Research (account conflict)', 'conflict'],
+    [view({ ...exclusive, state: 'conflict', accountId: undefined }), 'Account conflict', 'conflict'],
+    [signedOut, 'Research (sign-in required)', 'signed-out'],
+    [unverified, 'Research (unverified)', 'unverified'],
+    [missingAccount, 'Account verification required', 'unverified'],
+  ] as const) {
+    const routes = new AccountRoutes();
+    await routes.refresh([main], async () => response, 'reset');
+    assert.equal(routes.get(main)?.state, state);
+    routes.disconnect();
+    assert.equal(routes.displayWhileChecking(main, false)?.label, label);
+    const pending = routes.refresh([main], async () => response, 'reconnect');
+    assert.deepEqual(routes.get(main), { state: 'checking' });
+    assert.equal(routes.displayWhileChecking(main, true)?.label, label);
+    assert.equal(routes.displayWhileChecking({ ...main, revision: '9' }, false), undefined);
+    await pending;
+  }
 });
 
 test('mask email labels, use Personal for the default and keep pin conflicts ahead of sign-in prompts', async () => {

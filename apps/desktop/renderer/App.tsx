@@ -19,6 +19,7 @@ import { DeviceNotifications } from './DeviceNotifications';
 import { ProviderErrorDetails } from './ProviderErrorDetails';
 import { SettingsPage } from './SettingsPage';
 import { MessageMarkdown } from './MessageMarkdown';
+import { rendererCodeTrace, tracedReplyRequestId } from './codeTurnTrace';
 import { PastedMessage } from './PastedMessage';
 import { ExpandableMessage } from './ExpandableMessage';
 import { INLINE_TEXT_LIMIT, LONG_MESSAGE, pastedTextFile, isPastedTextName } from './pastedText';
@@ -935,6 +936,7 @@ export function App({ accountId, computerId, connection, active = true, modeSwit
     }
   }
   async function send(steer = false) {
+    const submittedAt = rendererCodeTrace.now();
     if (!wsId || busy || sending.current || changingOrchestration === wsId || editingQueue.current === wsId || preparing.current.has(wsId) || !canCompose) return;
     const id = wsId;
     const draft = ui.drafts[id] || '';
@@ -998,7 +1000,11 @@ export function App({ accountId, computerId, connection, active = true, modeSwit
         uploadedFiles,
         images: attachedImages.map(({ name, mediaType, dataBase64 }) => ({ name, mediaType, dataBase64 })) };
       // A computer that is away has no turn to steer.
-      return steer && !tag && ws.canSend ? api.request('steer', { ...input, queueIfUnavailable: !ws.exclusiveAccount }) : api.request('send', input);
+      if (steer && !tag && ws.canSend) return api.request('steer', { ...input, queueIfUnavailable: !ws.exclusiveAccount });
+      const result = await api.request('send', input);
+      if (submittedAt !== undefined && result.tracedRequestId)
+        rendererCodeTrace.first(result.tracedRequestId, 'submit', submittedAt);
+      return result;
     });
     if (state) {
       setSnapshot(state);
@@ -1562,7 +1568,9 @@ export function App({ accountId, computerId, connection, active = true, modeSwit
                           message.role === 'user' || message.agentHandoff ? <ExpandableMessage text={message.text || ''}>
                             <MessageMarkdown text={message.text || ''} humanPrompt={message.role === 'user' && !message.agentHandoff && !message.agentReport}
                               workspacePath={ws.path} onOpenFile={openMessageFile} onError={setError} />
-                          </ExpandableMessage> : <MessageMarkdown text={message.agentReport?.body ?? message.text} live={message.live && message.role === 'assistant' && active && content === 'conversation'} workspacePath={ws.path} onOpenFile={openMessageFile} onError={setError} />
+                          </ExpandableMessage> : <MessageMarkdown text={message.agentReport?.body ?? message.text} live={message.live && message.role === 'assistant' && active && content === 'conversation'}
+                            traceRequestId={message.role === 'assistant' && !message.agentReport && active && content === 'conversation'
+                              ? tracedReplyRequestId(message.id) : undefined} workspacePath={ws.path} onOpenFile={openMessageFile} onError={setError} />
                         ) : !message.images?.length && !message.attachments?.length && !message.decisions?.length && !message.live && !message.tools?.length ? (
                           <span className="thinking">
                             {message.stopped ? 'Stopped.' : 'No response received.'}

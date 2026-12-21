@@ -46,6 +46,8 @@ export interface ExecutorRunInput extends ExecutionGuards {
   accountId?: string;
   /** Durable execution receipt. Report only observed provider fields as runtime-confirmed. */
   onExecutionSettings?: (report: ExecutionSettingsReport) => void;
+  /** Local adapter boundaries for opt-in turn timing. Dispatch is the provider handoff. */
+  onProviderTiming?: (stage: 'provider_setup_start' | 'provider_ready' | 'inference_dispatch') => void;
   /** A caller coordinating its own fallback disables the router's additional attempt. */
   automaticFallback?: boolean;
   /** Lucidity request identity, used for live controls; unrelated to provider session IDs. */

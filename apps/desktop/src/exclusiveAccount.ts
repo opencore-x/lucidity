@@ -5,6 +5,10 @@ export interface ExclusiveAccount {
   id?: string;
   label?: string;
 }
+export interface ExclusiveAccountDisplay {
+  id?: string;
+  label: string;
+}
 
 type Scope = { repoId: string; workerId?: string };
 type Route = Scope & {
@@ -50,18 +54,29 @@ export class AccountRoutes {
   private paused?: 'checking' | 'reconnecting' | 'unavailable' | 'retrying';
 
   get(target: RouteTarget): ExclusiveAccount | undefined {
-    const reading = this.routes?.get(target.id);
-    const current = reading && matches(reading.target, target) ? reading : undefined;
-    if (this.paused === 'checking' || this.paused === 'unavailable') return { state: this.paused };
-    if (!this.paused && !this.routes) return;
-    if (!this.paused && current && !current.stale) return current.account;
-    // Retain a matching label during a refresh, never its permission to send.
-    const previous = current?.account;
-    return { ...(previous?.id && { id: previous.id, label: previous.label }),
-      state: this.paused === 'retrying' ? 'unavailable' : 'checking' };
+    if (this.paused) return { state: this.needsRetry ? 'unavailable' : 'checking' };
+    if (!this.routes) return;
+    const reading = this.routes.get(target.id);
+    return reading && !reading.stale && matches(reading.target, target) ? reading.account : { state: 'checking' };
   }
 
   get needsRetry() { return this.paused === 'retrying' || this.paused === 'unavailable'; }
+
+  displayWhileChecking(target: RouteTarget, ready: boolean): ExclusiveAccountDisplay | undefined {
+    const previous = this.routes?.get(target.id);
+    const account = previous?.account;
+    if (!previous || !account || !matches(previous.target, target) ||
+        (ready && !this.paused && !previous.stale)) return;
+    if (account.state === 'conflict') return account.label
+      ? { id: account.id, label: `${account.label} (account conflict)` } : { label: 'Account conflict' };
+    if (account.state === 'unverified') return account.label
+      ? { id: account.id, label: `${account.label} (unverified)` } : { label: 'Account verification required' };
+    if (!account.id || !account.label) return;
+    if (account.state === 'signed-out') return { id: account.id, label: `${account.label} (sign-in required)` };
+    if (account.state !== 'ready') return;
+    const status = !ready ? 'last verified' : this.needsRetry ? 'unverified' : 'checking';
+    return { id: account.id, label: `${account.label} (${status})` };
+  }
 
   // Previously ordinary conversations may still save locally. Dispatch always
   // uses get(), including when a rule or the repository changed while away.

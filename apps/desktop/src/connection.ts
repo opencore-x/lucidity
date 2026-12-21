@@ -90,7 +90,10 @@ export class DesktopConnection {
     this.installationProof = loadOrCreateDeviceProof(join(this.options.directory, 'desktop-installation-proof'));
     this.profile = await loadDeviceProfile(this.options.directory);
     this.localComputerId = await this.local.computerId();
-    try { await this.auth.load(); }
+    try {
+      await this.auth.load();
+      void this.auth.refreshAccount();
+    }
     catch { this.publish(); }
   }
   async signIn(): Promise<ConnectionView> { await this.auth.begin(); return this.view; }
