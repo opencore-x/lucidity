@@ -10,6 +10,8 @@ import type { TurnFrame, TurnState } from './turnLog.js';
 import { RecallIndex } from './recall/index.js';
 
 const terminalTypes = new Set(['done', 'error', 'cancelled']);
+// Older ledgers can contain torn frames. A malformed frame has no session to resume.
+const sessionEvent = "CASE WHEN json_valid(frame) THEN json_type(frame, '$.sessionId') = 'text' ELSE 0 END";
 
 function canonical(value: unknown): string {
   if (Array.isArray(value)) return `[${value.map(canonical).join(',')}]`;
@@ -72,6 +74,7 @@ export class RuntimeStore {
         run_id TEXT NOT NULL, seq INTEGER NOT NULL, frame TEXT NOT NULL,
         PRIMARY KEY(run_id, seq)
       );
+      CREATE INDEX IF NOT EXISTS events_session_lookup ON events(run_id, seq) WHERE ${sessionEvent};
       CREATE TABLE IF NOT EXISTS records (
         bucket TEXT NOT NULL, id TEXT NOT NULL, value TEXT NOT NULL,
         PRIMARY KEY(bucket, id)
@@ -342,13 +345,12 @@ export class RuntimeStore {
       : this.db.prepare('SELECT id,command FROM runs WHERE conversation=? AND command IS NOT NULL ORDER BY rowid').all(conversation);
     return rows.map((row) => ({ request: JSON.parse(row.command), state: this.read(row.id) }));
   }
-  /** Must stop at the first match: a long conversation holds hundreds of thousands of events,
-   * and this runs once per worktree whenever agents or devices list them. CROSS JOIN keeps
-   * runs as the outer loop so both indexes are walked backwards instead of sorted. */
+  /** Walk runs in admission order backwards. Probe only session-bearing events
+   * in each run, including the case where the entire conversation has none. */
   latestSession(conversation: string, after?: string): string | undefined {
     return this.db.prepare(`SELECT json_extract(events.frame, '$.sessionId') AS session
-      FROM runs CROSS JOIN events ON events.run_id=runs.id WHERE runs.conversation=?
-      AND json_type(events.frame, '$.sessionId')='text'
+      FROM runs CROSS JOIN events INDEXED BY events_session_lookup ON events.run_id=runs.id
+      WHERE runs.conversation=? AND ${sessionEvent}
       AND runs.rowid > COALESCE((SELECT rowid FROM runs WHERE id=?), 0)
       ORDER BY runs.rowid DESC, events.seq DESC LIMIT 1`).get(conversation, after ?? '')?.session;
   }
