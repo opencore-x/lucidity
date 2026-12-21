@@ -263,7 +263,6 @@ function useLucidAskState() {
   checkoutContextsRef.current = checkoutContexts;
   const mainLoads = React.useRef(new HistoryReads());
   const [mainPages] = React.useState(() => new HistoryPages());
-  const mainReadTokens = React.useRef(new Map<string, symbol>());
   const mainVersions = React.useRef(new Map<string, number>());
   const mainClearing = React.useRef(new Set<string>());
   // The Code tab's current repo (null = show the repo wheel). The Lucid pod is always
@@ -1561,15 +1560,15 @@ function useLucidAskState() {
     };
     return mainLoads.current.run(key, async () => {
       if (!inScope()) return;
-      const token = Symbol();
-      mainReadTokens.current.set(key, token);
-      const active = () => inScope() && mainReadTokens.current.get(key) === token;
       const command = { action: 'history' as const, checkout: true, repoId, open: true };
       const cached = initialCache ?? sessionsRef.current[repoId] ?? [];
-      const head = await readCheckoutHead({ command, fetch: command => client.workspaces(command), active,
+      const head = await readCheckoutHead({ command, fetch: command => client.workspaces(command), active: inScope,
         canImport: () => client.availability('workspaces').canSend, computerId,
         context: checkoutContextsRef.current[repoId], cached, resume: sessionIdsRef.current[repoId],
         preserve: async context => {
+          if (!inScope()) return;
+          // A page captured before migration must never restore the old import intent.
+          mainPages.clear(key);
           checkoutContextsRef.current = { ...checkoutContextsRef.current, [repoId]: context };
           setCheckoutContexts(checkoutContextsRef.current);
           await persistRef.current(checkoutContextsRef.current);
@@ -1578,13 +1577,13 @@ function useLucidAskState() {
             throw new Error('Could not preserve the pending history import. Your local history is kept.');
         },
       });
-      if (!head || !active()) return;
+      if (!head || !inScope()) return;
       const { snapshot } = head;
       mainPages.update(key, snapshot, async command => {
         if (!client.availability('checkout-history', undefined, true).canSend) throw new Error('Computer unavailable');
         return client.workspaces(command);
       }, command, (page, retained) => {
-        if (!active()) return false;
+        if (!inScope()) return false;
         const pageContext = checkoutContextsRef.current[repoId];
         const messages = checkoutMessages(page, sessionsRef.current[repoId] ?? cached, pageContext, computerId, retained);
         const resume = pendingSwitch(messages) ? undefined : page.checkout?.resume;
@@ -1601,7 +1600,7 @@ function useLucidAskState() {
         if (resume) ids[repoId] = resume; else delete ids[repoId];
         sessionIdsRef.current = ids;
         setSessionIds(ids);
-      }, active);
+      }, inScope);
     }, invalidated);
   }, [accountId, mainPages]);
   React.useEffect(() => () => mainPages.clear(), [mainPages]);

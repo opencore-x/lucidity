@@ -36,7 +36,6 @@ function fixture() {
     } };
   const refs: any = {
     clientRef: { current: client }, mainLoads: { current: new HistoryReads() }, mainPages: new HistoryPages(),
-    mainReadTokens: { current: new Map() },
     mainClearing: { current: new Set() }, mainVersions: { current: new Map() }, checkoutContextsRef: { current: {} },
     sessionsRef: { current: { repo: [{ id: 'legacy', role: 'lucid', text: 'Old answer' }] } },
     sessionIdsRef: { current: { repo: 'original-session' } },
@@ -127,4 +126,62 @@ test('cold Main opens a 1,000-turn transcript with one head read, even during co
   assert.deepEqual(f.commands.map(command => command.before), [undefined, '990']);
   assert.equal(f.refs.sessionsRef.current.repo.length, 40);
   assert.equal(f.refs.sessionsRef.current.repo[0].text, 'Turn 980');
+});
+
+
+function historyPage(start: number, length: number, nextBefore?: string, revision = '0') {
+  return { workers: [], checkout: { repoId: 'repo', revision }, nextBefore,
+    runs: Array.from({ length }, (_, offset) => ({ requestId: String(start + offset), prompt: `Turn ${start + offset}`, terminated: true,
+      frames: [{ seq: 1, type: 'done', text: `Reply ${start + offset}` }] })) };
+}
+
+test('a Main older page survives a same-revision head refresh and a failed head refresh leaves its cursor usable', async () => {
+  const f = fixture();
+  f.refs.sessionsRef.current = {};
+  f.refs.sessionIdsRef.current = {};
+  const head = historyPage(30, 10, '30');
+  let failure = false, finish!: (result: ReturnType<typeof historyPage>) => void;
+  f.client.workspaces = async command => {
+    f.commands.push(command);
+    if (command.before === '30') return new Promise(resolve => { finish = resolve; });
+    if (command.before === '20') return historyPage(10, 10);
+    if (failure) throw new Error('Head unavailable');
+    return head;
+  };
+  await f.refresh('repo');
+  const older = f.older();
+  await new Promise(resolve => setImmediate(resolve));
+  await f.refresh('repo');
+  finish(historyPage(20, 10, '20'));
+  await older;
+  assert.equal(f.refs.sessionsRef.current.repo[0].text, 'Turn 20');
+  failure = true;
+  await assert.rejects(f.refresh('repo'), /Head unavailable/);
+  await f.older();
+  assert.deepEqual(f.commands.map(command => command.before), [undefined, '30', undefined, undefined, '20']);
+  assert.equal(f.refs.sessionsRef.current.repo[0].text, 'Turn 10');
+});
+
+test('late Main pages cannot repopulate a new revision or publish after switching computers', async () => {
+  const f = fixture();
+  f.refs.sessionsRef.current = {};
+  f.refs.sessionIdsRef.current = {};
+  const waiting: Array<(result: ReturnType<typeof historyPage>) => void> = [];
+  let head = historyPage(30, 10, '30');
+  f.client.workspaces = async command => command.before ? new Promise(resolve => waiting.push(resolve)) : head;
+  await f.refresh('repo');
+  const older = f.older();
+  await new Promise(resolve => setImmediate(resolve));
+  head = historyPage(50, 10, '50', '1');
+  await f.refresh('repo');
+  waiting.shift()!(historyPage(20, 10));
+  await older;
+  assert.equal(f.refs.sessionsRef.current.repo[0].text, 'Turn 50');
+
+  const switched = f.older();
+  await new Promise(resolve => setImmediate(resolve));
+  f.changeComputer();
+  waiting.shift()!(historyPage(40, 10, undefined, '1'));
+  await switched;
+  assert.equal(f.refs.sessionsRef.current.repo[0].text, 'Turn 50');
 });
