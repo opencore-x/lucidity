@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { createStore } from 'zustand/vanilla';
-import { OutboxRunner, type OutboxItem } from './outbox';
+import { OutboxRunner, type OutboxEdit, type OutboxItem } from './outbox';
 import { fileOutbox, storedOutbox } from './outboxStorage';
 import { makeMobileCodeRequest } from './roomClient';
 
@@ -9,6 +9,7 @@ const draft: OutboxItem = {
   id: '01900000-0000-7000-8000-000000000081', computerId: 'computer', key: 'code:repo',
   text: 'Keep this draft', createdAt: 0,
 };
+const recovery: OutboxEdit = { ...draft, key: 'queued-code-edit', editDraftKey: draft.key };
 
 test('an interrupted outbox replacement recovers the prior committed copy', async () => {
   const files = new Map([['fixture.tmp', JSON.stringify([draft])]]);
@@ -128,7 +129,8 @@ test('a failed withdrawal never hands an editable copy alongside the live queued
   release();
   await edited;
   assert.deepEqual(store.getState().items, []);
-  assert.deepEqual(copies, [draft]);
+  assert.deepEqual(copies, [recovery]);
+  assert.deepEqual(store.getState().edits, [recovery]);
 });
 
 test('an edit queued behind a frozen send cannot withdraw the attempted item', async () => {
@@ -162,10 +164,11 @@ test('a committed withdrawal after an account switch returns only the original s
   await Promise.resolve();
   const switched = store.getState().activate('second');
   release();
-  assert.deepEqual(await edited, draft);
+  assert.deepEqual(await edited, recovery);
   await switched;
   assert.equal(store.getState().account, 'second');
   assert.deepEqual(store.getState().items, []);
-  assert.deepEqual(disk.get('first'), []);
+  assert.deepEqual(store.getState().edits, []);
+  assert.deepEqual(disk.get('first'), [recovery]);
   assert.equal(disk.has('second'), false);
 });

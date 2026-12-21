@@ -39,6 +39,16 @@ export interface OutboxItem {
   failed?: boolean;
 }
 
+/** A withdrawn item lives in the outbox file until its editable copy is durable. */
+export interface OutboxEdit extends OutboxItem {
+  key: 'queued-code-edit';
+  editDraftKey: string;
+}
+
+export function isOutboxEdit(item: OutboxItem): item is OutboxEdit {
+  return item.key === 'queued-code-edit' && 'editDraftKey' in item;
+}
+
 export type Attempt =
   | { state: 'accepted' }
   | { state: 'waiting'; note?: string }
