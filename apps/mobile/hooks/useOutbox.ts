@@ -127,10 +127,13 @@ export function dispatchSavedCode(input: {
       client.forget(item.id);
       client.sendCodeRequest(wire, tracked);
     },
-    recover: () => {
+    recover: wire => {
       client.forget(item.id);
       tracked.onAccepted?.();
-      client.pull(item.id, 0, tracked, true);
+      client.pull(item.id, 0, tracked, {
+        computerId: item.computerId, repoId: wire.repoId, workerId: wire.workerId,
+        mode: wire.mode === 'in-place' ? 'in-place' : 'worktree', current,
+      });
     },
   }).catch(error => update({
     state: error instanceof OutboxRejected ? 'failed' : 'waiting',

@@ -10,7 +10,7 @@ export async function recoverOrSendCode(item: OutboxItem, request: CodeRequest, 
   save(request: CodeRequest): Promise<void>;
   receipt(request: CodeRequest): Promise<WorkspaceSnapshot['delivery']>;
   send(request: CodeRequest): void;
-  recover(): void;
+  recover(request: CodeRequest): void;
 }) {
   host.assertCurrent();
   const wire = CodeRequestSchema.parse(item.sent?.wire ?? request);
@@ -19,7 +19,7 @@ export async function recoverOrSendCode(item: OutboxItem, request: CodeRequest, 
     host.assertCurrent();
     const digest = receipt?.state === 'accepted' ? bytesToHex(sha256(utf8ToBytes(JSON.stringify(wire)))) : undefined;
     const decision = codeReceiptDecision(receipt, wire.id, wire.expectedConversationRevision ?? revision, digest);
-    if (decision === 'accepted') { host.recover(); return; }
+    if (decision === 'accepted') { host.recover(wire); return; }
     if (decision === 'invalid') throw new Error('The computer could not confirm this message yet.');
     if (decision !== 'resend')
       throw new OutboxRejected('The computer could not safely confirm this saved message. Review the conversation before retrying.');

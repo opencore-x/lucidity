@@ -2019,21 +2019,59 @@ test('a paired computer change cancels Code gap repair and old callbacks', async
   socket().message({ type: 'accepted', requestId: turnId, seq: 2, scope: { kind: 'code', repoId: 'repo', mode: 'in-place' } });
   socket().message(outOfOrderDeltas[3]);
   socket().message({ type: 'done', requestId: turnId, seq: 4, text: 'Finished' });
-  client.pull(turnId, 1, { ...NOOP, onDelta: value => text.push(value) }, true);
+  client.pull(turnId, 1, { ...NOOP, onDelta: value => text.push(value) }, {
+    computerId: before.computer!.id, repoId: 'repo', mode: 'in-place', current: () => true,
+  });
   t.mock.timers.tick(15_000);
   assert.deepEqual(text, ['A']);
   assert.deepEqual(history, []);
   assert.equal(socket().sent.map(line => JSON.parse(line)).filter(frame => frame.kind === 'pull').length, 1);
 });
 
+for (const workerId of [undefined, '01900000-0000-7000-8000-000000000099']) {
+  test(`cold mobile ${workerId ? 'worker' : 'Main'} recovery routes a gap to its history`, async t => {
+    const { client, socket } = await makeClient();
+    t.after(() => client.close());
+    t.mock.timers.enable({ apis: ['setTimeout', 'Date'] });
+    socket().open();
+    const scope = { repoId: 'repo', workerId, mode: workerId ? 'worktree' as const : 'in-place' as const };
+    const history: unknown[] = [];
+    client.subscribeCodeHistory(value => history.push(value));
+    let live = true;
+    const code = { ...scope, computerId: 'c1', current: () => live };
+    client.pull(turnId, 1, NOOP, code);
+    socket().message(outOfOrderDeltas[1]);
+    for (let i = 0; i < 3; i++) t.mock.timers.tick(5_000);
+    assert.deepEqual(history, [{ kind: 'code', ...scope }]);
+    assert.equal(client.hasSubscription(turnId), false);
+    const frames = () => socket().sent.map(line => JSON.parse(line));
+    assert.deepEqual(frames().filter(frame => frame.kind === 'pull').map(frame => frame.sinceSeq), [1, 1, 1]);
+    assert.equal(frames().filter(frame => frame.kind === 'code').length, 0);
+
+    let delivered = false;
+    const next = '01900000-0000-7000-8000-000000000079';
+    client.pull(next, 1, { ...NOOP, onDelta: () => { delivered = true; } }, code);
+    socket().message({ ...outOfOrderDeltas[1], requestId: next });
+    live = false;
+    socket().message({ ...outOfOrderDeltas[3], requestId: next });
+    for (let i = 0; i < 3; i++) t.mock.timers.tick(5_000);
+    assert.equal(delivered, false);
+    assert.equal(history.length, 1);
+    assert.equal(frames().filter(frame => frame.kind === 'pull' && frame.targetId === next).length, 1);
+  });
+}
+
 
 test('saved mobile Code resolves a lost acknowledgement before any identical resend', async t => {
   const { client, socket } = await makeClient();
   t.after(() => client.close());
+  t.mock.timers.enable({ apis: ['setTimeout', 'Date'] });
   socket().open();
   let item: OutboxItem = { id: turnId, key: 'code:repo', computerId: 'c1', text: 'Original', createdAt: 0, revision: '6' };
   const make = (text: string) => makeMobileCodeRequest({ id: item.id, repoId: 'repo', prompt: text, mode: 'in-place', revision: '6' });
   let active = true, recoveries = 0;
+  const history: unknown[] = [];
+  client.subscribeCodeHistory(scope => history.push(scope));
   const host = {
     assertCurrent() { if (!active) throw new Error('Scope changed'); },
     async save(wire: ReturnType<typeof make>) { item = { ...item, sent: { wire } }; },
@@ -2041,7 +2079,11 @@ test('saved mobile Code resolves a lost acknowledgement before any identical res
       return (await client.workspaces({ action: 'delivery-status', checkout: true, repoId: wire.repoId, requestId: wire.id })).delivery;
     },
     send(wire: ReturnType<typeof make>) { client.sendCodeRequest(wire, NOOP); },
-    recover() { recoveries++; },
+    recover(wire: ReturnType<typeof make>) {
+      recoveries++;
+      client.pull(wire.id, 0, NOOP, { computerId: item.computerId, repoId: wire.repoId,
+        mode: 'in-place', current: () => active });
+    },
   };
   const frames = () => socket().sent.map(line => JSON.parse(line));
   const codeFrames = () => frames().filter(frame => frame.kind === 'code');
@@ -2057,9 +2099,15 @@ test('saved mobile Code resolves a lost acknowledgement before any identical res
 
   await recoverOrSendCode(item, make('Original'), '6', host);
   assert.equal(codeFrames().length, 1);
+  client.forget(turnId);
   const acknowledged = recoverOrSendCode(item, make('Changed draft'), '6', host);
   reply('accepted'); await acknowledged;
   assert.equal(recoveries, 1);
+  assert.equal(codeFrames().length, 1);
+  socket().message(outOfOrderDeltas[1]);
+  for (let i = 0; i < 3; i++) t.mock.timers.tick(5_000);
+  assert.deepEqual(history, [{ kind: 'code', repoId: 'repo', workerId: undefined, mode: 'in-place' }]);
+  assert.deepEqual(frames().filter(frame => frame.kind === 'pull').map(frame => frame.sinceSeq), [0, 0, 0]);
   assert.equal(codeFrames().length, 1);
 
   const changed = assert.rejects(recoverOrSendCode(item, make('Changed draft'), '6', host), /safely confirm/);

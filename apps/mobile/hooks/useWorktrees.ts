@@ -24,7 +24,7 @@ import { uuidv7 } from 'uuidv7';
 import type {
   WorkerStatus,
 } from '@lucidity/shared';
-import { getSharedRoomClient, makeMobileCodeRequest, type AskCallbacks } from '@/lib/roomClient';
+import { getSharedRoomClient, makeMobileCodeRequest, type AskCallbacks, type LucidRoomClient } from '@/lib/roomClient';
 import { codeReplyProblem, type CodeReplyDraft } from '@/lib/codeMessageReply';
 import type { Attempt, OutboxItem } from '@/lib/outbox';
 import { useOutboxStore, isSaved } from '@/stores/outboxStore';
@@ -357,15 +357,24 @@ export function useWorktrees() {
   );
 
   const healedOnce = React.useRef<Set<string>>(new Set());
+  const workerRecovery = React.useCallback((workerId: string, client: LucidRoomClient) => {
+    const lane = stateRef.current.workers[workerId];
+    if (!lane?.computerId || !lane.registered || lane.archived) return;
+    return {
+      computerId: lane.computerId, repoId: lane.repoId, workerId, mode: 'worktree' as const,
+      current: () => {
+        const live = stateRef.current.workers[workerId];
+        return client === getSharedRoomClient() && live?.registered === true && !live.archived &&
+          live.repoId === lane.repoId && live.computerId === lane.computerId;
+      },
+    };
+  }, []);
   const recoverWorkerTurns = React.useCallback((onlyMissing = false) => {
     const client = getSharedRoomClient();
     if (!client?.availability('pull').canSend) return;
     for (const [workerId, lane] of Object.entries(stateRef.current.workers)) {
-      if (
-        lane.computerId &&
-        lane.computerId !== useComputerStore.getState().presence?.computer?.id
-      )
-        continue;
+      const recovery = workerRecovery(workerId, client);
+      if (!recovery || recovery.computerId !== client.getComputerPresence()?.computer?.id) continue;
       for (const message of lane.messages) {
         if (
           message.role !== 'lucid' ||
@@ -385,11 +394,11 @@ export function useWorktrees() {
           message.requestId,
           message.lastSeq ?? 0,
           workerTurnCallbacks(workerId, message.id, !message.lastSeq && hasTurnBody(message)),
-          true,
+          recovery,
         );
       }
     }
-  }, [workerTurnCallbacks]);
+  }, [workerRecovery, workerTurnCallbacks]);
   // Runtime/usage heartbeats replace the presence object even while connected.
   // Only a connection or computer change needs to recover existing subscriptions;
   // pulling on every heartbeat falsely marks a healthy reply as interrupted.
@@ -725,10 +734,12 @@ export function useWorktrees() {
     const running = stoppableTurn(lane.messages);
     const requestId = running?.requestId ?? lane.turnId;
     if (!requestId) return;
+    const code = workerRecovery(workerId, client);
+    if (!code || code.computerId !== client.getComputerPresence()?.computer?.id) return;
     client.stop(requestId, running
-      ? { sinceSeq: running.lastSeq ?? 0, cb: workerTurnCallbacks(workerId, running.id) }
+      ? { sinceSeq: running.lastSeq ?? 0, cb: workerTurnCallbacks(workerId, running.id), code }
       : undefined);
-  }, [workerTurnCallbacks]);
+  }, [workerRecovery, workerTurnCallbacks]);
 
   const steer = React.useCallback(async (workerId: string, text: string): Promise<void> => {
     const lane = stateRef.current.workers[workerId];

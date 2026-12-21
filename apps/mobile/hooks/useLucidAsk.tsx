@@ -913,13 +913,25 @@ function useLucidAskState() {
   // Read already-produced output, including partially received replies. A failed settled read
   // gets one attempt per foreground/connection; workspace head refresh continues independently.
   const outboxLoaded = useOutboxStore((s) => s.hydrated);
+  const mainRecovery = React.useCallback((repoId: string, client: LucidRoomClient) => {
+    const context = checkoutContextsRef.current[repoId];
+    if (!context) return;
+    const version = mainVersions.current.get(repoId);
+    return {
+      computerId: context.computerId, repoId, mode: 'in-place' as const,
+      current: () => clientRef.current === client && !mainClearing.current.has(repoId) &&
+        mainVersions.current.get(repoId) === version &&
+        checkoutContextsRef.current[repoId]?.computerId === context.computerId &&
+        checkoutContextsRef.current[repoId]?.revision === context.revision,
+    };
+  }, []);
   const syncInflightTurns = React.useCallback((onlyMissing = false) => {
     const client = clientRef.current;
     if (!client) return;
     const now = Date.now();
     for (const [session, msgs] of Object.entries(sessionsRef.current)) {
-      const context = checkoutContextsRef.current[session];
-      if (context && context.computerId !== useComputerStore.getState().presence?.computer?.id) continue;
+      const recovery = session === CHAT_SESSION ? undefined : mainRecovery(session, client);
+      if (session !== CHAT_SESSION && (!recovery || recovery.computerId !== client.getComputerPresence()?.computer?.id)) continue;
       for (const m of msgs) {
         if (m.observed) continue;
         // A saved message is the outbox's to resend until the computer confirms it.
@@ -928,7 +940,7 @@ function useLucidAskState() {
         if (!needsReplyRecovery(m, now)) continue;
         const hasBody = hasTurnBody(m);
         if (!['sending', 'queued', 'streaming', 'interrupted'].includes(m.state ?? '')) {
-          const key = JSON.stringify([context?.computerId, session, m.requestId]);
+          const key = JSON.stringify([recovery?.computerId, session, m.requestId]);
           if (healedOnce.current.has(key)) continue;
           healedOnce.current.add(key);
         }
@@ -940,11 +952,11 @@ function useLucidAskState() {
           m.requestId,
           sinceSeq,
           makeCallbacks(session, m.id, { resetOnFirstFrame: sinceSeq === 0 && hasBody }),
-          session !== CHAT_SESSION
+          recovery
         );
       }
     }
-  }, [makeCallbacks]);
+  }, [mainRecovery, makeCallbacks]);
   syncInflightTurnsRef.current = syncInflightTurns;
 
   // Drive recovery once the socket is open AND the Mac's daemon is present in the room (a pull
@@ -1238,13 +1250,16 @@ function useLucidAskState() {
         : stoppableTurn(messages, runningRef.current[session]);
       if (!running?.requestId) return;
       const sinceSeq = running.lastSeq ?? 0;
+      const recovery = session === CHAT_SESSION ? undefined : mainRecovery(session, client);
+      if (session !== CHAT_SESSION && (!recovery || recovery.computerId !== client.getComputerPresence()?.computer?.id)) return;
       const hasBody = !!running.text || !!running.tools?.length || !!running.artifacts?.length || !!running.decisions?.length;
       client.stop(running.requestId, {
         sinceSeq,
         cb: makeCallbacks(session, running.id, { resetOnFirstFrame: sinceSeq === 0 && hasBody }),
+        code: recovery,
       });
     },
-    [makeCallbacks]
+    [mainRecovery, makeCallbacks]
   );
 
   const dropQueued = React.useCallback(async (session: string, lucidId: string) => {
