@@ -18,7 +18,7 @@ function fixture() {
   let beforeReply: (() => void) | undefined;
   let error: string | undefined;
   let dropLoadouts = false;
-  const connection = { view: { auth: 'signed-in', account: { id: 'account' }, connected: true, workReady: true,
+  const connection = { view: { auth: 'signed-in', account: { id: 'account' }, connected: true, workReady: true, signInRequired: false,
     presence: { daemonConnected: true, readOnly: false, computer: { id: 'computer' } } },
     client: { async request(input: HarnessRequestInput) {
       calls.push(input);
@@ -102,12 +102,15 @@ test('rechecks controller ownership between the fresh read and write', async () 
   assert.deepEqual(f.calls.map(c => c.kind), ['getConfig']);
 });
 
-test('rejects offline, incompatible, failed and stale-account reads', async () => {
+test('rejects offline, incompatible, revoked, failed and stale-account reads', async () => {
   const f = fixture(); f.connection.view.connected = false;
   await assert.rejects(f.service.call('computerSettings'), /offline/);
   f.connection.view.connected = true; f.connection.view.workReady = false;
   await assert.rejects(f.service.call('computerSettings'), /Update Lucidity/);
-  f.connection.view.workReady = true; f.fail('Config unavailable');
+  f.connection.view.workReady = true; f.connection.view.signInRequired = true;
+  await assert.rejects(f.service.call('computerSettings'), /Sign in/);
+  assert.equal(f.calls.length, 0);
+  f.connection.view.signInRequired = false; f.fail('Config unavailable');
   await assert.rejects(f.service.call('computerSettings'), /Config unavailable/);
   f.beforeReply(() => { f.connection.view.account.id = 'another-account'; });
   await assert.rejects(f.service.call('computerSettings'), /connection changed/);
