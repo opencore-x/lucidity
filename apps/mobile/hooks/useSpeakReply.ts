@@ -5,6 +5,7 @@ import { SentenceStreamer } from '@/lib/voice/speakable';
 import { useEnvStore } from '@/stores/envStore';
 import type { AskMessage } from '@/hooks/useLucidAsk';
 import type { TtsClip } from '@/lib/voice/types';
+import { spokenCodeReply } from '@/lib/codeVoiceSubmit';
 
 export interface SpeakReply {
   speaking: boolean;
@@ -46,10 +47,15 @@ function lastLucid(messages: AskMessage[]): AskMessage | undefined {
  */
 export function useSpeakReply(opts: {
   messages: AskMessage[];
+} & ({
   /** Set true by the caller immediately before a spoken send; consumed here. */
   shouldSpeakRef: React.MutableRefObject<boolean>;
-}): SpeakReply {
-  const { messages, shouldSpeakRef } = opts;
+  codeRequestId?: never;
+} | {
+  codeRequestId: string | undefined;
+  shouldSpeakRef?: never;
+})): SpeakReply {
+  const { messages, shouldSpeakRef, codeRequestId } = opts;
   const rate = useEnvStore((s) => s.speechRate);
   // Select once per reply; Android Kokoro may become ready after this hook mounts.
   const engineRef = React.useRef(resolveTtsEngine());
@@ -164,7 +170,7 @@ export function useSpeakReply(opts: {
   );
 
   React.useEffect(() => {
-    const last = lastLucid(messages);
+    const last = shouldSpeakRef ? lastLucid(messages) : spokenCodeReply(messages, codeRequestId);
     if (!last) return;
 
     if (activeIdRef.current !== last.id) {
@@ -172,8 +178,8 @@ export function useSpeakReply(opts: {
       activeIdRef.current = last.id;
       engineRef.current = resolveTtsEngine();
       streamerRef.current = new SentenceStreamer();
-      speakThisReplyRef.current = shouldSpeakRef.current;
-      shouldSpeakRef.current = false;
+      speakThisReplyRef.current = shouldSpeakRef?.current ?? true;
+      if (shouldSpeakRef) shouldSpeakRef.current = false;
     }
     if (!speakThisReplyRef.current) return;
 
@@ -182,7 +188,7 @@ export function useSpeakReply(opts: {
     if (last.state && last.state !== 'streaming') {
       enqueue(streamer.flush(last.text));
     }
-  }, [messages, enqueue, shouldSpeakRef]);
+  }, [messages, enqueue, shouldSpeakRef, codeRequestId]);
 
   // Stop speaking if the screen unmounts.
   React.useEffect(() => stop, [stop]);
