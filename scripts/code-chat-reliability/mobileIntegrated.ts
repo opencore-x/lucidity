@@ -8,6 +8,7 @@ import { workerRunMessages } from '../../apps/mobile/lib/workerHistory.js';
 import type { OutboxItem } from '../../apps/mobile/lib/outbox.js';
 import { CodeRequestSchema, desktopToken, uuidv7, WebSocket, type RoomFrame } from '../../apps/api/test-fixtures/codeReliability.js';
 import { statusStage, type Mark } from './report.js';
+import { assertWorkspaceIsolation } from './scope.js';
 
 type Fault = 'ack' | 'drop' | 'gap' | 'crash' | 'fifo';
 type Wire = (peer: string, raw: string, forward: () => void) => boolean;
@@ -28,6 +29,7 @@ export async function exerciseMobile(options: {
   desktopOffline(): boolean;
   desktopHistory(worker: string, id: string): Promise<WorkspaceRun | undefined>;
   desktopProjected(worker: string, id: string, prompt: string, review: boolean): boolean;
+  desktopScopeAudit(expected: ReadonlyMap<string, string | null>): number;
   submitDesktop(worker: string, prompt: string): Promise<string>;
   intercept(inbound?: Wire, outbound?: Wire): void;
   prepareObservers(): Promise<void>;
@@ -35,14 +37,19 @@ export async function exerciseMobile(options: {
   const { root, workers, wait, mark, count, durable } = options;
   const known = new Map<string, { fault: Fault; worker: string; body?: string; muted: boolean }>();
   const reconnectMarks: Mark[] = [];
+  const scopeProbe = { target: '', home: '', pulls: 0, receipts: 0, terminalFrames: 0 };
   let socket: WebSocket | undefined;
   let phone: LucidRoomClient | undefined;
   let computerId: string | undefined;
 
   options.intercept((peer, raw) => {
-    if (peer !== 'mobile') return false;
+    if (peer !== 'mobile' && peer !== 'mobile-scope') return false;
     const wire = JSON.parse(raw);
     const request = wire.request ?? wire;
+    if (peer === 'mobile-scope') {
+      if (request.kind === 'pull' && request.targetId === scopeProbe.target) scopeProbe.pulls++;
+      return false;
+    }
     if (request.kind === 'pull') { if (known.has(request.targetId)) mark(request.targetId, 'mobilePull'); return false; }
     const state = known.get(request.id);
     if (!state || request.kind !== 'code') return false;
@@ -58,6 +65,15 @@ export async function exerciseMobile(options: {
   }, (peer, raw, forward) => {
     const frame: RoomFrame = JSON.parse(raw);
     const id = typeof frame.requestId === 'string' ? frame.requestId : '';
+    if (peer === 'mobile-scope' && id === scopeProbe.target) {
+      // Ignore join replay so a genuine daemon response exercises the explicit pull binding.
+      if (!scopeProbe.pulls) return true;
+      if (frame.type === 'accepted') {
+        assert.equal((frame.scope as { workerId?: string } | undefined)?.workerId, scopeProbe.home);
+        scopeProbe.receipts++;
+      }
+      if (frame.type === 'done') scopeProbe.terminalFrames++;
+    }
     const state = known.get(id);
     if (peer !== 'mobile' || !state) return false;
     if (state.muted) {
@@ -298,8 +314,67 @@ export async function exerciseMobile(options: {
       await assert.rejects(client.workspaces({
         action: 'delivery-status', repoId: lastRequest.repoId, workerId: other, requestId: lastRequest.id,
       }), /belongs to another conversation/i);
+      scopeProbe.target = desktopId;
+      scopeProbe.home = worker;
+      const wrongWorker = workers[1]!;
+      let probeSocket: WebSocket | undefined;
+      const surfaced: string[] = [];
+      let checkingSavedOutput = false;
+      const probe = new LucidRoomClient({
+        url: roomWsUrl(options.api, 'mobile-scope', undefined, { name: 'Fixture scope probe', kind: 'phone' }),
+        getToken: async () => desktopToken,
+        autoIncident: false,
+        socketFactory(url, config) {
+          probeSocket = new WebSocket(url, config);
+          return probeSocket as unknown as globalThis.WebSocket;
+        },
+        onObservedEvent: event => { if (event.requestId === desktopId) surfaced.push(`observed:${event.type}`); },
+      });
+      try {
+        await probe.connect();
+        await wait(() => probe.snapshot().status === 'open' && !!probe.getComputerPresence()?.runtime, 'scope probe presence');
+        probe.pull(desktopId, 0, {
+          onAccepted: () => { surfaced.push('accepted'); },
+          onDelta: () => { surfaced.push('delta'); },
+          onDone: () => { surfaced.push('done'); },
+          onError: (_message, _seq, code) => { surfaced.push(`error:${code ?? 'untyped'}`); },
+          onInterrupted: () => { checkingSavedOutput = true; },
+        }, {
+          computerId: computerId!, repoId: 'fixture-repo', workerId: wrongWorker, mode: 'worktree',
+          current: () => probe.getComputerPresence()?.computer?.id === computerId,
+        });
+        await wait(() => scopeProbe.terminalFrames > 0 && probe.snapshot().pending === 0, 'mobile rejects foreign scoped pull response');
+        // The response on the same socket is a barrier for preceding frames.
+        const snapshot = await probe.workspaces({ action: 'history', repoId: 'fixture-repo', workerId: wrongWorker });
+        assert.ok(!snapshot.runs?.some(run => run.requestId === desktopId));
+        assert.equal(scopeProbe.pulls, 1);
+        assert.equal(scopeProbe.receipts, 1);
+        assert.equal(scopeProbe.terminalFrames, 1);
+        assert.ok(checkingSavedOutput, 'mobile starts scoped recovery before the daemon replies');
+        assert.deepEqual(surfaced, [], 'foreign receipt and suffix must never reach projection callbacks');
+      } finally {
+        probe.close();
+        probeSocket?.terminate();
+      }
+    }
+    const expected = new Map([[desktopId, worker], ...[...known].map(([id, turn]): [string, string] => [id, turn.worker])]);
+    const mobileRows = [];
+    for (const workspace of workers) {
+      const snapshot = await client.workspaces({ action: 'history', repoId: 'fixture-repo', workerId: workspace });
+      const requestIds = new Set<string>();
+      for (const run of snapshot.runs ?? []) {
+        if (workerRunMessages(run).length) requestIds.add(run.requestId);
+      }
+      for (const [id, home] of expected) {
+        if (home === workspace) assert.ok(requestIds.has(id), 'mobile scope audit requires each expected home projection');
+      }
+      mobileRows.push({ workspace, requestIds });
     }
     return { results, identityRefusals: 1, staleRevisionRefusals: 1, wrongWorkspaceRefusals: Number(workers.length > 1),
+      mobileForeignPulls: scopeProbe.pulls, mobileForeignReceipts: scopeProbe.receipts,
+      mobileForeignTerminalFrames: scopeProbe.terminalFrames,
+      mobileHistoryAbsenceChecks: assertWorkspaceIsolation(mobileRows, expected),
+      desktopSnapshotAbsenceChecks: options.desktopScopeAudit(expected),
       desktopToMobile: 1, convergence: reconnectMarks.map(({ stage, ms }) => ({ scenario: stage, ms })) };
   } finally {
     phone?.close();
