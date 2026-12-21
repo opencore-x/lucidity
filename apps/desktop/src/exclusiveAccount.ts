@@ -6,7 +6,7 @@ export interface ExclusiveAccount {
   label?: string;
 }
 export interface ExclusiveAccountDisplay {
-  id: string;
+  id?: string;
   label: string;
 }
 
@@ -63,8 +63,15 @@ export class AccountRoutes {
   displayWhileChecking(target: RouteTarget, ready: boolean): ExclusiveAccountDisplay | undefined {
     const previous = this.routes?.get(target.id);
     const account = previous?.account;
-    if (!previous || !account?.id || !account.label || !matches(previous.target, target) ||
+    if (!previous || !account || !matches(previous.target, target) ||
         (ready && !this.paused && !previous.stale)) return;
+    if (account.state === 'conflict') return account.label
+      ? { id: account.id, label: `${account.label} (account conflict)` } : { label: 'Account conflict' };
+    if (account.state === 'unverified') return account.label
+      ? { id: account.id, label: `${account.label} (unverified)` } : { label: 'Account verification required' };
+    if (!account.id || !account.label) return;
+    if (account.state === 'signed-out') return { id: account.id, label: `${account.label} (sign-in required)` };
+    if (account.state !== 'ready') return;
     const status = !ready ? 'last verified' : this.paused === 'unavailable' ? 'unverified' : 'checking';
     return { id: account.id, label: `${account.label} (${status})` };
   }
