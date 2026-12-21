@@ -59,6 +59,13 @@ import { FlightRecorder, type TurnRecord, type FlightRecorderStore } from './fli
 export type { PrInfo, DaemonConfigView, DaemonConfigPatch };
 export type { TurnRecord } from './flightRecorder';
 type TurnScope = NonNullable<Extract<HarnessStreamEvent, { type: 'accepted' }>['scope']>;
+export type CodeRecoveryScope = {
+  computerId: string;
+  repoId: string;
+  workerId?: string;
+  mode: WorkspaceMode;
+  current(): boolean;
+};
 
 /** Push and pull share validation so neither path can discard a card's styling or task link. */
 function readAttentionBoards(value: unknown): AttentionBoardEntry[] {
@@ -584,6 +591,7 @@ export class LucidRoomClient {
   private turnScopes = new Map<string, TurnScope>();
   // Stream frames carry only the request ID. Remember its computer across a pairing change.
   private readonly codeComputers = new Map<string, string>();
+  private readonly codeRecoveryScopes = new Map<string, CodeRecoveryScope>();
   private codeHistoryListeners = new Set<(scope: TurnScope) => void>();
   subscribeCodeHistory(listener: (scope: TurnScope) => void): () => void {
     this.codeHistoryListeners.add(listener);
@@ -1566,7 +1574,8 @@ export class LucidRoomClient {
    * with a fresh pull first, so the daemon's replay settles the turn, or the grace timer does
    * if the computer never answers.
    */
-  stop(requestId: string, orphan?: { sinceSeq: number; cb: AskCallbacks }): void {
+  stop(requestId: string, orphan?: { sinceSeq: number; cb: AskCallbacks; code?: CodeRecoveryScope }): void {
+    if (orphan?.code && !this.currentCodeRecovery(orphan.code)) return;
     if (!this.pending.has(requestId)) {
       if (!orphan) return;
       this.pulling.delete(requestId);
@@ -1574,7 +1583,7 @@ export class LucidRoomClient {
       const timer = this.lostTimers.get(requestId);
       if (timer) clearTimeout(timer);
       this.lostTimers.delete(requestId);
-      this.pull(requestId, orphan.sinceSeq, orphan.cb);
+      this.pull(requestId, orphan.sinceSeq, orphan.cb, orphan.code);
     }
     this.cancel(requestId);
   }
@@ -1671,7 +1680,7 @@ export class LucidRoomClient {
     for (const [id, cb] of this.pending) {
       if (this.codeReplays.has(id)) {
         this.finish(id);
-        cb.onInterrupted?.('Connection closed. Your draft is kept.');
+        if (!this.codeRecoveryScopes.has(id)) cb.onInterrupted?.('Connection closed. Your draft is kept.');
       } else this.failModelRequest(id, cb);
     }
     this.clearAllTimers();
@@ -1806,7 +1815,8 @@ export class LucidRoomClient {
           for (const id of this.codeReplays.keys()) {
             const callbacks = this.pending.get(id);
             this.finish(id);
-            callbacks?.onInterrupted?.('The paired computer changed. Check the original conversation for saved output.');
+            if (!this.codeRecoveryScopes.has(id))
+              callbacks?.onInterrupted?.('The paired computer changed. Check the original conversation for saved output.');
           }
         }
         if (computerId) this.lastComputerId = computerId;
@@ -1899,7 +1909,14 @@ export class LucidRoomClient {
 
     // Structured project output belongs to its durable request, never passive chat.
     if (['project-plan', 'day-plan'].includes(String(msg.purpose)) && typeof msg.requestId === 'string' && !this.pending.has(msg.requestId)) return;
-    if (typeof msg.requestId === 'string' && this.foreignCodeTurn(msg.requestId)) return;
+    if (typeof msg.requestId === 'string') {
+      if (this.foreignCodeTurn(msg.requestId)) return;
+      const recovery = this.codeRecoveryScopes.get(msg.requestId);
+      if (recovery && !this.currentCodeRecovery(recovery)) {
+        this.finish(msg.requestId);
+        return;
+      }
+    }
 
     const seq = typeof msg.seq === 'number' && Number.isSafeInteger(msg.seq) && msg.seq > 0 ? msg.seq : undefined;
     if (msg.seq !== undefined && seq === undefined) return;
@@ -1929,11 +1946,19 @@ export class LucidRoomClient {
   }
 
   private dispatchStream(ev: HarnessStreamEvent, seq?: number): void {
+    const recovery = this.codeRecoveryScopes.get(ev.requestId);
     if (ev.type === 'accepted') {
       const accepted = HarnessStreamEventSchema.safeParse(ev);
       if (accepted.success && accepted.data.type === 'accepted' && accepted.data.scope) {
-        if (accepted.data.scope.kind === 'code') this.rememberCodeComputer(ev.requestId);
-        this.turnScopes.set(ev.requestId, accepted.data.scope);
+        const scope = accepted.data.scope;
+        if (recovery && (scope.kind !== 'code' || scope.repoId !== recovery.repoId ||
+          scope.workerId !== recovery.workerId || (scope.mode && scope.mode !== recovery.mode))) {
+          this.finish(ev.requestId);
+          this.codeRecoveryScopes.set(ev.requestId, { ...recovery, current: () => false });
+          return;
+        }
+        if (scope.kind === 'code') this.rememberCodeComputer(ev.requestId);
+        this.turnScopes.set(ev.requestId, scope);
         if (this.turnScopes.size > 1024) this.turnScopes.delete(this.turnScopes.keys().next().value!);
       }
     }
@@ -2223,6 +2248,8 @@ export class LucidRoomClient {
     message: string,
     graceMs: number = this.opts.lostGraceMs ?? LOST_GRACE_MS
   ): void {
+    const recovery = this.codeRecoveryScopes.get(id);
+    if (recovery && !this.currentCodeRecovery(recovery)) { this.finish(id); return; }
     if (this.lost.has(id)) return; // already in limbo (e.g. a second disconnect)
     this.lost.add(id);
     this.diag('lost', undefined, id);
@@ -2233,6 +2260,7 @@ export class LucidRoomClient {
     (cb.onInterrupted ?? cb.onError)(message);
     const timer = setTimeout(() => {
       if (!this.lost.has(id)) return; // recovered meanwhile
+      if (recovery && !this.currentCodeRecovery(recovery)) { this.finish(id); return; }
       this.recorder.gaveUp(id, 'grace elapsed'); // no recovery in the window → cut off
       this.maybeAutoIncident(id, 'turn cut off'); // #314 step 5 — file before we forget it
       this.finish(id);
@@ -2270,15 +2298,28 @@ export class LucidRoomClient {
     return computer !== undefined && computer !== this.lastComputerId;
   }
 
+  private currentCodeRecovery(scope: CodeRecoveryScope): boolean {
+    return !this.closedByUser && scope.computerId === this.computerPresence?.computer?.id &&
+      !!scope.repoId && (scope.mode !== 'in-place' || !scope.workerId) && scope.current();
+  }
+
   private watchCode(id: string, sinceSeq: number): TurnReplay<HarnessStreamEvent | null> {
     this.rememberCodeComputer(id);
+    const current = () => {
+      const recovery = this.codeRecoveryScopes.get(id);
+      if (!recovery || this.currentCodeRecovery(recovery)) return true;
+      this.finish(id);
+      return false;
+    };
     const replay = new TurnReplay<HarnessStreamEvent | null>(sinceSeq, {
       deliver: frame => {
+        if (!current()) return;
         const seq = replay.seq;
         if (!replay.hasGap) this.pulling.delete(id);
         if (frame) this.dispatchStream(frame, seq);
       },
       pull: cursor => {
+        if (!current()) return false;
         if (!this.daemonConnected || this.status !== 'open' || !this.ws || this.isSocketLikelyDead()) return false;
         const at = Date.now();
         try {
@@ -2290,8 +2331,12 @@ export class LucidRoomClient {
         return true;
       },
       historyRequired: () => {
+        if (!current()) return;
         const cb = this.pending.get(id);
-        const scope = this.turnScopes.get(id);
+        const recovery = this.codeRecoveryScopes.get(id);
+        const scope: TurnScope | undefined = recovery
+          ? { kind: 'code', repoId: recovery.repoId, workerId: recovery.workerId, mode: recovery.mode }
+          : this.turnScopes.get(id);
         this.finish(id);
         cb?.onInterrupted?.('The reply is missing saved output. Checking conversation history.');
         if (scope?.kind === 'code') for (const listener of this.codeHistoryListeners) listener(scope);
@@ -2301,12 +2346,20 @@ export class LucidRoomClient {
     return replay;
   }
 
-  pull(targetId: string, sinceSeq: number, cb: AskCallbacks, code = false): void {
+  pull(targetId: string, sinceSeq: number, cb: AskCallbacks, code?: CodeRecoveryScope): void {
+    if (code && !this.currentCodeRecovery(code)) return;
     if (this.foreignCodeTurn(targetId)) {
       cb.onInterrupted?.('This reply belongs to another computer. Check the original conversation.');
       return;
     }
     if (targetId && (code || this.codeReplays.has(targetId))) {
+      if (code && !this.codeRecoveryScopes.has(targetId)) {
+        const computerEpoch = this.computerEpoch;
+        this.codeRecoveryScopes.set(targetId, { ...code, current: () => computerEpoch === this.computerEpoch && code.current() });
+        if (this.codeRecoveryScopes.size > 1024) this.codeRecoveryScopes.delete(this.codeRecoveryScopes.keys().next().value!);
+      }
+      const recovery = this.codeRecoveryScopes.get(targetId);
+      if (recovery && !this.currentCodeRecovery(recovery)) return;
       if (!this.pending.has(targetId)) {
         this.pending.set(targetId, cb);
         this.buffers.set(targetId, '');
