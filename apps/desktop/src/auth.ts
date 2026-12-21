@@ -104,7 +104,6 @@ export class DesktopAuth {
       }
     }
     this.publish();
-    await this.refreshAccount();
   }
 
   /** Refresh existing sign-ins too; a missing photo or offline API must not block saved work. */

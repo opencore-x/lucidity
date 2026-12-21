@@ -53,17 +53,32 @@ function distribution(values: number[]) {
 
 test('baseline uses the saved profile, attempts hosted endpoints, and has no current settings or history', async () => {
   const desktop = await pairedDesktop();
+  const blockedFetch = globalThis.fetch;
+  let releaseProfile!: () => void;
+  const held = new Promise<void>(done => { releaseProfile = done; });
+  let profilePending = false;
+  globalThis.fetch = async (input, options) => {
+    if (new URL(String(input)).pathname === '/api/users/me') {
+      profilePending = true;
+      await held;
+    }
+    return blockedFetch(input, options);
+  };
   try {
-    await desktop.start();
+    const startup = desktop.start();
+    const localStartup = await Promise.race([startup.then(() => true), sleep(1_000, false)]);
+    assert.equal(localStartup, true, 'cached profile startup must finish while the hosted refresh is held');
+    assert.equal(profilePending, true);
     assert.equal(desktop.view.auth, 'signed-in');
     assert.equal(desktop.view.connected, false);
     await assert.rejects(new ComputerSettingsService(desktop).call('computerSettings'), /offline/);
     await assert.rejects(desktop.client!.request(history), /unavailable/);
     assert.equal(readCodeSnapshot('empty-fixture-cache', { getItem: () => null }), undefined);
+    releaseProfile();
     await until(() => [...attempted.keys()].some(kind => kind.includes('/devices')));
     assert.ok(attempted.has('socket') && attempted.has('fetch /api/users/me'));
     console.log('baseline blocked outbound attempts', Object.fromEntries(attempted));
-  } finally { desktop.close(); }
+  } finally { releaseProfile(); globalThis.fetch = blockedFetch; desktop.close(); }
 });
 
 const checkout: Workspace = {
