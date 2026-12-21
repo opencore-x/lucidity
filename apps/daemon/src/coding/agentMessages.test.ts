@@ -1211,7 +1211,7 @@ test('queue status withholds private contents from a turn with no historical ori
 });
 
 test('only a first local handoff from the same repository groups a worker', async t => {
-  const f = fixture(t), child = freshTarget(f), manual = freshTarget(f), remote = freshTarget(f);
+  const f = fixture(t), child = freshTarget(f), manual = freshTarget(f), imported = freshTarget(f), remote = freshTarget(f);
   await f.admission.pause();
   const role = (workerId?: string) => f.registry.orchestration.view({ repoId: 'one/app', workerId });
   assert.equal(role().mode, 'orchestrator');
@@ -1222,6 +1222,11 @@ test('only a first local handoff from the same repository groups a worker', asyn
   f.logs.runtime.accept(HarnessRequestSchema.parse({ ...f.requests[0], id: uuidv7(), workerId: manual.workerId, mode: 'worktree' }));
   await f.service.command({ ...f.send, requestId: uuidv7(), targetId: manual.targetId });
   assert.equal(role(manual.workerId).mode, 'direct');
+  const legacy = f.logs.runtime.get<WorkerWorkspace>('workers', imported.workerId)!;
+  f.logs.runtime.set('workers', imported.workerId, { ...legacy, legacyMessages: [{ id: 'legacy', role: 'user', text: 'Earlier work' }] });
+  assert.equal(f.registry.agentConversations().find(agent => agent.workerId === imported.workerId)?.started, true);
+  await f.service.command({ ...f.send, requestId: uuidv7(), targetId: imported.targetId });
+  assert.equal(role(imported.workerId).mode, 'direct');
   await f.service.command({ ...f.send, requestId: uuidv7(), sourceId: f.ids[1], targetId: remote.targetId });
   assert.equal(role(remote.workerId).mode, 'direct');
   await f.registry.command({ action: 'set-orchestration-mode', repoId: 'one/app', checkout: true, orchestrationMode: 'direct', revision: '0' });
@@ -1250,6 +1255,19 @@ test('an owner-selected successor stays a peer through handoff and retirement', 
   const worker = f.logs.runtime.get<WorkerWorkspace>('workers', parent.workerId)!;
   f.logs.runtime.set('workers', parent.workerId, { ...worker, state: 'archived' });
   assert.equal(role().mode, 'orchestrator');
+});
+
+test('a handoff from a retired Main revision cannot adopt a fresh worktree', async t => {
+  const f = fixture(t), first = freshTarget(f), next = freshTarget(f);
+  const repoId = 'one/app';
+  await f.admission.pause();
+  await f.service.command({ ...f.send, targetId: first.targetId });
+  const original = f.logs.runtime.command(f.send.requestId);
+  assert.equal(original?.kind, 'code');
+  await f.registry.command({ action: 'clear-history', repoId, checkout: true, revision: '0' });
+  const id = uuidv7();
+  f.logs.runtime.accept({ ...original, id, workerId: next.workerId });
+  assert.equal(f.registry.orchestration.view({ repoId, workerId: next.workerId }).mode, 'direct');
 });
 
 test('only an idle worker can take over from its parent through the mode command', async t => {

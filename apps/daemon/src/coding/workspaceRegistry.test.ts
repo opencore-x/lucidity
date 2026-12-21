@@ -1138,22 +1138,30 @@ test('steering attachments live in the steering entry and follow deletions of th
   } finally { f.close(); }
 });
 
-test('first accepted message owns the default even across queued delivery, retries and restart', async () => {
+test('Main defaults to Orchestrator even when a manual Agent worktree starts first', async () => {
   const f = fixture();
   try {
     const workerId = uuidv7(), repoId = 'repo';
     const worker = await f.registry.create(repoId, workerId);
     const main = { repoId, checkout: true };
     await f.registry.command({ action: 'history', ...main, open: true });
-    assert.ok(f.registry.snapshot().orchestration?.every(item => item.pending));
+    assert.deepEqual(f.registry.snapshot().orchestration?.map(({ mode, pending }) => [mode, pending]),
+      [['orchestrator', true], ['direct', undefined]]);
     const first = CodeRequestSchema.parse({ id: uuidv7(), kind: 'code', repoId, workerId, prompt: 'hello', queue: true });
     const revisions: number[] = [];
     f.registry.subscribe(() => revisions.push(f.registry.snapshot().scope!.revision));
     f.store.accept(first, { request: first, state: 'queued' });
     assert.equal(f.store.accept(first).duplicate, true);
+    assert.equal(revisions.length, 0);
+    assert.equal(f.store.get('code-orchestration-started', repoId), undefined);
+    const firstMain = CodeRequestSchema.parse({ id: uuidv7(), kind: 'code', repoId, mode: 'in-place', prompt: 'coordinate', queue: true });
+    f.store.accept(firstMain, { request: firstMain, state: 'queued' });
+    assert.equal(f.store.accept(firstMain).duplicate, true);
     assert.equal(revisions.length, 1);
+    assert.equal(f.store.get('code-orchestration-started', repoId), true);
     const snapshot = WorkspaceSnapshotSchema.parse(f.registry.snapshot());
-    assert.deepEqual(snapshot.orchestration?.map(row => row.mode), ['direct', 'orchestrator']);
+    assert.deepEqual(snapshot.orchestration?.map(({ mode, pending }) => [mode, pending]),
+      [['orchestrator', undefined], ['direct', undefined]]);
     const change = { action: 'set-orchestration-mode' as const, repoId, workerId, orchestrationMode: 'direct' as const, revision: '0' };
     await assert.rejects(f.registry.command(change), /queued/);
     f.store.append(first.id, { type: 'done', text: 'ok' });
@@ -1162,8 +1170,21 @@ test('first accepted message owns the default even across queued delivery, retri
     await f.registry.command(change);
     const restored = new WorkspaceRegistry(f.store, f.repos, f.base);
     assert.equal(restored.orchestration.view(worker).mode, 'direct');
-    assert.equal(restored.orchestration.view(main).mode, 'direct');
+    assert.equal(restored.orchestration.view(main).mode, 'orchestrator');
     assert.equal(restored.orchestration.view({ repoId: 'other' }).pending, true);
+  } finally { f.close(); }
+});
+
+test('previous first-conversation choices keep their roles', async () => {
+  const f = fixture();
+  try {
+    const worktree = await f.registry.create('repo', uuidv7());
+    f.registry.orchestration.select(worktree, 'orchestrator');
+    f.store.set('code-orchestration-started', 'repo', true);
+    const restored = new WorkspaceRegistry(f.store, f.repos, f.base);
+    titleTurn(f);
+    assert.equal(restored.orchestration.view({ repoId: 'repo' }).mode, 'direct');
+    assert.equal(restored.orchestration.view(worktree).mode, 'orchestrator');
   } finally { f.close(); }
 });
 
