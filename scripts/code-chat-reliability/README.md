@@ -1,0 +1,30 @@
+# Code chat reliability harness
+
+Run from the repository root with Node 22 or later. Install the pinned workspace dependencies and build the libraries the fixture imports.
+
+```sh
+pnpm --filter @lucidity/desktop... --filter @lucidity/api... install --frozen-lockfile --ignore-scripts
+pnpm --filter '@lucidity/desktop^...' --filter '@lucidity/api^...' build
+```
+
+```sh
+pnpm --filter @lucidity/api exec tsx ../../scripts/code-chat-reliability/run.ts baseline relay 1 0 10
+pnpm --filter @lucidity/api exec tsx ../../scripts/code-chat-reliability/run.ts drop relay 8
+pnpm --filter @lucidity/api exec tsx ../../scripts/code-chat-reliability/run.ts ack relay 8
+pnpm --filter @lucidity/api exec tsx ../../scripts/code-chat-reliability/run.ts crash relay 8
+pnpm --filter @lucidity/api exec tsx ../../scripts/code-chat-reliability/run.ts stale relay 8
+pnpm --filter @lucidity/api exec tsx ../../scripts/code-chat-reliability/run.ts baseline direct 8 1000000 10
+```
+
+The arguments are scenario, route, worktree count (1 or 8), synthetic event count (default 0), and rounds (default 1). Fault scenarios use a fresh fixture and one round. A baseline round starts one turn per worktree and waits until both clients agree with SQLite before the next round. To compare profiles, repeat with both routes, both lane counts, and 0 or 1,000,000 events. The million-event fixture seeds up to 200 frames per historical run, with matching completed queue records and a synthetic provider session per worktree, and divides the runs across the worktrees. It restarts the daemon before measurement so the queue loads those records. Add `sessionless` after the round count to exercise the same history with no saved provider sessions.
+
+The sender calls the same `RemoteWorkbench.call('send')` operation as the Desktop composer. Two workbenches use independent RoomClients and real loopback WebSockets. The sender's FileDeliveryStore writes to a temporary directory with a plaintext test adapter for Electron secure storage. The API fixture runs `createRoomHandler` with stub account and computer storage and no push delivery. The daemon child uses `startRoomClient`, ordinary admission, the durable queue, actual fixture Git worktrees, and SQLite. Its Code handler emits one counted fake invocation and a delta, then waits for the driver to release it. Each scenario uses a temporary Git repository without a remote and a disposable daemon home with no inherited service credentials.
+
+- `drop` discards the first Code envelope before forwarding it. SQLite must have no run at the point of loss. Desktop closes and reopens the outbox, checks delivery status, and must replay the same request ID and body.
+- `ack` discards the sender's turn frames after SQLite has accepted the request. Desktop must clear the outbox through delivery status with one send and one provider invocation.
+- `crash` sends SIGKILL after the fake provider's first persisted delta. Reopening the same SQLite file must preserve an `interrupted_unknown` result and surface review on both clients.
+- `stale` holds an observer history response until the durable terminal frame has been projected live, then releases the earlier response. Both projections must retain the terminal outcome.
+
+The `direct` route forwards the same parsed Code request from Desktop's socket adapter straight to the daemon's existing room socket inside the test process. It skips the relay's controller and room-routing checks for that one envelope inside the fixture. It shares the daemon's socket admission and leaves presence, queries, replies and observer traffic on the ordinary relay. The comparison measures this bypass on loopback and does not model the additional savings or trust boundary of an authenticated local IPC implementation.
+
+JSON output includes the source revision, machine/runtime, attempt and outcome counts, and p50/p95 with sample counts in milliseconds. `acceptBegin` is the SQLite admission call after daemon-side validation. `provider` is entry to the counted fake Code handler, which includes queue scheduling and dispatch from commit. `senderDelta` and the terminal marks are emitted workbench snapshots. There is no Electron render, SDK setup, inference, hosted-network latency or synchronized cross-machine clock in this run. The child uses the same machine's performance time origin, so sub-millisecond cross-process measurements are approximate. The wait at the fake provider and forced recovery windows affect end-to-end numbers. Missing marks have null percentiles. Failures exit nonzero with a request-ID trace in monotonic milliseconds per process.
