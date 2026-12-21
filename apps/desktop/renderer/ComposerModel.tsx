@@ -6,7 +6,8 @@ export function ComposerModel({ workspace, onClick }: { workspace: Workspace; on
   const automatic = !model || model === 'default';
   const name = selected?.resolvedId || (selected?.id !== 'default' ? selected?.label : undefined)
     || (!automatic ? model : `${provider === 'claude' ? 'Claude' : 'Codex'} default`);
-  const level = effort && effort !== 'auto' ? effort : selected?.defaultEffort || 'auto';
+  // A catalog recommendation does not determine the effort used for an automatic turn.
+  const level = effort || 'auto';
   const providerName = provider === 'codex' ? 'Codex' : 'Claude';
   const display = workspace.exclusiveAccount?.id && !name.startsWith(providerName) ? `${providerName} · ${name}` : name;
   const blocked = !!workspace.exclusiveAccount && workspace.exclusiveAccount.state !== 'ready';

@@ -64,7 +64,9 @@ export async function checkExclusiveAccount({ workbench, connection, call, evalu
   const main = workbench.snapshot.workspaces.find(w => w.id === workspaceId);
   assert.equal(main.provider, 'codex');
   await until(() => evaluate("document.querySelector('.mode-button span')?.textContent === 'Codex · Astra 6.3'"));
-  assert.equal(await evaluate("document.querySelector('.mode-button .model-effort').textContent"), 'high');
+  assert.equal(main.effort, 'auto');
+  assert.equal(await evaluate("document.querySelector('.mode-button .model-effort').textContent"), main.effort);
+  assert.match(await evaluate("document.querySelector('.mode-button').title"), /· auto(?: ·|$)/);
   assert.equal(await evaluate("document.querySelector('.mode-button').disabled"), false);
   assert.equal(main.canSend, true);
   await assert.rejects(workbench.call('steer', { workspaceId, text: draft, queueIfUnavailable: true }), /no running turn/);
