@@ -3,6 +3,8 @@ import assert from 'node:assert/strict';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+// @ts-expect-error Node 22 runtime API; the repository's Node type baseline is 20.
+import { DatabaseSync } from 'node:sqlite';
 import { uuidv7 } from 'uuidv7';
 import type { HarnessRequest } from '@lucidity/shared';
 import { RuntimeStore, conversationKey } from './runtimeStore.js';
@@ -214,5 +216,33 @@ test('the latest session is found newest first without reading older events', ()
     (f.store as unknown as { db: { prepare(sql: string): { run(...args: string[]): void } } }).db
       .prepare('UPDATE events SET frame=? WHERE run_id=?').run('not json', first);
     assert.equal(f.store.latestSession(conversation), 'second');
+  } finally { f.close(); }
+});
+
+test('reopening a pre-index database indexes existing sessions without rewriting receipts', () => {
+  const f = fixture();
+  const path = join(f.dir, 'runtime.sqlite');
+  try {
+    const db = new DatabaseSync(path);
+    db.exec('DROP INDEX IF EXISTS events_session_lookup');
+    db.close();
+    const first = f.request;
+    const next = { ...first, id: uuidv7() };
+    f.store.accept(first);
+    f.store.append(first.id, { type: 'done', sessionId: 'earlier' });
+    f.store.accept(next);
+    f.store.append(next.id, { type: 'session', sessionId: 'canonical' });
+    const terminal = f.store.append(next.id, { type: 'done', sessionId: 123 });
+    const expected = f.store.read(next.id);
+    const restarted = new RuntimeStore(path);
+    try {
+      const key = conversationKey(first);
+      assert.equal(restarted.latestSession(key), 'canonical');
+      assert.equal(restarted.latestSession(key, first.id), 'canonical');
+      assert.equal(restarted.latestSession(key, next.id), undefined);
+      assert.deepEqual(restarted.read(next.id), expected);
+      assert.deepEqual(restarted.terminal(next.id), terminal);
+      assert.deepEqual(restarted.accept(next), { duplicate: true, frames: expected.frames });
+    } finally { restarted.close(); }
   } finally { f.close(); }
 });
