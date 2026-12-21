@@ -1,5 +1,6 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { execFile } from 'node:child_process';
+import { setTimeout as delay } from 'node:timers/promises';
 import { homedir } from 'node:os';
 import { ClaudeAgentExecutor, CodexRpc, initializeCodex, claudeLoginBinary, isolatedClaudeEnv, bundledCodexEntrypoint, codexSubscriptionEnv } from '@lucidity/runtime';
 import { ProviderAccountCommandSchema, TOKEN_IDENTITY_LABEL, providerAccountTarget,
@@ -81,10 +82,30 @@ export class ProviderAccountService {
     this.inspecting.set(provider, inspection);
     return inspection;
   }
-  async verify(provider: Provider, id: string, signal?: AbortSignal) {
+  private readonly codexChecks = new Map<string, Promise<void>>();
+
+  verify(provider: Provider, id: string, signal?: AbortSignal): Promise<void> {
+    // Login owns its cancellation. Execution may share an in-flight check only,
+    // never a previous result, even for the same workspace.
+    if (provider !== 'codex' || signal) return this.verifyIdentity(provider, id, signal);
+    const pending = this.codexChecks.get(id);
+    if (pending) return pending;
+    const check = this.verifyIdentity(provider, id).finally(() => this.codexChecks.delete(id));
+    this.codexChecks.set(id, check);
+    return check;
+  }
+
+  private async verifyIdentity(provider: Provider, id: string, signal?: AbortSignal) {
     try {
       signal?.throwIfAborted();
-      const identity = await this.driver.check(provider, this.store.directory(provider, id), id === 'current', provider === 'claude' ? this.tokens?.get(id) : undefined);
+      const directory = this.store.directory(provider, id);
+      const check = () => this.driver.check(provider, directory, id === 'current', provider === 'claude' ? this.tokens?.get(id) : undefined);
+      const identity = await check().catch(async error => {
+        if (provider !== 'codex' || signal || error instanceof AccountPolicyError || this.signingIn(provider, id)) throw error;
+        await delay(350);
+        if (this.signingIn(provider, id)) throw error;
+        return check();
+      });
       signal?.throwIfAborted();
       if (!identity) throw new AccountSignInRequired('Sign in to this account in AI providers before continuing.');
       this.store.verified(provider, id, identity.key, identity.label, identity.plan, identity.workspaceId, identity.displayKey);
