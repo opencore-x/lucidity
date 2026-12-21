@@ -300,10 +300,10 @@ try {
   await evaluate(`document.querySelector('${agentMode}').focus()`);
   await key('ArrowDown', 'ArrowDown', 40);
   const menu = '.composer-orchestration-menu';
-  assert.deepEqual(await evaluate(`[...document.querySelectorAll('${menu} button')].map(button => [button.textContent, button.getAttribute('aria-checked')])`), [['Orchestrator', 'true'], ['Direct Agent', 'false']]);
+  assert.deepEqual(await evaluate(`[...document.querySelectorAll('${menu} button')].map(button => [button.textContent, button.getAttribute('aria-checked')])`), [['Orchestrator', 'true'], ['Agent', 'false']]);
   assert.equal(await evaluate(`document.activeElement.textContent`), 'Orchestrator');
   await key('ArrowDown', 'ArrowDown', 40);
-  assert.equal(await evaluate(`document.activeElement.textContent`), 'Direct Agent');
+  assert.equal(await evaluate(`document.activeElement.textContent`), 'Agent');
   await captureRestore('orchestration-menu.png');
   await key('Escape', 'Escape', 27);
   assert.equal(await evaluate(`document.activeElement.matches('${agentMode}') && !document.querySelector('${menu}')`), true);
@@ -316,7 +316,7 @@ try {
   await key('Enter', 'Enter', 13);
   assert.equal(await evaluate(`document.querySelector('.composer-editor').textContent`), draft);
   finishOrchestration();
-  await until(() => evaluate(`document.querySelector('${agentMode}')?.textContent === 'Direct Agent'`));
+  await until(() => evaluate(`document.querySelector('${agentMode}')?.textContent === 'Agent'`));
   assert.equal(await evaluate(`document.querySelector('.composer-editor').textContent`), draft);
   await call('Emulation.setDeviceMetricsOverride', { width: 620, height: 650, deviceScaleFactor: 1, mobile: false });
   await click(agentMode);
@@ -337,7 +337,8 @@ try {
   await click('.repository-group:first-child .workspace-motion:nth-child(2) .workspace-select');
   await until(() => evaluate(`document.querySelector('${agentMode}')?.textContent === 'Worker'`));
   await click(agentMode);
-  assert.deepEqual(await evaluate(`[...document.querySelectorAll('${menu} button')].map(b => b.textContent)`), ['Take over as Orchestrator']);
+  assert.equal(await evaluate(`document.querySelector('${agentMode}').getAttribute('aria-label')`), 'Worker actions');
+  assert.deepEqual(await evaluate(`[...document.querySelectorAll('${menu} button')].map(b => [b.textContent, b.getAttribute('role')])`), [['Take over as Orchestrator', 'menuitem']]);
   await key('End', 'End', 35);
   await key('Enter', 'Enter', 13);
   await until(() => orchestrationRequests.length === 2);
@@ -383,13 +384,12 @@ try {
   const originalIndex = await evaluate(`${rows}.indexOf(${reusedRow})`);
   Object.assign(reused, { assignedByWorkspaceId: coordinator.id, status: 'running', hasActiveTurn: true });
   await workbench.refresh();
-  const assignmentRow = '.workspace-select[aria-label*="Assigned by Orchestrator"]';
+  const assignmentRow = `.workspace-select[aria-label^="${reused.name},"][aria-label*="Worker for Orchestrator"]`;
   await until(() => evaluate(`!!document.querySelector('${assignmentRow}') && !document.querySelector('.workspace-enter')`));
   assert.deepEqual(await evaluate(`${rows}.map(row => row.querySelector('.worktree-title').textContent).slice(-3)`),
     ['Orchestrator', delegated.name, reused.name], 'temporary and permanent workers follow the same parent');
   await checkAlignment('orchestration-reused');
   await captureRestore('orchestration-reused.png');
-  delete reused.assignedByWorkspaceId;
   reused.hasActiveTurn = false;
   reused.status = 'idle';
   await workbench.refresh();

@@ -1264,6 +1264,9 @@ test('a handoff from a retired Main revision cannot adopt a fresh worktree', asy
   await f.service.command({ ...f.send, targetId: first.targetId });
   const original = f.logs.runtime.command(f.send.requestId);
   assert.equal(original?.kind, 'code');
+  const packet = JSON.parse(original.prompt.slice(original.prompt.lastIndexOf('\n') + 1));
+  assert.equal(packet.source.revision, '0');
+  assert.equal(packet.source.revision, original.agentMessage?.dispatch?.source.revision);
   await f.registry.command({ action: 'clear-history', repoId, checkout: true, revision: '0' });
   const id = uuidv7();
   f.logs.runtime.accept({ ...original, id, workerId: next.workerId });

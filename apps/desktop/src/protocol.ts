@@ -109,7 +109,7 @@ export interface Workspace {
   orchestrationMode?: 'orchestrator' | 'direct' | 'worker';
   orchestrationPending?: boolean;
   orchestratorWorkspaceId?: string;
-  /** Temporary sidebar grouping only. The worktree remains a Direct Agent. */
+  /** Parent for a temporary Worker assignment in an Agent worktree. */
   assignedByWorkspaceId?: string;
   canChangeOrchestration?: boolean;
   mcpScope?: string;

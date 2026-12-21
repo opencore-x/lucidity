@@ -267,7 +267,8 @@ export async function runCodeTurn(
   const agentSource = deps.mcp && !review && !(req.agentContinuationOf && !(req.linkedReply && req.followUpsLeft)) ? deps.agentSourceId?.() : undefined;
   const base = { title: Boolean(req.workerId && deps.mcp), summary: Boolean(deps.mcp && (req.workerId || mode === 'in-place')) };
   const role = req.agentMessage ? 'worker' : deps.orchestrationMode;
-  const withDelegation = staticWorkflow({ ...base, delegation: delegationGuidance(ws.path, Boolean(deps.mcp), role) });
+  const withDelegation = staticWorkflow({ ...base,
+    delegation: delegationGuidance(ws.path, Boolean(deps.mcp), deps.orchestrationMode, !!req.agentMessage) });
   const workflow = agentSource ? withDelegation : staticWorkflow(base);
   const resumed = req.resume ? workflowSessionKey(req.resume) : undefined;
   let knownWorkflow: string | undefined;

@@ -1784,7 +1784,7 @@ export function App({ accountId, computerId, connection, active = true, modeSwit
                         <div className="spacer" />
                         <div className="composer-send-actions">
                           {ws.orchestrationMode && <ComposerOrchestration key={ws.id}
-                            mode={ws.orchestrationMode} canChange={ws.canChangeOrchestration}
+                            mode={ws.orchestrationMode} assigned={!!ws.assignedByWorkspaceId} canChange={ws.canChangeOrchestration}
                             disabled={away || cached || busy || !!changingOrchestration} saving={changingOrchestration === ws.id}
                             onSuccessor={ws.orchestrationMode === 'orchestrator' && !ws.orchestrationPending && !accountBlocked && !creatingRepository
                               ? () => void createWorktree(ws, true) : undefined}

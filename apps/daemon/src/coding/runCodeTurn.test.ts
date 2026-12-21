@@ -1387,14 +1387,15 @@ test('the active role follows a resumed session without adding a turn ID to its 
     const workflowSessions = { seen: (s: string) => seen.get(s), record: (s: string, h: string) => void seen.set(s, h), forget: (s: string) => void seen.delete(s) };
     const mcp = buildCodingMcpConfig({ apiKey: 'test', apiUrl: 'https://fixture.invalid', repos: [], repoRoots: [],
       capabilities: { memory: true } } as unknown as DaemonConfig, baseDir);
-    const turn = async (orchestrationMode: 'orchestrator' | 'direct' | 'worker') => {
+    const turn = async (orchestrationMode: 'orchestrator' | 'direct' | 'worker', incoming = false) => {
       const executor = fakeExecutor([[{ type: 'session', sessionId: 'sid' }, { type: 'done', text: 'ok', sessionId: 'sid' }]]);
-      await runCodeTurn({ id: UUID, repoId: 'repo', prompt: 'do it here', resume: 'sid' },
+      await runCodeTurn({ id: UUID, repoId: 'repo', prompt: 'do it here', resume: 'sid',
+        ...(incoming ? { agentMessage: { sourceId: 'a'.repeat(64), targetId: 'b'.repeat(64), message: 'Take over the coordination.' } } : {}) },
         { mcp, orchestrationMode, repos: [{ id: 'repo', path: repo }], executor, send: () => {}, baseDir, workflowSessions,
           agentSourceId: () => 'agent-1', prepareWorkspace: async () => ({ path: repo, branch: 'main', mode: 'worktree' as const }) });
       const call = executor.calls[0]!;
       const env = JSON.parse(readFileSync(call.mcp!.configPath, 'utf8')).mcpServers.lucidity.env;
-      assert.equal(env.LUCIDITY_ORCHESTRATION_MODE, orchestrationMode);
+      assert.equal(env.LUCIDITY_ORCHESTRATION_MODE, incoming ? 'worker' : orchestrationMode);
       assert.equal(env.LUCIDITY_AGENT_SOURCE_ID, 'agent-1');
       return { prompt: call.userPrompt, config: call.mcp!.configPath };
     };
@@ -1412,14 +1413,18 @@ test('the active role follows a resumed session without adding a turn ID to its 
     assert.match(first.prompt, /checkpoint_worker/);
     assert.match(first.prompt, /taskId and projectId in send_agent_message\.context/);
     const direct = await turn('direct');
-    assert.match(direct.prompt, /Direct Agent mode/);
+    assert.match(direct.prompt, /Agent mode/);
     assert.doesNotMatch(direct.prompt, /Delegate UI|checkpoint_worker|long-running jobs|multi-step debugging/);
     const again = await turn('direct');
     assert.equal(again.config, direct.config);
-    assert.doesNotMatch(again.prompt, /Direct Agent mode/);
+    assert.doesNotMatch(again.prompt, /Agent mode/);
     const worker = await turn('worker');
     assert.match(worker.prompt, /Report material decisions, blockers/);
     assert.doesNotMatch(worker.prompt, /Delegate UI|checkpoint_worker|long-running jobs|multi-step debugging/);
+    const incoming = await turn('orchestrator', true);
+    assert.match(incoming.prompt, /Orchestrator mode.*incoming handoff/);
+    assert.match(incoming.prompt, /Do not delegate further/);
+    assert.doesNotMatch(incoming.prompt, /checkpoint_worker|Automatically delegate/);
     mkdirSync(join(repo, '.lucidity'));
     writeFileSync(join(repo, '.lucidity', 'orchestration.md'), '# Local guidance');
     const restored = await turn('orchestrator');

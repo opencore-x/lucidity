@@ -436,19 +436,19 @@ test('creating an orchestrator keeps the outgoing peer and copies only model pre
   } finally { await f.close(); }
 });
 
-test('a reused Direct worktree groups only during its own scoped orchestrator turn', async () => {
+test('a reused Agent worktree groups only during its own scoped orchestrator turn', async () => {
   const f = await fixture(true);
   try {
-    preloadWorkers(f, 3);
-    const repoId = 'repo', parent = preloadId(0), reused = preloadId(1), question = preloadId(2);
+    preloadWorkers(f, 4);
+    const repoId = 'repo', parent = preloadId(0), reused = preloadId(1), question = preloadId(2), retired = preloadId(3);
     const roles = (mode: 'direct' | 'orchestrator'): WorkspaceSnapshot['orchestration'] => [
-      { repoId, workerId: parent, mode }, { repoId, workerId: reused, mode: 'direct' }, { repoId, workerId: question, mode: 'direct' },
+      { repoId, workerId: parent, mode }, ...[reused, question, retired].map(workerId => ({ repoId, workerId, mode: 'direct' as const })),
     ];
     f.setRoles(roles('orchestrator'));
     const sourceConversationId = JSON.stringify(['code', repoId, parent]);
-    const run = (workerId: string, message: string, outcome?: string): WorkspaceRun => {
+    const run = (workerId: string, message: string, outcome?: string, revision = '0'): WorkspaceRun => {
       const requestId = uuidv7();
-      const packet = { version: 1, requestId, source: { repoId, conversationId: sourceConversationId },
+      const packet = { version: 1, requestId, source: { repoId, conversationId: sourceConversationId, revision },
         target: { repoId, conversationId: JSON.stringify(['code', repoId, workerId]), revision: '0' },
         message, context: outcome ? { outcome } : undefined };
       return { requestId, prompt: 'Agent message\n' + JSON.stringify(packet), terminated: false,
@@ -458,13 +458,15 @@ test('a reused Direct worktree groups only during its own scoped orchestrator tu
     const assignment = run(reused, 'Check the installer.', 'Verify Windows setup');
     f.workerHistory.set(reused, [{ requestId: uuidv7(), prompt: 'Earlier manual work', frames: [], terminated: true }, assignment]);
     f.workerHistory.set(question, [run(question, 'What is the status?')]);
+    f.workerHistory.set(retired, [run(retired, 'Check migration notes.', 'Verify schema', 'retired')]);
     const d = f.desktop();
     const row = (id: string) => d.workbench.snapshot.workspaces.find(w => w.workerId === id);
-    await until(() => !!row(reused)?.hasActiveTurn && !!row(question)?.hasActiveTurn);
+    await until(() => !!row(reused)?.hasActiveTurn && !!row(question)?.hasActiveTurn && !!row(retired)?.hasActiveTurn);
     assert.equal(row(reused)?.assignedByWorkspaceId, row(parent)!.id);
     assert.equal(row(reused)?.orchestrationMode, 'direct');
     assert.equal(row(reused)?.orchestratorWorkspaceId, undefined);
     assert.equal(row(question)?.assignedByWorkspaceId, undefined);
+    assert.equal(row(retired)?.assignedByWorkspaceId, undefined);
     f.workspaceUpdate({ workers: f.workers, orchestration: roles('direct') });
     await until(() => row(parent)?.orchestrationMode === 'direct');
     assert.equal(row(reused)?.assignedByWorkspaceId, undefined);

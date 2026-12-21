@@ -314,7 +314,7 @@ export class AgentMessages {
     'Check the checkout, live tasks and original sources as needed to do the work. Missing history alone is not a permission conflict.\n';
     const packet = JSON.stringify({ version: 1, requestId: command.requestId,
       exchange: { originalRequestId: chain.id, round: chain.round, rounds: AGENT_ROUND_LIMIT },
-      source: { agentId: source.id, title: sourceTitle, repoId: source.repoId, conversationId: source.conversationId,
+      source: { agentId: source.id, title: sourceTitle, repoId: source.repoId, conversationId: source.conversationId, revision: source.revision,
         ...(owner ? { owner: { id: owner.id, name: owner.name, handle: owner.handle }, authoredBy: 'agent' } : {}) },
       target: { agentId: current.id, repoId: current.repoId, conversationId: current.conversationId, revision: current.revision },
       message: command.message, context: command.context,

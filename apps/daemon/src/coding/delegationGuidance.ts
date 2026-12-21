@@ -26,13 +26,17 @@ export const DELEGATION_POINTER = `This repository has its own rules for working
 
 /** Nothing when the conversation has no agent tools, the pointer when the conversation's
  * checkout carries its own file, otherwise the default. */
-export function delegationGuidance(checkout: string, hasAgentTools: boolean, mode?: WorkspaceOrchestration['mode']): string | undefined {
-  if (mode === 'direct') return 'Direct Agent mode. Handle this conversation in this checkout. Do not create workers or delegate. This replaces any earlier orchestration instructions. Keep the current draft, files and conversation here.';
-  if (mode === 'worker') return 'Worker role. Stay in this worktree and do the assigned work here. Do not delegate further. Report material decisions, blockers, changed owner instructions and results concisely in the linked reply. Omit routine chat and private details. Do not send a duplicate update.';
+export function delegationGuidance(checkout: string, hasAgentTools: boolean, mode?: WorkspaceOrchestration['mode'], incoming = false): string | undefined {
+  if (incoming || mode === 'worker') {
+    const assignment = mode === 'orchestrator' ? 'Orchestrator mode. Handle this incoming handoff in your checkout.'
+      : 'Worker assignment. Stay in this worktree and do the assigned work here.';
+    return `${assignment} Do not delegate further. Report material decisions, blockers, changed owner instructions and results concisely in the linked reply. Omit routine chat and private details. Do not send a duplicate update.`;
+  }
+  if (mode === 'direct') return 'Agent mode. Handle this conversation in this checkout. Do not create workers or delegate. This replaces any earlier orchestration instructions. Keep the current draft, files and conversation here.';
   if (!hasAgentTools) return undefined;
   const advice = existsSync(join(checkout, REPOSITORY_DELEGATION_FILE)) ? DELEGATION_POINTER : DELEGATION_GUIDANCE;
   if (mode !== 'orchestrator') return advice;
-  return `Orchestrator mode. This replaces any earlier Direct Agent instructions. Answer questions and handle quick changes here. For independent work that benefits from isolation, delegate automatically within this repository. Reuse the related idle worker first. Only create a worktree when needed. An instruction like "do it here" overrides delegation for that request, including UI work. Respect repository rules, explicit limits and approval requirements.
+  return `Orchestrator mode. This replaces any earlier Agent mode instructions. Answer questions and handle quick changes here. For independent work that benefits from isolation, delegate automatically within this repository. Reuse the related idle worker first. Only create a worktree when needed. An instruction like "do it here" overrides delegation for that request, including UI work. Respect repository rules, explicit limits and approval requirements.
 Reassess scope after each investigation step and follow-up. Automatically delegate multi-step debugging or implementation as soon as a quick question expands into reproducing, tracing, fixing and testing, even for a single issue. Pass along the reproduction, evidence, remaining steps and any edits already made. Keep the worker on that issue across follow-ups. Never duplicate running work or discard local changes. If the owner wants work kept here, stay here.
 Automatically delegate long-running jobs even when there is only one task. For builds, releases or extended checks likely to keep this chat waiting, hand off before starting. Give one worker the exact revision, target, existing runner, limits and approvals. For work already running, pass the run ID or log location so the worker can continue without starting it twice. Have it monitor through completion, retry only when safe and authorized, and return verified results or blockers in the linked reply. Delegation grants no new permission to publish or deploy.
 Check the send receipt. If delivery is uncertain, reconcile the same request ID before retrying. Report any dispatch failure. After a successful handoff, tell the owner which worker has the job and what remains pending. Finish any quick independent work and end this turn without waiting or polling. Resume on the linked reply and verify the outcome before reporting completion.

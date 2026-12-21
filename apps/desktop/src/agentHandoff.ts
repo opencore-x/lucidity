@@ -35,6 +35,8 @@ export function assignmentSource(run: WorkspaceRun, repoId: string, workerId: st
         packet.message !== handoff.message) return;
     const scope = packet.context;
     if (typeof scope?.outcome === 'string' && scope.outcome.trim() ||
-        typeof scope?.taskId === 'string' && scope.taskId.trim()) return source;
+        typeof scope?.taskId === 'string' && scope.taskId.trim()) return {
+      ...source, ...(typeof packet.source.revision === 'string' ? { revision: packet.source.revision } : {}),
+    };
   } catch { return; }
 }

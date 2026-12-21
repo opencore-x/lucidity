@@ -124,8 +124,8 @@ export function RepositorySidebar({ workspaces, restoring, offline, selected, co
           const parentId = worker ? item.orchestratorWorkspaceId : item.assignedByWorkspaceId;
           const parent = parentId && byId.get(parentId);
           if (item.isolated && parent && parent.id !== itemId && motion.get(parent.id) !== 'exit' &&
-            (worker ? parent.orchestrationMode !== 'worker' && !parent.assignedByWorkspaceId :
-              item.orchestrationMode === 'direct' && parent.orchestrationMode === 'orchestrator' && !parent.orchestrationPending)) {
+            parent.orchestrationMode === 'orchestrator' && !parent.orchestrationPending &&
+            (worker || item.orchestrationMode === 'direct' && item.hasActiveTurn)) {
             children.set(parent.id, [...(children.get(parent.id) ?? []), itemId]);
           } else rootIds.push(itemId);
         }
@@ -180,8 +180,7 @@ export function RepositorySidebar({ workspaces, restoring, offline, selected, co
               const readyForReview = !!receipt && receipt !== reviewedWorktreeRuns[item.id] && !archiving.has(item.id);
               const status = readyForReview ? 'Ready to review' : sidebarStatus(item);
               const orchestrator = item.orchestrationMode === 'orchestrator' && !item.orchestrationPending;
-              const role = orchestrator ? 'Orchestrator' : parent ?
-                `${item.orchestrationMode === 'worker' ? 'Worker for' : 'Assigned by'} ${worktreeName(parent)}` : '';
+              const role = orchestrator ? 'Orchestrator' : parent ? `Worker for ${worktreeName(parent)}` : '';
               const account = item.exclusiveAccount;
               const rowLock = mixed && account && (account.label ? `${account.label} · Codex only`
                 : account.state === 'conflict' ? 'Account conflict' : 'Account verification required');

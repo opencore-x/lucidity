@@ -231,8 +231,12 @@ export class RemoteWorkbench {
     const source = run && assignmentSource(run, role.repoId, role.workerId);
     if (!source) return;
     const id = this.workspaceId(source.repoId, source.workerId);
-    const parent = this.entries.get(id)?.orchestration;
-    return parent?.mode === 'orchestrator' && !parent.pending ? id : undefined;
+    const parent = this.entries.get(id);
+    if (parent?.orchestration?.mode !== 'orchestrator' || parent.orchestration.pending ||
+        parent.workspace.preparing || parent.workspace.preparationError || this.archiving.has(parent)) return;
+    const revision = source.workerId ? '0' : parent.revision;
+    if (revision !== undefined && source.revision !== undefined && revision !== source.revision) return;
+    return id;
   }
   get snapshot(): Snapshot {
     const approvals: Snapshot['approvals'] = [];
@@ -2123,7 +2127,7 @@ export class RemoteWorkbench {
     } else if (method === 'setOrchestrationMode') {
       this.requireControl(entry);
       const mode = args.mode;
-      if (mode !== 'direct' && mode !== 'orchestrator') throw new Error('Select Orchestrator or Direct Agent.');
+      if (mode !== 'direct' && mode !== 'orchestrator') throw new Error('Select Orchestrator or Agent.');
       if (entry.orchestration?.mode === 'worker' && mode !== 'orchestrator')
         throw new Error('An idle worker can only be promoted to Orchestrator.');
       if (!this.canChangeOrchestration(entry))

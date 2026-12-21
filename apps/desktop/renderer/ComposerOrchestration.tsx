@@ -4,10 +4,11 @@ import type { Requests, Workspace } from '../src/protocol';
 
 type Mode = Requests['setOrchestrationMode']['input']['mode'];
 const choices = ['orchestrator', 'direct'] as const;
-const labels = { orchestrator: 'Orchestrator', direct: 'Direct Agent', worker: 'Worker' };
+const labels = { orchestrator: 'Orchestrator', direct: 'Agent', worker: 'Worker' };
 
-export function ComposerOrchestration({ mode, canChange, disabled, saving, onChange, onSuccessor }: {
+export function ComposerOrchestration({ mode, assigned, canChange, disabled, saving, onChange, onSuccessor }: {
   mode: NonNullable<Workspace['orchestrationMode']>;
+  assigned?: boolean;
   canChange?: boolean;
   disabled: boolean;
   saving: boolean;
@@ -21,8 +22,9 @@ export function ComposerOrchestration({ mode, canChange, disabled, saving, onCha
   const firstFocus = useRef(0);
   const id = useId();
   const editable = canChange;
-  const modes: readonly Mode[] = mode === 'worker' ? ['orchestrator'] : choices;
-  const count = modes.length + Number(!!onSuccessor);
+  const worker = mode === 'worker';
+  const modes: readonly Mode[] = worker ? [] : choices;
+  const count = modes.length + Number(worker || !!onSuccessor);
   const expanded = !!editable && !disabled && open;
   useLayoutEffect(() => {
     if (expanded) items.current[firstFocus.current]?.focus();
@@ -48,11 +50,13 @@ export function ComposerOrchestration({ mode, canChange, disabled, saving, onCha
     trigger.current?.focus();
   };
   const label = labels[mode];
-  if (!editable) return <span className="composer-orchestration-label">{label}</span>;
+  if (!editable) return <span className="composer-orchestration-label">{label}
+    {assigned && !worker && <span aria-label="Worker assignment"> · Worker</span>}
+  </span>;
   return <div className="composer-orchestration" ref={root} onBlur={event => {
     if (!event.currentTarget.contains(event.relatedTarget)) setOpen(false);
   }}>
-    <button ref={trigger} type="button" className="composer-orchestration-label" aria-label={`Agent mode: ${label}`}
+    <button ref={trigger} type="button" className="composer-orchestration-label" aria-label={worker ? 'Worker actions' : `Agent mode: ${label}`}
       aria-haspopup="menu" aria-expanded={expanded} aria-controls={expanded ? id : undefined}
       aria-disabled={disabled || undefined} aria-busy={saving || undefined}
       onClick={() => expanded ? close() : show(mode === 'direct' ? 1 : 0)}
@@ -63,7 +67,7 @@ export function ComposerOrchestration({ mode, canChange, disabled, saving, onCha
       }}>
       {label}<ChevronDown size={12} aria-hidden="true" />
     </button>
-    {expanded && <div id={id} className="composer-orchestration-menu" role="menu" aria-label="Agent mode" onKeyDown={event => {
+    {expanded && <div id={id} className="composer-orchestration-menu" role="menu" aria-label={worker ? 'Worker actions' : 'Agent mode'} onKeyDown={event => {
       if (event.key === 'Escape') {
         event.preventDefault();
         event.stopPropagation();
@@ -79,8 +83,10 @@ export function ComposerOrchestration({ mode, canChange, disabled, saving, onCha
       {modes.map((option, index) => <button key={option} ref={item => { items.current[index] = item; }}
         type="button" role="menuitemradio" aria-checked={option === mode} tabIndex={-1}
         onClick={() => { close(); if (option !== mode) onChange(option); }}>
-        {mode === 'worker' ? 'Take over as Orchestrator' : labels[option]}{option === mode && <Check size={13} aria-hidden="true" />}
+        {labels[option]}{option === mode && <Check size={13} aria-hidden="true" />}
       </button>)}
+      {worker && <button ref={item => { items.current[0] = item; }} type="button" role="menuitem" tabIndex={-1}
+        onClick={() => { close(); onChange('orchestrator'); }}>Take over as Orchestrator</button>}
       {onSuccessor && <button ref={item => { items.current[modes.length] = item; }} type="button" role="menuitem" tabIndex={-1}
         title="Open a peer worktree with this model and effort. Keep this conversation open."
         onClick={() => { close(); onSuccessor(); }}>New Orchestrator</button>}
