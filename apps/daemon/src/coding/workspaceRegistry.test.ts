@@ -31,6 +31,27 @@ function fixture() {
     close: () => { store.close(); rmSync(root, { recursive: true, force: true }); } };
 }
 
+test('a Code activity label checks the worker scope without resolving sessions', () => {
+  const root = mkdtempSync(join(tmpdir(), 'lucid-workspace-label-'));
+  const store = new RuntimeStore(join(root, 'runtime.sqlite'));
+  try {
+    let allow = true;
+    const registry = new WorkspaceRegistry(store, () => allow ? [{ id: 'repo', path: root }] : []);
+    const id = uuidv7();
+    store.set('workers', id, { workerId: id, repoId: 'repo', title: 'Fixture worktree' });
+    store.latestSession = () => assert.fail('an activity label must not read history');
+    assert.equal(registry.workerTitle('repo', id), 'Fixture worktree');
+    assert.equal(registry.workerTitle('other', id), undefined);
+    assert.equal(registry.workerTitle('repo', uuidv7()), undefined);
+    assert.equal(registry.workerTitle('repo'), undefined);
+    allow = false;
+    assert.equal(registry.workerTitle('repo', id), undefined);
+  } finally {
+    store.close();
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
 test('desktop navigation publishes known repositories including Main-only and persists an explicit close', async () => {
   const f = fixture();
   try {
