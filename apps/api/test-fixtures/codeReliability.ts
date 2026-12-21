@@ -1,10 +1,11 @@
 // Used only by scripts/code-chat-reliability/run.ts.
 import assert from 'node:assert/strict';
+import type { IncomingMessage } from 'node:http';
 import { serve } from '@hono/node-server';
 import { createNodeWebSocket } from '@hono/node-ws';
 import { Hono, type Context } from 'hono';
 import type { WSEvents } from 'hono/ws';
-import { WebSocket } from 'ws';
+import { WebSocket, WebSocketServer } from 'ws';
 import { uuidv7 } from 'uuidv7';
 import { closeAccountConnections, closeRoomConnections, createRoomHandler } from '../src/room/index.js';
 
@@ -15,7 +16,8 @@ const daemonToken = 'luc_reliability_fixture';
 
 type WireHook = (peer: string, raw: string, forward: () => void) => void;
 
-export async function startRelay(inbound: WireHook, outbound: WireHook) {
+export async function startRelay(inbound: WireHook, outbound: WireHook,
+  authenticateDesktop?: (device: string, authorization?: string) => boolean) {
   const app = new Hono();
   const { injectWebSocket, upgradeWebSocket } = createNodeWebSocket({ app });
   let daemon: WebSocket | undefined;
@@ -41,8 +43,11 @@ export async function startRelay(inbound: WireHook, outbound: WireHook) {
   const now = new Date(0).toISOString();
   const noPush = { async receive() {} };
   app.get('/api/room', createRoomHandler(upgrade, async context => {
-    const token = context.req.query('role') === 'daemon' ? daemonToken : desktopToken;
-    return context.req.header('authorization') === `Bearer ${token}` ? { id: account } : null;
+    const authorization = context.req.header('authorization');
+    const valid = context.req.query('role') === 'daemon' ? authorization === `Bearer ${daemonToken}`
+      : authenticateDesktop ? authenticateDesktop(context.req.query('device') ?? '', authorization)
+        : authorization === `Bearer ${desktopToken}`;
+    return valid ? { id: account } : null;
   }, {
     get: async () => computer,
     observe: async (_account, id, name) => computer = { id, name, pairedAt: now, lastSeenAt: now },
@@ -68,3 +73,36 @@ export async function startRelay(inbound: WireHook, outbound: WireHook) {
 }
 export { RoomClient, type ClientSocket, type RoomFrame } from '@lucidity/shared/room-client';
 export { CodeRequestSchema } from '@lucidity/shared';
+
+/** Private fixture link to the real daemon room dispatcher. No remote relay is
+ * needed to start this link, and only the fixture daemon can connect. */
+export async function startDaemonBridge(receive: (raw: string) => void) {
+  const server = new WebSocketServer({
+    host: '127.0.0.1', port: 0, path: '/api/room',
+    verifyClient: ({ req }: { req: IncomingMessage }) => req.headers.authorization === `Bearer ${daemonToken}` &&
+      new URL(req.url!, 'http://127.0.0.1').searchParams.get('role') === 'daemon',
+  });
+  let daemon: WebSocket | undefined;
+  server.on('connection', socket => {
+    if (daemon?.readyState === WebSocket.OPEN) { socket.close(4403); return; }
+    daemon = socket;
+    socket.on('message', data => receive(data.toString()));
+  });
+  await new Promise<void>((resolve, reject) => {
+    server.once('listening', resolve);
+    server.once('error', reject);
+  });
+  const address = server.address();
+  assert.ok(address && typeof address !== 'string');
+  return {
+    api: `http://127.0.0.1:${address.port}`,
+    send(raw: string) {
+      assert.equal(daemon?.readyState, WebSocket.OPEN, 'Fixture daemon is offline');
+      daemon!.send(raw);
+    },
+    close: () => new Promise<void>((resolve, reject) => {
+      for (const socket of server.clients) socket.terminate();
+      server.close(error => error ? reject(error) : resolve());
+    }),
+  };
+}
