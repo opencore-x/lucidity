@@ -66,6 +66,8 @@ export function turnLane(req: Request): string {
  * an execution whose outcome became uncertain. The socket only observes this queue. */
 export class DurableTurnQueue {
   private entries = new Map<string, Entry>();
+  /** Ordered subset for scheduling. Completed entries still own their receipts and links. */
+  private active = new Set<string>();
   private scheduled = new Set<string>();
   private stopped = false;
   private pumping = false;
@@ -87,7 +89,7 @@ export class DurableTurnQueue {
     this.unsubscribeResume = deps.admission?.onResume(() => this.wake());
     mkdirSync(deps.dir, { recursive: true, mode: 0o700 });
     for (const entry of deps.logs.runtime.list<Entry>('queue'))
-      this.entries.set(entry.request.id, entry);
+      this.remember(entry);
     for (const name of readdirSync(deps.dir)
       .filter((name) => name.endsWith('.json'))
       .sort()) {
@@ -103,16 +105,15 @@ export class DurableTurnQueue {
       }
       if (this.entries.has(entry.request.id)) continue;
       this.deps.logs.runtime.set('queue', entry.request.id, entry);
-      this.entries.set(entry.request.id, entry);
+      this.remember(entry);
     }
     for (const entry of this.entries.values()) {
       const parsed = HarnessRequestSchema.parse(entry.request);
       if (parsed.kind !== 'ask' && parsed.kind !== 'code')
         throw new Error('Invalid queued turn');
       entry.request = parsed;
-      this.entries.set(parsed.id, entry);
-      const terminal = this.terminal(parsed.id);
       if (entry.state === 'running' || entry.state === 'steering') {
+        const terminal = this.terminal(parsed.id);
         if (terminal?.type === 'done') {
           this.save({
             ...entry,
@@ -126,12 +127,12 @@ export class DurableTurnQueue {
             'interrupted_unknown',
           );
         }
-      } else if (entry.state === 'skipped' && !terminal) {
+      } else if (entry.state === 'skipped' && !this.terminal(parsed.id)) {
         this.publish(parsed.id, {
           type: 'cancelled',
           queueAction: entry.action,
         });
-      } else if (entry.state === 'failed' && !terminal) {
+      } else if (entry.state === 'failed' && !this.terminal(parsed.id)) {
         this.publish(parsed.id, {
           type: 'error',
           ...(entry.failure ?? { message:
@@ -139,7 +140,7 @@ export class DurableTurnQueue {
         });
       }
     }
-    for (const entry of this.entries.values()) {
+    for (const entry of this.activeEntries()) {
       const previous = link(entry).afterRequestId;
       if (
         entry.state === 'queued' &&
@@ -152,7 +153,7 @@ export class DurableTurnQueue {
           'Lucid restarted before the preceding turn finished. Review it before resending this message.',
         );
     }
-    for (const entry of this.entries.values()) {
+    for (const entry of this.activeEntries()) {
       if (entry.state === 'queued' || entry.state === 'held') this.confirm(entry.request.id);
     }
   }
@@ -160,17 +161,28 @@ export class DurableTurnQueue {
   private paused(request: Request): boolean {
     return this.deps.logs.runtime.get<boolean>('queue-pauses', turnLane(request)) === true;
   }
+  private remember(entry: Entry): void {
+    const { id } = entry.request;
+    this.entries.set(id, entry);
+    if (waitingSlot(entry) || entry.state === 'running') this.active.add(id);
+    else this.active.delete(id);
+  }
+  private *activeEntries(): IterableIterator<Entry> {
+    for (const id of this.active) yield this.entries.get(id)!;
+  }
   private save(entry: Entry): void {
     const previous = this.entries.get(entry.request.id);
     this.deps.logs.runtime.set('queue', entry.request.id, entry);
-    this.entries.set(entry.request.id, entry);
+    const followers: string[] = [];
     if (entry.request.kind === 'code' && previous && waitingSlot(previous) && !waitingSlot(entry)) {
       let past = false;
-      for (const item of this.entries.values()) {
-        if (item === entry) past = true;
-        else if (past && waitingSlot(item) && sameConversation(item.request, entry.request)) this.confirm(item.request.id);
+      for (const item of this.activeEntries()) {
+        if (item === previous) past = true;
+        else if (past && waitingSlot(item) && sameConversation(item.request, entry.request)) followers.push(item.request.id);
       }
     }
+    this.remember(entry);
+    for (const id of followers) this.confirm(id);
   }
   private publish(id: string, event: Record<string, unknown>): void {
     const frame = this.deps.logs.append(id, { ...event, requestId: id });
@@ -206,8 +218,7 @@ export class DurableTurnQueue {
     this.wake();
   }
   owns(id: string): boolean {
-    const state = this.entries.get(id)?.state;
-    return state === 'queued' || state === 'held' || state === 'running' || state === 'steering';
+    return this.active.has(id);
   }
   confirm(id: string): void {
     const entry = this.entries.get(id);
@@ -217,7 +228,7 @@ export class DurableTurnQueue {
     this.publish(id, this.queueState(entry, position));
   }
   private waitingCode(request: Code) {
-    return [...this.entries.values()].filter(item => waitingSlot(item) && sameConversation(item.request, request));
+    return [...this.activeEntries()].filter(item => waitingSlot(item) && sameConversation(item.request, request));
   }
   private queueState(entry: Entry, position?: number) {
     return {
@@ -233,7 +244,7 @@ export class DurableTurnQueue {
     return this.deps.logs.runtime.get<BatchState>('queue-batch', lane) ?? {};
   }
   private waiting(lane: string): number {
-    return [...this.entries.values()].filter(entry => turnLane(entry.request) === lane &&
+    return [...this.activeEntries()].filter(entry => turnLane(entry.request) === lane &&
       (entry.state === 'queued' || entry.state === 'held')).length;
   }
   private batchOn(lane: string, state = this.batch(lane)): boolean {
@@ -250,8 +261,8 @@ export class DurableTurnQueue {
     if (JSON.stringify(previous) === JSON.stringify(clean)) return;
     if (clean.active || clean.override) this.deps.logs.runtime.set('queue-batch', lane, clean);
     else this.deps.logs.runtime.delete('queue-batch', lane);
-    for (const item of this.entries.values())
-      if (turnLane(item.request) === lane && this.owns(item.request.id)) this.confirm(item.request.id);
+    for (const item of this.activeEntries())
+      if (turnLane(item.request) === lane) this.confirm(item.request.id);
   }
   /** Start the batch once enough messages wait, unless the owner switched it off. */
   private noteBatch(lane: string, requested = false): void {
@@ -264,7 +275,7 @@ export class DurableTurnQueue {
   private endBatch(lane: string): BatchState | undefined {
     const state = this.batch(lane);
     if (!state.active && !state.override) return undefined;
-    if ([...this.entries.values()].some(entry => turnLane(entry.request) === lane && this.owns(entry.request.id))) return undefined;
+    if ([...this.activeEntries()].some(entry => turnLane(entry.request) === lane)) return undefined;
     this.deps.logs.runtime.delete('queue-batch', lane);
     return state;
   }
@@ -299,10 +310,7 @@ export class DurableTurnQueue {
       for (const frame of receipt.frames) this.deps.sendRaw(frame);
       return;
     }
-    if (
-      [...this.entries.values()].filter((e) => this.owns(e.request.id))
-        .length >= 100
-    )
+    if (this.active.size >= 100)
       throw new Error(
         'The computer queue is full. Wait for some messages to finish.',
       );
@@ -330,7 +338,7 @@ export class DurableTurnQueue {
     const entry: Entry = { request, state: 'queued', origin };
     const position = request.kind === 'code' ? this.waitingCode(request).length : undefined;
     const accepted = this.deps.logs.runtime.accept(request, entry, uploadedImages, uploadedFiles, attachments, position);
-    this.entries.set(request.id, entry);
+    this.remember(entry);
     for (const frame of accepted.frames) this.deps.sendRaw(frame);
     if (this.paused(request)) this.confirm(request.id);
     this.noteBatch(turnLane(request));
@@ -398,9 +406,9 @@ export class DurableTurnQueue {
       this.pumping = false;
       if (this.stopped || this.deps.admission?.accepting === false || !this.deps.logs.runtime.writable) return;
       const occupied = new Set<string>();
-      for (const [id, entry] of this.entries) {
+      for (const entry of this.activeEntries()) {
+        const { id } = entry.request;
         const lane = turnLane(entry.request);
-        if (!this.owns(id)) continue;
         if (entry.state === 'held' || this.paused(entry.request)) continue;
         if (occupied.has(lane)) continue;
         if (entry.state !== 'queued' || this.scheduled.has(id)) { occupied.add(lane); continue; }
@@ -486,7 +494,7 @@ export class DurableTurnQueue {
   waitingIn(scope: CodeScope): { requests: { request: Request; state: 'queued' | 'held' }[]; withheldCount?: number; batch: { on: boolean; mode: BatchMode } } {
     const lane = turnLane({ kind: 'code', ...scope } as Request);
     const conversation = { ...scope, kind: 'code' as const };
-    const entries = [...this.entries.values()].filter(({ request }) => sameConversation(request, conversation));
+    const entries = [...this.activeEntries()].filter(({ request }) => sameConversation(request, conversation));
     const running = entries.find(entry => entry.state === 'running');
     const waiting = entries.filter(entry => entry.state === 'queued' || entry.state === 'held');
     const batch = this.batchView(lane);
@@ -509,13 +517,13 @@ export class DurableTurnQueue {
   runningBeside(id: string): string | undefined {
     const current = this.entries.get(id);
     if (!current) return undefined;
-    return [...this.entries.values()].find(entry => entry.request.id !== id &&
+    return [...this.activeEntries()].find(entry => entry.request.id !== id &&
       entry.state === 'running' && sameConversation(entry.request, current.request))?.request.id;
   }
   pendingAfter(id: string): number | undefined {
     const current = this.entries.get(id);
     if (!current) return undefined;
-    return [...this.entries.values()].filter(entry => entry.request.id !== id &&
+    return [...this.activeEntries()].filter(entry => entry.request.id !== id &&
       entry.state === 'queued' && turnLane(entry.request) === turnLane(current.request)).length;
   }
   draft(id: string, includeFiles = false, includeUploadedFiles = false) {
@@ -559,9 +567,9 @@ export class DurableTurnQueue {
     if (at < 0 || at === expected.indexOf(id)) throw new Error('Choose a different position in this conversation.');
     order.splice(at, 0, target);
 
-    for (const entry of this.entries.values()) {
+    for (const entry of this.activeEntries()) {
       const req = entry.request;
-      if (!this.owns(req.id) || turnLane(req) !== lane) continue;
+      if (turnLane(req) !== lane) continue;
       // A linked reply can change slots. Its original handoff and sender stay
       // on the immutable request and are revalidated before execution.
       if (req.kind !== 'code' || !sameConversation(req, scope) || entry.blockedBy ||
@@ -611,8 +619,8 @@ export class DurableTurnQueue {
       return { id: item.request.id, entry, event: this.queueState(entry, index) };
     });
     const frames = this.deps.logs.runtime.reorderQueue(conversationKey(scope), expected, moves, () => {
-      for (const key of expected) this.entries.delete(key);
-      for (const move of moves) this.entries.set(move.id, move.entry);
+      for (const key of expected) this.active.delete(key);
+      for (const move of moves) this.remember(move.entry);
     });
     for (const frame of frames) this.deps.sendRaw(frame);
     this.wake();
@@ -637,8 +645,8 @@ export class DurableTurnQueue {
       // The target identifies the lane even if it started while the click was in flight.
       const lane = turnLane(entry.request);
       this.deps.logs.runtime.set('queue-pauses', lane, action === 'pause');
-      for (const item of this.entries.values()) {
-        if (turnLane(item.request) === lane && this.owns(item.request.id)) this.confirm(item.request.id);
+      for (const item of this.activeEntries()) {
+        if (turnLane(item.request) === lane) this.confirm(item.request.id);
       }
       this.wake();
       return;
